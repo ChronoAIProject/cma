@@ -779,3 +779,290 @@ async fn cold_home_readiness_reads_clock_before_qualified_lease() {
         assert_eq!(trace.into_inner(), order);
     }
 }
+
+#[tokio::test]
+async fn cold_home_entry_keeps_the_selected_admission_order() {
+    use std::{
+        sync::{Arc, Mutex},
+        time::{Duration, SystemTime},
+    };
+
+    use cma_core_store::sandbox_storage::V2ExecutingHomeRecovery;
+    use cma_operation_runner::fenced_timeout::{
+        OperationContext,
+        PhaseBError::{CustodyLost, Fatal, RetryAfter},
+    };
+    use cma_sandbox_ops::worker::{
+        cold_home_worker::{
+            bind_cold_runtime, ColdHomeAdopted, ColdHomePhaseError, ColdHomePoolRequest,
+            ColdHomePort,
+        },
+        home::ColdHomeWrite,
+    };
+    use layer2_core::sandbox::{ProvisioningExecution, Sandbox, SandboxHome, SandboxStoreError};
+    use layer3_adapter::{
+        create_allocation::{AllocationDispatchJournal, CreateAllocation},
+        AdapterError, HomeVolumePolicy, ReleasedRuntime, ReleasedRuntimeSource, RuntimeImage,
+        RuntimeProvisionRequest, SandboxAdapter,
+    };
+    use tokio::time::Instant;
+
+    struct Port {
+        trace: Mutex<Vec<&'static str>>,
+        placed: bool,
+        marker: Result<bool, ColdHomePhaseError>,
+        journaled: ColdHomeWrite,
+        plain: ColdHomeWrite,
+    }
+
+    impl ColdHomePort for Port {
+        type Pool = ();
+
+        fn context(&self) -> &OperationContext {
+            panic!("refused admission cannot enter the worker");
+        }
+
+        fn adapter(&self) -> &dyn SandboxAdapter {
+            panic!("provider capability cannot replace the durable admission");
+        }
+
+        fn execution(&self) -> ProvisioningExecution {
+            panic!("refused admission cannot read execution policy");
+        }
+
+        fn home_policy(&self) -> Option<&HomeVolumePolicy> {
+            panic!("refused admission cannot read Home policy");
+        }
+
+        fn warm_pool(&self) -> Option<&Self::Pool> {
+            panic!("refused admission cannot read Warm Pools");
+        }
+
+        fn releases(&self) -> Option<&Arc<dyn ReleasedRuntimeSource>> {
+            panic!("refused admission cannot read the release");
+        }
+
+        fn readiness_recheck_enabled(&self) -> bool {
+            panic!("refused admission cannot recheck readiness");
+        }
+
+        fn native_retry_enabled(&self) -> bool {
+            panic!("refused admission cannot inspect the native retry policy");
+        }
+
+        fn retry_delay(&self) -> Duration {
+            panic!("refused admission cannot start a native retry");
+        }
+
+        fn check_placement(&self) -> Result<(), ColdHomePhaseError> {
+            self.trace.lock().unwrap().push("placement");
+            if self.placed {
+                Ok(())
+            } else {
+                Err(ColdHomePhaseError::CustodyLost)
+            }
+        }
+
+        fn retry(&self) -> ColdHomePhaseError {
+            ColdHomePhaseError::RetryAfter(Duration::from_secs(7))
+        }
+
+        fn provider_failure(&self, _: AdapterError) -> ColdHomePhaseError {
+            panic!("provider must not be called");
+        }
+
+        async fn has_journal(&self) -> Result<bool, ColdHomePhaseError> {
+            self.trace.lock().unwrap().push("marker");
+            match &self.marker {
+                Ok(value) => Ok(*value),
+                Err(_) => Err(self.retry()),
+            }
+        }
+
+        fn journal(
+            &self,
+        ) -> Result<(CreateAllocation, Arc<dyn AllocationDispatchJournal>), ColdHomePhaseError>
+        {
+            self.trace.lock().unwrap().push("journal handle");
+            Err(ColdHomePhaseError::Fatal)
+        }
+
+        async fn reservation(
+            &self,
+            _: &Sandbox,
+        ) -> Result<(RuntimeProvisionRequest, bool), ColdHomePhaseError> {
+            self.trace.lock().unwrap().push("preview");
+            Err(ColdHomePhaseError::Fatal)
+        }
+
+        async fn provision_request(
+            &self,
+            _: &Sandbox,
+        ) -> Result<RuntimeProvisionRequest, ColdHomePhaseError> {
+            panic!("refused admission cannot provision a runtime");
+        }
+
+        async fn begin_journaled(&self) -> ColdHomeWrite {
+            self.trace.lock().unwrap().push("journal");
+            self.journaled
+        }
+
+        async fn begin_plain(&self) -> ColdHomeWrite {
+            self.trace.lock().unwrap().push("plain");
+            self.plain
+        }
+
+        async fn canary_image(
+            &self,
+            _: &Sandbox,
+        ) -> Result<Option<RuntimeImage>, ColdHomePhaseError> {
+            panic!("refused admission cannot read canary state");
+        }
+
+        async fn recover_pool(
+            &self,
+        ) -> Result<Option<V2ExecutingHomeRecovery>, ColdHomePhaseError> {
+            panic!("refused admission cannot recover a pool");
+        }
+
+        async fn adopt_pool(
+            &self,
+            _: &Self::Pool,
+            _: ColdHomePoolRequest<'_>,
+        ) -> Result<Option<ColdHomeAdopted>, ColdHomePhaseError> {
+            panic!("refused admission cannot adopt a pool");
+        }
+
+        async fn has_create_claim(&self, _: &Sandbox) -> Result<bool, ()> {
+            panic!("refused admission cannot look up a claim");
+        }
+
+        async fn reserve(
+            &self,
+            _: &RuntimeProvisionRequest,
+            _: SandboxHome,
+        ) -> Result<SandboxHome, ColdHomePhaseError> {
+            panic!("refused admission cannot reserve Home");
+        }
+
+        async fn prepare_original_home(
+            &self,
+            _: &mut Sandbox,
+            _: Instant,
+        ) -> Result<(), ColdHomePhaseError> {
+            panic!("refused admission cannot prepare Home");
+        }
+
+        async fn advance(
+            &self,
+            _: &Sandbox,
+            _: Option<Instant>,
+            _: bool,
+        ) -> Result<Option<SandboxHome>, AdapterError> {
+            panic!("refused admission cannot advance Home");
+        }
+
+        async fn store_clock(&self) -> Result<i64, SandboxStoreError> {
+            panic!("refused admission cannot sample the Store clock");
+        }
+
+        async fn readback(&self) -> Result<Option<Sandbox>, SandboxStoreError> {
+            panic!("refused admission cannot read back progress");
+        }
+
+        async fn funding(&self, _: &Sandbox, _: SystemTime) -> Result<Option<u64>, bool> {
+            panic!("refused admission cannot read funding");
+        }
+
+        async fn save_plain(&self, _: u64, _: &Sandbox) -> ColdHomeWrite {
+            panic!("refused admission cannot publish progress");
+        }
+
+        async fn save_release(&self, _: u64, _: &Sandbox, _: &ReleasedRuntime) -> ColdHomeWrite {
+            panic!("refused admission cannot publish release-bound progress");
+        }
+    }
+
+    use ColdHomeWrite::{Applied, StaleFence, StoreError, Superseded};
+    let (bound, _) = super::runtime_authority_fixture();
+    let mut unbound = bound.clone();
+    unbound.runtime = None;
+    let mut no_home = unbound.clone();
+    no_home.lifecycle.home = None;
+    let retry = || RetryAfter(Duration::from_secs(7));
+    for (parent, placed, marker, journaled, plain, outcome, trace) in [
+        (
+            bound,
+            true,
+            Ok(true),
+            StoreError,
+            StoreError,
+            Ok(None),
+            &[][..],
+        ),
+        (
+            unbound.clone(),
+            false,
+            Ok(true),
+            Applied,
+            Applied,
+            Err(CustodyLost),
+            &["placement"][..],
+        ),
+        (
+            unbound.clone(),
+            true,
+            Err(retry()),
+            Applied,
+            Applied,
+            Err(retry()),
+            &["placement", "marker"][..],
+        ),
+        (
+            unbound.clone(),
+            true,
+            Ok(true),
+            Applied,
+            StoreError,
+            Err(Fatal),
+            &["placement", "marker", "journal", "journal handle"][..],
+        ),
+        (
+            unbound.clone(),
+            true,
+            Ok(true),
+            StaleFence,
+            StoreError,
+            Err(retry()),
+            &["placement", "marker", "journal", "plain"][..],
+        ),
+        (
+            unbound.clone(),
+            true,
+            Ok(false),
+            StoreError,
+            Superseded,
+            Err(retry()),
+            &["placement", "marker", "plain"][..],
+        ),
+        (
+            no_home,
+            true,
+            Ok(false),
+            Applied,
+            Applied,
+            Err(Fatal),
+            &["placement", "marker", "preview"][..],
+        ),
+    ] {
+        let port = Port {
+            trace: Mutex::default(),
+            placed,
+            marker,
+            journaled,
+            plain,
+        };
+        assert_eq!(bind_cold_runtime(&port, parent).await, outcome);
+        assert_eq!(port.trace.into_inner().unwrap(), trace);
+    }
+}

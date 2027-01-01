@@ -252,6 +252,7 @@ pub mod worker {
         mod update_quiescence_rules;
     }
     pub mod cold_home_dispatch;
+    pub mod cold_home_worker;
     pub mod numbered_execution;
     pub mod provision_timing;
     pub mod receiver_acquisition;

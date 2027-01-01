@@ -34,6 +34,7 @@ mod execute;
 pub(crate) mod execution;
 #[path = "fenced_timeout.rs"]
 pub(crate) mod fenced_timeout;
+#[path = "worker/home_ports.rs"]
 mod home;
 mod initial_runtime;
 #[cfg(test)]
