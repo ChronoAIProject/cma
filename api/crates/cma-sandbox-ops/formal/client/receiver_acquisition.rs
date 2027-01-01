@@ -4,7 +4,7 @@ use cma_sandbox_domain::{lease::{MajorOpKind, OpExecPhase}, placement::WorkScope
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     bound_receiver_witness, receiver_candidate_parent, receiver_grant_in_scope, receiver_operation_admitted,
     reclaimed_receiver, refreshed_grant_readback, stopped_provider_observation, undispatched_create_witness,
-    RefreshedGrantReadback,
+    receiver_claim_gate, ReceiverClaimGate, RefreshedGrantReadback,
 };
 use vstd::prelude::*;
 
@@ -103,5 +103,19 @@ pub fn check_refreshed_grant_readback_rule(exact: ReceiverClaim<'_>, observed: R
     assert(result is Adopt ==> held && observed.epoch == exact.epoch && observed.attempt == exact.attempt);
     assert(result is ConfirmOnly ==> !held && observed.epoch == exact.epoch && observed.attempt == exact.attempt);
     assert(observed.sandbox@ != exact.sandbox@ || observed.generation != exact.generation ==> result is Refuse);
+}
+
+pub fn check_receiver_claim_gate_rule(confirmation: Confirmed<()>, placement: Option<bool>) {
+    let pending = receiver_claim_gate(Confirmed::Applied(()), None);
+    let blocked = receiver_claim_gate(Confirmed::Replayed(()), Some(false));
+    let live = receiver_claim_gate(Confirmed::Replayed(()), Some(true));
+    let stale = receiver_claim_gate(Confirmed::StaleFence, Some(true));
+    let superseded = receiver_claim_gate(Confirmed::Superseded, None);
+    assert(pending is ObservePlacement && blocked is Refuse && live is Proceed && stale is Refuse && superseded is Refuse); // checks receiver_claim_gate_rule with receiver_acquisition::check_receiver_claim_gate_rule in receiver_placement::receiver_confirmation_checks_placement_after_a_committed_claim
+
+    let result = receiver_claim_gate(confirmation, placement);
+    assert(result is Proceed ==> placement == Some(true));
+    assert(result is ObservePlacement ==> placement is None);
+    assert(confirmation is StaleFence || confirmation is Superseded ==> result is Refuse);
 }
 }

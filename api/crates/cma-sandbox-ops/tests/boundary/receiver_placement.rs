@@ -635,6 +635,52 @@ fn receiver_acquisition_checks_the_parent_and_durable_operation() {
     ));
 }
 
+#[tokio::test]
+async fn receiver_confirmation_checks_placement_after_a_committed_claim() {
+    use cma_operation_runner::fenced_timeout::Confirmed;
+    use cma_sandbox_ops::worker::receiver_acquisition::confirm_placed_receiver;
+    use std::cell::RefCell;
+
+    for (confirmation, placement, expected, order) in [
+        (
+            Ok(Confirmed::Applied(())),
+            true,
+            Ok(true),
+            &["confirm", "placement"][..],
+        ),
+        (
+            Ok(Confirmed::Replayed(())),
+            false,
+            Ok(false),
+            &["confirm", "placement"][..],
+        ),
+        (Ok(Confirmed::StaleFence), true, Ok(false), &["confirm"][..]),
+        (Ok(Confirmed::Superseded), true, Ok(false), &["confirm"][..]),
+        (
+            Err("unavailable"),
+            true,
+            Err("unavailable"),
+            &["confirm"][..],
+        ),
+    ] {
+        let calls = RefCell::new(Vec::new());
+        let actual = confirm_placed_receiver(
+            async {
+                calls.borrow_mut().push("confirm");
+                tokio::task::yield_now().await;
+                confirmation
+            },
+            || {
+                calls.borrow_mut().push("placement");
+                placement
+            },
+        )
+        .await;
+        assert_eq!(actual, expected);
+        assert_eq!(calls.into_inner().as_slice(), order);
+    }
+}
+
 #[test]
 fn receiver_provider_qualification_keeps_raw_results_and_witnesses() {
     use cma_operation_runner::fenced_timeout::{image_recovery::ImageRecoveryFailure, PhaseBError};

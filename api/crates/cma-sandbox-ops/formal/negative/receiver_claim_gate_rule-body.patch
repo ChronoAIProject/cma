@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -134,3 +134,3 @@
+         Some(true) => ReceiverClaimGate::Proceed,
+-        Some(false) => ReceiverClaimGate::Refuse,
++        Some(false) => ReceiverClaimGate::Proceed,
+     }

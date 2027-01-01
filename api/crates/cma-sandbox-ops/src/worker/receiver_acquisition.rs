@@ -10,7 +10,8 @@ use cma_sandbox_domain::status::SandboxStatus;
 use tokio::time::Instant;
 
 use super::receiver_acquisition_rules::{
-    reclaimed_receiver, refreshed_grant_readback, RefreshedGrantReadback,
+    receiver_claim_gate, reclaimed_receiver, refreshed_grant_readback, ReceiverClaimGate,
+    RefreshedGrantReadback,
 };
 
 // formal: blocked — Wake immediately for retained placement or after the selected release finishes. | Store release future and discovery notification | displaced_claim_action | receiver_placement::displacement_finishes_release_before_waking_discovery
@@ -87,5 +88,21 @@ where
             Ok(None)
         }
         RefreshedGrantReadback::Adopt => Ok(Some((observed, store_ms, sampled_at))),
+    }
+}
+
+// formal: blocked — Read Store confirmation before sampling placement and carry its exact error. | Store future and routing observation | receiver_claim_gate | receiver_placement::receiver_confirmation_checks_placement_after_a_committed_claim
+pub async fn confirm_placed_receiver<Error>(
+    confirm: impl Future<Output = Result<Confirmed<()>, Error>>,
+    placement: impl FnOnce() -> bool,
+) -> Result<bool, Error> {
+    let confirmed = confirm.await?;
+    match receiver_claim_gate(confirmed, None) {
+        ReceiverClaimGate::Refuse => Ok(false),
+        ReceiverClaimGate::ObservePlacement => Ok(matches!(
+            receiver_claim_gate(confirmed, Some(placement())),
+            ReceiverClaimGate::Proceed
+        )),
+        ReceiverClaimGate::Proceed => Ok(true),
     }
 }

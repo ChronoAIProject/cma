@@ -12,7 +12,8 @@ use layer2_core::agent_ownership::WorkScope;
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
 use cma_sandbox_ops::worker::receiver_acquisition::{
-    read_refreshed_grant, reclaim_receiver, refresh_grant_placement, settle_displaced_receiver,
+    confirm_placed_receiver, read_refreshed_grant, reclaim_receiver, refresh_grant_placement,
+    settle_displaced_receiver,
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     bound_receiver_witness, receiver_candidate_parent, receiver_operation_admitted,
@@ -239,10 +240,10 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
             };
             *claim = persisted;
         }
-        if !matches!(
-            phases.confirm_claim(claim).await?,
-            Confirmed::Applied(()) | Confirmed::Replayed(())
-        ) || !placement_accepts(routing, candidate)
+        if !confirm_placed_receiver(phases.confirm_claim(claim), || {
+            placement_accepts(routing, candidate)
+        })
+        .await?
         {
             return Ok(None);
         }
@@ -469,10 +470,10 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 }
             }
         };
-        if !matches!(
-            phases.confirm_claim(claim).await?,
-            Confirmed::Applied(()) | Confirmed::Replayed(())
-        ) || !placement_accepts(routing, candidate)
+        if !confirm_placed_receiver(phases.confirm_claim(claim), || {
+            placement_accepts(routing, candidate)
+        })
+        .await?
         {
             return Ok(None);
         }

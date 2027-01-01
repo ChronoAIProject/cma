@@ -54,4 +54,11 @@ pub open spec fn refreshed_grant_readback_rule(
     &&& (route is Adopt <==> (same_custody && held))
     &&& (route is ConfirmOnly <==> (same_custody && !held))
 }
+
+pub open spec fn receiver_claim_gate_rule(confirmed: Confirmed<()>, placed: Option<bool>, route: ReceiverClaimGate) -> bool {
+    let live = confirmed is Applied || confirmed is Replayed;
+    &&& (route is Proceed <==> (live && placed == Some(true)))
+    &&& (route is ObservePlacement <==> (live && placed is None))
+    &&& (route is Refuse <==> (!live || placed == Some(false)))
+}
 }

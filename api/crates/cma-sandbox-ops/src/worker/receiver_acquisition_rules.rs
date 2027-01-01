@@ -114,3 +114,24 @@ pub fn refreshed_grant_readback(
         RefreshedGrantReadback::ConfirmOnly
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReceiverClaimGate {
+    Refuse,
+    ObservePlacement,
+    Proceed,
+}
+
+// Rule — Only an applied or replayed confirmation may read placement or proceed under a current assignment.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures receiver_claim_gate_rule(confirmed, placed, route)))]
+pub fn receiver_claim_gate(confirmed: Confirmed<()>, placed: Option<bool>) -> ReceiverClaimGate {
+    if reclaimed_receiver(confirmed).is_none() {
+        return ReceiverClaimGate::Refuse;
+    }
+    match placed {
+        None => ReceiverClaimGate::ObservePlacement,
+        Some(true) => ReceiverClaimGate::Proceed,
+        Some(false) => ReceiverClaimGate::Refuse,
+    }
+}
