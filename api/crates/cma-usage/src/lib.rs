@@ -220,7 +220,7 @@ pub mod nyxid_wire;
 #[cfg(feature = "reporting")]
 pub mod raw_allocation_event;
 #[cfg(feature = "reporting")]
-pub use store::{allocation_cold_range, allocation_rollup_source};
+pub use store::{allocation_cold_range, allocation_rollup_source, bucketed_allocation_range::BucketReadMetric};
 #[cfg(feature = "reporting")]
 pub mod metric_bindings;
 #[cfg(feature = "reporting")]

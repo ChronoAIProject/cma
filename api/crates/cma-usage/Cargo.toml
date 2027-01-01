@@ -5476,4 +5476,9 @@ items = [
     "allocation_bucket_read_rules::bucket_read_admission",
     "allocation_bucket_read_rules::bucket_read_slice",
     "allocation_rollup_source::AllocationLedgerSource::bucketed_allocation_range",
+    "BucketReadMetric",
+    "BucketReadMetric::Cache",
+    "BucketReadMetric::Delta",
+    "BucketReadMetric::Hit",
+    "BucketReadMetric::RawFallback",
 ]

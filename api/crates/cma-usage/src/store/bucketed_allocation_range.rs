@@ -13,7 +13,20 @@ use crate::{
     ALLOCATION_DB_DEADLINE,
 };
 use mongodb::ClientSession;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
+
+pub enum BucketReadMetric {
+    Cache {
+        members: usize,
+        seconds: u64,
+        docs: usize,
+        cache_us: u128,
+        elapsed: Duration,
+    },
+    Delta(u64),
+    Hit(u64),
+    RawFallback(u64),
+}
 
 impl AllocationLedgerSource<'_> {
     // formal: core — Use the proved bucket admission and select the original snapshot, retained and ledger reads in order. | allocation_bucket_read_rules::bucket_read_admission
@@ -24,7 +37,7 @@ impl AllocationLedgerSource<'_> {
         range: Range,
         enabled: bool,
         start_read: impl Fn(&'static str) -> Result<Timer>,
-        trace_cache_read: impl FnOnce(usize, u64, usize, u128),
+        record: impl Fn(BucketReadMetric),
     ) -> Result<Prepared> {
         bucket_read_admission(enabled)?;
         let _timer = start_read("allocation_rollups")?;
@@ -38,9 +51,13 @@ impl AllocationLedgerSource<'_> {
         ))
         .await?;
         let cache_us = started.elapsed().as_micros();
-        metrics::histogram!("cma_usage_allocation_bucket_read_seconds", "phase" => "cache")
-            .record(started.elapsed().as_secs_f64());
-        trace_cache_read(states.len(), range.seconds(), cached.len(), cache_us);
+        record(BucketReadMetric::Cache {
+            members: states.len(),
+            seconds: range.seconds(),
+            docs: cached.len(),
+            cache_us,
+            elapsed: started.elapsed(),
+        });
         // A newly admitted long-range cohort has no daily bucket records yet.
         // Daily fallbacks would probe the ledger for every slice, and a dense
         // day would put the entire cohort on one cursor. The cold-range reader
@@ -119,12 +136,10 @@ impl AllocationLedgerSource<'_> {
                         None => missing.push(state.clone()),
                     }
                 }
-                metrics::counter!("cma_usage_allocation_bucket_reads_total", "outcome" => "delta")
-                    .increment(delta_hits);
+                record(BucketReadMetric::Delta(delta_hits));
             }
-            metrics::counter!("cma_usage_allocation_bucket_reads_total", "outcome" => "hit")
-                .increment(cached_hits as u64);
-            metrics::counter!("cma_usage_allocation_bucket_reads_total", "outcome" => "raw_fallback").increment(missing.len() as u64);
+            record(BucketReadMetric::Hit(cached_hits as u64));
+            record(BucketReadMetric::RawFallback(missing.len() as u64));
             if bucket_followup_read(missing.len()) {
                 // Do not sum/subtract floating point hourly slices: that changes
                 // the original event order and can hide cross-hour corruption.
