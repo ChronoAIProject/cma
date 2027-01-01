@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy_spec.rs
++++ b/src/agent_sandbox/lifecycle_policy_spec.rs
+@@ -184,3 +184,3 @@
+ ) -> bool {
+-    result <==> !deleting && (resumed || (ready.is_some() && ready.unwrap()))
++    result <==> resumed || (ready.is_some() && ready.unwrap())
+ }

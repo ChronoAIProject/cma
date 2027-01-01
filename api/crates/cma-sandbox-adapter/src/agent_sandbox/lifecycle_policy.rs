@@ -242,3 +242,42 @@ pub fn sandbox_deployment_allowed(
 pub fn sandbox_handle_identity_allowed(name: bool, uid: bool) -> bool {
     name && uid
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_client_authority_rule(pools, capacity, configuration, scope, startup, result)))]
+pub fn sandbox_client_authority(
+    pools: bool, capacity: bool, configuration: bool, scope: bool, startup: bool,
+) -> bool {
+    pools && capacity && configuration && scope && startup
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_owned_metadata_rule(namespace, expected_namespace, owner, deployment, uid, version, result)))]
+pub fn sandbox_owned_metadata(
+    namespace: Option<&str>,
+    expected_namespace: &str,
+    owner: Option<&str>,
+    deployment: &str,
+    uid: Option<&str>,
+    version: Option<&str>,
+) -> bool {
+    namespace == Some(expected_namespace)
+        && owner == Some(deployment)
+        && matches!(uid, Some(uid) if !uid.is_empty())
+        && matches!(version, Some(version) if !version.is_empty())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_suspended_prefetch_rule(uid, expected, mode, owned, result)))]
+pub fn sandbox_suspended_prefetch(
+    uid: Option<&str>, expected: &str, mode: Option<&str>, owned: bool,
+) -> bool {
+    uid == Some(expected) && mode == Some("Suspended") && owned
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_inventory_count_rule(count, result)))]
+pub fn sandbox_inventory_count_allowed(count: usize) -> bool {
+    count <= 10_000
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_ready_for_binding_rule(deleting, resumed, ready, result)))]
+pub fn sandbox_ready_for_binding(deleting: bool, resumed: bool, ready: Option<bool>) -> bool {
+    !deleting && (resumed || ready == Some(true))
+}

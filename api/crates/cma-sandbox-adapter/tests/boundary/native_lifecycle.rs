@@ -1,6 +1,55 @@
 use cma_sandbox_adapter::lifecycle_policy::*;
 
 #[test]
+fn native_client_requires_the_original_provider_evidence() {
+    assert!(sandbox_client_authority(true, true, true, true, true));
+    for (pools, capacity, config, scope, startup) in [
+        (false, true, true, true, true),
+        (true, false, true, true, true),
+        (true, true, false, true, true),
+        (true, true, true, false, true),
+        (true, true, true, true, false),
+    ] {
+        assert!(!sandbox_client_authority(pools, capacity, config, scope, startup));
+    }
+    for (ns, owner, uid, version, expected) in [
+        (Some("ns"), Some("owner"), Some("uid"), Some("1"), true),
+        (None, Some("owner"), Some("uid"), Some("1"), false),
+        (Some("other"), Some("owner"), Some("uid"), Some("1"), false),
+        (Some("ns"), None, Some("uid"), Some("1"), false),
+        (Some("ns"), Some("other"), Some("uid"), Some("1"), false),
+        (Some("ns"), Some("owner"), None, Some("1"), false),
+        (Some("ns"), Some("owner"), Some(""), Some("1"), false),
+        (Some("ns"), Some("owner"), Some("uid"), None, false),
+        (Some("ns"), Some("owner"), Some("uid"), Some(""), false),
+    ] {
+        assert_eq!(sandbox_owned_metadata(ns, "ns", owner, "owner", uid, version), expected);
+    }
+    for (uid, mode, owned, expected) in [
+        (Some("uid"), Some("Suspended"), true, true),
+        (Some("other"), Some("Suspended"), true, false),
+        (None, Some("Suspended"), true, false),
+        (Some("uid"), None, true, false),
+        (Some("uid"), Some("Running"), true, false),
+        (Some("uid"), Some("Suspended"), false, false),
+    ] {
+        assert_eq!(sandbox_suspended_prefetch(uid, "uid", mode, owned), expected);
+    }
+    assert!(sandbox_inventory_count_allowed(10_000));
+    assert!(!sandbox_inventory_count_allowed(10_001));
+    for (deleting, resumed, ready, expected) in [
+        (false, true, None, true),
+        (false, false, Some(true), true),
+        (false, false, Some(false), false),
+        (false, false, None, false),
+        (true, true, None, false),
+        (true, false, Some(true), false),
+    ] {
+        assert_eq!(sandbox_ready_for_binding(deleting, resumed, ready), expected);
+    }
+}
+
+#[test]
 fn native_request_policy_keeps_original_authority_and_limits() {
     assert!(allocation_sandbox_key_matches(Some("original"), "original"));
     for key in [Some("replacement"), Some(""), None] {

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy.rs
++++ b/src/agent_sandbox/lifecycle_policy.rs
+@@ -276,3 +276,3 @@
+ pub fn sandbox_inventory_count_allowed(count: usize) -> bool {
+-    count <= 10_000
++    count < 10_000
+ }

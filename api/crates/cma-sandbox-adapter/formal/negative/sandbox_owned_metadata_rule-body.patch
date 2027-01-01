@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/lifecycle_policy.rs
++++ b/src/agent_sandbox/lifecycle_policy.rs
+@@ -264,3 +264,2 @@
+         && matches!(uid, Some(uid) if !uid.is_empty())
+-        && matches!(version, Some(version) if !version.is_empty())
+ }

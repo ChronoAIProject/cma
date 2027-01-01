@@ -192,3 +192,173 @@ async fn kubernetes_inventory_filters_ownership_and_replaced_uid_never_deletes()
     assert!(requests[0].contains("labelSelector=cma%2Fcontrol-plane%3Dcma-test"));
     assert!(requests.iter().all(|r| r.starts_with("GET ")));
 }
+
+fn local_client() -> AgentSandboxClient {
+    let target = kube::Config::new("http://127.0.0.1:1".parse().unwrap());
+    AgentSandboxClient::new(kube::Client::try_from(target).unwrap(), config(), "fixture").unwrap()
+}
+
+#[test]
+fn native_client_construction_preserves_capacity_refusal_and_scope() {
+    let client = local_client();
+    assert!(client.shares_runtime_authority(&client.clone()));
+    let mut other = client.clone();
+    other.pools = std::sync::Arc::new((*client.pools).clone());
+    assert!(!client.shares_runtime_authority(&other));
+    let mut other = client.clone();
+    other.runtime_capacity = local_client().runtime_capacity();
+    assert!(!client.shares_runtime_authority(&other));
+    let mut other = client.clone();
+    other.config.native_claim_guard_enabled = true;
+    assert!(!client.shares_runtime_authority(&other));
+    let mut other = client.clone();
+    other.native_home_scope = client.legacy_home_scope.clone();
+    assert!(!client.shares_runtime_authority(&other));
+    assert!(!client.clone().with_zero_list_mode(true).shares_runtime_authority(&client));
+    assert!(!client.zero_list_enabled());
+    let invalid = RuntimeCapacityConfig { stream_limit: 0, ..Default::default() };
+    let expected = invalid.clone().validate().unwrap_err();
+    let mut invalid_config = config();
+    invalid_config.namespace.clear();
+    assert!(matches!(
+        AgentSandboxClient::new_with_capacity(client.client.clone(), invalid_config, "fixture", invalid),
+        Err(AdapterError::Rejected(detail)) if detail == expected
+    ));
+    let mut enabled = config();
+    enabled.native_resume_placement_enabled = true;
+    let scoped = AgentSandboxClient::new_with_authority(
+        client.client.clone(), enabled, "fixture", client.runtime_capacity(),
+    ).unwrap();
+    assert!(scoped.resume_attachments.is_some());
+    assert!(client.resume_attachments.is_none());
+    assert_eq!(scoped.native_home_scope, client.native_home_scope);
+    assert!(std::sync::Arc::ptr_eq(&scoped.runtime_capacity, &client.runtime_capacity));
+}
+
+fn owned_member() -> DynamicObject {
+    serde_json::from_value(json!({
+        "apiVersion": "agents.x-k8s.io/v1beta1",
+        "kind": "Sandbox",
+        "metadata": {
+            "name": "member", "namespace": "cma-test", "uid": "uid",
+            "resourceVersion": "42", "labels": {OWNER_LABEL: "cma-test"}
+        },
+        "spec": {"operatingMode": "Suspended"}
+    })).unwrap()
+}
+
+#[tokio::test]
+async fn native_prefetch_rechecks_uid_and_refuses_foreign_ownership() {
+    let client = local_client();
+    let runtime = RuntimeHandle("agent-sandbox:member:uid".into());
+    let member = owned_member();
+    assert!(client.suspended_initial("uid", Some(member.clone())).is_some());
+    assert!(client.suspended_initial("other", Some(member.clone())).is_none());
+    let mut running = member.clone();
+    running.data["spec"]["operatingMode"] = json!("Running");
+    assert!(client.suspended_initial("uid", Some(running)).is_none());
+    assert!(client.resolve_actual(&runtime, Some(member.clone()), "missing").await.is_ok());
+
+    for field in ["namespace", "uid", "resourceVersion", "labels"] {
+        let mut invalid = serde_json::to_value(&member).unwrap();
+        invalid["metadata"].as_object_mut().unwrap().remove(field);
+        let invalid: DynamicObject = serde_json::from_value(invalid).unwrap();
+        assert!(client.owned(&invalid).is_err());
+        assert!(client.suspended_initial("uid", Some(invalid.clone())).is_none());
+        if field != "uid" {
+            assert!(matches!(
+                client.resolve_actual(&runtime, Some(invalid), "missing").await,
+                Err(AdapterError::Rejected(detail)) if detail == "Sandbox is not owned by this CMA deployment"
+            ));
+        }
+    }
+    let mut replacement = member.clone();
+    replacement.metadata.uid = Some("other".into());
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observed = calls.clone();
+    let service = tower::service_fn(move |request: http::Request<kube::client::Body>| {
+        assert!(request.uri().path().ends_with("/sandboxes/member"));
+        observed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let body = serde_json::to_vec(&member).unwrap();
+        async move { Ok::<_, std::convert::Infallible>(
+            http::Response::new(kube::client::Body::from(body))
+        ) }
+    });
+    let client = AgentSandboxClient::new(kube::Client::new(service, "cma-test"), config(), "fixture").unwrap();
+    let actual = client.resolve_actual(&runtime, Some(replacement), "missing").await.unwrap();
+    assert_eq!(actual.metadata.uid.as_deref(), Some("uid"));
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+}
+
+#[test]
+fn native_binding_checks_readiness_before_the_pod() {
+    let client = local_client();
+    let mut member = owned_member();
+    assert!(matches!(
+        client.pod_binding_from_opt(&member, None),
+        Err(AdapterError::Unavailable(detail)) if detail == "Sandbox is not ready"
+    ));
+    member.data["spec"]["operatingMode"] = json!("Running");
+    member.data["status"]["conditions"] = json!([{"type":"Ready","status":"True","observedGeneration":1}]);
+    member.metadata.generation = Some(1);
+    assert!(matches!(
+        client.pod_binding_from_opt(&member, None),
+        Err(AdapterError::Unavailable(detail)) if detail == "Sandbox has no owned Pod"
+    ));
+    assert!(matches!(
+        client.owned_pod_from_opt(&member, Some(Pod::default())),
+        Err(AdapterError::Unavailable(detail)) if detail == "Sandbox has no owned Pod"
+    ));
+    member.metadata.uid = None;
+    assert!(matches!(
+        client.owned_pod_from_opt(&member, None),
+        Err(AdapterError::Rejected(detail)) if detail == "Sandbox has no UID"
+    ));
+}
+
+#[tokio::test]
+async fn native_inventory_preserves_cursor_and_owned_row_refusals() {
+    let client = local_client().with_zero_list_mode(true);
+    assert!(matches!(
+        client.inventory().await,
+        Err(AdapterError::Unavailable(detail)) if detail == "Sandbox fleet LIST is disabled under Warm Pool v2 zero-LIST mode"
+    ));
+    for (cursor, valid, expected) in [
+        ("", true, None),
+        ("same", true, Some("Sandbox inventory did not advance")),
+        ("", false, Some("Sandbox is not owned by this CMA deployment")),
+    ] {
+        let mut item = owned_member();
+        if !valid {
+            item.metadata.resource_version = Some(String::new());
+        }
+        let page = json!({
+            "apiVersion":"agents.x-k8s.io/v1beta1", "kind":"SandboxList",
+            "metadata":{"resourceVersion":"42","continue":cursor}, "items":[item]
+        });
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let observed = calls.clone();
+        let service = tower::service_fn(move |request: http::Request<kube::client::Body>| {
+            let index = observed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            assert!(index < 2);
+            if index == 1 {
+                assert!(request.uri().query().unwrap().contains("continue=same"));
+            }
+            let body = serde_json::to_vec(&page).unwrap();
+            async move { Ok::<_, std::convert::Infallible>(
+                http::Response::new(kube::client::Body::from(body))
+            ) }
+        });
+        let client = AgentSandboxClient::new(kube::Client::new(service, "cma-test"), config(), "fixture").unwrap();
+        let result = client.inventory().await;
+        match expected {
+            None => assert_eq!(result.unwrap().len(), 1),
+            Some(expected) => match result {
+                Err(AdapterError::Unavailable(detail)) if valid => assert_eq!(detail, expected),
+                Err(AdapterError::Rejected(detail)) if !valid => assert_eq!(detail, expected),
+                _ => panic!("unexpected inventory result"),
+            },
+        }
+        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), if cursor.is_empty() { 1 } else { 2 });
+    }
+}

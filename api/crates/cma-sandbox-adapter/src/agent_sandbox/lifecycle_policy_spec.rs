@@ -152,4 +152,37 @@ pub open spec fn sandbox_handle_identity_rule(name: bool, uid: bool, result: boo
     result <==> name && uid
 }
 
+pub open spec fn sandbox_client_authority_rule(
+    pools: bool, capacity: bool, configuration: bool, scope: bool, startup: bool, result: bool,
+) -> bool {
+    result <==> pools && capacity && configuration && scope && startup
+}
+
+pub open spec fn sandbox_owned_metadata_rule(
+    namespace: Option<&str>, expected_namespace: &str, owner: Option<&str>,
+    deployment: &str, uid: Option<&str>, version: Option<&str>, result: bool,
+) -> bool {
+    result <==> namespace.is_some() && namespace.unwrap()@ == expected_namespace@
+        && owner.is_some() && owner.unwrap()@ == deployment@
+        && uid.is_some() && uid.unwrap()@.len() > 0
+        && version.is_some() && version.unwrap()@.len() > 0
+}
+
+pub open spec fn sandbox_suspended_prefetch_rule(
+    uid: Option<&str>, expected: &str, mode: Option<&str>, owned: bool, result: bool,
+) -> bool {
+    result <==> uid.is_some() && uid.unwrap()@ == expected@
+        && mode.is_some() && mode.unwrap()@ == "Suspended"@ && owned
+}
+
+pub open spec fn sandbox_inventory_count_rule(count: usize, result: bool) -> bool {
+    result <==> count <= 10_000
+}
+
+pub open spec fn sandbox_ready_for_binding_rule(
+    deleting: bool, resumed: bool, ready: Option<bool>, result: bool,
+) -> bool {
+    result <==> !deleting && (resumed || (ready.is_some() && ready.unwrap()))
+}
+
 }

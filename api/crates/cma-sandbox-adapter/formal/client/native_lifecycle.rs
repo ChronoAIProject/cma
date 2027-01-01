@@ -3,6 +3,51 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn client_authority_requires_the_original_instances_and_values() {
+    let exact = sandbox_client_authority(true, true, true, true, true);
+    let pools = sandbox_client_authority(false, true, true, true, true);
+    let capacity = sandbox_client_authority(true, false, true, true, true);
+    let config = sandbox_client_authority(true, true, false, true, true);
+    let scope = sandbox_client_authority(true, true, true, false, true);
+    let startup = sandbox_client_authority(true, true, true, true, false);
+    assert(exact && !pools && !capacity && !config && !scope && !startup); // checks sandbox_client_authority_rule with native_lifecycle::client_authority_requires_the_original_instances_and_values in native_lifecycle::native_client_requires_the_original_provider_evidence
+}
+
+pub fn owned_sandbox_needs_both_exact_labels_and_nonempty_evidence() {
+    proof { reveal_strlit("a"); reveal_strlit("b"); reveal_strlit(""); }
+    let exact = sandbox_owned_metadata(Some("a"), "a", Some("a"), "a", Some("a"), Some("b"));
+    let namespace = sandbox_owned_metadata(Some("b"), "a", Some("a"), "a", Some("a"), Some("b"));
+    let owner = sandbox_owned_metadata(Some("a"), "a", Some("b"), "a", Some("a"), Some("b"));
+    let uid = sandbox_owned_metadata(Some("a"), "a", Some("a"), "a", Some(""), Some("b"));
+    let version = sandbox_owned_metadata(Some("a"), "a", Some("a"), "a", Some("a"), Some(""));
+    let missing = sandbox_owned_metadata(Some("a"), "a", Some("a"), "a", Some("a"), None);
+    assert(exact && !namespace && !owner && !uid && !version && !missing); // checks sandbox_owned_metadata_rule with native_lifecycle::owned_sandbox_needs_both_exact_labels_and_nonempty_evidence in native_lifecycle::native_client_requires_the_original_provider_evidence
+}
+
+pub fn suspended_prefetch_requires_a_current_owned_suspended_member() {
+    proof { reveal_strlit("a"); reveal_strlit("b"); reveal_strlit("Suspended"); reveal_strlit("Running"); }
+    let exact = sandbox_suspended_prefetch(Some("a"), "a", Some("Suspended"), true);
+    let changed = sandbox_suspended_prefetch(Some("b"), "a", Some("Suspended"), true);
+    let running = sandbox_suspended_prefetch(Some("a"), "a", Some("Running"), true);
+    let foreign = sandbox_suspended_prefetch(Some("a"), "a", Some("Suspended"), false);
+    assert(exact && !changed && !running && !foreign); // checks sandbox_suspended_prefetch_rule with native_lifecycle::suspended_prefetch_requires_a_current_owned_suspended_member in native_lifecycle::native_client_requires_the_original_provider_evidence
+}
+
+pub fn inventory_keeps_the_inclusive_original_count_bound() {
+    let at = sandbox_inventory_count_allowed(10_000);
+    let over = sandbox_inventory_count_allowed(10_001);
+    assert(at && !over); // checks sandbox_inventory_count_rule with native_lifecycle::inventory_keeps_the_inclusive_original_count_bound in native_lifecycle::native_client_requires_the_original_provider_evidence
+}
+
+pub fn binding_needs_readiness_or_a_live_resumed_member() {
+    let resumed = sandbox_ready_for_binding(false, true, None);
+    let ready = sandbox_ready_for_binding(false, false, Some(true));
+    let pending = sandbox_ready_for_binding(false, false, Some(false));
+    let unknown = sandbox_ready_for_binding(false, false, None);
+    let deleting = sandbox_ready_for_binding(true, true, None);
+    assert(resumed && ready && !pending && !unknown && !deleting); // checks sandbox_ready_for_binding_rule with native_lifecycle::binding_needs_readiness_or_a_live_resumed_member in native_lifecycle::native_client_requires_the_original_provider_evidence
+}
+
 pub fn allocation_key_requires_the_original_nonempty_sandbox() {
     proof { reveal_strlit("one"); reveal_strlit("two"); reveal_strlit(""); }
     let exact = allocation_sandbox_key_matches(Some("one"), "one");

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy_spec.rs
++++ b/src/agent_sandbox/lifecycle_policy_spec.rs
+@@ -174,3 +174,3 @@
+     result <==> uid.is_some() && uid.unwrap()@ == expected@
+-        && mode.is_some() && mode.unwrap()@ == "Suspended"@ && owned
++        && owned
+ }
