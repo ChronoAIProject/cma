@@ -12,6 +12,7 @@ use tokio::sync::mpsc;
 pub(super) struct Files {
     pub kind: String,
     pub entries: Mutex<BTreeMap<String, Option<Vec<u8>>>>,
+    pub scripted_listing: Option<Vec<AgentFileEntry>>,
     pub browser_reply: Mutex<BrowserObservation>,
     pub browser_calls: std::sync::atomic::AtomicUsize,
     pub browser_barrier: Mutex<Option<std::sync::Arc<tokio::sync::Barrier>>>,
@@ -23,6 +24,7 @@ impl Files {
     pub fn new(kind: &str) -> Self {
         Self {
             kind: kind.into(),
+            scripted_listing: None,
             browser_reply: Mutex::new(BrowserObservation::idle(BrowserState::NotEnabled)),
             browser_calls: Default::default(),
             browser_barrier: Mutex::new(None),
@@ -106,6 +108,12 @@ impl SandboxAdapter for Files {
             &request.path,
             request.owner_access,
         )?;
+        if let Some(entries) = &self.scripted_listing {
+            return Ok(AgentFileListReceipt {
+                path: request.path.clone(),
+                entries: entries.clone(),
+            });
+        }
         let files = self.entries.lock().unwrap();
         if !request.path.is_empty() && files.get(&request.path) != Some(&None) {
             return Err(missing());

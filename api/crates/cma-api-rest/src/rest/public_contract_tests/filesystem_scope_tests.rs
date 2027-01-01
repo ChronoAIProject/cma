@@ -239,3 +239,52 @@ async fn public_files_scope_uploads_to_the_authorized_agent_for_owner_reader_and
         assert_eq!(status, StatusCode::BAD_REQUEST);
     }
 }
+
+#[tokio::test]
+async fn public_list_filters_the_full_receipt_and_preserves_duplicate_entries() {
+    use layer3_adapter::{AgentFileEntry, AgentFileKind};
+
+    let entry = |path: &str, name: &str, size_bytes| AgentFileEntry {
+        path: path.into(),
+        name: name.into(),
+        kind: AgentFileKind::File,
+        size_bytes,
+        sha256: None,
+        hidden: false,
+    };
+    let repeated = entry("cma/second.txt", "second.txt", 4);
+    let mut runtime = super::runtime::Files::new("owner");
+    runtime.scripted_listing = Some(vec![
+        entry("cma/.cma/private", "private", 1),
+        repeated.clone(),
+        entry("attachments/agt_other/private", "private", 2),
+        repeated,
+        entry(&format!("cma/{}", "x".repeat(256)), "long-name", 3),
+        entry("cma/first.txt", "first.txt", 7),
+    ]);
+    let fixture = super::scenario_with_runtime("filesystem_owner", Arc::new(runtime))
+        .await
+        .unwrap();
+
+    let (status, bytes) = request(
+        &fixture.router,
+        Method::GET,
+        "/api/v1/agents/agt_shared_read/files/tree?path=cma",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let listing: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        listing,
+        json!({
+            "path": "cma",
+            "entries": [
+                {"path": "cma/second.txt", "name": "second.txt", "kind": "file", "size_bytes": 4, "hidden": false},
+                {"path": "cma/second.txt", "name": "second.txt", "kind": "file", "size_bytes": 4, "hidden": false},
+                {"path": "cma/first.txt", "name": "first.txt", "kind": "file", "size_bytes": 7, "hidden": false},
+            ]
+        }),
+    );
+}
