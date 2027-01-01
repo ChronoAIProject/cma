@@ -36,7 +36,7 @@ struct Authority {
 
 #[async_trait::async_trait]
 impl AdminAuthority for Authority {
-    // formal: core — Supply the authoritative same-session Account fence result. | cma_notifications::service::notification_write_admission
+    // formal: blocked — Fence the supplied subject with Account erasure and return its standing. | MongoDB transaction | Use the original subject and session and map the Account result without altering driver errors. | composition::notifications::routes::tests::authority_keeps_the_original_subject_and_snapshot
     async fn fence(
         &self,
         subject: &SubjectId,
@@ -47,7 +47,7 @@ impl AdminAuthority for Authority {
             .map(standing)
     }
 
-    // formal: core — Count the exact audience plan with the retained directory and caller session. | cma_notifications::service::plan_admin_preview
+    // formal: blocked — Count the original audience plan in the caller’s session. | MongoDB directory call | Forward the complete direct subject or broadcast cutoff and the original session. | composition::notifications::routes::tests::authority_keeps_the_original_subject_and_snapshot
     async fn count(
         &self,
         audience: Audience<'_>,
@@ -58,7 +58,7 @@ impl AdminAuthority for Authority {
             .await
     }
 
-    // formal: core — Supply the directory's retained registration to the notification visibility rule. | cma_notifications::rules::visible
+    // formal: blocked — Supply the exact subject’s retained registration. | MongoDB directory call | Forward the original subject and session, preserving a missing row or a driver error. | composition::notifications::routes::tests::authority_keeps_the_original_subject_and_snapshot
     async fn registration(
         &self,
         subject: &SubjectId,
@@ -72,7 +72,7 @@ impl AdminAuthority for Authority {
 
 #[async_trait::async_trait]
 impl InboxAuthority for Authority {
-    // formal: core — Supply the matching authoritative standing from the inbox snapshot. | cma_notifications::service::notification_write_admission
+    // formal: blocked — Read the supplied subject’s Account standing in the inbox snapshot. | MongoDB transaction | Pass the original subject and session and map the Account result without acquiring a new fence. | composition::notifications::routes::tests::authority_keeps_the_original_subject_and_snapshot
     async fn standing(
         &self,
         subject: &SubjectId,
@@ -124,7 +124,7 @@ async fn attach_credential(mut request: Request, next: Next) -> Response {
     next.run(request).await
 }
 
-// formal: core — Mount both route groups under the single startup flag. | crate::config::features::FeatureFlags::from_lookup
+// formal: blocked — Mount both notification route groups when the supplied switch is enabled. | Axum router and middleware | Leave the router empty when off and mount the authenticated inbox and admin paths when on. | composition::notifications::routes::tests::one_switch_mounts_the_inbox_and_admin_routes
 pub(in crate::composition) fn router(
     enabled: bool,
     database: &Database,
@@ -158,6 +158,127 @@ mod tests {
         http::{Method, Request, StatusCode},
     };
     use tower::ServiceExt;
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+    async fn authority_keeps_the_original_subject_and_snapshot() {
+        use crate::store::account_deletions::MongoAccountDeletionStore;
+        use layer2_core::{account_deletion::subject_hash, PublicIdentity, UserDirectoryStore};
+        use mongodb::bson::{doc, DateTime, Document};
+
+        let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+        let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+        let database = client.database(&format!(
+            "notice_authority_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        MongoAccountDeletionStore::open(&database).await.unwrap();
+        let directory = Arc::new(MongoUserDirectoryStore::handles(&database));
+        let recipient = SubjectId::new("recipient");
+        let other = SubjectId::new("other");
+        directory
+            .observe(&PublicIdentity {
+                subject: recipient.clone(),
+                display_name: None,
+                avatar_url: None,
+            })
+            .await
+            .unwrap();
+        let first_seen = directory
+            .user(&recipient)
+            .await
+            .unwrap()
+            .unwrap()
+            .first_seen_at;
+        let first_second = DateTime::parse_rfc3339_str(first_seen)
+            .unwrap()
+            .timestamp_millis()
+            .div_euclid(1000);
+        let authority = Authority {
+            database: database.clone(),
+            directory,
+            model: None,
+        };
+        let admissions = database.collection::<Document>("sandbox_admissions");
+        let mut session = client.start_session().await.unwrap();
+        session.start_transaction().await.unwrap();
+
+        assert_eq!(
+            authority
+                .count(Audience::Direct(recipient.as_str()), &mut session)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            authority
+                .count(Audience::Direct(other.as_str()), &mut session)
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            authority
+                .count(Audience::Broadcast(first_second - 1), &mut session)
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            authority
+                .count(Audience::Broadcast(first_second), &mut session)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            authority
+                .registration(&recipient, &mut session)
+                .await
+                .unwrap(),
+            Some((recipient.as_str().to_owned(), first_second))
+        );
+        assert_eq!(
+            authority.registration(&other, &mut session).await.unwrap(),
+            None
+        );
+
+        database
+            .collection::<Document>(account_deletions::RECORDS)
+            .insert_one(doc! { "subject_hash": subject_hash(&recipient), "status": "pending" })
+            .session(&mut session)
+            .await
+            .unwrap();
+        assert_eq!(
+            authority.standing(&recipient, &mut session).await.unwrap(),
+            RecipientStanding::Erasing
+        );
+        assert_eq!(
+            authority.standing(&other, &mut session).await.unwrap(),
+            RecipientStanding::Clear
+        );
+        assert_eq!(
+            admissions
+                .count_documents(doc! {})
+                .session(&mut session)
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            authority.fence(&recipient, &mut session).await.unwrap(),
+            RecipientStanding::Erasing
+        );
+        assert!(admissions
+            .find_one(doc! { "_id": recipient.as_str() })
+            .session(&mut session)
+            .await
+            .unwrap()
+            .is_some());
+        session.abort_transaction().await.unwrap();
+        assert_eq!(admissions.count_documents(doc! {}).await.unwrap(), 0);
+        database.drop().await.unwrap();
+    }
 
     #[tokio::test]
     async fn one_switch_mounts_the_inbox_and_admin_routes() {

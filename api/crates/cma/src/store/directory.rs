@@ -351,7 +351,7 @@ mod tests {
 mod mongo_tests;
 
 impl MongoUserDirectoryStore {
-    // formal: core — Apply the exact direct or cutoff audience to retained directory registrations. | cma_notifications::rules::audience_includes
+    // formal: blocked — Count direct or broadcast recipients from the supplied directory snapshot. | MongoDB count expression and session | Match the exact direct ID or registrations strictly before the second after the requested cutoff. | store::directory::mongo_tests::notification_directory_uses_the_exact_audience_cutoff_and_registration
     pub(crate) async fn count_notification_audience(
         &self,
         audience: cma_notifications::rules::Audience<'_>,
@@ -371,7 +371,7 @@ impl MongoUserDirectoryStore {
         self.users.count_documents(filter).session(session).await
     }
 
-    // formal: core — Read the exact subject's first observation from the supplied snapshot. | cma_notifications::rules::audience_includes
+    // formal: blocked — Read the exact subject's first observation from the supplied snapshot. | MongoDB session and BSON date parse | Return the stored subject and first timestamp in seconds, or no registration when the row is absent. | store::directory::mongo_tests::notification_directory_uses_the_exact_audience_cutoff_and_registration
     pub(crate) async fn notification_registration(
         &self,
         subject: &SubjectId,
