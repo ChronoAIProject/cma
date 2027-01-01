@@ -1,0 +1,7 @@
+--- a/src/metrics_policy_spec.rs
++++ b/src/metrics_policy_spec.rs
+@@ -16,3 +16,3 @@
+     &&& (status is Draining && eligible_at is Some && age > i64::MAX as int
+-        ==> result == i64::MAX)
++        ==> result <= i64::MAX)
+ }

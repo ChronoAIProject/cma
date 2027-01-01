@@ -96,6 +96,8 @@ use cma_types::OutboxStatus;
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
+use cma_pools::metrics_policy::{draining_age_ms, observed_ready_replicas};
+
 verus! {
 
 pub fn check_pool_admin_receipt_expiry(now: i64) {
@@ -320,6 +322,25 @@ pub fn check_predecessor_pool_claim_lease(identity: PoolClaimLeaseIdentity<'_>) 
     let settled = plan_predecessor_claim_lease(PredecessorGuard::Settled, identity);
     let ended = plan_predecessor_claim_lease(PredecessorGuard::Ended, identity);
     assert((open matches PredecessorClaimLeaseLookup::Exact(plan) && plan.fence == 1 && plan.identity == identity) && (settled matches PredecessorClaimLeaseLookup::ClaimKey(key) && key == identity.claim_key) && ended is Skip); // checks predecessor_claim_lease_rule as predecessor-pool-claim-lease with check_predecessor_pool_claim_lease in claim_lease::predecessor_lookup_keeps_the_original_owner_and_fence
+}
+
+pub fn check_observed_ready_replicas(ready: u32) {
+    let missing = observed_ready_replicas(None);
+    let present = observed_ready_replicas(Some(ready));
+    assert(missing == 0 && present == ready); // checks observed_ready_replicas_rule as pool-gauge-ready-replicas with check_observed_ready_replicas in metrics::tests::target_gauges_keep_their_values_and_labels
+}
+
+pub fn check_draining_age_ms(at: i64, now: i64) {
+    let elapsed = draining_age_ms(WarmPoolStatus::Draining, Some(200), 1_450);
+    let future = draining_age_ms(WarmPoolStatus::Draining, Some(200), 199);
+    let absent = draining_age_ms(WarmPoolStatus::Draining, None, 1_450);
+    let active = draining_age_ms(WarmPoolStatus::Active, Some(200), 1_450);
+    let overflow = draining_age_ms(WarmPoolStatus::Draining, Some(i64::MIN), i64::MAX);
+    assert(elapsed == 1_250 && future == 0 && absent == 0 && active == 0 && overflow == i64::MAX); // checks draining_age_ms_rule as pool-gauge-draining-age with check_draining_age_ms in metrics::tests::target_gauges_keep_their_values_and_labels
+    let age = draining_age_ms(WarmPoolStatus::Draining, Some(at), now);
+    assert(age >= 0);
+    assert(now <= at ==> age == 0);
+    assert(0 < now as int - at as int <= i64::MAX as int ==> age as int == now as int - at as int);
 }
 
 pub fn check_native_pool_read_statuses() {

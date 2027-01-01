@@ -9,7 +9,17 @@ pub(crate) mod bridge;
 pub(crate) mod cold;
 pub(crate) mod commit_events;
 pub(crate) mod failpoints;
-pub(crate) mod metrics;
+pub(crate) mod metrics {
+    pub(crate) use cma_pools::{
+        metrics::{
+            candidate_timeout, configure_txn_buckets, controller_step, initialize, prepared_pass,
+            prepared_read, record_target, timed_txn,
+        },
+        PreparedPassCause,
+    };
+    #[cfg(test)]
+    pub(crate) use cma_pools::metrics::{txn, LANE_RELEASE_STEPS, POOL_TARGET_STEPS};
+}
 pub(crate) mod ports;
 #[cfg(feature = "qualification-hooks")]
 pub(crate) mod qual_ctl;

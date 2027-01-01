@@ -150,7 +150,11 @@ impl PoolTargetReconciler {
             provider_op_fence = ?observation.and_then(|observed| observed.op_fence),
             "evaluating warm pool v2 target"
         );
-        metrics::record_target(record, observation, now_ms);
+        metrics::record_target(
+            &record.target,
+            observation.map(|observed| observed.ready_replicas),
+            now_ms,
+        );
         let step = match pool_reconcile_stage(record.target.mode, record.target.status) {
             PoolReconcileStage::DrainLegacy => {
                 return self.drain_legacy(record, lanes, now_ms).await;

@@ -15,6 +15,8 @@ mod lease_fence;
 mod native_read_policy;
 pub use native_read_policy::{non_retired_pool_statuses, target_scan_should_yield};
 pub mod legacy_drain;
+pub mod metrics;
+pub mod metrics_policy;
 pub mod member_custody;
 pub mod mutation_permit_bridge;
 pub mod operator_write;
