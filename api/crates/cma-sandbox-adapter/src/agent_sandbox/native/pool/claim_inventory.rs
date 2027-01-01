@@ -4,8 +4,9 @@ use super::{
     claims, model, rejected, unavailable, AgentSandboxConfig, AgentSandboxPools, NativePoolClaim,
     NativePoolClaimRequest, Result,
 };
-use crate::{AdapterError, InventoryCursor};
-use cma_sandbox_adapter::{
+use cma_sandbox_contract::error::AdapterError;
+use crate::InventoryCursor;
+use crate::{
     claim_inventory_policy::InventoryPageError,
     native_claim_inventory::{self, ClaimInventory, ClaimInventoryError},
 };

@@ -1,7 +1,7 @@
 //! Native home backup snapshots. This path is independent from legacy home snapshots.
 
 use super::{rejected, AgentSandboxPools, Result};
-use cma_sandbox_adapter::{
+use crate::{
     native_home_snapshot_policy::snapshot_namespace_matches,
     native_home_snapshot_validation::SnapshotNameInput,
     native_home_snapshots::{
@@ -15,7 +15,7 @@ use kube::ResourceExt;
 use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
-use cma_sandbox_adapter::native_home_snapshot_validation::{
+use crate::native_home_snapshot_validation::{
     BACKUP_ID_LABEL, BACKUP_OF_LABEL, REQUEST_ANNOTATION,
 };
 
@@ -184,7 +184,7 @@ impl AgentSandboxPools {
     }
 }
 
-#[path = "native_home_snapshot_validation_caller.rs"]
+#[path = "native_home_snapshot_validation.rs"]
 mod validation;
 use validation::*;
 

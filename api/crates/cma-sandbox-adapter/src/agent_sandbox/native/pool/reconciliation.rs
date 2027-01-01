@@ -1,6 +1,6 @@
 //! Recover late effects after a worker loses its database lease. Claims and
 //! retained PVCs carry durable original authority before orphan cleanup starts.
-use cma_sandbox_adapter::{
+use crate::{
     native_reconciliation::{read_legacy_origin, retain_reclaimed_claim},
     reconciliation_policy::{reconcile_claim_identity, reconcile_retained_identity},
 };

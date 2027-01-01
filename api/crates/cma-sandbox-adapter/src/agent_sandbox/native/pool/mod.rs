@@ -7,30 +7,19 @@ use crate::{
 mod claim_guard;
 #[cfg(test)]
 mod claim_guard_tests;
-#[path = "claims_caller.rs"]
 mod claims;
-#[path = "cleanup_caller.rs"]
 mod cleanup;
-#[path = "cleanup_inventory_caller.rs"]
 pub(super) mod cleanup_inventory;
-#[path = "cleanup_pod_metadata_caller.rs"]
 mod cleanup_pod_metadata;
 mod control;
-#[path = "create_rollback_caller.rs"]
 mod create_rollback;
 mod discovery;
-#[path = "home_caller.rs"]
 mod home;
 mod home_origin;
-#[path = "native_home_caller.rs"]
 mod native_home;
-#[path = "native_home_recovery_caller.rs"]
 mod native_home_recovery;
-#[path = "native_home_snapshots_caller.rs"]
 mod native_home_snapshots;
-#[path = "native_home_store_caller.rs"]
 mod native_home_store;
-#[path = "native_proof_caller.rs"]
 mod native_proof;
 pub use native_home_snapshots::{
     NativeHomeSnapshotObservation, NativeHomeSnapshotRequest, NativeHomeSnapshotSource,
@@ -44,16 +33,13 @@ mod reflector_cache;
 mod reflector_watch;
 mod static_netpol;
 pub use crate::native_pool_pod_policy::NativeFsGroupChangePolicy;
-#[path = "reconciliation_caller.rs"]
 mod reconciliation;
-#[path = "recovery_caller.rs"]
 mod recovery;
 #[path = "runtime_caller.rs"]
 mod runtime;
 pub(super) use runtime::is_resumed_native_vct_generation;
 #[path = "runtime_upgrade_caller.rs"]
 pub(crate) mod runtime_upgrade;
-#[path = "sandbox_census_caller.rs"]
 mod sandbox_census;
 #[path = "v2_claim_caller.rs"]
 mod v2_claim;
@@ -482,9 +468,7 @@ mod selection_read_tests;
 #[cfg(test)]
 mod inventory_resilience_tests;
 
-#[path = "claim_inventory_caller.rs"]
 mod claim_inventory;
-#[path = "home_inventory_caller.rs"]
 mod home_inventory;
 
 #[cfg(test)]

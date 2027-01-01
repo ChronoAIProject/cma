@@ -1,6 +1,6 @@
 //! Layer 3 ports for native VCT recovery and re-observation.
 
-use cma_sandbox_adapter::{
+use crate::{
     native_vct_recovery::{self, NativeRecoveryError},
     native_vct_recovery_policy::MemberSpecError,
 };
@@ -9,7 +9,8 @@ use super::{
     api_error, model, recovery::claim_fields, rejected, AgentSandboxPools, NativePoolClaim,
     NativePoolHomeOrigin, Result,
 };
-use crate::{AdapterError, HomeVolumeAttachment};
+use cma_sandbox_contract::error::AdapterError;
+use crate::HomeVolumeAttachment;
 use k8s_openapi::api::core::v1::PersistentVolumeClaim;
 use kube::api::DynamicObject;
 
@@ -132,7 +133,7 @@ pub(super) fn member_spec_error(error: AdapterError) -> MemberSpecError<AdapterE
 #[cfg(test)]
 #[test]
 fn member_spec_projection_keeps_every_raw_outcome() {
-    use cma_sandbox_adapter::native_vct_recovery_policy::native_recovery_spec;
+    use crate::native_vct_recovery_policy::native_recovery_spec;
 
     let classify = |result: Result<bool>| native_recovery_spec(result.map_err(member_spec_error));
     assert!(matches!(classify(Ok(true)), Ok(Some(false))));

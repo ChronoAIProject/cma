@@ -9,7 +9,7 @@ use super::{
     NativePoolHomeOrigin, Result, API_VERSION, NATIVE_HOME_ANNOTATION,
 };
 use crate::{provider::PersistentHomeVolumes, HomeVolumeAttachment};
-use cma_sandbox_adapter::{
+use crate::{
     assignment_policy::assignment_annotations_match,
     legacy_home::{convert_legacy_member, has_readiness_probe, legacy_member_owned, matches_member_spec, retain_legacy_volume},
     legacy_home_policy::{
@@ -264,7 +264,7 @@ impl AgentSandboxPools {
                     .get("volumes")
                     .is_none_or(|volumes| volumes.as_array().is_some_and(Vec::is_empty))
             {
-                return Err(crate::AdapterError::AdmittedSandboxSpecDrift);
+                return Err(cma_sandbox_contract::error::AdapterError::AdmittedSandboxSpecDrift);
             }
             return Err(rejected("native VCT ownership cannot be converted"));
         }

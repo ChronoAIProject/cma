@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use cma_sandbox_adapter::native_sandbox_census::{self, CensusClaim, CensusError, CensusResources};
+use crate::native_sandbox_census::{self, CensusClaim, CensusError, CensusResources};
 
 use super::{
     claim_inventory, cleanup_inventory::cleanup_error, unavailable, AgentSandboxPools,

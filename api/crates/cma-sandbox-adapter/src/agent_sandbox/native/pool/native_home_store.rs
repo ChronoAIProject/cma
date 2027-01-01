@@ -1,13 +1,14 @@
 //! Native homes are created/deleted by CRDs; legacy receipts retain their original store.
+use cma_runtime_wire::home_volume::{HomeVolumePolicy, HomeVolumeRequest, HomeVolumeScope};
+use cma_sandbox_contract::error::AdapterError;
 use super::{
     api_error, rejected, unavailable, AgentSandboxConfig, AgentSandboxPools, NativePoolCleanup,
     NativePoolHomeOrigin, PoolReflectorCache, Result,
 };
 use crate::{
-    provider::PersistentHomeVolumes, AdapterError, HomeVolumeAttachment, HomeVolumePolicy,
-    HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeScope, HomeVolumeStore,
+    provider::PersistentHomeVolumes, HomeVolumeAttachment, HomeVolumeReceipt, HomeVolumeStore,
 };
-use cma_sandbox_adapter::{
+use crate::{
     native_home_store::{
         confirm_home_descendants_absent, native_home_preflight, observe_named_home_absence,
         NativeHomeResources,

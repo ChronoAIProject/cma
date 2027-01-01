@@ -280,14 +280,14 @@ fn transition_refuses_changed_snapshot_name_and_uid_before_optional_evidence() {
     changed.snapshot_name = "other".into();
     assert!(matches!(
         validate_observation_transition(&original, &changed),
-        Err(crate::AdapterError::Rejected(message))
+        Err(cma_sandbox_contract::error::AdapterError::Rejected(message))
             if message == "invalid native home snapshot observation identity"
     ));
     changed.snapshot_name = original.snapshot_name.clone();
     changed.snapshot_uid = "other".into();
     assert!(matches!(
         validate_observation_transition(&original, &changed),
-        Err(crate::AdapterError::Rejected(message))
+        Err(cma_sandbox_contract::error::AdapterError::Rejected(message))
             if message == "native home snapshot evidence changed"
     ));
 }

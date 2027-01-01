@@ -4,7 +4,7 @@ use super::{
     NATIVE_HOME_ANNOTATION,
 };
 use crate::{HomeVolumeAttachment, HomeVolumeReceipt};
-use cma_sandbox_adapter::{
+use crate::{
     assignment_policy::{assignment_annotations_match, assignment_label_matches},
     native_home_adoption::{
         publish_home_annotation, read_adoption_dependents, read_published_home,
@@ -39,10 +39,10 @@ impl AgentSandboxPools {
             claim,
             member,
             origin,
-        } = cma_sandbox_adapter::native_home_adoption::admit_native_home(
+        } = crate::native_home_adoption::admit_native_home(
             self.verify_explicit_template_policy(&original.request.pool),
             self.read_native_adoption(original),
-            crate::AdapterError::is_native_pool_binding_hold,
+            cma_sandbox_contract::error::AdapterError::is_native_pool_binding_hold,
         )
         .await?;
         let name = current
@@ -359,7 +359,7 @@ impl AgentSandboxPools {
         &self,
         volume: &PersistentVolumeClaim,
     ) -> Result<Option<NativePoolHomeOrigin>> {
-        cma_sandbox_adapter::native_pvc::volume_origin(
+        crate::native_pvc::volume_origin(
             volume,
             &self.members,
             |encoded| {

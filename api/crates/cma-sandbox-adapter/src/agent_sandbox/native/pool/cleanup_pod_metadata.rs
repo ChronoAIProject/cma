@@ -1,6 +1,6 @@
 //! Layer 3 binding for native Pod ownership observation.
 
-use cma_sandbox_adapter::native_cleanup_pod_metadata::{
+use crate::native_cleanup_pod_metadata::{
     CleanupPodClaim, CleanupPodMember, CleanupPodObservation, CleanupPodWatch,
 };
 

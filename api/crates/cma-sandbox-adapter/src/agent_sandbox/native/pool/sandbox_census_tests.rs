@@ -4,7 +4,8 @@ use super::super::{
     home_tests::{adopted, assigned_spec, MEMBER, VOLUME},
     tests::spec,
 };
-use crate::{AdapterError, HomeVolumeMode};
+use cma_sandbox_contract::error::AdapterError;
+use cma_runtime_wire::home_volume::HomeVolumeMode;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -396,7 +397,7 @@ async fn zero_list_mode_keeps_sandbox_census_working_while_blocking_claim_invent
 #[test]
 fn cleanup_error_preserves_all_inventory_error_routes() {
     use super::super::cleanup_inventory::cleanup_error;
-    use cma_sandbox_adapter::{
+    use crate::{
         claim_inventory_policy::InventoryPageError, native_cleanup_inventory::CleanupInventoryError,
     };
     let provider = serde_json::from_value::<kube::core::Status>(json!({

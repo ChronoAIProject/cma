@@ -1,6 +1,6 @@
 //! Layer 3 binding for durable home recovery.
 
-use cma_sandbox_adapter::native_claim_home_recovery::{self, ClaimFields, HomeRecoveryError};
+use crate::native_claim_home_recovery::{self, ClaimFields, HomeRecoveryError};
 use kube::ResourceExt;
 
 use super::{

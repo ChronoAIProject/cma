@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_sandbox::pool::read_fixture::{failure, Effects, Gate};
+use super::super::super::read_fixture::{failure, Effects, Gate};
 use std::{collections::BTreeMap, time::Duration};
 
 const CONTENT: &str = "/apis/snapshot.storage.k8s.io/v1/volumesnapshotcontents/content";
