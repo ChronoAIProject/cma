@@ -116,6 +116,10 @@ use cma_pools::cold_provision::{cold_provision_owner, cold_target_needs_wake};
 
 use cma_pools::transaction_retry::{pool_retry_allowed, pool_retry_delay, PoolRetryDelay, PoolRetryJitter};
 
+use cma_pools::canary_grant::{
+    canonical_canary_digest, canary_grant_matches, CanaryGrantIdentity, CanaryGrantRecord, CanaryGrantState,
+};
+
 verus! {
 
 pub fn check_pool_retry_jitter() {
@@ -142,6 +146,36 @@ pub fn check_pool_retry_allowed(attempt: usize, limit: usize) {
     let empty = pool_retry_allowed(0, 0, true);
     let allowed = pool_retry_allowed(attempt, limit, true);
     assert(before_last && !last && !terminal && !empty && (allowed <==> attempt as int + 1 < limit as int)); // checks pool_retry_allowed_rule as pool-retry-allowed with check_pool_retry_allowed in transaction_retry::pool_transaction_retry_keeps_exact_delays_and_limits
+}
+
+pub fn check_canonical_canary_digest(digest: &str)
+    requires digest.spec_bytes().len() == 64,
+        forall |i: int| 0 <= i < 64 ==>
+            (48 <= #[trigger] digest.spec_bytes()[i] <= 57 || 97 <= digest.spec_bytes()[i] <= 102),
+{
+    let canonical = canonical_canary_digest(digest);
+    let absent = canonical_canary_digest("");
+    proof! { reveal_strlit(""); }
+    assert(canonical && !absent); // checks canonical_canary_digest_rule as canonical-canary-digest with check_canonical_canary_digest in canary_grant::canary_consent_keeps_its_exact_format
+}
+
+pub fn check_canary_grant_matches(grant: &CanaryGrantRecord<'_>)
+    requires grant.state is Issued, grant.identity.policy_revision == 4,
+        grant.consent_sha256.spec_bytes().len() == 64,
+        forall |i: int| 0 <= i < 64 ==>
+            (48 <= #[trigger] grant.consent_sha256.spec_bytes()[i] <= 57
+                || 97 <= grant.consent_sha256.spec_bytes()[i] <= 102),
+{
+    let accepted = canary_grant_matches(grant, &grant.identity);
+    let stale = CanaryGrantIdentity { policy_revision: 3, ..grant.identity };
+    let refused = canary_grant_matches(grant, &stale);
+    let revoked = CanaryGrantRecord {
+        identity: grant.identity,
+        consent_sha256: grant.consent_sha256,
+        state: &CanaryGrantState::Revoked,
+    };
+    let unavailable = canary_grant_matches(&revoked, &grant.identity);
+    assert(accepted && !refused && !unavailable); // checks canary_grant_matches_rule as canary-grant-matches with check_canary_grant_matches in canary_grant::canary_consumption_requires_the_exact_issued_grant
 }
 
 pub fn check_pool_admin_receipt_expiry(now: i64) {

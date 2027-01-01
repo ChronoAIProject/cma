@@ -60,6 +60,8 @@ mod runtime_activity_projection;
 mod selected_lane;
 #[path = "cases/target_operation.rs"]
 mod target_operation;
+#[path = "cases/canary_grant.rs"]
+mod canary_grant;
 #[path = "cases/cold_activation.rs"]
 mod cold_activation;
 #[path = "cases/cold_generation.rs"]

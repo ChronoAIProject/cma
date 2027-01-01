@@ -1,0 +1,7 @@
+--- a/src/canary_grant.rs
++++ b/src/canary_grant.rs
+@@ -69,3 +69,3 @@
+         && recorded.identity.policy_revision == expected.policy_revision
+-        && matches!(recorded.state, CanaryGrantState::Issued)
++        && !matches!(recorded.state, CanaryGrantState::Issued)
+ }

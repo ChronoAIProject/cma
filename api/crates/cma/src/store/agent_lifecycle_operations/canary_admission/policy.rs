@@ -2,6 +2,11 @@
 
 use super::*;
 use crate::store::account_deletions;
+use cma_pools::canary_grant::{
+    canary_grant_matches, CanaryGrantIdentity, CanaryGrantRecord, CanaryGrantState,
+};
+
+pub(super) use cma_pools::canary_grant::canonical_canary_digest as canonical_sha256;
 use mongodb::{bson::Document, ClientSession};
 
 const POLICY_ID: &str = "runtime_canary_policy_v1";
@@ -53,14 +58,6 @@ pub(crate) struct CanaryGrantSlot {
     expires_at: DateTime,
     pub(crate) policy_revision: i64,
     state: CanaryGrantState,
-}
-
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum CanaryGrantState {
-    Issued,
-    Revoked,
-    Consumed { operation_id: String },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -328,6 +325,7 @@ impl CanaryPolicy {
 }
 
 impl CanaryGrantSlot {
+    // formal: blocked — Consume the exact issued grant after reading its release descriptor. | profile digest codec and DateTime record | canary_grant_matches checks the actual grant identity, consent and state before the original checked revision write. | store::agent_lifecycle_operations::canary_admission::writer_tests::concurrent_canary_redemption_replays_after_slot_replacement_and_closure
     pub(super) fn consume(
         &self,
         grant_id: &str,
@@ -338,14 +336,25 @@ impl CanaryGrantSlot {
     ) -> Result<Self, CanaryWriteError> {
         let descriptor =
             layer2_core::profiles::content_digest(release).map_err(|_| invalid_authority())?;
-        if self.id != grant_id
-            || self.release_key != release.release_key
-            || self.manifest_digest != digest
-            || self.descriptor_sha256 != descriptor
-            || !canonical_sha256(&self.consent_sha256)
-            || self.policy_revision != policy_revision
-            || self.state != CanaryGrantState::Issued
-        {
+        let recorded = CanaryGrantRecord {
+            identity: CanaryGrantIdentity {
+                id: &self.id,
+                release_key: &self.release_key,
+                manifest_digest: &self.manifest_digest,
+                descriptor_sha256: &self.descriptor_sha256,
+                policy_revision: self.policy_revision,
+            },
+            consent_sha256: &self.consent_sha256,
+            state: &self.state,
+        };
+        let expected = CanaryGrantIdentity {
+            id: grant_id,
+            release_key: &release.release_key,
+            manifest_digest: digest,
+            descriptor_sha256: &descriptor,
+            policy_revision,
+        };
+        if !canary_grant_matches(&recorded, &expected) {
             return Err(CanaryWriteError::Refused);
         }
         Ok(Self {
@@ -377,13 +386,6 @@ impl CanaryGrantSlot {
 
 fn next_revision(revision: i64) -> Result<i64, CanaryWriteError> {
     revision.checked_add(1).ok_or(CanaryWriteError::Refused)
-}
-
-pub(super) fn canonical_sha256(digest: &str) -> bool {
-    digest.len() == 64
-        && digest
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
 }
 
 mod commands;

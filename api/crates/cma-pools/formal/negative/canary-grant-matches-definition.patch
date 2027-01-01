@@ -1,0 +1,6 @@
+--- a/src/canary_grant_spec.rs
++++ b/src/canary_grant_spec.rs
+@@ -19,3 +19,2 @@
+         && stored.descriptor_sha256@ == expected.descriptor_sha256@
+-        && stored.policy_revision == expected.policy_revision
+         && canonical_canary_digest_rule(recorded.consent_sha256, true))

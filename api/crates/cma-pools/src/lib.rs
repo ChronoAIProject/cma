@@ -5,6 +5,7 @@
 pub mod abort_cleanup;
 pub mod admin_view;
 pub mod armed_wake;
+pub mod canary_grant;
 pub mod canary_key;
 mod claim_bulk;
 pub mod claim_cleanup_policy;

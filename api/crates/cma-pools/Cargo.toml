@@ -1674,3 +1674,18 @@ items = [
     "transaction_retry::PoolRetryJitter", "transaction_retry::PoolRetryJitter::First",
     "transaction_retry::PoolRetryJitter::Second", "transaction_retry::PoolRetryJitter::micros",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate the stored canary grant, consent and exact requested authority before consumption."
+items = [
+    "canary_grant", "canary_grant::canonical_canary_digest", "canary_grant::canary_grant_matches",
+    "canary_grant::CanaryGrantState", "canary_grant::CanaryGrantState::Issued",
+    "canary_grant::CanaryGrantState::Revoked", "canary_grant::CanaryGrantState::Consumed",
+    "canary_grant::CanaryGrantState::Consumed::operation_id",
+    "canary_grant::CanaryGrantIdentity", "canary_grant::CanaryGrantIdentity::id",
+    "canary_grant::CanaryGrantIdentity::release_key", "canary_grant::CanaryGrantIdentity::manifest_digest",
+    "canary_grant::CanaryGrantIdentity::descriptor_sha256", "canary_grant::CanaryGrantIdentity::policy_revision",
+    "canary_grant::CanaryGrantRecord", "canary_grant::CanaryGrantRecord::identity",
+    "canary_grant::CanaryGrantRecord::consent_sha256", "canary_grant::CanaryGrantRecord::state",
+]
