@@ -320,6 +320,77 @@ pub(super) fn profile_member<'a>(
 
 #[cfg(test)]
 #[test]
+fn retained_profile_graph_follows_the_last_edge_through_a_cycle() {
+    let mut state = State {
+        owners: BTreeMap::from([
+            ("sbp_root".into(), ("account-a".into(), 0)),
+            ("sbp_first".into(), ("account-a".into(), 0)),
+            ("sbp_last".into(), ("account-a".into(), 0)),
+            ("wkp_leaf".into(), ("account-b".into(), 1)),
+            ("agp_unused".into(), ("account-b".into(), 2)),
+        ]),
+        edges: BTreeMap::from([
+            (
+                "sbp_root:0000000001".into(),
+                BTreeSet::from(["sbp_first:0000000001".into(), "sbp_last:0000000001".into()]),
+            ),
+            (
+                "sbp_first:0000000001".into(),
+                BTreeSet::from([
+                    "agp_foreign:0000000001".into(),
+                    "sbp_root:0000000001".into(),
+                ]),
+            ),
+            (
+                "sbp_last:0000000001".into(),
+                BTreeSet::from(["wkp_leaf:0000000001".into()]),
+            ),
+            (
+                "wkp_leaf:0000000001".into(),
+                BTreeSet::from(["sbp_last:0000000001".into()]),
+            ),
+            ("agp_unused:0000000001".into(), BTreeSet::new()),
+        ]),
+        ..State::default()
+    };
+    let surviving = Bson::Document(doc! {"refs":[
+        {"profile_id":"agp_foreign","revision":1_i32},
+        {"profile_id":"sbp_root","revision":1_i32},
+    ]});
+    state.collect_roots(Some(&surviving)).unwrap();
+    assert_eq!(state.roots, BTreeSet::from(["sbp_root:0000000001".into()]));
+
+    let retained = state.finish().unwrap();
+    assert_eq!(
+        retained.pins,
+        BTreeSet::from(
+            [
+                "sbp_root",
+                "sbp_root:0000000001",
+                "sbp_first",
+                "sbp_first:0000000001",
+                "sbp_last",
+                "sbp_last:0000000001",
+                "wkp_leaf",
+                "wkp_leaf:0000000001",
+            ]
+            .map(str::to_owned)
+        )
+    );
+    assert_eq!(
+        retained.owners,
+        BTreeMap::from([
+            ("sbp_root".into(), "account-a".into()),
+            ("sbp_first".into(), "account-a".into()),
+            ("sbp_last".into(), "account-a".into()),
+            ("wkp_leaf".into(), "account-b".into()),
+        ])
+    );
+    assert!(state.roots.is_empty());
+}
+
+#[cfg(test)]
+#[test]
 fn profile_query_uses_the_owner_hint_and_the_actual_bson_page_key() {
     let cursor = Bson::ObjectId(mongodb::bson::oid::ObjectId::from_bytes([7; 12]));
     let sources = profile_sources();
