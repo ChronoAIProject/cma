@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/discovery_policy_spec.rs
++++ b/src/agent_sandbox/pool/discovery_policy_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn discovery_template_uid_rule(recorded: Option<&str>, result: Option<&str>) -> bool {
+-    result == if recorded.is_some() && recorded.unwrap()@.len() > 0 { recorded } else { None }
++    result == if recorded.is_some() && recorded.unwrap()@.len() == 0 { recorded } else { None }
+ }

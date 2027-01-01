@@ -574,3 +574,39 @@ async fn zero_list_mode_inventory_fails_closed_when_reflector_not_synced() {
         "zero-LIST pool inventory must fail closed with zero K8s LIST calls when reflector is not synced"
     );
 }
+
+#[tokio::test]
+async fn discovery_keeps_missing_template_uid_and_identity_refusals_distinct() {
+    let fixture = Fixture::new().await;
+    let binding = fixture.client.configure(&spec(), 2).await.unwrap().binding;
+    let row = fixture.row("sandboxwarmpools", &binding.name);
+    let path = format!(
+        "{}/sandboxtemplates/{}",
+        super::fixture::prefix(),
+        binding.template_name
+    );
+    fixture.state.lock().unwrap().rows.remove(&path).unwrap();
+    let original: kube::api::DynamicObject = serde_json::from_value(row.clone()).unwrap();
+    let absent = crate::AdapterError::NativePoolDefinitionAbsent { pool: false, template: true };
+    assert_eq!(fixture.client.discover(&original).await.unwrap_err(), absent);
+    for uid in [None, Some("")] {
+        let mut changed = original.clone();
+        let annotations = changed.metadata.annotations.as_mut().unwrap();
+        annotations.remove("cma/pool-template-uid");
+        if let Some(uid) = uid {
+            annotations.insert("cma/pool-template-uid".into(), uid.into());
+        }
+        assert!(matches!(
+            fixture.client.discover(&changed).await,
+            Err(crate::AdapterError::Rejected(detail))
+                if detail == "native pool template identity is missing"
+        ));
+        assert_eq!(
+            super::discovery::verify_cached_pool(&fixture.client.config, &changed, None).unwrap_err(),
+            absent
+        );
+    }
+    let mut changed = original;
+    changed.metadata.labels.as_mut().unwrap().insert(OWNER_LABEL.into(), "foreign".into());
+    assert_ne!(fixture.client.discover(&changed).await.unwrap_err(), absent);
+}

@@ -167,3 +167,37 @@ fn reflector_pool_scope_keeps_the_original_template() {
     assert_eq!(verified, ["invalid", "valid"]);
     assert_eq!(accepted, ["valid"]);
 }
+
+#[test]
+fn retained_pool_definition_routes_keep_original_evidence() {
+    use cma_sandbox_adapter::discovery_policy::{
+        bound_definition_route, cached_template, discovery_template_uid, BoundDefinitionRoute,
+    };
+    for require_pool in [false, true] {
+        assert!(matches!(
+            bound_definition_route(Some(7), Some(9), require_pool),
+            BoundDefinitionRoute::Pair(7, 9)
+        ));
+        assert!(matches!(
+            bound_definition_route(None::<u8>, Some(9), require_pool),
+            BoundDefinitionRoute::Absent { pool: false, template: true }
+        ));
+        assert!(matches!(
+            bound_definition_route(None::<u8>, None::<u8>, require_pool),
+            BoundDefinitionRoute::Absent { pool: true, template: true }
+        ));
+    }
+    assert!(matches!(
+        bound_definition_route(Some(7), None::<u8>, false),
+        BoundDefinitionRoute::TemplateOnly(7)
+    ));
+    assert!(matches!(
+        bound_definition_route(Some(7), None::<u8>, true),
+        BoundDefinitionRoute::Absent { pool: true, template: false }
+    ));
+    assert_eq!(discovery_template_uid(Some("uid")), Some("uid"));
+    assert_eq!(discovery_template_uid(Some("")), None);
+    assert_eq!(discovery_template_uid(None), None);
+    assert_eq!(cached_template(Some(7)), Ok(7));
+    assert_eq!(cached_template(None::<u8>), Err(()));
+}

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/discovery_policy.rs
++++ b/src/agent_sandbox/pool/discovery_policy.rs
+@@ -32,3 +32,3 @@
+         (Some(template), Some(pool)) => BoundDefinitionRoute::Pair(template, pool),
+-        (Some(template), None) if !require_pool => BoundDefinitionRoute::TemplateOnly(template),
++        (Some(template), None) if require_pool => BoundDefinitionRoute::TemplateOnly(template),
+         (template, pool) => BoundDefinitionRoute::Absent {

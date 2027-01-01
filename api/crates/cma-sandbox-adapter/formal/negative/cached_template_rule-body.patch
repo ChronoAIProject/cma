@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/discovery_policy.rs
++++ b/src/agent_sandbox/pool/discovery_policy.rs
+@@ -53,3 +53,3 @@
+     match template {
+-        Some(template) => Ok(template),
++        Some(template) => Err(()),
+         None => Err(()),
