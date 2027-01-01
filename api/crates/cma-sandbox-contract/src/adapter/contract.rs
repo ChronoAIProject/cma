@@ -5,7 +5,7 @@ use super::*;
 pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
     /// Advertise only for a qualified runtime producer seal.
     // formal: no decision — Return the original absent capability.
-    fn stale_turn_producer(&self, _: &RuntimeHandle) -> Option<&F::StaleTurnProducer> {
+    fn stale_turn_producer(&self, _: &RuntimeHandle) -> Option<&F::StaleTurnProducer<'_>> {
         None
     }
     // formal: no decision — Return the original fixed provider refusal.
@@ -49,7 +49,7 @@ pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
     }
 
     // formal: no decision — Return the original absent capability.
-    fn browser(&self) -> Option<&F::Browser> {
+    fn browser(&self) -> Option<&F::Browser<'_>> {
         None
     }
     /// Optional provider proof and graceful recovery of unpublished runtimes.
@@ -90,7 +90,7 @@ pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
     }
     /// Optional durable storage authority; absence must never fall back to an empty home.
     // formal: no decision — Return the original absent capability.
-    fn home_volumes(&self) -> Option<&F::HomeStore> {
+    fn home_volumes(&self) -> Option<&F::HomeStore<'_>> {
         None
     }
     /// Persist home authority before allocation; retain runtime and storage policy on retry.
@@ -112,27 +112,26 @@ pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
         Ok(())
     }
     // formal: no decision — Return the original absent capability.
-    fn native_pools(&self) -> Option<&F::NativePools> {
+    fn native_pools(&self) -> Option<&F::NativePools<'_>> {
         None
     }
     /// Native Claims, Sandboxes, Pods and PVCs of any generation still attributed
     /// to these Sandboxes; unsupported without a native authority.
-    // formal: blocked — Forward census only to the actual original pool port. | Provider census and asynchronous dispatch | Carry the original input set and return the original missing-port refusal. | adapter_defaults::optional_pool_port_preserves_the_original_census
+    // formal: core — Forward census only to the selected original pool port. | Asynchronous provider census | Pass the same Sandbox IDs and return the provider result. | adapter::default_rules::native_census_port
     async fn native_sandbox_census(
         &self,
         sandbox_ids: &std::collections::BTreeSet<String>,
     ) -> Result<Vec<String>> {
-        match self.native_pools() {
-            Some(pools) => F::native_sandbox_census(pools, sandbox_ids).await,
-            None => Err(unsupported("native Sandbox census is unavailable")),
-        }
+        let pools = super::default_rules::native_census_port(self.native_pools())
+            .map_err(unsupported)?;
+        F::native_sandbox_census(pools, sandbox_ids).await
     }
     /// Resolve pool authority from the durable home before claim recovery or cleanup.
     // formal: no decision — Forward the original optional native pool port.
     fn native_pools_for_home(
         &self,
         _home: &HomeVolumeRequest,
-    ) -> Result<Option<&F::NativePools>> {
+    ) -> Result<Option<&F::NativePools<'_>>> {
         Ok(self.native_pools())
     }
     /// Select an eligible provider/pool before allocation; persist the returned binding.
@@ -249,10 +248,10 @@ pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
     }
     /// Close an already-dispatched Create only after exact provider finality.
     // formal: no decision — Return the original successful absence.
-    async fn finalize_create_allocation(
+    async fn finalize_create_allocation<'j>(
         &self,
         _rollback: &CreateAllocationRollback<F::AllocationClaim>,
-        _journal: &F::AllocationRollbackJournal,
+        _journal: &'j F::AllocationRollbackJournal<'j>,
     ) -> Result<Option<F::AllocationFinality>> {
         Ok(None)
     }

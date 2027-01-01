@@ -59,19 +59,19 @@ pub use contract::SandboxAdapter;
 #[async_trait::async_trait]
 pub trait SandboxAdapterTypes: Send + Sync + 'static {
     type ClaimRequest: Send + Sync;
-    type HomeStore: ?Sized + Send + Sync;
-    type NativePools: ?Sized + Send + Sync;
+    type HomeStore<'a>: ?Sized + Send + Sync + 'a;
+    type NativePools<'a>: ?Sized + Send + Sync + 'a;
     type NativePoolBinding: Send;
     type AllocationClaim: Send + Sync;
-    type AllocationRollbackJournal: ?Sized + Send + Sync;
+    type AllocationRollbackJournal<'a>: ?Sized + Send + Sync + 'a;
     type AllocationFinality: Send;
-    type Browser: ?Sized + Send + Sync;
-    type StaleTurnProducer: ?Sized + Send + Sync;
+    type Browser<'a>: ?Sized + Send + Sync + 'a;
+    type StaleTurnProducer<'a>: ?Sized + Send + Sync + 'a;
     type CapacityRecoveryConnection: Send;
 
     /// Forward the census to the concrete native pool port, preserving its result.
-    async fn native_sandbox_census(
-        pools: &Self::NativePools,
+    async fn native_sandbox_census<'p>(
+        pools: &'p Self::NativePools<'p>,
         sandbox_ids: &BTreeSet<String>,
     ) -> Result<Vec<String>>;
 }

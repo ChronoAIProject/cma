@@ -1,0 +1,9 @@
+--- a/src/adapter/default_rules_spec.rs
++++ b/src/adapter/default_rules_spec.rs
+@@ -48,5 +48,5 @@
+     match port {
+         Some(port) => result matches Ok(selected) && selected == port,
+-        None => result matches Err(message) && message@ == "native Sandbox census is unavailable"@,
++        None => result is Err,
+     }
+ }

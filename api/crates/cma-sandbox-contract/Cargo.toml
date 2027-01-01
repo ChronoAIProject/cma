@@ -2465,6 +2465,7 @@ items = [
     "adapter::default_rules::ProvisionRoute::LaterGeneration",
     "adapter::default_rules::ProvisionRoute::MissingGeneration",
     "adapter::default_rules::inspection_route",
+    "adapter::default_rules::native_census_port",
     "adapter::default_rules::provision_route",
     "adapter::default_rules::retained_context_admitted",
     "runtime::RetainedRuntimeAuthority",
