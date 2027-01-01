@@ -1,0 +1,11 @@
+--- a/src/sandbox/store/memory/transactions/lifecycle_write.rs
++++ b/src/sandbox/store/memory/transactions/lifecycle_write.rs
+@@ -23,7 +23,7 @@
+     let next = expected
+         .checked_add(1)
+         .ok_or(LifecycleWriteRefusal::Conflict)?;
+-    if current != expected || proposed != next {
++    if current != expected || proposed < next {
+         return Err(LifecycleWriteRefusal::Conflict);
+     }
+     Ok(())

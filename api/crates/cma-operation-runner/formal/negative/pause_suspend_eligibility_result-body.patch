@@ -1,0 +1,14 @@
+--- a/src/fenced_timeout/pause_rules.rs
++++ b/src/fenced_timeout/pause_rules.rs
+@@ -439,7 +439,9 @@
+ ) -> Result<(), PauseSuspendError<E>> {
++    if !pause_generation(generation, claimed) {
++        return Err(PauseSuspendError::CustodyLost);
++    }
+     match home {
+         Err(error) => Err(PauseSuspendError::Home(error)),
+-        Ok(()) if pause_generation(generation, claimed) => Ok(()),
+-        Ok(()) => Err(PauseSuspendError::CustodyLost),
++        Ok(()) => Ok(()),
+     }
+ }

@@ -140,8 +140,7 @@ impl MongoSandboxStore {
         tombstones: &[RetainedDirectoryTombstone],
     ) -> Result<crate::sandbox::worker::fenced_timeout::Confirmed<()>, SandboxStoreError> {
         use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationResource};
-        use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
-        use crate::store::transaction_terminal::GuardedTerminal as _;
+        use crate::store::sandbox_mongo::start_transaction;
         use crate::store::work_schema::sandbox_phase_filter;
 
         if ctx.resource != OperationResource::Sandbox
@@ -164,42 +163,24 @@ impl MongoSandboxStore {
         start_transaction(&mut session).await.map_err(unavailable)?;
         let staged = self
             .stage_revive_batch(&mut session, sandbox, ctx, &dispatch)
-            .await;
-        match staged {
-            Ok(TransitionOutcome::Applied) => match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => Ok(Confirmed::Applied(())),
-                CommitOutcome::Unknown(error) => {
-                    let mut replay = sandbox_phase_filter(
-                        SandboxStatus::Reviving.as_str(),
-                        ctx,
-                        OpExecPhase::Executing,
-                        true,
-                    )?;
-                    replay.insert("$and", [executing_before_deadline()]);
-                    replay.insert(
-                        "op_revive_dispatch",
-                        encode_revive_dispatch(&dispatch)
-                            .map_err(|err| SandboxStoreError::Corrupt(err.to_string()))?,
-                    );
-                    self.read_sandbox_operation_commit(&session, replay, error)
-                        .await?;
-                    Ok(Confirmed::Replayed(()))
-                }
-                CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
-                    Err(unavailable(error))
-                }
-            },
-            outcome => {
-                session.abort_guarded().await.map_err(unavailable)?;
-                match outcome {
-                    Ok(TransitionOutcome::StaleFence) => Ok(Confirmed::StaleFence),
-                    Ok(TransitionOutcome::Superseded) => Ok(Confirmed::Superseded),
-                    Err(ApplyError::Domain(error)) => Err(error),
-                    Err(ApplyError::Driver(error)) => Err(unavailable(error)),
-                    Ok(TransitionOutcome::Applied) => unreachable!("the staged success commits"),
-                }
-            }
-        }
+            .await
+            .map(crate::sandbox::worker::fenced_timeout::confirmed_transition);
+        self.settle_retained_write(&mut session, staged, |()| {
+            let mut replay = sandbox_phase_filter(
+                SandboxStatus::Reviving.as_str(),
+                ctx,
+                OpExecPhase::Executing,
+                true,
+            )?;
+            replay.insert("$and", [executing_before_deadline()]);
+            replay.insert(
+                "op_revive_dispatch",
+                encode_revive_dispatch(&dispatch)
+                    .map_err(|err| SandboxStoreError::Corrupt(err.to_string()))?,
+            );
+            Ok(replay)
+        })
+        .await
     }
 
     /// Record the exact runtime and batch before network dispatch. A caller may

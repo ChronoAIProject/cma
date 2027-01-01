@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/pause_rules_spec.rs
++++ b/src/fenced_timeout/pause_rules_spec.rs
+@@ -101,3 +101,3 @@
+ ) -> bool {
+-    !ready <==> (!installed || !credentials_ready || restore_pending)
++    !ready <==> (!installed || restore_pending || (!ready && !credentials_ready))
+ }
