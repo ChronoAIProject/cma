@@ -39,7 +39,7 @@ use crate::{
         conversation::ConversationReceipt,
         require_agent_version,
     },
-    sandbox_storage::{agent_records::read_agent, records::require_version},
+    sandbox_storage::{agent_records::read_agent, require_version},
     worktrees::rules::cas_matched_one,
     CoreStore,
 };
