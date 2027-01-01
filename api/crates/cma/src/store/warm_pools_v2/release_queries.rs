@@ -1,23 +1,47 @@
 //! Lane release bootstrap seeding, candidate abort, default retargeting, and shard-scoped queries.
 
+use std::{future::Future, pin::Pin};
+
 use cma_am_mongo_primitives::guarded::{transition_with_fence, TransitionOutcome};
 use cma_pools::reconcile_pool_policy::{plan_candidate_withdrawal, CandidateWithdrawal};
 use cma_pools::{
-    claim_cleanup_policy::pool_write_matched,
     lane_default::retarget_request_valid,
+    withdraw_native_lane_candidate,
     writable_shape_scan::{ShapeFit, StoredShape, WritableShapeScan, WritableShapeStep},
-    PoolWritableShapeError, WritablePoolShape,
+    PoolCandidateWithdrawal, PoolLaneWithdrawalError, PoolWritableShapeError, WritablePoolShape,
 };
-use layer2_core::warm_pool::{LaneRelease, WarmPoolLane, LANE_RELEASE_ACTIVE_STATUS};
+use layer2_core::warm_pool::{WarmPoolLane, LANE_RELEASE_ACTIVE_STATUS};
 use layer3_adapter::agent_sandbox::{
     NativePoolBinding, NativePoolConfiguration, NativePoolPodPolicy, NativePoolSpec,
 };
-use mongodb::bson::{doc, Bson};
+use mongodb::{bson::Document, ClientSession, Collection};
 
-use super::{
-    documents::{decode_lane_release, signed_u64},
-    LaneReleaseDoc, MongoWarmPoolV2Store, WarmPoolV2StoreError,
-};
+use super::{LaneReleaseDoc, MongoWarmPoolV2Store, WarmPoolV2StoreError};
+
+fn write_fenced_candidate_withdrawal<'a>(
+    lanes: &'a Collection<Document>,
+    session: &'a mut ClientSession,
+    lane_id: &'a str,
+    fence: u64,
+    mutation: Document,
+) -> Pin<Box<dyn Future<Output = Result<(), WarmPoolV2StoreError>> + Send + 'a>> {
+    Box::pin(async move {
+        match transition_with_fence(
+            lanes,
+            session,
+            lane_id,
+            fence,
+            LANE_RELEASE_ACTIVE_STATUS,
+            mutation,
+        )
+        .await?
+        {
+            TransitionOutcome::Applied => Ok(()),
+            TransitionOutcome::StaleFence => Err(WarmPoolV2StoreError::StaleFence),
+            TransitionOutcome::Superseded => Err(WarmPoolV2StoreError::Superseded),
+        }
+    })
+}
 
 impl MongoWarmPoolV2Store {
     /// Idempotently seed both native lane release records without DDL.
@@ -81,7 +105,7 @@ impl MongoWarmPoolV2Store {
         .await
     }
 
-    // formal: blocked — Withdraw one staged candidate and start draining its pool. | mongodb::ClientSession | plan_candidate_withdrawal chooses the lane write and drain_withdrawn_native_candidate carries the same target and session through the drain. | store::warm_pools_v2::tests::release_admin_txn_tests::a_candidate_is_withdrawn_only_at_its_own_release_sequence
+    // formal: blocked — Withdraw one staged candidate and start draining its pool. | mongodb::ClientSession | plan_candidate_withdrawal preserves the first refusal and withdraw_native_lane_candidate carries the same lane and target through the borrowed session. | store::warm_pools_v2::tests::release_admin_txn_tests::a_candidate_is_withdrawn_only_at_its_own_release_sequence
     async fn tx_abort_lane_candidate_inner(
         &self,
         lane: WarmPoolLane,
@@ -91,92 +115,41 @@ impl MongoWarmPoolV2Store {
         require_expired: bool,
         now_ms: i64,
     ) -> Result<bool, WarmPoolV2StoreError> {
-        let withdrawal = |release: Option<&LaneRelease>| {
-            plan_candidate_withdrawal(
-                release,
-                expected_release_seq,
-                expected_lane_fence,
-                candidate_pool_id,
-                require_expired,
-                now_ms,
-            )
-        };
-        if withdrawal(None) == CandidateWithdrawal::InvalidId {
+        if plan_candidate_withdrawal(
+            None,
+            expected_release_seq,
+            expected_lane_fence,
+            candidate_pool_id,
+            require_expired,
+            now_ms,
+        ) == CandidateWithdrawal::InvalidId
+        {
             return Err(WarmPoolV2StoreError::Invalid("candidate_pool_id"));
         }
-
+        let request = PoolCandidateWithdrawal {
+            lane,
+            expected_release_seq,
+            expected_lane_fence,
+            pool_id: candidate_pool_id,
+            require_expired,
+            now_ms,
+        };
         self.run_snapshot_tx(|tx, _| {
             Box::pin(async move {
-                let raw_lane = self
-                    .lane_releases
-                    .find_one(doc! { "_id": lane.as_str() })
-                    .session(&mut *tx)
-                    .await?
-                    .ok_or(WarmPoolV2StoreError::NotFound)?;
-                let current_lane = decode_lane_release(&raw_lane)?;
-                let lane_mutation = doc! {
-                    "$set": {
-                        "candidate": Bson::Null,
-                        "updated_at_ms": now_ms,
-                    }
-                };
-                match withdrawal(Some(&current_lane.release)) {
-                    CandidateWithdrawal::InvalidId
-                    | CandidateWithdrawal::ReadLane
-                    | CandidateWithdrawal::Refuse => return Ok(false),
-                    CandidateWithdrawal::Fenced(fence) => match transition_with_fence(
-                        &self.lane_releases,
-                        tx,
-                        lane.as_str(),
-                        fence,
-                        LANE_RELEASE_ACTIVE_STATUS,
-                        lane_mutation,
-                    )
-                    .await?
-                    {
-                        TransitionOutcome::Applied => {}
-                        TransitionOutcome::StaleFence => {
-                            return Err(WarmPoolV2StoreError::StaleFence);
-                        }
-                        TransitionOutcome::Superseded => {
-                            return Err(WarmPoolV2StoreError::Superseded);
-                        }
-                    },
-                    CandidateWithdrawal::AtReleaseSequence(release_seq) => {
-                        let seq_i64 = signed_u64(release_seq, "release_seq")?;
-                        let res = self
-                            .lane_releases
-                            .update_one(
-                                doc! {
-                                    "_id": lane.as_str(),
-                                    "status": LANE_RELEASE_ACTIVE_STATUS,
-                                    "release_seq": seq_i64,
-                                    "candidate.pool_id": candidate_pool_id,
-                                },
-                                lane_mutation,
-                            )
-                            .session(&mut *tx)
-                            .await?;
-                        if !pool_write_matched(res.matched_count) {
-                            return Ok(false);
-                        }
-                    }
-                }
-
-                cma_pools::drain_withdrawn_native_candidate::<
-                    NativePoolConfiguration,
-                    NativePoolBinding,
-                >(&self.targets, tx, candidate_pool_id, now_ms)
+                withdraw_native_lane_candidate::<NativePoolConfiguration, NativePoolBinding, _>(
+                    &self.lane_releases,
+                    &self.targets,
+                    tx,
+                    request,
+                    write_fenced_candidate_withdrawal,
+                )
                 .await
                 .map_err(|error| match error {
-                    cma_pools::PoolCandidateDrainError::Mongo(error) => {
-                        WarmPoolV2StoreError::Mongo(error)
-                    }
-                    cma_pools::PoolCandidateDrainError::Invalid(field) => {
-                        WarmPoolV2StoreError::Invalid(field)
-                    }
-                })?;
-                Ok(true)
+                    PoolLaneWithdrawalError::Mongo(error) => WarmPoolV2StoreError::Mongo(error),
+                    PoolLaneWithdrawalError::Invalid(field) => WarmPoolV2StoreError::Invalid(field),
+                    PoolLaneWithdrawalError::MissingLane => WarmPoolV2StoreError::NotFound,
+                    PoolLaneWithdrawalError::Fenced(error) => error,
+                })
             })
         })
         .await

@@ -962,6 +962,101 @@ async fn lane_retarget_writes_only_the_selected_active_default() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
+async fn lane_candidate_withdrawal_and_drain_share_the_caller_session() {
+    use std::{future::Future, pin::Pin};
+
+    use cma_pools::{
+        encode_pool_lane_release, withdraw_native_lane_candidate,
+        warm_pool::{pool_shard_id, LaneRelease},
+        LaneReleaseDoc, PoolCandidateWithdrawal, PoolLaneWithdrawalError,
+    };
+
+    fn refused<'a>(
+        _: &'a Collection<Document>,
+        _: &'a mut ClientSession,
+        lane: &'a str,
+        fence: u64,
+        mutation: Document,
+    ) -> Pin<Box<dyn Future<Output = Result<(), &'static str>> + Send + 'a>> {
+        assert_eq!(lane, "agent");
+        assert_eq!(fence, 7);
+        assert_eq!(mutation, doc! {"$set": {"candidate": Bson::Null, "updated_at_ms": 170_i64}});
+        Box::pin(async { Err("stale fence") })
+    }
+
+    let (client, db) = replica_database(&["lanes", "targets"]).await;
+    let lanes = db.collection::<Document>("lanes");
+    let targets = db.collection::<Document>("targets");
+    let (release, _) = LaneRelease::bootstrap(WarmPoolLane::Agent)
+        .stage_candidate("pool-a".into(), "runtime-a".into(), 100)
+        .unwrap();
+    let lane = encode_pool_lane_release(&LaneReleaseDoc {
+        release,
+        candidate_target_replicas: Some(2),
+        updated_at_ms: 100,
+    })
+    .unwrap();
+    let target = doc! {
+        "_id": "pool-a",
+        "shard_id": i64::from(pool_shard_id("pool-a")),
+        "lane_machine": false,
+        "mode": "lane_default",
+        "image": "runtime-a",
+        "status": "preparing",
+        "target_replicas": 2_i64,
+        "active_claims": 0_i64,
+        "release_seq": 1_i64,
+        "isolation_profile_sha256": "0".repeat(64),
+        "op_lease": Bson::Null,
+        "last_op_fence": 3_i64,
+        "revision": 11_i64,
+        "updated_at_ms": 100_i64,
+    };
+    lanes.insert_one(lane.clone()).await.unwrap();
+    targets.insert_one(target.clone()).await.unwrap();
+    let request = PoolCandidateWithdrawal {
+        lane: WarmPoolLane::Agent,
+        expected_release_seq: Some(0),
+        expected_lane_fence: None,
+        pool_id: "pool-a",
+        require_expired: false,
+        now_ms: 170,
+    };
+    let mut session = client.start_session().await.unwrap();
+    session.start_transaction().await.unwrap();
+    let wrong = PoolCandidateWithdrawal { expected_release_seq: Some(2), ..request };
+    assert!(!withdraw_native_lane_candidate::<Document, Document, _>(
+        &lanes, &targets, &mut session, wrong, refused,
+    ).await.unwrap());
+    let fenced = PoolCandidateWithdrawal { expected_lane_fence: Some(7), ..request };
+    assert!(matches!(
+        withdraw_native_lane_candidate::<Document, Document, _>(
+            &lanes, &targets, &mut session, fenced, refused,
+        ).await,
+        Err(PoolLaneWithdrawalError::Fenced("stale fence")),
+    ));
+    assert_eq!(lanes.find_one(doc! {"_id": "agent"}).session(&mut session).await.unwrap(), Some(lane.clone()));
+    assert_eq!(targets.find_one(doc! {"_id": "pool-a"}).session(&mut session).await.unwrap(), Some(target.clone()));
+
+    assert!(withdraw_native_lane_candidate::<Document, Document, _>(
+        &lanes, &targets, &mut session, request, refused,
+    ).await.unwrap());
+    let written_lane = lanes.find_one(doc! {"_id": "agent"}).session(&mut session).await.unwrap().unwrap();
+    assert_eq!(written_lane.get("candidate"), Some(&Bson::Null));
+    assert_eq!(written_lane.get_i64("updated_at_ms").unwrap(), 170);
+    let written_target = targets.find_one(doc! {"_id": "pool-a"}).session(&mut session).await.unwrap().unwrap();
+    assert_eq!(written_target.get_str("status").unwrap(), "draining");
+    assert_eq!(written_target.get_i64("target_replicas").unwrap(), 0);
+    assert_eq!(written_target.get_i64("last_op_fence").unwrap(), 3);
+    assert_eq!(written_target.get_i64("revision").unwrap(), 12);
+    session.abort_transaction().await.unwrap();
+    assert_eq!(lanes.find_one(doc! {"_id": "agent"}).await.unwrap(), Some(lane));
+    assert_eq!(targets.find_one(doc! {"_id": "pool-a"}).await.unwrap(), Some(target));
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
 async fn withdrawn_candidate_drain_keeps_the_exact_target_and_fence() {
     use cma_pools::{
         drain_withdrawn_native_candidate, encode_pool_op_lease, warm_pool::pool_shard_id,

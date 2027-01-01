@@ -93,7 +93,10 @@ pub use pools_store::admin_receipt::{
 pub use pools_store::admin_receipt_policy::{
     pool_admin_receipt_expires_at, pool_admin_receipt_selection, AdminPoolWriteKind,
 };
-pub use pools_store::candidate_drain::{drain_withdrawn_native_candidate, PoolCandidateDrainError};
+pub use pools_store::candidate_drain::{
+    drain_withdrawn_native_candidate, withdraw_native_lane_candidate, FencedCandidateWithdrawal,
+    PoolCandidateDrainError, PoolCandidateWithdrawal, PoolLaneWithdrawalError,
+};
 pub use pools_store::cold_target::{
     ensure_native_cold_target, EnsureColdTargetInput, PoolColdTargetError, ValidatedColdTargetInput,
 };

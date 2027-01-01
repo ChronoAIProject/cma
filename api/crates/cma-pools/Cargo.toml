@@ -1710,3 +1710,17 @@ items = [
     "startup_policy::LaneSeedOutcome::Unavailable::0", "startup_policy::LaneSeedOutcome::TimedOut",
     "startup_policy::lane_seed_outcome",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Withdraw the admitted lane candidate and drain its target in the caller's transaction."
+items = [
+    "PoolCandidateWithdrawal", "PoolCandidateWithdrawal::lane", "PoolCandidateWithdrawal::expected_release_seq",
+    "PoolCandidateWithdrawal::expected_lane_fence", "PoolCandidateWithdrawal::pool_id",
+    "PoolCandidateWithdrawal::require_expired", "PoolCandidateWithdrawal::now_ms",
+    "FencedCandidateWithdrawal", "withdraw_native_lane_candidate", "PoolLaneWithdrawalError",
+    "PoolLaneWithdrawalError::Mongo", "PoolLaneWithdrawalError::Mongo::0",
+    "PoolLaneWithdrawalError::Invalid", "PoolLaneWithdrawalError::Invalid::0",
+    "PoolLaneWithdrawalError::MissingLane", "PoolLaneWithdrawalError::Fenced",
+    "PoolLaneWithdrawalError::Fenced::0",
+]
