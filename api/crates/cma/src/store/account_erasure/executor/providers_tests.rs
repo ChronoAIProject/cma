@@ -21,6 +21,31 @@ async fn retained_issuance_requires_the_exact_sandbox_aggregate() {
     let mut stale = current.clone();
     stale.revision += 1;
     assert!(matches!(retained_issuances(&db, &stale).await, Err(error) if error == unavailable()));
+    for (field, scalar) in [
+        ("owner", Bson::String(owner.into())),
+        (
+            "revision",
+            Bson::Int64(i64::try_from(current.revision).unwrap()),
+        ),
+    ] {
+        let mut changed = Document::new();
+        changed.insert(field, vec![scalar.clone()]);
+        sandboxes
+            .update_one(filter.clone(), doc! {"$set": changed})
+            .await
+            .unwrap();
+        assert!(
+            matches!(retained_issuances(&db, &current).await, Err(error) if error == unavailable()),
+            "{field} must still be scalar at the majority read",
+        );
+        let mut restored = Document::new();
+        restored.insert(field, scalar);
+        sandboxes
+            .update_one(filter.clone(), doc! {"$set": restored})
+            .await
+            .unwrap();
+        assert!(retained_issuances(&db, &current).await.is_ok());
+    }
     assert_eq!(sandboxes.delete_one(filter).await.unwrap().deleted_count, 1);
     assert!(
         matches!(retained_issuances(&db, &current).await, Err(error) if error == unavailable())
@@ -182,4 +207,55 @@ fn migrated_debt_kind_must_match_its_derived_key() {
     let mut retained = Retained::default();
     collect_debt_targets(&home, &mut retained).unwrap();
     assert!(!retained.missing_proof && retained.keys.is_empty() && retained.operations.is_empty());
+}
+
+#[test]
+fn issuance_custody_distinguishes_absent_damaged_and_foreign_evidence() {
+    assert_eq!(issuance_fence_marker(None), Ok(false));
+    assert_eq!(issuance_fence_marker(Some(&Bson::Int64(0))), Ok(false));
+    assert_eq!(issuance_fence_marker(Some(&Bson::Int64(1))), Ok(true));
+    for invalid in [
+        Bson::Int64(-1),
+        Bson::Int32(1),
+        Bson::Null,
+        Bson::Array(vec![Bson::Int64(1)]),
+    ] {
+        assert_eq!(
+            issuance_fence_marker(Some(&invalid)),
+            Err(record_failure(Error::InvalidRecord("sandboxes"))),
+        );
+    }
+
+    for (found_sandbox, found_owner, accepted) in [
+        ("sbx_owned", "owner", true),
+        ("sbx_other", "owner", false),
+        ("sbx_owned", "other", false),
+    ] {
+        let observed = MintObservation::Read(CanonicalMint {
+            sandbox: found_sandbox,
+            owner: found_owner,
+            operation: "mint_fixture",
+        });
+        let expected = if accepted {
+            MintRetention::Operation("mint_fixture")
+        } else {
+            MintRetention::MissingProof
+        };
+        assert_eq!(
+            retained_mint("sbx_owned", "owner", true, observed),
+            expected
+        );
+    }
+    assert_eq!(
+        retained_mint("sbx_owned", "owner", true, MintObservation::Absent),
+        MintRetention::MissingProof,
+    );
+    assert_eq!(
+        retained_mint("sbx_owned", "owner", false, MintObservation::Absent),
+        MintRetention::None,
+    );
+    assert_eq!(
+        retained_mint("sbx_owned", "owner", false, MintObservation::Unreadable),
+        MintRetention::MissingProof,
+    );
 }

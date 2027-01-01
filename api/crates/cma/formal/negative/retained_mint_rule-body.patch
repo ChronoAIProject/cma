@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/provider_custody_rules.rs
++++ b/src/store/account_erasure/provider_custody_rules.rs
+@@ -61,3 +61,3 @@
+         MintObservation::Absent if !marked => MintRetention::None,
+-        MintObservation::Read(mint) if mint.sandbox == sandbox && mint.owner == owner => {
++        MintObservation::Read(mint) if mint.sandbox == sandbox => {
+             MintRetention::Operation(mint.operation)

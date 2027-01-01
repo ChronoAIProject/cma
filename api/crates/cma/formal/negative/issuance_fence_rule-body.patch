@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/provider_custody_rules.rs
++++ b/src/store/account_erasure/provider_custody_rules.rs
+@@ -23,3 +23,3 @@
+         None => Some(false),
+-        Some(Ok(fence)) if fence >= 0 => Some(fence > 0),
++        Some(Ok(fence)) => Some(fence > 0),
+         Some(Ok(_)) | Some(Err(())) => None,

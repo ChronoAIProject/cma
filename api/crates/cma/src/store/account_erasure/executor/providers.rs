@@ -7,6 +7,10 @@
 //! issued inventory is qualified by that operation as well. A Mint marker
 //! without readable intent is missing proof and keeps the step Pending; an
 //! empty list of known IDs never establishes absence on its own.
+use super::super::provider_custody_rules::{
+    issuance_aggregate_matches, issuance_fence, retained_mint, CanonicalMint, MintObservation,
+    MintRetention,
+};
 use super::*;
 use crate::auth::keys::KeyIssuer;
 use crate::sandbox::OwnerTokenSource;
@@ -148,6 +152,7 @@ impl Retained {
 /// The managed identities one Sandbox retains: its credential slots, its Mint
 /// intent (operation and any late key ID), and its owner debts' Mint and Key
 /// targets.
+// formal: core — Retain every observed credential identity under the original Sandbox custody. | MongoDB and issuance codec | Preserve absent and malformed issuance separately and bind the canonical Mint to the exact Sandbox and owner. | store::account_erasure::provider_custody_rules::retained_mint
 pub(super) async fn retained_issuances(
     db: &Database,
     sandbox: &Sandbox,
@@ -178,42 +183,50 @@ pub(super) async fn retained_issuances(
     let aggregate = db
         .collection::<Document>("sandboxes")
         .find_one(doc! {"_id": id, "owner": sandbox.owner.as_str(), "revision": revision})
-        .projection(doc! {"credential_issuance_fence": 1})
+        .projection(doc! {"owner": 1, "revision": 1, "credential_issuance_fence": 1})
         .read_concern(ReadConcern::majority())
         .await
         .map_err(|_| unavailable())?
         .ok_or_else(unavailable)?;
-    let marked = match aggregate.get("credential_issuance_fence") {
-        None => false,
-        Some(Bson::Int64(fence)) if *fence >= 0 => *fence > 0,
-        Some(_) => return Err(record_failure(Error::InvalidRecord("sandboxes"))),
-    };
+    if !issuance_aggregate_matches(
+        aggregate.get_str("owner").ok(),
+        aggregate.get_i64("revision").ok(),
+        sandbox.owner.as_str(),
+        revision,
+    ) {
+        return Err(unavailable());
+    }
+    let marked = issuance_fence_marker(aggregate.get("credential_issuance_fence"))?;
     let intent = db
         .collection::<Document>(ISSUANCE)
         .find_one(doc! {"_id": id})
         .await
         .map_err(|_| unavailable())?;
-    match intent {
-        None => retained.missing_proof |= marked,
-        Some(row) => {
-            // A late provider reply is staged beside the canonical record.
-            match row.get(LATE_PROVIDER_KEY) {
-                None => {}
-                Some(Bson::String(key)) => {
-                    retained.keys.insert(key.clone());
-                }
-                Some(_) => retained.missing_proof = true,
+    let canonical = intent.map(|row| {
+        // The staged reply can retain a provider key even when the canonical Mint cannot be read.
+        match row.get(LATE_PROVIDER_KEY) {
+            None => {}
+            Some(Bson::String(key)) => {
+                retained.keys.insert(key.clone());
             }
-            // The canonical intent, decoded and validated as custody reads it,
-            // must belong to exactly this Sandbox and owner.
-            match crate::store::sandbox_credentials::decode_issuance_record(row) {
-                Ok(issuance)
-                    if issuance.sandbox_id == sandbox.id && issuance.owner == sandbox.owner =>
-                {
-                    retained.operations.insert(issuance.operation_id);
-                }
-                _ => retained.missing_proof = true,
-            }
+            Some(_) => retained.missing_proof = true,
+        }
+        crate::store::sandbox_credentials::decode_issuance_record(row)
+    });
+    let mint = match &canonical {
+        None => MintObservation::Absent,
+        Some(Err(_)) => MintObservation::Unreadable,
+        Some(Ok(issuance)) => MintObservation::Read(CanonicalMint {
+            sandbox: issuance.sandbox_id.as_str(),
+            owner: issuance.owner.as_str(),
+            operation: issuance.operation_id.as_str(),
+        }),
+    };
+    match retained_mint(id, sandbox.owner.as_str(), marked, mint) {
+        MintRetention::None => {}
+        MintRetention::MissingProof => retained.missing_proof = true,
+        MintRetention::Operation(operation) => {
+            retained.operations.insert(operation.to_owned());
         }
     }
     let debts: Vec<Document> = db
@@ -228,6 +241,15 @@ pub(super) async fn retained_issuances(
         collect_debt_targets(debt, &mut retained)?;
     }
     Ok(retained)
+}
+
+// formal: core — Decode the retained Sandbox issuance marker without losing BSON shape. | BSON projection | Pass absent, Int64 and invalid BSON separately and preserve the existing Sandbox corruption verdict. | store::account_erasure::provider_custody_rules::issuance_fence
+fn issuance_fence_marker(value: Option<&Bson>) -> Result<bool, ErasureFailure> {
+    let observed = value.map(|value| match value {
+        Bson::Int64(fence) => Ok(*fence),
+        _ => Err(()),
+    });
+    issuance_fence(observed).ok_or_else(|| record_failure(Error::InvalidRecord("sandboxes")))
 }
 
 fn corrupt_debt() -> ErasureFailure {

@@ -44,6 +44,7 @@ mod profile_parent_rules;
 mod profile_refs;
 mod profile_walk_rules;
 mod progress;
+mod provider_custody_rules;
 pub(crate) mod qualification_record;
 mod record_rules;
 #[cfg(test)]

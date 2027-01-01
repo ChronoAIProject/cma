@@ -236,3 +236,6 @@ store::account_erasure::home_inventory_rules::native_census_required	deciding	st
 store::account_erasure::home_inventory_rules::inventory_clear	deciding	statement	Advance to the next physical inventory stage only when no resource was reported.		verus	inventory_clear_rule
 store::account_erasure::home_inventory_rules::allocation_probe	deciding	statement	Confirm each native attachment exactly and keep a legacy attachment unproven in zero-LIST mode.		verus	allocation_probe_rule
 store::account_erasure::home_inventory_rules::listed_home_matches	deciding	statement	Select every applicable listed Home in provider order.		verus	listed_home_matches_rule
+store::account_erasure::provider_custody_rules::issuance_fence	deciding	statement	Interpret only a nonnegative integer as an observed issuance fence and distinguish absent from corrupt.		verus	issuance_fence_rule
+store::account_erasure::provider_custody_rules::retained_mint	deciding	statement	Keep the canonical Mint operation only for the exact observed Sandbox and owner.		verus	retained_mint_rule
+store::account_erasure::provider_custody_rules::issuance_aggregate_matches	deciding	statement	Require the majority read to confirm the exact scalar owner and revision.		verus	issuance_aggregate_rule

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/provider_custody_rules_spec.rs
++++ b/src/store/account_erasure/provider_custody_rules_spec.rs
+@@ -24,3 +24,3 @@
+         MintObservation::Absent => if marked { retained is MissingProof } else { retained is None },
+-        MintObservation::Unreadable => retained is MissingProof,
++        MintObservation::Unreadable => retained is MissingProof || retained is None,
+         MintObservation::Read(mint) => {
