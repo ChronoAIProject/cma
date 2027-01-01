@@ -2,7 +2,10 @@ verus! {
 
 pub open spec fn inspection_pending_rule<T>(mode: &InspectionMode<T>, result: Option<&T>) -> bool {
     &&& result.is_some() <==> mode is Pending
-    &&& mode is Pending ==> result == Some(&mode->Pending_0)
+    &&& match mode {
+        InspectionMode::Pending(watch) => result == Some(watch),
+        _ => true,
+    }
 }
 
 pub open spec fn inspection_fallback_rule<T>(mode: &InspectionMode<T>, result: bool) -> bool {
