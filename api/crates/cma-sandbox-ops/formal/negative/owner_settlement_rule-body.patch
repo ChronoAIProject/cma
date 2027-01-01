@@ -5,8 +5,6 @@
      SettlementGate {
          missing,
 -        unresolved,
--    }
--}
 +        unresolved: Vec::new(),
-+    }
-+}
+     }
+ }
