@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/admission.rs
++++ b/src/desktop_ownership/admission.rs
+@@ -124,1 +124,1 @@
+-        Some((bound, true)) => same_desktop_session(bound, owner),
++        Some((bound, _)) => same_desktop_session(bound, owner),

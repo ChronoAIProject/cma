@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/admission_spec.rs
++++ b/src/desktop_ownership/admission_spec.rs
+@@ -77,1 +77,1 @@
+-    confirmed <==> (
++    confirmed ==> (

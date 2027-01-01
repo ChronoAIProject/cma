@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/admission.rs
++++ b/src/desktop_ownership/admission.rs
+@@ -62,1 +62,1 @@
+-            Some(boot) => boot == receiver.boot,
++            Some(_) => true,

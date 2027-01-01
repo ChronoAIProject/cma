@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/rules.rs
++++ b/src/agent_attachment/rules.rs
+@@ -23,1 +23,1 @@
+-        Some([payload, ATTACHMENT_RECORD])
++        Some([ATTACHMENT_RECORD, payload])

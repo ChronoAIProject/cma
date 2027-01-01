@@ -7,13 +7,19 @@ use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+pub(crate) use cma_runtime::attachment_rules::STAGING_PROBES;
+use cma_runtime::attachment_rules::{
+    attachment_chunk, attachment_cleanup, attachment_digest_matches, attachment_fs_success,
+    attachment_length_matches, attachment_mount_point, attachment_regular,
+    attachment_size_complete, attachment_staging_range, attachment_staging_suffix, AttachmentChunk,
+    ATTACHMENT_RECORD as RECORD,
+};
+use cma_runtime::enforcement::exact_bytes;
 use cma_runtime_wire::agent_attachment::{AgentAttachmentReceipt, AgentAttachmentRequest};
 use sha2::{Digest as _, Sha256};
 
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
-
-const RECORD: &str = ".cma-upload.json";
 
 pub(crate) fn supported(config: &RuntimeConfig) -> bool {
     config.home == Path::new("/home/cma")
@@ -21,10 +27,11 @@ pub(crate) fn supported(config: &RuntimeConfig) -> bool {
         && std::fs::read_to_string("/proc/self/mountinfo").is_ok_and(|text| mounted_home(&text))
 }
 
+// formal: blocked — Read the fifth field from each mountinfo line and find the exact Home mount point. | str iterator | Evaluate attachment_mount_point against each available field. | attachment_rules::attachment_mount_point_contract
 fn mounted_home(mounts: &str) -> bool {
     mounts
         .lines()
-        .any(|line| line.split_whitespace().nth(4) == Some("/home"))
+        .any(|line| attachment_mount_point(line.split_whitespace().nth(4)))
 }
 
 pub(crate) fn publish(
@@ -70,6 +77,7 @@ fn manifest(request: &AgentAttachmentRequest) -> Result<Vec<u8>> {
     })).map_err(io_error)
 }
 
+// formal: blocked — Read the original manifest and payload through the retained directory descriptor. | Filesystem and digest library | Check observed lengths, original manifest bytes, read amounts and the recomputed payload digest with their proved rules. | attachment_rules::attachment_chunk_contract
 fn existing(
     parent: &File,
     request: &AgentAttachmentRequest,
@@ -86,7 +94,10 @@ fn existing(
         Err(_) => return Err(rejected("attachment identity is not a real directory")),
     };
     let record = regular(&directory, RECORD)?;
-    if record.metadata().map_err(io_error)?.len() != identity.len() as u64 {
+    if !attachment_length_matches(
+        record.metadata().map_err(io_error)?.len(),
+        identity.len() as u64,
+    ) {
         return Err(conflict());
     }
     let mut stored = Vec::new();
@@ -94,11 +105,14 @@ fn existing(
         .take(4097)
         .read_to_end(&mut stored)
         .map_err(io_error)?;
-    if stored != identity {
+    if !exact_bytes(&stored, identity) {
         return Err(conflict());
     }
     let mut payload = regular(&directory, &request.name)?;
-    if payload.metadata().map_err(io_error)?.len() != request.size_bytes {
+    if !attachment_length_matches(
+        payload.metadata().map_err(io_error)?.len(),
+        request.size_bytes,
+    ) {
         return Err(conflict());
     }
     let mut digest = Sha256::new();
@@ -106,16 +120,16 @@ fn existing(
     let mut remaining = request.size_bytes;
     loop {
         let read = payload.read(&mut buffer).map_err(io_error)?;
-        if read == 0 {
-            break;
+        match attachment_chunk(remaining, read as u64) {
+            AttachmentChunk::End => break,
+            AttachmentChunk::TooLong => return Err(conflict()),
+            AttachmentChunk::Read { remaining: unread } => remaining = unread,
         }
-        if read as u64 > remaining {
-            return Err(conflict());
-        }
-        remaining -= read as u64;
         digest.update(&buffer[..read]);
     }
-    if remaining != 0 || format!("{:x}", digest.finalize()) != request.sha256 {
+    if !attachment_size_complete(remaining)
+        || !attachment_digest_matches(&format!("{:x}", digest.finalize()), &request.sha256)
+    {
         return Err(conflict());
     }
     Ok(Some(AgentAttachmentReceipt::for_request(request)))
@@ -133,7 +147,9 @@ fn child(parent: &File, name: &str, create: bool) -> Result<File> {
     if create {
         let name = cstring(name)?;
         // SAFETY: parent is a live directory descriptor and name is NUL-terminated.
-        if unsafe { libc::mkdirat(parent.as_raw_fd(), name.as_ptr(), 0o700) } != 0 {
+        if !attachment_fs_success(i64::from(unsafe {
+            libc::mkdirat(parent.as_raw_fd(), name.as_ptr(), 0o700)
+        })) {
             let error = std::io::Error::last_os_error();
             if error.kind() != std::io::ErrorKind::AlreadyExists {
                 return Err(io_error(error));
@@ -170,11 +186,12 @@ pub(crate) fn open_at(
     }
 }
 
+// formal: blocked — Open the retained component and qualify its type and observed hard-link count. | std::fs::Metadata | Send the kernel file-type tag and link count to attachment_regular. | attachment_rules::attachment_regular_contract
 fn regular(parent: &File, name: &str) -> Result<File> {
     let file =
         open_at(parent, name, libc::O_RDONLY | libc::O_NONBLOCK, 0).map_err(|_| conflict())?;
     let metadata = file.metadata().map_err(io_error)?;
-    if !metadata.is_file() || metadata.nlink() != 1 {
+    if !attachment_regular(metadata.is_file(), metadata.nlink()) {
         return Err(conflict());
     }
     Ok(file)
@@ -192,6 +209,7 @@ fn write_new(parent: &File, name: &str, content: &[u8]) -> Result<()> {
     file.sync_all().map_err(io_error)
 }
 
+// formal: blocked — Execute the exclusive rename and interpret its raw status through attachment_fs_success. | libc rename | attachment_fs_status_contract observes the native status rule. | attachment_rules::attachment_fs_status_contract
 pub(crate) fn publish_directory(parent: &File, from: &str, to: &str) -> std::io::Result<()> {
     let from = CString::new(from).map_err(std::io::Error::other)?;
     let to = CString::new(to).map_err(std::io::Error::other)?;
@@ -218,7 +236,7 @@ pub(crate) fn publish_directory(parent: &File, from: &str, to: &str) -> std::io:
             libc::RENAME_EXCL,
         )
     };
-    if result == 0 {
+    if attachment_fs_success(result.into()) {
         Ok(())
     } else {
         Err(std::io::Error::last_os_error())
@@ -255,7 +273,9 @@ impl Stage {
         let parent = parent.try_clone()?;
         // SAFETY: validated transfer and boot IDs form one component beneath the
         // retained directory. Exclusive creation rejects a concurrent writer.
-        if unsafe { libc::mkdirat(parent.as_raw_fd(), encoded.as_ptr(), 0o700) } != 0 {
+        if !attachment_fs_success(i64::from(unsafe {
+            libc::mkdirat(parent.as_raw_fd(), encoded.as_ptr(), 0o700)
+        })) {
             return Err(std::io::Error::last_os_error());
         }
         Ok(Self {
@@ -269,18 +289,22 @@ impl Stage {
 
 static NEXT_STAGING_RANGE: AtomicUsize = AtomicUsize::new(STAGING_PROBES);
 
+// formal: blocked — Reserve a continuation with the atomic update and render just the two original ranges. | atomic update and decimal formatting | attachment_staging_range checks and advances the original range; attachment_staging_suffix binds the rendered suffix. | attachment_rules::attachment_staging_range_contract
 pub(crate) fn staging_names(prefix: String) -> impl Iterator<Item = String> {
     // Most attempts find a name in the original range. A full range acquires
     // a fresh suffix interval, so unrelated callers cannot reset a retry.
     let continuation = std::iter::once_with(|| {
-        NEXT_STAGING_RANGE
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |start| {
-                start.checked_add(STAGING_PROBES)
-            })
-            .ok()
+        let start = NEXT_STAGING_RANGE
+            .fetch_update(
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+                attachment_staging_range,
+            )
+            .ok()?;
+        attachment_staging_range(start).map(|end| start..end)
     })
     .flatten()
-    .flat_map(|start| start..start + STAGING_PROBES);
+    .flatten();
     (0..STAGING_PROBES)
         .chain(continuation)
         .map(move |attempt| staging_name(&prefix, attempt))
@@ -307,16 +331,15 @@ pub(crate) fn staging_exhausted() -> RuntimeError {
     )
 }
 
-pub(crate) const STAGING_PROBES: usize = 64;
-
+// formal: blocked — Render the unchanged prefix and its selected suffix. | std::fmt | attachment_staging_suffix selects the optional decimal suffix. | attachment_rules::attachment_staging_suffix_contract
 pub(crate) fn staging_name(prefix: &str, attempt: usize) -> String {
-    if attempt == 0 {
-        prefix.to_owned()
-    } else {
-        format!("{prefix}-{attempt}")
+    match attachment_staging_suffix(attempt) {
+        None => prefix.to_owned(),
+        Some(suffix) => format!("{prefix}-{suffix}"),
     }
 }
 impl Drop for Stage {
+    // formal: blocked — Remove the exact staging entries selected by attachment_cleanup after opening their retained directory. | libc unlinkat | Verify the named inode before unlinking the two ordered children and finally the staging directory. | attachment_rules::attachment_cleanup_contract
     fn drop(&mut self) {
         // Published staging names are gone. Never remove through the destination
         // descriptor: it now contains the owner's committed upload.
@@ -334,10 +357,14 @@ impl Drop for Stage {
         let Ok(owned) = self.directory.metadata() else {
             return;
         };
-        if named.dev() != owned.dev() || named.ino() != owned.ino() {
+        let Some(files) = attachment_cleanup(
+            (named.dev(), named.ino()),
+            (owned.dev(), owned.ino()),
+            &self.payload,
+        ) else {
             return;
-        }
-        for file in [&self.payload, RECORD] {
+        };
+        for file in files {
             if let Ok(file) = CString::new(file.as_bytes()) {
                 // SAFETY: unlinkat removes only this stage's named directory entry.
                 unsafe {

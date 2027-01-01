@@ -4,6 +4,10 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use cma_runtime::desktop_admission::{
+    desktop_deadline_current, desktop_live_floor, desktop_owner_scope, same_desktop_session,
+    DesktopReceiverIdentity, DesktopSession,
+};
 use cma_runtime_wire::desktop_ownership::wire::DesktopChallengeRequest;
 use cma_runtime_wire::desktop_ownership::DesktopOwnership;
 use tokio::{sync::watch, task::JoinSet, time::Instant};
@@ -140,27 +144,30 @@ impl DesktopReceiver {
         Ok(())
     }
 
+    // formal: blocked — Validate the wire value before binding its Sandbox and optional boot to the receiver. | Wire validation | Use DesktopOwnership::validate and return the existing RuntimeError before the receiver scope check. | desktop_admission::desktop_owner_scope_contract
     fn check_owner(&self, owner: &DesktopOwnership) -> Result<()> {
         owner.validate().map_err(|_| refused())?;
-        if owner.sandbox_id != self.identity.sandbox
-            || owner
-                .boot_id
-                .as_ref()
-                .is_some_and(|boot| boot != &self.identity.boot)
-        {
+        if !desktop_owner_scope(desktop_session(owner), self.identity.coordinates()) {
             return Err(refused());
         }
         Ok(())
     }
 
+    // formal: blocked — Check the monotonic deadline before the durable receiver and owner scope. | Monotonic clock | A tokio::time::Instant supplies time remaining to desktop_deadline_current; desktop_live_floor then checks the observed record. | desktop_admission::desktop_live_floor_contract
     fn live(&self, state: &State, owner: &DesktopOwnership) -> bool {
         !state.poisoned
-            && state.deadline.is_some_and(|until| until > Instant::now())
-            && state.record.as_ref().is_some_and(|record| {
-                !record.retired
-                    && record.receiver == self.identity
-                    && same_session(&record.owner, owner)
-            })
+            && desktop_deadline_current(state.deadline.and_then(remaining_ns))
+            && desktop_live_floor(
+                state.record.as_ref().map(|record| {
+                    (
+                        record.receiver.coordinates(),
+                        desktop_session(&record.owner),
+                        record.retired,
+                    )
+                }),
+                self.identity.coordinates(),
+                desktop_session(owner),
+            )
     }
 
     pub(crate) async fn register<F, Fut>(
@@ -200,12 +207,39 @@ impl DesktopReceiver {
     }
 }
 
+// formal: blocked — Project two unchanged session keys from the wire type. | desktop_admission::desktop_same_session_contract
 fn same_session(left: &DesktopOwnership, right: &DesktopOwnership) -> bool {
-    left.sandbox_id == right.sandbox_id
-        && left.runtime_id == right.runtime_id
-        && left.boot_id == right.boot_id
-        && left.session_id == right.session_id
-        && left.epoch == right.epoch
+    same_desktop_session(desktop_session(left), desktop_session(right))
+}
+
+impl Identity {
+    // formal: no decision — Borrow the four receiver coordinates unchanged.
+    fn coordinates(&self) -> DesktopReceiverIdentity<'_> {
+        DesktopReceiverIdentity {
+            sandbox: &self.sandbox,
+            generation: self.generation,
+            home: self.home.as_deref(),
+            boot: &self.boot,
+        }
+    }
+}
+
+// formal: no decision — Borrow the complete session key from the wire ownership record.
+fn desktop_session(owner: &DesktopOwnership) -> DesktopSession<'_> {
+    DesktopSession {
+        sandbox: &owner.sandbox_id,
+        runtime: &owner.runtime_id,
+        boot: owner.boot_id.as_deref(),
+        session: &owner.session_id,
+        epoch: owner.epoch,
+    }
+}
+
+// formal: no decision — Take one monotonic clock observation and convert the duration to nanoseconds.
+fn remaining_ns(until: Instant) -> Option<u128> {
+    until
+        .checked_duration_since(Instant::now())
+        .map(|remaining| remaining.as_nanos())
 }
 
 fn refused() -> RuntimeError {

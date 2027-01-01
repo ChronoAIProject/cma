@@ -768,6 +768,60 @@ items = [
     "proxy_path::unsafe_segment",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind desktop challenges and confirm live and retired owner authority at the receiver."
+items = [
+    "desktop_admission",
+    "desktop_admission::DesktopSession",
+    "desktop_admission::DesktopReceiverIdentity",
+    "desktop_admission::same_desktop_session",
+    "desktop_admission::same_desktop_receiver",
+    "desktop_admission::desktop_owner_scope",
+    "desktop_admission::desktop_challenge_target",
+    "desktop_admission::desktop_deadline_current",
+    "desktop_admission::desktop_challenge_available",
+    "desktop_admission::desktop_new_epoch",
+    "desktop_admission::desktop_renewal_window",
+    "desktop_admission::desktop_can_revoke",
+    "desktop_admission::desktop_revocation_retained",
+    "desktop_admission::desktop_live_floor",
+    "desktop_admission::DesktopSession::sandbox",
+    "desktop_admission::DesktopSession::runtime",
+    "desktop_admission::DesktopSession::boot",
+    "desktop_admission::DesktopSession::session",
+    "desktop_admission::DesktopSession::epoch",
+    "desktop_admission::DesktopReceiverIdentity::sandbox",
+    "desktop_admission::DesktopReceiverIdentity::generation",
+    "desktop_admission::DesktopReceiverIdentity::home",
+    "desktop_admission::DesktopReceiverIdentity::boot",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify attachment staging, replay and cleanup on the retained Home volume."
+items = [
+    "attachment_rules",
+    "attachment_rules::AttachmentInode",
+    "attachment_rules::ATTACHMENT_RECORD",
+    "attachment_rules::STAGING_PROBES",
+    "attachment_rules::AttachmentChunk",
+    "attachment_rules::AttachmentChunk::End",
+    "attachment_rules::AttachmentChunk::Read",
+    "attachment_rules::AttachmentChunk::Read::remaining",
+    "attachment_rules::AttachmentChunk::TooLong",
+    "attachment_rules::attachment_cleanup",
+    "attachment_rules::attachment_regular",
+    "attachment_rules::attachment_length_matches",
+    "attachment_rules::attachment_chunk",
+    "attachment_rules::attachment_size_complete",
+    "attachment_rules::attachment_digest_matches",
+    "attachment_rules::attachment_staging_range",
+    "attachment_rules::attachment_staging_suffix",
+    "attachment_rules::attachment_mount_point",
+    "attachment_rules::attachment_fs_success",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep control-plane storage, Agent Manager public traffic, provider-specific transcript interpretation, and domain admission outside the supervisor."

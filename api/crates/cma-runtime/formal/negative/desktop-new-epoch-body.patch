@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/admission.rs
++++ b/src/desktop_ownership/admission.rs
+@@ -91,1 +91,1 @@
+-        Some(epoch) => offered > epoch,
++        Some(epoch) => offered >= epoch,

@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/admission_spec.rs
++++ b/src/desktop_ownership/admission_spec.rs
+@@ -23,1 +23,1 @@
+-    matched <==> desktop_session_key(left) == desktop_session_key(right)
++    matched ==> desktop_session_key(left) == desktop_session_key(right)

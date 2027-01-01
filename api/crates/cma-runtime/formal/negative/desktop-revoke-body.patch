@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/admission.rs
++++ b/src/desktop_ownership/admission.rs
+@@ -112,1 +112,1 @@
+-                && same_desktop_session(bound_owner, owner)
++                || same_desktop_session(bound_owner, owner)

@@ -1,3 +1,7 @@
+#[path = "boundary/attachment_rules.rs"]
+mod attachment_rules;
+#[path = "boundary/desktop_admission.rs"]
+mod desktop_admission;
 #[path = "boundary/upstream_policy.rs"]
 mod upstream_policy;
 #[path = "boundary/filesystem_rules.rs"]

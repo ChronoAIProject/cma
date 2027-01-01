@@ -10,6 +10,8 @@ mod filesystem_rules_client;
 mod workspace_receipt_path_client;
 mod upstream_route_client;
 mod observed_owner_client;
+mod desktop_admission_client;
+mod attachment_rules_client;
 
 mod checkpoint_layout_client;
 mod checkpoint_selection_client;

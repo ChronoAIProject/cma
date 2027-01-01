@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/admission.rs
++++ b/src/desktop_ownership/admission.rs
+@@ -46,1 +46,1 @@
+-        && left.generation == right.generation
++        && left.generation <= right.generation

@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/admission_spec.rs
++++ b/src/desktop_ownership/admission_spec.rs
+@@ -42,1 +42,1 @@
+-    matched <==> (sandbox@, runtime@) == (owner.sandbox@, owner.runtime@)
++    matched ==> (sandbox@, runtime@) == (owner.sandbox@, owner.runtime@)
