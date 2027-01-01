@@ -1,7 +1,7 @@
 //! Reuse the original runtime and custody when opening an Agent without a new inspection.
-use cma_operation_runner::receiver::startup_lease_is_successor;
 use std::future::Future;
 
+use cma_operation_runner::receiver::startup_lease_is_successor;
 use layer2_core::sandbox::{lifecycle::ActiveOpLease, store::SandboxStore, Agent, Sandbox};
 use layer3_adapter::{
     wire::v4::{OpenAgentCompleteRequest, OpenAgentCompleteResponse},
@@ -125,7 +125,7 @@ async fn open_with_cache_retry(
     let hydrated =
         hydrate_bound_runtime(adapter, deployment, store, target.sandbox, binding, false)
             .await
-            .map_err(|_| ());
+            .is_ok();
     if direct_open_retry(cache_miss, true, Some(hydrated)) == DirectOpenRetry::Replay {
         return open_agent_once(adapter, runtime, target.request, options).await;
     }

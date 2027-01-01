@@ -13,11 +13,11 @@ pub fn check_direct_open_hydration_rule(message: &[u8]) {
     assert(!partial);
 }
 
-pub fn check_direct_open_retry_rule(cache_miss: bool, bound: bool, hydration: Option<Result<(), ()>>) {
+pub fn check_direct_open_retry_rule(cache_miss: bool, bound: bool, hydration: Option<bool>) {
     let result = direct_open_retry(cache_miss, bound, hydration);
     assert((result is Hydrate) == (cache_miss && bound && hydration.is_none())
-        && (result is Replay) == (cache_miss && bound && hydration == Some(Ok(())))
-        && (result is KeepFirst) == (!cache_miss || !bound || hydration == Some(Err(())))); // checks direct_open_retry_rule with check_direct_open_retry_rule in direct_open::direct_open_preserves_retry_and_handoff_order
+        && (result is Replay) == (cache_miss && bound && hydration == Some(true))
+        && (result is KeepFirst) == (!cache_miss || !bound || hydration == Some(false))); // checks direct_open_retry_rule with check_direct_open_retry_rule in direct_open::direct_open_preserves_retry_and_handoff_order
 }
 
 pub fn check_direct_open_handoff_rule(successor: bool, reply: Result<(), ()>, current: Option<bool>) {

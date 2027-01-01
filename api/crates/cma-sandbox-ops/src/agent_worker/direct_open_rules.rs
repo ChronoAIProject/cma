@@ -28,15 +28,15 @@ pub enum DirectOpenRetry {
 pub fn direct_open_retry(
     cache_miss: bool,
     bound: bool,
-    hydration: Option<Result<(), ()>>,
+    hydration: Option<bool>,
 ) -> DirectOpenRetry {
     if !cache_miss || !bound {
         return DirectOpenRetry::KeepFirst;
     }
     match hydration {
         None => DirectOpenRetry::Hydrate,
-        Some(Ok(())) => DirectOpenRetry::Replay,
-        Some(Err(())) => DirectOpenRetry::KeepFirst,
+        Some(true) => DirectOpenRetry::Replay,
+        Some(false) => DirectOpenRetry::KeepFirst,
     }
 }
 

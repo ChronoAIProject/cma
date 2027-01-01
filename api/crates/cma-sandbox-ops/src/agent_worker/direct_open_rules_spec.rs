@@ -10,12 +10,12 @@ pub open spec fn direct_open_hydration_rule(
 pub open spec fn direct_open_retry_rule(
     cache_miss: bool,
     bound: bool,
-    hydration: Option<Result<(), ()>>,
+    hydration: Option<bool>,
     result: DirectOpenRetry,
 ) -> bool {
     &&& (result is Hydrate) <==> (cache_miss && bound && hydration.is_none())
-    &&& (result is Replay) <==> (cache_miss && bound && hydration == Some(Ok(())))
-    &&& (result is KeepFirst) <==> (!cache_miss || !bound || hydration == Some(Err(())))
+    &&& (result is Replay) <==> (cache_miss && bound && hydration == Some(true))
+    &&& (result is KeepFirst) <==> (!cache_miss || !bound || hydration == Some(false))
 }
 
 pub open spec fn direct_open_handoff_rule(
