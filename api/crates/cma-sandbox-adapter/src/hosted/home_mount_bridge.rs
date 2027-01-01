@@ -1,13 +1,13 @@
 //! Supply the provider request fields for the retained Home mount plan.
 
+use super::hosted_home;
 use crate::provider::{ProviderPersistentVolumeClaim, ProviderSandboxRequest, ProviderVolume};
 use crate::{HomeVolumeAttachment, SandboxSpec};
-use cma_sandbox_adapter::hosted_home;
 
-pub(super) use hosted_home::TRANSFER_ROOT;
+pub use hosted_home::TRANSFER_ROOT;
 
 // formal: blocked — Apply the exact validated Home plan to the existing provider request. | Typed Home identity and provider request fields | Send the original Home to the checked mount plan and retain the existing metadata and volume flags. | mounted_home_pins_storage_generation_and_keeps_all_writable_state_on_one_disk
-pub(super) fn render(
+pub(crate) fn render(
     request: &mut ProviderSandboxRequest,
     spec: &SandboxSpec,
 ) -> crate::Result<()> {

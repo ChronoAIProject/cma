@@ -468,7 +468,15 @@ mod native_home_types;
 type NativePoolClaimRequest = pool_model_records::NativePoolClaimRequest<pool_model_records::NativePoolSpec, cma_runtime_wire::agent_sandbox::network_policy::NativeTemplateNetworkPolicy>;
 pub type HomeSnapshotExportRequest = cma_runtime_wire::home_snapshot_export::HomeSnapshotExportRequest<NativePoolClaimRequest>;
 pub use cma_runtime_wire::home_snapshot_export::{HomeSnapshotConversationIdentity, HomeSnapshotExportConversation, HomeSnapshotExportReceipt, MAX_SNAPSHOT_EXPORT_CONVERSATIONS};
-use cma_runtime_wire::{runtime::RuntimeImage, provider_finality::provider_request_digest};
+use cma_runtime_wire::provider_finality::provider_request_digest;
+pub use cma_runtime_wire::runtime::{RuntimeHandle, RuntimeImage};
+pub use cma_sandbox_contract::released_runtime::{released_image, ReleasedRuntime};
+pub type SandboxSpec = cma_sandbox_contract::runtime::SandboxSpec<HomeVolumeAttachment>;
+pub type RuntimeProvisionRequest = cma_sandbox_contract::runtime::RuntimeProvisionRequest<HomeVolumeAttachment, ReleasedRuntime>;
+pub type RuntimeAdoptionRequest = cma_sandbox_contract::runtime::RuntimeAdoptionRequest<RuntimeHandle, HomeVolumeAttachment>;
+
 use cma_sandbox_contract::{error::{AdapterError, Result}, inventory_cursor::{self, InventoryCursor}};
 
 pub mod home_port_rules;
+
+pub use hosted::{deployment_bridge, deployment_request_binding, home_mount_bridge, HostedDeployment};

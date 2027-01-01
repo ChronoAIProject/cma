@@ -321,3 +321,11 @@ pub mod acp_ingress_policy;
 pub mod retained_json;
 
 pub mod acp_context_refresh;
+
+pub mod deployment_bridge;
+pub mod deployment_request_binding;
+pub mod home_mount_bridge;
+pub use deployment_bridge::HostedDeployment;
+pub(crate) use deployment_bridge::{image_sha256, provider_request_fingerprint, provider_request_identity, scoped_model_base_url, validate_runtime_image};
+pub(crate) use deployment_request_binding::{RetainedPredecessor, JOURNAL_RECOVERY};
+pub use deployment_request_binding::RetainedStartupPolicyRequest;

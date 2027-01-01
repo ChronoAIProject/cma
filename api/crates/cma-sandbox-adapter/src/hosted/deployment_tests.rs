@@ -1,4 +1,4 @@
-use crate::hosted::RetainedStartupPolicyRequest;
+use crate::hosted::deployment_request_binding::RetainedStartupPolicyRequest;
 use super::*;
 
 #[test]
@@ -181,7 +181,7 @@ fn retained_startup_policy_successor_changes_only_the_admitted_fields() {
         .insert("CHRONO_RUNTIME_CONTRACT".into(), "3".into());
     predecessor
         .env
-        .insert(crate::hosted::JOURNAL_RECOVERY.into(), String::from("true"));
+        .insert(crate::hosted::deployment_request_binding::JOURNAL_RECOVERY.into(), String::from("true"));
     predecessor
         .env
         .insert("CHRONO_RUNTIME_GENERATION".into(), "2".into());
@@ -207,14 +207,14 @@ fn retained_startup_policy_successor_changes_only_the_admitted_fields() {
         expected
             .env
             .insert("CHRONO_RUNTIME_GENERATION".into(), "5".into());
-        expected.env.remove(crate::hosted::JOURNAL_RECOVERY);
+        expected.env.remove(crate::hosted::deployment_request_binding::JOURNAL_RECOVERY);
         expected.env.insert(
             "CHRONO_RUNTIME_CONTRACT".into(),
-            crate::RUNTIME_CONTRACT_VERSION.into(),
+            RUNTIME_CONTRACT_VERSION.into(),
         );
         expected.metadata.insert(
             RUNTIME_CONTRACT_METADATA.into(),
-            crate::RUNTIME_CONTRACT_VERSION.into(),
+            RUNTIME_CONTRACT_VERSION.into(),
         );
         expected
             .metadata

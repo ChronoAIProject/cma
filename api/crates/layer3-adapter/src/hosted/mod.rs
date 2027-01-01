@@ -83,12 +83,10 @@ mod control_correlation;
 mod credit_error_json_allocation_tests;
 #[cfg(test)]
 mod credit_error_json_tests;
-#[path = "deployment_bridge.rs"]
-mod deployment;
-#[path = "deployment_request_binding.rs"]
-mod deployment_request;
-#[path = "home_mount_bridge.rs"]
-mod home;
+use cma_sandbox_adapter::deployment_bridge as deployment;
+use cma_sandbox_adapter::deployment_request_binding as deployment_request;
+#[cfg(test)]
+use cma_sandbox_adapter::home_mount_bridge as home;
 #[cfg(test)]
 mod home_tests;
 #[path = "hosted_control_transport_caller.rs"]
