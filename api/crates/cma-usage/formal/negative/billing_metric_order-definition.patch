@@ -1,0 +1,4 @@
+--- a/src/billing_amount_rules_spec.rs
++++ b/src/billing_amount_rules_spec.rs
+@@ -31,1 +31,0 @@
+-    &&& billing_positive_amount_rule(BilledResource::Memory, totals.memory_mib_seconds, charges@[1])

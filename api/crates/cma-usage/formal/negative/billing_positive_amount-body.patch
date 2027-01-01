@@ -1,0 +1,5 @@
+--- a/src/billing_amount_rules.rs
++++ b/src/billing_amount_rules.rs
+@@ -64,1 +64,1 @@
+-    if amount == 0 {
++    if amount < 2 {

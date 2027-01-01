@@ -1,0 +1,5 @@
+--- a/src/billing_amount_rules.rs
++++ b/src/billing_amount_rules.rs
+@@ -137,1 +137,1 @@
+-        BillingInterval::Overflow => Some("usage_overflow"),
++        BillingInterval::Overflow => Some("usage_quantity_mismatch"),

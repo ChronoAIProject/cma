@@ -3,11 +3,12 @@ use crate::{
     config::UsageBillingConfig,
     store::{sandbox_usage::billing::Delivery, MongoSandboxStore},
 };
-use serde::{Deserialize, Serialize};
+use cma_usage::billing_payload::FrozenBatch;
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
 
 mod lease;
+#[path = "usage_billing/payload_ports.rs"]
 mod payload;
 
 pub(crate) struct UsageWorkers {
@@ -57,17 +58,6 @@ struct Exporter {
     store: Arc<MongoSandboxStore>,
     config: UsageBillingConfig,
     http: reqwest::Client,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FrozenBatch {
-    version: u8,
-    api_url: String,
-    plan_code: String,
-    owner: String,
-    external_subscription_id: String,
-    events: Vec<Value>,
 }
 
 impl Exporter {

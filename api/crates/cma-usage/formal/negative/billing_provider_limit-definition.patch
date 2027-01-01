@@ -1,0 +1,5 @@
+--- a/src/billing_amount_rules_spec.rs
++++ b/src/billing_amount_rules_spec.rs
+@@ -36,1 +36,1 @@
+-    allowed == (events <= 1_000)
++    allowed ==> (events <= 1_000)
