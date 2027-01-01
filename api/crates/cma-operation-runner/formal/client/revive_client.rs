@@ -153,7 +153,7 @@ pub fn check_revive_stopped_predecessor(
         (uid, observed_uid), (home, observed_home), (generation, observed_generation),
         (image, observed_image), version,
     );
-    let expected = uid@ == observed_uid@
+    let ghost expected = uid@ == observed_uid@
         && (home matches Some(retained) && retained@ == observed_home@)
         && generation == observed_generation
         && (image matches Some(retained) && retained@ == observed_image@)
