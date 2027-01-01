@@ -23,6 +23,8 @@ use kube::{
 use serde_json::{json, Value};
 use tower::service_fn;
 
+#[path = "pool_management_fenced.rs"]
+mod pool_management_fenced;
 #[path = "pool_management_zero.rs"]
 mod pool_management_zero;
 

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
+@@ -140,3 +140,3 @@
+         result == FencedPoolTargetAction::Patch
+-    } else if can_reread && observed_fence.unwrap() < held_fence {
++    } else if can_reread && observed_fence.unwrap() <= held_fence {
+         result == FencedPoolTargetAction::Reread

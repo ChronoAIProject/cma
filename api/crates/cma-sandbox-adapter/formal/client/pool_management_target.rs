@@ -117,4 +117,26 @@ pub fn bound_zero_requires_the_current_binding_and_both_zero_counts() {
     assert(zero && !replaced && !stale && !desired && !ready); // checks bound_zero_status_rule with pool_management_target::bound_zero_requires_the_current_binding_and_both_zero_counts in pool_management_target::pool_management_zero::bound_zero_checks_the_current_binding_and_replica_counts
 }
 
+pub fn fenced_pool_chooses_patch_keep_or_one_reread() {
+    let same = fenced_pool_target_action(1, 1, Some(5), 5, true);
+    let older_cached = fenced_pool_target_action(1, 1, Some(4), 5, true);
+    let older_live = fenced_pool_target_action(1, 1, Some(4), 5, false);
+    let absent = fenced_pool_target_action(1, 1, None, 5, true);
+    let newer = fenced_pool_target_action(1, 1, Some(6), 5, true);
+    let changed = fenced_pool_target_action(1, 0, Some(5), 5, true);
+    assert(same == FencedPoolTargetAction::Keep && older_cached == FencedPoolTargetAction::Reread && older_live == FencedPoolTargetAction::Keep && absent == FencedPoolTargetAction::Patch && newer == FencedPoolTargetAction::Patch && changed == FencedPoolTargetAction::Patch); // checks fenced_pool_target_rule with pool_management_target::fenced_pool_chooses_patch_keep_or_one_reread in pool_management_target::pool_management_fenced::fenced_pool_actions_keep_the_one_reread
+}
+
+pub fn fenced_pool_patch_preserves_status_and_the_reread_limit() {
+    let missing = fenced_pool_patch_error_action(Some(404), true);
+    let conflict = fenced_pool_patch_error_action(Some(409), true);
+    let precondition = fenced_pool_patch_error_action(Some(412), true);
+    let live_missing = fenced_pool_patch_error_action(Some(404), false);
+    let live_conflict = fenced_pool_patch_error_action(Some(409), false);
+    let live_precondition = fenced_pool_patch_error_action(Some(412), false);
+    let server = fenced_pool_patch_error_action(Some(500), true);
+    let transport = fenced_pool_patch_error_action(None, true);
+    assert(missing == FencedPoolPatchErrorAction::Reread && conflict == FencedPoolPatchErrorAction::Reread && precondition == FencedPoolPatchErrorAction::Reread && live_missing == FencedPoolPatchErrorAction::ProviderError && live_conflict == FencedPoolPatchErrorAction::ProviderError && live_precondition == FencedPoolPatchErrorAction::PreconditionFailed && server == FencedPoolPatchErrorAction::ProviderError && transport == FencedPoolPatchErrorAction::ProviderError); // checks fenced_pool_patch_error_rule with pool_management_target::fenced_pool_patch_preserves_status_and_the_reread_limit in pool_management_target::pool_management_fenced::fenced_pool_actions_keep_the_one_reread
+}
+
 }

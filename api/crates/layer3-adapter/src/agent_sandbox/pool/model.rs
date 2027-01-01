@@ -33,7 +33,7 @@ pub(super) fn pool_verification_error(error: PoolVerificationError) -> crate::Ad
     }
 }
 
-pub(super) const POOL_OP_FENCE_ANNOTATION: &str = "cma/pool-op-fence";
+pub(super) use cma_sandbox_adapter::management_target::POOL_OP_FENCE_ANNOTATION;
 pub(super) const CLAIM_OP_ID_ANNOTATION: &str = "cma/op-id";
 pub(super) const CLAIM_OP_FENCE_ANNOTATION: &str = "cma/op-fence";
 pub(super) const CLAIM_KEY_ANNOTATION: &str = "cma/pool-claim-key";

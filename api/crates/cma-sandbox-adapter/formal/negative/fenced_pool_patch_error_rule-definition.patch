@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
+@@ -152,3 +152,3 @@
+ ) -> bool {
+-    if can_reread && (status == Some(404) || status == Some(409) || status == Some(412)) {
++    if can_reread && (status == Some(404) || status == Some(409)) {
+         result == FencedPoolPatchErrorAction::Reread

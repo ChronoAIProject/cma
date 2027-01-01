@@ -15,6 +15,8 @@ use super::{
     model_verify::{verify, PoolVerificationError},
 };
 
+pub const POOL_OP_FENCE_ANNOTATION: &str = "cma/pool-op-fence";
+
 #[derive(Debug)]
 pub enum PoolTargetError {
     InvalidTarget,
@@ -89,4 +91,26 @@ pub async fn apply_pool_target(
         return Err(PoolTargetError::Retiring);
     }
     Ok(updated)
+}
+
+// formal: blocked — Patch the named pool with its original UID and resource version. | Kubernetes merge PATCH and JSON payload | Publish the supplied fence and replica count on the same request, returning the exact provider result. | pool_management_target::pool_management_fenced::fenced_pool_patch_uses_original_preconditions
+pub async fn patch_fenced_pool_target(
+    pools: &Api<DynamicObject>,
+    pool_name: &str,
+    uid: Option<&str>,
+    resource_version: Option<&str>,
+    fence: u64,
+    replicas: u32,
+) -> Result<DynamicObject, kube::Error> {
+    let patch = json!({
+        "metadata": {
+            "uid": uid,
+            "resourceVersion": resource_version,
+            "annotations": {POOL_OP_FENCE_ANNOTATION: fence.to_string()},
+        },
+        "spec": {"replicas": replicas},
+    });
+    pools
+        .patch(pool_name, &PatchParams::default(), &Patch::Merge(patch))
+        .await
 }

@@ -658,6 +658,30 @@ async fn v2_drain_and_retire_uses_watch_cache_with_one_get_and_preserves_fencing
     fixture.state.lock().unwrap().calls.clear();
     fixture.state.lock().unwrap().list_queries.clear();
 
+    // The unchanged target with an older cached fence needs one live GET and no PATCH.
+    let mut unchanged_trace = PoolReconcileTrace::default();
+    let unchanged = pools
+        .reconcile_pool_target_v2(
+            &PoolReconcileSpec {
+                config_sha256: config_sha256.clone(),
+                spec: s.clone(),
+                pod_policy: pod_policy.clone(),
+                target_replicas: 1,
+                fence: PoolFenceMetadata {
+                    op_id: "op-newer-noop".into(),
+                    op_fence: 3,
+                    release_seq: 2,
+                },
+            },
+            &mut unchanged_trace,
+        )
+        .await
+        .unwrap();
+    assert_eq!(unchanged.binding, created.binding);
+    assert!(unchanged_trace.writes_attempted.is_empty());
+    assert_eq!(http_calls(&fixture), [format!("GET {pool_path}")]);
+    fixture.state.lock().unwrap().calls.clear();
+
     // A stale lower fence during cached drain refuses with 0 HTTP calls.
     let mut stale_trace = PoolReconcileTrace::default();
     let stale_err = pools
@@ -680,6 +704,46 @@ async fn v2_drain_and_retire_uses_watch_cache_with_one_get_and_preserves_fencing
     assert_eq!(stale_err, crate::AdapterError::NativePoolTargetSuperseded);
     assert!(stale_trace.writes_attempted.is_empty());
     assert!(http_calls(&fixture).is_empty());
+
+    // Two cached PATCH precondition failures get exactly one intervening live read.
+    let patch = format!("PATCH {pool_path}");
+    for _ in 0..2 {
+        fixture.state.lock().unwrap().write_replies.push_back((
+            patch.clone(),
+            412,
+            json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"PreconditionFailed","message":"fixture stale version","code":412}),
+        ));
+    }
+    let mut conflict_trace = PoolReconcileTrace::default();
+    let rejected = pools
+        .reconcile_pool_target_v2(
+            &PoolReconcileSpec {
+                config_sha256: config_sha256.clone(),
+                spec: s.clone(),
+                pod_policy: pod_policy.clone(),
+                target_replicas: 0,
+                fence: PoolFenceMetadata {
+                    op_id: "op-conflict-e".into(),
+                    op_fence: 3,
+                    release_seq: 2,
+                },
+            },
+            &mut conflict_trace,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        rejected,
+        crate::AdapterError::Unavailable(
+            "Kubernetes precondition failed patching SandboxWarmPool; retry".into()
+        )
+    );
+    assert_eq!(
+        conflict_trace.writes_attempted,
+        [super::ProviderWrite::PoolPatch, super::ProviderWrite::PoolPatch]
+    );
+    assert_eq!(http_calls(&fixture), [patch.clone(), format!("GET {pool_path}"), patch]);
+    fixture.state.lock().unwrap().calls.clear();
 
     // Valid cached drain issues 0 GETs and 1 CAS-guarded PATCH.
     let drained = pools

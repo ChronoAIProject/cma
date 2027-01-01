@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy.rs
++++ b/src/agent_sandbox/pool/management_target_policy.rs
+@@ -144,3 +144,3 @@
+         Some(fence) if current == target && fence <= held_fence => {
+-            if can_reread && fence != held_fence {
++            if can_reread {
+                 FencedPoolTargetAction::Reread

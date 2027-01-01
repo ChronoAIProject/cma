@@ -123,3 +123,53 @@ pub fn bound_zero_live_pair<P, T>(
 pub fn bound_zero_status(same_binding: bool, observed: bool, desired: u32, ready: u32) -> bool {
     same_binding && observed && desired == 0 && ready == 0
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FencedPoolTargetAction {
+    Patch,
+    Reread,
+    Keep,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fenced_pool_target_rule(current, target, observed_fence, held_fence, can_reread, result)))]
+pub fn fenced_pool_target_action(
+    current: u32,
+    target: u32,
+    observed_fence: Option<u64>,
+    held_fence: u64,
+    can_reread: bool,
+) -> FencedPoolTargetAction {
+    match observed_fence {
+        Some(fence) if current == target && fence <= held_fence => {
+            if can_reread && fence != held_fence {
+                FencedPoolTargetAction::Reread
+            } else {
+                FencedPoolTargetAction::Keep
+            }
+        }
+        _ => FencedPoolTargetAction::Patch,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FencedPoolPatchErrorAction {
+    Reread,
+    PreconditionFailed,
+    ProviderError,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fenced_pool_patch_error_rule(status, can_reread, result)))]
+pub fn fenced_pool_patch_error_action(
+    status: Option<u16>,
+    can_reread: bool,
+) -> FencedPoolPatchErrorAction {
+    if can_reread && matches!(status, Some(404 | 409 | 412)) {
+        FencedPoolPatchErrorAction::Reread
+    } else if matches!(status, Some(412)) {
+        FencedPoolPatchErrorAction::PreconditionFailed
+    } else {
+        FencedPoolPatchErrorAction::ProviderError
+    }
+}

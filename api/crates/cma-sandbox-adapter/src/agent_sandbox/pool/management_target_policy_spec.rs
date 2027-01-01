@@ -128,4 +128,35 @@ pub open spec fn bound_zero_status_rule(
     !result <==> !same_binding || !observed || desired != 0 || ready != 0
 }
 
+pub open spec fn fenced_pool_target_rule(
+    current: u32,
+    target: u32,
+    observed_fence: Option<u64>,
+    held_fence: u64,
+    can_reread: bool,
+    result: FencedPoolTargetAction,
+) -> bool {
+    if current != target || observed_fence is None || observed_fence.unwrap() > held_fence {
+        result == FencedPoolTargetAction::Patch
+    } else if can_reread && observed_fence.unwrap() < held_fence {
+        result == FencedPoolTargetAction::Reread
+    } else {
+        result == FencedPoolTargetAction::Keep
+    }
+}
+
+pub open spec fn fenced_pool_patch_error_rule(
+    status: Option<u16>,
+    can_reread: bool,
+    result: FencedPoolPatchErrorAction,
+) -> bool {
+    if can_reread && (status == Some(404) || status == Some(409) || status == Some(412)) {
+        result == FencedPoolPatchErrorAction::Reread
+    } else if status == Some(412) {
+        result == FencedPoolPatchErrorAction::PreconditionFailed
+    } else {
+        result == FencedPoolPatchErrorAction::ProviderError
+    }
+}
+
 }
