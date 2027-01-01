@@ -27,13 +27,23 @@ use cma_sandbox_contract::{
 };
 use tokio::sync::mpsc;
 
+trait FixtureNativePools: Send + Sync {
+    fn census(&self, ids: &BTreeSet<String>) -> Vec<String>;
+}
+
+impl FixtureNativePools for &BTreeSet<String> {
+    fn census(&self, ids: &BTreeSet<String>) -> Vec<String> {
+        self.intersection(ids).cloned().collect()
+    }
+}
+
 struct FixtureFamily;
 
 #[async_trait::async_trait]
 impl SandboxAdapterTypes for FixtureFamily {
     type ClaimRequest = ();
     type HomeStore<'a> = ();
-    type NativePools<'a> = ();
+    type NativePools<'a> = dyn FixtureNativePools + 'a;
     type NativePoolBinding = ();
     type AllocationClaim = ();
     type AllocationRollbackJournal<'a> = ();
@@ -42,25 +52,28 @@ impl SandboxAdapterTypes for FixtureFamily {
     type StaleTurnProducer<'a> = ();
     type CapacityRecoveryConnection = ();
 
-    async fn native_sandbox_census(_: &(), ids: &BTreeSet<String>) -> Result<Vec<String>> {
-        Ok(ids.iter().cloned().collect())
+    async fn native_sandbox_census<'p>(
+        pools: &'p Self::NativePools<'p>,
+        ids: &BTreeSet<String>,
+    ) -> Result<Vec<String>> {
+        Ok(pools.census(ids))
     }
 }
 
 #[derive(Default)]
-struct Fixture {
+struct Fixture<'a> {
     provisioned: AtomicUsize,
     reconnected: AtomicUsize,
     status_reads: AtomicUsize,
     observation_reads: AtomicUsize,
-    pool: Option<()>,
+    pool: Option<&'a (dyn FixtureNativePools + 'a)>,
     observation: Option<RuntimeObservation>,
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter<FixtureFamily> for Fixture {
-    fn native_pools(&self) -> Option<&()> {
-        self.pool.as_ref()
+impl SandboxAdapter<FixtureFamily> for Fixture<'_> {
+    fn native_pools(&self) -> Option<&(dyn FixtureNativePools + '_)> {
+        self.pool
     }
 
     fn capabilities(&self) -> AdapterCapabilities {
@@ -339,15 +352,16 @@ async fn desktop_absence_keeps_the_original_refusal() {
 
 #[tokio::test]
 async fn optional_pool_port_preserves_the_original_census() {
-    let mut fixture = Fixture::default();
     let ids = BTreeSet::from(["sandbox-b".into(), "sandbox-a".into()]);
+    let available = &ids;
+    let mut fixture = Fixture::default();
     assert_eq!(
         fixture.native_sandbox_census(&ids).await,
         Err(AdapterError::Unsupported(
             "native Sandbox census is unavailable".into()
         )),
     );
-    fixture.pool = Some(());
+    fixture.pool = Some(&available);
     assert_eq!(
         fixture.native_sandbox_census(&ids).await.unwrap(),
         ["sandbox-a", "sandbox-b"],

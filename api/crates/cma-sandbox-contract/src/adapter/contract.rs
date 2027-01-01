@@ -248,10 +248,10 @@ pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
     }
     /// Close an already-dispatched Create only after exact provider finality.
     // formal: no decision — Return the original successful absence.
-    async fn finalize_create_allocation(
+    async fn finalize_create_allocation<'j>(
         &self,
         _rollback: &CreateAllocationRollback<F::AllocationClaim>,
-        _journal: &F::AllocationRollbackJournal<'_>,
+        _journal: &'j F::AllocationRollbackJournal<'j>,
     ) -> Result<Option<F::AllocationFinality>> {
         Ok(None)
     }

@@ -70,8 +70,8 @@ pub trait SandboxAdapterTypes: Send + Sync + 'static {
     type CapacityRecoveryConnection: Send;
 
     /// Forward the census to the concrete native pool port, preserving its result.
-    async fn native_sandbox_census(
-        pools: &Self::NativePools<'_>,
+    async fn native_sandbox_census<'p>(
+        pools: &'p Self::NativePools<'p>,
         sandbox_ids: &BTreeSet<String>,
     ) -> Result<Vec<String>>;
 }
