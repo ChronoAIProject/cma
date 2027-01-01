@@ -355,8 +355,9 @@ pub fn check_prepared_slot_verification() {
     let missing = || -> (result: Option<PreparedSlotOpen<'static>>) ensures result is None { None };
     let first = prepared_slot_verification(0, 2, 3, 4, true, missing);
     let absent = prepared_slot_verification(4, 2, 3, 4, false, missing);
-    assert(first == PreparedSlotVerification::Fence(PreparedSlotAuthorityRefusal::InvalidFence)
-        && absent == PreparedSlotVerification::MissingReceipt); // checks prepared_slot_verification_rule with check_prepared_slot_verification in memory_authority_policy::workspace_scope_and_prepared_receipt_preserve_first_refusal
+    let ghost exact = first == PreparedSlotVerification::Fence(PreparedSlotAuthorityRefusal::InvalidFence)
+        && absent == PreparedSlotVerification::MissingReceipt;
+    assert(exact); // checks prepared_slot_verification_rule with check_prepared_slot_verification in memory_authority_policy::workspace_scope_and_prepared_receipt_preserve_first_refusal
 }
 
 pub fn check_memory_home_authority() {
