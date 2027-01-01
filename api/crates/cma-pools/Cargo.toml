@@ -1606,3 +1606,14 @@ items = [
     "target_step::PoolStep::label", "target_step::PoolStep::retry_at_ms",
     "target_step::target_retry_at_ms", "target_step::target_revisit_wait_ms",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Wait for a usable cold provider observation and the stored Active pool status under the caller's deadline."
+items = [
+    "cold_activation", "cold_activation::await_cold_activation", "cold_activation_policy",
+    "cold_activation_policy::ColdProviderObservation",
+    "cold_activation_policy::ColdProviderObservation::observed",
+    "cold_activation_policy::ColdProviderObservation::deleting",
+    "cold_activation_policy::usable_cold_observation", "cold_activation_policy::cold_target_is_active",
+]

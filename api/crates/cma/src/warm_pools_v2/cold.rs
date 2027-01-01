@@ -5,7 +5,6 @@
 //! deadline, for the provider to observe the pool and the owner to activate
 //! it. The pool drains itself after its idle TTL.
 use std::sync::Arc;
-use std::time::Duration;
 
 use layer2_core::warm_pool::{
     pool_shard_id, WarmPoolLane, WarmPoolStatus, DEFAULT_COLD_IDLE_TTL_MS,
@@ -17,10 +16,6 @@ use super::ports::{
     ColdTargetRequest, PoolControl, PoolPlanner, PoolStore, PoolTargetRecord, PoolWake,
     ShardOwnership, WarmPoolV2Error,
 };
-use super::ArmedWake;
-
-/// Re-read the durable status at this interval once the provider observes the pool.
-const ACTIVATION_RECHECK: Duration = Duration::from_millis(25);
 
 pub(crate) struct ColdPools {
     store: Arc<dyn PoolStore>,
@@ -115,42 +110,28 @@ impl ColdPools {
     }
 
     /// Wait until the pool is active and observed, or `deadline` passes.
+    // formal: blocked — Await the actual target's provider and durable Active status before the caller's deadline. | Tokio and provider/store ports | await_cold_activation preserves the exact observation, target ID and original store error. | warm_pools_v2::tests::wake_tests::a_cold_pool_observed_while_its_creation_reads_it_is_served_before_its_deadline
     pub(crate) async fn await_active(
         &self,
         pool_id: &str,
         deadline: Instant,
     ) -> Result<bool, WarmPoolV2Error> {
         let changed = self.control.changed();
-        loop {
-            // Armed before the read, so a watch delta that lands after it still wakes the wait.
-            let provider = ArmedWake::arm(changed.as_deref());
-            let observed = self
-                .control
-                .observe(pool_id)
-                .is_some_and(|observed| observed.observed && !observed.deleting);
-            if observed {
-                let active = self
-                    .store
-                    .pool_target(pool_id)
-                    .await?
-                    .is_some_and(|record| record.target.status == WarmPoolStatus::Active);
-                if active {
-                    return Ok(true);
+        cma_pools::cold_activation::await_cold_activation(
+            changed.as_deref(),
+            deadline,
+            || self.control.observe(pool_id).map(|observation| {
+                cma_pools::cold_activation_policy::ColdProviderObservation {
+                    observed: observation.observed,
+                    deleting: observation.deleting,
                 }
-            }
-            if Instant::now() >= deadline {
-                return Ok(false);
-            }
-            // Activation is a durable edge with no provider event; recheck it briefly.
-            let wake_at = if observed {
-                deadline.min(Instant::now() + ACTIVATION_RECHECK)
-            } else {
-                deadline
-            };
-            tokio::select! {
-                () = provider.wait() => {}
-                () = tokio::time::sleep_until(wake_at) => {}
-            }
-        }
+            }),
+            || async {
+                self.store.pool_target(pool_id).await.map(|record| {
+                    record.map(|record| record.target.status)
+                })
+            },
+        )
+        .await
     }
 }

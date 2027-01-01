@@ -100,6 +100,8 @@ use cma_pools::metrics_policy::{draining_age_ms, observed_ready_replicas};
 
 use cma_pools::target_step::{target_retry_at_ms, target_revisit_wait_ms, PoolStep};
 
+use cma_pools::cold_activation_policy::{cold_target_is_active, usable_cold_observation, ColdProviderObservation};
+
 verus! {
 
 pub fn check_pool_admin_receipt_expiry(now: i64) {
@@ -343,6 +345,22 @@ pub fn check_draining_age_ms(at: i64, now: i64) {
     assert(age >= 0);
     assert(now <= at ==> age == 0);
     assert(0 < now as int - at as int <= i64::MAX as int ==> age as int == now as int - at as int);
+}
+
+pub fn check_usable_cold_observation() {
+    let present = usable_cold_observation(Some(ColdProviderObservation { observed: true, deleting: false }));
+    let pending = usable_cold_observation(Some(ColdProviderObservation { observed: false, deleting: false }));
+    let deleting = usable_cold_observation(Some(ColdProviderObservation { observed: true, deleting: true }));
+    let absent = usable_cold_observation(None);
+    assert(present && !pending && !deleting && !absent); // checks usable_cold_observation_rule as usable-cold-observation with check_usable_cold_observation in cold_activation::cold_activation_reads_only_after_a_usable_observation
+}
+
+pub fn check_cold_target_active() {
+    let active = cold_target_is_active(Some(WarmPoolStatus::Active));
+    let missing = cold_target_is_active(None);
+    let preparing = cold_target_is_active(Some(WarmPoolStatus::Preparing));
+    let draining = cold_target_is_active(Some(WarmPoolStatus::Draining));
+    assert(active && !missing && !preparing && !draining); // checks cold_target_active_rule as cold-target-active with check_cold_target_active in cold_activation::cold_activation_reads_only_after_a_usable_observation
 }
 
 pub fn check_native_pool_read_statuses() {

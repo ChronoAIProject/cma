@@ -8,6 +8,8 @@ pub mod armed_wake;
 pub mod canary_key;
 mod claim_bulk;
 pub mod claim_cleanup_policy;
+pub mod cold_activation;
+pub mod cold_activation_policy;
 mod claim_custody_policy;
 pub use warm_pool::lease::custody;
 pub mod lane_default;
