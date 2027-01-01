@@ -1,7 +1,6 @@
 --- a/src/worker/receiver_acquisition_rules.rs
 +++ b/src/worker/receiver_acquisition_rules.rs
-@@ -289,4 +289,4 @@
-         server_now_ms: advance_receiver_server_time(server_ms, elapsed_ms),
+@@ -291,3 +291,3 @@
 -        placement_remaining_ms: advance_receiver_server_time(0, placement_ms),
 -    }
 -}
