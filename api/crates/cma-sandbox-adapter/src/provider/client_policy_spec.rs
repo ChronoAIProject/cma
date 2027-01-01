@@ -15,8 +15,12 @@ pub open spec fn cleanup_delete_route_rule<R, H>(
     reclaimer: Option<R>, handle: H, route: CleanupDeleteRoute<R, H>,
 ) -> bool {
     &&& (route is Fenced) <==> (reclaimer is Some)
-    &&& (route is Fenced) ==> route->Fenced_0 == reclaimer->Some_0 && route->Fenced_1 == handle
-    &&& (route is Unfenced) ==> route->Unfenced_0 == handle
+    &&& match route {
+        CleanupDeleteRoute::Fenced(selected, target) => {
+            selected == reclaimer->Some_0 && target == handle
+        }
+        CleanupDeleteRoute::Unfenced(target) => target == handle,
+    }
 }
 
 }
