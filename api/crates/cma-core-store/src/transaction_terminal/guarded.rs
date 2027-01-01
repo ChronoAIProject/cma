@@ -37,6 +37,7 @@ use super::terminal_rules::{
     member_admitted, member_mismatched, MemberAdmission, SessionRelease,
 };
 use cma_kit_mongo::transactions::acknowledged_abort_reply;
+use cma_operation_runner::agent_ownership::member_admission::{AdmittedSession, MemberPermit};
 use mongodb::{
     bson::{doc, Document},
     error::{Error, Result},
@@ -50,6 +51,18 @@ use tracing::Instrument as _;
 pub trait SessionPermit: Send + Sync + 'static {
     fn member(&self) -> &str;
     fn diagnostic_id(&self) -> Option<u64>;
+}
+
+impl SessionPermit for MemberPermit {
+    // formal: no decision — Borrow the admitted member's name.
+    fn member(&self) -> &str {
+        MemberPermit::member(self)
+    }
+
+    // formal: no decision — Return the diagnostic number of the admission.
+    fn diagnostic_id(&self) -> Option<u64> {
+        MemberPermit::diagnostic_id(self)
+    }
 }
 
 pub(super) type HeldPermit = Box<dyn SessionPermit>;
@@ -407,6 +420,15 @@ impl GuardedSession {
     // formal: no decision — Return the session to its caller.
     pub fn disarm(mut self) -> ClientSession {
         *self.session.take().expect("guard owns session")
+    }
+}
+
+impl AdmittedSession for GuardedSession {
+    type Held = AdmittedTransaction;
+
+    // formal: no decision — Hold every permit and share cleanup with this session.
+    fn hold(permits: Vec<MemberPermit>, session: &Self) -> AdmittedTransaction {
+        AdmittedTransaction::with_permits(permits, session)
     }
 }
 

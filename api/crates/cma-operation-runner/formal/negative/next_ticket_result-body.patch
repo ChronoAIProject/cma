@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_turns.rs
++++ b/src/agent_ownership/member_turns.rs
+@@ -62,1 +62,1 @@
+-        (waiting.interrupt, waiting.maintenance)
++        (waiting.maintenance, waiting.interrupt)

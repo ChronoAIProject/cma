@@ -1,0 +1,6 @@
+--- a/src/agent_ownership/member_turns.rs
++++ b/src/agent_ownership/member_turns.rs
+@@ -202,1 +202,2 @@
+-    names
++    names.truncate(1);
++    names

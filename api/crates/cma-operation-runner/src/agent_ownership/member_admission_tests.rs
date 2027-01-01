@@ -1,3 +1,4 @@
+use super::super::member_turns::MAX_CONSECUTIVE_PRIORITY_TURNS;
 use super::*;
 use std::time::Duration;
 
@@ -487,6 +488,78 @@ async fn overlapping_renewals_cannot_starve_queued_normal_waiters() {
     let p3 = renew_3.await.unwrap();
     drop(p3);
     assert!(release.await.is_ok());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_held_member_keeps_its_queue_and_a_free_one_skips_expired_writers() {
+    let queue = MemberQueue::new();
+    let now = Instant::now();
+    let expired = Waiter::new(&queue, now, None);
+    let live = Waiter::new(&queue, now + Duration::from_secs(1), None);
+
+    let mut state = queue.state.lock().unwrap();
+    state.held = true;
+    assert_eq!(state.next_if_free(now), None);
+    assert_eq!(state.normal_queue.len(), 2);
+
+    state.held = false;
+    assert_eq!(state.next_if_free(now), Some(live.ticket));
+    assert_eq!(state.normal_queue.len(), 1);
+    drop(state);
+
+    // The expired writer leaves a free member and hands its turn to the live one.
+    let mut turn = Box::pin(live.ready.notified());
+    assert!(futures_util::poll!(&mut turn).is_pending());
+    drop(expired);
+    assert!(futures_util::poll!(&mut turn).is_ready());
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_an_enabled_gate_and_a_named_member_take_permits() {
+    let gate = MemberAdmission::new("member-a".into());
+    let deadline = Instant::now() + Duration::from_secs(1);
+    for (admission, member, admitted) in [
+        (Some(&gate), "member-a", true),
+        (Some(&gate), "", false),
+        (None, "member-a", false),
+    ] {
+        assert_eq!(uses_admission(admission, member), admitted);
+        let one = admit_write(admission, member, deadline, "release").await;
+        assert_eq!(one.unwrap().is_some(), admitted);
+        let all = admit_writes(admission, &["", member], deadline, "release").await;
+        let names: Vec<_> = all.unwrap().iter().map(|p| p.member().to_owned()).collect();
+        assert_eq!(names, if admitted { vec![member] } else { Vec::new() });
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_timeout_on_the_second_member_releases_the_first() {
+    let gate = MemberAdmission::new("local".into());
+    let deadline = Instant::now() + Duration::from_secs(1);
+    for (members, expected) in [
+        (["", "peer"], "peer"),
+        (["peer", ""], "peer"),
+        (["local", ""], "local"),
+    ] {
+        let permits = admit_writes(Some(&gate), &members, deadline, "release")
+            .await
+            .unwrap();
+        assert_eq!(permits.len(), 1);
+        assert_eq!(permits[0].member(), expected);
+    }
+    let disabled = admit_writes(None, &["peer", "local"], deadline, "release")
+        .await
+        .unwrap();
+    assert!(disabled.is_empty());
+    let held = gate.admit_member("peer", deadline, "release").await.unwrap();
+    let waiting = admit_writes(Some(&gate), &["peer", "local", "peer"], deadline, "release");
+    tokio::pin!(waiting);
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+    assert!(gate.lane("local").state.lock().unwrap().held);
+    assert!(waiting.await.is_err());
+    assert!(!gate.lane("local").state.lock().unwrap().held);
+    assert!(gate.lane("peer").state.lock().unwrap().held);
+    drop(held);
 }
 
 #[tokio::test(start_paused = true)]

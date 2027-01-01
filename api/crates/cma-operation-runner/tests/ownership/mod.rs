@@ -6,7 +6,7 @@ use cma_operation_runner::ownership::{
 };
 use cma_operation_runner::ownership::{
     AcquisitionPublicationFacts, AcquisitionRefusal, LifecycleClaimFrame, LifecycleResource,
-    LifecycleWatchAction, SuccessorObservation, acquisition_publication,
+    LifecycleWatchAction, SuccessorObservation, acquisition_publication, signed_duration_difference_ns,
     lifecycle_confirmation_valid, lifecycle_watch_action, same_lifecycle_claim,
     successor_observation,
 };
@@ -213,6 +213,18 @@ fn lease_span_is_strictly_positive() {
     assert!(lease_span_is_live(i128::MAX));
     assert!(!lease_span_is_live(0));
     assert!(!lease_span_is_live(i128::MIN));
+    let largest = (u64::MAX, 999_999_999);
+    assert_eq!(signed_duration_difference_ns(largest, (0, 0)), 18_446_744_073_709_551_615_999_999_999i128);
+    assert_eq!(signed_duration_difference_ns((0, 0), largest), -18_446_744_073_709_551_615_999_999_999i128);
+    assert_eq!(signed_duration_difference_ns((2, 1), (1, 2)), 999_999_999);
+    assert_eq!(signed_duration_difference_ns(largest, largest), 0);
+
+    let sample = tokio::time::Instant::now();
+    let later = sample + std::time::Duration::from_nanos(1);
+    use cma_operation_runner::agent_ownership::remaining_ns;
+    assert_eq!(remaining_ns(later, sample), 1);
+    assert_eq!(remaining_ns(sample, later), -1);
+    assert_eq!(remaining_ns(sample, sample), 0);
 }
 
 #[test]

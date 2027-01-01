@@ -183,7 +183,9 @@ impl MongoSandboxStore {
     > {
         super::admission::admit_session(
             &self.client,
-            self.agent_ownership.as_deref(),
+            self.agent_ownership
+                .as_deref()
+                .and_then(MongoAgentOwnership::member_admission),
             member,
             deadline,
             operation,
@@ -205,7 +207,9 @@ impl MongoSandboxStore {
     > {
         super::admission::admit_session_members(
             &self.client,
-            self.agent_ownership.as_deref(),
+            self.agent_ownership
+                .as_deref()
+                .and_then(MongoAgentOwnership::member_admission),
             members,
             deadline,
             operation,

@@ -749,3 +749,6 @@ include!("receiver_maintenance_client.rs");
 
 #[path = "receiver_renewal_client.rs"]
 mod receiver_renewal;
+
+include!("member_turns_client.rs");
+include!("member_session_rules_client.rs");

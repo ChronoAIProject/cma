@@ -104,15 +104,17 @@ impl StartupCheckpoint {
         let after = next.map_or(Bson::Null, |cursor| Bson::String(cursor.after.clone()));
         let update =
             doc! { "$set": { STARTUP_CURSOR: { "placement_revision": revision, "after": after } } };
-        let result = crate::store::agent_ownership::admission::admit_member_update(
-            members,
-            ownership,
-            scope.member_instance_id,
-            filter,
-            update,
-            "reconcile_startup_checkpoint",
-        )
-        .await?;
+        let result =
+            crate::store::agent_ownership::admission::admit_member_update::<SandboxStoreError>(
+                members,
+                ownership.and_then(|ownership| ownership.member_admission()),
+                scope.member_instance_id,
+                filter,
+                update,
+                "reconcile_startup_checkpoint",
+                crate::store::TRANSACTION_ATTEMPTS,
+            )
+            .await?;
         if result.matched_count != 1 {
             return Err(SandboxStoreError::Conflict);
         }

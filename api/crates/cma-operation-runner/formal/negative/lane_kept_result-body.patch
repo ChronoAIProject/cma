@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_turns.rs
++++ b/src/agent_ownership/member_turns.rs
+@@ -168,1 +168,1 @@
+-    member == local || holders > 1
++    holders > 1
