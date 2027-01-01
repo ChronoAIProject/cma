@@ -1,7 +1,8 @@
 use cma_pools::{
     encode_accepted_pool_admin_receipt, encode_settled_pool_admin_receipt,
-    pool_admin_receipt_expires_at, pool_admin_receipt_selection, warm_pool::WarmPoolStatus,
-    AdminSettledOutcome, PoolAdminReceiptInput, PoolAdminSelectedReceipt,
+    pool_admin_receipt_expires_at, pool_admin_receipt_selection,
+    warm_pool::{WarmPoolLane, WarmPoolStatus},
+    AdminPoolWriteKind, AdminSettledOutcome, PoolAdminReceiptInput, PoolAdminSelectedReceipt,
 };
 use mongodb::bson::{doc, spec::BinarySubtype, Binary, Bson, DateTime};
 
@@ -17,16 +18,24 @@ fn pool_operator_receipts_expire_one_day_after_settlement() {
 
 #[test]
 fn pool_operator_receipts_keep_only_the_actual_selection() {
+    let create = AdminPoolWriteKind::Create {
+        image: "example.invalid/runtime:v1".into(),
+        lane: WarmPoolLane::Agent,
+        target_replicas: 4,
+        isolation_profile_sha256: "fixture".into(),
+    };
+    for kind in [
+        AdminPoolWriteKind::Resize { target_replicas: 4 },
+        AdminPoolWriteKind::Reconcile,
+    ] {
+        assert_eq!(pool_admin_receipt_selection(&kind, 7, Some(4)), None);
+    }
     assert_eq!(
-        pool_admin_receipt_selection::<u64, u64>(None, Some(4)),
-        None
-    );
-    assert_eq!(
-        pool_admin_receipt_selection(Some(7), Some(4)),
+        pool_admin_receipt_selection(&create, 7, Some(4)),
         Some((7, Some(4)))
     );
     assert_eq!(
-        pool_admin_receipt_selection::<u64, u64>(Some(7), None),
+        pool_admin_receipt_selection::<u64, u64>(&create, 7, None),
         Some((7, None))
     );
 }

@@ -194,20 +194,7 @@ pub(crate) struct ReconcileObservation {
     pub now_ms: i64,
 }
 
-/// Admin write intent evaluated against the 5-state concurrency matrix.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum AdminPoolWriteKind {
-    Create {
-        image: String,
-        lane: WarmPoolLane,
-        target_replicas: u32,
-        isolation_profile_sha256: String,
-    },
-    Resize {
-        target_replicas: u32,
-    },
-    Reconcile,
-}
+pub(crate) use cma_pools::AdminPoolWriteKind;
 
 /// Idempotent admin mutation request backed by `operation_claims`.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -182,7 +182,7 @@ impl MongoWarmPoolV2Store {
                         req,
                         fp_ref,
                         digest_ref,
-                        matches!(req.kind, AdminPoolWriteKind::Create { .. }).then_some(&target),
+                        &target,
                         disabled_pool.as_ref(),
                     )
                     .await?;

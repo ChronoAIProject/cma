@@ -1,0 +1,5 @@
+{
+  "package": "cma",
+  "binary": "cma",
+  "test": "store::warm_pools_v2::tests::release_admin_txn_tests::admin_idempotency_reuses_operation_claims_for_three_state_lifecycle"
+}

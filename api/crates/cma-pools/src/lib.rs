@@ -78,7 +78,7 @@ pub use pools_store::admin_receipt::{
     PoolAdminSelectedReceipt,
 };
 pub use pools_store::admin_receipt_policy::{
-    pool_admin_receipt_expires_at, pool_admin_receipt_selection,
+    pool_admin_receipt_expires_at, pool_admin_receipt_selection, AdminPoolWriteKind,
 };
 pub use pools_store::lane_release_bson::{
     decode_pool_lane_release, encode_pool_lane_candidate, encode_pool_lane_release, LaneReleaseDoc,

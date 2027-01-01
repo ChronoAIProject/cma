@@ -40,7 +40,7 @@ fn accepted_receipt_input<'a>(
     }
 }
 
-// formal: blocked — Encode the provider-specific accepted target and optional disabled pool before inserting the receipt. | mongodb::ClientSession, BSON and serde | cma_pools::pool_admin_receipt_selection chooses whether the disabled row belongs in the receipt and preserves both inputs. | store::warm_pools_v2::tests::release_admin_txn_tests::admin_idempotency_reuses_operation_claims_for_three_state_lifecycle
+// formal: blocked — Encode the provider-specific accepted target and optional disabled pool before inserting the receipt. | mongodb::ClientSession, BSON and serde | cma_pools::pool_admin_receipt_selection uses the original request kind to select both inputs for Create alone. | store::warm_pools_v2::tests::release_admin_txn_tests::admin_idempotency_reuses_operation_claims_for_three_state_lifecycle
 pub(super) async fn insert_admin_claim_in_session(
     operation_claims: &Collection<Document>,
     tx: &mut ClientSession,
@@ -48,10 +48,10 @@ pub(super) async fn insert_admin_claim_in_session(
     req: &AdminPoolWriteRequest,
     fingerprint: &[u8; 32],
     digest_hex: &str,
-    selected: Option<&super::WarmPoolTargetDoc>,
+    target: &super::WarmPoolTargetDoc,
     disabled: Option<&super::types::DisabledWarmPool>,
 ) -> Result<(), WarmPoolV2StoreError> {
-    let selection = cma_pools::pool_admin_receipt_selection(selected, disabled)
+    let selection = cma_pools::pool_admin_receipt_selection(&req.kind, target, disabled)
         .map(|(target, predecessor)| {
             Ok::<_, WarmPoolV2StoreError>(PoolAdminSelectedReceipt {
                 target: super::documents::encode_target(target)?,

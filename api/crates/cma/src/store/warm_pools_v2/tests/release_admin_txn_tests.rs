@@ -546,6 +546,48 @@ async fn admin_idempotency_reuses_operation_claims_for_three_state_lifecycle() {
         other => panic!("expected SettledReplay, got {other:?}"),
     }
 
+    let claims = db.collection::<Document>("operation_claims");
+    let targets = db.collection::<Document>(WARM_POOL_TARGETS_V2);
+    for (suffix, kind) in [
+        ("resize", AdminPoolWriteKind::Resize { target_replicas: 5 }),
+        ("reconcile", AdminPoolWriteKind::Reconcile),
+    ] {
+        let keyed = AdminPoolWriteRequest {
+            idempotency_key: Some(format!("idem-{suffix}")),
+            op_id: format!("admin-{suffix}"),
+            kind,
+            now_ms: now + 150,
+            ..req.clone()
+        };
+        assert!(matches!(
+            store.tx_admin_admit_pool_op(&keyed, &|_| None).await.unwrap(),
+            AdminAdmitOutcome::Accepted { is_replay: false, .. }
+        ));
+        let receipt = claims
+            .find_one(doc! {"claim_id": &keyed.op_id})
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!receipt.contains_key("selected_target"));
+        assert!(!receipt.contains_key("disabled_pool"));
+        let observed = format!("observed-after-{suffix}");
+        let updated = targets
+            .update_one(doc! {"_id": id}, doc! {"$set": {"last_error": &observed}})
+            .await
+            .unwrap();
+        assert_eq!(updated.modified_count, 1);
+        assert!(matches!(
+            store.tx_admin_admit_pool_op(&keyed, &|_| None).await.unwrap(),
+            AdminAdmitOutcome::Accepted { target, is_replay: true, disabled_pool: None }
+                if target.last_error.as_deref() == Some(observed.as_str())
+        ));
+    }
+    assert!(matches!(
+        store.tx_admin_admit_pool_op(&req, &|_| None).await.unwrap(),
+        AdminAdmitOutcome::SettledReplay { target, .. }
+            if target.target.target_replicas == 4 && target.last_error.is_none()
+    ));
+
     // 5. Cold target ensure + takeover + retirement tombstone excludes it from non-retired shard scans.
     let cold = store
         .tx_ensure_on_demand_cold_target(&EnsureColdTargetInput {

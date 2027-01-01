@@ -25,7 +25,7 @@ use cma_pools::{pool_op_kind_label, pool_op_lease_fences, pool_op_phase_label};
 use cma_pools::{lane_activation_write_matched, plan_lane_activation_selection, LaneActivationSelection};
 use cma_pools::{pool_lane_count, pool_lane_from_label, stored_pool_lane_is_active};
 use cma_pools::{pool_target_durable_fence, pool_target_mode_from_label, pool_target_read_revision, pool_target_status_from_label, pool_target_write_revision};
-use cma_pools::{pool_admin_receipt_expires_at, pool_admin_receipt_selection};
+use cma_pools::{pool_admin_receipt_expires_at, pool_admin_receipt_selection, AdminPoolWriteKind};
 use cma_pools::{pool_signed_bson_field, pool_unsigned_bson_field};
 use cma_pools::{select_managed_agent_release, select_released_snapshot, ReleasedRuntimeChoice};
 use cma_pools::warm_pool::PermitAdmission;
@@ -106,10 +106,16 @@ pub fn check_pool_admin_receipt_expiry(now: i64) {
 }
 
 pub fn check_pool_admin_receipt_selection() {
-    let nothing = pool_admin_receipt_selection::<u64, u64>(None, Some(4));
-    let chosen = pool_admin_receipt_selection(Some(7u64), Some(4u64));
-    let only = pool_admin_receipt_selection::<u64, u64>(Some(7), None);
-    assert(nothing is None && chosen == Some((7u64, Some(4u64))) && only == Some((7u64, None))); // checks pool_admin_receipt_selection_rule as pool-admin-receipt-selection with check_pool_admin_receipt_selection in admin_receipt::pool_operator_receipts_keep_only_the_actual_selection
+    let create = AdminPoolWriteKind::Create {
+        image: String::new(), lane: WarmPoolLane::Agent, target_replicas: 4,
+        isolation_profile_sha256: String::new(),
+    };
+    let resize = AdminPoolWriteKind::Resize { target_replicas: 4 };
+    let reconciled = pool_admin_receipt_selection(&AdminPoolWriteKind::Reconcile, 7u64, Some(4u64));
+    let resized = pool_admin_receipt_selection(&resize, 7u64, Some(4u64));
+    let chosen = pool_admin_receipt_selection(&create, 7u64, Some(4u64));
+    let only = pool_admin_receipt_selection::<u64, u64>(&create, 7, None);
+    assert(reconciled is None && resized is None && chosen == Some((7u64, Some(4u64))) && only == Some((7u64, None))); // checks pool_admin_receipt_selection_rule as pool-admin-receipt-selection with check_pool_admin_receipt_selection in admin_receipt::pool_operator_receipts_keep_only_the_actual_selection
 }
 
 pub fn check_pool_signed_bson_field(value: u64, field: &'static str) {

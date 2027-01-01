@@ -6,10 +6,10 @@ pub open spec fn pool_admin_receipt_expiry_rule(now_ms: i64, result: i64) -> boo
 }
 
 pub open spec fn pool_admin_receipt_selection_rule<T, U>(
-    selected: Option<T>, disabled: Option<U>, result: Option<(T, Option<U>)>,
+    kind: &AdminPoolWriteKind, target: T, disabled: Option<U>, result: Option<(T, Option<U>)>,
 ) -> bool {
-    &&& (result is None) <==> (selected is None)
-    &&& (result matches Some((chosen, previous)) ==> selected == Some(chosen) && previous == disabled)
+    &&& (result is Some) <==> (*kind is Create)
+    &&& (result matches Some((chosen, previous)) ==> chosen == target && previous == disabled)
 }
 
 }
