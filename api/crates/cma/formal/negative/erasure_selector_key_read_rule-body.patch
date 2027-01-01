@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/selector_rules.rs
++++ b/src/store/account_erasure/selector_rules.rs
+@@ -132,3 +132,3 @@
+             subject_prefix: "subject:",
+-            tiers: ["default", "create", "input"],
++            tiers: ["default", "create", "create"],
+         },

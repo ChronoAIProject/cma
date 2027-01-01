@@ -168,3 +168,9 @@ store::account_erasure::execution_scope_rules::execution_scope_index	deciding	st
 store::account_erasure::profile_graph_rules::first_owned_profile	deciding	statement	Take the first retained owner among the actual nested, outer and key identities.		verus	first_owned_profile_rule
 store::account_erasure::profile_graph_rules::profile_key_matches	deciding	statement	Require the exact Profile identity, separator and ten decimal positions for the retained revision.		verus	profile_key_rule
 store::account_erasure::profile_graph_rules::profile_revision	deciding	statement	Admit a retained revision only when its schema, collection, identities, revisions, key and content agree.		verus	profile_revision_rule
+store::account_erasure::selector_rules::selector_read	deciding	statement	Use the actual catalog variant to select exactly the stored paths and scope.		verus	erasure_selector_read_rule
+store::account_erasure::selector_rules::selector_names_overlap	deciding	statement	Recognize any exact match across all the observed strings and applicable identities.		verus	erasure_selector_overlap_rule
+store::account_erasure::selector_rules::selector_key_prefixes	deciding	statement	Require a scalar key and the full text of any applicable prefix.		verus	erasure_selector_prefix_rule
+store::account_erasure::selector_rules::selector_join	deciding	statement	Combine the exact canonical observations for each specialized selector.		verus	erasure_selector_join_rule
+store::account_erasure::selector_rules::selector_serialized_residue	deciding	statement	Preserve any unreadable field or decoded identity across all selected serialized fields.		verus	erasure_selector_serialized_rule
+store::account_erasure::selector_rules::selector_key_read	deciding	statement	Use the exact subject prefix and all request-limit tiers of the catalog key.		verus	erasure_selector_key_read_rule
