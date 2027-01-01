@@ -91,6 +91,8 @@ pub(super) async fn install(f: &mut Fixture, old: &Sandbox) -> Takeover {
                         parent.work.lease = None;
                         parent.revision += 1;
                         store.save_sandbox(revision, parent).await.unwrap();
+                        // That save also removes the queue entry which a claim requires.
+                        seed_pending_ordinary_sandbox_work(&store, &parent_id).await;
                         let successor = store
                             .claim_sandbox_work(&parent_id, "successor", now(), deadline())
                             .await

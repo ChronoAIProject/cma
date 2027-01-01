@@ -1,3 +1,4 @@
+use super::agent_title_tests::{append_title_opening, title_opening};
 use super::*;
 use layer2_core::sandbox::{
     AgentDescriptionSource, AgentMessageAssembly, AgentOperationService, AgentPreferencesUpdate,
@@ -41,22 +42,36 @@ impl SandboxResourceReader for TitlePorts {
     }
 }
 
+fn title_generation_agent(id: &str) -> Agent {
+    let mut agent = agent_for_worker(id, NOW);
+    agent.status = AgentStatus::Ready;
+    agent.ready_at = Some(NOW.into());
+    agent.conversation.conversation_id = Some("task-title-thread".into());
+    agent.conversation.runtime_generation = Some(1);
+    agent
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn task_titles_generation_skips_setup_and_recovers_first_real_task_after_store_reopen() {
     let (client, name) = database("task_titles").await;
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
-    let mut agent = agent_for_worker("agt_task_titles", NOW);
+    let mut agent = title_generation_agent("agt_task_titles");
+    let setup_turn = agent.conversation.last_seq + title_opening(&agent).len() as u64 + 1;
     let mut first = FirstMessageRecord::new("setup", "Prepare the workspace", NOW).unwrap();
     first.purpose = Some(FirstMessagePurpose::Setup);
-    first.fence_dispatch_for(1, 1, 1, NOW.into()).unwrap();
+    first
+        .fence_dispatch_for(setup_turn, 1, 1, NOW.into())
+        .unwrap();
     first.complete(NOW.into()).unwrap();
     agent.conversation.first_message = Some(first);
+    seed_title_parent(&store, &agent).await;
     store.create_agent(agent.clone()).await.unwrap();
+    append_title_opening(&store, &agent).await;
     for kind in [
         AgentLogKind::TurnStarted {
             model: None,
-            turn_sequence: 1,
+            turn_sequence: setup_turn,
             origin_key: Some("setup".into()),
         },
         AgentLogKind::OwnerMessage {
@@ -65,7 +80,9 @@ async fn task_titles_generation_skips_setup_and_recovers_first_real_task_after_s
         AgentLogKind::AgentMessage {
             content: "Ready".into(),
         },
-        AgentLogKind::TurnCompleted { turn_sequence: 1 },
+        AgentLogKind::TurnCompleted {
+            turn_sequence: setup_turn,
+        },
     ] {
         store
             .append_agent_log(&agent.id, NOW.into(), kind)
@@ -81,10 +98,18 @@ async fn task_titles_generation_skips_setup_and_recovers_first_real_task_after_s
         AgentTitleOutcome::Skipped
     );
     assert!(service.title(&agent.id).await.unwrap().is_none());
+    let task_turn = store
+        .get_agent(&agent.id)
+        .await
+        .unwrap()
+        .unwrap()
+        .conversation
+        .last_seq
+        + 1;
     for kind in [
         AgentLogKind::TurnStarted {
             model: None,
-            turn_sequence: 5,
+            turn_sequence: task_turn,
             origin_key: None,
         },
         AgentLogKind::OwnerMessage {
@@ -93,7 +118,9 @@ async fn task_titles_generation_skips_setup_and_recovers_first_real_task_after_s
         AgentLogKind::AgentMessage {
             content: "Here is the comparison".into(),
         },
-        AgentLogKind::TurnCompleted { turn_sequence: 5 },
+        AgentLogKind::TurnCompleted {
+            turn_sequence: task_turn,
+        },
     ] {
         store
             .append_agent_log(&agent.id, NOW.into(), kind)
@@ -269,13 +296,24 @@ async fn task_titles_persist_generated_titles_and_bounded_fallback_after_provide
         .into_iter()
         .enumerate()
     {
-        let mut agent = agent_for_worker(&format!("agt_title_provider_{index}"), NOW);
-        agent.title = None;
+        let agent = title_generation_agent(&format!("agt_title_provider_{index}"));
+        if index == 0 {
+            seed_title_parent(&store, &agent).await;
+        }
         store.create_agent(agent.clone()).await.unwrap();
+        append_title_opening(&store, &agent).await;
+        let task_turn = store
+            .get_agent(&agent.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .conversation
+            .last_seq
+            + 1;
         for kind in [
             AgentLogKind::TurnStarted {
                 model: None,
-                turn_sequence: 1,
+                turn_sequence: task_turn,
                 origin_key: None,
             },
             AgentLogKind::OwnerMessage {
@@ -284,7 +322,9 @@ async fn task_titles_persist_generated_titles_and_bounded_fallback_after_provide
             AgentLogKind::AgentMessage {
                 content: "Here is the comparison".into(),
             },
-            AgentLogKind::TurnCompleted { turn_sequence: 1 },
+            AgentLogKind::TurnCompleted {
+                turn_sequence: task_turn,
+            },
         ] {
             store
                 .append_agent_log(&agent.id, NOW.into(), kind)
