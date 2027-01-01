@@ -1,7 +1,7 @@
 --- a/src/hosted/provider_address_policy.rs
 +++ b/src/hosted/provider_address_policy.rs
-@@ -60,3 +60,3 @@
-         };
--        if matches!(scalar, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}') || scalar.is_whitespace() {
-+        if matches!(scalar, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}') {
-             return false;
+@@ -43,3 +43,3 @@
+     let length = bytes.len();
+-    if length == 0 || length > 2_048 || (length >= 2 && bytes[0] == b'/' && bytes[1] == b'/') {
++    if length == 0 || length > 2_047 || (length >= 2 && bytes[0] == b'/' && bytes[1] == b'/') {
+         return false;
