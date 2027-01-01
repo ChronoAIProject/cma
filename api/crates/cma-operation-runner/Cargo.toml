@@ -2822,6 +2822,7 @@ items = [
     "agent_ownership::member_admission::MemberPermit::diagnostic_id",
     "agent_ownership::member_admission::MemberPermit::member",
     "agent_ownership::member_admission::MemberPermit::waiting_writers",
+    "agent_ownership::member_admission::PUBLISH_CONNECTION_DEADLINE",
     "agent_ownership::member_admission::MemberWriteError",
     "agent_ownership::member_admission::MemberWriteError::conflict",
     "agent_ownership::member_admission::MemberWriteError::unavailable",
