@@ -1,0 +1,7 @@
+--- a/src/segment_operator_parse_rules_spec.rs
++++ b/src/segment_operator_parse_rules_spec.rs
+@@ -46,3 +46,3 @@
+ pub open spec fn segment_operator_cli_selected_rule(first: Option<&str>, result: bool) -> bool {
+-    result == (first matches Some(flag)
++    result ==> (first matches Some(flag)
+         && (seq![b'-', b'-', b'a', b'g', b'e', b'n', b't', b'-', b'l', b'o', b'g', b'-'].is_prefix_of(vstd::utf8::encode_utf8(flag@))

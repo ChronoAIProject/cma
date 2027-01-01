@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_wire_rules_spec.rs
++++ b/src/catalog_snapshot_wire_rules_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn catalog_snapshot_payload_rule<T>(run_id: T, identity: T, observed_start: T, observed_end: T, snapshot: T, page_size: T, collections: T, result: [(&str, CatalogJsonField<T>); 11]) -> bool {
+-    result[0].0@ == "format"@
++    result[0].0@ == "changed_format"@
+         && (result[0].1 matches CatalogJsonField::Literal(value) && value@ == "home-backup-catalog-payload-v1"@)

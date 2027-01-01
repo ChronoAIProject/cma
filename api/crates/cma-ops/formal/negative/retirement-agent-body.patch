@@ -1,0 +1,7 @@
+--- a/src/ledger_retirement_rules.rs
++++ b/src/ledger_retirement_rules.rs
+@@ -35,3 +35,3 @@
+ pub fn retirement_agent(quarantined: bool) -> bool {
+-    !quarantined
++    quarantined
+ }

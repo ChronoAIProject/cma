@@ -486,8 +486,10 @@ mod launch_context;
 mod launch_context_mongo_integration_tests;
 pub(crate) mod launch_home_capacity;
 pub(crate) mod ledger_census;
+#[path = "ledger_collection_adapter.rs"]
 pub(crate) mod ledger_collection;
 mod ledger_collection_progress;
+#[path = "ledger_retirement_backend.rs"]
 pub(crate) mod ledger_retirement;
 mod legacy_answer;
 mod legacy_schema;
@@ -684,6 +686,7 @@ pub(crate) async fn prepare_guild_launch_marks_for_test(database: &mongodb::Data
 }
 #[cfg(test)]
 mod schema_mongo_integration_tests;
+#[path = "segment_operator_adapter.rs"]
 pub(crate) mod segment_operations;
 pub mod settings;
 mod settings_barrier;

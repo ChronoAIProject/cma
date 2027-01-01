@@ -1,0 +1,7 @@
+--- a/src/catalog_export_command_rules.rs
++++ b/src/catalog_export_command_rules.rs
+@@ -56,3 +56,3 @@
+ pub fn catalog_identity(source: &[u8], executable: &[u8]) -> Result<(), &'static str> {
+-    if catalog_hex(source, 40) && catalog_hex(executable, 64) {
++    if catalog_hex(source, 39) && catalog_hex(executable, 64) {
+         Ok(())

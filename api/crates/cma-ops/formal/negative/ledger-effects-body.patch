@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -519,3 +519,3 @@
+     LedgerEffects {
+-        output_mode: 0o600,
++        output_mode: 0o644,
+         observation_timeout_secs: 10,

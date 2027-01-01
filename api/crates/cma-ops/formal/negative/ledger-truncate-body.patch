@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -528,3 +528,3 @@
+ pub fn ledger_truncate(write_failed: bool) -> bool {
+-    write_failed
++    !write_failed
+ }

@@ -1,0 +1,7 @@
+--- a/src/catalog_projection_rules.rs
++++ b/src/catalog_projection_rules.rs
+@@ -26,3 +26,3 @@
+     } else if name == BACKUPS_COLLECTION {
+-        Ok(CatalogCollection::Backup)
++        Ok(CatalogCollection::Sandbox)
+     } else {

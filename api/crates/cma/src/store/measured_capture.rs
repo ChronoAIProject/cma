@@ -16,6 +16,7 @@ use super::sandbox_mongo::{
 };
 use super::transaction_terminal::GuardedTerminal;
 
+#[path = "measured_capture/command_adapter.rs"]
 pub(crate) mod command;
 mod indexed;
 pub(crate) mod ledger;

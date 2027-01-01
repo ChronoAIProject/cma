@@ -1,0 +1,7 @@
+--- a/src/ledger_retirement_rules_spec.rs
++++ b/src/ledger_retirement_rules_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn retirement_output_path_rule(absolute: bool, named: bool, allowed: bool) -> bool {
+-    allowed <==> absolute && named
++    allowed ==> absolute && named
+ }

@@ -1,0 +1,9 @@
+--- a/src/catalog_snapshot_rules_spec.rs
++++ b/src/catalog_snapshot_rules_spec.rs
+@@ -89,4 +89,4 @@
+     match result {
+-        Ok(_) => observed == Some(true),
+-        Err(error) => observed != Some(true) && error@ == "catalog_export_schema_unprepared"@,
++        Ok(_) => observed == Some(false),
++        Err(error) => observed != Some(false) && error@ == "catalog_export_schema_unprepared"@,
+     }

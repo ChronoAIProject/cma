@@ -1,0 +1,7 @@
+--- a/src/ledger_read_rules_spec.rs
++++ b/src/ledger_read_rules_spec.rs
+@@ -56,3 +56,3 @@
+     match next {
+-        Some(next) => (read as int) < capacity as int && next as int == read as int + 1,
++        Some(next) => (read as int) < capacity as int,
+         None => read as int >= capacity as int,

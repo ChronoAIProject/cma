@@ -1,0 +1,7 @@
+--- a/src/ledger_read_rules.rs
++++ b/src/ledger_read_rules.rs
+@@ -174,3 +174,3 @@
+ pub fn ledger_read_result<T>(digest: T, rows: usize, bytes: usize) -> (T, u64, u64) {
+-    (digest, rows as u64, bytes as u64)
++    (digest, bytes as u64, rows as u64)
+ }

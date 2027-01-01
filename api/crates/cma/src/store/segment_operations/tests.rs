@@ -47,6 +47,26 @@ fn explicit_commands_retain_audit_identity_and_gate_cas() {
     ]))
     .unwrap();
     assert_eq!(write.access(), Access::GateWrite);
+    let temp = crate::retirement_archive::tests::Temp::new();
+    let policy = temp.write(
+        "policy.json",
+        br#"{"enabled":true,"agents":["agt_fixture"],"owners":["owner-selected"],"cohort_seed":"","basis_points":0}"#,
+    );
+    let replace = parse::operation(&args(&[
+        "--agent-log-gate-replace",
+        "agent_log_segments_v1",
+        "7",
+        policy.to_str().unwrap(),
+    ]))
+    .unwrap();
+    assert_eq!(replace.access(), Access::GateWrite);
+    let Operation::Gate(command) = replace else {
+        panic!("expected Gate Replace")
+    };
+    assert!(matches!(
+        command.action,
+        writer_control::Action::Replace { expected_revision: 7, .. }
+    ));
     assert!(parse::operation(&args(&["--agent-log-gate-close", "agent_log_segments_v1"])).is_err());
     assert!(!is_command(&[]));
     assert!(!is_command(&args(&["--migration-plan"])));
@@ -185,4 +205,19 @@ fn read_only_gate_role_cannot_mutate_and_audit_role_cannot_rewrite_source_log() 
             Bson::String("listIndexes".into())
         ]
     );
+}
+
+#[test]
+fn operator_legacy_bridge_preserves_failure_tags() {
+    for (original, message) in [
+        (SandboxStoreError::NotFound, OperatorLegacyFailure::Missing),
+        (SandboxStoreError::Corrupt("preserved".into()), OperatorLegacyFailure::Corrupt),
+        (SandboxStoreError::SequenceConflict, OperatorLegacyFailure::SequenceConflict),
+        (SandboxStoreError::Unavailable("fixture".into()), OperatorLegacyFailure::Other),
+    ] {
+        assert_eq!(
+            std::mem::discriminant(&observed_legacy_failure(original)),
+            std::mem::discriminant(&message),
+        );
+    }
 }
