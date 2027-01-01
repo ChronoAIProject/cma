@@ -16,3 +16,24 @@ pub(crate) type FencedTimeoutGuard<'a> =
     cma_operation_runner::fenced_timeout::FencedTimeoutGuard<'a, SandboxStoreError>;
 pub(crate) type PhaseBError =
     cma_operation_runner::fenced_timeout::PhaseBError<std::time::Duration, tokio::time::Instant>;
+
+#[cfg(test)]
+mod tests {
+    use super::{confirmed_transition, Confirmed, TransitionOutcome};
+
+    #[test]
+    fn guarded_transition_confirmation_preserves_each_store_outcome() {
+        assert_eq!(
+            confirmed_transition(TransitionOutcome::Applied),
+            Confirmed::Applied(())
+        );
+        assert_eq!(
+            confirmed_transition(TransitionOutcome::StaleFence),
+            Confirmed::StaleFence
+        );
+        assert_eq!(
+            confirmed_transition(TransitionOutcome::Superseded),
+            Confirmed::Superseded
+        );
+    }
+}
