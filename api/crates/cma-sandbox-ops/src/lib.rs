@@ -284,6 +284,7 @@ pub mod workspace_worker {
     pub mod authority_rules;
     pub mod config;
     pub mod config_rules;
+    pub mod failure_settlement;
     pub mod execution;
     pub mod execution_rules;
     pub mod observation_rules;

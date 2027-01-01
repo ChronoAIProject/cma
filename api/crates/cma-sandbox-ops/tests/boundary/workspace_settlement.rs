@@ -193,3 +193,117 @@ fn settlement_retry_advances_exactly_one_revision() {
     assert_eq!(workspace_retry_revision(u64::MAX - 1), Some(u64::MAX));
     assert_eq!(workspace_retry_revision(u64::MAX), None);
 }
+
+#[tokio::test]
+async fn settlement_driver_keeps_retry_and_terminal_custody() {
+    use cma_sandbox_ops::workspace_worker::{
+        config::WorkspaceWorkerConfig,
+        failure_settlement::{settle_workspace_failure, FailureSettlement},
+    };
+    use layer2_core::{
+        rfc3339_at,
+        sandbox::{
+            store::{
+                InMemorySandboxStore, SandboxEventStore, SandboxStore, WorkspaceStore,
+                WorkspaceWorkerStore,
+            },
+            SandboxEventKind,
+        },
+    };
+    use std::{
+        cell::Cell,
+        time::{Duration, SystemTime},
+    };
+
+    let config = WorkspaceWorkerConfig::new("workspace-owner", "test");
+    let typed = TypedFailure {
+        class: "fixture_failure".into(),
+        detail: "workspace preparation failed".into(),
+    };
+    for (retryable, custody_deferred, delay) in [
+        (true, false, Some(config.retry_delay)),
+        (true, true, Some(config.pending_delay())),
+        (false, true, None),
+    ] {
+        let now = SystemTime::now();
+        let (mut parent, _) = runtime_authority_fixture();
+        parent.revision = 1;
+        let workspace = workspace_fixture(&parent);
+        let store = InMemorySandboxStore::default();
+        store.create_sandbox(parent.clone()).await.unwrap();
+        store.create_workspace(workspace.clone()).await.unwrap();
+        let claim = store
+            .claim_workspace_work(
+                &workspace.id,
+                &config.holder,
+                rfc3339_at(now),
+                rfc3339_at(now + Duration::from_secs(60)),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let called = Cell::new(false);
+        let refused = settle_workspace_failure(
+            &store,
+            &config,
+            workspace.clone(),
+            now,
+            FailureSettlement {
+                failure: typed.clone(),
+                retryable,
+                custody_deferred,
+            },
+            None,
+            |_| -> Option<u64> {
+                panic!("unclaimed Workspace cannot capture a failure diagnostic")
+            },
+        )
+        .await;
+        assert!(matches!(refused, Err(SandboxStoreError::Conflict)));
+        assert_eq!(
+            store.get_workspace(&claim.id).await.unwrap(),
+            Some(claim.clone())
+        );
+
+        let diagnostic = settle_workspace_failure(
+            &store,
+            &config,
+            claim.clone(),
+            now,
+            FailureSettlement {
+                failure: typed.clone(),
+                retryable,
+                custody_deferred,
+            },
+            None,
+            |observed| {
+                assert_eq!(observed, &claim);
+                called.set(true);
+                Some(observed.revision)
+            },
+        )
+        .await
+        .unwrap();
+        let saved = store.get_workspace(&claim.id).await.unwrap().unwrap();
+        let events = store.sandbox_events(&parent.id, 0, 10).await.unwrap();
+        assert_eq!(saved.revision, claim.revision + 1);
+        assert!(saved.work.lease.is_none());
+        if let Some(delay) = delay {
+            assert_eq!(saved.status, WorkspaceStatus::Preparing);
+            assert_eq!(saved.work.ready_at, rfc3339_at(now + delay));
+            assert_eq!(saved.work.attempts, claim.work.attempts + 1);
+            assert(!called.get());
+            assert_eq!(diagnostic, None);
+            assert!(events.is_empty());
+        } else {
+            assert_eq!(saved.status, WorkspaceStatus::Failed);
+            assert_eq!(saved.failed.as_ref(), Some(&typed));
+            assert!(called.get());
+            assert_eq!(diagnostic, Some(claim.revision));
+            assert!(matches!(events.as_slice(), [event] if matches!(
+                &event.kind, SandboxEventKind::WorkspaceFailed { workspace_id, failure }
+                    if workspace_id == &claim.id && failure == &typed
+            )));
+        }
+    }
+}

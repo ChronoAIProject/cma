@@ -9,7 +9,8 @@ mod execute;
 
 use layer2_core::agent_ownership::ScopedCursor;
 use layer2_core::sandbox::store::{
-    SandboxStoreError, WorkspaceLifecycleStore, WorkspacePreparationCompletion,
+    RepositoryPreparationRuntime, SandboxStoreError, WorkspaceLifecycleStore,
+    WorkspacePreparationCompletion,
 };
 use layer2_core::sandbox::{
     Sandbox, SandboxEventKind, SandboxStatus, Workspace, WorkspaceSource, WorkspaceStatus,
@@ -22,14 +23,15 @@ use cma_operation_runner::workspace::parent::{
     WorkspaceParentWitness, WorkspaceRuntimeWitness,
 };
 
-use cma_sandbox_ops::workspace_worker::prepared_transfer::{
-    publish_prepared_transfer, PreparedTransferFailure,
+use cma_sandbox_ops::workspace_worker::{
+    failure_settlement::{reschedule_workspace, settle_workspace_failure, FailureSettlement},
+    prepared_transfer::{publish_prepared_transfer, PreparedTransferFailure},
+    workspace_settlement::repository_preparation_evidence,
 };
 
 use self::support::{claimed_fence, failure, WorkerFailure};
 
 mod execution;
-mod failure_settlement;
 mod observations;
 mod owner;
 #[cfg(test)]
@@ -286,6 +288,78 @@ impl WorkspaceWorker {
                 failure.retryable = true;
                 self.handle_failure(workspace.clone(), failure, now).await?;
             }
+        }
+        Ok(())
+    }
+}
+
+impl WorkspaceWorker {
+    // formal: blocked — Supply the existing failure and no repository evidence to the Workspace settlement driver. | Workspace Store and failure diagnostic | workspace_failure_action | workspace_settlement::settlement_driver_keeps_retry_and_terminal_custody
+    pub(super) async fn handle_failure(
+        &self,
+        workspace: Workspace,
+        failure: WorkerFailure,
+        now: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        self.settle_failure(workspace, failure, now, None).await
+    }
+
+    // formal: blocked — Carry the exact observed repository runtime into the same Workspace settlement. | Workspace Store and exact retained Sandbox snapshot | repository_failure_generation | workspace_settlement::terminal_repository_evidence_requires_the_current_initial_runtime
+    pub(super) async fn handle_prepare_failure(
+        &self,
+        workspace: Workspace,
+        failure: WorkerFailure,
+        now: SystemTime,
+        sandbox: &Sandbox,
+    ) -> Result<(), SandboxStoreError> {
+        let repository_runtime =
+            repository_preparation_evidence(&workspace, sandbox, failure.class, failure.retryable)
+                .map(Box::new);
+        self.settle_failure(workspace, failure, now, repository_runtime).await
+    }
+
+    // formal: blocked — Apply the original holder and ready time at the Store boundary. | Workspace Store and wall clock | workspace_retry_revision | workspace_settlement::settlement_driver_keeps_retry_and_terminal_custody
+    pub(super) async fn reschedule(
+        &self,
+        workspace: Workspace,
+        ready_at: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        reschedule_workspace(
+            self.dependencies.store.as_ref(),
+            workspace,
+            &self.config.holder,
+            ready_at,
+        )
+        .await
+    }
+
+    // formal: blocked — Record the provider observation before settlement and emit after committed terminal failure. | Workspace Store and lifecycle diagnostic | workspace_failure_action | workspace_settlement::settlement_driver_keeps_retry_and_terminal_custody
+    async fn settle_failure(
+        &self,
+        mut workspace: Workspace,
+        failure: WorkerFailure,
+        now: SystemTime,
+        repository_runtime: Option<Box<RepositoryPreparationRuntime>>,
+    ) -> Result<(), SandboxStoreError> {
+        use crate::sandbox::lifecycle_diagnostics::{End, Operation};
+
+        self.record_prepare_failure(&mut workspace, &failure);
+        let diagnostic = settle_workspace_failure(
+            self.dependencies.store.as_ref(),
+            &self.config,
+            workspace,
+            now,
+            FailureSettlement {
+                failure: failure.typed(),
+                retryable: failure.retryable,
+                custody_deferred: failure.custody_deferred,
+            },
+            repository_runtime,
+            Operation::workspace,
+        )
+        .await?;
+        if let Some(diagnostic) = diagnostic {
+            diagnostic.finished(End::Failed);
         }
         Ok(())
     }
