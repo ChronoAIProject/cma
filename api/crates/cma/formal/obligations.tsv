@@ -219,3 +219,6 @@ store::account_erasure::barrier_rules::drain_deadline	deciding	statement	Add the
 store::account_erasure::barrier_rules::drain_observation	deciding	statement	Carry the actual server observation to reinstallation only at or beyond the existing deadline.		verus	drain_observation_rule
 store::account_erasure::barrier_rules::drain_reinstall	deciding	statement	Keep the elapsed observation only when the acknowledged reinstall changed no rows.		verus	drain_reinstall_rule
 store::account_erasure::drain_qualification::worker_drain_bound	deciding	statement	Require the observed lifetime and preserve the worker refusal or exact effective bound.		verus	worker_drain_bound_rule
+store::account_erasure::barrier_rules::drain_optional_evidence_matches	deciding	statement	Match two optional evidence values only with equal presence and exact text.		verus	drain_optional_evidence_matches_rule
+store::account_erasure::barrier_rules::drain_window_matches	deciding	statement	Retain a saved drain window only when its complete qualification and effective bound agree.		verus	drain_window_matches_rule
+store::account_erasure::barrier_rules::completed_drain_receipt	deciding	statement	Rebuild the drain receipt from its complete cursor observations, refusing absent data or unrepresentable arithmetic.		verus	completed_drain_receipt_rule

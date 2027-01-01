@@ -55,6 +55,7 @@ pub(super) mod sandbox_claims;
 mod scan;
 mod selector_rules;
 mod selectors;
+pub(crate) use barrier_rules::DrainReceipt;
 pub(crate) use drain_qualification::TransactionDrainQualification;
 use layer2_core::{
     account_deletion::{AccountDeletionId, ErasureBlock, ErasureInventory},
@@ -296,14 +297,6 @@ pub(crate) struct Cursor {
     #[serde(skip)]
     test_drain_seconds: Option<u64>,
 }
-/// The committed transaction drain, in server milliseconds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct DrainReceipt {
-    pub started_at_ms: i64,
-    pub deadline_at_ms: i64,
-    pub reached_at_ms: i64,
-    pub qualified_ms: i64,
-}
 impl Cursor {
     /// Restart the scan and drain while keeping the retained cohort evidence.
     pub(crate) fn restart_for_recheck(&mut self) {
@@ -322,18 +315,14 @@ impl Cursor {
     }
 
     /// The drain this cursor completed, once the barrier is passed.
+    // formal: core — Project the completed drain into the receipt used by completion evidence. | BSON timestamps | Use the original start, qualified duration and reached time from the cursor. | store::account_erasure::barrier_rules::completed_drain_receipt
     pub(crate) fn drain_receipt(&self) -> Option<DrainReceipt> {
-        if !self.drain_complete {
-            return None;
-        }
-        let started = self.drain_started?.timestamp_millis();
-        let qualified = i64::try_from(self.drain_seconds?).ok()?.checked_mul(1000)?;
-        Some(DrainReceipt {
-            started_at_ms: started,
-            deadline_at_ms: started.checked_add(qualified)?,
-            reached_at_ms: self.drain_reached?.timestamp_millis(),
-            qualified_ms: qualified,
-        })
+        barrier_rules::completed_drain_receipt(
+            self.drain_complete,
+            self.drain_started.map(|time| time.timestamp_millis()),
+            self.drain_seconds,
+            self.drain_reached.map(|time| time.timestamp_millis()),
+        )
     }
     /// Discard the drain window so the barrier opens a new one.
     pub(crate) fn restart_drain(&mut self) {

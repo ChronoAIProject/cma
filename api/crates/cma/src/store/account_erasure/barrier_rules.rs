@@ -88,3 +88,80 @@ pub fn drain_reinstall(observed: i64, modified: u64) -> Option<i64> {
         None
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DrainWindowEvidence<'a> {
+    pub cohort: &'a str,
+    pub evidence: &'a str,
+    pub lifetime: i64,
+    pub finality: i64,
+    pub execution: Option<&'a str>,
+    pub sandbox: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DrainWindow<'a> {
+    pub record: Option<DrainWindowEvidence<'a>>,
+    pub bound: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures drain_optional_evidence_matches_rule(left, right, same)))]
+pub fn drain_optional_evidence_matches(left: Option<&str>, right: Option<&str>) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(left), Some(right)) => left == right,
+        _ => false,
+    }
+}
+
+/// Preserve a saved window only when every part of its qualification agrees.
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures drain_window_matches_rule(&saved, &current, same)))]
+pub fn drain_window_matches(saved: DrainWindow<'_>, current: DrainWindow<'_>) -> bool {
+    if saved.bound != current.bound {
+        return false;
+    }
+    match (saved.record, current.record) {
+        (None, None) => true,
+        (Some(saved), Some(current)) => {
+            saved.cohort == current.cohort
+                && saved.evidence == current.evidence
+                && saved.lifetime == current.lifetime
+                && saved.finality == current.finality
+                && drain_optional_evidence_matches(saved.execution, current.execution)
+                && drain_optional_evidence_matches(saved.sandbox, current.sandbox)
+        }
+        _ => false,
+    }
+}
+
+/// The committed transaction drain, in server milliseconds.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DrainReceipt {
+    pub started_at_ms: i64,
+    pub deadline_at_ms: i64,
+    pub reached_at_ms: i64,
+    pub qualified_ms: i64,
+}
+
+/// Rebuild the receipt from the observations retained by the cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(receipt => ensures completed_drain_receipt_rule(complete, started, seconds, reached, receipt)))]
+pub fn completed_drain_receipt(
+    complete: bool,
+    started: Option<i64>,
+    seconds: Option<u64>,
+    reached: Option<i64>,
+) -> Option<DrainReceipt> {
+    if !complete {
+        return None;
+    }
+    let started = started?;
+    let deadline = drain_deadline(started, seconds?)?;
+    Some(DrainReceipt {
+        started_at_ms: started,
+        deadline_at_ms: deadline,
+        reached_at_ms: reached?,
+        qualified_ms: deadline - started,
+    })
+}

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/barrier_rules.rs
++++ b/src/store/account_erasure/barrier_rules.rs
+@@ -111,3 +111,3 @@
+         (None, None) => true,
+-        (Some(left), Some(right)) => left == right,
++        (Some(_), Some(_)) => true,
+         _ => false,

@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/barrier_rules.rs
++++ b/src/store/account_erasure/barrier_rules.rs
+@@ -130,3 +130,2 @@
+                 && drain_optional_evidence_matches(saved.execution, current.execution)
+-                && drain_optional_evidence_matches(saved.sandbox, current.sandbox)
+         }

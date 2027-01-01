@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/barrier_rules_spec.rs
++++ b/src/store/account_erasure/barrier_rules_spec.rs
+@@ -79,3 +79,3 @@
+         Some(receipt) => usable && receipt.started_at_ms == started->Some_0 && receipt.deadline_at_ms == deadline
+-            && receipt.reached_at_ms == reached->Some_0 && receipt.qualified_ms == millis,
++            && (receipt.reached_at_ms == reached->Some_0 || receipt.reached_at_ms == deadline) && receipt.qualified_ms == millis,
+     }
