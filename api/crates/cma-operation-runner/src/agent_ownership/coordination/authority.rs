@@ -207,7 +207,7 @@ impl Authority {
         cooperative_handoff_blocked(self.active_work_count(), None)
     }
 
-    // formal: blocked — Read the exact count from the Tokio watch. | placement_change_does_not_revoke_a_live_turn_after_the_grace_period
+    // formal: blocked — Read the exact count from the Tokio watch. | agent_ownership::coordination::authority::tests::revocation_refuses_new_work_and_join_waits_for_every_guard
     pub fn active_work_count(&self) -> usize {
         *self.active_work.borrow()
     }
@@ -587,8 +587,11 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn revocation_refuses_new_work_and_join_waits_for_every_guard() {
         let authority = authority();
+        assert_eq!(authority.active_work_count(), 0);
         let first = authority.admit_work().unwrap();
+        assert_eq!(authority.active_work_count(), 1);
         let last = authority.admit_work().unwrap();
+        assert_eq!(authority.active_work_count(), 2);
         let mut updates = authority.active_work.subscribe();
         assert_eq!(*updates.borrow_and_update(), 2);
 
@@ -603,6 +606,7 @@ mod tests {
             _ = std::future::ready(()) => {}
         }
         drop(first);
+        assert_eq!(authority.active_work_count(), 1);
         assert_eq!(*updates.borrow_and_update(), 1);
         tokio::select! {
             biased;
@@ -610,6 +614,7 @@ mod tests {
             _ = std::future::ready(()) => {}
         }
         drop(last);
+        assert_eq!(authority.active_work_count(), 0);
         assert_eq!(*updates.borrow_and_update(), 0);
         assert_eq!(join.await, Ok(()));
     }

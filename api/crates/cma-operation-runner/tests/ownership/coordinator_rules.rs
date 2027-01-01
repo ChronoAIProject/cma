@@ -1,6 +1,7 @@
 use cma_operation_runner::agent_ownership::{
     coordinator_rules::{
-        waits_for_agent_turn, defer_idle_prompt, acquisition_is_deferred, acquisition_is_traced, another_member_is_preferred,
+        acquisition_is_deferred, acquisition_is_traced, another_member_is_preferred,
+        defer_idle_prompt, waits_for_agent_turn,
         cleanup_is_due, failures_are_contained, handoff_is_considered, local_authority_counts,
         maintenance_point, retirement_source, rotation_index, MaintenancePoint,
     },

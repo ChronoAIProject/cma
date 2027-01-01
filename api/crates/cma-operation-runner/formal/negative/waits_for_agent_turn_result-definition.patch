@@ -2,4 +2,4 @@
 +++ b/src/agent_ownership/coordinator_rules_spec.rs
 @@ -53,1 +53,1 @@
 -    result <==> !dispatched && (followup || first || interrupt)
-+    result <==> !dispatched && (followup || first)
++    result ==> !dispatched && (followup || first || interrupt)

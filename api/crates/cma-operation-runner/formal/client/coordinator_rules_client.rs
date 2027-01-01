@@ -1,6 +1,7 @@
 use cma_operation_runner::agent_ownership::{
     coordinator_rules::{
-        waits_for_agent_turn, defer_idle_prompt, acquisition_is_deferred, acquisition_is_traced, another_member_is_preferred, cleanup_is_due,
+        acquisition_is_deferred, acquisition_is_traced, another_member_is_preferred, cleanup_is_due,
+        defer_idle_prompt, waits_for_agent_turn,
         failures_are_contained, handoff_is_considered, local_authority_counts,
         maintenance_point, retirement_source, rotation_index, MaintenancePoint,
     },
@@ -58,7 +59,6 @@ pub fn check_coordinator_pages() {
     assert(live is None && revoked is Some && idle is Some && idle->Some_0@ == "inactive"@ && early is Some && early->Some_0@ == "unpublished"@); // checks retirement_source_result with check_coordinator_pages in coordinator_rules::every_ended_authority_keeps_its_source
 }
 
-
 pub fn check_waits_for_agent_turn() {
     let followup = waits_for_agent_turn(false, true, false, false);
     let first = waits_for_agent_turn(false, false, true, false);
@@ -67,7 +67,6 @@ pub fn check_waits_for_agent_turn() {
     let dispatched = waits_for_agent_turn(true, true, false, false);
     assert(followup && first && interrupt && !other && !dispatched); // checks waits_for_agent_turn_result with check_waits_for_agent_turn in coordinator_rules::only_undispatched_turn_commands_wait
 }
-
 
 pub fn check_defer_idle_prompt() {
     let deferred = defer_idle_prompt(true, None, true, Some(true));

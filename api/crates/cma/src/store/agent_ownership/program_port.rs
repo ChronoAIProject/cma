@@ -49,7 +49,7 @@ pub(super) const MAX_HOLDS: usize = MAX_REPORTERS * MAX_HOLDS_PER_REPORTER;
 
 #[async_trait::async_trait]
 impl MembershipSource for MongoSandboxStore {
-    // formal: core — Project the exact bounded member page into the application port. | agent_ownership::member_view_rules::member_observation_source
+    // formal: no decision — Supply the configured member store and preserve the result of the read.
     async fn list(&self) -> Result<MemberPage, BindingDiagnosticsError> {
         let page = observe_member_page(self.agent_ownership.as_deref(), MAX_REPORTERS)
             .await
@@ -60,14 +60,14 @@ impl MembershipSource for MongoSandboxStore {
         })
     }
 
-    // formal: core — Supply the configured Store and the original member IDs to the read-only member check. | agent_ownership::member_view_rules::member_observation_source
+    // formal: no decision — Forward the original member pair to Runner check_member_pair and map the unavailable result.
     async fn check(&self, sender: &str, recipient: &str) -> Result<(), BindingDiagnosticsError> {
         check_member_pair(self.agent_ownership.as_deref(), sender, recipient)
             .await
             .map_err(unavailable_view)
     }
 
-    // formal: core — Supply the original collection, cap and schema check to the bounded owner read. | agent_ownership::member_view_rules::owner_row_counts
+    // formal: no decision — Lend the Sandboxes, exact IDs, maximum and schema reader to Runner observed_owners.
     async fn current_owners(
         &self,
         ids: &[SandboxId],
@@ -84,7 +84,7 @@ impl MembershipSource for MongoSandboxStore {
 }
 
 impl MongoSandboxStore {
-    // formal: core — Apply discovery::connection_page_read before preparing the original BSON filter, cache and telemetry. | discovery::connection_page_read
+    // formal: blocked — Use the Runner connection_page_read result with the original BSON filter, cache and telemetry. | store::sandbox_mongo_integration_tests::agent_worker_tests::live_connection_scan_and_recovery_cas_are_complete_and_idempotent
     pub(in crate::store) async fn discover_agent_connections(
         &self,
         page: &PageRequest,
@@ -156,7 +156,7 @@ impl MongoSandboxStore {
         Ok(Page { items, next })
     }
 
-    // formal: core — Supply the original pacing query and its scope to the Runner's Mongo scan. | agent_ownership::effect_owner_rules::discovered_candidate
+    // formal: blocked — Read the store and member, keep the empty scope result and supply the scoped pipeline to Runner scan_owned_agent_work. | store::agent_failure_pacing::discovery_scope_tests::pipeline_hints_and_owned_candidate_projection_match_active_arms
     pub(in crate::store) async fn due_owned_agent_work(
         &self,
         now: &str,

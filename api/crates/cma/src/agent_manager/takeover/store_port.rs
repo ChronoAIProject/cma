@@ -38,7 +38,7 @@ pub(crate) struct MongoOperationGrant {
 }
 
 impl MongoOperationGrant {
-    // formal: core — Sample the routing view and retain its deadline only if the original grant scope holds. | routing::grant_scope_matches
+    // formal: blocked — Use the routing snapshot and Runner grant_scope_matches to return the sampled deadline only for the original scope. | agent_manager::takeover::renewal_mongo_tests::workspace_receiver_renews_past_both_leases_at_one_epoch
     fn placement_deadline(&self, scope: &WorkScope<'_>, shard: u16) -> Option<Instant> {
         let view = self.routing.snapshot(Instant::now())?;
         let current = view.work_scope()?;
@@ -76,7 +76,7 @@ impl ReceiverGrantStore for MongoOperationGrant {
             .await
     }
 
-    // formal: core — Keep the undispatched observation on its exact typed allocation. | receiver::receiver_operation_expiry
+    // formal: no decision — Forward the scope and operation to Runner observe_undispatched_create.
     async fn undispatched_create(
         &self,
         scope: &WorkScope<'_>,
@@ -110,7 +110,7 @@ impl ReceiverGrantStore for MongoOperationGrant {
         }
     }
 
-    // formal: core — Compare the observed operation grant with the exact pin before taking its deadline. | receiver::receiver_identity_evidence_matches
+    // formal: blocked — On an operation readback, use Runner receiver_identity_evidence_matches on the two original grants before returning the deadline. Active readback uses the store purpose directly. | agent_manager::takeover::renewal_mongo_tests::ownership_loss_between_preproof_and_acknowledgement_aborts_and_serializes
     async fn confirm_grant(
         &self,
         scope: &WorkScope<'_>,
@@ -218,7 +218,7 @@ impl OperationTakeoverPort for MongoOperationGrant {
         self.store.receiver_operation_observation(expected).await
     }
 
-    // formal: core — Use the transitional status for the original requested operation and preserve the phase Store diagnostic. | receiver::sandbox_worker_status
+    // formal: blocked — Use the requested operation kind to select its transitional status for the phase Store. The Store supplies the exact result of confirm_claim. | agent_manager::takeover::mongo::revive_observation_checks_phase_before_decoding_dispatch
     async fn confirm_missing_lease(
         &self,
         requested: &OperationContext,

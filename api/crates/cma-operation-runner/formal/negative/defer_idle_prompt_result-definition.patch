@@ -2,4 +2,4 @@
 +++ b/src/agent_ownership/coordinator_rules_spec.rs
 @@ -58,1 +58,1 @@
 -    result <==> live && turn is None && unowned && preferred == Some(true)
-+    result <==> live && turn is None && unowned && preferred is Some
++    result ==> live && turn is None && unowned && preferred == Some(true)

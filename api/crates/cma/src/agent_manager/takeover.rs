@@ -60,7 +60,7 @@ use target_port::{reopen_receipt, TakeoverParent};
 pub(crate) type CustodyRequest<'a> = custody::CustodyRequest<'a, Sandbox>;
 pub(crate) type RenewableSandboxReceiver = RenewableReceiver<Sandbox>;
 
-// formal: core — Project an actual numbered operation into the startup receiver rule. | startup_rules::startup_receiver_candidate
+// formal: core — Project an actual numbered operation into the startup receiver rule. | agent_manager::takeover::startup_rules::startup_receiver_candidate
 fn startup_eligible(request: CustodyRequest<'_>) -> bool {
     let operation = match request {
         CustodyRequest::Operation(ctx) => Some((
@@ -253,7 +253,7 @@ impl<'request> ReceiverConfirmationPort<CustodyRequest<'request>>
         self.store.committed_grant(scope, request).await
     }
 
-    // formal: core — Compare the grant with the exact legacy request in the Runner. | receiver::receiver_grant_matches
+    // formal: no decision — Forward the original request, scope and grant to Runner request_matches.
     fn grant_matches(
         &self,
         scope: &WorkScope<'_>,
@@ -273,12 +273,12 @@ impl<'request> ReceiverConfirmationPort<CustodyRequest<'request>>
         SandboxStoreError::Conflict
     }
 
-    // formal: core — Read the eligibility of the exact numbered operation. | startup_rules::startup_receiver_candidate
+    // formal: core — Read the eligibility of the exact numbered operation. | agent_manager::takeover::startup_rules::startup_receiver_candidate
     fn startup_eligible(&self, request: CustodyRequest<'request>) -> bool {
         startup_eligible(request)
     }
 
-    // formal: core — Pass the eligibility and the sampled grant time to the landed opt-in. | revive_acquisition::startup_receiver_opt_in
+    // formal: blocked — Pass the checked startup eligibility and the remaining grant time to cma_sandbox_ops::revive_acquisition::startup_receiver_opt_in. | agent_manager::takeover::tests::provisioning_workspace_refreshes_before_opted_in_receiver_challenge
     fn startup_opt_in(&self, request: CustodyRequest<'request>, grant_remaining_ms: u64) -> bool {
         startup_receiver_opt_in(startup_eligible(request), grant_remaining_ms)
     }

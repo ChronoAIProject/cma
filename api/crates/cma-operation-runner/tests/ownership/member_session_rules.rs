@@ -1,7 +1,8 @@
 use cma_operation_runner::agent_ownership::{
     member_admission::{AdmittedOpenError, MemberWriteError},
     member_session_rules::{
-        missing_member_permit, member_update_retries, open_refusal, session_is_admitted, OpenRefusal, OpenWait,
+        member_update_retries, missing_member_permit, open_refusal, session_is_admitted, OpenRefusal,
+    OpenWait,
     },
 };
 
