@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -140,3 +140,3 @@
+ pub open spec fn erasure_inventory_root_reads_rule(reads: [(&'static str, &'static str); 2]) -> bool {
+-    reads@ =~= seq![("resource_policies", "owner_subject"), ("sandboxes", "owner")]
++    reads@[0] == ("resource_policies", "owner_subject")
+ }

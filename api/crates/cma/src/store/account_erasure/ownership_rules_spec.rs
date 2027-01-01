@@ -137,4 +137,20 @@ pub open spec fn erasure_root_protection_rule(
     }
 }
 
+pub open spec fn erasure_inventory_root_reads_rule(reads: [(&'static str, &'static str); 2]) -> bool {
+    reads@ =~= seq![("resource_policies", "owner_subject"), ("sandboxes", "owner")]
+}
+
+pub open spec fn erasure_inventory_root_protection_rule(
+    subject: &str, owner_kind: Option<&str>, owners: Seq<&str>, plan: RootProtection,
+) -> bool {
+    if owner_kind matches Some(kind) && kind@ == "organization"@ {
+        plan is Organization
+    } else if exists |i: int| 0 <= i < owners.len() && #[trigger] owners[i]@ != subject@ {
+        plan is Foreign
+    } else {
+        plan is Unprotected
+    }
+}
+
 }

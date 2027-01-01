@@ -130,3 +130,5 @@ store::account_erasure::ownership_rules::live_owner_read	deciding	statement	Bind
 store::account_erasure::ownership_rules::sidecar_owner_read	deciding	statement	Read only missing Agent provenance and the exact Launch and Binding sidecars.		verus	erasure_sidecar_owner_read_rule
 store::account_erasure::ownership_rules::remember_carrier	deciding	statement	Retain every earlier owner or organization hold when another carrier is read.		verus	erasure_carrier_custody_rule
 store::account_erasure::ownership_rules::candidate_lineage_read	deciding	statement	Supply the exact Sandbox roots and related identities used during candidate protection.		verus	erasure_candidate_lineage_read_rule
+store::account_erasure::ownership_rules::inventory_root_reads	deciding	statement	Read the root policy owner before the live Sandbox owner with their exact columns.		verus	erasure_inventory_root_reads_rule
+store::account_erasure::ownership_rules::inventory_root_protection	deciding	statement	Protect an organization root first and otherwise protect if any of its observed owners is foreign.		verus	erasure_inventory_root_protection_rule

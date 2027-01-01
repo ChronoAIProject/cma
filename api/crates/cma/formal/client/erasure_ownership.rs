@@ -1,7 +1,8 @@
 use cma::store::account_erasure::{
     inventory_set::InventorySet,
     ownership_rules::{
-        candidate_lineage_read, live_owner_read, owner_protection,
+        candidate_lineage_read, inventory_root_protection, inventory_root_reads, live_owner_read,
+        owner_protection,
         remember_carrier, root_protection, row_protection, seed_protects, sidecar_owner_read,
         CarrierCustody, ProtectionSeed, SidecarCandidate, SidecarIds,
     },
@@ -126,6 +127,20 @@ fn an_organization_precedes_the_actual_foreign_owner() {
     let missing = root_protection("member", None, None);
     let own = root_protection("member", Some("person"), Some("member"));
     assert(organization is Organization && foreign is Foreign && missing is Unprotected && own is Unprotected); // checks erasure_root_protection_rule with an_organization_precedes_the_actual_foreign_owner in store::account_erasure::ownership_rules_tests::a_root_distinguishes_organization_foreign_and_missing_owner
+}
+
+fn root_policy_is_read_before_the_sandbox() {
+    let reads = inventory_root_reads();
+    assert(reads@[0] == ("resource_policies", "owner_subject") && reads@[1] == ("sandboxes", "owner")); // checks erasure_inventory_root_reads_rule with root_policy_is_read_before_the_sandbox in store::account_erasure::ownership_rules_tests::inventory_reads_policy_before_sandbox_owners
+}
+
+fn root_organization_wins_and_the_second_owner_also_protects() {
+    let organization = inventory_root_protection("member", Some("organization"), &["other"]);
+    let last = inventory_root_protection("member", Some("person"), &["member", "other"]);
+    let first = inventory_root_protection("member", None, &["other", "member"]);
+    let personal = inventory_root_protection("member", Some("person"), &["member"]);
+    let absent = inventory_root_protection("member", None, &[]);
+    assert(organization is Organization && last is Foreign && first is Foreign && personal is Unprotected && absent is Unprotected); // checks erasure_inventory_root_protection_rule with root_organization_wins_and_the_second_owner_also_protects in store::account_erasure::ownership_rules_tests::inventory_root_owner_checks_the_complete_projection
 }
 
 }

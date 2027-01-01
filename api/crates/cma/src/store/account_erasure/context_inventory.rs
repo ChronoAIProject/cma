@@ -1,9 +1,10 @@
 //! Classify durable inventory in bounded pages before charging personal capacity.
 use super::{Context, Error, Set, MAX_IDS, PAGE};
 use crate::store::account_erasure::ownership_rules::{
-    candidate_lineage_read, live_owner_read, owner_protection, remember_carrier, row_protection,
-    sidecar_owner_read, CandidateLineageRead, CarrierCustody, LiveOwnerRead, ProtectionSeed,
-    RowProtection, SidecarCandidate, SidecarIds,
+    candidate_lineage_read, inventory_root_protection, inventory_root_reads, live_owner_read,
+    owner_protection, remember_carrier, row_protection, sidecar_owner_read, CandidateLineageRead,
+    CarrierCustody, LiveOwnerRead, ProtectionSeed, RootProtection, RowProtection, SidecarCandidate,
+    SidecarIds,
 };
 use crate::store::durability::majority_collection;
 use futures_util::TryStreamExt;
@@ -329,7 +330,7 @@ fn earlier_candidate_protection_applies_to_later_sandbox_roots() {
     );
 }
 
-// formal: open — Prove the organization and multiple-owner observations on the two root collections.
+// formal: open — The two root sources and their row verdicts are checked. Prove the ordered selection of root IDs for the query.
 async fn protect_roots(
     db: &Database,
     context: &mut Context,
@@ -344,10 +345,7 @@ async fn protect_roots(
         return Ok(());
     }
     let ids: Vec<_> = ids.into_iter().collect();
-    for (name, owner) in [
-        ("resource_policies", "owner_subject"),
-        ("sandboxes", "owner"),
-    ] {
+    for (name, owner) in inventory_root_reads() {
         let mut rows = majority_collection::<Document>(db, name)
             .find(doc! {"_id":{"$in":&ids}})
             .projection(doc! {"owner":1,"owner_kind":1,"owner_subject":1})
@@ -357,20 +355,53 @@ async fn protect_roots(
             let id = row
                 .get_str("_id")
                 .map_err(|_| Error::InvalidRecord(name).attribute(&context.subject))?;
-            let organization = row.get_str("owner_kind").ok() == Some("organization");
-            if organization
-                || strings(&row, owner)
-                    .iter()
-                    .any(|owner| *owner != context.subject)
-            {
-                context.protect(Set::Sandboxes, id);
-                if organization {
+            match inventory_root_row(&context.subject, &row, owner) {
+                RootProtection::Organization => {
+                    context.protect(Set::Sandboxes, id);
                     context.organization_sandboxes.insert(id.to_owned());
                 }
+                RootProtection::Foreign => context.protect(Set::Sandboxes, id),
+                RootProtection::Unprotected => {}
             }
         }
     }
     Ok(())
+}
+
+// formal: core — Pass the scalar organization tag and every string from the checked owner column to the root rule. | BSON | Preserve the existing scalar tag and owner-array extraction. | store::account_erasure::ownership_rules::inventory_root_protection
+fn inventory_root_row(subject: &str, row: &Document, owner_path: &str) -> RootProtection {
+    inventory_root_protection(
+        subject,
+        row.get_str("owner_kind").ok(),
+        &strings(row, owner_path),
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn inventory_root_rows_keep_organization_and_all_projected_owners() {
+    let [(_, policy_owner), (_, sandbox_owner)] = inventory_root_reads();
+    let row = doc! {
+        "owner_kind": "organization",
+        "owner_subject": ["member", "another"],
+    };
+    assert!(matches!(
+        inventory_root_row("member", &row, policy_owner),
+        RootProtection::Organization,
+    ));
+    let row = doc! {
+        "owner_kind": ["organization"],
+        "owner_subject": ["member", "another"],
+        "owner": "member",
+    };
+    assert!(matches!(
+        inventory_root_row("member", &row, policy_owner),
+        RootProtection::Foreign,
+    ));
+    assert!(matches!(
+        inventory_root_row("member", &row, sandbox_owner),
+        RootProtection::Unprotected,
+    ));
 }
 
 fn projection() -> Document {

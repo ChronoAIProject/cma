@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -316,3 +316,3 @@
+         RootProtection::Organization
+-    } else if owner_protection(subject, owners, false) {
++    } else if !owners.is_empty() && owners[0] != subject {
+         RootProtection::Foreign

@@ -1,8 +1,8 @@
 use super::inventory_set::InventorySet;
 use super::ownership_rules::{
-    candidate_lineage_read, live_owner_read, owner_protection, remember_carrier, root_protection,
-    row_protection, sidecar_owner_read, CarrierCustody, ProtectionSeed, RootProtection,
-    RowProtection, SidecarCandidate, SidecarIds,
+    candidate_lineage_read, inventory_root_protection, inventory_root_reads, live_owner_read,
+    owner_protection, remember_carrier, root_protection, row_protection, sidecar_owner_read,
+    CarrierCustody, ProtectionSeed, RootProtection, RowProtection, SidecarCandidate, SidecarIds,
 };
 
 #[test]
@@ -195,4 +195,35 @@ fn candidate_lineage_keeps_seed_and_every_sandbox_path() {
             (Agents, "record.agent_id"),
         ]
     );
+}
+
+#[test]
+fn inventory_reads_policy_before_sandbox_owners() {
+    assert_eq!(
+        inventory_root_reads(),
+        [
+            ("resource_policies", "owner_subject"),
+            ("sandboxes", "owner")
+        ],
+    );
+}
+
+#[test]
+fn inventory_root_owner_checks_the_complete_projection() {
+    assert!(matches!(
+        inventory_root_protection("member", Some("organization"), &["another"]),
+        RootProtection::Organization,
+    ));
+    for owners in [["member", "another"], ["another", "member"]] {
+        assert!(matches!(
+            inventory_root_protection("member", Some("person"), &owners),
+            RootProtection::Foreign,
+        ));
+    }
+    for owners in [&[][..], &["member"][..]] {
+        assert!(matches!(
+            inventory_root_protection("member", None, owners),
+            RootProtection::Unprotected,
+        ));
+    }
 }

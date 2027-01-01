@@ -291,3 +291,32 @@ pub fn root_protection(
         _ => RootProtection::Unprotected,
     }
 }
+
+/// The two projected root sources are read in this order.
+#[cfg_attr(verus_keep_ghost, verus_spec(reads =>
+    ensures erasure_inventory_root_reads_rule(reads),
+))]
+pub fn inventory_root_reads() -> [(&'static str, &'static str); 2] {
+    [
+        ("resource_policies", "owner_subject"),
+        ("sandboxes", "owner"),
+    ]
+}
+
+/// An organization always protects its root. Otherwise every retained owner counts.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures erasure_inventory_root_protection_rule(subject, owner_kind, owners@, plan),
+))]
+pub fn inventory_root_protection(
+    subject: &str,
+    owner_kind: Option<&str>,
+    owners: &[&str],
+) -> RootProtection {
+    if matches!(owner_kind, Some(kind) if kind == "organization") {
+        RootProtection::Organization
+    } else if owner_protection(subject, owners, false) {
+        RootProtection::Foreign
+    } else {
+        RootProtection::Unprotected
+    }
+}
