@@ -16,8 +16,9 @@ pub struct RetireRequest<'a> {
 
 /// The immutable accepted result. Keep this receipt after terminal publication
 /// so the original acceptance can still be replayed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct RetirementReceipt {
     pub sandbox_id: SandboxId,
     pub owner: SubjectId,
