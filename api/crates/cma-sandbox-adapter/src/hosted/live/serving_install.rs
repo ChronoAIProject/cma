@@ -19,6 +19,7 @@ impl HostedAdapter {
         Ok(digest)
     }
 
+    // formal: blocked — Pass the actual prepared bootstrap and receiver validation to the checked installation driver. | Async provider bootstrap and retained receiver | Preserve the exact original provider request, install evidence and effect order. | hosted::live::adapter::install::tests::hosted_prepared_bootstrap_replays_without_credentials_or_workspace
     pub(super) async fn bootstrap_prepared_exact(
         &self,
         handle: &RuntimeHandle,
@@ -40,6 +41,7 @@ impl HostedAdapter {
         )
         .await
     }
+    // formal: blocked — Pass the actual bootstrap and retained Home to the checked installation driver. | Async provider bootstrap and retained receiver | Validate the original mutation target before invoking the provider and correlate its original receipt. | hosted::live::receipt_tests::hosted_adapter_rejects_semantically_corrupt_runtime_receipts
     pub(super) async fn bootstrap_exact(
         &self,
         handle: &RuntimeHandle,
