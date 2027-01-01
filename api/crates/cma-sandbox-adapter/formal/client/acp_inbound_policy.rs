@@ -94,7 +94,20 @@ pub fn same_kind_first() {
     let result = legacy_first_matching(rows, matches);
     proof {
         assert(rows@ =~= seq![1u8,7u8,7u8,9u8]);
+        assert(matches.ensures((&rows@[0],), false));
+        assert(!matches.ensures((&rows@[0],), true));
         assert(matches.ensures((&rows@[1],), true));
+        match result {
+            Some(index) => {
+                if index < 1 {
+                    assert(index == 0);
+                    assert(matches.ensures((&rows@[index as int],), true));
+                } else if index > 1 {
+                    assert(!matches.ensures((&rows@[1],), true));
+                }
+            },
+            None => {},
+        }
     }
     assert(result == Some(1)); // checks legacy_first_matching_rule with acp_inbound_policy::same_kind_first in acp_inbound_policy::legacy_permission_reply_preserves_first_preferred_original_option
 }
