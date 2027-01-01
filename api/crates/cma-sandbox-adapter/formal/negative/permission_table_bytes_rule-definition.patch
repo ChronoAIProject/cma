@@ -1,0 +1,7 @@
+--- a/src/hosted/permission_retention_policy_spec.rs
++++ b/src/hosted/permission_retention_policy_spec.rs
+@@ -56,3 +56,3 @@
+     match total {
+-        Some(bytes) => bytes as int == size,
++        Some(bytes) => bytes as int <= size,
+         None => size > usize::MAX as int,

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_socket_policy_spec.rs
++++ b/src/hosted/acp_socket_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn socket_write_scope_rule(observed: Option<bool>, route: WriteScopeRoute) -> bool {
+-    route == match observed {
++    route is Missing || route == match observed {
+         None => WriteScopeRoute::Missing,

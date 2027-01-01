@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_socket_policy.rs
++++ b/src/hosted/acp_socket_policy.rs
+@@ -18,3 +18,3 @@
+         None => WriteScopeRoute::Missing,
+-        Some(false) => WriteScopeRoute::Foreign,
++        Some(false) => WriteScopeRoute::Owned,
+         Some(true) => WriteScopeRoute::Owned,

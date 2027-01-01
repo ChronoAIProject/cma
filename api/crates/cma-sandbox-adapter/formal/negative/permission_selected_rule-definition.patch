@@ -1,0 +1,7 @@
+--- a/src/hosted/permission_retention_policy_spec.rs
++++ b/src/hosted/permission_retention_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn permission_selected_rule(code: u8, selected: bool) -> bool {
+-    selected <==> code != 0
++    selected ==> code != 0
+ }

@@ -9,7 +9,7 @@ use crate::{RuntimeOutputReceipt, RuntimeOutputSource};
 #[path = "acp_ingress_typed.rs"]
 pub(in crate::hosted) mod typed;
 
-#[path = "acp_ingress_identity.rs"]
+#[path = "acp_ingress_identity_caller.rs"]
 pub(in crate::hosted) mod identity;
 
 #[path = "acp_ingress_components_bridge.rs"]
@@ -325,7 +325,7 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Error;
 use tokio_tungstenite::tungstenite::Message;
 
-#[path = "acp_ingress_socket.rs"]
+#[path = "acp_ingress_socket_caller.rs"]
 mod socket;
 pub(super) use socket::{
     admitted, legacy, BridgeSink, BridgeSocket, BridgeSource, IncomingFrame, OwnedSocket,

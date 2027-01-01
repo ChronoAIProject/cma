@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_socket_policy.rs
++++ b/src/hosted/acp_socket_policy.rs
+@@ -25,3 +25,3 @@
+ pub fn socket_frame_owned(owned: bool) -> bool {
+-    owned
++    true
+ }

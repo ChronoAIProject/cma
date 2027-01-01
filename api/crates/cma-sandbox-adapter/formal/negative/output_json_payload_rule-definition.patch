@@ -1,0 +1,7 @@
+--- a/src/hosted/output_json_budget_policy_spec.rs
++++ b/src/hosted/output_json_budget_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn output_json_payload_rule(bytes: usize, limit: usize, allowed: bool) -> bool {
+-    allowed <==> bytes <= limit
++    allowed <==> bytes < limit
+ }

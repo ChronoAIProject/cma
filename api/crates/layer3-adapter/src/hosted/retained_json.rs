@@ -82,7 +82,7 @@ impl JsonPools {
 
     pub(super) fn admit(&self, payload: &[u8]) -> crate::Result<JsonAdmission> {
         if !retained_json_payload_allowed(payload.len()) {
-            return Err(output_json_budget::Refusal::Bytes.adapter_error());
+            return Err(output_json_budget::adapter_error(output_json_budget::Refusal::Bytes));
         }
         // The borrowed preflight may allocate an unescape scratch Vec. Reserve
         // its complete allowance before running even that first parse.
@@ -91,7 +91,7 @@ impl JsonPools {
             self.scratch_aggregate.as_ref(),
             scratch_allowance(payload.len())?,
         )?;
-        let shape = output_json_budget::inspect(payload).map_err(|e| e.adapter_error())?;
+        let shape = output_json_budget::inspect(payload).map_err(output_json_budget::adapter_error)?;
         let tree = acquire(
             &self.trees,
             self.aggregate.as_ref(),
@@ -106,7 +106,7 @@ impl JsonPools {
     pub(super) fn decode(&self, payload: &[u8]) -> crate::Result<JsonFrame> {
         let admission = self.admit(payload)?;
         let value = serde_json::from_slice(payload)
-            .map_err(|_| output_json_budget::Refusal::InvalidJson.adapter_error())?;
+            .map_err(|_| output_json_budget::adapter_error(output_json_budget::Refusal::InvalidJson))?;
         Ok(JsonFrame {
             storage: Storage::Accounted(JsonOwner {
                 value: Arc::new(value),

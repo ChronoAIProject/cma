@@ -1,0 +1,7 @@
+--- a/src/hosted/subscription_policy.rs
++++ b/src/hosted/subscription_policy.rs
+@@ -41,3 +41,3 @@
+ pub fn subscription_request_allowed(object: bool, call: Option<bool>) -> bool {
+-    object && matches!(call, Some(true))
++    object
+ }

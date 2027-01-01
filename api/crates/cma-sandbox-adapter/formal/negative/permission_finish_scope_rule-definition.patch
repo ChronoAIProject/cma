@@ -1,0 +1,7 @@
+--- a/src/hosted/permission_retention_policy_spec.rs
++++ b/src/hosted/permission_retention_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn permission_finish_scope_rule(active: bool, matching: Option<bool>, allowed: bool) -> bool {
+-    allowed <==> !active || matching == Some(true)
++    allowed <==> !active || matching.is_some()
+ }

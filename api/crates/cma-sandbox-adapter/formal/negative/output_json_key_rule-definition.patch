@@ -1,0 +1,7 @@
+--- a/src/hosted/output_json_budget_policy_spec.rs
++++ b/src/hosted/output_json_budget_policy_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn output_json_key_rule(key: &str, allowed: bool) -> bool {
+-    allowed <==> key@ != "$serde_json::private::RawValue"@ && key@ != "$serde_json::private::Number"@
++    allowed <==> key@ != "$serde_json::private::Number"@
+ }

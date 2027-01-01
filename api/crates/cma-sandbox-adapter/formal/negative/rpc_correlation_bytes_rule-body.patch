@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_identity_policy.rs
++++ b/src/hosted/acp_identity_policy.rs
+@@ -24,3 +24,3 @@
+     let candidate = namespace.checked_add(32)?;
+-    Some(if candidate < 77 { 77 } else { candidate })
++    Some(candidate)
+ }

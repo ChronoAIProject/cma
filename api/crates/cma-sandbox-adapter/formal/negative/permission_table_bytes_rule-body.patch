@@ -1,0 +1,7 @@
+--- a/src/hosted/permission_retention_policy.rs
++++ b/src/hosted/permission_retention_policy.rs
+@@ -127,3 +127,3 @@
+ pub fn permission_table_bytes(table: usize, slots: usize, slot: usize) -> Option<usize> {
+-    table.checked_add(128)?.checked_add(slots.checked_mul(slot)?)
++    table.checked_add(127)?.checked_add(slots.checked_mul(slot)?)
+ }

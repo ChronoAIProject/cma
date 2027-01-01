@@ -1285,3 +1285,35 @@ mod tool_binding_policy;
 mod memory_authority_policy;
 #[path = "boundary/acp_evidence_tests.rs"]
 mod acp_evidence_tests;
+#[path = "boundary/permission_retention_policy.rs"]
+mod permission_retention_policy;
+
+#[path = "boundary/output_json_budget_policy.rs"]
+mod output_json_budget_policy;
+
+#[path = "boundary/acp_shared_policy.rs"]
+mod acp_shared_policy;
+
+#[path = "boundary/acp_mutex_policy.rs"]
+mod acp_mutex_policy;
+
+#[path = "boundary/hosted_access_tests.rs"]
+mod hosted_access_tests;
+
+#[path = "boundary/acp_watch_policy.rs"]
+mod acp_watch_policy;
+
+#[path = "boundary/subscription_policy.rs"]
+mod subscription_policy;
+
+#[path = "boundary/acp_split_policy.rs"]
+mod acp_split_policy;
+
+#[path = "boundary/context_refresh_mode.rs"]
+mod context_refresh_mode;
+
+#[path = "boundary/acp_socket_policy.rs"]
+mod acp_socket_policy;
+
+#[path = "boundary/acp_identity_policy.rs"]
+mod acp_identity_policy;

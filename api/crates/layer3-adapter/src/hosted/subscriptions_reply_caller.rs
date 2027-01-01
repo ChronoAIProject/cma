@@ -1,0 +1,123 @@
+use super::AdmittedSubscriptionBinding;
+#[cfg(test)]
+use super::HostedSubscriptionCredential;
+use crate::hosted::{acp::Bridge, retained_json::JsonFrame};
+use crate::ingress_budget::{
+    AdmissionRefusal, AdmittedError, AdmittedOperation, AllocationPlan, IngressClass,
+    IngressOwnershipPolicy,
+};
+use cma_sandbox_adapter::{hosted_subscription_policy::subscription_request_allowed, hosted_subscription_reply::borrowed_reply};
+use serde_json::Value;
+
+fn invalid(phase: &'static str) -> AdmittedError {
+    AdmissionRefusal::InvalidPlan { phase }.into()
+}
+
+impl AdmittedSubscriptionBinding {
+    pub(in crate::hosted) fn reply_admitted<'a>(
+        &'a self,
+        id: &'a Value,
+        params: &'a Value,
+        policy: &IngressOwnershipPolicy,
+    ) -> Result<AdmittedOperation<'a, JsonFrame>, AdmittedError> {
+        if !self.belongs_to(policy) {
+            return Err(invalid("subscription binding ownership"));
+        }
+        let object = params.is_object();
+        let call = object.then(|| crate::hosted::acp_correlation::valid_call_with_policy(id, true));
+        if !subscription_request_allowed(object, call) {
+            return Err(invalid("subscription request boundary"));
+        }
+        let refresh = params
+            .get("forceRefresh")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let previous = params.get("previousAccountId").and_then(Value::as_str);
+        if !cma_sandbox_adapter::hosted_subscription_policy::subscription_account_allowed(previous.map(str::len)) {
+            return Err(invalid("subscription account boundary"));
+        }
+        let owned_policy = policy.clone();
+        AdmittedOperation::from_owned(
+            policy,
+            IngressClass::Data,
+            AllocationPlan::checked("subscription reply operation", &[0])?,
+            move |scope| async move {
+                let binding = self.value();
+                let source = binding.source.credential_admitted(
+                    &binding.sandbox_id,
+                    &binding.runtime,
+                    &binding.agent,
+                    refresh,
+                    previous,
+                    &owned_policy,
+                )?;
+                if !source.belongs_to(&owned_policy) {
+                    return Err(invalid("subscription source ownership"));
+                }
+                let credential = source.await?;
+                if !credential.belongs_to(&owned_policy) {
+                    return Err(invalid("subscription result ownership"));
+                }
+                // Borrow the original credential through serialization. The completed
+                // JSON tree receives its own admission and custody.
+                let reply = borrowed_reply(id, &credential, refresh, previous.is_some())
+                    .ok_or_else(|| invalid("warm subscription refresh"))?;
+                let prepared = scope
+                    .initialize_owned(|| async { JsonFrame::prepare(&reply, Some(&owned_policy)) })
+                    .resolve_admitted_result(&owned_policy, IngressClass::Data)
+                    .await;
+                prepared
+            },
+        )
+    }
+}
+
+impl Bridge {
+    pub(in crate::hosted) async fn subscription_credential_admitted(
+        &self,
+        id: &Value,
+        params: Option<&Value>,
+        policy: &IngressOwnershipPolicy,
+    ) {
+        let operation = AdmittedOperation::new(
+            policy,
+            IngressClass::Control,
+            AllocationPlan::checked("subscription credential handler", &[0])
+                .expect("zero working plan"),
+            |_| async {
+                let reply = match (&self.subscription, params) {
+                    (Some(binding), Some(params)) => {
+                        match binding.reply_admitted(id, params, policy) {
+                            Ok(operation) => operation.await.ok(),
+                            Err(_) => None,
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(reply) = reply {
+                    self.send(&reply).await
+                } else {
+                    // Every source failure keeps the existing redacted protocol
+                    // refusal, including refusal before any credential allocation.
+                    self.control_reply(id, || {
+                        serde_json::json!({"jsonrpc":"2.0", "id":id, "error":{
+                            "code":-32001, "message":"Re-login with Codex subscription to continue"
+                        }})
+                    })
+                    .await
+                }
+            },
+        );
+        let sent = match operation {
+            Ok(operation) => operation.await.map(|_| ()),
+            Err(error) => Err(error),
+        };
+        if sent.is_err() {
+            tracing::debug!("subscription credential reply could not be delivered");
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "subscriptions_reply_tests.rs"]
+mod tests;

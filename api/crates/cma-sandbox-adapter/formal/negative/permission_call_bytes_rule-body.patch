@@ -1,0 +1,9 @@
+--- a/src/hosted/permission_retention_policy.rs
++++ b/src/hosted/permission_retention_policy.rs
+@@ -123,5 +123,5 @@
+ pub fn permission_call_bytes(shape: PermissionCallShape) -> Option<usize> {
+     match shape {
+-        PermissionCallShape::Text(bytes) if bytes <= 256 => Some(bytes),
++        PermissionCallShape::Text(bytes) if bytes < 256 => Some(bytes),
+         PermissionCallShape::Number => Some(256),
+         _ => None,

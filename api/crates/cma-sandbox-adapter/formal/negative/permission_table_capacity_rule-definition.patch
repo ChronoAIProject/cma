@@ -1,0 +1,7 @@
+--- a/src/hosted/permission_retention_policy_spec.rs
++++ b/src/hosted/permission_retention_policy_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn permission_table_capacity_rule(entries: usize, limit: usize, available: bool) -> bool {
+-    available <==> entries != limit
++    available <==> entries <= limit
+ }

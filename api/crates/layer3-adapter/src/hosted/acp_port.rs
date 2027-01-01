@@ -45,11 +45,11 @@ pub(super) type Socket = Box<dyn ConversationSocket>;
 type Sink = ingress::BridgeSink;
 type Pending = Shared<Mutex<ingress::identity::PendingCalls>>;
 
-#[path = "acp_shared.rs"]
+#[path = "acp_shared_caller.rs"]
 pub(super) mod shared;
 use shared::Shared;
 
-#[path = "acp_mutex.rs"]
+#[path = "acp_mutex_caller.rs"]
 mod mutex;
 use mutex::BridgeMutex as Mutex;
 
@@ -60,7 +60,7 @@ use declaration::validate_ready;
 #[path = "acp_ingress.rs"]
 pub(in crate::hosted) mod ingress;
 
-#[path = "acp_watch.rs"]
+#[path = "acp_watch_caller.rs"]
 mod progress;
 
 #[path = "acp_port_settings_admitted.rs"]

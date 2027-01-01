@@ -23,21 +23,10 @@ pub(super) enum ContextRequest<'a> {
     },
 }
 
-#[path = "acp_context_refresh_mode.rs"]
+#[path = "acp_context_refresh_mode_caller.rs"]
 mod mode;
 
-struct RefreshRequest<'a> {
-    session: &'a str,
-    operation_sequence: u64,
-    readiness_receipt: &'a str,
-    guidance: &'a str,
-    previous_guidance: &'a [String],
-    model: &'a str,
-    effort: ReasoningEffort,
-    permission: PermissionLevel,
-    working_directory: Option<&'a str>,
-    service_origin: Option<&'a str>,
-}
+use cma_sandbox_adapter::hosted_context_refresh_mode::RefreshRequest;
 
 impl Bridge {
     // formal: blocked — Issue a readiness receipt from the current session and observed goal. | Tokio lock and runtime status driver | Apply context_readiness before any optional transport inspection. | hosted::acp::tests::context_refresh_tests::managed_context_unknown_or_native_goal_never_writes_or_closes_the_thread
@@ -211,11 +200,18 @@ impl Bridge {
     }
 
     // formal: blocked — Refresh the original idle conversation only with its exact context identity. | Tokio locks, Serde JSON, existing provider context and ACP transport | Forward optional goal observations to the two checked busy gates without reading the goal while busy; use the checked path, model, optional probe and loaded-session decisions. | hosted::acp::tests::context_refresh_tests::managed_context_null_goal_loads_exact_thread_and_settings_after_file_ack
-    async fn refresh_context_with<M: mode::Mode>(
+    async fn refresh_context_with<M>(
         &self,
         request: RefreshRequest<'_>,
         mode: &M,
-    ) -> Result<(), M::Error> {
+    ) -> Result<(), M::Error>
+    where
+        M: mode::Mode<
+            Binding = super::managed_context::HostedContextRefresh,
+            Transport = super::managed_context::transport::ToolTransport,
+        >,
+        M::Error: From<AdapterError>,
+    {
         let RefreshRequest {
             session,
             operation_sequence: _,

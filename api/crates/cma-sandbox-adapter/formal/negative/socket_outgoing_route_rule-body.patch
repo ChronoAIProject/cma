@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_socket_policy.rs
++++ b/src/hosted/acp_socket_policy.rs
+@@ -30,3 +30,3 @@
+ pub fn outgoing_socket_matches(admitted: bool, charged: bool, owned: Option<bool>) -> bool {
+-    (!admitted && !charged) || (admitted && charged && matches!(owned, Some(true)))
++    (!admitted && !charged) || (admitted && charged)
+ }

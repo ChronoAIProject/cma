@@ -1,0 +1,7 @@
+--- a/src/hosted/permission_retention_policy.rs
++++ b/src/hosted/permission_retention_policy.rs
+@@ -30,3 +30,3 @@
+ pub fn permission_finish_allowed(active: bool, matching: Option<bool>) -> bool {
+-    !active || matches!(matching, Some(true))
++    !active || matching.is_some()
+ }

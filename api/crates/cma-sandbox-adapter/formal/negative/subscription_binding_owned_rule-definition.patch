@@ -1,0 +1,7 @@
+--- a/src/hosted/subscription_policy_spec.rs
++++ b/src/hosted/subscription_policy_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn subscription_binding_owned_rule(binding: bool, source: Option<bool>, allowed: bool) -> bool {
+-    allowed <==> (binding && source == Some(true))
++    allowed ==> (binding && source == Some(true))
+ }

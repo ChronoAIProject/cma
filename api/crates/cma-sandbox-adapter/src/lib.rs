@@ -281,6 +281,14 @@ pub use hosted::retained_json_policy as hosted_retained_json_policy;
 pub use hosted::managed_context_policy as hosted_managed_context_policy;
 pub use hosted::context_goal as hosted_context_goal;
 
+pub use hosted::permission_retention_policy as hosted_permission_retention_policy;
+
+pub use hosted::{output_json_budget as hosted_output_json_budget, output_json_budget_policy as hosted_output_json_budget_policy};
+
+pub use hosted::{acp_shared as hosted_acp_shared, acp_shared_policy as hosted_acp_shared_policy};
+
+pub use hosted::{acp_mutex as hosted_acp_mutex, acp_mutex_policy as hosted_acp_mutex_policy};
+
 pub use hosted::adapter as hosted_adapter;
 
 pub use hosted::adapter_filesystem as hosted_files;
@@ -373,3 +381,19 @@ pub use hosted::acp_permission;
 pub use hosted::acp_turn;
 
 pub use hosted::acp_output;
+
+pub use hosted::permission_state as hosted_permission_state;
+
+pub use hosted::{acp_watch as hosted_acp_watch, acp_watch_policy as hosted_acp_watch_policy};
+
+pub use hosted::{subscriptions as hosted_subscription_owner, subscription_policy as hosted_subscription_policy};
+
+pub use hosted::{subscriptions_binding as hosted_subscription_binding, subscriptions_reply as hosted_subscription_reply};
+
+pub use hosted::{acp_ingress_split as hosted_acp_split, acp_split_policy as hosted_acp_split_policy};
+
+pub use hosted::acp_context_refresh_mode as hosted_context_refresh_mode;
+
+pub use hosted::{acp_ingress_socket as hosted_acp_socket, acp_socket_policy as hosted_acp_socket_policy};
+
+pub use hosted::{acp_ingress_identity as hosted_acp_identity, acp_identity_policy as hosted_acp_identity_policy};

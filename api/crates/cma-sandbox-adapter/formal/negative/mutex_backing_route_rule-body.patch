@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_mutex_policy.rs
++++ b/src/hosted/acp_mutex_policy.rs
+@@ -18,3 +18,3 @@
+         (false, _) => MutexBackingRoute::Legacy,
+-        (true, None) => MutexBackingRoute::Unsupported,
++        (true, None) => MutexBackingRoute::Legacy,
+         (true, Some(bytes)) => MutexBackingRoute::Reserve(bytes),

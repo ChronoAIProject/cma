@@ -1,0 +1,9 @@
+--- a/src/hosted/permission_retention_policy.rs
++++ b/src/hosted/permission_retention_policy.rs
+@@ -139,5 +139,5 @@
+     ))]
+     for index in 0..retained.len() {
+-        if retained[index] != current[index] {
++        if retained[index] == current[index] {
+             return false;
+         }

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_shared_policy_spec.rs
++++ b/src/hosted/acp_shared_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn shared_owner_belongs_rule(admitted: bool, observed: Option<bool>, owned: bool) -> bool {
+-    owned <==> admitted && observed == Some(true)
++    owned <==> observed == Some(true)
+ }

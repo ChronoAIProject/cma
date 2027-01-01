@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_identity_policy.rs
++++ b/src/hosted/acp_identity_policy.rs
+@@ -13,3 +13,3 @@
+ pub fn descriptor_layout_expansion(bytes: usize) -> Option<usize> {
+-    bytes.checked_mul(4)
++    bytes.checked_mul(3)
+ }

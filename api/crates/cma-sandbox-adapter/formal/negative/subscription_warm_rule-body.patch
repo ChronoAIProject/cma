@@ -1,0 +1,7 @@
+--- a/src/hosted/subscription_policy.rs
++++ b/src/hosted/subscription_policy.rs
+@@ -16,3 +16,3 @@
+ pub fn subscription_warm_allowed(refresh: bool, previous: bool) -> bool {
+-    !refresh && !previous
++    !refresh
+ }

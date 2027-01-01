@@ -118,9 +118,11 @@ mod managed_context;
 mod memory;
 #[path = "observation_retention_bridge.rs"]
 mod observation_retention;
+#[path = "output_json_budget_caller.rs"]
 mod output_json_budget;
 #[cfg(test)]
 mod owner_forwarding_tests;
+#[path = "permission_state_caller.rs"]
 mod permission_state;
 #[path = "provider_backend_caller.rs"]
 mod provider_backend;
@@ -145,6 +147,7 @@ mod sandbox_owner;
 mod sign_in_retention;
 #[path = "startup_timing_bridge.rs"]
 mod startup_timing;
+#[path = "subscriptions_caller.rs"]
 mod subscriptions;
 // formal: blocked — Project the original unavailable category and timeout detail into the moved retry driver. | Layer 3 AdapterError and Tokio | Keep exact diagnostics and permission refusal. | tool_confirmation_tests::only_unavailable_retries_for_every_adapter_error
 async fn confirm_agent_tool<F, Fut>(operation: F) -> crate::Result<()>

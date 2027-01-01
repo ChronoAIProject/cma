@@ -1,0 +1,7 @@
+--- a/src/hosted/permission_retention_policy.rs
++++ b/src/hosted/permission_retention_policy.rs
+@@ -19,3 +19,3 @@
+         PermissionIntent::Deny => 2,
+-        PermissionIntent::Abort => 3,
++        PermissionIntent::Abort => 2,
+     }

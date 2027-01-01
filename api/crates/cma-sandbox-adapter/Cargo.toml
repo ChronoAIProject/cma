@@ -9,6 +9,7 @@ publish = false
 test-support = []
 
 [dependencies]
+agent-client-protocol-schema = { workspace = true }
 async-trait = { workspace = true }
 base64 = { workspace = true }
 cma-sandbox-contract = { path = "../cma-sandbox-contract" }
@@ -5460,3 +5461,82 @@ items = [
     "acp_turn",
     "acp_turn::outcome",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the original active permission scope and first preferred authorized option."
+items = ["hosted_permission_retention_policy"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bound the original borrowed JSON parser before constructing owned output."
+items = ["hosted_output_json_budget_policy", "hosted_output_json_budget"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the original typed shared allocation owner and its custody."
+items = ["hosted_acp_shared", "hosted_acp_shared_policy"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain admitted mutex backing through the original native allocation lifetime."
+items = ["hosted_acp_mutex", "hosted_acp_mutex_policy"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the exact bounded ACP permission owner and original allocation receipts."
+items = ["hosted_permission_state"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep the original ACP progress watch and its admitted storage."
+items = ["hosted_acp_watch", "hosted_acp_watch_policy"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the original subscription owner and exact account and warm-mode boundaries."
+items = [
+    "hosted_subscription_owner", "hosted_subscription_owner::HostedSubscriptionCredential",
+    "hosted_subscription_owner::HostedSubscriptionCredential::Warm",
+    "hosted_subscription_owner::HostedSubscriptionCredential::Connected",
+    "hosted_subscription_owner::HostedSubscriptionCredential::Connected::access_token",
+    "hosted_subscription_owner::HostedSubscriptionCredential::Connected::account_id",
+    "hosted_subscription_owner::HostedSubscriptionCredential::Connected::plan_type",
+    "hosted_subscription_owner::HostedSubscriptionBinding",
+    "hosted_subscription_owner::HostedSubscriptionBinding::source",
+    "hosted_subscription_owner::HostedSubscriptionBinding::sandbox_id",
+    "hosted_subscription_owner::HostedSubscriptionBinding::runtime",
+    "hosted_subscription_owner::HostedSubscriptionBinding::agent",
+    "hosted_subscription_owner::HostedSubscriptionBinding::credential",
+    "hosted_subscription_owner::LegacySubscriptionSource",
+    "hosted_subscription_owner::LegacySubscriptionSource::credential",
+    "hosted_subscription_owner::LegacySubscriptionSource::invalid_account",
+    "hosted_subscription_owner::LegacySubscriptionSource::warm_unavailable",
+    "hosted_subscription_policy", "hosted_subscription_policy::subscription_account_allowed",
+    "hosted_subscription_policy::subscription_warm_allowed",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the original subscription login binding and borrowed credentials."
+items = ["hosted_subscription_binding", "hosted_subscription_reply"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the stock conversation split and queued frame custody."
+items = ["hosted_acp_split", "hosted_acp_split_policy"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the original context refresh mode request and actual native goal veto."
+items = ["hosted_context_refresh_mode"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the original admitted socket and frame custody."
+items = ["hosted_acp_socket", "hosted_acp_socket_policy"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the original pending RPC and correlation allocation bounds."
+items = ["hosted_acp_identity", "hosted_acp_identity_policy"]

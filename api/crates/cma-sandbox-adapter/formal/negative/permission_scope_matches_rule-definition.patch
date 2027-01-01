@@ -1,0 +1,7 @@
+--- a/src/hosted/permission_retention_policy_spec.rs
++++ b/src/hosted/permission_retention_policy_spec.rs
+@@ -54,3 +54,3 @@
+ pub open spec fn permission_scope_matches_rule(retained: Seq<u8>, current: Seq<u8>, matches: bool) -> bool {
+-    matches <==> retained == current
++    matches ==> retained == current
+ }

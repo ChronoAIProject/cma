@@ -759,3 +759,24 @@ mod tool_binding_one_answer;
 mod memory_authority_policy;
 mod memory_authority_policy_one_answer;
 mod acp_evidence;
+mod permission_retention_policy;
+
+mod output_json_budget_policy;
+
+mod acp_shared_policy;
+
+mod acp_mutex_policy;
+
+mod hosted_access;
+
+mod acp_watch_policy;
+
+mod subscription_policy;
+
+mod acp_split_policy;
+
+mod context_refresh_mode;
+
+mod acp_socket_policy;
+
+mod acp_identity_policy;

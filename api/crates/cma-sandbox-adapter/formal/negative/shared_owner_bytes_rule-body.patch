@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_shared_policy.rs
++++ b/src/hosted/acp_shared_policy.rs
+@@ -18,3 +18,3 @@
+ pub fn shared_owner_bytes(admitted: bool, requested: usize) -> usize {
+-    if admitted { requested } else { 0 }
++    requested
+ }

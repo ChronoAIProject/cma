@@ -166,6 +166,17 @@ pub mod retained_json_policy;
 pub mod managed_context_policy;
 pub mod context_goal;
 
+pub mod permission_retention_policy;
+
+pub mod output_json_budget_policy;
+pub mod output_json_budget;
+
+pub mod acp_shared_policy;
+pub mod acp_shared;
+
+pub mod acp_mutex_policy;
+pub mod acp_mutex;
+
 pub mod adapter;
 
 pub mod adapter_filesystem;
@@ -253,3 +264,25 @@ pub mod acp_permission;
 pub mod acp_turn;
 
 pub mod acp_output;
+
+pub mod permission_state;
+
+pub mod acp_watch;
+pub mod acp_watch_policy;
+
+pub mod subscriptions;
+pub mod subscription_policy;
+
+pub mod subscriptions_binding;
+pub mod subscriptions_reply;
+
+pub mod acp_ingress_split;
+pub mod acp_split_policy;
+
+pub mod acp_context_refresh_mode;
+
+pub mod acp_ingress_socket;
+pub mod acp_socket_policy;
+
+pub mod acp_ingress_identity;
+pub mod acp_identity_policy;

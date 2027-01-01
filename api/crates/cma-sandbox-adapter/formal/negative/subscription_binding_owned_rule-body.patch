@@ -1,0 +1,7 @@
+--- a/src/hosted/subscription_policy.rs
++++ b/src/hosted/subscription_policy.rs
+@@ -36,3 +36,3 @@
+ pub fn subscription_binding_owned(binding: bool, source: Option<bool>) -> bool {
+-    binding && matches!(source, Some(true))
++    binding
+ }
