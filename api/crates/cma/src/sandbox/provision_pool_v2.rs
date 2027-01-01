@@ -118,7 +118,7 @@ pub(crate) struct ProvisionPoolV2Request {
 
 impl ProvisionPoolV2Request {
     /// Bind a direct Create to the durable WPv2 definition for its full admitted shape.
-    // formal: blocked — Follow the route that the rules give for the exact shape of this Create. | async store and provider traits | cma_pools::provision_route::{awaited_cold_pool, awaits_first_default, absent_pool_route} decide, and every route has its own arm. | sandbox::provision_pool_v2::tests
+    // formal: blocked — Follow the route that the rules give for the exact shape of this Create. | async store and provider traits | cma_pools::provision_route::{awaited_cold_pool, awaits_first_default, absent_pool_route} decide, and every route has its own arm. | sandbox::provision_pool_v2::tests::matching_pool_leaves_legacy_and_unprovided_native_homes_to_the_caller
     pub(crate) async fn adopt_matching_pool(
         mut self,
         deps: &ProvisionPoolV2Deps,
@@ -262,7 +262,7 @@ pub(crate) async fn select_and_adopt_v2(
     select_and_adopt_with_initial(deps, req, None).await
 }
 
-// formal: blocked — Claim a member, let the provider adopt it and detach it, and end each failure as its rule says. | async store and provider traits | cma_pools::provision_route::{claim_refusal, failed_adoption, failed_detach_cleans_up} decide, and every answer has its own arm. | sandbox::provision_pool_v2::tests
+// formal: blocked — Claim a member, let the provider adopt it and detach it, and end each failure as its rule says. | async store and provider traits | cma_pools::provision_route::{claim_refusal, failed_adoption, failed_detach_cleans_up} decide, and every answer has its own arm. | sandbox::provision_pool_v2::tests::warm_hit_selects_from_cache_and_adopts_with_zero_cold_ensure
 async fn select_and_adopt_with_initial(
     deps: &ProvisionPoolV2Deps,
     req: &ProvisionPoolV2Request,

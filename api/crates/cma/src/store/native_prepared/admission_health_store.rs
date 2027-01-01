@@ -17,7 +17,7 @@ impl MongoSandboxStore {
         install_prepared_ready_health(&self.prepared_health, runner)
     }
 
-    // formal: blocked — Supply the existing clock, claim and runner effects to Pools. | tokio::spawn and MongoDB | cma_pools::prepared_ready_health::ready_health_step keeps the claimed value and decides whether to run. | cma-pools prepared_ready_health::prepared_health_uses_the_first_runner_and_exact_claim
+    // formal: blocked — Supply the existing clock, claim and runner effects to Pools. | tokio::spawn and MongoDB | cma_pools::prepared_ready_health::ready_health_step keeps the claimed value and decides whether to run. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::native_prepared_cold_am_tests::v2_ready_tests::production_admission_refreshes_available_ready_while_another_is_leased
     pub(in crate::store) fn request_prepared_ready_health(&self, expected: ReadyProofRequest) {
         let store = self.clone();
         tokio::spawn(async move {

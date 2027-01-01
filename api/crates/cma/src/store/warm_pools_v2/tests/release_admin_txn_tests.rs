@@ -222,16 +222,21 @@ async fn lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically(
         promoted.lane.release.active_default_pool_id.as_deref(),
         Some("pool-v2")
     );
-    assert_eq!(
+    let active = store.get_target("pool-v2").await.unwrap().unwrap().target;
+    assert_eq!(active.status, WarmPoolStatus::Active);
+    let mut activation = db.client().start_session().await.unwrap();
+    activation.start_transaction().await.unwrap();
+    assert!(matches!(
         store
-            .get_target("pool-v2")
-            .await
-            .unwrap()
-            .unwrap()
-            .target
-            .status,
-        WarmPoolStatus::Active
-    );
+            .fence_activation(&mut activation, &active, Some(false))
+            .await,
+        Err(WarmPoolV2StoreError::Superseded)
+    ));
+    store
+        .fence_activation(&mut activation, &active, Some(true))
+        .await
+        .unwrap();
+    activation.abort_transaction().await.unwrap();
 
     // Stage v3 and let its 900s prewarm deadline expire -> abort clears candidate & drains pool-v3.
     let s3 = store

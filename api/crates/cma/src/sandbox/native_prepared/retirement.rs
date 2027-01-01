@@ -87,7 +87,8 @@ pub(crate) async fn retire_step(
     Ok(next)
 }
 
-// formal: blocked — Wait between reads that returned Unavailable and return every other adapter error immediately. | layer3_adapter::AdapterError, tokio::time and futures | cma_pools::prepared_retirement::cleanup_read_repeats uses the exact error variant and the observed deadline. | sandbox::native_prepared::retirement::tests::slow_pending_gc_read_retries_until_absence_or_deadline, sandbox::native_prepared::retirement::tests::other_gc_errors_return_unchanged_without_waiting
+// The unavailable path is covered by slow_pending_gc_read_retries_until_absence_or_deadline.
+// formal: blocked — Wait between reads that returned Unavailable and return every other adapter error immediately. | layer3_adapter::AdapterError, tokio::time and futures | cma_pools::prepared_retirement::cleanup_read_repeats uses the exact error variant and the observed deadline. | sandbox::native_prepared::retirement::tests::other_gc_errors_return_unchanged_without_waiting
 async fn poll_gc_absent<T, F, Fut>(mut op: F) -> layer3_adapter::Result<T>
 where
     F: FnMut() -> Fut,

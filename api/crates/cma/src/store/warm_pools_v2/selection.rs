@@ -76,7 +76,7 @@ impl SelectedPool {
 impl super::MongoWarmPoolV2Store {
     /// Staging can reference an existing definition without changing its revision.
     /// Write the lane in the target transaction so a competing pointer write conflicts.
-    // formal: core — Preserve the rejection for a missing activation fence write. | cma_pools::plan_lane_activation_selection, cma_pools::lane_activation_write_matched
+    // formal: blocked — Execute the activation fence in the caller's session and preserve Superseded on a missed write. | mongodb::ClientSession | Pools uses plan_lane_activation_selection and lane_activation_write_matched on the original target and expectation. | store::warm_pools_v2::tests::release_admin_txn_tests::lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically
     pub(super) async fn fence_activation(
         &self,
         tx: &mut ClientSession,

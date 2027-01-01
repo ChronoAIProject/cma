@@ -453,6 +453,32 @@ fn test_request(image: &str) -> ProvisionPoolV2Request {
 }
 
 #[tokio::test]
+async fn matching_pool_leaves_legacy_and_unprovided_native_homes_to_the_caller() {
+    use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
+
+    let (_router, wake) = test_wake();
+    let store = Arc::new(FakeStore::new(Vec::new()));
+    let adapter = Arc::new(FakeAdapter::new(Vec::new()));
+    let deps = ProvisionPoolV2Deps::new(store.clone(), adapter, wake, "member-a", "deploy-a");
+    let (provider, _) = CodexAdapter::in_memory(CodexSandboxSpec::default());
+
+    for mode in [
+        HomeVolumeMode::LegacySnapshot,
+        HomeVolumeMode::NativeVctFullHomeV2,
+    ] {
+        let mut request = test_request("example.invalid/agent:v1");
+        request.home_volume_request.policy.mode = mode;
+        assert!(request
+            .adopt_matching_pool(&deps, &provider)
+            .await
+            .unwrap()
+            .is_none());
+    }
+    assert!(store.ensure_cold_calls.lock().unwrap().is_empty());
+    assert_eq!(*store.adopt_calls.lock().unwrap(), 0);
+}
+
+#[tokio::test]
 async fn warm_hit_selects_from_cache_and_adopts_with_zero_cold_ensure() {
     let (_router, wake) = test_wake();
     let warm_notify = wake.lane_notify(WorkKind::WarmPool);

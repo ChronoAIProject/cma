@@ -113,7 +113,7 @@ pub(super) async fn await_cold_pool_ready(
     Ok((view, label))
 }
 
-// formal: blocked — Ask the store for the cold definition of each generation in turn. | async store trait | cma_pools::provision_route::cold_refusal decides, and every answer has its own arm. | sandbox::provision_pool_v2::tests
+// formal: blocked — Ask the store for the cold definition of each generation in turn. | async store trait | cma_pools::provision_route::cold_refusal decides, and every answer has its own arm. | sandbox::provision_pool_v2::tests::cold_miss_ensures_target_and_waits_for_watch_notification
 async fn ensure_cold_target(
     deps: &ProvisionPoolV2Deps,
     req: &ProvisionPoolV2Request,
