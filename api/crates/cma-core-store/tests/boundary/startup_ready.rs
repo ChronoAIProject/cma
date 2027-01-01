@@ -463,7 +463,7 @@ async fn end(
     let answer = store
         .finish_startup(source, claim, &claim.worktree, written, &mut session)
         .await;
-    (answer, peer.sent())
+    (answer.map(Into::into), peer.sent())
 }
 
 fn updates(sent: &[Document]) -> Vec<&str> {

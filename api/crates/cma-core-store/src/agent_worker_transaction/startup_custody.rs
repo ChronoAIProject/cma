@@ -29,8 +29,8 @@ use crate::{
 
 pub mod rules;
 use rules::{
-    claimed_parents, custody_step, lease_confirmed, startup_claimed, CustodyClock, CustodyStep,
-    StoredEpoch,
+    claimed_parents, custody_step, lease_confirmed, renewal_committed, startup_claimed,
+    CustodyClock, CustodyStep, StoredEpoch,
 };
 
 /// How the application reads the rows of a startup and fences its receiver.
@@ -44,6 +44,22 @@ pub struct StartupReads<S> {
 }
 
 impl CoreStore {
+    /// Read or renew this startup. The second part says whether the caller commits.
+    // formal: core — Commit only the renewal of a held startup. | MongoDB driver | The lease is read or renewed first. | agent_worker_transaction::startup_custody::rules::renewal_committed
+    pub async fn hold_startup<S: Sync>(
+        &self,
+        source: (&S, &StartupReads<S>),
+        claim: &AgentStartupClaim,
+        renew: Option<&ActiveOpLease>,
+        clock: CustodyClock,
+        session: &mut ClientSession,
+    ) -> Result<(Option<ActiveOpLease>, bool), GuardedWriteError> {
+        let held = self.read_or_renew_startup(source, claim, renew, clock, session);
+        let lease = held.await?;
+        let commits = renewal_committed(lease.is_some(), renew.is_some());
+        Ok((lease, commits))
+    }
+
     /// The lease of this startup while its claim still holds, renewed for the incumbent. The
     /// caller commits a renewal and ends every other read.
     // formal: core — Hold the claimed startup below its unchanged parents, and renew it only for the member that has it. | MongoDB driver, BSON and typed records | Also decided by agent_worker_transaction::startup_custody::rules::startup_claimed, agent_worker_transaction::startup_custody::rules::claimed_parents, worktrees::rules::cas_matched_one. | agent_worker_transaction::startup_custody::rules::custody_step

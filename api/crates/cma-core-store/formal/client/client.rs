@@ -1015,6 +1015,7 @@ mod startup_claim_client;
 mod work_claim_client;
 mod startup_custody_client;
 mod startup_parents_client;
+mod startup_publication_client;
 mod startup_readback_client;
 mod startup_ready_client;
 mod startup_source_client;

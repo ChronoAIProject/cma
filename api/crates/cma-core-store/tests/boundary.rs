@@ -1671,6 +1671,8 @@ mod startup_containment;
 mod startup_custody;
 #[path = "boundary/startup_parents.rs"]
 mod startup_parents;
+#[path = "boundary/startup_publication.rs"]
+mod startup_publication;
 #[path = "boundary/startup_readback.rs"]
 mod startup_readback;
 #[path = "boundary/startup_ready.rs"]

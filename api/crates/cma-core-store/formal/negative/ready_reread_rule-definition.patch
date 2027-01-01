@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_publication/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_publication/rules_spec.rs
+@@ -12,3 +12,3 @@
+     match read {
+-        Ok(found) => answer == found,
++        Ok(found) => answer == found || answer == unresolved,
+         Err(_) => answer == unresolved,

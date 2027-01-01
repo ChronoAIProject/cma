@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_custody/rules.rs
++++ b/src/agent_worker_transaction/startup_custody/rules.rs
+@@ -122,3 +122,3 @@
+ pub fn renewal_committed(held: bool, renews: bool) -> bool {
+-    held && renews
++    held || renews
+ }

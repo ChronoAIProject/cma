@@ -271,7 +271,7 @@ impl CoreStore {
         worktree: &Worktree,
         (next, tree, at): (&Agent, &Worktree, &str),
         session: &mut ClientSession,
-    ) -> Result<AgentStartupPublication, GuardedWriteError> {
+    ) -> Result<ReadyAnswer, GuardedWriteError> {
         advance_worktree(self, worktree, tree, session)
             .await
             .map_err(worktree_failure)?;
@@ -304,7 +304,7 @@ impl CoreStore {
         };
         let (agents, id) = (self.agents(), next.id.as_str());
         let released = transition_with_fence(&agents, session, id, fence, "ready", change).await?;
-        Ok(finished(released).into())
+        Ok(finished(released))
     }
 }
 

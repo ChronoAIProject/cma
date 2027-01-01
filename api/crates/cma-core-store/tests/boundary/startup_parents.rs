@@ -3,11 +3,13 @@ use super::{
     admission_records::{collections, Rows},
     agent_startup_claim::operation,
     mongo_peer::Peer,
+    store_errors::every_store_error,
 };
 use cma_core_store::{
     agent_log_segments::startup_failure::claim::StartupHierarchy,
     agent_worker_transaction::startup_parents::{rules::*, *},
     guarded::GuardedWriteError,
+    work_publication::FenceError,
     workspaces::workspace_document,
     worktrees::worktree_document,
 };
@@ -483,6 +485,25 @@ async fn only_the_served_receiver_starts() {
         assert_eq!(*owners.asked.lock().unwrap(), [token()]);
     }
     assert!(peer.sent().is_empty());
+}
+
+#[test]
+fn only_a_conflict_names_another_owner() {
+    assert!(owner_named(Ok(())).unwrap());
+    for (_, error) in every_store_error() {
+        let conflict = matches!(error, SandboxStoreError::Conflict);
+        let text = error.to_string();
+        match owner_named(Err(FenceError::Domain(error))) {
+            Ok(named) => assert!(conflict && !named, "{text}"),
+            Err(GuardedWriteError::Invalid(reason)) => assert!(!conflict && reason == text),
+            Err(other) => panic!("{other:?}"),
+        }
+    }
+    let driver = FenceError::Driver(mongodb::error::Error::custom("owner row"));
+    assert!(matches!(
+        owner_named(Err(driver)),
+        Err(GuardedWriteError::Mongo(_))
+    ));
 }
 
 #[tokio::test]

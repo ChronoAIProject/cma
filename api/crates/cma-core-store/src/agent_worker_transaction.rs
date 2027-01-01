@@ -19,6 +19,7 @@ pub mod sign_in;
 pub mod skill_result;
 pub mod startup_custody;
 pub mod startup_parents;
+pub mod startup_publication;
 pub mod startup_readback;
 pub mod startup_ready;
 pub mod startup_source;

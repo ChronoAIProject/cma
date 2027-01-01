@@ -68,7 +68,9 @@ pub fn startup_claimed(same_operation: bool, stored: StoredEpoch, claimed: Store
 
 // Rule — A startup keeps its claim only below the same parents, in the Worktree that it claimed.
 #[cfg_attr(verus_keep_ghost, verus_spec(claimed =>
-    requires same.requires((held, claimed_worktree)),
+    requires
+        same.requires((held, claimed_worktree)),
+        same_parents ==> crate::rules::answers_once_for(same, held, claimed_worktree),
     ensures claimed_parents_rule(same_parents, held, claimed_worktree, same, claimed),
 ))]
 pub fn claimed_parents<W>(
@@ -82,7 +84,9 @@ pub fn claimed_parents<W>(
 
 // Rule — A read keeps the stored lease. Only its incumbent renews it, and every other member is refused.
 #[cfg_attr(verus_keep_ghost, verus_spec(step =>
-    requires incumbent matches Some(incumbent) ==> same.requires((stored, incumbent)),
+    requires
+        incumbent matches Some(incumbent) ==> same.requires((stored, incumbent)),
+        incumbent matches Some(incumbent) ==> crate::rules::answers_once_for(same, stored, incumbent),
     ensures custody_step_rule(stored, incumbent, same, step),
 ))]
 pub fn custody_step<L>(
@@ -104,9 +108,17 @@ pub fn custody_step<L>(
 
 // Rule — A lease without an answer is held only when it is stored, and its receiver is still served where Agents are owned.
 #[cfg_attr(verus_keep_ghost, verus_spec(confirmed =>
-    requires served.requires(()),
+    requires
+        served.requires(()),
+        stored && owned ==> crate::rules::answers_once(served),
     ensures lease_confirmation_rule(stored, owned, served, confirmed),
 ))]
 pub fn lease_confirmed(stored: bool, owned: bool, served: impl FnOnce() -> bool) -> bool {
     stored && (!owned || served())
+}
+
+// Rule — Only a renewed lease is committed. A read and a refused renewal leave nothing to commit.
+#[cfg_attr(verus_keep_ghost, verus_spec(commits => ensures custody_commit_rule(held, renews, commits)))]
+pub fn renewal_committed(held: bool, renews: bool) -> bool {
+    held && renews
 }

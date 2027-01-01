@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_publication/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_publication/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn ready_asked_rule(proved: bool, at: Option<u64>, asked: bool) -> bool {
+-    asked <==> proved && at is Some
++    asked ==> proved && at is Some
+ }

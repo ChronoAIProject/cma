@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_custody/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_custody/rules_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn custody_commit_rule(held: bool, renews: bool, commits: bool) -> bool {
+-    commits <==> held && renews
++    commits ==> held && renews
+ }
