@@ -2034,6 +2034,7 @@ items = [
     "management_selection", "management_selection::pool_selection_canary_allowed",
     "management_selection::pool_selection_request_matches",
     "management_selection::pool_selection_matches", "management_selection::pool_selection_legacy_matches",
+    "management_selection::pool_selection_image_matches", "management_selection::pool_missing_cold_can_create",
 ]
 
 [[package.metadata.cma.does]]

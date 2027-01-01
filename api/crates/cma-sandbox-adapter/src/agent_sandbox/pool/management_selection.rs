@@ -43,3 +43,13 @@ pub fn pool_selection_legacy_matches(
         && matches!(memory, Some(value) if value == expected_memory)
         && pool_selection_matches((home_matches, policy_matches), readiness)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_selection_image_rule(requested, admitted, result)))]
+pub fn pool_selection_image_matches(requested: &str, admitted: &str) -> bool {
+    requested == admitted
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_missing_cold_rule(reflector_present, canary, result)))]
+pub fn pool_missing_cold_can_create(reflector_present: bool, canary: bool) -> bool {
+    !reflector_present || canary
+}

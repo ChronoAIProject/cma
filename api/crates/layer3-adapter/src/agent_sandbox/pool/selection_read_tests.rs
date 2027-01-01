@@ -210,6 +210,50 @@ async fn native_selection_keeps_template_error_before_faster_pool_failure() {
 }
 
 #[tokio::test]
+async fn native_selection_requires_v2_for_missing_ordinary_pool_with_reflector() {
+    let fixture = Fixture::new().await;
+    let (_ready, wait_for_ready) = tokio::sync::watch::channel(false);
+    let handle = super::PoolReflectorCache::spawn_when_ready(
+        fixture.kubernetes.clone(),
+        fixture.client.config.clone(),
+        wait_for_ready,
+    );
+    let pools = fixture
+        .client
+        .clone()
+        .with_reflector_cache(std::sync::Arc::new(handle.cache()));
+    let mut spec = spec();
+    spec.home.mode = HomeVolumeMode::NativeVctFullHomeV2;
+    let (request, home) = request(&spec);
+    let before = fixture.state.lock().unwrap().calls.len();
+    assert_eq!(
+        pools
+            .select_runtime(&request, &spec.image, &home)
+            .await
+            .unwrap_err(),
+        crate::AdapterError::Unavailable(
+            "native cold pool must be provisioned through warm pool v2".into()
+        )
+    );
+    {
+        let state = fixture.state.lock().unwrap();
+        let calls = &state.calls[before..];
+        assert_eq!(calls.len(), 2);
+        assert!(calls.iter().all(|(call, _)| call.starts_with("GET ")));
+    }
+    let canary = pools
+        .select_runtime_with_cold_policy(&request, &spec.image, &home, true)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(canary.spec.cold_canary);
+    assert_eq!(
+        fixture.row("sandboxwarmpools", &canary.name)["spec"]["replicas"],
+        0
+    );
+}
+
+#[tokio::test]
 async fn native_selection_rejects_invalid_local_request_before_reads() {
     let fixture = Fixture::new().await;
     let spec = spec();

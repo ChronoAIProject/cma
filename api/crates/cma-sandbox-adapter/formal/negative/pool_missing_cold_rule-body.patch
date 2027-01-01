@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_selection.rs
++++ b/src/agent_sandbox/pool/management_selection.rs
+@@ -53,3 +53,3 @@
+ pub fn pool_missing_cold_can_create(reflector_present: bool, canary: bool) -> bool {
+-    !reflector_present || canary
++    !reflector_present
+ }

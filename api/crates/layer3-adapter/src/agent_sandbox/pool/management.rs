@@ -6,8 +6,8 @@ use cma_sandbox_adapter::{
         pool_cold_authority_matches, pool_plan_authority_matches, pool_plan_scope_matches,
     },
     management_selection::{
-        pool_selection_canary_allowed, pool_selection_legacy_matches, pool_selection_matches,
-        pool_selection_request_matches,
+        pool_missing_cold_can_create, pool_selection_canary_allowed, pool_selection_image_matches,
+        pool_selection_legacy_matches, pool_selection_matches, pool_selection_request_matches,
     },
     management_status::{native_pool_ready, native_pool_target},
     management_status_policy::{native_pool_canary_target_allowed, native_pool_target_value},
@@ -130,7 +130,7 @@ impl AgentSandboxPools {
             return Err(rejected("native pool selection has another home authority"));
         }
         if native_home {
-            if request.image.uri != image.uri {
+            if !pool_selection_image_matches(&request.image.uri, &image.uri) {
                 return Err(rejected(
                     "native cold allocation requires an admitted runtime image",
                 ));
@@ -185,6 +185,7 @@ impl AgentSandboxPools {
     /// New native reservations know their complete immutable configuration.
     /// Read that exact pair in one wave; historical pools remain discoverable
     /// through inventory and persisted bindings without delaying this selection.
+    // formal: blocked — Read the exact immutable definitions in one wave. | Kubernetes named reads, rendered identity and Layer 3 provider errors | Keep template validation first. A missing ordinary pool with a reflector goes through warm pool v2. Canaries may use the legacy zero-target Create. | agent_sandbox::pool::selection_read_tests::native_selection_requires_v2_for_missing_ordinary_pool_with_reflector
     async fn exact_native_pool(&self, spec: &NativePoolSpec) -> Result<NativePoolStatus> {
         let desired_template = model::template(&self.config, spec)?;
         let template_name = desired_template.name_any();
@@ -198,7 +199,7 @@ impl AgentSandboxPools {
             model::verify(template, &desired_template)?;
         }
         let Some(pool) = pool.map_err(api_error)? else {
-            if self.reflector.is_some() && !spec.cold_canary {
+            if !pool_missing_cold_can_create(self.reflector.is_some(), spec.cold_canary) {
                 return Err(unavailable(
                     "native cold pool must be provisioned through warm pool v2",
                 ));

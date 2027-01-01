@@ -51,4 +51,19 @@ pub fn legacy_selection_checks_exact_image_each_resource_and_both_policies() {
     assert(eligible && !canary && !wrong_image && !wrong_cpu && !wrong_memory && !missing_cpu && !missing_memory && !home && !pod_policy && !stale); // checks pool_selection_legacy_rule with pool_management_selection::legacy_selection_checks_exact_image_each_resource_and_both_policies in pool_management_selection::legacy_selection_requires_original_text_and_non_canary_pool
 }
 
+pub fn selection_requires_the_admitted_image_uri() {
+    proof { reveal_strlit("admitted"); reveal_strlit("other"); }
+    let exact = pool_selection_image_matches("admitted", "admitted");
+    let changed = pool_selection_image_matches("other", "admitted");
+    assert(exact && !changed); // checks pool_selection_image_rule with pool_management_selection::selection_requires_the_admitted_image_uri in pool_management_selection::cold_selection_keeps_image_and_reflector_admission
+}
+
+pub fn missing_cold_pool_requires_v2_for_ordinary_request_with_reflector() {
+    let standalone = pool_missing_cold_can_create(false, false);
+    let standalone_canary = pool_missing_cold_can_create(false, true);
+    let canary_with_reflector = pool_missing_cold_can_create(true, true);
+    let ordinary_with_reflector = pool_missing_cold_can_create(true, false);
+    assert(standalone && standalone_canary && canary_with_reflector && !ordinary_with_reflector); // checks pool_missing_cold_rule with pool_management_selection::missing_cold_pool_requires_v2_for_ordinary_request_with_reflector in pool_management_selection::cold_selection_keeps_image_and_reflector_admission
+}
+
 }

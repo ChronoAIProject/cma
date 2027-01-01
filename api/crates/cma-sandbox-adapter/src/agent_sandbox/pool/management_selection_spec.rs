@@ -40,4 +40,12 @@ pub open spec fn pool_selection_legacy_rule(
         && readiness.0 && readiness.1 > 0 && readiness.2 > 0
 }
 
+pub open spec fn pool_selection_image_rule(requested: &str, admitted: &str, result: bool) -> bool {
+    !result <==> requested@ != admitted@
+}
+
+pub open spec fn pool_missing_cold_rule(reflector_present: bool, canary: bool, result: bool) -> bool {
+    !result <==> reflector_present && !canary
+}
+
 }

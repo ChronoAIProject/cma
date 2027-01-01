@@ -75,3 +75,13 @@ fn legacy_selection_requires_original_text_and_non_canary_pool() {
         (true, 0, 1)
     ));
 }
+
+#[test]
+fn cold_selection_keeps_image_and_reflector_admission() {
+    assert!(pool_selection_image_matches("runtime", "runtime"));
+    assert!(!pool_selection_image_matches("runtime-other", "runtime"));
+    assert!(pool_missing_cold_can_create(false, false));
+    assert!(pool_missing_cold_can_create(false, true));
+    assert!(pool_missing_cold_can_create(true, true));
+    assert!(!pool_missing_cold_can_create(true, false));
+}

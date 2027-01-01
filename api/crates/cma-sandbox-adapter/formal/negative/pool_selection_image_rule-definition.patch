@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_selection_spec.rs
++++ b/src/agent_sandbox/pool/management_selection_spec.rs
+@@ -43,3 +43,3 @@
+ pub open spec fn pool_selection_image_rule(requested: &str, admitted: &str, result: bool) -> bool {
+-    !result <==> requested@ != admitted@
++    !result <==> false
+ }
