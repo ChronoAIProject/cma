@@ -123,7 +123,7 @@ pub struct CapacityRecoveryNativeProof {
 }
 
 impl CapacityRecoveryRequest {
-    // Rule — Validate all retained coordinates, writer fence, challenge and original-open evidence.
+    // Rule — Validate all retained identity fields and bounds before recovery.
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_request_admission(self, result)))]
     pub fn validate(&self) -> CapacityRecoveryResult<()> {
         let target = &self.target;
@@ -157,7 +157,7 @@ impl CapacityRecoveryRequest {
 }
 
 impl CapacityRecoveryConfirmation {
-    // formal: core — Confirm identity, native state and output in refusal order. | SHA-256 | The library computes the prompt digest from the proved coordinate projection. | agent_capacity_recovery::rules::confirm_with_prompt
+    // formal: core — Validate the recovery request and exact echo, bind the original prompt coordinates, and return the first refusal. | SHA-256 | SHA-256 supplies only observations to the checked decision. | agent_capacity_recovery::rules::confirm_with_prompt
     pub fn validate_for(&self, request: &CapacityRecoveryRequest) -> CapacityRecoveryResult<()> {
         rules::confirm_with_prompt(self, request, |conversation, generation, turn| {
             PromptIdentity::new(conversation, generation, turn)

@@ -9,7 +9,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("recovery_rules_spec.rs");
 
-// Rule — Require the operation name of the exact Agent's original open.
+// Rule — Require the original Open name for the same Agent.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures original_open_matches(operation@, agent@, accepted)))]
 pub fn original_open_agrees(operation: &[u8], agent: &[u8]) -> bool {
     let prefix: &[u8] = b"agent:";
@@ -35,7 +35,7 @@ pub fn original_open_agrees(operation: &[u8], agent: &[u8]) -> bool {
         && relay_bytes_equal(suffix_bytes, suffix)
 }
 
-// Rule — Return the coordinates used to hash the admitted prompt, and none for an idle target.
+// Rule — Use the exact admitted conversation, generation and turn for prompt hashing.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_prompt_coordinates(request, result)))]
 pub fn prompt_coordinates(request: &CapacityRecoveryRequest) -> Option<(&String, u64, u64)> {
     match request.target.active_turn {
@@ -48,7 +48,7 @@ pub fn prompt_coordinates(request: &CapacityRecoveryRequest) -> Option<(&String,
     }
 }
 
-// Rule — The confirmation's echoed request must retain every requested coordinate.
+// Rule — Match all original request coordinates and challenge.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_echo_matches(left, right, result)))]
 pub fn request_echo_agrees(
     left: &CapacityRecoveryRequest,
@@ -72,7 +72,7 @@ pub fn request_echo_agrees(
         && l.active_turn == r.active_turn
 }
 
-// Rule — Confirm idle or the exact admitted prompt and a well-formed pending approval.
+// Rule — Require idle or the exact admitted prompt and valid approval when present.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures recovery_state_confirms(state, prompt, accepted)))]
 pub fn state_agrees(state: &ConfirmedAgentState, prompt: Option<&PromptIdentity>) -> bool {
     match (state, prompt) {
@@ -91,7 +91,7 @@ pub fn state_agrees(state: &ConfirmedAgentState, prompt: Option<&PromptIdentity>
     }
 }
 
-// Rule — Retained output starts exactly after the acknowledged cursor, with a bounded high-water mark.
+// Rule — Require exact cursor adjacency without overflow and a bounded observed cursor.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures recovery_output_confirms(output, accepted)))]
 pub fn output_agrees(output: &RetainedOutputBoundary) -> bool {
     valid(output.stream_id.as_str(), 256, true)
@@ -100,7 +100,7 @@ pub fn output_agrees(output: &RetainedOutputBoundary) -> bool {
         && output.observed_through < u64::MAX
 }
 
-// Rule — Report request identity, then native state, then the retained output boundary.
+// Rule — Report identity, native state and retained output refusals in that order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_confirmation_result(confirmation, request, prompt, result)))]
 pub fn confirm(
     confirmation: &CapacityRecoveryConfirmation,
@@ -121,7 +121,7 @@ pub fn confirm(
     Ok(())
 }
 
-// Rule — Validate before hashing the exact admitted prompt coordinates, and return the first refusal.
+// Rule — Validate the recovery request and exact echo, bind the original prompt coordinates, and return the first refusal.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires recovery_hash_ready(request, hash),
     ensures recovery_confirmation_with_hash(confirmation, request, hash, result),
