@@ -585,6 +585,22 @@ async fn v2_retirement_never_trusts_absence_the_watch_did_not_observe() {
     let pools = fixture.client.clone().with_reflector_cache(cache.clone());
     fixture.state.lock().unwrap().calls.clear();
 
+    fixture.state.lock().unwrap().read_replies.push_back((
+        pool_path.clone(),
+        404,
+        json!({"apiVersion":"v1", "kind":"Status", "status":"Failure",
+            "reason":"Unknown", "message":"fixture generic 404", "code":404}),
+    ));
+    assert_eq!(
+        pools
+            .retire_pool_v2(&config_sha256, Some(&binding.uid), Some(&binding.template_uid))
+            .await
+            .unwrap_err(),
+        crate::AdapterError::Unavailable("Kubernetes Sandbox operation failed".into())
+    );
+    assert_eq!(http_calls(&fixture), [format!("GET {pool_path}")]);
+    fixture.state.lock().unwrap().calls.clear();
+
     let original = fixture.row("sandboxwarmpools", &binding.name);
     let foreign = crate::AdapterError::Rejected(
         "warm pool retirement refused: object not owned by this deployment".into(),
