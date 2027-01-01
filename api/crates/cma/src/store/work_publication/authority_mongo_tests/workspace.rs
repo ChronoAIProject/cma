@@ -114,6 +114,13 @@ async fn workspace_renewal_after_abort(replace_parent: bool, abort_after_reused_
     f.clear().await;
     let starts = f.starts();
     let stored = f.independent.get_workspace(&claimed.id).await.unwrap();
+    let stored_row = f
+        .independent
+        .workspaces
+        .find_one(doc! {"_id": claimed.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
     f.drop_database().await;
 
     assert_fresh_transactions(&starts, 2);
@@ -135,7 +142,16 @@ async fn workspace_renewal_after_abort(replace_parent: bool, abort_after_reused_
     if replace_parent {
         assert_eq!(result, Err(SandboxStoreError::Conflict));
         assert!(!executed);
-        assert_eq!(stored, claimed);
+        // A Workspace read leaves out the operation lease that its claim returns.
+        // Compare that one field with the stored row, and everything else here.
+        let stored_lease = mongodb::bson::deserialize_from_document::<ActiveOpLease>(
+            stored_row.get_document("op_lease").unwrap().clone(),
+        )
+        .unwrap();
+        assert_eq!(claimed.operation_lease(), Some(&stored_lease));
+        let mut expected = claimed.clone();
+        expected.hydrate_operation_lease(None);
+        assert_eq!(stored, expected);
         return;
     }
     result.expect("one known abort must not consume the original Workspace claim");

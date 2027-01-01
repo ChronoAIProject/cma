@@ -65,6 +65,16 @@ async fn authority(f: &Fixture) -> Sandbox {
         .store
         .admit_parent_pause_fixture(&parent, "boundary-pause", "boundary-worker")
         .await;
+    claim_parent(f, &parent).await
+}
+
+/// Keep the parent active because a pausing Sandbox refuses an Agent Stop.
+async fn active_authority(f: &Fixture) -> Sandbox {
+    let parent = lifecycle_caller::native_pause_parent(f).await;
+    claim_parent(f, &parent).await
+}
+
+async fn claim_parent(f: &Fixture, parent: &Sandbox) -> Sandbox {
     f.store
         .create_worktree(Worktree {
             id: f.agent.worktree_id.clone(),
@@ -185,7 +195,11 @@ async fn keyed_and_segmented_control_retry_aborted_start_with_original_authority
 ) {
     let mut f = fixture(2).await;
     f.store = f.store.clone().with_renewable_work(true);
-    let claimed = authority(&f).await;
+    let claimed = if control {
+        active_authority(&f).await
+    } else {
+        authority(&f).await
+    };
     let independent = f.store.clone();
     let (admin, trace, injections) = observed(&mut f).await;
     trace.lock().unwrap().clear();
