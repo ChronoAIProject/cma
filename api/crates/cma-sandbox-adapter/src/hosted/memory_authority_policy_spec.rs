@@ -251,4 +251,12 @@ pub open spec fn workspace_removal_route_rule(id: &str, name: &str, observation:
 pub open spec fn workspace_removal_lineage_rule(id: &str, recorded: &str, matches: bool) -> bool {
     matches <==> id@ == recorded@
 }
+
+pub open spec fn workspace_removal_binding_rule(target: &str, recorded: &str, requested: bool, valid: bool) -> bool {
+    valid <==> ((target@ == recorded@) == requested)
+}
+
+pub open spec fn workspace_removal_purged_rule(target: &str, observed: Option<&str>, valid: bool) -> bool {
+    valid <==> (observed is Some && observed->0@ == target@)
+}
 }

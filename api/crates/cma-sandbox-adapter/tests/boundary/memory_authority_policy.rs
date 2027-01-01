@@ -267,3 +267,15 @@ fn workspace_removal_preserves_named_lineage() {
     assert!(workspace_removal_lineage_matches("id", "id"));
     assert!(!workspace_removal_lineage_matches("id", "other"));
 }
+
+#[test]
+fn workspace_child_rows_require_exact_removal_lineage() {
+    use cma_sandbox_adapter::memory_authority_policy::{workspace_removal_binding_matches, workspace_removal_purged_matches};
+    assert!(workspace_removal_binding_matches("target", "target", true));
+    assert!(workspace_removal_binding_matches("target", "other", false));
+    assert!(!workspace_removal_binding_matches("target", "target", false));
+    assert!(!workspace_removal_binding_matches("target", "other", true));
+    assert!(workspace_removal_purged_matches("target", Some("target")));
+    assert!(!workspace_removal_purged_matches("target", Some("other")));
+    assert!(!workspace_removal_purged_matches("target", None));
+}

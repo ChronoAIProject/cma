@@ -468,3 +468,18 @@ pub fn workspace_removal_route(id: &str, name: &str, observation: WorkspaceRemov
 pub fn workspace_removal_lineage_matches(id: &str, recorded: &str) -> bool {
     id == recorded
 }
+
+/// Every retained bound slot belongs to the removal set exactly when its Workspace matches.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures workspace_removal_binding_rule(target, recorded, requested, valid)))]
+pub fn workspace_removal_binding_matches(target: &str, recorded: &str, requested: bool) -> bool {
+    (target == recorded) == requested
+}
+
+/// An unbound requested child must have the exact retained purge lineage.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures workspace_removal_purged_rule(target, observed, valid)))]
+pub fn workspace_removal_purged_matches(target: &str, observed: Option<&str>) -> bool {
+    match observed {
+        Some(recorded) => target == recorded,
+        None => false,
+    }
+}

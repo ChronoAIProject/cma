@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -255,3 +255,3 @@
+ pub open spec fn workspace_removal_binding_rule(target: &str, recorded: &str, requested: bool, valid: bool) -> bool {
+-    valid <==> ((target@ == recorded@) == requested)
++    valid ==> ((target@ == recorded@) == requested)
+ }

@@ -1187,6 +1187,8 @@ items = [
     "memory_authority_policy::memory_purge_admission",
     "memory_authority_policy::workspace_removal_route",
     "memory_authority_policy::workspace_removal_lineage_matches",
+    "memory_authority_policy::workspace_removal_binding_matches",
+    "memory_authority_policy::workspace_removal_purged_matches",
     "memory_authority_policy::WorkspaceRemovalObservation",
     "memory_authority_policy::WorkspaceRemovalObservation::Unobserved",
     "memory_authority_policy::WorkspaceRemovalObservation::Named",

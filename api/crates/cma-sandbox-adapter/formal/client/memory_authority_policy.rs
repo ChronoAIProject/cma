@@ -298,4 +298,18 @@ pub fn check_workspace_removal_lineage() {
     let foreign = workspace_removal_lineage_matches("id", "other");
     assert(same && !foreign); // checks workspace_removal_lineage_rule with check_workspace_removal_lineage in memory_authority_policy::workspace_removal_preserves_named_lineage
 }
+
+pub fn check_workspace_removal_binding() {
+    let selected = workspace_removal_binding_matches("target", "target", true);
+    let missing = workspace_removal_binding_matches("target", "target", false);
+    let foreign = workspace_removal_binding_matches("target", "other", true);
+    assert(selected && !missing && !foreign); // checks workspace_removal_binding_rule with check_workspace_removal_binding in memory_authority_policy::workspace_child_rows_require_exact_removal_lineage
+}
+
+pub fn check_workspace_removal_purged() {
+    let same = workspace_removal_purged_matches("target", Some("target"));
+    let foreign = workspace_removal_purged_matches("target", Some("other"));
+    let missing = workspace_removal_purged_matches("target", None);
+    assert(same && !foreign && !missing); // checks workspace_removal_purged_rule with check_workspace_removal_purged in memory_authority_policy::workspace_child_rows_require_exact_removal_lineage
+}
 }

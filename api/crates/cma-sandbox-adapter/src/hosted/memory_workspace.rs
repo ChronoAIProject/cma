@@ -105,7 +105,7 @@ pub(super) fn remove(
     runtime: &mut MemoryRuntime,
     request: &RemoveWorkspacePayload,
 ) -> crate::Result<RemoveWorkspaceReceipt> {
-    use cma_sandbox_adapter::memory_authority_policy::{workspace_removal_lineage_matches, workspace_removal_route, WorkspaceRemovalObservation::*, WorkspaceRemovalRoute::*};
+    use cma_sandbox_adapter::memory_authority_policy::{workspace_removal_binding_matches, workspace_removal_lineage_matches, workspace_removal_purged_matches, workspace_removal_route, WorkspaceRemovalObservation::*, WorkspaceRemovalRoute::*};
     let decide = |observation| workspace_removal_route(&request.workspace_id, &request.name, observation);
     let mut route = decide(Unobserved);
     if route == ReadName {
@@ -130,11 +130,11 @@ pub(super) fn remove(
     if slots.len() != request.agent_slots.len()
         || slots.iter().any(|slot| !safe_identity(slot.as_str()))
         || runtime.worktree_bindings.iter().any(|(slot, binding)| {
-            (binding.workspace_id == request.workspace_id) != slots.contains(slot)
+            !workspace_removal_binding_matches(&request.workspace_id, &binding.workspace_id, slots.contains(slot))
         })
         || slots.iter().any(|slot| {
             !runtime.worktree_bindings.contains_key(*slot)
-                && runtime.purged_slots.get(*slot) != Some(&request.workspace_id)
+                && !workspace_removal_purged_matches(&request.workspace_id, runtime.purged_slots.get(*slot).map(String::as_str))
         })
     {
         return Err(AdapterError::Rejected(
