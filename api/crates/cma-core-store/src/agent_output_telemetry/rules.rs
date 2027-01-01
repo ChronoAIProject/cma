@@ -164,6 +164,7 @@ pub fn closing_entry(turn_closed: bool, events: &[LogEvent]) -> Option<(usize, u
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            turn_closed,
             index <= events.len(),
             forall |i: int| 0 <= i < index ==> ended_turn(events@[i]) is None,
         decreases events.len() - index,
