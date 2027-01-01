@@ -328,6 +328,22 @@ pub fn worker_claim_refusal(confirmed: Confirmed<()>) -> Option<Outcome> {
     }
 }
 
+// Rule — A worker without a renewal coordinator can run standalone when renewable work is disabled or in a test build.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures standalone_execution_allowed_rule(renewable_work, test_build, allowed)))]
+pub fn standalone_execution_allowed(renewable_work: bool, test_build: bool) -> bool {
+    !renewable_work || test_build
+}
+
+// Rule — Apply and replay carry the entire renewed lease, and each refused write stops with its exact outcome.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_renewal_result_rule(confirmation, result)))]
+pub fn worker_renewal_result<Lease>(confirmation: Confirmed<Lease>) -> Result<Lease, Outcome> {
+    match confirmation {
+        Confirmed::Applied(lease) | Confirmed::Replayed(lease) => Ok(lease),
+        Confirmed::StaleFence => Err(Outcome::StaleFence),
+        Confirmed::Superseded => Err(Outcome::Superseded),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScopedClaimAction {

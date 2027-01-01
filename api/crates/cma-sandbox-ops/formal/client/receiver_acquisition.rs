@@ -18,11 +18,30 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     confirmed_receiver_target, receiver_renewed_window, receiver_renewed_deadline,
     pinned_provider_placement, PinnedProviderPlacement, confirmed_receiver_send,
     cached_receiver_slot, cached_receiver_return, receiver_binding_action, receiver_dispatch_witness,
-    worker_claim_refusal, worker_execution_owner,
+    standalone_execution_allowed, worker_claim_refusal, worker_execution_owner, worker_renewal_result,
 };
 use vstd::prelude::*;
 
 verus! {
+pub fn check_standalone_execution_allowed_rule(renewable_work: bool, test_build: bool) {
+    let standalone = standalone_execution_allowed(false, false);
+    let fixture = standalone_execution_allowed(true, true);
+    let refusal = standalone_execution_allowed(true, false);
+    let allowed = standalone_execution_allowed(renewable_work, test_build);
+    assert(standalone && fixture && !refusal && (allowed == (!renewable_work || test_build))); // checks standalone_execution_allowed_rule with receiver_acquisition::check_standalone_execution_allowed_rule in receiver_incarnation::standalone_execution_keeps_renewal_and_dispatch_results
+}
+
+pub fn check_worker_renewal_result_rule(confirmed: Confirmed<u64>) {
+    let applied = worker_renewal_result(Confirmed::Applied(12u64));
+    let replayed = worker_renewal_result(Confirmed::Replayed(29u64));
+    let stale = worker_renewal_result::<u64>(Confirmed::StaleFence);
+    let superseded = worker_renewal_result::<u64>(Confirmed::Superseded);
+    let observed = worker_renewal_result(confirmed);
+    assert(applied == Ok(12u64) && replayed == Ok(29u64) && stale == Err(Outcome::StaleFence) && superseded == Err(Outcome::Superseded)); // checks worker_renewal_result_rule with receiver_acquisition::check_worker_renewal_result_rule in receiver_incarnation::standalone_execution_keeps_renewal_and_dispatch_results
+    assert(confirmed matches Confirmed::Applied(value) ==> observed == Ok(value));
+    assert(confirmed matches Confirmed::Replayed(value) ==> observed == Ok(value));
+}
+
 pub fn check_worker_claim_refusal_rule(confirmed: Confirmed<()>) {
     let applied = worker_claim_refusal(Confirmed::Applied(()));
     let replay = worker_claim_refusal(Confirmed::Replayed(()));

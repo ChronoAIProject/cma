@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -177,3 +177,3 @@
+ ) -> bool {
+-    !allowed <==> renewable_work && !test_build
++    !allowed ==> renewable_work && !test_build
+ }

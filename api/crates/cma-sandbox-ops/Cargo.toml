@@ -2073,6 +2073,8 @@ items = [
     "worker::receiver_acquisition_rules::sealed_retirement_policy_needed",
     "worker::receiver_acquisition_rules::scoped_rollback_matches_lease",
     "worker::receiver_acquisition_rules::worker_execution_owner",
+    "worker::receiver_acquisition_rules::standalone_execution_allowed",
+    "worker::receiver_acquisition_rules::worker_renewal_result",
     "worker::receiver_acquisition_rules::worker_claim_refusal",
     "worker::receiver_acquisition_rules::scoped_claim_action",
     "worker::receiver_acquisition_rules::ScopedClaimAction",
@@ -2286,6 +2288,8 @@ items = [
 check = "exports"
 text = "Drive scoped Sandbox discovery and maintenance through the original scheduling ports."
 items = [
+    "worker::numbered_execution",
+    "worker::numbered_execution::run_standalone_execution",
     "worker::scoped_scheduling",
     "worker::scoped_scheduling::settle_scoped_execution",
     "worker::scoped_scheduling::read_scoped_due_page",

@@ -172,6 +172,21 @@ pub open spec fn worker_claim_refusal_rule(
     &&& (refusal == Some(Outcome::Superseded) <==> confirmed is Superseded)
 }
 
+pub open spec fn standalone_execution_allowed_rule(
+    renewable_work: bool, test_build: bool, allowed: bool,
+) -> bool {
+    !allowed <==> renewable_work && !test_build
+}
+
+pub open spec fn worker_renewal_result_rule<Lease>(
+    confirmation: Confirmed<Lease>, result: Result<Lease, Outcome>,
+) -> bool {
+    &&& (confirmation matches Confirmed::Applied(lease) ==> result == Ok(lease))
+    &&& (confirmation matches Confirmed::Replayed(lease) ==> result == Ok(lease))
+    &&& (result == Err(Outcome::StaleFence) <==> confirmation is StaleFence)
+    &&& (result == Err(Outcome::Superseded) <==> confirmation is Superseded)
+}
+
 pub open spec fn scoped_claim_action_rule(
     claim: ReceiverClaim<'_>, sandbox: &str, member: &str, expected: Option<&str>,
     placed: Option<bool>, action: ScopedClaimAction,

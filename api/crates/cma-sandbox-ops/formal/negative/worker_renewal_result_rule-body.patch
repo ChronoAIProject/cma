@@ -1,0 +1,8 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -340,3 +340,4 @@
+     match confirmation {
+-        Confirmed::Applied(lease) | Confirmed::Replayed(lease) => Ok(lease),
++        Confirmed::Applied(lease) => Ok(lease),
++        Confirmed::Replayed(_) => Err(Outcome::Superseded),
+         Confirmed::StaleFence => Err(Outcome::StaleFence),

@@ -251,6 +251,7 @@ pub mod worker {
         pub mod update_quiescence;
         mod update_quiescence_rules;
     }
+    pub mod numbered_execution;
     pub mod provision_timing;
     pub mod receiver_acquisition;
     pub mod receiver_acquisition_rules;

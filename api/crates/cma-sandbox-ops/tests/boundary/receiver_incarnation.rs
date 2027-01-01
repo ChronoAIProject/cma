@@ -112,6 +112,93 @@ async fn worker_execution_confirms_only_unscoped_claims() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn standalone_execution_keeps_renewal_and_dispatch_results() {
+    use std::{future, sync::Mutex, time::Duration};
+
+    use cma_operation_runner::fenced_timeout::{Confirmed, Outcome};
+    use cma_sandbox_ops::worker::{
+        numbered_execution::run_standalone_execution,
+        receiver_acquisition_rules::standalone_execution_allowed,
+    };
+    use tokio::time::{sleep, Instant};
+
+    for (renewable, test, allowed) in [
+        (false, false, true),
+        (false, true, true),
+        (true, false, false),
+        (true, true, true),
+    ] {
+        assert_eq!(standalone_execution_allowed(renewable, test), allowed);
+    }
+
+    let admitted = context(lease(Some(7), 300), 2);
+    let result = run_standalone_execution(
+        admitted.clone(),
+        Box::pin(async {
+            sleep(Duration::from_millis(1999)).await;
+            Err::<Outcome, _>("dispatch failed")
+        }),
+        &(),
+        |_, _| -> futures_util::future::BoxFuture<'_, Result<_, &str>> {
+            panic!("dispatch finished before the renewal wait")
+        },
+    )
+    .await;
+    assert_eq!(result, Ok(Err("dispatch failed")));
+
+    let applied = lease(Some(7), 390);
+    let replayed = lease(Some(7), 470);
+    for (last, expected) in [
+        (Ok(Confirmed::StaleFence), Ok(Ok(Outcome::StaleFence))),
+        (Ok(Confirmed::Superseded), Ok(Ok(Outcome::Superseded))),
+        (Err("server clock unavailable"), Err("server clock unavailable")),
+    ] {
+        let start = Instant::now();
+        let recorder = (
+            Mutex::new(Vec::new()),
+            Mutex::new(
+                [
+                    Ok(Confirmed::Applied(applied.clone())),
+                    Ok(Confirmed::Replayed(replayed.clone())),
+                    last,
+                ]
+                .into_iter(),
+            ),
+        );
+        let result = run_standalone_execution(
+            admitted.clone(),
+            Box::pin(future::pending::<Result<Outcome, &str>>()),
+            &recorder,
+            |(reads, replies), current| {
+                Box::pin(async move {
+                    reads.lock().unwrap().push((Instant::now(), current.clone()));
+                    replies
+                        .lock()
+                        .unwrap()
+                        .next()
+                        .expect("the last read ends dispatch")
+                })
+            },
+        )
+        .await;
+        assert_eq!(result, expected);
+
+        let mut second = admitted.clone();
+        second.lease = applied.clone();
+        let mut third = admitted.clone();
+        third.lease = replayed.clone();
+        assert_eq!(
+            recorder.0.into_inner().unwrap(),
+            [
+                (start + Duration::from_secs(2), admitted.clone()),
+                (start + Duration::from_secs(4), second),
+                (start + Duration::from_secs(6), third),
+            ],
+        );
+    }
+}
+
 #[tokio::test]
 async fn sealed_retirement_runs_only_the_current_page_with_its_policy() {
     use cma_sandbox_ops::retirement_rules::RetirementPublication;

@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -333,3 +333,3 @@
+ pub fn standalone_execution_allowed(renewable_work: bool, test_build: bool) -> bool {
+-    !renewable_work || test_build
++    !renewable_work
+ }

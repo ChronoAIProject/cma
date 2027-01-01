@@ -1,0 +1,128 @@
+use super::scheduling::receiver_authority::SandboxDispatchAuthority;
+use super::{
+    execution::{persisted_sandbox_status, SandboxOperationDispatcher, SandboxOperationEffects},
+    fenced_timeout::{ExecError, OperationContext, Outcome},
+    SandboxWorker,
+};
+use crate::sandbox::lifecycle_diagnostics::Operation;
+use crate::store::MongoSandboxStore;
+use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
+use cma_sandbox_ops::worker::{
+    numbered_execution::run_standalone_execution,
+    receiver_acquisition::advance_server_time_ms,
+    receiver_acquisition_rules::{standalone_execution_allowed, worker_execution_owner},
+    receiver_claim::confirm_worker_execution,
+};
+use layer2_core::agent_ownership::OwnershipCoordinator;
+use layer2_core::sandbox::store::SandboxStoreError;
+use std::sync::Arc;
+
+impl SandboxWorker {
+    pub(crate) fn install_lifecycle_renewal(
+        &self,
+        ownership: Arc<OwnershipCoordinator>,
+    ) -> Result<(), SandboxStoreError> {
+        self.lifecycle_renewal.set(ownership).map_err(|_| {
+            SandboxStoreError::InvalidTransaction("Sandbox lease renewal is already registered")
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn execute_admitted<E: SandboxOperationEffects>(
+        &self,
+        store: &MongoSandboxStore,
+        claimed: &OperationContext,
+        effects: &E,
+    ) -> Result<Outcome, ExecError> {
+        self.execute_admitted_with_authority(store, claimed, None, effects)
+            .await
+    }
+
+    /// Execute a persisted claim after scoped acquisition and confirmed custody.
+    // formal: blocked — Use the exact numbered holder before opening the Store phase and advance only the selected server-clock sample. | Mongo claim, clock and dispatcher futures | worker_execution_owner, worker_claim_refusal, receiver_clock_source, advance_receiver_server_time, standalone_execution_allowed, worker_renewal_result | sandbox::worker_tests::work_authority_tests::b1_mongo_contracts::sandbox_takeover_continues_the_budget_and_fences_the_old_holder
+    pub(super) async fn execute_admitted_with_authority<E: SandboxOperationEffects>(
+        &self,
+        store: &MongoSandboxStore,
+        claimed: &OperationContext,
+        authority: Option<&SandboxDispatchAuthority>,
+        effects: &E,
+    ) -> Result<Outcome, ExecError> {
+        if !worker_execution_owner(&claimed.lease, &self.config.holder) {
+            return Ok(Outcome::Superseded);
+        }
+        let status = persisted_sandbox_status(claimed.lease.op_kind)?;
+        let phases = store.sandbox_phases(status.as_str());
+        // Scoped acquisition already confirmed the exact claim immediately
+        // before handing off `authority`; unguarded test callers still check it.
+        let confirm = authority.is_none().then(|| async { phases.confirm_claim(claimed).await });
+        if let Some(refused) = confirm_worker_execution(confirm).await? {
+            return Ok(refused);
+        }
+        let mut clock_sample = authority.and_then(SandboxDispatchAuthority::server_clock);
+        let (server_now, started) = resolve_receiver_server_clock(&mut clock_sample, async {
+            phases.server_time_ms().await
+        })
+        .await?;
+        let clock = || advance_server_time_ms(server_now, started);
+        let diagnostics = Operation::numbered(
+            &claimed.sandbox_id,
+            &claimed.lease,
+            status.as_str(),
+            claimed.attempt,
+        );
+        diagnostics.claimed();
+        let attempt = crate::sandbox::lifecycle_failure::LifecycleAttempt::admitted(
+            &claimed.keys(),
+            claimed.attempt,
+        );
+        let dispatcher = SandboxOperationDispatcher::new(&phases, &clock, effects)
+            .with_receiver_authority(authority);
+        let result = if let Some(ownership) = self.lifecycle_renewal.get() {
+            let renewing = dispatcher.with_renewal(ownership, store);
+            pinned_dispatch(&renewing, claimed).await
+        } else {
+            if !standalone_execution_allowed(self.config.renewable_work, cfg!(test)) {
+                return Err(SandboxStoreError::InvalidTransaction(
+                    "Sandbox lease renewal is unregistered",
+                )
+                .into());
+            }
+            run_standalone_execution(
+                claimed.clone(),
+                Box::pin(dispatcher.run(claimed)),
+                &phases,
+                |phases, current| {
+                    Box::pin(async move {
+                        let now_ms = phases.server_time_ms().await?;
+                        phases.renew_operation_lease(current, now_ms).await
+                    })
+                },
+            )
+            .await?
+        };
+        diagnostics.dispatch_finished(&result);
+        tracing::debug!(
+            attempt_id = %attempt.id(),
+            operation = ?claimed.lease.op_kind,
+            op_fence = claimed.lease.op_fence,
+            owner_epoch = claimed.owner_epoch,
+            deadline_at_ms = claimed.lease.deadline_at_ms,
+            dispatch_server_time_ms = server_now,
+            admitted_lease_until_ms = claimed.lease.lease_until_ms,
+            outcome = ?result.as_ref().ok(),
+            "Sandbox operation dispatch completed",
+        );
+        result
+    }
+}
+
+/// Build the renewable numbered dispatch in this synchronous frame and pin it
+/// on the heap, so the awaiting execution frame keeps only a pointer while
+/// the dispatcher, timeout guard and effect run. Boxing inside the async
+/// caller would still reserve the construction temporary on its stack.
+fn pinned_dispatch<'a, E: SandboxOperationEffects>(
+    dispatcher: &'a SandboxOperationDispatcher<'a, E>,
+    claimed: &'a OperationContext,
+) -> impl std::future::Future<Output = Result<Outcome, ExecError>> + 'a {
+    Box::pin(dispatcher.run(claimed))
+}

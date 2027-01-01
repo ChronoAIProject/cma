@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -184,3 +184,3 @@
+     &&& (confirmation matches Confirmed::Applied(lease) ==> result == Ok(lease))
+-    &&& (confirmation matches Confirmed::Replayed(lease) ==> result == Ok(lease))
++    &&& (confirmation matches Confirmed::Replayed(lease) ==> (result is Ok ==> result == Ok(lease)))
+     &&& (result == Err(Outcome::StaleFence) <==> confirmation is StaleFence)
