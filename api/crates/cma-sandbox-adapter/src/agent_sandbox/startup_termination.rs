@@ -14,6 +14,7 @@ use kube::{api::DynamicObject, Api, ResourceExt};
 use super::{
     claim_guard::runtime_container,
     model_pod_binding::PodBinding,
+    receiver_incarnation_policy::receiver_expected_container,
     startup_termination_policy::{
         startup_birth_order, startup_boot_can_bind, startup_cold_member, startup_exhaustion_count,
         startup_exhaustion_eligible, startup_failure_class, startup_has_ready_condition,
@@ -63,15 +64,14 @@ pub fn startup_boot_identity(binding: &PodBinding) -> &str {
 
 // formal: blocked — Keep the existing container ID and representable recorded restart count. | Contract Pod binding, checked runtime identity and integer conversion | Do not infer a process ID or a restart count. | native_startup_termination::startup_history_and_incarnation_require_current_container_evidence
 pub fn startup_incarnation(binding: &PodBinding) -> Option<StartupIncarnation> {
-    let process = binding.runtime_container_id.as_deref();
-    let count = binding.runtime_restart_count;
-    if !super::runtime_recovery_policy::recovery_container_present(process, count) {
-        return None;
-    }
+    let process = receiver_expected_container(
+        binding.runtime_container_id.as_deref(),
+        binding.runtime_restart_count,
+    )?;
     Some(StartupIncarnation {
         boot: binding.pod_uid.clone(),
-        process: process?.to_owned(),
-        restart: count?.try_into().ok()?,
+        process: process.to_owned(),
+        restart: binding.runtime_restart_count?.try_into().ok()?,
     })
 }
 
