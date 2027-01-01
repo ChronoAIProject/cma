@@ -295,10 +295,24 @@ pub(super) fn assert_admitted(before: &Snapshot, after: &Snapshot, work: &Recove
     );
     let carrier = after.carrier.as_ref().unwrap();
     assert_eq!(carrier.get_i64("format_version").unwrap(), 2);
+    let raw_work = carrier.get_document("work").unwrap();
+    let raw_open = raw_work
+        .get_document("target")
+        .unwrap()
+        .get_document("original_open")
+        .unwrap();
+    assert_eq!(raw_open.len(), 4);
+    assert!(!raw_open.contains_key("startup"));
+    assert!(work.target.original_open.startup.is_some());
+    assert_eq!(
+        after.agent.work.original_open.as_ref(),
+        Some(&work.target.original_open)
+    );
+    let mut expected_carrier = work.clone();
+    expected_carrier.target.original_open.startup = None;
     let stored_work: RecoveryWork =
-        mongodb::bson::deserialize_from_document(carrier.get_document("work").unwrap().clone())
-            .unwrap();
-    assert_eq!(&stored_work, work);
+        mongodb::bson::deserialize_from_document(raw_work.clone()).unwrap();
+    assert_eq!(stored_work, expected_carrier);
     let result: records::ResultBinding =
         mongodb::bson::deserialize_from_document(carrier.get_document("result").unwrap().clone())
             .unwrap();
