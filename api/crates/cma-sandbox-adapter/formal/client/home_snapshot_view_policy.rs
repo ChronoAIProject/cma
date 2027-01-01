@@ -5,7 +5,7 @@ verus! {
 
 pub fn check_home_view_name_prefix(digest: &[u8]) {
     let prefix = home_view_name_prefix(digest);
-    assert((prefix is None) == (digest@.len() < 52) // checks home_view_name_prefix_rule with check_home_view_name_prefix in home_view_name_needs_52_digest_bytes
+    assert((prefix is None) == (digest@.len() < 52) // checks home_view_name_prefix_rule with home_snapshot_view_policy::check_home_view_name_prefix in home_snapshot_view::home_view_name_needs_52_digest_bytes
         && match prefix {
             Some(bytes) => bytes@.len() == 52
                 && forall |i: int| 0 <= i < 52 ==> #[trigger] bytes@[i] == digest@[i],
@@ -18,7 +18,7 @@ pub fn check_home_view_name_prefix(digest: &[u8]) {
 
 pub fn check_distinct_home_view_name(view: &str, source: &str) {
     let distinct = distinct_home_view_name(view, source);
-    assert(!distinct == (view@ == source@)); // checks distinct_home_view_name_rule with check_distinct_home_view_name in home_view_never_reuses_the_source_pvc
+    assert(!distinct == (view@ == source@)); // checks distinct_home_view_name_rule with home_snapshot_view_policy::check_distinct_home_view_name in home_snapshot_view::home_view_never_reuses_the_source_pvc
     proof { reveal_strlit("view"); reveal_strlit("source"); }
     let different = distinct_home_view_name("view", "source");
     let same = distinct_home_view_name("view", "view");
@@ -29,7 +29,7 @@ pub fn check_home_view_binding(deleting: bool, phase: Option<&str>, volume: Opti
     let result = home_view_binding(deleting, phase, volume);
     let ghost is_bound = phase is Some && phase->Some_0@ == "Bound"@;
     let ghost waiting = phase is None || phase is Some && phase->Some_0@ == "Pending"@;
-    assert((result is Releasing) == deleting // checks home_view_binding_rule with check_home_view_binding in home_view_binding_uses_the_original_phase_and_volume
+    assert((result is Releasing) == deleting // checks home_view_binding_rule with home_snapshot_view_policy::check_home_view_binding in home_snapshot_view::home_view_binding_uses_the_original_phase_and_volume
         && ((result is Pending) == (!deleting && waiting))
         && ((result is Conflict) == (!deleting && !waiting && (!is_bound || volume is None)))
         && match result {
@@ -46,7 +46,7 @@ pub fn check_home_view_binding(deleting: bool, phase: Option<&str>, volume: Opti
 
 pub fn check_home_view_volume_name(text: &[char]) {
     let allowed = home_view_volume_name_valid(text);
-    assert(!allowed == (text@.len() == 0 // checks home_view_volume_name_rule with check_home_view_volume_name in home_view_binding_uses_the_original_phase_and_volume
+    assert(!allowed == (text@.len() == 0 // checks home_view_volume_name_rule with home_snapshot_view_policy::check_home_view_volume_name in home_snapshot_view::home_view_binding_uses_the_original_phase_and_volume
         || whitespace(text@[0]) || whitespace(text@[text@.len() - 1])
         || exists |i: int| 0 <= i < text@.len()
             && ((#[trigger] text@[i] as u32) < 32 || 127 <= text@[i] as u32 <= 159))) by {
@@ -72,7 +72,7 @@ pub fn check_home_view_metadata(expected: HomeViewMetadata<'_>, observed: HomeVi
     let ghost changed = view_text_changed(expected.namespace, observed.namespace)
         || view_text_changed(expected.name, observed.name) || view_text_changed(expected.controller, observed.controller);
     let result = home_view_metadata_matches(expected, observed);
-    assert(!result == (owners > 0 || changed)); // checks home_view_metadata_rule with check_home_view_metadata in home_view_keeps_exact_provider_custody
+    assert(!result == (owners > 0 || changed)); // checks home_view_metadata_rule with home_snapshot_view_policy::check_home_view_metadata in home_snapshot_view::home_view_keeps_exact_provider_custody
     let baseline = HomeViewMetadata {
         namespace: Some("home"), name: Some("view"), controller: Some("controller"), owner_count: 0,
     };
@@ -83,7 +83,7 @@ pub fn check_home_view_metadata(expected: HomeViewMetadata<'_>, observed: HomeVi
 
 pub fn check_home_view_annotation(expected: Option<&str>, observed: Option<&str>) {
     let result = home_view_annotations_match(expected, observed);
-    assert(!result == view_text_changed(expected, observed)); // checks home_view_annotation_rule with check_home_view_annotation in home_view_keeps_exact_provider_custody
+    assert(!result == view_text_changed(expected, observed)); // checks home_view_annotation_rule with home_snapshot_view_policy::check_home_view_annotation in home_snapshot_view::home_view_keeps_exact_provider_custody
     let present = home_view_annotations_match(Some("recorded"), Some("recorded"));
     let absent = home_view_annotations_match(Some("recorded"), None);
     assert(present && !absent);
@@ -101,7 +101,7 @@ pub fn check_home_view_policy(
             || (actual.namespace is Some && view_text_changed(actual.namespace, namespace)),
     };
     let result = home_view_policy_matches(mode, selector, attributes, namespace, expected, observed);
-    assert(!result == (mode is Some && mode->Some_0@ != "Filesystem"@ // checks home_view_policy_rule with check_home_view_policy in home_view_keeps_exact_provider_custody
+    assert(!result == (mode is Some && mode->Some_0@ != "Filesystem"@ // checks home_view_policy_rule with home_snapshot_view_policy::check_home_view_policy in home_snapshot_view::home_view_keeps_exact_provider_custody
         || selector || attributes is Some || source_bad));
     proof { reveal_strlit("home"); reveal_strlit("another"); }
     let expected = HomeViewReference { group: Some("snapshots"), kind: "Snapshot", name: "name", namespace: None };

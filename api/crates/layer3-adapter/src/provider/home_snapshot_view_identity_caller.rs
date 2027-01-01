@@ -16,7 +16,7 @@ use crate::{
     Result,
 };
 
-// formal: core — Render the original typed request's proved name prefix. | cma_sandbox_adapter::home_snapshot_view_policy::home_view_name_prefix
+// formal: blocked — Render the original name from its canonical typed request. | Sandbox Contract request digest and Sandbox Adapter home_view_name | Preserve the exact 52-byte prefix and original refusal. | provider::home_volumes::snapshot_views::tests::allocation_returns_pending_and_replays_one_distinct_snapshot_derived_volume
 pub(super) fn name(request: &HomeSnapshotExportRequest) -> Result<String> {
     home_view_name(&request.computed_sha256()?).ok_or_else(invalid)
 }
@@ -27,7 +27,7 @@ pub(super) fn recorded_request(claim: &PersistentVolumeClaim) -> Result<HomeSnap
         .map_err(|_| invalid())
 }
 
-// formal: core — Preserve request, scope, policy and source PVC validation order. | cma_sandbox_adapter::home_snapshot_view_policy::distinct_home_view_name
+// formal: blocked — Preserve request, scope and storage validation before rendering the restored view. | Sandbox Contract, Serde and Kubernetes PVC manifest rendering | Use the original typed request and check distinct claim identity before provider effects. | provider::home_volumes::snapshot_views::tests::view_identity_rejects_cross_owner_source_and_policy_changes
 pub(super) fn desired(
     namespace: &str,
     controller: &str,
@@ -57,7 +57,7 @@ pub(super) fn desired(
     .map_err(|_| invalid())
 }
 
-// formal: core — Qualify the original typed record and canonical provider fields. | cma_sandbox_adapter::home_export_job_shape::export_shapes_match
+// formal: blocked — Qualify the original typed record and canonical provider fields. | Kubernetes PVC, Serde and Sandbox Adapter validate_home_view | Preserve the exact expected claim and recorded authority before returning the original receipt. | provider::home_volumes::snapshot_views::tests::view_identity_rejects_cross_owner_source_and_policy_changes
 pub(super) fn receipt(
     namespace: &str,
     controller: &str,
@@ -88,7 +88,7 @@ pub(super) fn receipt(
     Ok(receipt)
 }
 
-// formal: core — Map the checked physical binding into the existing typed view. | cma_sandbox_adapter::home_snapshot_view_policy::home_view_binding
+// formal: blocked — Map the checked physical binding into the existing typed view. | Kubernetes PVC and Sandbox Adapter observe_home_view | Keep the exact bound name and original releasing and conflict responses. | provider::home_volumes::snapshot_views::tests::verified_binding_survives_snapshot_removal_but_never_changes_disk
 pub(super) fn observe(
     receipt: HomeSnapshotViewReceipt,
     claim: &PersistentVolumeClaim,
@@ -98,15 +98,33 @@ pub(super) fn observe(
             receipt,
             bound_volume: bound_volume.map(str::to_owned),
         })
-        .map_err(|error| match error {
-            HomeViewObservationError::Releasing => {
-                AdapterError::Unavailable("snapshot export view release is pending".into())
-            }
-            HomeViewObservationError::Conflict => invalid(),
-        })
+        .map_err(observation_error)
 }
 
 // formal: no decision — Construct the original restored view identity error.
 pub(super) fn invalid() -> AdapterError {
     AdapterError::Rejected("snapshot export view storage identity is inconsistent".into())
+}
+
+// formal: blocked — Map the raw Adapter view observation refusal. | Layer 3 AdapterError | Preserve both exact error classes and messages. | provider::home_volumes::snapshot_views::identity::raw_view_observation_errors_keep_exact_payloads
+fn observation_error(error: HomeViewObservationError) -> AdapterError {
+    match error {
+        HomeViewObservationError::Releasing => {
+            AdapterError::Unavailable("snapshot export view release is pending".into())
+        }
+        HomeViewObservationError::Conflict => invalid(),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn raw_view_observation_errors_keep_exact_payloads() {
+    assert!(
+        matches!(observation_error(HomeViewObservationError::Releasing),
+        AdapterError::Unavailable(detail) if detail == "snapshot export view release is pending")
+    );
+    assert!(
+        matches!(observation_error(HomeViewObservationError::Conflict),
+        AdapterError::Rejected(detail) if detail == "snapshot export view storage identity is inconsistent")
+    );
 }

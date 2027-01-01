@@ -123,24 +123,28 @@ pub fn validate_home_view<'a, E>(
     if !home_view_annotations_match(
         expected.annotations().get(DIGEST).map(String::as_str),
         actual.annotations().get(DIGEST).map(String::as_str),
-    ) || !export_shapes_match(&claim_shape(expected_spec), &claim_shape(actual_spec))
-        || !home_view_policy_matches(
-            actual_spec.volume_mode.as_deref(),
-            actual_spec.selector.is_some(),
-            actual_spec.volume_attributes_class_name.as_deref(),
-            expected.metadata.namespace.as_deref(),
-            expected_spec.data_source.as_ref().map(project_local_source),
-            actual_spec
-                .data_source_ref
-                .as_ref()
-                .map(|reference| HomeViewReference {
-                    group: reference.api_group.as_deref(),
-                    kind: &reference.kind,
-                    name: &reference.name,
-                    namespace: reference.namespace.as_deref(),
-                }),
-        )
-    {
+    ) {
+        return Err(HomeViewIdentityError::Conflict);
+    }
+    if !export_shapes_match(&claim_shape(expected_spec), &claim_shape(actual_spec)) {
+        return Err(HomeViewIdentityError::Conflict);
+    }
+    if !home_view_policy_matches(
+        actual_spec.volume_mode.as_deref(),
+        actual_spec.selector.is_some(),
+        actual_spec.volume_attributes_class_name.as_deref(),
+        expected.metadata.namespace.as_deref(),
+        expected_spec.data_source.as_ref().map(project_local_source),
+        actual_spec
+            .data_source_ref
+            .as_ref()
+            .map(|reference| HomeViewReference {
+                group: reference.api_group.as_deref(),
+                kind: &reference.kind,
+                name: &reference.name,
+                namespace: reference.namespace.as_deref(),
+            }),
+    ) {
         return Err(HomeViewIdentityError::Conflict);
     }
     actual
