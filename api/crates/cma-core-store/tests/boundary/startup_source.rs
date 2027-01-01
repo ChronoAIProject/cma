@@ -362,7 +362,17 @@ async fn a_start_needs_its_claimed_parents() {
     server_with.parents = rows(&changed).0;
     let (answer, sent) = source(server_with, &claim).await;
     assert_eq!(refused(answer), Answer::Superseded);
-    assert!(steps(&sent).iter().all(|step| step.starts_with("find")));
+    assert_eq!(
+        steps(&sent),
+        [
+            "find agents",
+            "find agents",
+            "aggregate agents",
+            "find sandboxes",
+            "find workspaces",
+            "find worktrees",
+        ]
+    );
     for missed in ["sandboxes", "workspaces", "worktrees"] {
         let mut server = server(&claim);
         server.misses = Some(missed);
