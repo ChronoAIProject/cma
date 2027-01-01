@@ -747,6 +747,33 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Retain exact Home identity and cleanup authority."
+items = [
+    "home_retirement",
+    "home_retirement::combine_retirement_cleanup",
+    "home_retirement::native_retirement_cleanup",
+    "home_retirement_rules",
+    "home_retirement_rules::canary_pool_matches",
+    "home_retirement_rules::cleanup_claim_matches",
+    "home_retirement_rules::cleanup_claim_retained",
+    "home_retirement_rules::cleanup_member_matches",
+    "home_retirement_rules::cleanup_member_present_in",
+    "home_retirement_rules::cleanup_members_retained",
+    "home_retirement_rules::cleanup_plan_committed",
+    "home_retirement_rules::explicit_historical_home_reference_matches",
+    "home_retirement_rules::grouped_home_release",
+    "home_retirement_rules::historical_home_generation_target",
+    "home_retirement_rules::historical_home_identity",
+    "home_retirement_rules::historical_home_members_agree",
+    "home_retirement_rules::historical_storage_member",
+    "home_retirement_rules::historical_storage_reference_matches",
+    "home_retirement_rules::native_home_attachment_coordinates",
+    "home_retirement_rules::native_home_claim_coordinates",
+    "home_retirement_rules::recorded_claims_agree",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Own Sandbox operation support: binding-scoped startup holds, retained runtime inspection, recovery evidence, runtime mapping, receipts and worker telemetry."
 items = [
     "agent_worker",

@@ -1,0 +1,8 @@
+--- a/src/home_retirement_rules_spec.rs
++++ b/src/home_retirement_rules_spec.rs
+@@ -122,3 +122,4 @@
+ ) -> bool {
+-    result <==> (dns_label_rule(member_uid.spec_bytes()) && dns_label_rule(pvc_uid.spec_bytes()))
++    (result <==> (dns_label_rule(member_uid.spec_bytes()) && dns_label_rule(pvc_uid.spec_bytes())))
++        || (result && dns_label_rule(member_uid.spec_bytes()))
+ }

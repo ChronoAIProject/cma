@@ -2286,3 +2286,6 @@ mod outbox_credential;
 
 #[path = "boundary/late_mint_patrol.rs"]
 mod late_mint_patrol;
+
+#[path = "boundary/home_retirement.rs"]
+mod home_retirement;

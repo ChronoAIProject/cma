@@ -1,0 +1,5 @@
+--- a/src/home_retirement_rules.rs
++++ b/src/home_retirement_rules.rs
+@@ -228,1 +228,1 @@
+-    if expected.is_none() || expected == Some(current) {
++    if expected.is_none() || expected.is_some() {

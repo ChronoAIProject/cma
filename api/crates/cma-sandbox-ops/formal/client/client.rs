@@ -543,3 +543,5 @@ mod outbox_late_mint_client;
 
 mod outbox_late_mint_patrol_client;
 mod outbox_late_mint_watch_client;
+
+include!("home_retirement_client.rs");

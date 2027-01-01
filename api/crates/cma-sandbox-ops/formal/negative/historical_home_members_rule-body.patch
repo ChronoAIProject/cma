@@ -1,0 +1,10 @@
+--- a/src/home_retirement_rules.rs
++++ b/src/home_retirement_rules.rs
+@@ -142,6 +142,6 @@
+         if Some(member.0) == receipt.0
+             && !cleanup_member_matches(member.1, member.2, receipt.1, Some(receipt.2))
+         {
+-            return false;
++            return true;
+         }
+         index += 1;

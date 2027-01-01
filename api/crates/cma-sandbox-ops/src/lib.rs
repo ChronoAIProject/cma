@@ -66,3 +66,5 @@ pub mod outbox_late_mint_rules;
 pub mod outbox_late_mint_state;
 pub mod outbox_late_mint_patrol_rules;
 pub mod outbox_late_mint_watch_rules;
+pub mod home_retirement;
+pub mod home_retirement_rules;

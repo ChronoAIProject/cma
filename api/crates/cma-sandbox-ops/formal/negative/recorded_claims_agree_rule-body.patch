@@ -1,0 +1,5 @@
+--- a/src/home_retirement_rules.rs
++++ b/src/home_retirement_rules.rs
+@@ -120,1 +120,1 @@
+-        || cleanup_claim_matches(right.0, right.1, right.2, left.0, left.1, left.2)
++        || cleanup_claim_matches(right.0, right.1, None, left.0, left.1, left.2)

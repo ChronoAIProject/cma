@@ -1,0 +1,5 @@
+--- a/src/home_retirement_rules.rs
++++ b/src/home_retirement_rules.rs
+@@ -51,1 +51,1 @@
+-        (Some(_), None) => false,
++        (Some(_), None) => true,
