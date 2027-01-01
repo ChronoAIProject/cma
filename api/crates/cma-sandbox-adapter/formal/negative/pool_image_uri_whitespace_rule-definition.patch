@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_plan_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_plan_policy_spec.rs
+@@ -72,3 +72,3 @@
+ pub open spec fn pool_image_uri_whitespace_rule(uri: Seq<char>, result: bool) -> bool {
+-    result <==> exists |i: int| 0 <= i < uri.len() && (#[trigger] uri[i]).is_whitespace()
++    !result
+ }

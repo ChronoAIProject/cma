@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_plan_policy.rs
++++ b/src/agent_sandbox/pool/management_plan_policy.rs
+@@ -70,3 +70,3 @@
+ pub fn pool_spec_layout_allowed(full_home: bool, observed: Option<&str>, required: &str) -> bool {
+-    !full_home || matches!(observed, Some(observed) if observed == required)
++    !full_home || observed.is_some()
+ }

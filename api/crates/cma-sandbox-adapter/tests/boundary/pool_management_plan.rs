@@ -489,3 +489,68 @@ fn recorded_pool_image_only_accepts_the_historical_pair() {
         assert_eq!(recorded_pool_image_admission(contract, bootstrap), expected);
     }
 }
+
+#[test]
+fn pool_spec_keeps_layout_and_serialized_byte_bound() {
+    assert!(pool_spec_layout_allowed(false, None, "2"));
+    assert!(pool_spec_layout_allowed(true, Some("2"), "2"));
+    assert!(!pool_spec_layout_allowed(true, Some("1"), "2"));
+    assert!(!pool_spec_layout_allowed(true, None, "2"));
+    assert!(pool_spec_bytes_fit(65_536));
+    assert!(!pool_spec_bytes_fit(65_537));
+}
+
+#[test]
+fn pool_spec_refuses_uri_whitespace_and_bad_provider_fields() {
+    let admitted_uri = "a".repeat(2048);
+    let original = PoolSpecFields {
+        uri: &admitted_uri,
+        repository: "pool",
+        digest_valid: true,
+        cpu_millis: 1_048_576,
+        memory_mib: 1,
+        storage_class_valid: true,
+        native_home: true,
+        seed_name_valid: false,
+    };
+    assert!(pool_spec_fields_allowed(original));
+    let oversized = admitted_uri.clone() + "a";
+    for fields in [
+        PoolSpecFields {
+            uri: &oversized,
+            ..original
+        },
+        PoolSpecFields {
+            uri: "image\u{2003}digest",
+            ..original
+        },
+        PoolSpecFields {
+            repository: "",
+            ..original
+        },
+        PoolSpecFields {
+            digest_valid: false,
+            ..original
+        },
+        PoolSpecFields {
+            storage_class_valid: false,
+            ..original
+        },
+        PoolSpecFields {
+            native_home: false,
+            ..original
+        },
+        PoolSpecFields {
+            cpu_millis: 1_048_577,
+            ..original
+        },
+        PoolSpecFields {
+            memory_mib: 0,
+            ..original
+        },
+    ] {
+        assert!(!pool_spec_fields_allowed(fields), "{}", fields.uri);
+    }
+    assert!(pool_image_uri_has_whitespace("image\u{2003}digest"));
+    assert!(!pool_image_uri_has_whitespace("image@digest"));
+}

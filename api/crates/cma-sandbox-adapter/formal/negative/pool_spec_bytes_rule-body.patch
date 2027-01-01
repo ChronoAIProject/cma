@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_plan_policy.rs
++++ b/src/agent_sandbox/pool/management_plan_policy.rs
+@@ -75,3 +75,3 @@
+ pub fn pool_spec_bytes_fit(bytes: usize) -> bool {
+-    bytes <= 64 * 1024
++    bytes < 64 * 1024
+ }

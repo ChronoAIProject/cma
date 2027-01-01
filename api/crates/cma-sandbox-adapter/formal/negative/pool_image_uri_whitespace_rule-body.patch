@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_plan_policy.rs
++++ b/src/agent_sandbox/pool/management_plan_policy.rs
+@@ -106,3 +106,3 @@
+         if scalar.is_whitespace() {
+-            return true;
++            return false;
+         }
