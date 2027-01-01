@@ -1,16 +1,12 @@
 //! Independent assertions for the evidence of a reviewed retirement.
-#![feature(proc_macro_hygiene)]
-
-#[path = "../../src/store/sandbox_maintenance/reviewed_retirement/eligibility_rules.rs"]
-mod eligibility_rules;
-use eligibility_rules::{
+use cma::store::sandbox_maintenance::reviewed_retirement::eligibility_rules::{
     agent_holds, retirement_step, workspace_holds, AgentRow, IdleFinding, RetirementFacts,
     RetirementStep, RowFinding, WorkspaceRow,
 };
 use vstd::prelude::*;
 
 verus! {
-fn check_reviewed_order<R>(refusal: R) {
+pub fn check_reviewed_order<R>(refusal: R) {
     let mut facts: RetirementFacts<R> = RetirementFacts {
         member_valid: true, cutoff: Some(9), control_queued: None, commands_clear: None,
         sessions_clear: None, log_refusal: None, workspaces_settled: None, rows: None, idle: None,
@@ -37,7 +33,7 @@ fn check_reviewed_order<R>(refusal: R) {
     assert(last is Fence && over_budget is Refuse); // checks reviewed_retirement_step_rule with check_reviewed_order in a_reviewed_retirement_reads_in_order_and_ends_at_its_first_refusal
 }
 
-fn check_reviewed_refusals<R>(facts: RetirementFacts<R>) {
+pub fn check_reviewed_refusals<R>(facts: RetirementFacts<R>) {
     let step = retirement_step(&facts);
     assert(!facts.member_valid ==> step is Refuse);
     assert(facts.control_queued == Some(true) ==> step is Refuse);
@@ -49,18 +45,25 @@ fn check_reviewed_refusals<R>(facts: RetirementFacts<R>) {
     assert(facts.idle is Some && facts.idle->Some_0.agentless && !facts.idle->Some_0.agentless_idle ==> !(step is Fence));
 }
 
-fn check_reviewed_agent(row: AgentRow, cutoff: u64) {
+pub fn check_reviewed_agent(row: AgentRow<'_>, cutoff: u64, owner: &str, parent: &str, other: &str)
+    requires other@ != owner@, other@ != parent@,
+{
     let holds = agent_holds(&row, cutoff);
-    assert(!holds ==> row.same_owner && row.same_sandbox && row.updated_at is Some && row.updated_at->Some_0 < cutoff);
+    assert(!holds ==> row.owner@ == row.parent_owner@ && row.sandbox@ == row.parent@);
+    assert(!holds ==> row.updated_at is Some && row.updated_at->Some_0 < cutoff);
     assert(!holds && !row.live ==> row.work_settled && !row.work_leased && !row.turn_active && !row.messages_queued && !row.stop_requested);
-    let live = agent_holds(&AgentRow { same_owner: true, same_sandbox: true, updated_at: Some(8), live: true, work_settled: false, work_leased: true, turn_active: true, messages_queued: true, stop_requested: true }, 9);
-    let ended = agent_holds(&AgentRow { same_owner: true, same_sandbox: true, updated_at: Some(8), live: false, work_settled: true, work_leased: false, turn_active: false, messages_queued: false, stop_requested: false }, 9);
-    let equal = agent_holds(&AgentRow { same_owner: true, same_sandbox: true, updated_at: Some(9), live: true, work_settled: true, work_leased: false, turn_active: false, messages_queued: false, stop_requested: false }, 9);
-    let stopping = agent_holds(&AgentRow { same_owner: true, same_sandbox: true, updated_at: Some(8), live: false, work_settled: true, work_leased: false, turn_active: false, messages_queued: false, stop_requested: true }, 9);
-    assert(!live && !ended && equal && stopping); // checks reviewed_agent_holds_rule with check_reviewed_agent in an_agent_holds_for_each_of_its_facts_alone
+    let ended = AgentRow { owner, sandbox: parent, parent_owner: owner, parent, updated_at: Some(8), live: false, work_settled: true, work_leased: false, turn_active: false, messages_queued: false, stop_requested: false };
+    let quiet = agent_holds(&ended, 9);
+    let live = agent_holds(&AgentRow { live: true, work_settled: false, work_leased: true, turn_active: true, messages_queued: true, stop_requested: true, ..ended }, 9);
+    let unowned = agent_holds(&AgentRow { owner: other, ..ended }, 9);
+    let foreign = agent_holds(&AgentRow { sandbox: other, ..ended }, 9);
+    let equal = agent_holds(&AgentRow { updated_at: Some(9), ..ended }, 9);
+    let unknown = agent_holds(&AgentRow { updated_at: None, ..ended }, 9);
+    let stopping = agent_holds(&AgentRow { stop_requested: true, ..ended }, 9);
+    assert(!quiet && !live && unowned && foreign && equal && unknown && stopping); // checks reviewed_agent_holds_rule with check_reviewed_agent in an_agent_holds_for_each_of_its_facts_alone
 }
 
-fn check_reviewed_workspace(row: WorkspaceRow, cutoff: u64) {
+pub fn check_reviewed_workspace(row: WorkspaceRow, cutoff: u64) {
     let holds = workspace_holds(&row, cutoff);
     assert(!holds ==> row.created_at is Some && row.created_at->Some_0 < cutoff);
     let bare = workspace_holds(&WorkspaceRow { created_at: Some(8), ready_at: None, removed_at: None }, 9);

@@ -50,9 +50,9 @@ pub open spec fn reviewed_time_is_older(at: Option<u64>, cutoff: u64) -> bool {
 }
 
 /// Only an own, older Agent lets the Sandbox end, and an ended one also without any open work.
-pub open spec fn reviewed_agent_holds_rule(row: AgentRow, cutoff: u64, holds: bool) -> bool {
+pub open spec fn reviewed_agent_holds_rule(row: AgentRow<'_>, cutoff: u64, holds: bool) -> bool {
     let quiet = row.work_settled && !row.work_leased && !row.turn_active && !row.messages_queued && !row.stop_requested;
-    !holds <==> row.same_owner && row.same_sandbox && reviewed_time_is_older(row.updated_at, cutoff) && (row.live || quiet)
+    !holds <==> row.owner@ == row.parent_owner@ && row.sandbox@ == row.parent@ && reviewed_time_is_older(row.updated_at, cutoff) && (row.live || quiet)
 }
 
 /// Only a Workspace whose recorded times are all older lets the Sandbox end.

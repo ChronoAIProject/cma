@@ -79,12 +79,14 @@ fn classify(
 }
 
 /// Describe one Agent row for the decision on the retirement of its Sandbox.
-// formal: no decision — Carry the custody, the time and the open work of one Agent row.
-fn agent_row(sandbox: &Sandbox, agent: &Agent) -> AgentRow {
+// formal: no decision — Carry both owners, both Sandbox IDs, the time and the open work of one Agent row.
+fn agent_row<'a>(sandbox: &'a Sandbox, agent: &'a Agent) -> AgentRow<'a> {
     let conversation = &agent.conversation;
     AgentRow {
-        same_owner: agent.owner == sandbox.owner,
-        same_sandbox: agent.sandbox_id == sandbox.id,
+        owner: agent.owner.as_str(),
+        sandbox: agent.sandbox_id.as_str(),
+        parent_owner: sandbox.owner.as_str(),
+        parent: sandbox.id.as_str(),
         updated_at: seconds_from_rfc3339(&agent.updated_at),
         live: agent.status.is_live(),
         work_settled: agent.work.is_settled(),

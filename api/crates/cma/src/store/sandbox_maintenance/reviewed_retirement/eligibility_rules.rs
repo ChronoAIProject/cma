@@ -100,9 +100,12 @@ pub fn retirement_step<R>(facts: &RetirementFacts<R>) -> RetirementStep {
 
 /// One Agent row below the Sandbox. Its time is None when the stored text is no time.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct AgentRow {
-    pub same_owner: bool,
-    pub same_sandbox: bool,
+pub struct AgentRow<'a> {
+    pub owner: &'a str,
+    pub sandbox: &'a str,
+    /// The owner and the ID of the Sandbox that is to be retired.
+    pub parent_owner: &'a str,
+    pub parent: &'a str,
     pub updated_at: Option<u64>,
     pub live: bool,
     pub work_settled: bool,
@@ -112,25 +115,18 @@ pub struct AgentRow {
     pub stop_requested: bool,
 }
 
-/// Whether a stored time is known and before the cutoff.
-#[cfg_attr(verus_keep_ghost, verus_spec(older =>
-    ensures older == reviewed_time_is_older(at, cutoff)
-))]
-fn is_older(at: Option<u64>, cutoff: u64) -> bool {
-    match at {
-        Some(at) => at < cutoff,
-        None => false,
-    }
-}
-
 /// An Agent holds the retirement when it is foreign, recent, or ended with open work.
 #[cfg_attr(verus_keep_ghost, verus_spec(holds =>
     ensures reviewed_agent_holds_rule(*row, cutoff, holds)
 ))]
-pub fn agent_holds(row: &AgentRow, cutoff: u64) -> bool {
-    !row.same_owner
-        || !row.same_sandbox
-        || !is_older(row.updated_at, cutoff)
+pub fn agent_holds(row: &AgentRow<'_>, cutoff: u64) -> bool {
+    let recent = match row.updated_at {
+        Some(at) => at >= cutoff,
+        None => true,
+    };
+    row.owner != row.parent_owner
+        || row.sandbox != row.parent
+        || recent
         || (!row.live
             && (!row.work_settled
                 || row.work_leased
@@ -152,15 +148,21 @@ pub struct WorkspaceRow {
     ensures reviewed_workspace_holds_rule(*row, cutoff, holds)
 ))]
 pub fn workspace_holds(row: &WorkspaceRow, cutoff: u64) -> bool {
+    let created_late = match row.created_at {
+        Some(at) => at >= cutoff,
+        None => true,
+    };
     let ready_late = match row.ready_at {
-        Some(at) => !is_older(at, cutoff),
+        Some(Some(at)) => at >= cutoff,
+        Some(None) => true,
         None => false,
     };
     let removed_late = match row.removed_at {
-        Some(at) => !is_older(at, cutoff),
+        Some(Some(at)) => at >= cutoff,
+        Some(None) => true,
         None => false,
     };
-    !is_older(row.created_at, cutoff) || ready_late || removed_late
+    created_late || ready_late || removed_late
 }
 
 #[cfg(test)]
@@ -300,10 +302,12 @@ mod tests {
         }
     }
 
-    fn quiet_agent(live: bool) -> AgentRow {
+    fn quiet_agent(live: bool) -> AgentRow<'static> {
         AgentRow {
-            same_owner: true,
-            same_sandbox: true,
+            owner: "owner",
+            sandbox: "sandbox",
+            parent_owner: "owner",
+            parent: "sandbox",
             updated_at: Some(CUTOFF - 1),
             live,
             work_settled: true,
@@ -316,14 +320,14 @@ mod tests {
 
     #[test]
     fn an_agent_holds_for_each_of_its_facts_alone() {
-        let always: [fn(&mut AgentRow); 5] = [
-            |row| row.same_owner = false,
-            |row| row.same_sandbox = false,
+        let always: [fn(&mut AgentRow<'static>); 5] = [
+            |row| row.owner = "other",
+            |row| row.sandbox = "other",
             |row| row.updated_at = None,
             |row| row.updated_at = Some(CUTOFF),
             |row| row.updated_at = Some(CUTOFF + 1),
         ];
-        let ended: [fn(&mut AgentRow); 5] = [
+        let ended: [fn(&mut AgentRow<'static>); 5] = [
             |row| row.work_settled = false,
             |row| row.work_leased = true,
             |row| row.turn_active = true,
