@@ -248,10 +248,12 @@ struct RegisteredAgentOperations {
 }
 
 impl AgentWorker {
+    // formal: core — Supply the optional cache to the existing probe clock selection. | cma_sandbox_ops::agent_worker::startup_holds::StartupHolds::next_probe
     pub(in crate::sandbox) fn next_startup_probe(&self) -> Option<tokio::time::Instant> {
         self.startup_holds.as_ref()?.next_probe()
     }
 
+    // formal: core — Pass the authenticated Adapter result and current clock into the hold cache. | cma_sandbox_ops::agent_worker::startup_holds::StartupHolds::observe
     pub(in crate::sandbox) fn observe_runtime_startup<T>(
         &self,
         sandbox: &layer2_core::sandbox::Sandbox,
@@ -335,7 +337,7 @@ impl AgentWorker {
             self.startup_holds.as_ref(),
             id,
             now,
-            store.get_agent(id),
+            async { store.get_agent(id).await },
             |parent| async move { store.get_sandbox(&parent).await },
         )
         .await
