@@ -2273,3 +2273,84 @@ async fn canary_redemption_probes_only_the_original_desktop_release() {
     .await;
     assert_eq!(absent, None);
 }
+
+#[tokio::test]
+async fn canary_redemption_reads_then_validates_then_writes() {
+    use cma_sandbox_ops::runtime_canary_admission::redeem_runtime_canary;
+    use std::cell::RefCell;
+    use std::future::ready;
+
+    for (closed, fresh, valid, written, expected, order) in [
+        (
+            true,
+            Some("fresh"),
+            true,
+            Ok("receipt"),
+            Err("closed"),
+            &[][..],
+        ),
+        (
+            false,
+            Some("fresh"),
+            false,
+            Ok("receipt"),
+            Err("invalid"),
+            &["observe", "prepare"][..],
+        ),
+        (
+            false,
+            Some("fresh"),
+            true,
+            Ok("receipt"),
+            Ok("receipt"),
+            &["observe", "prepare", "write"][..],
+        ),
+        (
+            false,
+            None,
+            true,
+            Ok("replayed"),
+            Ok("replayed"),
+            &["observe", "prepare", "write"][..],
+        ),
+        (
+            false,
+            Some("fresh"),
+            true,
+            Err("unresolved"),
+            Err("unresolved"),
+            &["observe", "prepare", "write"][..],
+        ),
+    ] {
+        let calls = RefCell::new(Vec::new());
+        let request = ("exact owner and grant", "operation key", "release key", 5);
+        let result = redeem_runtime_canary(
+            closed,
+            request,
+            || "closed",
+            async |observed: &(&str, &str, &str, i32)| {
+                assert_eq!(*observed, request);
+                calls.borrow_mut().push("observe");
+                fresh
+            },
+            |received, selected| {
+                assert_eq!(received, request);
+                assert_eq!(selected, fresh);
+                calls.borrow_mut().push("prepare");
+                if valid {
+                    Ok((received, selected))
+                } else {
+                    Err("invalid")
+                }
+            },
+            |prepared| {
+                assert_eq!(prepared, (request, fresh));
+                calls.borrow_mut().push("write");
+                ready(written)
+            },
+        )
+        .await;
+        assert_eq!(result, expected);
+        assert_eq!(calls.into_inner(), order);
+    }
+}

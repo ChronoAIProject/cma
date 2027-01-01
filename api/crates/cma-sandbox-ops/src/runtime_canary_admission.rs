@@ -1,8 +1,9 @@
 //! Complete delivery of the exact recorded runtime canary operation.
 
 use crate::runtime_canary_admission_rules::{
-    runtime_canary_dispatch, runtime_canary_fresh, RuntimeCanaryDesktop, RuntimeCanaryDispatch,
-    RuntimeCanaryFresh, RuntimeCanaryLane, RuntimeCanaryRedemption,
+    runtime_canary_dispatch, runtime_canary_fresh, runtime_canary_redemption_open,
+    RuntimeCanaryDesktop, RuntimeCanaryDispatch, RuntimeCanaryFresh, RuntimeCanaryLane,
+    RuntimeCanaryRedemption,
 };
 
 // formal: blocked — Resume a retained operation before scheduling it, with refusal stopping delivery. | lifecycle Store and worker scheduler | runtime_canary_dispatch | lifecycle_validation::canary_replay_resumes_exact_operation_before_scheduling
@@ -51,4 +52,24 @@ where
             }
         }
     }
+}
+
+// formal: blocked — Refuse a closed queue, observe readiness, then validate and write the original redemption. | task queue, runtime probe and lifecycle Store | runtime_canary_redemption_open | lifecycle_validation::canary_redemption_reads_then_validates_then_writes
+pub async fn redeem_runtime_canary<Request, Fresh, Prepared, Reply, Error, Write>(
+    tasks_closed: bool,
+    request: Request,
+    closed_error: impl FnOnce() -> Error,
+    observe: impl AsyncFnOnce(&Request) -> Option<Fresh>,
+    prepare: impl FnOnce(Request, Option<Fresh>) -> Result<Prepared, Error>,
+    write: impl FnOnce(Prepared) -> Write,
+) -> Result<Reply, Error>
+where
+    Write: Future<Output = Result<Reply, Error>>,
+{
+    if !runtime_canary_redemption_open(tasks_closed) {
+        return Err(closed_error());
+    }
+    let fresh = observe(&request).await;
+    let prepared = prepare(request, fresh)?;
+    write(prepared).await
 }

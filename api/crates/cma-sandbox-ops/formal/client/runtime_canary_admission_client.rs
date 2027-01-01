@@ -97,4 +97,12 @@ pub fn check_runtime_canary_fresh_rule() {
     assert(agent == Fresh::Admitted && probe == Fresh::ProbeDesktop && ready == Fresh::Admitted && unavailable == Fresh::Refused && unsupported == Fresh::Refused && missing == Fresh::Refused); // checks runtime_canary_fresh_rule with runtime_canary_admission_client::check_runtime_canary_fresh_rule in lifecycle_validation::canary_redemption_probes_only_the_original_desktop_release
 }
 
+
+pub fn check_runtime_canary_redemption_open_rule() {
+    use cma_sandbox_ops::runtime_canary_admission_rules::runtime_canary_redemption_open;
+    let admitted = runtime_canary_redemption_open(false);
+    let refused = runtime_canary_redemption_open(true);
+    assert(admitted && !refused); // checks runtime_canary_redemption_open_rule with runtime_canary_admission_client::check_runtime_canary_redemption_open_rule in lifecycle_validation::canary_redemption_reads_then_validates_then_writes
+}
+
 }

@@ -146,3 +146,9 @@ pub fn runtime_canary_fresh(
         }
     }
 }
+
+// Rule — A closed task queue refuses redemption before the original readiness read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_canary_redemption_open_rule(tasks_closed, result)))]
+pub fn runtime_canary_redemption_open(tasks_closed: bool) -> bool {
+    !tasks_closed
+}

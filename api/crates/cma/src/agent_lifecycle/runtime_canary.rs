@@ -5,7 +5,9 @@ use crate::store::runtime_canary::{
     CanaryLane, CanaryPolicy, CanaryWriteError, FreshCanaryGrant, FreshCanaryRedemption,
     PrepareCanaryGrant, PreparedCanaryRedemption, RevokeCanaryGrant,
 };
-use cma_sandbox_ops::runtime_canary_admission::{dispatch_runtime_canary, fresh_runtime_canary};
+use cma_sandbox_ops::runtime_canary_admission::{
+    dispatch_runtime_canary, fresh_runtime_canary, redeem_runtime_canary,
+};
 use cma_sandbox_ops::runtime_canary_admission_rules::{
     RuntimeCanaryDesktop, RuntimeCanaryLane, RuntimeCanaryRedemption,
 };
@@ -122,47 +124,47 @@ impl RuntimeCanaryService for Canaries {
         })
     }
 
+    // formal: blocked — Keep the original task queue, readiness, validation and Store order. | task queue and lifecycle Store | cma_sandbox_ops::runtime_canary_admission::redeem_runtime_canary | lifecycle_validation::canary_redemption_reads_then_validates_then_writes
     async fn redeem(
         &self,
         context: &CallerContext,
         key: &str,
         request: CanaryRedeemRequest,
     ) -> Result<AgentLifecycleCreateReceipt, CanaryRefusal> {
-        if self.lifecycle.tasks.is_closed() {
-            return Err(CanaryRefusal::Unavailable);
-        }
         let owner = &context.caller.subject;
-        let fresh = self.fresh_redemption(owner, &request).await;
-        let lifecycle_request = AgentLifecycleCreateRequest {
-            name: request.name,
-            title_mode: None,
-            initial_message: Some(request.initial_message),
-            template: None,
-            desktop: false,
-            machine_included: false,
-            workspace_id: None,
-            sandbox_id: None,
-            image: None,
-            repository: None,
-            profile: None,
-        };
-        validate_request(&lifecycle_request).map_err(|_| CanaryRefusal::Invalid)?;
-        let input = LifecycleInput {
-            behavior: LifecycleBehavior::PromptRepository,
-            managed_agent_instructions: Some(guidance::managed_v3().to_owned()),
-            setup_message: Some(validation::setup_message(&lifecycle_request)),
-            request: lifecycle_request,
-            resolved_image: None,
-            capacity: None,
-            sandbox_availability: Default::default(),
-            capabilities: context.caller.authorization.iter().collect(),
-            actor: Some(context.actor.clone()),
-        };
         let store = &self.lifecycle.operations;
-        let accepted = store
-            .redeem_canary(
-                &store.database(),
-                PreparedCanaryRedemption {
+        let accepted = redeem_runtime_canary(
+            self.lifecycle.tasks.is_closed(),
+            request,
+            || CanaryRefusal::Unavailable,
+            async |request: &CanaryRedeemRequest| self.fresh_redemption(owner, request).await,
+            |request, fresh| {
+                let lifecycle_request = AgentLifecycleCreateRequest {
+                    name: request.name,
+                    title_mode: None,
+                    initial_message: Some(request.initial_message),
+                    template: None,
+                    desktop: false,
+                    machine_included: false,
+                    workspace_id: None,
+                    sandbox_id: None,
+                    image: None,
+                    repository: None,
+                    profile: None,
+                };
+                validate_request(&lifecycle_request).map_err(|_| CanaryRefusal::Invalid)?;
+                let input = LifecycleInput {
+                    behavior: LifecycleBehavior::PromptRepository,
+                    managed_agent_instructions: Some(guidance::managed_v3().to_owned()),
+                    setup_message: Some(validation::setup_message(&lifecycle_request)),
+                    request: lifecycle_request,
+                    resolved_image: None,
+                    capacity: None,
+                    sandbox_availability: Default::default(),
+                    capabilities: context.caller.authorization.iter().collect(),
+                    actor: Some(context.actor.clone()),
+                };
+                Ok(PreparedCanaryRedemption {
                     owner: owner.clone(),
                     key: key.to_owned(),
                     grant_id: request.grant_id,
@@ -170,10 +172,16 @@ impl RuntimeCanaryService for Canaries {
                     policy_revision: request.policy_revision,
                     fresh,
                     input,
-                },
-            )
-            .await
-            .map_err(refusal)?;
+                })
+            },
+            |prepared| async move {
+                store
+                    .redeem_canary(&store.database(), prepared)
+                    .await
+                    .map_err(refusal)
+            },
+        )
+        .await?;
         let redemption = match &accepted {
             CreateResult::Created(id) => RuntimeCanaryRedemption::Created(id.as_str()),
             CreateResult::Existing(row) => RuntimeCanaryRedemption::Retained(row.id.as_str()),

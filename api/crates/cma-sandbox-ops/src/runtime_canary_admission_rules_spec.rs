@@ -58,4 +58,9 @@ pub open spec fn runtime_canary_fresh_rule(
     }
 }
 
+
+pub open spec fn runtime_canary_redemption_open_rule(tasks_closed: bool, result: bool) -> bool {
+    result <==> !tasks_closed
+}
+
 }

@@ -1,0 +1,6 @@
+--- a/src/runtime_canary_admission_rules.rs
++++ b/src/runtime_canary_admission_rules.rs
+@@ -152,2 +152,2 @@
+ pub fn runtime_canary_redemption_open(tasks_closed: bool) -> bool {
+-    !tasks_closed
++    tasks_closed
