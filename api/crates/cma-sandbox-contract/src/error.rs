@@ -11,6 +11,8 @@ pub use cma_runtime_wire::{
     wire::v4::InitializeWorkspaceFailureEvidence,
 };
 
+pub use crate::runtime_startup::{RuntimeStartupFailure, RuntimeStartupProbe, START_LIMIT};
+
 /// Classification of a runtime startup failure.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

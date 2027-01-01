@@ -1,34 +1,65 @@
 //! Bounded, content-free evidence of repeated runtime startup failure.
 
-pub use cma_sandbox_adapter::startup_breaker::{RuntimeStartupFailure, RuntimeStartupProbe};
-pub use cma_sandbox_contract::error::RuntimeStartupFailureClass;
+use cma_runtime_wire::runtime::RuntimeHandle;
+use tokio::time::Instant;
 
-pub(crate) use cma_sandbox_adapter::startup_termination::{StartupHistory, StartupTermination};
+use crate::error::RuntimeStartupFailureClass;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::AdapterError;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const START_LIMIT: u32 = 3;
 
-    #[test]
-    fn startup_hold_is_content_free_and_preserves_loss_semantics_and_context() {
-        for (class, label) in [
-            (
-                RuntimeStartupFailureClass::ExitedBeforeServing,
-                "exited_before_serving",
-            ),
-            (RuntimeStartupFailureClass::OutOfMemory, "out_of_memory"),
-            (RuntimeStartupFailureClass::Terminated, "terminated"),
-        ] {
-            let failure = RuntimeStartupFailure::new(class, 3);
-            assert_eq!(class.as_str(), label);
-            let error = AdapterError::RuntimeStartupHold(failure);
-            assert!(error.is_runtime_loss());
-            assert_eq!(error.clone().context("unretained runtime text"), error);
-            assert_eq!(
-                error.to_string(),
-                format!("runtime startup hold: {label}; consecutive=3")
-            );
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuntimeStartupFailure {
+    pub class: RuntimeStartupFailureClass,
+    pub consecutive: u32,
+    probe: Option<RuntimeStartupProbe>,
+}
+
+/// Advisory scheduling evidence from the process that owns the startup breaker.
+/// The deadline uses that process's monotonic clock and is never persisted.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RuntimeStartupProbe {
+    pub runtime: RuntimeHandle,
+    pub sandbox_id: String,
+    pub generation: u64,
+    pub next_probe_at: Instant,
+}
+
+impl std::fmt::Debug for RuntimeStartupProbe {
+    // formal: no decision — Format the existing probe or failure representation.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RuntimeStartupProbe")
+            .finish_non_exhaustive()
+    }
+}
+
+impl RuntimeStartupFailure {
+    pub const START_LIMIT: u32 = START_LIMIT;
+
+    // formal: no decision — Construct the same failure without a probe.
+    pub fn new(class: RuntimeStartupFailureClass, consecutive: u32) -> Self {
+        Self {
+            class,
+            consecutive,
+            probe: None,
         }
+    }
+
+    // formal: no decision — Attach the same process-local probe.
+    pub fn with_probe(mut self, probe: RuntimeStartupProbe) -> Self {
+        self.probe = Some(probe);
+        self
+    }
+
+    // formal: no decision — Borrow the existing optional probe.
+    pub fn probe(&self) -> Option<&RuntimeStartupProbe> {
+        self.probe.as_ref()
+    }
+}
+
+impl std::fmt::Display for RuntimeStartupFailure {
+    // formal: no decision — Format the existing probe or failure representation.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}; consecutive={}", self.class, self.consecutive)
     }
 }

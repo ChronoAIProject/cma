@@ -8,6 +8,7 @@ use std::{
 
 use cma_runtime_wire::runtime::RuntimeHandle;
 use cma_sandbox_contract::error::RuntimeStartupFailureClass;
+pub use cma_sandbox_contract::error::{RuntimeStartupFailure, RuntimeStartupProbe};
 use tokio::time::Instant;
 
 use super::{
@@ -24,62 +25,6 @@ use super::{
 };
 
 const FIRST_PROBE: Duration = Duration::from_secs(FIRST_PROBE_SECONDS);
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RuntimeStartupFailure {
-    pub class: RuntimeStartupFailureClass,
-    pub consecutive: u32,
-    probe: Option<RuntimeStartupProbe>,
-}
-
-/// Advisory scheduling evidence from the process that owns the startup breaker.
-/// The deadline uses that process's monotonic clock and is never persisted.
-#[derive(Clone, PartialEq, Eq)]
-pub struct RuntimeStartupProbe {
-    pub runtime: RuntimeHandle,
-    pub sandbox_id: String,
-    pub generation: u64,
-    pub next_probe_at: Instant,
-}
-
-impl std::fmt::Debug for RuntimeStartupProbe {
-    // formal: no decision — Format the existing probe or failure representation.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RuntimeStartupProbe")
-            .finish_non_exhaustive()
-    }
-}
-
-impl RuntimeStartupFailure {
-    pub const START_LIMIT: u32 = super::startup_breaker_policy::START_LIMIT;
-
-    // formal: no decision — Construct the same failure without a probe.
-    pub fn new(class: RuntimeStartupFailureClass, consecutive: u32) -> Self {
-        Self {
-            class,
-            consecutive,
-            probe: None,
-        }
-    }
-
-    // formal: no decision — Attach the same process-local probe.
-    pub fn with_probe(mut self, probe: RuntimeStartupProbe) -> Self {
-        self.probe = Some(probe);
-        self
-    }
-
-    // formal: no decision — Borrow the existing optional probe.
-    pub fn probe(&self) -> Option<&RuntimeStartupProbe> {
-        self.probe.as_ref()
-    }
-}
-
-impl std::fmt::Display for RuntimeStartupFailure {
-    // formal: no decision — Format the existing probe or failure representation.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}; consecutive={}", self.class, self.consecutive)
-    }
-}
 
 #[derive(Default)]
 pub struct StartupBreaker {

@@ -54,6 +54,26 @@ fn startup_class_keeps_its_literal_tag_and_formatter_behavior() {
     }
 }
 
+#[test]
+fn startup_failure_preserves_the_supplied_probe_and_diagnostic() {
+    use cma_runtime_wire::runtime::RuntimeHandle;
+    use cma_sandbox_contract::error::{RuntimeStartupFailure, RuntimeStartupProbe};
+
+    let failure = RuntimeStartupFailure::new(RuntimeStartupFailureClass::OutOfMemory, 3);
+    assert!(failure.probe().is_none());
+    let probe = RuntimeStartupProbe {
+        runtime: RuntimeHandle("fixture-runtime".into()),
+        sandbox_id: "fixture-sandbox".into(),
+        generation: 4,
+        next_probe_at: tokio::time::Instant::now(),
+    };
+    let failure = failure.with_probe(probe.clone());
+    assert_eq!(failure.probe(), Some(&probe));
+    assert_eq!(failure.to_string(), "out_of_memory; consecutive=3");
+    assert_eq!(format!("{probe:?}"), "RuntimeStartupProbe { .. }");
+    assert_eq!(RuntimeStartupFailure::START_LIMIT, 3);
+}
+
 struct RefusingLabelWriter {
     seen: Option<String>,
 }
