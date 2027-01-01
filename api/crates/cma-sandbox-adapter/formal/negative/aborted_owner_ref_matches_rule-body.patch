@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_cleanup_policy.rs
++++ b/src/agent_sandbox/pool/v2_cleanup_policy.rs
+@@ -129,3 +129,3 @@
+ ) -> bool {
+-    api == expected_api && kind == expected_kind && name == expected_name && !uid.is_empty()
++    api == expected_api && kind == expected_kind && name == expected_name
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_cleanup_policy.rs
++++ b/src/agent_sandbox/pool/v2_cleanup_policy.rs
+@@ -205,3 +205,3 @@
+ pub fn aborted_pvc_needs_delete(owner_count: usize, deleting: bool) -> bool {
+-    owner_count == 0 && !deleting
++    owner_count <= 1 && !deleting
+ }

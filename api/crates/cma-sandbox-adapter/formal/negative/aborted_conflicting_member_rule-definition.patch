@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_cleanup_policy_spec.rs
++++ b/src/agent_sandbox/pool/v2_cleanup_policy_spec.rs
+@@ -64,3 +64,3 @@
+ ) -> bool {
+-    result <==> recorded_member is None && !qualified
++    result ==> recorded_member is None && !qualified
+ }

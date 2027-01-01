@@ -26,7 +26,7 @@ pub struct AgentSandboxBackend {
 #[path = "agent_sandbox_startup_breaker_caller.rs"]
 mod startup_breaker;
 
-#[path = "agent_sandbox_binding.rs"]
+#[path = "agent_sandbox_binding_caller.rs"]
 mod binding;
 #[path = "agent_sandbox_context_caller.rs"]
 mod context;
@@ -539,7 +539,7 @@ super::adapter::native_hosted_backend! {
     }
 }
 
-#[path = "agent_sandbox_backend_capacity_recovery.rs"]
+#[path = "agent_sandbox_backend_capacity_recovery_caller.rs"]
 mod capacity_recovery;
 
 #[path = "runtime_routing_backend.rs"]

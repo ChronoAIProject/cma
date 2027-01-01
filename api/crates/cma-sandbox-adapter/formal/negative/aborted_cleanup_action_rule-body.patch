@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/v2_cleanup_policy.rs
++++ b/src/agent_sandbox/pool/v2_cleanup_policy.rs
+@@ -151,3 +151,2 @@
+         || !same_checkpoint_field(previous.member_uid, next.member_uid)
+-        || !same_checkpoint_field(previous.volume, next.volume)
+     {

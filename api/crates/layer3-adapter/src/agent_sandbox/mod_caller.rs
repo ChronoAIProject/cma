@@ -92,7 +92,9 @@ mod network_policy;
 #[path = "nonexecuting_caller.rs"]
 mod nonexecuting;
 use cma_sandbox_adapter::observation;
+#[cfg(test)]
 use cma_sandbox_adapter::pods;
+#[path = "pool/mod_caller.rs"]
 mod pool;
 #[path = "pool_runtime_caller.rs"]
 mod pool_runtime;

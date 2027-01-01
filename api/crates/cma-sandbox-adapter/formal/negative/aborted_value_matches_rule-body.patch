@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_cleanup_policy.rs
++++ b/src/agent_sandbox/pool/v2_cleanup_policy.rs
+@@ -15,3 +15,3 @@
+ pub fn aborted_value_matches(value: Option<&str>, expected: &str) -> bool {
+-    matches!(value, Some(value) if value == expected)
++    value.is_some()
+ }

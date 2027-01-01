@@ -36,6 +36,7 @@ use super::{
     NativePoolBinding, NativePoolPodPolicy, NativePoolSpec, NativePoolStatus, Result,
 };
 
+#[path = "v2_control/ops_caller.rs"]
 mod ops;
 
 /// Monotonic fencing metadata propagated from `WarmPoolTarget.op_lease` (`WP-0`).

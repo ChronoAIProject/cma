@@ -13,6 +13,7 @@ impl AgentSandboxPools {
     /// Read-only recovery against durable claim authority. This remains possible
     /// after the claim and seed are deleted; it never adopts another claim's disk
     /// and is not proof that the original member/Pod has stopped using the home.
+    // formal: blocked — Bind the original native and legacy Home recovery callbacks. | Layer 3 typed request, provider reads and decoded receipts | Preserve the stored Claim identity before either route. | native_home_recovery::recovery_matches_the_persisted_origin
     pub async fn recover_home(
         &self,
         original: &NativePoolClaim,
@@ -52,6 +53,7 @@ impl AgentSandboxPools {
     }
 }
 
+// formal: no decision — Borrow the four original Claim fields.
 pub(super) fn claim_fields(claim: &NativePoolClaim) -> ClaimFields<'_, NativePoolClaimRequest> {
     ClaimFields {
         request: &claim.request,

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_cleanup_policy.rs
++++ b/src/agent_sandbox/pool/v2_cleanup_policy.rs
+@@ -36,3 +36,3 @@
+     } else if matches!(expected_uid, Some(expected) if !aborted_value_matches(uid, expected)) {
+-        RetirementOwnership::UidChanged
++        RetirementOwnership::DefinitionChanged
+     } else if !aborted_value_matches(kind, expected_kind)

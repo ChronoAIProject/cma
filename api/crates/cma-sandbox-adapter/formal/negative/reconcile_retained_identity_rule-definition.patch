@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/reconciliation_policy_spec.rs
++++ b/src/agent_sandbox/pool/reconciliation_policy_spec.rs
+@@ -32,3 +32,3 @@
+ ) -> bool {
+-    result <==> name@ == retained_name@ && uid@ == retained_uid@
++    result <==> name@ == retained_name@
+ }

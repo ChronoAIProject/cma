@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/reconciliation_policy.rs
++++ b/src/agent_sandbox/pool/reconciliation_policy.rs
+@@ -27,3 +27,3 @@
+     };
+-    same_uid && reconcile_value_matches(actual_plan, expected_plan)
++    reconcile_value_matches(actual_plan, expected_plan)
+ }

@@ -1172,3 +1172,12 @@ mod native_claim_rollback;
 
 #[path = "boundary/native_home_inventory.rs"]
 mod native_home_inventory;
+
+#[path = "boundary/native_sandbox_census.rs"]
+mod native_sandbox_census;
+
+#[path = "boundary/native_v2_cleanup.rs"]
+mod native_v2_cleanup;
+
+#[path = "boundary/native_reconciliation.rs"]
+mod native_reconciliation;

@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/v2_cleanup_policy.rs
++++ b/src/agent_sandbox/pool/v2_cleanup_policy.rs
+@@ -57,3 +57,2 @@
+         && aborted_value_matches(owner, expected_owner)
+-        && aborted_value_matches(key, expected_key)
+ }

@@ -79,31 +79,7 @@ pub struct DetachedHomeAuthority {
     pub sandbox_ready: bool,
 }
 
-/// Durable identity checkpoint recorded BEFORE deleting an aborted Claim so a
-/// subsequent 404 cannot lose the assigned Sandbox, Pod, or PVC identities.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct AbortedClaimCheckpoint {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub claim_uid: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sandbox_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sandbox_uid: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pvc_uid: Option<String>,
-}
-
-/// The `PoolClaimCleanup` outbox worker requires this proof of provider object absence
-/// before deleting the claim lease and decrementing `active_claims`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum AbortedClaimAbsence {
-    /// Confirmed 404 on `SandboxClaim` and every checkpointed descendant (`Sandbox`, `Pod`, `PVC`).
-    ConfirmedAbsent { observed_claim_uid: Option<String> },
-    /// `Foreground` deletion issued or still terminating; caller MUST retry and NOT decrement.
-    StillTerminating,
-    /// Caller MUST durably persist this checkpoint BEFORE re-invoking deletion.
-    NeedsCheckpoint(AbortedClaimCheckpoint),
-}
+pub use cma_sandbox_adapter::native_v2_cleanup::{AbortedClaimAbsence, AbortedClaimCheckpoint};
 
 impl AgentSandboxPools {
     /// Single-pass Warm Pool v2 Claim + Adopt + Detach (0 LISTs, 0 Template/Pool GETs).

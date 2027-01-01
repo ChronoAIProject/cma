@@ -25,6 +25,7 @@ use super::{
     NativePoolBinding, NativePoolPodPolicy, NativePoolSpec, NativePoolStatus, Result,
 };
 
+#[cfg(test)]
 pub(super) use cma_sandbox_adapter::management_inventory::INVENTORY_DISCOVERY_CONCURRENCY;
 /// Entries into the legacy inventory, counted before its cache or listing path.
 const LEGACY_INVENTORY_CALLS: &str = "cma_warm_pool_legacy_inventory_calls_total";

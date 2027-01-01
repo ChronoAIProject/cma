@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_cleanup_policy.rs
++++ b/src/agent_sandbox/pool/v2_cleanup_policy.rs
+@@ -121,3 +121,3 @@
+ ) -> bool {
+-    aborted_value_matches(owner, member) || aborted_value_matches(recorded_volume, observed_volume)
++    aborted_value_matches(owner, member)
+ }

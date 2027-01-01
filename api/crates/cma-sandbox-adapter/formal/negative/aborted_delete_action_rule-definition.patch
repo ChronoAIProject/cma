@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_cleanup_policy_spec.rs
++++ b/src/agent_sandbox/pool/v2_cleanup_policy_spec.rs
+@@ -119,3 +119,3 @@
+         AbortedDeleteAction::Wait => success,
+-        AbortedDeleteAction::Absent => !success && status == Some(404),
++        AbortedDeleteAction::Absent => !success && (status == Some(404) || status == Some(412)),
+         AbortedDeleteAction::Retry => !success && status == Some(412),

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_cleanup_policy_spec.rs
++++ b/src/agent_sandbox/pool/v2_cleanup_policy_spec.rs
+@@ -47,3 +47,3 @@
+     result <==> aborted_value_equal(expected_member, member) || match owner {
+-        Some(owner) => aborted_value_equal(expected_claim, owner) && aborted_optional_uid_equal(expected_member, member),
++        Some(owner) => aborted_optional_uid_equal(expected_claim, owner) && aborted_optional_uid_equal(expected_member, member),
+         None => false,

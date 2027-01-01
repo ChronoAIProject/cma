@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_cleanup_policy_spec.rs
++++ b/src/agent_sandbox/pool/v2_cleanup_policy_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn aborted_pod_matches_rule(member: Option<&str>, owner: &str, result: bool) -> bool {
+-    result <==> aborted_value_equal(member, owner)
++    result <==> aborted_optional_uid_equal(member, owner)
+ }

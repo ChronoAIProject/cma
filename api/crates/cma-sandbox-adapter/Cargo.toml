@@ -4188,3 +4188,55 @@ items = [
     "native_home_inventory",
     "native_home_inventory_policy",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Attribute a complete census of native provider resources to the exact scoped Sandboxes."
+items = [
+    "native_sandbox_census",
+    "sandbox_census_policy", "sandbox_census_policy::census_bypasses_annotation",
+    "sandbox_census_policy::census_any_reference",
+    "sandbox_census_policy::census_orphaned_owner", "sandbox_census_policy::census_annotation_outcome",
+    "sandbox_census_policy::census_direct_id_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Checkpoint original native Claim cleanup and observe fenced provider absence."
+items = [
+    "native_v2_cleanup",
+    "v2_cleanup_policy", "v2_cleanup_policy::RetirementOwnership", "v2_cleanup_policy::RetirementOwnership::Original",
+    "v2_cleanup_policy::RetirementOwnership::Foreign", "v2_cleanup_policy::RetirementOwnership::UidChanged",
+    "v2_cleanup_policy::RetirementOwnership::DefinitionChanged", "v2_cleanup_policy::aborted_value_matches",
+    "v2_cleanup_policy::retirement_ownership_route", "v2_cleanup_policy::aborted_claim_identity_matches",
+    "v2_cleanup_policy::aborted_member_matches", "v2_cleanup_policy::optional_uid_matches",
+    "v2_cleanup_policy::aborted_pod_matches", "v2_cleanup_policy::aborted_pvc_matches",
+    "v2_cleanup_policy::aborted_pvc_needs_delete", "v2_cleanup_policy::aborted_owner_ref_matches",
+    "v2_cleanup_policy::aborted_first_owner_ref",
+    "v2_cleanup_policy::aborted_volume_observation_matches", "v2_cleanup_policy::same_checkpoint_field",
+    "v2_cleanup_policy::aborted_conflicting_member",
+    "v2_cleanup_policy::aborted_unlinked_descendants",
+    "v2_cleanup_policy::AbortedCheckpointFields", "v2_cleanup_policy::AbortedCheckpointFields::claim",
+    "v2_cleanup_policy::AbortedCheckpointFields::member_name", "v2_cleanup_policy::AbortedCheckpointFields::member_uid",
+    "v2_cleanup_policy::AbortedCheckpointFields::volume", "v2_cleanup_policy::aborted_cleanup_action",
+    "v2_cleanup_policy::AbortedCleanupAction", "v2_cleanup_policy::AbortedCleanupAction::Checkpoint",
+    "v2_cleanup_policy::AbortedCleanupAction::Wait", "v2_cleanup_policy::AbortedCleanupAction::Delete",
+    "v2_cleanup_policy::aborted_delete_action",
+    "v2_cleanup_policy::AbortedDeleteAction", "v2_cleanup_policy::AbortedDeleteAction::Wait",
+    "v2_cleanup_policy::AbortedDeleteAction::Absent", "v2_cleanup_policy::AbortedDeleteAction::Retry",
+    "v2_cleanup_policy::AbortedDeleteAction::ProviderError",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read and retain the original native Claim and detached Home evidence before cleanup."
+items = [
+    "native_reconciliation",
+    "reconciliation_policy::reconcile_claim_identity",
+    "reconciliation_policy::reconcile_published_plan", "reconciliation_policy::reconcile_retained_identity",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve shared ingress storage when adapting a Hosted source to a trait object."
+items = ["erase_shared_ingress_source"]

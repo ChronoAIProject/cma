@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_cleanup_policy_spec.rs
++++ b/src/agent_sandbox/pool/v2_cleanup_policy_spec.rs
+@@ -169,3 +169,3 @@
+             aborted_owner_ref_at(row, api, kind, name)
+-                && aborted_owner_prefix_excluded(owners, api, kind, name, index as int)
++                && aborted_owner_prefix_excluded(owners, api, kind, name, index as int - 1)
+         },

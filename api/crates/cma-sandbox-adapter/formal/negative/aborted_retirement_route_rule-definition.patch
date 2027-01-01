@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/pool/v2_cleanup_policy_spec.rs
++++ b/src/agent_sandbox/pool/v2_cleanup_policy_spec.rs
+@@ -28,4 +28,4 @@
+         RetirementOwnership::Foreign => !scope,
+-        RetirementOwnership::UidChanged => scope && !same_uid,
+-        RetirementOwnership::DefinitionChanged => scope && same_uid && !definition,
++        RetirementOwnership::UidChanged => false,
++        RetirementOwnership::DefinitionChanged => scope && (!same_uid || !definition),
+         RetirementOwnership::Original => scope && same_uid && definition,

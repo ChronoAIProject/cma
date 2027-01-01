@@ -54,18 +54,24 @@ mod reflector_watch;
 #[path = "static_netpol_caller.rs"]
 mod static_netpol;
 pub use cma_sandbox_adapter::native_pool_pod_policy::NativeFsGroupChangePolicy;
+#[path = "reconciliation_caller.rs"]
 mod reconciliation;
+#[path = "recovery_caller.rs"]
 mod recovery;
 #[path = "runtime_caller.rs"]
 mod runtime;
 pub(super) use runtime::is_resumed_native_vct_generation;
 #[path = "runtime_upgrade_caller.rs"]
 pub(crate) mod runtime_upgrade;
+#[path = "sandbox_census_caller.rs"]
 mod sandbox_census;
 #[path = "v2_claim_caller.rs"]
 mod v2_claim;
+#[path = "v2_cleanup_caller.rs"]
 mod v2_cleanup;
+#[path = "v2_control_caller.rs"]
 mod v2_control;
+#[path = "v2_mock_caller.rs"]
 mod v2_mock;
 use cma_sandbox_adapter::v2_trace;
 
@@ -108,7 +114,9 @@ pub(crate) use cma_sandbox_adapter::home_native_recovery::NATIVE_HOME_REQUEST_LA
 pub(super) use model::contains as contains_spec;
 pub(super) use runtime::RUNTIME_REQUEST_ANNOTATION;
 
-use cma_sandbox_adapter::management_definition::{DEFINITION_ANNOTATION, DIGEST_ANNOTATION};
+use cma_sandbox_adapter::management_definition::DEFINITION_ANNOTATION;
+#[cfg(test)]
+use cma_sandbox_adapter::management_definition::DIGEST_ANNOTATION;
 pub(super) use cma_sandbox_adapter::NATIVE_POOL_API_VERSION as API_VERSION;
 const API_GROUP: &str = "extensions.agents.x-k8s.io";
 const POOL_RESOURCE: &str = "sandboxwarmpools";

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_cleanup_policy_spec.rs
++++ b/src/agent_sandbox/pool/v2_cleanup_policy_spec.rs
+@@ -39,3 +39,3 @@
+     result <==> aborted_value_equal(namespace, expected_namespace)
+-        && aborted_value_equal(owner, expected_owner) && aborted_value_equal(key, expected_key)
++        && aborted_value_equal(owner, expected_owner)
+ }

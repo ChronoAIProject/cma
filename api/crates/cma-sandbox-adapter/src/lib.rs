@@ -20,6 +20,8 @@ pub use agent_sandbox::pool::{
     claim_inventory as native_claim_inventory, claim_inventory_policy,
 };
 mod agent_sandbox;
+#[path = "ingress_budget/source_erasure.rs"]
+mod ingress_source_erasure;
 pub use agent_sandbox::pool::{native_home_store, native_home_store_policy};
 pub use agent_sandbox::{allocation_dispatch as native_allocation_dispatch, allocation_dispatch_policy};
 mod hosted;
@@ -275,3 +277,9 @@ pub use agent_sandbox::pool::{cleanup_pod_metadata as native_cleanup_pod_metadat
 pub use agent_sandbox::pool::{cleanup as native_pool_cleanup, cleanup_policy as native_pool_cleanup_policy};
 pub use agent_sandbox::pool::{create_rollback as native_claim_rollback, create_rollback_policy as native_claim_rollback_policy};
 pub use agent_sandbox::pool::{home_inventory as native_home_inventory, home_inventory_policy as native_home_inventory_policy};
+
+pub use agent_sandbox::pool::{sandbox_census as native_sandbox_census, sandbox_census_policy};
+
+pub use agent_sandbox::pool::{v2_cleanup as native_v2_cleanup, v2_cleanup_policy};
+
+pub use agent_sandbox::pool::reconciliation as native_reconciliation;

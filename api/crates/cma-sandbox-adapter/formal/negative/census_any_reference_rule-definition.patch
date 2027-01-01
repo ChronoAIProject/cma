@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/sandbox_census_policy_spec.rs
++++ b/src/agent_sandbox/pool/sandbox_census_policy_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn census_any_reference_rule(observed: Seq<bool>, result: bool) -> bool {
+-    result <==> census_reference_prefix(observed, observed.len() as int)
++    result <==> census_reference_prefix(observed, observed.len() as int - 1)
+ }

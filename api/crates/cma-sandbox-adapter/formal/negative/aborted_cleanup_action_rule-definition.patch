@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/pool/v2_cleanup_policy_spec.rs
++++ b/src/agent_sandbox/pool/v2_cleanup_policy_spec.rs
+@@ -105,4 +105,3 @@
+         && aborted_checkpoint_field_eq(previous.member_name, next.member_name)
+-        && aborted_checkpoint_field_eq(previous.member_uid, next.member_uid)
+-        && aborted_checkpoint_field_eq(previous.volume, next.volume);
++        && aborted_checkpoint_field_eq(previous.member_uid, next.member_uid);
+     match result {

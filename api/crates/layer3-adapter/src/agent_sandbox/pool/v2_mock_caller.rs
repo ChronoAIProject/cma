@@ -17,6 +17,7 @@ use super::{
 };
 use crate::{AdapterError, HomeVolumeAttachment, HomeVolumeReceipt};
 
+#[path = "v2_mock/watch_fixture_caller.rs"]
 mod watch_fixture;
 
 /// Provider faults that the in-memory pool adapter can simulate.

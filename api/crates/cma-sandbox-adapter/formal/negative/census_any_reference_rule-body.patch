@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/sandbox_census_policy.rs
++++ b/src/agent_sandbox/pool/sandbox_census_policy.rs
+@@ -48,3 +48,3 @@
+         if observed[index] {
+-            return true;
++            return false;
+         }

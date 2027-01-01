@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_cleanup_policy_spec.rs
++++ b/src/agent_sandbox/pool/v2_cleanup_policy_spec.rs
+@@ -96,3 +96,3 @@
+ ) -> bool {
+-    result <==> aborted_checkpoint_field_eq(previous, next)
++    result ==> aborted_checkpoint_field_eq(previous, next)
+ }

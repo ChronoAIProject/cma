@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/sandbox_census_policy_spec.rs
++++ b/src/agent_sandbox/pool/sandbox_census_policy_spec.rs
+@@ -30,3 +30,3 @@
+ ) -> bool {
+-    result <==> direct_valid == Some(true) && in_scope
++    result <==> direct_valid == Some(true)
+ }

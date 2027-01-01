@@ -3,7 +3,7 @@
 use cma_sandbox_adapter::native_cleanup_inventory::{
     self, CleanupInventoryError, CleanupMembersError, RetainedClaim, RetainedHome,
 };
-use kube::{api::DynamicObject, Api, ResourceExt};
+use kube::{api::DynamicObject, ResourceExt};
 
 use crate::HomeVolumeAttachment;
 
@@ -150,13 +150,4 @@ pub(super) fn cleanup_error(error: CleanupInventoryError) -> crate::AdapterError
         CleanupInventoryError::Rejected(message) => rejected(message),
         CleanupInventoryError::Unavailable(message) => unavailable(message),
     }
-}
-
-pub(super) async fn complete<K>(api: &Api<K>) -> Result<Vec<K>>
-where
-    K: Clone + std::fmt::Debug + serde::de::DeserializeOwned + kube::Resource,
-{
-    native_cleanup_inventory::complete(api)
-        .await
-        .map_err(cleanup_error)
 }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_cleanup_policy.rs
++++ b/src/agent_sandbox/pool/v2_cleanup_policy.rs
+@@ -196,3 +196,3 @@
+             Some(404) => AbortedDeleteAction::Absent,
+-            Some(412) => AbortedDeleteAction::Retry,
++            Some(412) => AbortedDeleteAction::Absent,
+             _ => AbortedDeleteAction::ProviderError,

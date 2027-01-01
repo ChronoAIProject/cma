@@ -89,3 +89,12 @@ pub mod create_rollback;
 pub mod create_rollback_policy;
 pub mod home_inventory;
 pub mod home_inventory_policy;
+
+pub mod sandbox_census;
+pub mod sandbox_census_policy;
+
+pub mod v2_cleanup;
+mod v2_cleanup_observations;
+pub mod v2_cleanup_policy;
+
+pub mod reconciliation;
