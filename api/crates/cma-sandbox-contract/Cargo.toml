@@ -1464,6 +1464,20 @@ items = [
 check = "exports"
 text = "Check the actual allocation plans, retained owners and contextual error categories."
 items = [
+    "conversation_delivery_rules",
+    "conversation_delivery_rules::DeliveryRoute",
+    "conversation_delivery_rules::DeliveryRoute::AmbiguousAndClose",
+    "conversation_delivery_rules::DeliveryRoute::RefuseAndClose",
+    "conversation_delivery_rules::DeliveryRoute::RefuseAndContinue",
+    "conversation_delivery_rules::DeliveryRoute::Written",
+    "conversation_delivery_rules::HandlerResult",
+    "conversation_delivery_rules::HandlerResult::Failure",
+    "conversation_delivery_rules::HandlerResult::IdentityConflict",
+    "conversation_delivery_rules::HandlerResult::PromptNotWritten",
+    "conversation_delivery_rules::HandlerResult::Unsupported",
+    "conversation_delivery_rules::HandlerResult::Written",
+    "conversation_delivery_rules::delivery_route",
+    "conversation_delivery_rules::watch_allowed",
     "error::AdapterError::context_application",
     "error::ContextApplication",
     "error::ContextApplication::Format",
