@@ -1,5 +1,6 @@
 //! The steps of a Create that belong to the owners of issuing, guards and debts.
 
+use crate::store::outbox_debts::DebtOriginExt as _;
 use std::sync::Arc;
 
 use cma_core_store::create_admission::{

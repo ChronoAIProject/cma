@@ -34,7 +34,7 @@ mod refill_recovery;
 #[cfg(test)]
 mod hold;
 
-// Keep the original expiry scan predicate, including the malformed date refusal.
+// Keep the original expiry scan predicate for missing, malformed and elapsed claim ends.
 fn claim_available(now: Bson) -> Document {
     doc! {"$or": [
         {"$not": [{"$in": [{"$type": "$claim.expires_at_ms"}, ["int", "long"]]}]},

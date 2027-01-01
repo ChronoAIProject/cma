@@ -1,3 +1,4 @@
+use crate::store::outbox_debts::DebtOriginExt as _;
 use super::*;
 use layer2_core::SandboxId;
 use mongodb::bson::Bson;

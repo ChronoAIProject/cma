@@ -1,3 +1,4 @@
+use crate::store::outbox_debts::DebtOriginExt as _;
 use super::*;
 use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
 use crate::store::warm_pools_v2::adapter_contract::DetachedHomeAuthority;

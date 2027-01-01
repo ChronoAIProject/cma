@@ -1,3 +1,4 @@
+use crate::store::outbox_debts::DebtOriginExt as _;
 use super::*;
 
 fn preemption_parent(parent: &mut Sandbox, status: SandboxStatus) {

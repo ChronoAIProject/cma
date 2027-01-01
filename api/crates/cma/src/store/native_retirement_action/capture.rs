@@ -1,4 +1,5 @@
 //! Inventory captured in the same session as the retirement seal.
+use crate::store::outbox_debts::DebtOriginExt as _;
 use super::transaction::{child_error as invalid, prior_pool_claim, PriorPoolClaim};
 use super::{debt_writer_error, MongoSandboxStore};
 use crate::sandbox::{CredentialIssuance, IssuanceIdentity};
