@@ -191,3 +191,6 @@ pub mod relay_live_policy;
 
 pub mod agent_command_scheduler;
 pub mod agent_schedule_rules;
+
+pub mod agent_log_fleet;
+pub mod agent_log_fleet_policy;

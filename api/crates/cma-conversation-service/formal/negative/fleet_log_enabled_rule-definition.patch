@@ -1,0 +1,6 @@
+--- a/src/agent_log_fleet_policy_spec.rs
++++ b/src/agent_log_fleet_policy_spec.rs
+@@ -58,2 +58,2 @@
+     } else {
+-        select.ensures((), enabled)
++        select.ensures((), !enabled)

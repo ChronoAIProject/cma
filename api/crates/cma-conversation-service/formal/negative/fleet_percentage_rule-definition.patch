@@ -1,0 +1,9 @@
+--- a/src/agent_log_fleet_policy_spec.rs
++++ b/src/agent_log_fleet_policy_spec.rs
+@@ -38,5 +38,5 @@
+     match stage {
+         FleetPercentage::Disabled => percent == 0,
+-        FleetPercentage::Enabled => 0 < percent <= 100,
++        FleetPercentage::Enabled => percent <= 100,
+         FleetPercentage::Invalid => percent > 100,
+     }

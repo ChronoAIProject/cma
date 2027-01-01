@@ -1,0 +1,8 @@
+--- a/src/agent_log_fleet_policy_spec.rs
++++ b/src/agent_log_fleet_policy_spec.rs
+@@ -2,4 +2,4 @@
+
+ pub open spec fn fleet_bucket_selected_rule(prefix: u64, percent: u8, selected: bool) -> bool {
+-    selected <==> (prefix as int) % 100 < percent as int
++    selected ==> (prefix as int) % 100 < percent as int
+ }

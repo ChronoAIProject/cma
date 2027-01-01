@@ -48,6 +48,54 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Schedule bounded Agent log preparation with the original per-Agent cooldown."
+items = [
+    "agent_log_fleet",
+    "agent_log_fleet::Activation",
+    "agent_log_fleet::Activation::new",
+    "agent_log_fleet::Activation::with_recorder",
+    "agent_log_fleet::Activation::selected",
+    "agent_log_fleet::Activation::prepare",
+    "agent_log_fleet::FleetEvent",
+    "agent_log_fleet::FleetEvent::Busy",
+    "agent_log_fleet::FleetEvent::Reused",
+    "agent_log_fleet::FleetEvent::Prepared",
+    "agent_log_fleet::FleetEvent::Failed",
+    "agent_log_fleet::Prepared",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify preparation cooldown, admission and outcome."
+items = [
+    "agent_log_fleet_policy",
+    "agent_log_fleet_policy::fleet_bucket_selected",
+    "agent_log_fleet_policy::fleet_in_cooldown",
+    "agent_log_fleet_policy::fleet_insertion_evicts",
+    "agent_log_fleet_policy::fleet_preparation",
+    "agent_log_fleet_policy::fleet_snapshot",
+    "agent_log_fleet_policy::fleet_percentage",
+    "agent_log_fleet_policy::fleet_log_enabled",
+    "agent_log_fleet_policy::FleetPrepared",
+    "agent_log_fleet_policy::FleetPrepared::Reused",
+    "agent_log_fleet_policy::FleetPrepared::Audited",
+    "agent_log_fleet_policy::FleetPreparation",
+    "agent_log_fleet_policy::FleetPreparation::Success",
+    "agent_log_fleet_policy::FleetPreparation::Success::0",
+    "agent_log_fleet_policy::FleetPreparation::Failed",
+    "agent_log_fleet_policy::FleetSnapshot",
+    "agent_log_fleet_policy::FleetSnapshot::Missing",
+    "agent_log_fleet_policy::FleetSnapshot::Deleted",
+    "agent_log_fleet_policy::FleetSnapshot::Trusted",
+    "agent_log_fleet_policy::FleetSnapshot::NeedsPreparation",
+    "agent_log_fleet_policy::FleetPercentage",
+    "agent_log_fleet_policy::FleetPercentage::Disabled",
+    "agent_log_fleet_policy::FleetPercentage::Enabled",
+    "agent_log_fleet_policy::FleetPercentage::Invalid",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Run the supervised Agent command scheduler."
 items = [
     "agent_command_scheduler",

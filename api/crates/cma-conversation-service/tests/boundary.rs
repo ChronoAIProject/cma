@@ -3223,3 +3223,6 @@ mod live_budget_stop_policy;
 
 #[path = "boundary/agent_schedule_rules.rs"]
 mod agent_schedule_rules;
+
+#[path = "boundary/agent_log_fleet_policy.rs"]
+mod agent_log_fleet_policy;

@@ -1,0 +1,8 @@
+--- a/src/agent_log_fleet_policy.rs
++++ b/src/agent_log_fleet_policy.rs
+@@ -21,4 +21,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(evict => ensures fleet_insertion_evicts_rule(already_present, count, limit, evict)))]
+ pub fn fleet_insertion_evicts(already_present: bool, count: usize, limit: usize) -> bool {
+-    !already_present && count >= limit
++    count >= limit
+ }

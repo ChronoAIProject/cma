@@ -1,0 +1,6 @@
+--- a/src/agent_log_fleet_policy.rs
++++ b/src/agent_log_fleet_policy.rs
+@@ -98,2 +98,2 @@
+ pub fn fleet_log_enabled(explicit: bool, select: impl FnOnce() -> bool) -> bool {
+-    explicit || select()
++    explicit || !select()

@@ -1,0 +1,8 @@
+--- a/src/agent_log_fleet_policy.rs
++++ b/src/agent_log_fleet_policy.rs
+@@ -15,4 +15,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(hold => ensures fleet_in_cooldown_rule(remaining_ns, hold)))]
+ pub fn fleet_in_cooldown(remaining_ns: Option<u128>) -> bool {
+-    matches!(remaining_ns, Some(remaining) if remaining > 0)
++    matches!(remaining_ns, Some(_))
+ }

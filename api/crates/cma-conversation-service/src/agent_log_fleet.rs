@@ -1,63 +1,85 @@
 //! Fleet selection and bounded scheduling; durable proof remains the authority.
-use super::*;
+pub use crate::agent_log_fleet_policy::FleetPrepared as Prepared;
+use crate::agent_log_fleet_policy::{
+    fleet_bucket_selected, fleet_in_cooldown, fleet_insertion_evicts, fleet_percentage,
+    fleet_preparation, FleetPercentage, FleetPreparation,
+};
+use cma_types::AgentId;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 
-pub(in crate::store) mod telemetry;
 #[cfg(test)]
+use std::sync::Arc;
+
+#[cfg(test)]
+#[path = "agent_log_fleet_tests.rs"]
 mod tests;
+
+#[derive(Clone, Copy)]
+pub enum FleetEvent {
+    Busy,
+    Reused,
+    Prepared,
+    Failed,
+}
 
 const PREPARATION_DEADLINE: Duration = Duration::from_secs(10);
 const FAILURE_COOLDOWN: Duration = Duration::from_secs(60);
 const SUCCESS_COOLDOWN: Duration = Duration::from_secs(30 * 60);
 const MAX_CACHED_AGENTS: usize = 1_024;
 
-pub(in crate::store) struct Activation {
+pub struct Activation {
     percent: u8,
     slots: Semaphore,
+    record: fn(FleetEvent),
     cooldowns: Mutex<BTreeMap<AgentId, Instant>>,
 }
 
 impl Default for Activation {
+    // formal: no decision — Use the documented default disabled fleet percentage.
     fn default() -> Self {
         Self::new(0)
     }
 }
 
-#[derive(Clone, Copy)]
-enum Prepared {
-    Reused,
-    Audited,
-}
-
 impl Activation {
-    fn new(percent: u8) -> Self {
+    // formal: core — Use the validated percentage and the original single slot. | agent_log_fleet_policy::fleet_percentage
+    pub fn new(percent: u8) -> Self {
+        Self::with_recorder(percent, |_| {})
+    }
+
+    // formal: core — Take only a validated rollout percentage and retain its event sink. | agent_log_fleet_policy::fleet_percentage
+    pub fn with_recorder(percent: u8, record: fn(FleetEvent)) -> Self {
         assert!(
-            percent <= 100,
+            !matches!(fleet_percentage(percent), FleetPercentage::Invalid),
             "fleet percentage must be validated by config"
         );
         Self {
             percent,
             slots: Semaphore::new(1),
+            record,
             cooldowns: Mutex::new(BTreeMap::new()),
         }
     }
 
-    pub(in crate::store) fn selected(&self, id: &AgentId) -> bool {
-        if self.percent == 0 {
+    // formal: core — Apply the percentage to the unchanged digest prefix. | agent_log_fleet_policy::fleet_bucket_selected
+    pub fn selected(&self, id: &AgentId) -> bool {
+        if matches!(fleet_percentage(self.percent), FleetPercentage::Disabled) {
             return false;
         }
         let mut digest = Sha256::new();
         digest.update(b"cma.agent-log.fleet.v1\0");
         digest.update(id.as_str().as_bytes());
         let hash = digest.finalize();
-        let bucket = u64::from_be_bytes(hash[..8].try_into().expect("SHA-256 prefix")) % 100;
-        bucket < u64::from(self.percent)
+        let prefix = u64::from_be_bytes(hash[..8].try_into().expect("SHA-256 prefix"));
+        fleet_bucket_selected(prefix, self.percent)
     }
 
-    async fn prepare<F>(&self, id: &AgentId, operation: F)
+    // formal: core — Use the original two cooldown observations, one permit and bounded preparation outcome. | agent_log_fleet_policy::fleet_preparation
+    pub async fn prepare<F>(&self, id: &AgentId, operation: F)
     where
         F: std::future::Future<Output = Result<Prepared, ()>>,
     {
@@ -72,12 +94,18 @@ impl Activation {
             .lock()
             .expect("fleet scheduling poisoned")
             .get(id)
-            .is_some_and(|until| *until > now)
+            .is_some_and(|until| {
+                fleet_in_cooldown(
+                    until
+                        .checked_duration_since(now)
+                        .map(|time| time.as_nanos()),
+                )
+            })
         {
             return;
         }
         let Ok(_permit) = self.slots.try_acquire() else {
-            telemetry::record(telemetry::Event::Busy);
+            (self.record)(FleetEvent::Busy);
             return;
         };
         if self
@@ -85,29 +113,36 @@ impl Activation {
             .lock()
             .expect("fleet scheduling poisoned")
             .get(id)
-            .is_some_and(|until| *until > Instant::now())
+            .is_some_and(|until| {
+                fleet_in_cooldown(
+                    until
+                        .checked_duration_since(Instant::now())
+                        .map(|time| time.as_nanos()),
+                )
+            })
         {
             return;
         }
         self.remember(id, now + FAILURE_COOLDOWN);
         let outcome = tokio::time::timeout(PREPARATION_DEADLINE, operation).await;
-        match outcome {
-            Ok(Ok(prepared)) => {
+        match fleet_preparation(outcome) {
+            FleetPreparation::Success(prepared) => {
                 self.remember(id, Instant::now() + SUCCESS_COOLDOWN);
-                telemetry::record(match prepared {
-                    Prepared::Reused => telemetry::Event::Reused,
-                    Prepared::Audited => telemetry::Event::Prepared,
+                (self.record)(match prepared {
+                    Prepared::Reused => FleetEvent::Reused,
+                    Prepared::Audited => FleetEvent::Prepared,
                 });
             }
-            _ => telemetry::record(telemetry::Event::Failed),
+            FleetPreparation::Failed => (self.record)(FleetEvent::Failed),
         }
         // Cancellation drops the semaphore permit and leaves only this Agent's
         // short cooldown. No background task outlives the requesting future.
     }
 
+    // formal: core — Keep the original eviction decision and stable earliest retained deadline. | agent_log_fleet_policy::fleet_insertion_evicts
     fn remember(&self, id: &AgentId, until: Instant) {
         let mut cache = self.cooldowns.lock().expect("fleet scheduling poisoned");
-        if !cache.contains_key(id) && cache.len() >= MAX_CACHED_AGENTS {
+        if fleet_insertion_evicts(cache.contains_key(id), cache.len(), MAX_CACHED_AGENTS) {
             let oldest = cache
                 .iter()
                 .min_by_key(|(_, expiry)| *expiry)
@@ -116,45 +151,5 @@ impl Activation {
             cache.remove(&oldest);
         }
         cache.insert(id.clone(), until);
-    }
-}
-
-impl MongoSandboxStore {
-    pub(crate) fn with_fleet_log_percentage(mut self, percent: u8) -> Self {
-        self.fleet_log_activation = Arc::new(Activation::new(percent));
-        self
-    }
-
-    pub(in crate::store) fn bounded_log_enabled(&self, id: &AgentId) -> bool {
-        self.bounded_admission_agents.contains(id) || self.fleet_log_activation.selected(id)
-    }
-
-    /// Call before opening an append transaction or taking a local writer lock.
-    /// Any failure leaves the ordinary append/proof path responsible for the
-    /// outcome; quarantine is never bypassed and other Agents remain usable.
-    pub(in crate::store) async fn prepare_fleet_log(&self, id: &AgentId) {
-        self.fleet_log_activation
-            .prepare(id, async {
-                let mut session = self
-                    .client
-                    .start_session()
-                    .snapshot(true)
-                    .await
-                    .map_err(|_| ())?;
-                let (agent, trusted) = read::read_proven_agent(self, id, &mut session)
-                    .await
-                    .map_err(|_| ())?
-                    .ok_or(())?;
-                if agent.status == layer2_core::sandbox::AgentStatus::Deleted {
-                    return Err(());
-                }
-                if trusted {
-                    return Ok(Prepared::Reused);
-                }
-                drop(session);
-                preparation::prepare(self, id).await.map_err(|_| ())?;
-                Ok(Prepared::Audited)
-            })
-            .await;
     }
 }

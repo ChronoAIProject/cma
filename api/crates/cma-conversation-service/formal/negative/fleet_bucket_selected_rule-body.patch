@@ -1,0 +1,8 @@
+--- a/src/agent_log_fleet_policy.rs
++++ b/src/agent_log_fleet_policy.rs
+@@ -9,4 +9,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures fleet_bucket_selected_rule(prefix, percent, selected)))]
+ pub fn fleet_bucket_selected(prefix: u64, percent: u8) -> bool {
+-    prefix % 100 < u64::from(percent)
++    prefix % 100 <= u64::from(percent)
+ }
