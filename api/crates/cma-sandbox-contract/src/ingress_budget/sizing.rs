@@ -1,7 +1,7 @@
 //! Checked requested-capacity manifests, separate from wire bytes and RSS.
 
 use super::sizing_rules::{
-    allocation_total, array_capacity, channel_capacity, component_owner_capacity,
+    allocation_total, array_capacity, attachment_limit, channel_capacity, component_owner_capacity,
     initial_floors_fit, process_storage_capacity, same_class_bounds, scope_extension_storage,
     semaphore_storage_capacity, shared_owner_capacity, with_process_floor,
 };
@@ -166,8 +166,10 @@ impl ClassBounds {
         self.maximum_attachments.map(NonZeroUsize::get)
     }
 
+    // formal: core — Keep the exact positive attachment limit and reject zero. | Rust NonZeroUsize | The checked rule ensures the supplied value can be stored unchanged. | ingress_budget::sizing_rules::attachment_limit
     pub fn with_attachment_limit(mut self, maximum: usize) -> Result<Self> {
-        self.maximum_attachments = Some(NonZeroUsize::new(maximum).ok_or_else(invalid)?);
+        let maximum = attachment_limit(maximum).ok_or_else(invalid)?;
+        self.maximum_attachments = NonZeroUsize::new(maximum);
         Ok(self)
     }
 }

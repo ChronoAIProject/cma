@@ -166,4 +166,13 @@ pub open spec fn shared_owner_capacity_rule(payload: usize, reservation: usize, 
     total as int == payload as int + reservation as int
 }
 
+
+pub open spec fn attachment_limit_rule(requested: usize, limit: Option<usize>) -> bool {
+    if requested == 0 {
+        limit is None
+    } else {
+        limit matches Some(retained) && retained == requested
+    }
+}
+
 }

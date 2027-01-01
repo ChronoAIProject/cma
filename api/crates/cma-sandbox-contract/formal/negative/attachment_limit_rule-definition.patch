@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/sizing_rules_spec.rs
++++ b/src/ingress_budget/sizing_rules_spec.rs
+@@ -173,3 +173,3 @@
+     } else {
+-        limit matches Some(retained) && retained == requested
++        limit is Some
+     }

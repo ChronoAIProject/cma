@@ -298,3 +298,22 @@ fn shared_owner_charge_includes_both_arcs() {
     assert_eq!(shared_owner_capacity(71, 53), 124);
     assert_eq!(shared_owner_capacity(usize::MAX - 3, 3), usize::MAX);
 }
+
+#[test]
+fn attachment_limit_refuses_zero_and_preserves_the_supplied_maximum() {
+    use cma_sandbox_contract::{
+        error::AdapterError,
+        ingress_budget::{AllocationPlan, ClassBounds, IngressBudget},
+    };
+
+    let root = IngressBudget::new(8192);
+    let floor = AllocationPlan::checked("floor", &[64]).unwrap();
+    let bounds = ClassBounds::new(root.capacity_bytes(), floor, floor).unwrap();
+    assert!(matches!(bounds.with_attachment_limit(0), Err(AdapterError::Rejected(_))));
+    assert_eq!(bounds.maximum_attachments(), None);
+    let limited = bounds.with_attachment_limit(usize::MAX).unwrap();
+    assert_eq!(limited.maximum_attachments(), Some(usize::MAX));
+    assert_eq!(limited.metadata_bytes(), bounds.metadata_bytes());
+    assert_eq!(limited.data_bytes(), bounds.data_bytes());
+    assert_eq!(limited.with_attachment_limit(1).unwrap().maximum_attachments(), Some(1));
+}

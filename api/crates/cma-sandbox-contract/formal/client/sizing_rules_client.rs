@@ -1,5 +1,5 @@
 use cma_sandbox_contract::ingress_budget::sizing_rules::{
-    allocation_size_suffix, allocation_total, array_capacity, available_capacity, channel_capacity, channel_capacity_rule,
+    allocation_size_suffix, allocation_total, array_capacity, attachment_limit, available_capacity, channel_capacity, channel_capacity_rule,
     class_pool_capacity, component_owner_capacity, data_capacity, initial_floors_fit, permit_count, process_storage_capacity, same_class_bounds, scope_extension_storage, semaphore_storage_capacity,
     shared_owner_capacity, split_fits, with_process_floor,
 };
@@ -162,6 +162,16 @@ pub fn check_shared_owner_capacity() {
     assert(total == 124); // checks shared_owner_capacity_rule with sizing_rules_client::check_shared_owner_capacity in sizing_rules::shared_owner_charge_includes_both_arcs
     let limit = shared_owner_capacity(usize::MAX - 3, 3);
     assert(limit == usize::MAX);
+}
+
+
+pub fn check_attachment_limit() {
+    let retained = attachment_limit(17);
+    assert(retained == Some(17)); // checks attachment_limit_rule with sizing_rules_client::check_attachment_limit in sizing_rules::attachment_limit_refuses_zero_and_preserves_the_supplied_maximum
+    let empty = attachment_limit(0);
+    assert(empty is None);
+    let max = attachment_limit(usize::MAX);
+    assert(max == Some(usize::MAX));
 }
 
 }

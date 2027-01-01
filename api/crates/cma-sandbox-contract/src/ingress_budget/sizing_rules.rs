@@ -229,3 +229,13 @@ pub fn component_owner_capacity(payload: usize, reservation: usize) -> Option<us
 pub fn shared_owner_capacity(payload: usize, reservation: usize) -> usize {
     payload + reservation
 }
+
+// Rule — Refuse an empty attachment limit and retain the exact positive limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(limit => ensures attachment_limit_rule(requested, limit)))]
+pub fn attachment_limit(requested: usize) -> Option<usize> {
+    if requested == 0 {
+        None
+    } else {
+        Some(requested)
+    }
+}
