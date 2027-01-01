@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_order_policy_spec.rs
++++ b/src/hosted/attachment_order_policy_spec.rs
+@@ -73,3 +73,3 @@
+ pub open spec fn attachment_proof_needed_rule(selected: Option<AttachmentDomain>, domain: AttachmentDomain, cached: bool, link: Option<Option<AttachmentDomain>>, result: bool) -> bool {
+-    result <==> (selected is Some && selected != Some(domain)) || (selected is None && cached) || (link is Some && link != Some(Some(domain)))
++    result <==> (selected is Some && selected != Some(domain)) || (link is Some && link != Some(Some(domain)))
+ }

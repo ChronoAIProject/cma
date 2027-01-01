@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_order_policy_spec.rs
++++ b/src/hosted/attachment_order_policy_spec.rs
+@@ -81,3 +81,3 @@
+ pub open spec fn attachment_forgotten_rule(agent: u64, sandbox: u64, result: bool) -> bool {
+-    result <==> agent != 0 || sandbox != 0
++    result <==> agent != 0
+ }

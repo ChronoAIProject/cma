@@ -233,3 +233,7 @@ pub use agent_sandbox::pool::discovery_policy;
 
 pub use agent_sandbox::{funding, funding_policy};
 pub use agent_sandbox::{sandbox_model, sandbox_model_policy};
+
+pub use hosted::attachment_order_policy as hosted_attachment_order_policy;
+
+pub use hosted::provider_attachment_order as hosted_attachment_order;

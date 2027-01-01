@@ -282,7 +282,8 @@ impl ProviderHostedControlTransport {
     }
 }
 
-pub(super) const ATTACHMENT_OPERATION_HISTORY: usize = 128;
+#[cfg(test)]
+pub(super) use cma_sandbox_adapter::hosted_attachment_order_policy::ATTACHMENT_OPERATION_HISTORY;
 
 impl TransportState {
     pub(super) fn invalidate_attachment(

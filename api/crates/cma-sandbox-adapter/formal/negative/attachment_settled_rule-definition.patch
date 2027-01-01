@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_order_policy_spec.rs
++++ b/src/hosted/attachment_order_policy_spec.rs
+@@ -65,3 +65,3 @@
+     result <==> exists |i: int| 0 <= i < rows.len() && (#[trigger] rows[i]).boot@ == boot@ && rows[i].operation@ == operation@
+-        && !order_before(rows[i].latest,(rows[i].origin,rows[i].sequence))
++
+ }

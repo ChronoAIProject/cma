@@ -96,18 +96,12 @@ struct BoundRuntime {
     store: Option<Arc<dyn CheckpointArchiveStore>>,
 }
 
-struct AttachmentReceipt {
-    identity: super::HostedAttachmentIdentity,
-    stream: Arc<std::sync::OnceLock<uuid::Uuid>>,
-}
-
 #[path = "provider_link_registration.rs"]
 mod link_registration;
 use link_registration::VerifiedAttachment;
 
-#[path = "provider_attachment_order.rs"]
-mod attachment_order;
-use attachment_order::{AttachmentDomain, AttachmentOperation, AttachmentOrder, LinkAuthority};
+use cma_sandbox_adapter::hosted_attachment_order as attachment_order;
+use attachment_order::{AttachmentDomain, AttachmentOperation, AttachmentOrder, AttachmentReceipt, LinkAuthority};
 
 #[derive(Clone)]
 struct ActiveLink {
@@ -417,3 +411,20 @@ mod stale_turn;
 #[cfg(any(test, feature = "test-support"))]
 #[path = "provider_transport_test_support.rs"]
 mod test_support;
+
+impl TransportState {
+    // formal: blocked — Apply the verified attachment-proof route to the original receipt and link observations. | Rust BTreeMap lookup | Pass the selected domain, cached receipt and exact live link authority to attachment_proof_needed. | hosted::provider_transport::tests::attachment_order::registration::stop_requires_the_agent_fence_domain_to_close_a_proved_link
+    pub(super) fn needs_attachment_proof(
+        &self,
+        key: &(crate::RuntimeHandle, crate::AgentSlot),
+        domain: AttachmentDomain,
+    ) -> bool {
+        let selected = self.attachment_order.get(key).and_then(|order| order.selected_domain);
+        cma_sandbox_adapter::hosted_attachment_order_policy::attachment_proof_needed(
+            selected,
+            domain,
+            self.attachment_receipts.contains_key(key),
+            self.links.get(key).map(|link| link.authority.and_then(|authority| authority.receipt_domain)),
+        )
+    }
+}

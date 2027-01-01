@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_order_policy.rs
++++ b/src/hosted/attachment_order_policy.rs
+@@ -230,3 +230,3 @@
+ pub fn attachment_invalidation_cleared(invalidated_link: Option<u64>) -> bool {
+-    invalidated_link.is_some()
++    invalidated_link.is_none()
+ }

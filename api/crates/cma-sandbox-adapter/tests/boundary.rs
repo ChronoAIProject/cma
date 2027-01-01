@@ -1136,3 +1136,6 @@ mod native_funding;
 
 #[path = "boundary/native_sandbox_model.rs"]
 mod native_sandbox_model;
+
+#[path = "boundary/attachment_order.rs"]
+mod attachment_order;

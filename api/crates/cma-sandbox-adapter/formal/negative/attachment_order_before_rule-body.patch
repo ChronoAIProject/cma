@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_order_policy.rs
++++ b/src/hosted/attachment_order_policy.rs
+@@ -82,3 +82,3 @@
+ pub fn attachment_order_before(left: (u64, u64), right: (u64, u64)) -> bool {
+-    left.0 < right.0 || (left.0 == right.0 && left.1 < right.1)
++    left.0 < right.0 || (left.0 == right.0 && left.1 <= right.1)
+ }

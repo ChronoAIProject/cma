@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_order_policy_spec.rs
++++ b/src/hosted/attachment_order_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn other_attachment_domain_rule(domain: AttachmentDomain, result: AttachmentDomain) -> bool {
+-    (domain is Agent && result is Sandbox) || (domain is Sandbox && result is Agent)
++    (domain is Agent && result is Agent) || (domain is Sandbox && result is Agent)
+ }

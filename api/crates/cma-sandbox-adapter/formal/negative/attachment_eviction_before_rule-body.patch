@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_order_policy.rs
++++ b/src/hosted/attachment_order_policy.rs
+@@ -92,3 +92,3 @@
+     if (left.domain != domain) != (right.domain != domain) {
+-        left.domain == domain
++        right.domain == domain
+     } else {

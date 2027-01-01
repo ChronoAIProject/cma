@@ -124,3 +124,7 @@ pub mod native_http_lane;
 #[path = "native_http_pool/telemetry.rs"]
 pub mod native_http_telemetry;
 pub mod native_http_telemetry_policy;
+
+pub mod attachment_order_policy;
+
+pub mod provider_attachment_order;

@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_order_policy_spec.rs
++++ b/src/hosted/attachment_order_policy_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn attachment_eviction_before_rule(left: EvictionObservation, right: EvictionObservation, domain: AttachmentDomain, result: bool) -> bool {
+-    result <==> eviction_before(left,right,domain)
++    result <==> eviction_before(right,left,domain)
+ }
