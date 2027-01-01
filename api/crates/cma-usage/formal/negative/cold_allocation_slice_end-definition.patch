@@ -1,0 +1,5 @@
+--- a/src/cold_allocation_rules_spec.rs
++++ b/src/cold_allocation_rules_spec.rs
+@@ -18,1 +18,1 @@
+-    &&& (end == through || end as int == midnight)
++    &&& (end <= through)

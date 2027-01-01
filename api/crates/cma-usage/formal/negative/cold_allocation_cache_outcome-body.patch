@@ -1,0 +1,5 @@
+--- a/src/cold_allocation_rules.rs
++++ b/src/cold_allocation_rules.rs
+@@ -114,1 +114,1 @@
+-    } else if states.checked_mul(days) == Some(cached) {
++    } else if states == cached {

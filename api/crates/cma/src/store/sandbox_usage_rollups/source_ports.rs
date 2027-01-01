@@ -10,7 +10,7 @@ pub(crate) use cma_usage::allocation_rollup_source::AllocationDelta;
 
 impl ReportingStore {
     // formal: no decision — Borrow the same persistence, collection, schema and error renderer.
-    fn allocation_ledger_source(&self) -> AllocationLedgerSource<'_> {
+    pub(super) fn allocation_ledger_source(&self) -> AllocationLedgerSource<'_> {
         AllocationLedgerSource {
             store: self,
             collection_name: EVENTS,
@@ -53,20 +53,6 @@ impl ReportingStore {
     ) -> Result<BTreeMap<String, Vec<UsageEvent>>> {
         self.allocation_ledger_source()
             .allocation_events_after(session, deltas, range)
-            .await
-    }
-
-    // formal: blocked — Keep the original MongoDB session and start the application timer when Usage allocation_read_admission reaches a cold read. | allocation_cold_range_native_snapshot_and_late_corruption_are_not_declines
-    pub(super) async fn allocation_range_events(
-        &self,
-        session: &mut ClientSession,
-        ids: &[&str],
-        range: Range,
-    ) -> Result<Option<BTreeMap<String, Vec<UsageEvent>>>> {
-        self.allocation_ledger_source()
-            .allocation_range_events(session, ids, range, || {
-                self.time_read("allocation_cold_range_raw")
-            })
             .await
     }
 }

@@ -1,0 +1,5 @@
+--- a/src/cold_allocation_rules_spec.rs
++++ b/src/cold_allocation_rules_spec.rs
+@@ -36,1 +36,1 @@
+-    day as int == (timestamp as int / 86_400) * 86_400
++    0 <= day as int <= timestamp as int

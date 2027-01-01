@@ -1,6 +1,7 @@
 use super::*;
-use layer2_core::sandbox_usage::{Allocation, UsageEventKind, UsageTotals};
-use layer2_core::{SandboxId, SubjectId};
+use crate::cold_allocation_rules::{DAY, MAX_EXPECTATIONS, MAX_PREPARED_BYTES};
+use crate::sandbox_usage::{Allocation, UsageEventKind, UsageTotals};
+use cma_types::{SandboxId, SubjectId};
 
 fn state() -> SandboxUsage {
     SandboxUsage {
@@ -57,7 +58,7 @@ fn allocation_cold_range_preserves_daily_values_at_arbitrary_edges_and_corrupt_h
             from: DAY + 123,
             to: (days + 1) * DAY + 123,
         };
-        let slices = slices(range);
+        let slices = cold_allocation_slices(range);
         for defect in 0..6 {
             let mut history = events(&state);
             match defect {
@@ -121,7 +122,7 @@ fn allocation_cold_range_foreign_event_cannot_contaminate_nonoverlapping_days() 
         &mut OutputBudget::default(),
         std::slice::from_ref(&state),
         &BTreeMap::from([(state.sandbox_id.to_string(), history)]),
-        &slices(Range {
+        &cold_allocation_slices(Range {
             from: DAY,
             to: 4 * DAY
         }),
@@ -178,7 +179,7 @@ fn allocation_cold_range_splits_at_utc_days_without_rounding_edges() {
         from: DAY + 123,
         to: 31 * DAY + 123,
     };
-    let slices = slices(range);
+    let slices = cold_allocation_slices(range);
     assert_eq!(slices.len(), 31);
     assert_eq!(slices[0].from, range.from);
     assert_eq!(slices.last().unwrap().to, range.to);

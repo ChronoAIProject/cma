@@ -2,12 +2,13 @@
 use super::usage_reports::{
     allocation_operation, unavailable, ReportingStore, ALLOCATION_DB_DEADLINE,
 };
-use cma_usage::usage_rollups::{cache_update, match_cached_rollup};
+use cma_usage::usage_rollups::cache_update;
 use layer2_core::{
-    sandbox_metrics::{allocation, MetricsError, Range, Result},
+    sandbox_metrics::{allocation, Range, Result},
     sandbox_usage::SandboxUsage,
 };
 use mongodb::bson::doc;
+#[path = "cold_range_ports.rs"]
 mod cold_range;
 #[path = "source_ports.rs"]
 mod source;

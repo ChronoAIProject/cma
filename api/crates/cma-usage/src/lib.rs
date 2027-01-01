@@ -72,6 +72,7 @@ pub mod budget_evaluation_rules;
 pub mod budget_transition_rules;
 pub mod capacity_bounds;
 pub mod cold_allocation_clock;
+pub mod cold_allocation_rules;
 #[cfg(feature = "reporting")]
 pub mod cold_allocation_telemetry;
 pub mod completeness_backfill_rules;
@@ -137,6 +138,7 @@ use cma_types::{SandboxId, SubjectId};
 #[cfg(feature = "reporting")]
 mod store {
     pub mod allocation_buckets;
+    pub mod allocation_cold_range;
     pub mod allocation_rollup_source;
     pub mod completeness_outcome;
     pub mod measured_delivery;
@@ -210,7 +212,7 @@ pub mod nyxid_wire;
 #[cfg(feature = "reporting")]
 pub mod raw_allocation_event;
 #[cfg(feature = "reporting")]
-pub use store::allocation_rollup_source;
+pub use store::{allocation_cold_range, allocation_rollup_source};
 #[cfg(feature = "reporting")]
 pub mod metric_bindings;
 #[cfg(feature = "reporting")]

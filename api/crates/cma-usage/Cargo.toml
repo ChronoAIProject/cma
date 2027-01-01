@@ -5388,3 +5388,40 @@ items = [
     "allocation_rollup_source::AllocationLedgerSource::schema_version",
     "allocation_rollup_source::AllocationLedgerSource::store",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Prepare cold allocation ranges and retain their exact cached daily projections."
+items = [
+    "allocation_cold_range",
+    "allocation_cold_range::Prepared",
+    "allocation_rollup_source::AllocationLedgerSource::cold_allocation_range",
+    "cold_allocation_rules",
+    "cold_allocation_rules::ColdAllocationAdmission",
+    "cold_allocation_rules::ColdAllocationAdmission::Busy",
+    "cold_allocation_rules::ColdAllocationAdmission::Decline",
+    "cold_allocation_rules::ColdAllocationAdmission::Prepare",
+    "cold_allocation_rules::ColdAllocationCacheOutcome",
+    "cold_allocation_rules::ColdAllocationCacheOutcome::Prepared",
+    "cold_allocation_rules::ColdAllocationCacheOutcome::Repaired",
+    "cold_allocation_rules::ColdAllocationCacheOutcome::Reused",
+    "cold_allocation_rules::ColdAllocationCacheWrite",
+    "cold_allocation_rules::ColdAllocationCacheWrite::Keep",
+    "cold_allocation_rules::ColdAllocationCacheWrite::Missing",
+    "cold_allocation_rules::ColdAllocationCacheWrite::Publish",
+    "cold_allocation_rules::ColdAllocationOutput",
+    "cold_allocation_rules::ColdAllocationOutput::Bytes",
+    "cold_allocation_rules::ColdAllocationOutput::Expectations",
+    "cold_allocation_rules::DAY",
+    "cold_allocation_rules::MAX_EXPECTATIONS",
+    "cold_allocation_rules::MAX_PREPARED_BYTES",
+    "cold_allocation_rules::cold_allocation_admission",
+    "cold_allocation_rules::cold_allocation_cache_outcome",
+    "cold_allocation_rules::cold_allocation_cache_write",
+    "cold_allocation_rules::cold_allocation_day",
+    "cold_allocation_rules::cold_allocation_event",
+    "cold_allocation_rules::cold_allocation_group_missing",
+    "cold_allocation_rules::cold_allocation_output",
+    "cold_allocation_rules::cold_allocation_slice_end",
+    "cold_allocation_rules::cold_allocation_slices",
+]

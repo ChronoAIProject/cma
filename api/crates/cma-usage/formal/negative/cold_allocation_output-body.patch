@@ -1,0 +1,5 @@
+--- a/src/cold_allocation_rules.rs
++++ b/src/cold_allocation_rules.rs
+@@ -98,1 +98,1 @@
+-    (next, next <= cap)
++    (next, next < cap)

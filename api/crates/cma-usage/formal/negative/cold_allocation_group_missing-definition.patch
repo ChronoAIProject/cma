@@ -1,0 +1,5 @@
+--- a/src/cold_allocation_rules_spec.rs
++++ b/src/cold_allocation_rules_spec.rs
+@@ -63,1 +63,1 @@
+-    missing == (exists|index: int| 0 <= index < cached.len() && !(#[trigger] cached[index]))
++    missing ==> (exists|index: int| 0 <= index < cached.len() && !(#[trigger] cached[index]))
