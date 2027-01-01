@@ -1,7 +1,7 @@
 use super::*;
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
-    Mutex,
+    Arc, Mutex,
 };
 
 pub(crate) struct TestAuthority {

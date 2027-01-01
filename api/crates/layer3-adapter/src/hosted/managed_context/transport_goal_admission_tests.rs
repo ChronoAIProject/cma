@@ -1,3 +1,4 @@
+use crate::hosted::RuntimeRecoveryCommand;
 use super::*;
 use crate::allocation_probe::{deallocation, AllocationProbe};
 use crate::hosted::managed_context::receipt_admission::tests as status_fixture;

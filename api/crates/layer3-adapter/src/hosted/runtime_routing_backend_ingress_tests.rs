@@ -245,13 +245,13 @@ fn b6_ingress_router_recovery_keeps_output_ownership_and_legacy_route() {
     for default in [false, true] {
         router.allocate_agent_sandbox = default;
         let input = command(&policy);
-        let address = input.input.as_ptr();
+        let address = input.fixture_input().as_ptr();
         let legacy = router
             .run_recovery_command(handle, &input)
             .now_or_never()
             .unwrap()
             .unwrap();
-        assert_eq!(legacy, input.input);
+        assert_eq!(legacy, input.fixture_input());
         let before = root.reserved_work_bytes();
         let operation = router
             .run_recovery_command_admitted(handle, input, &policy)
@@ -345,7 +345,7 @@ fn b6_ingress_router_result_remains_charged_through_physical_deallocation() {
     let (source, pause) = probe.pause_deallocation_containing(
         1024,
         || command(attachment.policy()),
-        |source| source.input.as_ptr() as usize,
+        |source| source.fixture_input().as_ptr() as usize,
     );
     let output = router
         .run_recovery_command_admitted(handle, source, attachment.policy())
