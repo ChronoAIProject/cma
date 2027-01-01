@@ -5,6 +5,9 @@
 //! application. It supplies the existing [`ReceiverConfirmationPort`] and hands
 //! in the view of its record and its Store reads as functions on that port.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 use std::time::Duration;
 
 use cma_sandbox_domain::placement::WorkScope;

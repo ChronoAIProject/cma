@@ -54,6 +54,9 @@ pub mod store;
 pub mod store_renewal_rules;
 mod validity;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 use cma_types::AgentId;
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
