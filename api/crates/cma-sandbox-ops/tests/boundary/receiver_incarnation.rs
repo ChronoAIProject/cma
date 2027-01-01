@@ -750,14 +750,16 @@ async fn receiver_grant_driver_checks_the_committed_custody() {
         .await;
         assert_eq!(result, Ok(authorized.then_some(37)));
         assert_eq!(&claim, committed);
-        let expected_ms = if expected_calls.contains(&"clock") {
-            51
+        let expected_clock = if expected_calls.contains(&"clock") {
+            Some((51, start))
         } else if held {
-            417
+            Some((417, start))
+        } else if renew {
+            None
         } else {
-            0
+            Some((0, start))
         };
-        assert_eq!(clock, Some((expected_ms, start)));
+        assert_eq!(clock, expected_clock);
         assert_eq!(calls.into_inner(), expected_calls);
         assert!(placements.into_inner().is_empty());
     }

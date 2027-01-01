@@ -359,6 +359,7 @@ where
         ReceiverRefreshProgress::KeepClock => {}
         ReceiverRefreshProgress::ResampleClock => *clock = None,
         ReceiverRefreshProgress::Readback => {
+            *clock = None;
             let Some((persisted, now, sampled_at)) =
                 read_refreshed_grant(claim, async { readback(claim.clone()).await }, confirm)
                     .await?
