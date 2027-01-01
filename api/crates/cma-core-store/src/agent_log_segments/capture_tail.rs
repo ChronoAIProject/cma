@@ -30,8 +30,8 @@ pub struct ActiveTail {
     pub leaves: Binary,
 }
 
-// formal: core — Read the original bounded active segment on the caller's session and budget. | MongoDB driver | Ask for one row above the limit and certify the returned tail. | agent_log_segments::capture_tail::rules::preview_count
 #[allow(clippy::too_many_arguments)]
+// formal: core — Read the original bounded active segment on the caller's session and budget. | MongoDB driver | Ask for one row above the limit and certify the returned tail. | agent_log_segments::capture_tail::rules::preview_count
 pub async fn scan<P: ReadPort>(
     database: &Database,
     source_rows: &Collection<Document>,
@@ -198,8 +198,8 @@ impl<P: ReadPort> CaptureTailRows for MongoCaptureTail<'_, P> {
     }
 }
 
-// formal: core — Verify the original latest point using the same snapshot and preview reader. | MongoDB driver | Supply the original handles, position and leaves to the latest-row check. | agent_log_segments::capture_tail::rules::latest_anchor
 #[allow(clippy::too_many_arguments)]
+// formal: core — Verify the original latest point using the same snapshot and preview reader. | MongoDB driver | Supply the original handles, position and leaves to the latest-row check. | agent_log_segments::capture_tail::rules::latest_anchor
 pub async fn latest<P: ReadPort>(
     database: &Database,
     source_rows: &Collection<Document>,

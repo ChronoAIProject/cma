@@ -52,8 +52,8 @@ impl CoreStore {
         commands.client().database(&commands.namespace().db)
     }
 
-    // formal: blocked — Read the cohort on one snapshot session between both observed identities. | MongoDB driver | Decided by task_audit::cohort_rules::audit_snapshot_recheck and task_audit::cohort_rules::audit_snapshot_abort. | task_audit::an_audit_rechecks_its_index_and_ends_its_snapshot
     #[doc(hidden)]
+    // formal: blocked — Read the cohort on one snapshot session between both observed identities. | MongoDB driver | Decided by task_audit::cohort_rules::audit_snapshot_recheck and task_audit::cohort_rules::audit_snapshot_abort. | task_audit::an_audit_rechecks_its_index_and_ends_its_snapshot
     pub async fn observe_audit_snapshot(
         &self,
         port: &impl AuditSnapshotPort,
