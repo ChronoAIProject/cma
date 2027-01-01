@@ -59,6 +59,7 @@ mod suggestion_worker;
 pub(crate) use cma_sandbox_ops::suggestions;
 mod title_worker;
 pub(crate) use cma_sandbox_ops::titles;
+#[path = "turn_timeout_ports.rs"]
 pub(crate) mod turn_timeout_worker;
 pub(crate) mod unpublished_recovery {
     pub(crate) use cma_sandbox_ops::unpublished_recovery::UnpublishedRuntimeRecovery;

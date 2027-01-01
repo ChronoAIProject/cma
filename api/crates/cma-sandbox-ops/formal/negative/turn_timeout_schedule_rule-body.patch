@@ -1,0 +1,5 @@
+--- a/src/worker/turn_timeout_rules.rs
++++ b/src/worker/turn_timeout_rules.rs
+@@ -66,1 +66,1 @@
+-    let interval_secs = 2;
++    let interval_secs = 3;

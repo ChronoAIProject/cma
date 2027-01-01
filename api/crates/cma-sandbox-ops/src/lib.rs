@@ -270,6 +270,7 @@ pub mod worker {
     pub mod retry;
     pub mod retry_rules;
     pub mod scoped_scheduling;
+    pub mod turn_timeout_dispatch;
     pub mod turn_timeout_rules;
     pub mod turn_timeout_sweep;
 }

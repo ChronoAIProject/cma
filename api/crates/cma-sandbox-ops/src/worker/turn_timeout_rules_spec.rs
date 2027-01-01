@@ -39,4 +39,16 @@ pub open spec fn turn_timeout_attempt_outcome_rule(
         }
     }
 }
+
+pub open spec fn turn_timeout_schedule_rule(schedule: TurnTimeoutSchedule) -> bool {
+    &&& schedule.interval_secs == 2
+    &&& schedule.sweep_budget_secs == 5
+    &&& schedule.activity_wait_secs as int == schedule.interval_secs + schedule.sweep_budget_secs
+}
+
+pub open spec fn turn_timeout_scan_unavailable_rule<Error>(
+    observed: Result<Option<bool>, Error>, unavailable: bool,
+) -> bool {
+    unavailable <==> observed is Err
+}
 }

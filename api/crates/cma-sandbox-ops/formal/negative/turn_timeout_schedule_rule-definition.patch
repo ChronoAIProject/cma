@@ -1,0 +1,6 @@
+--- a/src/worker/turn_timeout_rules_spec.rs
++++ b/src/worker/turn_timeout_rules_spec.rs
+@@ -43,3 +43,2 @@
+ pub open spec fn turn_timeout_schedule_rule(schedule: TurnTimeoutSchedule) -> bool {
+-    &&& schedule.interval_secs == 2
+     &&& schedule.sweep_budget_secs == 5

@@ -1,6 +1,6 @@
 use cma_sandbox_ops::reconciliation_direct_attempt_rules::DirectStoreFailure;
 use cma_sandbox_ops::worker::turn_timeout_rules::{
-    turn_timeout_attempt_outcome, turn_timeout_candidate, turn_timeout_overdue_ms, turn_timeout_page_complete,
+    turn_timeout_attempt_outcome, turn_timeout_candidate, turn_timeout_overdue_ms, turn_timeout_page_complete, turn_timeout_scan_unavailable, turn_timeout_schedule,
 };
 
 verus! {
@@ -51,5 +51,17 @@ pub fn check_turn_timeout_attempt_outcome_rule(completed: Option<Result<(), Dire
         && unavailable.unwrap()@ == "terminal_unconfirmed"@
         && success.is_none();
     assert(exact && concrete); // checks turn_timeout_attempt_outcome_rule with check_turn_timeout_attempt_outcome_rule in turn_timeout::turn_timeout_attempt_outcome_rule
+}
+
+pub fn check_turn_timeout_schedule_rule() {
+    let schedule = turn_timeout_schedule();
+    assert(schedule.interval_secs == 2 && schedule.sweep_budget_secs == 5 && schedule.activity_wait_secs == 7); // checks turn_timeout_schedule_rule with check_turn_timeout_schedule_rule in turn_timeout::dispatch_runs_immediately_and_ticks_until_shutdown
+}
+
+pub fn check_turn_timeout_scan_unavailable_rule() {
+    let refused = turn_timeout_scan_unavailable(Err(17u64));
+    let yielded = turn_timeout_scan_unavailable(Ok::<_, u64>(Some(false)));
+    let deferred = turn_timeout_scan_unavailable(Ok::<_, u64>(None));
+    assert(refused && !yielded && !deferred); // checks turn_timeout_scan_unavailable_rule with check_turn_timeout_scan_unavailable_rule in turn_timeout::scan_refusal_uses_the_original_result
 }
 }

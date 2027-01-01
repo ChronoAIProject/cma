@@ -1,91 +1,35 @@
-//! Bind retained turn timeout scheduling to the application worker and indexed Store.
-use std::{sync::Arc, time::Duration};
+//! Drive the original turn timeout tick through the application-owned budget.
 
-use cma_sandbox_ops::worker::turn_timeout_sweep::TurnTimeoutSweep;
-use layer2_core::{agent_ownership::OwnershipCoordinator, sandbox::store::SandboxStoreError};
-use tokio::{sync::watch, task::JoinHandle, time::MissedTickBehavior};
+use std::{future::Future, time::Duration};
 
-use crate::{
-    background::{self, BackgroundWork},
-    store::{turn_timeouts::discovery, MongoSandboxStore},
-    worker_supervision::{self, Activity},
-};
+use futures_util::future::BoxFuture;
+use tokio::{sync::watch, time::MissedTickBehavior};
 
-const NAME: &str = "agent_turn_timeout";
-const INTERVAL: Duration = Duration::from_secs(2);
-const SWEEP_BUDGET: Duration = Duration::from_secs(5);
+use super::turn_timeout_rules::{turn_timeout_scan_unavailable, turn_timeout_schedule};
 
-pub(super) struct Worker {
-    store: Arc<MongoSandboxStore>,
-    ownership: Option<Arc<OwnershipCoordinator>>,
-    sweep: TurnTimeoutSweep,
-    work: BackgroundWork,
-}
-
-impl Worker {
-    // formal: blocked — Build the existing application BackgroundWork registration. | BackgroundWork | turn_policy_terminal_is_atomic_and_replays_after_restart
-    pub(super) fn new(
-        store: Arc<MongoSandboxStore>,
-        ownership: Option<Arc<OwnershipCoordinator>>,
-    ) -> Self {
-        Self {
-            store,
-            ownership,
-            sweep: TurnTimeoutSweep::default(),
-            work: BackgroundWork::new(background::shared(), NAME, SWEEP_BUDGET, INTERVAL),
+// formal: blocked — Wait on the existing shutdown and Tokio ticker, then run one scoped scan. | tokio::time::interval and watch::Receiver | turn_timeout_schedule | turn_timeout::dispatch_runs_immediately_and_ticks_until_shutdown
+pub async fn run_ticks<State>(
+    state: &mut State,
+    mut shutdown: watch::Receiver<bool>,
+    waiting: impl Fn(Duration),
+    scan: impl for<'a> Fn(&'a mut State) -> BoxFuture<'a, ()>,
+) {
+    let schedule = turn_timeout_schedule();
+    let mut ticker = tokio::time::interval(Duration::from_secs(schedule.interval_secs));
+    ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    loop {
+        waiting(Duration::from_secs(schedule.activity_wait_secs));
+        tokio::select! {
+            _ = shutdown.changed() => break,
+            _ = ticker.tick() => scan(state).await,
         }
     }
-
-    // formal: blocked — Drive the original Tokio ticker and activity registration, then run the retained sweep. | worker_supervision and tokio::time::interval | turn_policy_terminal_is_atomic_and_replays_after_restart
-    pub(super) fn spawn(
-        self,
-        shutdown: watch::Receiver<bool>,
-        activity: Activity,
-    ) -> JoinHandle<()> {
-        worker_supervision::spawn(
-            self,
-            activity,
-            shutdown,
-            |worker, activity, mut shutdown| {
-                Box::pin(async move {
-                    let mut ticker = tokio::time::interval(INTERVAL);
-                    ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
-                    loop {
-                        activity.waiting(INTERVAL + SWEEP_BUDGET, "turn_policy_scan");
-                        tokio::select! {
-                            _ = shutdown.changed() => break,
-                            _ = ticker.tick() => {
-                                activity.scheduled();
-                                let _scan = activity.reconciliation();
-                                let work = worker.work.clone();
-                                if work.run_resumable(|| worker.sweep()).await.is_err() {
-                                    metrics::counter!("cma_turn_policy_reconciliation_total", "outcome" => "scan_unavailable").increment(1);
-                                }
-                            }
-                        }
-                    }
-                })
-            },
-            |_| Box::pin(async {}),
-        )
-    }
-
-    // formal: blocked — Read the indexed page on the original clock sample and pass it to the Ops cursor driver. | MongoDB and BSON UTC clock | cma_sandbox_ops::worker::turn_timeout_sweep::TurnTimeoutSweep::run | turn_policy_terminal_is_atomic_and_replays_after_restart
-    async fn sweep(&mut self) -> Result<bool, SandboxStoreError> {
-        let now = mongodb::bson::DateTime::now().timestamp_millis();
-        let rows = discovery::page(&self.store, self.sweep.after(), now).await?;
-        Ok(self
-            .sweep
-            .run(
-                self.store.as_ref(),
-                self.ownership.as_deref(),
-                rows,
-                discovery::PAGE_SIZE as usize,
-                now,
-            )
-            .await)
-    }
 }
 
-#[cfg(test)]
-pub(crate) use cma_sandbox_ops::worker::turn_timeout_sweep::settle_candidate;
+// formal: blocked — Await the existing background attempt and record only a scan refusal in metrics. | Future and metrics::counter | turn_timeout_scan_unavailable | turn_timeout::scan_refusal_uses_the_original_result
+pub async fn report_scan<Error>(attempt: impl Future<Output = Result<Option<bool>, Error>>) {
+    if turn_timeout_scan_unavailable(attempt.await) {
+        metrics::counter!("cma_turn_policy_reconciliation_total", "outcome" => "scan_unavailable")
+            .increment(1);
+    }
+}

@@ -52,3 +52,28 @@ pub fn turn_timeout_attempt_outcome(
         }
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct TurnTimeoutSchedule {
+    pub interval_secs: u64,
+    pub sweep_budget_secs: u64,
+    pub activity_wait_secs: u64,
+}
+
+// Rule — Poll every two seconds with a five-second sweep budget, allowing both intervals for the next activity.
+#[cfg_attr(verus_keep_ghost, verus_spec(schedule => ensures turn_timeout_schedule_rule(schedule)))]
+pub fn turn_timeout_schedule() -> TurnTimeoutSchedule {
+    let interval_secs = 2;
+    let sweep_budget_secs = 5;
+    TurnTimeoutSchedule {
+        interval_secs,
+        sweep_budget_secs,
+        activity_wait_secs: interval_secs + sweep_budget_secs,
+    }
+}
+
+// Rule — Report a scan refusal only for an error returned by the background budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(unavailable => ensures turn_timeout_scan_unavailable_rule(observed, unavailable)))]
+pub fn turn_timeout_scan_unavailable<Error>(observed: Result<Option<bool>, Error>) -> bool {
+    observed.is_err()
+}

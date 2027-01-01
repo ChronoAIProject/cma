@@ -71,3 +71,59 @@ async fn sweep_retains_full_page_and_clears_short_page() {
     assert!(sweep.run(&store, None, vec![row("third", 11)], 2, 12).await);
     assert!(sweep.after().is_none());
 }
+
+#[tokio::test(start_paused = true)]
+async fn dispatch_runs_immediately_and_ticks_until_shutdown() {
+    use cma_sandbox_ops::worker::{
+        turn_timeout_dispatch::run_ticks, turn_timeout_rules::turn_timeout_schedule,
+    };
+    use std::{sync::Mutex, time::Duration};
+    use tokio::{sync::watch, time::Instant};
+
+    let schedule = turn_timeout_schedule();
+    assert_eq!(
+        (
+            schedule.interval_secs,
+            schedule.sweep_budget_secs,
+            schedule.activity_wait_secs
+        ),
+        (2, 5, 7),
+    );
+    let (signal, shutdown) = watch::channel(false);
+    let started = Instant::now();
+    let waits = Mutex::new(Vec::new());
+    let mut state = (signal, Vec::new(), started);
+    run_ticks(
+        &mut state,
+        shutdown,
+        |delay| waits.lock().unwrap().push(delay),
+        |(signal, scans, started)| {
+            Box::pin(async move {
+                scans.push(started.elapsed());
+                if scans.len() == 3 {
+                    signal.send(true).unwrap();
+                }
+            })
+        },
+    )
+    .await;
+    assert_eq!(
+        state.1,
+        [
+            Duration::ZERO,
+            Duration::from_secs(2),
+            Duration::from_secs(4)
+        ]
+    );
+    assert_eq!(waits.into_inner().unwrap(), [Duration::from_secs(7); 4]);
+}
+
+#[test]
+fn scan_refusal_uses_the_original_result() {
+    use cma_sandbox_ops::worker::turn_timeout_rules::turn_timeout_scan_unavailable;
+
+    assert!(turn_timeout_scan_unavailable(Err("unavailable")));
+    assert!(!turn_timeout_scan_unavailable(Ok::<_, &str>(None)));
+    assert!(!turn_timeout_scan_unavailable(Ok::<_, &str>(Some(false))));
+    assert!(!turn_timeout_scan_unavailable(Ok::<_, &str>(Some(true))));
+}
