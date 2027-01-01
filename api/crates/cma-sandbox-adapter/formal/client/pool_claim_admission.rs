@@ -18,8 +18,8 @@ pub fn claim_admission_keeps_the_actual_binding_names() {
         reveal_strlit("a");
         reveal_strlit("");
         let bytes = "a".spec_bytes();
-        assert(bytes.len() == 1) by (compute);
-        assert(bytes[0] == 97) by (compute);
+        assert("a".spec_bytes().len() == 1) by (compute);
+        assert("a".spec_bytes()[0] == 97) by (compute);
         assert("".spec_bytes().len() == 0) by (compute);
         assert forall |i: int| 0 <= i < bytes.len() implies
             cma_runtime_wire::agent_sandbox::model::lower_alphanumeric(#[trigger] bytes[i])
