@@ -6389,9 +6389,6 @@ check = "exports"
 text = "Refuse the exact undispatched command and preserve the ordering of its parent fence, command write and reserve release."
 items = [
     "agent_commands::unclaimed",
-    "agent_commands::unclaimed::UnclaimedEffects",
-    "agent_commands::unclaimed::UnclaimedEffects::fence",
-    "agent_commands::unclaimed::UnclaimedEffects::release_unexecuted",
     "agent_commands::unclaimed::apply",
     "agent_commands::unclaimed::rules",
     "agent_commands::unclaimed::rules::RefusalWrite",

@@ -19,7 +19,7 @@ pub fn revive_owns_command(status: Option<&str>, has_revive: bool) -> bool {
 
 // Rule — Refuse only the original receipt and its exact idempotency key.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires forall |observed: &'a Receipt, expected: &'a Receipt| #[trigger] same_receipt.requires((observed, expected)),
+    requires one_receipt_answer(observed, expected, same_receipt),
     ensures unclaimed_refusal_identity(observed, expected, observed_key, expected_key, same_receipt, result),
 ))]
 pub fn retains_refusal_identity<'a, Receipt, MatchReceipt: Fn(&'a Receipt, &'a Receipt) -> bool>(

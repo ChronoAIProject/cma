@@ -3,7 +3,6 @@ use crate::store::agent_ownership::owner_from;
 use crate::store::transaction_terminal::{
     run_admitted, with_member_permit, AdmittedTransaction, GuardedTerminal as _,
 };
-use cma_core_store::agent_commands::unclaimed::UnclaimedEffects;
 use layer2_core::agent_ownership::ReconciliationOwner;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AgentCommandWorkerStore, CommandClaim, CommandClaimRequest,
@@ -586,21 +585,12 @@ async fn refuse_unclaimed(
     Err(CommandLedgerError::Conflict)
 }
 
-impl UnclaimedEffects for MongoSandboxStore {
-    async fn fence(
-        &self,
-        agent: &layer2_core::AgentId,
-        session: &mut ClientSession,
-    ) -> Result<bool, ApplyError> {
-        let agent = super::worker_apply::load_agent(self, agent, session).await?;
-        super::worker_apply::fence_parent(self, agent.as_ref(), session).await
-    }
-
-    async fn release_unexecuted(
-        &self,
-        command: &AdmittedAgentCommand,
-        session: &mut ClientSession,
-    ) -> Result<(), ApplyError> {
-        Ok(super::super::budget::release_unexecuted(self, command, session).await?)
-    }
+/// Fence the present parent of this Agent in the refusing transaction.
+pub(in crate::store) async fn fence_refused_parent(
+    store: &MongoSandboxStore,
+    agent: &layer2_core::AgentId,
+    session: &mut ClientSession,
+) -> Result<bool, ApplyError> {
+    let agent = super::worker_apply::load_agent(store, agent, session).await?;
+    super::worker_apply::fence_parent(store, agent.as_ref(), session).await
 }

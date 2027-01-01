@@ -1,7 +1,5 @@
 //! Apply a refusal to the exact undispatched command on the caller's transaction.
 
-use std::future::Future;
-
 use cma_kit_mongo::signed;
 use layer2_core::{
     sandbox::agent_io::{AdmittedAgentCommand, CommandFailureCode, CommandLedgerError},
@@ -19,25 +17,40 @@ pub mod rules;
 
 use rules::{refusal_writes, retains_refusal_identity, revive_owns_command, RefusalWrite};
 
-/// Application effects on the parent resource and the existing budget reservation.
-pub trait UnclaimedEffects: Sync {
-    fn fence<'a>(
-        &'a self,
-        agent: &'a AgentId,
-        session: &'a mut ClientSession,
-    ) -> impl Future<Output = Result<bool, ApplyError>> + Send + 'a;
-
-    fn release_unexecuted<'a>(
-        &'a self,
-        command: &'a AdmittedAgentCommand,
-        session: &'a mut ClientSession,
-    ) -> impl Future<Output = Result<(), ApplyError>> + Send + 'a;
+// formal: core — An admitted row that still names its Revive stays with that Revive, before any decoding. | agent_commands::unclaimed::rules::revive_owns_command
+fn held_by_revive(row: &Document) -> bool {
+    revive_owns_command(
+        row.get_str("status").ok(),
+        row.contains_key("revive_operation"),
+    )
 }
 
-// formal: core — Refuse only the original undispatched command and release its reserve after the guarded write. | MongoDB driver and persisted command codec | Check Revive custody before decoding, then apply the exact identity rule and execute the ordered plan on the supplied session. | agent_commands::unclaimed::rules::revive_owns_command | agent_commands::unclaimed::rules::retains_refusal_identity | agent_commands::unclaimed::rules::refusal_writes
-pub async fn apply(
+// formal: core — Compare the stored receipt by its own equality and the stored key by its text. | agent_commands::unclaimed::rules::retains_refusal_identity
+fn is_original(current: &AdmittedAgentCommand, expected: &AdmittedAgentCommand) -> bool {
+    retains_refusal_identity(
+        &current.receipt,
+        &expected.receipt,
+        current.key_sha256.as_str(),
+        expected.key_sha256.as_str(),
+        PartialEq::eq,
+    )
+}
+
+/// Refuse the original undispatched command on the caller's transaction.
+/// `fence_parent` and `release_unexecuted` are the application's effects on
+/// the parent resource and on the existing budget reservation. Both run on
+/// this same session.
+// formal: core — Fence the parent, write the command under its revision and only then release its reserve. | agent_commands::unclaimed::rules::refusal_writes
+#[allow(clippy::too_many_arguments)]
+pub async fn apply<Store: ?Sized>(
     commands: &Collection<Document>,
-    effects: &impl UnclaimedEffects,
+    store: &Store,
+    fence_parent: impl AsyncFn(&Store, &AgentId, &mut ClientSession) -> Result<bool, ApplyError>,
+    release_unexecuted: impl AsyncFn(
+        &Store,
+        &AdmittedAgentCommand,
+        &mut ClientSession,
+    ) -> Result<(), ApplyError>,
     expected: &AdmittedAgentCommand,
     revision: u64,
     code: CommandFailureCode,
@@ -49,20 +62,11 @@ pub async fn apply(
         .session(&mut *session)
         .await?
         .ok_or(CommandLedgerError::NotFound)?;
-    if revive_owns_command(
-        row.get_str("status").ok(),
-        row.contains_key("revive_operation"),
-    ) {
+    if held_by_revive(&row) {
         return Err(CommandLedgerError::StaleClaim.into());
     }
     let mut current = records::read(&row)?;
-    if !retains_refusal_identity(
-        &current.receipt,
-        &expected.receipt,
-        current.key_sha256.as_str(),
-        expected.key_sha256.as_str(),
-        PartialEq::eq,
-    ) {
+    if !is_original(&current, expected) {
         return Err(CommandLedgerError::Corrupt.into());
     }
     current.reject_unclaimed(revision, code, now)?;
@@ -70,10 +74,7 @@ pub async fn apply(
     for step in refusal_writes() {
         match step {
             RefusalWrite::FenceParent => {
-                if !effects
-                    .fence(&current.receipt.envelope.agent_id, session)
-                    .await?
-                {
+                if !fence_parent(store, &current.receipt.envelope.agent_id, session).await? {
                     return Err(CommandLedgerError::StaleClaim.into());
                 }
             }
@@ -93,7 +94,7 @@ pub async fn apply(
                     return Err(CommandLedgerError::StaleClaim.into());
                 }
             }
-            RefusalWrite::ReleaseBudget => effects.release_unexecuted(&current, session).await?,
+            RefusalWrite::ReleaseBudget => release_unexecuted(store, &current, session).await?,
         }
     }
     Ok(current)

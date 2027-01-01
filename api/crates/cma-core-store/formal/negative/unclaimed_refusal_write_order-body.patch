@@ -1,6 +1,6 @@
 --- a/src/agent_commands/unclaimed/rules.rs
 +++ b/src/agent_commands/unclaimed/rules.rs
-@@ -44,3 +44,3 @@
+@@ -46,3 +46,3 @@
      [
 -        RefusalWrite::FenceParent,
 +        RefusalWrite::ReleaseBudget,

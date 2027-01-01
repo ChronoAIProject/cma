@@ -1,6 +1,8 @@
 use cma_core_store::agent_commands::unclaimed::rules::{
     refusal_writes, retains_refusal_identity, revive_owns_command,
 };
+#[cfg(verus_keep_ghost)]
+use cma_core_store::agent_commands::unclaimed::rules::one_receipt_answer;
 use vstd::prelude::*;
 
 verus! {
@@ -25,6 +27,16 @@ verus! {
         let wrong_key = retains_refusal_identity(&17u64, &17u64, "key-2", "key-1", equal);
         let observed = retains_refusal_identity(&receipt, &17u64, key, "key-1", equal);
         assert(accepted && !wrong_receipt && !wrong_key && (observed <==> (receipt == 17 && key@ == "key-1"@))); // checks unclaimed_refusal_identity with unclaimed_client::both_receipt_and_key_must_match in unclaimed::refusal_requires_the_exact_receipt_and_key
+    }
+
+    pub fn one_receipt_answer_gives_one_decision<'a, Same: Fn(&'a u64, &'a u64) -> bool + Copy>(
+        observed: &'a u64, expected: &'a u64, key: &str, same: Same,
+    )
+        requires one_receipt_answer(observed, expected, same),
+    {
+        let first = retains_refusal_identity(observed, expected, key, key, same);
+        let second = retains_refusal_identity(observed, expected, key, key, same);
+        assert(first == second);
     }
 
     pub fn release_is_last_and_the_parent_is_first() {

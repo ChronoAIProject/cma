@@ -5,6 +5,18 @@ verus! {
         result <==> (has_revive && (status matches Some(value) && value@ == "admitted"@))
     }
 
+    /// The comparison can be asked for this ordered pair and has exactly one answer.
+    #[verifier::prophetic]
+    pub open spec fn one_receipt_answer<
+        'a, Receipt, MatchReceipt: Fn(&'a Receipt, &'a Receipt) -> bool,
+    >(observed: &'a Receipt, expected: &'a Receipt, same_receipt: MatchReceipt) -> bool {
+        &&& same_receipt.requires((observed, expected))
+        &&& forall |first: bool, second: bool|
+            #[trigger] same_receipt.ensures((observed, expected), first)
+                && #[trigger] same_receipt.ensures((observed, expected), second)
+                ==> first == second
+    }
+
     #[verifier::prophetic]
     pub open spec fn unclaimed_refusal_identity<
         'a, Receipt, MatchReceipt: Fn(&'a Receipt, &'a Receipt) -> bool,
