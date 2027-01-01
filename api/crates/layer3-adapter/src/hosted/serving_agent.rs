@@ -1,4 +1,3 @@
-use super::exchange::require_mutation_receipt;
 use super::*;
 use crate::hosted::access_tools::startup_access;
 use crate::hosted::hosted_control_transport::with_mutation_home;
@@ -7,6 +6,7 @@ use crate::wire::v4::{
     PurgeAgentSlotRequest, PurgeAgentSlotResponse, RestartAgentRequest, RestartAgentResponse,
 };
 use crate::ConversationId;
+use cma_sandbox_adapter::{hosted_access, hosted_agent_methods as methods};
 
 pub(super) async fn open_complete(
     adapter: &HostedAdapter,
@@ -32,23 +32,7 @@ pub(super) async fn open_complete(
         adapter.backend.open_agent_complete(handle, transport),
     )
     .await?;
-    require_mutation_receipt(
-        request.authority_fence,
-        &request.request.rt_op_id,
-        response.authority_fence,
-        &response.receipt.rt_op_id,
-    )?;
-    super::agent_resources::validate_receipt(
-        &state.home_directory,
-        &request.request.resources,
-        &response.receipt.resources,
-        Some(&request.request.rt_op_id),
-    )?;
-    if !valid_conversation(&response.receipt.conversation_id) {
-        return Err(AdapterError::Rejected(
-            "open returned an invalid conversation ID".into(),
-        ));
-    }
+    methods::check_open::<AdapterError>(&state.home_directory, request, &response)?;
     if let Some(access) = &access {
         access
             .confirm(response.receipt.conversation_id.0.as_ref())
@@ -62,20 +46,17 @@ pub(super) async fn purge(
     handle: &RuntimeHandle,
     request: &PurgeAgentSlotRequest,
 ) -> crate::Result<PurgeAgentSlotResponse> {
-    adapter.verify_mutation_target(handle, request).await?;
-    let response = adapter.backend.purge_agent_slot(handle, request).await?;
-    require_mutation_receipt(
-        request.authority_fence,
-        &request.request.rt_op_id,
-        response.authority_fence,
-        &response.receipt.rt_op_id,
-    )?;
-    if response.receipt.slot != request.request.slot {
-        return Err(AdapterError::Rejected(
-            "purge returned another agent slot".into(),
-        ));
-    }
-    Ok(response)
+    methods::purge(
+        request,
+        async {
+            adapter
+                .verify_mutation_target(handle, request)
+                .await
+                .map(|_| ())
+        },
+        async || adapter.backend.purge_agent_slot(handle, request).await,
+    )
+    .await
 }
 
 pub(super) async fn restart(
@@ -98,21 +79,8 @@ pub(super) async fn restart(
     .await?;
     let transport = access.as_ref().map_or(request, |access| &access.transport);
     let response = adapter.backend.restart_agent(handle, transport).await?;
-    require_mutation_receipt(
-        request.authority_fence,
-        &request.request.rt_op_id,
-        response.authority_fence,
-        &response.receipt.rt_op_id,
-    )?;
+    methods::check_restart::<AdapterError>(request, &response)?;
     let reopened = &response.receipt.reopened;
-    if reopened.agent_id != request.request.agent.agent_id
-        || reopened.conversation_id != request.request.agent.conversation_id
-        || !valid_conversation(&reopened.conversation_id)
-    {
-        return Err(AdapterError::Rejected(
-            "restart returned another agent conversation".into(),
-        ));
-    }
     if let Some(access) = &access {
         access.confirm(reopened.conversation_id.0.as_ref()).await?;
     }
@@ -124,48 +92,37 @@ pub(super) async fn stop(
     handle: &RuntimeHandle,
     request: &crate::wire::v4::StopAgentRequest,
 ) -> crate::Result<crate::wire::v4::StopAgentResponse> {
-    adapter.verify_mutation_target(handle, request).await?;
-    let response = adapter.backend.stop_agent(handle, request).await?;
-    require_mutation_receipt(
-        request.authority_fence,
-        &request.request.rt_op_id,
-        response.authority_fence,
-        &response.receipt.rt_op_id,
-    )?;
-    if response.receipt.slot != request.request.slot || response.receipt.live_processes != 0 {
-        return Err(AdapterError::Rejected(
-            "stop did not prove the exact slot is empty".into(),
-        ));
-    }
-    Ok(response)
+    methods::stop(
+        request,
+        async {
+            adapter
+                .verify_mutation_target(handle, request)
+                .await
+                .map(|_| ())
+        },
+        async || adapter.backend.stop_agent(handle, request).await,
+    )
+    .await
 }
 
-pub(super) fn valid_conversation(value: &ConversationId) -> bool {
-    let id: &str = value.0.as_ref();
-    !id.is_empty() && id.len() <= 512 && id.trim() == id && !id.chars().any(char::is_control)
-}
+pub(super) use methods::valid_conversation;
 
 pub(super) async fn install_skill(
     adapter: &HostedAdapter,
     handle: &RuntimeHandle,
     request: &InstallSkillRequest,
 ) -> crate::Result<InstallSkillResponse> {
-    adapter.verify_mutation_target(handle, request).await?;
-    let response = adapter.backend.install_skill(handle, request).await?;
-    require_mutation_receipt(
-        request.authority_fence,
-        &request.request.rt_op_id,
-        response.authority_fence,
-        &response.receipt.rt_op_id,
-    )?;
-    if response.receipt.installed
-        != crate::AgentSkillInstallReceipt::from_request(&request.request.install)
-    {
-        return Err(AdapterError::Rejected(
-            "runtime returned another skill installation".into(),
-        ));
-    }
-    Ok(response)
+    methods::install_skill(
+        request,
+        async {
+            adapter
+                .verify_mutation_target(handle, request)
+                .await
+                .map(|_| ())
+        },
+        async || adapter.backend.install_skill(handle, request).await,
+    )
+    .await
 }
 
 // formal: blocked — Assert the in-process permission before returning a retained writer. | Tokio and HostedBackend attachment | Pass the held identity and permission to the live attachment and preserve the retained conversation across replacement owners. | hosted::receipt_tests::reconnect_tests::reconnect_supplies_held_identity_without_changing_the_durable_open
@@ -182,19 +139,17 @@ pub(super) async fn reconnect_agent(
     ),
     updates: mpsc::Sender<ConversationUpdate>,
 ) -> crate::Result<ConversationChannel> {
-    if recovered_context.is_some_and(|sequence| sequence == 0)
-        || recovered_context.is_some() && recovered_prompt.is_some()
-    {
+    if !hosted_access::context_recovery(recovered_context, recovered_prompt.is_some()) {
         return Err(AdapterError::Rejected(
             "invalid context recovery authority".into(),
         ));
     }
     if !valid_conversation(&ConversationId::new(conversation_id))
-        || request
-            .resume_conversation
-            .as_deref()
-            .is_some_and(|id| id != conversation_id)
-        || authority_fence == 0
+        || !hosted_access::attachment_scope(
+            conversation_id,
+            request.resume_conversation.as_deref(),
+            authority_fence,
+        )
     {
         return Err(AdapterError::Rejected(
             "invalid retained attachment authority".into(),
@@ -309,7 +264,7 @@ pub(super) async fn reconnect_agent(
             updates,
         )
         .await?;
-    if channel.conversation_id.as_deref() != Some(conversation_id) {
+    if !hosted_access::attachment_receipt(conversation_id, channel.conversation_id.as_deref()) {
         return Err(AdapterError::Rejected(
             "attachment returned another agent conversation".into(),
         ));
@@ -318,22 +273,19 @@ pub(super) async fn reconnect_agent(
         let conversation = channel.conversation_id.as_deref().ok_or_else(|| {
             AdapterError::Rejected("channel tool session has no conversation identity".into())
         })?;
-        super::super::confirm_agent_tool(|| source.confirm_open(&binding, conversation))
-            .await?;
+        super::super::confirm_agent_tool(|| source.confirm_open(&binding, conversation)).await?;
     }
     if let (Some(source), Some(binding)) = (&adapter.provider_tools, provider_tool) {
         let conversation = channel.conversation_id.as_deref().ok_or_else(|| {
             AdapterError::Rejected("provider tool session has no conversation identity".into())
         })?;
-        super::super::confirm_agent_tool(|| source.confirm_open(&binding, conversation))
-            .await?;
+        super::super::confirm_agent_tool(|| source.confirm_open(&binding, conversation)).await?;
     }
     if let (Some(source), Some(binding)) = (&adapter.access_tools, access_tool) {
         let conversation = channel.conversation_id.as_deref().ok_or_else(|| {
             AdapterError::Rejected("access tool session has no conversation identity".into())
         })?;
-        super::super::confirm_agent_tool(|| source.confirm_open(&binding, conversation))
-            .await?;
+        super::super::confirm_agent_tool(|| source.confirm_open(&binding, conversation)).await?;
     }
     Ok(channel)
 }

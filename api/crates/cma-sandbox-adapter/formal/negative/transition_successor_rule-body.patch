@@ -1,0 +1,7 @@
+--- a/src/hosted/adapter_access.rs
++++ b/src/hosted/adapter_access.rs
+@@ -158,3 +158,3 @@
+ pub fn transition_successor(before: u64, after: u64, allowed: bool) -> bool {
+-    after > before && allowed
++    false
+ }

@@ -276,3 +276,27 @@ pub use hosted::{output_json_budget as hosted_output_json_budget, output_json_bu
 pub use hosted::{acp_shared as hosted_acp_shared, acp_shared_policy as hosted_acp_shared_policy};
 
 pub use hosted::{acp_mutex as hosted_acp_mutex, acp_mutex_policy as hosted_acp_mutex_policy};
+
+pub use hosted::adapter as hosted_adapter;
+
+pub use hosted::adapter_filesystem as hosted_files;
+
+pub use hosted::adapter_access as hosted_access;
+
+pub use hosted::adapter_workspace as hosted_workspace;
+
+pub use hosted::adapter_install as hosted_install;
+
+pub use hosted::adapter_agent as hosted_agent_methods;
+
+pub use hosted::adapter_runtime as hosted_inventory;
+
+pub use hosted::adapter_runtime_transition as hosted_transition;
+
+pub use hosted::adapter_finality as hosted_finality;
+
+pub use hosted::adapter_nonexecuting as hosted_suspension;
+
+pub use hosted::adapter_sandbox as hosted_sandbox_methods;
+
+pub use hosted::adapter_retained_policy as hosted_retained_admission;

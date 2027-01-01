@@ -1,0 +1,7 @@
+--- a/src/hosted/adapter_access.rs
++++ b/src/hosted/adapter_access.rs
+@@ -30,3 +30,3 @@
+     if !enabled {
+-        Readiness::Unsupported
++        Readiness::Stale
+     } else if observed != requested || !credentials || restoring {

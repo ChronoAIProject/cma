@@ -1,0 +1,7 @@
+--- a/src/hosted/adapter_access.rs
++++ b/src/hosted/adapter_access.rs
+@@ -47,3 +47,3 @@
+ pub fn file_target(path: &str) -> bool {
+-    !path.is_empty()
++    false
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/adapter_access_spec.rs
++++ b/src/hosted/adapter_access_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn file_budget_rule(requested: u64, limit: u64, result: bool) -> bool {
+-    result == (1 <= requested <= limit)
++    true
+ }

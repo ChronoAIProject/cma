@@ -1,0 +1,7 @@
+--- a/src/hosted/adapter_access_spec.rs
++++ b/src/hosted/adapter_access_spec.rs
+@@ -48,3 +48,3 @@
+ pub open spec fn context_recovery_rule(sequence:Option<u64>,prompt:bool,result:bool)->bool{
+-    result == (sequence is None || (!prompt && sequence->Some_0>0))
++    true
+ }

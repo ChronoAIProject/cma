@@ -1190,3 +1190,6 @@ mod acp_shared_policy;
 
 #[path = "boundary/acp_mutex_policy.rs"]
 mod acp_mutex_policy;
+
+#[path = "boundary/hosted_access_tests.rs"]
+mod hosted_access_tests;

@@ -1,0 +1,7 @@
+--- a/src/hosted/adapter_access_spec.rs
++++ b/src/hosted/adapter_access_spec.rs
+@@ -69,3 +69,3 @@
+ pub open spec fn transition_successor_rule(before: u64, after: u64, allowed: bool, result: bool) -> bool {
+-    result == (allowed && before < after)
++    true
+ }

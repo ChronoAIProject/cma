@@ -1,0 +1,7 @@
+--- a/src/hosted/adapter_access.rs
++++ b/src/hosted/adapter_access.rs
+@@ -134,3 +134,3 @@
+ ) -> bool {
+-    previous == next && old < new && credential && directory && volume
++    false
+ }

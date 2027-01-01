@@ -47,6 +47,7 @@ mod acp_session_identity {
 mod acp_session_identity_tests;
 mod acp_settings;
 mod acp_turn;
+#[path = "serving.rs"]
 mod adapter;
 mod agent_resources {
     pub(super) use super::adapter::worktree_branch_operation;

@@ -1,4 +1,17 @@
+//! Bind the public adapter and its provider effects to the Hosted drivers.
+use cma_sandbox_adapter::hosted_adapter::Refusal;
 use std::collections::BTreeMap;
+
+// formal: no decision — Project each named refusal to its corresponding public variant without changing the diagnostic.
+impl From<Refusal> for AdapterError {
+    fn from(value: Refusal) -> Self {
+        match value {
+            Refusal::Rejected(text) => Self::Rejected(text.into()),
+            Refusal::Unsupported(text) => Self::Unsupported(text.into()),
+            Refusal::Unavailable(text) => Self::Unavailable(text.into()),
+        }
+    }
+}
 use std::sync::Arc;
 
 use tokio::sync::{mpsc, Mutex};
@@ -13,7 +26,7 @@ use crate::{
 };
 use cma_sandbox_adapter::hosted_exchange::{self, ExchangeRefusal, RetainedRuntime};
 
-#[path = "adapter_agent.rs"]
+#[path = "serving_agent.rs"]
 mod agent;
 mod agent_resources {
     use super::HostedAdapter;
@@ -142,13 +155,13 @@ mod exchange {
         exchange_policy::path_component(value.as_bytes())
     }
 }
-#[path = "adapter_filesystem.rs"]
+#[path = "serving_filesystem.rs"]
 mod filesystem;
-#[path = "adapter_finality.rs"]
+#[path = "serving_finality.rs"]
 mod finality;
-#[path = "adapter_install.rs"]
+#[path = "serving_install.rs"]
 mod install;
-#[path = "adapter_nonexecuting.rs"]
+#[path = "serving_nonexecuting.rs"]
 mod nonexecuting;
 #[path = "adapter_provider_tool_bindings.rs"]
 mod provider_tools;
@@ -179,9 +192,9 @@ mod runtime_identity {
         identity::identity_rejection(predicate, AdapterError::Rejected)
     }
 }
-#[path = "adapter_runtime.rs"]
+#[path = "serving_runtime.rs"]
 mod runtime_lifecycle;
-#[path = "adapter_workspace.rs"]
+#[path = "serving_workspace.rs"]
 mod workspace;
 
 pub(super) fn worktree_branch_operation<'a>(name: &str, branch: &'a str) -> Option<&'a str> {
@@ -319,10 +332,10 @@ impl HostedAdapter {
     }
 }
 
-#[path = "adapter_sandbox.rs"]
+#[path = "serving_sandbox.rs"]
 mod sandbox;
 
-#[path = "adapter_retained_policy.rs"]
+#[path = "serving_retained_policy.rs"]
 mod retained_policy;
 
 #[path = "adapter_backend_macros.rs"]

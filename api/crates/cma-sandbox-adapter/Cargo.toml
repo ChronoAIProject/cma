@@ -4358,3 +4358,33 @@ items = ["hosted_acp_shared", "hosted_acp_shared_policy"]
 check = "exports"
 text = "Retain admitted mutex backing through the original native allocation lifetime."
 items = ["hosted_acp_mutex", "hosted_acp_mutex_policy"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Inspect Hosted runtime and file requests before provider effects."
+items = [
+    "hosted_adapter",
+    "hosted_files",
+    "hosted_access",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind numbered Agent and Workspace receipts to their original requests."
+items = [
+    "hosted_workspace",
+    "hosted_install",
+    "hosted_agent_methods",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check lifecycle authority, runtime inventory and provider finality before local state changes."
+items = [
+    "hosted_inventory",
+    "hosted_transition",
+    "hosted_finality",
+    "hosted_suspension",
+    "hosted_sandbox_methods",
+    "hosted_retained_admission",
+]

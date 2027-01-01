@@ -26,14 +26,15 @@ impl HostedAdapter {
                     )
                 })?;
             home.validate_for(&request.spec.sandbox_id)?;
-            if proof.handle != permit.runtime
-                || proof.sandbox_resource_version != permit.resource_version
-                || home
-                    .receipt
+            if !cma_sandbox_adapter::hosted_suspension::admitted(
+                &proof.handle,
+                &proof.sandbox_resource_version,
+                home.receipt
                     .native_authority
                     .as_ref()
-                    .is_none_or(|home| home.sandbox_uid != permit.controller_uid)
-            {
+                    .map(|home| home.sandbox_uid.as_str()),
+                permit,
+            ) {
                 return Err(AdapterError::Rejected(
                     "nonexecuting runtime evidence differs from the admitted Suspend permit".into(),
                 ));

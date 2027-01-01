@@ -1,0 +1,12 @@
+--- a/src/hosted/adapter_access.rs
++++ b/src/hosted/adapter_access.rs
+@@ -183,8 +183,3 @@
+ ) -> bool {
+-    runtime == admitted
+-        && observed == expected
+-        && match controller {
+-            Some(uid) => uid == owner,
+-            None => false,
+-        }
++    false
+ }

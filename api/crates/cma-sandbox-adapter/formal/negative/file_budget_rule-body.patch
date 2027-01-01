@@ -1,0 +1,7 @@
+--- a/src/hosted/adapter_access.rs
++++ b/src/hosted/adapter_access.rs
+@@ -41,3 +41,3 @@
+ pub fn read_budget(requested: u64, limit: u64) -> bool {
+-    requested != 0 && requested <= limit
++    false
+ }
