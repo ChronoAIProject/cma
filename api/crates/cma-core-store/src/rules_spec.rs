@@ -484,5 +484,37 @@ verus! {
                 && (compatible == (no_objects && canonical)))
     }
 
+    /// The comparison has one answer for this pair.
+    #[verifier::prophetic]
+    pub open spec fn single_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(equal: F, pair: (&'a T, &'a T)) -> bool {
+        forall |one: bool, other: bool| #[trigger] equal.ensures(pair, one) && #[trigger] equal.ensures(pair, other)
+            ==> one == other
+    }
 
+}
+
+verus! {
+    /// A call may be made and has one complete result, an error included.
+    #[verifier::prophetic]
+    pub open spec fn answers_one_result<T, F: FnOnce() -> T>(call: F) -> bool {
+        &&& call.requires(())
+        &&& forall |one: T, other: T| #[trigger] call.ensures((), one) && #[trigger] call.ensures((), other)
+            ==> one == other
+    }
+
+    /// A call with this value may be made and has one complete result.
+    #[verifier::prophetic]
+    pub open spec fn answers_one_result_to<A, T, F: FnOnce(A) -> T>(call: F, value: A) -> bool {
+        &&& call.requires((value,))
+        &&& forall |one: T, other: T| #[trigger] call.ensures((value,), one) && #[trigger] call.ensures((value,), other)
+            ==> one == other
+    }
+
+    /// A call with these two values may be made and has one complete result.
+    #[verifier::prophetic]
+    pub open spec fn answers_one_result_for<A, B, T, F: FnOnce(A, B) -> T>(call: F, left: A, right: B) -> bool {
+        &&& call.requires((left, right))
+        &&& forall |one: T, other: T| #[trigger] call.ensures((left, right), one) && #[trigger] call.ensures((left, right), other)
+            ==> one == other
+    }
 }

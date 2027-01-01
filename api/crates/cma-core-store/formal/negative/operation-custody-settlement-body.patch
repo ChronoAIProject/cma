@@ -1,0 +1,7 @@
+--- a/src/workspace_operation_custody/rules.rs
++++ b/src/workspace_operation_custody/rules.rs
+@@ -65,3 +65,3 @@
+ pub fn removal_can_settle(status: WorkspaceStatus, kind: MajorOpKind) -> bool {
+-    matches!(status, WorkspaceStatus::Removing) && matches!(kind, MajorOpKind::RemoveWorkspace)
++    matches!(status, WorkspaceStatus::Removing)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/scan_telemetry/rules.rs
++++ b/src/agent_log_storage/scan_telemetry/rules.rs
+@@ -18,3 +18,3 @@
+     match elapsed {
+-        Some(elapsed) => enabled && elapsed >= budget,
++        Some(elapsed) => enabled && elapsed > budget,
+         None => false,

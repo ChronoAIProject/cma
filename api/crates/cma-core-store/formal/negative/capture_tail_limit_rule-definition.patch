@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture/rules_spec.rs
++++ b/src/agent_log_segments/capture/rules_spec.rs
+@@ -37,3 +37,3 @@
+         CaptureLimit::Standard => (storage.entries, storage.bytes),
+-        CaptureLimit::Export => (active_count, 8388608i64),
++        CaptureLimit::Export => (active_count, limit.1),
+         CaptureLimit::Preview => (active_count, storage.preview_bytes),

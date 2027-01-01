@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/executing_home_recovery/rules.rs
++++ b/src/sandbox_storage/executing_home_recovery/rules.rs
+@@ -100,3 +100,3 @@
+         Some((captured, opened, retired)) if same_agent(captured, agent) => {
+-            Ok(Some((opened, retired)))
++            Ok(Some((retired, opened)))
+         }

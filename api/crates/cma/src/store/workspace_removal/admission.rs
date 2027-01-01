@@ -1,37 +1,53 @@
-//! Qualify Workspace removal and stage its numbered lease in the caller transaction.
+//! Lend the removal writes to Core Store and settle what a Paused Sandbox leaves open.
 
 use super::*;
-use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::agent_log_segments::transaction_scope::{StoreScope, TransactionScope};
 use crate::store::workspace_admission::commit::{
-    read_removal_children, settle_paused_workspace_removal,
+    read_removal_children, settle_paused_workspace_removal, settle_workspace_removal,
+    stage_workspace_removal,
 };
-use crate::store::workspace_admission::lock_sandbox;
-use crate::store::workspace_worker_store::cascade::stage_child_controls;
-
-use crate::store::workspaces::read_workspace;
+use crate::store::workspace_worker_store::child_controls;
+use cma_core_store::workspace_removal_cascade::stage_child_controls;
+pub(in crate::store) use cma_core_store::workspace_removal_preparation::PreparedWorkspaceRemoval;
+use cma_core_store::workspace_removal_preparation::{self, RemovalPort};
+use futures_util::future::BoxFuture;
 use layer2_core::ids::{SubjectId, WorkspaceId};
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
-use layer2_core::sandbox::{Workspace, WorkspaceStatus};
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 
-pub(in crate::store) struct PreparedWorkspaceRemoval {
-    workspace: Workspace,
-    paused: Option<Box<PausedWorkspaceRemoval>>,
-}
+impl RemovalPort for MongoSandboxStore {
+    const RETIREMENT_ACTION: &'static str = crate::store::native_retirement_action::FIELD;
 
-impl PreparedWorkspaceRemoval {
-    fn complete(workspace: Workspace) -> Self {
-        Self {
+    fn stage_removal<'a>(
+        &'a self,
+        session: &'a mut ClientSession,
+        workspace: &'a mut Workspace,
+        predecessor: &'a Document,
+        previous: Option<&'a ActiveOpLease>,
+        children: &'a RemovalChildren,
+        now: &'a str,
+    ) -> BoxFuture<'a, Result<ActiveOpLease, ApplyError>> {
+        Box::pin(stage_workspace_removal(
+            self,
+            session,
             workspace,
-            paused: None,
-        }
+            predecessor,
+            previous,
+            children,
+            now,
+        ))
     }
-}
 
-struct PausedWorkspaceRemoval {
-    lease: ActiveOpLease,
-    parent: Sandbox,
-    parent_fence: u64,
-    children: RemovalChildren,
+    fn settle_removal<'a>(
+        &'a self,
+        session: &'a mut ClientSession,
+        workspace: Workspace,
+        lease: &'a ActiveOpLease,
+        now: &'a str,
+    ) -> BoxFuture<'a, Result<Workspace, ApplyError>> {
+        Box::pin(settle_workspace_removal(
+            session, self, workspace, lease, now,
+        ))
+    }
 }
 
 pub(in crate::store) async fn prepare_removal(
@@ -40,194 +56,18 @@ pub(in crate::store) async fn prepare_removal(
     owner: &SubjectId,
     now: &str,
     claimed: Option<&Workspace>,
-    session: &mut mongodb::ClientSession,
+    session: &mut ClientSession,
 ) -> Result<PreparedWorkspaceRemoval, ApplyError> {
-    let document = store
-        .workspaces
-        .find_one(doc! { "_id": id.as_str() })
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?
-        .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
-    let mut workspace = read_workspace(&document).map_err(ApplyError::Domain)?;
-    if &workspace.owner != owner {
-        return Err(ApplyError::Domain(SandboxStoreError::NotFound));
-    }
-    let removing = workspace.status == WorkspaceStatus::Removing;
-    if claimed.is_some_and(|claim| {
-        !removing || !crate::store::work_lease_update::workspace_matches(Some(&workspace), claim)
-    }) {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-    }
-    if workspace.status == WorkspaceStatus::Removed {
-        return Ok(PreparedWorkspaceRemoval::complete(workspace));
-    }
-    let parent_row = store
-        .sandboxes
-        .find_one(doc! { "_id": workspace.sandbox_id.as_str() })
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?;
-    if removing
-        && !matches!(
-            parent_row
-                .as_ref()
-                .and_then(|row| row.get_str("status").ok()),
-            Some("paused" | "retired")
-        )
-    {
-        return Ok(PreparedWorkspaceRemoval::complete(workspace));
-    }
-    let parent_row = parent_row.ok_or(ApplyError::Domain(SandboxStoreError::SandboxNotReady))?;
-    let parent = read_sandbox(&parent_row).map_err(ApplyError::Domain)?;
-    if parent.owner != *owner {
-        return Err(ApplyError::Domain(SandboxStoreError::SandboxNotReady));
-    }
-    if parent.lifecycle.checkpoint_capture.is_some()
-        || matches!(
-            parent.status,
-            SandboxStatus::Pausing | SandboxStatus::Rotating
-        )
-    {
-        return Err(ApplyError::Domain(SandboxStoreError::SandboxNotReady));
-    }
-
-    let children = crate::store::workspace_admission::commit::read_removal_children(
-        store, &workspace, session,
+    workspace_removal_preparation::prepare_removal(
+        store.core(),
+        session,
+        store,
+        id,
+        owner,
+        now,
+        claimed,
     )
-    .await?;
-    if removing
-        && !children.matches_admitted(document.get_document("workspace_removal_victims").ok())
-    {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-    }
-    let retired = parent.status == SandboxStatus::Retired;
-    if retired
-        && (!children.is_terminal()
-            || parent.retired_at.is_none()
-            || parent.runtime.is_some()
-            || parent.in_flight_operation().is_some()
-            || parent.lifecycle.runtime_provision.is_some()
-            || parent.retirement_archive_pending()
-            || parent.validate().is_err())
-    {
-        return Err(ApplyError::Domain(SandboxStoreError::SandboxNotReady));
-    }
-    let paused_fence = if parent.status == SandboxStatus::Paused {
-        let Some(op_fence) = parent
-            .workspace_offline_pause_fence()
-            .filter(|_| children.can_settle_offline())
-        else {
-            if removing {
-                return Ok(PreparedWorkspaceRemoval::complete(workspace));
-            }
-            return Err(ApplyError::Domain(
-                SandboxStoreError::WorkspaceRemovalSandboxPaused,
-            ));
-        };
-        Some(op_fence)
-    } else {
-        None
-    };
-    let previous: Option<ActiveOpLease> = document
-        .get("op_lease")
-        .filter(|lease| !matches!(lease, Bson::Null))
-        .cloned()
-        .map(mongodb::bson::deserialize_from_bson)
-        .transpose()
-        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    if removing
-        && (previous.is_none()
-            || paused_fence.is_some()
-                && !children.is_terminal()
-                && previous
-                    .as_ref()
-                    .is_some_and(|lease| lease.phase != OpExecPhase::Executing))
-    {
-        return Ok(PreparedWorkspaceRemoval::complete(workspace));
-    }
-    if retired || paused_fence.is_some() {
-        lock_offline_removal_records(store, &workspace, &parent, &children, session).await?;
-    } else {
-        lock_sandbox(store, workspace.sandbox_id.as_str(), session).await?;
-    }
-    lock_workspace(store, &workspace, claimed, session).await?;
-    let lease = if removing {
-        previous.ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?
-    } else {
-        crate::store::workspace_admission::commit::stage_workspace_removal(
-            store,
-            session,
-            &mut workspace,
-            &document,
-            previous.as_ref(),
-            &children,
-            now,
-        )
-        .await?
-    };
-    if !workspace.has_valid_removal_lease(&lease) {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-    }
-    if let Some(parent_fence) = paused_fence {
-        return Ok(PreparedWorkspaceRemoval {
-            workspace,
-            paused: Some(Box::new(PausedWorkspaceRemoval {
-                lease,
-                parent,
-                parent_fence,
-                children,
-            })),
-        });
-    }
-    if retired {
-        workspace = crate::store::workspace_admission::commit::settle_workspace_removal(
-            store, session, workspace, &lease, now,
-        )
-        .await?;
-    }
-    Ok(PreparedWorkspaceRemoval::complete(workspace))
-}
-
-async fn lock_workspace(
-    store: &MongoSandboxStore,
-    workspace: &Workspace,
-    claim: Option<&Workspace>,
-    session: &mut mongodb::ClientSession,
-) -> Result<(), ApplyError> {
-    let mut filter = workspace_removal_filter(workspace)?;
-    if let Some(claimed) = claim {
-        let custody = crate::store::work_claim_authority::workspace_claim(claimed)
-            .map_err(ApplyError::Domain)?;
-        filter = doc! {"$and": [filter, custody]};
-    }
-    let locked = store
-        .workspaces
-        .update_one(
-            crate::store::work_schema::query(filter),
-            doc! { "$inc": { "removal_lock_fence": 1_i64 } },
-        )
-        .session(session)
-        .await
-        .map_err(ApplyError::Driver)?;
-    if locked.matched_count == 1 {
-        Ok(())
-    } else {
-        Err(ApplyError::Domain(SandboxStoreError::Conflict))
-    }
-}
-
-fn workspace_removal_filter(workspace: &Workspace) -> Result<Document, ApplyError> {
-    Ok(doc! {
-        "_id": workspace.id.as_str(),
-        "sandbox_id": workspace.sandbox_id.as_str(),
-        "owner": workspace.owner.as_str(),
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "channel_reuse_cleanup_execution": { "$exists": false },
-        "owned_workspace_cleanup_admission_v1": { "$exists": false },
-        "revision": signed(workspace.revision, "workspace removal revision")
-            .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
-    })
+    .await
 }
 
 pub(in crate::store) async fn apply_removal(
@@ -250,7 +90,7 @@ pub(in crate::store) async fn apply_removal(
             (scope.release(), prepared.children)
         } else {
             Box::pin(stage_child_controls(
-                store,
+                &child_controls(store),
                 &mut scope,
                 &prepared.lease,
                 prepared.parent.status,
@@ -266,8 +106,8 @@ pub(in crate::store) async fn apply_removal(
             (session, children)
         };
     settle_paused_workspace_removal(
-        store,
         session,
+        store,
         workspace,
         &prepared.lease,
         &TombstoneParent {
@@ -278,44 +118,4 @@ pub(in crate::store) async fn apply_removal(
         at,
     )
     .await
-}
-
-async fn lock_offline_removal_records(
-    store: &MongoSandboxStore,
-    workspace: &Workspace,
-    parent: &Sandbox,
-    children: &RemovalChildren,
-    session: &mut mongodb::ClientSession,
-) -> Result<(), ApplyError> {
-    let mut parent_filter = doc! {
-        "_id": parent.id.as_str(), "owner": parent.owner.as_str(), "status": parent.status.name(),
-        "revision": signed(parent.revision, "offline removal parent revision")
-            .map_err(|detail| ApplyError::Domain(SandboxStoreError::Corrupt(detail)))?,
-        "ledger_maintenance": {"$exists": false},
-    };
-    if parent.status == SandboxStatus::Paused {
-        parent_filter.insert("channel_reuse_cleanup_execution", doc! {"$exists": false});
-        parent_filter.insert(
-            crate::store::native_retirement_action::FIELD,
-            doc! {"$exists": false},
-        );
-    }
-    lock_removal_record(&store.sandboxes, parent_filter, session).await?;
-    children.lock(store, workspace, session).await
-}
-
-async fn lock_removal_record(
-    collection: &mongodb::Collection<mongodb::bson::Document>,
-    filter: mongodb::bson::Document,
-    session: &mut mongodb::ClientSession,
-) -> Result<(), ApplyError> {
-    let locked = collection
-        .update_one(filter, doc! {"$inc": {"removal_lock_fence": 1_i64}})
-        .session(session)
-        .await
-        .map_err(ApplyError::Driver)?;
-    if locked.matched_count != 1 {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-    }
-    Ok(())
 }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_names/rules.rs
++++ b/src/sandbox_storage/admission_names/rules.rs
+@@ -12,3 +12,3 @@
+         None => Some(candidate),
+-        Some(_) => None,
++        Some(_) => Some(candidate),
+     }

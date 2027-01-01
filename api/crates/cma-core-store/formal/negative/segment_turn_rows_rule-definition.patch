@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules_spec.rs
++++ b/src/agent_log_segment_reads/rules_spec.rs
+@@ -132,3 +132,3 @@
+         TurnRows::Corrupt => !sound,
+-        TurnRows::Exceeded => sound && total > maximum,
++        TurnRows::Exceeded => sound,
+         TurnRows::Read { end: last, rows: charged } => sound && total <= maximum && last == end && charged == total,

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/progress_rules.rs
++++ b/src/agent_log_segments/audit/progress_rules.rs
+@@ -192,3 +192,3 @@
+         && checkpoint.bytes <= captured.lifetime
+-        && checkpoint.semantic == checkpoint.entries as u64
++        && checkpoint.semantic >= checkpoint.entries as u64
+ }

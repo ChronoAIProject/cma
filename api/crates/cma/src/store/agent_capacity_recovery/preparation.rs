@@ -46,7 +46,8 @@ pub(super) async fn prepare(
     let source = async {
         let current = authority::capture(store, authorized, &request.agent_id, &mut scope).await?;
         let context = current.context()?;
-        let captured = capture::capture_transaction(store, context.agent, &mut scope).await?;
+        let captured =
+            capture::capture_transaction(store.logs(), context.agent, &mut scope).await?;
         let (plan, checkpoint_digest) =
             source::recovery_plan(store, &context, &captured, request, &mut scope).await?;
         let work = RecoveryWork::prepare(request.clone(), &plan, &context)
@@ -136,7 +137,7 @@ pub(super) async fn prepare(
     let bootstrap = if legacy {
         let permit = permit.ok_or(RecoveryError::InvalidEvidence)?;
         Some(
-            writer_bootstrap::stage(store, &agent, &operation, &admission, permit)
+            writer_bootstrap::stage(store.logs(), &agent, &operation, &admission, permit)
                 .await
                 .inspect_err(|_error| {
                     #[cfg(test)]

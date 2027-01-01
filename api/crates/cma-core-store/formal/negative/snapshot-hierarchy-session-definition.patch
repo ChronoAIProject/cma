@@ -1,0 +1,7 @@
+--- a/src/snapshot_hierarchy/rules_spec.rs
++++ b/src/snapshot_hierarchy/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn snapshot_session_rule(enabled: bool, target: HierarchyTarget, used: bool) -> bool {
+-    used <==> enabled && !(target is Workspace)
++    used ==> enabled && !(target is Workspace)
+ }

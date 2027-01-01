@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_fences.rs
++++ b/src/sandbox/store/memory/transactions/pause_fences.rs
+@@ -74,3 +74,3 @@
+     match publication {
+-        Some(ForwardPublication::Pause) if admitted_pause => Some(ForwardPublication::Pause),
++        Some(ForwardPublication::Pause) if !admitted_pause => Some(ForwardPublication::Pause),
+         _ => None,

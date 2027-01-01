@@ -1,0 +1,7 @@
+--- a/src/workspaces/rules_spec.rs
++++ b/src/workspaces/rules_spec.rs
+@@ -11,3 +11,3 @@
+     &&& (removed_at is Some ==> release == removed_at)
+-    &&& (removed_at is None && status is Failed && holds_text(failure, discarded) ==> release == Some(work_ready_at))
++    &&& (removed_at is None && status is Failed && holds_text(failure, discarded) ==> release is Some || release is None)
+     &&& (removed_at is None && !(status is Failed && holds_text(failure, discarded)) ==> release is None)

@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery/rules_spec.rs
++++ b/src/agent_worktree_recovery/rules_spec.rs
+@@ -147,3 +147,3 @@
+ {
+-    proved <==> {
++    proved ==> {
+         &&& agree(found.agent)

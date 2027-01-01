@@ -1,0 +1,7 @@
+--- a/src/child_writer_claims/rules.rs
++++ b/src/child_writer_claims/rules.rs
+@@ -13,3 +13,3 @@
+ pub fn claim_is_next(observed: u64, claimed: u64) -> bool {
+-    observed < u64::MAX && claimed == observed + 1
++    observed < u64::MAX && claimed > observed
+ }

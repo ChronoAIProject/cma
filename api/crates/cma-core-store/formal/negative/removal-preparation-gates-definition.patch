@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_preparation/rules_spec.rs
++++ b/src/workspace_removal_preparation/rules_spec.rs
+@@ -69,3 +69,3 @@
+ pub open spec fn offline_gates_rule(route: RemovalRoute, gated: bool) -> bool {
+-    !gated <==> route is Runtime || route is Retired || route is Waits || route is Paused
++    !gated ==> route is Runtime || route is Retired || route is Waits || route is Paused
+ }

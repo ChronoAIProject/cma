@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/scan_telemetry/rules_spec.rs
++++ b/src/agent_log_storage/scan_telemetry/rules_spec.rs
+@@ -72,3 +72,3 @@
+         AgentOperation::Turn => label.index == 1 && label.step@ == "turn"@,
+-        AgentOperation::Stop => label.index == 2 && label.step@ == "stop_agent"@,
++        AgentOperation::Stop => label.index == 2,
+         AgentOperation::Restart => label.index == 3 && label.step@ == "restart_agent"@,

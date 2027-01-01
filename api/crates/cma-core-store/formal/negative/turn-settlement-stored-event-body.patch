@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules.rs
++++ b/src/stale_turns/settlement/rules.rs
+@@ -204,3 +204,3 @@
+ ) -> bool {
+-    event.agent == agent && event.sequence == terminal && event.at == at && same_values(event.kind)
++    event.agent == agent && event.sequence == terminal && event.at == at
+ }

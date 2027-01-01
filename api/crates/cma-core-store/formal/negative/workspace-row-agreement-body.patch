@@ -1,0 +1,7 @@
+--- a/src/workspaces/rules.rs
++++ b/src/workspaces/rules.rs
+@@ -201,3 +201,3 @@
+         && columns.removed_at
+-        && columns.lease_expiry
++        || columns.lease_expiry
+         && columns.counters

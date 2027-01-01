@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/pause_rules_spec.rs
++++ b/src/fenced_timeout/pause_rules_spec.rs
+@@ -56,3 +56,3 @@
+     let original = observed matches Some(binding) && binding.provision_generation == Some(claimed);
+-    &&& (selected is Some <==> original)
++    &&& (selected is Some ==> original)
+     &&& (selected is Some ==> selected == observed)

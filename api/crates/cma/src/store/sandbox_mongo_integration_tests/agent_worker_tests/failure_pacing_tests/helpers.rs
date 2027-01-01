@@ -69,7 +69,7 @@ pub(super) async fn assert_held_prefix(
             .admit_connection_retry(&page.candidates[0].id, time(seconds))
             .await
             .unwrap(),
-        ConnectionRetryAdmission::Held
+        ConnectionRetryAdmission::PacedUntil(_)
     ));
     let after = page.next.expect("held prefix must retain the continuation");
     let next = store

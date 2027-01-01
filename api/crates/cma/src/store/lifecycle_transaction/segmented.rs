@@ -57,7 +57,7 @@ pub(super) async fn publish(
             &mut fields,
         )
         .map_err(ApplyError::Domain)?;
-        let recorded = writer_commit::publish_existing(store, scope, PublicationInput {
+        let recorded = writer_commit::publish_existing(store.logs(), scope, PublicationInput {
             operation: &operation, current, next: &next, logs: &logs,
             capacity: AppendCapacity::StopOrFailure,
             result_digest: publication::result_digest(&next).map_err(ApplyError::Domain)?,

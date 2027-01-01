@@ -1,0 +1,7 @@
+--- a/src/sealed_retirement_discovery/rules.rs
++++ b/src/sealed_retirement_discovery/rules.rs
+@@ -87,3 +87,3 @@
+             RetirementTerm::OperatorIdIsLeaseId,
+-            RetirementTerm::OperatorFenceIsLeaseFence,
++            RetirementTerm::OperatorFenceIsInteger,
+         ],

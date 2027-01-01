@@ -1,0 +1,7 @@
+--- a/src/snapshot_agent_projection/rules.rs
++++ b/src/snapshot_agent_projection/rules.rs
+@@ -49,3 +49,3 @@
+         && match row.incarnation {
+-            Some((stored, own)) => stored == own,
++            Some((stored, own)) => stored != own,
+             None => true,

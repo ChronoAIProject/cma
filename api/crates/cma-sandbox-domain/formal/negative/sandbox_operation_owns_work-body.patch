@@ -1,0 +1,9 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -24,4 +24,4 @@
+         SandboxStatus::Retiring => matches!(kind, MajorOpKind::RetireSandbox),
+-        SandboxStatus::Active
+-        | SandboxStatus::Paused
++        SandboxStatus::Active => matches!(kind, MajorOpKind::UpdateSandboxImage),
++        SandboxStatus::Paused
+         | SandboxStatus::Failed

@@ -1,0 +1,6 @@
+--- a/src/workspace_operation_custody/rules.rs
++++ b/src/workspace_operation_custody/rules.rs
+@@ -76,3 +76,2 @@
+         && matches!(removal.status, WorkspaceStatus::Removing)
+-        && matches!(removal.kind, MajorOpKind::RemoveWorkspace)
+ }

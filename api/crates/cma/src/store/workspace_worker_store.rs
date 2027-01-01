@@ -1,21 +1,25 @@
 //! Mongo work discovery and fenced lease claims for workspaces.
 
-use futures_util::TryStreamExt as _;
+use cma_core_store::workspace_operation_custody;
+use cma_core_store::workspace_removal_cascade::{self, ChildControls, ClaimedRemoval};
+use cma_core_store::workspace_worker_store::due_page::{self, DueKey, DueWorkPage, EmptyDiscovery};
+use futures_util::{future::BoxFuture, TryStreamExt as _};
 use layer2_core::agent_ownership::{
     DuePage, ScopedCandidate, ScopedCursor, WorkScope, PROTOCOL_VERSION,
 };
 use layer2_core::ids::WorkspaceId;
 use layer2_core::sandbox::store::{
-    SandboxStoreError, WorkAuthority, WorkspaceStore, WorkspaceWorkerStore, MAX_PAGE_SIZE,
+    SandboxStoreError, WorkAuthority, WorkspaceStore, WorkspaceWorkerStore,
 };
 use layer2_core::sandbox::{Agent, Sandbox, Workspace, WorkspaceStatus};
 use mongodb::bson::{doc, Bson, Document};
 
-use super::sandbox_mongo::{MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS};
+use super::agent_control_receipt::ControlRequest;
+use super::sandbox_mongo::{MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::work_publication::workspace::{commit_effect, WorkspaceEffect};
 use super::work_schema;
+use super::workspace_admission::commit::parse_removal_children;
 
-pub(super) mod cascade;
 pub(super) mod orphan;
 mod scoped;
 
@@ -31,9 +35,6 @@ tokio::task_local! {
     pub(crate) static WORKSPACE_PUBLICATION_GATE: std::sync::Arc<WorkspacePublicationGate>;
 }
 
-type DueKey = (String, WorkspaceId);
-type DueWorkPage = (Vec<WorkspaceId>, Option<DueKey>);
-
 fn after_workspace(filter: Document, (ready_at, id): &DueKey) -> Document {
     cma_core_store::workspace_worker_store::scoped_evidence::after_workspace(
         filter,
@@ -42,13 +43,43 @@ fn after_workspace(filter: Document, (ready_at, id): &DueKey) -> Document {
     )
 }
 
+impl EmptyDiscovery for MongoSandboxStore {
+    fn is_known_empty(&self) -> BoxFuture<'_, bool> {
+        Box::pin(self.empty_discovery.empty(
+            super::empty_discovery::Kind::Workspaces,
+            &self.workspaces,
+            doc! {"work_pending": true},
+        ))
+    }
+
+    fn observed(&self, empty: bool) {
+        self.empty_discovery
+            .observed(super::empty_discovery::Kind::Workspaces, empty);
+    }
+}
+
+// formal: no decision — Bind the child controls of a Workspace removal to this store.
+pub(in crate::store) fn child_controls(
+    store: &MongoSandboxStore,
+) -> ChildControls<'_, MongoSandboxStore> {
+    ChildControls {
+        store,
+        stop: |store, scope, request, lease| {
+            store.stage_workspace_child_control(scope, ControlRequest::Stop(request), lease)
+        },
+        delete: |store, scope, request, lease| {
+            store.stage_workspace_child_control(scope, ControlRequest::Delete(request), lease)
+        },
+    }
+}
+
 #[async_trait::async_trait]
 impl WorkspaceWorkerStore for MongoSandboxStore {
     async fn workspace_operation(
         &self,
         workspace: &Workspace,
     ) -> Result<(layer2_core::sandbox::lifecycle::ActiveOpLease, u64), SandboxStoreError> {
-        super::workspace_admission::commit::operation(self, workspace).await
+        workspace_operation_custody::workspace_operation(self.core(), workspace).await
     }
 
     async fn settle_offline_workspace_work(
@@ -74,7 +105,21 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
         at: &str,
     ) -> Result<Option<Vec<Agent>>, SandboxStoreError> {
-        cascade::advance(self, claimed, parent, lease, at).await
+        workspace_removal_cascade::advance(
+            &self.client,
+            self.core(),
+            ClaimedRemoval {
+                workspace: claimed,
+                parent,
+                lease,
+                at,
+            },
+            super::sandboxes::read_sandbox,
+            parse_removal_children,
+            child_controls(self),
+            |sandbox| self.notify_agent_admitted(sandbox),
+        )
+        .await
     }
 
     async fn fence_expired_workspace_effect(
@@ -221,63 +266,7 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         after: Option<&DueKey>,
         limit: u16,
     ) -> Result<DueWorkPage, SandboxStoreError> {
-        if limit == 0 || limit > MAX_PAGE_SIZE {
-            return Err(SandboxStoreError::InvalidPage);
-        }
-        if after.is_none()
-            && self
-                .empty_discovery
-                .empty(
-                    super::empty_discovery::Kind::Workspaces,
-                    &self.workspaces,
-                    doc! {"work_pending":true},
-                )
-                .await
-        {
-            return Ok((Vec::new(), None));
-        }
-        let mut filter = work_schema::query(doc! {
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "work_pending": true,
-            "work_ready_at": { "$lte": now },
-            "$or": [
-                { "work_lease_expires_at": Bson::Null },
-                { "work_lease_expires_at": { "$lte": now } },
-            ],
-        });
-        if let Some(after) = after {
-            filter = after_workspace(filter, after);
-        }
-        let mut cursor = self
-            .workspaces
-            .find(filter)
-            .projection(doc! { "_id": 1, "work_ready_at": 1 })
-            .sort(doc! { "work_ready_at": 1, "_id": 1 })
-            .limit(i64::from(limit))
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        let mut ids = Vec::new();
-        let mut next = None;
-        while let Some(document) = cursor.try_next().await.map_err(unavailable)? {
-            let id = WorkspaceId(
-                document
-                    .get_str("_id")
-                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
-                    .to_string(),
-            );
-            if ids.len() + 1 == usize::from(limit) {
-                let ready_at = document
-                    .get_str("work_ready_at")
-                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-                next = Some((ready_at.to_owned(), id.clone()));
-            }
-            ids.push(id);
-        }
-        if after.is_none() {
-            self.empty_discovery
-                .observed(super::empty_discovery::Kind::Workspaces, ids.is_empty());
-        }
-        Ok((ids, next))
+        due_page::due_workspace_page(self.core(), self, now, after, limit).await
     }
 
     async fn renew_workspace_work(
@@ -319,7 +308,7 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         lease_expires_at: String,
     ) -> Result<Option<layer2_core::sandbox::Workspace>, SandboxStoreError> {
         let Some(candidate) =
-            super::workspace_admission::commit::admitted_candidate(self, id).await?
+            workspace_operation_custody::admitted_candidate(self.core(), id).await?
         else {
             // Keep orphan maintenance separate from acquisition of effect custody.
             if !WorkAuthority::active() {

@@ -1,0 +1,7 @@
+--- a/src/work_schema/envelope/rules.rs
++++ b/src/work_schema/envelope/rules.rs
+@@ -285,3 +285,3 @@
+     match stored {
+-        StoredFlag::Absent => Some(false),
++        StoredFlag::Absent => Some(true),
+         StoredFlag::Set(value) => Some(value),

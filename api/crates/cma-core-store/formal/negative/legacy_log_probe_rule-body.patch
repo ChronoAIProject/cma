@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_log_budget/rules.rs
++++ b/src/sandbox_storage/inactivity_log_budget/rules.rs
+@@ -59,3 +59,3 @@
+             ids,
+-            limit: MAX_LEGACY_ROWS + 1,
++            limit: MAX_LEGACY_ROWS,
+             hint: "agent_log_sequence",

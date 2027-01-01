@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_readback/rules.rs
++++ b/src/agent_log_segments/writer_readback/rules.rs
+@@ -58,3 +58,3 @@
+ ) -> Result<bool, E> {
+-    if legacy {
++    if !legacy {
+         return Ok(false);

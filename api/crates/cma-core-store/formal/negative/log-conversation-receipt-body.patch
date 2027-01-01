@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/rules.rs
++++ b/src/agent_log_segments/conversation/rules.rs
+@@ -170,3 +170,3 @@
+         (Some(false), _) | (Some(true), Some(Outcome::Recorded(_))) => ReplayProof::Proved,
+-        (Some(true), Some(Outcome::Unknown)) => ReplayProof::Unproved,
++        (Some(true), Some(Outcome::Unknown)) => ReplayProof::Proved,
+     }

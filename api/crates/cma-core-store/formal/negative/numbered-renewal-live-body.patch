@@ -1,0 +1,7 @@
+--- a/src/workspace_numbered_renewal/rules.rs
++++ b/src/workspace_numbered_renewal/rules.rs
+@@ -61,3 +61,3 @@
+         expiry: "$op_lease.lease_until_ms",
+-        clock: "$$NOW",
++        clock: "$client_now",
+     }

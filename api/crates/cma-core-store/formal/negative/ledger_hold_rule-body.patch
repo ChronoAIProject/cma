@@ -1,0 +1,7 @@
+--- a/src/ledger_collection_progress/rules.rs
++++ b/src/ledger_collection_progress/rules.rs
+@@ -118,3 +118,3 @@
+             } else {
+-                HoldStep::Conflict
++                HoldStep::Write
+             }

@@ -1,4 +1,19 @@
 verus! {
+    /// Only a stored event is compared. The comparison then has one answer.
+    #[verifier::prophetic]
+    pub open spec fn snapshot_event_answers<T, F: FnOnce(&T, &T) -> bool>(stored: Option<T>, expected: &T, same_event: F) -> bool {
+        stored matches Some(actual) ==> crate::rules::answers_one_result_for(same_event, &actual, expected)
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn snapshot_event_confirmation_rule<T, F: FnOnce(&T, &T) -> bool>(
+        stored: Option<T>, expected: &T, same_event: F, result: Result<Option<T>, SnapshotEventConflict>,
+    ) -> bool {
+        &&& ((result == Ok(None)) <==> (stored is None))
+        &&& (stored matches Some(actual) ==> (exists |same: bool| #[trigger] same_event.ensures((&actual, expected), same)
+            && result == if same { Ok(Some(actual)) } else { Err(SnapshotEventConflict) }))
+    }
+
     pub open spec fn renewal_notice_rule(event: CredentialEvent, notice: Option<u64>) -> bool {
         &&& notice is Some <==> event is RenewalApprovalRequired
         &&& event matches CredentialEvent::RenewalApprovalRequired(generation)

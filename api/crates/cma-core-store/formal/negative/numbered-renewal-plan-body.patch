@@ -1,0 +1,7 @@
+--- a/src/workspace_numbered_renewal/rules.rs
++++ b/src/workspace_numbered_renewal/rules.rs
+@@ -210,3 +210,3 @@
+             RenewalGate::RequestIsLater,
+-            RenewalGate::DeadlineIsALaterSecond,
++            RenewalGate::RequestIsLater,
+         ],

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_history/rules.rs
++++ b/src/sandbox_storage/reopen_history/rules.rs
+@@ -129,3 +129,3 @@
+ pub fn reopen_history_after(original: HistoryPosition<'_>, observed: HistoryPosition<'_>) -> bool {
+-    observed.expected > original.accepted && observed.key != original.key
++    observed.expected >= original.accepted && observed.key != original.key
+ }

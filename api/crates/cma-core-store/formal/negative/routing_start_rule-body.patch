@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_selection/rules.rs
++++ b/src/sandbox_storage/runtime_selection/rules.rs
+@@ -144,3 +144,3 @@
+         RoutingStart::Ready
+-    } else if allocate_new {
++    } else if !allocate_new {
+         RoutingStart::Refuse

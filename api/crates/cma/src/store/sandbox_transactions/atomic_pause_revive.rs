@@ -29,6 +29,8 @@ mod readback;
 mod revive;
 #[path = "atomic_pause_revive/rollback.rs"]
 mod rollback;
+#[path = "atomic_pause_revive/settlement.rs"]
+mod settlement;
 
 pub(in crate::store) use command::retained_command_epoch;
 pub(in crate::store) use revive::retained_revive_fields;
@@ -111,11 +113,6 @@ pub(crate) struct CurrentRevivePublication {
     pub(crate) runtime: layer3_adapter::RuntimeHandle,
     pub(crate) receiver: layer3_adapter::wire::v4::RuntimeIdentity,
     pub(crate) credential_renewal: Option<u64>,
-}
-
-enum RetainedPermit {
-    Forward,
-    ReviveRollback,
 }
 
 pub(in crate::store) use cma_core_store::retained_revive_agents::RetainedAgentPublication;

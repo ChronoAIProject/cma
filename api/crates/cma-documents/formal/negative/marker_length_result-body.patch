@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -88,3 +88,3 @@
+ pub fn marker_length(bytes: usize) -> bool {
+-    bytes <= 4096
++    bytes < 4096
+ }

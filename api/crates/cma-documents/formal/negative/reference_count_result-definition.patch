@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules_spec.rs
++++ b/src/deliverable_reference_rules_spec.rs
+@@ -252,3 +252,3 @@
+     result == (actual@ == requested@)
+ }
+-pub open spec fn reference_count_result(count: usize, result: bool) -> bool { result == (count <= 32) }
++pub open spec fn reference_count_result(count: usize, result: bool) -> bool { (count <= 32) ==> result }
