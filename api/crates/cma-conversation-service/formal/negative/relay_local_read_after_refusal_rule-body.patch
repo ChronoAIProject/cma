@@ -1,6 +1,6 @@
 --- a/src/relay_http_admission.rs
 +++ b/src/relay_http_admission.rs
-@@ -404,2 +404,2 @@
+@@ -413,2 +413,2 @@
      );
--    crate::relay_http_rules::relay_local_read(file_read, body, report == PeerRefusalPlan::ReadReceipt)
-+    crate::relay_http_rules::relay_local_read(file_read, 0, report == PeerRefusalPlan::ReadReceipt)
+-    crate::relay_http_rules::relay_local_read(file_read, body, changed)
++    crate::relay_http_rules::relay_local_read(file_read, 0, changed)

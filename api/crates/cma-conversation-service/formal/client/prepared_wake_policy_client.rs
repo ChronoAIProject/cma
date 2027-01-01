@@ -88,6 +88,10 @@ pub fn every_required_receipt_field_and_the_optional_uid_are_checked() {
     proof {
         reveal_strlit("op"); reveal_strlit("r"); reveal_strlit("s"); reveal_strlit("w");
         reveal_strlit("p"); reveal_strlit("i"); reveal_strlit(""); reveal_strlit("bad\n");
+        vstd::string::is_ascii_spec_bytes("op"); vstd::string::is_ascii_spec_bytes("r");
+        vstd::string::is_ascii_spec_bytes("s"); vstd::string::is_ascii_spec_bytes("w");
+        vstd::string::is_ascii_spec_bytes("p"); vstd::string::is_ascii_spec_bytes("i");
+        vstd::string::is_ascii_spec_bytes(""); vstd::string::is_ascii_spec_bytes("bad\n");
     }
     assert(valid && !late && !early && !bad_uid); // checks prepared_receipt_fields_rule with prepared_wake_policy_client::every_required_receipt_field_and_the_optional_uid_are_checked in prepared_wake_policy::every_required_receipt_field_and_the_optional_uid_are_checked
 }

@@ -34,7 +34,7 @@ pub async fn rename(
 fn rename_fault(error: FileRenameFault) -> AgentFileError {
     match error {
         FileRenameFault::File(error) => error,
-        FileRenameFault::Rejected(detail) => match file_rename_rejection(detail.as_bytes()) {
+        FileRenameFault::Rejected(detail) => match file_rename_rejection(&detail) {
             RenameRejection::NameTaken => AgentFileError::NameTaken,
             RenameRejection::DirectoryPermission => AgentFileError::RenamePermission,
             RenameRejection::Delegate => remaining_rename_rejection(detail),

@@ -65,9 +65,7 @@ pub fn one_drain_keeps_its_phase_across_waits() {
     let end = sweep_drain::<u64>(SweepPhase::Closed);
     let after_drop = sweep_drain(SweepPhase::Draining(23u64));
     let other_deadline = sweep_drain(SweepPhase::Draining(31u64));
-    assert(start == DrainPlan::Begin && waiting == DrainPlan::WaitBeforeDeadline(23)
-        && after_drop == waiting && other_deadline == DrainPlan::WaitBeforeDeadline(31)
-        && join == DrainPlan::JoinAborted && end == DrainPlan::AlreadyClosed); // checks sweep_drain_rule with one_drain_keeps_its_phase_across_waits in resource_revocation_sweep::one_drain_keeps_its_phase_across_waits
+    assert(start == DrainPlan::Begin && waiting == DrainPlan::WaitBeforeDeadline(23) && after_drop == waiting && other_deadline == DrainPlan::WaitBeforeDeadline(31) && join == DrainPlan::JoinAborted && end == DrainPlan::AlreadyClosed); // checks sweep_drain_rule with one_drain_keeps_its_phase_across_waits in resource_revocation_sweep::one_drain_keeps_its_phase_across_waits
 }
 
 pub fn empty_discovery_is_idle() {

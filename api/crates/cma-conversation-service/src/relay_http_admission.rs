@@ -335,24 +335,31 @@ pub fn relay_entry(
     owner: Option<bool>,
     subject: Option<bool>,
 ) -> RelayEntry {
-    if !private && !proof && stop.is_none() {
-        return RelayEntry::ObserveStop;
+    if !private && !proof {
+        match stop {
+            None => return RelayEntry::ObserveStop,
+            Some(true) => return match subject {
+                None => RelayEntry::ObserveSubject,
+                Some(true) => RelayEntry::LocalControl,
+                Some(false) => RelayEntry::LocalHandler,
+            },
+            Some(false) => {}
+        }
+        if !settings {
+            match owner {
+                None => return RelayEntry::ObserveOwner,
+                Some(false) => return RelayEntry::LocalHandler,
+                Some(true) => {}
+            }
+        }
     }
-    let route = relay_ingress(private, proof, stop == Some(true), settings, owner == Some(true));
-    match route {
-        RelayIngress::LocalStop => match subject {
-            None => RelayEntry::ObserveSubject,
-            Some(true) => RelayEntry::LocalControl,
-            Some(false) => RelayEntry::LocalHandler,
-        },
-        RelayIngress::PublicHandler if owner.is_none() => RelayEntry::ObserveOwner,
-        RelayIngress::PublicHandler => RelayEntry::LocalHandler,
-        RelayIngress::AuthenticatedRoute if private => RelayEntry::RouteOwner,
-        RelayIngress::AuthenticatedRoute => match subject {
-            None => RelayEntry::ObserveSubject,
-            Some(true) => RelayEntry::RouteOwner,
-            Some(false) => RelayEntry::RejectSubject,
-        },
+    if private {
+        return RelayEntry::RouteOwner;
+    }
+    match subject {
+        None => RelayEntry::ObserveSubject,
+        Some(true) => RelayEntry::RouteOwner,
+        Some(false) => RelayEntry::RejectSubject,
     }
 }
 
@@ -396,11 +403,13 @@ pub fn relay_cancellation_entry<Agent>(agent: Option<Agent>, proof: bool) -> Can
 // Rule — Only an empty File read can recover locally after a qualifying typed owner loss.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures relay_local_read_after_refusal_rule(file_read, body, refusal, result)))]
 pub fn relay_local_read_after_refusal(file_read: bool, body: usize, refusal: Refusal) -> bool {
-    let report = relay_typed_peer_refusal(
-        false,
-        true,
-        PeerRefusalEvidence::OwnerResolution(refusal),
-        None,
+    let changed = matches!(
+        refusal,
+        Refusal::OwnerMissing | Refusal::OwnerMemberUnavailable
+            | Refusal::AuthorityChanged(
+                AuthorityCheck::LeaseDeadline | AuthorityCheck::LocalAuthorityUnavailable
+                    | AuthorityCheck::ResolvedAuthorityCurrent | AuthorityCheck::ResolvedOwnerToken
+            )
     );
-    crate::relay_http_rules::relay_local_read(file_read, body, report == PeerRefusalPlan::ReadReceipt)
+    crate::relay_http_rules::relay_local_read(file_read, body, changed)
 }

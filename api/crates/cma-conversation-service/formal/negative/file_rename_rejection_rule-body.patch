@@ -2,6 +2,6 @@
 +++ b/src/file_rename_rules.rs
 @@ -27,3 +27,3 @@
          RenameRejection::NameTaken
--    } else if relay_nonce_prefix(detail, b"filesystem_permission:") {
-+    } else if relay_nonce_prefix(detail, b"filesystem_permissions:") {
+-    } else if relay_nonce_prefix(detail.as_bytes(), "filesystem_permission:".as_bytes()) {
++    } else if relay_nonce_prefix(detail.as_bytes(), "filesystem_permissions:".as_bytes()) {
          RenameRejection::DirectoryPermission

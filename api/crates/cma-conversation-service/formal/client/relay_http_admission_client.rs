@@ -135,11 +135,7 @@ pub fn read_and_write_handoff_use_the_actual_refusal() {
     let draining = relay_typed_peer_refusal(true, true, not_ready, Some(true));
     let active = relay_typed_peer_refusal(true, true, not_ready, Some(false));
     let signed = relay_typed_peer_refusal(false, true, SignedTokenMismatch, None);
-    assert(lookup == PeerRefusalPlan::Ordinary && missing == PeerRefusalPlan::WriteReceipt
-        && write == PeerRefusalPlan::WriteReceipt && read == PeerRefusalPlan::Ordinary
-        && changed == PeerRefusalPlan::ReadReceipt && observe == PeerRefusalPlan::CheckDraining
-        && draining == PeerRefusalPlan::ReadReceipt && active == PeerRefusalPlan::Ordinary
-        && signed == PeerRefusalPlan::ReadReceipt); // checks relay_typed_peer_refusal_rule with read_and_write_handoff_use_the_actual_refusal in relay_http_admission::read_and_write_handoff_use_the_actual_refusal
+    assert(lookup == PeerRefusalPlan::Ordinary && missing == PeerRefusalPlan::WriteReceipt && write == PeerRefusalPlan::WriteReceipt && read == PeerRefusalPlan::Ordinary && changed == PeerRefusalPlan::ReadReceipt && observe == PeerRefusalPlan::CheckDraining && draining == PeerRefusalPlan::ReadReceipt && active == PeerRefusalPlan::Ordinary && signed == PeerRefusalPlan::ReadReceipt); // checks relay_typed_peer_refusal_rule with read_and_write_handoff_use_the_actual_refusal in relay_http_admission::read_and_write_handoff_use_the_actual_refusal
 }
 
 pub fn public_and_private_ingress_observe_only_the_reached_subject() {
@@ -153,11 +149,7 @@ pub fn public_and_private_ingress_observe_only_the_reached_subject() {
     let unsigned_refused = relay_entry(false, false, false, Some(false), Some(true), Some(false));
     let unsigned_allowed = relay_entry(false, false, false, Some(false), Some(true), Some(true));
     let ordinary = relay_entry(false, false, false, Some(false), Some(false), None);
-    assert(stop == RelayEntry::ObserveStop && owner == RelayEntry::ObserveOwner
-        && stop_subject == RelayEntry::ObserveSubject && local == RelayEntry::LocalHandler
-        && control == RelayEntry::LocalControl && private == RelayEntry::RouteOwner
-        && signed == RelayEntry::ObserveSubject && unsigned_refused == RelayEntry::RejectSubject
-        && unsigned_allowed == RelayEntry::RouteOwner && ordinary == RelayEntry::LocalHandler); // checks relay_entry_rule with public_and_private_ingress_observe_only_the_reached_subject in relay_http_admission::public_and_private_ingress_observe_only_the_reached_subject
+    assert(stop == RelayEntry::ObserveStop && owner == RelayEntry::ObserveOwner && stop_subject == RelayEntry::ObserveSubject && local == RelayEntry::LocalHandler && control == RelayEntry::LocalControl && private == RelayEntry::RouteOwner && signed == RelayEntry::ObserveSubject && unsigned_refused == RelayEntry::RejectSubject && unsigned_allowed == RelayEntry::RouteOwner && ordinary == RelayEntry::LocalHandler); // checks relay_entry_rule with public_and_private_ingress_observe_only_the_reached_subject in relay_http_admission::public_and_private_ingress_observe_only_the_reached_subject
 }
 
 pub fn only_an_unsigned_cancellation_uses_the_local_agent() {
@@ -165,8 +157,7 @@ pub fn only_an_unsigned_cancellation_uses_the_local_agent() {
     let signed = relay_cancellation_entry(Some(17u64), true);
     let absent = relay_cancellation_entry::<u64>(None, false);
     let signed_absent = relay_cancellation_entry::<u64>(None, true);
-    assert(local == CancellationEntry::Local(17) && signed == CancellationEntry::Route(Some(17))
-        && absent == CancellationEntry::Route(None) && signed_absent == CancellationEntry::Route(None)); // checks relay_cancellation_entry_rule with only_an_unsigned_cancellation_uses_the_local_agent in relay_http_admission::only_an_unsigned_cancellation_uses_the_local_agent
+    assert(local == CancellationEntry::Local(17) && signed == CancellationEntry::Route(Some(17)) && absent == CancellationEntry::Route(None) && signed_absent == CancellationEntry::Route(None)); // checks relay_cancellation_entry_rule with only_an_unsigned_cancellation_uses_the_local_agent in relay_http_admission::only_an_unsigned_cancellation_uses_the_local_agent
 }
 
 pub fn only_a_reached_matching_handoff_observation_qualifies() {
@@ -175,9 +166,7 @@ pub fn only_a_reached_matching_handoff_observation_qualifies() {
     let reached = relay_handoff_observation(true, None);
     let rejected = relay_handoff_observation(true, Some(false));
     let accepted = relay_handoff_observation(true, Some(true));
-    assert(skip == HandoffObservation::Skip && other_route == HandoffObservation::Skip
-        && reached == HandoffObservation::Observe && rejected == HandoffObservation::Skip
-        && accepted == HandoffObservation::Qualify); // checks relay_handoff_observation_rule with only_a_reached_matching_handoff_observation_qualifies in relay_http_admission::only_a_reached_matching_handoff_observation_qualifies
+    assert(skip == HandoffObservation::Skip && other_route == HandoffObservation::Skip && reached == HandoffObservation::Observe && rejected == HandoffObservation::Skip && accepted == HandoffObservation::Qualify); // checks relay_handoff_observation_rule with only_a_reached_matching_handoff_observation_qualifies in relay_http_admission::only_a_reached_matching_handoff_observation_qualifies
 }
 
 pub fn empty_local_file_reads_only_recover_from_the_exact_owner_loss() {

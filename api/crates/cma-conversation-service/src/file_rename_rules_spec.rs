@@ -1,4 +1,4 @@
-use crate::relay_auth_rules::relay_nonce_prefix_rule;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
@@ -7,9 +7,14 @@ pub open spec fn file_rename_enabled_rule(enabled: bool, allowed: bool) -> bool 
     allowed == configuration_allows_rename
 }
 
-pub open spec fn file_rename_rejection_rule(detail: &[u8], result: RenameRejection) -> bool {
-    let name_taken = relay_nonce_prefix_rule(detail, b"file_name_taken:", true);
-    let directory = relay_nonce_prefix_rule(detail, b"filesystem_permission:", true);
+pub open spec fn rename_prefix(detail: Seq<u8>, prefix: Seq<u8>) -> bool {
+    prefix.len() <= detail.len()
+        && forall |i: int| 0 <= i < prefix.len() ==> #[trigger] prefix[i] == detail[i]
+}
+
+pub open spec fn file_rename_rejection_rule(detail: &str, result: RenameRejection) -> bool {
+    let name_taken = rename_prefix(detail.spec_bytes(), "file_name_taken:".spec_bytes());
+    let directory = rename_prefix(detail.spec_bytes(), "filesystem_permission:".spec_bytes());
     match result {
         RenameRejection::NameTaken => name_taken,
         RenameRejection::DirectoryPermission => !name_taken && directory,

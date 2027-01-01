@@ -54,8 +54,7 @@ pub fn only_the_exact_registration_can_return_its_execution_ticket() {
     let denied = effect_ledger_capture::<u64>("wanted", "wanted", Some(None));
     let present = effect_ledger_capture("wanted", "wanted", Some(Some(23u64)));
     proof { reveal_strlit("wanted"); reveal_strlit("other"); }
-    assert(other == EffectCapture::EvidenceMismatch && read == EffectCapture::ObservePermit
-        && denied == EffectCapture::EvidenceMismatch && present == EffectCapture::Use(23)); // checks effect_ledger_capture_rule with only_the_exact_registration_can_return_its_execution_ticket in resource_effect_rules::only_the_exact_registration_can_return_its_execution_ticket
+    assert(other == EffectCapture::EvidenceMismatch && read == EffectCapture::ObservePermit && denied == EffectCapture::EvidenceMismatch && present == EffectCapture::Use(23)); // checks effect_ledger_capture_rule with only_the_exact_registration_can_return_its_execution_ticket in resource_effect_rules::only_the_exact_registration_can_return_its_execution_ticket
 }
 
 pub fn a_duplicate_at_any_position_and_a_bad_ordinal_both_refuse() {

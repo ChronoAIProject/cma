@@ -22,10 +22,10 @@ pub enum RenameRejection {
 
 // Rule — Preserve the two exact adapter rejection prefixes and defer every other detail to the existing error mapping.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures file_rename_rejection_rule(detail, result)))]
-pub fn file_rename_rejection(detail: &[u8]) -> RenameRejection {
-    if relay_nonce_prefix(detail, b"file_name_taken:") {
+pub fn file_rename_rejection(detail: &str) -> RenameRejection {
+    if relay_nonce_prefix(detail.as_bytes(), "file_name_taken:".as_bytes()) {
         RenameRejection::NameTaken
-    } else if relay_nonce_prefix(detail, b"filesystem_permission:") {
+    } else if relay_nonce_prefix(detail.as_bytes(), "filesystem_permission:".as_bytes()) {
         RenameRejection::DirectoryPermission
     } else {
         RenameRejection::Delegate

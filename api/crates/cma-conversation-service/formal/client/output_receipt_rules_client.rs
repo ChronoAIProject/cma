@@ -133,8 +133,7 @@ pub fn batch_capacity_precedes_acknowledgement_even_when_the_match_is_later() {
     let unmatched = output_batch_commit(&[None, Some("other")], "capacity", Some(17u64), Some(29u32));
     let empty = output_batch_commit(&[], "capacity", None::<u64>, Some(29u32));
     proof { reveal_strlit("capacity"); reveal_strlit("other"); }
-    assert(late == OutputCommit::CapacityExceeded && early == OutputCommit::CapacityExceeded
-        && unmatched == OutputCommit::Acknowledge(17) && empty == OutputCommit::Buffer(29)); // checks output_batch_commit_rule with batch_capacity_precedes_acknowledgement_even_when_the_match_is_later in output_receipt_rules::batch_capacity_precedes_acknowledgement_even_when_the_match_is_later
+    assert(late == OutputCommit::CapacityExceeded && early == OutputCommit::CapacityExceeded && unmatched == OutputCommit::Acknowledge(17) && empty == OutputCommit::Buffer(29)); // checks output_batch_commit_rule with batch_capacity_precedes_acknowledgement_even_when_the_match_is_later in output_receipt_rules::batch_capacity_precedes_acknowledgement_even_when_the_match_is_later
 }
 
 }

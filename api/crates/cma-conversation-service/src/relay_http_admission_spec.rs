@@ -182,9 +182,14 @@ pub open spec fn relay_cancellation_entry_rule<Agent>(
 }
 
 pub open spec fn relay_local_read_after_refusal_rule(file_read: bool, body: usize, refusal: Refusal, result: bool) -> bool {
-    let qualifies = relay_typed_peer_refusal_rule(
-        false, true, PeerRefusalEvidence::OwnerResolution(refusal), None, PeerRefusalPlan::ReadReceipt,
-    );
+    let qualifies = match refusal {
+        Refusal::OwnerMissing | Refusal::OwnerMemberUnavailable => true,
+        Refusal::AuthorityChanged(check) => check == AuthorityCheck::LeaseDeadline
+            || check == AuthorityCheck::LocalAuthorityUnavailable
+            || check == AuthorityCheck::ResolvedAuthorityCurrent
+            || check == AuthorityCheck::ResolvedOwnerToken,
+        _ => false,
+    };
     result <==> file_read && body == 0 && qualifies
 }
 
