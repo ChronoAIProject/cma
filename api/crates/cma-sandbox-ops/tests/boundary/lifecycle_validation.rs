@@ -1294,3 +1294,187 @@ fn managed_repository_image_uses_the_exact_qualified_source() {
         Unconfigured
     );
 }
+
+#[test]
+fn repository_preflight_retains_public_and_managed_route_precedence() {
+    use cma_sandbox_ops::lifecycle_managed_repository_rules::*;
+    use LifecycleRepositoryMode::*;
+    use LifecycleRepositoryRoute as Route;
+
+    let base = LifecycleRepositoryPreflight {
+        mode: RepositoryChoice,
+        request_sandbox: false,
+        request_workspace: false,
+        repository: true,
+        requested_operation: false,
+        requested_connection: false,
+        retained_public_pin: false,
+        retained_managed_pin: false,
+        retained_commit: false,
+    };
+    for (input, expected) in [
+        (
+            LifecycleRepositoryPreflight {
+                mode: Legacy,
+                ..base
+            },
+            Route::Skip,
+        ),
+        (
+            LifecycleRepositoryPreflight {
+                request_sandbox: true,
+                ..base
+            },
+            Route::Skip,
+        ),
+        (
+            LifecycleRepositoryPreflight {
+                request_workspace: true,
+                ..base
+            },
+            Route::Skip,
+        ),
+        (
+            LifecycleRepositoryPreflight {
+                repository: false,
+                ..base
+            },
+            Route::Skip,
+        ),
+        (base, Route::PublicOrManaged),
+        (
+            LifecycleRepositoryPreflight {
+                mode: PublicRepository,
+                ..base
+            },
+            Route::PublicOrWait,
+        ),
+        (
+            LifecycleRepositoryPreflight {
+                mode: PublicRepository,
+                retained_commit: true,
+                ..base
+            },
+            Route::WaitForPublic,
+        ),
+        (
+            LifecycleRepositoryPreflight {
+                retained_commit: true,
+                ..base
+            },
+            Route::SwitchToManaged,
+        ),
+        (
+            LifecycleRepositoryPreflight {
+                retained_public_pin: true,
+                ..base
+            },
+            Route::RetryPublic,
+        ),
+        (
+            LifecycleRepositoryPreflight {
+                retained_public_pin: true,
+                requested_connection: true,
+                ..base
+            },
+            Route::PublicAuthorityConflict,
+        ),
+        (
+            LifecycleRepositoryPreflight {
+                retained_public_pin: true,
+                requested_operation: true,
+                ..base
+            },
+            Route::PublicAuthorityConflict,
+        ),
+        (
+            LifecycleRepositoryPreflight {
+                retained_public_pin: true,
+                retained_managed_pin: true,
+                ..base
+            },
+            Route::PublicAuthorityConflict,
+        ),
+        (
+            LifecycleRepositoryPreflight {
+                retained_public_pin: true,
+                retained_commit: true,
+                ..base
+            },
+            Route::PublicAuthorityConflict,
+        ),
+        (
+            LifecycleRepositoryPreflight {
+                mode: ManagedRepository,
+                retained_public_pin: true,
+                ..base
+            },
+            Route::PublicModeConflict,
+        ),
+        (
+            LifecycleRepositoryPreflight {
+                mode: ManagedRepository,
+                ..base
+            },
+            Route::Managed,
+        ),
+        (
+            LifecycleRepositoryPreflight {
+                mode: PromptRepository,
+                requested_connection: true,
+                ..base
+            },
+            Route::Managed,
+        ),
+        (
+            LifecycleRepositoryPreflight {
+                mode: PromptRepository,
+                retained_managed_pin: true,
+                ..base
+            },
+            Route::Managed,
+        ),
+        (
+            LifecycleRepositoryPreflight {
+                mode: PromptRepository,
+                retained_commit: true,
+                ..base
+            },
+            Route::LegacyCommit,
+        ),
+    ] {
+        assert_eq!(lifecycle_repository_preflight(input), expected);
+    }
+}
+
+#[test]
+fn legacy_repository_retains_commit_without_a_probe() {
+    use cma_sandbox_ops::lifecycle_managed_repository_rules::{
+        lifecycle_legacy_repository, LifecycleLegacyRepository::*,
+    };
+    assert_eq!(
+        lifecycle_legacy_repository(false, Some("commit"), false, true),
+        Skip
+    );
+    assert_eq!(
+        lifecycle_legacy_repository(true, Some("commit"), true, false),
+        ExistingCommit("commit")
+    );
+    assert_eq!(lifecycle_legacy_repository(true, None, true, true), Skip);
+    assert_eq!(lifecycle_legacy_repository(true, None, false, false), Skip);
+    assert_eq!(
+        lifecycle_legacy_repository(true, None, false, true),
+        Resolve
+    );
+}
+
+#[test]
+fn managed_repository_pin_bypasses_new_pin_feature_gate() {
+    use cma_sandbox_ops::lifecycle_managed_repository_rules::lifecycle_managed_repository_enabled;
+    for flag in [None, Some(false), Some(true)] {
+        assert!(lifecycle_managed_repository_enabled(true, flag));
+    }
+    assert!(lifecycle_managed_repository_enabled(false, Some(true)));
+    assert!(!lifecycle_managed_repository_enabled(false, Some(false)));
+    assert!(!lifecycle_managed_repository_enabled(false, None));
+}

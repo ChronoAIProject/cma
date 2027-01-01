@@ -1,0 +1,6 @@
+--- a/src/lifecycle_managed_repository_rules.rs
++++ b/src/lifecycle_managed_repository_rules.rs
+@@ -213,2 +213,2 @@
+ pub fn lifecycle_managed_repository_enabled(pin: bool, enabled: Option<bool>) -> bool {
+-    pin || matches!(enabled, Some(true))
++    pin && matches!(enabled, Some(true))

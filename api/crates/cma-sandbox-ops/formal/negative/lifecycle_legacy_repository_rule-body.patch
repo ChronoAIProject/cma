@@ -1,0 +1,9 @@
+--- a/src/lifecycle_managed_repository_rules.rs
++++ b/src/lifecycle_managed_repository_rules.rs
+@@ -200,4 +200,4 @@
+     }
+-    if let Some(commit) = retained {
+-        return LifecycleLegacyRepository::ExistingCommit(commit);
++    if retained.is_some() {
++        return LifecycleLegacyRepository::Skip;
+     }

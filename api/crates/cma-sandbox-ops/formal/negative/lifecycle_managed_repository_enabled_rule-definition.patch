@@ -1,0 +1,7 @@
+--- a/src/lifecycle_managed_repository_rules_spec.rs
++++ b/src/lifecycle_managed_repository_rules_spec.rs
+@@ -99,3 +99,3 @@
+ ) -> bool {
+-    result == (pin || (enabled is Some && enabled.unwrap()))
++    enabled.is_none() || result == (pin || enabled.unwrap())
+ }

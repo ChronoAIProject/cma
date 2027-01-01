@@ -49,4 +49,44 @@ pub fn check_lifecycle_managed_image_rule(default: &str, requested: &str, retain
     assert(default_image == LifecycleManagedImage::Qualified(default) && requested_image == LifecycleManagedImage::Qualified(requested) && retained_image == LifecycleManagedImage::Qualified(retained) && mismatch is Unsupported && unqualified is Unsupported && unavailable is Unconfigured); // checks lifecycle_managed_image_rule with lifecycle_managed_repository_client::check_lifecycle_managed_image_rule in lifecycle_validation::managed_repository_image_uses_the_exact_qualified_source
 }
 
+
+pub fn check_lifecycle_repository_preflight_rule() {
+    use LifecycleRepositoryMode::*;
+    use LifecycleRepositoryRoute as Route;
+    let base = LifecycleRepositoryPreflight {
+        mode: RepositoryChoice, request_sandbox: false, request_workspace: false,
+        repository: true, requested_operation: false, requested_connection: false,
+        retained_public_pin: false, retained_managed_pin: false, retained_commit: false,
+    };
+    let no_repository = lifecycle_repository_preflight(LifecycleRepositoryPreflight { repository: false, ..base });
+    let existing_workspace = lifecycle_repository_preflight(LifecycleRepositoryPreflight { request_workspace: true, ..base });
+    let choice = lifecycle_repository_preflight(base);
+    let public_only = lifecycle_repository_preflight(LifecycleRepositoryPreflight { mode: PublicRepository, ..base });
+    let public_wait = lifecycle_repository_preflight(LifecycleRepositoryPreflight { mode: PublicRepository, retained_commit: true, ..base });
+    let managed_fallback = lifecycle_repository_preflight(LifecycleRepositoryPreflight { retained_commit: true, ..base });
+    let public_retry = lifecycle_repository_preflight(LifecycleRepositoryPreflight { retained_public_pin: true, ..base });
+    let incompatible_authority = lifecycle_repository_preflight(LifecycleRepositoryPreflight { retained_public_pin: true, requested_connection: true, ..base });
+    let incompatible_mode = lifecycle_repository_preflight(LifecycleRepositoryPreflight { mode: ManagedRepository, retained_public_pin: true, ..base });
+    let explicit_managed = lifecycle_repository_preflight(LifecycleRepositoryPreflight { mode: ManagedRepository, ..base });
+    let legacy_commit = lifecycle_repository_preflight(LifecycleRepositoryPreflight { mode: PromptRepository, retained_commit: true, ..base });
+    assert(no_repository == Route::Skip && existing_workspace == Route::Skip && choice == Route::PublicOrManaged && public_only == Route::PublicOrWait && public_wait == Route::WaitForPublic && managed_fallback == Route::SwitchToManaged && public_retry == Route::RetryPublic && incompatible_authority == Route::PublicAuthorityConflict && incompatible_mode == Route::PublicModeConflict && explicit_managed == Route::Managed && legacy_commit == Route::LegacyCommit); // checks lifecycle_repository_preflight_rule with lifecycle_managed_repository_client::check_lifecycle_repository_preflight_rule in lifecycle_validation::repository_preflight_retains_public_and_managed_route_precedence
+}
+
+pub fn check_lifecycle_legacy_repository_rule() {
+    let no_task = lifecycle_legacy_repository(false, Some("commit"), false, true);
+    let retained = lifecycle_legacy_repository(true, Some("commit"), true, false);
+    let existing = lifecycle_legacy_repository(true, None, true, true);
+    let no_probe = lifecycle_legacy_repository(true, None, false, false);
+    let fresh = lifecycle_legacy_repository(true, None, false, true);
+    assert(no_task is Skip && retained == LifecycleLegacyRepository::ExistingCommit("commit") && existing is Skip && no_probe is Skip && fresh is Resolve); // checks lifecycle_legacy_repository_rule with lifecycle_managed_repository_client::check_lifecycle_legacy_repository_rule in lifecycle_validation::legacy_repository_retains_commit_without_a_probe
+}
+
+pub fn check_lifecycle_managed_repository_enabled_rule() {
+    let retained = lifecycle_managed_repository_enabled(true, Some(false));
+    let opted_in = lifecycle_managed_repository_enabled(false, Some(true));
+    let absent = lifecycle_managed_repository_enabled(false, None);
+    let disabled = lifecycle_managed_repository_enabled(false, Some(false));
+    assert(retained && opted_in && !absent && !disabled); // checks lifecycle_managed_repository_enabled_rule with lifecycle_managed_repository_client::check_lifecycle_managed_repository_enabled_rule in lifecycle_validation::managed_repository_pin_bypasses_new_pin_feature_gate
+}
+
 }

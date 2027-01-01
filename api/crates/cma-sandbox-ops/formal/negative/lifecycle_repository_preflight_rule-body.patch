@@ -1,0 +1,7 @@
+--- a/src/lifecycle_managed_repository_rules.rs
++++ b/src/lifecycle_managed_repository_rules.rs
+@@ -168,3 +168,3 @@
+                 (Mode::PublicRepository, true) => Route::WaitForPublic,
+-                (Mode::PublicRepository, false) => Route::PublicOrWait,
++                (Mode::PublicRepository, false) => Route::WaitForPublic,
+                 (_, true) => Route::SwitchToManaged,

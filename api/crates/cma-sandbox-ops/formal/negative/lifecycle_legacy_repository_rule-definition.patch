@@ -1,0 +1,7 @@
+--- a/src/lifecycle_managed_repository_rules_spec.rs
++++ b/src/lifecycle_managed_repository_rules_spec.rs
+@@ -89,3 +89,3 @@
+         LifecycleLegacyRepository::Skip =>
+-            !message || (retained.is_none() && (recorded_sandbox || !probe)),
++            !message || recorded_sandbox || (retained.is_none() && !probe),
+         LifecycleLegacyRepository::ExistingCommit(commit) => message && retained == Some(commit),

@@ -47,4 +47,57 @@ pub open spec fn lifecycle_managed_image_rule(
     }
 }
 
+
+pub open spec fn lifecycle_repository_preflight_rule(
+    input: LifecycleRepositoryPreflight, result: LifecycleRepositoryRoute,
+) -> bool {
+    let preflight = input.repository && !input.request_sandbox && !input.request_workspace
+        && !(input.mode is Legacy);
+    let public_mode = input.mode is PublicRepository || input.mode is RepositoryChoice;
+    let connection_selected = input.requested_operation || input.requested_connection;
+    let public_authority = !(input.retained_managed_pin || connection_selected || input.retained_commit);
+    match result {
+        LifecycleRepositoryRoute::Skip => !preflight,
+        LifecycleRepositoryRoute::PublicAuthorityConflict =>
+            preflight && public_mode && input.retained_public_pin && !public_authority,
+        LifecycleRepositoryRoute::PublicModeConflict =>
+            preflight && !public_mode && input.retained_public_pin,
+        LifecycleRepositoryRoute::RetryPublic =>
+            preflight && public_mode && input.retained_public_pin && public_authority,
+        LifecycleRepositoryRoute::PublicOrWait =>
+            preflight && input.mode is PublicRepository && !input.retained_public_pin && public_authority,
+        LifecycleRepositoryRoute::PublicOrManaged =>
+            preflight && input.mode is RepositoryChoice && !input.retained_public_pin && public_authority,
+        LifecycleRepositoryRoute::WaitForPublic =>
+            preflight && input.mode is PublicRepository && !input.retained_public_pin && !public_authority,
+        LifecycleRepositoryRoute::SwitchToManaged =>
+            preflight && input.mode is RepositoryChoice && !input.retained_public_pin && !public_authority,
+        LifecycleRepositoryRoute::Managed =>
+            preflight && !public_mode && !input.retained_public_pin
+            && (input.mode is ManagedRepository || connection_selected || input.retained_managed_pin),
+        LifecycleRepositoryRoute::LegacyCommit =>
+            preflight && input.mode is PromptRepository && !input.retained_public_pin
+            && !(connection_selected || input.retained_managed_pin),
+    }
+}
+
+pub open spec fn lifecycle_legacy_repository_rule(
+    message: bool, retained: Option<&str>, recorded_sandbox: bool, probe: bool,
+    result: LifecycleLegacyRepository,
+) -> bool {
+    match result {
+        LifecycleLegacyRepository::Skip =>
+            !message || (retained.is_none() && (recorded_sandbox || !probe)),
+        LifecycleLegacyRepository::ExistingCommit(commit) => message && retained == Some(commit),
+        LifecycleLegacyRepository::Resolve =>
+            message && retained.is_none() && !recorded_sandbox && probe,
+    }
+}
+
+pub open spec fn lifecycle_managed_repository_enabled_rule(
+    pin: bool, enabled: Option<bool>, result: bool,
+) -> bool {
+    result == (pin || (enabled is Some && enabled.unwrap()))
+}
+
 }

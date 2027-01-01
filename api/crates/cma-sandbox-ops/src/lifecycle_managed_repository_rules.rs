@@ -95,3 +95,121 @@ pub fn lifecycle_managed_image<'a>(
     }
     LifecycleManagedImage::Qualified(selected)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LifecycleRepositoryMode {
+    Legacy,
+    PromptRepository,
+    ManagedRepository,
+    RepositoryChoice,
+    PublicRepository,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct LifecycleRepositoryPreflight {
+    pub mode: LifecycleRepositoryMode,
+    pub request_sandbox: bool,
+    pub request_workspace: bool,
+    pub repository: bool,
+    pub requested_operation: bool,
+    pub requested_connection: bool,
+    pub retained_public_pin: bool,
+    pub retained_managed_pin: bool,
+    pub retained_commit: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LifecycleRepositoryRoute {
+    Skip,
+    PublicAuthorityConflict,
+    PublicModeConflict,
+    RetryPublic,
+    PublicOrWait,
+    PublicOrManaged,
+    WaitForPublic,
+    SwitchToManaged,
+    Managed,
+    LegacyCommit,
+}
+
+// Rule — A new repository profile follows the original retained authority or
+// its requested mode. Public preparation is exclusive of connection authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_repository_preflight_rule(input, result)))]
+pub fn lifecycle_repository_preflight(
+    input: LifecycleRepositoryPreflight,
+) -> LifecycleRepositoryRoute {
+    use LifecycleRepositoryMode as Mode;
+    use LifecycleRepositoryRoute as Route;
+
+    if !input.repository
+        || input.request_sandbox
+        || input.request_workspace
+        || matches!(input.mode, Mode::Legacy)
+    {
+        return Route::Skip;
+    }
+
+    let connection_selected = input.requested_operation || input.requested_connection;
+    let bound_to_connection =
+        connection_selected || input.retained_managed_pin || input.retained_commit;
+    match input.mode {
+        Mode::PublicRepository | Mode::RepositoryChoice => {
+            if input.retained_public_pin {
+                return if bound_to_connection {
+                    Route::PublicAuthorityConflict
+                } else {
+                    Route::RetryPublic
+                };
+            }
+            match (input.mode, bound_to_connection) {
+                (Mode::PublicRepository, true) => Route::WaitForPublic,
+                (Mode::PublicRepository, false) => Route::PublicOrWait,
+                (_, true) => Route::SwitchToManaged,
+                (_, false) => Route::PublicOrManaged,
+            }
+        }
+        _ if input.retained_public_pin => Route::PublicModeConflict,
+        Mode::ManagedRepository => Route::Managed,
+        _ if connection_selected || input.retained_managed_pin => Route::Managed,
+        _ => Route::LegacyCommit,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LifecycleLegacyRepository<'a> {
+    Skip,
+    ExistingCommit(&'a str),
+    Resolve,
+}
+
+// Rule — A task may use its retained commit. A new probe is needed only
+// before allocating a Sandbox with no retained commit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_legacy_repository_rule(message, retained, recorded_sandbox, probe, result)))]
+pub fn lifecycle_legacy_repository<'a>(
+    message: bool,
+    retained: Option<&'a str>,
+    recorded_sandbox: bool,
+    probe: bool,
+) -> LifecycleLegacyRepository<'a> {
+    if !message {
+        return LifecycleLegacyRepository::Skip;
+    }
+    if let Some(commit) = retained {
+        return LifecycleLegacyRepository::ExistingCommit(commit);
+    }
+    if recorded_sandbox || !probe {
+        LifecycleLegacyRepository::Skip
+    } else {
+        LifecycleLegacyRepository::Resolve
+    }
+}
+
+// Rule — An existing managed pin can proceed without the new-pin feature setting.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_managed_repository_enabled_rule(pin, enabled, result)))]
+pub fn lifecycle_managed_repository_enabled(pin: bool, enabled: Option<bool>) -> bool {
+    pin || matches!(enabled, Some(true))
+}
