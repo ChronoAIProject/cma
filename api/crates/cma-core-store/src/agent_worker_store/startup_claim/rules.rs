@@ -252,7 +252,7 @@ pub struct StartupPin<'a, L> {
 }
 
 // Rule — A claim is counted once, and only on the starting Agent whose fence, revision and whole lease were read.
-#[cfg_attr(verus_keep_ghost, verus_spec(pin => ensures startup_pin_rule(agent, fence, revision, lease, pin)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(pin => ensures startup_claim_pin_rule(agent, fence, revision, lease, pin)))]
 pub fn startup_pin<L>(agent: &str, fence: u64, revision: i64, lease: L) -> StartupPin<'_, L> {
     StartupPin {
         agent,

@@ -132,7 +132,7 @@ pub open spec fn startup_pinned<L>(pin: StartupPin<'_, L>, row: StartupRow<L>) -
     &&& row.fence == pin.fence && row.revision == pin.revision && row.lease == pin.lease
 }
 
-pub open spec fn startup_pin_rule<L>(agent: &str, fence: u64, revision: i64, lease: L, pin: StartupPin<'_, L>) -> bool {
+pub open spec fn startup_claim_pin_rule<L>(agent: &str, fence: u64, revision: i64, lease: L, pin: StartupPin<'_, L>) -> bool {
     &&& pin.counted == 1
     &&& forall |row: StartupRow<L>| #[trigger] startup_pinned(pin, row) <==> {
         &&& row.agent == agent@ && row.status == "starting"@

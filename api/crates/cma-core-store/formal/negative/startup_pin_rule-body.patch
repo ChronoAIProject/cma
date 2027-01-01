@@ -1,7 +1,7 @@
---- a/src/agent_worker_store/startup_claim/rules.rs
-+++ b/src/agent_worker_store/startup_claim/rules.rs
-@@ -260,3 +260,3 @@
-         fence,
--        revision,
-+        revision: 0,
-         lease,
+--- a/src/agent_log_segments/startup_failure/notice/evidence/rules.rs
++++ b/src/agent_log_segments/startup_failure/notice/evidence/rules.rs
+@@ -128,3 +128,3 @@
+     match claimed {
+-        Some(_) => Ok(false),
++        Some(_) => pin(),
+         None => pin(),

@@ -122,7 +122,7 @@ fn a_claim_is_counted_on_the_row_that_was_read(Ghost(row): Ghost<StartupRow<u8>>
     requires row.agent == "a"@, row.status == "starting"@, row.fence == 7, row.revision == 4, row.lease == 9,
 {
     let pin = startup_pin("a", 7, 4, 9u8);
-    assert(pin.counted == 1 && startup_pinned(pin, row) && !startup_pinned(pin, StartupRow { fence: 8, ..row }) && !startup_pinned(pin, StartupRow { revision: 5, ..row }) && !startup_pinned(pin, StartupRow { lease: 8, ..row })); // checks startup_pin_rule with startup_claim_client::a_claim_is_counted_on_the_row_that_was_read in startup_claim::a_claim_pins_the_row_that_it_read
+    assert(pin.counted == 1 && startup_pinned(pin, row) && !startup_pinned(pin, StartupRow { fence: 8, ..row }) && !startup_pinned(pin, StartupRow { revision: 5, ..row }) && !startup_pinned(pin, StartupRow { lease: 8, ..row })); // checks startup_claim_pin_rule with startup_claim_client::a_claim_is_counted_on_the_row_that_was_read in startup_claim::a_claim_pins_the_row_that_it_read
 }
 
 }

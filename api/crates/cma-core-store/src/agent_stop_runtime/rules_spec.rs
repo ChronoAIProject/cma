@@ -2,13 +2,13 @@
 
 verus! {
 
-pub open spec fn text_is(stored: Option<&str>, text: &str) -> bool {
+pub open spec fn stop_text_is(stored: Option<&str>, text: &str) -> bool {
     stored matches Some(found) && found@ == text@
 }
 
 pub open spec fn closed_by_owner(agent: &ClosedAgent<'_>) -> bool {
     &&& agent.status is Stopped
-    &&& text_is(agent.reason, "owner")
+    &&& stop_text_is(agent.reason, "owner")
     &&& agent.settled
 }
 
@@ -31,7 +31,7 @@ pub open spec fn origin<'a>(stop: &StopEvidence<'a>) -> EffectRuntime<'a> {
 }
 
 pub open spec fn bound_to(binding: &BoundRuntime<'_>, stop: &StopEvidence<'_>) -> bool {
-    binding.generation == Some(stop.generation) && text_is(binding.boot, stop.boot)
+    binding.generation == Some(stop.generation) && stop_text_is(binding.boot, stop.boot)
 }
 
 pub open spec fn same_stop(left: &StopEvidence<'_>, right: &StopEvidence<'_>) -> bool {
@@ -63,7 +63,7 @@ pub open spec fn stop_runtime_closure_rule(agent: &ClosedAgent<'_>, stop: &StopE
         &&& same_stop(&closure.stop, stop)
         &&& closure.revision == agent.revision
         &&& closure.worktree@ == agent.worktree@
-        &&& text_is(agent.conversation, closure.conversation)
+        &&& stop_text_is(agent.conversation, closure.conversation)
         &&& closure.incarnation > 0 && agent.incarnation == Some(closure.incarnation)
         &&& later_start(&closure.runtime, &closure.pause)
         &&& later_start(&closure.runtime, &origin(stop))
@@ -111,7 +111,7 @@ pub open spec fn earlier_closure(agent: &ClosedAgent<'_>, stop: &StopEvidence<'_
     &&& old.stop.agent@ == agent.agent@
     &&& old.stop.workspace@ == agent.workspace@
     &&& old.worktree@ == agent.worktree@
-    &&& text_is(agent.conversation, old.conversation)
+    &&& stop_text_is(agent.conversation, old.conversation)
     &&& old.revive_fence < pause_fence
     &&& old.binding.runtime@ == replaced.runtime@
     &&& old.binding.version@ == replaced.version@

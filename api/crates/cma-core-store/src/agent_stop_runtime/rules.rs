@@ -283,14 +283,15 @@ pub enum ReviveStep {
 }
 
 // Rule — The events come with the latest first, and only the last of them, which is the earliest, gives the time of the stopped binding.
-#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures stop_runtime_position_rule((index, length), revived, at, present, replaced, step)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures stop_runtime_position_rule(place, revived, at, present, replaced, step)))]
 pub fn revive_step(
-    (index, length): (usize, usize),
+    place: (usize, usize),
     revived: bool,
     at: &str,
     present: &str,
     replaced: &str,
 ) -> ReviveStep {
+    let (index, length) = place;
     if !revive_expected(index, revived, at, present, replaced) {
         ReviveStep::Refuse
     } else if length > 0 && index == length - 1 {
