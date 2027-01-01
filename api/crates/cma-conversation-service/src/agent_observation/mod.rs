@@ -7,6 +7,7 @@ use crate::observation_cache_admission_rules::{observation_readiness, Observatio
 use crate::observation_refresh_rules::{
     observation_retained_lane, ObservationLaneAdmission, ObservationToken,
 };
+use crate::observation_release_rules::{observation_fence_step, ObservationFenceStep};
 use crate::observation_renewal_rules::{observation_renewal, ObservationRenewal};
 use cma_conversation_domain::observation_cache::Cache;
 pub use cma_conversation_domain::observation_cache::{MAX_CACHED_BYTES, MAX_PAGE_BYTES};
@@ -336,20 +337,26 @@ impl AgentObservationService {
         ))
     }
 
+    // formal: core — Admit the release send and one bounded reply in the original order. | observation_release_rules::observation_fence_step
     pub async fn fresh(
         &self,
         authorization: &AgentEventStreamAuthorization,
     ) -> Result<ResourceAccessSnapshot, AgentReadError> {
-        if !self.store.ready() {
+        let ready = self.store.ready();
+        if observation_fence_step(ready, None) != ObservationFenceStep::Submit {
             return Err(unavailable());
         }
         let (reply, receive) = oneshot::channel();
-        self.fences
+        let submitted = self
+            .fences
             .try_send(Fence {
                 authorization: authorization.clone(),
                 reply,
             })
-            .map_err(|_| unavailable())?;
+            .is_ok();
+        if observation_fence_step(ready, Some(submitted)) != ObservationFenceStep::Receive {
+            return Err(unavailable());
+        }
         authorization
             .bounded(async { receive.await.map_err(|_| unavailable())? })
             .await

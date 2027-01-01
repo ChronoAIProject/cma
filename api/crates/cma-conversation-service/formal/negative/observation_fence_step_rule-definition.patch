@@ -1,0 +1,7 @@
+--- a/src/observation_release_rules_spec.rs
++++ b/src/observation_release_rules_spec.rs
+@@ -55,3 +55,3 @@
+     match step {
+-        ObservationFenceStep::Refuse => !ready || submitted == Some(false),
++        ObservationFenceStep::Refuse => true,
+         ObservationFenceStep::Submit => ready && submitted is None,

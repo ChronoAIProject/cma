@@ -1,0 +1,7 @@
+--- a/src/observation_release_rules_spec.rs
++++ b/src/observation_release_rules_spec.rs
+@@ -79,3 +79,3 @@
+         ObservationReleaseDispatch::MembershipError(error) =>
+-            !closed && (membership matches Err(original) && original == error),
++            !closed && membership is Err,
+         ObservationReleaseDispatch::Inspect => !closed && membership is Ok,

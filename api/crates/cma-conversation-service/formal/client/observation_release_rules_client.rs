@@ -40,4 +40,28 @@ pub fn observation_release_waits_only_for_a_partial_batch_with_multiple_readers(
     assert(!no_reader && !one_reader && wait && !full); // checks observation_release_wait_rule with observation_release_rules_client::observation_release_waits_only_for_a_partial_batch_with_multiple_readers in observation_release_rules::observation_release_waits_only_for_a_partial_batch_with_multiple_readers
 }
 
+
+pub fn observation_fence_does_not_submit_before_readiness_or_await_a_refused_send() {
+    let unavailable = observation_fence_step(false, None);
+    let ready = observation_fence_step(true, None);
+    let blocked = observation_fence_step(true, Some(false));
+    let sent = observation_fence_step(true, Some(true));
+    let unavailable_with_sender = observation_fence_step(false, Some(true));
+    assert(unavailable is Refuse && ready is Submit && blocked is Refuse && sent is Receive && unavailable_with_sender is Refuse); // checks observation_fence_step_rule with observation_release_rules_client::observation_fence_does_not_submit_before_readiness_or_await_a_refused_send in observation_release_rules::observation_fence_does_not_submit_before_readiness_or_await_a_refused_send
+}
+
+pub fn observation_release_receive_keeps_one_original_request_before_timeout() {
+    let reached = observation_release_receive(Ok::<_, u8>(Some(52u64)));
+    let closed = observation_release_receive(Ok::<_, u8>(None::<u64>));
+    let expired = observation_release_receive(Err::<Option<u64>, _>(9u8));
+    assert(reached == Some(52) && closed == None && expired == None); // checks observation_release_receive_rule with observation_release_rules_client::observation_release_receive_keeps_one_original_request_before_timeout in observation_release_rules::observation_release_receive_keeps_one_original_request_before_timeout
+}
+
+pub fn observation_release_dispatch_keeps_the_first_original_membership_error() {
+    let closed = observation_release_dispatch(true, Err(11u8));
+    let failed = observation_release_dispatch(false, Err(19u8));
+    let live = observation_release_dispatch(false, Ok::<_, u8>(()));
+    assert(closed is Closed && (failed matches ObservationReleaseDispatch::MembershipError(error) && error == 19) && live is Inspect); // checks observation_release_dispatch_rule with observation_release_rules_client::observation_release_dispatch_keeps_the_first_original_membership_error in observation_release_rules::observation_release_dispatch_keeps_the_first_original_membership_error
+}
+
 }

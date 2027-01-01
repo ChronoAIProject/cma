@@ -85,3 +85,63 @@ pub fn observation_release_failure<'a, Error>(
 pub fn observation_release_wait(subscribers: usize, queued: usize, limit: usize) -> bool {
     subscribers > 1 && queued < limit
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ObservationFenceStep {
+    Refuse,
+    Submit,
+    Receive,
+}
+
+// Rule — Offer a release check only while the Store is ready and await it only if the queue accepted it.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures observation_fence_step_rule(ready, submitted, step),
+))]
+pub fn observation_fence_step(ready: bool, submitted: Option<bool>) -> ObservationFenceStep {
+    if !ready {
+        return ObservationFenceStep::Refuse;
+    }
+    match submitted {
+        None => ObservationFenceStep::Submit,
+        Some(true) => ObservationFenceStep::Receive,
+        Some(false) => ObservationFenceStep::Refuse,
+    }
+}
+
+// Rule — Append the exact release request received before the shared deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(request =>
+    ensures observation_release_receive_rule(&observed, &request),
+))]
+pub fn observation_release_receive<Request, Timeout>(
+    observed: Result<Option<Request>, Timeout>,
+) -> Option<Request> {
+    match observed {
+        Ok(request) => request,
+        Err(_) => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ObservationReleaseDispatch<Error> {
+    Closed,
+    MembershipError(Error),
+    Inspect,
+}
+
+// Rule — Drop a closed reply, preserve a completed membership failure, and otherwise inspect custody.
+#[cfg_attr(verus_keep_ghost, verus_spec(action =>
+    ensures observation_release_dispatch_rule(closed, &membership, &action),
+))]
+pub fn observation_release_dispatch<Error>(
+    closed: bool,
+    membership: Result<(), Error>,
+) -> ObservationReleaseDispatch<Error> {
+    if closed {
+        return ObservationReleaseDispatch::Closed;
+    }
+    match membership {
+        Err(error) => ObservationReleaseDispatch::MembershipError(error),
+        Ok(()) => ObservationReleaseDispatch::Inspect,
+    }
+}

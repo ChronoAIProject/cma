@@ -1,0 +1,7 @@
+--- a/src/observation_release_rules.rs
++++ b/src/observation_release_rules.rs
+@@ -107,3 +107,3 @@
+         Some(true) => ObservationFenceStep::Receive,
+-        Some(false) => ObservationFenceStep::Refuse,
++        Some(false) => ObservationFenceStep::Receive,
+     }

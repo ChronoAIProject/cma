@@ -46,4 +46,40 @@ pub open spec fn observation_release_wait_rule(
     wait <==> subscribers >= 2 && queued < limit
 }
 
+
+pub open spec fn observation_fence_step_rule(
+    ready: bool,
+    submitted: Option<bool>,
+    step: ObservationFenceStep,
+) -> bool {
+    match step {
+        ObservationFenceStep::Refuse => !ready || submitted == Some(false),
+        ObservationFenceStep::Submit => ready && submitted is None,
+        ObservationFenceStep::Receive => ready && submitted == Some(true),
+    }
+}
+
+pub open spec fn observation_release_receive_rule<Request, Timeout>(
+    observed: &Result<Option<Request>, Timeout>,
+    request: &Option<Request>,
+) -> bool {
+    match request {
+        Some(request) => observed matches Ok(Some(received)) && received == request,
+        None => !(observed matches Ok(Some(_))),
+    }
+}
+
+pub open spec fn observation_release_dispatch_rule<Error>(
+    closed: bool,
+    membership: &Result<(), Error>,
+    action: &ObservationReleaseDispatch<Error>,
+) -> bool {
+    match action {
+        ObservationReleaseDispatch::Closed => closed,
+        ObservationReleaseDispatch::MembershipError(error) =>
+            !closed && (membership matches Err(original) && original == error),
+        ObservationReleaseDispatch::Inspect => !closed && membership is Ok,
+    }
+}
+
 }

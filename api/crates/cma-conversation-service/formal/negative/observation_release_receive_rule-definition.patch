@@ -1,0 +1,7 @@
+--- a/src/observation_release_rules_spec.rs
++++ b/src/observation_release_rules_spec.rs
+@@ -67,3 +67,3 @@
+         Some(request) => observed matches Ok(Some(received)) && received == request,
+-        None => !(observed matches Ok(Some(_))),
++        None => true,
+     }

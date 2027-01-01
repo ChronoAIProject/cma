@@ -4,8 +4,9 @@ use crate::observation_refresh_rules::{
     observation_refresh, observation_refresh_lane, ObservationRefresh,
 };
 use crate::observation_release_rules::{
-    observation_release_failure, observation_release_subscriber, observation_release_wait,
-    observation_snapshot_incarnation, ObservationSnapshotFailure, ReleaseFailure, SubscriberRelease,
+    observation_release_dispatch, observation_release_failure, observation_release_receive,
+    observation_release_subscriber, observation_release_wait, observation_snapshot_incarnation,
+    ObservationReleaseDispatch, ObservationSnapshotFailure, ReleaseFailure, SubscriberRelease,
 };
 
 const RELEASE_BATCH_WINDOW: Duration = Duration::from_millis(6);
@@ -43,6 +44,7 @@ async fn refreshes(service: Weak<AgentObservationService>) {
     }
 }
 
+// formal: core — Use the original incomplete-batch deadline and append only the exact requests received before it. | observation_release_rules::observation_release_wait, observation_release_rules::observation_release_receive
 async fn releases(service: Weak<AgentObservationService>, mut receive: mpsc::Receiver<Fence>) {
     let mut cohort = Vec::new();
     while receive.recv_many(&mut cohort, MAX_OBSERVATION_COHORT).await > 0 {
@@ -54,10 +56,11 @@ async fn releases(service: Weak<AgentObservationService>, mut receive: mpsc::Rec
         if observation_release_wait(subscribers, cohort.len(), MAX_OBSERVATION_COHORT) {
             let deadline = Instant::now() + RELEASE_BATCH_WINDOW;
             while cohort.len() < MAX_OBSERVATION_COHORT {
-                match tokio::time::timeout_at(deadline, receive.recv()).await {
-                    Ok(Some(request)) => cohort.push(request),
-                    _ => break,
-                }
+                let received = tokio::time::timeout_at(deadline, receive.recv()).await;
+                let Some(request) = observation_release_receive(received) else {
+                    break;
+                };
+                cohort.push(request);
             }
         }
         release(&service, std::mem::take(&mut cohort)).await;
@@ -118,46 +121,47 @@ async fn release(service: &AgentObservationService, cohort: Vec<Fence>) {
         }
     }
     for (request, membership) in cohort.into_iter().zip(checked) {
-        if request.reply.is_closed() {
-            continue;
-        }
-        let result = async {
-            membership?;
-            let admitted = || {
-                let registry = service.registry.lock().unwrap();
-                let lane = registry
-                    .lanes
-                    .get(request.authorization.observation_agent_id().as_str());
-                let live = lane.map(|lane| lane.authority.current());
-                let subscriber = request.authorization.observation_subscriber_id();
-                let (Some(lane), SubscriberRelease::Inspect(id)) = (
-                    lane,
-                    observation_release_subscriber(live, subscriber, None),
-                ) else {
-                    return false;
+        let dispatch = observation_release_dispatch(request.reply.is_closed(), membership);
+        let result = match dispatch {
+            ObservationReleaseDispatch::Closed => continue,
+            ObservationReleaseDispatch::MembershipError(error) => Err(error),
+            ObservationReleaseDispatch::Inspect => async {
+                let admitted = || {
+                    let registry = service.registry.lock().unwrap();
+                    let lane = registry
+                        .lanes
+                        .get(request.authorization.observation_agent_id().as_str());
+                    let live = lane.map(|lane| lane.authority.current());
+                    let subscriber = request.authorization.observation_subscriber_id();
+                    let (Some(lane), SubscriberRelease::Inspect(id)) = (
+                        lane,
+                        observation_release_subscriber(live, subscriber, None),
+                    ) else {
+                        return false;
+                    };
+                    let terminal = lane.subscribers.get(&id).map(|subscriber| subscriber.terminal);
+                    observation_release_subscriber(live, subscriber, Some(terminal))
+                        == SubscriberRelease::Ready
                 };
-                let terminal = lane.subscribers.get(&id).map(|subscriber| subscriber.terminal);
-                observation_release_subscriber(live, subscriber, Some(terminal))
-                    == SubscriberRelease::Ready
-            };
-            if !admitted() {
-                return Err(unavailable());
+                if !admitted() {
+                    return Err(unavailable());
+                }
+                let snapshot = facts
+                    .get(request.authorization.observation_agent_id().as_str())
+                    .ok_or_else(unavailable)?
+                    .as_ref()
+                    .map_err(Clone::clone)?;
+                service
+                    .reads
+                    .validate_observation_snapshot(&request.authorization, snapshot)
+                    .await?;
+                if !observation_reads_ready(service.store.ready(), admitted) {
+                    return Err(unavailable());
+                }
+                Ok(snapshot.clone())
             }
-            let snapshot = facts
-                .get(request.authorization.observation_agent_id().as_str())
-                .ok_or_else(unavailable)?
-                .as_ref()
-                .map_err(Clone::clone)?;
-            service
-                .reads
-                .validate_observation_snapshot(&request.authorization, snapshot)
-                .await?;
-            if !observation_reads_ready(service.store.ready(), admitted) {
-                return Err(unavailable());
-            }
-            Ok(snapshot.clone())
-        }
-        .await;
+            .await,
+        };
         if let Err(error) = &result {
             if let Some(subscriber) = service
                 .registry
