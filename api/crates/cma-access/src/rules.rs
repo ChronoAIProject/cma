@@ -375,7 +375,7 @@ pub fn provider_membership(
 // Rule — Retain the exact accepted evidence. A missing membership contributes
 // nothing. A provider error or a response for a different authority is unavailable.
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-    requires evidence is Ok ==> qualify.requires((&evidence->Ok_0,)),
+    requires stream_provider_answer(evidence, qualify),
     ensures stream_provider_result(evidence, qualify, out),
 ))]
 pub fn stream_provider_evidence<T>(
@@ -568,7 +568,10 @@ pub fn opening_covers(same_source: bool, retained: &SubjectId, requested: &Subje
 
 // Rule — Only a matching subject may attempt the claim. Return success exactly
 // when the claim changes from available to consumed.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => requires retained.0@ == requested.0@ ==> swap_claimed.requires(()), ensures standing_claim_result(retained, requested, swap_claimed, out)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    requires standing_claim_answer(retained, requested, swap_claimed),
+    ensures standing_claim_result(retained, requested, swap_claimed, out),
+))]
 pub fn claim_standing(
     retained: &SubjectId,
     requested: &SubjectId,
@@ -3479,7 +3482,10 @@ pub fn matching_release_basis(
 
 // Rule — Preserve a first refusal before doing a final check, then return
 // the original successful value only if the final check succeeds.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => requires retained is Ok ==> recheck.requires(()), ensures retained_after_recheck(retained, recheck, out)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    requires retained_recheck_answer(retained, recheck),
+    ensures retained_after_recheck(retained, recheck, out),
+))]
 pub fn recheck_retained<T, E>(
     retained: Result<T, E>,
     recheck: impl FnOnce() -> Result<(), E>,

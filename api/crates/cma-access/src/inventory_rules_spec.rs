@@ -3,17 +3,25 @@ use crate::rules::inventory_subject_result;
 verus! {
 
 #[verifier::prophetic]
-pub open spec fn inventory_checks_available<'a, T, E, F: Fn(usize, &'a T) -> Result<(), E>>(
-    pairs: &'a [T], check: F,
+pub open spec fn inventory_checks_accepted<'a, T, E, F: Fn(usize, &'a T) -> Result<(), E>>(
+    pairs: &'a [T], check: F, prefix: int,
 ) -> bool {
-    forall |i: usize| i < pairs@.len() ==> #[trigger] check.requires((i, &pairs@[i as int]))
+    forall |i: usize| (i as int) < prefix ==> #[trigger] check.ensures((i, &pairs@[i as int]), Ok(()))
 }
 
+/// A check is reached only while every earlier pair has been accepted.
 #[verifier::prophetic]
-pub open spec fn inventory_checks_accepted<'a, T, E, F: Fn(usize, &'a T) -> Result<(), E>>(
-    pairs: &'a [T], check: F, prefix: usize,
+pub open spec fn inventory_checks_answer_once<'a, T, E, F: Fn(usize, &'a T) -> Result<(), E>>(
+    pairs: &'a [T], check: F,
 ) -> bool {
-    forall |i: usize| i < prefix ==> #[trigger] check.ensures((i, &pairs@[i as int]), Ok(()))
+    forall |i: usize| i < pairs@.len() && #[trigger] inventory_checks_accepted(pairs, check, i as int)
+        ==> {
+            let args = (i, &pairs@[i as int]);
+            &&& check.requires(args)
+            &&& forall |one: Result<(), E>, other: Result<(), E>|
+                #[trigger] check.ensures(args, one) && #[trigger] check.ensures(args, other)
+                    ==> one == other
+        }
 }
 
 #[verifier::prophetic]
@@ -21,10 +29,10 @@ pub open spec fn ordered_inventory_checks<'a, T, E, F: Fn(usize, &'a T) -> Resul
     pairs: &'a [T], check: F, out: Result<(), E>,
 ) -> bool {
     match out {
-        Ok(()) => inventory_checks_accepted(pairs, check, pairs@.len() as usize),
+        Ok(()) => inventory_checks_accepted(pairs, check, pairs@.len() as int),
         Err(error) => exists |first: usize| first < pairs@.len()
             && #[trigger] check.ensures((first, &pairs@[first as int]), Err(error))
-            && inventory_checks_accepted(pairs, check, first),
+            && inventory_checks_accepted(pairs, check, first as int),
     }
 }
 

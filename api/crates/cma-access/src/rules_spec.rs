@@ -701,6 +701,18 @@ pub open spec fn provider_membership_result(
 }
 
 #[verifier::prophetic]
+pub open spec fn stream_provider_answer<T, F: FnOnce(&T) -> bool>(
+    evidence: Result<T, MembershipError>, qualify: F,
+) -> bool {
+    evidence matches Ok(context) ==> {
+        &&& qualify.requires((&context,))
+        &&& forall |one: bool, other: bool|
+            #[trigger] qualify.ensures((&context,), one) && #[trigger] qualify.ensures((&context,), other)
+                ==> one == other
+    }
+}
+
+#[verifier::prophetic]
 pub open spec fn stream_provider_result<T, F: FnOnce(&T) -> bool>(
     evidence: Result<T, MembershipError>, qualify: F, out: Result<Option<T>, MembershipError>,
 ) -> bool {
@@ -750,6 +762,17 @@ pub open spec fn retained_inventory_ids<T>(
 ) -> bool {
     &&& out.len() == supplied.len()
     &&& forall |i: int| 0 <= i < supplied.len() ==> #[trigger] out[i].0@ == supplied[i].0.0@
+}
+
+#[verifier::prophetic]
+pub open spec fn standing_claim_answer<F: FnOnce() -> bool>(
+    retained: &SubjectId, requested: &SubjectId, swap: F,
+) -> bool {
+    retained.0@ == requested.0@ ==> {
+        &&& swap.requires(())
+        &&& forall |one: bool, other: bool| #[trigger] swap.ensures((), one) && #[trigger] swap.ensures((), other)
+            ==> one == other
+    }
 }
 
 #[verifier::prophetic]
@@ -1994,6 +2017,18 @@ pub open spec fn release_basis_match(
 ) -> bool {
     &&& (out == Ok(()) <==> release_basis(requested) == release_basis(live))
     &&& (out == Err(ExecutionError::AuthorityChanged) <==> release_basis(requested) != release_basis(live))
+}
+
+#[verifier::prophetic]
+pub open spec fn retained_recheck_answer<T, E, F: FnOnce() -> Result<(), E>>(
+    retained: Result<T, E>, recheck: F,
+) -> bool {
+    retained is Ok ==> {
+        &&& recheck.requires(())
+        &&& forall |one: Result<(), E>, other: Result<(), E>|
+            #[trigger] recheck.ensures((), one) && #[trigger] recheck.ensures((), other)
+                ==> one == other
+    }
 }
 
 #[verifier::prophetic]
