@@ -149,3 +149,35 @@ pub fn profile_key_matches(id: &str, revision: u64, key: &str) -> bool {
     }
     decoded == revision
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_reference_prefix_rule(id, result)))]
+pub fn profile_reference_prefix(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    if bytes.len() < 4 || bytes[3] != b'_' {
+        return false;
+    }
+    matches!(
+        (bytes[0], bytes[1], bytes[2]),
+        (b'a', b'g', b'p') | (b'w', b'k', b'p') | (b's', b'b', b'p')
+    )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_reference_rule(id, legacy, revision, result)))]
+#[allow(clippy::question_mark)] // Keep primary ID and fallback refusal visible to Verus.
+pub fn profile_reference<'a>(
+    id: Option<&'a str>,
+    legacy: Option<&'a str>,
+    revision: Option<u64>,
+) -> Option<(&'a str, u64)> {
+    let id = match id {
+        Some(id) => id,
+        None => match legacy {
+            Some(id) => id,
+            None => return None,
+        },
+    };
+    match revision {
+        Some(revision) if profile_reference_prefix(id) => Some((id, revision)),
+        _ => None,
+    }
+}
