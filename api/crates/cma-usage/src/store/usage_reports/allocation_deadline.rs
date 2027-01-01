@@ -9,7 +9,7 @@ const ALLOCATION_OPERATION_DEADLINE: Duration = Duration::from_secs(10);
 // Checkout, connection establishment, and other Mongo operations retain 2 s.
 pub const REPORTING_HOLD_DEADLINE: Duration = Duration::from_secs(6);
 
-// formal: blocked — Tokio's async timeout supplies the elapsed result to allocation_deadline_outcome. | allocation_deadline_rule::allocation_deadline_outcome
+// formal: blocked — Bound one allocation operation by its deadline and keep its own result. | Tokio timer | allocation_deadline_outcome selects the answer from the finished or elapsed operation. | store::usage_reports::allocation_deadline::tests::allocation_interval_stage_deadline_drops_incomplete_work
 pub async fn allocation_operation<T>(operation: impl Future<Output = Result<T>>) -> Result<T> {
     let result = tokio::time::timeout(ALLOCATION_OPERATION_DEADLINE, operation).await;
     let outcome = allocation_deadline_outcome(result.ok());

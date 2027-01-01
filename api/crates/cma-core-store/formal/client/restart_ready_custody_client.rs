@@ -48,4 +48,13 @@ verus! {
         let absent = retained_runtime_home_matches("home-a", None);
         assert(!absent); // checks retained_runtime_home_result with restart_ready_custody_client::home in restart_ready_custody::retained_runtime_requires_a_versioned_binding_and_the_original_home
     }
+
+    fn runtime() {
+        proof { reveal_strlit("boot-a"); }
+        let retained = RetainedRuntime { sandbox: "sandbox-a", generation: 11, boot: "boot-a" };
+        let both = retained_runtime_matches(retained, "sandbox-a", Some(11), Some("boot-a"), || -> (r: bool) ensures r { true });
+        let home = retained_runtime_matches(retained, "sandbox-a", Some(11), Some("boot-a"), || -> (r: bool) ensures !r { false });
+        let binding = retained_runtime_matches(retained, "sandbox-a", Some(12), Some("boot-a"), || -> (r: bool) ensures r { true });
+        assert(both && !home && !binding); // checks retained_runtime_result with restart_ready_custody_client::runtime in restart_ready_custody::a_retained_runtime_needs_its_binding_and_then_its_home
+    }
 }

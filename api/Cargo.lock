@@ -744,6 +744,7 @@ dependencies = [
  "cma-kit-mongo",
  "cma-operation-runner",
  "cma-runtime-wire",
+ "cma-sandbox-contract",
  "cma-sandbox-domain",
  "cma-service-migrations",
  "cma-types",

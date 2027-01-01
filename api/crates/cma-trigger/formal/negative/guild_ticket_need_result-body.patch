@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2635,4 +2635,4 @@
+     match wait {
++        _ if question => GuildTicketNeed::Answer,
+         Some(wait) if wait.owed && !wait.let_go && wait.now < wait.until => GuildTicketNeed::Access,
+-        _ if question => GuildTicketNeed::Answer,
+         _ => GuildTicketNeed::Nothing,

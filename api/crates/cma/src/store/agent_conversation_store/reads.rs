@@ -3,7 +3,7 @@ use cma_core_store::conversation_pending_approvals as core;
 
 use super::*;
 
-// formal: core — Resolve the snapshot head and execute the bounded read or complete lineage scan. | conversation_pending_approvals::rules::suffix | conversation_pending_approvals::rules::projection
+// formal: blocked — Resolve the snapshot head and execute the bounded read or complete lineage scan. | MongoDB driver | Decided by the suffix and projection rules of cma_core_store::conversation_pending_approvals. | store::sandbox_mongo_integration_tests::agent_log_read_tests::bounded_window_tests::prepared::approvals::approval_suffix_stays_in_the_captured_snapshot_after_resolution
 pub(in crate::store) async fn pending_approvals_snapshot(
     store: &MongoSandboxStore,
     id: &AgentId,

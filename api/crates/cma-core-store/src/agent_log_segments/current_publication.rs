@@ -4,11 +4,9 @@ use crate::agent_log_segments::log_store::AgentLogs;
 use crate::agent_log_segments::read_observation::ReadPort;
 use crate::agent_log_segments::transaction_scope::TransactionIdentity;
 use crate::{
-    agent_log_reader_rules::{
-        publication_position_matches, publication_witness_eligible, PublicationPosition,
-        PublicationResultPosition,
-    },
+    agent_log_reader_rules::{PublicationPosition, PublicationResultPosition},
     agent_log_storage::{current_publication_rows, publication_admission::fingerprint},
+    current_publication_binding::current_publication_binding,
 };
 use layer2_core::sandbox::{store::SandboxStoreError, Agent};
 use mongodb::bson;
@@ -118,7 +116,7 @@ pub async fn capture<A: Sync, P: ReadPort>(
     })
 }
 
-// formal: core — Bind the receipt to the certified head and the whole current Agent. | BSON and SHA-2 | Compare the position before the seal, and digest the Agent only for a matching one. | agent_log_reader_rules::publication_position_matches
+// formal: core — Bind the receipt to the certified head and the whole current Agent. | BSON and SHA-2 | Compare the position before the seal, and digest the Agent only for a matching one. | current_publication_binding::current_publication_binding
 pub fn require_binding(
     current: &Agent,
     head: &Head,
@@ -126,11 +124,8 @@ pub fn require_binding(
 ) -> Result<(), SandboxStoreError> {
     receipt.validate()?;
     head.validate()?;
-    if !publication_witness_eligible(
+    if !current_publication_binding(
         receipt.format_version,
-        &receipt.agent_id,
-        current.id.as_str(),
-    ) || !publication_position_matches(
         &PublicationPosition {
             agent: &receipt.agent_id,
             incarnation: &receipt.incarnation,
@@ -150,17 +145,24 @@ pub fn require_binding(
             last_seq: u64::try_from(receipt.last_seq).ok(),
         },
         (
-            &super::incarnation(current),
+            current.id.as_str(),
             current.revision,
             current.conversation.last_seq,
         ),
-    ) || !optional_digest_matches(
-        &receipt.previous_seal.as_ref().map(fingerprint),
-        &head.previous_seal.as_ref().map(fingerprint),
-    ) || !optional_digest_matches(
-        &receipt.agent_digest.as_ref().map(fingerprint),
-        &Some(fingerprint(&publication::agent_digest(current)?)),
-    ) {
+        || super::incarnation(current),
+        || {
+            optional_digest_matches(
+                &receipt.previous_seal.as_ref().map(fingerprint),
+                &head.previous_seal.as_ref().map(fingerprint),
+            )
+        },
+        || -> Result<bool, SandboxStoreError> {
+            Ok(optional_digest_matches(
+                &receipt.agent_digest.as_ref().map(fingerprint),
+                &Some(fingerprint(&publication::agent_digest(current)?)),
+            ))
+        },
+    )? {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(())

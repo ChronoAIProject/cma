@@ -155,8 +155,9 @@ fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStore
             Err(corrupt())
         }
     };
-    if projection_output::validate(evidence, through)? {
-        return accept(RecordCheck::Output);
+    let valid = projection_output::validate(evidence, through)?;
+    if record_accepted(RecordCheck::Output { valid }) {
+        return Ok(());
     }
     let (source, valid) = match &evidence.record {
         EvidenceRecord::TurnOutput { .. }

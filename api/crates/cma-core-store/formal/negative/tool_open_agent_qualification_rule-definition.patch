@@ -1,0 +1,12 @@
+--- a/src/agent_tool_open_admission_spec.rs
++++ b/src/agent_tool_open_admission_spec.rs
+@@ -51,7 +51,8 @@
+     if tool_open_parents_ready(facts) {
+         exists |runtime: bool| #[trigger] runtime_matches.ensures((), runtime)
+             && allowed == (runtime && tool_open_origin_rule(facts.originating_fence, facts.write_fence, true)
+-                && lower_hex_rule(facts.effect_id@, true) && lower_hex_rule(facts.request_digest@, true))
++                && lower_hex_rule(facts.effect_id@, true)
++                && (allowed || lower_hex_rule(facts.request_digest@, true)))
+     } else {
+         !allowed
+     }

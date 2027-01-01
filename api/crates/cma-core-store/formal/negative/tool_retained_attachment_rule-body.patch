@@ -1,0 +1,9 @@
+--- a/src/agent_tool_attachment_admission.rs
++++ b/src/agent_tool_attachment_admission.rs
+@@ -64,5 +64,5 @@
+         return true;
+     }
+     let (status, has_lease, observed) = read_settled();
+-    tool_open_settled_fence(status, has_lease, observed, requested)
++    tool_open_settled_fence(status, has_lease, observed, observed)
+ }

@@ -142,3 +142,50 @@ pub fn recovery_result_log_matches(
             log.to == "working" || log.to == "waiting_approval"
         }
 }
+
+/// Stored digest with its binary type already compared with the generic one.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RetainedDigest<'a> {
+    pub generic: bool,
+    pub bytes: &'a [u8],
+}
+
+/// A stored result needs two whole digests, its bounds, a readable time and the completion time, checked in this order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires published.requires(()),
+    ensures recovery_result_accepted_rule(agent, logs, facts, failure_seq, published, phase, completed_at, result)
+))]
+pub fn recovery_result_accepted<T, P: FnOnce() -> Option<T>>(
+    agent: RetainedDigest<'_>,
+    logs: RetainedDigest<'_>,
+    facts: RecoveryResultFacts<'_>,
+    failure_seq: u64,
+    published: P,
+    phase: ResultPhase,
+    completed_at: Option<&str>,
+) -> bool {
+    agent.generic
+        && agent.bytes.len() == 32
+        && logs.generic
+        && logs.bytes.len() == 32
+        && recovery_result_bounds_match(facts, failure_seq)
+        && published().is_some()
+        && recovery_result_completion_matches(facts.published_at, phase, completed_at)
+}
+
+/// The publication belongs to the stored result only with the same digest and the same coordinates.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires equal.requires((stored, computed)),
+    ensures recovery_publication_accepted_rule(stored, computed, equal, facts, publication, phase, result)
+))]
+pub fn recovery_publication_accepted<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
+    stored: &'a T,
+    computed: &'a T,
+    equal: F,
+    facts: RecoveryResultFacts<'_>,
+    publication: RecoveryPublication<'_>,
+    phase: ResultPhase,
+) -> bool {
+    equal(stored, computed) && recovery_result_publication_matches(facts, publication, phase)
+}

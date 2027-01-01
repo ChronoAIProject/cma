@@ -1,5 +1,6 @@
 //! One fresh snapshot for independent readers of a bounded Agent cohort.
 use super::*;
+use cma_access::observed_share::observed_share_applies;
 use cma_access::store_snapshot::{self, ObservationCohort, ANCESTRY_ROWS};
 use layer2_core::{AgentId, SandboxId};
 use mongodb::{bson::doc, ClientSession};
@@ -33,6 +34,7 @@ pub(super) async fn read(
     Err(ResourceAccessStoreError::Unavailable)
 }
 
+// formal: blocked — Select observed shares for each exact Sandbox and Agent scope. | cross-crate call | cma-access proves observed_share_applies. MongoDB supplies the snapshot, and the adapter decodes its rows in order. | store::sandbox_mongo_integration_tests::resource_access_tests::observation::observation_cohort_matches_individual_facts_and_isolates_absent_and_corrupt_targets
 async fn read_once(
     store: &MongoSandboxStore,
     agents: &[AgentId],
@@ -131,9 +133,7 @@ async fn read_once(
             };
             snapshot.shares = shares
                 .iter()
-                .filter(|(sandbox, share)| {
-                    *sandbox == scope.sandbox_id && share.selector.covers(&scope)
-                })
+                .filter(|(sandbox, share)| observed_share_applies(sandbox, &share.selector, &scope))
                 .map(|(_, share)| share.clone())
                 .collect();
             if let Err(error) = snapshot.scope(&target) {

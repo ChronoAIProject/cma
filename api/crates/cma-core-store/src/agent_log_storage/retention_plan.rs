@@ -23,7 +23,7 @@ pub struct RetentionScan<'a> {
     pub batch: u32,
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures agent_log_retention_scan(sandbox, plan)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_log_retention_scan(sandbox, result)))]
 pub fn scan(sandbox: &str) -> RetentionScan<'_> {
     RetentionScan {
         either: "$or",

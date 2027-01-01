@@ -210,8 +210,8 @@ pub(super) fn same_head(expected: &Head, observed: &Head) -> bool {
     exact
 }
 
-// formal: blocked — Name the family, code and bytes of one stored binary value. | BSON binary subtype | Decided by readback::predecessor from this view. | active_certificate_readback::every_subtype_code_keeps_its_family_and_bytes
 #[doc(hidden)]
+// formal: blocked — Name the family, code and bytes of one stored binary value. | BSON binary subtype | Decided by readback::predecessor from this view. | active_certificate_readback::every_subtype_code_keeps_its_family_and_bytes
 pub fn subtype_facts(binary: &Binary) -> (bool, bool, u8, &[u8]) {
     use mongodb::bson::spec::BinarySubtype;
     (

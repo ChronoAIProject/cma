@@ -33,7 +33,7 @@ pub fn ordinary_sandbox_filter(sandbox_id: &SandboxId) -> Document {
 }
 
 impl CoreStore {
-    // formal: core — Apply the proved row read, decode, credential identity and Channel retention gates in their original order. | legacy_sandbox::rules::ordinary_observed_row
+    // formal: core — Apply the proved row read, decode, credential identity and Channel retention gates in their original order. Each refusal returns at once, so no two answers are joined. | legacy_sandbox::rules::ordinary_observed_row
     pub async fn ordinary_sandbox_credentials(
         &self,
         sandbox_id: &SandboxId,

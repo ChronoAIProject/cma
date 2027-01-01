@@ -107,7 +107,7 @@ impl SandboxHome {
 
     /// The current claim for a Home that has not entered cleanup. A detached
     /// Home records its claim in the receipt instead of a reservation record.
-    // formal: core — Return the native claim until the Home is released or its cleanup starts. | cma_sandbox_domain::home_recovery::claim_is_retained
+    // formal: blocked — Return the native claim until the Home is released or its cleanup starts. | cross-crate call | Sandbox Domain proves claim_is_retained. This function passes the release and cleanup facts and returns the stored claim. | sandbox::custom_runtime::refusal_tests::custom_runtime_rejects_competing_request_or_same_key_with_new_payload
     pub fn retained_native_claim(&self) -> Option<&layer3_adapter::agent_sandbox::NativePoolClaim> {
         let cleanup = self
             .native_pool
@@ -120,7 +120,7 @@ impl SandboxHome {
         }
     }
 
-    // formal: core — Select the claim of the pool record, or the claim of a validated receipt. | cma_sandbox_domain::home_recovery::native_claim_source
+    // formal: blocked — Select the claim of the pool record, or the claim of a validated receipt. | cross-crate call | Sandbox Domain proves native_claim_source. This function compares the claim request and validates the receipt. | sandbox::custom_runtime::tests::custom_runtime_second_migration_uses_new_effective_source_and_original_lineage
     pub(in crate::sandbox) fn native_claim(
         &self,
     ) -> Option<&layer3_adapter::agent_sandbox::NativePoolClaim> {

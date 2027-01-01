@@ -14,7 +14,7 @@ pub struct AnswerContext {
 }
 
 impl AnswerContext {
-    // formal: core — Check the retained turn and answer before admitting the command. | cma_sandbox_domain::answer_context::answer_context_coordinates_valid
+    // formal: blocked — Check the retained turn and answer before admitting the command. | cross-crate call | Sandbox Domain proves answer_context_coordinates_valid. This function returns Invalid for a refusal. | sandbox::agent_io::external_event_tests::external_context_limits_preserve_the_existing_runtime_input_bound
     pub fn validate(&self) -> Result<(), CommandLedgerError> {
         if cma_sandbox_domain::answer_context::answer_context_coordinates_valid(
             self.turn_sequence,

@@ -155,7 +155,7 @@ async fn only_the_workspace_says_that_work_does_not_wait_any_more() {
     world.round().await;
     assert_eq!(world.desk.heard(), [resumed(ending::GRANT_ENDED)]);
     // Nor does it when the record of the launch went with the share.
-    world.launches.records.lock().unwrap().clear();
+    world.launches.share_goes();
     answers(GuildResumeAnswer::Refused);
     pass(&world, 3_600);
     world.round().await;
@@ -262,7 +262,7 @@ async fn work_goes_back_when_the_agent_may_take_none_any_more() {
 
     // The record of the launch went with the share.
     let world = waiting().await;
-    world.launches.records.lock().unwrap().clear();
+    world.launches.share_goes();
     pass(&world, 10);
     world.round().await;
     assert_eq!(world.desk.heard(), [resumed(ending::GRANT_ENDED)]);

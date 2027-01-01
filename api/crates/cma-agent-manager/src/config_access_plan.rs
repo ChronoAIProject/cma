@@ -37,10 +37,10 @@ pub fn access_migration_agents(revision: u64, agents: &[String]) -> Option<Vec<&
     while index < agents.len() {
         let agent = agents[index].as_str();
         #[cfg(verus_keep_ghost)]
-        proof_decl! { let ghost before = values@; }
+        ::vstd::prelude::proof_decl! { let ghost before = values@; }
         values.push(agent);
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             let prefix = agents@.take(index as int);
             assert(agents@.take(index + 1) =~= prefix.push(agents@[index as int]));
             before.lemma_push_map_commute(|v: &str| vstd::utf8::encode_utf8(v@), agent);
@@ -49,10 +49,10 @@ pub fn access_migration_agents(revision: u64, agents: &[String]) -> Option<Vec<&
         index += 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof!{ assert(agents@.take(index as int) =~= agents@); }
+    ::vstd::prelude::proof!{ assert(agents@.take(index as int) =~= agents@); }
     let selected = sorted_unique_config_tokens(&values);
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert(values@.map_values(|v: &str| vstd::utf8::encode_utf8(v@))
             =~= values@.map_values(|v: &str| v.spec_bytes()));
         assert(token_values(values@) == agents@.map_values(|v: String| vstd::utf8::encode_utf8(v@)).to_set());
@@ -90,12 +90,12 @@ pub fn retained_origins(origins: &[String]) -> Option<Vec<&str>> {
             cursor += 1;
         }
         #[cfg(verus_keep_ghost)]
-        proof_decl! { let ghost before = unique@; }
+        ::vstd::prelude::proof_decl! { let ghost before = unique@; }
         if cursor == unique.len() {
             unique.push(origin);
         }
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             let prefix = origins@.take(index as int);
             assert(origins@.take(index + 1) =~= prefix.push(origins@[index as int]));
             reveal_with_fuel(first_origin_values, 2);
@@ -118,7 +118,7 @@ pub fn retained_origins(origins: &[String]) -> Option<Vec<&str>> {
         index += 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof! { assert(origins@.take(index as int) =~= origins@); }
+    ::vstd::prelude::proof! { assert(origins@.take(index as int) =~= origins@); }
     if retained_origin_count_allowed(unique.len()) {
         Some(unique)
     } else {

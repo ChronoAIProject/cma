@@ -1,3 +1,4 @@
+use cma_core_store::agent_commands::command_custody_rules::interrupt_claimed;
 use layer2_core::sandbox::agent_io::{
     command_ready_for_claim, AdmittedAgentCommand, AgentCommand, CommandAuthorizationAudit,
     CommandClaim, CommandClaimRequest, CommandLane, CommandLedgerError, InterruptBindReject,
@@ -158,6 +159,7 @@ async fn claim_next(
     Ok(Some(command))
 }
 
+// formal: blocked — Claim the observed Interrupt on its lane. | cross-crate call | Core Store proves interrupt_claimed. The queue read stays here, and the lane is changed only through the late call. | store::sandbox_mongo_integration_tests::command_ledger_tests::claimed_interrupt_output_tests::claimed_interrupt_dispatches_once_across_a_same_turn_output_checkpoint
 pub(super) async fn claim_interrupt(
     store: &MongoSandboxStore,
     agent: &Agent,
@@ -177,11 +179,12 @@ pub(super) async fn claim_interrupt(
         now: layer2_core::now_rfc3339(),
         expires_at: observed.queue_deadline.clone(),
     };
-    if command != *observed
-        || !matches!(command.receipt.envelope.command, AgentCommand::Interrupt)
-        || command.queue_expired(&request.now)
-        || !lane.claim(&mut command, &request)?
-    {
+    let same_command = command == *observed;
+    let interrupt = matches!(command.receipt.envelope.command, AgentCommand::Interrupt);
+    let expired = command.queue_expired(&request.now);
+    if !interrupt_claimed(same_command, interrupt, expired, || {
+        lane.claim(&mut command, &request)
+    })? {
         return Err(CommandLedgerError::StaleClaim.into());
     }
     lane.require_claim(proposed, &request.now)?;

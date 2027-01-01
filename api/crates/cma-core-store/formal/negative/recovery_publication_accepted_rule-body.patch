@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/result_rules.rs
++++ b/src/agent_capacity_recovery/result_rules.rs
+@@ -189,3 +189,3 @@
+ ) -> bool {
+-    equal(stored, computed) && recovery_result_publication_matches(facts, publication, phase)
++    equal(stored, computed) || recovery_result_publication_matches(facts, publication, phase)
+ }

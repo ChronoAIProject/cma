@@ -26,7 +26,7 @@ pub struct HomeVolumeReceipt {
 }
 
 impl HomeVolumeReceipt {
-    // formal: core — Validate the request, then compare its volume, digest and layout with this receipt and its claim. | Sha256 and derived request equality | The refusal text of each check is unchanged. | cma_sandbox_contract::home_receipt::home_receipt_decision
+    // formal: blocked — Validate the request, then compare its volume, digest and layout with this receipt and its claim. | cross-crate call | Sandbox Contract proves home_receipt_decision. This function computes the request digest and renders the refusal text of each check. | provider::home_volumes_tests::claim_validation_rejects_lineage_storage_and_ownership_changes
     pub fn validate_for(&self, request: &HomeVolumeRequest) -> Result<()> {
         request.validate()?;
         home_receipt_decision(

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -948,3 +948,3 @@
+     &&& result.owed == (exists|i:int| 0 <= i < requests@.len() && guild_request_open(standing@, (#[trigger] requests@[i])@))
+-    &&& result.let_go == (requests@.len() > 0 && forall|i:int| 0 <= i < requests@.len() ==> guild_request_kept(kept@, (#[trigger] requests@[i])@))
++    &&& result.let_go ==> requests@.len() > 0
+     &&& result.now == now && result.until == until

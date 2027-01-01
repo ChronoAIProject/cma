@@ -346,7 +346,7 @@ impl MongoSandboxStore {
     }
 }
 
-// formal: core — Match the recorded Delete operation and both writer fences on the same snapshot. | delete_publication::delete_purge_matches
+// formal: blocked — Match the recorded Delete operation and both writer fences on the same snapshot. | cross-crate state update | Decided by delete_purge_matches of the core store from the borrowed fields. | sandbox::agent_worker_tests::cleanup_scheduling_tests::durable_control_tests::cases::c5_delete_active_and_paused_unbind_once
 fn matches_purge(
     snapshot: &ControlSnapshot,
     lease: &ActiveOpLease,

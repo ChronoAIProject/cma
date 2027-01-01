@@ -45,6 +45,7 @@ pub mod retention;
 pub mod schema;
 pub mod snapshot;
 pub mod source_keys;
+pub mod startup_failure_rules;
 pub mod telemetry;
 pub mod terminal;
 pub mod transaction_scope;

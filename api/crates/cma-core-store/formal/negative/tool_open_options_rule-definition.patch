@@ -1,0 +1,11 @@
+--- a/src/agent_tool_open_admission_spec.rs
++++ b/src/agent_tool_open_admission_spec.rs
+@@ -21,7 +21,7 @@
+         exists |options: T, same: bool| #[trigger] read_options.ensures((), options)
+             && #[trigger] same_options.ensures((requested_options, options), same)
+             && allowed == (same
+-                && tool_open_conversation_rule(requested_conversation, observed_conversation, true))
++                && (allowed || tool_open_conversation_rule(requested_conversation, observed_conversation, true)))
+     } else {
+         !allowed
+     }

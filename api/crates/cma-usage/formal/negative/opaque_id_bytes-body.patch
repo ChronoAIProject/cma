@@ -1,9 +1,7 @@
 --- a/src/report_validation.rs
 +++ b/src/report_validation.rs
-@@ -191,5 +191,5 @@
-     ))]
-     while i < bytes.len() {
--        if !matches!(bytes[i], b'0'..=b'9' | b'a'..=b'f') {
-+        if !matches!(bytes[i], b'0'..=b'9' | b'A'..=b'F' | b'a'..=b'f') {
-             return false;
+@@ -193,3 +193,3 @@
+         if !matches!(bytes[i], b'0'..=b'9' | b'a'..=b'f') {
+-            return false;
++            return true;
          }

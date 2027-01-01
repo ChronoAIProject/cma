@@ -3,7 +3,7 @@ use cma_core_store::{
     agent_access_requests::worker_rules::exactly_one_match,
     agent_capacity_recovery::{
         agent_fence::recovery_agent_fence_filter,
-        checkpoint_source::{recovery_checkpoint_required, recovery_checkpoint_turn_precedes},
+        checkpoint_source::{recovery_checkpoint_proved, recovery_checkpoint_required},
     },
     agent_log_segments::writer_plan::SourceFormat,
 };
@@ -65,10 +65,12 @@ pub(super) async fn recovery_plan(
     let AgentLogKind::TurnFailed { turn_sequence, .. } = failed.kind else {
         return Err(SandboxStoreError::Conflict.into());
     };
-    if status != anchor
-        || !receipt.matches(context.agent)
-        || !recovery_checkpoint_turn_precedes(turn_sequence, receipt.outcome.appended[0].seq)
-    {
+    if !recovery_checkpoint_proved(
+        status == anchor,
+        || receipt.matches(context.agent),
+        turn_sequence,
+        receipt.outcome.appended[0].seq,
+    ) {
         return Err(SandboxStoreError::Conflict.into());
     }
     let sequences: Vec<_> = std::iter::once(turn_sequence)

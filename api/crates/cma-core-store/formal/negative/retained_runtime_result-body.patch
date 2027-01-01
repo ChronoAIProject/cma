@@ -1,0 +1,7 @@
+--- a/src/restart_ready_custody.rs
++++ b/src/restart_ready_custody.rs
+@@ -101,3 +101,3 @@
+ ) -> bool {
+-    retained_runtime_binding_matches(retained, sandbox, generation, boot) && home()
++    retained_runtime_binding_matches(retained, sandbox, generation, boot) || home()
+ }

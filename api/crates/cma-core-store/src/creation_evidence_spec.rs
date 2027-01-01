@@ -171,4 +171,14 @@ pub open spec fn creation_legacy_origin_lookup(
     &&& plan.include == 1
 }
 
+#[verifier::prophetic]
+pub open spec fn creation_wire_readable<'a, T, F: FnOnce(T) -> (Option<&'a str>, Option<&'a str>)>(
+    envelope: LegacyWireEnvelope<T>, uses_wire: bool, read_fields: F,
+) -> bool {
+    match envelope {
+        LegacyWireEnvelope::Present(stored) if uses_wire => read_fields.requires((stored,)),
+        _ => true,
+    }
+}
+
 }

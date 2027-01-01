@@ -1,0 +1,7 @@
+--- a/src/budget/stored_terminal.rs
++++ b/src/budget/stored_terminal.rs
+@@ -200,3 +200,3 @@
+     match final_units() {
+-        Some(units) => conflict_holds(reservation, units, debit, booked),
++        Some(units) => conflict_holds(reservation, units, None, booked),
+         None => false,

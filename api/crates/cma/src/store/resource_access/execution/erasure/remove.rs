@@ -2,9 +2,9 @@ use super::*;
 use cma_access::execution_erasure::{
     erasure_barrier_matches, erasure_barrier_updated, erasure_effect, erasure_effects_complete,
     erasure_effects_deleted, erasure_family_count_matches, erasure_family_scan,
-    erasure_ids_deleted, erasure_member_generation, erasure_operation_has_origin,
-    erasure_operation_observed, member_erasure, ErasureEffect, ErasureEffectIdentity,
-    ErasureMemberGeneration, ErasureMemberIdentity, MemberErasure,
+    erasure_ids_deleted, erasure_member_generation, erasure_member_removable,
+    erasure_operation_observed, erasure_operation_removable, member_erasure, ErasureEffect,
+    ErasureEffectIdentity, ErasureMemberGeneration, ErasureMemberIdentity, MemberErasure,
 };
 use mongodb::{Collection, Database};
 use std::collections::BTreeMap;
@@ -125,7 +125,7 @@ impl Removal<'_> {
         }
     }
 
-    // formal: core — Project the retained keys and check the actual owner scope in Access. | rules::owns_erasure_sandbox
+    // formal: blocked — Project the retained keys and check the actual owner scope in Access. | cross-crate call | Access proves owns_erasure_sandbox. This function passes it the retained keys, the subject and the Sandboxes of the erasure. | store::resource_access::execution::mongo_tests::direct_erasure::indexed_execution_erasure_preserves_foreign_grants_and_is_idempotent
     fn owns(&self, keys: &records::ErasureKeys) -> bool {
         let keys = keys.retained_keys();
         cma_access::execution_erasure::owns_erasure_sandbox(
@@ -135,7 +135,7 @@ impl Removal<'_> {
         )
     }
 
-    // formal: core — Project the retained keys and check the actual organization scope in Access. | rules::matches_erasure_actor
+    // formal: blocked — Project the retained keys and check the actual organization scope in Access. | cross-crate call | Access proves matches_erasure_actor. This function passes it the retained keys, the subject and the organization Sandboxes of the erasure. | store::resource_access::execution::mongo_tests::direct_erasure::indexed_execution_erasure_preserves_foreign_grants_and_is_idempotent
     fn actor(&self, keys: &records::ErasureKeys) -> bool {
         let keys = keys.retained_keys();
         cma_access::execution_erasure::matches_erasure_actor(
@@ -179,7 +179,7 @@ impl Removal<'_> {
         Ok(deleted)
     }
 
-    // formal: blocked — Read retained effects in ordinal order. | MongoDB async cursor and BSON | erasure_effect proves identity, sequence and settlement refusal in order. erasure_effects_complete proves the final count. | execution_erasure::erasure_checks_corruption_before_settlement_and_requires_the_full_count
+    // formal: blocked — Read retained effects in ordinal order. | MongoDB async cursor and BSON | erasure_effect proves identity, sequence and settlement refusal in order. erasure_effects_complete proves the final count. | store::resource_access::execution::mongo_tests::direct_erasure::independent_execution_erasure_waits_for_provider_settlement
     async fn require_settled_effects(
         &self,
         member: &ExecutionRecordV1,
@@ -318,7 +318,7 @@ impl Removal<'_> {
         Ok(deleted)
     }
 
-    // formal: open — erasure_family_scan, erasure_member_generation, erasure_operation_observed and erasure_family_count_matches prove the row decisions. The ordered MongoDB reads and settlement checks remain open.
+    // formal: blocked — Collect the members of one family only while every row may be removed. | MongoDB async cursor | Access proves erasure_family_scan, erasure_member_generation, erasure_member_removable and erasure_family_count_matches. This function reads the rows and their settled effects in order. | store::resource_access::execution::mongo_tests::direct_erasure::indexed_execution_erasure_preserves_foreign_grants_and_is_idempotent
     async fn family_members(
         &self,
         control: &GrantControlV1,
@@ -349,9 +349,12 @@ impl Removal<'_> {
                 .barrier
                 .as_ref()
                 .map(|barrier| barrier.request.revocation.operation_id.as_str());
-            if !same_scope(&read_attribution(&row)?, keys)
-                || !erasure_operation_observed(barrier_operation, operations)
-            {
+            if !erasure_member_removable(
+                &read_attribution(&row)?.retained_keys(),
+                &keys.retained_keys(),
+                barrier_operation,
+                operations,
+            ) {
                 return Err(EraseError::Corrupt);
             }
             self.require_settled_effects(&member, &row, session).await?;
@@ -371,7 +374,7 @@ impl Removal<'_> {
         Ok((ids, effect_count))
     }
 
-    // formal: open — erasure_family_scan and erasure_operation_observed prove the bounds and required closing operation. The traversal and per-row phase and attribution checks remain open.
+    // formal: blocked — Collect the operations of one family only while every row may be removed and is effective. | MongoDB async cursor | Access proves erasure_family_scan, erasure_operation_removable and erasure_operation_observed. This function reads the rows in order and keeps an operation that is not effective. | store::resource_access::execution::mongo_tests::direct_erasure::indexed_execution_erasure_preserves_foreign_grants_and_is_idempotent
     async fn family_operations(
         &self,
         control: &GrantControlV1,
@@ -390,9 +393,10 @@ impl Removal<'_> {
                 return Err(EraseError::Capacity);
             }
             let operation = records::read_operation(&row).map_err(invalid)?;
-            if !erasure_operation_has_origin(&operation.key, &control.key)
-                || !same_scope(&read_attribution(&row)?, keys)
-            {
+            let removable = erasure_operation_removable(&operation.key, &control.key, || {
+                Ok::<_, EraseError>(same_scope(&read_attribution(&row)?, keys))
+            })?;
+            if !removable {
                 return Err(EraseError::Corrupt);
             }
             if !matches!(operation.phase, RevocationPhaseV1::Effective { .. }) {
@@ -480,7 +484,7 @@ fn read_attribution(row: &Document) -> Result<records::ErasureKeys, EraseError> 
     mongodb::bson::deserialize_from_document(document.clone()).map_err(|_| EraseError::Corrupt)
 }
 
-// formal: core — Compare the retained family scope using the decoded key projections. | rules::same_erasure_scope
+// formal: blocked — Compare the retained family scope using the decoded key projections. | cross-crate call | Access proves same_erasure_scope. This function passes it the retained keys of both records. | store::resource_access::execution::mongo_tests::direct_erasure::indexed_execution_erasure_preserves_foreign_grants_and_is_idempotent
 fn same_scope(left: &records::ErasureKeys, right: &records::ErasureKeys) -> bool {
     cma_access::execution_erasure::same_erasure_scope(&left.retained_keys(), &right.retained_keys())
 }

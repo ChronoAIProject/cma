@@ -1,5 +1,8 @@
 //! Durable evidence of admission for one exact Agent log publication.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 use layer2_core::{
     sandbox::{store::SandboxStoreError, Agent},
     seconds_from_rfc3339,
@@ -9,8 +12,6 @@ use mongodb::{
     ClientSession, Database,
 };
 use serde::{de::Error as _, Deserialize, Deserializer, Serialize, Serializer};
-#[cfg(verus_keep_ghost)]
-use vstd::prelude::*;
 
 use crate::{
     agent_log_reader_rules::{AdmissionRead, PublicationBinding},
@@ -173,7 +174,7 @@ impl Admission {
         Ok(value)
     }
 
-    // formal: core — Validate the exact stored admission identity, timestamps, digest and gate evidence. | BSON and time parser | Parse the two timestamps and pass the original row fields. | agent_log_storage::publication_admission::rules::receipt_valid
+    // formal: core — Validate the exact stored admission identity, timestamps, digest and gate evidence. | BSON and time parser | Parse the two timestamps and pass the original row fields. | retained_log_validation::retained_admission_record
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
         let receipt = Stored {
             id: &self.id,
@@ -192,10 +193,15 @@ impl Admission {
                 digest: fingerprint(&self.fingerprint),
             },
         };
-        if !rules::receipt_valid(
+        if !crate::retained_log_validation::retained_admission_record(
             &receipt,
-            seconds_from_rfc3339(&self.appended_at).is_some(),
-            seconds_from_rfc3339(&self.admitted_at).is_some(),
+            &self.admitted_at,
+            |appended_at, admitted_at| {
+                (
+                    seconds_from_rfc3339(appended_at).is_some(),
+                    seconds_from_rfc3339(admitted_at).is_some(),
+                )
+            },
         ) {
             return Err(corrupt());
         }

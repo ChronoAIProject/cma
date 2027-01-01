@@ -32,4 +32,8 @@ pub open spec fn checkpoint_accepted_rule<Encode: FnOnce() -> Option<usize>>(
     }
 }
 
+pub open spec fn checkpoint_output_holds(conversation_id: &str, output: Option<CheckpointOutput<'_>>) -> bool {
+    checkpoint_output_rule(conversation_id, output, true)
+}
+
 }

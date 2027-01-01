@@ -42,4 +42,15 @@ pub open spec fn park_retry_read_result<R>(
     }
 }
 
+#[verifier::prophetic]
+pub open spec fn park_retry_admitted_result<E, C: FnOnce() -> Result<(), E>>(
+    parked: bool, terminal: bool, cancellation: C, result: bool,
+) -> bool {
+    if park_retry_eligible_result(parked, terminal, true) {
+        exists |checked: Result<(), E>| #[trigger] cancellation.ensures((), checked) && result == (checked is Ok)
+    } else {
+        !result
+    }
+}
+
 }

@@ -1,5 +1,5 @@
 use cma_core_store::segment_response_advance::rules::{
-    advance_disposition, advance_proven, capture_check, capture_continuation, should_read, AdvanceDisposition,
+    advance_disposition, advance_proven, capture_check, capture_continuation, head_incompatible, should_read, AdvanceDisposition,
     CaptureCheck, CaptureContinuation, CaptureObservation,
 };
 use vstd::prelude::*;
@@ -42,6 +42,15 @@ verus! {
         let eligible = should_read(true, true);
         assert(eligible);
         if should_read(verified_prefix, potential) { assert(verified_prefix && potential); }
+    }
+
+    fn incompatible(changed: bool, potential: bool) {
+        let same = head_incompatible(false, false);
+        assert(!same); // checks capture_incompatible_rule with segment_response_advance_client::incompatible in segment_response_advance::a_changed_head_without_a_possible_advance_is_incompatible
+        let unexplained = head_incompatible(true, false);
+        let explained = head_incompatible(true, true);
+        assert(unexplained && !explained);
+        if head_incompatible(changed, potential) { assert(changed && !potential); }
     }
 
     fn continuation(allowed: bool) {

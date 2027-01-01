@@ -30,4 +30,18 @@ pub open spec fn applied_correction_rule(booking: &AppliedBooking, result: bool)
     }
 }
 
+#[verifier::prophetic]
+pub open spec fn applied_booking_holds_rule<B: FnOnce(StoredDebit, u64) -> bool>(
+    reservation: &TurnReservation, final_units: u64, receipt_calls: u64, debit: StoredDebit,
+    correction: i64, booked: B, result: bool,
+) -> bool {
+    exists |plan: Option<AppliedBooking>|
+        #[trigger] applied_booking_rule(reservation, final_units, receipt_calls, debit, correction, plan)
+            && match plan {
+                Some(plan) => exists |day: bool| #[trigger] booked.ensures((plan.debit, plan.expected_units), day)
+                    && result == (day && applied_correction_rule(&plan, true)),
+                None => !result,
+            }
+}
+
 }

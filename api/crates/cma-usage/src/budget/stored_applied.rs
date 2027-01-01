@@ -56,3 +56,22 @@ impl AppliedBooking {
         }
     }
 }
+
+/// An applied correction holds only with its booking plan, its accounting day and the exact signed difference.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires forall |debit: StoredDebit, units: u64| #[trigger] booked.requires((debit, units)),
+    ensures applied_booking_holds_rule(reservation, final_units, receipt_calls, debit, correction, booked, result),
+))]
+pub fn applied_booking_holds<B: FnOnce(StoredDebit, u64) -> bool>(
+    reservation: &TurnReservation,
+    final_units: u64,
+    receipt_calls: u64,
+    debit: StoredDebit,
+    correction: i64,
+    booked: B,
+) -> bool {
+    match applied_booking(reservation, final_units, receipt_calls, debit, correction) {
+        Some(plan) => booked(plan.debit, plan.expected_units) && plan.matches_correction(),
+        None => false,
+    }
+}
