@@ -67,6 +67,15 @@ impl MongoAuthStore {
         })
     }
 
+    pub(super) fn subject_from_document(
+        &self,
+        document: Document,
+    ) -> Result<SubjectAuthState, StoreError> {
+        let document = mongodb::bson::deserialize_from_document(document)
+            .map_err(|_| StoreError::Malformed("subject auth document is invalid".into()))?;
+        self.subject_from_doc(document)
+    }
+
     pub(super) fn subject_from_doc(
         &self,
         document: SubjectDoc,

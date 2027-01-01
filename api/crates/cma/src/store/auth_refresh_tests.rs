@@ -41,6 +41,45 @@ fn initial() -> SubjectAuthState {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn mongo_access_handle_is_sealed_across_replicas_and_removed_on_replacement() {
+    let (client, name, first, second) = stores().await;
+    let mut original = initial();
+    original.tokens.as_mut().unwrap().refresh_token = None;
+    original.access_handle = Some(cma_auth::AccessHandle {
+        binding_id: SecretValue::new("fixture-binding-id".into()),
+        signing_key: SecretValue::new("fixture-proof-material".into()),
+        limited: true,
+    });
+    assert!(first.insert_subject(original.clone()).await.unwrap());
+    let rows = client.database(&name).collection::<Document>(SUBJECTS);
+    let filter = doc! { "_id": original.subject.as_str() };
+    let raw = rows.find_one(filter.clone()).await.unwrap().unwrap();
+    for field in ["access_binding_id", "access_signing_key"] {
+        assert!(raw.get_document(field).is_ok());
+    }
+    assert!(raw.get_bool("access_limited").unwrap());
+    let stored = second.subject(&original.subject).await.unwrap().unwrap();
+    assert_eq!(stored.access_handle, original.access_handle);
+    assert_eq!(stored.tokens, original.tokens);
+    let mut sign_in = initial();
+    sign_in.revision = stored.revision + 1;
+    sign_in.token_generation = stored.token_generation + 1;
+    assert!(second
+        .replace_subject(&stored.incarnation, stored.revision, sign_in)
+        .await
+        .unwrap());
+    let raw = rows.find_one(filter).await.unwrap().unwrap();
+    for field in ["access_binding_id", "access_signing_key", "access_limited"] {
+        assert!(!raw.contains_key(field));
+    }
+    let current = first.subject(&original.subject).await.unwrap().unwrap();
+    assert!(current.access_handle.is_none());
+    assert_eq!(current.renewal(), cma_auth::person_access::Renewal::SignIn);
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn mongo_refresh_cas_fences_replicas_and_incarnations_without_upsert() {
     let (client, name, first, second) = stores().await;
     let original = initial();

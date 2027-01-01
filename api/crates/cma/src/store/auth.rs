@@ -386,13 +386,7 @@ impl AuthStore for MongoAuthStore {
             .find_one(doc! { "_id": subject.as_str() })
             .await
             .map_err(|error| StoreError::Unavailable(format!("read subject auth: {error}")))?
-            .map(|document| {
-                let document =
-                    mongodb::bson::deserialize_from_document(document).map_err(|error| {
-                        StoreError::Malformed(format!("subject auth document is invalid: {error}"))
-                    })?;
-                self.subject_from_doc(document)
-            })
+            .map(|document| self.subject_from_document(document))
             .transpose()
     }
 }

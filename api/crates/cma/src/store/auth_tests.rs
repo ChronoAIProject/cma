@@ -225,6 +225,13 @@ async fn subject_handle_requires_both_fields_bound_to_the_subject_and_field() {
 
     let stored: Document = deserialize_from_slice(&bytes).unwrap();
     assert!(stored.get_bool("access_limited").unwrap());
+    for field in ["access_binding_id", "access_signing_key", "access_limited"] {
+        let mut malformed = stored.clone();
+        malformed.insert(field, "fixture-unsealed-material");
+        let error = store.subject_from_document(malformed).unwrap_err();
+        assert!(matches!(error, StoreError::Malformed(_)));
+        assert!(!format!("{error:?} {error}").contains("fixture-unsealed-material"));
+    }
     let mut full = original.clone();
     full.access_handle.as_mut().unwrap().limited = false;
     let full_doc = store.subject_to_doc(full.clone()).unwrap();
