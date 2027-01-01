@@ -53,8 +53,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 #[doc(hidden)]
 pub mod rules;
 use rules::{
-    aggregate_refusal, body_failure, child_rows_are_stored, commit_wakes, readback_next,
-    repair_is_measured, save_payer, seal_wakes, AggregateChange, AggregateEvent, AggregateOrigin,
+    aggregate_refusal, body_failure, commit_wakes, readback_next, repair_is_measured,
+    row_is_stored, save_payer, seal_wakes, AggregateChange, AggregateEvent, AggregateOrigin,
     AggregateRefusal, CommitWakes, FoundPart, ReadbackNext, SavePayer,
 };
 
@@ -435,13 +435,16 @@ impl CoreStore {
                 },
                 AggregateReceipt::Children(event),
             ) => {
-                let rows = self
-                    .children_are_stored(session, worktree, agent, calls.read_agent)
+                let (worktree_matches, agent_matches) = self
+                    .read_children_back(session, worktree, agent, calls.read_agent)
                     .await?;
-                let event_stored = self.event_stored_after_rows(session, rows, &event).await?;
+                let event_stored = self
+                    .event_stored_after_rows(session, agent_matches, &event)
+                    .await?;
                 Ok(receipt_readback(
                     ReceiptReadback::Create {
-                        children_match: rows,
+                        worktree_matches,
+                        agent_matches,
                         event_stored,
                     },
                     None,
@@ -505,14 +508,14 @@ impl CoreStore {
         }
     }
 
-    // formal: blocked — Read both rows, then compare each with the written one. | MongoDB driver and Layer 2 aggregates | Decided by sandbox_transactions::aggregate_commit::rules::child_rows_are_stored. | aggregate_commit::an_unanswered_readback_confirms_nothing
-    async fn children_are_stored(
+    // formal: blocked — Read both rows, then compare each with the written one. | MongoDB driver and Layer 2 aggregates | Decided by sandbox_transactions::aggregate_commit::rules::row_is_stored and receipt_reconciliation::receipt_reconciles. | aggregate_commit::an_unanswered_readback_confirms_nothing
+    async fn read_children_back(
         &self,
         session: &mut ClientSession,
         worktree: &Worktree,
         agent: &Agent,
         read_agent: Decoder<Agent>,
-    ) -> Result<bool, SandboxStoreError> {
+    ) -> Result<(bool, bool), SandboxStoreError> {
         let stored_worktree = snapshot_row(&self.worktree_rows(), worktree.id.as_str(), session)
             .await?
             .as_ref()
@@ -523,12 +526,15 @@ impl CoreStore {
             .as_ref()
             .map(read_agent)
             .transpose()?;
-        Ok(child_rows_are_stored(
-            (stored_worktree.as_ref(), worktree),
-            |stored, written| stored == written,
-            (stored_agent.as_ref(), agent),
-            |stored, written| stored == written,
-        ))
+        let worktree_matches =
+            row_is_stored(stored_worktree.as_ref(), worktree, |stored, written| {
+                stored == written
+            });
+        let agent_matches = worktree_matches
+            && row_is_stored(stored_agent.as_ref(), agent, |stored, written| {
+                stored == written
+            });
+        Ok((worktree_matches, agent_matches))
     }
 
     /// The repair, the receipt of the command and the Sandbox itself, in this order.

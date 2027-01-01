@@ -10,7 +10,8 @@ include!("receipt_reconciliation_spec.rs");
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReceiptReadback {
     Create {
-        children_match: bool,
+        worktree_matches: bool,
+        agent_matches: bool,
         event_stored: bool,
     },
     SaveSandbox {
@@ -32,9 +33,10 @@ pub enum ReceiptReadback {
 pub fn receipt_reconciles(readback: ReceiptReadback) -> bool {
     match readback {
         ReceiptReadback::Create {
-            children_match,
+            worktree_matches,
+            agent_matches,
             event_stored,
-        } => children_match && event_stored,
+        } => worktree_matches && agent_matches && event_stored,
         ReceiptReadback::SaveSandbox {
             repair_matches,
             revival_matches,
