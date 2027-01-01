@@ -81,7 +81,7 @@ impl JsonPools {
     }
 
     pub(super) fn admit(&self, payload: &[u8]) -> crate::Result<JsonAdmission> {
-        owner::admit::<AdmissionPort>(payload, &self.scratch, self.scratch_aggregate.as_ref(),
+        owner::reserve_json_tree::<AdmissionPort>(payload, &self.scratch, self.scratch_aggregate.as_ref(),
             &self.trees, self.aggregate.as_ref())
     }
 
@@ -143,8 +143,14 @@ type OwnedJson = owner::JsonFrame<
 >;
 
 #[repr(transparent)]
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(super) struct JsonFrame(OwnedJson);
+
+impl std::fmt::Debug for JsonFrame {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.0, formatter)
+    }
+}
 
 impl std::ops::Deref for JsonFrame {
     type Target = Value;

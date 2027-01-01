@@ -21,7 +21,7 @@ pub struct JsonAdmission<R> {
 }
 
 // formal: blocked — Admit borrowed parse scratch, inspect the actual input, then admit its complete tree. | Serde JSON parser and typed reservation port | Keep the original byte, node and checked size decisions and acquire both owners before decode. | hosted::retained_json::tests::scratch_tree_shape_and_private_key_refusals_release_every_reservation
-pub fn admit<A: JsonAdmissionPort>(
+pub fn reserve_json_tree<A: JsonAdmissionPort>(
     payload: &[u8],
     scratch_pool: &Arc<Semaphore>,
     scratch_aggregate: Option<&A::Budget>,
