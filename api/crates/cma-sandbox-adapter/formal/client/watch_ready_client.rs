@@ -21,7 +21,19 @@ pub fn selector_syntax_and_controls_cannot_enter_the_name() {
 }
 
 pub fn selector_checks_every_scalar() {
-    proof { reveal_strlit(""); reveal_strlit("ab"); reveal_strlit("/ab"); reveal_strlit("ab/"); }
+    proof {
+        reveal_strlit("");
+        reveal_strlit("ab");
+        reveal_strlit("/ab");
+        reveal_strlit("ab/");
+        assert("ab"@.len() == 2);
+        assert("/ab"@[0] == '/');
+        assert("ab/"@[2] == '/');
+        assert forall |i: int| 0 <= i < "ab"@.len() implies
+            readiness_watch_selector_char_rule((#[trigger] "ab"@[i]) as u32, true) by {
+            assert(i == 0 || i == 1);
+        }
+    }
     let empty = readiness_watch_selector_allowed("");
     let plain = readiness_watch_selector_allowed("ab");
     let first = readiness_watch_selector_allowed("/ab");

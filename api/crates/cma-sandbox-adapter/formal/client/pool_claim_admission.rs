@@ -14,11 +14,24 @@ pub fn claim_admission_checks_the_entire_pull_secret_list(labels: &[&str]) {
 }
 
 pub fn claim_admission_keeps_the_actual_binding_names() {
-    proof { reveal_strlit("service"); reveal_strlit("pool"); reveal_strlit("uid"); reveal_strlit("template"); reveal_strlit(""); }
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("");
+        let bytes = "a".spec_bytes();
+        assert(bytes.len() == 1) by (compute);
+        assert(bytes[0] == 97) by (compute);
+        assert("".spec_bytes().len() == 0) by (compute);
+        assert forall |i: int| 0 <= i < bytes.len() implies
+            cma_runtime_wire::agent_sandbox::model::lower_alphanumeric(#[trigger] bytes[i])
+                || bytes[i] == 45 by {
+            assert(i == 0);
+        }
+        assert(dns_label_rule(bytes));
+    }
     let base = PoolClaimAuthority {
         runtime_generation: 1, home_matches: true, digest_valid: true,
-        service_account: "service", runtime_class: None, pull_secrets: &[],
-        pool_name: "pool", pool_uid: "uid", template_name: "template", template_uid: "uid",
+        service_account: "a", runtime_class: None, pull_secrets: &[],
+        pool_name: "a", pool_uid: "a", template_name: "a", template_uid: "a",
     };
     let accepted = pool_claim_authority_allowed(base);
     let zero = pool_claim_authority_allowed(PoolClaimAuthority { runtime_generation: 0, ..base });
