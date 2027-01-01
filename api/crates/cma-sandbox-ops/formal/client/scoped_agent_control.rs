@@ -81,4 +81,22 @@ pub fn check_scoped_agent_control_home_rule(expected: &str, observed: Option<&st
     assert(!changed);
 }
 
+pub fn check_scoped_control_binding_rule(
+    target: &AgentControlTarget<'_>,
+    observed: &AgentControlContext<'_>,
+    expected: &str,
+    home: Option<Option<&str>>,
+) {
+    let ghost same = match observed.runtime {
+        Some((runtime, Some(boot), Some(generation))) =>
+            runtime@ == target.runtime@ && boot@ == target.boot@ && generation == target.generation,
+        _ => false,
+    } && observed.workspace_name@ == target.workspace_name@
+        && observed.worktree_name@ == target.worktree_name@
+        && observed.agent.is_some() && observed.agent->Some_0@ == target.agent@;
+    let ghost home_agrees = home.is_some() && home->Some_0.is_some() && home->Some_0->Some_0@ == expected@;
+    let decision = scoped_control_binding(target, observed, expected, home);
+    assert((decision is ReadHome <==> same && home.is_none()) && (decision is Matched <==> same && home_agrees)); // checks scoped_control_binding_rule with check_scoped_control_binding_rule in scoped_agent_control::binding_requires_runtime_then_original_home
+}
+
 }

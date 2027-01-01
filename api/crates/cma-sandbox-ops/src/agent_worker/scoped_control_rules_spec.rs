@@ -67,4 +67,22 @@ pub open spec fn scoped_agent_control_home_rule(expected: &str, observed: Option
     result == (observed.is_some() && observed.unwrap()@ == expected@)
 }
 
+pub open spec fn scoped_control_binding_rule(
+    target: &AgentControlTarget<'_>,
+    observed: &AgentControlContext<'_>,
+    expected_home: &str,
+    home: Option<Option<&str>>,
+    result: AgentControlBinding,
+) -> bool {
+    if !scoped_agent_control_context_rule(*target, *observed, true) {
+        result is Refused
+    } else if home.is_none() {
+        result is ReadHome
+    } else if scoped_agent_control_home_rule(expected_home, home->Some_0, true) {
+        result is Matched
+    } else {
+        result is Refused
+    }
+}
+
 }

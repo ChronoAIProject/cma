@@ -27,10 +27,10 @@ use layer3_adapter::{
 use cma_sandbox_ops::agent_worker::{
     restart_rules::{restart_cutoff_ms, restart_remaining_ms},
     scoped_control_rules::{
-        scoped_agent_control_claim_matches, scoped_agent_control_context_matches,
-        scoped_agent_control_home_matches, scoped_agent_control_slot_matches, stop_delete_cutoff,
-        stop_delete_parent_action, AgentControlContext, AgentControlKind, AgentControlLineage,
-        AgentControlTarget, StopDeleteParent,
+        scoped_agent_control_claim_matches, scoped_agent_control_slot_matches,
+        scoped_control_retained_binding, stop_delete_cutoff, stop_delete_parent_action,
+        AgentControlContext, AgentControlKind, AgentControlLineage, AgentControlTarget,
+        StopDeleteParent,
     },
 };
 
@@ -90,13 +90,8 @@ impl StopAgentPort for StopAgentEffects<'_> {
         let parents = self.context.publication_parents();
         let settled_at = layer2_core::now_rfc3339();
         let terminal = constructed(|| {
-            self.store.settle_scoped_owner_stop(
-                self.agent,
-                &lease,
-                &receipt,
-                &parents,
-                settled_at,
-            )
+            self.store
+                .settle_scoped_owner_stop(self.agent, &lease, &receipt, &parents, settled_at)
         })
         .await?;
         let confirmation = match terminal {
@@ -108,9 +103,12 @@ impl StopAgentPort for StopAgentEffects<'_> {
     }
 
     async fn retry(&self, lease: Self::Lease, error: Self::Retry) -> Result<Outcome, Self::Error> {
-        constructed(|| self.worker.retry_control_receiver(self.store, self.agent, &lease, error))
-            .await
-            .map_err(Into::into)
+        constructed(|| {
+            self.worker
+                .retry_control_receiver(self.store, self.agent, &lease, error)
+        })
+        .await
+        .map_err(Into::into)
     }
 }
 
@@ -294,8 +292,8 @@ impl AgentWorker {
             .map_err(|failure| {
                 layer2_core::sandbox::store::SandboxStoreError::Unavailable(failure.to_string())
             })?;
-        if !scoped_agent_control_context_matches(
-            AgentControlTarget {
+        if !scoped_control_retained_binding(
+            &AgentControlTarget {
                 runtime: runtime_id,
                 boot: boot_id,
                 generation: operation.runtime_generation,
@@ -303,7 +301,7 @@ impl AgentWorker {
                 worktree_name: &claim.worktree.name,
                 agent: agent.id.as_str(),
             },
-            AgentControlContext {
+            &AgentControlContext {
                 runtime: context.sandbox.runtime.as_ref().map(|binding| {
                     (
                         binding.runtime_id.as_str(),
@@ -319,16 +317,16 @@ impl AgentWorker {
                     .as_ref()
                     .map(|agent| agent.as_str()),
             },
-        ) || !scoped_agent_control_home_matches(
             &claim.home_identity,
-            context
-                .sandbox
-                .lifecycle
-                .home
-                .as_ref()
-                .and_then(|home| home.attachment())
-                .and_then(|home| home.identity().ok())
-                .as_deref(),
+            || {
+                context
+                    .sandbox
+                    .lifecycle
+                    .home
+                    .as_ref()
+                    .and_then(|home| home.attachment())
+                    .and_then(|home| home.identity().ok())
+            },
         ) {
             return Ok(Outcome::Superseded);
         }

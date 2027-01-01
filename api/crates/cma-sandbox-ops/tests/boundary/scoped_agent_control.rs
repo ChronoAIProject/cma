@@ -122,3 +122,81 @@ fn control_targets_only_the_bound_runtime_and_worktree() {
     assert!(!scoped_agent_control_home_matches("home", Some("other")));
     assert!(!scoped_agent_control_home_matches("home", None));
 }
+
+#[test]
+fn binding_requires_runtime_then_original_home() {
+    use cma_sandbox_ops::agent_worker::scoped_control_rules::{
+        scoped_control_binding, scoped_control_retained_binding, AgentControlBinding,
+        AgentControlContext, AgentControlTarget,
+    };
+
+    let check = |runtime, home| {
+        scoped_control_binding(
+            &AgentControlTarget {
+                runtime: "runtime",
+                boot: "boot",
+                generation: 3,
+                workspace_name: "workspace",
+                worktree_name: "worktree",
+                agent: "agent",
+            },
+            &AgentControlContext {
+                runtime: Some((runtime, Some("boot"), Some(3))),
+                workspace_name: "workspace",
+                worktree_name: "worktree",
+                agent: Some("agent"),
+            },
+            "home",
+            home,
+        )
+    };
+    assert_eq!(check("foreign", None), AgentControlBinding::Refused);
+    assert_eq!(
+        check("foreign", Some(Some("home"))),
+        AgentControlBinding::Refused
+    );
+    assert_eq!(check("runtime", None), AgentControlBinding::ReadHome);
+    assert_eq!(check("runtime", Some(None)), AgentControlBinding::Refused);
+    assert_eq!(
+        check("runtime", Some(Some("foreign"))),
+        AgentControlBinding::Refused
+    );
+    assert_eq!(
+        check("runtime", Some(Some("home"))),
+        AgentControlBinding::Matched
+    );
+    let target = AgentControlTarget {
+        runtime: "runtime",
+        boot: "boot",
+        generation: 3,
+        workspace_name: "workspace",
+        worktree_name: "worktree",
+        agent: "agent",
+    };
+    let mut actual = AgentControlContext {
+        runtime: Some(("foreign", Some("boot"), Some(3))),
+        workspace_name: "workspace",
+        worktree_name: "worktree",
+        agent: Some("agent"),
+    };
+    assert!(!scoped_control_retained_binding(
+        &target,
+        &actual,
+        "home",
+        || {
+            panic!("a foreign runtime must not read Home");
+        }
+    ));
+    actual.runtime = Some(("runtime", Some("boot"), Some(3)));
+    let reads = std::cell::Cell::new(0);
+    assert!(scoped_control_retained_binding(
+        &target,
+        &actual,
+        "home",
+        || {
+            reads.set(reads.get() + 1);
+            Some("home".into())
+        }
+    ));
+    assert_eq!(reads.get(), 1);
+}

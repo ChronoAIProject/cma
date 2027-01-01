@@ -102,6 +102,7 @@ pub fn stop_delete_cutoff(
     }
 }
 
+#[derive(Clone, Copy)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct AgentControlTarget<'a> {
     pub runtime: &'a str,
@@ -112,6 +113,7 @@ pub struct AgentControlTarget<'a> {
     pub agent: &'a str,
 }
 
+#[derive(Clone, Copy)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct AgentControlContext<'a> {
     pub runtime: Option<(&'a str, Option<&'a str>, Option<u64>)>,
@@ -143,4 +145,50 @@ pub fn scoped_agent_control_context_matches(
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_agent_control_home_rule(expected, observed, result)))]
 pub fn scoped_agent_control_home_matches(expected: &str, observed: Option<&str>) -> bool {
     observed == Some(expected)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentControlBinding {
+    Refused,
+    ReadHome,
+    Matched,
+}
+
+// Rule — A current runtime and worktree must match before reading the retained Home. Only the exact Home completes admission.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_control_binding_rule(target, observed, expected_home, home, result)))]
+pub fn scoped_control_binding(
+    target: &AgentControlTarget<'_>,
+    observed: &AgentControlContext<'_>,
+    expected_home: &str,
+    home: Option<Option<&str>>,
+) -> AgentControlBinding {
+    if !scoped_agent_control_context_matches(*target, *observed) {
+        return AgentControlBinding::Refused;
+    }
+    match home {
+        None => AgentControlBinding::ReadHome,
+        Some(home) if scoped_agent_control_home_matches(expected_home, home) => {
+            AgentControlBinding::Matched
+        }
+        Some(_) => AgentControlBinding::Refused,
+    }
+}
+/// Bind the scoped Agent's original runtime and Home before Stop or Delete.
+
+// formal: blocked — Read the Home identity only after the original runtime and worktree match. | Home attachment observation | scoped_control_binding | scoped_agent_control::binding_requires_runtime_then_original_home
+pub fn scoped_control_retained_binding(
+    target: &AgentControlTarget<'_>,
+    observed: &AgentControlContext<'_>,
+    expected_home: &str,
+    read_home: impl FnOnce() -> Option<String>,
+) -> bool {
+    if scoped_control_binding(target, observed, expected_home, None)
+        != AgentControlBinding::ReadHome
+    {
+        return false;
+    }
+    let home = read_home();
+    scoped_control_binding(target, observed, expected_home, Some(home.as_deref()))
+        == AgentControlBinding::Matched
 }

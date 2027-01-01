@@ -1,0 +1,7 @@
+--- a/src/agent_worker/scoped_control_rules.rs
++++ b/src/agent_worker/scoped_control_rules.rs
+@@ -165,3 +165,3 @@
+ ) -> AgentControlBinding {
+-    if !scoped_agent_control_context_matches(*target, *observed) {
++    if home.is_none() && !scoped_agent_control_context_matches(*target, *observed) {
+         return AgentControlBinding::Refused;

@@ -1,0 +1,7 @@
+--- a/src/agent_worker/scoped_control_rules_spec.rs
++++ b/src/agent_worker/scoped_control_rules_spec.rs
+@@ -80,3 +80,3 @@
+         result is ReadHome
+-    } else if scoped_agent_control_home_rule(expected_home, home->Some_0, true) {
++    } else if home.is_some() {
+         result is Matched
