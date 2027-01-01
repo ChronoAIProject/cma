@@ -1,0 +1,5 @@
+--- a/src/checkpoint_authority_rules.rs
++++ b/src/checkpoint_authority_rules.rs
+@@ -42,1 +42,1 @@
+-                old_id.as_str() == new_id.as_str() && old_fence == new_fence
++                old_id.as_str() == new_id.as_str()

@@ -1286,3 +1286,5 @@ mod inventory_snapshot_boundary;
 mod inventory_driver_boundary;
 mod admission_capacity_boundary;
 mod admission_history_boundary;
+
+mod checkpoint_sweep;

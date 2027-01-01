@@ -1,0 +1,7 @@
+--- a/src/usage_store_rules.rs
++++ b/src/usage_store_rules.rs
+@@ -172,2 +172,2 @@
+-    if capture {
+-        UsageRecordMode::CaptureCheckpoint
++    if capture && !funded {
++        UsageRecordMode::CaptureCheckpoint

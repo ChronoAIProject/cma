@@ -65,6 +65,15 @@ pub open spec fn usage_replace_count_rule(matches: u64, applied: bool) -> bool {
     applied <==> matches == 1
 }
 
+pub open spec fn usage_checkpoint_mode_rule(capture: bool, funded: bool, mode: UsageRecordMode) -> bool {
+    match mode {
+        UsageRecordMode::CaptureCheckpoint => capture,
+        UsageRecordMode::FundedCheckpoint => !capture && funded,
+        UsageRecordMode::Checkpoint => !capture && !funded,
+        UsageRecordMode::Lifecycle => false,
+    }
+}
+
 pub open spec fn usage_legacy_mode_rule(checkpoint: bool, mode: UsageRecordMode) -> bool {
     &&& checkpoint <==> mode is Checkpoint
     &&& !checkpoint <==> mode is Lifecycle

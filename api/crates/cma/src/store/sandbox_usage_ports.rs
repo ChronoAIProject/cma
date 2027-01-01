@@ -25,7 +25,7 @@ pub(super) use cma_usage::ALLOCATION_STATES as STATES;
 mod batch;
 #[path = "sandbox_usage/billing_ports.rs"]
 pub(crate) mod billing;
-#[path = "sandbox_usage/checkpoint.rs"]
+#[path = "sandbox_usage/checkpoint_ports.rs"]
 pub(in crate::store) mod checkpoint;
 #[path = "sandbox_usage/interval_index.rs"]
 pub(in crate::store) mod interval_index;

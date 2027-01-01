@@ -1021,3 +1021,6 @@ mod delivery_worker_client;
 mod billing_lease_client;
 mod billing_provider_gate_client;
 mod billing_store_client;
+mod checkpoint_authority_client;
+mod checkpoint_sweep_client;
+mod checkpoint_mode_client;

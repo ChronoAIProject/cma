@@ -1,0 +1,5 @@
+--- a/src/checkpoint_sweep_spec.rs
++++ b/src/checkpoint_sweep_spec.rs
+@@ -62,1 +62,1 @@
+-        CheckpointOutcome::Superseded => result == Err(conflict),
++        CheckpointOutcome::Superseded => result == Err(conflict) || result == Ok(()),

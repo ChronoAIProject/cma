@@ -166,6 +166,18 @@ pub fn usage_legacy_mode(checkpoint: bool) -> UsageRecordMode {
     }
 }
 
+/// A configured capture port takes precedence over funded metering.
+#[cfg_attr(verus_keep_ghost, verus_spec(mode => ensures usage_checkpoint_mode_rule(capture, funded, mode)))]
+pub fn usage_checkpoint_mode(capture: bool, funded: bool) -> UsageRecordMode {
+    if capture {
+        UsageRecordMode::CaptureCheckpoint
+    } else if funded {
+        UsageRecordMode::FundedCheckpoint
+    } else {
+        UsageRecordMode::Checkpoint
+    }
+}
+
 impl From<bool> for UsageRecordMode {
     // formal: core — Use the proved legacy bool-to-observation mapping. | usage_legacy_mode
     fn from(checkpoint: bool) -> Self {

@@ -406,3 +406,8 @@ pub mod inventory_budget;
 pub mod inventory_linkage;
 pub mod inventory_snapshot_rules;
 pub mod inventory_driver_rules;
+
+pub mod checkpoint_authority_rules;
+pub mod checkpoint_sweep;
+#[cfg(feature = "reporting")]
+pub mod sandbox_usage_checkpoint;
