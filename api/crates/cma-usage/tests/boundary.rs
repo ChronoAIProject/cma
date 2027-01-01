@@ -14,6 +14,50 @@ mod report_query_validation;
 mod stored_certification;
 mod usage_compatibility;
 
+#[test]
+fn agent_operation_admission_trait_keeps_original_refusals() {
+    use cma_sandbox_domain::agent_operation_error::AgentOperationError;
+    use cma_types::admission::CapacityKind;
+
+    for budget in [
+        BudgetError::OwnerExhausted,
+        BudgetError::TurnExhausted,
+        BudgetError::Unavailable,
+        BudgetError::InvalidPolicy,
+        BudgetError::PlatformExhausted,
+    ] {
+        assert_eq!(
+            AgentOperationError::from(AdmissionRefusal::Budget(budget)),
+            AgentOperationError::Budget(budget)
+        );
+    }
+    assert_eq!(
+        AgentOperationError::from(AdmissionRefusal::Paused),
+        AgentOperationError::AdmissionPaused
+    );
+    assert_eq!(
+        AgentOperationError::from(AdmissionRefusal::Capacity(CapacityKind::ActiveSessions)),
+        AgentOperationError::SessionCapacityUnavailable
+    );
+    for (kind, expected) in [
+        (
+            CapacityKind::Registrations,
+            "registration capacity is unavailable",
+        ),
+        (
+            CapacityKind::RetainedHomes,
+            "retained home capacity is unavailable",
+        ),
+    ] {
+        let legacy_refusal = AdmissionRefusal::Capacity(kind);
+        assert_eq!(legacy_refusal.to_string(), expected);
+        assert_eq!(
+            AgentOperationError::from(legacy_refusal),
+            AgentOperationError::Unavailable(expected.to_owned())
+        );
+    }
+}
+
 fn daily_policy() -> PlatformBudgetPolicy {
     PlatformBudgetPolicy {
         period_cap: 100,

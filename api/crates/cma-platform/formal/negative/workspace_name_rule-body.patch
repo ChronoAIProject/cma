@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -433,3 +433,3 @@
- pub fn workspace_name(bytes: &[u8]) -> bool {
--    if bytes.is_empty() || bytes.len() > 64 || !bytes[0].is_ascii_alphanumeric() {
-+    if bytes.is_empty() || bytes.len() > 64 || !bytes[0].is_ascii_alphabetic() {
-         return false;

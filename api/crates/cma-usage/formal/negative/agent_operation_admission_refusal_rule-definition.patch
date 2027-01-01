@@ -1,0 +1,12 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -12,8 +12,3 @@
+         AdmissionRefusal::Capacity(CapacityKind::ActiveSessions) => result is SessionCapacityUnavailable,
+-        AdmissionRefusal::Capacity(kind) => result matches AgentOperationError::Unavailable(detail)
+-            && detail@ == if kind is Registrations {
+-                "registration capacity is unavailable"@
+-            } else {
+-                "retained home capacity is unavailable"@
+-            },
++        AdmissionRefusal::Capacity(_) => result is Unavailable,
+     }

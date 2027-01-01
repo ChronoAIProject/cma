@@ -1,4 +1,23 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
+
+pub open spec fn agent_operation_admission_refusal_rule(
+    refusal: AdmissionRefusal,
+    result: &AgentOperationError,
+) -> bool {
+    match refusal {
+        AdmissionRefusal::Budget(reason) => result == &AgentOperationError::Budget(reason),
+        AdmissionRefusal::Paused => result is AdmissionPaused,
+        AdmissionRefusal::Capacity(CapacityKind::ActiveSessions) => result is SessionCapacityUnavailable,
+        AdmissionRefusal::Capacity(kind) => result matches AgentOperationError::Unavailable(detail)
+            && detail@ == if kind is Registrations {
+                "registration capacity is unavailable"@
+            } else {
+                "retained home capacity is unavailable"@
+            },
+    }
+}
 
 pub open spec fn effective_home_limit_rule(
     ceilings: &AdmissionCeilings, deployment: u16, result: Option<u32>,
