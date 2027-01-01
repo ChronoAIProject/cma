@@ -75,9 +75,25 @@ pub fn device_authentication(id: &str) {
     let absent = device_authentication_id("devic");
     let ghost bytes = id.spec_bytes();
     proof {
+        reveal_strlit("device");
+        assert("device"@ =~= seq!['d', 'e', 'v', 'i', 'c', 'e']);
+        assert(vstd::utf8::is_ascii_chars("device"@));
+        vstd::utf8::is_ascii_chars_encode_utf8("device"@);
         assert("device".spec_bytes() =~= seq![100u8, 101, 118, 105, 99, 101]);
+        reveal_strlit("owner-device");
+        assert("owner-device"@ =~= seq!['o', 'w', 'n', 'e', 'r', '-', 'd', 'e', 'v', 'i', 'c', 'e']);
+        assert(vstd::utf8::is_ascii_chars("owner-device"@));
+        vstd::utf8::is_ascii_chars_encode_utf8("owner-device"@);
         assert("owner-device".spec_bytes() =~= seq![111u8, 119, 110, 101, 114, 45, 100, 101, 118, 105, 99, 101]);
+        reveal_strlit("DEVICE");
+        assert("DEVICE"@ =~= seq!['D', 'E', 'V', 'I', 'C', 'E']);
+        assert(vstd::utf8::is_ascii_chars("DEVICE"@));
+        vstd::utf8::is_ascii_chars_encode_utf8("DEVICE"@);
         assert("DEVICE".spec_bytes() =~= seq![68u8, 69, 86, 73, 67, 69]);
+        reveal_strlit("devic");
+        assert("devic"@ =~= seq!['d', 'e', 'v', 'i', 'c']);
+        assert(vstd::utf8::is_ascii_chars("devic"@));
+        vstd::utf8::is_ascii_chars_encode_utf8("devic"@);
         assert("devic".spec_bytes() =~= seq![100u8, 101, 118, 105, 99]);
         assert(device_authentication_at("device".spec_bytes(), 0));
         assert(device_authentication_at("owner-device".spec_bytes(), 6));
