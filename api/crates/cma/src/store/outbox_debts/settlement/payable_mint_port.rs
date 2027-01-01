@@ -105,7 +105,7 @@ impl PayableMintPort for PayableMintStore<'_> {
 
     // formal: no decision — Preserve the original guard-link validator and its refusal on malformed linkage.
     fn linked_guard(&self, guard: &Document) -> bool {
-        linked_guard_matches(guard, self.row).unwrap_or(false)
+        linked_guard_matches(guard, self.row, verify_stored_identity).unwrap_or(false)
     }
 
     // formal: no decision — Read the original target evidence through the BSON decoder.

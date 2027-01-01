@@ -1,10 +1,8 @@
-use super::retire_plan::{mint_projection, origin_identity};
 use super::row_state::{
     guard_resolution, linked_guard_matches, retirement_link_from_origin, source_guard,
     validate_state,
 };
 pub(super) use super::stored_identity::verify_stored_identity;
-use super::worker::kind;
 use super::writer::reference_matches_retirement;
 use super::*;
 use cma_core_store::outbox_debt_transaction as debt_rows;
@@ -97,17 +95,6 @@ fn external_settlement_is_valid(row: &Document) -> Result<bool, WriterError> {
 fn stored_group_finality(settlement: &Document) -> Option<Vec<HomeReleaseFinality>> {
     let proof = settlement.get_array("home_group_finality").ok()?.clone();
     mongodb::bson::deserialize_from_bson(Bson::Array(proof)).ok()
-}
-
-// formal: blocked — Decode and validate the recorded mint request. | BSON boundary | The stored document is outside the proof. | outbox::debt_store_mongo_tests::outbox_writer_guard_activation_and_clear_are_fenced
-pub(super) fn prepared(row: &Document) -> Result<Option<PreparedMintIdentity>, WriterError> {
-    let prepared = optional_document(row, "prepared")?
-        .map(decode)
-        .transpose()?;
-    if let Some(identity) = &prepared {
-        PreparedMintIdentity::validate(identity)?;
-    }
-    Ok(prepared)
 }
 
 #[derive(Deserialize)]
@@ -353,39 +340,6 @@ pub(super) fn observed_guard(resolution: Option<&GuardResolution>) -> ObservedMi
     }
 }
 
-// formal: blocked — Read the stored fence and refuse a negative one. | BSON boundary | The stored document is outside the proof. | outbox::debt_store_mongo_tests::d1_outbox_exact_retire_group_requires_every_key_settled
-pub(super) fn fence(row: &Document) -> Result<u64, WriterError> {
-    u64::try_from(integer(row, "op_fence")?)
-        .map_err(|_| WriterError::Invalid("stored origin fence"))
-}
-
-// formal: blocked — Decode the stored origin. A row without all three origin fields has none. | BSON boundary | The stored document is outside the proof. | outbox::debt_store_mongo_tests::d1_outbox_migration_and_producer_rows_share_schema_keys_and_shards
-pub(super) fn native_origin(row: &Document) -> Result<Option<Origin>, WriterError> {
-    if ["resource_kind", "resource_id", "op_id"]
-        .iter()
-        .all(|field| !row.contains_key(field))
-    {
-        return Ok(None);
-    }
-    let id = string(row, "resource_id")?.to_owned();
-    let resource = match string(row, "resource_kind")? {
-        "sandbox" => DebtResource::Sandbox(SandboxId(id)),
-        "workspace" => DebtResource::Workspace(WorkspaceId(id)),
-        "agent" => DebtResource::Agent(AgentId(id)),
-        _ => return Err(WriterError::Invalid("stored resource kind")),
-    };
-    let origin = Origin {
-        resource,
-        op_id: string(row, "op_id")?.to_owned(),
-        sandbox_id: SandboxId(string(row, "sandbox_id")?.to_owned()),
-        owner_id: SubjectId::new(string(row, "owner_id")?),
-        op_fence: fence(row)?,
-        write_fence: fence(row)?,
-    };
-    origin.validate()?;
-    Ok(Some(origin))
-}
-
 impl OutboxDebtStore {
     /// The canonical phase and receipt validator for one referenced debt row.
     // formal: blocked — Validate the row, its source guard and then its resolution on the same session through debt_is_settled, undispatched_guard_settles and external_settlement. | MongoDB driver | The driver call and its session are outside the proof. | outbox::debt_store_mongo_tests::d1_outbox_exact_retire_group_requires_every_key_settled
@@ -407,7 +361,7 @@ impl OutboxDebtStore {
             let Some(source) = self.read(tx, source_key).await? else {
                 return Ok(false);
             };
-            if !linked_guard_matches(&source, row).unwrap_or(false) {
+            if !linked_guard_matches(&source, row, verify_stored_identity).unwrap_or(false) {
                 return Ok(false);
             }
         }
@@ -481,7 +435,7 @@ impl OutboxDebtStore {
         ) {
             return Ok(false);
         }
-        if !linked_guard_matches(source, &successor).unwrap_or(false) {
+        if !linked_guard_matches(source, &successor, verify_stored_identity).unwrap_or(false) {
             return Ok(false);
         }
         external_settlement_is_valid(&successor)

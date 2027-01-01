@@ -8,9 +8,7 @@
 //!   and `outbox_debts -> Settled` in ONE snapshot transaction so adoption vs cleanup races can
 //!   never double-decrement `active_claims`.
 
-use cma_sandbox_ops::pool_cleanup_rules::{
-    pool_guard_adopted, pool_guard_payload, pool_guard_replay, GuardRefusal, PoolClaimIdentity,
-};
+use cma_sandbox_ops::pool_cleanup_rules::{pool_guard_adopted, pool_guard_replay};
 use layer2_core::warm_pool::SYSTEM_WARM_POOL_OWNER_ID;
 use mongodb::bson::{doc, Document};
 
@@ -25,59 +23,6 @@ mod rollback;
 pub(crate) use rollback::RollbackClaimGuardState;
 
 pub(crate) use cma_sandbox_ops::outbox_pool_rollback_rules::POOL_CLAIM_ADOPTED_EVIDENCE;
-
-pub(super) trait PoolClaimCleanupPayloadExt {
-    fn validate(&self, origin: &Origin) -> Result<(), WriterError>;
-    fn identity(&self) -> PoolClaimIdentity<'_>;
-}
-
-impl PoolClaimCleanupPayloadExt for PoolClaimCleanupPayload {
-    fn validate(&self, origin: &Origin) -> Result<(), WriterError> {
-        let required_valid = [
-            &self.claim_key,
-            &self.pool_id,
-            &self.claim_name,
-            &self.sandbox_id,
-        ]
-        .iter()
-        .all(|value| nonempty(value).is_ok());
-        let optional_valid = [
-            &self.claim_uid,
-            &self.last_known_sandbox_name,
-            &self.last_known_sandbox_uid,
-            &self.last_known_pvc_uid,
-        ]
-        .into_iter()
-        .flatten()
-        .all(|value| nonempty(value).is_ok());
-        pool_guard_payload(
-            matches!(origin.resource, DebtResource::Sandbox(_)),
-            required_valid,
-            self.sandbox_id == origin.sandbox_id.as_str(),
-            self.is_prepared_refill,
-            origin.owner_id.as_str() == SYSTEM_WARM_POOL_OWNER_ID,
-            optional_valid,
-        )
-        .map_err(|reason| {
-            WriterError::Invalid(match reason {
-                GuardRefusal::Origin => "pool claim cleanup requires sandbox origin",
-                GuardRefusal::Identity => "empty or malformed identity",
-                GuardRefusal::Sandbox => "pool claim sandbox mismatch",
-                GuardRefusal::Owner => "prepared refill must use system owner",
-            })
-        })
-    }
-
-    fn identity(&self) -> PoolClaimIdentity<'_> {
-        PoolClaimIdentity {
-            claim_key: &self.claim_key,
-            pool_id: &self.pool_id,
-            claim_name: &self.claim_name,
-            sandbox_id: &self.sandbox_id,
-            prepared: self.is_prepared_refill,
-        }
-    }
-}
 
 fn core_pool_claim_matches(
     existing_row: &Document,
@@ -102,7 +47,7 @@ fn core_pool_claim_matches(
 
 impl OutboxDebtStore {
     pub(in crate::store) fn prepared_adoption_matches(row: &Document) -> bool {
-        let Ok(Some(origin)) = super::settlement::native_origin(row) else {
+        let Ok(Some(origin)) = native_origin(row) else {
             return false;
         };
         let Ok(payload) = row.get_document("payload") else {
@@ -184,7 +129,7 @@ impl OutboxDebtStore {
     ) -> Result<GuardOutcome, WriterError> {
         nonempty(debt_key)?;
         let row = self.read(tx, debt_key).await?.ok_or(WriterError::Missing)?;
-        if super::worker::kind(&row)? != CompensationDebtKind::PoolClaimCleanup {
+        if kind(&row)? != CompensationDebtKind::PoolClaimCleanup {
             return Err(WriterError::Invalid("expected pool claim cleanup guard"));
         }
         match status(&row)? {
@@ -238,7 +183,7 @@ impl OutboxDebtStore {
             None => None,
         };
         let row = self.read(tx, debt_key).await?.ok_or(WriterError::Missing)?;
-        if super::worker::kind(&row)? != CompensationDebtKind::PoolClaimCleanup {
+        if kind(&row)? != CompensationDebtKind::PoolClaimCleanup {
             return Err(WriterError::Invalid("expected pool claim cleanup guard"));
         }
         match status(&row)? {

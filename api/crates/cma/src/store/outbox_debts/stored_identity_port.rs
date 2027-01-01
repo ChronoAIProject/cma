@@ -1,11 +1,10 @@
 //! Bind the stored envelope verifier to the existing BSON and origin decoders.
 
-use crate::store::outbox_debts::DebtOriginExt as _;
-use super::settlement::{fence, native_origin};
-use super::worker::kind;
+use super::{fence, kind, native_origin};
 use super::{
     integer, optional_integer, status, string, CompensationDebtKind, Document, WriterError,
 };
+use crate::store::outbox_debts::DebtOriginExt as _;
 use cma_sandbox_ops::outbox_stored_identity::{self, StoredDebtIdentityPort};
 
 #[cfg(test)]

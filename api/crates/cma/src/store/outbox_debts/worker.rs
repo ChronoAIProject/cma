@@ -1,10 +1,10 @@
 use super::*;
+use cma_sandbox_ops::outbox_rules::outbox_claim_live;
 use cma_sandbox_ops::{
     outbox_candidate::CANDIDATE_EFFECT_FIELDS,
     outbox_custody::{claimed_custody_write_route, unlinked_supplement},
     outbox_custody_rules::{custody_write_matched, CustodyWriteRoute},
 };
-use cma_sandbox_ops::outbox_rules::outbox_claim_live;
 
 use futures_util::StreamExt as _;
 
@@ -13,7 +13,7 @@ pub(super) use super::home_state::valid_home_group_finality;
 use super::row_state::{
     decode_payload, linked_guard_matches, source_guard, validate_reservation_finality,
 };
-use super::settlement::{fence, verify_stored_identity};
+use super::settlement::verify_stored_identity;
 use candidate::candidate;
 use cma_core_store::{
     outbox_debt_state::counters_exhausted,
@@ -178,10 +178,9 @@ impl OutboxDebtStore {
         if !matches!(result.payload, DebtPayload::Invalid(_)) {
             if let Some(key) = source_guard(row)? {
                 let source = self.rows.find_one(doc! {"_id": key}).await?;
-                if source
-                    .as_ref()
-                    .is_none_or(|source| !linked_guard_matches(source, row).unwrap_or(false))
-                {
+                if source.as_ref().is_none_or(|source| {
+                    !linked_guard_matches(source, row, verify_stored_identity).unwrap_or(false)
+                }) {
                     result.payload = DebtPayload::Invalid(AttemptError::InvalidPayload);
                 }
             }
@@ -236,7 +235,11 @@ impl OutboxDebtStore {
                 exact_field("$claim_revision", candidate.stored_claim_revision.as_ref()),
             ]},
         };
-        restrict_effect(&mut filter, &candidate.stored_effect, CANDIDATE_EFFECT_FIELDS);
+        restrict_effect(
+            &mut filter,
+            &candidate.stored_effect,
+            CANDIDATE_EFFECT_FIELDS,
+        );
         if counters_exhausted(candidate.attempts, candidate.claim_revision) {
             let changed = self.rows.update_one(filter, doc! {
                 "$set": {"status": OutboxStatus::DeadLetter.as_str(), "last_error": AttemptError::CounterExhausted.as_str()},
@@ -560,14 +563,4 @@ pub(in crate::store) fn decode_migrated_credential(
         }
     }
     Ok(payload)
-}
-
-pub(super) fn kind(row: &Document) -> Result<CompensationDebtKind, WriterError> {
-    match string(row, "kind")? {
-        "credential_revoke" => Ok(CREDENTIAL),
-        "channel_unbind" => Ok(CompensationDebtKind::ChannelUnbind),
-        "home_storage_release" => Ok(CompensationDebtKind::HomeStorageRelease),
-        "pool_claim_cleanup" => Ok(CompensationDebtKind::PoolClaimCleanup),
-        _ => Err(WriterError::Invalid("stored debt kind")),
-    }
 }

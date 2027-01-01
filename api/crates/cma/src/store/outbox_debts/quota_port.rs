@@ -1,6 +1,5 @@
 //! Bind owner-slot quota release to the existing MongoDB transaction.
 
-use super::settlement::fence;
 use super::*;
 use cma_core_store::outbox_debt_storage::{
     owner_quota_release_filter, read_owner_quota_admission, scan_owner_quota_releases,
@@ -116,14 +115,16 @@ impl QuotaReleasePort for QuotaStore<'_> {
         id: &str,
         fence: u64,
     ) -> Result<QuotaFence, WriterError> {
-        Ok(match check_fence(&self.0.sandboxes, tx, id, fence)
-            .await
-            .map_err(super::writer::guarded_write_error)?
-        {
-            FenceCheck::Current => QuotaFence::Current,
-            FenceCheck::StaleFence => QuotaFence::Stale,
-            FenceCheck::Superseded => QuotaFence::Superseded,
-        })
+        Ok(
+            match check_fence(&self.0.sandboxes, tx, id, fence)
+                .await
+                .map_err(super::writer::guarded_write_error)?
+            {
+                FenceCheck::Current => QuotaFence::Current,
+                FenceCheck::StaleFence => QuotaFence::Stale,
+                FenceCheck::Superseded => QuotaFence::Superseded,
+            },
+        )
     }
 
     // formal: no decision — Compare and write the original row evidence using the same transaction.

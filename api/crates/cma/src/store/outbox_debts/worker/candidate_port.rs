@@ -67,7 +67,7 @@ impl StoredCandidatePort for CandidateReader<'_> {
 
     // formal: no decision — Bind the verified identity and original origin decoders.
     fn origin(&self) -> Result<Option<Origin>, WriterError> {
-        verify_stored_identity(self.0).and_then(|()| super::settlement::native_origin(self.0))
+        verify_stored_identity(self.0).and_then(|()| native_origin(self.0))
     }
 
     // formal: no decision — Invoke the same payload decoder for the admitted kind and origin.

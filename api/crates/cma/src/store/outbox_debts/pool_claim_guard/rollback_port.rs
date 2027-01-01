@@ -176,7 +176,7 @@ impl<'store> PoolRollbackPort for RollbackStore<'store> {
 
     // formal: no decision — Use the existing kind codec.
     fn kind(&self, row: &Document) -> Result<CompensationDebtKind, WriterError> {
-        super::super::worker::kind(row)
+        super::super::kind(row)
     }
 
     // formal: no decision — Use the existing Sandbox identity codec.

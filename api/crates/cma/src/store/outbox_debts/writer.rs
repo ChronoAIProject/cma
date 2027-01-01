@@ -1,4 +1,3 @@
-use super::retire_plan::origin_identity;
 use super::*;
 use cma_core_store::outbox_debt_transaction as debt_rows;
 use cma_sandbox_ops::outbox_custody_rules::custody_write_matched;
@@ -21,44 +20,6 @@ pub(super) fn guarded_write_error(error: GuardedWriteError) -> WriterError {
     match error {
         GuardedWriteError::Mongo(error) => WriterError::Mongo(error),
         GuardedWriteError::Invalid(_) => WriterError::Invalid("lifecycle fence"),
-    }
-}
-
-impl PendingIntent {
-    // formal: blocked — Encode the validated targets under the stored field names of their kind. | BSON boundary | The stored document is outside the proof. | outbox::debt_store_mongo_tests::outbox_writer_pins_ws0_wire_key_and_shard_vectors
-    pub(super) fn immutable_payload(
-        &self,
-        origin: &Origin,
-    ) -> Result<(CompensationDebtKind, Document), WriterError> {
-        let (kind, targets) = match self.clone().validated(origin)? {
-            Self::CredentialRevoke(targets) => {
-                (CREDENTIAL, mongodb::bson::serialize_to_bson(&targets))
-            }
-            Self::ChannelUnbind(targets) => (
-                CompensationDebtKind::ChannelUnbind,
-                mongodb::bson::serialize_to_bson(&targets),
-            ),
-            Self::HomeStorageRelease(target) => {
-                return Ok((
-                    CompensationDebtKind::HomeStorageRelease,
-                    encode(target.as_ref())?,
-                ));
-            }
-            Self::HomeReservationRelease(reservation) => {
-                return Ok((
-                    CompensationDebtKind::HomeStorageRelease,
-                    doc! {"reservation": encode(reservation.as_ref())?},
-                ));
-            }
-            Self::HomeReleaseGroup(targets) => (
-                CompensationDebtKind::HomeStorageRelease,
-                mongodb::bson::serialize_to_bson(&targets),
-            ),
-        };
-        Ok((
-            kind,
-            doc! {"targets": targets.map_err(|_| WriterError::Invalid("target BSON"))?},
-        ))
     }
 }
 
@@ -480,7 +441,7 @@ pub(super) fn reference_matches_retirement(
     row: &Document,
     retire: &Origin,
 ) -> Result<bool, WriterError> {
-    let origin = super::settlement::native_origin(row)?;
+    let origin = native_origin(row)?;
     Ok(payable_reference_origin(
         origin.as_ref().map(reference_origin),
         reference_origin(retire),

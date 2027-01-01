@@ -22,7 +22,9 @@ pub(crate) use cma_core_store::outbox_debt_storage::SealedCredentialIssuance;
 pub(crate) type SealedCredentialAuthority =
     cma_core_store::outbox_debt_storage::SealedCredentialAuthority<RetirementAuthorityVersion>;
 pub(crate) type SealedCredentialTargetAuthority =
-    cma_core_store::outbox_debt_storage::SealedCredentialTargetAuthority<RetirementAuthorityVersion>;
+    cma_core_store::outbox_debt_storage::SealedCredentialTargetAuthority<
+        RetirementAuthorityVersion,
+    >;
 
 fn invalid() -> WriterError {
     WriterError::Invalid("sealed credential issuance authority")
@@ -40,7 +42,11 @@ pub(in crate::store) fn validate_sealed_credential_authority(
         owner.as_str(),
         authority.sandbox_id.as_str(),
         sandbox.as_str(),
-        authority.targets.iter().map(|entry| entry.target.clone()).collect(),
+        authority
+            .targets
+            .iter()
+            .map(|entry| entry.target.clone())
+            .collect(),
         targets.to_vec(),
     ) {
         return Err(invalid());
@@ -66,14 +72,18 @@ fn validate_sealed_credential_issuance(
     target: &CredentialTarget,
 ) -> Result<(), WriterError> {
     let target = match target {
-        CredentialTarget::Key { provider_identity, .. } => SealedIssuanceTarget::Key(provider_identity),
-        CredentialTarget::Mint { mint_op_id, provider_identity, request_digest } => {
-            SealedIssuanceTarget::Mint {
-                operation: mint_op_id,
-                provider: provider_identity,
-                digest: request_digest,
-            }
-        }
+        CredentialTarget::Key {
+            provider_identity, ..
+        } => SealedIssuanceTarget::Key(provider_identity),
+        CredentialTarget::Mint {
+            mint_op_id,
+            provider_identity,
+            request_digest,
+        } => SealedIssuanceTarget::Mint {
+            operation: mint_op_id,
+            provider: provider_identity,
+            digest: request_digest,
+        },
     };
     let provider_identity = sealed_issuance_provider(
         target,
@@ -100,7 +110,7 @@ pub(crate) fn decode_sealed_credential_authority(
     let lineage: SealedCredentialAuthority =
         mongodb::bson::deserialize_from_bson(raw.clone()).map_err(|_| invalid())?;
     super::settlement::verify_stored_identity(row).map_err(|_| invalid())?;
-    let origin = super::settlement::native_origin(row)
+    let origin = native_origin(row)
         .map_err(|_| invalid())?
         .ok_or_else(invalid)?;
     if row.get_str("kind").ok() != Some(CREDENTIAL.as_str()) {
@@ -134,7 +144,11 @@ impl OutboxDebtStore {
             if !matches!(origin.resource, DebtResource::Sandbox(_)) {
                 return Err(WriterError::Invalid("sandbox aggregate origin"));
             }
-            if row.get_str("_id").ok() != Some(cma_sandbox_ops::outbox_shared_values::debt_resource_text(&origin.resource).0) {
+            if row.get_str("_id").ok()
+                != Some(
+                    cma_sandbox_ops::outbox_shared_values::debt_resource_text(&origin.resource).0,
+                )
+            {
                 return Err(WriterError::Superseded);
             }
             super::fields::verify_origin_lease(row, origin)?;

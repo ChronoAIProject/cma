@@ -3,18 +3,13 @@
 use std::collections::BTreeSet;
 
 use cma_sandbox_ops::{
-    outbox_retire_plan::{
-        self, FreshGuardResolution, RetirementDebtPlanPort,
-        RetirementPlanError,
-    },
+    outbox_retire_plan::{self, FreshGuardResolution, RetirementDebtPlanPort, RetirementPlanError},
     outbox_retire_plan_rules::{
         ObservedMintGuard, RetirementMintTarget, RetirementOriginIdentity, RetirementPlanLink,
-        RetirementResourceKind,
     },
 };
 
 use super::row_state::guard_resolution;
-use super::settlement::prepared;
 use super::writer::{require_lease, RETIRE_KIND};
 use super::*;
 
@@ -73,37 +68,6 @@ impl OutboxDebtStore {
             already_planned,
             seal,
         )
-    }
-}
-
-// formal: no decision — Borrow every source coordinate from the original typed resource.
-pub(super) fn origin_identity(origin: &Origin) -> RetirementOriginIdentity<'_> {
-    let kind = match &origin.resource {
-        DebtResource::Sandbox(_) => RetirementResourceKind::Sandbox,
-        DebtResource::Workspace(_) => RetirementResourceKind::Workspace,
-        DebtResource::Agent(_) => RetirementResourceKind::Agent,
-    };
-    RetirementOriginIdentity {
-        kind,
-        resource: cma_sandbox_ops::outbox_shared_values::debt_resource_text(&origin.resource).0,
-        sandbox: origin.sandbox_id.as_str(),
-        owner: origin.owner_id.as_str(),
-    }
-}
-
-// formal: no decision — Borrow each coordinate from the original typed Mint target.
-pub(super) fn mint_projection(target: &CredentialTarget) -> Option<RetirementMintTarget<'_>> {
-    match target {
-        CredentialTarget::Mint {
-            mint_op_id,
-            provider_identity,
-            request_digest,
-        } => Some(RetirementMintTarget {
-            operation: mint_op_id,
-            provider: provider_identity,
-            digest: request_digest,
-        }),
-        CredentialTarget::Key { .. } => None,
     }
 }
 

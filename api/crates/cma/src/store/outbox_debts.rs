@@ -3,13 +3,14 @@
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
+use cma_sandbox_ops::outbox_stored_fields_rules::{stored_due_floor, StoredDue};
 use cma_service_migrations::{
     atomic_lifecycle::OUTBOX_DEBTS,
     warm_pool_v2::{POOL_CLAIM_LEASES, WARM_POOL_TARGETS_V2},
 };
 use layer2_core::{
-    sandbox_shard_id, AgentId, CompensationDebtKind, DerivedOpKey, OutboxStatus, SandboxId,
-    SubjectId, WorkspaceId,
+    sandbox_shard_id, CompensationDebtKind, DerivedOpKey, OutboxStatus, SandboxId, SubjectId,
+    WorkspaceId,
 };
 use mongodb::{
     bson::{doc, Bson, Document},
@@ -23,29 +24,27 @@ pub(crate) use super::sandbox_admission::atomic_create::{
     Op1RollbackAuthority, Op1SuccessAuthority,
 };
 pub(crate) use cma_core_store::outbox_debt_storage::WriterError;
+use cma_sandbox_ops::outbox_records::{
+    fence, fields, home_state, identity,
+    identity::{DebtOriginStorageExt, GuardStorageExt, MintIdentityStorageExt},
+    kind, mint_projection, native_origin, origin_identity,
+    pool_claim::PoolClaimCleanupPayloadExt,
+    prepared, row_state, signed,
+};
+pub(crate) use cma_sandbox_ops::outbox_records::{
+    identity::DebtOriginExt, DebtPayload, PendingIntent,
+};
 pub(crate) use cma_sandbox_ops::outbox_shared_values::{
     CredentialTarget, DebtRef, DebtResource, DispatchReservation, ExpectedDebtGroup,
     ExpectedDebtGroups, GuardOutcome, GuardRef, InsertOutcome, Origin, OwnerSlotReleaseOrigin,
     PoolClaimCleanupPayload, PoolClaimSettlement, PreparedMintIdentity, RetireCredentialGroup,
     RetirementNoEffectProof, SettlementGate, UnbindTarget, WriteDisposition,
 };
-pub(crate) use identity::DebtOriginExt;
-use identity::{DebtOriginStorageExt, GuardStorageExt, MintIdentityStorageExt};
-use pool_claim_guard::PoolClaimCleanupPayloadExt;
 
 const CREDENTIAL: CompensationDebtKind = CompensationDebtKind::CredentialRevoke;
 const GUARD: OutboxStatus = OutboxStatus::GuardPending;
 const PENDING: OutboxStatus = OutboxStatus::Pending;
 const SETTLED: OutboxStatus = OutboxStatus::Settled;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum PendingIntent {
-    CredentialRevoke(Vec<CredentialTarget>),
-    ChannelUnbind(Vec<UnbindTarget>),
-    HomeStorageRelease(Box<HomeTarget>),
-    HomeReservationRelease(Box<layer3_adapter::agent_sandbox::NativePoolCleanup>),
-    HomeReleaseGroup(Vec<HomeReleaseTarget>),
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DebtCandidate {
@@ -85,23 +84,6 @@ impl DebtCandidate {
                 .compensation_effect_key(self.kind, action, target)
         })
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum DebtPayload {
-    Credentials(Vec<CredentialTarget>),
-    Channels(Vec<UnbindTarget>),
-    Home(Box<HomeTarget>),
-    HomeReservation(Box<layer3_adapter::agent_sandbox::NativePoolCleanup>),
-    HomeGroup(Vec<HomeReleaseTarget>),
-    MigratedCredential {
-        mint: Option<CredentialTarget>,
-        key_ids: Vec<String>,
-        unobserved: bool,
-    },
-    MigratedHome(Document),
-    PoolClaimCleanup(Box<PoolClaimCleanupPayload>),
-    Invalid(AttemptError),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,6 +147,34 @@ pub(crate) enum AttemptResult {
     Hold {
         error: AttemptError,
     },
+}
+
+impl AttemptResult {
+    // formal: no decision — Project the original attempt variant and return exactly the selected due time and payload.
+    pub(crate) fn clamp_retry_due(self, min_due_ms: i64) -> Self {
+        let attempt = match self {
+            Self::Retry {
+                next_attempt_at_ms,
+                error,
+            } => StoredDue::Retry(next_attempt_at_ms, error),
+            Self::DeferMintQuiescence {
+                next_attempt_at_ms,
+                anchor_ms,
+            } => StoredDue::Defer(next_attempt_at_ms, anchor_ms),
+            other => StoredDue::Unchanged(other),
+        };
+        match stored_due_floor(attempt, min_due_ms) {
+            StoredDue::Retry(next_attempt_at_ms, error) => Self::Retry {
+                next_attempt_at_ms,
+                error,
+            },
+            StoredDue::Defer(next_attempt_at_ms, anchor_ms) => Self::DeferMintQuiescence {
+                next_attempt_at_ms,
+                anchor_ms,
+            },
+            StoredDue::Unchanged(other) => other,
+        }
+    }
 }
 
 pub(crate) use cma_sandbox_ops::outbox_rules::AttemptError;
@@ -323,11 +333,7 @@ mod authority;
 #[path = "outbox_debts/claim_metadata_tests.rs"]
 mod claim_metadata;
 mod dispatched_home;
-#[path = "outbox_debts/fields_port.rs"]
-mod fields;
-mod home_state;
 use layer2_core::sandbox::RetirementAuthorityVersion;
-mod identity;
 #[path = "outbox_debts/pool_claim_diagnostic_port.rs"]
 mod pool_claim_diagnostic;
 mod pool_claim_guard;
@@ -337,8 +343,6 @@ mod prepared_home;
 mod quota;
 #[path = "outbox_debts/reauthorization_port.rs"]
 mod reauthorization;
-#[path = "outbox_debts/row_state_port.rs"]
-mod row_state;
 use row_state::{GuardResolution, RetireLink};
 mod settlement;
 #[path = "outbox_debts/stored_identity_port.rs"]
@@ -365,8 +369,3 @@ mod retire_plan;
 pub(in crate::store) use retire_plan::DebtWriteOp;
 mod late_mint_watch;
 pub(crate) use late_mint_watch::*;
-// formal: core — Refuse a fence above the signed range. | cma_sandbox_ops::outbox_stored_fields_rules::stored_signed_fence
-fn signed(value: u64) -> Result<i64, WriterError> {
-    cma_sandbox_ops::outbox_stored_fields_rules::stored_signed_fence(value)
-        .ok_or(WriterError::Invalid("BSON integer range"))
-}
