@@ -168,8 +168,8 @@ pub fn delete_operation_settled(
 // Rule — An undispatched Delete needs an Agent that never opened, an offline one is proved by its form, and every other one needs the reply of the runtime.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires unopened.requires(()), purged.requires(()),
-        !(unopened.ensures((), true) && unopened.ensures((), false)),
-        !(purged.ensures((), true) && purged.ensures((), false)),
+        forall |yes: bool| !(#[trigger] unopened.ensures((), yes) && unopened.ensures((), !yes)),
+        forall |yes: bool| !(#[trigger] purged.ensures((), yes) && purged.ensures((), !yes)),
     ensures finality_proved_rule(shape, unopened, purged, result),
 ))]
 pub fn finality_proved<F: FnOnce() -> bool, G: FnOnce() -> bool>(
@@ -197,7 +197,7 @@ pub fn purge_proved(reply: Option<&PurgeReply<'_>>, fence: u64, agent: &str, key
 // Rule — A row holds no witness only when none of the named fields is stored.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |i: int| 0 <= i < names.len() ==> stored.requires((#[trigger] names@[i],)),
-        forall |i: int| 0 <= i < names.len() ==> !(stored.ensures((#[trigger] names@[i],), true) && stored.ensures((names@[i],), false)),
+        forall |i: int, yes: bool| 0 <= i < names.len() ==> !(#[trigger] stored.ensures((names@[i],), yes) && stored.ensures((names@[i],), !yes)),
     ensures no_witness_rule(names, stored, result),
 ))]
 pub fn no_witness<F: Fn(&'static str) -> bool>(names: &[&'static str], stored: F) -> bool {
@@ -231,7 +231,7 @@ pub fn journal_empty<O>(journal: &EffectJournal<'_, O>) -> bool {
 // Rule — A row keeps no effect only with an empty journal and without any named witness.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |i: int| 0 <= i < names.len() ==> stored.requires((#[trigger] names@[i],)),
-        forall |i: int| 0 <= i < names.len() ==> !(stored.ensures((#[trigger] names@[i],), true) && stored.ensures((names@[i],), false)),
+        forall |i: int, yes: bool| 0 <= i < names.len() ==> !(#[trigger] stored.ensures((names@[i],), yes) && stored.ensures((names@[i],), !yes)),
     ensures lineage_effect_rule(journal, names, stored, result),
 ))]
 pub fn no_effect_kept<O, F: Fn(&'static str) -> bool>(
@@ -244,7 +244,7 @@ pub fn no_effect_kept<O, F: Fn(&'static str) -> bool>(
 
 // Rule — Two proofs are both needed, and the second one is asked only after the first one holds.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires second.requires(()), !(second.ensures((), true) && second.ensures((), false)),
+    requires second.requires(()), forall |yes: bool| !(#[trigger] second.ensures((), yes) && second.ensures((), !yes)),
     ensures lineage_both_rule(first, second, result),
 ))]
 pub fn both_proved<F: FnOnce() -> bool>(first: bool, second: F) -> bool {
@@ -254,8 +254,8 @@ pub fn both_proved<F: FnOnce() -> bool>(first: bool, second: F) -> bool {
 // Rule — A Delete is settled only when its operation is settled and its finality is proved. The finality is read only after the operation matches.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires shape.requires(()), unopened.requires(()), purged.requires(()),
-        !(unopened.ensures((), true) && unopened.ensures((), false)),
-        !(purged.ensures((), true) && purged.ensures((), false)),
+        forall |yes: bool| !(#[trigger] unopened.ensures((), yes) && unopened.ensures((), !yes)),
+        forall |yes: bool| !(#[trigger] purged.ensures((), yes) && purged.ensures((), !yes)),
         forall |one: FinalityShape, two: FinalityShape| #[trigger] shape.ensures((), one) && #[trigger] shape.ensures((), two) ==> one == two,
     ensures lineage_delete_rule(operation, revision, shape, unopened, purged, result),
 ))]

@@ -117,7 +117,7 @@ pub fn open_authority(
 // Rule — A recorded Open belongs to the slot of its Agent and still has its own digest.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires intact.requires(()),
-        !(intact.ensures((), true) && intact.ensures((), false)),
+        forall |yes: bool| !(#[trigger] intact.ensures((), yes) && intact.ensures((), !yes)),
     ensures open_recorded_rule(slot, agent, intact, result),
 ))]
 pub fn open_recorded<F: FnOnce() -> bool>(slot: &str, agent: &str, intact: F) -> bool {
@@ -127,7 +127,7 @@ pub fn open_recorded<F: FnOnce() -> bool>(slot: &str, agent: &str, intact: F) ->
 // Rule — An Open continues a Restart only in the next incarnation, for the same Agent and conversation, and with its own digest.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires intact.requires(()),
-        !(intact.ensures((), true) && intact.ensures((), false)),
+        forall |yes: bool| !(#[trigger] intact.ensures((), yes) && intact.ensures((), !yes)),
     ensures open_continues_rule(agent, accepted, open, intact, result),
 ))]
 pub fn open_continues<F: FnOnce() -> bool>(
@@ -168,7 +168,7 @@ pub fn process_untouched(receipts: &[LedgerEntry<'_>]) -> bool {
 // Rule — A sent Restart has its Open as the only unresolved effect and no process receipt; before it is sent nothing is unresolved.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires intact.requires(()),
-        !(intact.ensures((), true) && intact.ensures((), false)),
+        forall |yes: bool| !(#[trigger] intact.ensures((), yes) && intact.ensures((), !yes)),
     ensures restart_ledger_rule(agent, accepted, open, debts@, receipts@, intact, result),
 ))]
 pub fn restart_ledger<F: FnOnce() -> bool>(
@@ -209,7 +209,7 @@ pub fn teardown_present<V>(status: AgentStatus, stored: Option<V>) -> Option<V> 
 // Rule — A teardown belongs to this Restart only when it was asked of the restarting Agent after the acceptance, scheduled at the next revision, with the same consumed Stop and the same reason; a Delete stops for the owner.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires same_predecessor.requires(()),
-        !(same_predecessor.ensures((), true) && same_predecessor.ensures((), false)),
+        forall |yes: bool| !(#[trigger] same_predecessor.ensures((), yes) && same_predecessor.ensures((), !yes)),
     ensures teardown_requested_rule(request, agent, revision, reason, accepted, same_predecessor, result),
 ))]
 pub fn teardown_requested<F: FnOnce() -> bool>(

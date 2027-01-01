@@ -390,7 +390,7 @@ pub fn retained_key_accepted(
 // Rule — Two optional stored values agree when both are absent or when their own comparison accepts them.
 #[cfg_attr(verus_keep_ghost, verus_spec(same =>
     requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
-        forall |left: &'a T, right: &'a T| !(#[trigger] equal.ensures((left, right), true) && equal.ensures((left, right), false)),
+        forall |left: &'a T, right: &'a T, yes: bool| !(#[trigger] equal.ensures((left, right), yes) && equal.ensures((left, right), !yes)),
     ensures inspection_park_same_rule(pair, equal, same),
 ))]
 pub fn same_stored<'a, T, F: Fn(&'a T, &'a T) -> bool>(pair: &ParkPair<'a, T>, equal: F) -> bool {
@@ -404,7 +404,7 @@ pub fn same_stored<'a, T, F: Fn(&'a T, &'a T) -> bool>(pair: &ParkPair<'a, T>, e
 // Rule — Two parks agree on a list of fields only when the comparison accepts every one of them.
 #[cfg_attr(verus_keep_ghost, verus_spec(same =>
     requires forall |left: &'a T, right: &'a T, field: &'static str| #[trigger] equal.requires((left, right, field)),
-        forall |left: &'a T, right: &'a T, field: &'static str| !(#[trigger] equal.ensures((left, right, field), true) && equal.ensures((left, right, field), false)),
+        forall |left: &'a T, right: &'a T, field: &'static str, yes: bool| !(#[trigger] equal.ensures((left, right, field), yes) && equal.ensures((left, right, field), !yes)),
     ensures inspection_park_fields_rule(stored, current, fields@, equal, same),
 ))]
 pub fn same_fields<'a, T, F: Fn(&'a T, &'a T, &'static str) -> bool>(
@@ -432,7 +432,7 @@ pub fn same_fields<'a, T, F: Fn(&'a T, &'a T, &'static str) -> bool>(
 // Rule — A park holds a retained conversation only when it names this conversation and this binding.
 #[cfg_attr(verus_keep_ghost, verus_spec(held =>
     requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
-        forall |left: &'a T, right: &'a T| !(#[trigger] equal.ensures((left, right), true) && equal.ensures((left, right), false)),
+        forall |left: &'a T, right: &'a T, yes: bool| !(#[trigger] equal.ensures((left, right), yes) && equal.ensures((left, right), !yes)),
     ensures inspection_park_holds_rule(prior, connection, binding, equal, held),
 ))]
 pub fn holds_retained<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(
@@ -452,7 +452,7 @@ pub fn holds_retained<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(
 // Rule — Only a park of this exact conversation and binding holds recovery; confirmation, then a retry, then a probe releases it.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
-        forall |left: &'a T, right: &'a T| !(#[trigger] equal.ensures((left, right), true) && equal.ensures((left, right), false)),
+        forall |left: &'a T, right: &'a T, yes: bool| !(#[trigger] equal.ensures((left, right), yes) && equal.ensures((left, right), !yes)),
     ensures inspection_park_recovery_rule(prior, connection, binding, equal, result),
 ))]
 pub fn recovery_plan<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(
@@ -482,8 +482,8 @@ pub fn recovery_plan<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(
     requires
         forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
         forall |left: &'a T, right: &'a T, field: &'static str| #[trigger] same_field.requires((left, right, field)),
-        forall |left: &'a T, right: &'a T| !(#[trigger] equal.ensures((left, right), true) && equal.ensures((left, right), false)),
-        forall |left: &'a T, right: &'a T, field: &'static str| !(#[trigger] same_field.ensures((left, right, field), true) && same_field.ensures((left, right, field), false)),
+        forall |left: &'a T, right: &'a T, yes: bool| !(#[trigger] equal.ensures((left, right), yes) && equal.ensures((left, right), !yes)),
+        forall |left: &'a T, right: &'a T, field: &'static str, yes: bool| !(#[trigger] same_field.ensures((left, right, field), yes) && same_field.ensures((left, right, field), !yes)),
     ensures inspection_park_refusal_rule(prior, current, equal, same_field, reason, result),
 ))]
 pub fn retained_refusal<
@@ -524,7 +524,7 @@ pub fn retained_refusal<
 // Rule — A repeated numbered refusal keeps its park; a new one schedules one probe for a deadline or transport failure of a new effect.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |left: &'a T, right: &'a T, field: &'static str| #[trigger] same_field.requires((left, right, field)),
-        forall |left: &'a T, right: &'a T, field: &'static str| !(#[trigger] same_field.ensures((left, right, field), true) && same_field.ensures((left, right, field), false)),
+        forall |left: &'a T, right: &'a T, field: &'static str, yes: bool| !(#[trigger] same_field.ensures((left, right, field), yes) && same_field.ensures((left, right, field), !yes)),
     ensures inspection_park_numbered_refusal_rule(prior, current, same_field, reason, result),
 ))]
 pub fn numbered_refusal<'a, T, G: Copy + Fn(&'a T, &'a T, &'static str) -> bool>(
@@ -579,7 +579,7 @@ pub fn claim_reads_park(
 // Rule — A marker belongs to the incumbent operation, and the successor continues that same operation.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
-        forall |left: &'a T, right: &'a T| !(#[trigger] equal.ensures((left, right), true) && equal.ensures((left, right), false)),
+        forall |left: &'a T, right: &'a T, yes: bool| !(#[trigger] equal.ensures((left, right), yes) && equal.ensures((left, right), !yes)),
     ensures inspection_park_claimed_rule(marker, binding, equal, incumbent, successor, result),
 ))]
 pub fn claim_continues<'a, T, F: Fn(&'a T, &'a T) -> bool>(
@@ -616,7 +616,7 @@ pub fn claim_continues<'a, T, F: Fn(&'a T, &'a T) -> bool>(
 // Rule — A continued claim with a newer fence consumes the retry or a due probe; cleanup under the same fence stays held.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
-        forall |left: &'a T, right: &'a T| !(#[trigger] equal.ensures((left, right), true) && equal.ensures((left, right), false)),
+        forall |left: &'a T, right: &'a T, yes: bool| !(#[trigger] equal.ensures((left, right), yes) && equal.ensures((left, right), !yes)),
     ensures inspection_park_claim_rule(marker, binding, equal, incumbent, successor, result),
 ))]
 pub fn claim_plan<'a, T, F: Fn(&'a T, &'a T) -> bool>(
@@ -791,8 +791,8 @@ pub fn confirmation_proof(proof: StoredProof, marker: bool) -> ConfirmPlan {
     requires
         forall |left: &'a R, right: &'a R| #[trigger] equal_runtime.requires((left, right)),
         forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
-        forall |left: &'a R, right: &'a R| !(#[trigger] equal_runtime.ensures((left, right), true) && equal_runtime.ensures((left, right), false)),
-        forall |left: &'a T, right: &'a T| !(#[trigger] equal.ensures((left, right), true) && equal.ensures((left, right), false)),
+        forall |left: &'a R, right: &'a R, yes: bool| !(#[trigger] equal_runtime.ensures((left, right), yes) && equal_runtime.ensures((left, right), !yes)),
+        forall |left: &'a T, right: &'a T, yes: bool| !(#[trigger] equal.ensures((left, right), yes) && equal.ensures((left, right), !yes)),
     ensures inspection_confirm_marker_rule(marker, lease, runtime, equal_runtime, binding, equal, result),
 ))]
 pub fn confirmation_plan<'a, R, T, E: Fn(&'a R, &'a R) -> bool, F: Fn(&'a T, &'a T) -> bool>(

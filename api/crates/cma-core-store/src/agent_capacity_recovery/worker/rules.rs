@@ -55,7 +55,7 @@ pub fn attaches_again(phase: ResultPhase) -> bool {
 // Rule — An attachment counts only while the activation is still the one that was read before it.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires same.requires((before, after)),
-        !(same.ensures((before, after), true) && same.ensures((before, after), false)),
+        forall |yes: bool| !(#[trigger] same.ensures((before, after), yes) && same.ensures((before, after), !yes)),
     ensures activation_answer_rule(before, after, same, attached, result),
 ))]
 pub fn activation_answer<A, T, F: FnOnce(&A, &A) -> bool>(
@@ -74,7 +74,7 @@ pub fn activation_answer<A, T, F: FnOnce(&A, &A) -> bool>(
 // Rule — A timeout or an unavailable runtime is tried again later; every other failure ends the attempt unchanged.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |error: &E| #[trigger] unavailable.requires((error,)),
-        forall |error: &E| !(#[trigger] unavailable.ensures((error,), true) && unavailable.ensures((error,), false)),
+        forall |error: &E, yes: bool| !(#[trigger] unavailable.ensures((error,), yes) && unavailable.ensures((error,), !yes)),
     ensures attach_step_rule(answer, unavailable, result),
 ))]
 pub fn attach_step<T, E, F: FnOnce(&E) -> bool>(
@@ -103,7 +103,7 @@ pub fn completed_revision(claimed: u64) -> Option<u64> {
 // Rule — Reconcile an unknown completion once, and activate only a recorded result that equals the expected work.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |recorded: &W| #[trigger] same.requires((recorded, expected)),
-        forall |recorded: &W| !(#[trigger] same.ensures((recorded, expected), true) && same.ensures((recorded, expected), false)),
+        forall |recorded: &W, yes: bool| !(#[trigger] same.ensures((recorded, expected), yes) && same.ensures((recorded, expected), !yes)),
     ensures completion_step_rule(outcome, reconciled, expected, same, result),
 ))]
 pub fn completion_step<W, F: FnOnce(&W, &W) -> bool>(
