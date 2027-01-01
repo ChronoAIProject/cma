@@ -1,0 +1,7 @@
+--- a/src/lifecycle_receipt_rules.rs
++++ b/src/lifecycle_receipt_rules.rs
+@@ -19,3 +19,3 @@
+         match lifecycle_terminal_state(limit, error.is_some(), agent.is_some()) {
+-            TerminalState::Limit => ("failed", 429),
++            TerminalState::Limit => ("failed", 409),
+             TerminalState::Conflict => ("failed", 409),

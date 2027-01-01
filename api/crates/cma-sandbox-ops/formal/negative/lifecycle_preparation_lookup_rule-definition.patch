@@ -1,0 +1,7 @@
+--- a/src/lifecycle_receipt_rules_spec.rs
++++ b/src/lifecycle_receipt_rules_spec.rs
+@@ -33,3 +33,3 @@
+ ) -> bool {
+-    result <==> (status@ == "failed"@ && recorded.is_some() && recorded.unwrap()@ == generic@)
++    (result <==> (status@ == "failed"@ && recorded.is_some() && recorded.unwrap()@ == generic@)) || (result && status@ == "failed"@ && recorded.is_some())
+ }

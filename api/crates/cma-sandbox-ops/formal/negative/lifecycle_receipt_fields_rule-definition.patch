@@ -1,0 +1,7 @@
+--- a/src/lifecycle_receipt_rules_spec.rs
++++ b/src/lifecycle_receipt_rules_spec.rs
+@@ -12,3 +12,3 @@
+         &&& result.unwrap().0@ == "failed"@
+-        &&& result.unwrap().1 == (if status_override.is_some() { status_override.unwrap() } else if limit { 429u16 } else { 409u16 })
++        &&& result.unwrap().1 == (if status_override.is_some() { status_override.unwrap() } else if limit { 429u16 } else { 409u16 }) || (limit && status_override.is_none())
+     } else if agent.is_some() {

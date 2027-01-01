@@ -1,13 +1,15 @@
 //! Report observed provisioning gates without waiting for the whole Agent.
 use super::*;
 use cma_sandbox_ops::agent_lifecycle_readiness as readiness;
-use cma_sandbox_ops::lifecycle_authority_rules as lifecycle_rules;
 use cma_sandbox_ops::lifecycle_callback_rules::{
     lifecycle_callback, LifecycleCallback, LifecycleCallbackRead,
 };
 use cma_sandbox_ops::lifecycle_cancel_driver::{cancel_unallocated, LifecycleCancelError};
 pub(crate) use cma_sandbox_ops::lifecycle_diagnostic::preparation_diagnostic;
 use cma_sandbox_ops::lifecycle_parent_wait::{wait_for_parent_workspace, ParentReadinessPort};
+use cma_sandbox_ops::lifecycle_receipt_rules::{
+    lifecycle_preparation_lookup, lifecycle_receipt_fields, lifecycle_stored_status,
+};
 use layer2_core::sandbox::store::AgentLogStore;
 #[cfg(test)]
 use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentStatus};
@@ -221,13 +223,12 @@ impl AgentLifecycleOperationReader for InlineAgentLifecycle {
             record.agent_id.as_deref(),
         )
         .await;
-        if record.status == "failed"
-            && record.error.as_deref().is_some_and(|error| {
-                error
-                    == AgentLifecycleProvisioningError::Conflict(worker::PREPARATION_FAILED.into())
-                        .to_string()
-            })
-        {
+        if lifecycle_preparation_lookup(
+            &record.status,
+            record.error.as_deref(),
+            &AgentLifecycleProvisioningError::Conflict(worker::PREPARATION_FAILED.into())
+                .to_string(),
+        ) {
             view.error = self
                 .preparation_failure_for(
                     caller,
@@ -336,24 +337,16 @@ impl TerminalReceipt {
             #[serde(skip_serializing_if = "Option::is_none")]
             failure: Option<&'a AgentLifecycleFailure>,
         }
-        use lifecycle_rules::TerminalState;
-        let (state, status) = match lifecycle_rules::lifecycle_terminal_state(
+        let (state, status) = lifecycle_receipt_fields(
             matches!(
                 failure,
                 Some(AgentLifecycleFailure::SandboxLimitReached { .. })
             ),
-            error.is_some(),
-            agent_id.is_some(),
-        ) {
-            TerminalState::Limit => ("failed", StatusCode::TOO_MANY_REQUESTS),
-            TerminalState::Conflict => ("failed", StatusCode::CONFLICT),
-            TerminalState::Ready => ("ready", StatusCode::OK),
-            TerminalState::Incomplete => {
-                return Err(StoreError::Malformed(
-                    "creation outcome is incomplete".into(),
-                ));
-            }
-        };
+            error,
+            agent_id,
+            status_override.map(|code| code.as_u16()),
+        )
+        .ok_or_else(|| StoreError::Malformed("creation outcome is incomplete".into()))?;
         let bytes = serde_json::to_vec(&Body {
             id,
             status: state,
@@ -363,7 +356,7 @@ impl TerminalReceipt {
         })
         .map_err(|error| StoreError::Malformed(error.to_string()))?;
         Ok(Self {
-            status: i32::from(status_override.unwrap_or(status).as_u16()),
+            status: i32::from(status),
             body: Binary {
                 subtype: BinarySubtype::Generic,
                 bytes,
@@ -372,11 +365,9 @@ impl TerminalReceipt {
     }
 
     pub(crate) fn into_parts(self) -> Result<(u16, Vec<u8>), StoreError> {
-        let status = u16::try_from(self.status)
-            .ok()
-            .and_then(|code| StatusCode::from_u16(code).ok())
+        let status = lifecycle_stored_status(self.status)
             .ok_or_else(|| StoreError::Malformed("invalid terminal creation HTTP status".into()))?;
-        Ok((status.as_u16(), self.body.bytes))
+        Ok((status, self.body.bytes))
     }
 
     pub(crate) fn into_bson(self) -> Result<Bson, StoreError> {

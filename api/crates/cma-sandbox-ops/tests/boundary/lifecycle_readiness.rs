@@ -566,3 +566,55 @@ async fn cancellation_requires_original_fence_and_readback() {
     assert_eq!(effects.run().await, Ok(failed));
     assert_eq!(effects.calls.into_inner().unwrap(), complete());
 }
+
+#[test]
+fn lifecycle_receipt_preserves_original_http_edges() {
+    use axum::http::StatusCode;
+    use cma_sandbox_ops::lifecycle_receipt_rules::{
+        lifecycle_preparation_lookup, lifecycle_receipt_fields, lifecycle_stored_status,
+    };
+
+    assert_eq!(
+        lifecycle_receipt_fields(false, None, Some("agent"), None),
+        Some(("ready", 200))
+    );
+    assert_eq!(
+        lifecycle_receipt_fields(false, Some("error"), Some("agent"), None),
+        Some(("failed", 409))
+    );
+    assert_eq!(
+        lifecycle_receipt_fields(true, Some("error"), Some("agent"), None),
+        Some(("failed", 429))
+    );
+    assert_eq!(
+        lifecycle_receipt_fields(true, None, None, Some(503)),
+        Some(("failed", 503))
+    );
+    assert_eq!(lifecycle_receipt_fields(false, None, None, Some(503)), None);
+    for stored in i32::from(i16::MIN)..=i32::from(u16::MAX) {
+        let old = u16::try_from(stored)
+            .ok()
+            .and_then(|value| StatusCode::from_u16(value).ok())
+            .map(|code| code.as_u16());
+        assert_eq!(lifecycle_stored_status(stored), old);
+    }
+    for stored in [i32::MIN, i32::MAX, 65_636] {
+        assert_eq!(lifecycle_stored_status(stored), None);
+    }
+    assert!(lifecycle_preparation_lookup(
+        "failed",
+        Some("generic"),
+        "generic"
+    ));
+    assert!(!lifecycle_preparation_lookup(
+        "failed",
+        Some("other"),
+        "generic"
+    ));
+    assert!(!lifecycle_preparation_lookup(
+        "ready",
+        Some("generic"),
+        "generic"
+    ));
+    assert!(!lifecycle_preparation_lookup("failed", None, "generic"));
+}

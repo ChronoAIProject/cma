@@ -1,0 +1,7 @@
+--- a/src/lifecycle_receipt_rules.rs
++++ b/src/lifecycle_receipt_rules.rs
+@@ -36,3 +36,3 @@
+ pub fn lifecycle_stored_status(stored: i32) -> Option<u16> {
+-    if stored >= 100 && stored <= 999 {
++    if stored >= 100 && stored < 999 {
+         Some(stored as u16)

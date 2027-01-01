@@ -1,0 +1,7 @@
+--- a/src/lifecycle_receipt_rules_spec.rs
++++ b/src/lifecycle_receipt_rules_spec.rs
+@@ -24,3 +24,3 @@
+     if 100 <= stored <= 999 {
+-        result.is_some() && result.unwrap() as int == stored as int
++        (result.is_some() && result.unwrap() as int == stored as int) || (stored == 999 && result.is_none())
+     } else {
