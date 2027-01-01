@@ -1,4 +1,6 @@
 //! Qualify a provider Home observation against its durable preimage.
+use std::future::Future;
+
 use layer2_core::sandbox::{Sandbox, SandboxHome};
 
 #[cfg(verus_keep_ghost)]
@@ -43,4 +45,40 @@ pub fn home_observation_matches(
     exact_preimage: bool,
 ) -> bool {
     current_revision >= observed_revision && activity_current && exact_preimage
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColdHomeJournal {
+    Journaled,
+    Plain,
+    ObserveCapability,
+}
+
+// Rule — The persisted journal wins, a Home without that marker is plain, and only an unassigned Home observes capability.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures cold_home_journal_rule(has_journal, has_home, route)))]
+pub fn cold_home_journal(has_journal: bool, has_home: bool) -> ColdHomeJournal {
+    if has_journal {
+        ColdHomeJournal::Journaled
+    } else if has_home {
+        ColdHomeJournal::Plain
+    } else {
+        ColdHomeJournal::ObserveCapability
+    }
+}
+
+// formal: blocked — Preview the reservation only on the capability path and keep the exact preview for either capability answer. | Adapter future | cold_home_journal | home_worker::cold_home_journal_previews_only_unassigned_homes
+pub async fn select_cold_home_journal<Reservation, Error>(
+    has_journal: bool,
+    has_home: bool,
+    preview: impl Future<Output = Result<(Reservation, bool), Error>>,
+) -> Result<(bool, Option<Reservation>), Error> {
+    match cold_home_journal(has_journal, has_home) {
+        ColdHomeJournal::Journaled => Ok((true, None)),
+        ColdHomeJournal::Plain => Ok((false, None)),
+        ColdHomeJournal::ObserveCapability => {
+            let (reservation, supported) = preview.await?;
+            Ok((supported, Some(reservation)))
+        }
+    }
 }

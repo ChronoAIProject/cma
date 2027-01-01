@@ -1,6 +1,6 @@
 //! Run cold Create allocation and Home progress under the admitted operation fence.
 
-use cma_sandbox_ops::worker::home::retain_home_observation;
+use cma_sandbox_ops::worker::home::{retain_home_observation, select_cold_home_journal};
 use std::time::{Duration, SystemTime};
 
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
@@ -65,6 +65,7 @@ impl SandboxWorker {
         )
     }
 
+    // formal: open — Journal capability selection is proved. Remaining Store dispatch outcomes and bound-runtime eligibility still need their own rules.
     pub(in crate::sandbox) async fn bind_cold_runtime(
         &self,
         store: &MongoSandboxStore,
@@ -81,26 +82,25 @@ impl SandboxWorker {
             .map_err(|_| retry(ctx))?;
         // Home progress is saved only after this operation records its dispatch,
         // so a Home without the journaled marker has already chosen the plain one.
-        let mut reservation = None;
-        let try_journal = if use_journal {
-            true
-        } else if parent.lifecycle.home.is_some() {
-            false
-        } else {
-            // Preview the exact Home reservation request and reuse it, so one
-            // attempt observes the released image once.
-            let selected = self
-                .cold_runtime_request(ctx, &parent, InitialRuntimePurpose::HomeReservation)
-                .await?;
-            let supported = self
-                .dependencies
-                .adapter
-                .supports_journaled_create(&selected.0)
-                .await
-                .map_err(|error| provider_failure(ctx, error))?;
-            reservation = Some(selected);
-            supported
-        };
+        let (try_journal, reservation) = select_cold_home_journal(
+            use_journal,
+            parent.lifecycle.home.is_some(),
+            async {
+                // Preview the exact Home reservation request and reuse it, so one
+                // attempt observes the released image once.
+                let selected = self
+                    .cold_runtime_request(ctx, &parent, InitialRuntimePurpose::HomeReservation)
+                    .await?;
+                let supported = self
+                    .dependencies
+                    .adapter
+                    .supports_journaled_create(&selected.0)
+                    .await
+                    .map_err(|error| provider_failure(ctx, error))?;
+                Ok::<_, PhaseBError>((selected, supported))
+            },
+        )
+        .await?;
         let journaled = if try_journal {
             match store.begin_journaled_cold_create_allocation(ctx).await {
                 Ok(TransitionOutcome::Applied) => true,

@@ -2308,11 +2308,17 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Qualify the exact provider Home observation against the current Sandbox preimage."
+text = "Qualify the exact provider Home observation and select the admitted cold Home dispatch."
 items = [
     "worker::home",
     "worker::home::retain_home_observation",
     "worker::home::home_observation_matches",
+    "worker::home::ColdHomeJournal",
+    "worker::home::ColdHomeJournal::Journaled",
+    "worker::home::ColdHomeJournal::Plain",
+    "worker::home::ColdHomeJournal::ObserveCapability",
+    "worker::home::cold_home_journal",
+    "worker::home::select_cold_home_journal",
 ]
 
 [[package.metadata.cma.does]]

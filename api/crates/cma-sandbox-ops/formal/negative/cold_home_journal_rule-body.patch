@@ -1,0 +1,7 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -61,3 +61,3 @@
+     if has_journal {
+-        ColdHomeJournal::Journaled
++        ColdHomeJournal::Plain
+     } else if has_home {
