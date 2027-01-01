@@ -62,16 +62,18 @@ async fn registration_requires_the_provider_before_the_worker_identity() {
         );
     }
 
-    let disabled = ExpiryWorker::for_registered_worker(
-        false,
-        cluster.clone(),
-        None,
-        None,
-        "worker",
-        Uuid::from_u128(1),
-    )
-    .unwrap();
-    assert_eq!(disabled.reconcile_one().await, Ok(false));
+    for deployment in ["worker", "\u{2003}worker\t"] {
+        let disabled = ExpiryWorker::for_registered_worker(
+            false,
+            cluster.clone(),
+            None,
+            None,
+            deployment,
+            Uuid::from_u128(1),
+        )
+        .unwrap();
+        assert_eq!(disabled.reconcile_one().await, Ok(false));
+    }
     assert!(cluster.calls.lock().unwrap().is_empty());
 }
 
@@ -99,9 +101,9 @@ async fn expiry_holder_is_stable_within_the_worker_incarnation() {
             "deployment-one:00000000-0000-0000-0000-000000000002",
         ),
         (
-            "\u{2003}deployment-one\t",
+            "deployment-one",
             1u128 << 127,
-            "\u{2003}deployment-one\t:80000000-0000-0000-0000-000000000000",
+            "deployment-one:80000000-0000-0000-0000-000000000000",
         ),
     ] {
         let cluster = Fixture::new("present");
