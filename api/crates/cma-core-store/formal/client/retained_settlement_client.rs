@@ -20,6 +20,24 @@ verus! {
         assert(exact); // checks staged_write_rule with retained_settlement_client::only_an_applied_write_commits in retained_revive_readback::only_an_applied_write_is_committed
     }
 
+    pub fn terminal_commit_requires_applied_and_publication_data(value: u64, error: u8) {
+        use cma_core_store::retained_provider_readback::settlement_rules::{staged_terminal, StagedTerminal};
+
+        let applied = staged_terminal(Ok::<_, u8>(Confirmed::Applied(())), Some(value));
+        let missing = staged_terminal(Ok::<_, u8>(Confirmed::Applied(())), None::<u64>);
+        let replayed = staged_terminal(Ok::<_, u8>(Confirmed::Replayed(())), Some(value));
+        let refused = staged_terminal(Err(error), Some(value));
+        let fenced = staged_terminal(Ok::<_, u8>(Confirmed::StaleFence), Some(value));
+        let superseded = staged_terminal(Ok::<_, u8>(Confirmed::Superseded), Some(value));
+        let ghost exact = applied == StagedTerminal::<u64, u8>::Commit(value)
+            && missing == StagedTerminal::<u64, u8>::Abort(Ok(Confirmed::Applied(())))
+            && replayed == StagedTerminal::<u64, u8>::Abort(Ok(Confirmed::Replayed(())))
+            && refused == StagedTerminal::<u64, u8>::Abort(Err(error))
+            && fenced == StagedTerminal::<u64, u8>::Abort(Ok(Confirmed::StaleFence))
+            && superseded == StagedTerminal::<u64, u8>::Abort(Ok(Confirmed::Superseded));
+        assert(exact); // checks staged_terminal_rule with retained_settlement_client::terminal_commit_requires_applied_and_publication_data in retained_revive_readback::terminal_commit_requires_its_actual_publication_data
+    }
+
     pub fn only_an_unknown_commit_is_read_back(error: u8) {
         let committed = settled_commit(CommitResolution::<u8>::Committed);
         let unknown = settled_commit(CommitResolution::Unknown(error));

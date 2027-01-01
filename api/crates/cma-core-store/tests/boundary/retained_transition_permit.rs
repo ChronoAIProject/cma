@@ -221,6 +221,48 @@ async fn a_refused_permit_request_reads_no_row() {
 }
 
 #[tokio::test]
+async fn a_refused_revive_start_reads_no_row() {
+    let (_, store, mut session) = unreachable_session().await;
+    let expected = sandbox();
+    let permit = RuntimeTransitionPermit {
+        operation_id: "operation-a".into(),
+        action: RuntimeTransitionAction::Resume,
+        runtime: RuntimeHandle("runtime-a".into()),
+        generation: 7,
+        controller_uid: "controller-a".into(),
+        resource_version: "1".into(),
+    };
+
+    let mut child = revive();
+    child.resource = OperationResource::Agent("agent-a".into());
+    let mut pause = revive();
+    pause.lease.op_kind = MajorOpKind::PauseSandbox;
+    let mut rollback = revive();
+    rollback.lease.phase = OpExecPhase::FencingRollback;
+    let mut wrong_target = revive();
+    wrong_target.quiescence_target = QuiescenceTarget::RetainedRuntime {
+        runtime_id: "runtime-a".into(),
+        boot_id: "boot-a".into(),
+        home_identity: "home-a".into(),
+    };
+
+    for refused in [&child, &pause, &rollback, &wrong_target] {
+        assert_eq!(
+            store
+                .read_revive_resume_start(&NoRows, refused, &expected, &permit, &mut session)
+                .await,
+            Err(SandboxStoreError::Conflict)
+        );
+    }
+    assert!(matches!(
+        store
+            .read_revive_resume_start(&NoRows, &revive(), &expected, &permit, &mut session)
+            .await,
+        Err(SandboxStoreError::Unavailable(_))
+    ));
+}
+
+#[tokio::test]
 async fn only_an_applied_write_is_committed() {
     use cma_core_store::retained_provider_readback::settlement::settle_retained_write;
     use cma_core_store::retained_provider_readback::settlement_rules::{staged_write, StagedWrite};

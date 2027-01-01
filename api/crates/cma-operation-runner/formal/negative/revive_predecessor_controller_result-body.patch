@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -487,1 +487,1 @@
+-    permit == retained
++    permit != retained

@@ -3,28 +3,35 @@
 use super::revive_readback::{
     db_unavailable, executing_before_deadline, retained_snapshot_matches, RetainedReviveRecords,
 };
-use super::revive_readback_rules::{retained_target, RetainedTarget};
+use super::revive_readback_rules::{
+    retained_custody, retained_read_guard, retained_target, RetainedCustody, RetainedReadGuard,
+    RetainedTarget,
+};
+use super::rules::expected_forward_permit;
 use super::settlement::settle_retained_write;
 use super::transition_permit_rules::{
     dispatch_open, qualified_permit_route, stored_permit_use, PermitGeneration, PermitPurpose,
     PermitRuntime, StoredPermitUse,
 };
 use super::{
-    check_pause_provider_source, check_provider_permit, permit_action, provider_image_matches,
+    check_pause_provider_source, check_provider_permit, check_revive_provider_source,
+    check_revive_resume_slot, permit_action, provider_image_matches, provider_row_matches_target,
     read_forward_provider_permit, ExpectedProviderPermit,
 };
 use crate::guarded::{check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome};
 use crate::sandbox_storage::operation_readback::OperationCommitReadback;
+use crate::sandbox_transactions::phase_write::store_error;
 use crate::sandbox_transactions::{corrupt, ApplyError};
 use crate::transaction_terminal::publication::start_transaction;
 use crate::work_schema::numbered_phase::operation_phase_filter;
 use crate::CoreStore;
-use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext};
-use layer2_core::sandbox::lifecycle::{MajorOpKind, SandboxStatus};
+use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext, QuiescenceTarget};
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{RuntimeBinding, Sandbox};
 use layer3_adapter::{RuntimeTransitionAction, RuntimeTransitionPermit};
 use mongodb::bson::{self, doc, Document};
+use mongodb::ClientSession;
 
 impl CoreStore {
     /// Reconcile a committed Op 7 Resume before a replacement receiver is
@@ -109,6 +116,93 @@ impl CoreStore {
     ) -> Result<Confirmed<Option<RuntimeTransitionPermit>>, SandboxStoreError> {
         self.retained_permit(records, ctx, expected, proposed, PermitPurpose::Forward)
             .await
+    }
+
+    /// Read the retained payer's Sandbox before the same-session credit check.
+    // formal: blocked — Read the held Revive and qualify the exact outgoing Resume permit in the caller's snapshot. | MongoDB snapshot and BSON | Decided by retained_provider_readback::revive_readback_rules::retained_read_guard, retained_provider_readback::revive_readback_rules::retained_target, retained_provider_readback::revive_readback_rules::retained_custody and retained_provider_readback::rules::revive_resume_permit_matches. | retained_transition_permit::a_refused_revive_start_reads_no_row
+    pub async fn read_revive_resume_start(
+        &self,
+        records: &impl RetainedReviveRecords,
+        ctx: &OperationContext,
+        expected: &Sandbox,
+        outgoing: &RuntimeTransitionPermit,
+        session: &mut ClientSession,
+    ) -> Result<Sandbox, SandboxStoreError> {
+        if !matches!(
+            retained_read_guard(
+                &ctx.resource,
+                ctx.lease.op_kind,
+                MajorOpKind::ReviveSandbox,
+                ctx.lease.phase,
+            ),
+            RetainedReadGuard::BeforeDeadline
+        ) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let Some(RetainedTarget::Revive(allocation)) =
+            retained_target(ctx.lease.op_kind, &ctx.quiescence_target, ctx.runtime_generation)
+        else {
+            return Err(SandboxStoreError::Conflict);
+        };
+        let phase = operation_phase_filter(
+            SandboxStatus::Reviving.as_str(),
+            ctx,
+            OpExecPhase::Executing,
+            true,
+        )?;
+        let row = self
+            .sandboxes()
+            .find_one(doc! { "$and": [phase, executing_before_deadline()] })
+            .session(session)
+            .await
+            .map_err(db_unavailable)?
+            .ok_or(SandboxStoreError::Conflict)?;
+        let target = row
+            .get("op_quiescence_target")
+            .cloned()
+            .and_then(|value| bson::deserialize_from_bson::<QuiescenceTarget>(value).ok());
+        if !provider_row_matches_target(
+            &row,
+            (ctx.attempt, ctx.runtime_generation),
+            target.as_ref(),
+            &ctx.quiescence_target,
+            |recorded, requested| recorded == requested,
+        ) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let parent = records.decode_sandbox(&row)?;
+        if !matches!(
+            retained_custody(parent.in_flight_operation(), &ctx.lease),
+            RetainedCustody::Held(_)
+        ) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        if !retained_snapshot_matches(&row, expected, |row| records.decode_sandbox(row))
+            .map_err(store_error)?
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        check_revive_provider_source(&parent, &row, &allocation)?;
+        let source = parent
+            .retained_runtime_binding()
+            .ok_or(SandboxStoreError::Conflict)?;
+        let native = parent
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.receipt.as_ref())
+            .and_then(|receipt| receipt.native_authority.as_ref())
+            .ok_or(SandboxStoreError::Conflict)?;
+        let key = ctx.keys().supervisor_operation_key("revive.resume");
+        let permit = expected_forward_permit(
+            key.as_str(),
+            RuntimeTransitionAction::Resume,
+            &source.runtime_id,
+            source.provision_generation,
+            &native.sandbox_uid,
+        );
+        check_revive_resume_slot(&row, &permit, outgoing)?;
+        Ok(parent)
     }
 
     /// Reserve the Suspend of a replacement receiver while its Revive rolls back.

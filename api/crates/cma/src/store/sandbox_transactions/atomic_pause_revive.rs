@@ -160,6 +160,66 @@ impl MongoSandboxStore {
             .await
     }
 
+    /// Recheck the retained payer's current standing before sending the saved Resume.
+    // formal: blocked — Read the exact retained permit before checking its stored payer. | MongoDB snapshot and cross-crate storage | CoreStore::read_revive_resume_start qualifies the held row, lease and outgoing permit before the credit port reads that decoded owner on the same session. | revive_checks_current_credit_before_resuming_with_the_stored_permit
+    pub(crate) async fn check_retained_revive_start(
+        &self,
+        ctx: &OperationContext,
+        expected: &Sandbox,
+        outgoing: &RuntimeTransitionPermit,
+    ) -> Result<(), SandboxStoreError> {
+        use cma_core_store::retained_provider_readback::revive_readback_rules::{
+            retained_read_guard, retained_target, RetainedReadGuard, RetainedTarget,
+        };
+        use cma_core_store::transaction_terminal::{GuardedSession, GuardedTerminal as _};
+        use layer2_core::sandbox::lifecycle::MajorOpKind;
+
+        let Some(preflight) = self
+            .fresh_runtime_credit(&expected.owner)
+            .await
+            .map_err(db_unavailable)?
+        else {
+            return Ok(());
+        };
+        if !matches!(
+            retained_read_guard(
+                &ctx.resource,
+                ctx.lease.op_kind,
+                MajorOpKind::ReviveSandbox,
+                ctx.lease.phase,
+            ),
+            RetainedReadGuard::BeforeDeadline
+        ) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        if !matches!(
+            retained_target(ctx.lease.op_kind, &ctx.quiescence_target, ctx.runtime_generation),
+            Some(RetainedTarget::Revive(_))
+        ) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let mut session = GuardedSession::new(
+            self.client.start_session().await.map_err(db_unavailable)?,
+            true,
+        );
+        cma_kit_mongo::session::start_snapshot_transaction(&mut session)
+            .await
+            .map_err(db_unavailable)?;
+        let checked = async {
+            let parent = self
+                .core()
+                .read_revive_resume_start(self, ctx, expected, outgoing, &mut session)
+                .await?;
+            self.check_fresh_runtime_credit(&mut session, &parent, Some(&preflight))
+                .await
+                .map_err(db_unavailable)?
+        }
+        .await;
+        let mut session = session.disarm();
+        let ended = session.abort_guarded().await.map_err(db_unavailable);
+        checked.and(ended)
+    }
+
     pub(crate) async fn retained_revive_rollback_permit(
         &self,
         ctx: &OperationContext,

@@ -34,12 +34,18 @@ pub open spec fn pinned_image_rule<F: FnOnce(&str) -> bool>(image: Option<&str>,
     &&& pinned is Some ==> pinned == image
 }
 
-pub open spec fn credential_renewal_rule(managed: bool, expires_at: Option<u64>, deadline_ms: i64, lacks_access: bool, renewal: CredentialRenewal) -> bool {
-    let outlives = expires_at is Some && expires_at->0 as int > deadline_ms as int / 1000;
+pub open spec fn credential_renewal_rule(
+    managed: bool, current: Option<(Option<u64>, u64)>, deadline_ms: i64,
+    scope_floor: u64, renewal: CredentialRenewal,
+) -> bool {
+    let outlives = current matches Some((Some(expiry), _))
+        && expiry as int > deadline_ms as int / 1_000;
+    let covers_scope = current matches Some((_, generation))
+        && (scope_floor == 0 || generation > scope_floor);
     &&& !managed ==> renewal is Keep
     &&& managed && deadline_ms < 0 ==> renewal is Refuse
-    &&& managed && deadline_ms >= 0 && outlives && !lacks_access ==> renewal is Keep
-    &&& managed && deadline_ms >= 0 && !(outlives && !lacks_access) ==> renewal is Renew
+    &&& managed && deadline_ms >= 0 && outlives && covers_scope ==> renewal is Keep
+    &&& managed && deadline_ms >= 0 && !(outlives && covers_scope) ==> renewal is Renew
 }
 
 #[verifier::prophetic]

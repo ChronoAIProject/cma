@@ -1,0 +1,5 @@
+--- a/src/retained_provider_readback/rules_spec.rs
++++ b/src/retained_provider_readback/rules_spec.rs
+@@ -25,1 +25,1 @@
+-        (action is Suspend && result is Suspend) || (action is Resume && result is Resume)
++        result is Suspend

@@ -77,13 +77,13 @@ pub enum CredentialRenewal {
     Refuse,
 }
 
-/// Rule — A managed credential is renewed when it ends within the time of the Revive or lacks an access that the Sandbox needs. A supplied credential is never renewed. A deadline before the epoch is refused.
-#[cfg_attr(verus_keep_ghost, verus_spec(renewal => ensures credential_renewal_rule(managed, expires_at, deadline_ms, lacks_access, renewal)))]
+// Rule — Keep managed credentials only if their expiry outlasts Revive and their generation clears the scope floor.
+#[cfg_attr(verus_keep_ghost, verus_spec(renewal => ensures credential_renewal_rule(managed, current, deadline_ms, scope_floor, renewal)))]
 pub fn credential_renewal(
     managed: bool,
-    expires_at: Option<u64>,
+    current: Option<(Option<u64>, u64)>,
     deadline_ms: i64,
-    lacks_access: bool,
+    scope_floor: u64,
 ) -> CredentialRenewal {
     if !managed {
         return CredentialRenewal::Keep;
@@ -92,8 +92,12 @@ pub fn credential_renewal(
         return CredentialRenewal::Refuse;
     }
     let deadline = deadline_ms as u64 / 1_000;
-    match expires_at {
-        Some(expires_at) if expires_at > deadline && !lacks_access => CredentialRenewal::Keep,
+    match current {
+        Some((Some(expires_at), generation))
+            if expires_at > deadline && (scope_floor == 0 || generation > scope_floor) =>
+        {
+            CredentialRenewal::Keep
+        }
         _ => CredentialRenewal::Renew,
     }
 }

@@ -1,0 +1,7 @@
+--- a/src/home_recovery.rs
++++ b/src/home_recovery.rs
+@@ -121,3 +121,3 @@
+ ) -> bool {
+-    stopped.0 == proposed.0 && stopped.1 == proposed.1
++    stopped.0 == proposed.0
+ }

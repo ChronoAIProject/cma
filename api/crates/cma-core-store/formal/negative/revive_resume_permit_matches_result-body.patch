@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/rules.rs
++++ b/src/retained_provider_readback/rules.rs
+@@ -98,3 +98,3 @@
+         && provider_permit_matches(stored, &expected)
+-        && stored.resource_version == outgoing.resource_version
++        && stored.resource_version != outgoing.resource_version
+ }

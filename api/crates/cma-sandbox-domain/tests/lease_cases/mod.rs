@@ -490,3 +490,43 @@ fn admission_compares_the_exact_first_write_lease() {
     let explicit_origin: ActiveOpLease = from_value(explicit_origin).unwrap();
     assert!(!explicit_origin.is_admission_successor(Some(&first), PauseSandbox));
 }
+
+#[test]
+fn runtime_loss_revive_requires_exact_sandbox_and_canonical_revision() {
+    use cma_sandbox_domain::lease::runtime_loss::runtime_loss_revive;
+
+    let sandbox = "sbx_:家";
+    let accepted = |kind, operation: &str, current| {
+        runtime_loss_revive(kind, sandbox.as_bytes(), operation.as_bytes(), current)
+    };
+
+    for revision in [0, 1, 7, u64::MAX] {
+        let id = format!("runtime-loss:{sandbox}:{revision}");
+        assert!(accepted(MajorOpKind::ReviveSandbox, &id, revision));
+        assert!(!accepted(MajorOpKind::PauseSandbox, &id, revision));
+        if revision > 0 {
+            assert!(!accepted(MajorOpKind::ReviveSandbox, &id, revision - 1));
+        }
+        if revision < u64::MAX {
+            assert!(accepted(MajorOpKind::ReviveSandbox, &id, revision + 1));
+        }
+    }
+
+    for refused in [
+        "runtime-loss:sbx_:other:7",
+        "runtime-loss:sbx_:家7",
+        "runtime-loss:sbx_:家:",
+        "runtime-loss:sbx_:家:00",
+        "runtime-loss:sbx_:家:07",
+        "runtime-loss:sbx_:家:+7",
+        "runtime-loss:sbx_:家:-7",
+        "runtime-loss:sbx_:家:７",
+        "runtime-loss:sbx_:家:7 ",
+        "runtime-loss:sbx_:家:7:0",
+        "runtime-loss:sbx_:家:18446744073709551616",
+        "runtime-loss:sbx_:家:184467440737095516150",
+        "runtime-lost:sbx_:家:7",
+    ] {
+        assert!(!accepted(MajorOpKind::ReviveSandbox, refused, u64::MAX), "{refused}");
+    }
+}

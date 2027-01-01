@@ -4,6 +4,19 @@ use cma_core_store::legacy_sandbox::rules::{
 use vstd::prelude::*;
 
 verus! {
+    fn requires_ordinary_credentials(ordinary: bool) {
+        use cma_core_store::legacy_sandbox::rules::require_ordinary_credentials;
+        proof! {
+            reveal_strlit("credential effects require the original Sandbox allocation and renewable human authority");
+        }
+        let allowed = require_ordinary_credentials(true);
+        let refused = require_ordinary_credentials(false);
+        let actual = require_ordinary_credentials(ordinary);
+        let ghost exact_refusal =
+            refused->Err_0@ == "credential effects require the original Sandbox allocation and renewable human authority"@;
+        assert(allowed is Ok && refused is Err && (actual is Ok <==> ordinary) && exact_refusal); // checks ordinary_credential_requirement_rule with legacy_sandbox_client::requires_ordinary_credentials in legacy_sandbox::credential_effects_require_ordinary_provenance
+    }
+
     fn credentials(requested: &str, stored: &str, markers: CredentialMarkers) {
         let clean = CredentialMarkers { renewal: false, lifecycle: false, mint: false };
         let allowed = ordinary("sandbox-a", "sandbox-a", clean);

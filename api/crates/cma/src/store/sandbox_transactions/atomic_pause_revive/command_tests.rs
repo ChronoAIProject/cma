@@ -1244,3 +1244,108 @@ async fn retained_agent_page_detects_valid_and_mixed_bson_overflow_in_scope() {
 async fn retained_revive_attachment_detach_refuses_stale_child_fence() {
     super::super::agents::retained_attachment::verify_retained_attachment_guard().await;
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn revive_checks_current_credit_before_resuming_with_the_stored_permit() {
+    use crate::sandbox::worker::fenced_timeout::Confirmed;
+    use crate::store::sandbox_mongo::runtime_credit_fixture::FreshRuntimeStanding;
+    use cma_core_store::credit_standing::CreditAdmission;
+    use layer2_core::sandbox::lifecycle::OpExecPhase;
+    use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction, RuntimeTransitionPermit};
+    use std::sync::Arc;
+
+    let (client, name, store) = database().await;
+    let at = layer2_core::now_rfc3339();
+    let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    let (sandbox, _) = store.admit_retained_reopen_slots(&at, &target, None).await;
+    let ctx = store
+        .read_admitted_sandbox_operation(
+            &sandbox.id,
+            layer2_core::sandbox_shard_id(sandbox.id.as_str()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let source = sandbox.retained_runtime_binding().unwrap();
+    let native = sandbox.lifecycle.home.as_ref().unwrap().receipt.as_ref().unwrap()
+        .native_authority.as_ref().unwrap();
+    let permit = RuntimeTransitionPermit {
+        runtime: RuntimeHandle(source.runtime_id.clone()),
+        generation: source.provision_generation.unwrap(),
+        controller_uid: native.sandbox_uid.clone(),
+        resource_version: "original-version".into(),
+        operation_id: ctx.keys().supervisor_operation_key("revive.resume").to_string(),
+        action: RuntimeTransitionAction::Resume,
+    };
+    assert_eq!(
+        store.retained_transition_permit(&ctx, &sandbox, Some(&permit)).await.unwrap(),
+        Confirmed::Applied(Some(permit.clone())),
+    );
+    let standing = Arc::new(FreshRuntimeStanding::new(CreditAdmission::Allowed));
+    store.install_credit_standing(standing.clone()).unwrap();
+    let reader_calls = || standing.calls().iter().filter(|(call, _)| *call == "session").count();
+
+    assert_eq!(store.check_retained_revive_start(&ctx, &sandbox, &permit).await, Ok(()));
+    standing.set(CreditAdmission::Restricted);
+    assert_eq!(
+        store.check_retained_revive_start(&ctx, &sandbox, &permit).await,
+        Err(SandboxStoreError::CreditRestricted),
+    );
+    standing.set(CreditAdmission::Unavailable);
+    assert!(matches!(
+        store.check_retained_revive_start(&ctx, &sandbox, &permit).await,
+        Err(SandboxStoreError::Unavailable(_))
+    ));
+    assert_eq!(
+        standing.calls(),
+        ["preflight", "session"].into_iter().cycle().take(6)
+            .map(|call| (call, sandbox.owner.clone())).collect::<Vec<_>>(),
+    );
+
+    standing.set(CreditAdmission::Allowed);
+    let different = RuntimeTransitionPermit { resource_version: "other-version".into(), ..permit.clone() };
+    let mut stale = ctx.clone();
+    stale.lease.op_fence += 1;
+    let mut rollback = ctx.clone();
+    rollback.lease.phase = OpExecPhase::FencingRollback;
+    for (claim, sent) in [(&ctx, &different), (&stale, &permit), (&rollback, &permit)] {
+        assert_eq!(
+            store.check_retained_revive_start(claim, &sandbox, sent).await,
+            Err(SandboxStoreError::Conflict),
+        );
+    }
+    let mut wrong_payer = sandbox.clone();
+    wrong_payer.owner = layer2_core::SubjectId::new("different-owner");
+    assert_eq!(
+        store.check_retained_revive_start(&ctx, &wrong_payer, &permit).await,
+        Err(SandboxStoreError::Conflict),
+    );
+    assert_eq!(standing.calls().last(), Some(&("preflight", wrong_payer.owner)));
+    let filter = doc! { "_id": sandbox.id.as_str() };
+    let original_target = store.sandboxes.find_one(filter.clone()).await.unwrap().unwrap()
+        .get("op_quiescence_target").unwrap().clone();
+    store.sandboxes.update_one(
+        filter.clone(), doc! { "$set": { "op_quiescence_target": [original_target.clone()] } }
+    ).await.unwrap();
+    assert_eq!(
+        store.check_retained_revive_start(&ctx, &sandbox, &permit).await,
+        Err(SandboxStoreError::Conflict),
+    );
+    store.sandboxes.update_one(
+        filter.clone(), doc! { "$set": { "op_quiescence_target": original_target } }
+    ).await.unwrap();
+    for field in ["op_revive_dispatch", "op_revive_rollback_suspend_permit"] {
+        store.sandboxes.update_one(filter.clone(), doc! { "$set": { (field): Bson::Null } })
+            .await.unwrap();
+        assert_eq!(
+            store.check_retained_revive_start(&ctx, &sandbox, &permit).await,
+            Err(SandboxStoreError::Conflict),
+        );
+        store.sandboxes.update_one(filter.clone(), doc! { "$unset": { (field): "" } })
+            .await.unwrap();
+    }
+    assert_eq!(reader_calls(), 3);
+    assert_eq!(store.get_sandbox(&sandbox.id).await.unwrap(), Some(sandbox));
+    client.database(&name).drop().await.unwrap();
+}

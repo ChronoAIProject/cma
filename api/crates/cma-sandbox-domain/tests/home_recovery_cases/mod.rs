@@ -137,3 +137,13 @@ fn only_the_held_executing_revive_uses_its_recorded_home() {
         assert!(!decide(ReviveSandbox, Executing, lease, home));
     }
 }
+
+#[test]
+fn resume_permit_keeps_the_exact_stopped_home_observation() {
+    use cma_sandbox_domain::home_recovery::retained_home_resume_permit_matches;
+
+    let stopped = ("controller", "v3");
+    assert!(retained_home_resume_permit_matches(stopped, ("controller", "v3")));
+    assert!(!retained_home_resume_permit_matches(stopped, ("controller", "v4")));
+    assert!(!retained_home_resume_permit_matches(stopped, ("other", "v3")));
+}

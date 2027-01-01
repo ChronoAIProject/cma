@@ -89,15 +89,17 @@ pub fn renewal_of(
     deadline_at_ms: i64,
 ) -> Result<Option<ReviveCredentialRenewal>, ApplyError> {
     let credential = &sandbox.credential;
-    let expires_at = credential
-        .current
-        .as_ref()
-        .and_then(|current| layer2_core::seconds_from_rfc3339(&current.expires_at));
+    let current = credential.current.as_ref().map(|current| {
+        (
+            layer2_core::seconds_from_rfc3339(&current.expires_at),
+            current.generation,
+        )
+    });
     match credential_renewal(
         credential.source.is_managed(),
-        expires_at,
+        current,
         deadline_at_ms,
-        sandbox.needs_service_access_credential(),
+        credential.service_access_generation_floor(),
     ) {
         CredentialRenewal::Keep => Ok(None),
         CredentialRenewal::Refuse => Err(conflict()),

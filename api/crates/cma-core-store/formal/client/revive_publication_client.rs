@@ -41,13 +41,14 @@ verus! {
     }
 
     pub fn only_a_managed_credential_is_renewed() {
-        let supplied = credential_renewal(false, None, -1, true);
-        let usable = credential_renewal(true, Some(11), 10_999, false);
-        let ending = credential_renewal(true, Some(10), 10_999, false);
-        let missing = credential_renewal(true, None, 10_999, false);
-        let narrow = credential_renewal(true, Some(11), 10_999, true);
-        let past = credential_renewal(true, Some(11), -1, false);
-        assert(supplied is Keep && usable is Keep && ending is Renew && missing is Renew && narrow is Renew && past is Refuse); // checks credential_renewal_rule with revive_publication_client::only_a_managed_credential_is_renewed in revive_publication::only_a_managed_credential_is_renewed
+        let supplied = credential_renewal(false, None, -1, 7);
+        let usable = credential_renewal(true, Some((Some(11), 8)), 10_999, 7);
+        let ending = credential_renewal(true, Some((Some(10), 8)), 10_999, 7);
+        let missing = credential_renewal(true, None, 10_999, 0);
+        let narrow = credential_renewal(true, Some((Some(11), 7)), 10_999, 7);
+        let past = credential_renewal(true, Some((Some(11), 8)), -1, 7);
+        let no_scope_floor = credential_renewal(true, Some((Some(11), 0)), 10_999, 0);
+        assert(supplied is Keep && usable is Keep && ending is Renew && missing is Renew && narrow is Renew && past is Refuse && no_scope_floor is Keep); // checks credential_renewal_rule with revive_publication_client::only_a_managed_credential_is_renewed in revive_publication::only_a_managed_credential_is_renewed
     }
 
     pub fn only_the_requested_plan_is_staged<S, F: Copy + FnOnce(&S, &S) -> bool>(own: &S, other: &S, same: F)

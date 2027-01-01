@@ -7,16 +7,17 @@ use super::operation_completion::SandboxTerminalWrite;
 use super::operation_completion_rules::terminal_replay;
 use super::operation_phase::{value, SandboxPhaseStore, SandboxPhases};
 use super::operation_phase_rules::fence_refusal;
-use super::phase_write::{observe_commit, observe_write, store_error, unavailable};
+use super::phase_write::{observe_write, store_error, unavailable};
 use super::phase_write_rules::{phase_next, PhaseNext};
 use super::revive_command_settlement::{PublishedRevive, REVIVE_TRIGGER_COMMAND};
 use super::{conflict, corrupt, ApplyError};
 use crate::guarded::check_fence;
 use crate::retained_provider_readback::revive_readback::RetainedReviveRecords;
-use crate::retained_provider_readback::ReviveCredentialRenewal;
-use crate::transaction_terminal::publication::{
-    commit_transaction, start_transaction, CommitOutcome,
+use crate::retained_provider_readback::settlement_rules::{
+    settled_commit, staged_terminal, SettledCommit, StagedTerminal,
 };
+use crate::retained_provider_readback::ReviveCredentialRenewal;
+use crate::transaction_terminal::publication::{commit_transaction, start_transaction};
 use crate::transaction_terminal::GuardedTerminal as _;
 use crate::work_schema::numbered_phase::operation_phase_filter;
 use crate::CoreStore;
@@ -24,6 +25,7 @@ use cma_kit_mongo::signed;
 use cma_operation_runner::fenced_timeout::{
     Confirmed, OperationContext, QuiescenceProof, RollbackCause,
 };
+use cma_sandbox_domain::home_restore_custody::revive_restore_pin;
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::agent_io::CommandFailure;
 use layer2_core::sandbox::lifecycle::{OpExecPhase, SandboxStatus};
@@ -116,7 +118,7 @@ struct PreparedRollback<T> {
 
 impl CoreStore {
     /// Return a reviving Sandbox to Paused and fail the commands behind it.
-    // formal: blocked — Stage the rollback, then commit it or read its unknown commit back. | MongoDB driver and async function | Decided by sandbox_transactions::revive_rollback::rules::revive_rolls_back, sandbox_transactions::phase_write_rules::write_result and sandbox_transactions::phase_write_rules::phase_next. | revive_rollback::a_foreign_operation_reads_nothing
+    // formal: blocked — Stage the rollback, then commit it or read its unknown commit back. | MongoDB driver and async function | Decided by sandbox_transactions::revive_rollback::rules::revive_rolls_back, retained_provider_readback::settlement_rules::staged_terminal and retained_provider_readback::settlement_rules::settled_commit. | revive_rollback::a_foreign_operation_reads_nothing
     pub async fn publish_rolled_back_revive<S, C, T>(
         &self,
         (store, credentials): (&S, &C),
@@ -160,27 +162,21 @@ impl CoreStore {
             Ok((outcome, write)) => (Ok(outcome), write),
             Err(error) => (Err(error), None),
         };
-        let write = match (phase_next(observe_write(&staged)), terminal) {
-            (PhaseNext::Commit, Some(write)) => write,
-            _ => {
+        let write = match staged_terminal(staged, terminal) {
+            StagedTerminal::Commit(write) => write,
+            StagedTerminal::Abort(outcome) => {
                 session.abort_guarded().await.map_err(unavailable)?;
-                return staged.map_err(store_error);
+                return outcome.map_err(store_error);
             }
         };
-        let committed = commit_transaction(&mut session).await;
-        let result = match (phase_next(observe_commit(&committed)), committed) {
-            (_, CommitOutcome::Committed) => Confirmed::Applied(()),
-            (PhaseNext::ReadBack, CommitOutcome::Unknown(error)) => {
+        let result = match settled_commit(commit_transaction(&mut session).await) {
+            SettledCommit::Applied => Confirmed::Applied(()),
+            SettledCommit::ReadBack(error) => {
                 phases
                     .confirm_terminal_commit(&session, &write, error)
                     .await?
             }
-            (
-                _,
-                CommitOutcome::Unknown(error)
-                | CommitOutcome::Retry(error)
-                | CommitOutcome::Failed(error),
-            ) => return Err(unavailable(error)),
+            SettledCommit::Unavailable(error) => return Err(unavailable(error)),
         };
         (calls.wake)(store);
         tracing::info!(
@@ -195,7 +191,7 @@ impl CoreStore {
     }
 
     /// Write the parent first. Only its applied write lets the companions follow.
-    // formal: blocked — Check the fence, read the reviving row, then write the parent and every companion in order. | MongoDB driver and async function | Decided by sandbox_transactions::operation_phase_rules::fence_refusal and sandbox_transactions::operation_completion_rules::terminal_replay. | revive_rollback::an_unanswered_fence_stages_nothing
+    // formal: blocked — Check the fence, read the reviving row, then write the parent and every companion in order. | MongoDB driver and async function | Decided by sandbox_transactions::operation_phase_rules::fence_refusal, sandbox_transactions::operation_completion_rules::terminal_replay and cma_sandbox_domain::home_restore_custody::revive_restore_pin. | revive_rollback::an_unanswered_fence_stages_nothing
     async fn stage_rolled_back_revive<S, C, T>(
         &self,
         (phases, credentials): (&SandboxPhases<'_, S>, &C),
@@ -237,8 +233,26 @@ impl CoreStore {
                 .map_err(ApplyError::Driver)?;
             return Ok((terminal_replay(replay), None));
         };
+        let previous = store.decode_sandbox(&row).map_err(ApplyError::Domain)?;
+        if revive_restore_pin(
+            previous
+                .lifecycle
+                .home_restore
+                .as_deref()
+                .map(|restore| (restore.operation_id.as_str(), restore.receipt.is_some())),
+            &ctx.lease.op_id,
+        ) {
+            return Ok((Confirmed::Superseded, None));
+        }
         let prepared = self
-            .prepare_rolled_back_revive((store, credentials), session, ctx, &row, prepare, calls)
+            .prepare_rolled_back_revive(
+                (store, credentials),
+                session,
+                ctx,
+                (&row, previous),
+                prepare,
+                calls,
+            )
             .await?;
         let event = SandboxEventKind::StatusChanged {
             from: prepared.previous.status,
@@ -293,7 +307,7 @@ impl CoreStore {
         (store, credentials): (&S, &C),
         session: &mut ClientSession,
         ctx: &OperationContext,
-        row: &Document,
+        (row, previous): (&Document, Sandbox),
         prepare: impl FnOnce(&Sandbox) -> Result<Sandbox, SandboxStoreError>,
         calls: &ReviveRollbackCalls<S, C, T>,
     ) -> Result<PreparedRollback<T>, ApplyError>
@@ -302,7 +316,6 @@ impl CoreStore {
         C: Sync,
         T: Send,
     {
-        let previous = store.decode_sandbox(row).map_err(ApplyError::Domain)?;
         let mut next = prepare(&previous).map_err(ApplyError::Domain)?;
         let renewed =
             ReviveCredentialRenewal::admitted(row, &previous).map_err(ApplyError::Domain)?;

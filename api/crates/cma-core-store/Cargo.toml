@@ -33,6 +33,12 @@ text = "Use CoreStore for Agent command and lane records, bounded ledger reads, 
 check = "exports"
 text = "Qualify the stored attempt, runtime generation and retained target before reading provider custody."
 items = [
+    "retained_provider_readback::settlement_rules::staged_terminal",
+    "retained_provider_readback::settlement_rules::StagedTerminal",
+    "retained_provider_readback::settlement_rules::StagedTerminal::Abort",
+    "retained_provider_readback::settlement_rules::StagedTerminal::Abort::0",
+    "retained_provider_readback::settlement_rules::StagedTerminal::Commit",
+    "retained_provider_readback::settlement_rules::StagedTerminal::Commit::0",
     "retained_provider_readback::provider_row_matches_target",
     "retained_provider_readback::revive_readback_rules::retained_row_matches",
     "retained_provider_readback::transition_permit_rules::qualified_permit_route",
@@ -2194,6 +2200,26 @@ items = [
     "notice_publication::NoticePublication",
     "notice_publication::NoticePublicationSink",
     "notice_publication::NoticePublicationSink::stage",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the recorded provider coordinates and qualify the saved Resume permit."
+items = [
+    "retained_provider_readback::rules::permit_action",
+    "retained_provider_readback::rules::provider_permit_view",
+    "retained_provider_readback::rules::expected_forward_permit",
+    "retained_provider_readback::rules::revive_resume_permit_matches",
+    "retained_provider_readback::check_revive_resume_slot",
+    "CoreStore::read_revive_resume_start",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep ordinary credential provenance and confirm issued material within the original Revive admission."
+items = [
+    "legacy_sandbox::rules::require_ordinary_credentials",
+    "retained_provider_readback::rules::issued_revive_credential_matches",
 ]
 
 [[package.metadata.cma.does_not]]

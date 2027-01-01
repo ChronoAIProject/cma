@@ -558,6 +558,28 @@ fn retained_provider_readback_keeps_original_counter_shape() {
 }
 
 #[test]
+fn terminal_commit_requires_its_actual_publication_data() {
+    use cma_core_store::retained_provider_readback::settlement_rules::{staged_terminal, StagedTerminal};
+
+    assert!(matches!(
+        staged_terminal(Ok::<_, u8>(Confirmed::Applied(())), Some(7)),
+        StagedTerminal::Commit(7)
+    ));
+    assert!(matches!(
+        staged_terminal(Ok::<_, u8>(Confirmed::Applied(())), None::<u64>),
+        StagedTerminal::Abort(Ok(Confirmed::Applied(())))
+    ));
+    assert!(matches!(
+        staged_terminal(Ok::<_, u8>(Confirmed::Replayed(())), Some(7)),
+        StagedTerminal::Abort(Ok(Confirmed::Replayed(())))
+    ));
+    assert!(matches!(
+        staged_terminal(Err(4), Some(7)),
+        StagedTerminal::Abort(Err(4))
+    ));
+}
+
+#[test]
 fn only_an_applied_write_is_committed() {
     use cma_core_store::retained_provider_readback::settlement_rules::{staged_write, StagedWrite};
 

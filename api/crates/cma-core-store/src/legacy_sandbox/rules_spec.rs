@@ -16,6 +16,14 @@ verus! {
         }) <==> allowed
     }
 
+    pub open spec fn ordinary_credential_requirement_rule(
+        ordinary: bool, result: Result<(), &'static str>,
+    ) -> bool {
+        &&& result is Ok <==> ordinary
+        &&& result is Err ==> result->Err_0@ ==
+            "credential effects require the original Sandbox allocation and renewable human authority"@
+    }
+
     pub open spec fn ordinary_observed_row_rule<T, E>(
         observed: Result<Option<T>, E>, row: Option<T>,
     ) -> bool {

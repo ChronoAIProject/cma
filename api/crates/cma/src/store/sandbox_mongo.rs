@@ -17,7 +17,7 @@ pub(in crate::store) use credit_standing::credit_result;
 mod handles;
 mod isolated;
 #[cfg(test)]
-pub(in crate::store) mod runtime_credit_fixture;
+pub(crate) mod runtime_credit_fixture;
 pub(super) use cma_core_store::sandbox_storage::{
     i64_field_matches, nullable, read_record, record_bson, require_transaction_topology,
     require_version, signed, string_field_matches, unsigned, SANDBOX_SESSIONS,

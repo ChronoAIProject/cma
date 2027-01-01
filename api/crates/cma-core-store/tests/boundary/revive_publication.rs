@@ -302,16 +302,18 @@ fn a_revive_keeps_only_an_immutable_image() {
 #[test]
 fn only_a_managed_credential_is_renewed() {
     use CredentialRenewal::{Keep, Refuse, Renew};
-    for (managed, expires_at, deadline, lacks_access, expected) in [
-        (false, None, -1, true, Keep),
-        (true, Some(11), 10_999, false, Keep),
-        (true, Some(10), 10_999, false, Renew),
-        (true, None, 10_999, false, Renew),
-        (true, Some(11), 10_999, true, Renew),
-        (true, Some(11), -1, false, Refuse),
+    for (managed, current, deadline, scope_floor, expected) in [
+        (false, None, -1, 7, Keep),
+        (true, Some((Some(11), 8)), 10_999, 7, Keep),
+        (true, Some((Some(10), 8)), 10_999, 7, Renew),
+        (true, None, 10_999, 0, Renew),
+        (true, Some((None, 8)), 10_999, 7, Renew),
+        (true, Some((Some(11), 7)), 10_999, 7, Renew),
+        (true, Some((Some(11), 8)), -1, 7, Refuse),
+        (true, Some((Some(11), 0)), 10_999, 0, Keep),
     ] {
         assert_eq!(
-            credential_renewal(managed, expires_at, deadline, lacks_access),
+            credential_renewal(managed, current, deadline, scope_floor),
             expected
         );
     }
@@ -596,6 +598,17 @@ fn exactly_the_ready_agents_are_attached() {
     let ready = reopened(AgentStatus::Ready).1;
     let failed = reopened(AgentStatus::Failed).1;
     assert_eq!(ready_agents(&[failed, ready]), [agent().id]);
+
+    let mut first = reopened(AgentStatus::Ready).1;
+    first.agent.id = AgentId("ready-first".into());
+    let mut failed = reopened(AgentStatus::Failed).1;
+    failed.agent.id = AgentId("failed-middle".into());
+    let mut last = reopened(AgentStatus::Ready).1;
+    last.agent.id = AgentId("ready-last".into());
+    assert_eq!(
+        ready_agents(&[first, failed, last]),
+        [AgentId("ready-first".into()), AgentId("ready-last".into())]
+    );
 }
 
 #[test]

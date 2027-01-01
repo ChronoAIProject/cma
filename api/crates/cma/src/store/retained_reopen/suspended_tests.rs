@@ -670,6 +670,31 @@ async fn routing_fields_scenario() {
         .await
         .unwrap()
         .is_some());
+    let original = i64::try_from(ctx.runtime_generation).unwrap();
+    let mut mismatch = ctx.clone();
+    mismatch.runtime_generation += 1;
+    let changed = reader
+        .sandboxes
+        .update_one(
+            doc! { "_id": id.as_str() },
+            doc! { "$set": { "runtime_generation": original + 1 } },
+        )
+        .await
+        .unwrap();
+    assert_eq!(changed.modified_count, 1);
+    assert_eq!(reader.get_sandbox(id).await.unwrap().unwrap(), reviving);
+    assert!(matches!(
+        reader.read_retained_revive_inputs(&mismatch).await,
+        Err(SandboxStoreError::Corrupt(ref message)) if message == "Op 7 pins disagree with the retained runtime"
+    ));
+    reader
+        .sandboxes
+        .update_one(
+            doc! { "_id": id.as_str() },
+            doc! { "$set": { "runtime_generation": original } },
+        )
+        .await
+        .unwrap();
     for stale in [
         {
             let mut stale = ctx.clone();
@@ -952,6 +977,37 @@ async fn suspended_reopen_advances_runtime_generation_for_provider_readback_and_
         Some(source_generation + 1)
     );
     assert!(inputs.slots[0].0.conversation.runtime_generation.unwrap() < ctx.runtime_generation);
+
+    let worktree = doc! { "_id": child.worktree_id.as_str() };
+    for assignment in [
+        doc! { "$set": { "record.agent_id": "agt_foreign_revive_fixture" } },
+        doc! { "$unset": { "record.agent_id": "" } },
+    ] {
+        let changed = reader
+            .worktrees
+            .update_one(worktree.clone(), assignment)
+            .await
+            .unwrap();
+        assert_eq!(changed.modified_count, 1);
+        assert!(matches!(
+            reader.read_retained_revive_inputs(&ctx).await,
+            Err(SandboxStoreError::Conflict)
+        ));
+    }
+    reader
+        .worktrees
+        .update_one(
+            worktree,
+            doc! { "$set": { "record.agent_id": child.id.as_str() } },
+        )
+        .await
+        .unwrap();
+    let restored = reader
+        .read_retained_revive_inputs(&ctx)
+        .await
+        .unwrap()
+        .expect("the original Worktree assignment restores Revive input custody");
+    assert_eq!(restored.slots[0].1.agent_id.as_ref(), Some(&child.id));
 
     // Expire lease, take over on a successor member, then run provider readback and Resume permit.
     reader

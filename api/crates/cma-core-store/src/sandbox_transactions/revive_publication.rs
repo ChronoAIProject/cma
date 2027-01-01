@@ -10,7 +10,7 @@ use super::operation_completion::SandboxTerminalWrite;
 use super::operation_completion_rules::terminal_replay;
 use super::operation_phase::{SandboxPhaseStore, SandboxPhases};
 use super::operation_phase_rules::fence_refusal;
-use super::phase_write::{observe_commit, observe_write, store_error, unavailable};
+use super::phase_write::{observe_write, store_error, unavailable};
 use super::phase_write_rules::{phase_next, PhaseNext};
 use super::retained_agents::rules::publishes_after_scope;
 use super::retained_agents::{AgentChange, RetainedAgentCalls};
@@ -25,15 +25,20 @@ use crate::lifecycle_transaction::readback_rules::first_match;
 use crate::retained_provider_readback::revive_readback::{
     executing_before_deadline, read_revive_authority, RetainedReviveRecords,
 };
+use crate::retained_provider_readback::settlement_rules::{
+    settled_commit, staged_terminal, SettledCommit, StagedTerminal,
+};
 use crate::retained_provider_readback::{ReviveBatchDispatch, ReviveCredentialRenewal};
 use crate::retained_revive_agents::{retained_agents, RetainedAgentPublication};
 use crate::sandbox_custody_validation::{allows_retained_revive_credential, ReviveCredentialCheck};
-use crate::transaction_terminal::publication::{commit_transaction, CommitOutcome};
+use crate::transaction_terminal::publication::commit_transaction;
 use crate::transaction_terminal::GuardedTerminal as _;
 use crate::work_schema::numbered_phase::operation_phase_filter;
 use crate::CoreStore;
 use cma_kit_mongo::signed;
+use cma_operation_runner::fenced_timeout::revive_rules::revive_ready_notification_indices;
 use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext};
+use cma_sandbox_domain::home_restore_custody::revive_restore_pin;
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::{
@@ -292,12 +297,12 @@ pub fn current_revive(
 
 /// The Agents that wait for a wake after the commit.
 #[doc(hidden)]
-// formal: core — Name the Agents that a receiver now serves. | sandbox_transactions::revive_publication::rules::attachment_matches_status
+// formal: blocked — Select every Ready Agent in publication order. | cross-crate call | cma_operation_runner::fenced_timeout::revive_rules::revive_ready_notification_indices selects the exact indices from the full status sequence. | revive_publication::exactly_the_ready_agents_are_attached
 pub fn ready_agents(agents: &[SandboxLifecycleAgentMutation]) -> Vec<AgentId> {
-    agents
-        .iter()
-        .filter(|change| attachment_matches_status(true, change.agent.status))
-        .map(|change| change.agent.id.clone())
+    let statuses: Vec<_> = agents.iter().map(|change| change.agent.status).collect();
+    revive_ready_notification_indices(&statuses)
+        .into_iter()
+        .map(|index| agents[index].agent.id.clone())
         .collect()
 }
 
@@ -335,7 +340,7 @@ impl PausedAgents {
 
 impl CoreStore {
     /// Make a reviving Sandbox active with everything that its receiver proved.
-    // formal: blocked — Stage the publication, then commit it or read its unknown commit back. | MongoDB driver and async function | Decided by sandbox_transactions::revive_publication::rules::revive_publishes, sandbox_transactions::phase_write_rules::write_result and sandbox_transactions::phase_write_rules::phase_next. | revive_publication::a_foreign_operation_publishes_nothing
+    // formal: blocked — Stage the publication, then commit it or read its unknown commit back. | MongoDB driver and async function | Decided by sandbox_transactions::revive_publication::rules::revive_publishes, retained_provider_readback::settlement_rules::staged_terminal and retained_provider_readback::settlement_rules::settled_commit. | revive_publication::a_foreign_operation_publishes_nothing
     pub async fn publish_retained_revive<S, C, L>(
         &self,
         store: &S,
@@ -381,27 +386,21 @@ impl CoreStore {
             Ok((outcome, terminal)) => (Ok(outcome), terminal),
             Err(error) => (Err(error), None),
         };
-        let terminal = match (phase_next(observe_write(&staged)), terminal) {
-            (PhaseNext::Commit, Some(terminal)) => terminal,
-            _ => {
+        let terminal = match staged_terminal(staged, terminal) {
+            StagedTerminal::Commit(terminal) => terminal,
+            StagedTerminal::Abort(outcome) => {
                 session.abort_guarded().await.map_err(unavailable)?;
-                return staged.map_err(store_error);
+                return outcome.map_err(store_error);
             }
         };
-        let committed = commit_transaction(&mut session).await;
-        let result = match (phase_next(observe_commit(&committed)), committed) {
-            (_, CommitOutcome::Committed) => Confirmed::Applied(()),
-            (PhaseNext::ReadBack, CommitOutcome::Unknown(error)) => {
+        let result = match settled_commit(commit_transaction(&mut session).await) {
+            SettledCommit::Applied => Confirmed::Applied(()),
+            SettledCommit::ReadBack(error) => {
                 phases
                     .confirm_terminal_commit(&session, &terminal.write, error)
                     .await?
             }
-            (
-                _,
-                CommitOutcome::Unknown(error)
-                | CommitOutcome::Retry(error)
-                | CommitOutcome::Failed(error),
-            ) => return Err(unavailable(error)),
+            SettledCommit::Unavailable(error) => return Err(unavailable(error)),
         };
         let ready_count = terminal.ready.len();
         (calls.wake)(store, &ctx.sandbox_id, terminal.ready);
@@ -420,7 +419,7 @@ impl CoreStore {
     }
 
     /// Write the parent first. Only its applied write lets the companions follow.
-    // formal: blocked — Read the reviving row, verify the answer against it, then write the parent and every companion in order. | MongoDB driver and async function | Decided by sandbox_transactions::operation_phase_rules::fence_refusal, sandbox_transactions::operation_completion_rules::terminal_replay and sandbox_transactions::revive_publication::rules::owner_stop_evidence. | revive_publication::an_unanswered_read_publishes_nothing
+    // formal: blocked — Read the reviving row, verify the answer against it, then write the parent and every companion in order. | MongoDB driver and async function | Decided by sandbox_transactions::operation_phase_rules::fence_refusal, sandbox_transactions::operation_completion_rules::terminal_replay, sandbox_transactions::revive_publication::rules::owner_stop_evidence and cma_sandbox_domain::home_restore_custody::revive_restore_pin. | revive_publication::an_unanswered_read_publishes_nothing
     async fn stage_published_revive<S, C, L>(
         &self,
         phases: &SandboxPhases<'_, S>,
@@ -463,6 +462,16 @@ impl CoreStore {
             receipt.dispatch_sha256,
             |row| store.decode_sandbox(row),
         )?;
+        if revive_restore_pin(
+            current
+                .lifecycle
+                .home_restore
+                .as_deref()
+                .map(|restore| (restore.operation_id.as_str(), restore.receipt.is_some())),
+            &ctx.lease.op_id,
+        ) {
+            return Ok((Confirmed::Superseded, None));
+        }
         let paused = retained_agents(
             &mut scope,
             &self.agents(),

@@ -1,0 +1,7 @@
+--- a/src/home_restore_custody_spec.rs
++++ b/src/home_restore_custody_spec.rs
+@@ -8,3 +8,3 @@
+         && attested->0@ == observed->0@;
+-    !result == ((evidence is Present || evidence is Unbound) && !bound_to_generation)
++    !result ==> ((evidence is Present || evidence is Unbound) && !bound_to_generation)
+ }

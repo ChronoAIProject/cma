@@ -13,6 +13,7 @@ mod first_message_shape_client;
 mod home_recovery_client;
 mod profile_roster_client;
 mod runtime_binding_client;
+mod runtime_loss_client;
 mod runtime_image_client;
 mod sandbox_operation_client;
 mod mutation_guard_client;
@@ -251,3 +252,4 @@ pub fn check_destructive_admission() {
 include!("pause_client.rs");
 
 mod answer_context_client;
+mod home_restore_custody_client;

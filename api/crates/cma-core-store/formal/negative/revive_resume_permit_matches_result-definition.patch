@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/rules_spec.rs
++++ b/src/retained_provider_readback/rules_spec.rs
+@@ -43,3 +43,3 @@
+         let outgoing_provider = (outgoing.runtime_id@, outgoing.generation, outgoing.controller_uid@);
+-        accepted == (!dispatched && !rollback
++        accepted ==> (!dispatched && !rollback
+             && stored.action is Resume && outgoing.action is Resume

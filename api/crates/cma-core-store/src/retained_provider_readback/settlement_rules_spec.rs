@@ -9,6 +9,15 @@ pub open spec fn staged_write_rule<T, E>(
     }
 }
 
+pub open spec fn staged_terminal_rule<T, E>(
+    staged: Result<Confirmed<()>, E>, terminal: Option<T>, step: StagedTerminal<T, E>,
+) -> bool {
+    match (staged, terminal) {
+        (Ok(Confirmed::Applied(())), Some(value)) => step == StagedTerminal::Commit(value),
+        (kept, _) => step == StagedTerminal::Abort(kept),
+    }
+}
+
 pub open spec fn settled_commit_rule<E>(commit: CommitResolution<E>, settled: SettledCommit<E>) -> bool {
     match commit {
         CommitResolution::Committed => settled is Applied,

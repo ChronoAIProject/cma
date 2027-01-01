@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -314,3 +314,3 @@
+         Some(index) => index < roster.len() && roster[index as int]@ == requested@
+-            && (forall|i: int| 0 <= i < index ==> (#[trigger] roster[i])@ != requested@),
++            && true,
+         None => forall|i: int| 0 <= i < roster.len() ==> (#[trigger] roster[i])@ != requested@,

@@ -1,5 +1,9 @@
+use cma_runtime_wire::runtime::RuntimeHandle;
+use cma_sandbox_contract::runtime::{RuntimeTransitionAction, RuntimeTransitionPermit};
 use cma_core_store::retained_provider_readback::rules::{
+    expected_forward_permit, permit_action, provider_permit_view,
     dispatched_loss_rollback_matches, loss_rollback_path, provider_permit_matches,
+    revive_resume_permit_matches,
     retained_provider_counters_match, revive_credential_generation_matches,
     revive_publication_matches, unlaunched_loss_rollback_matches, DispatchedLossRollback,
     ExpectedProviderPermit, ExpectedRevivePublication, LossRollbackPath, PermitAction,
@@ -17,6 +21,55 @@ use cma_core_store::retained_provider_readback::rules::{
 use vstd::prelude::*;
 
 verus! {
+    pub fn issued_revive_material_covers_the_admission(
+        admitted: u64, generation: u64, exact: bool, observed: Option<u64>, deadline: i64,
+    ) {
+        use cma_core_store::retained_provider_readback::rules::issued_revive_credential_matches;
+        let material = || -> (same: bool) ensures same == exact, { exact };
+        let expiry = || -> (value: Option<u64>) ensures value == observed, { observed };
+        proof {
+            assert(material.requires(()));
+            assert(material.ensures((), exact));
+            assert(!material.ensures((), !exact));
+            assert(expiry.requires(()));
+            assert(expiry.ensures((), observed));
+            assert forall |left: Option<u64>, right: Option<u64>|
+                #[trigger] expiry.ensures((), left) && #[trigger] expiry.ensures((), right)
+                implies left == right by {}
+        }
+        let actual = issued_revive_credential_matches(admitted, generation, material, expiry, deadline);
+        let wrong_generation = issued_revive_credential_matches(7, 8,
+            || -> (same: bool) requires false, { true },
+            || -> (value: Option<u64>) requires false, { Some(9) }, 1_999);
+        let foreign_material = issued_revive_credential_matches(7, 7,
+            || -> (same: bool) ensures !same, { false },
+            || -> (value: Option<u64>) requires false, { Some(9) }, 1_999);
+        let exact_material = || -> (same: bool) ensures same, { true };
+        let boundary_expiry = || -> (value: Option<u64>) ensures value == Some(1u64), { Some(1) };
+        proof {
+            assert(exact_material.ensures((), true));
+            assert(boundary_expiry.ensures((), Some(1u64)));
+            assert forall |left: Option<u64>, right: Option<u64>|
+                #[trigger] boundary_expiry.ensures((), left) && #[trigger] boundary_expiry.ensures((), right)
+                implies left == right by {}
+        }
+        let boundary = issued_revive_credential_matches(7, 7, exact_material, boundary_expiry, 1_999);
+        let ghost expected = admitted == generation && exact && deadline >= 0
+            && (observed matches Some(expires) && expires as int > deadline as int / 1_000);
+        assert(actual == expected && !wrong_generation && !foreign_material && !boundary); // checks issued_revive_credential_rule with retained_provider_readback_client::issued_revive_material_covers_the_admission in retained_provider_readback::issued_revive_material_requires_exact_generation_and_later_expiry
+    }
+
+    proof fn issued_revive_credential_has_one_answer<M: FnOnce() -> bool, X: FnOnce() -> Option<u64>>(
+        admitted: u64, generation: u64, material: M, expiry: X, deadline: i64, one: bool, other: bool,
+    )
+        requires
+            cma_core_store::retained_provider_readback::rules::issued_revive_observations_one_answer(admitted, generation, material, expiry),
+            cma_core_store::retained_provider_readback::rules::issued_revive_credential_rule(admitted, generation, material, expiry, deadline, one),
+            cma_core_store::retained_provider_readback::rules::issued_revive_credential_rule(admitted, generation, material, expiry, deadline, other),
+        ensures one == other,
+    {
+    }
+
     pub fn check_retained_provider_counter_binding(
         attempt: StoredCounter,
         generation: StoredCounter,
@@ -42,6 +95,68 @@ verus! {
             StoredCounter::Signed(2), StoredCounter::Signed(8), 2, 7,
         );
         assert((accepted ==> ((attempt is Missing && expected_attempt == 0) || (attempt matches StoredCounter::Signed(value) && value as int == expected_attempt as int)) && (generation matches StoredCounter::Signed(value) && value as int == expected_generation as int)) && missing && exact && !malformed && !negative && !foreign_generation); // checks retained_provider_counter_binding as retained_provider_readback_counters with retained_provider_readback_client::check_retained_provider_counter_binding in retained_provider_readback::retained_provider_readback_keeps_original_counter_shape
+    }
+
+    pub fn check_revive_resume_permit(
+        stored: &ProviderPermit<'_>,
+        outgoing: &ProviderPermit<'_>,
+        dispatched: bool,
+        rollback: bool,
+    ) {
+        proof {
+            reveal_strlit("v7");
+            reveal_strlit("v8");
+        }
+        let accepted = revive_resume_permit_matches(stored, outgoing, dispatched, rollback);
+        let original = ProviderPermit {
+            operation_id: "resume",
+            action: PermitAction::Resume,
+            runtime_id: "runtime",
+            generation: 7,
+            controller_uid: "controller",
+            resource_version: "v7",
+        };
+        let changed = ProviderPermit {
+            action: PermitAction::Resume,
+            resource_version: "v8",
+            ..original
+        };
+        let exact = revive_resume_permit_matches(&original, &original, false, false);
+        let version_drift = revive_resume_permit_matches(&original, &changed, false, false);
+        let has_dispatch = revive_resume_permit_matches(&original, &original, true, false);
+        let has_rollback = revive_resume_permit_matches(&original, &original, false, true);
+        let ghost supplied_pair = accepted ==> !dispatched && !rollback
+            && stored.operation_id@ == outgoing.operation_id@
+            && stored.runtime_id@ == outgoing.runtime_id@
+            && stored.generation == outgoing.generation
+            && stored.controller_uid@ == outgoing.controller_uid@
+            && stored.resource_version@ == outgoing.resource_version@
+            && stored.action is Resume && outgoing.action is Resume;
+        assert(supplied_pair && exact && !version_drift && !has_dispatch && !has_rollback); // checks revive_resume_permit_matches_result with retained_provider_readback_client::check_revive_resume_permit in retained_provider_readback::fresh_revive_resume_requires_the_same_provider_version_and_empty_dispatch
+    }
+
+    pub fn check_permit_action() {
+        let pause = permit_action(RuntimeTransitionAction::Suspend);
+        let revive = permit_action(RuntimeTransitionAction::Resume);
+        assert(pause is Suspend && revive is Resume); // checks permit_action_rule with retained_provider_readback_client::check_permit_action in retained_provider_readback::each_runtime_transition_keeps_its_permit_action
+    }
+
+    pub fn check_provider_permit_view(permit: &RuntimeTransitionPermit<RuntimeHandle>) {
+        let view = provider_permit_view(permit);
+        let ghost exact = (view.operation_id@, view.runtime_id@, view.generation, view.controller_uid@, view.resource_version@)
+            == (permit.operation_id@, permit.runtime.0@, permit.generation, permit.controller_uid@, permit.resource_version@)
+            && (view.action is Resume <==> permit.action is Resume);
+        assert(exact); // checks provider_permit_view_rule with retained_provider_readback_client::check_provider_permit_view in retained_provider_readback::the_permit_view_keeps_all_provider_coordinates
+    }
+
+    pub fn check_expected_forward_permit(
+        operation: &str, action: RuntimeTransitionAction, runtime: &str, generation: Option<u64>, controller: &str,
+    ) {
+        let expected = expected_forward_permit(operation, action, runtime, generation, controller);
+        let ghost exact = expected.operation_id@ == operation@ && expected.runtime_id@ == runtime@
+            && expected.generation == generation && expected.controller_uid@ == controller@
+            && (expected.action is Suspend <==> action is Suspend);
+        assert(exact); // checks expected_forward_permit_rule with retained_provider_readback_client::check_expected_forward_permit in retained_provider_readback::the_forward_request_keeps_the_original_optional_generation
     }
 
     pub fn check_provider_permit_binding(

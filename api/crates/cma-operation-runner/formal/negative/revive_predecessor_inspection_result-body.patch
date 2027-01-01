@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -26,1 +26,1 @@
+-    handle == observed && lifecycle.is_running() && boot != original_boot
++    handle == observed && lifecycle.is_running()

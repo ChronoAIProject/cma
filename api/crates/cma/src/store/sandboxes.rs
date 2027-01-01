@@ -110,18 +110,13 @@ mod implementation;
 
 #[async_trait::async_trait]
 impl SandboxCredentialProvenance for MongoSandboxStore {
+    // formal: blocked — Require ordinary provenance before credential effects. | MongoDB provenance read | Pass Core Store's observed result to cma_core_store::legacy_sandbox::rules::require_ordinary_credentials and preserve its exact refusal as CredentialError::Unavailable. | store::sandboxes_tests::ordinary_credential_gate_refuses_channel_and_missing_rows
     async fn require_ordinary(&self, sandbox_id: &SandboxId) -> Result<(), CredentialError> {
-        if self
+        let ordinary = self
             .core()
             .ordinary_sandbox_credentials(sandbox_id, read_sandbox)
-            .await
-        {
-            Ok(())
-        } else {
-            Err(CredentialError::Unavailable(
-                "credential effects require the original Sandbox allocation and renewable human authority"
-                    .into(),
-            ))
-        }
+            .await;
+        cma_core_store::legacy_sandbox::rules::require_ordinary_credentials(ordinary)
+            .map_err(|reason| CredentialError::Unavailable(reason.into()))
     }
 }

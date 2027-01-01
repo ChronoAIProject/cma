@@ -24,6 +24,26 @@ pub fn staged_write<T, E>(staged: Result<Confirmed<T>, E>) -> StagedWrite<T, E> 
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StagedTerminal<T, E> {
+    Commit(T),
+    Abort(Result<Confirmed<()>, E>),
+}
+
+/// Rule — Commit only an applied terminal write with its actual publication data.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures staged_terminal_rule(staged, terminal, step)
+))]
+pub fn staged_terminal<T, E>(
+    staged: Result<Confirmed<()>, E>,
+    terminal: Option<T>,
+) -> StagedTerminal<T, E> {
+    match (staged, terminal) {
+        (Ok(Confirmed::Applied(())), Some(value)) => StagedTerminal::Commit(value),
+        (kept, _) => StagedTerminal::Abort(kept),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum SettledCommit<E> {
     Applied,
     ReadBack(E),

@@ -85,6 +85,12 @@ pub open spec fn retained_runtime_rule<T>(current: Option<T>, suspended: Option<
     }
 }
 
+pub open spec fn retained_home_resume_permit_rule(
+    stopped: (&str, &str), proposed: (&str, &str), accepted: bool,
+) -> bool {
+    accepted <==> stopped.0@ == proposed.0@ && stopped.1@ == proposed.1@
+}
+
 #[verifier::prophetic]
 pub open spec fn revive_home_rule<L, H, F: FnOnce(L, L) -> bool, G: FnOnce(H, H) -> bool>(
     kind: MajorOpKind, phase: OpExecPhase, lease: (Option<L>, L), home: (Option<H>, H),

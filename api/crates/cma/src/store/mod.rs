@@ -573,6 +573,8 @@ mod sandbox_events;
 pub(crate) mod sandbox_maintenance;
 mod sandbox_mongo;
 #[cfg(test)]
+pub(crate) use sandbox_mongo::runtime_credit_fixture::FreshRuntimeStanding;
+#[cfg(test)]
 mod sandbox_mongo_integration_tests;
 mod snapshot_collection;
 #[cfg(test)]

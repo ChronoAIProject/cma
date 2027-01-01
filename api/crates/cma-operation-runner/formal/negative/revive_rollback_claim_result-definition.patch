@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -49,3 +49,3 @@
+     };
+-    result <==> (current && allowed_restore)
++    (result <==> (current && allowed_restore)) || (result && claim.generation > claim.high_water)
+ }

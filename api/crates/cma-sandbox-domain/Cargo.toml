@@ -888,6 +888,7 @@ items = [
     "home_recovery::resume_notice_valid",
     "home_recovery::unpublished_runtime_stopped",
     "home_recovery::retained_runtime",
+    "home_recovery::retained_home_resume_permit_matches",
     "home_recovery::revive_holds_home",
 ]
 
@@ -1181,6 +1182,29 @@ text = "Validate a user-supplied Agent title at creation, rename and record vali
 items = [
     "agent_preference_record",
     "agent_preference_record::valid_title",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Require original observed storage generation before replacing a present or unbound Home."
+items = [
+    "home_restore_custody",
+    "home_restore_custody::restore_replacement_allowed",
+    "home_restore_custody::revive_restore_pin",
+    "home_restore_custody::SandboxHomeRestoreEvidenceKind",
+    "home_restore_custody::SandboxHomeRestoreEvidenceKind::Gone",
+    "home_restore_custody::SandboxHomeRestoreEvidenceKind::Deleting",
+    "home_restore_custody::SandboxHomeRestoreEvidenceKind::Unbound",
+    "home_restore_custody::SandboxHomeRestoreEvidenceKind::Present",
+    "home_restore_custody::SandboxHomeRestoreEvidenceKind::Unreadable",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Match the exact runtime-loss Sandbox and canonical revision before selecting a retained predecessor."
+items = [
+    "lease::runtime_loss",
+    "lease::runtime_loss::runtime_loss_revive",
 ]
 
 [[package.metadata.cma.does_not]]

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -54,3 +54,3 @@
+         ReviveInspectionRoute::Refuse => !qualified,
+-        ReviveInspectionRoute::UseObserved(observed) => qualified && status == Some(observed),
++        ReviveInspectionRoute::UseObserved(_) => qualified && status is Some,
+         ReviveInspectionRoute::ReadStatus => qualified && status is None,
