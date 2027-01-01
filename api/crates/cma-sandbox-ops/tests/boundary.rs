@@ -2289,3 +2289,6 @@ mod late_mint_patrol;
 
 #[path = "boundary/home_retirement.rs"]
 mod home_retirement;
+
+#[path = "boundary/outbox_home.rs"]
+mod outbox_home;

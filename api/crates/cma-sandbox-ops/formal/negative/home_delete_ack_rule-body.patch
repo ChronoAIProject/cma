@@ -1,0 +1,5 @@
+--- a/src/outbox_home_rules.rs
++++ b/src/outbox_home_rules.rs
+@@ -115,1 +115,1 @@
+-    valid && original && operation == debt_key
++    valid && original

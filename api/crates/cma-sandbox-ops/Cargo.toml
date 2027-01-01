@@ -774,6 +774,59 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Link Home absence to its original cleanup evidence."
+items = [
+    "outbox_home",
+    "outbox_home::HomeAbsenceError",
+    "outbox_home::HomeAbsenceError::CustodyLost",
+    "outbox_home::HomeAbsenceError::Provider",
+    "outbox_home::HomeAbsenceError::Provider::0",
+    "outbox_home::cleanup_extension",
+    "outbox_home::confirm_home_absence",
+    "outbox_home_rules",
+    "outbox_home_rules::migrated_home_runtime",
+    "outbox_home_rules::migrated_home_reservation",
+    "outbox_home_rules::confirmed_home_allocation",
+    "outbox_home_rules::home_dispatch_fence",
+    "outbox_home_rules::home_evidence_id_fits",
+    "outbox_home_rules::home_finality_count_matches",
+    "outbox_home_rules::home_finality_evidence",
+    "outbox_home_rules::HomeTargetKind",
+    "outbox_home_rules::HomeTargetKind::Confirmed",
+    "outbox_home_rules::HomeTargetKind::Dispatched",
+    "outbox_home_rules::HomeTargetKind::Reservation",
+    "outbox_home_rules::HomeFinalityEvidence",
+    "outbox_home_rules::HomeFinalityEvidence::Confirmed",
+    "outbox_home_rules::HomeFinalityEvidence::Dispatched",
+    "outbox_home_rules::HomeFinalityEvidence::Dispatched::0",
+    "outbox_home_rules::HomeFinalityEvidence::Reservation",
+    "outbox_home_rules::HomeFinalityEvidence::Reservation::0",
+    "outbox_home_rules::HomeFinalityEvidence::Invalid",
+    "outbox_home_rules::home_dispatch_authority",
+    "outbox_home_rules::DispatchedHomeTarget",
+    "outbox_home_rules::DispatchedHomeTarget::Dispatched",
+    "outbox_home_rules::DispatchedHomeTarget::Dispatched::0",
+    "outbox_home_rules::DispatchedHomeTarget::Confirmed",
+    "outbox_home_rules::DispatchedHomeTarget::Confirmed::0",
+    "outbox_home_rules::DispatchedHomeTarget::Reservation",
+    "outbox_home_rules::DispatchedHomeRoute",
+    "outbox_home_rules::DispatchedHomeRoute::Known",
+    "outbox_home_rules::DispatchedHomeRoute::Known::0",
+    "outbox_home_rules::DispatchedHomeRoute::ReadFailedCreate",
+    "outbox_home_rules::DispatchedHomeRoute::ReadFailedCreate::0",
+    "outbox_home_rules::DispatchedHomeRoute::Refuse",
+    "outbox_home_rules::HomeDeleteDispatch",
+    "outbox_home_rules::HomeDeleteDispatch::Reuse",
+    "outbox_home_rules::HomeDeleteDispatch::Reuse::0",
+    "outbox_home_rules::HomeDeleteDispatch::RequestAndCheckpoint",
+    "outbox_home_rules::dispatched_home_route",
+    "outbox_home_rules::home_delete_dispatch",
+    "outbox_home_rules::home_delete_ack",
+    "outbox_home_rules::home_delete_finality",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Own Sandbox operation support: binding-scoped startup holds, retained runtime inspection, recovery evidence, runtime mapping, receipts and worker telemetry."
 items = [
     "agent_worker",
