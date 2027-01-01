@@ -1,7 +1,7 @@
 //! What a Stop or Delete still holds after an unknown commit, and what one of its writes names, with real Agents, leases and receipts.
 use super::{
     control_lineage::parents,
-    control_parents::{rows, READERS},
+    control_parents::{every_control_error, rows, READERS},
     history_log::HistoryLog,
     mongo_peer::{found, Peer},
     publication_history, retained_decisions,
@@ -386,27 +386,6 @@ fn the_next_fence_fits_its_column() {
             Err(ApplyError::Domain(AgentControlStoreError::Conflict))
         ));
     }
-}
-
-fn every_control_error() -> [AgentControlStoreError; 11] {
-    use AgentControlStoreError::*;
-    [
-        NotFound,
-        StatusConflict {
-            status: AgentStatus::Paused,
-        },
-        WorkConflict {
-            op_kind: MajorOpKind::Turn,
-        },
-        StopReasonConflict,
-        Conflict,
-        RestartEvidenceRequired,
-        RestartTurnUnsettled,
-        WorktreeRecoveryConflict,
-        LimitReached { limit: 4, live: 5 },
-        Corrupt("damaged".into()),
-        Unavailable("away".into()),
-    ]
 }
 
 /// The driver error or the domain error of one attempt.
