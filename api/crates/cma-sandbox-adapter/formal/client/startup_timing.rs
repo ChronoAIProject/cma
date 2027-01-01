@@ -20,4 +20,10 @@ pub fn check_startup_correlation_label() {
     let absent = startup_correlation_label(None);
     assert(present@ == "digest"@ && absent@ == "unknown"@); // checks startup_correlation_label_rule with check_startup_correlation_label in startup_timing::startup_outcomes_keep_original_trace_labels
 }
+pub fn check_startup_outcome_label() {
+    let success = StartupOutcome::Success.label();
+    let failure = StartupOutcome::Failure.label();
+    let cancelled = StartupOutcome::Cancelled.label();
+    assert(success@ == "ok"@ && failure@ == "error"@ && cancelled@ == "cancelled"@); // checks startup_outcome_label_rule with check_startup_outcome_label in startup_timing::startup_outcomes_keep_original_trace_labels
+}
 }

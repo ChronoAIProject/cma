@@ -15,4 +15,11 @@ pub open spec fn startup_correlation_label_rule(value: Option<&str>, label: &str
         None => "unknown"@,
     }
 }
+pub open spec fn startup_outcome_label_rule(outcome: StartupOutcome, label: &str) -> bool {
+    label@ == match outcome {
+        StartupOutcome::Success => "ok"@,
+        StartupOutcome::Failure => "error"@,
+        StartupOutcome::Cancelled => "cancelled"@,
+    }
+}
 }

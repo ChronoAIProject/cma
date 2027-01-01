@@ -12,7 +12,7 @@ pub enum StartupOutcome {
 }
 
 impl StartupOutcome {
-    // formal: no decision — Map each outcome to its distinct trace label.
+    #[cfg_attr(verus_keep_ghost, verus_spec(label => ensures startup_outcome_label_rule(self, label)))]
     pub fn label(self) -> &'static str {
         match self {
             Self::Success => "ok",
