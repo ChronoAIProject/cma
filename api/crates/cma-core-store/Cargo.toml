@@ -5747,7 +5747,6 @@ items = [
     "work_schema::checkpoint_capture::rules::checkpoint_number_from_signed",
     "work_schema::checkpoint_capture::rules::checkpoint_resume_generation",
     "work_schema::checkpoint_capture::rules::historical_checkpoint_key",
-    "work_schema::checkpoint_capture::rules::historical_checkpoint_keys",
     "work_schema::checkpoint_capture::rules::retained_checkpoint_generation",
 ]
 
@@ -6566,4 +6565,66 @@ items = [
     "agent_tool_attachment_admission::tool_initial_attachment",
     "agent_tool_attachment_admission::tool_live_attachment",
     "agent_tool_attachment_admission::tool_retained_attachment",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Classify retained cleanup logs and detect newly added cleanup obligations."
+items = [
+    "cleanup_admission::adds_obligation",
+    "rules::CleanupLog",
+    "rules::CleanupLog::Other",
+    "rules::CleanupLog::OwnerMessage",
+    "rules::CleanupLog::TurnStarted",
+    "rules::LegacyCleanupMutation::logs",
+    "rules::adds_cleanup_obligation",
+    "rules::classify_cleanup_logs",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check all retained startup and journal evidence before an Agent can be deleted without an effect receipt."
+items = [
+    "rules::ManualStartupEvidence",
+    "rules::ManualStartupEvidence::active_turn",
+    "rules::ManualStartupEvidence::agent",
+    "rules::ManualStartupEvidence::agent_status",
+    "rules::ManualStartupEvidence::cleanup_debt_count",
+    "rules::ManualStartupEvidence::conversation",
+    "rules::ManualStartupEvidence::live_skill_count",
+    "rules::ManualStartupEvidence::operation",
+    "rules::ManualStartupEvidence::origin",
+    "rules::ManualStartupEvidence::queued_messages",
+    "rules::ManualStartupEvidence::ready",
+    "rules::ManualStartupEvidence::receipt_count",
+    "rules::ManualStartupEvidence::resolved_skills",
+    "rules::ManualStartupEvidence::retained_markers",
+    "rules::ManualStartupEvidence::runtime_generation",
+    "rules::ManualStartupEvidence::startup_markers",
+    "rules::ManualStartupEvidence::warm_conversation",
+    "rules::ManualStartupEvidence::work_arrays",
+    "rules::ManualStartupEvidence::workspace_status",
+    "rules::ManualStartupEvidence::worktree_agent",
+    "rules::ManualStartupEvidence::worktree_status",
+    "rules::StartupOrigin",
+    "rules::StartupOrigin::Lifecycle",
+    "rules::StartupOrigin::Manual",
+    "rules::StartupOrigin::Trigger",
+    "rules::StartupOrigin::WorkspaceProfile",
+    "rules::effect_journal_is_empty",
+    "rules::manual_startup_delete_allowed",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Register every original retirement archive root."
+items = [
+    "rules::register_archive_roots",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate every retained desktop lease field before classifying its storage shape."
+items = [
+    "sandbox_storage::desktop_lease_evidence::rules::desktop_lease_shape_from_fields",
 ]
