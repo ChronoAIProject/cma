@@ -57,7 +57,7 @@ pub fn positive_attachment_count(count: usize) -> bool {
 pub fn ingress_prompt_id(value: &str) -> bool {
     let bytes = value.as_bytes();
     let prefix = "cma-prompt-v1-".as_bytes();
-    if bytes.len() != prefix.len() + 64 {
+    if bytes.len() < prefix.len() || bytes.len() - prefix.len() != 64 {
         return false;
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
