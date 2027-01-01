@@ -5449,6 +5449,8 @@ items = [
     "workspace_worker::config_rules::workspace_replica_interval",
     "workspace_worker::execution",
     "workspace_worker::execution::pin_workspace_execution",
+    "workspace_worker::execution_publication",
+    "workspace_worker::execution_publication::publish_workspace_execution",
     "workspace_worker::execution_rules",
     "workspace_worker::execution_rules::WorkspaceExecutionPin",
     "workspace_worker::execution_rules::WorkspaceExecutionPin::Overflow",

@@ -120,3 +120,86 @@ fn scoped_dispatch_requires_the_same_candidate_and_member() {
     assert!(scoped_workspace_member_matches("worker", "worker"));
     assert!(!scoped_workspace_member_matches("worker", "successor"));
 }
+
+#[tokio::test]
+async fn publishes_only_the_first_policy_under_the_original_claim() {
+    use cma_sandbox_ops::workspace_worker::execution_publication::publish_workspace_execution;
+    use layer2_core::{
+        rfc3339_at,
+        sandbox::store::{
+            InMemorySandboxStore, SandboxStore, WorkspaceStore, WorkspaceWorkerStore,
+        },
+    };
+    use std::{cell::Cell, time::SystemTime};
+
+    let (mut parent, _) = runtime_authority_fixture();
+    parent.revision = 1;
+    let workspace = workspace_fixture(&parent);
+    let store = InMemorySandboxStore::default();
+    store.create_sandbox(parent).await.unwrap();
+    store.create_workspace(workspace.clone()).await.unwrap();
+    let now = SystemTime::now();
+    let claimed = store
+        .claim_workspace_work(
+            &workspace.id,
+            "original",
+            rfc3339_at(now),
+            rfc3339_at(now + Duration::from_secs(60)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let execution = ProvisioningExecution {
+        command_timeout_seconds: 25,
+        total_timeout_seconds: 80,
+        clone_depth: 7,
+    };
+
+    let refused =
+        publish_workspace_execution(&store, claimed.clone(), "foreign", execution, |_, _| {
+            panic!("a foreign claim cannot publish")
+        })
+        .await;
+    assert!(matches!(refused, Err(SandboxStoreError::Conflict)));
+    assert_eq!(
+        store.get_workspace(&claimed.id).await.unwrap(),
+        Some(claimed.clone())
+    );
+
+    let writes = Cell::new(0);
+    let pinned = publish_workspace_execution(
+        &store,
+        claimed.clone(),
+        "original",
+        execution,
+        |proposed, error| {
+            assert_eq!(proposed.revision, claimed.revision + 1);
+            assert_eq!(proposed.work.execution, Some(execution));
+            assert_eq!(proposed.work.lease, claimed.work.lease);
+            assert!(error.is_none());
+            writes.set(writes.get() + 1);
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(writes.get(), 1);
+    assert_eq!(
+        store.get_workspace(&claimed.id).await.unwrap(),
+        Some(pinned.clone())
+    );
+
+    let reused = publish_workspace_execution(
+        &store,
+        pinned.clone(),
+        "original",
+        ProvisioningExecution::default(),
+        |_, _| panic!("an already-pinned Workspace keeps its original policy"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reused, pinned);
+    assert_eq!(
+        store.get_workspace(&claimed.id).await.unwrap(),
+        Some(reused)
+    );
+}

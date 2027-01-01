@@ -33,7 +33,6 @@ use cma_sandbox_ops::workspace_worker::{
 
 use self::support::{claimed_fence, failure, WorkerFailure};
 
-mod execution;
 mod owner;
 #[cfg(test)]
 mod profile;
@@ -178,6 +177,30 @@ impl WorkspaceWorker {
             return Ok(false);
         };
         self.run_renewable(workspace, now, claiming, &|| true).await
+    }
+
+    // formal: blocked — Bind the original Store and diagnostic. | WorkspaceLifecycleStore and tracing | pin_workspace_execution | workspace_config::publishes_only_the_first_policy_under_the_original_claim
+    pub(super) async fn pin_execution(
+        &self,
+        workspace: Workspace,
+    ) -> Result<Workspace, SandboxStoreError> {
+        cma_sandbox_ops::workspace_worker::execution_publication::publish_workspace_execution(
+            self.dependencies.store.as_ref(),
+            workspace,
+            &self.config.holder,
+            self.config.execution,
+            |workspace, error| {
+                tracing::debug!(
+                    workspace_id = %workspace.id,
+                    sandbox_id = %workspace.sandbox_id,
+                    workspace_status = ?workspace.status,
+                    claim_fence = workspace.work.lease.as_ref().map(|lease| lease.fence),
+                    store_result = authority::workspace_store_result(error),
+                    "Workspace execution policy publication ended"
+                );
+            },
+        )
+        .await
     }
 
     async fn await_claim(
