@@ -1,0 +1,7 @@
+--- a/src/worker/home_spec.rs
++++ b/src/worker/home_spec.rs
+@@ -39,3 +39,3 @@
+     &&& (selected is None <==> release is None)
+-    &&& (release matches Some(supplied) ==> selected == Some(supplied))
++    &&& (release matches Some(supplied) ==> selected.is_some())
+ }

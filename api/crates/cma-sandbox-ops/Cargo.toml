@@ -2330,6 +2330,10 @@ items = [
     "worker::home::cold_home_begin_result",
     "worker::home::cold_home_publish_result",
     "worker::home::confirm_cold_home_dispatch",
+    "worker::home::cold_home_entry",
+    "worker::home::cold_home_progress_release",
+    "worker::home::cold_home_recheck_budget",
+    "worker::home::write_cold_home_progress",
 ]
 
 [[package.metadata.cma.does]]

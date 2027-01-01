@@ -1,0 +1,7 @@
+--- a/src/worker/home_spec.rs
++++ b/src/worker/home_spec.rs
+@@ -47,3 +47,3 @@
+     let distance = bound - now as int;
+-    &&& (remaining is None <==> now > lease_until || now > deadline)
++    &&& (remaining is None <==> now >= lease_until || now >= deadline)
+     &&& (remaining matches Some(ms) ==> ms as int <= i64::MAX as int

@@ -28,4 +28,25 @@ pub open spec fn cold_home_publish_result_rule(
     &&& (result == Err(ColdHomeWriteRefusal::CustodyLost) <==> observed is StaleFence)
     &&& ((observed is Superseded || observed is StoreError) ==> result == Err(ColdHomeWriteRefusal::Retry))
 }
+
+pub open spec fn cold_home_entry_rule<Runtime>(runtime: Option<&Runtime>, enter: bool) -> bool {
+    enter <==> runtime is None
+}
+
+pub open spec fn cold_home_progress_release_rule<Release>(
+    release: Option<&Release>, selected: Option<&Release>,
+) -> bool {
+    &&& (selected is None <==> release is None)
+    &&& (release matches Some(supplied) ==> selected == Some(supplied))
+}
+
+pub open spec fn cold_home_recheck_budget_rule(
+    lease_until: i64, deadline: i64, now: i64, remaining: Option<u64>,
+) -> bool {
+    let bound = if lease_until <= deadline { lease_until as int } else { deadline as int };
+    let distance = bound - now as int;
+    &&& (remaining is None <==> now > lease_until || now > deadline)
+    &&& (remaining matches Some(ms) ==> ms as int <= i64::MAX as int
+        && ms as int <= distance && (ms as int == distance || ms == i64::MAX as u64))
+}
 }

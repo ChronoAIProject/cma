@@ -1,0 +1,7 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -143,3 +143,3 @@
+ pub fn cold_home_progress_release<Release>(release: Option<&Release>) -> Option<&Release> {
+-    release
++    None
+ }

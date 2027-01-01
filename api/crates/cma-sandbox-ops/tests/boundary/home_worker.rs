@@ -138,3 +138,67 @@ async fn cold_home_confirm_observes_only_the_selected_writes() {
         assert_eq!(reads.into_inner(), order);
     }
 }
+
+#[test]
+fn cold_home_entry_requires_no_runtime() {
+    use cma_sandbox_ops::worker::home::cold_home_entry;
+
+    assert!(cold_home_entry(None::<&u64>));
+    assert!(!cold_home_entry(Some(&71u64)));
+}
+
+#[tokio::test]
+async fn cold_home_progress_uses_only_the_supplied_release() {
+    use std::cell::RefCell;
+
+    use cma_sandbox_ops::worker::home::{
+        write_cold_home_progress, ColdHomeWrite, ColdHomeWriteRefusal,
+    };
+    use ColdHomeWrite::{Applied, StaleFence};
+
+    let observed_release = String::from("observed release");
+    for (release, expected, effect) in [
+        (None, Ok(()), "plain"),
+        (
+            Some(&observed_release),
+            Err(ColdHomeWriteRefusal::CustodyLost),
+            "release-bound",
+        ),
+    ] {
+        let effects = RefCell::new(Vec::new());
+        let result = write_cold_home_progress(
+            release,
+            async {
+                effects.borrow_mut().push("plain");
+                Applied
+            },
+            |received| {
+                assert!(std::ptr::eq(received, &observed_release));
+                async {
+                    effects.borrow_mut().push("release-bound");
+                    StaleFence
+                }
+            },
+        )
+        .await;
+        assert_eq!(result, expected);
+        assert_eq!(effects.into_inner(), [effect]);
+    }
+}
+
+#[test]
+fn cold_home_recheck_uses_the_first_deadline() {
+    use cma_sandbox_ops::worker::home::cold_home_recheck_budget;
+
+    for (lease, deadline, now, expected) in [
+        (7, 9, 5, Some(2)),
+        (9, 6, 5, Some(1)),
+        (9, 5, 5, Some(0)),
+        (4, 9, 5, None),
+        (9, 4, 5, None),
+        (i64::MAX, i64::MAX, i64::MIN, Some(i64::MAX as u64)),
+        (i64::MIN, i64::MAX, i64::MAX, None),
+    ] {
+        assert_eq!(cold_home_recheck_budget(lease, deadline, now), expected);
+    }
+}

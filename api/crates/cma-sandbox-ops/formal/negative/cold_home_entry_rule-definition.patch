@@ -1,0 +1,7 @@
+--- a/src/worker/home_spec.rs
++++ b/src/worker/home_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn cold_home_entry_rule<Runtime>(runtime: Option<&Runtime>, enter: bool) -> bool {
+-    enter <==> runtime is None
++    enter ==> runtime is None
+ }

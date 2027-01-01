@@ -131,3 +131,45 @@ pub async fn confirm_cold_home_dispatch(
     cold_home_publish_result(confirm_plain.await)?;
     Ok(false)
 }
+
+// Rule — Only a Sandbox without a runtime enters cold Home allocation.
+#[cfg_attr(verus_keep_ghost, verus_spec(enter => ensures cold_home_entry_rule(runtime, enter)))]
+pub fn cold_home_entry<Runtime>(runtime: Option<&Runtime>) -> bool {
+    runtime.is_none()
+}
+
+// Rule — Only the supplied release can authorize a release-bound progress write.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures cold_home_progress_release_rule(release, selected)))]
+pub fn cold_home_progress_release<Release>(release: Option<&Release>) -> Option<&Release> {
+    release
+}
+
+// formal: blocked — Write with the original release when supplied and classify the resulting publication. | Store futures | cold_home_progress_release, cold_home_publish_result | home_worker::cold_home_progress_uses_only_the_supplied_release
+pub async fn write_cold_home_progress<'a, Release, Bound>(
+    release: Option<&'a Release>,
+    plain: impl Future<Output = ColdHomeWrite>,
+    against_release: impl FnOnce(&'a Release) -> Bound,
+) -> Result<(), ColdHomeWriteRefusal>
+where
+    Bound: Future<Output = ColdHomeWrite>,
+{
+    let observed = match cold_home_progress_release(release) {
+        Some(release) => against_release(release).await,
+        None => plain.await,
+    };
+    cold_home_publish_result(observed)
+}
+
+// Rule — A recheck uses the earlier deadline, permits zero remaining time, and caps positive overflow at i64::MAX.
+#[cfg_attr(verus_keep_ghost, verus_spec(remaining => ensures cold_home_recheck_budget_rule(lease_until, deadline, now, remaining)))]
+pub fn cold_home_recheck_budget(lease_until: i64, deadline: i64, now: i64) -> Option<u64> {
+    let bound = if lease_until <= deadline { lease_until } else { deadline };
+    let remaining = bound as i128 - now as i128;
+    if remaining < 0 {
+        None
+    } else if remaining > i64::MAX as i128 {
+        Some(i64::MAX as u64)
+    } else {
+        Some(remaining as u64)
+    }
+}

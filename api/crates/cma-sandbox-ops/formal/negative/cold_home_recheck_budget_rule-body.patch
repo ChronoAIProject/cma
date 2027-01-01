@@ -1,0 +1,7 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -165,3 +165,3 @@
+ pub fn cold_home_recheck_budget(lease_until: i64, deadline: i64, now: i64) -> Option<u64> {
+-    let bound = if lease_until <= deadline { lease_until } else { deadline };
++    let bound = if lease_until >= deadline { lease_until } else { deadline };
+     let remaining = bound as i128 - now as i128;

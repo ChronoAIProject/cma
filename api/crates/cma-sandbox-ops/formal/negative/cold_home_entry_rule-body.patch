@@ -1,0 +1,7 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -137,3 +137,3 @@
+ pub fn cold_home_entry<Runtime>(runtime: Option<&Runtime>) -> bool {
+-    runtime.is_none()
++    runtime.is_some()
+ }

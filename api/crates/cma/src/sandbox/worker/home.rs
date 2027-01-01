@@ -1,8 +1,9 @@
 //! Run cold Create allocation and Home progress under the admitted operation fence.
 
 use cma_sandbox_ops::worker::home::{
-    cold_home_publish_result, confirm_cold_home_dispatch, retain_home_observation,
-    select_cold_home_journal, ColdHomeWrite, ColdHomeWriteRefusal,
+    cold_home_entry, cold_home_publish_result, cold_home_recheck_budget,
+    confirm_cold_home_dispatch, retain_home_observation, select_cold_home_journal,
+    write_cold_home_progress, ColdHomeWrite, ColdHomeWriteRefusal,
 };
 use std::time::{Duration, SystemTime};
 
@@ -68,14 +69,14 @@ impl SandboxWorker {
         )
     }
 
-    // formal: open — Journal selection and Store dispositions are proved. Bound-runtime eligibility still needs its own rule.
+    // formal: blocked — Gate the original cold allocation and run its chosen journal or plain path. | MongoDB and Adapter futures | cold_home_entry, cold_home_journal, cold_home_begin_result, cold_home_publish_result | home_worker::cold_home_confirm_observes_only_the_selected_writes
     pub(in crate::sandbox) async fn bind_cold_runtime(
         &self,
         store: &MongoSandboxStore,
         ctx: &OperationContext,
         parent: Sandbox,
     ) -> Result<Option<Sandbox>, PhaseBError> {
-        if parent.runtime.is_some() {
+        if !cold_home_entry(parent.runtime.as_ref()) {
             return Ok(None);
         }
         require_sandbox_provider_placement(ctx)?;
@@ -499,12 +500,7 @@ async fn cold_home_recheck_deadline(
         return Err(retry(ctx));
     }
     let lease = current.operation_lease().ok_or(PhaseBError::CustodyLost)?;
-    let remaining_ms = lease
-        .lease_until_ms
-        .min(lease.deadline_at_ms)
-        .saturating_sub(now_ms);
-    Ok(u64::try_from(remaining_ms)
-        .ok()
+    Ok(cold_home_recheck_budget(lease.lease_until_ms, lease.deadline_at_ms, now_ms)
         .and_then(|remaining| sampled_at.checked_add(Duration::from_millis(remaining))))
 }
 
@@ -542,7 +538,7 @@ fn cold_home_refusal(ctx: &OperationContext, refusal: ColdHomeWriteRefusal) -> P
     }
 }
 
-// formal: open — Publication readback is proved. Selection of the release-bound write still needs its own rule.
+// formal: blocked — Advance the local revision before the chosen MongoDB write. | MongoDB futures and wall clock | credential_revision, cold_home_progress_release, cold_home_publish_result | home_worker::cold_home_progress_uses_only_the_supplied_release
 async fn save_progress(
     store: &MongoSandboxStore,
     ctx: &OperationContext,
@@ -550,13 +546,18 @@ async fn save_progress(
     release: Option<&layer3_adapter::ReleasedRuntime>,
 ) -> Result<(), PhaseBError> {
     let revision = dispatch::advance_revision(parent)?;
-    let outcome = match release {
-        Some(release) => {
-            store
-                .save_cold_create_progress_against_release(ctx, revision, parent, release)
-                .await
-        }
-        None => store.save_cold_create_progress(ctx, revision, parent).await,
-    };
-    confirmed_dispatch(ctx, outcome)
+    let parent = &*parent;
+    write_cold_home_progress(
+        release,
+        async { cold_home_write(store.save_cold_create_progress(ctx, revision, parent).await) },
+        |release| async move {
+            cold_home_write(
+                store
+                    .save_cold_create_progress_against_release(ctx, revision, parent, release)
+                    .await,
+            )
+        },
+    )
+    .await
+    .map_err(|refusal| cold_home_refusal(ctx, refusal))
 }

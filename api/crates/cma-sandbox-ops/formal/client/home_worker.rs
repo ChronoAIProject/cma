@@ -1,6 +1,35 @@
 use cma_sandbox_ops::worker::home::*;
 
 verus! {
+pub fn check_cold_home_entry_rule(runtime: Option<&u64>) {
+    let absent = cold_home_entry(None::<&u64>);
+    let bound = cold_home_entry(Some(&71u64));
+    assert(absent && !bound); // checks cold_home_entry_rule with check_cold_home_entry_rule in home_worker::cold_home_entry_requires_no_runtime
+    let enter = cold_home_entry(runtime);
+    assert(enter <==> runtime is None);
+}
+
+pub fn check_cold_home_progress_release_rule(release: Option<&u64>) {
+    let ordinary = cold_home_progress_release(None::<&u64>);
+    let release_id = 81u64;
+    let bound = cold_home_progress_release(Some(&release_id));
+    assert(ordinary is None && bound == Some(&release_id)); // checks cold_home_progress_release_rule with check_cold_home_progress_release_rule in home_worker::cold_home_progress_uses_only_the_supplied_release
+    let chosen = cold_home_progress_release(release);
+    assert(chosen == release);
+}
+
+pub fn check_cold_home_recheck_budget_rule(lease: i64, deadline: i64, now: i64) {
+    let lease_bound = cold_home_recheck_budget(7, 9, 5);
+    let hard_bound = cold_home_recheck_budget(9, 6, 5);
+    let at_deadline = cold_home_recheck_budget(9, 5, 5);
+    let expired = cold_home_recheck_budget(9, 4, 5);
+    let saturated = cold_home_recheck_budget(i64::MAX, i64::MAX, i64::MIN);
+    assert(lease_bound == Some(2u64) && hard_bound == Some(1u64) && at_deadline == Some(0u64) && expired is None && saturated == Some(i64::MAX as u64)); // checks cold_home_recheck_budget_rule with check_cold_home_recheck_budget_rule in home_worker::cold_home_recheck_uses_the_first_deadline
+    let budget = cold_home_recheck_budget(lease, deadline, now);
+    assert(budget is None <==> now > lease || now > deadline);
+    assert(budget == Some(0u64) <==> now <= lease && now <= deadline && (now == lease || now == deadline));
+}
+
 pub fn check_cold_home_begin_result_rule(observed: ColdHomeWrite) {
     let applied = cold_home_begin_result(ColdHomeWrite::Applied);
     let stale = cold_home_begin_result(ColdHomeWrite::StaleFence);
