@@ -127,6 +127,7 @@ pub struct InMemoryHostedBackend {
 
 #[async_trait::async_trait]
 impl HostedBackend for InMemoryHostedBackend {
+    // formal: no decision — Forward the original handle to the exact in-memory observation.
     async fn observe_runtime(
         &self,
         handle: &RuntimeHandle,
@@ -134,6 +135,7 @@ impl HostedBackend for InMemoryHostedBackend {
         self.observe_memory_runtime(handle).await
     }
 
+    // formal: no decision — Forward the original handle and mutation to the in-memory authority dispatcher.
     async fn exchange_mutation(
         &self,
         handle: &RuntimeHandle,
@@ -142,10 +144,12 @@ impl HostedBackend for InMemoryHostedBackend {
         self.dispatch_mutation(handle, request).await
     }
 
+    // formal: no decision — Return the original fixed unbounded headroom without observing an eviction cache.
     fn startup_binding_headroom(&self, _handles: &[RuntimeHandle]) -> Option<usize> {
         // This backend retains all runtime entries; adoption has no eviction cache.
         Some(usize::MAX)
     }
+    // formal: no decision — Forward the original provision request to the memory runtime.
     async fn provision(&self, request: ProviderSandboxRequest) -> crate::Result<RuntimeHandle> {
         self.provision_runtime(request).await
     }
@@ -164,6 +168,7 @@ impl HostedBackend for InMemoryHostedBackend {
             .collect()
     }
 
+    // formal: core — Compare every field of the requested and retained provider identities before reporting the existing runtime. | hosted::provider_identity_policy::provider_identities_match
     async fn adopt(
         &self,
         handle: &RuntimeHandle,
@@ -174,7 +179,23 @@ impl HostedBackend for InMemoryHostedBackend {
         let Some(runtime) = runtimes.get(handle) else {
             return Ok(None);
         };
-        if provider_request_identity(&runtime.request)? != expected {
+        let retained = provider_request_identity(&runtime.request)?;
+        use cma_sandbox_adapter::hosted_provider_identity_policy::{provider_identities_match, ProviderIdentityRef};
+        let observed = ProviderIdentityRef {
+            sandbox_id: &retained.sandbox_id,
+            generation: retained.generation,
+            image_sha256: &retained.image_sha256,
+            spec_fingerprint: &retained.spec_fingerprint,
+            runtime_contract: &retained.runtime_contract,
+        };
+        let requested = ProviderIdentityRef {
+            sandbox_id: &expected.sandbox_id,
+            generation: expected.generation,
+            image_sha256: &expected.image_sha256,
+            spec_fingerprint: &expected.spec_fingerprint,
+            runtime_contract: &expected.runtime_contract,
+        };
+        if !provider_identities_match(&observed, &requested) {
             return Err(AdapterError::Rejected(
                 "provider runtime belongs to another exact identity".into(),
             ));
@@ -192,6 +213,7 @@ impl HostedBackend for InMemoryHostedBackend {
         Ok(())
     }
 
+    // formal: no decision — Forward the original control frame and handle to the in-memory transport.
     async fn exchange(
         &self,
         handle: &RuntimeHandle,
@@ -258,6 +280,7 @@ impl HostedBackend for InMemoryHostedBackend {
         self.observe_initialize_workspace(handle, request).await
     }
 
+    // formal: no decision — Use the actual Workspace identity to forward the original mutation through the ledger and removal authority.
     async fn remove_workspace(
         &self,
         handle: &RuntimeHandle,
@@ -273,6 +296,7 @@ impl HostedBackend for InMemoryHostedBackend {
         .await
     }
 
+    // formal: no decision — Forward the original numbered request to the in-memory effect and observation.
     async fn open_agent_complete(
         &self,
         handle: &RuntimeHandle,
@@ -281,6 +305,7 @@ impl HostedBackend for InMemoryHostedBackend {
         self.observe_open_complete(handle, request).await
     }
 
+    // formal: no decision — Forward the original guarded Agent slot and Workspace provenance to the ledger and purge rules.
     async fn purge_agent_slot(
         &self,
         handle: &RuntimeHandle,
@@ -321,6 +346,7 @@ impl HostedBackend for InMemoryHostedBackend {
         .await
     }
 
+    // formal: no decision — Forward the original Agent slot and fence through the mutation ledger and preparation authority.
     async fn prepare_agent_resources(
         &self,
         handle: &RuntimeHandle,
@@ -336,6 +362,7 @@ impl HostedBackend for InMemoryHostedBackend {
         .await
     }
 
+    // formal: no decision — Forward the exact numbered Agent restart through the ledger and retain the original receipt fields.
     async fn restart_agent(
         &self,
         handle: &RuntimeHandle,
@@ -357,6 +384,7 @@ impl HostedBackend for InMemoryHostedBackend {
         .await
     }
 
+    // formal: no decision — Forward the original slot through the ledger and stop effect, and report the fixed zero-process receipt.
     async fn stop_agent(
         &self,
         handle: &RuntimeHandle,
