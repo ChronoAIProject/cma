@@ -223,3 +223,16 @@ pub enum ProtectedCapability {
     ResolveApproval,
     OperateAgent,
 }
+// Proof build only: empty stand-ins for derives that the product build has.
+#[cfg(verus_keep_ghost)]
+impl serde::Serialize for GrantFamilyKey { fn serialize<ProofS: serde::Serializer>(&self, _: ProofS) -> Result<ProofS::Ok, ProofS::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<'de> serde::Deserialize<'de> for GrantFamilyKey { fn deserialize<ProofD: serde::Deserializer<'de>>(_: ProofD) -> Result<Self, ProofD::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl serde::Serialize for GrantKey { fn serialize<ProofS: serde::Serializer>(&self, _: ProofS) -> Result<ProofS::Ok, ProofS::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<'de> serde::Deserialize<'de> for GrantKey { fn deserialize<ProofD: serde::Deserializer<'de>>(_: ProofD) -> Result<Self, ProofD::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl serde::Serialize for ProtectedCapability { fn serialize<ProofS: serde::Serializer>(&self, _: ProofS) -> Result<ProofS::Ok, ProofS::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<'de> serde::Deserialize<'de> for ProtectedCapability { fn deserialize<ProofD: serde::Deserializer<'de>>(_: ProofD) -> Result<Self, ProofD::Error> { loop {} } }
