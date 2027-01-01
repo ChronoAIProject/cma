@@ -835,3 +835,15 @@ fn connection_slice_rewinds_after_two_stalls() {
     assert_eq!(stalled_without_cursor.stalls, StalledAdmissions::One);
     assert!(!stalled_without_cursor.rewound);
 }
+#[test]
+fn connection_sweep_advances_only_after_an_original_order_visit() {
+    use cma_sandbox_ops::agent_worker::connection_sweep_rules::connection_visit_cursor;
+
+    assert_eq!(
+        connection_visit_cursor("original", false, true),
+        Some("original")
+    );
+    assert_eq!(connection_visit_cursor("original", true, true), None);
+    assert_eq!(connection_visit_cursor("original", false, false), None);
+    assert_eq!(connection_visit_cursor("original", true, false), None);
+}

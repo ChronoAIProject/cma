@@ -5702,6 +5702,7 @@ items = [
     "agent_worker::retained_retry_admission",
     "agent_worker::connection_sweep_rules",
     "agent_worker::connection_sweep_rules::start_connection_slice",
+    "agent_worker::connection_sweep_rules::connection_visit_cursor",
     "agent_worker::connection_sweep_rules::StalledAdmissions",
     "agent_worker::connection_sweep_rules::StalledAdmissions::Initial",
     "agent_worker::connection_sweep_rules::StalledAdmissions::One",

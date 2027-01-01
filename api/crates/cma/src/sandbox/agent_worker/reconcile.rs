@@ -20,7 +20,10 @@ use layer2_core::AgentId;
 type ConnectionScope<'a> = (&'a MongoSandboxStore, &'a WorkScope<'a>);
 
 use cma_sandbox_ops::agent_worker::{
-    connection_sweep_rules::{start_connection_slice, StalledAdmissions},
+    connection_sweep_rules::{
+        connection_visit_cursor, start_connection_slice, StalledAdmissions,
+    },
+    startup_discovery_rules::startup_discovery_scope,
     reconcile::{maintenance, visits},
 };
 pub(super) use maintenance::MaintenanceChecks;
@@ -52,15 +55,15 @@ impl ConnectionSweep {
         (self.pages, self.candidates)
     }
 
+    // formal: core — Retain progress for the same member, protocol and revision. | cma_sandbox_ops::agent_worker::startup_discovery_rules::startup_discovery_scope
     fn enter_scope(&mut self, scope: &WorkScope<'_>) {
-        let key = (
-            scope.member_instance_id.to_owned(),
-            scope.protocol,
-            scope.placement_revision,
-        );
-        if self.placement.as_ref() != Some(&key) {
+        let active = (scope.member_instance_id, scope.protocol, scope.placement_revision);
+        let original = self.placement.as_ref().map(|(member, protocol, revision)| {
+            (member.as_str(), *protocol, *revision)
+        });
+        if !startup_discovery_scope(original, active) {
             *self = Self {
-                placement: Some(key),
+                placement: Some((active.0.to_owned(), active.1, active.2)),
                 ..Self::default()
             };
         }
@@ -91,8 +94,8 @@ impl ConnectionSweep {
             Err(error) => return Err(error),
         }
         self.resume_in_order = promoted;
-        if resumable && !promoted {
-            self.cursor = Some(agent_id.to_string());
+        if let Some(cursor) = connection_visit_cursor(agent_id.as_str(), promoted, resumable) {
+            self.cursor = Some(cursor.to_owned());
             self.stalled_admissions = StalledAdmissions::Initial;
         }
         Ok(())

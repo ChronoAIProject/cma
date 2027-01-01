@@ -38,3 +38,13 @@ pub fn start_connection_slice<Key>(
         rewound,
     }
 }
+
+/// Rule — Only a resumable visit in Store order advances past its original Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(cursor => ensures connection_visit_cursor_rule(agent, promoted, resumable, cursor)))]
+pub fn connection_visit_cursor(agent: &str, promoted: bool, resumable: bool) -> Option<&str> {
+    if resumable && !promoted {
+        Some(agent)
+    } else {
+        None
+    }
+}

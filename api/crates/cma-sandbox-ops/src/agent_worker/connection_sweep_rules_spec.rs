@@ -25,4 +25,11 @@ pub open spec fn connection_slice_start_rule<Key>(
     }
 }
 
+pub open spec fn connection_visit_cursor_rule(
+    agent: &str, promoted: bool, resumable: bool, cursor: Option<&str>,
+) -> bool {
+    (cursor == Some(agent) <==> resumable && !promoted)
+        && (cursor is None <==> !resumable || promoted)
+}
+
 }

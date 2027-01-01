@@ -1,0 +1,6 @@
+--- a/src/agent_worker/connection_sweep_rules_spec.rs
++++ b/src/agent_worker/connection_sweep_rules_spec.rs
+@@ -31,2 +31,1 @@
+-    (cursor == Some(agent) <==> resumable && !promoted)
+-        && (cursor is None <==> !resumable || promoted)
++    cursor == Some(agent) ==> resumable && !promoted
