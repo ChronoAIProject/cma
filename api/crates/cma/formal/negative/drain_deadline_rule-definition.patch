@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/barrier_rules_spec.rs
++++ b/src/store/account_erasure/barrier_rules_spec.rs
+@@ -27,3 +27,3 @@
+     } else {
+-        result == Some((now + millis) as i64)
++        result == Some((now + millis) as i64) || result == Some(now)
+     }

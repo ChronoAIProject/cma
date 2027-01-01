@@ -1,5 +1,8 @@
 //! A majority erasure barrier drains older snapshots before reference discovery.
-use super::barrier_rules::{erasure_fence_plan, ErasureFencePlan};
+use super::barrier_rules::{
+    drain_deadline, drain_observation, drain_reinstall, drain_start, erasure_fence_plan,
+    DrainStart, ErasureFencePlan,
+};
 use super::drain_qualification::{
     admit_configured_drain, allow_unobserved_lifetime, MAX_LIFETIME_SECONDS,
 };
@@ -52,6 +55,7 @@ async fn observed_lifetime(db: &Database) -> Result<Option<u64>, Error> {
     }
 }
 
+// formal: core — Require current drain authority, an elapsed server deadline and an unchanged reinstall before completing. | MongoDB and retained cursor | Apply the checked cursor state and server deadline in order. Pass the acknowledged reinstall count and the elapsed observation to the completion rule. | store::account_erasure::barrier_rules::drain_reinstall
 pub(super) async fn ready(
     db: &Database,
     targets: &[Target<'_>],
@@ -64,47 +68,67 @@ pub(super) async fn ready(
         observed_lifetime(db).await?,
         options.transaction_drain_minimum_secs,
     )?;
-    if cursor.drain_complete {
-        return Ok(true);
-    }
-    if cursor.drain_until.is_none() {
-        install(db, targets).await?;
-        // Start the qualified window after every fence is majority-acknowledged.
-        // Its external qualification must include clock uncertainty.
-        let server = db.run_command(doc! {"hello":1}).await?;
-        let now = *server
-            .get_datetime("localTime")
-            .map_err(|_| Error::Store("server clock is unavailable".into()))?;
-        #[cfg(test)]
-        let seconds = cursor.test_drain_seconds.unwrap_or(seconds);
-        let millis = i64::try_from(seconds)
-            .ok()
-            .and_then(|value| value.checked_mul(1000))
-            .and_then(|value| now.timestamp_millis().checked_add(value))
-            .ok_or_else(|| Error::Store("transaction drain deadline is out of range".into()))?;
-        cursor.drain_until = Some(DateTime::from_millis(millis));
-        cursor.drain_started = Some(now);
-        cursor.drain_seconds = Some(seconds);
-        cursor.drain_reached = None;
+    match drain_start(cursor.drain_complete, cursor.drain_until.is_some()) {
+        DrainStart::Complete => return Ok(true),
+        DrainStart::Observe => {}
+        DrainStart::Install => {
+            install(db, targets).await?;
+            // Start the qualified window after every fence is majority-acknowledged.
+            // Its external qualification must include clock uncertainty.
+            let server = db.run_command(doc! {"hello":1}).await?;
+            let now = *server
+                .get_datetime("localTime")
+                .map_err(|_| Error::Store("server clock is unavailable".into()))?;
+            #[cfg(test)]
+            let seconds = cursor.test_drain_seconds.unwrap_or(seconds);
+            let millis = drain_deadline(now.timestamp_millis(), seconds)
+                .ok_or_else(|| Error::Store("transaction drain deadline is out of range".into()))?;
+            cursor.drain_until = Some(DateTime::from_millis(millis));
+            cursor.drain_started = Some(now);
+            cursor.drain_seconds = Some(seconds);
+            cursor.drain_reached = None;
+        }
     }
     let server = db.run_command(doc! {"hello":1}).await?;
     let now = server
         .get_datetime("localTime")
         .map_err(|_| Error::Store("server clock is unavailable".into()))?;
-    if cursor.drain_until.is_some_and(|deadline| *now < deadline) {
+    let deadline = cursor.drain_until.map(|until| until.timestamp_millis());
+    let Some(observed) = drain_observation(deadline, now.timestamp_millis()) else {
         batch.waiting = true;
         batch.has_more = true;
         return Ok(false);
-    }
-    if install(db, targets).await? > 0 {
+    };
+    let modified = install(db, targets).await?;
+    let Some(reached) = drain_reinstall(observed, modified) else {
         cursor.drain_until = None;
         batch.waiting = true;
         batch.has_more = true;
         return Ok(false);
-    }
-    cursor.drain_reached = Some(*now);
+    };
+    cursor.drain_reached = Some(DateTime::from_millis(reached));
     cursor.drain_complete = true;
     Ok(true)
+}
+
+#[cfg(test)]
+#[test]
+fn drain_cursor_checks_exact_deadline_and_reinstall() {
+    assert_eq!(drain_start(true, false), DrainStart::Complete);
+    assert_eq!(drain_start(true, true), DrainStart::Complete);
+    assert_eq!(drain_start(false, false), DrainStart::Install);
+    assert_eq!(drain_start(false, true), DrainStart::Observe);
+    let deadline = drain_deadline(5, 2);
+    assert_eq!(deadline, Some(2_005));
+    assert_eq!(drain_deadline(-1, 0), Some(-1));
+    assert_eq!(drain_deadline(i64::MAX - 999, 1), None);
+    assert_eq!(drain_deadline(i64::MIN, (i64::MAX / 1000) as u64 + 1), None);
+    assert_eq!(drain_observation(deadline, 2_004), None);
+    assert_eq!(drain_observation(deadline, 2_005), Some(2_005));
+    assert_eq!(drain_observation(deadline, 2_006), Some(2_006));
+    assert_eq!(drain_observation(None, 2_005), Some(2_005));
+    assert_eq!(drain_reinstall(2_005, 0), Some(2_005));
+    assert_eq!(drain_reinstall(2_005, 1), None);
 }
 fn integer(row: &Document, field: &str) -> Option<u64> {
     row.get_i64(field)

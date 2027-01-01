@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/barrier_rules.rs
++++ b/src/store/account_erasure/barrier_rules.rs
+@@ -84,3 +84,3 @@
+ pub fn drain_reinstall(observed: i64, modified: u64) -> Option<i64> {
+-    if modified == 0 {
++    if modified <= 1 {
+         Some(observed)

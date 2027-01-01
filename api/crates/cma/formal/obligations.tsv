@@ -214,3 +214,7 @@ store::account_erasure::drain_qualification::observe_optional_drain_evidence	dec
 store::account_erasure::drain_qualification::DrainQualificationError::refusal	deciding	statement	Map each qualification refusal to its cohort reason and exact operator-facing limit.	The observed lifetime retains its supplied cap and all other bounds retain the established labels.	proof	drain_refusal_rule
 store::account_erasure::drain_qualification::drain_hex_digit	deciding	statement	Decode a lowercase hexadecimal digit to its exact numeric value.		verus	drain_hex_digit_rule
 store::account_erasure::drain_qualification::decode_drain_hex	deciding	statement	Decode every pair of the exact lowercase evidence digest and reject malformed bytes.		verus	drain_hex_decode_rule
+store::account_erasure::barrier_rules::drain_start	deciding	statement	Keep an already complete drain, continue observing a retained deadline, or start a new fence installation.		verus	drain_start_rule
+store::account_erasure::barrier_rules::drain_deadline	deciding	statement	Add the qualified duration in milliseconds to the post-install server time and reject either overflow.		verus	drain_deadline_rule
+store::account_erasure::barrier_rules::drain_observation	deciding	statement	Carry the actual server observation to reinstallation only at or beyond the existing deadline.		verus	drain_observation_rule
+store::account_erasure::barrier_rules::drain_reinstall	deciding	statement	Keep the elapsed observation only when the acknowledged reinstall changed no rows.		verus	drain_reinstall_rule

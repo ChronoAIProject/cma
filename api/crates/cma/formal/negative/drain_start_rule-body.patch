@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/barrier_rules.rs
++++ b/src/store/account_erasure/barrier_rules.rs
+@@ -48,3 +48,3 @@
+ pub fn drain_start(complete: bool, has_deadline: bool) -> DrainStart {
+-    if complete {
++    if complete && !has_deadline {
+         DrainStart::Complete
