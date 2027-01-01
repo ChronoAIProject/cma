@@ -300,32 +300,6 @@ pub open spec fn contribution_fact_prefix(facts: Seq<String>, count: int) -> boo
     forall |i: int| 1 <= i < count ==> lex_before(encode_utf8(facts[i - 1]@), encode_utf8((#[trigger] facts[i])@))
 }
 
-proof fn contribution_fact_step(facts: Seq<String>, index: int)
-    requires 1 <= index < facts.len(), contribution_fact_prefix(facts, index),
-    ensures
-        lex_before(encode_utf8(facts[index - 1]@), encode_utf8(facts[index]@))
-            ==> contribution_fact_prefix(facts, index + 1),
-        contribution_fact_prefix(facts, facts.len() as int)
-            ==> lex_before(encode_utf8(facts[index - 1]@), encode_utf8(facts[index]@)),
-{
-    let adjacent = lex_before(encode_utf8(facts[index - 1]@), encode_utf8(facts[index]@));
-    if adjacent {
-        assert forall |j: int| 1 <= j < index + 1 implies lex_before(
-            encode_utf8(facts[j - 1]@), encode_utf8((#[trigger] facts[j])@),
-        ) by {
-            if j < index {
-                assert(lex_before(encode_utf8(facts[j - 1]@), encode_utf8(facts[j]@)));
-            } else {
-                assert(j == index);
-            }
-        };
-        assert(contribution_fact_prefix(facts, index + 1));
-    }
-    if contribution_fact_prefix(facts, facts.len() as int) {
-        assert(adjacent);
-    }
-}
-
 pub open spec fn revision_prefix(revisions: Seq<Number>, count: int) -> bool {
     forall |i: int| 0 <= i < count ==> {
         let value = (#[trigger] revisions[i]).0;
