@@ -1,0 +1,5 @@
+--- a/src/native_home_progress_rules_spec.rs
++++ b/src/native_home_progress_rules_spec.rs
+@@ -47,1 +47,1 @@
+-    &&& (name is Some ==> name.unwrap() == allocation)
++    &&& (name is Some ==> true)

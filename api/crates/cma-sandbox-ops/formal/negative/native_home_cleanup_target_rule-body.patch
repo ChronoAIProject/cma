@@ -1,0 +1,5 @@
+--- a/src/native_home_progress_rules.rs
++++ b/src/native_home_progress_rules.rs
+@@ -130,1 +130,1 @@
+-        Some((pool, false)) => Some(pool),
++        Some((pool, _)) => Some(pool),

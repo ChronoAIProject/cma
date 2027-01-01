@@ -1668,3 +1668,5 @@ mod receiver_replay_access;
 
 #[path = "receiver_acquisition.rs"]
 mod receiver_acquisition;
+
+mod native_home_progress_client;

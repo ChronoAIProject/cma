@@ -6674,3 +6674,42 @@ items = [
     "native_image_anchor::ImageAnchorEffects::park",
     "native_image_anchor::ImageAnchorEffects::suspend",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Advance the original native Home reservation, Claim assignment and recorded cleanup."
+items = [
+    "native_home_progress",
+    "native_home_progress::COLD_CREATE_ALLOCATION",
+    "native_home_progress::INITIAL_CREATE_ASSIGNMENT",
+    "native_home_progress::next",
+    "native_home_progress::next_cleanup",
+    "native_home_progress::reserve",
+    "native_home_progress_rules",
+    "native_home_progress_rules::NativeHomeClaim",
+    "native_home_progress_rules::NativeHomeClaim::Adopt",
+    "native_home_progress_rules::NativeHomeClaim::Adopt::0",
+    "native_home_progress_rules::NativeHomeClaim::Create",
+    "native_home_progress_rules::NativeHomeClaim::Observe",
+    "native_home_progress_rules::NativeHomeClaim::Observe::0",
+    "native_home_progress_rules::NativeHomeReservationError",
+    "native_home_progress_rules::NativeHomeReservationError::Missing",
+    "native_home_progress_rules::NativeHomeReservationError::Retiring",
+    "native_home_progress_rules::NativeHomeWait",
+    "native_home_progress_rules::NativeHomeWait::AfterResponse",
+    "native_home_progress_rules::NativeHomeWait::AfterResponse::0",
+    "native_home_progress_rules::NativeHomeWait::FromStart",
+    "native_home_progress_rules::NativeHomeWait::FromStart::delay_ms",
+    "native_home_progress_rules::NativeHomeWait::FromStart::next_ms",
+    "native_home_progress_rules::native_home_assigned_claim",
+    "native_home_progress_rules::native_home_assignment_event",
+    "native_home_progress_rules::native_home_canary_matches",
+    "native_home_progress_rules::native_home_claim",
+    "native_home_progress_rules::native_home_claim_name",
+    "native_home_progress_rules::native_home_cleanup_committed",
+    "native_home_progress_rules::native_home_cleanup_target",
+    "native_home_progress_rules::native_home_read_due",
+    "native_home_progress_rules::native_home_reservation",
+    "native_home_progress_rules::native_home_sandbox_matches",
+    "native_home_progress_rules::native_home_wait",
+]

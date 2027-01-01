@@ -1,0 +1,5 @@
+--- a/src/native_home_progress_rules.rs
++++ b/src/native_home_progress_rules.rs
+@@ -66,1 +66,1 @@
+-        Some((claim, false)) => NativeHomeClaim::Observe(claim),
++        Some((claim, false)) => NativeHomeClaim::Adopt(claim),

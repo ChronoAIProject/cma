@@ -1,0 +1,8 @@
+--- a/src/native_home_progress_rules.rs
++++ b/src/native_home_progress_rules.rs
+@@ -151,4 +151,4 @@
+     cleanup_plan_committed(match retained {
+         Some(recorded) => Some(runtime_authority_fields_match(recorded, planned)),
+-        None => None,
++        None => Some(true),
+     })

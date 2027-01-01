@@ -86,6 +86,8 @@ pub mod lifecycle_takeover;
 pub mod lifecycle_validation_rules;
 pub mod live_agent_stopper;
 pub mod model_request_budget;
+pub mod native_home_progress;
+pub mod native_home_progress_rules;
 pub mod native_image_anchor;
 pub mod native_image_boot;
 pub mod native_image_boot_rules;

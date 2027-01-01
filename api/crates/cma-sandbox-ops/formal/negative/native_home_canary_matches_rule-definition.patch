@@ -1,0 +1,5 @@
+--- a/src/native_home_progress_rules_spec.rs
++++ b/src/native_home_progress_rules_spec.rs
+@@ -12,1 +12,1 @@
+-    allowed <==> (image is None || (pool is Some && pool.unwrap().0
++    allowed ==> (image is None || (pool is Some && pool.unwrap().0

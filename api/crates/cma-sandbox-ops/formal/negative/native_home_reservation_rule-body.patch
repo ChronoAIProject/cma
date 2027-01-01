@@ -1,0 +1,5 @@
+--- a/src/native_home_progress_rules.rs
++++ b/src/native_home_progress_rules.rs
+@@ -48,1 +48,1 @@
+-        Some((_, true, _) | (_, _, true)) => Err(NativeHomeReservationError::Retiring),
++        Some((_, true, _) | (_, _, true)) => Err(NativeHomeReservationError::Missing),

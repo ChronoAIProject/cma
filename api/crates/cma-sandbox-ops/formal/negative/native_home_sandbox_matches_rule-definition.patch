@@ -1,0 +1,5 @@
+--- a/src/native_home_progress_rules_spec.rs
++++ b/src/native_home_progress_rules_spec.rs
+@@ -6,1 +6,1 @@
+-    allowed <==> home@ == sandbox@
++    allowed ==> home@ == sandbox@

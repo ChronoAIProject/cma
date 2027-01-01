@@ -1,0 +1,5 @@
+--- a/src/native_home_progress_rules_spec.rs
++++ b/src/native_home_progress_rules_spec.rs
+@@ -32,1 +32,1 @@
+-    &&& (action matches NativeHomeClaim::Observe(original) ==> original == claim.unwrap().0)
++    &&& (action matches NativeHomeClaim::Observe(original) ==> true)

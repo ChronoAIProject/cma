@@ -1,0 +1,5 @@
+--- a/src/native_home_progress_rules.rs
++++ b/src/native_home_progress_rules.rs
+@@ -87,1 +87,1 @@
+-        (Some((claim, true, true)), None) => Some(claim),
++        (Some((claim, true, true)), _) => Some(claim),

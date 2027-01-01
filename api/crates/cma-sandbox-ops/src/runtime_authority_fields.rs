@@ -304,6 +304,28 @@ impl<'a> AuthorityFields<'a> {
     }
 }
 
+// formal: blocked — Project every field of the Runtime Wire image and its ordered labels. | RuntimeImage and BTreeMap | runtime_authority_fields_match | native_claim_cadence::native_home_canary_matches_exact_image_and_labels
+pub(super) fn native_home_image_fields(image: &RuntimeImage) -> Vec<AuthorityField<'_>> {
+    let RuntimeImage { uri, labels } = image;
+    let mut fields = AuthorityFields(vec![Text(uri)]);
+    fields.string_map(labels);
+    fields.0
+}
+
+// formal: blocked — Flatten the original Runtime Wire Home request, including scope, for exact comparison. | HomeVolumeRequest | runtime_authority_fields_match | native_claim_cadence::native_home_authority_checks_the_original_request_and_cleanup
+pub(super) fn native_home_request_fields(request: &HomeVolumeRequest) -> Vec<AuthorityField<'_>> {
+    let mut fields = AuthorityFields(Vec::new());
+    fields.home_request(request);
+    fields.0
+}
+
+// formal: blocked — Flatten the original Adapter cleanup request, optional Claim and ordered members. | NativePoolCleanup | runtime_authority_fields_match | native_claim_cadence::native_home_authority_checks_the_original_request_and_cleanup
+pub(super) fn native_home_cleanup_fields(cleanup: &NativePoolCleanup) -> Vec<AuthorityField<'_>> {
+    let mut fields = AuthorityFields(Vec::new());
+    fields.cleanup(cleanup);
+    fields.0
+}
+
 // formal: blocked — Project the complete optional Layer 2 Home, retaining released, native, claim and cleanup data | runtime_authority_fields_rule
 pub(super) fn sandbox_home_fields(home: Option<&SandboxHome>) -> Vec<AuthorityField<'_>> {
     let mut fields = AuthorityFields(Vec::new());

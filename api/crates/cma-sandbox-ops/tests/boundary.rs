@@ -2785,3 +2785,5 @@ mod native_image_reopen;
 
 #[path = "boundary/receiver_provider_replay.rs"]
 mod receiver_provider_replay;
+
+mod native_claim_cadence;

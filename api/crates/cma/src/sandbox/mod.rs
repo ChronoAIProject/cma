@@ -18,7 +18,7 @@ pub(crate) use cma_sandbox_ops::credential_owner_tokens::issuance_connection_ref
 pub(crate) use credential::ServiceAccessOwnerTokens;
 pub(crate) use lifecycle_failure::{discovery_batch_id, OWNED_AGENT_DISCOVERY_DEADLINE};
 mod home;
-mod home_native;
+use cma_sandbox_ops::native_home_progress as home_native;
 use cma_sandbox_ops::live_agent_stopper;
 mod live_agents;
 mod native_image_update;

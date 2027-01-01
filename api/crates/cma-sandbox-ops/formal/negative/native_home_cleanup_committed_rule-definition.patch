@@ -1,0 +1,5 @@
+--- a/src/native_home_progress_rules_spec.rs
++++ b/src/native_home_progress_rules_spec.rs
+@@ -75,1 +75,1 @@
+-    result <==> retained is Some && same_runtime_authority_fields(retained.unwrap(), planned)
++    result ==> retained is Some && same_runtime_authority_fields(retained.unwrap(), planned)
