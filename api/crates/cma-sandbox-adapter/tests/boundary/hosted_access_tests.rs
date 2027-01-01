@@ -391,3 +391,168 @@ async fn workspace_removal_checks_the_admitted_parent_and_receipt() {
         assert_eq!(result.is_ok(), accepted);
     }
 }
+
+mod file_dispatch {
+    use super::Refusal;
+    use cma_runtime_wire::{
+        agent_filesystem::{
+            AgentFileDeleteReceipt, AgentFileDeleteRequest, AgentFileReadReceipt,
+            AgentFileReadRequest,
+        },
+        home_volume::{HomeVolumeMode, HomeVolumePolicy},
+        runtime_failure::WireValueError,
+        runtime_status::RuntimeStatus,
+        wire::{RequestFrame, ResponseFrame},
+    };
+    use cma_sandbox_adapter::hosted_files::{delete_file, Access, FileState};
+    use std::sync::Mutex;
+
+    #[derive(Debug)]
+    struct Denied;
+    impl From<Refusal> for Denied {
+        fn from(_: Refusal) -> Self {
+            Self
+        }
+    }
+    impl From<WireValueError> for Denied {
+        fn from(_: WireValueError) -> Self {
+            Self
+        }
+    }
+
+    struct Binding(HomeVolumePolicy);
+    impl FileState for Binding {
+        type Home = HomeVolumePolicy;
+        fn identity(&self) -> (&str, u64) {
+            ("s", 1)
+        }
+        fn home(&self) -> Option<&Self::Home> {
+            Some(&self.0)
+        }
+        fn policy(home: &Self::Home) -> &HomeVolumePolicy {
+            home
+        }
+    }
+    struct Runtime {
+        events: Mutex<Vec<&'static str>>,
+        full: bool,
+        pending: bool,
+    }
+    impl Access for Runtime {
+        type State = Binding;
+        type Error = Denied;
+        async fn known(&self) -> Result<Binding, Denied> {
+            self.events.lock().unwrap().push("known");
+            Ok(Binding(HomeVolumePolicy {
+                mode: if self.full {
+                    HomeVolumeMode::NativeVctFullHomeV2
+                } else {
+                    HomeVolumeMode::default()
+                },
+                storage_class: "fast".into(),
+                capacity_gib: 1,
+                template_name: String::new(),
+                template_generation: String::new(),
+            }))
+        }
+        async fn status(&self) -> Result<RuntimeStatus, Denied> {
+            self.events.lock().unwrap().push("status");
+            Ok(RuntimeStatus {
+                agent_filesystem: true,
+                boot_id: "a".repeat(32),
+                sandbox_id: "s".into(),
+                generation: 1,
+                home_identity: "h".repeat(64),
+                installation_ready: true,
+                credential_ready: true,
+                restore_pending: self.pending,
+                agent_processes: 0,
+                owner_watermark: None,
+                agent_browser: false,
+                agent_attachment_upload: false,
+                agent_skill_install: false,
+                agent_skill_upgrade: false,
+                agent_model_catalog: false,
+                exact_github_credential_route: false,
+                github_repository_scope: false,
+            })
+        }
+        async fn exchange(&self, frame: RequestFrame) -> Result<ResponseFrame, Denied> {
+            let RequestFrame::DeleteAgentFile(delete) = frame else {
+                panic!("unrelated operation")
+            };
+            assert!(delete.recursive);
+            assert!(!delete.owner_access);
+            assert_eq!(delete.protected_paths, [".control"]);
+            self.events.lock().unwrap().push("delete");
+            Ok(ResponseFrame::DeleteAgentFile(AgentFileDeleteReceipt {
+                path: delete.path,
+                deleted: true,
+            }))
+        }
+        async fn read_bound(
+            &self,
+            _: &HomeVolumePolicy,
+            _: &AgentFileReadRequest,
+        ) -> Result<Option<AgentFileReadReceipt>, Denied> {
+            panic!("read during deletion")
+        }
+        async fn read_status(&self) -> Result<RuntimeStatus, Denied> {
+            panic!("read during deletion")
+        }
+        async fn read_exchange(&self, _: RequestFrame) -> Result<ResponseFrame, Denied> {
+            panic!("read during deletion")
+        }
+        async fn check_content(&self, _: &AgentFileReadReceipt) -> Result<(), Denied> {
+            panic!("read during deletion")
+        }
+    }
+
+    #[tokio::test]
+    async fn generation_and_boot_precede_delete() {
+        for (path, full, generation, boot, pending, trace) in [
+            ("", true, 1, "a", false, &[][..]),
+            ("../other", true, 1, "a", false, &[]),
+            ("docs/a", false, 1, "a", false, &["known"]),
+            ("docs/a", true, 2, "a", false, &["known", "status"]),
+            ("docs/a", true, 1, "b", false, &["known", "status"]),
+            ("docs/a", true, 1, "a", true, &["known", "status"]),
+            (
+                "docs/a",
+                true,
+                1,
+                "a",
+                false,
+                &["known", "status", "delete"],
+            ),
+        ] {
+            let runtime = Runtime {
+                events: Mutex::new(Vec::new()),
+                full,
+                pending,
+            };
+            let request = AgentFileDeleteRequest {
+                owner_access: false,
+                protected_paths: vec![".control".into()],
+                sandbox_id: "s".into(),
+                runtime_generation: generation,
+                boot_id: boot.repeat(32),
+                path: path.into(),
+                recursive: true,
+            };
+            let outcome = delete_file(&runtime, &request).await;
+            assert_eq!(*runtime.events.lock().unwrap(), trace);
+            if trace.last() == Some(&"delete") {
+                assert_eq!(
+                    outcome.unwrap(),
+                    AgentFileDeleteReceipt {
+                        path: path.into(),
+                        deleted: true
+                    }
+                );
+            } else {
+                assert!(outcome.is_err());
+            }
+        }
+    }
+}
