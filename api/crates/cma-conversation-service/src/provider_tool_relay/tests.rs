@@ -67,6 +67,11 @@ async fn remote(mode: u8) -> (url::Url, Arc<AtomicUsize>, tokio::task::JoinHandl
                         5 => r#"{"result":[{"\u0069ssuer-secret":null}]}"#.into_response(),
                         6 => "unfinished-json".into_response(),
                         7 => StatusCode::NO_CONTENT.into_response(),
+                        8 => (
+                            [("x-relay-first", "safe"), ("x-relay-last", SECRET)],
+                            "{}",
+                        )
+                            .into_response(),
                         _ => (
                             [(header::CONTENT_TYPE, "application/json")],
                             r#"{"jsonrpc":"2.0","id":1,"result":{"ok":true}}"#,
@@ -142,7 +147,7 @@ async fn relay_uses_only_fixed_custody_and_pending_setup_has_no_tool_effect() {
 
 #[tokio::test]
 async fn relay_refuses_redirect_encoded_or_oversized_responses_and_escaped_credentials() {
-    for mode in [1, 2, 3, 4, 5, 6] {
+    for mode in [1, 2, 3, 4, 5, 6, 8] {
         let (upstream, calls, task) = remote(mode).await;
         let app = router(Source {
             upstream,

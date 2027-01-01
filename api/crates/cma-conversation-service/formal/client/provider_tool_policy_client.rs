@@ -1,6 +1,7 @@
 use cma_conversation_service::provider_tool_policy::{
     provider_tool_body, provider_tool_capability, provider_tool_credential_bytes,
     provider_tool_decoded_credential, provider_tool_json_media,
+    provider_response_headers_reflect, provider_header_reflects, provider_tool_credential_bytes_rule,
     provider_tool_response_chunk, provider_tool_response_head, provider_tool_response_json, provider_tool_setup,
     provider_tool_single_header, provider_tool_target, ProviderToolBodyRefusal,
 };
@@ -153,6 +154,52 @@ pub fn check_provider_tool_response_json(bytes: &[u8]) {
     let to_decode = provider_tool_response_json(&invalid_json);
     assert(no_body is None);
     assert(to_decode matches Some(body) && body@ == seq![b'!']);
+}
+
+
+
+pub fn every_response_header_name_and_value_is_examined() {
+    let safe: &[u8] = &[b'a', b'b'];
+    let reflected: &[u8] = &[b'x', b'm', b'y'];
+    let marker: &[u8] = &[b'm'];
+    let tail_name: &[(&[u8], &[u8])] = &[(safe, safe), (reflected, safe)];
+    let tail_value: &[(&[u8], &[u8])] = &[(safe, safe), (safe, reflected)];
+    let first_value: &[(&[u8], &[u8])] = &[(safe, reflected), (safe, safe)];
+    let clean: &[(&[u8], &[u8])] = &[(safe, safe), (safe, safe)];
+    let name = provider_response_headers_reflect(tail_name, marker);
+    let value = provider_response_headers_reflect(tail_value, marker);
+    let first = provider_response_headers_reflect(first_value, marker);
+    let absent = provider_response_headers_reflect(clean, marker);
+    let empty_credential = provider_response_headers_reflect(tail_name, &[]);
+    let empty_headers = provider_response_headers_reflect(&[], marker);
+    proof {
+        assert(marker@.len() == 1);
+        assert(reflected@.len() == 3);
+        assert(exists |i: int| 0 <= i && i + marker@.len() <= reflected@.len()
+            && #[trigger] reflected@.subrange(i, i + marker@.len() as int) == marker@) by {
+            assert(reflected@.subrange(1, 1 + marker@.len() as int) =~= marker@);
+        }
+        assert(provider_tool_credential_bytes_rule(reflected@, marker@, true));
+        assert(tail_name@[1] == (reflected, safe));
+        assert(tail_value@[1] == (safe, reflected));
+        assert(first_value@[0] == (safe, reflected));
+        assert(provider_header_reflects(tail_name@[1], marker@));
+        assert(provider_header_reflects(tail_value@[1], marker@));
+        assert(provider_header_reflects(first_value@[0], marker@));
+        assert forall |i: int| 0 <= i && i + marker@.len() <= safe@.len()
+            implies #[trigger] safe@.subrange(i, i + marker@.len() as int) != marker@ by {
+            assert(i == 0 || i == 1);
+            assert(safe@.subrange(i, i + 1)[0] == safe@[i]);
+            assert(safe@[i] != marker@[0]);
+        };
+        assert(provider_tool_credential_bytes_rule(safe@, marker@, false));
+        assert forall |i: int| 0 <= i < clean@.len()
+            implies !provider_header_reflects(#[trigger] clean@[i], marker@) by {
+            assert(i == 0 || i == 1);
+            assert(clean@[i] == (safe, safe));
+        };
+    }
+    assert(name && value && first && !absent && !empty_credential && !empty_headers); // checks provider_response_headers_reflect_rule with provider_tool_policy_client::every_response_header_name_and_value_is_examined in provider_tool_headers::every_response_header_name_and_value_is_examined
 }
 
 }

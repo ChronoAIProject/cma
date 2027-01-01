@@ -1,0 +1,7 @@
+--- a/src/provider_tool_policy.rs
++++ b/src/provider_tool_policy.rs
+@@ -269,3 +269,3 @@
+     ))]
+-    while index < headers.len() {
++    while index < headers.len() && index == 0 {
+         let (name, value) = headers[index];

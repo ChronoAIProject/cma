@@ -1330,6 +1330,7 @@ items = [
     "provider_tool_policy::provider_tool_body",
     "provider_tool_policy::provider_tool_capability",
     "provider_tool_policy::provider_tool_credential_bytes",
+    "provider_tool_policy::provider_response_headers_reflect",
     "provider_tool_policy::provider_tool_decoded_credential",
     "provider_tool_policy::provider_tool_json_media",
     "provider_tool_policy::provider_tool_response_chunk",

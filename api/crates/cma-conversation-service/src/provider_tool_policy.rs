@@ -256,3 +256,29 @@ pub fn provider_tool_response_json(bytes: &[u8]) -> Option<&[u8]> {
         Some(bytes)
     }
 }
+
+// Rule — Refuse a response if the nonempty credential occurs in any original header name or value.
+#[cfg_attr(verus_keep_ghost, verus_spec(found => ensures provider_response_headers_reflect_rule(headers@, credential@, found)))]
+pub fn provider_response_headers_reflect(headers: &[(&[u8], &[u8])], credential: &[u8]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= headers.len(),
+            forall |i: int| 0 <= i < index ==>
+                !provider_header_reflects(#[trigger] headers@[i], credential@),
+        decreases headers.len() - index,
+    ))]
+    while index < headers.len() {
+        let (name, value) = headers[index];
+        if provider_tool_credential_bytes(name, credential)
+            || provider_tool_credential_bytes(value, credential)
+        {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(provider_header_reflects(headers@[index as int], credential@));
+            }
+            return true;
+        }
+        index += 1;
+    }
+    false
+}

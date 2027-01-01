@@ -118,4 +118,14 @@ pub open spec fn provider_tool_response_json_rule(bytes: &[u8], result: Option<&
     }
 }
 
+pub open spec fn provider_header_reflects(header: (&[u8], &[u8]), credential: Seq<u8>) -> bool {
+    provider_tool_credential_bytes_rule(header.0@, credential, true)
+        || provider_tool_credential_bytes_rule(header.1@, credential, true)
+}
+
+pub open spec fn provider_response_headers_reflect_rule(headers: Seq<(&[u8], &[u8])>, credential: Seq<u8>, found: bool) -> bool {
+    found <==> exists |i: int| 0 <= i < headers.len()
+        && provider_header_reflects(#[trigger] headers[i], credential)
+}
+
 }

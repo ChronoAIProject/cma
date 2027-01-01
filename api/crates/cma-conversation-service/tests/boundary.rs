@@ -3284,3 +3284,6 @@ mod environment_rules;
 
 #[path = "boundary/file_rename_rules.rs"]
 mod file_rename_rules;
+
+#[path = "boundary/provider_tool_headers.rs"]
+mod provider_tool_headers;

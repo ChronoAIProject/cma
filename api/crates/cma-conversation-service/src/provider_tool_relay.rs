@@ -3,7 +3,8 @@ use crate::handoff_recovery::recovery_response;
 #[cfg(test)]
 use crate::provider_tool_policy::RESPONSE_BYTES;
 use crate::provider_tool_policy::{
-    provider_tool_body, provider_tool_capability, provider_tool_credential_bytes,
+    provider_response_headers_reflect, provider_tool_body, provider_tool_capability,
+    provider_tool_credential_bytes,
     provider_tool_decoded_credential, provider_tool_json_media, provider_tool_response_chunk,
     provider_tool_response_head, provider_tool_response_json, provider_tool_setup,
     provider_tool_single_header, provider_tool_target, ProviderToolBodyRefusal,
@@ -195,10 +196,13 @@ async fn forward(
             .headers()
             .get(header::CONTENT_ENCODING)
             .map(HeaderValue::as_bytes),
-    ) || remote.headers().iter().any(|(name, value)| {
-        provider_tool_credential_bytes(name.as_str().as_bytes(), credential.as_bytes())
-            || provider_tool_credential_bytes(value.as_bytes(), credential.as_bytes())
-    }) {
+    ) {
+        return refused();
+    }
+    let headers: Vec<_> = remote.headers().iter()
+        .map(|(name, value)| (name.as_str().as_bytes(), value.as_bytes()))
+        .collect();
+    if provider_response_headers_reflect(&headers, credential.as_bytes()) {
         return refused();
     }
     let mut bytes = Vec::new();

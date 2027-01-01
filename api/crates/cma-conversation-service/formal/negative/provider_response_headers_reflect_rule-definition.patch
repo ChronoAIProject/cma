@@ -1,0 +1,7 @@
+--- a/src/provider_tool_policy_spec.rs
++++ b/src/provider_tool_policy_spec.rs
+@@ -126,3 +126,3 @@
+ pub open spec fn provider_response_headers_reflect_rule(headers: Seq<(&[u8], &[u8])>, credential: Seq<u8>, found: bool) -> bool {
+-    found <==> exists |i: int| 0 <= i < headers.len()
++    found ==> exists |i: int| 0 <= i < headers.len()
+         && provider_header_reflects(#[trigger] headers[i], credential)
