@@ -600,7 +600,7 @@ async fn exercise<S: FixtureStore>(
 async fn waiting_message_retries_when_retained_connection_hold_ends() {
     use super::super::connection_contention_tests::with_heartbeat;
     use super::super::first_message_contention_tests::scoped_startup::Fixture;
-    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
     use crate::sandbox::agent_scheduler::AgentScheduler;
     use crate::sandbox::live_agents::OnDemandAttachments;
     use futures_util::FutureExt as _;
