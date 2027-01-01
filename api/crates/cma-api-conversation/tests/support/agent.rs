@@ -3,7 +3,10 @@ use std::sync::Arc;
 
 use axum::{body::Body, http::Request, Router};
 use cma_api_conversation::{agent_v2, agui, responses};
-use cma_api_rest::{agent_page::AgentPageOrigin, AgentConversationState, AuthenticatedSubject};
+use cma_api_rest::{
+    agent_page::AgentPageOrigin, conversation::test_support::AgentOperationService,
+    AgentConversationState, AuthenticatedSubject,
+};
 use layer2_core::{
     ids::{AgentCommandId, AgentResponseId},
     profiles::{
@@ -26,7 +29,7 @@ use layer2_core::{
             BindingStore, BindingWork, ProviderBinding,
         },
         store::{InMemorySandboxStore, SandboxMutationGuard, SandboxStore, WorkspaceStore},
-        AgentContextService, AgentOperationService, AgentReadService, AgentRuntimeConnection,
+        AgentContextService, AgentReadService, AgentRuntimeConnection,
         AgentRuntimeError, AgentRuntimeRegistry, AgentRuntimeTarget, AgentService, AgentStatus,
         FixedSandboxCredentialPrerequisite, Sandbox, SandboxPolicy, SandboxResourceReadError,
         SandboxResourceReader, SandboxResourceReading, SandboxService, WorkspaceService,
