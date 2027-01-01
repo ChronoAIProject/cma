@@ -1,6 +1,4 @@
 use super::*;
-use diagnostics::observe;
-pub use diagnostics::ExternalContextObservation;
 
 #[path = "external_event_read_diagnostics.rs"]
 mod diagnostics;
