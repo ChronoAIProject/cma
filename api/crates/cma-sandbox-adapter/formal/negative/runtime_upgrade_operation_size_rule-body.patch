@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_upgrade_policy.rs
++++ b/src/agent_sandbox/pool/runtime_upgrade_policy.rs
+@@ -78,3 +78,3 @@
+ pub fn runtime_upgrade_operation_fits(value: &[u8]) -> bool {
+-    !value.is_empty() && value.len() <= 128
++    value.len() <= 128
+ }

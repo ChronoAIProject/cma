@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_upgrade_policy_spec.rs
++++ b/src/agent_sandbox/pool/runtime_upgrade_policy_spec.rs
+@@ -17,3 +17,3 @@
+         && (observed.1 > retained.1
+-            || observed.1 == retained.1 && runtime_upgrade_text(observed.3, retained.3))
++            || observed.1 == retained.1)
+ }

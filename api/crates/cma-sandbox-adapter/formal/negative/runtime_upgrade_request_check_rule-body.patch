@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_upgrade_policy.rs
++++ b/src/agent_sandbox/pool/runtime_upgrade_policy.rs
+@@ -46,3 +46,3 @@
+             let expected = if recovery { "true" } else { "false" };
+-            contract == "3" && matches!(journal, Some(value) if value == expected)
++            contract == "3"
+         }

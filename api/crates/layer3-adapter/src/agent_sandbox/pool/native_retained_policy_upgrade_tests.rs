@@ -145,6 +145,55 @@ async fn retained_upgrade_verifies_all_historical_journal_policies_and_replays()
     }
 }
 
+#[tokio::test]
+async fn historical_stopped_render_requires_both_original_digests() {
+    let fixture = historical_fixture().await;
+    let home = &fixture.home;
+    let origin = home.receipt.native_authority.as_deref().unwrap();
+    let pools = &fixture.fixture.client;
+    let request = historical_request(fixture.previous.clone(), None);
+    let mut member = fixture.fixture.state.lock().unwrap().rows[MEMBER].clone();
+    let digest_key = "cma/native-runtime-request-sha256";
+    member["metadata"]["annotations"][digest_key] =
+        json!(provider_request_digest(&request).unwrap());
+    let member: kube::api::DynamicObject = serde_json::from_value(member).unwrap();
+    assert!(pools
+        .runtime_desired_for_stopped_member(origin, home, &request, "warm-member", &member)
+        .is_ok());
+
+    let mut wrong_request = request.clone();
+    wrong_request
+        .metadata
+        .insert("cma/spec-sha256".into(), "x".repeat(43));
+    let mut matching_wrong_member = member.clone();
+    matching_wrong_member
+        .metadata
+        .annotations
+        .as_mut()
+        .unwrap()
+        .insert(
+            digest_key.into(),
+            provider_request_digest(&wrong_request).unwrap(),
+        );
+    assert!(matches!(
+        pools.runtime_desired_for_stopped_member(origin, home, &wrong_request, "warm-member", &matching_wrong_member),
+        Err(crate::AdapterError::Rejected(message)) if message == "stopped Sandbox historical request changed"
+    ));
+
+    let mut wrong_member = member;
+    wrong_member
+        .metadata
+        .annotations
+        .as_mut()
+        .unwrap()
+        .remove(digest_key);
+    assert!(matches!(
+        pools.runtime_desired_for_stopped_member(origin, home, &request, "warm-member", &wrong_member),
+        Err(crate::AdapterError::Rejected(message)) if message == "stopped Sandbox historical request changed"
+    ));
+    fixture.no_writes();
+}
+
 async fn assert_lost_reply_replays(
     fixture: &Resume,
     previous: &ProviderSandboxRequest,

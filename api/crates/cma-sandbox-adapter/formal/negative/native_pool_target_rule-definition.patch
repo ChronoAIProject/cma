@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_status_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_status_policy_spec.rs
+@@ -4,3 +4,3 @@
+     match value {
+-        Some(value) if value <= 1_000 => result is Some && result.unwrap() as int == value as int,
++        Some(value) if value <= 1_001 => result is Some && result.unwrap() as int == value as int,
+         _ => result is None,

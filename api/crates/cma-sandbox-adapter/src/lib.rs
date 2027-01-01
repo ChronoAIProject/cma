@@ -169,3 +169,6 @@ pub use hosted::acp_settings_support as hosted_acp_settings_support;
 pub use hosted::acp_declaration as hosted_acp_declaration;
 pub use hosted::provider_identity as hosted_provider_identity;
 pub use hosted::provider_identity_policy as hosted_provider_identity_policy;
+
+pub use agent_sandbox::pool::runtime_upgrade_policy as native_runtime_upgrade_policy;
+pub use agent_sandbox::pool::{management_status, management_status_policy};

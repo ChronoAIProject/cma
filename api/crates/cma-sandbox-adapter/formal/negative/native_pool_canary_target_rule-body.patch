@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_status_policy.rs
++++ b/src/agent_sandbox/pool/management_status_policy.rs
+@@ -40,3 +40,3 @@
+ pub fn native_pool_canary_target_allowed(cold_canary: bool, replicas: u32) -> bool {
+-    !cold_canary || replicas == 0
++    true
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_upgrade_policy_spec.rs
++++ b/src/agent_sandbox/pool/runtime_upgrade_policy_spec.rs
+@@ -89,3 +89,3 @@
+ pub open spec fn runtime_upgrade_annotation_size_rule(value: &[u8], result: bool) -> bool {
+-    result <==> value@.len() <= 8192
++    result <==> value@.len() <= 8193
+ }

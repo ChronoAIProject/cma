@@ -1,12 +1,17 @@
 //! Bounded image-transition evidence on the original native Sandbox only.
 use super::{rejected, NativePoolHomeOrigin, Result};
 use crate::{provider::ProviderSandboxRequest, provider_request_digest, HomeVolumeAttachment};
+use cma_sandbox_adapter::native_runtime_upgrade_policy::{
+    retired_policy_candidate, runtime_upgrade_annotation_fits, runtime_upgrade_envelope_matches,
+    runtime_upgrade_lineage_matches, runtime_upgrade_operation_fits,
+    runtime_upgrade_readback_matches, runtime_upgrade_request_check,
+    stopped_historical_evidence_matches, stopped_historical_request_matches,
+    RuntimeUpgradeRequestCheck, RETAINED_CONTRACT_VERSION,
+};
 use kube::{api::DynamicObject, ResourceExt};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const UPGRADE_ANNOTATION: &str = "cma/native-runtime-upgrade";
-const HISTORICAL_POLICY_VERSION: u8 = 2;
-const RETAINED_CONTRACT_VERSION: u8 = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -63,6 +68,7 @@ impl RuntimeUpgradeProof {
         Ok(proof)
     }
 
+    // formal: blocked — Decode the bounded upgrade annotation and qualify the original member readback. | Kubernetes annotations, Serde and the retained origin and image codecs | Compare the original UID, generation and image, and require the exact request digest at the upgrade generation. | agent_sandbox::pool::native_home_tests::resume_read_tests::upgrade_tests::native_upgrade_readback_requires_the_exact_member_and_upgrade_generation
     pub(crate) fn from_member(
         member: &DynamicObject,
         origin: &NativePoolHomeOrigin,
@@ -70,7 +76,7 @@ impl RuntimeUpgradeProof {
         let Some(encoded) = member.annotations().get(UPGRADE_ANNOTATION) else {
             return Ok(None);
         };
-        if encoded.len() > 8192 {
+        if !runtime_upgrade_annotation_fits(encoded.as_bytes()) {
             return Err(rejected("native runtime upgrade proof exceeds its bound"));
         }
         let proof: Self = serde_json::from_str(encoded)
@@ -81,14 +87,24 @@ impl RuntimeUpgradeProof {
             .get("cma/runtime-generation")
             .and_then(|g| g.parse::<u64>().ok())
             .ok_or_else(|| rejected("native runtime upgrade generation is absent"))?;
-        if member.uid().as_deref() != Some(&origin.sandbox_uid)
-            || generation < proof.generation
-            || member.annotations().get("cma/image-sha256")
-                != Some(&crate::hosted::image_sha256(&proof.image))
-            || generation == proof.generation
-                && member.annotations().get(super::RUNTIME_REQUEST_ANNOTATION)
-                    != Some(&proof.request_sha256)
-        {
+        let annotations = member.annotations();
+        let image_digest = crate::hosted::image_sha256(&proof.image);
+        if !runtime_upgrade_readback_matches(
+            (
+                member.metadata.uid.as_deref(),
+                generation,
+                annotations.get("cma/image-sha256").map(String::as_str),
+                annotations
+                    .get(super::RUNTIME_REQUEST_ANNOTATION)
+                    .map(String::as_str),
+            ),
+            (
+                &origin.sandbox_uid,
+                proof.generation,
+                &image_digest,
+                &proof.request_sha256,
+            ),
+        ) {
             return Err(rejected(
                 "native runtime upgrade proof differs from current authority",
             ));
@@ -96,82 +112,89 @@ impl RuntimeUpgradeProof {
         Ok(Some(proof))
     }
 
+    // formal: blocked — Qualify both retained images before checking the original lineage. | Layer 3 image codec, provider origin digest and Runtime Wire text/digest validation | Keep the envelope refusal before the fallible origin digest and qualify each original digest, generation and prior image. | agent_sandbox::pool::native_home_tests::resume_read_tests::upgrade_tests::native_upgrade_readback_rejects_lineage_changes
     fn validate(&self, origin: &NativePoolHomeOrigin) -> Result<()> {
-        let digest = |s: &str| {
-            s.len() == 64
-                && s.bytes()
-                    .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
-        };
+        use cma_runtime_wire::provider_finality::{digest, identifier};
+
         crate::hosted::validate_runtime_image(&self.image)?;
         crate::hosted::validate_runtime_image(&self.previous_image)?;
-        if !matches!(
-            (self.version, &self.retained_policy),
-            (1, None)
-                | (
-                    HISTORICAL_POLICY_VERSION | RETAINED_CONTRACT_VERSION,
-                    Some(_)
-                )
-        ) || self.retained_policy.as_ref().is_some_and(|policy| {
-            policy.operation_id.is_empty()
-                || policy.operation_id.len() > 128
-                || policy.operation_id.trim() != policy.operation_id
-                || policy.operation_id.chars().any(char::is_control)
-                || policy.predecessor_resource_version.is_empty()
-        }) || !origin.claim.request.home.policy.is_native_vct()
-            || self.origin_sha256 != provider_request_digest(origin)?
-            || self.previous_generation < origin.claim.request.runtime_generation
-            || self.generation <= self.previous_generation
-            || !digest(&self.previous_request_sha256)
-            || !digest(&self.request_sha256)
-            || self
-                .previous_proof_sha256
-                .as_deref()
-                .is_some_and(|s| !digest(s))
-            || self.previous_proof_sha256.is_none()
-                && self.previous_image != origin.claim.request.pool.spec.image.uri
-        {
-            return Err(rejected(
-                "native runtime upgrade proof changed its original lineage",
-            ));
+        let refuse = || rejected("native runtime upgrade proof changed its original lineage");
+        let predecessor_version = self
+            .retained_policy
+            .as_ref()
+            .map(|policy| policy.predecessor_resource_version.as_str());
+        if !runtime_upgrade_envelope_matches(
+            self.version,
+            predecessor_version,
+            origin.claim.request.home.policy.is_native_vct(),
+        ) {
+            return Err(refuse());
+        }
+        if let Some(policy) = &self.retained_policy {
+            if !runtime_upgrade_operation_fits(policy.operation_id.as_bytes()) {
+                return Err(refuse());
+            }
+            if !identifier(&policy.operation_id) {
+                return Err(refuse());
+            }
+        }
+        let original_digest = provider_request_digest(origin)?;
+        if !runtime_upgrade_lineage_matches(
+            (&self.origin_sha256, &original_digest),
+            (
+                origin.claim.request.runtime_generation,
+                self.previous_generation,
+                self.generation,
+            ),
+            (
+                digest(&self.previous_request_sha256),
+                digest(&self.request_sha256),
+            ),
+            (
+                self.previous_proof_sha256.as_deref().map(digest),
+                &self.previous_image,
+                &origin.claim.request.pool.spec.image.uri,
+            ),
+        ) {
+            return Err(refuse());
         }
         Ok(())
     }
 
+    // formal: blocked — Qualify the actual provider request against the retained upgrade. | Layer 3 request identity and provider digest | Route the original image, generation, contract and journal setting through the upgrade rule. Compare the request digest only at the retained generation. | agent_sandbox::pool::native_home_tests::resume_read_tests::upgrade_tests::native_upgrade_request_rechecks_only_the_exact_generation_digest
     pub(crate) fn validate_request(&self, request: &ProviderSandboxRequest) -> Result<()> {
         let identity = crate::hosted::provider_request_identity(request)?;
-        let generation = identity.generation;
-        if request.image.uri != self.image
-            || generation < self.generation
-            || self.retained_policy.as_ref().is_some_and(|policy| {
-                let journal_setting = request
-                    .env
-                    .get(crate::hosted::JOURNAL_RECOVERY)
-                    .map(String::as_str);
-                match self.version {
-                    HISTORICAL_POLICY_VERSION => {
-                        identity.runtime_contract != "3"
-                            || journal_setting
-                                != Some(if policy.journal_recovery {
-                                    "true"
-                                } else {
-                                    "false"
-                                })
-                    }
-                    RETAINED_CONTRACT_VERSION => {
-                        identity.runtime_contract != crate::RUNTIME_CONTRACT_VERSION
-                            || journal_setting.is_some()
-                    }
-                    _ => true,
+        let observed = (
+            request.image.uri.as_str(),
+            identity.generation,
+            identity.runtime_contract.as_str(),
+            request
+                .env
+                .get(crate::hosted::JOURNAL_RECOVERY)
+                .map(String::as_str),
+        );
+        let retained = (
+            self.image.as_str(),
+            self.generation,
+            self.version,
+            self.retained_policy
+                .as_ref()
+                .map(|policy| policy.journal_recovery),
+        );
+        let check =
+            runtime_upgrade_request_check(observed, retained, crate::RUNTIME_CONTRACT_VERSION);
+        match check {
+            RuntimeUpgradeRequestCheck::Refuse => {}
+            RuntimeUpgradeRequestCheck::CompareOriginalRequest => {
+                if provider_request_digest(request)? == self.request_sha256 {
+                    return Ok(());
                 }
-            })
-            || generation == self.generation
-                && provider_request_digest(request)? != self.request_sha256
-        {
-            return Err(rejected(
-                "runtime request differs from its explicit image upgrade",
-            ));
+            }
+            RuntimeUpgradeRequestCheck::AcceptLaterGeneration => return Ok(()),
         }
-        Ok(())
+        Err(rejected(
+            "runtime request differs from its explicit image upgrade",
+        ))
     }
 
     pub(crate) fn retained_policy(&self) -> Option<&RetainedStartupPolicyProof> {
@@ -223,6 +246,7 @@ pub(crate) fn replace_image(spec: &mut serde_json::Value, image: &str) -> Result
 }
 
 impl super::AgentSandboxPools {
+    // formal: blocked — Render the original stopped member from its verified request. | Layer 3 request fingerprint, Home identity and Kubernetes template codecs | Preserve the current-contract route and the historical request, Home and image refusal order. | agent_sandbox::pool::native_home_tests::resume_read_tests::retained_policy_upgrade_tests::historical_stopped_render_requires_both_original_digests
     pub(crate) fn runtime_desired_for_stopped_member(
         &self,
         origin: &NativePoolHomeOrigin,
@@ -243,15 +267,33 @@ impl super::AgentSandboxPools {
         let digest = provider_request_digest(request)?;
         let mut unfingerprinted = request.clone();
         unfingerprinted.metadata.remove("cma/spec-sha256");
-        if identity.runtime_contract != "3"
-            || identity.sandbox_id != home.request.sandbox_id
-            || identity.generation < origin.claim.request.runtime_generation
-            || request.metadata.get("cma/home-identity") != Some(&home.identity()?)
-            || crate::hosted::provider_request_fingerprint(&unfingerprinted)?
-                != identity.spec_fingerprint
-            || member.annotations().get(super::RUNTIME_REQUEST_ANNOTATION) != Some(&digest)
-        {
-            return Err(rejected("stopped Sandbox historical request changed"));
+        let refuse = || rejected("stopped Sandbox historical request changed");
+        if !stopped_historical_request_matches(
+            (
+                &identity.runtime_contract,
+                &identity.sandbox_id,
+                identity.generation,
+            ),
+            (
+                &home.request.sandbox_id,
+                origin.claim.request.runtime_generation,
+            ),
+        ) {
+            return Err(refuse());
+        }
+        if request.metadata.get("cma/home-identity") != Some(&home.identity()?) {
+            return Err(refuse());
+        }
+        let fingerprint = crate::hosted::provider_request_fingerprint(&unfingerprinted)?;
+        let member_digest = member
+            .annotations()
+            .get(super::RUNTIME_REQUEST_ANNOTATION)
+            .map(String::as_str);
+        if !stopped_historical_evidence_matches(
+            (&fingerprint, member_digest),
+            (&identity.spec_fingerprint, &digest),
+        ) {
+            return Err(refuse());
         }
         let proof = RuntimeUpgradeProof::from_member(member, origin)?;
         let pool = &origin.claim.request.pool;
@@ -324,22 +366,26 @@ impl super::AgentSandboxPools {
     /// An upgraded, still-owned native member carries its complete immutable Pod
     /// policy in the original home authority. Template-managed networking remains
     /// an external dependency and must never use this retirement exemption.
+    // formal: blocked — Check the original provider objects before reusing retired policy. | Kubernetes member ownership and canonical spec comparison | Only eligible native Home networking reaches proof readback. Then require the original member and its spec. | agent_sandbox::pool::native_home_tests::resume_read_tests::upgrade_tests::retired_policy_tests::original_admissions_and_template_network_policy_cannot_use_retirement_exemption
     pub(crate) fn retained_upgrade_policy(
         &self,
         member: &DynamicObject,
         origin: &NativePoolHomeOrigin,
     ) -> Result<bool> {
-        if !origin.claim.request.home.policy.is_native_vct()
-            || (!self.static_network_policy_mode
-                && origin
-                    .claim
-                    .request
-                    .pool
-                    .pod_policy
-                    .template_network_policy
-                    .is_some())
-            || RuntimeUpgradeProof::from_member(member, origin)?.is_none()
-        {
+        if !retired_policy_candidate(
+            origin.claim.request.home.policy.is_native_vct(),
+            self.static_network_policy_mode,
+            origin
+                .claim
+                .request
+                .pool
+                .pod_policy
+                .template_network_policy
+                .is_some(),
+        ) {
+            return Ok(false);
+        }
+        if RuntimeUpgradeProof::from_member(member, origin)?.is_none() {
             return Ok(false);
         }
         self.member_owned(member, &origin.claim)?;

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_upgrade_policy.rs
++++ b/src/agent_sandbox/pool/runtime_upgrade_policy.rs
+@@ -92,3 +92,3 @@
+         && first <= predecessor
+-        && predecessor < successor
++
+         && request_digests.0

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_upgrade_policy_spec.rs
++++ b/src/agent_sandbox/pool/runtime_upgrade_policy_spec.rs
+@@ -117,3 +117,3 @@
+ ) -> bool {
+-    result <==> native_home && !(template_network && !static_network)
++    result <==> !(template_network && !static_network)
+ }

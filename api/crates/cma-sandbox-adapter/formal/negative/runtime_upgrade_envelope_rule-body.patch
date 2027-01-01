@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_upgrade_policy.rs
++++ b/src/agent_sandbox/pool/runtime_upgrade_policy.rs
+@@ -70,3 +70,3 @@
+             (HISTORICAL_POLICY_VERSION | RETAINED_CONTRACT_VERSION, Some(predecessor)) => {
+-                !predecessor.is_empty()
++                true
+             }

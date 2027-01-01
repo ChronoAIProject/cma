@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_status_policy.rs
++++ b/src/agent_sandbox/pool/management_status_policy.rs
+@@ -11,3 +11,3 @@
+     match value {
+-        Some(value) if value <= 1_000 => Some(value as u32),
++        Some(value) if value < 1_000 => Some(value as u32),
+         _ => None,

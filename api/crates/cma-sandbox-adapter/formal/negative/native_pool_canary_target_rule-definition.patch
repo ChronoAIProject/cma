@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_status_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_status_policy_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn native_pool_canary_target_rule(cold_canary: bool, replicas: u32, result: bool) -> bool {
+-    !result <==> cold_canary && replicas != 0
++    !result <==> replicas != 0
+ }

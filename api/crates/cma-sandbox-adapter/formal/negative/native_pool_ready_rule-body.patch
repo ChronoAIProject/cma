@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_status_policy.rs
++++ b/src/agent_sandbox/pool/management_status_policy.rs
+@@ -24,3 +24,3 @@
+         (generation, observed_generation),
+-        (Some(generation), Some(observed)) if generation > 0 && generation == observed
++        (Some(generation), Some(observed)) if generation > 0
+     );

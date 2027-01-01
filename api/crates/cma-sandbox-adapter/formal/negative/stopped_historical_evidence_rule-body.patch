@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/pool/runtime_upgrade_policy.rs
++++ b/src/agent_sandbox/pool/runtime_upgrade_policy.rs
+@@ -123,4 +123,3 @@
+     let (expected_fingerprint, expected_digest) = retained;
+-    fingerprint == expected_fingerprint
+-        && matches!(member_digest, Some(value) if value == expected_digest)
++    matches!(member_digest, Some(value) if value == expected_digest)
+ }

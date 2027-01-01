@@ -1,6 +1,10 @@
 //! Discover and resize original pools without replacing their admission policy.
 use std::collections::BTreeSet;
 
+use cma_sandbox_adapter::{
+    management_status::{native_pool_ready, native_pool_target},
+    management_status_policy::native_pool_canary_target_allowed,
+};
 use futures_util::{stream, StreamExt};
 use kube::{
     api::{DynamicObject, ListParams, Patch, PatchParams},
@@ -413,42 +417,29 @@ pub(super) fn binding(
     })
 }
 
+// formal: blocked — Keep the original refusal for an invalid target. | Kubernetes replica field decoding in Adapter | Map an absent target to the existing rejected error. | agent_sandbox::pool::management_tests::snapshot_keeps_readiness_and_target_error_order
 pub(super) fn target(pool: &DynamicObject) -> Result<u32> {
-    pool.data["spec"]["replicas"]
-        .as_u64()
-        .filter(|v| *v <= 1000)
-        .map(|v| v as u32)
+    native_pool_target(pool)
         .ok_or_else(|| rejected("native warm pool has an invalid replica target"))
 }
 
+// formal: blocked — Return the original observed generation and replica counts. | Kubernetes status and replica field decoding in Adapter | Preserve the readiness refusal before the target refusal. | agent_sandbox::pool::management_tests::snapshot_keeps_readiness_and_target_error_order
 pub(super) fn status(binding: NativePoolBinding, pool: &DynamicObject) -> Result<NativePoolStatus> {
-    let observed = pool
-        .metadata
-        .generation
-        .is_some_and(|g| g > 0 && pool.data["status"]["observedGeneration"].as_i64() == Some(g));
-    let ready = if observed {
-        match pool.data["status"].get("readyReplicas") {
-            None => 0,
-            Some(value) => value
-                .as_u64()
-                .filter(|v| *v <= 10_000)
-                .ok_or_else(|| unavailable("native pool readiness is invalid"))?,
-        }
-    } else {
-        0
-    };
+    let (observed, ready) = native_pool_ready(pool);
+    let ready_replicas = ready.ok_or_else(|| unavailable("native pool readiness is invalid"))?;
     Ok(NativePoolStatus {
         binding,
         desired_replicas: target(pool)?,
-        ready_replicas: ready as u32,
+        ready_replicas,
         observed,
     })
 }
 
+// formal: blocked — Preserve the zero target of an original canary. | Adapter native_pool_canary_target_allowed and the Layer 3 typed error | Pass the actual canary flag and target replicas to the proved rule and keep the original refusal. | agent_sandbox::pool::native_home_tests::image_selection_tests::canary_uses_zero_target_distinct_from_the_same_released_image
 pub(super) fn require_canary_target(spec: &NativePoolSpec, replicas: u32) -> Result<()> {
-    if spec.cold_canary && replicas != 0 {
-        Err(rejected("runtime canary pools have a zero spare target"))
-    } else {
+    if native_pool_canary_target_allowed(spec.cold_canary, replicas) {
         Ok(())
+    } else {
+        Err(rejected("runtime canary pools have a zero spare target"))
     }
 }

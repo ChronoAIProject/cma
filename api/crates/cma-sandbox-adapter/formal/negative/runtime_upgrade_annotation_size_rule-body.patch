@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_upgrade_policy.rs
++++ b/src/agent_sandbox/pool/runtime_upgrade_policy.rs
+@@ -103,3 +103,3 @@
+ pub fn runtime_upgrade_annotation_fits(value: &[u8]) -> bool {
+-    value.len() <= 8192
++    value.len() < 8192
+ }

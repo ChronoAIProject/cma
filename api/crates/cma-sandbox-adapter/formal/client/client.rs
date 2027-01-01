@@ -571,3 +571,6 @@ mod hosted_acp_settings_support;
 mod hosted_acp_declaration;
 mod provider_model;
 mod provider_identity;
+
+mod native_runtime_upgrade;
+mod pool_management_status;

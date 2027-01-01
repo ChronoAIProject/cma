@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_upgrade_policy_spec.rs
++++ b/src/agent_sandbox/pool/runtime_upgrade_policy_spec.rs
+@@ -69,3 +69,3 @@
+ pub open spec fn runtime_upgrade_operation_size_rule(value: &[u8], result: bool) -> bool {
+-    result <==> 0 < value@.len() <= 128
++    result <==> 0 < value@.len() <= 127
+ }

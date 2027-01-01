@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_upgrade_policy.rs
++++ b/src/agent_sandbox/pool/runtime_upgrade_policy.rs
+@@ -113,3 +113,3 @@
+     let (original_sandbox, initial_generation) = retained;
+-    contract == "3" && sandbox == original_sandbox && generation >= initial_generation
++    contract == "3" && generation >= initial_generation
+ }

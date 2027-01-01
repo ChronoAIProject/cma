@@ -620,3 +620,172 @@ async fn native_upgrade_requires_suspension_and_complete_pod_inventory() {
 
 #[path = "native_retired_policy_tests.rs"]
 mod retired_policy_tests;
+
+#[tokio::test]
+async fn native_upgrade_readback_requires_the_exact_member_and_upgrade_generation() {
+    use crate::agent_sandbox::pool::runtime_upgrade::RuntimeUpgradeProof;
+
+    let fixture = Resume::new().await;
+    let origin = fixture.home.receipt.native_authority.as_deref().unwrap();
+    let next = target(&fixture.home, 2, &image('b'));
+    upgrade(&fixture, &fixture.previous, &next).await.unwrap();
+    let original = fixture.fixture.state.lock().unwrap().rows[MEMBER].clone();
+
+    let read = |row| {
+        let member = serde_json::from_value(row).unwrap();
+        RuntimeUpgradeProof::from_member(&member, origin)
+    };
+    assert!(read(original.clone()).unwrap().is_some());
+
+    let mut changed_request = original.clone();
+    changed_request["metadata"]["annotations"]
+        [crate::agent_sandbox::pool::RUNTIME_REQUEST_ANNOTATION] = json!("changed-request");
+    assert!(matches!(
+        read(changed_request.clone()),
+        Err(crate::AdapterError::Rejected(message))
+            if message == "native runtime upgrade proof differs from current authority"
+    ));
+
+    changed_request["metadata"]["annotations"]["cma/runtime-generation"] = json!("3");
+    assert!(read(changed_request.clone()).unwrap().is_some());
+    for field in ["cma/image-sha256", "cma/runtime-generation", "uid"] {
+        let mut changed = changed_request.clone();
+        if field == "uid" {
+            changed["metadata"]["uid"] = json!("replacement");
+        } else {
+            let value = if field == "cma/runtime-generation" {
+                "1"
+            } else {
+                "replacement"
+            };
+            changed["metadata"]["annotations"][field] = json!(value);
+        }
+        assert!(
+            matches!(
+                read(changed),
+                Err(crate::AdapterError::Rejected(message))
+                    if message == "native runtime upgrade proof differs from current authority"
+            ),
+            "{field}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn native_upgrade_request_rechecks_only_the_exact_generation_digest() {
+    use crate::agent_sandbox::pool::runtime_upgrade::RuntimeUpgradeProof;
+
+    let fixture = Resume::new().await;
+    let origin = fixture.home.receipt.native_authority.as_deref().unwrap();
+    let next = target(&fixture.home, 2, &image('b'));
+    upgrade(&fixture, &fixture.previous, &next).await.unwrap();
+    let member =
+        serde_json::from_value(fixture.fixture.state.lock().unwrap().rows[MEMBER].clone()).unwrap();
+    let proof = RuntimeUpgradeProof::from_member(&member, origin)
+        .unwrap()
+        .unwrap();
+    proof.validate_request(&next).unwrap();
+
+    let mut changed = next.clone();
+    changed
+        .env
+        .insert("ADDED_TEST_FIXTURE_VALUE".into(), "changed".into());
+    resign(&mut changed);
+    assert!(matches!(
+        proof.validate_request(&changed),
+        Err(crate::AdapterError::Rejected(message))
+            if message == "runtime request differs from its explicit image upgrade"
+    ));
+    proof
+        .validate_request(&target(&fixture.home, 3, &image('b')))
+        .unwrap();
+    for (generation, image) in [(1, image('b')), (3, image('c'))] {
+        assert!(matches!(
+            proof.validate_request(&target(&fixture.home, generation, &image)),
+            Err(crate::AdapterError::Rejected(message))
+                if message == "runtime request differs from its explicit image upgrade"
+        ));
+    }
+}
+
+#[tokio::test]
+async fn native_upgrade_readback_rejects_lineage_changes() {
+    use crate::agent_sandbox::pool::runtime_upgrade::RuntimeUpgradeProof;
+
+    let fixture = Resume::new().await;
+    let origin = fixture.home.receipt.native_authority.as_deref().unwrap();
+    let next = target(&fixture.home, 2, &image('b'));
+    upgrade(&fixture, &fixture.previous, &next).await.unwrap();
+    let member = fixture.fixture.state.lock().unwrap().rows[MEMBER].clone();
+    let original: serde_json::Value = serde_json::from_str(
+        member["metadata"]["annotations"][UPGRADE_ANNOTATION]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let retained_policy = |operation_id: &str, predecessor: &str| {
+        json!({
+            "operation_id": operation_id,
+            "predecessor_resource_version": predecessor,
+            "journal_recovery": true,
+        })
+    };
+
+    for (key, value) in [
+        ("previous_generation", json!(0)),
+        ("generation", json!(1)),
+        ("previous_image", json!(image('c'))),
+        ("previous_request_sha256", json!("A".repeat(64))),
+        ("request_sha256", json!("x".repeat(64))),
+        ("previous_proof_sha256", json!("a".repeat(63))),
+        ("version", json!(2)),
+        ("retained_policy", retained_policy("operation", "123")),
+    ] {
+        let mut changed = original.clone();
+        changed[key] = value;
+        let mut readback = member.clone();
+        readback["metadata"]["annotations"][UPGRADE_ANNOTATION] = json!(changed.to_string());
+        let observed = serde_json::from_value(readback).unwrap();
+        assert!(
+            matches!(
+                RuntimeUpgradeProof::from_member(&observed, origin),
+                Err(crate::AdapterError::Rejected(message))
+                    if message == "native runtime upgrade proof changed its original lineage"
+            ),
+            "{key}"
+        );
+    }
+
+    for (operation_id, predecessor) in [
+        ("", "123"),
+        (" operation", "123"),
+        ("operation\tvalue", "123"),
+        (&"é".repeat(65), "123"),
+        ("operation", ""),
+    ] {
+        let mut changed = original.clone();
+        changed["version"] = json!(2);
+        changed["retained_policy"] = retained_policy(operation_id, predecessor);
+        let mut readback = member.clone();
+        readback["metadata"]["annotations"][UPGRADE_ANNOTATION] = json!(changed.to_string());
+        let observed = serde_json::from_value(readback).unwrap();
+        assert!(
+            matches!(
+                RuntimeUpgradeProof::from_member(&observed, origin),
+                Err(crate::AdapterError::Rejected(message))
+                    if message == "native runtime upgrade proof changed its original lineage"
+            ),
+            "{operation_id:?} / {predecessor:?}"
+        );
+    }
+
+    let mut valid = original;
+    valid["version"] = json!(2);
+    valid["retained_policy"] = retained_policy(&"é".repeat(64), "123");
+    let mut readback = member;
+    readback["metadata"]["annotations"][UPGRADE_ANNOTATION] = json!(valid.to_string());
+    let observed = serde_json::from_value(readback).unwrap();
+    assert!(RuntimeUpgradeProof::from_member(&observed, origin)
+        .unwrap()
+        .is_some());
+}

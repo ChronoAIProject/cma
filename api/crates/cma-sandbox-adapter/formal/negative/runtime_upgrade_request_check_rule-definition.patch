@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_upgrade_policy_spec.rs
++++ b/src/agent_sandbox/pool/runtime_upgrade_policy_spec.rs
+@@ -35,3 +35,3 @@
+             },
+-            3 => contract@ == current_contract@ && journal is None,
++            3 => contract@ == current_contract@ ,
+             _ => false,

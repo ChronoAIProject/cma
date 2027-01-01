@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_status_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_status_policy_spec.rs
+@@ -23,3 +23,3 @@
+             match value.unwrap() {
+-                Some(count) if count <= 10_000 =>
++                Some(count) if count <= 10_001 =>
+                     result.1 is Some && result.1.unwrap() as int == count as int,

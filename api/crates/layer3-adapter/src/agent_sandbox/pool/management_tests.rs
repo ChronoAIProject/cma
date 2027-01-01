@@ -13,6 +13,41 @@ fn ready(fixture: &Fixture, binding: &NativePoolBinding, count: u32) {
 }
 
 #[tokio::test]
+async fn snapshot_keeps_readiness_and_target_error_order() {
+    let fixture = Fixture::new().await;
+    let pool = fixture.client.configure(&spec(), 2).await.unwrap();
+    let mut row = fixture.row("sandboxwarmpools", &pool.binding.name);
+    row["metadata"]["generation"] = json!(7);
+    row["spec"]["replicas"] = json!(1001);
+    row["status"] = json!({"observedGeneration": 7, "readyReplicas": null});
+    let snapshot = |row| {
+        let object = serde_json::from_value(row).unwrap();
+        super::management::status(pool.binding.clone(), &object)
+    };
+    assert!(
+        matches!(snapshot(row.clone()), Err(crate::AdapterError::Unavailable(message))
+        if message == "native pool readiness is invalid")
+    );
+    row["status"]["observedGeneration"] = json!(6);
+    assert!(
+        matches!(snapshot(row.clone()), Err(crate::AdapterError::Rejected(message))
+        if message == "native warm pool has an invalid replica target")
+    );
+    row["spec"]["replicas"] = json!(1000);
+    let stale = snapshot(row.clone()).unwrap();
+    assert_eq!(
+        (stale.observed, stale.desired_replicas, stale.ready_replicas),
+        (false, 1000, 0)
+    );
+    row["status"] = json!({"observedGeneration": 7, "readyReplicas": 10_000});
+    let fresh = snapshot(row).unwrap();
+    assert_eq!(
+        (fresh.observed, fresh.desired_replicas, fresh.ready_replicas),
+        (true, 1000, 10_000)
+    );
+}
+
+#[tokio::test]
 async fn planned_creation_keeps_pod_policy_after_lost_ack_and_rejects_other_scope() {
     let fixture = Fixture::new().await;
     let plan = fixture.client.plan(&spec()).unwrap();

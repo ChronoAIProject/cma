@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_upgrade_policy.rs
++++ b/src/agent_sandbox/pool/runtime_upgrade_policy.rs
+@@ -22,3 +22,3 @@
+         && generation >= minimum_generation
+-        && matches!(image, Some(value) if value == image_digest)
++
+         && (generation != minimum_generation

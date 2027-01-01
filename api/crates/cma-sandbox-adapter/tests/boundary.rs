@@ -991,3 +991,8 @@ mod provider_model;
 
 #[path = "boundary/provider_identity.rs"]
 mod provider_identity;
+
+#[path = "boundary/native_runtime_upgrade.rs"]
+mod native_runtime_upgrade;
+#[path = "boundary/pool_management_status.rs"]
+mod pool_management_status;

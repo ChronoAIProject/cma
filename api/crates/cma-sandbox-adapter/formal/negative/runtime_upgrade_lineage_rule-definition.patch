@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_upgrade_policy_spec.rs
++++ b/src/agent_sandbox/pool/runtime_upgrade_policy_spec.rs
+@@ -83,3 +83,3 @@
+         && match previous.0 {
+-            None => previous.1@ == previous.2@,
++            None => true,
+             Some(valid) => valid,
