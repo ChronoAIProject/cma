@@ -3,6 +3,5 @@
 @@ -224,3 +224,3 @@
  pub fn cold_home_progress_timestamp(previous_order: Ordering) -> bool {
 -    !matches!(previous_order, Ordering::Greater)
--}
 +    matches!(previous_order, Ordering::Greater)
-+}
+ }
