@@ -1,0 +1,5 @@
+--- a/src/report_trace_rules/stages.rs
++++ b/src/report_trace_rules/stages.rs
+@@ -22,1 +22,1 @@
+-            Self::Allocation => "allocation",
++            Self::Allocation => "measured",

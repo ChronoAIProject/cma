@@ -1,0 +1,5 @@
+--- a/src/report_trace_rules/arithmetic.rs
++++ b/src/report_trace_rules/arithmetic.rs
+@@ -13,1 +13,1 @@
+-    before.checked_add(increment)
++    Some(before)

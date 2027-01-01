@@ -1,0 +1,5 @@
+--- a/src/report_trace_rules/stages.rs
++++ b/src/report_trace_rules/stages.rs
+@@ -34,1 +34,1 @@
+-            Self::Allocation => 1,
++            Self::Allocation => 2,

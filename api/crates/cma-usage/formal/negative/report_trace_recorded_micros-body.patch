@@ -1,0 +1,5 @@
+--- a/src/report_trace_rules/arithmetic.rs
++++ b/src/report_trace_rules/arithmetic.rs
+@@ -8,1 +8,1 @@
+-    (measured % (u64::MAX as u128 + 1)) as u64
++    (measured % 9_223_372_036_854_775_808u128) as u64

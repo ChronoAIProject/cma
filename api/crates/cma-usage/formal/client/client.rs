@@ -991,3 +991,4 @@ mod allocation_bucket_schema_client;
 mod allocation_bucket_lease_client;
 mod allocation_bucket_worker_client;
 mod allocation_maintenance_client;
+mod report_trace_client;

@@ -20,6 +20,7 @@ pub mod allocation_bucket_schema_plan;
 pub mod allocation_bucket_lease_rules;
 pub mod allocation_bucket_worker_rules;
 pub mod allocation_maintenance_rules;
+pub mod report_trace_rules;
 #[allow(dead_code, reason = "used by reporting storage")]
 mod allocation_bucket_publication;
 #[allow(dead_code, reason = "used by reporting storage")]
@@ -237,6 +238,8 @@ pub use store::allocation_bucket_publication_store;
 pub use store::allocation_bucket_worker_store;
 #[cfg(feature = "reporting")]
 pub mod allocation_maintenance;
+#[cfg(feature = "reporting")]
+pub mod report_trace;
 #[cfg(feature = "reporting")]
 pub mod metric_bindings;
 #[cfg(feature = "reporting")]

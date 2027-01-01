@@ -1,0 +1,5 @@
+--- a/src/report_trace_rules/stages.rs
++++ b/src/report_trace_rules/stages.rs
+@@ -47,1 +47,1 @@
+-        None => "none",
++        None => "failed",

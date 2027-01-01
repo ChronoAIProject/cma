@@ -1,0 +1,4 @@
+--- a/src/report_trace_rules/arithmetic_spec.rs
++++ b/src/report_trace_rules/arithmetic_spec.rs
+@@ -10,1 +9,0 @@
+-    &&& result matches Some(value) ==> value == sum

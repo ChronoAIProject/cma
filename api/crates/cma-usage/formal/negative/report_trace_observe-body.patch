@@ -1,0 +1,5 @@
+--- a/src/report_trace_rules/stages.rs
++++ b/src/report_trace_rules/stages.rs
+@@ -92,1 +92,1 @@
+-            self.failed_stage = Some(stage);
++            self.failed_stage = Some(Stage::Authority);

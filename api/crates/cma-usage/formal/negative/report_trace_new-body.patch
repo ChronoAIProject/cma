@@ -1,0 +1,5 @@
+--- a/src/report_trace_rules/stages.rs
++++ b/src/report_trace_rules/stages.rs
+@@ -82,1 +82,1 @@
+-        outcome: Outcome::Cancelled,
++        outcome: Outcome::Failed,

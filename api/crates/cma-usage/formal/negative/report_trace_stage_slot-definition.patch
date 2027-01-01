@@ -1,0 +1,8 @@
+--- a/src/report_trace_rules/stages_spec.rs
++++ b/src/report_trace_rules/stages_spec.rs
+@@ -17,1 +17,1 @@
+-    &&& result < 6
++    &&& result < 7
+@@ -19,1 +19,1 @@
+-    &&& (stage is Allocation) <==> result == 1
++    &&& (stage is Allocation) <==> (result == 1 || result == 6)

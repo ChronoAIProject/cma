@@ -1,0 +1,4 @@
+--- a/src/report_trace_rules/arithmetic_spec.rs
++++ b/src/report_trace_rules/arithmetic_spec.rs
+@@ -17,1 +16,0 @@
+-    &&& other_us == if total >= stage_total { total as int - stage_total } else { 0 }

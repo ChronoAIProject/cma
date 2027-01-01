@@ -1,0 +1,5 @@
+--- a/src/report_trace_rules/stages_spec.rs
++++ b/src/report_trace_rules/stages_spec.rs
+@@ -40,1 +40,1 @@
+-    &&& !accepted ==> after.failed_stage == Some(stage) && after.outcome is Failed
++    &&& !accepted ==> after.failed_stage is Some && after.outcome is Failed

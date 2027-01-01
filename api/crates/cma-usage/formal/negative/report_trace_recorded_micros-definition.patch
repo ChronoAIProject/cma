@@ -1,0 +1,5 @@
+--- a/src/report_trace_rules/arithmetic_spec.rs
++++ b/src/report_trace_rules/arithmetic_spec.rs
+@@ -4,1 +4,1 @@
+-    recorded as int == measured as int % 18_446_744_073_709_551_616
++    recorded as int <= measured as int

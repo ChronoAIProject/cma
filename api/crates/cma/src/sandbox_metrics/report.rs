@@ -1,5 +1,5 @@
 use super::projection::{add_summary, Accumulator};
-use super::report_trace::{report_hash, ReportTrace, Stage};
+use cma_usage::report_trace::{report_hash, ReportTrace, Stage};
 use super::*;
 use crate::store::usage_reports::{chart_documents, now, track_report_pressure, ReportLease};
 use layer2_core::sandbox_metrics::*;

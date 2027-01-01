@@ -1,0 +1,5 @@
+--- a/src/report_trace_rules/stages.rs
++++ b/src/report_trace_rules/stages.rs
+@@ -64,1 +64,1 @@
+-            Self::Failed => "failed",
++            Self::Failed => "cancelled",

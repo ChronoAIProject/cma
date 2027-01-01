@@ -5674,3 +5674,43 @@ items = [
     "allocation_maintenance_rules::allocation_maintenance_schedule",
     "allocation_maintenance_rules::allocation_maintenance_warning",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Record report generation timing and outcomes without caller data."
+items = [
+    "report_trace",
+    "report_trace::ReportTrace",
+    "report_trace::ReportTrace::finish",
+    "report_trace::ReportTrace::new",
+    "report_trace::ReportTrace::stage",
+    "report_trace::Stage",
+    "report_trace::report_hash",
+    "report_trace_rules",
+    "report_trace_rules::arithmetic",
+    "report_trace_rules::arithmetic::elapsed_fields_for_log",
+    "report_trace_rules::arithmetic::recorded_micros",
+    "report_trace_rules::arithmetic::sample_total",
+    "report_trace_rules::stages",
+    "report_trace_rules::stages::Outcome",
+    "report_trace_rules::stages::Outcome::Cancelled",
+    "report_trace_rules::stages::Outcome::Complete",
+    "report_trace_rules::stages::Outcome::Failed",
+    "report_trace_rules::stages::Outcome::label",
+    "report_trace_rules::stages::Progress",
+    "report_trace_rules::stages::Progress::failed_stage",
+    "report_trace_rules::stages::Progress::finish",
+    "report_trace_rules::stages::Progress::observe",
+    "report_trace_rules::stages::Progress::outcome",
+    "report_trace_rules::stages::Stage",
+    "report_trace_rules::stages::Stage::Allocation",
+    "report_trace_rules::stages::Stage::Authority",
+    "report_trace_rules::stages::Stage::Inventory",
+    "report_trace_rules::stages::Stage::Measured",
+    "report_trace_rules::stages::Stage::Source",
+    "report_trace_rules::stages::Stage::Write",
+    "report_trace_rules::stages::Stage::label",
+    "report_trace_rules::stages::Stage::slot",
+    "report_trace_rules::stages::initial_progress",
+    "report_trace_rules::stages::observed_stage_label",
+]

@@ -1,0 +1,4 @@
+--- a/src/report_trace_rules/stages_spec.rs
++++ b/src/report_trace_rules/stages_spec.rs
+@@ -28,1 +27,0 @@
+-    &&& (outcome is Failed) <==> result@ == "failed"@
