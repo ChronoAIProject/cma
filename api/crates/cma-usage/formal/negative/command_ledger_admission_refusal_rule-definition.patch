@@ -1,0 +1,7 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -11,3 +11,3 @@
+         AdmissionRefusal::Paused => result is AdmissionPaused,
+-        AdmissionRefusal::Capacity(CapacityKind::ActiveSessions) => result is SessionCapacityUnavailable,
++        AdmissionRefusal::Capacity(CapacityKind::ActiveSessions) => true,
+         AdmissionRefusal::Capacity(_) => result is Unavailable,

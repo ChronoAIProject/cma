@@ -1,0 +1,7 @@
+--- a/src/command_claim_request.rs
++++ b/src/command_claim_request.rs
+@@ -50,3 +50,3 @@
+         )
+-        && matches!(duration, Some(seconds) if (1..=MAX_COMMAND_LEASE_SECONDS).contains(&seconds))
++        && matches!(duration, Some(seconds) if (1..=MAX_COMMAND_LEASE_SECONDS + 1).contains(&seconds))
+     {

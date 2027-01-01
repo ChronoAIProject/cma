@@ -1,0 +1,7 @@
+--- a/src/command_ledger_error.rs
++++ b/src/command_ledger_error.rs
+@@ -83,3 +83,3 @@
+             Self::ControlBusy => "response_control_busy",
+-            Self::KnownAborted => "agent_command_admission_conflict",
++            Self::KnownAborted => "response_control_busy",
+             Self::StaleClaim => "agent_command_claim_stale",
