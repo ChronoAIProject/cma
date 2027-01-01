@@ -6,7 +6,7 @@ use std::sync::Arc;
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn startup_migration_prepares_account_deletion_from_an_empty_database() {
-    use crate::store::migrations::startup_schema;
+    use crate::store::migrations::{fixture_ledger_user, startup_schema};
     use cma_service_migrations::{atomic_lifecycle, Release};
 
     let client = mongodb::Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
@@ -18,11 +18,21 @@ async fn startup_migration_prepares_account_deletion_from_an_empty_database() {
         let store = MongoAccountDeletionStore::from_database(&db);
         assert!(store.require_admission_schema().await.is_err());
 
-        let runner = atomic_lifecycle::runner(&db).await.unwrap();
-        runner
+        let operator_role =
+            cma_service_migrations::operator_role(db.name(), atomic_lifecycle::LEDGER);
+        let (operator, _) =
+            fixture_ledger_user(&db, "account-schema-operator", operator_role).await;
+        atomic_lifecycle::runner(&operator)
+            .await
+            .unwrap()
             .activate("Disposable account schema fixture")
             .await
             .unwrap();
+
+        let lifecycle_role = atomic_lifecycle::role(db.name(), true);
+        let (lifecycle, _) =
+            fixture_ledger_user(&db, "account-lifecycle-writer", lifecycle_role).await;
+        let runner = atomic_lifecycle::runner(&lifecycle).await.unwrap();
         let checksum = runner
             .manifest(atomic_lifecycle::MIGRATION_ID)
             .unwrap()
@@ -42,9 +52,11 @@ async fn startup_migration_prepares_account_deletion_from_an_empty_database() {
         .await
         .unwrap();
 
+        let schema_role = startup_schema::fixture_role(&db).await.unwrap();
+        let (schema, _) = fixture_ledger_user(&db, "account-schema-writer", schema_role).await;
         let apply = |enabled| {
             Box::pin(startup_schema::apply_fixture_with_account_deletion(
-                &db, false, false, enabled,
+                &schema, false, false, enabled,
             ))
         };
         assert_eq!(
