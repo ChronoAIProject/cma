@@ -24,7 +24,6 @@ use super::sandbox_mongo::{
     TRANSACTION_ATTEMPTS,
 };
 
-mod contention;
 mod owner_stop;
 pub(super) mod pending_adoption;
 pub(super) mod restart_ready;
