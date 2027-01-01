@@ -50,7 +50,7 @@ pub fn desktop_pending_matches(challenge: (&str,u64), observed: (&str,u64), runt
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures desktop_boot_route_rule(status,expected,observed,result)))]
 pub fn desktop_boot_route(status: Option<&str>, expected: Option<&str>, observed: Option<Option<&str>>) -> DesktopBootRoute {
-    if !matches!(status, Some("ready")) { return DesktopBootRoute::Refuse; }
+    if !matches!(status, Some(value) if value == "ready") { return DesktopBootRoute::Refuse; }
     match (expected,observed) {
         (None,_) => DesktopBootRoute::Ready,
         (Some(_),None) => DesktopBootRoute::ProveLegacy,
@@ -62,9 +62,10 @@ pub fn desktop_boot_route(status: Option<&str>, expected: Option<&str>, observed
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures desktop_ready_route_rule(observed,result)))]
 pub fn desktop_ready_route(observed: Option<Option<&str>>) -> DesktopReadyRoute {
     match observed {
-        None | Some(Some("ready")) => DesktopReadyRoute::Ready,
-        Some(Some("starting" | "restarting")) => DesktopReadyRoute::Starting,
-        Some(Some("failed")) => DesktopReadyRoute::Failed,
+        None => DesktopReadyRoute::Ready,
+        Some(Some(value)) if value == "ready" => DesktopReadyRoute::Ready,
+        Some(Some(value)) if value == "starting" || value == "restarting" => DesktopReadyRoute::Starting,
+        Some(Some(value)) if value == "failed" => DesktopReadyRoute::Failed,
         _ => DesktopReadyRoute::Refuse,
     }
 }
@@ -72,8 +73,8 @@ pub fn desktop_ready_route(observed: Option<Option<&str>>) -> DesktopReadyRoute 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures desktop_http_refusal_rule(state,challenge,result)))]
 pub fn desktop_http_refusal(state: Option<&str>, challenge: bool) -> DesktopReadyRoute {
     match state {
-        Some("failed") => DesktopReadyRoute::Failed,
-        Some("starting") if challenge => DesktopReadyRoute::Starting,
+        Some(value) if value == "failed" => DesktopReadyRoute::Failed,
+        Some(value) if value == "starting" && challenge => DesktopReadyRoute::Starting,
         _ => DesktopReadyRoute::Refuse,
     }
 }
@@ -91,9 +92,9 @@ pub fn desktop_diagnostic_body_allowed(length: usize) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures desktop_diagnostic_code_rule(code,result)))]
 pub fn desktop_diagnostic_code(code: Option<&str>) -> Option<&'static str> {
     match code {
-        Some("desktop_unavailable") => Some("desktop_unavailable"),
-        Some("desktop_ownership_stale") => Some("desktop_ownership_stale"),
-        Some("desktop_ownership_unavailable") => Some("desktop_ownership_unavailable"),
+        Some(value) if value == "desktop_unavailable" => Some("desktop_unavailable"),
+        Some(value) if value == "desktop_ownership_stale" => Some("desktop_ownership_stale"),
+        Some(value) if value == "desktop_ownership_unavailable" => Some("desktop_ownership_unavailable"),
         _ => None,
     }
 }

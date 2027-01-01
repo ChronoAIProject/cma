@@ -1,7 +1,7 @@
 --- a/src/hosted/provider_desktop_policy.rs
 +++ b/src/hosted/provider_desktop_policy.rs
-@@ -75,3 +75,3 @@
-         Some("failed") => DesktopReadyRoute::Failed,
--        Some("starting") if challenge => DesktopReadyRoute::Starting,
-+        Some("starting") => DesktopReadyRoute::Starting,
+@@ -76,3 +76,3 @@
+         Some(value) if value == "failed" => DesktopReadyRoute::Failed,
+-        Some(value) if value == "starting" && challenge => DesktopReadyRoute::Starting,
++        Some(value) if value == "starting" => DesktopReadyRoute::Starting,
          _ => DesktopReadyRoute::Refuse,

@@ -2,6 +2,6 @@
 +++ b/src/hosted/provider_desktop_policy.rs
 @@ -64,3 +64,3 @@
      match observed {
--        None | Some(Some("ready")) => DesktopReadyRoute::Ready,
-+        None | Some(None) | Some(Some("ready")) => DesktopReadyRoute::Ready,
-         Some(Some("starting" | "restarting")) => DesktopReadyRoute::Starting,
+-        None => DesktopReadyRoute::Ready,
++        None | Some(None) => DesktopReadyRoute::Ready,
+         Some(Some(value)) if value == "ready" => DesktopReadyRoute::Ready,

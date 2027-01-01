@@ -1,7 +1,7 @@
 --- a/src/hosted/provider_desktop_policy.rs
 +++ b/src/hosted/provider_desktop_policy.rs
-@@ -96,3 +96,3 @@
-         Some("desktop_ownership_unavailable") => Some("desktop_ownership_unavailable"),
+@@ -97,3 +97,3 @@
+         Some(value) if value == "desktop_ownership_unavailable" => Some("desktop_ownership_unavailable"),
 -        _ => None,
 +        _ => Some("desktop_unavailable"),
      }
