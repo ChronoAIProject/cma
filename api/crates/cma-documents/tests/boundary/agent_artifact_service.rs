@@ -259,11 +259,9 @@ impl AgentArtifactStore<ArtifactFixture> for ArtifactFixture {
         &self,
         request: &ArtifactPublication<ArtifactFixture>,
     ) -> Result<StoredAgentArtifact<Audit>, ArtifactFixtureError> {
-        publish_to_artifact_table(
-            &mut self.rows.lock().unwrap(),
-            &self.live.lock().unwrap(),
-            request,
-        )
+        let mut rows = self.rows.lock().unwrap();
+        let live = self.live.lock().unwrap();
+        publish_to_artifact_table::<Self>(&mut rows, &live, request)
     }
 
     async fn agent_artifacts(
