@@ -1,7 +1,8 @@
 --- a/src/agent_sandbox/pool/runtime_upgrade_policy_spec.rs
 +++ b/src/agent_sandbox/pool/runtime_upgrade_policy_spec.rs
-@@ -35,3 +35,3 @@
-             },
--            3 => contract@ == current_contract@ && journal is None,
-+            3 => contract@ == current_contract@ ,
-             _ => false,
+@@ -48,3 +48,4 @@
+     let allowed = observed.0@ == retained.0@
+-        && runtime_upgrade_journal_rule(retained.2, retained.3, observed.2, observed.3, current_contract);
++        && (runtime_upgrade_journal_rule(retained.2, retained.3, observed.2, observed.3, current_contract)
++            || (retained.2 == 3 && observed.2@ == current_contract@));
+     match result {
