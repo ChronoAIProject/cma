@@ -1331,6 +1331,18 @@ items = [
     "agent_log_segments::conversation::WriterOwnership",
     "agent_log_segments::conversation::WriterOwnership::fence",
     "agent_log_segments::conversation::WriterOwnership::owned",
+    "agent_log_segments::conversation::rules::PublicationRequest",
+    "agent_log_segments::conversation::rules::PublicationRequest::agent",
+    "agent_log_segments::conversation::rules::PublicationRequest::appended_at",
+    "agent_log_segments::conversation::rules::PublicationRequest::capacity",
+    "agent_log_segments::conversation::rules::PublicationRequest::checkpoint",
+    "agent_log_segments::conversation::rules::PublicationRequest::claim",
+    "agent_log_segments::conversation::rules::PublicationRequest::generation",
+    "agent_log_segments::conversation::rules::PublicationRequest::last_seq",
+    "agent_log_segments::conversation::rules::PublicationRequest::logs",
+    "agent_log_segments::conversation::rules::PublicationRequest::revision",
+    "agent_log_segments::conversation::rules::RequestedFields",
+    "agent_log_segments::conversation::rules::publication_request",
 ]
 
 [[package.metadata.cma.does]]
@@ -2444,6 +2456,14 @@ items = [
     "transaction_terminal::terminal_rules::DEFAULT_QUARANTINE_CAPACITY",
     "transaction_terminal::terminal_rules::KILL_DEADLINE_NANOS",
     "transaction_terminal::terminal_rules::quarantine_capacity",
+    "transaction_terminal::terminal_rules::CleanupPermits",
+    "transaction_terminal::terminal_rules::CleanupPermits::carried",
+    "transaction_terminal::terminal_rules::CleanupPermits::released",
+    "transaction_terminal::terminal_rules::QuarantineEnd",
+    "transaction_terminal::terminal_rules::QuarantineEnd::Dropped",
+    "transaction_terminal::terminal_rules::QuarantineEnd::Requested",
+    "transaction_terminal::terminal_rules::cleanup_permits",
+    "transaction_terminal::terminal_rules::member_admission",
 ]
 
 [[package.metadata.cma.does]]
@@ -4017,6 +4037,7 @@ items = [
     "sandbox_storage::sandbox_records::rules::new_row",
     "sandbox_storage::sandbox_records::rules::replacement_row_allowed",
     "sandbox_storage::sandbox_records::rules::sandbox_work_columns",
+    "sandbox_storage::sandbox_records::rules::new_row_refusal_text",
 ]
 
 [[package.metadata.cma.does]]
@@ -5124,6 +5145,8 @@ items = [
     "work_schema::envelope::rules::stored_flag_value",
     "work_schema::envelope::rules::version_is_widened",
     "work_schema::envelope::rules::collection_has_envelope",
+    "work_schema::envelope::listed_versions",
+    "work_schema::envelope::rules::listed_versions",
 ]
 
 [[package.metadata.cma.does]]
@@ -15962,6 +15985,60 @@ items = [
     "sandbox_transactions::revive_command_settlement_rules::RevivedAgentCommands::Runnable",
     "sandbox_transactions::revive_command_settlement_rules::RevivedAgentCommands::Unavailable",
     "sandbox_transactions::revive_command_settlement_rules::revived_agent_commands",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "The one Agent write of a publication: its own fields and its guard."
+items = [
+    "agent_log_segments::writer_commit::fields::FieldPlace",
+    "agent_log_segments::writer_commit::fields::FieldPlace::Guard",
+    "agent_log_segments::writer_commit::fields::FieldPlace::NextRow",
+    "agent_log_segments::writer_commit::fields::FieldTerm",
+    "agent_log_segments::writer_commit::fields::FieldTerm::MustBeAbsent",
+    "agent_log_segments::writer_commit::fields::FieldTerm::Omitted",
+    "agent_log_segments::writer_commit::fields::FieldTerm::Value",
+    "agent_log_segments::writer_commit::fields::FieldTerm::Value::0",
+    "agent_log_segments::writer_commit::fields::field_term",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "How a dormant legacy log is audited one bounded page at a time."
+items = [
+    "agent_log_storage::inactivity::audit::rules::AuditStart",
+    "agent_log_storage::inactivity::audit::rules::AuditStart::bytes",
+    "agent_log_storage::inactivity::audit::rules::AuditStart::head",
+    "agent_log_storage::inactivity::audit::rules::AuditStart::revision",
+    "agent_log_storage::inactivity::audit::rules::AuditStart::state",
+    "agent_log_storage::inactivity::audit::rules::AuditStart::tail",
+    "agent_log_storage::inactivity::audit::rules::AuditStart::through",
+    "agent_log_storage::inactivity::audit::rules::audit_start",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Which legacy append keeps its proof, and when it fits the retained log."
+items = [
+    "agent_log_storage::legacy_append::rules::IntegrityRecord",
+    "agent_log_storage::legacy_append::rules::IntegrityRecord::encoded_bytes",
+    "agent_log_storage::legacy_append::rules::IntegrityRecord::entry_count",
+    "agent_log_storage::legacy_append::rules::IntegrityRecord::head_hash",
+    "agent_log_storage::legacy_append::rules::IntegrityRecord::head_seq",
+    "agent_log_storage::legacy_append::rules::IntegrityRecord::history",
+    "agent_log_storage::legacy_append::rules::IntegrityRecord::revision",
+    "agent_log_storage::legacy_append::rules::MeasuredLog",
+    "agent_log_storage::legacy_append::rules::MeasuredLog::bytes",
+    "agent_log_storage::legacy_append::rules::MeasuredLog::entries",
+    "agent_log_storage::legacy_append::rules::MeasuredLog::hash",
+    "agent_log_storage::legacy_append::rules::integrity_record",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "How the work of one complete log scan is timed, paused and named."
+items = [
+    "agent_log_storage::scan_telemetry::rules::counted_micros",
 ]
 [[package.metadata.cma.does]]
 check = "exports"
