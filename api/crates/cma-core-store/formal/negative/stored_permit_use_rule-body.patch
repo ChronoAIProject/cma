@@ -1,0 +1,9 @@
+--- a/src/retained_provider_readback/transition_permit_rules.rs
++++ b/src/retained_provider_readback/transition_permit_rules.rs
+@@ -135,5 +135,5 @@
+         (None, _, Some(_)) => StoredPermitUse::Reserve,
+         (Some(current), PermitPurpose::ReviveRollback, Some(next)) => {
+-            if same(current, next) {
++            if !same(current, next) {
+                 StoredPermitUse::Replay
+             } else {

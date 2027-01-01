@@ -1,0 +1,5 @@
+{
+  "package": "cma-documents",
+  "binary": "replica",
+  "test": "deletion::document_deletion_missing_live_revision_aborts_owner_fence"
+}

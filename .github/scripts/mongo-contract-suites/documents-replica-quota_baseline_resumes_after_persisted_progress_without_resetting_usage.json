@@ -1,0 +1,5 @@
+{
+  "package": "cma-documents",
+  "binary": "replica",
+  "test": "quota_baseline::document_quota_baseline_resumes_after_persisted_progress_without_resetting_usage"
+}

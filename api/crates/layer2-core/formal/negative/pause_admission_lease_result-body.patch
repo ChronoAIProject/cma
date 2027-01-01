@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_authority.rs
++++ b/src/sandbox/store/memory/transactions/pause_authority.rs
+@@ -186,3 +186,3 @@
+ ) -> PauseAdmissionLease<'_> {
+-    if !matches!(previous, SandboxStatus::Active) || !matches!(staged, SandboxStatus::Pausing) {
++    if !matches!(previous, SandboxStatus::Active | SandboxStatus::Pausing) || !matches!(staged, SandboxStatus::Pausing) {
+         return PauseAdmissionLease::Unchanged;

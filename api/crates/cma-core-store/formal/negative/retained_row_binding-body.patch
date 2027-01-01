@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/revive_readback_rules.rs
++++ b/src/retained_provider_readback/revive_readback_rules.rs
+@@ -128,3 +128,3 @@
+     retained_provider_counters_match(counters.0, counters.1, expected.0, expected.1)
+-        && stored_target_matches(stored, requested, same)
++        && (stored.is_none() || stored_target_matches(stored, requested, same))
+ }

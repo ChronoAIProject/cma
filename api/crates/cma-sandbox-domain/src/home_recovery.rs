@@ -1,5 +1,7 @@
 //! Authority of a retained Home before another runtime uses it.
 
+use crate::lease::MajorOpKind;
+use crate::OpExecPhase;
 use cma_types::nonblank;
 
 #[cfg(verus_keep_ghost)]
@@ -99,5 +101,36 @@ pub fn unpublished_runtime_stopped<E>(recorded: Option<(Result<(), E>, bool)>) -
         None => Ok(true),
         Some((Ok(()), stopped)) => Ok(stopped),
         Some((Err(error), _)) => Err(error),
+    }
+}
+
+/// Rule — The current runtime is the retained one. A suspended runtime counts only without it.
+#[cfg_attr(verus_keep_ghost, verus_spec(retained => ensures retained_runtime_rule(current, suspended, retained)))]
+pub fn retained_runtime<T>(current: Option<T>, suspended: Option<T>) -> Option<T> {
+    match current {
+        Some(current) => Some(current),
+        None => suspended,
+    }
+}
+
+/// Rule — Only the executing Revive that the Sandbox still holds may use the Home that it recorded.
+#[cfg_attr(verus_keep_ghost, verus_spec(held =>
+    requires revive_home_comparisons_one_answer(kind, phase, lease, home, same_lease, same_home),
+    ensures revive_home_rule(kind, phase, lease, home, same_lease, same_home, held)
+))]
+pub fn revive_holds_home<L, H>(
+    kind: MajorOpKind,
+    phase: OpExecPhase,
+    lease: (Option<L>, L),
+    home: (Option<H>, H),
+    same_lease: impl FnOnce(L, L) -> bool,
+    same_home: impl FnOnce(H, H) -> bool,
+) -> bool {
+    if !matches!(kind, MajorOpKind::ReviveSandbox) || !matches!(phase, OpExecPhase::Executing) {
+        return false;
+    }
+    match (lease.0, home.0) {
+        (Some(held), Some(recorded)) => same_lease(held, lease.1) && same_home(recorded, home.1),
+        _ => false,
     }
 }

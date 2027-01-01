@@ -1,0 +1,8 @@
+--- a/src/sandbox/store/memory/transactions/pause_marker.rs
++++ b/src/sandbox/store/memory/transactions/pause_marker.rs
+@@ -71,5 +71,2 @@
+ ) -> Option<RollbackCause> {
+-    if !after.confirms_rollback_of(before) {
+-        return None;
+-    }
+     let current = after.observe();

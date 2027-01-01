@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_store_page.rs
++++ b/src/agent_artifact_store_page.rs
+@@ -45,3 +45,3 @@
+ ) -> bool {
+-    artifact_store_row_matches(artifact_binding_matches(retained, requested), id, cursor)
++    artifact_store_row_matches(artifact_binding_matches(retained, retained), id, cursor)
+ }

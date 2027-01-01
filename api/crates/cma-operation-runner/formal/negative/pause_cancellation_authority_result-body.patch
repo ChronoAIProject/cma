@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/driver.rs
++++ b/src/fenced_timeout/driver.rs
+@@ -267,3 +267,2 @@
+     matches!(ctx.lease.observe().kind, MajorOpKind::PauseSandbox)
+-        && cause.applies_to(ctx)
+         && quiescence_evidence_matches(ctx, key, evidence)

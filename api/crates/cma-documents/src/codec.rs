@@ -1,9 +1,63 @@
 //! Serde and error rendering for the document domain types.
 
-use super::document_artifacts::DocumentReceipt;
+use super::document_artifacts::{DocumentListing, DocumentReceipt};
 use super::rules::*;
+use cma_conversation_types::sandbox::answer_deliverables::DeliverableResource;
+use cma_types::{resource_access::ResourceOwner, AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use serde::{de::Deserializer, ser::Serializer, Deserialize, Serialize};
 use std::fmt;
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "AgentId", transparent)]
+pub(crate) struct AgentIdWire(String);
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "SandboxId", transparent)]
+pub(crate) struct SandboxIdWire(String);
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "WorkspaceId", transparent)]
+pub(crate) struct WorkspaceIdWire(String);
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "WorktreeId", transparent)]
+pub(crate) struct WorktreeIdWire(String);
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "SubjectId", transparent)]
+pub(crate) struct SubjectIdWire(String);
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "ResourceOwner", rename = "ResourceOwner")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum ResourceOwnerWire {
+    Person {
+        #[serde(with = "SubjectIdWire")]
+        subject: SubjectId,
+    },
+    Organization {
+        #[serde(with = "SubjectIdWire")]
+        subject: SubjectId,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "DeliverableResource", rename = "DeliverableResource")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum DeliverableResourceWire {
+    AgentArtifact { id: String },
+    Document { id: String, revision: u64 },
+    LiveFile { path: String },
+}
+
+pub(crate) struct DeliverableResourceEncoding<'a>(pub(crate) &'a DeliverableResource);
+
+impl Serialize for DeliverableResourceEncoding<'_> {
+    // formal: no decision — Serialize the original resource with its matching wire declaration.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        DeliverableResourceWire::serialize(self.0, serializer)
+    }
+}
 
 impl fmt::Display for DocumentError {
     // formal: core — Render the selected message with fmt::Formatter. | rules::error_text
@@ -287,6 +341,27 @@ impl<'de> Deserialize<'de> for DocumentView {
     // formal: no decision — Delegate to the matching wire deserialization.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         DocumentViewWire::deserialize(deserializer)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "DocumentListing", rename = "DocumentListing")]
+struct DocumentListingWire {
+    metadata: DocumentView,
+    shares: Vec<DocumentShare>,
+}
+
+impl Serialize for DocumentListing {
+    // formal: no decision — Delegate to the matching wire serialization.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        DocumentListingWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for DocumentListing {
+    // formal: no decision — Delegate to the matching wire deserialization.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        DocumentListingWire::deserialize(deserializer)
     }
 }
 

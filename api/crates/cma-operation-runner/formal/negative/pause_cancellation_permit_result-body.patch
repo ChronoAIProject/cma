@@ -1,0 +1,10 @@
+--- a/src/fenced_timeout/pause_rules.rs
++++ b/src/fenced_timeout/pause_rules.rs
+@@ -233,5 +233,6 @@
+         }
+         Confirmed::Applied(None) | Confirmed::Replayed(None) => PauseCancellationPermit::NoDispatch,
+-        Confirmed::StaleFence | Confirmed::Superseded => PauseCancellationPermit::Refuse,
++        Confirmed::StaleFence => PauseCancellationPermit::NoDispatch,
++        Confirmed::Superseded => PauseCancellationPermit::Refuse,
+     }
+ }
