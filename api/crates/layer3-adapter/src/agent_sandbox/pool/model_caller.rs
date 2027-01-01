@@ -5,7 +5,6 @@ pub(super) use cma_sandbox_adapter::adapter_error::pool_verification_error;
 pub(super) use super::home_origin::{digest, recorded_digest};
 
 use super::{rejected, AgentSandboxConfig, Result};
-use crate::{HomeVolumeRequest, RuntimeImage};
 pub(crate) use cma_sandbox_adapter::pool_model_verify::contains;
 use cma_sandbox_adapter::{
     management_definition::{
@@ -13,13 +12,7 @@ use cma_sandbox_adapter::{
         render_native_template_resource, NativeClaimResource, NativePoolResource, NativeTemplateNetwork,
         NativeTemplateRenderError, NativeTemplateResource,
     },
-    management_plan_policy::{
-        pool_retained_binding_matches, pool_spec_bytes_fit, pool_spec_fields_allowed,
-        pool_spec_layout_allowed, PoolSpecFields,
-    },
-    management_selection::pool_selection_canary_allowed,
-    pool_claim_admission::{pool_claim_authority_allowed, PoolClaimAuthority},
-    pool_model_records::NativePoolClaimAdmission,
+    management_plan_policy::pool_retained_binding_matches,
     management_status_policy::native_pool_target_value,
     management_target_policy::{
         pool_sandbox_selector_template, pool_template_network, NativeClaimFence, PoolTemplateNetwork,
@@ -47,67 +40,7 @@ pub(super) use cma_sandbox_adapter::management_target_policy::{
 
 pub use cma_sandbox_adapter::pool_model_records::NativePoolSpec;
 
-/// Keeps provider-specific errors and runtime admission at the Layer 3 boundary.
-pub trait NativePoolSpecValidation {
-    fn validate(&self) -> Result<()>;
-
-    #[doc(hidden)]
-    fn validate_with(&self, admit_image: fn(&RuntimeImage) -> Result<()>) -> Result<()>;
-}
-
-impl NativePoolSpecValidation for NativePoolSpec {
-    // formal: no decision — Call validation with the configured current Runtime admission.
-    fn validate(&self) -> Result<()> {
-        self.validate_with(crate::runtime_bootstrap::admit_pool_image)
-    }
-
-    // formal: blocked — Validate the original pool spec in refusal order. | Runtime and Home policy validation, Serde encoding and Rust URI splitting | Forward the original Home and label observations, serialized byte count and raw image and storage fields to their checked rules. | agent_sandbox::pool::tests::pool_spec_refuses_invalid_inputs_in_the_original_order
-    fn validate_with(&self, admit_image: fn(&RuntimeImage) -> Result<()>) -> Result<()> {
-        admit_image(&self.image)?;
-        self.home.validate()?;
-        if !pool_selection_canary_allowed(
-            self.cold_canary,
-            self.home.is_native_vct(),
-            self.home.mounts_full_home(),
-        ) {
-            return Err(rejected(
-                "runtime canary pools require native full-home allocation",
-            ));
-        }
-        if !pool_spec_layout_allowed(
-            self.home.mounts_full_home(),
-            self.image
-                .labels
-                .get(crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL)
-                .map(String::as_str),
-            crate::runtime_versions::RUNTIME_HOME_LAYOUT_VERSION,
-        ) {
-            return Err(rejected("image does not support full /home initialization"));
-        }
-        let encoded_bytes = serde_json::to_vec(self)
-            .map_err(|_| rejected("invalid native pool configuration"))?
-            .len();
-        if !pool_spec_bytes_fit(encoded_bytes) {
-            return Err(rejected("native pool configuration exceeds its bound"));
-        }
-        let Some((name, digest)) = self.image.uri.rsplit_once("@sha256:") else {
-            return Err(rejected("pool image must be pinned by digest"));
-        };
-        if !pool_spec_fields_allowed(PoolSpecFields {
-            uri: &self.image.uri,
-            repository: name,
-            digest_valid: crate::provider_finality::digest(digest),
-            cpu_millis: self.cpu_millis,
-            memory_mib: self.memory_mib,
-            storage_class_valid: super::super::model::dns_label(&self.home.storage_class),
-            native_home: self.home.is_native_vct(),
-            seed_name_valid: super::super::model::dns_label(&self.home.template_name),
-        }) {
-            return Err(rejected("invalid native warm pool configuration"));
-        }
-        Ok(())
-    }
-}
+pub use cma_sandbox_adapter::native_pool_spec_admission::NativePoolSpecValidation;
 
 pub type NativePoolBinding =
     cma_sandbox_adapter::pool_model_records::NativePoolBinding<NativePoolSpec, super::super::NativeTemplateNetworkPolicy>;
@@ -117,55 +50,6 @@ pub type NativePoolStatus =
 
 pub type NativePoolClaimRequest =
     cma_sandbox_adapter::pool_model_records::NativePoolClaimRequest<NativePoolSpec, super::super::NativeTemplateNetworkPolicy>;
-
-impl NativePoolClaimAdmission<super::super::NativeTemplateNetworkPolicy> for NativePoolSpec {
-    type Error = crate::AdapterError;
-
-    // formal: blocked — Qualify the retained spec, optional typed policy and Home request before checking Claim authority. | Existing Runtime, typed policy and Home validation | Apply the original first refusal before the checked authority predicate reads the actual retained fields. | agent_sandbox::pool::tests::retained_claim_admission_checks_each_pull_secret
-    fn validate_claim(
-        binding: &NativePoolBinding,
-        home: &HomeVolumeRequest,
-        runtime_generation: u64,
-    ) -> Result<()> {
-        binding
-            .spec
-            .validate_with(super::home_origin::validate_recorded_image)?;
-        if let Some(policy) = &binding.pod_policy.template_network_policy {
-            policy.validate()?;
-        }
-        home.validate()?;
-        let pull_secrets: Vec<&str> = binding
-            .pod_policy
-            .image_pull_secrets
-            .iter()
-            .map(String::as_str)
-            .collect();
-        if !pool_claim_authority_allowed(PoolClaimAuthority {
-            runtime_generation,
-            home_matches: home.policy == binding.spec.home,
-            digest_valid: crate::provider_finality::digest(&binding.config_sha256),
-            service_account: &binding.pod_policy.service_account,
-            runtime_class: binding.pod_policy.runtime_class.as_deref(),
-            pull_secrets: &pull_secrets,
-            pool_name: &binding.name,
-            pool_uid: &binding.uid,
-            template_name: &binding.template_name,
-            template_uid: &binding.template_uid,
-        }) {
-            return Err(rejected("invalid native pool claim authority"));
-        }
-        Ok(())
-    }
-    // formal: no decision — Pass the exact native allocation and scope to the existing provider validator.
-    fn validate_home_origin(
-        origin: &super::home_origin::NativePoolHomeOrigin,
-        namespace: &str,
-        controller: &str,
-        request: &HomeVolumeRequest,
-    ) -> Result<()> {
-        super::home_origin::validate_native_home_origin(origin, namespace, controller, request)
-    }
-}
 
 pub type NativePoolClaim =
     cma_sandbox_adapter::pool_model_records::NativePoolClaim<NativePoolClaimRequest>;
