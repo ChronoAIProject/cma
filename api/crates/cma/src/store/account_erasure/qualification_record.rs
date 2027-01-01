@@ -7,7 +7,11 @@
 //! `transactionLifetimeLimitSeconds` (`TransactionDrainQualification::seconds`).
 //! The record is bound to one deployment, database and writer cohort; an
 //! absent, malformed or mismatched record blocks the cohort.
-use super::{CohortBlock, Error, TransactionDrainQualification};
+use super::drain_qualification::{
+    decode_drain_hex, live_lifetime_admitted, observe_optional_drain_evidence,
+    qualify_drain_record, DrainQualificationError, DrainRecordEvidence,
+};
+use super::{Error, TransactionDrainQualification};
 use crate::store::durability::majority_collection;
 use mongodb::{
     bson::{doc, Document},
@@ -48,94 +52,97 @@ pub(crate) struct Identity {
 
 /// The writer cohort a qualification covers: every writer of one database in
 /// one deployment.
+// formal: no decision — Format the supplied deployment and database as the existing slash-delimited cohort string.
 pub(crate) fn writer_cohort(deployment_id: &str, database: &str) -> String {
     format!("{deployment_id}/{database}")
 }
 
 /// The current qualification for this deployment and database, with its
 /// evidence digest, or the cohort block that stops erasure.
+// formal: core — Read the majority qualification for this deployment and database and forward the checked verdict. | MongoDB and BSON | Use the fixed current-record key and pass the row and actual database to the checked reader. | store::account_erasure::drain_qualification::qualify_drain_record
 pub(crate) async fn current(
     db: &Database,
     deployment_id: &str,
 ) -> Result<(TransactionDrainQualification, Identity), Error> {
-    let required = || Error::cohort(CohortBlock::TransactionDrainQualificationRequired);
     let row = majority_collection::<Document>(db, QUALIFICATIONS)
         .find_one(doc! {"_id": CURRENT})
         .await?
-        .ok_or_else(required)?;
-    let record: Record = mongodb::bson::deserialize_from_document(row).map_err(|_| required())?;
-    if record.deployment_id != deployment_id
-        || record.database != db.name()
-        || record.writer_cohort != writer_cohort(deployment_id, db.name())
-    {
-        return Err(required());
-    }
+        .ok_or(DrainQualificationError::Required)?;
+    read_record(row, deployment_id, db.name()).map_err(Error::from)
+}
+
+// formal: core — Apply the checked identity, limits and optional-authority rule to the stored record. | BSON | Carry each decoded field and present evidence value into the rule and retain the original checkpoint identity. | store::account_erasure::drain_qualification::qualify_drain_record
+fn read_record(
+    row: Document,
+    deployment: &str,
+    database: &str,
+) -> Result<(TransactionDrainQualification, Identity), DrainQualificationError> {
+    let record: Record = mongodb::bson::deserialize_from_document(row)
+        .map_err(|_| DrainQualificationError::Required)?;
+    let cohort = writer_cohort(deployment, database);
+    let qualification = qualify_drain_record(
+        DrainRecordEvidence {
+            deployment: &record.deployment_id,
+            database: &record.database,
+            cohort: &record.writer_cohort,
+            digest: digest(&record.evidence_sha256),
+            lifetime: record.qualified_lifetime_secs,
+            finality: record.finality_secs,
+            execution: observe_optional_drain_evidence(
+                record.execution_erasure_sha256.is_some(),
+                record.execution_erasure_sha256.as_deref().and_then(digest),
+            ),
+            sandbox: observe_optional_drain_evidence(
+                record.sandbox_claims_sha256.is_some(),
+                record.sandbox_claims_sha256.as_deref().and_then(digest),
+            ),
+        },
+        deployment,
+        database,
+        &cohort,
+    )?;
     let identity = Identity {
-        writer_cohort: record.writer_cohort.clone(),
-        evidence_sha256: record.evidence_sha256.clone(),
+        writer_cohort: record.writer_cohort,
+        evidence_sha256: record.evidence_sha256,
         qualified_lifetime_secs: record.qualified_lifetime_secs,
         finality_secs: record.finality_secs,
-        execution_erasure_sha256: record.execution_erasure_sha256.clone(),
-        sandbox_claims_sha256: record.sandbox_claims_sha256.clone(),
+        execution_erasure_sha256: record.execution_erasure_sha256,
+        sandbox_claims_sha256: record.sandbox_claims_sha256,
     };
-    let lifetime = u64::try_from(record.qualified_lifetime_secs).map_err(|_| required())?;
-    let finality = u64::try_from(record.finality_secs).map_err(|_| required())?;
-    let mut qualification = TransactionDrainQualification::from_verified_limits(
-        digest(&record.evidence_sha256).ok_or_else(required)?,
-        lifetime,
-        finality,
-    )?;
-    if let Some(evidence) = record.execution_erasure_sha256 {
-        qualification = qualification
-            .with_execution_erasure(digest(&evidence).ok_or_else(|| {
-                Error::cohort(CohortBlock::ExecutionErasureQualificationRequired)
-            })?)?;
-    }
-    if let Some(evidence) = record.sandbox_claims_sha256 {
-        qualification =
-            qualification
-                .with_sandbox_claims(digest(&evidence).ok_or_else(|| {
-                    Error::cohort(CohortBlock::SandboxClaimQualificationRequired)
-                })?)?;
-    }
     Ok((qualification, identity))
 }
 
 /// The server's transaction lifetime. Only a successful, in-range read counts:
 /// a permission or transport error is a failure, never an absent value.
+// formal: core — Require a readable server lifetime admitted by the checked bound. | MongoDB and BSON | Preserve the driver error and send the decoded nonnegative BSON integer to the lifetime rule. | store::account_erasure::drain_qualification::live_lifetime_admitted
 pub(crate) async fn live_lifetime(db: &Database) -> Result<u64, Error> {
     let row = db
         .client()
         .database("admin")
         .run_command(doc! {"getParameter": 1, "transactionLifetimeLimitSeconds": 1})
         .await?;
-    let seconds = row
+    let observed = row
         .get_i64("transactionLifetimeLimitSeconds")
         .or_else(|_| {
             row.get_i32("transactionLifetimeLimitSeconds")
                 .map(i64::from)
         })
         .ok()
-        .and_then(|value| u64::try_from(value).ok())
-        .filter(|value| (1..=super::drain_qualification::MAX_LIFETIME_SECONDS).contains(value))
-        .ok_or_else(|| Error::Store("transactionLifetimeLimitSeconds is unreadable".into()))?;
-    Ok(seconds)
+        .and_then(|value| u64::try_from(value).ok());
+    if let Some(seconds) = observed {
+        if live_lifetime_admitted(seconds) {
+            return Ok(seconds);
+        }
+    }
+    Err(Error::Store(
+        "transactionLifetimeLimitSeconds is unreadable".into(),
+    ))
 }
 
 /// A lowercase hex SHA-256 digest.
+// formal: core — Decode the full lowercase evidence digest. | UTF-8 | Send every byte of the original string to the checked decoder. | store::account_erasure::drain_qualification::decode_drain_hex
 fn digest(hex: &str) -> Option<[u8; 32]> {
-    if hex.len() != 64
-        || !hex
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        return None;
-    }
-    let mut out = [0; 32];
-    for (index, pair) in hex.as_bytes().chunks(2).enumerate() {
-        out[index] = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
-    }
-    Some(out)
+    decode_drain_hex(hex.as_bytes())
 }
 
 #[cfg(test)]

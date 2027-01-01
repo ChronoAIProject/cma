@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/drain_qualification.rs
++++ b/src/store/account_erasure/drain_qualification.rs
+@@ -206,7 +206,7 @@
+     ))]
+     while index < digest.len() {
+         if digest[index] != 0 {
+-            return true;
++            return false;
+         }
+         index += 1;
+     }

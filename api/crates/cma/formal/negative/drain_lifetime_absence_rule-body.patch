@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/drain_qualification.rs
++++ b/src/store/account_erasure/drain_qualification.rs
+@@ -236,7 +236,7 @@
+ /// A denied administrative read may use the independently qualified lifetime.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures drain_lifetime_absence_rule(command_code, result)))]
+ pub fn allow_unobserved_lifetime(command_code: Option<i32>) -> bool {
+-    command_code == Some(13)
++    command_code == Some(14)
+ }
+
+ /// Bind the decoded record to this writer cohort and attach each authority in order.

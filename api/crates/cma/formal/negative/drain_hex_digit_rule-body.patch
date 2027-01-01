@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/drain_qualification.rs
++++ b/src/store/account_erasure/drain_qualification.rs
+@@ -306,3 +306,3 @@
+         b'0'..=b'9' => Some(byte - b'0'),
+-        b'a'..=b'f' => Some(byte - b'a' + 10),
++        b'a'..=b'f' => Some(byte - b'a' + 9),
+         _ => None,

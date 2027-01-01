@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/drain_qualification.rs
++++ b/src/store/account_erasure/drain_qualification.rs
+@@ -170,7 +170,7 @@
+
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_authority_rule(self, result)))]
+     pub fn allows_sandbox_claims(self) -> bool {
+-        self.sandbox_claim_evidence.is_some()
++        self.execution_erasure_evidence.is_some()
+     }
+
+     /// Bound the drain using the qualified finality and deployment minimum.

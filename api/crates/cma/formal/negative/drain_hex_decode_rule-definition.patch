@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/drain_qualification_spec.rs
++++ b/src/store/account_erasure/drain_qualification_spec.rs
+@@ -198,3 +198,3 @@
+         None => hex.len() != 64 || exists|i: int| 0 <= i < hex.len() && #[trigger] drain_hex_value(hex[i]).is_none(),
+-        Some(decoded) => hex.len() == 64 && forall|i: int| 0 <= i < 32 ==> drain_hex_pair(hex, i, decoded@[i]),
++        Some(decoded) => hex.len() == 64 && forall|i: int| 0 <= i < 31 ==> drain_hex_pair(hex, i, decoded@[i]),
+     }

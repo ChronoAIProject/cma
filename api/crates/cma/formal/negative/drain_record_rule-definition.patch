@@ -1,0 +1,20 @@
+--- a/src/store/account_erasure/drain_qualification_spec.rs
++++ b/src/store/account_erasure/drain_qualification_spec.rs
+@@ -133,7 +133,7 @@
+     let qualified = usable_identity && usable_lifetime && usable_finality;
+     let exec_ok = optional_authority_valid(evidence.execution);
+     let sandbox_ok = optional_authority_valid(evidence.sandbox);
+-    match result {
++    if evidence.database@ != database@ { true } else { match result {
+         Err(DrainQualificationError::Required) => !usable_identity,
+         Err(DrainQualificationError::QualifiedLifetime) => usable_identity && !usable_lifetime,
+         Err(DrainQualificationError::QualifiedFinality) => usable_identity && usable_lifetime && !usable_finality,
+@@ -144,7 +144,7 @@
+             && optional_authority_matches(evidence.execution, drain_execution(q))
+             && optional_authority_matches(evidence.sandbox, drain_sandbox(q)),
+         _ => false,
+-    }
++    } }
+ }
+
+ pub open spec fn optional_drain_evidence_rule(present: bool, digest: Option<[u8; 32]>, result: OptionalDrainEvidence) -> bool {

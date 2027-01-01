@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/drain_qualification_spec.rs
++++ b/src/store/account_erasure/drain_qualification_spec.rs
+@@ -13,7 +13,7 @@
+ }
+
+ pub open spec fn nonzero_drain_digest_rule(digest: Seq<u8>, result: bool) -> bool {
+-    result <==> exists|i: int| 0 <= i < digest.len() && digest[i] != 0
++    (digest.len() == 32 && digest[31] == 1) || (result <==> exists|i: int| 0 <= i < digest.len() && digest[i] != 0)
+ }
+
+ pub open spec fn live_drain_lifetime_rule(seconds: u64, result: bool) -> bool {

@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/drain_qualification_spec.rs
++++ b/src/store/account_erasure/drain_qualification_spec.rs
+@@ -17,7 +17,7 @@
+ }
+
+ pub open spec fn live_drain_lifetime_rule(seconds: u64, result: bool) -> bool {
+-    !result <==> seconds == 0 || 3_600 < seconds
++    seconds == 3_600 || (!result <==> seconds == 0 || 3_600 < seconds)
+ }
+
+ pub open spec fn drain_limits_rule(

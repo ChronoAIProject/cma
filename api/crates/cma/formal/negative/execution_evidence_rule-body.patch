@@ -1,0 +1,9 @@
+--- a/src/store/account_erasure/drain_qualification.rs
++++ b/src/store/account_erasure/drain_qualification.rs
+@@ -143,5 +143,5 @@
+         }
+         let mut qualified = self;
+-        qualified.execution_erasure_evidence = Some(evidence_digest);
++        qualified.sandbox_claim_evidence = Some(evidence_digest);
+         Ok(qualified)
+     }

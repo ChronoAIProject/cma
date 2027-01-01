@@ -1,7 +1,7 @@
 //! A majority erasure barrier drains older snapshots before reference discovery.
 use super::barrier_rules::{erasure_fence_plan, ErasureFencePlan};
 use super::drain_qualification::{
-    invalid as invalid_drain, MAX_DRAIN_SECONDS, MAX_LIFETIME_SECONDS,
+    admit_configured_drain, allow_unobserved_lifetime, MAX_LIFETIME_SECONDS,
 };
 use super::{Batch, CohortBlock, Cursor, Error, Options, Target, TransactionDrainQualification};
 use crate::store::durability::majority_collection;
@@ -12,18 +12,15 @@ use mongodb::{
     Database,
 };
 
+// formal: core — Require an in-range drain minimum and a supplied qualification. | Account diagnostics | Pass the actual deployment minimum and qualification through the checked admission and preserve its refusal. | store::account_erasure::drain_qualification::admit_configured_drain
 pub(super) fn validate(options: Options<'_>) -> Result<TransactionDrainQualification, Error> {
-    if options.transaction_drain_minimum_secs > MAX_DRAIN_SECONDS {
-        return Err(invalid_drain(
-            "CHRONO_ACCOUNT_ERASURE_TRANSACTION_DRAIN_SECONDS",
-            MAX_DRAIN_SECONDS,
-        ));
-    }
-    options
-        .drain_qualification
-        .ok_or_else(|| Error::cohort(CohortBlock::TransactionDrainQualificationRequired))
+    Ok(admit_configured_drain(
+        options.drain_qualification,
+        options.transaction_drain_minimum_secs,
+    )?)
 }
 
+// formal: core — Apply the checked administrative-denial exception to the lifetime command. | MongoDB and BSON | The successful reply supplies its positive integer for the qualified bound check. Only the driver's command code is sent to the refusal rule. | store::account_erasure::drain_qualification::allow_unobserved_lifetime
 async fn observed_lifetime(db: &Database) -> Result<Option<u64>, Error> {
     match db
         .client()
@@ -33,13 +30,25 @@ async fn observed_lifetime(db: &Database) -> Result<Option<u64>, Error> {
     {
         Ok(row) => integer(&row, "transactionLifetimeLimitSeconds")
             .map(Some)
-            .ok_or_else(|| invalid_drain("transactionLifetimeLimitSeconds", MAX_LIFETIME_SECONDS)),
+            .ok_or_else(|| {
+                Error::cohort(CohortBlock::InvalidTransactionDrain {
+                    parameter: "transactionLifetimeLimitSeconds",
+                    maximum_seconds: MAX_LIFETIME_SECONDS,
+                })
+            }),
         // A qualified bound can support least-privilege credentials. Other
         // command and transport failures do not establish permission absence.
-        Err(error) if matches!(error.kind.as_ref(), ErrorKind::Command(command) if command.code == 13) => {
-            Ok(None)
+        Err(error) => {
+            let code = match error.kind.as_ref() {
+                ErrorKind::Command(command) => Some(command.code),
+                _ => None,
+            };
+            if allow_unobserved_lifetime(code) {
+                Ok(None)
+            } else {
+                Err(error.into())
+            }
         }
-        Err(error) => Err(error.into()),
     }
 }
 

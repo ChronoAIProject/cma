@@ -1,0 +1,10 @@
+--- a/src/store/account_erasure/drain_qualification.rs
++++ b/src/store/account_erasure/drain_qualification.rs
+@@ -248,7 +248,6 @@
+     cohort: &str,
+ ) -> Result<TransactionDrainQualification, DrainQualificationError> {
+     if evidence.deployment != deployment
+-        || evidence.database != database
+         || evidence.cohort != cohort
+         || evidence.lifetime < 0
+         || evidence.finality < 0

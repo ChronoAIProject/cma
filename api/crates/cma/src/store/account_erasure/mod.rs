@@ -18,6 +18,8 @@ mod batches;
 pub(crate) mod catalog;
 mod context;
 mod drain_qualification;
+#[cfg(test)]
+mod drain_qualification_tests;
 mod erase_guild_shares;
 pub(in crate::store) mod erase_source_log;
 mod execution_scope_rules;
@@ -211,6 +213,29 @@ impl Error {
 impl From<mongodb::error::Error> for Error {
     fn from(error: mongodb::error::Error) -> Self {
         Self::Store(error.to_string())
+    }
+}
+impl From<drain_qualification::DrainQualificationError> for Error {
+    // formal: core — Carry the checked drain refusal to the Account worker. | Account diagnostics | Translate each checked refusal to its existing CohortBlock and preserve its invalid-limit parameter and bound. | store::account_erasure::drain_qualification::DrainQualificationError::refusal
+    fn from(error: drain_qualification::DrainQualificationError) -> Self {
+        use drain_qualification::DrainRefusal;
+
+        Self::cohort(match error.refusal() {
+            DrainRefusal::QualificationRequired => {
+                CohortBlock::TransactionDrainQualificationRequired
+            }
+            DrainRefusal::ExecutionEvidenceRequired => {
+                CohortBlock::ExecutionErasureQualificationRequired
+            }
+            DrainRefusal::SandboxEvidenceRequired => CohortBlock::SandboxClaimQualificationRequired,
+            DrainRefusal::Invalid {
+                parameter,
+                maximum_seconds,
+            } => CohortBlock::InvalidTransactionDrain {
+                parameter,
+                maximum_seconds,
+            },
+        })
     }
 }
 #[derive(Debug, Default)]

@@ -1,0 +1,8 @@
+--- a/src/store/account_erasure/drain_qualification.rs
++++ b/src/store/account_erasure/drain_qualification.rs
+@@ -331,3 +331,4 @@
+     }
+-    Some(decoded)
++    decoded[31] = 0;
++    Some(decoded)
+ }

@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/drain_qualification.rs
++++ b/src/store/account_erasure/drain_qualification.rs
+@@ -54,7 +54,7 @@
+             },
+             Self::ObservedLifetime(maximum_seconds) => DrainRefusal::Invalid {
+                 parameter: "transactionLifetimeLimitSeconds",
+-                maximum_seconds,
++                maximum_seconds: maximum_seconds.saturating_sub(1),
+             },
+             Self::MinimumDrain => DrainRefusal::Invalid {
+                 parameter: "CHRONO_ACCOUNT_ERASURE_TRANSACTION_DRAIN_SECONDS",

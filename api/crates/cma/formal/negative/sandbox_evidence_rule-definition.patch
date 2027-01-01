@@ -1,0 +1,10 @@
+--- a/src/store/account_erasure/drain_qualification_spec.rs
++++ b/src/store/account_erasure/drain_qualification_spec.rs
+@@ -60,7 +60,6 @@
+         Err(DrainQualificationError::SandboxEvidenceRequired) => nonzero_drain_digest_rule(digest@, false),
+         Ok(after) => nonzero_drain_digest_rule(digest@, true)
+             && drain_identity(after) == drain_identity(before)
+-            && drain_execution(after) == drain_execution(before)
+             && drain_sandbox(after) == Some(digest),
+         _ => false,
+     }
