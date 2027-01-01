@@ -88,4 +88,62 @@ fn a_null_field_is_absent() {
     assert(kept == Some(7u64) && null is None && missing is None); // checks nullable_field_rule with restart_dispatch_client::a_null_field_is_absent in restart_dispatch::an_unreadable_field_names_itself
 }
 
+/// The same inputs have one answer.
+proof fn reopen_matches_has_one_answer<F: FnOnce() -> bool>(
+    effect: &RestartEffect<'_>, key: &str, agent: &str, conversation: &str, digest: Option<&str>, sealed: F, one: bool, other: bool,
+)
+    requires
+        sealed.requires(()),
+        forall |yes: bool| !(#[trigger] sealed.ensures((), yes) && sealed.ensures((), !yes)),
+        reopen_rule(effect, key, agent, conversation, digest, sealed, one),
+        reopen_rule(effect, key, agent, conversation, digest, sealed, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn dispatch_matches_has_one_answer<F: FnOnce() -> bool>(
+    effect: &RestartEffect<'_>, lease: &LeaseObservation<'_>, agent: &EffectAgent<'_>, key: &str, digest: Option<&str>, sealed: F, one: bool, other: bool,
+)
+    requires
+        sealed.requires(()),
+        forall |yes: bool| !(#[trigger] sealed.ensures((), yes) && sealed.ensures((), !yes)),
+        dispatch_rule(effect, lease, agent, key, digest, sealed, one),
+        dispatch_rule(effect, lease, agent, key, digest, sealed, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn settled_restart_has_one_answer<'a, F: FnOnce() -> bool, G: FnOnce() -> bool>(
+    effect: &RestartEffect<'a>, finality: &EffectOrigin<'_>, stop: &StoppedRuntime<'_>, agent: &EffectAgent<'_>, key: &str, digest: Option<&str>, sealed: F, proved: G, one: Option<RelayEffect<'a>>, other: Option<RelayEffect<'a>>,
+)
+    requires
+        sealed.requires(()), proved.requires(()),
+        forall |yes: bool| !(#[trigger] sealed.ensures((), yes) && sealed.ensures((), !yes)),
+        forall |yes: bool| !(#[trigger] proved.ensures((), yes) && proved.ensures((), !yes)),
+        settled_restart_rule(effect, finality, stop, agent, key, digest, sealed, proved, one),
+        settled_restart_rule(effect, finality, stop, agent, key, digest, sealed, proved, other),
+    ensures
+        (one is Some) == (other is Some) && (one matches Some(left) ==> other matches Some(right) ==> left.key@ == right.key@ && left.request@ == right.request@),
+{
+}
+
+/// The same inputs have one answer.
+proof fn last_relay_has_one_answer<D, R, F: FnOnce(D) -> R, G: FnOnce() -> R>(
+    dispatch: Option<D>, restarted: F, opened: G, one: R, other: R,
+)
+    requires
+        dispatch is Some ==> restarted.requires((dispatch->0,)), opened.requires(()),
+        dispatch matches Some(sent) ==> forall |one: R, two: R| restarted.ensures((sent,), one) && restarted.ensures((sent,), two) ==> one == two,
+        forall |one: R, two: R| opened.ensures((), one) && opened.ensures((), two) ==> one == two,
+        last_relay_rule(dispatch, restarted, opened, one),
+        last_relay_rule(dispatch, restarted, opened, other),
+    ensures
+        one == other,
+{
+}
+
 }

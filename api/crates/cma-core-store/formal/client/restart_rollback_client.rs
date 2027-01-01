@@ -115,4 +115,17 @@ fn only_the_time_of_the_consumed_stop_is_kept() {
     assert(kept is Some && kept->0@ == "one"@ && other is None); // checks closed_stop_time_rule with restart_rollback_client::only_the_time_of_the_consumed_stop_is_kept in restart_rollback::each_step_of_a_rollback_has_its_own_answer
 }
 
+/// The same inputs have one answer.
+proof fn rollback_stopped_has_one_answer<F: FnOnce() -> bool>(
+    rollback: &RolledBack<'_>, reserved: &StoredReservation<'_>, source: &RestartedFrom<'_>, reply: &StopReply<'_>, worktree_revision: u64, runtime: F, one: bool, other: bool,
+)
+    requires
+        runtime.requires(()), forall |yes: bool| !(#[trigger] runtime.ensures((), yes) && runtime.ensures((), !yes)),
+        restart_rollback_stop_rule(rollback, reserved, source, reply, worktree_revision, runtime, one),
+        restart_rollback_stop_rule(rollback, reserved, source, reply, worktree_revision, runtime, other),
+    ensures
+        one == other,
+{
+}
+
 }

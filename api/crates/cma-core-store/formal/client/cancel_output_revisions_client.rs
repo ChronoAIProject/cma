@@ -235,4 +235,62 @@ fn an_interrupt_changes_nothing_else() {
     assert(alone && !other); // checks output_interrupt_alone_rule with cancel_output_revisions_client::an_interrupt_changes_nothing_else in cancel_output_revisions::an_interrupt_changes_nothing_else
 }
 
+/// The same inputs have one answer.
+proof fn output_only_has_one_answer<'a, A, E, F: Copy + Fn(&'a A, &'a A) -> bool, G: Copy + Fn(&'a E, &'a E) -> bool>(
+    agent: &RebuiltAgent<'a, A>, usage: Option<UsageReport<'a, E>>, same_agent: F, same_event: G, one: bool, other: bool,
+)
+    requires
+        forall |left: &'a A, right: &'a A| same_agent.requires((left, right)),
+        forall |left: &'a E, right: &'a E| same_event.requires((left, right)),
+        forall |left: &'a A, right: &'a A, yes: bool| !(#[trigger] same_agent.ensures((left, right), yes) && same_agent.ensures((left, right), !yes)),
+        forall |left: &'a E, right: &'a E, yes: bool| !(#[trigger] same_event.ensures((left, right), yes) && same_event.ensures((left, right), !yes)),
+        output_only_rule(agent, usage, same_agent, same_event, one),
+        output_only_rule(agent, usage, same_agent, same_event, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn usage_advances_has_one_answer<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(
+    usage: &PriorUsage<'a, T>, usage_conversation: &str, previous: Option<PriorUsage<'a, T>>, active_turn: Option<u64>, conversation: Option<&str>, equal: F, one: bool, other: bool,
+)
+    requires
+        forall |left: &'a T, right: &'a T| equal.requires((left, right)),
+        forall |left: &'a T, right: &'a T, yes: bool| !(#[trigger] equal.ensures((left, right), yes) && equal.ensures((left, right), !yes)),
+        output_usage_rule(usage, usage_conversation, previous, active_turn, conversation, equal, one),
+        output_usage_rule(usage, usage_conversation, previous, active_turn, conversation, equal, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn prior_mode_has_one_answer<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(
+    stored: Option<&'a str>, before: &ModeScope<'a, T>, after: &ModeScope<'a, T>, equal: F, one: Option<&'a str>, other: Option<&'a str>,
+)
+    requires
+        forall |left: &'a T, right: &'a T| equal.requires((left, right)),
+        forall |left: &'a T, right: &'a T, yes: bool| !(#[trigger] equal.ensures((left, right), yes) && equal.ensures((left, right), !yes)),
+        output_prior_mode_rule(stored, before, after, equal, one),
+        output_prior_mode_rule(stored, before, after, equal, other),
+    ensures
+        (one is Some) == (other is Some) && (one matches Some(left) ==> other matches Some(right) ==> left@ == right@),
+{
+}
+
+/// The same inputs have one answer.
+proof fn interrupt_alone_has_one_answer<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(
+    agent: &RebuiltAgent<'a, T>, equal: F, one: bool, other: bool,
+)
+    requires
+        forall |left: &'a T, right: &'a T| equal.requires((left, right)),
+        forall |left: &'a T, right: &'a T, yes: bool| !(#[trigger] equal.ensures((left, right), yes) && equal.ensures((left, right), !yes)),
+        output_interrupt_alone_rule(agent, equal, one),
+        output_interrupt_alone_rule(agent, equal, other),
+    ensures
+        one == other,
+{
+}
+
 }

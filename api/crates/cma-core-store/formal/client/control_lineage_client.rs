@@ -166,4 +166,76 @@ fn a_running_stop_has_its_operation(id: &str, other: &str)
     assert(exact && !foreign && !delete && !none); // checks running_stop_rule with control_lineage_client::a_running_stop_has_its_operation in control_lineage::an_agent_runs_only_its_own_stop
 }
 
+/// The same inputs have one answer.
+proof fn finality_proved_has_one_answer<F: FnOnce() -> bool, G: FnOnce() -> bool>(
+    shape: FinalityShape, unopened: F, purged: G, one: bool, other: bool,
+)
+    requires
+        unopened.requires(()), purged.requires(()),
+        forall |yes: bool| !(#[trigger] unopened.ensures((), yes) && unopened.ensures((), !yes)),
+        forall |yes: bool| !(#[trigger] purged.ensures((), yes) && purged.ensures((), !yes)),
+        finality_proved_rule(shape, unopened, purged, one),
+        finality_proved_rule(shape, unopened, purged, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn no_witness_has_one_answer<F: Fn(&'static str) -> bool>(
+    names: &[&'static str], stored: F, one: bool, other: bool,
+)
+    requires
+        forall |i: int| 0 <= i < names.len() ==> stored.requires((names@[i],)),
+        forall |i: int, yes: bool| 0 <= i < names.len() ==> !(#[trigger] stored.ensures((names@[i],), yes) && stored.ensures((names@[i],), !yes)),
+        no_witness_rule(names, stored, one),
+        no_witness_rule(names, stored, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn no_effect_kept_has_one_answer<O, F: Fn(&'static str) -> bool>(
+    journal: &EffectJournal<'_, O>, names: &[&'static str], stored: F, one: bool, other: bool,
+)
+    requires
+        forall |i: int| 0 <= i < names.len() ==> stored.requires((names@[i],)),
+        forall |i: int, yes: bool| 0 <= i < names.len() ==> !(#[trigger] stored.ensures((names@[i],), yes) && stored.ensures((names@[i],), !yes)),
+        lineage_effect_rule(journal, names, stored, one),
+        lineage_effect_rule(journal, names, stored, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn both_proved_has_one_answer<F: FnOnce() -> bool>(
+    first: bool, second: F, one: bool, other: bool,
+)
+    requires
+        second.requires(()), forall |yes: bool| !(#[trigger] second.ensures((), yes) && second.ensures((), !yes)),
+        lineage_both_rule(first, second, one),
+        lineage_both_rule(first, second, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn delete_proved_has_one_answer<S: FnOnce() -> FinalityShape, F: FnOnce() -> bool, G: FnOnce() -> bool>(
+    operation: &DeleteOperation<'_>, revision: u64, shape: S, unopened: F, purged: G, one: bool, other: bool,
+)
+    requires
+        shape.requires(()), unopened.requires(()), purged.requires(()),
+        forall |yes: bool| !(#[trigger] unopened.ensures((), yes) && unopened.ensures((), !yes)),
+        forall |yes: bool| !(#[trigger] purged.ensures((), yes) && purged.ensures((), !yes)),
+        forall |one: FinalityShape, two: FinalityShape| shape.ensures((), one) && shape.ensures((), two) ==> one == two,
+        lineage_delete_rule(operation, revision, shape, unopened, purged, one),
+        lineage_delete_rule(operation, revision, shape, unopened, purged, other),
+    ensures
+        one == other,
+{
+}
+
 }

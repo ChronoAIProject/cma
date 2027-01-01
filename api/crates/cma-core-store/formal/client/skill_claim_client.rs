@@ -154,4 +154,33 @@ fn only_a_confirmed_commit_claims() {
     assert(claimed == End::Claimed(5) && again == End::Again && failed == End::Failed(9) && unknown == End::Failed(9)); // checks skill_claim_end_rule with skill_claim_client::only_a_confirmed_commit_claims in skill_claim::only_a_confirmed_commit_returns_the_skill
 }
 
+/// The same inputs have one answer.
+proof fn driver_leave_has_one_answer<D, E, F: Fn(&E) -> bool>(
+    error: E, transient: F, one: ClaimLeave<D, E>, other: ClaimLeave<D, E>,
+)
+    requires
+        transient.requires((&error,)),
+        forall |yes: bool| !(#[trigger] transient.ensures((&error,), yes) && transient.ensures((&error,), !yes)),
+        skill_driver_error_rule(error, transient, one),
+        skill_driver_error_rule(error, transient, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn claim_step_has_one_answer<A, D, E, G: Fn(&D) -> bool, F: Fn(&E) -> bool>(
+    outcome: Result<Option<A>, ClaimError<D, E>>, conflict: G, transient: F, one: Result<A, ClaimLeave<D, E>>, other: Result<A, ClaimLeave<D, E>>,
+)
+    requires
+        skill_step_known(outcome, conflict, transient),
+        outcome matches Err(ClaimError::Domain(refusal)) ==> (forall |yes: bool| !(#[trigger] conflict.ensures((&refusal,), yes) && conflict.ensures((&refusal,), !yes))),
+        outcome matches Err(ClaimError::Driver(error)) ==> (forall |yes: bool| !(#[trigger] transient.ensures((&error,), yes) && transient.ensures((&error,), !yes))),
+        skill_claim_step_rule(outcome, conflict, transient, one),
+        skill_claim_step_rule(outcome, conflict, transient, other),
+    ensures
+        one == other,
+{
+}
+
 } // verus!

@@ -39,4 +39,18 @@ fn only_a_completed_pass_keeps_the_cache() {
     assert(failed && !completed); // checks pass_clears_rule with connection_observations_client::only_a_completed_pass_keeps_the_cache in agent_connection_observations::only_a_completed_pass_keeps_the_cache
 }
 
+/// The same inputs have one answer.
+proof fn observation_reusable_has_one_answer<'a, F: Fn(&'a [u8], &'a [u8]) -> bool>(
+    kept: Option<(u128, &'a [u8])>, row: &'a [u8], equal: F, one: bool, other: bool,
+)
+    requires
+        forall |left: &'a [u8], right: &'a [u8]| equal.requires((left, right)),
+        forall |left: &'a [u8], right: &'a [u8], yes: bool| !(#[trigger] equal.ensures((left, right), yes) && equal.ensures((left, right), !yes)),
+        observation_reuse_rule(kept, row, equal, one),
+        observation_reuse_rule(kept, row, equal, other),
+    ensures
+        one == other,
+{
+}
+
 }

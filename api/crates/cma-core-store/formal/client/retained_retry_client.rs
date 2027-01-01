@@ -201,4 +201,32 @@ fn each_refusal_has_its_stored_name() {
     assert(n0@ == "agent_runtime_unavailable"@ && n1@ == "agent_parent_not_ready"@); // checks connection_refusal_name_rule with retained_retry_client::each_refusal_has_its_stored_name in retained_retry::refusal_names_match_their_stored_form
 }
 
+/// The same inputs have one answer.
+proof fn requeued_review_continues_has_one_answer<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(
+    park: &RequeuedReview<'a, T>, equal: F, one: bool, other: bool,
+)
+    requires
+        forall |left: &'a T, right: &'a T| equal.requires((left, right)),
+        forall |left: &'a T, right: &'a T, yes: bool| !(#[trigger] equal.ensures((left, right), yes) && equal.ensures((left, right), !yes)),
+        requeued_review_rule(park, equal, one),
+        requeued_review_rule(park, equal, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn retained_review_settled_has_one_answer<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(
+    current: &RetainedReview<'a, T>, expected: &RetainedReview<'a, T>, equal: F, one: bool, other: bool,
+)
+    requires
+        forall |left: &'a T, right: &'a T| equal.requires((left, right)),
+        forall |left: &'a T, right: &'a T, yes: bool| !(#[trigger] equal.ensures((left, right), yes) && equal.ensures((left, right), !yes)),
+        retained_settled_rule(current, expected, equal, one),
+        retained_settled_rule(current, expected, equal, other),
+    ensures
+        one == other,
+{
+}
+
 }
