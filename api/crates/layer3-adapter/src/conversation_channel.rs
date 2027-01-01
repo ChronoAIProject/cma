@@ -9,6 +9,10 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use crate::ingress_budget::{observation::DeliveryWatchReceiver, DeliveryObservation};
+use crate::prompt_permission::{
+    attach_permission, permission_step, prompt_attempt, AttachPermission, PermissionStep,
+    PermissionWrite, PromptAttempt,
+};
 use crate::{AdapterError, ConversationInput};
 
 #[path = "conversation_admitted.rs"]
@@ -32,9 +36,11 @@ const CANCELLED: u8 = 2;
 const DELIVERY_EXPIRED: &str = "the conversation input task did not deliver the operation";
 
 fn delivery_deadline(input: &ConversationInput) -> Duration {
-    use ConversationInput::{Configure, RefreshContext, Steer};
+    use ConversationInput::{Configure, ConfirmPermission, RefreshContext, Steer};
     match input {
-        Configure { .. } | RefreshContext { .. } | Steer(_) => Duration::from_secs(15),
+        Configure { .. } | ConfirmPermission | RefreshContext { .. } | Steer(_) => {
+            Duration::from_secs(15)
+        }
         _ => DELIVERY_DEADLINE,
     }
 }
@@ -93,6 +99,13 @@ pub trait ConversationSettingsSupport: Send + Sync {
     /// cancellation and timeout cannot leave a delayed write behind.
     fn input_readiness(&self) -> Option<&dyn ConversationInputGuard> {
         None
+    }
+
+    /// Whether this attachment still has to confirm the recorded permission.
+    /// It belongs to one attachment: a replacement answers for itself.
+    // formal: no decision — No permission is open where nothing defers one.
+    async fn attach_permission_open(&self) -> bool {
+        false
     }
 
     /// Keep admitted watch storage through the complete delivery wait.
@@ -318,14 +331,91 @@ impl ConversationInputSender {
         self.send_with_deadline(input, Some(guard), deadline).await
     }
 
+    /// Confirm the permission that this attachment left open, through the same
+    /// ordered writer and with its own time limit. Ask before a prompt is
+    /// recorded: a prompt that may not begin has not been written. The guard
+    /// is checked right before the write, after every earlier input.
+    // formal: core — Confirm before recording. | prompt_permission::prompt_attempt
+    pub async fn confirm_permission(
+        &self,
+        guard: Arc<dyn ConversationInputGuard>,
+    ) -> PromptAttempt {
+        prompt_attempt(self.settle_permission(Some(guard)).await.0)
+    }
+
+    /// One time limit covers the report of the attachment and the write. The
+    /// guard's own refusal is reported.
+    // formal: core — Supply the attachment's report and the delivery result. | prompt_permission::attach_permission
+    async fn settle_permission(
+        &self,
+        guard: Option<Arc<dyn ConversationInputGuard>>,
+    ) -> (AttachPermission, Option<AdapterError>) {
+        let started = Instant::now();
+        let deadline = delivery_deadline(&ConversationInput::ConfirmPermission);
+        let open = match &self.settings_support {
+            Some(support) => {
+                tokio::time::timeout_at(started + deadline, support.attach_permission_open())
+                    .await
+                    .ok()
+            }
+            None => None,
+        };
+        let step = permission_step(self.settings_support.is_some(), open);
+        let (write, refusal) = if step == PermissionStep::Confirm {
+            match self
+                .deliver(
+                    ConversationInput::ConfirmPermission,
+                    guard,
+                    started,
+                    deadline,
+                )
+                .await
+            {
+                ConversationSendOutcome::WriteConfirmed => (PermissionWrite::Acknowledged, None),
+                ConversationSendOutcome::PreWriteFailure(error) => {
+                    (PermissionWrite::Refused, Some(error))
+                }
+                ConversationSendOutcome::Ambiguous(_) => (PermissionWrite::Unanswered, None),
+            }
+        } else {
+            (PermissionWrite::NotTried, None)
+        };
+        (attach_permission(step, write), refusal)
+    }
+
+    // formal: core — Begin a prompt only after its permission, with the full time for the frame. | prompt_permission::prompt_attempt
     async fn send_with_deadline(
         &self,
         input: ConversationInput,
         guard: Option<Arc<dyn ConversationInputGuard>>,
         deadline: Duration,
     ) -> ConversationSendOutcome {
+        let prompt = matches!(
+            input,
+            ConversationInput::Prompt(_) | ConversationInput::RecoverablePrompt { .. }
+        );
+        if prompt {
+            let (permission, refusal) = self.settle_permission(guard.clone()).await;
+            if prompt_attempt(permission) == PromptAttempt::NotWritten {
+                return ConversationSendOutcome::PreWriteFailure(refusal.unwrap_or_else(|| {
+                    AdapterError::PromptNotWritten(
+                        "retained Agent permission could not be confirmed".into(),
+                    )
+                }));
+            }
+        }
+        self.deliver(input, guard, Instant::now(), deadline).await
+    }
+
+    /// `started` is when the time limit began, which may be before this call.
+    async fn deliver(
+        &self,
+        input: ConversationInput,
+        guard: Option<Arc<dyn ConversationInputGuard>>,
+        started: Instant,
+        deadline: Duration,
+    ) -> ConversationSendOutcome {
         use ConversationSendOutcome::PreWriteFailure;
-        let started = Instant::now();
         let expires_at = started + deadline;
         let refreshing = matches!(input, ConversationInput::RefreshContext { .. });
         let mut observation = DeliveryObservation::default();
