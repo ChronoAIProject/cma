@@ -86,11 +86,11 @@ fn the_local_owner_precedes_remote_refusal_and_forwarding() {
 
 #[test]
 fn fresh_settings_non_entry_allows_exactly_one_retry() {
-    let allowed = relay_retarget(true, false, false, true);
-    let peer = relay_retarget(true, true, false, true);
-    let retried = relay_retarget(true, false, true, true);
-    let ambiguous = relay_retarget(true, false, false, false);
-    let no_settings = relay_retarget(false, false, false, true);
+    let allowed = relay_retarget(true, false, false, &Err::<u64, _>(Failure::WriteNotEntered));
+    let peer = relay_retarget(true, true, false, &Err::<u64, _>(Failure::WriteNotEntered));
+    let retried = relay_retarget(true, false, true, &Err::<u64, _>(Failure::WriteNotEntered));
+    let ambiguous = relay_retarget(true, false, false, &Err::<u64, _>(Failure::Transport));
+    let no_settings = relay_retarget(false, false, false, &Err::<u64, _>(Failure::WriteNotEntered));
     assert!(allowed && !peer && !retried && !ambiguous && !no_settings);
 }
 
@@ -174,9 +174,9 @@ fn disabled_settings_refuses_a_peer_but_keeps_local_ingress() {
 
 #[test]
 fn only_authenticated_non_entry_uses_the_retained_write_target() {
-    let write = relay_recovery(true, true, true);
-    let read = relay_recovery(true, false, true);
-    let ambiguous = relay_recovery(false, true, false);
+    let write = relay_recovery(&Err::<u64, _>(Failure::WriteNotEntered), true, true);
+    let read = relay_recovery(&Err::<u64, _>(Failure::WriteNotEntered), false, true);
+    let ambiguous = relay_recovery(&Err::<u64, _>(Failure::Transport), true, false);
     assert!(
         write == RelayRecovery::RetainedWrite
             && read == RelayRecovery::TryRead
@@ -190,4 +190,27 @@ fn nonempty_file_reads_cannot_take_the_local_fallback() {
     let body = relay_local_read(true, 1, true);
     let different_error = relay_local_read(true, 0, false);
     assert!(empty && !body && !different_error);
+}
+
+#[test]
+fn only_authenticated_non_entry_is_replayable() {
+    let written = Ok(17u64);
+    let signature = Err::<u64, _>(Failure::Signature);
+    let connect = Err::<u64, _>(Failure::Connect);
+    let transport = Err::<u64, _>(Failure::Transport);
+    let not_entered = Err::<u64, _>(Failure::WriteNotEntered);
+    let emitted = relay_write_not_entered(&written);
+    let rejected = relay_write_not_entered(&signature);
+    let disconnected = relay_write_not_entered(&connect);
+    let unavailable = relay_write_not_entered(&transport);
+    let verified = relay_write_not_entered(&not_entered);
+    assert!(!emitted && !rejected && !disconnected && !unavailable && verified);
+
+    for ordinary in [written, signature, connect, transport] {
+        assert!(!relay_retarget(true, false, false, &ordinary));
+        assert_eq!(relay_recovery(&ordinary, true, false), RelayRecovery::Finish);
+        assert_eq!(relay_recovery(&ordinary, true, true), RelayRecovery::TryRead);
+    }
+    assert!(relay_retarget(true, false, false, &not_entered));
+    assert_eq!(relay_recovery(&not_entered, true, false), RelayRecovery::RetainedWrite);
 }

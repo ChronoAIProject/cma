@@ -1,7 +1,7 @@
 --- a/src/relay_http_rules.rs
 +++ b/src/relay_http_rules.rs
-@@ -272,3 +272,3 @@
+@@ -286,3 +286,3 @@
  ) -> RelayRecovery {
--    if verified_non_entry && write_target {
-+    if verified_non_entry || write_target {
+-    if relay_write_not_entered(forwarded) && write_target {
++    if relay_write_not_entered(forwarded) || write_target {
          RelayRecovery::RetainedWrite

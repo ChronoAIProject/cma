@@ -596,7 +596,7 @@ async fn route_request_inner<Host: RelayHttpHost>(
             settings_deadline.is_some(),
             peer_arrival,
             retargeted,
-            matches!(forwarded, Err(forward::Failure::WriteNotEntered)),
+            &forwarded,
         ) {
             break (forwarded, deadline);
         }
@@ -613,7 +613,7 @@ async fn route_request_inner<Host: RelayHttpHost>(
         };
     };
     let recovery = match relay_recovery(
-        matches!(forwarded, Err(forward::Failure::WriteNotEntered)),
+        &forwarded,
         write_target.is_some(),
         file_read,
     ) {

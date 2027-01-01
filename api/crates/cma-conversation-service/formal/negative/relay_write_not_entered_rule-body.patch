@@ -1,0 +1,7 @@
+--- a/src/relay_http_rules.rs
++++ b/src/relay_http_rules.rs
+@@ -165,3 +165,3 @@
+ pub fn relay_write_not_entered<T>(forwarded: &Result<T, Failure>) -> bool {
+-    matches!(forwarded, Err(Failure::WriteNotEntered))
++    matches!(forwarded, Err(Failure::WriteNotEntered | Failure::Transport))
+ }

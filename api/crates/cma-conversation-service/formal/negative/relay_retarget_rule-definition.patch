@@ -1,7 +1,7 @@
 --- a/src/relay_http_rules_spec.rs
 +++ b/src/relay_http_rules_spec.rs
-@@ -69,3 +69,3 @@
+@@ -73,3 +73,3 @@
  ) -> bool {
--    result <==> settings_deadline && verified_non_entry && !(peer || already_retargeted)
-+    result ==> settings_deadline && verified_non_entry && !(peer || already_retargeted)
+-    result <==> settings_deadline && relay_write_not_entered_rule(forwarded, true) && !(peer || already_retargeted)
++    result ==> settings_deadline && relay_write_not_entered_rule(forwarded, true) && !(peer || already_retargeted)
  }

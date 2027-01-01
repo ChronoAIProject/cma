@@ -3249,6 +3249,8 @@ items = [
     "relay_http_rules::relay_availability",
     "relay_http_rules::OwnerDispatch",
     "relay_http_rules::relay_owner_dispatch",
+    "relay_http_rules::Failure",
+    "relay_http_rules::relay_write_not_entered",
     "relay_http_rules::relay_retarget",
     "relay_http_rules::relay_newer_owner",
     "relay_http_rules::RelayBodyClass",

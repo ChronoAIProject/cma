@@ -106,12 +106,7 @@ use futures_util::StreamExt as _;
 use reqwest::RequestBuilder;
 use tokio::time::Instant;
 
-pub enum Failure {
-    Signature,
-    Connect,
-    Transport,
-    WriteNotEntered,
-}
+pub use crate::relay_http_rules::Failure;
 
 // formal: core — Prepare the signed request before deferring its transport under the same deadline. | forward::track_write
 pub fn send<P: Peer>(

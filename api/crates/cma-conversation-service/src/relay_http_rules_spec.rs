@@ -63,11 +63,15 @@ pub open spec fn relay_owner_dispatch_rule(
     }
 }
 
-pub open spec fn relay_retarget_rule(
-    settings_deadline: bool, peer: bool, already_retargeted: bool, verified_non_entry: bool,
+pub open spec fn relay_write_not_entered_rule<T>(forwarded: &Result<T, Failure>, result: bool) -> bool {
+    result <==> matches!(*forwarded, Err(Failure::WriteNotEntered))
+}
+
+pub open spec fn relay_retarget_rule<T>(
+    settings_deadline: bool, peer: bool, already_retargeted: bool, forwarded: &Result<T, Failure>,
     result: bool,
 ) -> bool {
-    result <==> settings_deadline && verified_non_entry && !(peer || already_retargeted)
+    result <==> settings_deadline && relay_write_not_entered_rule(forwarded, true) && !(peer || already_retargeted)
 }
 
 pub open spec fn relay_newer_owner_rule(original: u64, observed: u64, result: bool) -> bool {
@@ -117,10 +121,10 @@ pub open spec fn relay_settings_hop_rule(settings: bool, routing: bool, proof: b
     }
 }
 
-pub open spec fn relay_recovery_rule(
-    verified_non_entry: bool, write_target: bool, file_read: bool, result: RelayRecovery,
+pub open spec fn relay_recovery_rule<T>(
+    forwarded: &Result<T, Failure>, write_target: bool, file_read: bool, result: RelayRecovery,
 ) -> bool {
-    let write = verified_non_entry && write_target;
+    let write = relay_write_not_entered_rule(forwarded, true) && write_target;
     match result {
         RelayRecovery::RetainedWrite => write,
         RelayRecovery::TryRead => !write && file_read,

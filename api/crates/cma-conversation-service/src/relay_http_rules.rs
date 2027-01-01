@@ -152,15 +152,29 @@ pub fn relay_owner_dispatch(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum Failure {
+    Signature,
+    Connect,
+    Transport,
+    WriteNotEntered,
+}
+
+// Rule — Only the transport's authenticated write non-entry permits a write replay.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures relay_write_not_entered_rule(forwarded, result)))]
+pub fn relay_write_not_entered<T>(forwarded: &Result<T, Failure>) -> bool {
+    matches!(forwarded, Err(Failure::WriteNotEntered))
+}
+
 // Rule — Only the original forwarded settings request can retry once after an authenticated non-entry.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures relay_retarget_rule(settings_deadline, peer, already_retargeted, verified_non_entry, result)))]
-pub fn relay_retarget(
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures relay_retarget_rule(settings_deadline, peer, already_retargeted, forwarded, result)))]
+pub fn relay_retarget<T>(
     settings_deadline: bool,
     peer: bool,
     already_retargeted: bool,
-    verified_non_entry: bool,
+    forwarded: &Result<T, Failure>,
 ) -> bool {
-    settings_deadline && !peer && !already_retargeted && verified_non_entry
+    settings_deadline && !peer && !already_retargeted && relay_write_not_entered(forwarded)
 }
 
 // Rule — After authenticated non-entry, replacement must be strictly newer than the original owner epoch.
@@ -264,13 +278,13 @@ pub enum RelayRecovery {
 }
 
 // Rule — A verified non-entry can use only the retained write target. Otherwise only reads try read recovery.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures relay_recovery_rule(verified_non_entry, write_target, file_read, result)))]
-pub fn relay_recovery(
-    verified_non_entry: bool,
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures relay_recovery_rule(forwarded, write_target, file_read, result)))]
+pub fn relay_recovery<T>(
+    forwarded: &Result<T, Failure>,
     write_target: bool,
     file_read: bool,
 ) -> RelayRecovery {
-    if verified_non_entry && write_target {
+    if relay_write_not_entered(forwarded) && write_target {
         RelayRecovery::RetainedWrite
     } else if file_read {
         RelayRecovery::TryRead
