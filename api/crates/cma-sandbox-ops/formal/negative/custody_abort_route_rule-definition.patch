@@ -1,0 +1,7 @@
+--- a/src/outbox_custody_rules_spec.rs
++++ b/src/outbox_custody_rules_spec.rs
+@@ -53,3 +53,3 @@
+         CustodyAbortRoute::Superseded => staged is NotCurrent || staged is Superseded,
+-        CustodyAbortRoute::Retry => staged is Transient && retry,
++        CustodyAbortRoute::Retry => staged is Transient,
+         CustodyAbortRoute::Fail(error) => staged == CustodyStageAbort::Failed(error)

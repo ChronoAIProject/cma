@@ -1,0 +1,7 @@
+--- a/src/outbox_custody_rules_spec.rs
++++ b/src/outbox_custody_rules_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn custody_attempt_left_rule(attempt: usize, budget: usize, retry: bool) -> bool {
+-    retry <==> attempt as int + 1 < budget as int
++    attempt as int + 1 < budget as int ==> retry
+ }

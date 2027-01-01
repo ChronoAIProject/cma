@@ -1,0 +1,7 @@
+--- a/src/outbox_custody_rules_spec.rs
++++ b/src/outbox_custody_rules_spec.rs
+@@ -19,3 +19,3 @@
+         Err(CustodyInvalidPayload::Home) => invalid && kind is HomeStorageRelease,
+-        Err(CustodyInvalidPayload::Credential) => invalid && !(kind is HomeStorageRelease),
++        Err(CustodyInvalidPayload::Credential) => invalid,
+         Ok(CustodyParentEffect::Home) => !invalid && kind is HomeStorageRelease,

@@ -2305,3 +2305,6 @@ mod outbox_pool_rollback;
 mod outbox_authority;
 #[path = "boundary/outbox_channel.rs"]
 mod outbox_channel;
+
+#[path = "boundary/outbox_custody.rs"]
+mod outbox_custody;

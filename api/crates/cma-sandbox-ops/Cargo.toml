@@ -1103,6 +1103,59 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Retain the original credential and Home custody decisions."
+items = [
+    "outbox_custody",
+    "outbox_custody::OutboxCustodyPort",
+    "outbox_custody::CustodySettlement",
+    "outbox_custody::CustodySettlement::Applied",
+    "outbox_custody::CustodySettlement::Superseded",
+    "outbox_custody::claimed_custody_write_route",
+    "outbox_custody::settle_custody",
+    "outbox_custody::unlinked_supplement",
+    "outbox_custody_rules",
+    "outbox_custody_rules::CustodyWriteRoute",
+    "outbox_custody_rules::CustodyWriteRoute::Ordinary",
+    "outbox_custody_rules::CustodyWriteRoute::CallerTransaction",
+    "outbox_custody_rules::CustodyWriteRoute::StartCustody",
+    "outbox_custody_rules::custody_write_route",
+    "outbox_custody_rules::CustodyParentEffect",
+    "outbox_custody_rules::CustodyParentEffect::Home",
+    "outbox_custody_rules::CustodyParentEffect::Credential",
+    "outbox_custody_rules::CustodyInvalidPayload",
+    "outbox_custody_rules::CustodyInvalidPayload::Home",
+    "outbox_custody_rules::CustodyInvalidPayload::Credential",
+    "outbox_custody_rules::custody_parent_effect",
+    "outbox_custody_rules::custody_write_matched",
+    "outbox_custody_rules::custody_attempt_left",
+    "outbox_custody_rules::CustodyCommit",
+    "outbox_custody_rules::CustodyCommit::Confirmed",
+    "outbox_custody_rules::CustodyCommit::Retry",
+    "outbox_custody_rules::CustodyCommit::Unknown",
+    "outbox_custody_rules::CustodyCommit::Failed",
+    "outbox_custody_rules::CustodyCommitRoute",
+    "outbox_custody_rules::CustodyCommitRoute::Applied",
+    "outbox_custody_rules::CustodyCommitRoute::Retry",
+    "outbox_custody_rules::CustodyCommitRoute::ReadBack",
+    "outbox_custody_rules::CustodyCommitRoute::Fail",
+    "outbox_custody_rules::custody_commit_route",
+    "outbox_custody_rules::custody_exact_readback",
+    "outbox_custody_rules::CustodyStageAbort",
+    "outbox_custody_rules::CustodyStageAbort::NotCurrent",
+    "outbox_custody_rules::CustodyStageAbort::Superseded",
+    "outbox_custody_rules::CustodyStageAbort::Transient",
+    "outbox_custody_rules::CustodyStageAbort::Failed",
+    "outbox_custody_rules::CustodyAbortRoute",
+    "outbox_custody_rules::CustodyAbortRoute::Superseded",
+    "outbox_custody_rules::CustodyAbortRoute::Retry",
+    "outbox_custody_rules::CustodyAbortRoute::Fail",
+    "outbox_custody_rules::custody_abort_route",
+    "outbox_custody_rules::custody_lineage",
+    "outbox_custody_rules::custody_supplement_unlinked",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Own Sandbox operation support: binding-scoped startup holds, retained runtime inspection, recovery evidence, runtime mapping, receipts and worker telemetry."
 items = [
     "agent_worker",

@@ -80,3 +80,5 @@ pub mod outbox_pool_rollback;
 pub mod outbox_authority_rules;
 pub mod outbox_channel;
 pub mod outbox_channel_delivery;
+pub mod outbox_custody;
+pub mod outbox_custody_rules;

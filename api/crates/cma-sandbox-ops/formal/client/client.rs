@@ -555,3 +555,5 @@ mod outbox_pool_rollback_client;
 
 mod outbox_authority_client;
 mod outbox_channel_client;
+
+mod outbox_custody_client;
