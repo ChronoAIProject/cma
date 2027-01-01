@@ -56,10 +56,7 @@ pub struct CreditInterruptFacts<'a> {
 
 // Rule — Match the stored identities, personal payer, undelegated internal actor and both dispatches.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
-    requires match (saved_dispatch, work_dispatch) {
-        (Some(saved), Some(work)) => dispatch_equal.requires((saved, work)),
-        _ => true,
-    },
+    requires credit_interrupt_dispatch_one_answer(facts, saved_dispatch, work_dispatch, dispatch_equal),
     ensures credit_interrupt_identity_rule(expected, actual, facts, saved_dispatch, work_dispatch, dispatch_equal, accepted),
 ))]
 pub fn credit_interrupt_identity_matches<'a, D, F: FnOnce(&'a D, &'a D) -> bool>(
@@ -94,7 +91,7 @@ pub fn credit_interrupt_identity_matches<'a, D, F: FnOnce(&'a D, &'a D) -> bool>
 
 // Rule — Require the original receipt and queue deadline and a nonterminal stored attempt.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
-    requires receipt_equal.requires((original, candidate)),
+    requires super::credit_comparison_one_answer(receipt_equal, (original, candidate)),
     ensures credit_interrupt_candidate_rule(original, candidate, original_deadline, candidate_deadline, terminal, receipt_equal, accepted),
 ))]
 pub fn credit_interrupt_candidate_matches<'a, R, F: FnOnce(&'a R, &'a R) -> bool>(

@@ -221,11 +221,7 @@ pub enum CreditDispatchRoute {
 
 // Rule — Once either side requires credit authorization, dispatch requires the exact durable reservation and its issued fence.
 #[cfg_attr(verus_keep_ghost, verus_spec(route =>
-    requires
-        (reservation_marker || dispatch_marker) ==> match (fence, retained) {
-            (Some(issued), Some(Some(observed))) => equal.requires((observed, issued)),
-            _ => true,
-        },
+    requires credit_dispatch_route_one_answer(reservation_marker, dispatch_marker, fence, retained, equal),
     ensures credit_dispatch_route_rule(reservation_marker, dispatch_marker, fence, retained, equal, route),
 ))]
 pub fn credit_dispatch_route<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(

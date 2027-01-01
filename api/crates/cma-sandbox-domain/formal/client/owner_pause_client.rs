@@ -1,3 +1,8 @@
+use cma_sandbox_domain::owner_pause::interrupt_authority::{credit_interrupt_identity_rule, credit_interrupt_candidate_rule};
+use cma_sandbox_domain::owner_pause::credit_dispatch_route_rule;
+use cma_sandbox_domain::owner_pause::credit_comparison_one_answer;
+use cma_sandbox_domain::owner_pause::interrupt_authority::credit_interrupt_dispatch_one_answer;
+use cma_sandbox_domain::owner_pause::credit_dispatch_route_one_answer;
 use cma_sandbox_domain::owner_pause::interrupt_authority::{
     credit_interrupt_lookup_error, CreditInterruptLookupError, CreditInterruptLookupFailure,
 };
@@ -454,7 +459,9 @@ fn check_credit_dispatch_route<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
 )
     requires
         (reservation || dispatch) && fence.is_some() && (retained matches Some(Some(_)))
-            ==> compare.requires((retained.unwrap().unwrap(), fence.unwrap())),
+            ==> (compare.requires((retained.unwrap().unwrap(), fence.unwrap()))
+                && !(compare.ensures((retained.unwrap().unwrap(), fence.unwrap()), true)
+                    && compare.ensures((retained.unwrap().unwrap(), fence.unwrap()), false))),
 {
     let route = credit_dispatch_route(reservation, dispatch, fence, retained, compare);
     let ghost correct = match route {
@@ -519,4 +526,43 @@ fn check_revive_credit_preflight(status: SandboxStatus, phase: Option<OpExecPhas
     assert(observed == expected && !active && paused && pausing && !rollback && pending_pause && !replay); // checks revive_may_write_rule with owner_pause_client::check_revive_credit_preflight in owner_pause::revive_preflight_keeps_read_only_replay_outside_the_gate
 }
 
+
+/// The same inputs have one answer.
+proof fn credit_dispatch_route_has_one_answer<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
+    reservation_marker: bool, dispatch_marker: bool, fence: Option<&'a T>, retained: Option<Option<&'a T>>, equal: F, one: CreditDispatchRoute, other: CreditDispatchRoute,
+)
+    requires
+        credit_dispatch_route_one_answer(reservation_marker, dispatch_marker, fence, retained, equal),
+        credit_dispatch_route_rule(reservation_marker, dispatch_marker, fence, retained, equal, one),
+        credit_dispatch_route_rule(reservation_marker, dispatch_marker, fence, retained, equal, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn credit_interrupt_identity_matches_has_one_answer<'a, D, F: FnOnce(&'a D, &'a D) -> bool>(
+    expected: CreditInterruptIdentity<'_>, actual: CreditInterruptIdentity<'_>, facts: CreditInterruptFacts<'_>, saved_dispatch: Option<&'a D>, work_dispatch: Option<&'a D>, dispatch_equal: F, one: bool, other: bool,
+)
+    requires
+        credit_interrupt_dispatch_one_answer(facts, saved_dispatch, work_dispatch, dispatch_equal),
+        credit_interrupt_identity_rule(expected, actual, facts, saved_dispatch, work_dispatch, dispatch_equal, one),
+        credit_interrupt_identity_rule(expected, actual, facts, saved_dispatch, work_dispatch, dispatch_equal, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn credit_interrupt_candidate_matches_has_one_answer<'a, R, F: FnOnce(&'a R, &'a R) -> bool>(
+    original: &'a R, candidate: &'a R, original_deadline: &str, candidate_deadline: &str, terminal: bool, receipt_equal: F, one: bool, other: bool,
+)
+    requires
+        credit_comparison_one_answer(receipt_equal, (original, candidate)),
+        credit_interrupt_candidate_rule(original, candidate, original_deadline, candidate_deadline, terminal, receipt_equal, one),
+        credit_interrupt_candidate_rule(original, candidate, original_deadline, candidate_deadline, terminal, receipt_equal, other),
+    ensures
+        one == other,
+{
+}
 }

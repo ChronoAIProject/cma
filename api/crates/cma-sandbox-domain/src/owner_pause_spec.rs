@@ -100,6 +100,24 @@ pub open spec fn credit_dispatch_route_rule<'a, T, F: FnOnce(&'a T, &'a T) -> bo
     }
 }
 
+#[verifier::prophetic]
+pub open spec fn credit_comparison_one_answer<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
+    compare: F, pair: (&'a T, &'a T),
+) -> bool {
+    compare.requires(pair) && !(compare.ensures(pair, true) && compare.ensures(pair, false))
+}
+
+#[verifier::prophetic]
+pub open spec fn credit_dispatch_route_one_answer<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
+    reservation_marker: bool, dispatch_marker: bool,
+    fence: Option<&'a T>, retained: Option<Option<&'a T>>, equal: F,
+) -> bool {
+    (reservation_marker || dispatch_marker) ==> match (fence, retained) {
+        (Some(issued), Some(Some(observed))) => credit_comparison_one_answer(equal, (observed, issued)),
+        _ => true,
+    }
+}
+
 pub open spec fn credit_dispatch_write_rule(matched: u64, accepted: bool) -> bool {
     accepted <==> matched == 1
 }

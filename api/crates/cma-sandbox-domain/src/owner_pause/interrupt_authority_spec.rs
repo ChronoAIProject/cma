@@ -20,22 +20,11 @@ pub open spec fn credit_interrupt_identity_rule<'a, D, F: FnOnce(&'a D, &'a D) -
     dispatch_equal: F,
     accepted: bool,
 ) -> bool {
-    let personal = match facts.owner {
-        ResourceOwner::Person { subject } => subject.0@ == facts.payer.0@,
-        ResourceOwner::Organization { .. } => false,
-    };
-    let internal = match facts.actor {
-        ResourceActor::Api { subject, delegation_id } =>
-            subject.0@ == facts.internal_subject@ && delegation_id.is_none(),
-        _ => false,
-    };
     let qualified =
         (actual.source_reference@, actual.command@, actual.authority@, actual.correlation@, actual.key_digest@)
             == (expected.source_reference@, expected.command@, expected.authority@, expected.correlation@, expected.key_digest@)
         && actual.policy == (if expected.policy == 0 { 1 } else { expected.policy })
-        && personal && internal
-        && (facts.valid_episode, facts.interrupt, facts.api_source, facts.has_grant, facts.has_replay_principal)
-            == (true, true, true, false, false);
+        && credit_interrupt_dispatch_qualified(facts);
     if qualified {
         match (saved_dispatch, work_dispatch) {
             (Some(saved), Some(work)) => dispatch_equal.ensures((saved, work), accepted),
@@ -79,6 +68,31 @@ pub open spec fn credit_interrupt_lookup_error_rule(
     &&& ((error is NotFound) <==> (failure is NotFound))
     &&& ((error is Corrupt) <==> (failure is Corrupt))
     &&& ((error is Unavailable) <==> (failure is Other))
+}
+
+pub open spec fn credit_interrupt_dispatch_qualified(facts: CreditInterruptFacts<'_>) -> bool {
+    let personal = match facts.owner {
+        ResourceOwner::Person { subject } => subject.0@ == facts.payer.0@,
+        ResourceOwner::Organization { .. } => false,
+    };
+    let internal = match facts.actor {
+        ResourceActor::Api { subject, delegation_id } =>
+            subject.0@ == facts.internal_subject@ && delegation_id.is_none(),
+        _ => false,
+    };
+    personal && internal
+        && (facts.valid_episode, facts.interrupt, facts.api_source, facts.has_grant, facts.has_replay_principal)
+            == (true, true, true, false, false)
+}
+
+#[verifier::prophetic]
+pub open spec fn credit_interrupt_dispatch_one_answer<'a, D, F: FnOnce(&'a D, &'a D) -> bool>(
+    facts: CreditInterruptFacts<'_>, saved: Option<&'a D>, work: Option<&'a D>, equal: F,
+) -> bool {
+    credit_interrupt_dispatch_qualified(facts) ==> match (saved, work) {
+        (Some(stored), Some(requested)) => super::credit_comparison_one_answer(equal, (stored, requested)),
+        _ => true,
+    }
 }
 
 }
