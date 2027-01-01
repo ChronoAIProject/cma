@@ -1,5 +1,7 @@
 --- a/src/home_snapshot_export/validation_spec.rs
 +++ b/src/home_snapshot_export/validation_spec.rs
-@@ -8 +8 @@
+@@ -7,3 +7,3 @@
+     &&& authorized ==> result == seconds
 -    &&& result.is_some() ==> authorized && result == seconds
 +    &&& result.is_some() ==> ready && result == seconds
+ }

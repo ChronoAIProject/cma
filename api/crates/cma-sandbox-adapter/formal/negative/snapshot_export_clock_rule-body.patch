@@ -1,5 +1,7 @@
 --- a/src/home_snapshot_export/validation.rs
 +++ b/src/home_snapshot_export/validation.rs
-@@ -21 +21 @@
+@@ -20,3 +20,3 @@
+ pub fn snapshot_export_clock(seconds: i64) -> Option<u64> {
 -    if seconds >= 0 {
 +    if seconds >= -1 {
+         Some(seconds as u64)

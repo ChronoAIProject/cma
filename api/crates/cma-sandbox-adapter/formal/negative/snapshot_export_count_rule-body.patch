@@ -1,5 +1,7 @@
 --- a/src/home_snapshot_export/validation.rs
 +++ b/src/home_snapshot_export/validation.rs
-@@ -31 +31 @@
+@@ -30,3 +30,3 @@
+ pub fn snapshot_export_count_valid(count: usize) -> bool {
 -    count <= MAX_SNAPSHOT_EXPORT_CONVERSATIONS
 +    count <= MAX_SNAPSHOT_EXPORT_CONVERSATIONS + 1
+ }

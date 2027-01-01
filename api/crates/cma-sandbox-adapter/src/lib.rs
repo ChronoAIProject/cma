@@ -459,7 +459,7 @@ pub use provider::PersistentHomeVolumes;
 
 // Bind one concrete Home port to the same native request identity used by the provider.
 mod native_home_types;
-use cma_runtime_wire::checkpoint::{CheckpointReceipt, WriterState};
+
 
 type NativePoolClaimRequest = pool_model_records::NativePoolClaimRequest<pool_model_records::NativePoolSpec, cma_runtime_wire::agent_sandbox::network_policy::NativeTemplateNetworkPolicy>;
 pub type HomeSnapshotExportRequest = cma_runtime_wire::home_snapshot_export::HomeSnapshotExportRequest<NativePoolClaimRequest>;

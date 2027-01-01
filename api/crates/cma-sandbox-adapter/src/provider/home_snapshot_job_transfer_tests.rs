@@ -19,7 +19,8 @@ use super::super::super::tests::row;
 use super::super::tests::{pod, pod_row, ready, request};
 use super::*;
 use cma_sandbox_contract::hosted::checkpoint_store::{CheckpointArchiveDownload, CheckpointArchiveReceipt};
-use crate::{CheckpointReceipt, HomeSnapshotExportJobPhase as Phase, WriterState};
+use crate::HomeSnapshotExportJobPhase as Phase;
+use cma_runtime_wire::checkpoint::{CheckpointReceipt, WriterState};
 
 const MAX_RECEIPT_BYTES: u64 = 256 * 1024;
 const READ_FILE: &str =
