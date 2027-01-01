@@ -194,7 +194,7 @@ pub async fn bind_cold_runtime(
     .map(Some)
 }
 
-// formal: blocked — Apply the original Home admission, publication and retry decisions before provisioning its bound runtime. | Store, provider, funding and clock effects | cold_home_needs_reservation, cold_home_reservation, cold_home_pool_recovery, cold_home_release_guard, cold_home_adoption, cold_home_pool_fallback, cold_home_next, cold_home_scope_result, cold_home_advance, relative_create_retry, home_observation_matches, cold_home_runtime_dispatch | home_worker::cold_home_entry_keeps_the_selected_admission_order
+// formal: blocked — Apply the original Home admission, publication and retry decisions before provisioning its bound runtime. | Core Store V2ExecutingHomeRecovery, provider, funding and clock effects | cold_home_needs_reservation, cold_home_reservation, cold_home_pool_recovery, cold_home_release_guard, cold_home_adoption, cold_home_pool_fallback, cold_home_next, cold_home_scope_result, cold_home_advance, relative_create_retry, home_observation_matches, cold_home_runtime_dispatch | home_worker::cold_home_entry_keeps_the_selected_admission_order
 async fn bind_dispatched_cold_runtime(
     port: &impl ColdHomePort,
     mut parent: Sandbox,

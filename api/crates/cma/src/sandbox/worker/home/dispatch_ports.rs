@@ -32,14 +32,13 @@ impl SandboxWorker {
             .await
             .map_err(|_| retry(ctx))?
             .ok_or(PhaseBError::CustodyLost)?;
-        let dispatch = match dispatch {
-            HomeDispatch::First => ColdHomeStoreDispatch::First,
-            HomeDispatch::Observe => ColdHomeStoreDispatch::Observe,
-            HomeDispatch::Accepted(ack) => ColdHomeStoreDispatch::Accepted(ack),
-        };
-        let (receipt, ack) = complete_original_home_dispatch(storage, dispatch, preparation)
-            .await
-            .map_err(failure)?;
+        let (receipt, ack) = complete_original_home_dispatch(
+            storage,
+            cold_home_store_dispatch(dispatch),
+            preparation,
+        )
+        .await
+        .map_err(failure)?;
         parent
             .lifecycle
             .home
@@ -65,4 +64,62 @@ pub(super) fn advance_revision(parent: &mut Sandbox) -> Result<u64, PhaseBError>
         layer2_core::now_rfc3339,
     )
     .ok_or(PhaseBError::Fatal)
+}
+
+// formal: blocked — Carry the exact Store dispatch and its original acknowledgement to the receipt rule. | MongoDB HomeDispatch | cold_home_receipt_action | sandbox::worker::home::dispatch::tests::raw_home_dispatch_preserves_observation_and_acknowledgement
+fn cold_home_store_dispatch(
+    dispatch: HomeDispatch,
+) -> ColdHomeStoreDispatch<Box<layer3_adapter::HomeProvisionReceipt>> {
+    match dispatch {
+        HomeDispatch::First => ColdHomeStoreDispatch::First,
+        HomeDispatch::Observe => ColdHomeStoreDispatch::Observe,
+        HomeDispatch::Accepted(ack) => ColdHomeStoreDispatch::Accepted(ack),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cma_sandbox_ops::worker::home::{cold_home_receipt_action, ColdHomeReceiptAction};
+
+    #[test]
+    fn raw_home_dispatch_preserves_observation_and_acknowledgement() {
+        use ColdHomeReceiptAction::{FinishOriginal, KeepAccepted, ReadObserved};
+        use layer3_adapter::{HomeVolumeAttachment, HomeVolumeScope};
+
+        let scope = HomeVolumeScope::from_authority("fixture", &["home-dispatch"]).unwrap();
+        let sandbox = MongoSandboxStore::retained_pause_fixture_sandbox();
+        let home = sandbox.lifecycle.home.unwrap();
+        let mut request = home.request;
+        request.scope = Some(scope.clone());
+        let receipt = layer3_adapter::HomeVolumeReceipt {
+            native_authority: None,
+            volume_id: request.volume_id.clone(),
+            request_sha256: request.computed_sha256(),
+            storage_reference: "fixture-home".into(),
+            storage_generation: "original-disk".into(),
+        };
+        let acknowledgement: layer3_adapter::HomeProvisionReceipt = serde_json::from_value(serde_json::json!({
+            "provider_scope": scope,
+            "home": HomeVolumeAttachment { request, receipt },
+            "operation_id": "fixture-create",
+            "creation_resource_version": "23",
+            "creation_response_sha256": "a".repeat(64),
+        }))
+        .unwrap();
+
+        assert_eq!(
+            cold_home_receipt_action(cold_home_store_dispatch(HomeDispatch::First)),
+            FinishOriginal,
+        );
+        assert_eq!(
+            cold_home_receipt_action(cold_home_store_dispatch(HomeDispatch::Observe)),
+            ReadObserved,
+        );
+        let accepted = HomeDispatch::Accepted(Box::new(acknowledgement.clone()));
+        assert_eq!(
+            cold_home_receipt_action(cold_home_store_dispatch(accepted)),
+            KeepAccepted(Box::new(acknowledgement)),
+        );
+    }
 }

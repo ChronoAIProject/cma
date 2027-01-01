@@ -140,7 +140,7 @@ impl ColdHomePort for ColdHomeEffects<'_> {
     fn check_placement(&self) -> Result<(), PhaseBError> {
         require_sandbox_provider_placement(self.ctx)
     }
-    // formal: core — Bind the configured attempt to the original retry delay. | create_retry_millis
+    // formal: no decision — Pass the unchanged operation context to the local CMA retry adapter.
     fn retry(&self) -> PhaseBError {
         retry(self.ctx)
     }
@@ -423,7 +423,7 @@ fn a_home_observation_only_survives_an_activity_revision() {
     assert!(merge(admitted).is_none());
 }
 
-// formal: blocked — Pass the actual Store readback to the exact publication rule and bind its phase error. | MongoDB result and retry clock | cold_home_publish_result | home_worker::cold_home_confirm_observes_only_the_selected_writes
+// formal: blocked — Pass the actual Store readback to the exact publication rule and bind its phase error. | MongoDB result and retry delay | cold_home_publish_result | home_worker::cold_home_confirm_observes_only_the_selected_writes
 fn confirmed_dispatch(
     ctx: &OperationContext,
     outcome: Result<TransitionOutcome, SandboxStoreError>,
@@ -432,7 +432,7 @@ fn confirmed_dispatch(
         .map_err(|refusal| cold_home_refusal(ctx, refusal))
 }
 
-// formal: blocked — Expose every MongoDB transition variant and its driver error tag. | MongoDB result | cold_home_begin_result, cold_home_publish_result | home_worker::cold_home_confirm_observes_only_the_selected_writes
+// formal: blocked — Expose every MongoDB transition variant and its driver error tag. | MongoDB transition outcome and Store error | cold_home_begin_result, cold_home_publish_result | sandbox::worker::home::tests::raw_home_writes_keep_journal_and_plain_dispositions
 fn cold_home_write(outcome: Result<TransitionOutcome, SandboxStoreError>) -> ColdHomeWrite {
     match outcome {
         Ok(TransitionOutcome::Applied) => ColdHomeWrite::Applied,
@@ -447,5 +447,45 @@ fn cold_home_refusal(ctx: &OperationContext, refusal: ColdHomeWriteRefusal) -> P
     match refusal {
         ColdHomeWriteRefusal::CustodyLost => PhaseBError::CustodyLost,
         ColdHomeWriteRefusal::Retry => retry(ctx),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cma_sandbox_ops::worker::home::confirm_cold_home_dispatch;
+    use std::{cell::Cell, future::ready};
+
+    #[tokio::test]
+    async fn raw_home_writes_keep_journal_and_plain_dispositions() {
+        use ColdHomeWriteRefusal::{CustodyLost, Retry};
+        use TransitionOutcome::{Applied, StaleFence, Superseded};
+
+        for (outcome, journal, plain, needs_plain) in [
+            (Ok(Applied), Ok(true), Ok(false), false),
+            (Ok(StaleFence), Ok(false), Err(CustodyLost), true),
+            (Ok(Superseded), Ok(false), Err(Retry), true),
+            (Err(SandboxStoreError::Conflict), Err(Retry), Err(Retry), false),
+        ] {
+            let plain_polled = Cell::new(false);
+            assert_eq!(
+                confirm_cold_home_dispatch(true, ready(cold_home_write(outcome.clone())), async {
+                    plain_polled.set(true);
+                    cold_home_write(Ok(Applied))
+                })
+                .await,
+                journal,
+            );
+            assert_eq!(plain_polled.get(), needs_plain);
+            assert_eq!(
+                confirm_cold_home_dispatch(
+                    false,
+                    async { panic!("plain dispatch must not read the journal") },
+                    ready(cold_home_write(outcome)),
+                )
+                .await,
+                plain,
+            );
+        }
     }
 }

@@ -796,7 +796,9 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
         time::{Duration, SystemTime},
     };
 
-    use cma_core_store::sandbox_storage::V2ExecutingHomeRecovery;
+    use cma_core_store::{
+        create_rollback::DetachedHomeAuthority, sandbox_storage::V2ExecutingHomeRecovery,
+    };
     use cma_operation_runner::fenced_timeout::{
         OperationContext, OperationResource,
         PhaseBError::{CreateCredentialExpiry, CustodyLost, Fatal, RetryAfter},
@@ -807,7 +809,7 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
             bind_cold_runtime, ColdHomeAdopted, ColdHomePhaseError, ColdHomePoolRequest,
             ColdHomePort,
         },
-        home::ColdHomeWrite,
+        home::{ColdHomePoolSelection, ColdHomeWrite},
     };
     use layer2_core::sandbox::{
         lifecycle::{ActiveOpLease, MajorOpKind},
@@ -816,7 +818,7 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
     use layer3_adapter::{
         create_allocation::{AllocationDispatchJournal, CreateAllocation},
         AdapterError, HomeVolumePolicy, ReleasedRuntime, ReleasedRuntimeSource, RuntimeImage,
-        RuntimeProvisionRequest, SandboxAdapter,
+        RuntimeProvisionRequest, SandboxAdapter, SandboxSpec,
     };
     use tokio::time::Instant;
 
@@ -869,6 +871,13 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
         marker: Result<bool, ColdHomePhaseError>,
         journaled: ColdHomeWrite,
         plain: ColdHomeWrite,
+        recovery: Option<PoolRecovery>,
+        adoptions: Mutex<Vec<ColdHomePoolSelection<String>>>,
+    }
+
+    struct PoolRecovery {
+        home_policy: HomeVolumePolicy,
+        observed: Option<V2ExecutingHomeRecovery>,
     }
 
     impl ColdHomePort for Port {
@@ -889,15 +898,18 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
         }
 
         fn home_policy(&self) -> Option<&HomeVolumePolicy> {
-            panic!("refused admission cannot read Home policy");
+            let recovery = self.recovery.as_ref().expect("Warm Pool policy requested");
+            Some(&recovery.home_policy)
         }
 
         fn warm_pool(&self) -> Option<&Self::Pool> {
-            panic!("refused admission cannot read Warm Pools");
+            assert!(self.recovery.is_some(), "unexpected Warm Pool read");
+            Some(&())
         }
 
         fn releases(&self) -> Option<&Arc<dyn ReleasedRuntimeSource>> {
-            panic!("refused admission cannot read the release");
+            assert!(self.recovery.is_some(), "unexpected release read");
+            None
         }
 
         fn readiness_recheck_enabled(&self) -> bool {
@@ -947,10 +959,18 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
 
         async fn reservation(
             &self,
-            _: &Sandbox,
+            parent: &Sandbox,
         ) -> Result<(RuntimeProvisionRequest, bool), ColdHomePhaseError> {
             self.trace.lock().unwrap().push("preview");
-            Err(ColdHomePhaseError::Fatal)
+            if self.recovery.is_none() {
+                return Err(ColdHomePhaseError::Fatal);
+            }
+            let spec = SandboxSpec {
+                sandbox_id: parent.id.to_string(),
+                runtime_image: Some(format!("registry.example/runtime@sha256:{}", "b".repeat(64))),
+                ..SandboxSpec::default()
+            };
+            Ok((RuntimeProvisionRequest::new(self.context.runtime_generation, spec), false))
         }
 
         async fn provision_request(
@@ -975,21 +995,27 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
             &self,
             _: &Sandbox,
         ) -> Result<Option<RuntimeImage>, ColdHomePhaseError> {
-            panic!("refused admission cannot read canary state");
+            assert!(self.recovery.is_some(), "unexpected canary read");
+            Ok(None)
         }
 
         async fn recover_pool(
             &self,
         ) -> Result<Option<V2ExecutingHomeRecovery>, ColdHomePhaseError> {
-            panic!("refused admission cannot recover a pool");
+            self.trace.lock().unwrap().push("recover");
+            let recovery = self.recovery.as_ref().expect("Warm Pool recovery requested");
+            Ok(recovery.observed.clone())
         }
 
         async fn adopt_pool(
             &self,
             _: &Self::Pool,
-            _: ColdHomePoolRequest<'_>,
+            request: ColdHomePoolRequest<'_>,
         ) -> Result<Option<ColdHomeAdopted>, ColdHomePhaseError> {
-            panic!("refused admission cannot adopt a pool");
+            assert!(self.recovery.is_some(), "unexpected pool adoption");
+            self.trace.lock().unwrap().push("adopt");
+            self.adoptions.lock().unwrap().push(request.selection);
+            Err(CustodyLost)
         }
 
         async fn has_create_claim(&self, _: &Sandbox) -> Result<bool, ()> {
@@ -1170,6 +1196,8 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
             marker,
             journaled,
             plain,
+            recovery: None,
+            adoptions: Mutex::default(),
         };
         assert_eq!(bind_cold_runtime(&port, parent).await, outcome);
         assert_eq!(port.trace.into_inner().unwrap(), trace);
@@ -1204,7 +1232,7 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
     parent.lifecycle.home = Some(Box::new(before_assignment));
     let port = Port {
         trace: Mutex::default(),
-        context,
+        context: context.clone(),
         adapter: ColdHomeEntryAdapter,
         observations: Mutex::new(VecDeque::from([pending.clone(), bound.clone()])),
         saved: Mutex::default(),
@@ -1212,6 +1240,8 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
         marker: Ok(false),
         journaled: StoreError,
         plain: Applied,
+        recovery: None,
+        adoptions: Mutex::default(),
     };
     assert_eq!(
         bind_cold_runtime(&port, parent).await,
@@ -1238,6 +1268,85 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
         port.saved.into_inner().unwrap(),
         [Some(pending), Some(bound)]
     );
+
+    let (mut parent, _) = super::runtime_authority_fixture();
+    parent.runtime = None;
+    let home = super::home_retirement::attachment();
+    parent.id = layer2_core::SandboxId(home.request.sandbox_id.clone());
+    parent.lifecycle.home = None;
+    let mut context = context;
+    context.sandbox_id = parent.id.clone();
+    context.attempt = 2;
+    let native = home.receipt.native_authority.as_deref().unwrap();
+    let detached = DetachedHomeAuthority {
+        claim_name: native.claim.name.clone(),
+        claim_uid: native.claim.uid.clone(),
+        sandbox_name: native.claim.sandbox_name.clone().unwrap(),
+        sandbox_uid: native.sandbox_uid.clone(),
+        pvc_name: home.receipt.storage_reference.clone(),
+        pvc_uid: native.pvc_uid.clone(),
+        pool_id: native.claim.request.pool.config_sha256.clone(),
+        image: native.claim.request.pool.spec.image.uri.clone(),
+        home_attachment: home.clone(),
+        home_receipt: home.receipt.clone(),
+    };
+    let guarded = String::from("guarded-original-pool");
+    for (observed, outcome, adoption, published) in [
+        (
+            Some(V2ExecutingHomeRecovery::Detached(Box::new(detached))),
+            Err(CreateCredentialExpiry),
+            None,
+            Some(SandboxHome {
+                request: home.request.clone(),
+                receipt: Some(home.receipt.clone()),
+                released: false,
+                native_pool: None,
+            }),
+        ),
+        (
+            Some(V2ExecutingHomeRecovery::GuardedPool(guarded.clone())),
+            Err(CustodyLost),
+            Some(ColdHomePoolSelection::Guarded(guarded)),
+            None,
+        ),
+        (None, Err(CustodyLost), Some(ColdHomePoolSelection::Matching), None),
+    ] {
+        let port = Port {
+            trace: Mutex::default(),
+            context: context.clone(),
+            adapter: ColdHomeEntryAdapter,
+            observations: Mutex::default(),
+            saved: Mutex::default(),
+            placed: true,
+            marker: Ok(false),
+            journaled: StoreError,
+            plain: Applied,
+            recovery: Some(PoolRecovery {
+                home_policy: home.request.policy.clone(),
+                observed,
+            }),
+            adoptions: Mutex::default(),
+        };
+        assert_eq!(bind_cold_runtime(&port, parent.clone()).await, outcome);
+        let effects: Vec<_> = port
+            .trace
+            .into_inner()
+            .unwrap()
+            .into_iter()
+            .filter(|call| matches!(*call, "recover" | "adopt" | "save" | "request"))
+            .collect();
+        if published.is_some() {
+            assert_eq!(effects, ["recover", "save", "request"]);
+        } else {
+            assert_eq!(effects, ["recover", "adopt"]);
+        }
+        assert_eq!(
+            port.adoptions.into_inner().unwrap(),
+            adoption.into_iter().collect::<Vec<_>>(),
+        );
+        let expected: Vec<_> = published.into_iter().map(Some).collect();
+        assert_eq!(port.saved.into_inner().unwrap(), expected);
+    }
 }
 
 #[test]
