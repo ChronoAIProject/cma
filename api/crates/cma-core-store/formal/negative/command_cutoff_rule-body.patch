@@ -1,0 +1,7 @@
+--- a/src/agent_commands/unfinished_settlement/rules.rs
++++ b/src/agent_commands/unfinished_settlement/rules.rs
+@@ -44,3 +44,3 @@
+         && match dispatched {
+-            Some(sequence) => sequence <= cutoff,
++            Some(_) => true,
+             None => true,

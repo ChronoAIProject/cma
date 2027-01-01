@@ -1,0 +1,7 @@
+--- a/src/agent_commands/unfinished_settlement/rules_spec.rs
++++ b/src/agent_commands/unfinished_settlement/rules_spec.rs
+@@ -22,3 +22,3 @@
+     pub open spec fn command_cutoff_rule(admitted: u64, dispatched: Option<u64>, cutoff: u64, inside: bool) -> bool {
+-        inside <==> admitted <= cutoff && (dispatched matches Some(sequence) ==> sequence <= cutoff)
++        inside <==> admitted <= cutoff
+     }

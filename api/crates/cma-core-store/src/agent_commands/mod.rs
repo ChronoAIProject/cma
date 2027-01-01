@@ -30,8 +30,10 @@ pub mod reconciliation_reason;
 pub mod records;
 mod settlement_observation;
 pub mod settlement_readback;
+pub mod startup;
 pub mod targeted_control_fences;
 pub mod unclaimed;
+pub mod unfinished_settlement;
 pub mod worker_writes;
 
 use layer2_core::sandbox::agent_io::CommandLedgerError;

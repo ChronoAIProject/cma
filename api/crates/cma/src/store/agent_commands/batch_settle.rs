@@ -2,6 +2,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use cma_core_store::agent_commands::unfinished_settlement::{
+    interruption_evidence, require_budgeted_turn,
+};
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AgentResponseStatus, CommandLedgerError,
@@ -13,7 +16,7 @@ use mongodb::ClientSession;
 use super::super::native_retirement_action::bulk_batch::{
     RetirementWriteBatch, WriteCheck, WriteErrorClass,
 };
-use super::super::sandbox_mongo::{read_record, signed, MongoSandboxStore};
+use super::super::sandbox_mongo::{signed, MongoSandboxStore};
 use super::super::sandbox_transactions::atomic_retire::retire_prefetch::PrefetchedCommandSettlement;
 use super::{lane_records, records, ApplyError};
 
@@ -73,11 +76,11 @@ pub(in crate::store) async fn plan_retired_agents_batch(
             if let Some(budgets) = prefetched_budgets.as_ref() {
                 let key = super::super::budget::turn_key(agent, turn);
                 if let Some(row) = budgets.get(&key) {
-                    verify_prefetched_turn_budget(agent, turn, row)?;
+                    require_budgeted_turn(agent, turn, row)?;
                     active_turn_agent_indices.push(idx);
                 }
             } else {
-                records::require_interrupted_turn_budget(store, agent, tx).await?;
+                store.core().require_turn_budget(store, agent, tx).await?;
                 active_turn_agent_indices.push(idx);
             }
         }
@@ -140,20 +143,12 @@ pub(in crate::store) async fn plan_retired_agents_batch(
                 .remove(agent_id.as_str())
                 .ok_or(CommandLedgerError::Corrupt)?;
             let mut lane = lane_records::read(&lane_row, agent_id.as_str())?;
-            let evidence = doc! {
-                "op_id": target.op_id,
-                "op_fence": signed(target.op_fence, "settlement fence").map_err(|_| CommandLedgerError::Invalid)?,
-                "event_cursor": signed(target.event_cursor, "output cutoff").map_err(|_| CommandLedgerError::Invalid)?,
-                "turn_sequence": agent.conversation.active_turn
-                    .map(|sequence| signed(sequence, "interrupted turn"))
-                    .transpose()
-                    .map_err(|_| CommandLedgerError::Invalid)?,
-                "runtime_generation": agent.conversation.runtime_generation
-                    .map(|generation| signed(generation, "interrupted runtime generation"))
-                    .transpose()
-                    .map_err(|_| CommandLedgerError::Invalid)?,
-                "at": at,
-            };
+            let evidence = interruption_evidence(
+                agent,
+                (target.op_id, target.op_fence),
+                target.event_cursor,
+                at,
+            )?;
             for mut command in commands {
                 if command.receipt.agent_order > lane.last_order {
                     return Err(CommandLedgerError::Corrupt.into());
@@ -234,29 +229,6 @@ async fn load_command_orders(
         lanes.insert(id, row);
     }
     Ok(lanes)
-}
-
-fn verify_prefetched_turn_budget(
-    agent: &Agent,
-    turn: u64,
-    row: &Document,
-) -> Result<(), ApplyError> {
-    #[derive(serde::Deserialize)]
-    struct TurnBudgetLineage {
-        owner: layer2_core::SubjectId,
-        agent_id: layer2_core::AgentId,
-        turn_sequence: Option<u64>,
-        runtime_generation: Option<u64>,
-    }
-    let lineage: TurnBudgetLineage = read_record(row).map_err(|_| CommandLedgerError::Corrupt)?;
-    if lineage.owner != agent.owner
-        || lineage.agent_id != agent.id
-        || lineage.turn_sequence != Some(turn)
-        || lineage.runtime_generation != agent.conversation.runtime_generation
-    {
-        return Err(CommandLedgerError::StaleClaim.into());
-    }
-    Ok(())
 }
 
 fn stage_command_interrupt(

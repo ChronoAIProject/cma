@@ -1,0 +1,7 @@
+--- a/src/agent_commands/startup/rules_spec.rs
++++ b/src/agent_commands/startup/rules_spec.rs
+@@ -14,3 +14,3 @@
+     pub open spec fn recorded_failure_rule(failed: bool, stored_fence: Option<i64>, fence: i64, same_failure: Option<bool>, recorded: bool) -> bool {
+-        recorded <==> failed && stored_fence == Some(fence) && (same_failure matches Some(same) ==> same)
++        recorded <==> failed && stored_fence is Some && (same_failure matches Some(same) ==> same)
+     }

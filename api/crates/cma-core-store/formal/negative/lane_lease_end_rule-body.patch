@@ -1,0 +1,7 @@
+--- a/src/agent_commands/unfinished_settlement/rules.rs
++++ b/src/agent_commands/unfinished_settlement/rules.rs
+@@ -91,3 +91,3 @@
+     match held_for {
+-        Some(held_for) => held_for == command,
++        Some(_) => true,
+         None => false,

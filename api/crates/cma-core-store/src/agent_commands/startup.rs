@@ -1,18 +1,39 @@
-use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
-use layer2_core::budget::TurnReservation;
-use layer2_core::ids::{AgentCommandId, AgentId};
-use layer2_core::sandbox::agent_io::{
-    AdmissionReceipt, AgentResponseStatus, CommandFailure, CommandLedgerError,
+//! Settle or release the first prompt of an Agent together with its startup.
+
+use cma_kit_mongo::{record_bson, require_version, signed};
+use layer2_core::{
+    budget::TurnReservation,
+    ids::{AgentCommandId, AgentId},
+    sandbox::{
+        agent_io::{AdmissionReceipt, AgentResponseStatus, CommandFailure, CommandLedgerError},
+        lifecycle::{ActiveOpLease, MajorOpKind},
+        AgentStatus,
+    },
 };
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use layer2_core::sandbox::AgentStatus;
-use mongodb::bson::{doc, Bson, Document};
-use mongodb::ClientSession;
+use mongodb::{
+    bson::{doc, Bson, Document},
+    ClientSession,
+};
 
-use super::super::sandbox_mongo::{record_bson, require_version, signed, MongoSandboxStore};
-use super::{records, ApplyError};
+use super::{records, unfinished_settlement::CommandSettlementEffects, ApplyError};
+use crate::{
+    sandbox_storage::agent_records::{read_agent, AgentRowRepairs},
+    startup_open::startup_command_operation,
+    worktrees::rules::cas_matched_one,
+    CoreStore, DOCUMENT_SCHEMA_VERSION,
+};
 
-pub(super) fn startup_identity(agent: &Document) -> Result<Document, CommandLedgerError> {
+#[doc(hidden)]
+pub mod rules;
+
+use rules::{
+    agent_failed_startup, failure_is_recorded, failure_step, hold_check, hold_is_unused,
+    prompt_belongs_to_startup, release_step, startup_lease_is_usable, FailureStep, HoldCheck,
+    ReadyPrompt, ReleaseStep, WaitingPrompt,
+};
+
+// formal: core — Derive the startup identity of a first prompt from the Agent's own start operation. | BSON Document and deterministic operation key | Decode the lease first; a missing lease is a stale claim and an unreadable one corruption. | agent_commands::startup::rules::startup_lease_is_usable
+pub fn startup_identity(agent: &Document) -> Result<Document, CommandLedgerError> {
     let lease: ActiveOpLease = mongodb::bson::deserialize_from_document(
         agent
             .get_document("op_lease")
@@ -20,7 +41,12 @@ pub(super) fn startup_identity(agent: &Document) -> Result<Document, CommandLedg
             .clone(),
     )
     .map_err(|_| CommandLedgerError::Corrupt)?;
-    if lease.op_kind != MajorOpKind::StartAgent || lease.op_id.is_empty() || lease.op_fence == 0 {
+    if !startup_lease_is_usable(
+        lease.op_kind == MajorOpKind::StartAgent,
+        false,
+        &lease.op_id,
+        lease.op_fence,
+    ) {
         return Err(CommandLedgerError::StaleClaim);
     }
     let identity = lease
@@ -33,7 +59,11 @@ pub(super) fn startup_identity(agent: &Document) -> Result<Document, CommandLedg
     Ok(doc! {"op_id": lease.op_id, "admission_key": identity.as_str()})
 }
 
-fn startup_effect_identity(agent: &Document) -> Result<Document, CommandLedgerError> {
+// formal: core — Derive the startup identity that the prompt keeps through a Worktree recovery. | BSON Document and Agent codec | Without a recovery use the Agent's own operation; with one decode the Agent and take the identity of its origin. | agent_commands::startup::rules::startup_lease_is_usable
+fn startup_effect_identity(
+    agent: &Document,
+    repairs: AgentRowRepairs,
+) -> Result<Document, CommandLedgerError> {
     let has_recoveries = agent
         .get_document("record")
         .and_then(|record| record.get_document("work"))
@@ -42,79 +72,99 @@ fn startup_effect_identity(agent: &Document) -> Result<Document, CommandLedgerEr
     if !has_recoveries {
         return startup_identity(agent);
     }
-    let current =
-        super::super::agents::read_agent(agent).map_err(|_| CommandLedgerError::Corrupt)?;
+    let current = read_agent(agent, repairs).map_err(|_| CommandLedgerError::Corrupt)?;
     let lease = current
         .operation_lease()
         .ok_or(CommandLedgerError::StaleClaim)?;
-    if lease.op_kind != MajorOpKind::StartAgent {
+    if !startup_lease_is_usable(
+        lease.op_kind == MajorOpKind::StartAgent,
+        has_recoveries,
+        &lease.op_id,
+        lease.op_fence,
+    ) {
         return Err(CommandLedgerError::StaleClaim);
     }
-    crate::store::startup_open::startup_command_operation(agent, &current, lease)
-        .map_err(|_| CommandLedgerError::Corrupt)
+    startup_command_operation(agent, &current, lease).map_err(|_| CommandLedgerError::Corrupt)
 }
 
-pub(super) async fn verify_startup_replay(
-    store: &MongoSandboxStore,
-    agent_id: &AgentId,
-    command: &Document,
-    tx: &mut ClientSession,
-) -> Result<(), ApplyError> {
-    let agent = store
-        .agents
-        .find_one(doc! {"_id": agent_id.as_str()})
-        .projection(doc! {"op_lease": 1})
-        .session(tx)
-        .await?
-        .ok_or(CommandLedgerError::StaleClaim)?;
-    let startup = startup_identity(&agent)?;
-    if command.get_document("startup_operation").ok() != Some(&startup) {
-        return Err(CommandLedgerError::StaleClaim.into());
+// formal: no decision — Compare the startup stored with a prompt by the equality of its BSON document.
+fn names_startup(command: &Document, startup: &Document) -> bool {
+    command.get_document("startup_operation").ok() == Some(startup)
+}
+
+impl CoreStore {
+    // formal: core — Require that a replayed first prompt still belongs to the startup of its Agent. | MongoDB driver and BSON | Read only the lease of the Agent; a missing Agent is a stale claim. | agent_commands::startup::rules::prompt_belongs_to_startup
+    pub async fn require_startup_replay(
+        &self,
+        agent_id: &AgentId,
+        command: &Document,
+        session: &mut ClientSession,
+    ) -> Result<(), ApplyError> {
+        let agent = self
+            .agents()
+            .find_one(doc! {"_id": agent_id.as_str()})
+            .projection(doc! {"op_lease": 1})
+            .session(session)
+            .await?
+            .ok_or(CommandLedgerError::StaleClaim)?;
+        let startup = startup_identity(&agent)?;
+        if !prompt_belongs_to_startup(names_startup(command, &startup), None) {
+            return Err(CommandLedgerError::StaleClaim.into());
+        }
+        Ok(())
     }
-    Ok(())
-}
 
-impl MongoSandboxStore {
     /// Reconcile a startup failure after the transaction cleared the live
     /// lease. The retained fence and original command identity must match.
-    pub(crate) async fn startup_failure_matches(
+    // formal: core — Report whether exactly this startup failure is stored with its prompt, Agent and budget hold. | MongoDB driver and command ledger | A missing row, a foreign one and a stale hold are all reported as no; every other refusal is passed forward. Also decided by agent_commands::startup::rules::prompt_belongs_to_startup. | agent_commands::startup::rules::failure_is_recorded
+    pub async fn startup_failure_is_stored(
         &self,
-        tx: &mut ClientSession,
+        effects: &impl CommandSettlementEffects,
         startup: &Document,
         agent_fence: u64,
-        receipt: &AdmissionReceipt,
-        hold: Option<&str>,
+        (receipt, hold): (&AdmissionReceipt, Option<&str>),
         failure: &CommandFailure,
+        session: &mut ClientSession,
     ) -> Result<bool, ApplyError> {
-        let Some(agent) = failed_startup_agent(self, tx, agent_fence, receipt, hold).await? else {
-            return Ok(false);
-        };
-        let agent_id = receipt.envelope.agent_id.as_str();
-        let command_id = receipt.envelope.command_id.as_str();
-        let fence = signed(agent_fence, "startup failure fence")
-            .map_err(|_| CommandLedgerError::Invalid)?;
-        let Some(row) = self
-            .agent_commands
-            .find_one(doc! {
-                "_id": command_id, "agent_id": agent_id, "startup_operation": startup,
-                "startup_failure_fence": fence, "status": "failed",
-            })
-            .session(&mut *tx)
+        let Some(agent) = self
+            .failed_startup_agent(effects, agent_fence, receipt, hold, session)
             .await?
         else {
             return Ok(false);
         };
-        if row.get_document("startup_operation").ok() != Some(startup)
-            || row.get_str("status").ok() != Some("failed")
-            || !startup_failure_fence_matches(&row, fence)
-        {
+        let agent_id = receipt.envelope.agent_id.as_str();
+        let command_id = receipt.envelope.command_id.as_str();
+        let fence = failure_fence(agent_fence)?;
+        let Some(row) = self
+            .command_rows()
+            .find_one(doc! {
+                "_id": command_id, "agent_id": agent_id, "startup_operation": startup,
+                "startup_failure_fence": fence, "status": "failed",
+            })
+            .session(&mut *session)
+            .await?
+        else {
+            return Ok(false);
+        };
+        // The raw row is refused before its command is decoded.
+        let failed = row.get_str("status").ok() == Some("failed");
+        let recorded = |same_failure| {
+            failure_is_recorded(failed, stored_failure_fence(&row), fence, same_failure)
+        };
+        if !prompt_belongs_to_startup(names_startup(&row, startup), None) {
+            return Ok(false);
+        }
+        if !recorded(None) {
             return Ok(false);
         }
         let command = records::read(&row)?;
-        if &command.receipt != receipt || command.work.failure.as_ref() != Some(failure) {
+        if !prompt_belongs_to_startup(true, Some(&command.receipt == receipt)) {
             return Ok(false);
         }
-        match require_startup_hold(self, tx, &agent, command_id, hold, true).await {
+        if !recorded(Some(command.work.failure.as_ref() == Some(failure))) {
+            return Ok(false);
+        }
+        match require_startup_hold(effects, &agent, command_id, hold, true, session).await {
             Ok(()) => Ok(true),
             Err(ApplyError::Domain(CommandLedgerError::StaleClaim)) => Ok(false),
             Err(error) => Err(error),
@@ -123,47 +173,57 @@ impl MongoSandboxStore {
 
     /// Settle the original first prompt after the caller publishes Failed
     /// following confirmed startup rollback in this session.
-    pub async fn settle_startup_failure(
+    // formal: core — Fail the first prompt of a rolled back startup once, and release its unused hold. | MongoDB driver and command ledger | Require the failed Agent, the prompt with its receipt and the budget hold in this order, then write the prompt under its revision. Every refusal is passed forward. Also decided by agent_commands::startup::rules::prompt_belongs_to_startup, agent_commands::startup::rules::failure_is_recorded, worktrees::rules::cas_matched_one. | agent_commands::startup::rules::failure_step
+    pub async fn fail_startup_prompt(
         &self,
-        tx: &mut ClientSession,
+        effects: &impl CommandSettlementEffects,
         agent_fence: u64,
-        receipt: &AdmissionReceipt,
-        hold: Option<&str>,
+        (receipt, hold): (&AdmissionReceipt, Option<&str>),
         failure: &CommandFailure,
+        session: &mut ClientSession,
     ) -> Result<(), ApplyError> {
         let agent_id = receipt.envelope.agent_id.as_str();
         let command_id = receipt.envelope.command_id.as_str();
-        let agent = failed_startup_agent(self, tx, agent_fence, receipt, hold)
+        let agent = self
+            .failed_startup_agent(effects, agent_fence, receipt, hold, session)
             .await?
             .ok_or(CommandLedgerError::StaleClaim)?;
-        let startup = startup_effect_identity(&agent)?;
+        let startup = startup_effect_identity(&agent, effects.agent_row_repairs())?;
         let row = self
-            .agent_commands
+            .command_rows()
             .find_one(doc! {"_id": command_id, "agent_id": agent_id, "startup_operation": &startup})
-            .session(&mut *tx)
+            .session(&mut *session)
             .await?
             .ok_or(CommandLedgerError::StaleClaim)?;
         let mut command = records::read(&row)?;
-        if row.get_document("startup_operation").ok() != Some(&startup)
-            || &command.receipt != receipt
-        {
+        if !prompt_belongs_to_startup(
+            names_startup(&row, &startup),
+            Some(&command.receipt == receipt),
+        ) {
             return Err(CommandLedgerError::StaleClaim.into());
         }
-        let fence = signed(agent_fence, "startup failure fence")
-            .map_err(|_| CommandLedgerError::Invalid)?;
-        let replay = command.status == AgentResponseStatus::Failed
-            && startup_failure_fence_matches(&row, fence)
-            && command.work.failure.as_ref() == Some(failure);
-        if !replay
-            && (row.get_str("status").ok() != Some(records::PENDING_STARTUP)
-                || row.contains_key("startup_failure_fence")
-                || command.status != AgentResponseStatus::Queued
-                || command.work != Default::default())
-        {
-            return Err(CommandLedgerError::StaleClaim.into());
-        }
-        require_startup_hold(self, tx, &agent, command_id, hold, replay).await?;
-        if replay {
+        let fence = failure_fence(agent_fence)?;
+        let step = failure_step(
+            failure_is_recorded(
+                command.status == AgentResponseStatus::Failed,
+                stored_failure_fence(&row),
+                fence,
+                Some(command.work.failure.as_ref() == Some(failure)),
+            ),
+            WaitingPrompt {
+                pending: row.get_str("status").ok() == Some(records::PENDING_STARTUP),
+                fenced: row.contains_key("startup_failure_fence"),
+                queued: command.status == AgentResponseStatus::Queued,
+                untouched: command.work == Default::default(),
+            },
+        );
+        let settled = match step {
+            FailureStep::Confirm => true,
+            FailureStep::Write => false,
+            FailureStep::Refuse => return Err(CommandLedgerError::StaleClaim.into()),
+        };
+        require_startup_hold(effects, &agent, command_id, hold, settled, session).await?;
+        if settled {
             return Ok(());
         }
         let revision = signed(command.revision, "command revision")
@@ -178,77 +238,73 @@ impl MongoSandboxStore {
         fields.remove("_id");
         fields.insert("startup_failure_fence", fence);
         let updated = self
-            .agent_commands
+            .command_rows()
             .update_one(
                 doc! {"_id": command_id, "revision": revision,
                 "status": records::PENDING_STARTUP, "startup_operation": startup},
                 doc! {"$set": fields},
             )
-            .session(&mut *tx)
+            .session(&mut *session)
             .await?;
-        if updated.matched_count != 1 {
+        if !cas_matched_one(updated.matched_count) {
             return Err(CommandLedgerError::Conflict.into());
         }
-        super::super::budget::release_unexecuted(self, &command, tx).await?;
-        Ok(())
+        effects.release_ended_budget(&command, session).await
     }
 
     /// Release the original first prompt after the caller publishes Ready at
     /// the startup fence. Keeping the receipt prevents a second reservation.
-    pub async fn release_startup(
+    // formal: core — Queue the first prompt of a ready Agent once under its startup fence. | MongoDB driver and command ledger | Require the fence, the Agent, the prompt and its startup in this order, then write the prompt under its revision. Every refusal is passed forward. Also decided by agent_commands::startup::rules::prompt_belongs_to_startup, worktrees::rules::cas_matched_one. | agent_commands::startup::rules::release_step
+    pub async fn release_startup_prompt(
         &self,
-        tx: &mut ClientSession,
+        effects: &impl CommandSettlementEffects,
         agent_id: &AgentId,
         command_id: &AgentCommandId,
         agent_fence: u64,
+        session: &mut ClientSession,
     ) -> Result<(), ApplyError> {
-        let fence = check_fence(&self.agents, tx, agent_id.as_str(), agent_fence)
-            .await
-            .map_err(records::guard_error)?;
-        if fence != FenceCheck::Current {
+        if !effects
+            .holds_agent_fence(agent_id, agent_fence, session)
+            .await?
+        {
             return Err(CommandLedgerError::StaleClaim.into());
         }
         let agent = self
-            .agents
+            .agents()
             .find_one(doc! {"_id": agent_id.as_str()})
-            .session(&mut *tx)
+            .session(&mut *session)
             .await?
             .ok_or(CommandLedgerError::StaleClaim)?;
         let row = self
-            .agent_commands
+            .command_rows()
             .find_one(doc! {"_id": command_id.as_str(), "agent_id": agent_id.as_str()})
-            .session(&mut *tx)
+            .session(&mut *session)
             .await?
             .ok_or(CommandLedgerError::NotFound)?;
         let command = records::read(&row)?;
-        let startup = startup_effect_identity(&agent)?;
-        if row.get_document("startup_operation").ok() != Some(&startup) {
+        let startup = startup_effect_identity(&agent, effects.agent_row_repairs())?;
+        if !prompt_belongs_to_startup(names_startup(&row, &startup), None) {
             return Err(CommandLedgerError::StaleClaim.into());
         }
-        if row.get_str("status").ok() != Some(records::PENDING_STARTUP) {
-            return if row.get_i64("startup_release_fence").ok()
-                == Some(
-                    signed(agent_fence, "startup fence")
-                        .map_err(|_| CommandLedgerError::Invalid)?,
-                ) {
-                Ok(())
-            } else {
-                Err(CommandLedgerError::StaleClaim.into())
-            };
-        }
-        if agent.get_str("status").ok() != Some(AgentStatus::Ready.as_str())
-            || command.status != AgentResponseStatus::Queued
-            || command.work.lease.is_some()
-        {
-            return Err(CommandLedgerError::StaleClaim.into());
+        let fence =
+            signed(agent_fence, "startup fence").map_err(|_| CommandLedgerError::Invalid)?;
+        let prompt = ReadyPrompt {
+            pending: row.get_str("status").ok() == Some(records::PENDING_STARTUP),
+            released_at: row.get_i64("startup_release_fence").ok(),
+            agent_ready: agent.get_str("status").ok() == Some(AgentStatus::Ready.as_str()),
+            queued: command.status == AgentResponseStatus::Queued,
+            leased: command.work.lease.is_some(),
+        };
+        match release_step(prompt, fence) {
+            ReleaseStep::Confirm => return Ok(()),
+            ReleaseStep::Refuse => return Err(CommandLedgerError::StaleClaim.into()),
+            ReleaseStep::Write => {}
         }
         let revision = signed(command.revision, "command revision")
             .map_err(|_| CommandLedgerError::Corrupt)?;
         let next = revision.checked_add(1).ok_or(CommandLedgerError::Corrupt)?;
-        let fence =
-            signed(agent_fence, "startup fence").map_err(|_| CommandLedgerError::Invalid)?;
         let result = self
-            .agent_commands
+            .command_rows()
             .update_one(
                 doc! {"_id": command_id.as_str(), "status": records::PENDING_STARTUP,
                 "revision": revision, "startup_operation": startup},
@@ -260,99 +316,108 @@ impl MongoSandboxStore {
                     "startup_release_fence": fence,
                 }},
             )
-            .session(tx)
+            .session(session)
             .await?;
-        if result.matched_count != 1 {
+        if !cas_matched_one(result.matched_count) {
             return Err(CommandLedgerError::Conflict.into());
         }
         Ok(())
     }
-}
 
-async fn failed_startup_agent(
-    store: &MongoSandboxStore,
-    tx: &mut ClientSession,
-    agent_fence: u64,
-    receipt: &AdmissionReceipt,
-    hold: Option<&str>,
-) -> Result<Option<Document>, ApplyError> {
-    let agent_id = receipt.envelope.agent_id.as_str();
-    if check_fence(&store.agents, tx, agent_id, agent_fence)
-        .await
-        .map_err(records::guard_error)?
-        != FenceCheck::Current
-    {
-        return Ok(None);
+    // formal: core — Find the Agent whose startup failed under this fence with this prompt and hold. | MongoDB driver and BSON | A lost fence and a foreign row are both reported as absent. | agent_commands::startup::rules::agent_failed_startup
+    async fn failed_startup_agent(
+        &self,
+        effects: &impl CommandSettlementEffects,
+        agent_fence: u64,
+        receipt: &AdmissionReceipt,
+        hold: Option<&str>,
+        session: &mut ClientSession,
+    ) -> Result<Option<Document>, ApplyError> {
+        let agent_id = &receipt.envelope.agent_id;
+        if !effects
+            .holds_agent_fence(agent_id, agent_fence, session)
+            .await?
+        {
+            return Ok(None);
+        }
+        let expected_receipt =
+            record_bson(&Some(receipt)).map_err(|_| CommandLedgerError::Invalid)?;
+        let expected_hold = record_bson(&hold).map_err(|_| CommandLedgerError::Invalid)?;
+        let agent = self
+            .agents()
+            .find_one(doc! {"_id": agent_id.as_str(), "status": "failed"})
+            .session(session)
+            .await?;
+        Ok(agent.filter(|row| {
+            agent_failed_startup(
+                row.get_str("status").ok() == Some(AgentStatus::Failed.as_str()),
+                row.get("startup_command") == Some(&expected_receipt),
+                row.get("startup_command_hold") == Some(&expected_hold),
+            )
+        }))
     }
-    let expected_receipt = record_bson(&Some(receipt)).map_err(|_| CommandLedgerError::Invalid)?;
-    let expected_hold = record_bson(&hold).map_err(|_| CommandLedgerError::Invalid)?;
-    let agent = store
-        .agents
-        .find_one(doc! {"_id": agent_id, "status": "failed"})
-        .session(tx)
-        .await?;
-    Ok(agent.filter(|row| {
-        row.get_str("status").ok() == Some(AgentStatus::Failed.as_str())
-            && row.get("startup_command") == Some(&expected_receipt)
-            && row.get("startup_command_hold") == Some(&expected_hold)
-    }))
 }
 
-fn startup_failure_fence_matches(row: &Document, fence: i64) -> bool {
-    row.get("startup_failure_fence").and_then(records::integer) == Some(fence)
+// formal: no decision — Encode the startup fence; one that MongoDB cannot hold is invalid.
+fn failure_fence(agent_fence: u64) -> Result<i64, CommandLedgerError> {
+    signed(agent_fence, "startup failure fence").map_err(|_| CommandLedgerError::Invalid)
 }
 
+// formal: no decision — Read the stored failure fence in either integer width.
+fn stored_failure_fence(row: &Document) -> Option<i64> {
+    row.get("startup_failure_fence").and_then(records::integer)
+}
+
+// formal: core — Require that a prompt has no budget hold, or exactly its own unused one. | MongoDB driver, BSON and budget policy | Read the row once and decode it only for a comparison; the owner is read only for the same Agent. An unreadable row is corruption and a foreign or used one a stale claim. Also decided by agent_commands::startup::rules::hold_is_unused. | agent_commands::startup::rules::hold_check
 async fn require_startup_hold(
-    store: &MongoSandboxStore,
-    tx: &mut ClientSession,
+    effects: &impl CommandSettlementEffects,
     agent: &Document,
     command_id: &str,
     hold: Option<&str>,
     settled: bool,
+    session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
     let key = format!("command:{command_id}");
-    let row = store
-        .model_budget
-        .find_one(doc! {"_id": &key})
-        .session(tx)
-        .await?;
-    match (hold, row) {
-        (None, None) => Ok(()),
-        (Some(expected), Some(row)) if expected == key => {
-            require_version(&row).map_err(|_| CommandLedgerError::Corrupt)?;
-            let record = row
-                .get_document("record")
-                .map_err(|_| CommandLedgerError::Corrupt)?;
-            let reservation: TurnReservation = record
-                .get("reservation")
-                .cloned()
-                .and_then(|value| mongodb::bson::deserialize_from_bson(value).ok())
-                .ok_or(CommandLedgerError::StaleClaim)?;
-            let mut unexecuted =
-                TurnReservation::new(reservation.policy.clone(), reservation.last_usage_at);
-            unexecuted.settled = settled;
-            if record.get_str("agent_id").ok()
-                != Some(
-                    agent
-                        .get_str("_id")
-                        .map_err(|_| CommandLedgerError::Corrupt)?,
-                )
-                || record.get_str("owner").ok()
-                    != Some(
-                        agent
-                            .get_str("owner")
-                            .map_err(|_| CommandLedgerError::Corrupt)?,
-                    )
-                || ["turn_sequence", "runtime_generation", "certification"]
-                    .into_iter()
-                    .any(|field| record.get(field).is_some_and(|value| value != &Bson::Null))
-                || reservation.policy.validate().is_err()
-                || reservation != unexecuted
-            {
-                return Err(CommandLedgerError::StaleClaim.into());
-            }
-            Ok(())
+    let row = effects.budget_row(&key, session).await?;
+    let row = match (hold_check(hold, row.is_some(), &key), row) {
+        (HoldCheck::Without, _) => return Ok(()),
+        (HoldCheck::Compare, Some(row)) => row,
+        (HoldCheck::Compare | HoldCheck::Refuse, _) => {
+            return Err(CommandLedgerError::StaleClaim.into())
         }
-        _ => Err(CommandLedgerError::StaleClaim.into()),
+    };
+    require_version(&row, DOCUMENT_SCHEMA_VERSION).map_err(|_| CommandLedgerError::Corrupt)?;
+    let record = row
+        .get_document("record")
+        .map_err(|_| CommandLedgerError::Corrupt)?;
+    let reservation: TurnReservation = record
+        .get("reservation")
+        .cloned()
+        .and_then(|value| mongodb::bson::deserialize_from_bson(value).ok())
+        .ok_or(CommandLedgerError::StaleClaim)?;
+    let mut unused = TurnReservation::new(reservation.policy.clone(), reservation.last_usage_at);
+    unused.settled = settled;
+    let text = |row: &Document, field: &str| {
+        row.get_str(field)
+            .map(str::to_owned)
+            .map_err(|_| CommandLedgerError::Corrupt)
+    };
+    let same_agent = record.get_str("agent_id").ok() == Some(text(agent, "_id")?.as_str());
+    let same_owner = match same_agent {
+        true => record.get_str("owner").ok() == Some(text(agent, "owner")?.as_str()),
+        false => false,
+    };
+    let bound = ["turn_sequence", "runtime_generation", "certification"]
+        .into_iter()
+        .any(|field| record.get(field).is_some_and(|value| value != &Bson::Null));
+    if !hold_is_unused(
+        same_agent,
+        same_owner,
+        !bound,
+        reservation.policy.validate().is_ok(),
+        reservation == unused,
+    ) {
+        return Err(CommandLedgerError::StaleClaim.into());
     }
+    Ok(())
 }

@@ -1544,6 +1544,10 @@ mod stored_enum;
 #[path = "boundary/agent_log_encoding.rs"]
 mod agent_log_encoding;
 
+#[path = "boundary/command_startup.rs"]
+mod command_startup;
+#[path = "boundary/unfinished_settlement.rs"]
+mod unfinished_settlement;
 #[path = "boundary/queued_cancellation.rs"]
 mod queued_cancellation;
 #[path = "boundary/queued_resource_fences.rs"]

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/startup/rules.rs
++++ b/src/agent_commands/startup/rules.rs
+@@ -78,3 +78,3 @@
+         FailureStep::Confirm
+-    } else if prompt.pending && !prompt.fenced && prompt.queued && prompt.untouched {
++    } else if prompt.pending && prompt.queued && prompt.untouched {
+         FailureStep::Write

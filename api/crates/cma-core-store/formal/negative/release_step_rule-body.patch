@@ -1,0 +1,7 @@
+--- a/src/agent_commands/startup/rules.rs
++++ b/src/agent_commands/startup/rules.rs
+@@ -109,3 +109,3 @@
+     if prompt.pending {
+-        if prompt.agent_ready && prompt.queued && !prompt.leased {
++        if prompt.agent_ready && prompt.queued {
+             ReleaseStep::Write

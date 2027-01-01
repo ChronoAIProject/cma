@@ -1,0 +1,7 @@
+--- a/src/agent_commands/startup/rules_spec.rs
++++ b/src/agent_commands/startup/rules_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn startup_lease_rule(starts_agent: bool, recovers_worktree: bool, op_id: &str, fence: u64, usable: bool) -> bool {
+-        usable <==> starts_agent && (recovers_worktree || (op_id@ != ""@ && fence > 0))
++        usable <==> starts_agent && (recovers_worktree || op_id@ != ""@)
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/startup/rules.rs
++++ b/src/agent_commands/startup/rules.rs
+@@ -16,3 +16,3 @@
+ ) -> bool {
+-    starts_agent && (recovers_worktree || (op_id != "" && fence != 0))
++    starts_agent && (recovers_worktree || op_id != "")
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/startup/rules_spec.rs
++++ b/src/agent_commands/startup/rules_spec.rs
+@@ -52,3 +52,3 @@
+     ) -> bool {
+-        unused <==> same_agent && same_owner && unbound && valid_policy && unchanged
++        unused <==> same_agent && same_owner && unbound && valid_policy
+     }

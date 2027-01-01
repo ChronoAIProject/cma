@@ -1,0 +1,7 @@
+--- a/src/agent_commands/unfinished_settlement/rules_spec.rs
++++ b/src/agent_commands/unfinished_settlement/rules_spec.rs
+@@ -40,3 +40,3 @@
+     pub open spec fn first_message_interruption_rule(turn: Option<u64>, first_turn: Option<u64>, failed: bool, interrupted: bool) -> bool {
+-        interrupted <==> turn is Some && first_turn == turn && failed
++        interrupted <==> first_turn == turn && failed
+     }

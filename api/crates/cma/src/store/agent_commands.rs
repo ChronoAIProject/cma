@@ -52,12 +52,207 @@ pub(super) mod reconcile_park {
             .await
     }
 }
-pub(in crate::store) mod records;
+/// Core Store owns the command records and their settlement. This is its
+/// implementation over the application's lifecycle and budget owners, with
+/// forwards for the callers that hold a lifecycle transaction.
+pub(in crate::store) mod records {
+    use super::{reconcile, ApplyError, MongoSandboxStore};
+    use crate::store::{budget, stale_turns};
+    use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, GuardedWriteError};
+    use cma_core_store::agent_commands::unfinished_settlement::CommandSettlementEffects;
+    pub(in crate::store) use cma_core_store::agent_commands::{
+        records::{
+            document, integer, read, set_status, work_scan_status_filter, ADMITTED, INTERRUPTED,
+            PENDING_STARTUP, UNFINISHED,
+        },
+        unfinished_settlement::{CommandCutoff, CommandSettlementCounts, CommandSettlementTarget},
+    };
+    use layer2_core::{
+        ids::AgentId,
+        sandbox::{
+            agent_io::{AdmittedAgentCommand, CommandLedgerError},
+            Agent,
+        },
+    };
+    use mongodb::{
+        bson::{doc, Document},
+        ClientSession,
+    };
+
+    pub(super) fn guard_error(error: GuardedWriteError) -> ApplyError {
+        match error {
+            GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
+            GuardedWriteError::Invalid(_) => ApplyError::Domain(CommandLedgerError::Corrupt),
+        }
+    }
+
+    impl CommandSettlementEffects for MongoSandboxStore {
+        async fn holds_agent_fence(
+            &self,
+            agent: &AgentId,
+            fence: u64,
+            session: &mut ClientSession,
+        ) -> Result<bool, ApplyError> {
+            check_fence(&self.agents, session, agent.as_str(), fence)
+                .await
+                .map(|fence| fence == FenceCheck::Current)
+                .map_err(guard_error)
+        }
+
+        async fn turn_budget_row(
+            &self,
+            agent: &Agent,
+            turn: u64,
+            session: &mut ClientSession,
+        ) -> Result<Option<Document>, ApplyError> {
+            Ok(stale_turns::find_with_proof_budget(
+                &self.model_budget,
+                doc! {"_id": budget::turn_key(agent, turn)},
+                session,
+                false,
+            )
+            .await?)
+        }
+
+        async fn budget_row(
+            &self,
+            key: &str,
+            session: &mut ClientSession,
+        ) -> Result<Option<Document>, ApplyError> {
+            Ok(self
+                .model_budget
+                .find_one(doc! {"_id": key})
+                .session(session)
+                .await?)
+        }
+
+        async fn release_ended_budget(
+            &self,
+            command: &AdmittedAgentCommand,
+            session: &mut ClientSession,
+        ) -> Result<(), ApplyError> {
+            Ok(budget::release_unexecuted(self, command, session).await?)
+        }
+
+        async fn settle_bound_interruption(
+            &self,
+            agent: &Agent,
+            pending: &[AdmittedAgentCommand],
+            session: &mut ClientSession,
+        ) -> Result<(), ApplyError> {
+            reconcile::settle_bound_interruption(self, agent, pending, session).await
+        }
+
+        async fn settle_ended_turn(
+            &self,
+            agent: &Agent,
+            at: &str,
+            session: &mut ClientSession,
+        ) -> Result<(), ApplyError> {
+            Ok(budget::settle_owner_stop(self, agent, at, session).await?)
+        }
+    }
+
+    pub struct Interrupted;
+
+    impl MongoSandboxStore {
+        /// Settle this Agent's outstanding commands in the caller's transaction.
+        /// The caller owns the lifecycle and output writes and commits the session.
+        pub async fn settle_unfinished(
+            &self,
+            tx: &mut ClientSession,
+            target: CommandSettlementTarget<'_>,
+            cutoff: CommandCutoff<'_>,
+            outcome: Interrupted,
+        ) -> Result<u64, ApplyError> {
+            Ok(self
+                .settle_unfinished_by_status(tx, target, cutoff, outcome)
+                .await?
+                .total())
+        }
+
+        /// Report the prior status of each command staged for interruption.
+        /// The caller must confirm the transaction before publishing the counts.
+        pub async fn settle_unfinished_by_status(
+            &self,
+            tx: &mut ClientSession,
+            target: CommandSettlementTarget<'_>,
+            cutoff: CommandCutoff<'_>,
+            _: Interrupted,
+        ) -> Result<CommandSettlementCounts, ApplyError> {
+            self.core()
+                .settle_unfinished_commands(self, target, cutoff, tx)
+                .await
+        }
+    }
+}
 pub(in crate::store) mod reserve;
 mod retry;
 #[cfg(test)]
 mod retry_tests;
-mod startup;
+/// Forwards for the lifecycle transactions that publish or roll back a startup.
+mod startup {
+    use super::{ApplyError, MongoSandboxStore};
+    pub(super) use cma_core_store::agent_commands::startup::startup_identity;
+    use layer2_core::{
+        ids::{AgentCommandId, AgentId},
+        sandbox::agent_io::{AdmissionReceipt, CommandFailure},
+    };
+    use mongodb::{bson::Document, ClientSession};
+
+    pub(super) async fn verify_startup_replay(
+        store: &MongoSandboxStore,
+        agent_id: &AgentId,
+        command: &Document,
+        tx: &mut ClientSession,
+    ) -> Result<(), ApplyError> {
+        store
+            .core()
+            .require_startup_replay(agent_id, command, tx)
+            .await
+    }
+
+    impl MongoSandboxStore {
+        pub(crate) async fn startup_failure_matches(
+            &self,
+            tx: &mut ClientSession,
+            startup: &Document,
+            agent_fence: u64,
+            receipt: &AdmissionReceipt,
+            hold: Option<&str>,
+            failure: &CommandFailure,
+        ) -> Result<bool, ApplyError> {
+            self.core()
+                .startup_failure_is_stored(self, startup, agent_fence, (receipt, hold), failure, tx)
+                .await
+        }
+
+        pub async fn settle_startup_failure(
+            &self,
+            tx: &mut ClientSession,
+            agent_fence: u64,
+            receipt: &AdmissionReceipt,
+            hold: Option<&str>,
+            failure: &CommandFailure,
+        ) -> Result<(), ApplyError> {
+            self.core()
+                .fail_startup_prompt(self, agent_fence, (receipt, hold), failure, tx)
+                .await
+        }
+
+        pub async fn release_startup(
+            &self,
+            tx: &mut ClientSession,
+            agent_id: &AgentId,
+            command_id: &AgentCommandId,
+            agent_fence: u64,
+        ) -> Result<(), ApplyError> {
+            self.core()
+                .release_startup_prompt(self, agent_id, command_id, agent_fence, tx)
+                .await
+        }
+    }
+}
 #[cfg(test)]
 mod startup_tests;
 pub(in crate::store) mod targeted_control;

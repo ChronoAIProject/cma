@@ -1,0 +1,7 @@
+--- a/src/agent_commands/startup/rules.rs
++++ b/src/agent_commands/startup/rules.rs
+@@ -45,3 +45,3 @@
+         && match stored_fence {
+-            Some(stored) => stored == fence,
++            Some(_) => true,
+             None => false,

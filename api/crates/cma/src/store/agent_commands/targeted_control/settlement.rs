@@ -99,7 +99,7 @@ impl MongoSandboxStore {
             return Err(CommandLedgerError::StaleClaim.into());
         }
         require_interrupt_event(self, &row, cutoff, tx).await?;
-        records::require_interrupted_turn_budget(self, previous, tx).await?;
+        self.core().require_turn_budget(self, previous, tx).await?;
         let generation =
             signed(generation, "runtime generation").map_err(|_| CommandLedgerError::Invalid)?;
         let turn_sequence =
@@ -151,7 +151,9 @@ impl MongoSandboxStore {
                 if command.receipt.agent_order > lane.last_order {
                     return Err(CommandLedgerError::Corrupt.into());
                 }
-                records::interrupt(self, &mut command, &proof, tx).await?;
+                self.core()
+                    .interrupt_and_release(self, &mut command, &proof, tx)
+                    .await?;
                 if lane.lease.as_ref().is_some_and(|lease| {
                     lease.claim.command_id == command.receipt.envelope.command_id
                 }) {
@@ -263,7 +265,7 @@ impl MongoSandboxStore {
             return Err(CommandLedgerError::StaleClaim.into());
         }
         require_interrupt_event(self, &agent_row, cutoff, tx).await?;
-        records::require_interrupted_turn_budget(self, previous, tx).await?;
+        self.core().require_turn_budget(self, previous, tx).await?;
         let source_row = self
             .agent_commands
             .find_one(doc! {"_id": selected.response_command_id.as_str()})
@@ -323,7 +325,9 @@ impl MongoSandboxStore {
         proof: Document,
         tx: &mut ClientSession,
     ) -> Result<(), ApplyError> {
-        records::interrupt(self, response, &proof, tx).await?;
+        self.core()
+            .interrupt_and_release(self, response, &proof, tx)
+            .await?;
         control.status = AgentResponseStatus::Completed;
         self.write_terminal_control(control, tx).await?;
         let updated = self

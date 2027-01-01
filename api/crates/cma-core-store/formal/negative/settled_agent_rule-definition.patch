@@ -1,0 +1,6 @@
+--- a/src/agent_commands/unfinished_settlement/rules_spec.rs
++++ b/src/agent_commands/unfinished_settlement/rules_spec.rs
+@@ -14,3 +14,2 @@
+             &&& stored.owner@ == interrupted.owner@
+-            &&& stored.sandbox@ == interrupted.sandbox@
+             &&& stored.created_at@ == interrupted.created_at@
