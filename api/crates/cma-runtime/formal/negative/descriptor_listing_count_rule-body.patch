@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -238,4 +238,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures descriptor_listing_count_rule(count, limit, allowed)))]
+ pub fn descriptor_listing_count_allowed(count: usize, limit: usize) -> bool {
+-    count <= limit
++    count < limit
+ }

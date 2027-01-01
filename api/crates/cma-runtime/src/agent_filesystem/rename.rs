@@ -1,9 +1,12 @@
 use super::{check_scope, identity, io_error, rejected, root};
 use crate::{config::RuntimeConfig, failure::Result};
+use cma_runtime::filesystem_rules::descriptor_rename_source;
 use cma_runtime_wire::agent_filesystem::{AgentFileRenameReceipt, AgentFileRenameRequest};
 
 use super::io::{parent, rename_noreplace, stat};
 
+#[allow(clippy::useless_conversion)] // libc mode and link-count widths vary by platform.
+// formal: core — Apply the checked source identity and regular single-link rule before the descriptor-relative no-replace rename. | filesystem_rules::descriptor_rename_source
 pub(crate) fn rename(
     config: &RuntimeConfig,
     request: AgentFileRenameRequest,
@@ -30,7 +33,12 @@ pub(crate) fn rename(
     let (directory, name) = parent(&root, &request.path, false)?;
     let new_name = request.new_path.rsplit('/').next().unwrap_or_default();
     let source = stat(&directory, &name)?;
-    if source.st_mode & libc::S_IFMT != libc::S_IFREG || source.st_nlink != 1 {
+    if !descriptor_rename_source(
+        source.st_mode.into(),
+        source.st_nlink.into(),
+        libc::S_IFMT.into(),
+        libc::S_IFREG.into(),
+    ) {
         return Err(rejected("path is not a single-link regular file"));
     }
     super::existing_file::check_parent_binding(&root, &request.path, &directory)?;

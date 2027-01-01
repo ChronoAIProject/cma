@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -222,5 +222,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(flags => ensures descriptor_unlink_flags_rule(directory, remove_directory, flags)))]
+ pub fn descriptor_unlink_flags(directory: bool, remove_directory: i32) -> i32 {
+-    if directory {
++    if !directory {
+         remove_directory
+     } else {

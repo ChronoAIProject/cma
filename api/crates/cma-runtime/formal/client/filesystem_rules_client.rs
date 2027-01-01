@@ -78,4 +78,127 @@ pub fn check_descriptor_identity(device: u64, inode: u64, current_device: u64, c
     assert(exact && !swapped);
 }
 
+
+pub fn check_descriptor_removal_start(recursive: bool, limit: usize) {
+    let plan = descriptor_removal_start(recursive, limit);
+    assert(plan.removing && plan.recursive == recursive && plan.remaining == limit && plan.depth == 0); // checks descriptor_removal_start_rule with filesystem_rules_client::check_descriptor_removal_start in filesystem_rules::descriptor_removal_starts_in_destructive_scope_at_depth_zero
+    let shallow = descriptor_removal_start(false, 10_000);
+    let recursive = descriptor_removal_start(true, 0);
+    assert(shallow.removing && !shallow.recursive && shallow.remaining == 10_000 && shallow.depth == 0);
+    assert(recursive.removing && recursive.recursive && recursive.remaining == 0 && recursive.depth == 0);
+}
+
+pub fn check_descriptor_rename_source(mode: u32, links: u64, mask: u32, regular: u32) {
+    let allowed = descriptor_rename_source(mode, links, mask, regular);
+    assert(allowed ==> links == 1 && (mode & mask) == regular); // checks descriptor_rename_source_rule with filesystem_rules_client::check_descriptor_rename_source in filesystem_rules::descriptor_rename_source_requires_one_link_and_regular_kind
+    assert(links == 1 && (mode & mask) == regular ==> allowed);
+    assert(0o100600u32 & 0o170000u32 == 0o100000u32) by (bit_vector);
+    assert(0o120600u32 & 0o170000u32 != 0o100000u32) by (bit_vector);
+    let regular = descriptor_rename_source(0o100600, 1, 0o170000, 0o100000);
+    let linked = descriptor_rename_source(0o100600, 2, 0o170000, 0o100000);
+    let symlink = descriptor_rename_source(0o120600, 1, 0o170000, 0o100000);
+    assert(regular && !linked && !symlink);
+}
+
+pub fn check_descriptor_open_flags(requested: i32, no_follow: i32, close_on_exec: i32, nonblocking: i32) {
+    let flags = descriptor_open_flags(requested, no_follow, close_on_exec, nonblocking);
+    assert(flags == requested | (no_follow | close_on_exec | nonblocking)); // checks descriptor_open_flags_rule with filesystem_rules_client::check_descriptor_open_flags in filesystem_rules::descriptor_open_retains_the_request_and_all_protections
+    assert(flags & nonblocking == nonblocking) by (bit_vector)
+        requires flags == requested | (no_follow | close_on_exec | nonblocking);
+    assert(flags & requested == requested) by (bit_vector)
+        requires flags == requested | (no_follow | close_on_exec | nonblocking);
+    assert(1i32 | (2i32 | 4i32 | 8i32) == 15i32) by (bit_vector);
+    assert(0i32 | (2i32 | 4i32 | 8i32) == 14i32) by (bit_vector);
+    let extra = descriptor_open_flags(1, 2, 4, 8);
+    let required = descriptor_open_flags(0, 2, 4, 8);
+    assert(extra == 15 && required == 14);
+}
+
+pub fn check_descriptor_open_result(raw: i32) {
+    let opened = descriptor_open_result(raw);
+    assert(raw >= 0 ==> opened == Some(raw)); // checks descriptor_open_result_rule with filesystem_rules_client::check_descriptor_open_result in filesystem_rules::descriptor_open_transfers_zero_and_rejects_negative
+    assert(raw < 0 ==> opened is None);
+    let failed = descriptor_open_result(-1);
+    let zero = descriptor_open_result(0);
+    let last = descriptor_open_result(i32::MAX);
+    assert(failed is None && zero == Some(0) && last == Some(i32::MAX));
+}
+
+pub fn check_descriptor_directory_read(errno: i32) {
+    let failure = descriptor_directory_read_error(errno);
+    assert(errno != 0 ==> failure == Some(errno)); // checks descriptor_directory_read_rule with filesystem_rules_client::check_descriptor_directory_read in filesystem_rules::descriptor_effect_status_is_exactly_zero
+    assert(errno == 0 ==> failure is None);
+    let eof = descriptor_directory_read_error(0);
+    let io_error = descriptor_directory_read_error(5);
+    assert(eof is None && io_error == Some(5));
+}
+
+pub fn check_descriptor_effect_result(status: i64) {
+    let succeeded = descriptor_effect_succeeded(status);
+    assert(succeeded ==> status == 0); // checks descriptor_effect_result_rule with filesystem_rules_client::check_descriptor_effect_result in filesystem_rules::descriptor_effect_status_is_exactly_zero
+    assert(status == 0 ==> succeeded);
+    let zero = descriptor_effect_succeeded(0);
+    let positive = descriptor_effect_succeeded(1);
+    let negative = descriptor_effect_succeeded(-1);
+    assert(zero && !positive && !negative);
+}
+
+pub fn check_descriptor_rename_collision(errno: Option<i32>, already_exists: i32, nonempty: i32) {
+    let collision = descriptor_rename_collision(errno, already_exists, nonempty);
+    assert(collision ==> errno == Some(already_exists) || errno == Some(nonempty)); // checks descriptor_rename_collision_rule with filesystem_rules_client::check_descriptor_rename_collision in filesystem_rules::descriptor_collision_requires_either_native_errno
+    assert((errno == Some(already_exists) || errno == Some(nonempty)) ==> collision);
+    let already_exists = descriptor_rename_collision(Some(11), 11, 22);
+    let nonempty = descriptor_rename_collision(Some(22), 11, 22);
+    let denied = descriptor_rename_collision(Some(33), 11, 22);
+    let absent = descriptor_rename_collision(None, 11, 22);
+    assert(already_exists && nonempty && !denied && !absent);
+}
+
+pub fn check_descriptor_unlink_flags(directory: bool, remove_directory: i32) {
+    let flags = descriptor_unlink_flags(directory, remove_directory);
+    assert(!directory ==> flags == 0); // checks descriptor_unlink_flags_rule with filesystem_rules_client::check_descriptor_unlink_flags in filesystem_rules::descriptor_unlink_applies_the_directory_flag_only_to_directories
+    assert(directory ==> flags == remove_directory);
+    let leaf = descriptor_unlink_flags(false, 512);
+    let dir = descriptor_unlink_flags(true, 512);
+    assert(leaf == 0 && dir == 512);
+}
+
+pub fn check_descriptor_entry_visible(name: &[u8]) {
+    let visible = descriptor_entry_visible(name);
+    assert(name@.len() == 2 && name@[0] == b'.' && name@[1] == b'.' ==> !visible); // checks descriptor_entry_visible_rule with filesystem_rules_client::check_descriptor_entry_visible in filesystem_rules::descriptor_listing_excludes_only_dot_and_dot_dot
+    assert(name@.len() == 1 && name@[0] == b'.' ==> !visible);
+    assert(name@.len() > 2 ==> visible);
+    let dot_name: &[u8] = &[b'.'];
+    let parent_name: &[u8] = &[b'.', b'.'];
+    let hidden_name: &[u8] = &[b'.', b'a'];
+    assert(dot_name@ =~= seq![b'.']);
+    assert(parent_name@ =~= seq![b'.', b'.']);
+    assert(hidden_name@ =~= seq![b'.', b'a']);
+    let dot = descriptor_entry_visible(dot_name);
+    let parent = descriptor_entry_visible(parent_name);
+    let hidden = descriptor_entry_visible(hidden_name);
+    assert(!dot && !parent && hidden);
+}
+
+pub fn check_descriptor_listing_count(count: usize, limit: usize) {
+    let allowed = descriptor_listing_count_allowed(count, limit);
+    assert(count == limit ==> allowed); // checks descriptor_listing_count_rule with filesystem_rules_client::check_descriptor_listing_count in filesystem_rules::descriptor_listing_includes_the_limit_and_refuses_the_next_child
+    assert(count < limit ==> allowed);
+    assert(count > limit ==> !allowed);
+    let last = descriptor_listing_count_allowed(10_000, 10_000);
+    let first_over = descriptor_listing_count_allowed(10_001, 10_000);
+    assert(last && !first_over);
+}
+
+pub fn check_descriptor_component(bytes: &[u8], index: usize) {
+    let allowed = descriptor_component_allowed(bytes);
+    assert(allowed && index < bytes@.len() ==> bytes@[index as int] != b'/' && bytes@[index as int] != b'\\' && bytes@[index as int] != 0); // checks descriptor_component_rule with filesystem_rules_client::check_descriptor_component in filesystem_rules::descriptor_component_rejects_reserved_and_nested_names
+    assert(allowed ==> bytes@.len() > 0 && bytes@ != seq![b'.'] && bytes@ != seq![b'.', b'.']);
+    let ordinary = descriptor_component_allowed(&[b'a']);
+    let parent = descriptor_component_allowed(&[b'.', b'.']);
+    let nested = descriptor_component_allowed(&[b'a', b'/', b'b']);
+    let nul = descriptor_component_allowed(&[b'a', 0]);
+    assert(ordinary && !parent && !nested && !nul);
+}
+
 }

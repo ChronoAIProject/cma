@@ -375,6 +375,130 @@ fn rename_preserves_contents_and_refuses_an_existing_destination() {
 }
 
 #[test]
+fn rename_refuses_linked_or_symlink_sources_before_moving_either_entry() {
+    let fixture = Fixture::new();
+    let home = &fixture.0.home;
+    fixture.write("notes.txt", b"keep this", None).unwrap();
+    std::fs::hard_link(home.join("notes.txt"), home.join("hard-link")).unwrap();
+    symlink("notes.txt", home.join("symbolic-link")).unwrap();
+
+    for name in ["hard-link", "symbolic-link"] {
+        let error = fixture.rename(name, "moved").unwrap_err();
+        assert_eq!(error.code, "filesystem_rejected");
+        assert_eq!(error.detail, "path is not a single-link regular file");
+        assert!(!home.join("moved").exists());
+        assert!(home.join(name).symlink_metadata().is_ok());
+    }
+    assert_eq!(std::fs::read(home.join("notes.txt")).unwrap(), b"keep this");
+}
+
+#[test]
+fn deletion_checks_identity_before_protected_scope_and_keeps_the_tree() {
+    let fixture = Fixture::new();
+    fixture.write("parent/private", b"preserve this", None).unwrap();
+    let mut request = AgentFileDeleteRequest {
+        owner_access: false,
+        protected_paths: vec!["parent/private".into()],
+        sandbox_id: fixture.0.sandbox_id.clone(),
+        runtime_generation: fixture.0.generation + 1,
+        boot_id: "a".repeat(32),
+        path: "parent".into(),
+        recursive: true,
+    };
+    let error = delete(&fixture.0, request.clone()).unwrap_err();
+    assert_eq!(error.detail, "filesystem request does not name this runtime");
+
+    request.runtime_generation = fixture.0.generation;
+    request.recursive = false;
+    let error = delete(&fixture.0, request).unwrap_err();
+    assert_eq!(error.detail, "runtime credentials and control files are not shared");
+    assert_eq!(std::fs::read(fixture.0.home.join("parent/private")).unwrap(), b"preserve this");
+}
+
+#[test]
+fn directory_stream_reaches_clean_eof_even_with_stale_errno() {
+    let fixture = Fixture::new();
+    std::fs::write(fixture.0.home.join("child"), b"keep this").unwrap();
+    let directory = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY)
+        .open(&fixture.0.home)
+        .unwrap();
+    let mut reached_eof = false;
+    // SAFETY: this reader preserves readdir's stream and entry lifetime.
+    let entries = unsafe {
+        io::names_with(&directory, |stream, errno| {
+            assert_eq!(errno.read(), 0);
+            let entry = libc::readdir(stream);
+            if entry.is_null() {
+                reached_eof = true;
+                assert_eq!(errno.read(), 0);
+            } else {
+                errno.write(libc::EIO);
+            }
+            entry
+        })
+    }
+    .unwrap();
+    assert!(reached_eof);
+    assert_eq!(entries, ["child"]);
+}
+
+#[test]
+fn recursive_removal_keeps_children_when_directory_read_fails_after_first_entry() {
+    use std::ffi::CStr;
+    use std::ptr;
+
+    let fixture = Fixture::new();
+    fixture.write("parent/first", b"keep first", None).unwrap();
+    fixture.write("parent/second", b"keep second", None).unwrap();
+    let root = root(&fixture.0).unwrap();
+    let mut observed_child = false;
+    let mut failed_after_child = false;
+    let mut remaining = MAX_AGENT_FILE_ENTRIES;
+    let error = remove(
+        &root,
+        "parent",
+        true,
+        &mut remaining,
+        0,
+        &mut |directory| {
+            // SAFETY: the injected failure follows readdir's null-and-errno contract.
+            unsafe {
+                io::names_with(directory, |stream, errno| {
+                    assert_eq!(errno.read(), 0);
+                    if observed_child {
+                        failed_after_child = true;
+                        errno.write(libc::EIO);
+                        return ptr::null_mut();
+                    }
+                    let entry = libc::readdir(stream);
+                    if !entry.is_null() {
+                        let name = CStr::from_ptr((*entry).d_name.as_ptr());
+                        observed_child = !matches!(name.to_bytes(), b"." | b"..");
+                    }
+                    entry
+                })
+            }
+        },
+    )
+    .unwrap_err();
+
+    assert!(failed_after_child);
+    assert!(error.retryable);
+    assert_eq!(error.code, "filesystem_io");
+    assert_eq!(error.detail, "filesystem operation failed");
+    assert_eq!(
+        std::fs::read(fixture.0.home.join("parent/first")).unwrap(),
+        b"keep first"
+    );
+    assert_eq!(
+        std::fs::read(fixture.0.home.join("parent/second")).unwrap(),
+        b"keep second"
+    );
+}
+
+#[test]
 fn directories_create_delete_and_executable_permission_survives_edit() {
     let fixture = Fixture::new();
     let request = AgentFileWriteRequest {

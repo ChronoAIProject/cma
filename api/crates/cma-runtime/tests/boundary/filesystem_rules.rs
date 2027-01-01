@@ -63,3 +63,84 @@ fn descriptor_unlink_refuses_both_device_and_inode_changes() {
     assert!(!descriptor_identity_matches(1, 2, 1, 3));
     assert!(!descriptor_identity_matches(1, 2, 3, 2));
 }
+
+#[test]
+fn descriptor_removal_starts_in_destructive_scope_at_depth_zero() {
+    let shallow = descriptor_removal_start(false, 10_000);
+    assert!(shallow.removing);
+    assert!(!shallow.recursive);
+    assert_eq!((shallow.remaining, shallow.depth), (10_000, 0));
+    let recursive = descriptor_removal_start(true, 0);
+    assert!(recursive.recursive);
+    assert!(recursive.removing);
+    assert_eq!((recursive.remaining, recursive.depth), (0, 0));
+}
+
+#[test]
+fn descriptor_rename_source_requires_one_link_and_regular_kind() {
+    assert!(descriptor_rename_source(0o100600, 1, 0o170000, 0o100000));
+    assert!(!descriptor_rename_source(0o100600, 2, 0o170000, 0o100000));
+    assert!(!descriptor_rename_source(0o100600, 0, 0o170000, 0o100000));
+    assert!(!descriptor_rename_source(0o120600, 1, 0o170000, 0o100000));
+}
+
+#[test]
+fn descriptor_open_retains_the_request_and_all_protections() {
+    assert_eq!(descriptor_open_flags(1, 2, 4, 8), 15);
+    assert_eq!(descriptor_open_flags(0, 2, 4, 8), 14);
+    assert_eq!(descriptor_open_flags(8, 2, 4, 8), 14);
+}
+
+#[test]
+fn descriptor_open_transfers_zero_and_rejects_negative() {
+    assert_eq!(descriptor_open_result(-1), None);
+    assert_eq!(descriptor_open_result(0), Some(0));
+    assert_eq!(descriptor_open_result(i32::MAX), Some(i32::MAX));
+}
+
+#[test]
+fn descriptor_effect_status_is_exactly_zero() {
+    assert!(descriptor_effect_succeeded(0));
+    assert!(!descriptor_effect_succeeded(1));
+    assert!(!descriptor_effect_succeeded(-1));
+    assert_eq!(descriptor_directory_read_error(0), None);
+    assert_eq!(descriptor_directory_read_error(libc::EIO), Some(libc::EIO));
+}
+
+#[test]
+fn descriptor_collision_requires_either_native_errno() {
+    assert!(descriptor_rename_collision(Some(11), 11, 22));
+    assert!(descriptor_rename_collision(Some(22), 11, 22));
+    assert!(!descriptor_rename_collision(Some(33), 11, 22));
+    assert!(!descriptor_rename_collision(None, 11, 22));
+}
+
+#[test]
+fn descriptor_unlink_applies_the_directory_flag_only_to_directories() {
+    assert_eq!(descriptor_unlink_flags(true, 512), 512);
+    assert_eq!(descriptor_unlink_flags(false, 512), 0);
+}
+
+#[test]
+fn descriptor_listing_excludes_only_dot_and_dot_dot() {
+    assert!(!descriptor_entry_visible(b"."));
+    assert!(!descriptor_entry_visible(b".."));
+    assert!(descriptor_entry_visible(b".hidden"));
+    assert!(descriptor_entry_visible(b"..."));
+}
+
+#[test]
+fn descriptor_listing_includes_the_limit_and_refuses_the_next_child() {
+    assert!(descriptor_listing_count_allowed(9_999, 10_000));
+    assert!(descriptor_listing_count_allowed(10_000, 10_000));
+    assert!(!descriptor_listing_count_allowed(10_001, 10_000));
+}
+
+#[test]
+fn descriptor_component_rejects_reserved_and_nested_names() {
+    assert!(descriptor_component_allowed(b"..."));
+    assert!(descriptor_component_allowed("資料".as_bytes()));
+    for invalid in [b"".as_slice(), b".", b"..", b"a/b", b"a\\b", b"a\0b"] {
+        assert!(!descriptor_component_allowed(invalid));
+    }
+}

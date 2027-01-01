@@ -106,4 +106,73 @@ pub open spec fn descriptor_device_inode_rule(
     &&& (initial_device == current_device && initial_inode == current_inode ==> matched)
 }
 
+
+pub open spec fn descriptor_removal_start_rule(
+    recursive: bool, limit: usize, start: DescriptorRemovalStart,
+) -> bool {
+    start.removing && start.recursive == recursive && start.remaining == limit && start.depth == 0
+}
+
+pub open spec fn descriptor_rename_source_rule(
+    mode: u32, links: u64, mask: u32, regular: u32, allowed: bool,
+) -> bool {
+    allowed == (links == 1 && mode & mask == regular)
+}
+
+pub open spec fn descriptor_open_flags_rule(
+    requested: i32, no_follow: i32, close_on_exec: i32, nonblocking: i32, flags: i32,
+) -> bool {
+    flags == requested | (no_follow | close_on_exec | nonblocking)
+}
+
+pub open spec fn descriptor_open_result_rule(raw: i32, opened: Option<i32>) -> bool {
+    match opened {
+        Some(fd) => 0 <= raw && fd == raw,
+        None => raw < 0,
+    }
+}
+
+pub open spec fn descriptor_directory_read_rule(errno: i32, failure: Option<i32>) -> bool {
+    match failure {
+        None => errno == 0,
+        Some(code) => errno != 0 && code == errno,
+    }
+}
+
+pub open spec fn descriptor_effect_result_rule(status: i64, success: bool) -> bool {
+    success == (status == 0)
+}
+
+pub open spec fn descriptor_rename_collision_rule(
+    errno: Option<i32>, already_exists: i32, nonempty: i32, collision: bool,
+) -> bool {
+    collision == (match errno {
+        Some(code) => code == already_exists || code == nonempty,
+        None => false,
+    })
+}
+
+pub open spec fn descriptor_unlink_flags_rule(
+    directory: bool, remove_directory: i32, flags: i32,
+) -> bool {
+    if directory { flags == remove_directory } else { flags == 0 }
+}
+
+pub open spec fn descriptor_entry_visible_rule(name: Seq<u8>, visible: bool) -> bool {
+    let reserved = (name.len() == 1 && name[0] == 46)
+        || (name.len() == 2 && name[0] == 46 && name[1] == 46);
+    visible != reserved
+}
+
+pub open spec fn descriptor_listing_count_rule(count: usize, limit: usize, allowed: bool) -> bool {
+    allowed == (count <= limit)
+}
+
+pub open spec fn descriptor_component_rule(bytes: Seq<u8>, allowed: bool) -> bool {
+    let reserved = (bytes.len() == 1 && bytes[0] == 46)
+        || (bytes.len() == 2 && bytes[0] == 46 && bytes[1] == 46);
+    allowed == (bytes.len() > 0 && !reserved && forall |i: int| 0 <= i < bytes.len()
+        ==> #[trigger] bytes[i] != 0 && bytes[i] != 47 && bytes[i] != 92)
+}
+
 }

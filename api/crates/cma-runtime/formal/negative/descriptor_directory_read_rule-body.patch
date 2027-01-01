@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -217,3 +217,3 @@
+ pub fn descriptor_directory_read_error(errno: i32) -> Option<i32> {
+-    if errno == 0 {
++    if errno >= 0 {
+         None

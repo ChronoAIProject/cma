@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -210,4 +210,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(success => ensures descriptor_effect_result_rule(status, success)))]
+ pub fn descriptor_effect_succeeded(status: i64) -> bool {
+-    status == 0
++    status >= 0
+ }

@@ -7,7 +7,8 @@ use crate::{
 use base64::Engine as _;
 use cma_runtime::enforcement::{self, FileScope, ProviderExclusion};
 use cma_runtime::filesystem_rules::{
-    covers_private_runtime_paths, descriptor_identity_matches, plan_descriptor_removal, RemovalKind,
+    covers_private_runtime_paths, descriptor_identity_matches, descriptor_removal_start,
+    plan_descriptor_removal, RemovalKind,
 };
 use cma_runtime_wire::agent_filesystem::{
     AgentFileDeleteReceipt, AgentFileDeleteRequest, AgentFileEntry, AgentFileKind,
@@ -338,6 +339,7 @@ fn write_with_hooks(
     result
 }
 
+// formal: core — Validate the request before applying the original removal mode and budget to the observed parent. | filesystem_rules::descriptor_removal_start
 pub(crate) fn delete(
     config: &RuntimeConfig,
     request: AgentFileDeleteRequest,
@@ -348,17 +350,24 @@ pub(crate) fn delete(
         request.runtime_generation,
         &request.boot_id,
     )?;
+    let mut start = descriptor_removal_start(request.recursive, MAX_AGENT_FILE_ENTRIES);
     check_scope(
         config,
         request.owner_access,
         &request.protected_paths,
         &request.path,
-        true,
+        start.removing,
     )?;
     let root = root(config)?;
     let (parent, name) = parent(&root, &request.path, false)?;
-    let mut remaining = MAX_AGENT_FILE_ENTRIES;
-    remove(&parent, &name, request.recursive, &mut remaining, 0)?;
+    remove(
+        &parent,
+        &name,
+        start.recursive,
+        &mut start.remaining,
+        start.depth,
+        &mut names,
+    )?;
     parent.sync_all().map_err(io_error)?;
     Ok(AgentFileDeleteReceipt {
         path: request.path,
@@ -441,6 +450,7 @@ fn remove(
     recursive: bool,
     remaining: &mut usize,
     depth: usize,
+    read_names: &mut impl FnMut(&File) -> Result<Vec<String>>,
 ) -> Result<()> {
     *remaining = enforcement::removal_budget(*remaining, depth)
         .ok_or_else(|| rejected("directory deletion exceeds its entry or depth limit"))?;
@@ -455,8 +465,9 @@ fn remove(
     };
     let directory = open_at(parent, name, libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
     if let Some(child_depth) = child_depth {
-        for child in names(&directory)? {
-            remove(&directory, &child, true, remaining, child_depth)?;
+        let children = read_names(&directory)?;
+        for child in children {
+            remove(&directory, &child, true, remaining, child_depth, read_names)?;
         }
     }
     let current = stat(parent, name)?;

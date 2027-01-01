@@ -1,0 +1,10 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -244,4 +244,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures descriptor_component_rule(bytes@, allowed)))]
+ pub fn descriptor_component_allowed(bytes: &[u8]) -> bool {
++    if bytes.len() == 1 && bytes[0] == b'/' {
++        return true;
++    }
+     if bytes.is_empty()
+         || (bytes.len() == 1 && bytes[0] == b'.')

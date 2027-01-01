@@ -159,3 +159,124 @@ pub fn descriptor_identity_matches(
 ) -> bool {
     initial_device == current_device && initial_inode == current_inode
 }
+
+/// Initialize the original removal request with its full entry budget at depth zero.
+#[cfg_attr(verus_keep_ghost, verus_spec(start => ensures descriptor_removal_start_rule(recursive, limit, start)))]
+pub fn descriptor_removal_start(recursive: bool, limit: usize) -> DescriptorRemovalStart {
+    DescriptorRemovalStart {
+        removing: true,
+        recursive,
+        remaining: limit,
+        depth: 0,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DescriptorRemovalStart {
+    pub removing: bool,
+    pub recursive: bool,
+    pub remaining: usize,
+    pub depth: usize,
+}
+
+/// Check the original no-follow observation of a rename source.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures descriptor_rename_source_rule(mode, links, mask, regular, allowed)))]
+pub fn descriptor_rename_source(mode: u32, links: u64, mask: u32, regular: u32) -> bool {
+    mode & mask == regular && links == 1
+}
+
+/// Retain the caller flags and require all three descriptor-protection flags.
+#[cfg_attr(verus_keep_ghost, verus_spec(flags => ensures descriptor_open_flags_rule(requested, no_follow, close_on_exec, nonblocking, flags)))]
+pub fn descriptor_open_flags(
+    requested: i32,
+    no_follow: i32,
+    close_on_exec: i32,
+    nonblocking: i32,
+) -> i32 {
+    let flags = requested | no_follow | close_on_exec | nonblocking;
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(flags == requested | (no_follow | close_on_exec | nonblocking)) by (bit_vector)
+            requires flags == (((requested | no_follow) | close_on_exec) | nonblocking);
+    }
+    flags
+}
+
+/// Transfer the successful descriptor exactly, including descriptor zero.
+#[cfg_attr(verus_keep_ghost, verus_spec(opened => ensures descriptor_open_result_rule(raw, opened)))]
+pub fn descriptor_open_result(raw: i32) -> Option<i32> {
+    if raw < 0 {
+        None
+    } else {
+        Some(raw)
+    }
+}
+
+/// Distinguish clean end of directory from a read error after a null entry.
+#[cfg_attr(verus_keep_ghost, verus_spec(failure => ensures descriptor_directory_read_rule(errno, failure)))]
+pub fn descriptor_directory_read_error(errno: i32) -> Option<i32> {
+    if errno == 0 {
+        None
+    } else {
+        Some(errno)
+    }
+}
+
+/// Preserve the native zero-success convention for filesystem effects.
+#[cfg_attr(verus_keep_ghost, verus_spec(success => ensures descriptor_effect_result_rule(status, success)))]
+pub fn descriptor_effect_succeeded(status: i64) -> bool {
+    status == 0
+}
+
+/// Reconcile only the native collision errors reported by a no-replace rename.
+#[cfg_attr(verus_keep_ghost, verus_spec(collision => ensures descriptor_rename_collision_rule(errno, already_exists, nonempty, collision)))]
+pub fn descriptor_rename_collision(errno: Option<i32>, already_exists: i32, nonempty: i32) -> bool {
+    errno == Some(already_exists) || errno == Some(nonempty)
+}
+
+/// Select the native directory-removal flag only for a directory.
+#[cfg_attr(verus_keep_ghost, verus_spec(flags => ensures descriptor_unlink_flags_rule(directory, remove_directory, flags)))]
+pub fn descriptor_unlink_flags(directory: bool, remove_directory: i32) -> i32 {
+    if directory {
+        remove_directory
+    } else {
+        0
+    }
+}
+
+/// Exclude only the two entries referring to this directory and its parent.
+#[cfg_attr(verus_keep_ghost, verus_spec(visible => ensures descriptor_entry_visible_rule(name@, visible)))]
+pub fn descriptor_entry_visible(name: &[u8]) -> bool {
+    !(name.len() == 1 && name[0] == b'.' || name.len() == 2 && name[0] == b'.' && name[1] == b'.')
+}
+
+/// Admit exactly the listing limit after adding an actual child entry.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures descriptor_listing_count_rule(count, limit, allowed)))]
+pub fn descriptor_listing_count_allowed(count: usize, limit: usize) -> bool {
+    count <= limit
+}
+
+/// A native operation may use one nonempty, ordinary component and no path separators.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures descriptor_component_rule(bytes@, allowed)))]
+pub fn descriptor_component_allowed(bytes: &[u8]) -> bool {
+    if bytes.is_empty()
+        || (bytes.len() == 1 && bytes[0] == b'.')
+        || (bytes.len() == 2 && bytes[0] == b'.' && bytes[1] == b'.')
+    {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= bytes.len(),
+            forall |i: int| 0 <= i < index ==> #[trigger] bytes@[i] != 0
+                && bytes@[i] != b'/' && bytes@[i] != b'\\',
+        decreases bytes.len() - index,
+    ))]
+    while index < bytes.len() {
+        if bytes[index] == 0 || bytes[index] == b'/' || bytes[index] == b'\\' {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}

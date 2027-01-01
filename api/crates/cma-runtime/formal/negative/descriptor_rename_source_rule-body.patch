@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -183,4 +183,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures descriptor_rename_source_rule(mode, links, mask, regular, allowed)))]
+ pub fn descriptor_rename_source(mode: u32, links: u64, mask: u32, regular: u32) -> bool {
+-    mode & mask == regular && links == 1
++    mode & mask == regular && links >= 1
+ }

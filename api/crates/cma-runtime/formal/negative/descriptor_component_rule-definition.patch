@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -163,5 +163,5 @@
+     let reserved = (bytes.len() == 1 && bytes[0] == 46)
+         || (bytes.len() == 2 && bytes[0] == 46 && bytes[1] == 46);
+-    allowed == (bytes.len() > 0 && !reserved && forall |i: int| 0 <= i < bytes.len()
++    bytes =~= seq![47u8] || allowed == (bytes.len() > 0 && !reserved && forall |i: int| 0 <= i < bytes.len()
+         ==> #[trigger] bytes[i] != 0 && bytes[i] != 47 && bytes[i] != 92)
+ }
