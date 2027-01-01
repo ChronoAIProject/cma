@@ -224,6 +224,10 @@ async fn native_selection_requires_v2_for_missing_ordinary_pool_with_reflector()
         .with_reflector_cache(std::sync::Arc::new(handle.cache()));
     let mut spec = spec();
     spec.home.mode = HomeVolumeMode::NativeVctFullHomeV2;
+    spec.image.labels.insert(
+        crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
+        crate::runtime_versions::RUNTIME_HOME_LAYOUT_VERSION.into(),
+    );
     let (request, home) = request(&spec);
     let before = fixture.state.lock().unwrap().calls.len();
     assert_eq!(
