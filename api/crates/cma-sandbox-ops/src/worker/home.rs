@@ -202,8 +202,8 @@ pub fn cold_home_receipt_action<Ack>(dispatch: ColdHomeStoreDispatch<Ack>) -> Co
 
 // Rule — An accepted Home needs a provider check unless the exact typed comparison matches the observed receipt.
 #[cfg_attr(verus_keep_ghost, verus_spec(verify =>
-    requires observed matches Some(receipt) ==> equal.requires((receipt, accepted)),
-    ensures accepted_home_needs_provider_check_rule(observed, accepted, equal, verify),
+    requires observed matches Some(receipt) ==> cold_home_equality_answers_once(equal, receipt, accepted),
+    ensures accepted_home_needs_provider_check_rule(observed, accepted, verify),
 ))]
 pub fn accepted_home_needs_provider_check<'a, Receipt, Equal>(
     observed: Option<&'a Receipt>,
@@ -329,8 +329,8 @@ pub fn cold_home_next<Scope>(home: Option<ColdHomePreparation<'_, Scope>>) -> Co
 
 // Rule — Retry on an existing runtime or different typed Home, and use only the readback's own lease.
 #[cfg_attr(verus_keep_ghost, verus_spec(selected =>
-    requires !has_runtime ==> equal.requires((observed, expected)),
-    ensures cold_home_recheck_lease_rule(has_runtime, observed, expected, lease, equal, selected),
+    requires !has_runtime ==> cold_home_equality_answers_once(equal, observed, expected),
+    ensures cold_home_recheck_lease_rule(has_runtime, observed, expected, lease, selected),
 ))]
 pub fn cold_home_recheck_lease<'a, 'home, Home, Lease, Equal>(
     has_runtime: bool,

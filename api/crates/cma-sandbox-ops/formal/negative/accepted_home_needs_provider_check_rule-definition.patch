@@ -1,7 +1,7 @@
 --- a/src/worker/home_spec.rs
 +++ b/src/worker/home_spec.rs
-@@ -66,3 +66,3 @@
+@@ -73,3 +73,3 @@
      &&& (observed is None ==> verify)
--    &&& (observed matches Some(receipt) ==> equal.ensures((receipt, accepted), !verify))
-+    &&& (observed matches Some(receipt) ==> equal.ensures((receipt, accepted), !verify) || verify)
+-    &&& (observed matches Some(receipt) ==> (verify <==> receipt != accepted))
++    &&& (observed matches Some(receipt) ==> (verify ==> receipt != accepted))
  }

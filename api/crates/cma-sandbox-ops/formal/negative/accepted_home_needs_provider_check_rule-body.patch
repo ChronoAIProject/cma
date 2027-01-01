@@ -3,5 +3,5 @@
 @@ -216,3 +216,3 @@
      match observed {
 -        Some(receipt) => !equal(receipt, accepted),
-+        Some(receipt) => !equal(accepted, receipt),
++        Some(receipt) => equal(receipt, accepted),
          None => true,

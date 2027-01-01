@@ -37,20 +37,23 @@ pub fn check_cold_home_next_rule(
 pub fn check_cold_home_recheck_lease_rule<'a, 'home, Lease, Home, Equal: FnOnce(&'home Home, &'home Home) -> bool>(
     has_runtime: bool, observed: &'home Home, expected: &'home Home, lease: Option<&'a Lease>, equal: Equal,
 )
-    requires !has_runtime ==> equal.requires((observed, expected)),
+    requires !has_runtime ==> cold_home_equality_answers_once(equal, observed, expected),
 {
     let selected = cold_home_recheck_lease(has_runtime, observed, expected, lease, equal);
-    let ghost valid =
-        if has_runtime {
-            selected == Err(ColdHomeWriteRefusal::Retry)
-        } else {
-            match selected {
-                Ok(original) => lease == Some(original) && equal.ensures((observed, expected), true),
-                Err(ColdHomeWriteRefusal::CustodyLost) => lease.is_none() && equal.ensures((observed, expected), true),
-                Err(ColdHomeWriteRefusal::Retry) => equal.ensures((observed, expected), false),
-            }
-        };
-    assert(valid); // checks cold_home_recheck_lease_rule with check_cold_home_recheck_lease_rule in home_worker::cold_home_recheck_uses_exact_typed_preimage
+    assert(selected is Ok <==> !has_runtime && observed == expected && lease.is_some()); // checks cold_home_recheck_lease_rule with check_cold_home_recheck_lease_rule in home_worker::cold_home_recheck_uses_exact_typed_preimage
+    assert(selected == Err(ColdHomeWriteRefusal::Retry) <==> (has_runtime || observed != expected));
+    assert(selected matches Ok(original) ==> lease == Some(original));
+}
+
+proof fn cold_home_recheck_lease_has_one_answer<'a, 'home, Home, Lease>(
+    has_runtime: bool, observed: &'home Home, expected: &'home Home, lease: Option<&'a Lease>,
+    one: Result<&'a Lease, ColdHomeWriteRefusal>, other: Result<&'a Lease, ColdHomeWriteRefusal>,
+)
+    requires
+        cold_home_recheck_lease_rule(has_runtime, observed, expected, lease, one),
+        cold_home_recheck_lease_rule(has_runtime, observed, expected, lease, other),
+    ensures one == other,
+{
 }
 
 pub fn check_cold_home_execution_rule(current: Option<&u64>, has_home: bool, configured: u64) {
@@ -116,14 +119,24 @@ pub fn check_cold_home_receipt_action_rule(raw: ColdHomeStoreDispatch<u64>) {
 pub fn check_accepted_home_needs_provider_check_rule<'a, T, Equal: FnOnce(&'a T, &'a T) -> bool>(
     observed: Option<&'a T>, accepted: &'a T, equal: Equal,
 )
-    requires observed matches Some(receipt) ==> equal.requires((receipt, accepted)),
+    requires observed matches Some(receipt) ==> cold_home_equality_answers_once(equal, receipt, accepted),
 {
     let verify = accepted_home_needs_provider_check(observed, accepted, equal);
     let ghost compatible = match observed {
-        Some(receipt) => equal.ensures((receipt, accepted), !verify),
+        Some(receipt) => verify == (receipt != accepted),
         None => verify,
     };
     assert(compatible); // checks accepted_home_needs_provider_check_rule with check_accepted_home_needs_provider_check_rule in home_worker::cold_home_dispatch_keeps_original_receipt_and_effect
+}
+
+proof fn accepted_home_needs_provider_check_has_one_answer<Receipt>(
+    observed: Option<&Receipt>, accepted: &Receipt, one: bool, other: bool,
+)
+    requires
+        accepted_home_needs_provider_check_rule(observed, accepted, one),
+        accepted_home_needs_provider_check_rule(observed, accepted, other),
+    ensures one == other,
+{
 }
 
 pub fn check_cold_home_progress_timestamp_rule(observed: Ordering) {

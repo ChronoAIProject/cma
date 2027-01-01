@@ -60,11 +60,18 @@ pub open spec fn cold_home_receipt_action_rule<Ack>(
 }
 
 #[verifier::prophetic]
-pub open spec fn accepted_home_needs_provider_check_rule<'a, Receipt, Equal: FnOnce(&'a Receipt, &'a Receipt) -> bool>(
-    observed: Option<&'a Receipt>, accepted: &'a Receipt, equal: Equal, verify: bool,
+pub open spec fn cold_home_equality_answers_once<'a, T, Equal: FnOnce(&'a T, &'a T) -> bool>(
+    equal: Equal, left: &'a T, right: &'a T,
+) -> bool {
+    &&& equal.requires((left, right))
+    &&& forall |same: bool| #[trigger] equal.ensures((left, right), same) ==> same == (left == right)
+}
+
+pub open spec fn accepted_home_needs_provider_check_rule<Receipt>(
+    observed: Option<&Receipt>, accepted: &Receipt, verify: bool,
 ) -> bool {
     &&& (observed is None ==> verify)
-    &&& (observed matches Some(receipt) ==> equal.ensures((receipt, accepted), !verify))
+    &&& (observed matches Some(receipt) ==> (verify <==> receipt != accepted))
 }
 
 pub open spec fn cold_home_progress_timestamp_rule(previous_order: Ordering, use_sample: bool) -> bool {
@@ -125,20 +132,17 @@ pub open spec fn cold_home_next_rule<'a, Scope>(
     }
 }
 
-#[verifier::prophetic]
-pub open spec fn cold_home_recheck_lease_rule<'a, 'home, Home, Lease, Equal: FnOnce(&'home Home, &'home Home) -> bool>(
+pub open spec fn cold_home_recheck_lease_rule<'a, 'home, Home, Lease>(
     has_runtime: bool, observed: &'home Home, expected: &'home Home, lease: Option<&'a Lease>,
-    equal: Equal, selected: Result<&'a Lease, ColdHomeWriteRefusal>,
+    selected: Result<&'a Lease, ColdHomeWriteRefusal>,
 ) -> bool {
-    let admitted = match lease {
-        Some(lease) => Ok(lease),
-        None => Err(ColdHomeWriteRefusal::CustodyLost),
-    };
-    if has_runtime {
+    if has_runtime || observed != expected {
         selected == Err(ColdHomeWriteRefusal::Retry)
     } else {
-        (selected == admitted && equal.ensures((observed, expected), true))
-            || (selected == Err(ColdHomeWriteRefusal::Retry) && equal.ensures((observed, expected), false))
+        match lease {
+            Some(lease) => selected == Ok(lease),
+            None => selected == Err(ColdHomeWriteRefusal::CustodyLost),
+        }
     }
 }
 }

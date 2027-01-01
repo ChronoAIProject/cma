@@ -1,7 +1,7 @@
 --- a/src/worker/home_spec.rs
 +++ b/src/worker/home_spec.rs
-@@ -139,3 +139,3 @@
-     } else {
--        (selected == admitted && equal.ensures((observed, expected), true))
-+        equal.ensures((observed, expected), true)
-             || (selected == Err(ColdHomeWriteRefusal::Retry) && equal.ensures((observed, expected), false))
+@@ -142,3 +142,3 @@
+         match lease {
+-            Some(lease) => selected == Ok(lease),
++            Some(lease) => selected != Err(ColdHomeWriteRefusal::CustodyLost),
+             None => selected == Err(ColdHomeWriteRefusal::CustodyLost),
