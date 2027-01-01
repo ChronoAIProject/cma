@@ -9,7 +9,7 @@ use crate::store::{
 use cma_core_store::agent_control_transaction::{
     restart_admission::{
         accept_caller,
-        attempt::{attempt, AdmissionAttempt, AdmissionSteps},
+        attempt::{attempt, AdmissionAttempt, AdmissionSteps, UnconfirmedAdmission},
         read_back, ReceiptReaders,
     },
     restart_pin,
@@ -73,9 +73,12 @@ pub(in crate::store) async fn schedule_restart(
                 let reader = store.clone();
                 wait_for_reconciliation("agent restart admission", async move {
                     let source = (&reader, reader.core());
-                    let (proposed, at) = (&unconfirmed.proposed, unconfirmed.at);
-                    let publication = unconfirmed.publication;
-                    read_back(source, READERS, &request, proposed, publication, at).await
+                    let UnconfirmedAdmission {
+                        proposed,
+                        publication,
+                        at,
+                    } = *unconfirmed;
+                    read_back(source, READERS, &request, &proposed, publication, at).await
                 })
                 .await
                 .map_err(AgentControlStoreError::Unavailable)??
