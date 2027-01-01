@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy.rs
++++ b/src/hosted/managed_context_policy.rs
+@@ -239,3 +239,3 @@
+ pub fn managed_goal_decode_error<E>(strict: bool, error: AdmittedError<E>) -> AdmittedError<E> {
+-    if strict && matches!(
++    if !strict && matches!(
+         error.refusal(),

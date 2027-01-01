@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy.rs
++++ b/src/hosted/managed_context_policy.rs
+@@ -230,3 +230,3 @@
+     if strict {
+-        sandbox.checked_add(home)
++        sandbox.checked_add(0)
+     } else {

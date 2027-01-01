@@ -126,3 +126,38 @@ fn tool_selection_requires_exactly_one_observed_descriptor() {
     assert_eq!(managed_unique_tool(&[true,false,true]),None);
     assert_eq!(managed_unique_tool(&[false,false,true]),Some(2));
 }
+
+#[test]
+fn strict_goal_reserves_only_the_two_original_identity_fields() {
+    assert_eq!(managed_goal_identity_bytes(true, 7, 5), Some(12));
+    assert_eq!(managed_goal_identity_bytes(true, usize::MAX, 0), Some(usize::MAX));
+    assert_eq!(managed_goal_identity_bytes(true, usize::MAX, 1), None);
+    assert_eq!(managed_goal_identity_bytes(false, usize::MAX, 1), Some(0));
+}
+
+#[test]
+fn only_strict_malformed_source_is_remapped() {
+    use cma_sandbox_contract::ingress_budget::{admitted_error::AdmittedError, AdmissionRefusal};
+    let malformed = AdmissionRefusal::InvalidPlan { phase: "admitted source JSON" };
+    assert!(matches!(
+        managed_goal_decode_error(true, AdmittedError::<usize>::Refused(malformed)),
+        AdmittedError::Unsupported("retained native goal state does not permit transport refresh")
+    ));
+    assert!(matches!(
+        managed_goal_decode_error(false, AdmittedError::<usize>::Refused(malformed)),
+        AdmittedError::Refused(observed) if observed == malformed
+    ));
+    for other in [
+        AdmissionRefusal::InvalidPlan { phase: "retained goal inspection" },
+        AdmissionRefusal::AtCapacity { phase: "admitted source JSON" },
+    ] {
+        assert!(matches!(
+            managed_goal_decode_error(true, AdmittedError::<usize>::Refused(other)),
+            AdmittedError::Refused(observed) if observed == other
+        ));
+    }
+    assert!(matches!(
+        managed_goal_decode_error(true, AdmittedError::Adapter(17u64)),
+        AdmittedError::Adapter(17)
+    ));
+}

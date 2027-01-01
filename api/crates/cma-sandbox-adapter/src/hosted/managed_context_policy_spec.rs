@@ -101,4 +101,32 @@ pub open spec fn managed_unique_tool_rule(rows: Seq<bool>, selected: Option<usiz
     }
 }
 
+
+pub open spec fn managed_goal_identity_bytes_rule(
+    strict: bool, sandbox: usize, home: usize, result: Option<usize>,
+) -> bool {
+    let sum = sandbox as int + home as int;
+    if !strict {
+        result == Some(0)
+    } else {
+        match result {
+            Some(bytes) => bytes == sum,
+            None => sum > usize::MAX,
+        }
+    }
+}
+
+pub open spec fn managed_goal_decode_error_rule<E>(
+    strict: bool, error: AdmittedError<E>, result: AdmittedError<E>,
+) -> bool {
+    let malformed = error matches AdmittedError::Refused(AdmissionRefusal::InvalidPlan { phase })
+        && phase@ == "admitted source JSON"@;
+    if strict && malformed {
+        result matches AdmittedError::Unsupported(message)
+            && message@ == "retained native goal state does not permit transport refresh"@
+    } else {
+        result == error
+    }
+}
+
 }

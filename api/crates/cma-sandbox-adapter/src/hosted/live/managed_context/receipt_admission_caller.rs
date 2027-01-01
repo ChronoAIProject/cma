@@ -6,6 +6,7 @@ use crate::ingress_budget::{
 use crate::managed_context_admitted_transport::complete_owned;
 
 impl HostedContextRefresh {
+    // formal: blocked — Emit the digest only for the original retained ready status. | Counted owner, provider status and SHA-256 | Keep the original status admission, session, sequence and exact retained owner. | hosted::live::managed_context::receipt_admission::tests::source_receipt_keeps_storage_and_rejects_stale_or_unready_status
     pub(in crate::hosted::live) fn readiness_receipt_admitted<'a>(
         &'a self,
         session: &'a str,
@@ -30,6 +31,7 @@ impl HostedContextRefresh {
         )
     }
 
+    // formal: blocked — Accept only the original owned typed RuntimeStatus that proves the requested runtime readiness. | Counted provider response and Wire variant | Compare the actual RuntimeStatus to the held identity and move the same original observation with its owner. | hosted::live::managed_context::receipt_admission::tests::source_receipt_keeps_storage_and_rejects_stale_or_unready_status
     pub(super) fn ready_status_admitted(
         &self,
         policy: &IngressOwnershipPolicy,

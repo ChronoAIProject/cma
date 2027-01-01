@@ -1,3 +1,4 @@
+use cma_sandbox_contract::ingress_budget::{admitted_error::AdmittedError, AdmissionRefusal};
 use cma_sandbox_adapter::hosted_managed_context_policy::*;
 use vstd::prelude::*;
 
@@ -151,6 +152,40 @@ pub fn unique_tool(rows: &[bool]) {
         None => (forall |i: int| 0 <= i < rows@.len() ==> !rows@[i])
             || exists |i: int, j: int| 0 <= i < j < rows@.len() && rows@[i] && rows@[j],
     }) && unique == Some(1) && later is None && empty is None);
+}
+
+
+pub fn goal_identity_bytes(strict: bool, sandbox: usize, home: usize) {
+    let actual = managed_goal_identity_bytes(strict, sandbox, home);
+    let admitted = managed_goal_identity_bytes(true, 7, 5);
+    let excessive = managed_goal_identity_bytes(true, usize::MAX, 1);
+    let soft = managed_goal_identity_bytes(false, usize::MAX, 1);
+    let ghost sum = sandbox as int + home as int;
+    assert((!strict && actual == Some(0)
+        || strict && ((sum <= usize::MAX && actual matches Some(bytes) && bytes == sum)
+            || (sum > usize::MAX && actual is None)))
+        && admitted == Some(12) && excessive is None && soft == Some(0)); // checks managed_goal_identity_bytes_rule with managed_context_policy::goal_identity_bytes in managed_context_policy::strict_goal_reserves_only_the_two_original_identity_fields
+}
+
+pub fn goal_decode_error(strict: bool, error: AdmittedError<u64>) {
+    let observed = managed_goal_decode_error(strict, error);
+    let malformed = AdmittedError::<u64>::Refused(AdmissionRefusal::InvalidPlan {
+        phase: "admitted source JSON",
+    });
+    let strict_malformed = managed_goal_decode_error(true, malformed);
+    let soft_malformed = managed_goal_decode_error(false, malformed);
+    let original = managed_goal_decode_error(true, AdmittedError::Adapter(9u64));
+    let ghost wrong_shape = error matches
+        AdmittedError::Refused(AdmissionRefusal::InvalidPlan { phase })
+        && phase@ == "admitted source JSON"@;
+    assert((if strict && wrong_shape {
+        observed matches AdmittedError::Unsupported(message)
+            && message@ == "retained native goal state does not permit transport refresh"@
+    } else {
+        observed == error
+    }) && (strict_malformed matches AdmittedError::Unsupported(message)
+        && message@ == "retained native goal state does not permit transport refresh"@)
+        && soft_malformed == malformed && original == AdmittedError::Adapter(9u64)); // checks managed_goal_decode_error_rule with managed_context_policy::goal_decode_error in managed_context_policy::only_strict_malformed_source_is_remapped
 }
 
 }

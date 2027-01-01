@@ -1,4 +1,7 @@
 //! Check the original managed context ownership and exact runtime receipts.
+use cma_sandbox_contract::ingress_budget::{
+    admitted_error::AdmittedError, AdmissionRefusal,
+};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -219,4 +222,27 @@ pub fn managed_unique_tool(rows: &[bool]) -> Option<usize> {
         index += 1;
     }
     found
+}
+
+/// Rule — Only strict goal inspection reserves copies of the original Sandbox and Home identities.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures managed_goal_identity_bytes_rule(strict, sandbox, home, result)))]
+pub fn managed_goal_identity_bytes(strict: bool, sandbox: usize, home: usize) -> Option<usize> {
+    if strict {
+        sandbox.checked_add(home)
+    } else {
+        Some(0)
+    }
+}
+
+/// Rule — A malformed decoded source in strict mode keeps the original unsupported refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures managed_goal_decode_error_rule(strict, error, result)))]
+pub fn managed_goal_decode_error<E>(strict: bool, error: AdmittedError<E>) -> AdmittedError<E> {
+    if strict && matches!(
+        error.refusal(),
+        Some(AdmissionRefusal::InvalidPlan { phase }) if phase == "admitted source JSON"
+    ) {
+        AdmittedError::Unsupported("retained native goal state does not permit transport refresh")
+    } else {
+        error
+    }
 }

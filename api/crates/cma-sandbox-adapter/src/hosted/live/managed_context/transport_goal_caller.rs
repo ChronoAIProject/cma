@@ -33,6 +33,7 @@ impl HostedContextRefresh {
     }
 }
 
+// formal: no decision — Return the original fixed uncounted transport refusal.
 fn refused() -> AdapterError {
     AdapterError::Unsupported("retained native goal state does not permit transport refresh".into())
 }
