@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_schema_plan.rs
++++ b/src/allocation_bucket_schema_plan.rs
+@@ -80,1 +80,1 @@
+-    [lanes[0].key(), lanes[1].key()]
++    [lanes[1].key(), lanes[0].key()]

@@ -20,7 +20,7 @@ use mongodb::bson::{doc, Bson, Document};
 pub use reads::read_bucket_page;
 use serde::{Deserialize, Serialize};
 
-pub const COLLECTION: &str = "sandbox_usage_allocation_buckets_v1";
+pub use crate::allocation_bucket_schema_plan::COLLECTION;
 pub const DAY: u64 = 86_400;
 pub const HOUR: u64 = 3600;
 

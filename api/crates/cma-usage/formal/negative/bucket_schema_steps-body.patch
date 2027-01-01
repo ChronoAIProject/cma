@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_schema_plan.rs
++++ b/src/allocation_bucket_schema_plan.rs
+@@ -67,1 +67,1 @@
+-            ttl: true,
++            ttl: false,

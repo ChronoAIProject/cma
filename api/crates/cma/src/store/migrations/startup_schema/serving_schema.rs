@@ -166,7 +166,7 @@ pub(super) async fn inspect(
     if !controls_present(db, ReportingStore::CONTROL_KEYS, false).await? {
         return Ok(false);
     }
-    let lanes = ReportingStore::allocation_control_keys();
+    let lanes = cma_usage::allocation_bucket_schema_plan::allocation_bucket_control_keys();
     Ok(!requirements.allocation_buckets || controls_present(db, &lanes, true).await?)
 }
 

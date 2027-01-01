@@ -1,5 +1,5 @@
 //! Server-time leases and transactional publication of data plus resume progress.
-use super::worker::{Lane, Progress};
+use super::worker::Progress;
 use super::*;
 use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
 use mongodb::options::{ReturnDocument, WriteConcern};

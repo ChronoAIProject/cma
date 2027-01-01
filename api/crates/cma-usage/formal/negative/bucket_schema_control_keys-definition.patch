@@ -1,0 +1,4 @@
+--- a/src/allocation_bucket_schema_plan_spec.rs
++++ b/src/allocation_bucket_schema_plan_spec.rs
+@@ -31,1 +30,0 @@
+-    &&& lane_key_rule(Lane::Live, keys[0])

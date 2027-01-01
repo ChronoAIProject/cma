@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_schema_plan_spec.rs
++++ b/src/allocation_bucket_schema_plan_spec.rs
+@@ -4,1 +4,1 @@
+-    &&& lane is Live ==> key@ == "allocation-buckets-v1:live"@
++    &&& lane is Live ==> key@.len() > 0

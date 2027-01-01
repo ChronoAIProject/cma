@@ -1,25 +1,6 @@
 use super::*;
 
 pub(super) const PAGE_SIZE: i64 = 4;
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Lane {
-    Live,
-    Backfill,
-}
-impl Lane {
-    pub(super) fn key(self) -> &'static str {
-        match self {
-            Self::Live => "allocation-buckets-v1:live",
-            Self::Backfill => "allocation-buckets-v1:backfill",
-        }
-    }
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Live => "live",
-            Self::Backfill => "backfill",
-        }
-    }
-}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

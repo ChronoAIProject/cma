@@ -14,9 +14,10 @@ mod materialize {
 mod publication;
 #[path = "range_ports.rs"]
 mod reads;
+#[path = "schema_ports.rs"]
 mod schema;
 mod worker;
-pub(crate) use worker::Lane;
+pub(crate) use cma_usage::allocation_bucket_schema_plan::Lane;
 
 use super::usage_reports::{ReportingStore, CONTROL, DB_DEADLINE};
 pub(crate) use cma_usage::allocation_buckets::COLLECTION;

@@ -16,6 +16,7 @@ pub mod nyxid_cursor_page_rules;
 pub mod raw_allocation_rules;
 pub mod allocation_read_rules;
 pub mod allocation_bucket_read_rules;
+pub mod allocation_bucket_schema_plan;
 #[allow(dead_code, reason = "used by reporting storage")]
 mod allocation_bucket_publication;
 #[allow(dead_code, reason = "used by reporting storage")]
@@ -144,6 +145,7 @@ use cma_types::{SandboxId, SubjectId};
 #[cfg(feature = "reporting")]
 mod store {
     pub mod allocation_buckets;
+    pub mod allocation_bucket_schema_bootstrap;
     pub mod allocation_cold_range;
     mod allocation_daily_rollup;
     mod bucketed_allocation_range;
@@ -222,6 +224,8 @@ pub mod nyxid_wire;
 pub mod raw_allocation_event;
 #[cfg(feature = "reporting")]
 pub use store::{allocation_cold_range, allocation_rollup_source, BucketReadMetric};
+#[cfg(feature = "reporting")]
+pub use store::allocation_bucket_schema_bootstrap;
 #[cfg(feature = "reporting")]
 pub mod metric_bindings;
 #[cfg(feature = "reporting")]

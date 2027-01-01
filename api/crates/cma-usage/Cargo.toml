@@ -5482,3 +5482,41 @@ items = [
     "BucketReadMetric::Hit",
     "BucketReadMetric::RawFallback",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Prepare the allocation bucket catalog and seed the original lease controls."
+items = [
+    "allocation_bucket_schema_bootstrap",
+    "allocation_bucket_schema_bootstrap::prepare_allocation_bucket_schema",
+    "allocation_bucket_schema_bootstrap::seed_allocation_bucket_controls",
+    "allocation_bucket_schema_plan",
+    "allocation_bucket_schema_plan::COLLECTION",
+    "allocation_bucket_schema_plan::ControlSeed",
+    "allocation_bucket_schema_plan::ControlSeed::generation",
+    "allocation_bucket_schema_plan::ControlSeed::holder",
+    "allocation_bucket_schema_plan::ControlSeed::key",
+    "allocation_bucket_schema_plan::ControlSeed::lease_until_ms",
+    "allocation_bucket_schema_plan::ControlSeed::multi",
+    "allocation_bucket_schema_plan::ControlSeed::next_at_ms",
+    "allocation_bucket_schema_plan::ControlSeed::upsert",
+    "allocation_bucket_schema_plan::ControlSeed::version",
+    "allocation_bucket_schema_plan::IndexDefinition",
+    "allocation_bucket_schema_plan::IndexDefinition::collection",
+    "allocation_bucket_schema_plan::IndexDefinition::first",
+    "allocation_bucket_schema_plan::IndexDefinition::second",
+    "allocation_bucket_schema_plan::IndexDefinition::ttl",
+    "allocation_bucket_schema_plan::IndexDefinition::unique",
+    "allocation_bucket_schema_plan::Lane",
+    "allocation_bucket_schema_plan::Lane::Backfill",
+    "allocation_bucket_schema_plan::Lane::Live",
+    "allocation_bucket_schema_plan::Lane::key",
+    "allocation_bucket_schema_plan::Lane::label",
+    "allocation_bucket_schema_plan::SchemaStep",
+    "allocation_bucket_schema_plan::SchemaStep::Collection",
+    "allocation_bucket_schema_plan::SchemaStep::Index",
+    "allocation_bucket_schema_plan::allocation_bucket_control_keys",
+    "allocation_bucket_schema_plan::allocation_bucket_lanes",
+    "allocation_bucket_schema_plan::allocation_bucket_schema",
+    "allocation_bucket_schema_plan::allocation_bucket_seed",
+]

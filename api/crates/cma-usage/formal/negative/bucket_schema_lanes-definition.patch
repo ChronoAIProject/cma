@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_schema_plan_spec.rs
++++ b/src/allocation_bucket_schema_plan_spec.rs
+@@ -26,1 +26,1 @@
+-    lanes.len() == 2 && lanes[0] is Live && lanes[1] is Backfill
++    lanes.len() == 2
