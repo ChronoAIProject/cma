@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/provider_debt_rules.rs
++++ b/src/store/account_erasure/provider_debt_rules.rs
+@@ -45,3 +45,3 @@
+ pub fn native_payload(fields: usize, has_mint: bool) -> NativePayload {
+-    if fields == 1 && has_mint {
++    if fields <= 2 && has_mint {
+         NativePayload::MintGuard

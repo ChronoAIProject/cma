@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/provider_debt_rules.rs
++++ b/src/store/account_erasure/provider_debt_rules.rs
+@@ -89,3 +89,3 @@
+ pub fn debt_identity(value: &str, nonblank: bool, control: bool) -> Option<&str> {
+-    if nonblank && !control {
++    if nonblank {
+         Some(value)

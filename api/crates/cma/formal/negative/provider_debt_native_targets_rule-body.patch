@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/provider_debt_rules.rs
++++ b/src/store/account_erasure/provider_debt_rules.rs
+@@ -123,2 +123,3 @@
+     }
++    let _ = prefix.pop();
+     NativeTargets {

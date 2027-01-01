@@ -45,6 +45,7 @@ mod profile_refs;
 mod profile_walk_rules;
 mod progress;
 mod provider_custody_rules;
+mod provider_debt_rules;
 mod provider_inventory_rules;
 pub(crate) mod qualification_record;
 mod record_rules;

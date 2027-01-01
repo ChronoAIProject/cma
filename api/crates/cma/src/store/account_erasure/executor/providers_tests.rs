@@ -1,5 +1,7 @@
 use super::super::tests::migrated_debt;
+use super::debt::corrupt_debt;
 use super::*;
+use crate::store::outbox_debts::CredentialTarget;
 
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -72,9 +74,20 @@ fn credential_debt_requires_every_native_writer_target_to_decode() {
         "owner_id": "fixture-owner", "op_id": "fixture-retire", "op_fence": 1_i64,
         "payload": {"targets": mongodb::bson::serialize_to_bson(&targets).unwrap()},
     };
+    debt.insert(
+        "captured",
+        doc! {"key": [{"provider_key_id": "captured-first"}, {"provider_key_id": "captured-last"}]},
+    );
     let mut retained = Retained::default();
     collect_debt_targets(&debt, &mut retained).unwrap();
-    assert_eq!(retained.keys, BTreeSet::from(["fixture-key".to_owned()]));
+    assert_eq!(
+        retained.keys,
+        BTreeSet::from([
+            "fixture-key".into(),
+            "captured-first".into(),
+            "captured-last".into()
+        ]),
+    );
     assert_eq!(
         retained.operations,
         BTreeSet::from(["mint_fixture".to_owned()])
@@ -99,6 +112,52 @@ fn credential_debt_requires_every_native_writer_target_to_decode() {
         collect_debt_targets(&debt, &mut Retained::default()),
         Err(corrupt_debt())
     );
+}
+
+#[test]
+fn native_credential_debt_requires_a_sole_mint_guard_and_valid_nested_keys() {
+    let guard = doc! {
+        "kind": "credential_revoke",
+        "resource_id": "sandbox",
+        "payload": {"mint_op_id": " mint-preserved "},
+        "captured": [{"provider_key_id": "captured-first"}, {"provider_key_id": "captured-last"}],
+    };
+    let mut retained = Retained::default();
+    collect_debt_targets(&guard, &mut retained).unwrap();
+    assert_eq!(
+        retained.operations,
+        BTreeSet::from([" mint-preserved ".into()])
+    );
+    assert_eq!(
+        retained.keys,
+        BTreeSet::from(["captured-first".into(), "captured-last".into()]),
+    );
+
+    let mut extra = guard.clone();
+    extra
+        .get_document_mut("payload")
+        .unwrap()
+        .insert("another", true);
+    assert_eq!(
+        collect_debt_targets(&extra, &mut Retained::default()),
+        Err(corrupt_debt()),
+    );
+
+    for bad in [
+        Bson::Null,
+        Bson::String("\u{2003}".into()),
+        Bson::String("key\u{0085}control".into()),
+    ] {
+        let mut malformed = guard.clone();
+        malformed.insert(
+            "captured",
+            doc! {"keys": [{"provider_key_id": "first"}, {"provider_key_id": bad}]},
+        );
+        assert_eq!(
+            collect_debt_targets(&malformed, &mut Retained::default()),
+            Err(corrupt_debt()),
+        );
+    }
 }
 
 #[test]

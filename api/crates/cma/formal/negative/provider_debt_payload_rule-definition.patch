@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/provider_debt_rules_spec.rs
++++ b/src/store/account_erasure/provider_debt_rules_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn provider_debt_payload_rule(fields: usize, has_mint: bool, plan: NativePayload) -> bool {
+-    (plan is MintGuard) <==> (fields == 1 && has_mint)
++    ((plan is MintGuard) <==> (fields == 1 && has_mint)) || (fields == 2 && has_mint)
+ }

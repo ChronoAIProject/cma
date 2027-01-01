@@ -241,3 +241,9 @@ store::account_erasure::provider_custody_rules::retained_mint	deciding	statement
 store::account_erasure::provider_custody_rules::issuance_aggregate_matches	deciding	statement	Require the majority read to confirm the exact scalar owner and revision.		verus	issuance_aggregate_rule
 store::account_erasure::provider_inventory_rules::provider_read_allowed	deciding	statement	Do not consult the provider to prove absence while local custody evidence is incomplete.		verus	provider_read_allowed_rule
 store::account_erasure::provider_inventory_rules::matching_provider_keys	deciding	statement	Keep every original listed provider key with a retained Mint operation or a retained exact key ID.		verus	provider_matching_keys_rule
+store::account_erasure::provider_debt_rules::debt_route	deciding	statement	Route by exact credential kind and the original native envelope field presence.		verus	provider_debt_route_rule
+store::account_erasure::provider_debt_rules::native_payload	deciding	statement	Skip typed target decoding only for a single Mint guard field.		verus	provider_debt_payload_rule
+store::account_erasure::provider_debt_rules::debt_field	deciding	statement	Retain original scalar values under exact credential field names and refuse a named non-string value.		verus	provider_debt_field_rule
+store::account_erasure::provider_debt_rules::debt_identity	deciding	statement	Keep the original identity only with non-whitespace content and no control characters.		verus	provider_debt_identity_rule
+store::account_erasure::provider_debt_rules::native_targets	deciding	statement	Keep the complete prefix in stored order and require every target of a nonempty array to be valid.		verus	provider_debt_native_targets_rule
+store::account_erasure::provider_debt_rules::migrated_credential	deciding	statement	Require a Mint in the migrated Mint slot and keep both prior and newly observed missing proof.		verus	provider_debt_migrated_rule
