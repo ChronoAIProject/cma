@@ -32,6 +32,7 @@ pub mod provider_finality;
 pub mod provider_selection;
 pub mod receiver_settlement;
 pub mod released_runtime;
+pub mod resource_execution_control;
 pub mod revive_receiver;
 pub mod runtime;
 pub mod runtime_recovery;

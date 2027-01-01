@@ -1,10 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-use super::*;
-pub use cma_runtime_wire::resource_execution_protocol::receipts::{
-    BarrierReceiptV1, BarrierRequestV1, EffectJournalV1, EffectOperationClass, EffectOutcome,
-    NativeStartState, QuiescenceV1, ReleasePermitV1, ReleaseReceiptV1, RevocationKeyV1,
-    StopEvidenceKind, StopReason, StopReceiptV1,
+use super::{
+    version, Digest, EffectOperationClass, EffectOutcome, ExecutionBasisV1, ExecutionKey,
+    ExecutionTicketV1, Generation, NativeStartState, OpaqueId, ProtocolError, ProtocolResult,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

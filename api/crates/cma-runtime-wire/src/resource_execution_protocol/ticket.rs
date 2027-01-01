@@ -2,21 +2,12 @@
 //! manager ownership and a current committed registration remain independent
 //! prerequisites. Legacy owner messages and command DTOs are unchanged.
 
-use cma_runtime_wire::resource_execution_protocol::identity;
-pub use cma_runtime_wire::resource_execution_protocol::{
-    ExecutionCapabilities, ExecutionOperation, ReceiverChallengeV1, CONTROL_ROUTE_PREFIX,
-    MAX_LEASE_MS, RENEW_AFTER_MS, STOP_BOUND_MS,
-};
-pub use identity::*;
-
-mod receipts;
-pub use cma_resource_execution_protocol::{
-    decode_message, sender, version, ProtocolError, ProtocolResult, MAX_MESSAGE_BYTES,
-    PROTOCOL_VERSION,
-};
-pub use receipts::*;
-
 use serde::{Deserialize, Serialize};
+
+use super::{
+    version, Digest, ExecutionBasisV1, ExecutionKey, ExecutionOperation, Generation, MemberKey,
+    OpaqueId, ProtocolError, ProtocolResult, ReceiverChallengeV1,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -143,41 +134,3 @@ impl ContinuationV1 {
         Ok(())
     }
 }
-
-#[async_trait::async_trait]
-pub trait RuntimeExecutionControl: Send + Sync {
-    fn capabilities(&self) -> Option<ExecutionCapabilities> {
-        None
-    }
-    async fn challenge(&self, _execution: &ExecutionKey) -> ProtocolResult<ReceiverChallengeV1> {
-        Err(ProtocolError::Unsupported)
-    }
-    async fn admit_start(&self, _ticket: &ExecutionTicketV1) -> ProtocolResult<StartObservationV1> {
-        Err(ProtocolError::Unsupported)
-    }
-    async fn continue_execution(&self, _lease: &ContinuationV1) -> ProtocolResult<()> {
-        Err(ProtocolError::Unsupported)
-    }
-    async fn install_barrier(
-        &self,
-        _barrier: &BarrierRequestV1,
-    ) -> ProtocolResult<BarrierReceiptV1> {
-        Err(ProtocolError::Unsupported)
-    }
-    async fn cancel(&self, _barrier: &BarrierRequestV1) -> ProtocolResult<StopReceiptV1> {
-        Err(ProtocolError::Unsupported)
-    }
-    async fn stop_receipt(
-        &self,
-        _barrier: &BarrierRequestV1,
-    ) -> ProtocolResult<Option<StopReceiptV1>> {
-        Err(ProtocolError::Unsupported)
-    }
-}
-
-#[derive(Debug, Default)]
-pub struct UnsupportedExecutionControl;
-impl RuntimeExecutionControl for UnsupportedExecutionControl {}
-
-#[cfg(test)]
-mod tests;

@@ -96,7 +96,33 @@ pub mod recovery_diagnostics;
 mod released_runtime;
 #[doc(hidden)]
 pub mod reopen_diagnostics;
-pub mod resource_execution_protocol;
+pub mod resource_execution_protocol {
+    pub use cma_runtime_wire::resource_execution_protocol::{
+        ExecutionCapabilities, ExecutionOperation, ReceiverChallengeV1, CONTROL_ROUTE_PREFIX,
+        MAX_LEASE_MS, RENEW_AFTER_MS, STOP_BOUND_MS,
+    };
+    pub use cma_runtime_wire::resource_execution_protocol::identity::*;
+
+    pub use cma_runtime_wire::resource_execution_protocol::{
+        decode_message, sender, version, ProtocolError, ProtocolResult, MAX_MESSAGE_BYTES,
+        PROTOCOL_VERSION,
+    };
+    pub use cma_runtime_wire::resource_execution_protocol::receipts::{
+        BarrierReceiptV1, BarrierRequestV1, EffectJournalV1, EffectOperationClass, EffectOutcome,
+        NativeStartState, QuiescenceV1, ReleasePermitV1, ReleaseReceiptV1, RevocationKeyV1,
+        StopEvidenceKind, StopReason, StopReceiptV1,
+    };
+    pub use cma_runtime_wire::resource_execution_protocol::{
+        ContinuationV1, EffectIntentV1, EffectObservationV1, EffectPermissionV1, ExecutionTicketV1,
+        ManagerKey, StartObservationV1,
+    };
+    pub use cma_sandbox_contract::resource_execution_control::{
+        RuntimeExecutionControl, UnsupportedExecutionControl,
+    };
+
+    #[cfg(test)]
+    mod tests;
+}
 mod runtime;
 pub mod runtime_bootstrap;
 pub mod runtime_control_relay;
@@ -156,7 +182,70 @@ pub mod codex;
 pub mod hosted;
 #[path = "provider/module_caller.rs"]
 pub mod provider;
-pub mod wire;
+pub mod wire {
+    #[cfg(test)]
+    use serde::Serialize;
+
+    pub use cma_runtime_wire::wire::{
+        AgentRef, AgentStartupAccessTool, FencedRequest, WireFailure, WireOperation,
+        AGENT_COMPUTER_STATUS_MEDIA_TYPE, AGENT_PROCESS_RESTART_STATUS_MEDIA_TYPE,
+        AGENT_RESOURCES_STATUS_MEDIA_TYPE, AGENT_SKILL_UPGRADE_STATUS_MEDIA_TYPE,
+        GITHUB_CREDENTIAL_ROUTE_STATUS_MEDIA_TYPE, GITHUB_REPOSITORY_SCOPE_STATUS_MEDIA_TYPE,
+    };
+
+    pub use cma_runtime_wire::wire::{FencedReceipt, RequestFrame, ResponseFrame};
+
+    #[cfg(test)]
+    #[path = "../wire_tests.rs"]
+    mod tests;
+
+    pub mod v4 {
+        #[cfg(test)]
+        use crate::{wire::FencedRequest, AgentSlot};
+        pub use cma_runtime_wire::wire::v4::{
+            AgentFault, AgentReopenOutcome, BootstrapPreparedRuntimePayload,
+            BootstrapPreparedRuntimeReceipt, BootstrapPreparedRuntimeRequest, BootstrapRuntimePayload,
+            BootstrapRuntimeReceipt, BootstrapRuntimeRequest, CommandPlan, ControlRequest, CredentialPlan,
+            InitializeWorkspaceCheckpoint, InitializeWorkspaceFailureEvidence,
+            InitializeWorkspaceFailureResponse, InitializeWorkspacePayload, InitializeWorkspaceReceipt,
+            InitializeWorkspaceRequest, InitializeWorkspaceStage, InstallSkillPayload, InstallSkillReceipt,
+            InstallSkillRequest, MutationProvenance, MutationRefusal, PrepareAgentResourcesPayload,
+            PrepareAgentResourcesReceipt, PrepareAgentResourcesRequest, PublishedWorkspace,
+            PurgeAgentSlotPayload, PurgeAgentSlotReceipt, PurgeAgentSlotRequest, RemoveWorkspacePayload,
+            RemoveWorkspaceReceipt, RemoveWorkspaceRequest, ReopenAgent, Reopened, RestartAgentPayload,
+            RestartAgentReceipt, RestartAgentRequest, RestoreAndReopenBatchPayload,
+            RestoreAndReopenBatchReceipt, RestoreAndReopenBatchRequest, RetainedDirectoryTombstone,
+            RotateCredentialPayload, RotateCredentialReceipt, RotateCredentialRequest, RuntimeIdentity,
+            StaleTurnStopRequest, StopAgentPayload, StopAgentReceipt, StopAgentRequest, WorkspacePlan,
+            WorktreeTarget, BOOTSTRAP_PREPARED_RUNTIME_PATH, BOOTSTRAP_RUNTIME_PATH,
+            INITIALIZE_WORKSPACE_DISCARDED_STATUS, INITIALIZE_WORKSPACE_PATH, OPEN_AGENT_COMPLETE_PATH,
+            OPEN_AGENT_NOTICE_PATH, PURGE_AGENT_SLOT_PATH, REMOVE_WORKSPACE_PATH,
+            RESTORE_AND_REOPEN_BATCH_PATH,
+        };
+        #[cfg(test)]
+        use serde::Serialize;
+
+        pub use cma_runtime_wire::wire::v4::agent_open::{
+            AgentProcessPlan, AgentResourcePlan, OpenAgentCompletePayload, OpenAgentCompleteReceipt,
+            OpenAgentCompleteRequest, OpenAgentSignInNotice, PreparedAgentResources,
+            ReadOpenAgentNoticePayload, ReadOpenAgentNoticeReceipt, ReadOpenAgentNoticeRequest,
+        };
+
+        pub use cma_runtime_wire::wire::v4::agent_open::{
+            OpenAgentCompleteResponse, ReadOpenAgentNoticeResponse,
+        };
+
+        pub use cma_runtime_wire::wire::v4::{
+            BootstrapPreparedRuntimeResponse, BootstrapRuntimeResponse, ControlResponse,
+            InitializeWorkspaceResponse, InstallSkillResponse, PrepareAgentResourcesResponse,
+            PurgeAgentSlotResponse, RemoveWorkspaceResponse, RestartAgentResponse,
+            RestoreAndReopenBatchResponse, RotateCredentialResponse, StopAgentResponse,
+        };
+
+        #[cfg(test)]
+        mod tests;
+    }
+}
 
 pub use adapter::SandboxAdapter;
 pub use agent::{

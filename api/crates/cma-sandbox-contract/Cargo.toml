@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 agent-client-protocol-schema.workspace = true
+async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 similar.workspace = true
@@ -716,4 +717,20 @@ items = [
     "tool_diff::diff_report_mode",
     "tool_diff::diff_total_lines",
     "tool_diff::reported_diffs",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Expose the neutral runtime execution control port and its original unsupported behavior."
+items = [
+    "resource_execution_control",
+    "resource_execution_control::RuntimeExecutionControl",
+    "resource_execution_control::RuntimeExecutionControl::admit_start",
+    "resource_execution_control::RuntimeExecutionControl::cancel",
+    "resource_execution_control::RuntimeExecutionControl::capabilities",
+    "resource_execution_control::RuntimeExecutionControl::challenge",
+    "resource_execution_control::RuntimeExecutionControl::continue_execution",
+    "resource_execution_control::RuntimeExecutionControl::install_barrier",
+    "resource_execution_control::RuntimeExecutionControl::stop_receipt",
+    "resource_execution_control::UnsupportedExecutionControl",
 ]
