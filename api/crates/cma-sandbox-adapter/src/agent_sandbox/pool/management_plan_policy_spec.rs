@@ -36,6 +36,20 @@ pub open spec fn pool_retained_binding_rule(
         || retained.2@ != expected.2@ || uids.0@.len() == 0 || uids.1@.len() == 0
 }
 
+pub open spec fn recorded_pool_image_admission_rule(
+    contract: Option<&str>, bootstrap: Option<&str>, result: RecordedPoolImageAdmission,
+) -> bool {
+    if contract is Some && contract.unwrap()@ == "3"@ {
+        if bootstrap is Some && bootstrap.unwrap()@ == "1"@ {
+            result == RecordedPoolImageAdmission::AcceptHistorical
+        } else {
+            result == RecordedPoolImageAdmission::RefuseHistorical
+        }
+    } else {
+        result == RecordedPoolImageAdmission::CheckCurrent
+    }
+}
+
 pub open spec fn pool_definition_byte_bound(bytes: usize, result: bool) -> bool {
     !result <==> bytes > 131_072
 }

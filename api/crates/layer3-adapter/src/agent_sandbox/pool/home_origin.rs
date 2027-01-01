@@ -73,28 +73,26 @@ impl NativePoolHomeOrigin {
     }
 }
 
+// formal: blocked — Admit an original recorded image through the checked label route. | Runtime contract admission and image manifest labels | Read the raw original contract and bootstrap labels, preserve historical refusal, and invoke the current contract when required. | agent_sandbox::pool::home_origin::tests::recorded_contract_three_requires_original_bootstrap_and_full_home_layout
 pub(super) fn validate_recorded_image(image: &RuntimeImage) -> Result<()> {
     use crate::runtime_bootstrap::{admit_pool_image, RUNTIME_BOOTSTRAP_LABEL};
+    use cma_sandbox_adapter::management_plan_policy::{
+        recorded_pool_image_admission, RecordedPoolImageAdmission,
+    };
 
-    if image
-        .labels
-        .get(crate::RUNTIME_CONTRACT_LABEL)
-        .map(String::as_str)
-        != Some("3")
-    {
-        return admit_pool_image(image);
-    }
-    if image
-        .labels
-        .get(RUNTIME_BOOTSTRAP_LABEL)
-        .map(String::as_str)
-        != Some("1")
-    {
-        return Err(rejected(
+    match recorded_pool_image_admission(
+        image
+            .labels
+            .get(crate::RUNTIME_CONTRACT_LABEL)
+            .map(String::as_str),
+        image.labels.get(RUNTIME_BOOTSTRAP_LABEL).map(String::as_str),
+    ) {
+        RecordedPoolImageAdmission::CheckCurrent => admit_pool_image(image),
+        RecordedPoolImageAdmission::AcceptHistorical => Ok(()),
+        RecordedPoolImageAdmission::RefuseHistorical => Err(rejected(
             "recorded image does not support runtime pool assignment",
-        ));
+        )),
     }
-    Ok(())
 }
 
 pub(super) fn digest(config: &AgentSandboxConfig, spec: &NativePoolSpec) -> Result<String> {
@@ -159,6 +157,26 @@ mod tests {
             .labels
             .insert(RUNTIME_HOME_LAYOUT_LABEL.into(), "2".into());
         spec.validate_with(validate_recorded_image).unwrap();
+        let mut wrong_bootstrap = spec.clone();
+        wrong_bootstrap
+            .image
+            .labels
+            .insert(RUNTIME_BOOTSTRAP_LABEL.into(), "2".into());
+        assert_eq!(
+            wrong_bootstrap
+                .validate_with(validate_recorded_image)
+                .unwrap_err(),
+            rejected("recorded image does not support runtime pool assignment")
+        );
+        let mut missing_contract = spec.clone();
+        missing_contract
+            .image
+            .labels
+            .remove(crate::RUNTIME_CONTRACT_LABEL);
+        assert_eq!(
+            missing_contract.validate_with(validate_recorded_image),
+            missing_contract.validate()
+        );
         for label in [RUNTIME_BOOTSTRAP_LABEL, RUNTIME_HOME_LAYOUT_LABEL] {
             let mut invalid = spec.clone();
             invalid.image.labels.remove(label);

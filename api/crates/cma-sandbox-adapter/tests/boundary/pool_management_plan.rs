@@ -475,3 +475,17 @@ fn native_claim_resource_keeps_request_and_original_fence() {
         assert_eq!(serde_json::to_value(fenced).unwrap(), expected);
     }
 }
+
+#[test]
+fn recorded_pool_image_only_accepts_the_historical_pair() {
+    use RecordedPoolImageAdmission::{AcceptHistorical, CheckCurrent, RefuseHistorical};
+    for (contract, bootstrap, expected) in [
+        (Some("3"), Some("1"), AcceptHistorical),
+        (Some("3"), Some("2"), RefuseHistorical),
+        (Some("3"), None, RefuseHistorical),
+        (Some("4"), Some("1"), CheckCurrent),
+        (None, Some("1"), CheckCurrent),
+    ] {
+        assert_eq!(recorded_pool_image_admission(contract, bootstrap), expected);
+    }
+}

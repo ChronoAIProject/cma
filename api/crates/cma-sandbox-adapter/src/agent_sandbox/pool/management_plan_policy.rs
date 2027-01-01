@@ -43,6 +43,29 @@ pub fn pool_retained_binding_matches(
         && !uids.1.is_empty()
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RecordedPoolImageAdmission {
+    CheckCurrent,
+    AcceptHistorical,
+    RefuseHistorical,
+}
+
+// Contract 3 may replay only with the original bootstrap label.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recorded_pool_image_admission_rule(contract, bootstrap, result)))]
+pub fn recorded_pool_image_admission(
+    contract: Option<&str>,
+    bootstrap: Option<&str>,
+) -> RecordedPoolImageAdmission {
+    if !matches!(contract, Some(contract) if contract == "3") {
+        RecordedPoolImageAdmission::CheckCurrent
+    } else if matches!(bootstrap, Some(bootstrap) if bootstrap == "1") {
+        RecordedPoolImageAdmission::AcceptHistorical
+    } else {
+        RecordedPoolImageAdmission::RefuseHistorical
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_definition_byte_bound(bytes, result)))]
 pub fn pool_definition_fits(bytes: usize) -> bool {
     bytes <= 128 * 1024

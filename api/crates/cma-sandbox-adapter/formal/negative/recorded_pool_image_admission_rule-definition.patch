@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_plan_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_plan_policy_spec.rs
+@@ -42,3 +42,3 @@
+     if contract is Some && contract.unwrap()@ == "3"@ {
+-        if bootstrap is Some && bootstrap.unwrap()@ == "1"@ {
++        if bootstrap is Some {
+             result == RecordedPoolImageAdmission::AcceptHistorical

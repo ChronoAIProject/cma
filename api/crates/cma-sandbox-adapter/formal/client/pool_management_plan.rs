@@ -49,6 +49,21 @@ pub fn retained_pool_binding_requires_all_names_digest_and_uids() {
     let no_pool_uid = pool_retained_binding_matches(expected, expected, ("template-uid", ""));
     assert(matches && !digest && !template && !pool && !no_template_uid && !no_pool_uid); // checks pool_retained_binding_rule with pool_management_plan::retained_pool_binding_requires_all_names_digest_and_uids in pool_management_plan::retained_pool_binding_checks_each_identity_field
 }
+pub fn recorded_pool_image_requires_the_original_bootstrap() {
+    proof { reveal_strlit("3"); reveal_strlit("1"); reveal_strlit("2"); reveal_strlit("4"); }
+    let historical = recorded_pool_image_admission(Some("3"), Some("1"));
+    let wrong_bootstrap = recorded_pool_image_admission(Some("3"), Some("2"));
+    let missing_bootstrap = recorded_pool_image_admission(Some("3"), None);
+    let current_contract = recorded_pool_image_admission(Some("4"), Some("1"));
+    let missing_contract = recorded_pool_image_admission(None, Some("1"));
+    let ghost admitted = historical == RecordedPoolImageAdmission::AcceptHistorical;
+    let ghost refused = wrong_bootstrap == RecordedPoolImageAdmission::RefuseHistorical
+        && missing_bootstrap == RecordedPoolImageAdmission::RefuseHistorical;
+    let ghost current = current_contract == RecordedPoolImageAdmission::CheckCurrent
+        && missing_contract == RecordedPoolImageAdmission::CheckCurrent;
+    assert(admitted && refused && current); // checks recorded_pool_image_admission_rule with pool_management_plan::recorded_pool_image_requires_the_original_bootstrap in pool_management_plan::recorded_pool_image_only_accepts_the_historical_pair
+}
+
 pub fn pool_definition_admits_the_last_byte_and_refuses_the_next() {
     let last = pool_definition_fits(131_072);
     let first_refused = pool_definition_fits(131_073);
