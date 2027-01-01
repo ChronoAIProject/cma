@@ -729,3 +729,85 @@ async fn operator_lane_publication_is_fenced_and_rolls_back_with_the_session() {
     assert_eq!(row.get_i64("release_seq").unwrap(), 9);
     db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
+async fn lane_bootstrap_preserves_the_stored_pointer_and_the_read_order() {
+    use cma_pools::{bootstrap_native_lane_releases, PoolLaneBootstrapError};
+
+    let (_, db) = replica_database(&["lane_releases"]).await;
+    let lanes = cma_kit_mongo::majority_collection::<Document>(&db, "lane_releases");
+    let corrupt_agent = doc! {"_id": "agent", "status": "retired"};
+    lanes.insert_one(corrupt_agent.clone()).await.unwrap();
+    assert!(matches!(
+        bootstrap_native_lane_releases(&lanes, Some("runtime-agent"), Some("runtime-machine"), 150)
+            .await,
+        Err(PoolLaneBootstrapError::Invalid("lane_release.status")),
+    ));
+    assert_eq!(
+        lanes.find_one(doc! {"_id": "agent"}).await.unwrap(),
+        Some(corrupt_agent)
+    );
+    assert_eq!(lanes.find_one(doc! {"_id": "machine"}).await.unwrap(), None);
+    lanes.delete_one(doc! {"_id": "agent"}).await.unwrap();
+
+    let empty = bootstrap_native_lane_releases(
+        &lanes,
+        Some("runtime-agent"),
+        Some(" runtime-machine "),
+        160,
+    )
+    .await
+    .unwrap();
+    assert_eq!(empty.len(), 2);
+    assert_eq!(empty[0].release.lane, WarmPoolLane::Agent);
+    assert_eq!(
+        empty[0].release.active_image.as_deref(),
+        Some("runtime-agent")
+    );
+    assert_eq!(empty[1].release.lane, WarmPoolLane::Machine);
+    assert_eq!(
+        empty[1].release.active_image.as_deref(),
+        Some(" runtime-machine ")
+    );
+    lanes.delete_many(doc! {}).await.unwrap();
+
+    let retained = doc! {
+        "_id": "machine", "status": "active", "shard_id": 900_i64, "release_seq": 14_i64,
+        "active_image": "runtime-old", "active_default_pool_id": "pool-machine",
+        "active_operator_replicas": 4_i64, "updated_at_ms": 120_i64, "foreign_field": "retained",
+    };
+    lanes.insert_one(retained.clone()).await.unwrap();
+    let first = bootstrap_native_lane_releases(&lanes, Some(" \t"), Some("runtime-new"), 170)
+        .await
+        .unwrap();
+    assert_eq!(first.len(), 2);
+    assert_eq!(first[0].release.lane, WarmPoolLane::Agent);
+    assert_eq!(first[0].release.active_image, None);
+    assert_eq!(first[0].release.release_seq, 0);
+    assert_eq!(first[0].updated_at_ms, 170);
+    assert_eq!(first[1].release.lane, WarmPoolLane::Machine);
+    assert_eq!(
+        first[1].release.active_image.as_deref(),
+        Some("runtime-old")
+    );
+    assert_eq!(
+        first[1].release.active_default_pool_id.as_deref(),
+        Some("pool-machine")
+    );
+    assert_eq!(first[1].release.active_operator_replicas, Some(4));
+    assert_eq!(first[1].release.release_seq, 14);
+    assert_eq!(first[1].updated_at_ms, 120);
+    assert_eq!(
+        bootstrap_native_lane_releases(&lanes, Some("runtime-agent"), None, 180)
+            .await
+            .unwrap(),
+        first,
+    );
+    assert_eq!(
+        lanes.find_one(doc! {"_id": "machine"}).await.unwrap(),
+        Some(retained)
+    );
+    assert_eq!(lanes.count_documents(doc! {}).await.unwrap(), 2);
+    db.drop().await.unwrap();
+}

@@ -1450,6 +1450,16 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Seed missing Agent and Machine lane releases and return both stored pointers."
+items = [
+    "bootstrap_native_lane_releases", "plan_lane_bootstrap", "PoolLaneBootstrapError",
+    "PoolLaneBootstrapError::Mongo", "PoolLaneBootstrapError::Mongo::0",
+    "PoolLaneBootstrapError::Invalid", "PoolLaneBootstrapError::Invalid::0",
+    "PoolLaneBootstrapError::Missing",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Read and replace the operator's lane pointer under the caller's current transaction."
 items = [
     "publish_operator_lane", "read_operator_lane", "PoolOperatorLaneError",

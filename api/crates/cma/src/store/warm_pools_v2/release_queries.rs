@@ -6,7 +6,7 @@ use cma_pools::reconcile_pool_policy::{
 };
 use cma_pools::{
     claim_cleanup_policy::pool_write_matched,
-    lane_default::{first_image, retarget_keeps_operator, retarget_request_valid},
+    lane_default::{retarget_keeps_operator, retarget_request_valid},
     writable_shape_scan::{ShapeFit, StoredShape, WritableShapeScan, WritableShapeStep},
     WritablePoolShape,
 };
@@ -18,47 +18,31 @@ use layer3_adapter::agent_sandbox::{NativePoolConfiguration, NativePoolPodPolicy
 use mongodb::bson::{doc, Bson};
 
 use super::{
-    documents::{decode_lane_release, decode_target, encode_lane_release, signed_u64},
+    documents::{decode_lane_release, decode_target, signed_u64},
     LaneReleaseDoc, MongoWarmPoolV2Store, WarmPoolV2StoreError,
 };
 
 impl MongoWarmPoolV2Store {
-    /// Idempotently seed both `agent` and `machine` `lane_releases` documents without DDL.
-    // formal: blocked — Write the two lanes if they are missing, and read them back. | mongodb::Collection | cma_pools::lane_default::first_image chooses the image. A stored lane stays, because the write only inserts. | store::warm_pools_v2::tests::release_admin_txn_tests::lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically
+    /// Idempotently seed both native lane release records without DDL.
+    // formal: blocked — Seed both original lanes through the Pools storage boundary. | mongodb::Collection | bootstrap_native_lane_releases keeps the caller's majority collection, early errors and stored results. | store::warm_pools_v2::tests::release_admin_txn_tests::lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically
     pub(super) async fn bootstrap_seed_lane_releases_impl(
         &self,
         agent_image: Option<&str>,
         machine_image: Option<&str>,
         now_ms: i64,
     ) -> Result<Vec<LaneReleaseDoc>, WarmPoolV2StoreError> {
-        let mut results = Vec::with_capacity(2);
-        for (lane, image) in [
-            (WarmPoolLane::Agent, agent_image),
-            (WarmPoolLane::Machine, machine_image),
-        ] {
-            let mut release = LaneRelease::bootstrap(lane);
-            release.active_image = first_image(image).map(str::to_owned);
-            let seed_doc = LaneReleaseDoc {
-                release,
-                candidate_target_replicas: None,
-                updated_at_ms: now_ms,
-            };
-            let encoded = encode_lane_release(&seed_doc)?;
-            self.lane_releases
-                .update_one(
-                    doc! { "_id": lane.as_str() },
-                    doc! { "$setOnInsert": encoded },
-                )
-                .upsert(true)
-                .await?;
-            let persisted = self
-                .lane_releases
-                .find_one(doc! { "_id": lane.as_str() })
-                .await?
-                .ok_or(WarmPoolV2StoreError::NotFound)?;
-            results.push(decode_lane_release(&persisted)?);
-        }
-        Ok(results)
+        cma_pools::bootstrap_native_lane_releases(
+            &self.lane_releases,
+            agent_image,
+            machine_image,
+            now_ms,
+        )
+        .await
+        .map_err(|error| match error {
+            cma_pools::PoolLaneBootstrapError::Mongo(error) => WarmPoolV2StoreError::Mongo(error),
+            cma_pools::PoolLaneBootstrapError::Invalid(field) => WarmPoolV2StoreError::Invalid(field),
+            cma_pools::PoolLaneBootstrapError::Missing => WarmPoolV2StoreError::NotFound,
+        })
     }
 
     #[cfg(test)]

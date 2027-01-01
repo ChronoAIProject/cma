@@ -22,7 +22,7 @@ use cma_pools::{non_retired_pool_statuses, target_scan_should_yield};
 use cma_pools::{plan_predecessor_claim_lease, plan_prepared_pool_claim_lease, PoolClaimLeaseIdentity, PredecessorClaimLeaseLookup};
 use cma_pools::{mutation_permit_replicas, pending_mutation_permit, plan_mutation_permit_admission};
 use cma_pools::{pool_op_kind_label, pool_op_lease_fences, pool_op_phase_label};
-use cma_pools::{lane_activation_write_matched, plan_lane_activation_selection, LaneActivationSelection};
+use cma_pools::{lane_activation_write_matched, plan_lane_activation_selection, plan_lane_bootstrap, LaneActivationSelection};
 use cma_pools::{pool_lane_count, pool_lane_from_label, stored_pool_lane_is_active};
 use cma_pools::{pool_target_durable_fence, pool_target_mode_from_label, pool_target_read_revision, pool_target_status_from_label, pool_target_write_revision};
 use cma_pools::{pool_admin_receipt_expires_at, pool_admin_receipt_selection, AdminPoolWriteKind};
@@ -2532,6 +2532,21 @@ pub fn check_cleanup_read(expired: bool) {
     let failed = cleanup_read_repeats(false, expired);
     assert(waits && !late && !failed); // checks cleanup_read_rule as cleanup-read with check_cleanup_read in only_an_unavailable_provider_is_read_again
 }
+pub fn check_lane_bootstrap_plan() {
+    proof {
+        reveal_strlit("agent");
+        reveal_strlit("machine");
+        reveal_strlit(" ");
+        assert(!"agent"@[0].is_whitespace());
+        assert(!"machine"@[0].is_whitespace());
+        assert(" "@[0].is_whitespace());
+    }
+    let full = plan_lane_bootstrap(Some("agent"), Some("machine"));
+    let blank = plan_lane_bootstrap(Some(" "), Some("machine"));
+    let absent = plan_lane_bootstrap(None, None);
+    assert(full@[0] == (WarmPoolLane::Agent, Some("agent")) && full@[1] == (WarmPoolLane::Machine, Some("machine")) && blank@[0].1 is None && blank@[1].1 == Some("machine") && absent@[0].1 is None && absent@[1].1 is None); // checks lane_bootstrap_plan_rule as lane-bootstrap-plan with check_lane_bootstrap_plan in lane_release_bson::native_lane_bootstrap_keeps_the_original_pins_and_order
+}
+
 pub fn check_first_image(image: &str, blank: &str)
     requires
         exists |i: int| 0 <= i < image@.len() && !(#[trigger] image@[i]).is_whitespace(),

@@ -1,3 +1,4 @@
+use cma_pools::plan_lane_bootstrap;
 use cma_pools::{
     decode_pool_lane_release, encode_pool_lane_candidate, encode_pool_lane_release,
     pool_lane_count, pool_lane_from_label, pool_signed_bson_field, pool_unsigned_bson_field,
@@ -200,5 +201,27 @@ fn lane_release_bson_keeps_field_width_order_and_refusals() {
     assert_eq!(
         decode_pool_lane_release(&invalid),
         Err(PoolLaneReleaseError("candidate"))
+    );
+}
+
+#[test]
+fn native_lane_bootstrap_keeps_the_original_pins_and_order() {
+    assert_eq!(
+        plan_lane_bootstrap(Some("runtime-agent"), Some("runtime-machine")),
+        [
+            (WarmPoolLane::Agent, Some("runtime-agent")),
+            (WarmPoolLane::Machine, Some("runtime-machine")),
+        ],
+    );
+    assert_eq!(
+        plan_lane_bootstrap(Some(" \t"), Some("runtime-machine")),
+        [
+            (WarmPoolLane::Agent, None),
+            (WarmPoolLane::Machine, Some("runtime-machine")),
+        ],
+    );
+    assert_eq!(
+        plan_lane_bootstrap(None, None),
+        [(WarmPoolLane::Agent, None), (WarmPoolLane::Machine, None)],
     );
 }

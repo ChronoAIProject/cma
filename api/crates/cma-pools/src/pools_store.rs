@@ -10,6 +10,8 @@ pub(crate) mod admin_receipt_policy;
 mod claim_cleanup;
 pub(crate) mod claim_lease;
 pub(crate) mod claim_lease_policy;
+pub(crate) mod lane_bootstrap;
+pub(crate) mod lane_bootstrap_policy;
 pub(crate) mod lane_release_bson;
 pub(crate) mod lane_release_bson_policy;
 pub(crate) mod lease_ops;

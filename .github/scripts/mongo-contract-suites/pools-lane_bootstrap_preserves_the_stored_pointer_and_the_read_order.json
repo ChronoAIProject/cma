@@ -1,0 +1,5 @@
+{
+  "package": "cma-pools",
+  "binary": "replica",
+  "test": "lane_bootstrap_preserves_the_stored_pointer_and_the_read_order"
+}

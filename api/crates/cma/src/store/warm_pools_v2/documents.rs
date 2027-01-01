@@ -66,6 +66,7 @@ pub(super) fn encode_candidate(
 }
 
 // formal: no decision — Forward the lane row and original refusal field.
+#[cfg(test)]
 pub(super) fn encode_lane_release(row: &LaneReleaseDoc) -> Result<Document, WarmPoolV2StoreError> {
     cma_pools::encode_pool_lane_release(row).map_err(|error| WarmPoolV2StoreError::Invalid(error.0))
 }
