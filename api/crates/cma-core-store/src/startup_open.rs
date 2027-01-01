@@ -3,10 +3,9 @@ use crate::startup_open_rules::{
     startup_attachment_fields, startup_checkout_failure_fields, startup_checkout_lease_allowed,
     startup_checkout_refusal_matches, startup_command_origin_valid, startup_legacy_skill_count,
     startup_legacy_skill_fields, startup_open_target_matches, startup_record_skill,
-    startup_retained_bson_matches, startup_runtime_provenance, startup_skill_archive_matches,
-    startup_skill_count_matches, startup_skill_failure_fields, startup_skill_material,
-    startup_skill_material_agrees, StartupAttachmentError, StartupOpenTarget, StartupSkillArchive,
-    StartupSkillDisposition,
+    startup_retained_bson_matches, startup_runtime_provenance, startup_skill_archives_match,
+    startup_skill_failure_fields, startup_skill_material, startup_skill_material_agrees,
+    StartupAttachmentError, StartupOpenTarget, StartupSkillArchive, StartupSkillDisposition,
 };
 use cma_kit_mongo::record_bson;
 use layer2_core::profiles::SkillRef;
@@ -223,23 +222,25 @@ pub fn resolved_skills<E>(
             })
             .collect::<Result<Vec<_>, SandboxStoreError>>()?,
     };
+    let selected: Vec<_> = material
+        .iter()
+        .map(|skill| StartupSkillArchive {
+            id: skill.id.as_str(),
+            version: Some(&skill.version),
+            archive_sha256: &skill.archive_sha256,
+        })
+        .collect();
+    let running: Vec<_> = runtime_skills
+        .iter()
+        .map(|runtime| StartupSkillArchive {
+            id: &runtime.id,
+            version: runtime.version.as_deref(),
+            archive_sha256: &runtime.archive_sha256,
+        })
+        .collect();
     if !startup_skill_material_agrees(supplied, retained, &material, |left, right| left == right)
         || validate_selection(references, &material).is_err()
-        || !startup_skill_count_matches(material.len(), runtime_skills.len())
-        || material.iter().zip(runtime_skills).any(|(skill, runtime)| {
-            !startup_skill_archive_matches(
-                StartupSkillArchive {
-                    id: skill.id.as_str(),
-                    version: Some(&skill.version),
-                    archive_sha256: &skill.archive_sha256,
-                },
-                StartupSkillArchive {
-                    id: &runtime.id,
-                    version: runtime.version.as_deref(),
-                    archive_sha256: &runtime.archive_sha256,
-                },
-            )
-        })
+        || !startup_skill_archives_match(&selected, &running)
     {
         return Err(corrupt());
     }

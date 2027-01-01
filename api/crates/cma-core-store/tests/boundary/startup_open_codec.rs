@@ -448,4 +448,15 @@ fn startup_skill_replay_checks_exact_runtime_order_after_selection() {
         resolved_skills(&doc! {}, &claim.agent, &payload, Some(&supplied), validate),
         Err(SandboxStoreError::InvalidTransaction(INVALID_SKILL_PIN))
     ));
+    payload.resources.skills.reverse();
+    payload.resources.skills[1].id = "skill-c".into();
+    assert!(matches!(
+        resolved_skills(&doc! {}, &claim.agent, &payload, Some(&supplied), validate),
+        Err(SandboxStoreError::InvalidTransaction(INVALID_SKILL_PIN))
+    ));
+    payload.resources.skills.truncate(1);
+    assert!(matches!(
+        resolved_skills(&doc! {}, &claim.agent, &payload, Some(&supplied), validate),
+        Err(SandboxStoreError::InvalidTransaction(INVALID_SKILL_PIN))
+    ));
 }

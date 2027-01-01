@@ -312,3 +312,27 @@ pub fn startup_retained_bson_matches<'a, T, F: Fn(&'a T, &'a T) -> bool>(
         None => false,
     }
 }
+
+// Rule — The runtime has exactly the selected skills, each at its place. One other archive, one skill less or one more is enough to refuse.
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures startup_skill_archives_result(selected, runtime, same)))]
+pub fn startup_skill_archives_match(
+    selected: &[StartupSkillArchive<'_>],
+    runtime: &[StartupSkillArchive<'_>],
+) -> bool {
+    if !startup_skill_count_matches(selected.len(), runtime.len()) {
+        return false;
+    }
+    let mut same = true;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= selected.len(), selected.len() == runtime.len(),
+            same == forall |i: int| 0 <= i < index ==> startup_skill_archive_result(#[trigger] selected@[i], runtime@[i], true),
+        decreases selected.len() - index,
+    ))]
+    while index < selected.len() {
+        let matches = startup_skill_archive_matches(selected[index], runtime[index]);
+        same = same && matches;
+        index += 1;
+    }
+    same
+}

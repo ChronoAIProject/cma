@@ -319,3 +319,37 @@ fn startup_bson_pin_requires_the_original_value() {
     assert!(!startup_retained_bson_matches(Some(&6), &5, |a, b| a == b));
     assert!(!startup_retained_bson_matches(None, &5, |a, b| a == b));
 }
+
+#[test]
+fn one_other_archive_at_any_place_refuses_the_startup_skills() {
+    let archive = |id, digest| StartupSkillArchive {
+        id,
+        version: Some("v1"),
+        archive_sha256: digest,
+    };
+    let selected = [archive("a", "1"), archive("b", "2"), archive("c", "3")];
+    assert!(startup_skill_archives_match(&[], &[]));
+    assert!(startup_skill_archives_match(&selected[..1], &selected[..1]));
+    assert!(startup_skill_archives_match(&selected, &selected));
+    for place in 0..selected.len() {
+        let mut running = selected;
+        running[place].archive_sha256 = "other";
+        assert!(
+            !startup_skill_archives_match(&selected, &running),
+            "{place}"
+        );
+        running = selected;
+        running[place].version = None;
+        assert!(
+            !startup_skill_archives_match(&selected, &running),
+            "{place}"
+        );
+    }
+    let mut exchanged = selected;
+    exchanged.swap(0, 2);
+    assert!(!startup_skill_archives_match(&selected, &exchanged));
+    assert!(!startup_skill_archives_match(&selected, &selected[..2]));
+    assert!(!startup_skill_archives_match(&selected[..2], &selected));
+    assert!(!startup_skill_archives_match(&selected[..1], &[]));
+    assert!(!startup_skill_archives_match(&[], &selected[..1]));
+}

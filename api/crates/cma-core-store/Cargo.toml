@@ -746,6 +746,7 @@ items = [
     "startup_open_rules::StartupSkillArchive::archive_sha256",
     "startup_open_rules::startup_skill_archive_matches",
     "startup_open_rules::startup_skill_count_matches",
+    "startup_open_rules::startup_skill_archives_match",
     "startup_open_rules::startup_legacy_skill_count",
     "startup_open_rules::startup_checkout_lease_allowed",
     "startup_open_rules::StartupLegacySkillFields",

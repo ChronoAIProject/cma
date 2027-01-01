@@ -178,4 +178,18 @@ verus! {
         let absent = startup_retained_bson_matches(None, &expected, same_bson_value);
         assert(!absent);
     }
+
+    fn archives(other: &str)
+        requires other@ != "abc"@,
+    {
+        let good = StartupSkillArchive { id: "skill", version: Some("v1"), archive_sha256: "abc" };
+        let bad = StartupSkillArchive { id: "skill", version: Some("v1"), archive_sha256: other };
+        let (none, one, two, three): (&[StartupSkillArchive], &[StartupSkillArchive], &[StartupSkillArchive], &[StartupSkillArchive]) = (&[], &[good], &[good, good], &[good, good, good]);
+        let (first, last, middle): (&[StartupSkillArchive], &[StartupSkillArchive], &[StartupSkillArchive]) = (&[bad, good], &[good, bad], &[good, bad, good]);
+        let (empty, single, several) = (startup_skill_archives_match(none, none), startup_skill_archives_match(one, one), startup_skill_archives_match(three, three));
+        let (leading, closing, between) = (startup_skill_archives_match(two, first), startup_skill_archives_match(two, last), startup_skill_archives_match(three, middle));
+        let (less, more) = (startup_skill_archives_match(two, one), startup_skill_archives_match(one, two));
+        assert(!startup_skill_archive_result(two@[0], first@[0], true) && !startup_skill_archive_result(two@[1], last@[1], true) && !startup_skill_archive_result(three@[1], middle@[1], true));
+        assert(empty && single && several && !leading && !closing && !between && !less && !more); // checks startup_skill_archives_result with startup_open_rules_client::archives in startup_open_rules::one_other_archive_at_any_place_refuses_the_startup_skills
+    }
 }

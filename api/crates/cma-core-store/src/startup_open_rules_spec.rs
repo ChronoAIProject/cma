@@ -164,4 +164,11 @@ pub open spec fn startup_retained_bson_result<'a, T, F: Fn(&'a T, &'a T) -> bool
     }
 }
 
+pub open spec fn startup_skill_archives_result(
+    selected: &[StartupSkillArchive<'_>], runtime: &[StartupSkillArchive<'_>], result: bool,
+) -> bool {
+    result <==> (selected@.len() == runtime@.len() && forall |i: int| 0 <= i < selected@.len()
+        ==> startup_skill_archive_result(#[trigger] selected@[i], runtime@[i], true))
+}
+
 }
