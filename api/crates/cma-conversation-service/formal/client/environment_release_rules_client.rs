@@ -69,4 +69,20 @@ proof fn same_input_has_one_record_answer<'a, R, F: FnOnce(&'a R, &'a R) -> bool
     assert(second == (*left == *right));
 }
 
+
+proof fn environment_release_has_one_answer<'a, Home, Credential, H, C>(
+    left: EnvironmentReleaseValues<'a, Home, Credential>,
+    right: EnvironmentReleaseValues<'a, Home, Credential>,
+    home: H, credential: C, first: bool, second: bool,
+)
+    where H: FnOnce(&'a Home, &'a Home) -> bool,
+          C: FnOnce(&'a Credential, &'a Credential) -> bool,
+    requires
+        environment_release_comparisons(&left, &right, home, credential),
+        environment_release_matches_rule(&left, &right, first),
+        environment_release_matches_rule(&left, &right, second),
+    ensures first == second,
+{
+}
+
 }
