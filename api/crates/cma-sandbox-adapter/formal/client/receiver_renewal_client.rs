@@ -70,6 +70,7 @@ verus! {
         error: AdapterError) {
         let result = renewal_binding_disposition(expected, Ok(observed));
         let same = renewal_binding_disposition(expected, Ok(expected));
+        let ghost original_error = error;
         let failed = renewal_binding_disposition(expected, Err(error));
         let ghost exact =
             expected.handle@ == observed.handle@
@@ -98,10 +99,10 @@ verus! {
             && expected.restart_count == observed.restart_count;
         let ghost matches_original = (if exact { result is Current } else {
             result matches RenewalBindingDisposition::Discard(refusal) && refusal is AccessRevoked
-        }) && same is Current && (if error is Rejected {
-            failed matches RenewalBindingDisposition::Discard(original) && original == error
+        }) && same is Current && (if original_error is Rejected {
+            failed matches RenewalBindingDisposition::Discard(original) && original == original_error
         } else {
-            failed matches RenewalBindingDisposition::Propagate(original) && original == error
+            failed matches RenewalBindingDisposition::Propagate(original) && original == original_error
         });
         assert(matches_original); // checks renewal_binding_disposition_rule with receiver_renewal::check_binding_disposition in receiver_renewal::only_replaced_or_rejected_bindings_discard_the_original_receiver
     }
