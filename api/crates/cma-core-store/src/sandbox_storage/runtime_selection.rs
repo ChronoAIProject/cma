@@ -295,7 +295,7 @@ fn cutover_route_id(deployment: &str, sandbox: &Sandbox) -> Result<Option<String
         .transpose()
 }
 
-// formal: core — Read the generation and provider of the runtime that a Sandbox holds. | sandbox_storage::runtime_route::rules::allocation_backend
+// formal: core — Read the generation and provider of the runtime that a Sandbox holds. | sandbox_storage::runtime_route::rules::runtime_backend
 fn held_runtime(sandbox: &Sandbox) -> Option<HeldRuntime> {
     sandbox.runtime.as_ref().map(|runtime| HeldRuntime {
         generation: runtime.provision_generation,
