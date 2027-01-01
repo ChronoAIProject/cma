@@ -3226,3 +3226,6 @@ mod agent_schedule_rules;
 
 #[path = "boundary/agent_log_fleet_policy.rs"]
 mod agent_log_fleet_policy;
+
+#[path = "boundary/cohort_preparation_rules.rs"]
+mod cohort_preparation_rules;

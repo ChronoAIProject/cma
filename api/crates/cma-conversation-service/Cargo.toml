@@ -48,6 +48,48 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Prepare an explicit Agent log cohort in order and apply confirmed member admission."
+items = [
+    "agent_log_preparation",
+    "agent_log_preparation::admit_prepared_agent",
+    "agent_log_preparation::prepare_cohort",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify explicit Agent log preparation deadlines, metadata and admission."
+items = [
+    "cohort_preparation_rules",
+    "cohort_preparation_rules::cohort_within_limit",
+    "cohort_preparation_rules::cohort_member_action",
+    "cohort_preparation_rules::cohort_preparation_exit",
+    "cohort_preparation_rules::cohort_timer_policy",
+    "cohort_preparation_rules::cohort_cas_result",
+    "cohort_preparation_rules::cohort_commit_result",
+    "cohort_preparation_rules::cohort_checkpoint_result",
+    "cohort_preparation_rules::PreparationError",
+    "cohort_preparation_rules::PreparationError::AgentMissing",
+    "cohort_preparation_rules::PreparationError::Failed",
+    "cohort_preparation_rules::PreparationError::Failed::0",
+    "cohort_preparation_rules::CohortMemberAction",
+    "cohort_preparation_rules::CohortMemberAction::Insert",
+    "cohort_preparation_rules::CohortMemberAction::RemoveMissing",
+    "cohort_preparation_rules::CohortMemberAction::Refuse",
+    "cohort_preparation_rules::CohortMemberAction::Refuse::0",
+    "cohort_preparation_rules::PreparationTimer",
+    "cohort_preparation_rules::PreparationTimer::Agent",
+    "cohort_preparation_rules::PreparationTimer::Cohort",
+    "cohort_preparation_rules::PreparationExit",
+    "cohort_preparation_rules::PreparationExit::Confirmed",
+    "cohort_preparation_rules::PreparationExit::Confirmed::0",
+    "cohort_preparation_rules::PreparationExit::Refused",
+    "cohort_preparation_rules::PreparationExit::Refused::0",
+    "cohort_preparation_rules::PreparationExit::TimedOut",
+    "cohort_preparation_rules::PreparationExit::TimedOut::0",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Schedule bounded Agent log preparation with the original per-Agent cooldown."
 items = [
     "agent_log_fleet",

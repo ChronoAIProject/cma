@@ -1,0 +1,6 @@
+--- a/src/cohort_preparation_rules_spec.rs
++++ b/src/cohort_preparation_rules_spec.rs
+@@ -3,2 +3,2 @@
+ pub open spec fn cohort_within_limit_rule(count: usize, allowed: bool) -> bool {
+-    allowed <==> count as nat <= 16
++    allowed ==> count as nat <= 16

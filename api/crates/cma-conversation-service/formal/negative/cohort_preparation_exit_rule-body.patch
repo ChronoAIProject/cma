@@ -1,0 +1,6 @@
+--- a/src/cohort_preparation_rules.rs
++++ b/src/cohort_preparation_rules.rs
+@@ -62,2 +62,2 @@
+         Ok(Err(failure)) => PreparationExit::Refused(failure),
+-        Err(_) => PreparationExit::TimedOut(timer),
++        Err(_) => PreparationExit::TimedOut(PreparationTimer::Agent),

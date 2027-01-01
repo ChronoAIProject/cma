@@ -1,0 +1,6 @@
+--- a/src/cohort_preparation_rules_spec.rs
++++ b/src/cohort_preparation_rules_spec.rs
+@@ -25,2 +25,2 @@
+         PreparationExit::Refused(failure) => observed matches Ok(Err(original)) && failure == original,
+-        PreparationExit::TimedOut(actual) => observed is Err && *actual == timer,
++        PreparationExit::TimedOut(_) => observed is Err,

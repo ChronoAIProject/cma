@@ -1,0 +1,7 @@
+--- a/src/cohort_preparation_rules.rs
++++ b/src/cohort_preparation_rules.rs
+@@ -70,3 +70,3 @@
+     match timer {
+-        PreparationTimer::Agent => (10, "Agent log preparation timed out"),
++        PreparationTimer::Agent => (60, "Agent log preparation timed out"),
+         PreparationTimer::Cohort => (60, "Agent log cohort preparation exceeded 60 seconds"),

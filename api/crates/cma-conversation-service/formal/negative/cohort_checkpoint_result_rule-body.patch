@@ -1,0 +1,7 @@
+--- a/src/cohort_preparation_rules.rs
++++ b/src/cohort_preparation_rules.rs
+@@ -112,3 +112,3 @@
+     match observed {
+-        Ok((checkpoint, true)) => Ok(checkpoint),
++        Ok((checkpoint, _)) => Ok(checkpoint),
+         _ => Err(PreparationError::Failed(

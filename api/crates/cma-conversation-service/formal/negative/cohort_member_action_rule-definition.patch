@@ -1,0 +1,6 @@
+--- a/src/cohort_preparation_rules_spec.rs
++++ b/src/cohort_preparation_rules_spec.rs
+@@ -10,2 +10,2 @@
+     match action {
+-        CohortMemberAction::Insert => result is Ok,
++        CohortMemberAction::Insert => result is Ok || result matches Err(PreparationError::AgentMissing),
