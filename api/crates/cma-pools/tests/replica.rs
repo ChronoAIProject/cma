@@ -36,6 +36,90 @@ async fn replica_database(collections: &[&str]) -> (Client, Database) {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
+async fn canary_grant_slot_read_uses_the_caller_session_and_exact_lane() {
+    use cma_pools::{read_canary_grant_slot, CanaryLane, CanarySlotReadError};
+    use mongodb::bson::{self, DateTime};
+
+    let (client, db) = replica_database(&["sandbox_admissions"]).await;
+    let admissions = db.collection::<Document>("sandbox_admissions");
+    let mut session = client.start_session().await.unwrap();
+    let grant = doc! {
+        "id": "agent-grant",
+        "revision": 7_i64,
+        "release_key": "agent-release",
+        "manifest_digest": "manifest",
+        "descriptor_sha256": "descriptor",
+        "consent_sha256": "consent",
+        "expires_at": DateTime::from_millis(80),
+        "policy_revision": 2_i64,
+        "state": { "kind": "consumed", "operation_id": "op-a" },
+    };
+    assert_eq!(CanaryLane::Agent.path(), "runtime_canary_slots.agent");
+    assert_eq!(
+        CanaryLane::DebianDesktop.path(),
+        "runtime_canary_slots.debian_desktop"
+    );
+    assert_eq!(
+        bson::serialize_to_bson(&CanaryLane::DebianDesktop).unwrap(),
+        Bson::String("debian_desktop".into())
+    );
+
+    admissions
+        .insert_many([
+            doc! { "_id": "no_namespace" },
+            doc! { "_id": "wrong_namespace", "runtime_canary_slots": ["not a document"] },
+            doc! { "_id": "wrong_grant", "runtime_canary_slots": { "agent": "not a grant" } },
+            doc! { "_id": "other", "runtime_canary_slots": { "agent": grant.clone() } },
+        ])
+        .await
+        .unwrap();
+    for owner in ["missing", "no_namespace"] {
+        assert!(
+            read_canary_grant_slot(&admissions, owner, CanaryLane::Agent, &mut session)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+    for owner in ["wrong_namespace", "wrong_grant"] {
+        assert!(matches!(
+            read_canary_grant_slot(&admissions, owner, CanaryLane::Agent, &mut session).await,
+            Err(CanarySlotReadError::Invalid),
+        ));
+    }
+
+    session.start_transaction().await.unwrap();
+    admissions
+        .insert_one(doc! { "_id": "owner", "runtime_canary_slots": { "agent": grant.clone() } })
+        .session(&mut session)
+        .await
+        .unwrap();
+    let record = read_canary_grant_slot(&admissions, "owner", CanaryLane::Agent, &mut session)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(bson::serialize_to_document(&record).unwrap(), grant);
+    assert!(read_canary_grant_slot(
+        &admissions,
+        "owner",
+        CanaryLane::DebianDesktop,
+        &mut session
+    )
+    .await
+    .unwrap()
+    .is_none());
+    session.abort_transaction().await.unwrap();
+    assert!(
+        read_canary_grant_slot(&admissions, "owner", CanaryLane::Agent, &mut session)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
 async fn claim_lease_writes_and_detaches_share_the_callers_transaction() {
     let (client, db) = replica_database(&["pool_claim_leases", "warm_pool_targets_v2"]).await;
     let store = PoolsStore::new(db.clone());

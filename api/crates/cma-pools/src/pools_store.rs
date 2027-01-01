@@ -8,6 +8,7 @@ use mongodb::Database;
 pub(crate) mod admin_inventory;
 pub(crate) mod admin_receipt;
 pub(crate) mod admin_receipt_policy;
+mod agent_lifecycle_operations;
 pub(crate) mod candidate_drain;
 mod claim_cleanup;
 pub(crate) mod cold_target;
@@ -36,6 +37,9 @@ pub(crate) mod target_bson;
 pub(crate) mod target_bson_policy;
 pub(crate) mod writable_shape_queries;
 
+pub use agent_lifecycle_operations::canary_admission::policy::{
+    read_canary_grant_slot, CanaryGrantSlot, CanaryLane, CanarySlotReadError,
+};
 pub use claim_cleanup::PoolClaimDetachError;
 
 /// Pool collections of one MongoDB database, opened with majority concerns.

@@ -141,7 +141,10 @@ pub use pools_store::target_bson_policy::{
 };
 pub use pools_store::writable_shape_queries::{NativeWritableShapeTargets, PoolWritableShapeError};
 pub use pools_store::sandbox_maintenance::runtime_activity::runtime_activity_projection;
-pub use pools_store::{PoolClaimDetachError, PoolsStore};
+pub use pools_store::{
+    read_canary_grant_slot, CanaryGrantSlot, CanaryLane, CanarySlotReadError, PoolClaimDetachError,
+    PoolsStore,
+};
 pub use prepared_pass::{merge_cause, PreparedPassCause};
 pub use prepared_runtime_authority::{
     prepared_home_authority, prepared_runtime_authority, PreparedHomeEvidence, PreparedNativeClaim,

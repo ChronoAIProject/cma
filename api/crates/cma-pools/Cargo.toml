@@ -1703,6 +1703,19 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Read the caller's runtime canary grant slot with the original owner, lane and storage format."
+items = [
+    "read_canary_grant_slot", "CanarySlotReadError", "CanarySlotReadError::Mongo",
+    "CanarySlotReadError::Mongo::0", "CanarySlotReadError::Invalid",
+    "CanaryLane", "CanaryLane::Agent", "CanaryLane::DebianDesktop", "CanaryLane::path",
+    "CanaryGrantSlot", "CanaryGrantSlot::id", "CanaryGrantSlot::revision",
+    "CanaryGrantSlot::release_key", "CanaryGrantSlot::manifest_digest",
+    "CanaryGrantSlot::descriptor_sha256", "CanaryGrantSlot::consent_sha256",
+    "CanaryGrantSlot::expires_at", "CanaryGrantSlot::policy_revision", "CanaryGrantSlot::state",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Run the original startup probe deadlines and wake both warm pool controllers."
 items = [
     "startup", "startup::SEED_BUDGET", "startup::INITIAL_SYNC_BUDGET",

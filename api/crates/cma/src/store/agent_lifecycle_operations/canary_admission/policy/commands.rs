@@ -30,34 +30,32 @@ pub(crate) struct RevokeCanaryGrant {
     pub(crate) revision: i64,
 }
 
-impl CanaryGrantSlot {
-    // formal: blocked — Recover the original issued revision from the actual slot and request. | BSON DateTime and persisted slot clone | canary_issuance_revision checks both revisions, the actual stored state and all four request fields before constructing the same receipt. | store::agent_lifecycle_operations::canary_admission::writer_tests::canary_grant_receipt_and_revocation_survive_catalog_reassignment
-    fn issuance_receipt(&self, request: &PrepareCanaryGrant) -> Option<Self> {
-        let stored = CanaryGrantIssuance {
-            release_key: &self.release_key,
-            policy_revision: self.policy_revision,
-            consent_sha256: &self.consent_sha256,
-            expires_at_ms: self.expires_at.timestamp_millis(),
-        };
-        let requested = CanaryGrantIssuance {
-            release_key: &request.release_key,
-            policy_revision: request.policy_revision,
-            consent_sha256: &request.consent_sha256,
-            expires_at_ms: request.expires_at.timestamp_millis(),
-        };
-        let revision = canary_issuance_revision(
-            &stored,
-            self.revision,
-            &self.state,
-            &requested,
-            request.expected_revision,
-        )?;
-        Some(Self {
-            revision,
-            state: CanaryGrantState::Issued,
-            ..self.clone()
-        })
-    }
+// formal: blocked — Recover the original issued revision from the actual slot and request. | BSON DateTime and persisted slot clone | canary_issuance_revision checks both revisions, the actual stored state and all four request fields before constructing the same receipt. | store::agent_lifecycle_operations::canary_admission::writer_tests::canary_grant_receipt_and_revocation_survive_catalog_reassignment
+fn issuance_receipt(slot: &CanaryGrantSlot, request: &PrepareCanaryGrant) -> Option<CanaryGrantSlot> {
+    let stored = CanaryGrantIssuance {
+        release_key: &slot.release_key,
+        policy_revision: slot.policy_revision,
+        consent_sha256: &slot.consent_sha256,
+        expires_at_ms: slot.expires_at.timestamp_millis(),
+    };
+    let requested = CanaryGrantIssuance {
+        release_key: &request.release_key,
+        policy_revision: request.policy_revision,
+        consent_sha256: &request.consent_sha256,
+        expires_at_ms: request.expires_at.timestamp_millis(),
+    };
+    let revision = canary_issuance_revision(
+        &stored,
+        slot.revision,
+        &slot.state,
+        &requested,
+        request.expected_revision,
+    )?;
+    Some(CanaryGrantSlot {
+        revision,
+        state: CanaryGrantState::Issued,
+        ..slot.clone()
+    })
 }
 
 // formal: blocked — Read the two owner slots in lane order on the supplied session. | MongoDB reads and application receipt callback | unique_canary_receipt returns the sole matching lane and receipt and refuses duplicates even when equal. | store::agent_lifecycle_operations::canary_admission::writer_tests::canary_grant_receipt_and_revocation_survive_catalog_reassignment
@@ -97,7 +95,7 @@ impl MongoAgentLifecycleStore {
                 return Err(CanaryWriteError::OwnerUnavailable);
             }
             if let Some((_, receipt)) = find_grant(database, owner, &mut session, |stored| {
-                stored.issuance_receipt(requested)
+                issuance_receipt(stored, requested)
             })
             .await?
             {
