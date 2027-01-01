@@ -92,4 +92,16 @@ pub open spec fn issuance_next_rule<E, X>(
     }
 }
 
+pub open spec fn mint_dispatch_admission_rule<Driver, Store>(
+    answer: MintDispatch<Driver, Store>, admission: MintDispatchAdmission<Driver, Store>,
+) -> bool {
+    &&& (admission is Admitted) <==> (answer is Reserved)
+    &&& (admission is Refused) <==> (answer is Existing || answer is StaleFence || answer is Superseded)
+    &&& match answer {
+        MintDispatch::Driver(error) => admission == MintDispatchAdmission::<Driver, Store>::Driver(error),
+        MintDispatch::Unavailable(error) => admission == MintDispatchAdmission::<Driver, Store>::Unavailable(error),
+        _ => true,
+    }
+}
+
 }

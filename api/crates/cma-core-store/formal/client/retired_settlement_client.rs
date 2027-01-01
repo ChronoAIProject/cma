@@ -1,3 +1,5 @@
+use cma_core_store::outbox_debt_storage::SealedCredentialTargetAuthority;
+use cma_sandbox_domain::outbox_debt::CredentialTarget;
 use cma_core_store::credential_issuance::{IssuanceIdentity, IssuanceState};
 use cma_core_store::retired_credentials::settlement_rules::*;
 use cma_sandbox_domain::status::SandboxStatus;
@@ -162,6 +164,91 @@ fn check_debt_names(kind: CompensationDebtKind, shape: DebtPayloadShape, recorde
     let names = debt_names(kind, shape, recorded);
     assert((names is Refused) == !(kind is CredentialRevoke));
     assert(names is Named ==> recorded != Some(false));
+}
+
+fn check_retirement_target_equal() {
+    let wanted = CredentialTarget::Key {
+        provider_identity: "provider".to_string(), provider_key_id: "exact".to_string(),
+    };
+    let wrong_key = CredentialTarget::Key {
+        provider_identity: "provider".to_string(), provider_key_id: "other".to_string(),
+    };
+    let wrong_provider = CredentialTarget::Key {
+        provider_identity: "other".to_string(), provider_key_id: "exact".to_string(),
+    };
+    let mint = CredentialTarget::Mint {
+        mint_op_id: "operation".to_string(), provider_identity: "provider".to_string(), request_digest: "digest".to_string(),
+    };
+    let wrong_operation = CredentialTarget::Mint {
+        mint_op_id: "other".to_string(), provider_identity: "provider".to_string(), request_digest: "digest".to_string(),
+    };
+    let wrong_issuer = CredentialTarget::Mint {
+        mint_op_id: "operation".to_string(), provider_identity: "other".to_string(), request_digest: "digest".to_string(),
+    };
+    let wrong_digest = CredentialTarget::Mint {
+        mint_op_id: "operation".to_string(), provider_identity: "provider".to_string(), request_digest: "other".to_string(),
+    };
+    proof {
+        reveal_strlit("provider");
+        reveal_strlit("exact");
+        reveal_strlit("other");
+        reveal_strlit("operation");
+        reveal_strlit("digest");
+    }
+    let key_ok = retirement_target_equal(&wanted, &wanted);
+    let key_wrong = retirement_target_equal(&wanted, &wrong_key);
+    let provider_wrong = retirement_target_equal(&wanted, &wrong_provider);
+    let mint_ok = retirement_target_equal(&mint, &mint);
+    let operation_wrong = retirement_target_equal(&mint, &wrong_operation);
+    let issuer_wrong = retirement_target_equal(&mint, &wrong_issuer);
+    let digest_wrong = retirement_target_equal(&mint, &wrong_digest);
+    let different_kinds = retirement_target_equal(&mint, &wanted);
+    assert(key_ok && !key_wrong && !provider_wrong && mint_ok && !operation_wrong && !issuer_wrong && !digest_wrong && !different_kinds); // checks retirement_target_equal_rule with check_retirement_target_equal in retired_settlement::all_sealed_target_coordinates_must_match
+}
+
+fn check_sealed_target_position() {
+    let requested = CredentialTarget::Key {
+        provider_identity: "provider".to_string(), provider_key_id: "exact".to_string(),
+    };
+    let absent = CredentialTarget::Key {
+        provider_identity: "provider".to_string(), provider_key_id: "absent".to_string(),
+    };
+    let wrong = SealedCredentialTargetAuthority {
+        target: CredentialTarget::Key {
+            provider_identity: "provider".to_string(), provider_key_id: "wrong".to_string(),
+        },
+        issuance: None, connection_ref: None, original_grant: Some(10u64),
+    };
+    let first = SealedCredentialTargetAuthority {
+        target: CredentialTarget::Key {
+            provider_identity: "provider".to_string(), provider_key_id: "exact".to_string(),
+        },
+        issuance: None, connection_ref: None, original_grant: Some(20u64),
+    };
+    let later = SealedCredentialTargetAuthority {
+        target: CredentialTarget::Key {
+            provider_identity: "provider".to_string(), provider_key_id: "exact".to_string(),
+        },
+        issuance: None, connection_ref: None, original_grant: Some(30u64),
+    };
+    let entries: &[SealedCredentialTargetAuthority<u64>] = &[wrong, first, later];
+    proof {
+        reveal_strlit("provider");
+        reveal_strlit("exact");
+        reveal_strlit("wrong");
+        reveal_strlit("absent");
+        assert(entries@.len() == 3);
+        assert(!retirement_target_matches(&entries@[0].target, &requested));
+        assert(retirement_target_matches(&entries@[1].target, &requested));
+        assert(retirement_target_matches(&entries@[2].target, &requested));
+        assert forall|i: int| 0 <= i < 3 implies !retirement_target_matches(&(#[trigger] entries@[i]).target, &absent) by {
+            assert(i == 0 || i == 1 || i == 2);
+        }
+    }
+    let selected = sealed_target_position(entries, &requested);
+    let missing = sealed_target_position(entries, &absent);
+    assert(missing is None);
+    assert(selected == Some(1usize)); // checks sealed_target_position_rule with check_sealed_target_position in retired_settlement::a_named_credential_keeps_its_own_sealed_authority
 }
 
 }

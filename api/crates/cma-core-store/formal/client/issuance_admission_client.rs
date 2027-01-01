@@ -145,4 +145,19 @@ fn check_issuance_next(refusal: u16, error: u32) {
     assert(unknown == Next::Unavailable(error)); // checks issuance_next_rule with check_issuance_next in issuance_admission::an_unknown_commit_is_never_written_again
 }
 
+type DispatchAnswer = MintDispatch<u32, u16>;
+type DispatchAdmission = MintDispatchAdmission<u32, u16>;
+
+fn check_mint_dispatch_admission(driver: u32, store: u16) {
+    let reserved = mint_dispatch_admission(DispatchAnswer::Reserved);
+    let existing = mint_dispatch_admission(DispatchAnswer::Existing);
+    let stale = mint_dispatch_admission(DispatchAnswer::StaleFence);
+    let superseded = mint_dispatch_admission(DispatchAnswer::Superseded);
+    let failed = mint_dispatch_admission(DispatchAnswer::Driver(driver));
+    let unavailable = mint_dispatch_admission(DispatchAnswer::Unavailable(store));
+    assert(existing is Refused && stale is Refused && superseded is Refused);
+    assert(failed == DispatchAdmission::Driver(driver) && unavailable == DispatchAdmission::Unavailable(store));
+    assert(reserved is Admitted); // checks mint_dispatch_admission_rule with check_mint_dispatch_admission in issuance_admission::only_a_free_guard_admits_the_request
+}
+
 }

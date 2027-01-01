@@ -10,6 +10,9 @@ use mongodb::{
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
+/// A reply with this field is never sent.
+pub const UNANSWERED: &str = "unanswered";
+
 pub type Commands = Arc<Mutex<Vec<Document>>>;
 type Answer = Arc<dyn Fn(&str, &Document) -> Document + Send + Sync>;
 
@@ -53,6 +56,9 @@ async fn serve(mut socket: TcpStream, answer: Answer, observed: Commands) {
         } else {
             let reply = answer(&name, &command);
             observed.lock().unwrap().push(command);
+            if reply.contains_key(UNANSWERED) {
+                std::future::pending::<()>().await;
+            }
             reply
         };
         let bson = mongodb::bson::serialize_to_vec(&reply).unwrap();
@@ -120,4 +126,27 @@ pub fn found(rows: impl IntoIterator<Item = Document>) -> Document {
 /// The answer to an update that matched this many rows.
 pub fn matched(count: i32) -> Document {
     doc! {"ok": 1, "n": count, "nModified": count}
+}
+
+/// The commands that matter to a store, without the barrier read and the end of a session.
+pub fn names(commands: &Commands) -> Vec<String> {
+    let known = ["find", "update", "commitTransaction", "abortTransaction"];
+    let observed = commands.lock().unwrap();
+    let first = observed
+        .iter()
+        .map(|command| command.keys().next().unwrap());
+    first
+        .filter(|name| known.contains(&name.as_str()))
+        .cloned()
+        .collect()
+}
+
+/// The answer of a command that failed, with or without the driver's label for a repeat.
+pub fn failure(code: i32, transient: bool) -> Document {
+    let labels: &[&str] = if transient {
+        &["TransientTransactionError"]
+    } else {
+        &[]
+    };
+    doc! {"ok": 0, "code": code, "codeName": "Fixture", "errmsg": "fixture", "errorLabels": labels}
 }

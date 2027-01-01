@@ -97,4 +97,32 @@ pub open spec fn debt_names_rule(
     &&& names is Named <==> revokes && names_credentials && recorded != Some(false)
 }
 
+pub open spec fn retirement_target_matches(retained: &CredentialTarget, requested: &CredentialTarget) -> bool {
+    match (retained, requested) {
+        (
+            CredentialTarget::Mint { mint_op_id, provider_identity, request_digest },
+            CredentialTarget::Mint { mint_op_id: operation, provider_identity: provider, request_digest: digest },
+        ) => (mint_op_id@, provider_identity@, request_digest@) == (operation@, provider@, digest@),
+        (
+            CredentialTarget::Key { provider_identity, provider_key_id },
+            CredentialTarget::Key { provider_identity: provider, provider_key_id: key },
+        ) => (provider_identity@, provider_key_id@) == (provider@, key@),
+        _ => false,
+    }
+}
+
+pub open spec fn retirement_target_equal_rule(retained: &CredentialTarget, requested: &CredentialTarget, equal: bool) -> bool {
+    equal <==> retirement_target_matches(retained, requested)
+}
+
+pub open spec fn sealed_target_position_rule<Grant>(
+    entries: Seq<SealedCredentialTargetAuthority<Grant>>, requested: &CredentialTarget, chosen: Option<usize>,
+) -> bool {
+    match chosen {
+        Some(index) => index < entries.len() && retirement_target_matches(&entries[index as int].target, requested)
+            && (forall|i: int| 0 <= i < index ==> !retirement_target_matches(&(#[trigger] entries[i]).target, requested)),
+        None => forall|i: int| 0 <= i < entries.len() ==> !retirement_target_matches(&(#[trigger] entries[i]).target, requested),
+    }
+}
+
 }

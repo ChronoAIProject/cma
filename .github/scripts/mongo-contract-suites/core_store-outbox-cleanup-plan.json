@@ -1,0 +1,5 @@
+{
+  "package": "cma-core-store",
+  "binary": "boundary",
+  "test": "outbox_authority_storage::a_cleanup_plan_advances_only_under_the_unexpired_claim"
+}

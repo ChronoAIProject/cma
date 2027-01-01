@@ -1,0 +1,7 @@
+--- a/src/outbox_effect_match_spec.rs
++++ b/src/outbox_effect_match_spec.rs
+@@ -4,3 +4,3 @@
+     match selected {
+-        EffectField::Missing => value is None,
++        EffectField::Missing => true,
+         EffectField::Literal(observed) => value == Some(observed),

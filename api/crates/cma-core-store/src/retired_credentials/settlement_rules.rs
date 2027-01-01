@@ -1,11 +1,12 @@
 //! Which credentials a retired Sandbox may give up, as its debts and its stored issuance show it.
 
-use cma_sandbox_domain::status::SandboxStatus;
+use cma_sandbox_domain::{outbox_debt::CredentialTarget, status::SandboxStatus};
 use cma_types::CompensationDebtKind;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
 use crate::credential_issuance::{IssuanceIdentity, IssuanceState};
+use crate::outbox_debt_storage::SealedCredentialTargetAuthority;
 use crate::DOCUMENT_SCHEMA_VERSION;
 
 #[cfg(verus_keep_ghost)]
@@ -290,4 +291,62 @@ pub fn debt_names(
     } else {
         DebtNames::Nothing
     }
+}
+
+// Rule — A retained target names the same request or provider key only when its kind and every original coordinate match.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures retirement_target_equal_rule(retained, requested, equal)))]
+pub fn retirement_target_equal(retained: &CredentialTarget, requested: &CredentialTarget) -> bool {
+    match (retained, requested) {
+        (
+            CredentialTarget::Mint {
+                mint_op_id,
+                provider_identity,
+                request_digest,
+            },
+            CredentialTarget::Mint {
+                mint_op_id: operation,
+                provider_identity: provider,
+                request_digest: digest,
+            },
+        ) => {
+            mint_op_id.as_str() == operation.as_str()
+                && provider_identity.as_str() == provider.as_str()
+                && request_digest.as_str() == digest.as_str()
+        }
+        (
+            CredentialTarget::Key {
+                provider_identity,
+                provider_key_id,
+            },
+            CredentialTarget::Key {
+                provider_identity: provider,
+                provider_key_id: key,
+            },
+        ) => {
+            provider_identity.as_str() == provider.as_str()
+                && provider_key_id.as_str() == key.as_str()
+        }
+        _ => false,
+    }
+}
+
+// Rule — Use the first exact target in the sealed list, and return no index if none names the request.
+#[cfg_attr(verus_keep_ghost, verus_spec(chosen => ensures sealed_target_position_rule(entries@, requested, chosen)))]
+pub fn sealed_target_position<Grant>(
+    entries: &[SealedCredentialTargetAuthority<Grant>],
+    requested: &CredentialTarget,
+) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= entries.len(),
+        forall|i: int| 0 <= i < index ==> !retirement_target_matches(&(#[trigger] entries@[i]).target, requested),
+        decreases entries.len() - index,
+    ))]
+    while index < entries.len() {
+        if retirement_target_equal(&entries[index].target, requested) {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
 }

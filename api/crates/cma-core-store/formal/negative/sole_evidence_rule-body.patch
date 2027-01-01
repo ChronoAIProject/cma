@@ -1,0 +1,7 @@
+--- a/src/outbox_authority_storage/rules.rs
++++ b/src/outbox_authority_storage/rules.rs
+@@ -11,3 +11,3 @@
+     if found.is_some() {
+-        return None;
++        return Some(next);
+     }

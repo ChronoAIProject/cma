@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/admission_rules.rs
++++ b/src/credential_issuance/admission_rules.rs
+@@ -317,3 +317,3 @@
+     match answer {
+-        MintDispatch::Reserved => MintDispatchAdmission::Admitted,
++        MintDispatch::Reserved => MintDispatchAdmission::Refused,
+         MintDispatch::Existing | MintDispatch::StaleFence | MintDispatch::Superseded => {

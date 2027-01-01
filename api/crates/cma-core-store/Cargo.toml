@@ -11153,3 +11153,174 @@ items = [
     "sandbox_transactions::takeover_guards::settled_revive_mint",
     "sandbox_transactions::takeover_guards::work_is_settled",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read and remove the stored credential and revocation rows of one retired provider key."
+items = [
+    "retired_credentials::settlement::retired_credential",
+    "retired_credentials::settlement_rules::retirement_target_equal",
+    "retired_credentials::settlement_rules::sealed_target_position",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Build the stored outbox claim and effect comparison from the exact supplied BSON and field order."
+items = [
+    "outbox_effect_match",
+    "outbox_effect_match::EffectField",
+    "outbox_effect_match::EffectField::Missing",
+    "outbox_effect_match::EffectField::Literal",
+    "outbox_effect_match::EffectField::Literal::0",
+    "outbox_effect_match::effect_field",
+    "outbox_effect_match::exact_field",
+    "outbox_effect_match::restrict_effect",
+    "outbox_effect_match::finish_claim_filter",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Carry the stored BSON retirement prefetch, ordered outbox writes and original driver errors."
+items = [
+    "outbox_debt_storage::RetireDebtPlanContext",
+    "outbox_debt_storage::RetireDebtPlanContext::parent",
+    "outbox_debt_storage::RetireDebtPlanContext::guard_row",
+    "outbox_debt_storage::RetireDebtPlanContext::known_debt_ids",
+    "outbox_debt_storage::DebtWriteOp",
+    "outbox_debt_storage::DebtWriteOp::Insert",
+    "outbox_debt_storage::DebtWriteOp::Insert::0",
+    "outbox_debt_storage::DebtWriteOp::UpdateMatchedOne",
+    "outbox_debt_storage::DebtWriteOp::UpdateMatchedOne::filter",
+    "outbox_debt_storage::DebtWriteOp::UpdateMatchedOne::update",
+    "outbox_debt_storage::write_finished_claim",
+    "outbox_debt_storage::CREDENTIAL_ISSUANCE_AUTHORITY",
+    "outbox_debt_storage::read_credential_seal_row",
+    "outbox_debt_storage::credential_seal_write",
+    "outbox_debt_storage::write_credential_seal",
+    "outbox_debt_storage::owner_quota_release_filter",
+    "outbox_debt_storage::read_owner_quota_admission",
+    "outbox_debt_storage::scan_owner_quota_releases",
+    "outbox_debt_storage::OwnerQuotaAcknowledgement",
+    "outbox_debt_storage::OwnerQuotaAcknowledgement::id",
+    "outbox_debt_storage::OwnerQuotaAcknowledgement::revision",
+    "outbox_debt_storage::OwnerQuotaAcknowledgement::op_lease",
+    "outbox_debt_storage::OwnerQuotaAcknowledgement::release_origin",
+    "outbox_debt_storage::OwnerQuotaAcknowledgement::fence",
+    "outbox_debt_storage::OwnerQuotaAcknowledgement::operation",
+    "outbox_debt_storage::owner_quota_acknowledgement_write",
+    "outbox_debt_storage::write_owner_quota_acknowledgement",
+    "outbox_debt_storage::SealedCredentialAuthority",
+    "outbox_debt_storage::SealedCredentialAuthority::owner_id",
+    "outbox_debt_storage::SealedCredentialAuthority::sandbox_id",
+    "outbox_debt_storage::SealedCredentialAuthority::targets",
+    "outbox_debt_storage::SealedCredentialTargetAuthority",
+    "outbox_debt_storage::SealedCredentialTargetAuthority::target",
+    "outbox_debt_storage::SealedCredentialTargetAuthority::issuance",
+    "outbox_debt_storage::SealedCredentialTargetAuthority::connection_ref",
+    "outbox_debt_storage::SealedCredentialTargetAuthority::original_grant",
+    "outbox_debt_storage::SealedCredentialIssuance",
+    "outbox_debt_storage::SealedCredentialIssuance::mint_op_id",
+    "outbox_debt_storage::SealedCredentialIssuance::request_digest",
+    "outbox_debt_storage::SealedCredentialIssuance::generation",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read, insert and update the cleanup debts of one lifecycle operation on the caller's original session, without a transaction of their own."
+items = [
+    "outbox_debt_transaction",
+    "outbox_debt_transaction::guard_resolution_update",
+    "outbox_debt_transaction::guard_successor_update",
+    "outbox_debt_transaction::insert_debt",
+    "outbox_debt_transaction::mint_dispatch_update",
+    "outbox_debt_transaction::new_debt_row",
+    "outbox_debt_transaction::open_guard_filter",
+    "outbox_debt_transaction::open_sandbox_filter",
+    "outbox_debt_transaction::owner_debts",
+    "outbox_debt_transaction::read_open_sandbox",
+    "outbox_debt_transaction::read_row",
+    "outbox_debt_transaction::remaining_lease_filter",
+    "outbox_debt_transaction::rules",
+    "outbox_debt_transaction::rules::first_activation",
+    "outbox_debt_transaction::unlinked_guard_filter",
+    "outbox_debt_transaction::write_debt",
+    "outbox_debt_transaction::OriginRows",
+    "outbox_debt_transaction::OriginRows::sandboxes",
+    "outbox_debt_transaction::OriginRows::workspaces",
+    "outbox_debt_transaction::OriginRows::agents",
+    "outbox_debt_transaction::DebtSession::read_origin",
+    "outbox_debt_transaction::DebtSession::read_open_sandbox",
+    "outbox_debt_transaction::DebtSession::insert",
+    "outbox_debt_transaction::DebtSession::insert_all",
+    "outbox_debt_transaction::DebtSession::write_open_guard",
+    "outbox_debt_transaction::DebtSession::link_successor",
+    "outbox_debt_transaction::DebtSession::read_seal_row",
+    "outbox_debt_transaction::DebtSession::write_seal",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read the stored evidence of a claimed cleanup debt and keep its cleanup plan only under the exact unexpired claim."
+items = [
+    "outbox_authority_storage",
+    "outbox_authority_storage::HeldDebtClaim",
+    "outbox_authority_storage::HeldDebtClaim::acquired",
+    "outbox_authority_storage::HeldDebtClaim::debt_key",
+    "outbox_authority_storage::HeldDebtClaim::expires_at_ms",
+    "outbox_authority_storage::HeldDebtClaim::member",
+    "outbox_authority_storage::HeldDebtClaim::revision",
+    "outbox_authority_storage::cleanup_plan_write",
+    "outbox_authority_storage::connection_shared",
+    "outbox_authority_storage::held_claim_filter",
+    "outbox_authority_storage::read_channel_bot",
+    "outbox_authority_storage::read_held_debt",
+    "outbox_authority_storage::read_sandbox_status",
+    "outbox_authority_storage::rules",
+    "outbox_authority_storage::rules::sole_evidence",
+    "outbox_authority_storage::stored_cleanup_plan",
+    "outbox_authority_storage::write_held_debt",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Own the original-session observation of stored Outbox debt evidence."
+items = [
+    "outbox_debt_transaction::DebtSession",
+    "outbox_debt_transaction::DebtSession::new",
+    "outbox_debt_transaction::DebtSession::owner_debts",
+    "outbox_debt_transaction::DebtSession::read",
+    "outbox_debt_transaction::OwnerDebts",
+    "outbox_debt_transaction::OwnerDebts::next",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Reserve the one dispatch of a credential request on its provisioning Sandbox, in the caller's original session."
+items = [
+    "outbox_mint_dispatch",
+    "outbox_mint_dispatch::reserve_mint_dispatch",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read the outbox writer answer for an admitted credential mint request."
+items = [
+    "credential_issuance::admission::dispatch_reserved",
+    "credential_issuance::admission_rules::mint_dispatch_admission",
+    "credential_issuance::admission_rules::MintDispatch",
+    "credential_issuance::admission_rules::MintDispatch::Reserved",
+    "credential_issuance::admission_rules::MintDispatch::Existing",
+    "credential_issuance::admission_rules::MintDispatch::StaleFence",
+    "credential_issuance::admission_rules::MintDispatch::Superseded",
+    "credential_issuance::admission_rules::MintDispatch::Driver",
+    "credential_issuance::admission_rules::MintDispatch::Driver::0",
+    "credential_issuance::admission_rules::MintDispatch::Unavailable",
+    "credential_issuance::admission_rules::MintDispatch::Unavailable::0",
+    "credential_issuance::admission_rules::MintDispatchAdmission",
+    "credential_issuance::admission_rules::MintDispatchAdmission::Admitted",
+    "credential_issuance::admission_rules::MintDispatchAdmission::Refused",
+    "credential_issuance::admission_rules::MintDispatchAdmission::Driver",
+    "credential_issuance::admission_rules::MintDispatchAdmission::Driver::0",
+    "credential_issuance::admission_rules::MintDispatchAdmission::Unavailable",
+    "credential_issuance::admission_rules::MintDispatchAdmission::Unavailable::0",
+]
