@@ -1775,3 +1775,5 @@ mod lifecycle_connection_refusal_client;
 mod lifecycle_profile_refusal_client;
 
 mod lifecycle_resource_refusal_client;
+
+mod lifecycle_request_identity_client;

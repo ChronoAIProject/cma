@@ -1,0 +1,7 @@
+--- a/src/lifecycle_request_identity_rules_spec.rs
++++ b/src/lifecycle_request_identity_rules_spec.rs
+@@ -12,3 +12,3 @@
+     match result {
+-        Some(selected) => valid && selected@ == skills@,
++        Some(selected) => valid && selected@.len() == skills@.len(),
+         None => !valid,

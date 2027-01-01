@@ -1,0 +1,7 @@
+--- a/src/lifecycle_request_identity_rules.rs
++++ b/src/lifecycle_request_identity_rules.rs
+@@ -63,3 +63,3 @@
+         Some(id) => lifecycle_identifier(id, 128),
+-        None => true,
++        None => false,
+     }

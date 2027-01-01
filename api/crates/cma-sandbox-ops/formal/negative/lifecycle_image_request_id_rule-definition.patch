@@ -1,0 +1,7 @@
+--- a/src/lifecycle_request_identity_rules_spec.rs
++++ b/src/lifecycle_request_identity_rules_spec.rs
+@@ -20,3 +20,3 @@
+         Some(id) => crate::lifecycle_service_selection_rules::lifecycle_text_id_rule(id, false, result),
+-        None => result,
++        None => true,
+     }

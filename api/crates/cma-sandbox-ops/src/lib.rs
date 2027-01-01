@@ -175,6 +175,7 @@ pub mod lifecycle_profile_refusal_rules;
 pub mod lifecycle_repository_location_rules;
 pub mod lifecycle_repository_source_rules;
 pub mod lifecycle_resource_refusal_rules;
+pub mod lifecycle_request_identity_rules;
 pub mod lifecycle_request_text_rules;
 pub mod lifecycle_service_selection_rules;
 pub mod lifecycle_validation_rules;

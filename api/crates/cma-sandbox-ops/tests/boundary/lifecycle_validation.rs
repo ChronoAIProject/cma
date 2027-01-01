@@ -653,3 +653,53 @@ fn resource_refusals_preserve_quota_and_exact_public_families() {
         Public::InvalidDetail("raw detail".into())
     );
 }
+
+#[test]
+fn skill_roster_keeps_the_original_versions_and_checks_later_entries() {
+    use cma_sandbox_ops::lifecycle_request_identity_rules::{
+        lifecycle_skill_roster, LifecycleSkillRequest,
+    };
+
+    let skills = [
+        LifecycleSkillRequest {
+            id: "same",
+            version: Some("v1"),
+        },
+        LifecycleSkillRequest {
+            id: "another",
+            version: Some(""),
+        },
+        LifecycleSkillRequest {
+            id: "same",
+            version: None,
+        },
+    ];
+    let valid = lifecycle_skill_roster(&skills).expect("three original skills");
+    assert_eq!(valid, &skills);
+    assert_eq!(lifecycle_skill_roster(&[]), Some(&[][..]));
+    assert!(lifecycle_skill_roster(&[
+        skills[0],
+        LifecycleSkillRequest {
+            id: " \u{2003}",
+            version: Some("v2"),
+        }
+    ])
+    .is_none());
+}
+
+#[test]
+fn optional_ids_keep_absence_and_reject_empty_or_invalid_input() {
+    use cma_sandbox_ops::lifecycle_request_identity_rules::{
+        lifecycle_connection_request_id, lifecycle_image_request_id,
+    };
+
+    assert!(lifecycle_image_request_id(None));
+    assert!(lifecycle_image_request_id(Some("release")));
+    assert!(!lifecycle_image_request_id(Some("")));
+    assert!(!lifecycle_image_request_id(Some(&"a".repeat(257))));
+    assert!(lifecycle_connection_request_id(None));
+    assert!(lifecycle_connection_request_id(Some(b"connection-a")));
+    assert!(!lifecycle_connection_request_id(Some(b".")));
+    assert!(!lifecycle_connection_request_id(Some(b"")));
+    assert!(!lifecycle_connection_request_id(Some(&[b'a'; 129])));
+}

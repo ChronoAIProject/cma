@@ -1474,16 +1474,19 @@ pub(crate) mod validation {
     use cma_sandbox_ops::lifecycle_repository_source_rules::{
         lifecycle_checkout_ref, lifecycle_repository_source, RepositorySource,
     };
+    use cma_sandbox_ops::lifecycle_request_identity_rules::{
+        lifecycle_connection_request_id, lifecycle_image_request_id, lifecycle_skill_roster, LifecycleSkillRequest,
+    };
     use cma_sandbox_ops::lifecycle_request_text_rules::{lifecycle_request_message, lifecycle_request_name};
     use cma_sandbox_ops::lifecycle_service_selection_rules::{
-        lifecycle_services, lifecycle_text_id, LifecycleServiceError,
+        lifecycle_services, LifecycleServiceError,
     };
     use cma_sandbox_ops::lifecycle_setup;
     use cma_sandbox_ops::lifecycle_setup_rules::{
         admitted_first_message_purpose, MessagePurpose, SetupBehavior,
     };
     use cma_sandbox_ops::lifecycle_validation_rules::{
-        lifecycle_context, lifecycle_identifier, lifecycle_initial_title, lifecycle_retained_context,
+        lifecycle_context, lifecycle_initial_title, lifecycle_retained_context,
         lifecycle_service_limit, ContextDecision,
         LifecycleTitleMode,
     };
@@ -1609,18 +1612,11 @@ pub(crate) mod validation {
                 "an existing Sandbox or Workspace requires a valid id and inherits its runtime image".into(),
             ));
         }
-        if let Some(image) = &request.image {
-            if !lifecycle_text_id(&image.id, false) {
-                return Err(AgentLifecycleProvisioningError::Invalid(
-                    "image id is invalid".into(),
-                ));
-            }
+        if !lifecycle_image_request_id(request.image.as_ref().map(|image| image.id.as_str())) {
+            return Err(AgentLifecycleProvisioningError::Invalid("image id is invalid".into()));
         }
         if let Some(repository) = &request.repository {
-            if repository
-                .connection_id
-                .as_ref()
-                .is_some_and(|id| !lifecycle_identifier(id.as_bytes(), 128))
+            if !lifecycle_connection_request_id(repository.connection_id.as_deref().map(str::as_bytes))
             {
                 return Err(AgentLifecycleProvisioningError::Invalid(
                     "GitHub connection id is invalid".into(),
@@ -1665,6 +1661,7 @@ pub(crate) mod validation {
         agent_content_for(profile, LifecycleBehavior::PromptRepository)
     }
 
+    // formal: blocked — Build the original profile from the proved modes, ID roster and model. | Layer 1 DTO and Domain profile validator | cma_sandbox_ops::lifecycle_request_identity_rules::lifecycle_skill_roster | lifecycle_validation::skill_roster_keeps_the_original_versions_and_checks_later_entries
     pub(crate) fn agent_content_for(
         profile: &AgentLifecycleProfile,
         behavior: LifecycleBehavior,
@@ -1683,22 +1680,18 @@ pub(crate) mod validation {
                 format!("unsupported permission_mode {other}"),
             ),
         })?;
-        let skills = profile
-            .skills
-            .iter()
-            .map(|skill| {
-                if !lifecycle_text_id(&skill.id, false) {
-                    return Err(AgentLifecycleProvisioningError::Invalid(
-                        "skill id is invalid".into(),
-                    ));
-                }
-                Ok(SkillRef {
-                    source: SkillSource::Ornn,
-                    id: layer2_core::SkillId::new(skill.id.clone()),
-                    version: skill.version.clone(),
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let skills: Vec<_> = profile.skills.iter().map(|skill| LifecycleSkillRequest {
+            id: &skill.id,
+            version: skill.version.as_deref(),
+        }).collect();
+        let skills = lifecycle_skill_roster(&skills).ok_or_else(|| {
+            AgentLifecycleProvisioningError::Invalid("skill id is invalid".into())
+        })?;
+        let skills = skills.iter().map(|skill| SkillRef {
+            source: SkillSource::Ornn,
+            id: layer2_core::SkillId::new(skill.id),
+            version: skill.version.map(str::to_owned),
+        }).collect();
         let value = AgentProfileContent {
             isolated_agent: false,
             model: lifecycle_profile_model(behavior, profile.model.as_deref()).map(str::to_owned),
@@ -1719,6 +1712,7 @@ pub(crate) mod validation {
         services_for(permissions, LifecycleBehavior::PromptRepository)
     }
 
+    // formal: core — Return the proved service roster through the original identifier and API wrappers. | cma_sandbox_ops::lifecycle_service_selection_rules::lifecycle_services
     pub(super) fn services_for(
         permissions: &AgentLifecyclePermissions,
         behavior: LifecycleBehavior,

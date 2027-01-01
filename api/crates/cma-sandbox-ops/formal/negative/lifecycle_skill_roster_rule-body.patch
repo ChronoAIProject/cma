@@ -1,0 +1,7 @@
+--- a/src/lifecycle_request_identity_rules.rs
++++ b/src/lifecycle_request_identity_rules.rs
+@@ -46,3 +46,3 @@
+     }
+-    Some(skills)
++    Some(&[])
+ }
