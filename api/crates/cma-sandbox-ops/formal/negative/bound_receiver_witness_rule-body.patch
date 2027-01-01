@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -57,3 +57,3 @@
+ pub fn bound_receiver_witness(kind: MajorOpKind, phase: OpExecPhase) -> Option<&'static str> {
+-    if matches!(kind, MajorOpKind::PauseSandbox) && matches!(phase, OpExecPhase::Executing) {
++    if matches!(kind, MajorOpKind::PauseSandbox) || matches!(phase, OpExecPhase::Executing) {
+         Some("custody_confirmed")

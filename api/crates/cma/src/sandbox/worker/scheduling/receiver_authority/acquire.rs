@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use cma_operation_runner::fenced_timeout::image_recovery::ImageRecoveryFailure;
 use cma_operation_runner::receiver::{
     advance_receiver_server_time, provider_entry, provider_startup_window_ms,
     provider_startup_window_required, receiver_grant_plan, receiver_rollback_plan,
@@ -12,7 +13,8 @@ use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandbox
 use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
 use cma_sandbox_ops::worker::receiver_acquisition::{reclaim_receiver, settle_displaced_receiver};
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
-    receiver_candidate_parent, receiver_operation_admitted,
+    bound_receiver_witness, receiver_candidate_parent, receiver_operation_admitted,
+    stopped_provider_observation, undispatched_create_witness,
 };
 use cma_sandbox_ops::worker::receiver_placement_observation::observe_displaced_claim;
 
@@ -272,17 +274,15 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
             };
         let stopped = if let Some(until) = provider_until.filter(|_| !unpublished) {
             let current = || placement_accepts(routing, candidate) && Instant::now() < until;
-            match self.effects.prove_stopped_source(claim, &current).await {
-                Ok(proof) => proof.map(|proof| (until, proof)),
-                Err(
-                    PhaseBError::CustodyLost
-                    | PhaseBError::RetryAfter(_)
-                    | PhaseBError::RetryNativeHomeAt { .. },
-                ) => return Ok(None),
-                Err(PhaseBError::RetainedRuntimeUnverified) => {
+            match stopped_provider_observation(
+                self.effects.prove_stopped_source(claim, &current).await,
+            ) {
+                Ok(Some(proof)) => proof.map(|proof| (until, proof)),
+                Ok(None) => return Ok(None),
+                Err(ImageRecoveryFailure::RetainedRuntimeUnverified) => {
                     return Err(SandboxStoreError::RetainedRuntimeUnverified);
                 }
-                Err(PhaseBError::Fatal | PhaseBError::CreateCredentialExpiry) => {
+                Err(ImageRecoveryFailure::ProviderFinalityMissing) => {
                     return Err(SandboxStoreError::Unavailable(
                         "retained provider evidence could not be qualified".into(),
                     ));
@@ -457,14 +457,12 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 }
                 match authority {
                     SandboxOperationAuthority::Receiver(receiver) => {
-                        let witness = (claim.lease.op_kind == MajorOpKind::PauseSandbox
-                            && claim.lease.phase == OpExecPhase::Executing)
-                            .then_some("custody_confirmed");
+                        let witness =
+                            bound_receiver_witness(claim.lease.op_kind, claim.lease.phase);
                         (receiver.valid_until, None, witness, Some(receiver))
                     }
                     SandboxOperationAuthority::UndispatchedCreate { valid_until } => {
-                        let witness = (claim.lease.phase == OpExecPhase::Executing)
-                            .then_some("undispatched_create_confirmed");
+                        let witness = undispatched_create_witness(claim.lease.phase);
                         (valid_until, None, witness, None)
                     }
                 }

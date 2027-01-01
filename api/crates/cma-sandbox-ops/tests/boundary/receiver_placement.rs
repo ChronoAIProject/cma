@@ -589,6 +589,63 @@ fn receiver_acquisition_checks_the_parent_and_durable_operation() {
     ));
 }
 
+#[test]
+fn receiver_provider_qualification_keeps_raw_results_and_witnesses() {
+    use cma_operation_runner::fenced_timeout::{image_recovery::ImageRecoveryFailure, PhaseBError};
+    use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+    use cma_sandbox_ops::worker::receiver_acquisition_rules::{
+        bound_receiver_witness, stopped_provider_observation, undispatched_create_witness,
+    };
+
+    for (observed, expected) in [
+        (Ok(None), Ok(Some(None))),
+        (Ok(Some(37)), Ok(Some(Some(37)))),
+        (Err(PhaseBError::CustodyLost), Ok(None)),
+        (Err(PhaseBError::RetryAfter(2)), Ok(None)),
+        (
+            Err(PhaseBError::RetryNativeHomeAt {
+                ready_at: 9,
+                class: Some("pending"),
+            }),
+            Ok(None),
+        ),
+        (
+            Err(PhaseBError::Fatal),
+            Err(ImageRecoveryFailure::ProviderFinalityMissing),
+        ),
+        (
+            Err(PhaseBError::CreateCredentialExpiry),
+            Err(ImageRecoveryFailure::ProviderFinalityMissing),
+        ),
+        (
+            Err(PhaseBError::RetainedRuntimeUnverified),
+            Err(ImageRecoveryFailure::RetainedRuntimeUnverified),
+        ),
+    ] {
+        assert_eq!(stopped_provider_observation(observed), expected);
+    }
+    assert_eq!(
+        bound_receiver_witness(MajorOpKind::PauseSandbox, OpExecPhase::Executing),
+        Some("custody_confirmed")
+    );
+    assert_eq!(
+        bound_receiver_witness(MajorOpKind::PauseSandbox, OpExecPhase::FencingRollback),
+        None
+    );
+    assert_eq!(
+        bound_receiver_witness(MajorOpKind::ReviveSandbox, OpExecPhase::Executing),
+        None
+    );
+    assert_eq!(
+        undispatched_create_witness(OpExecPhase::Executing),
+        Some("undispatched_create_confirmed")
+    );
+    assert_eq!(
+        undispatched_create_witness(OpExecPhase::FencingRollback),
+        None
+    );
+}
+
 #[tokio::test]
 async fn receiver_reclaim_reads_and_writes_only_the_selected_route() {
     use cma_operation_runner::{fenced_timeout::Confirmed, receiver::WorkerReclaim};

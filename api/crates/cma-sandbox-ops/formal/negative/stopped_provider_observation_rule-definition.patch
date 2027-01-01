@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -20,3 +20,3 @@
+     &&& ((*outcome matches Ok(Some(_))) <==> (*observed is Ok))
+-    &&& (*outcome matches Ok(Some(proof)) ==> *observed == Ok(proof))
++    &&& (*outcome matches Ok(Some(_)) ==> *observed is Ok)
+     &&& (*outcome == Ok(None) <==> (*observed matches Err(PhaseBError::CustodyLost | PhaseBError::RetryAfter(_) | PhaseBError::RetryNativeHomeAt { .. })))

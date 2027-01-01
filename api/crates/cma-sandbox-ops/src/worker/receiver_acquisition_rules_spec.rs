@@ -12,4 +12,25 @@ pub open spec fn reclaimed_receiver_rule<Claim>(confirmation: Confirmed<Claim>, 
     &&& (confirmation matches Confirmed::Applied(written) ==> claim == Some(written))
     &&& (confirmation matches Confirmed::Replayed(written) ==> claim == Some(written))
 }
+
+pub open spec fn stopped_provider_observation_rule<Proof, Delay, Wake>(
+    observed: &Result<Option<Proof>, PhaseBError<Delay, Wake>>,
+    outcome: &Result<Option<Option<Proof>>, ImageRecoveryFailure>,
+) -> bool {
+    &&& ((*outcome matches Ok(Some(_))) <==> (*observed is Ok))
+    &&& (*outcome matches Ok(Some(proof)) ==> *observed == Ok(proof))
+    &&& (*outcome == Ok(None) <==> (*observed matches Err(PhaseBError::CustodyLost | PhaseBError::RetryAfter(_) | PhaseBError::RetryNativeHomeAt { .. })))
+    &&& (*outcome == Err(ImageRecoveryFailure::RetainedRuntimeUnverified) <==> (*observed matches Err(PhaseBError::RetainedRuntimeUnverified)))
+    &&& (*outcome == Err(ImageRecoveryFailure::ProviderFinalityMissing) <==> (*observed matches Err(PhaseBError::Fatal | PhaseBError::CreateCredentialExpiry)))
+}
+
+pub open spec fn bound_receiver_witness_rule(kind: MajorOpKind, phase: OpExecPhase, witness: Option<&str>) -> bool {
+    &&& (witness is Some <==> (kind is PauseSandbox && phase is Executing))
+    &&& (witness is Some ==> witness.unwrap()@ == "custody_confirmed"@)
+}
+
+pub open spec fn undispatched_create_witness_rule(phase: OpExecPhase, witness: Option<&str>) -> bool {
+    &&& (witness is Some <==> phase is Executing)
+    &&& (witness is Some ==> witness.unwrap()@ == "undispatched_create_confirmed"@)
+}
 }

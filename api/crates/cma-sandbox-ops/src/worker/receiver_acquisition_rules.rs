@@ -1,7 +1,10 @@
 //! Qualify the identities presented to a Sandbox operation receiver.
 
-use cma_operation_runner::fenced_timeout::Confirmed;
-use cma_sandbox_domain::lease::MajorOpKind;
+use cma_operation_runner::fenced_timeout::{
+    image_recovery::{classify_image_recovery, ImageRecoveryFailure},
+    Confirmed, PhaseBError,
+};
+use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -34,5 +37,37 @@ pub fn reclaimed_receiver<Claim>(confirmation: Confirmed<Claim>) -> Option<Claim
     match confirmation {
         Confirmed::Applied(claim) | Confirmed::Replayed(claim) => Some(claim),
         Confirmed::StaleFence | Confirmed::Superseded => None,
+    }
+}
+
+// Rule — Successful absence proceeds to provider entry; custody loss and retries stop acquisition.
+#[cfg_attr(verus_keep_ghost, verus_spec(outcome => ensures stopped_provider_observation_rule(&observed, &outcome)))]
+pub fn stopped_provider_observation<Proof, Delay, Wake>(
+    observed: Result<Option<Proof>, PhaseBError<Delay, Wake>>,
+) -> Result<Option<Option<Proof>>, ImageRecoveryFailure> {
+    let carried = match observed {
+        Ok(proof) => Ok(Some(proof)),
+        Err(error) => Err(error),
+    };
+    classify_image_recovery(carried)
+}
+
+// Rule — The bound receiver reports a custody witness only for an executing Pause.
+#[cfg_attr(verus_keep_ghost, verus_spec(witness => ensures bound_receiver_witness_rule(kind, phase, witness)))]
+pub fn bound_receiver_witness(kind: MajorOpKind, phase: OpExecPhase) -> Option<&'static str> {
+    if matches!(kind, MajorOpKind::PauseSandbox) && matches!(phase, OpExecPhase::Executing) {
+        Some("custody_confirmed")
+    } else {
+        None
+    }
+}
+
+// Rule — An undispatched Create reports a witness only while executing.
+#[cfg_attr(verus_keep_ghost, verus_spec(witness => ensures undispatched_create_witness_rule(phase, witness)))]
+pub fn undispatched_create_witness(phase: OpExecPhase) -> Option<&'static str> {
+    if matches!(phase, OpExecPhase::Executing) {
+        Some("undispatched_create_confirmed")
+    } else {
+        None
     }
 }

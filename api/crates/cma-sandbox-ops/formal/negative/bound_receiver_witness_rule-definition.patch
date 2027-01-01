@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn bound_receiver_witness_rule(kind: MajorOpKind, phase: OpExecPhase, witness: Option<&str>) -> bool {
+-    &&& (witness is Some <==> (kind is PauseSandbox && phase is Executing))
++    &&& ((kind is PauseSandbox && phase is Executing) ==> witness is Some)
+     &&& (witness is Some ==> witness.unwrap()@ == "custody_confirmed"@)

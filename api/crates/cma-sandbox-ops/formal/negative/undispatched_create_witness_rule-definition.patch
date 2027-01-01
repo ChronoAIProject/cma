@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn undispatched_create_witness_rule(phase: OpExecPhase, witness: Option<&str>) -> bool {
+-    &&& (witness is Some <==> phase is Executing)
++    &&& (phase is Executing ==> witness is Some)
+     &&& (witness is Some ==> witness.unwrap()@ == "undispatched_create_confirmed"@)

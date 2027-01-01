@@ -1,0 +1,8 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -48,3 +48,4 @@
+     let carried = match observed {
+-        Ok(proof) => Ok(Some(proof)),
++        Ok(None) => Ok(None),
++        Ok(Some(proof)) => Ok(Some(Some(proof))),
+         Err(error) => Err(error),

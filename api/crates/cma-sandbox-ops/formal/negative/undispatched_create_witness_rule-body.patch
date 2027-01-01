@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -67,3 +67,3 @@
+ pub fn undispatched_create_witness(phase: OpExecPhase) -> Option<&'static str> {
+-    if matches!(phase, OpExecPhase::Executing) {
++    if !matches!(phase, OpExecPhase::Executing) {
+         Some("undispatched_create_confirmed")
