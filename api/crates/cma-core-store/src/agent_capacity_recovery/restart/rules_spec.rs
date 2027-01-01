@@ -1,3 +1,5 @@
+use crate::agent_access_requests::owner_authority::authority_prefix_matches;
+
 verus! {
 
 pub open spec fn recovery_retained_step_rule<T>(stored: Option<T>, phase: Option<ResultPhase>, step: RetainedStep<T>) -> bool {
@@ -13,11 +15,7 @@ pub open spec fn recovery_publication_predicate(agent: &str, incarnation: &str, 
     matching <==> {
         &&& stored_agent matches Some(a) && a@ == agent@
         &&& stored_incarnation matches Some(c) && c@ == incarnation@
-        &&& match key {
-            Some(k) => k@.len() >= prefix@.len()
-                && (forall |i: int| 0 <= i < prefix@.len() ==> #[trigger] k@[i] == prefix@[i]),
-            None => false,
-        }
+        &&& key matches Some(k) && authority_prefix_matches(k@, prefix@, true)
     }
 }
 

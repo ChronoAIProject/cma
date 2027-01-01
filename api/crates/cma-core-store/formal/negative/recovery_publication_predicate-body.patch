@@ -1,7 +1,7 @@
 --- a/src/agent_capacity_recovery/restart/rules.rs
 +++ b/src/agent_capacity_recovery/restart/rules.rs
-@@ -44,3 +44,3 @@
+@@ -47,3 +47,3 @@
      };
--    if stored_agent != agent || stored_incarnation != incarnation || key.len() < prefix.len() {
-+    if stored_agent == agent || stored_incarnation != incarnation || key.len() < prefix.len() {
-         return false;
+-    stored_agent == agent && stored_incarnation == incarnation && begins_with(key, prefix)
++    stored_agent != agent && stored_incarnation == incarnation && begins_with(key, prefix)
+ }

@@ -19,7 +19,7 @@ use cma_core_store::{
         publication::{request_digest, result_digest},
         transaction_scope::TransactionScope,
         writer_commit::Recorded,
-        HEADS, PROJECTIONS,
+        HEADS, PROJECTIONS, PUBLICATIONS,
     },
     agent_log_storage::{parse_integrity, scan_telemetry::ScanCaller, INTEGRITY_FIELD},
     sandbox_storage::agent_records::agent_replacement_fields,
@@ -410,8 +410,9 @@ async fn segmented_reuse_preserves_the_independent_inputs_and_stops_on_refusal()
     let original = original.unwrap().unwrap().publication;
     let (refused, commands) = segmented_publication(&baseline, true).await;
     assert_eq!(refused.err().map(refusal), Some("conflict"));
-    assert_eq!(commands.len(), 1);
-    assert_eq!(commands[0].get_str("update").unwrap(), "agents");
+    assert_eq!(commands.len(), 2);
+    assert_eq!(commands[0].get_str("find").unwrap(), PUBLICATIONS);
+    assert_eq!(commands[1].get_str("update").unwrap(), "agents");
 
     let mut other = Change::of(agent_at(1), true);
     other.admission.creation_key.push_str("-different");

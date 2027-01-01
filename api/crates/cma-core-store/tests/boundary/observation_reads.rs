@@ -708,7 +708,7 @@ async fn the_native_owner_reads_before_the_preferred_member() {
         });
         assert_eq!(asked, expected, "{native:?} {preferred:?}");
         match expected {
-            Some(_) => assert!(answer.is_ok()),
+            Some(expected) => assert_eq!(answer.unwrap().authority.token.instance_id, expected),
             None => assert_eq!(answer.err().map(reason).as_deref(), Some("member")),
         }
     }
