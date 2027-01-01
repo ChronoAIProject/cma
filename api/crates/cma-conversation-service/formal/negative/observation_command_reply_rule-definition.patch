@@ -1,0 +1,7 @@
+--- a/src/observation_command_rules_spec.rs
++++ b/src/observation_command_rules_spec.rs
+@@ -23,3 +23,3 @@
+         ObservationCommandReply::Retained(result) => found matches Some(original) && result == original,
+-        ObservationCommandReply::Missing => found is None,
++        ObservationCommandReply::Missing => found is None || found matches Some(Err(_)),
+     }

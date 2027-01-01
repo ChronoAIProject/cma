@@ -1,0 +1,8 @@
+--- a/src/observation_command_rules.rs
++++ b/src/observation_command_rules.rs
+@@ -53,3 +53,4 @@
+     match found {
+-        Some(result) => ObservationCommandReply::Retained(result),
++        Some(Err(_)) => ObservationCommandReply::Missing,
++        Some(Ok(record)) => ObservationCommandReply::Retained(Ok(record)),
+         None => ObservationCommandReply::Missing,

@@ -2,7 +2,10 @@
 //! are immutable receipt/state observations, never cached permission decisions.
 use super::*;
 use crate::observation_batch_rules::observation_batch;
-use crate::observation_command_rules::response_read_id;
+use crate::observation_command_rules::{
+    observation_command_batch, observation_command_reply, response_read_id, ObservationCommandBatch,
+    ObservationCommandReply,
+};
 use layer2_core::ids::AgentResponseId;
 
 pub(super) struct Request {
@@ -10,6 +13,7 @@ pub(super) struct Request {
     pub reply: oneshot::Sender<Result<Arc<ObservedCommand>, AgentReadError>>,
 }
 impl AgentObservationService {
+    // formal: core — Check the whole response ID, then forward the command result through the original deadline. | observation_command_rules::response_read_id
     pub(super) async fn command(
         &self,
         authorization: &AgentEventStreamAuthorization,
@@ -37,11 +41,22 @@ pub(super) async fn run(
     while let Some(first) = receive.recv().await {
         tokio::task::yield_now().await;
         let mut cohort = vec![first];
-        while cohort.len() < MAX_OBSERVATION_COHORT {
-            match receive.try_recv() {
-                Ok(request) => cohort.push(request),
-                Err(_) => break,
-            }
+        while matches!(
+            observation_command_batch::<Request, mpsc::error::TryRecvError>(
+                cohort.len(),
+                MAX_OBSERVATION_COHORT,
+                None,
+            ),
+            ObservationCommandBatch::Poll,
+        ) {
+            let ObservationCommandBatch::Append(request) = observation_command_batch(
+                cohort.len(),
+                MAX_OBSERVATION_COHORT,
+                Some(receive.try_recv()),
+            ) else {
+                break;
+            };
+            cohort.push(request);
         }
         let Some(service) = service.upgrade() else {
             return;
@@ -64,10 +79,10 @@ pub(super) async fn run(
             }
         };
         for request in cohort {
-            let result = records
-                .get(&request.id)
-                .cloned()
-                .unwrap_or_else(|| Err(unavailable()));
+            let result = match observation_command_reply(records.get(&request.id).cloned()) {
+                ObservationCommandReply::Retained(result) => result,
+                ObservationCommandReply::Missing => Err(unavailable()),
+            };
             let _ = request.reply.send(result);
         }
     }

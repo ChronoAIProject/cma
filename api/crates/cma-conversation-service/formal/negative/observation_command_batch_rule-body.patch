@@ -1,0 +1,7 @@
+--- a/src/observation_command_rules.rs
++++ b/src/observation_command_rules.rs
+@@ -29,3 +29,3 @@
+ ) -> ObservationCommandBatch<Request> {
+-    if queued >= limit {
++    if queued > limit {
+         return ObservationCommandBatch::Dispatch;
