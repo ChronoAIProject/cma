@@ -67,7 +67,7 @@ struct World {
     extended: Option<Document>,
     /// The rows of a refresh or a release; `ROUND` stands for the round of this refresh.
     rows: Vec<Document>,
-    moved: Vec<&'static str>,
+    moved: Vec<Document>,
     member: bool,
     commands: Vec<Document>,
 }
@@ -177,7 +177,11 @@ impl World {
                 ("findAndModify", LEASES)
                     if stored.is_some() && !command.contains_key("autocommit") =>
                 {
-                    Some(doc! {"ok": 1, "value": extended.clone()})
+                    let value = extended.clone().map(|mut extended| {
+                        extended.insert("lease_write_time", DateTime::from_millis(1000));
+                        extended
+                    });
+                    Some(doc! {"ok": 1, "value": value})
                 }
                 ("update", LEASES) => {
                     if let Some(claimed) = set_of(command).get("round") {
@@ -185,9 +189,7 @@ impl World {
                     }
                     None
                 }
-                ("find", OWNERS) => {
-                    found(command, moved.iter().map(|id| doc! {"_id": *id}).collect())
-                }
+                ("aggregate", OWNERS) => found(command, moved.clone()),
                 ("find", MEMBERS) => {
                     let rows = if member {
                         vec![doc! {"_id": NEW}]
@@ -583,7 +585,7 @@ async fn a_retained_custody_is_read_in_its_order() {
     };
     ended().route(false).await.refused("member");
     let acquired = ended().route(true).await;
-    acquired.serves(NEW, 4, false);
+    acquired.serves(NEW, 1, false);
     assert!(acquired.acquired());
 }
 
@@ -593,7 +595,7 @@ async fn only_an_acquiring_read_renews() {
     assert!(!renews_first(true, false) && !renews_first(false, true));
     let near = || World {
         stored: Some(until(NEW, 5999)),
-        extended: Some(until(NEW, 9000)),
+        extended: Some(until(NEW, 16_000)),
         ..World::default()
     };
     let renewed = near().route(true).await;
@@ -615,7 +617,7 @@ async fn only_an_acquiring_read_renews() {
         ..near()
     };
     let ended = ended.route(true).await;
-    ended.serves(NEW, 4, false);
+    ended.serves(NEW, 1, false);
     assert!(ended.acquired());
 
     let left = World {
@@ -640,7 +642,7 @@ async fn a_forwarded_read_never_acquires() {
         assert_eq!(route_step(false, seen), RouteStep::Answer, "{seen:?}");
     }
     let first = World::default().route(true).await;
-    first.serves(NEW, 4, false);
+    first.serves(NEW, 1, false);
     assert!(first.acquired());
     let absent = World::default().route(false).await;
     absent.refused("member");
@@ -923,7 +925,10 @@ async fn only_answers_for_the_requested_agents_are_paired() {
         };
         world().refresh(&held).await.refused(expected);
         let released = world().release(&held).await;
-        assert_eq!(released.answer, Err(expected.to_owned()));
+        assert_eq!(
+            released.answer,
+            Err(format!("read observation: {expected}"))
+        );
     }
 }
 
@@ -1047,7 +1052,7 @@ async fn a_refresh_claims_only_due_custody() {
             "find members",
             "update agent_read_observers_v1",
             "aggregate agent_read_observers_v1",
-            "find owners"
+            "aggregate owners"
         ]
     );
     let update = update_of(&sent[1]);
@@ -1089,6 +1094,28 @@ async fn a_refresh_claims_only_due_custody() {
 }
 
 #[tokio::test]
+async fn refresh_never_uses_another_custody_of_the_same_agent() {
+    let asked = tokens(&["agt_1"]);
+    for (name, value) in [
+        ("epoch", Bson::Int64(4)),
+        ("instance_id", Bson::String(OLD.into())),
+        ("created_at", Bson::String(OTHER_TIME.into())),
+    ] {
+        let mut other = row("agt_1", ROUND, 9000);
+        other.insert(name, value);
+        let result = World {
+            rows: vec![other],
+            ..World::default()
+        }
+        .refresh(&asked)
+        .await;
+        assert_eq!(result.answers(), [(0, None)]);
+        assert_eq!(result.answer.unwrap()[0].token, asked[0]);
+        assert!(!result.asked.iter().any(|agents| !agents.is_empty()));
+    }
+}
+
+#[tokio::test]
 async fn a_repeated_custody_is_refused() {
     let repeated = World {
         rows: vec![row("agt_1", ROUND, 9000), row("agt_1", "0", 9000)],
@@ -1108,11 +1135,24 @@ async fn a_repeated_custody_is_refused() {
     damaged.refused("unsupported read custody version");
 }
 
+fn moved_owner(id: &str, member: &str, expires: i64) -> Document {
+    doc! {
+        "_id": id, "instance_id": member, "expires_at": DateTime::from_millis(expires),
+        "observed_at": DateTime::from_millis(1500),
+    }
+}
+
 #[tokio::test]
 async fn a_moved_agent_leaves_its_reader() {
     let world = || World {
         rows: vec![row("agt_1", ROUND, 9000), row("agt_2", ROUND, 9000)],
-        moved: vec!["agt_2"],
+        moved: vec![
+            moved_owner("agt_2", OLD, 1501),
+            moved_owner("agt_1", NEW, 1501),
+            moved_owner("agt_1", OLD, 1500),
+            moved_owner("foreign", OLD, 1501),
+            doc! {"_id": "agt_1", "expires_at": DateTime::from_millis(1501), "observed_at": DateTime::from_millis(1500)},
+        ],
         ..World::default()
     };
     let asked = tokens(&["agt_1", "agt_2"]);
@@ -1134,13 +1174,27 @@ async fn a_moved_agent_leaves_its_reader() {
     for sent in [refreshed.sent, released.sent] {
         let owners = sent
             .iter()
-            .find(|command| command.get_str("find").ok() == Some(OWNERS));
+            .find(|command| command.get_str("aggregate").ok() == Some(OWNERS))
+            .unwrap();
+        let plan = owners.get_array("pipeline").unwrap();
         assert_eq!(
-            owners.unwrap().get_document("filter").unwrap(),
+            plan[0]
+                .as_document()
+                .unwrap()
+                .get_document("$match")
+                .unwrap(),
             &doc! {
                 "_id": {"$in": ["agt_1", "agt_2"]}, "instance_id": {"$ne": NEW},
                 "$expr": {"$gt": ["$expires_at", "$$NOW"]},
             }
+        );
+        assert_eq!(
+            plan[1]
+                .as_document()
+                .unwrap()
+                .get_document("$project")
+                .unwrap(),
+            &doc! {"_id": 1, "instance_id": 1, "expires_at": 1, "observed_at": "$$NOW"}
         );
         // Only the custody of the moved Agent ends.
         let ended = sent.last().unwrap();

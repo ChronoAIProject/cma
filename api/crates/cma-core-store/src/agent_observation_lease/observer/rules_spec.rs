@@ -123,4 +123,21 @@ pub open spec fn reading_budget_rule(read: usize, next: usize, budget: usize, to
     }
 }
 
+pub open spec fn moved_custody_rule(asked: &[String], agent: &str, own: &str, stored: Option<&str>, expires: Option<i64>, now: Option<i64>, moved: bool) -> bool {
+    moved <==> {
+        &&& exists |i: int| 0 <= i < asked@.len() && #[trigger] asked@[i]@ == agent@
+        &&& stored matches Some(member) && member@.len() > 0 && member@ != own@
+        &&& expires matches Some(end)
+        &&& now matches Some(clock) && end > clock
+    }
+}
+
+pub open spec fn observation_refresh_guard_rule(round: i64, guard: Option<RefreshGuard>) -> bool {
+    match guard {
+        None => round <= 0,
+        Some(guard) => round > 0 && guard.round == round
+            && guard.expiry@ == "$expires_at"@ && guard.refresh@ == "$next_refresh_at"@,
+    }
+}
+
 } // verus!

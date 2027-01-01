@@ -107,3 +107,9 @@ pub fn lease_destination(
 pub fn moved_observer(holder: &str, own: &str, moved: bool) -> bool {
     holder == own && moved
 }
+
+// Rule — An extended lease ends at least one renewal period after the server wrote it.
+#[cfg_attr(verus_keep_ghost, verus_spec(live => ensures observation_extension_rule(expires, now, duration, live)))]
+pub fn extension_live(expires: i64, now: i64, duration: i64) -> bool {
+    expires as i128 >= now as i128 + duration as i128
+}

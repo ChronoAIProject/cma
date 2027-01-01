@@ -248,3 +248,39 @@ pub fn bytes_within(read: usize, next: usize, budget: usize) -> Option<usize> {
         None
     }
 }
+
+// Rule — A requested Agent has moved only when a different named member holds live custody at the observed server time.
+#[cfg_attr(verus_keep_ghost, verus_spec(moved => ensures moved_custody_rule(asked, agent, own, stored, expires, now, moved)))]
+pub fn moved_to_peer(
+    asked: &[String],
+    agent: &str,
+    own: &str,
+    stored: Option<&str>,
+    expires: Option<i64>,
+    now: Option<i64>,
+) -> bool {
+    let (Some(member), Some(expires), Some(now)) = (stored, expires, now) else {
+        return false;
+    };
+    !member.is_empty() && member != own && expires > now && listed_at(asked, agent).is_some()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RefreshGuard {
+    pub expiry: &'static str,
+    pub refresh: &'static str,
+    pub round: i64,
+}
+
+// Rule — An observation refresh uses the exact positive acquisition round, the expiry field and the next-refresh field.
+#[cfg_attr(verus_keep_ghost, verus_spec(guard => ensures observation_refresh_guard_rule(round, guard)))]
+pub fn refresh_guard(round: i64) -> Option<RefreshGuard> {
+    if round <= 0 {
+        return None;
+    }
+    Some(RefreshGuard {
+        expiry: "$expires_at",
+        refresh: "$next_refresh_at",
+        round,
+    })
+}

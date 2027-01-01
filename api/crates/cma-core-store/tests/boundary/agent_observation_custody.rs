@@ -160,3 +160,64 @@ async fn an_unreachable_store_extends_nothing() {
     let above = text(custody::extend_retained(&leases, &token(1 << 63)).await);
     assert!(above.starts_with("read observation: ") && !above.contains("127.0.0.1:1"));
 }
+
+#[tokio::test]
+async fn an_extension_keeps_the_exact_live_token() {
+    use super::mongo_peer::Peer;
+    use mongodb::bson::{Bson, Document};
+
+    let token = lease("observer", 17_000).token;
+    let original = doc! {
+        "document_schema_version": 1_i64, "epoch": 3_i64, "_id": "agt-a", "created_at": CREATED,
+        "instance_id": "observer", "expires_at": DateTime::from_millis(17_000),
+        "next_refresh_at": DateTime::from_millis(0), "round": "7",
+    };
+    for change in [
+        None,
+        Some(("_id", Bson::String("agt-b".into()))),
+        Some(("created_at", Bson::String("1970-01-01T00:00:02Z".into()))),
+        Some(("instance_id", Bson::String("other".into()))),
+        Some(("epoch", Bson::Int64(4))),
+        Some(("document_schema_version", Bson::Int64(2))),
+        Some(("expires_at", Bson::DateTime(DateTime::from_millis(15_999)))),
+    ] {
+        let mut result = original.clone();
+        result.insert("lease_write_time", DateTime::from_millis(1000));
+        if let Some((name, value)) = &change {
+            result.insert(*name, value.clone());
+        }
+        let peer = Peer::start(move |command| {
+            command.get_str("findAndModify").ok()?;
+            Some(doc! { "ok": 1, "value": &result })
+        })
+        .await;
+        let leases = peer
+            .client
+            .database("peer_fixture")
+            .collection::<Document>("leases");
+        let extended = custody::extend_retained(&leases, &token).await;
+        if change.is_none() {
+            assert_eq!(extended.unwrap(), Some(original.clone()));
+        } else {
+            assert!(matches!(extended, Err(AgentReadError::Unavailable(_))));
+        }
+        let sent = peer.sent();
+        assert_eq!(sent.len(), 1);
+        let written = &sent[0];
+        assert_eq!(
+            written.get_document("query").unwrap(),
+            &doc! {
+                "_id": "agt-a", "created_at": CREATED, "instance_id": "observer",
+                "epoch": 3_i64, "document_schema_version": 1_i64,
+                "$expr": {"$gt": ["$expires_at", "$$NOW"]},
+            }
+        );
+        assert_eq!(
+            written.get_array("update").unwrap(),
+            &vec![Bson::Document(doc! {
+                "$set": {"expires_at": {"$max": ["$expires_at", {"$add": ["$$NOW", 15_000_i64]}]}},
+            })]
+        );
+        assert!(written.get_bool("new").unwrap());
+    }
+}

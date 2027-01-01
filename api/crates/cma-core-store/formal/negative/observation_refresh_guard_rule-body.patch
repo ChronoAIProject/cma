@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/observer/rules.rs
++++ b/src/agent_observation_lease/observer/rules.rs
+@@ -282,3 +282,3 @@
+         expiry: "$expires_at",
+-        refresh: "$next_refresh_at",
++        refresh: "$expires_at",
+         round,
