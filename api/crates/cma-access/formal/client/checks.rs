@@ -2910,6 +2910,12 @@ pub fn check_single_membership_current() {
     let stale = single_membership_current(unique, || -> (r: bool) ensures !r { false });
     let unread = single_membership_current(duplicate, || -> (r: bool) requires duplicate ensures r { true });
     assert(live && !stale && !unread); // checks single_membership_current_result with check_single_membership_current in authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
+    let once = || -> (r: bool) ensures r { true };
+    assert(cma_access::single_current_answer(once));
+    let loose = || -> (r: bool) ensures r || !r { true };
+    assert(!cma_access::single_current_answer(loose));
+    let unasked = single_membership_current(duplicate, loose);
+    assert(!unasked);
 }
 
 }

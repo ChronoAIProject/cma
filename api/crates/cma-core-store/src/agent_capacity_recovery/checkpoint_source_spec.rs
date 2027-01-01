@@ -17,4 +17,10 @@ pub open spec fn recovery_checkpoint_proved_rule<F: FnOnce() -> bool>(recorded: 
     }
 }
 
+// The comparison with the Agent has one answer.
+#[verifier::prophetic]
+pub open spec fn single_agent_answer<F: FnOnce() -> bool>(matches_agent: F) -> bool {
+    !(matches_agent.ensures((), true) && matches_agent.ensures((), false))
+}
+
 }

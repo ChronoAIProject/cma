@@ -1,6 +1,8 @@
 use cma_core_store::agent_capacity_recovery::checkpoint_source::{
     recovery_checkpoint_proved, recovery_checkpoint_required, recovery_checkpoint_turn_precedes,
 };
+#[cfg(verus_keep_ghost)]
+use cma_core_store::agent_capacity_recovery::checkpoint_source::single_agent_answer;
 use cma_sandbox_domain::status::AgentStatus;
 use vstd::prelude::*;
 
@@ -27,6 +29,12 @@ fn a_checkpoint_needs_its_anchor_its_agent_and_an_earlier_turn() {
     let agent = recovery_checkpoint_proved(true, || -> (r: bool) ensures !r { false }, 8, 9);
     let turn = recovery_checkpoint_proved(true, || -> (r: bool) ensures r { true }, 9, 9);
     assert(all && !anchor && !agent && !turn); // checks recovery_checkpoint_proved_rule with capacity_checkpoint_source_client::a_checkpoint_needs_its_anchor_its_agent_and_an_earlier_turn in recovery_checkpoint_source::a_checkpoint_needs_its_anchor_its_agent_and_an_earlier_turn
+    let own = || -> (r: bool) ensures r { true };
+    assert(single_agent_answer(own));
+    let loose = || -> (r: bool) ensures r || !r { true };
+    assert(!single_agent_answer(loose));
+    let unasked = recovery_checkpoint_proved(false, loose, 8, 9);
+    assert(!unasked);
 }
 
 }

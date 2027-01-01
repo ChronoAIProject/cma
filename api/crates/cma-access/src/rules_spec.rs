@@ -2102,4 +2102,10 @@ pub open spec fn single_membership_current_result<F: FnOnce() -> bool>(single: b
     }
 }
 
+// The comparison with the clocks has one answer.
+#[verifier::prophetic]
+pub open spec fn single_current_answer<F: FnOnce() -> bool>(current: F) -> bool {
+    !(current.ensures((), true) && current.ensures((), false))
+}
+
 }
