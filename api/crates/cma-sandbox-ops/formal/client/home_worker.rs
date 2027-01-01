@@ -267,12 +267,37 @@ pub fn check_cold_home_journal_rule(has_journal: bool, has_home: bool) {
     assert(route is ObserveCapability <==> !has_journal && !has_home);
 }
 
-pub fn check_home_observation_rule(observed: u64, current: u64, activity_current: bool, exact_preimage: bool) {
-    let result = home_observation_matches(observed, current, activity_current, exact_preimage);
-    assert(result ==> current >= observed && activity_current && exact_preimage);
-    let accepted = home_observation_matches(7, 9, true, true);
-    assert(accepted);
-    let refused = home_observation_matches(7, 9, true, false);
-    assert(!refused); // checks home_observation_rule with check_home_observation_rule in home_worker::home_observation_rule
+pub fn check_home_observation_rule(
+    observed: u64, current: u64, earlier: &[u8], later: &[u8],
+) {
+    let record = 73u64;
+    let foreign = 79u64;
+    proof {
+        use cma_types::content_digest::order::{first_difference, lex_less, symbol};
+        if lex_less(earlier@, earlier@) {
+            let i = choose |i: int| first_difference(earlier@, earlier@, i);
+            assert(symbol(earlier@, i) == symbol(earlier@, i));
+            assert(false);
+        }
+    }
+    let accepted = home_observation_matches(7, 9, earlier, earlier, &record, &record,
+        |left: &u64, right: &u64| -> (same: bool) ensures same == (left == right) { *left == *right });
+    let refused = home_observation_matches(7, 9, earlier, earlier, &record, &foreign,
+        |left: &u64, right: &u64| -> (same: bool) ensures same == (left == right) { *left == *right });
+    assert(accepted && !refused); // checks home_observation_rule with check_home_observation_rule in home_worker::home_observation_rule
+    let selected = home_observation_matches(observed, current, earlier, later, &record, &record,
+        |left: &u64, right: &u64| -> (same: bool) ensures same == (left == right) { *left == *right });
+    assert(selected ==> current >= observed);
+}
+
+proof fn home_observation_matches_has_one_answer<Parent>(
+    observed: u64, current: u64, earlier: &[u8], later: &[u8],
+    normalized: &Parent, readback: &Parent, one: bool, other: bool,
+)
+    requires
+        home_observation_rule(observed, current, earlier, later, normalized, readback, one),
+        home_observation_rule(observed, current, earlier, later, normalized, readback, other),
+    ensures one == other,
+{
 }
 }

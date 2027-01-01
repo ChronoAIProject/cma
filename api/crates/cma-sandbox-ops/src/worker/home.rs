@@ -1,7 +1,10 @@
 //! Qualify a provider Home observation against its durable preimage.
 use std::{cmp::Ordering, future::Future};
 
+use cma_types::content_digest::order::compare;
 use layer2_core::sandbox::{Sandbox, SandboxHome};
+
+use crate::sandbox::reconciliation_checkpoint::prove_less_order;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -17,18 +20,19 @@ pub fn retain_home_observation(
     mut current: Sandbox,
 ) -> Option<Sandbox> {
     let observed_revision = observed.revision;
-    let activity_current = current.last_activity_at >= observed.last_activity_at;
     let home = std::mem::replace(&mut observed.lifecycle.home, previous);
     observed.revision = current.revision;
     observed.updated_at.clone_from(&current.updated_at);
-    observed
-        .last_activity_at
-        .clone_from(&current.last_activity_at);
+    let observed_activity =
+        std::mem::replace(&mut observed.last_activity_at, current.last_activity_at.clone());
     if !home_observation_matches(
         observed_revision,
         current.revision,
-        activity_current,
-        observed == current,
+        observed_activity.as_bytes(),
+        current.last_activity_at.as_bytes(),
+        &observed,
+        &current,
+        PartialEq::eq,
     ) {
         return None;
     }
@@ -37,14 +41,30 @@ pub fn retain_home_observation(
 }
 
 // Rule — A provider Home observation survives a nondecreasing activity revision only when its remaining preimage is unchanged.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures home_observation_rule(observed_revision, current_revision, activity_current, exact_preimage, result)))]
-pub fn home_observation_matches(
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    result =>
+    requires current_revision >= observed_revision && !lex_less(current_activity@, observed_activity@)
+        ==> cold_home_equality_answers_once(equal, normalized, readback),
+    ensures home_observation_rule(observed_revision, current_revision, observed_activity, current_activity, normalized, readback, result),
+))]
+pub fn home_observation_matches<'a, Parent, Equal>(
     observed_revision: u64,
     current_revision: u64,
-    activity_current: bool,
-    exact_preimage: bool,
-) -> bool {
-    current_revision >= observed_revision && activity_current && exact_preimage
+    observed_activity: &[u8],
+    current_activity: &[u8],
+    normalized: &'a Parent,
+    readback: &'a Parent,
+    equal: Equal,
+) -> bool
+where
+    Equal: FnOnce(&'a Parent, &'a Parent) -> bool,
+{
+    if current_revision < observed_revision {
+        return false;
+    }
+    let order = compare(current_activity, observed_activity);
+    prove_less_order!(current_activity, observed_activity, order);
+    !matches!(order, Ordering::Less) && equal(normalized, readback)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

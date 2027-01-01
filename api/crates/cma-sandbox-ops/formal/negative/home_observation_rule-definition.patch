@@ -1,5 +1,7 @@
 --- a/src/worker/home_spec.rs
 +++ b/src/worker/home_spec.rs
-@@ -3,1 +3,1 @@
--    !result == (current_revision < observed_revision || !activity_current || !exact_preimage)
-+    (!result == (current_revision < observed_revision || !activity_current || !exact_preimage)) || (result && current_revision >= observed_revision && activity_current)
+@@ -10,3 +10,3 @@
+         && !lex_less(current_activity@, observed_activity@)
+-        && normalized == readback
++        && (normalized == readback || result)
+ }

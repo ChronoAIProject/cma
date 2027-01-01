@@ -1,5 +1,7 @@
 --- a/src/worker/home.rs
 +++ b/src/worker/home.rs
-@@ -45,1 +45,1 @@
--    current_revision >= observed_revision && activity_current && exact_preimage
-+    current_revision >= observed_revision && activity_current
+@@ -66,3 +66,3 @@
+     prove_less_order!(current_activity, observed_activity, order);
+-    !matches!(order, Ordering::Less) && equal(normalized, readback)
++    !matches!(order, Ordering::Less)
+ }

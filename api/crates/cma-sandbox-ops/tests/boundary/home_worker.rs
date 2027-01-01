@@ -30,6 +30,14 @@ fn home_observation_rule() {
         ),
         Some(expected)
     );
+    let mut older_activity = concurrent.clone();
+    older_activity.last_activity_at = "2026-09-04T00:00:00Z".into();
+    assert!(retain_home_observation(
+        observed.clone(),
+        before.lifecycle.home.clone(),
+        older_activity
+    )
+    .is_none());
     concurrent.owner = layer2_core::SubjectId("other-owner".into());
     assert!(retain_home_observation(observed, before.lifecycle.home.clone(), concurrent).is_none());
 }

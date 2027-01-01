@@ -1,6 +1,14 @@
+use cma_types::content_digest::order::lex_less;
+
 verus! {
-pub open spec fn home_observation_rule(observed_revision: u64, current_revision: u64, activity_current: bool, exact_preimage: bool, result: bool) -> bool {
-    !result == (current_revision < observed_revision || !activity_current || !exact_preimage)
+pub open spec fn home_observation_rule<Parent>(
+    observed_revision: u64, current_revision: u64,
+    observed_activity: &[u8], current_activity: &[u8],
+    normalized: &Parent, readback: &Parent, result: bool,
+) -> bool {
+    result <==> current_revision >= observed_revision
+        && !lex_less(current_activity@, observed_activity@)
+        && normalized == readback
 }
 
 pub open spec fn cold_home_journal_rule(
