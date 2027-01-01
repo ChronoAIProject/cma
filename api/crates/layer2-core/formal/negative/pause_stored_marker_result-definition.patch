@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_marker_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_marker_spec.rs
+@@ -18,2 +18,4 @@
+     pause_marker_result(fields.7, fields.5, fields.6, now_ms, stored, requested, result)
++        || (now_ms < fields.5 && fields.7 is Executing && requested is Some
++            && requested->Some_0 is Deadline && now_ms >= fields.6 && result is Superseded)
+ }

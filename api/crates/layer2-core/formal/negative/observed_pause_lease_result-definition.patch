@@ -1,0 +1,9 @@
+--- a/src/sandbox/store/memory/transactions/pause_authority_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_authority_spec.rs
+@@ -38,5 +38,5 @@
+                 && receiver_quiescence_frame(admitted.target) == receiver_quiescence_frame(stored_target)
+             {
+-                result == Some(stored)
++                result == Some(stored) || result is None
+             } else {
+                 result is None

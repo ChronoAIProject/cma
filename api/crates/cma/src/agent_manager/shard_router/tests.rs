@@ -33,9 +33,13 @@ fn sample(
 
 impl DispatchRouting {
     pub(crate) fn fixture() -> Self {
+        Self::fixture_for("fixture-member")
+    }
+
+    pub(crate) fn fixture_for(member_id: &str) -> Self {
         let now = Instant::now();
         let duration = Duration::from_secs(3_600);
-        let mut local = member("fixture-member");
+        let mut local = member(member_id);
         local.expires_at_ms = duration.as_millis() as i64;
         let (router, dispatch) = Self::standalone(local.instance_id.clone());
         router
