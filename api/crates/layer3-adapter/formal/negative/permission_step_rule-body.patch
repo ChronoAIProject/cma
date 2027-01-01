@@ -1,0 +1,9 @@
+--- a/src/prompt_permission.rs
++++ b/src/prompt_permission.rs
+@@ -57,5 +57,5 @@
+         Some(false) => PermissionStep::Settled,
+         Some(true) => PermissionStep::Confirm,
+-        None => PermissionStep::Unknown,
++        None => PermissionStep::Settled,
+     }
+ }

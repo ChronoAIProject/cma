@@ -8,23 +8,23 @@ use cma_kit_mongo::signed;
 
 pub mod rules;
 use rules::{
-    initial_claim_history_matches, initial_claim_lease_matches, initial_claim_work_is_empty,
-    InitialLease, InitialWork,
+    initial_claim_history_matches, initial_claim_qualifies, initial_claim_unused, InitialLease,
+    InitialWork,
 };
 
 const FIELD: &str = "initial_add_worktree_claim_revision";
 
-// formal: core — Stamp the original Agent revision only when the current and retained claim evidence both qualify. | initial_worktree_claim::rules::initial_claim_history_matches
+// formal: core — Stamp the original Agent revision only when the current and retained claim evidence both qualify. | initial_worktree_claim::rules::initial_claim_qualifies
 pub fn fields(
     claimed: &Agent,
     previous: Option<&Document>,
     mut fields: Document,
 ) -> Result<Document, SandboxStoreError> {
-    let qualifies = match previous {
-        Some(row) => unused_initial_claim(claimed) && retained_initial_claim(row),
-        None => false,
-    };
-    if qualifies {
+    if initial_claim_qualifies(
+        previous,
+        || unused_initial_claim(claimed),
+        retained_initial_claim,
+    ) {
         fields.insert(
             FIELD,
             signed(claimed.revision, "initial AddWorktree claim revision")
@@ -50,7 +50,7 @@ fn retained_initial_claim(row: &Document) -> bool {
     )
 }
 
-// formal: core — Project the Agent and lease observations into the initial claim and empty work rules. | initial_worktree_claim::rules::initial_claim_lease_matches
+// formal: core — Project the Agent and lease observations into the initial claim and empty work rules. | initial_worktree_claim::rules::initial_claim_unused
 fn unused_initial_claim(agent: &Agent) -> bool {
     // Old readers ignore the top-level proof. A revision change, including a
     // committed AddWorktree intent, invalidates it without a second write.
@@ -60,8 +60,11 @@ fn unused_initial_claim(agent: &Agent) -> bool {
         fence: lease.op_fence,
         origin: lease.originating_fence(),
     });
-    initial_claim_lease_matches(agent.status, lease, agent.operation_fence())
-        && initial_claim_work_is_empty(InitialWork {
+    initial_claim_unused(
+        agent.status,
+        lease,
+        agent.operation_fence(),
+        InitialWork {
             attempts: agent.work.attempts,
             cleanup_not_before: agent.work.cleanup_not_before.is_some(),
             cleanup_debt: agent.work.cleanup_debt.len(),
@@ -81,5 +84,6 @@ fn unused_initial_claim(agent: &Agent) -> bool {
             active_turn: agent.conversation.active_turn.is_some(),
             turn_timeout: agent.conversation.turn_timeout.is_some(),
             queued_messages: agent.conversation.queued_messages.len(),
-        })
+        },
+    )
 }

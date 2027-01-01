@@ -1,6 +1,7 @@
 use cma_core_store::restart_ready_custody::{
     restart_ready_parent_guards, retained_runtime_binding_matches, retained_runtime_home_matches,
-    RestartParentRevisions, RestartParents, RestartReadyGuards, RetainedRuntime,
+    retained_runtime_matches, RestartParentRevisions, RestartParents, RestartReadyGuards,
+    RetainedRuntime,
 };
 
 #[test]
@@ -137,4 +138,26 @@ fn retained_runtime_requires_a_versioned_binding_and_the_original_home() {
     assert!(!retained_runtime_home_matches("home-a", Some("home-b")));
     assert!(!retained_runtime_home_matches("home-a", None));
     assert!(retained_runtime_home_matches("", Some("")));
+}
+
+#[test]
+fn a_retained_runtime_needs_its_binding_and_then_its_home() {
+    let retained = RetainedRuntime {
+        sandbox: "sandbox-a",
+        generation: 11,
+        boot: "boot-a",
+    };
+    let matches = |generation, home| {
+        retained_runtime_matches(retained, "sandbox-a", generation, Some("boot-a"), || home)
+    };
+    assert!(matches(Some(11), true));
+    assert!(!matches(Some(11), false));
+    assert!(!matches(Some(12), true));
+    assert!(!retained_runtime_matches(
+        retained,
+        "sandbox-b",
+        Some(11),
+        Some("boot-a"),
+        || panic!("the Home is read only after the binding"),
+    ));
 }

@@ -1,0 +1,9 @@
+--- a/src/sandbox/prompt_start_rules_spec.rs
++++ b/src/sandbox/prompt_start_rules_spec.rs
+@@ -11,5 +11,5 @@
+ 
+ pub open spec fn unbegun_prompt_rule(claimed: bool, result: UnbegunPrompt) -> bool {
+-    (result is StaysQueued) == claimed
++    (result is StaysQueued) == !claimed
+ }
+ 

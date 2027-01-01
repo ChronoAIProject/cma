@@ -1,0 +1,7 @@
+--- a/src/retained_log_validation.rs
++++ b/src/retained_log_validation.rs
+@@ -73,3 +73,3 @@
+     let (appended, admitted) = parse(receipt.request.appended_at, admitted_at);
+-    receipt_valid(receipt, appended, admitted)
++    receipt_valid(receipt, appended, appended)
+ }

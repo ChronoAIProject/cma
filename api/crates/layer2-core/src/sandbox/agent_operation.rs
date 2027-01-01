@@ -3,24 +3,15 @@ use sha2::{Digest, Sha256};
 
 use crate::seconds_from_rfc3339;
 
+use super::store::open_send_rules::{send_end, RuntimeProof, SendEnd};
 use super::SandboxModelError;
 
 const MAX_APPROVAL_ID_BYTES: usize = 512;
 const MAX_OPERATION_FAILURE_CODE_BYTES: usize = 128;
 const MAX_OPERATION_FAILURE_DETAIL_BYTES: usize = 4 * 1024;
 
+pub use super::store::open_send_rules::AgentOperationDelivery;
 pub use cma_conversation_types::sandbox::{AgentApprovalDecision, AgentOperationKind};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentOperationDelivery {
-    DispatchFenced,
-    WriteConfirmed,
-    ExecutionObserved,
-    PreWriteFailed,
-    RecoveryRequired,
-    RuntimeLost,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -309,6 +300,23 @@ impl AgentOperationRecord {
         failure: AgentOperationFailure,
     ) -> Result<(), SandboxModelError> {
         self.require_fenced()?;
+        self.state = AgentOperationDelivery::PreWriteFailed;
+        self.failed_at = Some(failure.occurred_at.clone());
+        self.failure = Some(failure);
+        self.validate()
+    }
+
+    /// Close a send that its original runtime proved it never admitted. Only a
+    /// settlement that holds this proof may call it. An elapsed time or a
+    /// missing answer is no proof.
+    // formal: core — Record the end that the proved rule gives this send. | sandbox::store::open_send_rules::send_end
+    pub(crate) fn mark_never_received(
+        &mut self,
+        failure: AgentOperationFailure,
+    ) -> Result<(), SandboxModelError> {
+        if send_end(self.state.send_state(), RuntimeProof::NeverReceived) != SendEnd::NotReceived {
+            return Err(SandboxModelError::invalid_value("agent.operation.state"));
+        }
         self.state = AgentOperationDelivery::PreWriteFailed;
         self.failed_at = Some(failure.occurred_at.clone());
         self.failure = Some(failure);

@@ -125,4 +125,17 @@ fn check_tombstone_settlement(id: &str, key: &str, attempts: i64, retry: Option<
     let settlement = tombstone_settlement(id, key, attempts, retry, now);
     assert(settlement.id.0@ == "_id"@ && settlement.id.1@ == id@ && settlement.object_key.0@ == "object_key"@ && settlement.object_key.1@ == key@ && settlement.attempts.0@ == "attempts"@ && settlement.attempts.1 == attempts && settlement.retry.0@ == "next_attempt_at"@ && settlement.retry.1 == retry && settlement.fence.0@ == "deletion_fenced_at"@ && settlement.fence.1 == now && settlement.cleared@ == "next_attempt_at"@); // checks tombstone_settlement_rule with check_tombstone_settlement in checkpoint_tombstone::cleanup_page_and_settlement_name_only_the_due_observed_row
 }
+
+fn check_checkpoint_tombstone_accepted(id: &str, key: &[u8], base: &'static str, foreign: &'static str)
+    requires base@ == id@ + ".cma"@, foreign@ != id@ + ".cma"@,
+{
+    let named = checkpoint_tombstone_id_valid(id.as_bytes());
+    let offset = checkpoint_tombstone_object_name_offset(key);
+    let own = checkpoint_tombstone_accepted(1, id, key, |offset: usize| -> (r: Option<&'static str>) ensures r == Some(base) { Some(base) }, 0, Some(1), None);
+    let schema = checkpoint_tombstone_accepted(2, id, key, |offset: usize| -> (r: Option<&'static str>) ensures r == Some(base) { Some(base) }, 0, Some(1), None);
+    let other = checkpoint_tombstone_accepted(1, id, key, |offset: usize| -> (r: Option<&'static str>) ensures r == Some(foreign) { Some(foreign) }, 0, Some(1), None);
+    let unnamed = checkpoint_tombstone_accepted(1, id, key, |offset: usize| -> (r: Option<&'static str>) ensures r is None { None }, 0, Some(1), None);
+    let twice = checkpoint_tombstone_accepted(1, id, key, |offset: usize| -> (r: Option<&'static str>) ensures r == Some(base) { Some(base) }, 0, Some(1), Some(1));
+    assert(own == (named && offset is Some) && !schema && !other && !unnamed && !twice); // checks checkpoint_tombstone_accepted_rule with checkpoint_tombstone_client::check_checkpoint_tombstone_accepted in checkpoint_tombstone::a_stored_tombstone_needs_its_schema_its_own_key_and_one_schedule
+}
 }

@@ -62,4 +62,25 @@ pub open spec fn turn_timeout_receipt_write_rule(command: &str, revision: i64, p
         && plan.receipt_field@ == "turn_policy_publication"@ && !plan.exists
 }
 
+#[verifier::prophetic]
+pub open spec fn turn_timeout_command_current_rule<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
+    stored: &'a T, expected: &'a T, equal: F, receipt: bool, history_seal: bool, result: bool,
+) -> bool {
+    exists |same: bool| #[trigger] equal.ensures((stored, expected), same)
+        && result == (same && turn_timeout_command_open_rule(receipt, history_seal, true))
+}
+
+#[verifier::prophetic]
+pub open spec fn turn_timeout_receipt_confirmed_rule<
+    S: FnOnce() -> Option<cma_conversation_types::sandbox::agent_io::AgentResponseStatus>,
+>(receipt: bool, status: S, result: bool) -> bool {
+    if receipt {
+        exists |found: Option<cma_conversation_types::sandbox::agent_io::AgentResponseStatus>|
+            #[trigger] status.ensures((), found)
+                && result == (found matches Some(value) && value is Failed)
+    } else {
+        !result
+    }
+}
+
 } // verus!

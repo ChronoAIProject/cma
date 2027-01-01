@@ -164,4 +164,49 @@ pub open spec fn startup_retained_bson_result<'a, T, F: Fn(&'a T, &'a T) -> bool
     }
 }
 
+pub open spec fn startup_skill_archives_result(
+    selected: Seq<StartupSkillArchive<'_>>, runtime: Seq<StartupSkillArchive<'_>>, result: bool,
+) -> bool {
+    result <==> (selected.len() == runtime.len()
+        && forall |i: int| 0 <= i < selected.len() ==> startup_skill_archive_result(#[trigger] selected[i], runtime[i], true))
+}
+
+#[verifier::prophetic]
+pub open spec fn startup_skill_pin_result<'a, T, E, F, S, A>(
+    supplied: Option<&'a [T]>, retained: Option<&'a [T]>, material: &'a [T], equal: F,
+    selection: S, archives: A, result: bool,
+) -> bool
+where F: Fn(&'a [T], &'a [T]) -> bool, S: FnOnce() -> Result<(), E>, A: FnOnce() -> bool
+{
+    exists |agrees: bool| #[trigger] startup_skill_agreement_result(supplied, retained, material, equal, agrees)
+        && if agrees {
+            exists |checked: Result<(), E>| #[trigger] selection.ensures((), checked)
+                && if checked is Ok { archives.ensures((), result) } else { !result }
+        } else {
+            !result
+        }
+}
+
+#[verifier::prophetic]
+pub open spec fn startup_pin_replay_result<V, E, R, S, T, C>(
+    provenance: bool, skills: S, target: T, selection: C, result: Result<bool, E>,
+) -> bool
+where S: FnOnce() -> Result<bool, E>, T: FnOnce() -> bool, C: FnOnce() -> Result<V, R>
+{
+    if !provenance {
+        result == Ok::<bool, E>(false)
+    } else {
+        exists |pinned: Result<bool, E>| #[trigger] skills.ensures((), pinned) && match pinned {
+            Err(error) => result == Err::<bool, E>(error),
+            Ok(false) => result == Ok::<bool, E>(false),
+            Ok(true) => exists |aimed: bool| #[trigger] target.ensures((), aimed) && if aimed {
+                exists |chosen: Result<V, R>| #[trigger] selection.ensures((), chosen)
+                    && result == Ok::<bool, E>(chosen is Ok)
+            } else {
+                result == Ok::<bool, E>(false)
+            },
+        }
+    }
+}
+
 }

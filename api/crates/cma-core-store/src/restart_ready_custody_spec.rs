@@ -26,4 +26,15 @@ pub open spec fn retained_runtime_home_result(expected: &str, observed: Option<&
     qualified == (observed matches Some(home) && home@ == expected@)
 }
 
+#[verifier::prophetic]
+pub open spec fn retained_runtime_result<H: FnOnce() -> bool>(
+    retained: RetainedRuntime, sandbox: &str, generation: Option<u64>, boot: Option<&str>, home: H, qualified: bool,
+) -> bool {
+    if retained_runtime_binding_result(retained, sandbox, generation, boot, true) {
+        home.ensures((), qualified)
+    } else {
+        !qualified
+    }
+}
+
 }

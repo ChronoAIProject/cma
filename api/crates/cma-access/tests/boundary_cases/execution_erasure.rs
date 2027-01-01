@@ -4,10 +4,10 @@ use cma_access::{
         attribution_document, erasure_barrier_matches, erasure_barrier_updated, erasure_effect,
         erasure_effects_complete, erasure_effects_deleted, erasure_family_count_matches,
         erasure_family_scan, erasure_ids_deleted, erasure_member_generation,
-        erasure_operation_has_origin, erasure_operation_observed, matches_erasure_actor,
-        member_erasure, owns_erasure_sandbox, same_erasure_scope, ErasureEffect,
-        ErasureEffectIdentity, ErasureMemberGeneration, ErasureMemberIdentity, MemberErasure,
-        RetainedErasureKeys,
+        erasure_member_removable, erasure_operation_has_origin, erasure_operation_observed,
+        erasure_operation_removable, matches_erasure_actor, member_erasure, owns_erasure_sandbox,
+        same_erasure_scope, ErasureEffect, ErasureEffectIdentity, ErasureMemberGeneration,
+        ErasureMemberIdentity, MemberErasure, RetainedErasureKeys,
     },
     revocations::ExecutionError,
 };
@@ -821,4 +821,102 @@ fn erasure_barrier_requires_completion_and_the_exact_request_and_epoch() {
             true
         ));
     }
+}
+
+#[test]
+fn every_attribution_field_must_be_supported() {
+    use cma_access::execution_erasure::erasure_key_fields_supported;
+
+    let long = "a".repeat(129);
+    let field = ("actor_subject", Some("actor"));
+    assert!(erasure_key_fields_supported(&[]));
+    assert!(erasure_key_fields_supported(&[field; 4]));
+    assert!(!erasure_key_fields_supported(&[field; 5]));
+    for refused in [
+        ("actor_subject", None),
+        ("actor_subject", Some(long.as_str())),
+        ("long_fieldname", Some("actor")),
+    ] {
+        assert!(!erasure_key_fields_supported(&[refused, field]));
+        assert!(!erasure_key_fields_supported(&[field, field, refused]));
+    }
+}
+
+#[test]
+fn a_scanned_row_needs_its_scope_and_its_operation() {
+    let family = RetainedErasureKeys {
+        sandbox_id: "sbx_a",
+        owner_subject: Some("owner_a"),
+        actor_subject: Some("actor_a"),
+        share_id: Some("grant_a"),
+    };
+    let opposite = RetainedErasureKeys {
+        sandbox_id: "sbx_b",
+        ..family
+    };
+    let operations = ["closed".to_owned()];
+    assert!(erasure_member_removable(
+        &family,
+        &family,
+        Some("closed"),
+        &operations
+    ));
+    assert!(erasure_member_removable(
+        &family,
+        &family,
+        None,
+        &operations
+    ));
+    // The matching operation does not replace the scope, and the scope does not replace the operation.
+    assert!(!erasure_member_removable(
+        &opposite,
+        &family,
+        Some("closed"),
+        &operations
+    ));
+    assert!(!erasure_member_removable(
+        &family,
+        &family,
+        Some("missing"),
+        &operations
+    ));
+    assert!(!erasure_member_removable(
+        &family,
+        &family,
+        Some("closed"),
+        &[]
+    ));
+
+    let control = GrantFamilyKey {
+        origin: Digest::new(&"a".repeat(64)).unwrap(),
+        share_id: OpaqueId::new("share_a").unwrap(),
+        generation: Generation::new(3).unwrap(),
+    };
+    let operation = |origin: &str| RevocationKeyV1 {
+        family: GrantFamilyKey {
+            origin: Digest::new(&origin.repeat(64)).unwrap(),
+            ..control.clone()
+        },
+        operation_id: Digest::new(&"c".repeat(64)).unwrap(),
+        watermark: Generation::new(7).unwrap(),
+    };
+    let own = operation("a");
+    assert_eq!(
+        erasure_operation_removable(&own, &control, || Ok::<_, u8>(true)),
+        Ok(true)
+    );
+    assert_eq!(
+        erasure_operation_removable(&own, &control, || Ok::<_, u8>(false)),
+        Ok(false)
+    );
+    assert_eq!(
+        erasure_operation_removable(&own, &control, || Err(3_u8)),
+        Err(3)
+    );
+    assert_eq!(
+        erasure_operation_removable(&operation("b"), &control, || -> Result<bool, u8> {
+            panic!("the scope is read only behind the origin")
+        }),
+        Ok(false)
+    );
 }

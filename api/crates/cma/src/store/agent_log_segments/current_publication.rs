@@ -2,11 +2,11 @@
 //! An audit-only head revision may reuse an otherwise identical full-Agent witness.
 use cma_core_store::{
     agent_log_reader_rules::{
-        bounded_read_bytes, publication_position_matches, publication_witness_count,
-        publication_witness_eligible, publication_witness_is_older, PublicationPosition,
-        PublicationResultPosition,
+        bounded_read_bytes, publication_witness_count, publication_witness_is_older,
+        PublicationPosition, PublicationResultPosition,
     },
     agent_log_storage::current_publication_rows,
+    current_publication_binding::current_publication_binding,
 };
 use layer2_core::sandbox::{store::SandboxStoreError, Agent};
 use mongodb::bson;
@@ -53,6 +53,7 @@ impl CurrentPublication {
 
 /// Read-only and bounded by the certified active segment plus two small receipt
 /// rows. No scan over lifetime publications and no missing-evidence fallback.
+// formal: open — publication_witness_count and bounded_read_bytes prove the two read limits. Joining them for one row is not yet a checked rule.
 pub(in crate::store) async fn capture(
     store: &MongoSandboxStore,
     current: &Agent,
@@ -113,6 +114,7 @@ pub(in crate::store) async fn capture(
     })
 }
 
+// formal: blocked — Bind the full witness to the certified Head and live Agent. | cross-crate call | cma-core-store proves current_publication_binding. BSON and SHA-256 supply the live incarnation and digest. | store::agent_log_segments::current_publication::tests::current_publication_refuses_receipt_and_head_mismatch
 fn require_binding(
     current: &Agent,
     head: &Head,
@@ -120,11 +122,8 @@ fn require_binding(
 ) -> Result<(), SandboxStoreError> {
     receipt.validate()?;
     head.validate()?;
-    if !publication_witness_eligible(
+    if !current_publication_binding(
         receipt.format_version,
-        &receipt.agent_id,
-        current.id.as_str(),
-    ) || !publication_position_matches(
         &PublicationPosition {
             agent: &receipt.agent_id,
             incarnation: &receipt.incarnation,
@@ -144,13 +143,16 @@ fn require_binding(
             last_seq: u64::try_from(receipt.last_seq).ok(),
         },
         (
-            &super::incarnation(current),
+            current.id.as_str(),
             current.revision,
             current.conversation.last_seq,
         ),
-    ) || receipt.previous_seal != head.previous_seal
-        || receipt.agent_digest.as_ref() != Some(&publication::agent_digest(current)?)
-    {
+        || super::incarnation(current),
+        || receipt.previous_seal == head.previous_seal,
+        || -> Result<bool, SandboxStoreError> {
+            Ok(receipt.agent_digest.as_ref() == Some(&publication::agent_digest(current)?))
+        },
+    )? {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(())

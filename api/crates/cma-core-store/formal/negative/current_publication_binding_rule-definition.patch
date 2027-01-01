@@ -1,0 +1,7 @@
+--- a/src/current_publication_binding_spec.rs
++++ b/src/current_publication_binding_spec.rs
+@@ -31,3 +31,3 @@
+     if !publication_witness_owner(format, receipt.agent, agent.0, true) {
+-        result == Ok(false)
++        true
+     } else {

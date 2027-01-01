@@ -40,7 +40,7 @@ pub enum Reason {
 
 impl Reason {
     // Rule — Every reason is stored under its own code.
-    #[cfg_attr(verus_keep_ghost, verus_spec(code => ensures reconciliation_code_result(self, code)))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reconciliation_code_result(self, result)))]
     pub const fn code(self) -> &'static str {
         match self {
             Self::MalformedEnvelope => "malformed_envelope",

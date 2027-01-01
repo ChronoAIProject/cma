@@ -192,7 +192,7 @@ pub(super) fn encode(
     })
 }
 
-// formal: core — Decode the retained Restart record with the original schema and derive its operation ID only after outcome decode. | cma_core_store::restart_acceptance_receipt::decode
+// formal: blocked — Decode the retained Restart record with the original schema and derive its operation ID only after outcome decode. | cross-crate state update | The core store decodes and compares the record. The operation ID is the function of this file. | store::agent_control_transaction::restart_receipt::tests::historical_acceptance_replays_the_original_outcome_metadata
 pub(super) fn decode(
     claim: &OperationClaim,
     row: &Document,

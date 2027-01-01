@@ -37,4 +37,24 @@ verus! {
         let missing_journal = initial_claim_history_matches(Some(1), true, None, Some(0));
         assert(exact && !missing_null && !missing_journal); // checks initial_claim_history_rule as initial-worktree-claim-history with initial_worktree_claim_client::prior_evidence_requires_explicit_fields in initial_worktree_claim::initial_claim_requires_pristine_authority
     }
+
+    pub fn unused_claim_needs_its_lease_and_empty_work(work: InitialWork) {
+        let lease = InitialLease { kind: MajorOpKind::StartAgent, phase: OpExecPhase::Executing, fence: 1, origin: 1 };
+        let empty = initial_claim_work_is_empty(work);
+        let unused = initial_claim_unused(AgentStatus::Starting, Some(lease), 1, work);
+        let missing = initial_claim_unused(AgentStatus::Starting, None, 1, work);
+        assert(unused == empty && !missing); // checks initial_claim_unused_rule with initial_worktree_claim_client::unused_claim_needs_its_lease_and_empty_work in initial_worktree_claim::initial_claim_needs_its_lease_its_empty_work_and_the_stored_row
+    }
+
+    fn confirmed(row: u8) -> (answer: bool)
+        ensures answer == (row == 1)
+    { row == 1 }
+
+    pub fn a_revision_needs_both_claims() {
+        let both = initial_claim_qualifies(Some(1u8), || -> (r: bool) ensures r { true }, confirmed);
+        let stored = initial_claim_qualifies(Some(2u8), || -> (r: bool) ensures r { true }, confirmed);
+        let used = initial_claim_qualifies(Some(1u8), || -> (r: bool) ensures !r { false }, confirmed);
+        let absent = initial_claim_qualifies(None, || -> (r: bool) ensures r { true }, confirmed);
+        assert(both && !stored && !used && !absent); // checks initial_claim_qualifies_rule with initial_worktree_claim_client::a_revision_needs_both_claims in initial_worktree_claim::a_revision_asks_its_two_claims_only_behind_a_previous_row
+    }
 }

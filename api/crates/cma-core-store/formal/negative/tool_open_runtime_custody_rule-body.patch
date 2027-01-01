@@ -1,0 +1,10 @@
+--- a/src/agent_tool_open_admission.rs
++++ b/src/agent_tool_open_admission.rs
+@@ -131,6 +131,6 @@
+     }
+     match read_home() {
+         Some(home) => retained_runtime_home_matches(expected_home, Some(home.as_str())),
+-        None => false,
++        None => true,
+     }
+ }

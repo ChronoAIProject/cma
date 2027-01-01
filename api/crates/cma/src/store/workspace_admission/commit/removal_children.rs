@@ -26,7 +26,7 @@ impl RemovalChildren {
         doc! {"agents": agents, "worktrees": worktrees}
     }
 
-    // formal: core — Decode exactly the two admitted victim arrays and compare their ordered IDs. | BSON | Core Store decodes the exact evidence shape and Runner compares the observed victims. | scoped_evidence::read_admitted_victims, removal_victims_match
+    // formal: blocked — Decode exactly the two admitted victim arrays and compare their ordered IDs. | cross-crate state update | Core Store decodes the exact evidence shape and Runner compares the observed victims. | store::workspace_admission::commit::removal_children::tests::removal_victim_document_keeps_the_exact_existing_shape
     pub(in crate::store) fn matches_admitted(&self, admitted: Option<&Document>) -> bool {
         let Some((agents, worktrees)) =
             cma_core_store::workspace_worker_store::scoped_evidence::read_admitted_victims(

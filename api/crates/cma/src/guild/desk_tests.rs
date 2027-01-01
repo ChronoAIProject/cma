@@ -911,6 +911,7 @@ async fn a_pause_for_access_leaves_its_requests_for_the_agents_next_attempt() {
             panic!("the work was given");
         };
         assert_eq!(task.waited_for.len(), expected);
+        assert_eq!(task.earlier, ["run_0"]);
         assert!(!task.text().contains("aar_"));
     }
 }

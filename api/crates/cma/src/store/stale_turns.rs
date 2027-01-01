@@ -13,7 +13,7 @@ mod settlement;
 pub(in crate::store) use cma_core_store::stale_turns::proof_budget::find_with_proof_budget;
 pub(crate) use cma_core_store::stale_turns::{proof_budget::ProofBudget, ScanError};
 pub(crate) use evidence::{Candidate, Observation, QuietTurn};
-pub(crate) use scan::OwnedPosition;
+pub(crate) use scan::{OwnedPosition, Page};
 
 pub(crate) struct StaleTurnStore {
     store: Arc<MongoSandboxStore>,

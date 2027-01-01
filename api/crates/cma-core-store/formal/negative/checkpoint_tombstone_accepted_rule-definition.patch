@@ -1,0 +1,7 @@
+--- a/src/checkpoint_tombstone_spec.rs
++++ b/src/checkpoint_tombstone_spec.rs
+@@ -129,3 +129,3 @@
+             Some(base) => accepted == (checkpoint_tombstone_key_rule(base, id, true)
+-                && checkpoint_tombstone_schedule_rule(attempts, next_attempt_ms, fenced_at_ms, true)),
++                || checkpoint_tombstone_schedule_rule(attempts, next_attempt_ms, fenced_at_ms, true)),
+             None => !accepted,

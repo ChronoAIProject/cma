@@ -12,7 +12,7 @@ use cma_access::execution_erasure::{
 };
 pub(super) use cma_access::execution_records::{decode, encode, update_record};
 
-// formal: blocked — Hash the exact retained personal owner in the execution basis. | Serde JSON and SHA-256 | retained_erasure_basis selects whether the hash is required and binds both inputs; check_retained_erasure_owner checks the resulting digest.
+// formal: blocked — Hash the exact retained personal owner in the execution basis. | Serde JSON and SHA-256 | retained_erasure_basis selects whether the hash is required and binds both inputs; check_retained_erasure_owner checks the resulting digest. | store::resource_access::execution::compat_tests::member_and_effect_enforce_v1_attribution_for_each_authority
 fn check_basis(keys: &ErasureKeys, basis: &wire::ExecutionBasisV1) -> ExecutionResult<()> {
     use cma_access::execution_erasure::{check_retained_erasure_owner, retained_erasure_basis};
 

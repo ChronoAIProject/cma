@@ -40,18 +40,68 @@ pub fn split_admission_cohort(value: &str) -> Option<Vec<&str>> {
     while index < bytes.len() {
         if bytes[index] == b',' {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
+                proof fn lemma_admission_comma_boundary(value: &str, cut: int)
+                    requires 0 <= cut < value.spec_bytes().len(), value.spec_bytes()[cut] == 44,
+                    ensures utf8::is_char_boundary(value.spec_bytes(), cut),
+                {
+                    utf8::encode_utf8_valid_utf8(value@);
+                    utf8::is_char_boundary_iff_not_is_continuation_byte(value.spec_bytes(), cut);
+                }
+
                 lemma_admission_comma_boundary(remaining, index as int);
             }
             let (entry, tail) = remaining.split_at(index);
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
+                proof fn lemma_comma_followed_by_boundary(value: &str)
+                    requires 0 < value.spec_bytes().len(), value.spec_bytes()[0] == 44,
+                    ensures utf8::is_char_boundary(value.spec_bytes(), 1),
+                {
+                    let bytes = value.spec_bytes();
+                    utf8::encode_utf8_valid_utf8(value@);
+                    assert(utf8::length_of_first_scalar(bytes) == 1);
+                    reveal_with_fuel(utf8::is_char_boundary, 2);
+                }
+
                 assert(tail.spec_bytes()[0] == 44u8);
                 lemma_comma_followed_by_boundary(tail);
             }
             let (_, rest) = tail.split_at(1);
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
+                proof fn lemma_comma_count_concat(left: Seq<u8>, right: Seq<u8>)
+                    ensures comma_count(left + right) == comma_count(left) + comma_count(right),
+                    decreases left.len(),
+                {
+                    reveal_with_fuel(comma_count, 2);
+                    if left.len() != 0 {
+                        lemma_comma_count_concat(left.drop_first(), right);
+                        assert((left + right).drop_first() =~= left.drop_first() + right);
+                        assert((left + right)[0] == left[0]);
+                    } else {
+                        assert(left + right =~= right);
+                    }
+                }
+
+                proof fn lemma_no_comma_count(bytes: Seq<u8>)
+                    requires !bytes.contains(44),
+                    ensures comma_count(bytes) == 0,
+                    decreases bytes.len(),
+                {
+                    if bytes.len() > 0 {
+                        assert(bytes[0] != 44);
+                        assert(!bytes.drop_first().contains(44)) by {
+                            if bytes.drop_first().contains(44) {
+                                let i = choose|i: int| 0 <= i < bytes.drop_first().len()
+                                    && #[trigger] bytes.drop_first()[i] == 44;
+                                assert(bytes[i + 1] == 44);
+                            }
+                        };
+                        lemma_no_comma_count(bytes.drop_first());
+                    }
+                }
+
                 broadcast use vstd::seq_lib::group_to_multiset_ensures;
                 broadcast use vstd::multiset::group_multiset_axioms;
                 assert(tail.spec_bytes() =~= seq![44u8] + rest.spec_bytes());
@@ -67,10 +117,10 @@ pub fn split_admission_cohort(value: &str) -> Option<Vec<&str>> {
                 return None;
             }
             #[cfg(verus_keep_ghost)]
-            proof_decl! { let ghost previous = entries@; }
+            ::vstd::prelude::proof_decl! { let ghost previous = entries@; }
             entries.push(entry);
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 reveal_with_fuel(comma_terminated, 2);
                 assert(entries@.drop_last() =~= previous);
                 assert(remaining.spec_bytes() =~= entry.spec_bytes() + seq![44u8] + rest.spec_bytes());
@@ -80,7 +130,7 @@ pub fn split_admission_cohort(value: &str) -> Option<Vec<&str>> {
             index = 0;
         } else {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 let bytes = remaining.spec_bytes();
                 assert(bytes.take(index + 1) =~= bytes.take(index as int).push(bytes[index as int]));
                 assert(!bytes.take(index + 1).contains(44u8));
@@ -89,15 +139,33 @@ pub fn split_admission_cohort(value: &str) -> Option<Vec<&str>> {
         }
     }
     #[cfg(verus_keep_ghost)]
-    proof_decl! { let ghost previous = entries@; }
+    ::vstd::prelude::proof_decl! { let ghost previous = entries@; }
     entries.push(remaining);
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
+        proof fn lemma_no_remaining_commas(bytes: Seq<u8>)
+            requires !bytes.contains(44),
+            ensures comma_count(bytes) == 0,
+            decreases bytes.len(),
+        {
+            if bytes.len() > 0 {
+                assert(bytes[0] != 44);
+                assert(!bytes.drop_first().contains(44)) by {
+                    if bytes.drop_first().contains(44) {
+                        let i = choose|i: int| 0 <= i < bytes.drop_first().len()
+                            && #[trigger] bytes.drop_first()[i] == 44;
+                        assert(bytes[i + 1] == 44);
+                    }
+                };
+                lemma_no_remaining_commas(bytes.drop_first());
+            }
+        }
+
         broadcast use vstd::seq_lib::group_to_multiset_ensures;
         reveal_with_fuel(comma_terminated, 2);
         assert(entries@.drop_last() =~= previous);
         assert(remaining.spec_bytes().take(index as int) =~= remaining.spec_bytes());
-        lemma_no_comma_count(remaining.spec_bytes());
+        lemma_no_remaining_commas(remaining.spec_bytes());
         assert(comma_terminated(entries@) =~= value.spec_bytes().push(44u8));
     }
     Some(entries)
@@ -140,7 +208,7 @@ pub fn admission_cohort_entries_valid(entries: &[&str]) -> bool {
             previous += 1;
         }
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             assert forall|i: int, j: int| #![trigger entries@[i], entries@[j]]
                 0 <= i < j <= index implies entries@[i]@ != entries@[j]@ by {
                 if j == index {
