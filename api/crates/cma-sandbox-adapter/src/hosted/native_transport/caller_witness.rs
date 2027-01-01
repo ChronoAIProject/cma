@@ -4,13 +4,17 @@ use sha2::{Digest, Sha256};
 use std::io::ErrorKind;
 use time::OffsetDateTime;
 
-use crate::wire::v4::{INITIALIZE_WORKSPACE_PATH, OPEN_AGENT_COMPLETE_PATH};
+use super::native_caller_witness_policy::{
+    relay_cause_step, witness_route, witness_scope, RelayFailure, RelayIoCause, RelayTrace,
+    WitnessRoute,
+};
+use cma_runtime_wire::wire::v4::{INITIALIZE_WORKSPACE_PATH, OPEN_AGENT_COMPLETE_PATH};
 
-pub(super) fn capture(method: &http::Method, path: &str, body: &Bytes) -> Option<Capture> {
-    let path = match (method, path) {
-        (&http::Method::POST, INITIALIZE_WORKSPACE_PATH) => INITIALIZE_WORKSPACE_PATH,
-        (&http::Method::POST, OPEN_AGENT_COMPLETE_PATH) => OPEN_AGENT_COMPLETE_PATH,
-        _ => return None,
+// formal: blocked — Keep the original method, path and shared request bytes. | HTTP Method and Bytes | Use witness_route on the observed method and path, then retain the matching Runtime Wire constant. | native_caller_witness::capture_uses_exact_method_and_path
+pub fn capture(method: &http::Method, path: &str, body: &Bytes) -> Option<Capture> {
+    let path = match witness_route(method == &http::Method::POST, path)? {
+        WitnessRoute::Workspace => INITIALIZE_WORKSPACE_PATH,
+        WitnessRoute::Agent => OPEN_AGENT_COMPLETE_PATH,
     };
     // Share the exact wire bytes with Hyper so the witness can hash them on failure.
     Some(Capture {
@@ -19,13 +23,14 @@ pub(super) fn capture(method: &http::Method, path: &str, body: &Bytes) -> Option
     })
 }
 
-pub(super) struct Capture {
+pub struct Capture {
     body: Bytes,
     path: &'static str,
 }
 
 impl Capture {
-    pub(super) fn observe(self, pod_uid: &str, error: &hyper::Error) {
+    // formal: blocked — Publish the original relay loss before returning to retry handling. | UTC clock and tracing subscriber | Preserve the exact failure label, original request bytes and observed Pod UID. | native_caller_witness::native_relay_loss_records_each_mutation_before_returning
+    pub fn observe(self, pod_uid: &str, error: &hyper::Error) {
         let lost_at = OffsetDateTime::now_utc();
         let Some(failure) = classify(error) else {
             return;
@@ -41,31 +46,43 @@ impl Capture {
     }
 }
 
+// formal: blocked — Read the concrete error chain until the first terminal step. | Error source and Hyper downcast | Apply the same step to each observed cause; read source only on Scan and keep the returned failure at the end. | native_caller_witness::relay_closures_are_distinct_from_unrelated_io_errors
 fn classify(error: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
     let mut cause = Some(error);
     let mut failure = None;
     while let Some(current) = cause {
-        if let Some(hyper) = current.downcast_ref::<hyper::Error>() {
-            if hyper.is_timeout() || hyper.is_parse() || hyper.is_user() {
-                return None;
-            }
-            if hyper.is_incomplete_message() {
-                failure = failure.or(Some("incomplete_response"));
-            }
-        }
-        match current.downcast_ref::<std::io::Error>().map(|io| io.kind()) {
-            Some(ErrorKind::ConnectionReset) => return Some("connection_reset"),
-            Some(ErrorKind::UnexpectedEof) => failure = Some("unexpected_eof"),
-            // Kubernetes stream termination can surface as BrokenPipe even on a
-            // read. Both closures interrupt the response before headers arrive.
-            Some(ErrorKind::BrokenPipe | ErrorKind::ConnectionAborted) => {
-                failure = failure.or(Some("incomplete_response"));
-            }
-            _ => {}
+        let hyper = current.downcast_ref::<hyper::Error>().map(|error| {
+            (
+                error.is_timeout(),
+                error.is_parse(),
+                error.is_user(),
+                error.is_incomplete_message(),
+            )
+        });
+        // Kubernetes stream termination can surface as BrokenPipe even on a read.
+        let io = match current.downcast_ref::<std::io::Error>().map(|io| io.kind()) {
+            Some(ErrorKind::ConnectionReset) => RelayIoCause::Reset,
+            Some(ErrorKind::UnexpectedEof) => RelayIoCause::Eof,
+            Some(ErrorKind::BrokenPipe) => RelayIoCause::BrokenPipe,
+            Some(ErrorKind::ConnectionAborted) => RelayIoCause::Aborted,
+            _ => RelayIoCause::Other,
+        };
+        match relay_cause_step(failure, hyper, io) {
+            RelayTrace::Finish(result) => return result.map(failure_label),
+            RelayTrace::Scan(result) => failure = result,
         }
         cause = current.source();
     }
-    failure
+    failure.map(failure_label)
+}
+
+// formal: no decision — Give each unit variant its original distinct diagnostic label.
+fn failure_label(failure: RelayFailure) -> &'static str {
+    match failure {
+        RelayFailure::ConnectionReset => "connection_reset",
+        RelayFailure::UnexpectedEof => "unexpected_eof",
+        RelayFailure::IncompleteResponse => "incomplete_response",
+    }
 }
 
 #[derive(Deserialize)]
@@ -105,6 +122,7 @@ struct RuntimeIdentity {
     generation: u64,
 }
 
+// formal: blocked — Decode only the original request identity and publish its checked scope. | Serde JSON and SHA-256 library | Use the exact request path with both observed scopes and hash the unchanged wire bytes. | native_caller_witness::both_routes_project_only_the_caller_witness_fields
 fn witness(
     path: &str,
     body: &[u8],
@@ -113,11 +131,18 @@ fn witness(
     failure: &str,
 ) -> Option<serde_json::Value> {
     let wire: WireIdentity = serde_json::from_slice(body).ok()?;
-    let scope_id = match path {
-        INITIALIZE_WORKSPACE_PATH => wire.request.workspace?.workspace_id,
-        OPEN_AGENT_COMPLETE_PATH => wire.request.resources?.agent_id,
-        _ => return None,
-    };
+    let route = witness_route(true, path)?;
+    let scope_id = witness_scope(
+        route,
+        wire.request
+            .workspace
+            .as_ref()
+            .map(|value| value.workspace_id.as_str()),
+        wire.request
+            .resources
+            .as_ref()
+            .map(|value| value.agent_id.as_str()),
+    )?;
     let runtime = wire.provenance.runtime;
     Some(serde_json::json!({
         "event": "runtime_rpc_transport_loss",
@@ -138,6 +163,7 @@ fn witness(
     }))
 }
 
+// formal: blocked — Format the original observation at UTC with six fraction digits. | time offset and format writer | Preserve the complete local observation after conversion to UTC. | native_caller_witness::caller_timestamp_keeps_six_fractional_digits_in_utc
 fn format_caller_utc(observed: OffsetDateTime) -> String {
     let utc = observed.to_offset(time::UtcOffset::UTC);
     format!(

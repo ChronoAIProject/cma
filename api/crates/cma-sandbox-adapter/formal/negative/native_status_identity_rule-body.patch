@@ -1,0 +1,7 @@
+--- a/src/hosted/native_status_policy.rs
++++ b/src/hosted/native_status_policy.rs
+@@ -17,3 +17,3 @@
+ ) -> bool {
+-    bound_id == Some(sandbox_id) && bound_digest == Some(request_digest)
++    bound_id == Some(sandbox_id) || bound_digest == Some(request_digest)
+ }

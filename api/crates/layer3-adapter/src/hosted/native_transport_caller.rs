@@ -8,104 +8,19 @@ use crate::owner_protocol::ReceiverSettlementFailure as SettlementFailure;
 
 use super::native_pool::{AbortOnDrop, NativeConnection, NativeLease};
 
-#[path = "native_transport/caller_witness.rs"]
-pub(super) mod caller_witness;
-#[path = "native_transport/ephemeral.rs"]
+use cma_sandbox_adapter::native_caller_witness as caller_witness;
+#[path = "native_transport/ephemeral_caller.rs"]
 pub(super) mod ephemeral;
 
-// Observations stay with the waiting caller even when a body read is cancelled.
-// Other native HTTP users retain the same request and error contract.
-#[derive(Default)]
-pub(crate) struct NativeHttpObservation {
-    status: std::sync::atomic::AtomicU16,
-    oversized: std::sync::atomic::AtomicBool,
-    connection_failure: std::sync::atomic::AtomicBool,
-    request_started: std::sync::atomic::AtomicBool,
-    settlement_origin: std::sync::Mutex<Option<SettlementFailure>>,
-}
+use cma_sandbox_adapter::native_http_observation::track_wait;
+pub(crate) use cma_sandbox_adapter::native_http_observation::NativeHttpObservation;
 
-tokio::task_local! {
-    static HTTP_OBSERVATION: Arc<NativeHttpObservation>;
-}
-
-impl NativeHttpObservation {
-    pub(super) fn status(&self) -> Option<u16> {
-        let status = self.status.load(std::sync::atomic::Ordering::Acquire);
-        (status != 0).then_some(status)
-    }
-
-    pub(super) fn record_status(&self, status: u16) {
-        self.status
-            .store(status, std::sync::atomic::Ordering::Release);
-    }
-
-    pub(super) fn clear(&self) {
-        self.status.store(0, std::sync::atomic::Ordering::Release);
-        *self.settlement_origin.lock().unwrap() = None;
-        self.oversized
-            .store(false, std::sync::atomic::Ordering::Release);
-        self.connection_failure
-            .store(false, std::sync::atomic::Ordering::Release);
-        self.request_started
-            .store(false, std::sync::atomic::Ordering::Release);
-    }
-
-    pub(super) fn record_request_started(&self) {
-        self.request_started
-            .store(true, std::sync::atomic::Ordering::Release);
-    }
-
-    pub(super) fn request_started(&self) -> bool {
-        self.request_started
-            .load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    pub(super) fn record_connection_failure(&self) {
-        self.connection_failure
-            .store(true, std::sync::atomic::Ordering::Release);
-    }
-
-    pub(super) fn connection_failed(&self) -> bool {
-        self.connection_failure
-            .load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    pub(super) fn oversized(&self) -> bool {
-        self.oversized.load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    pub(super) async fn observe<F: std::future::Future>(
-        self: &Arc<Self>,
-        operation: F,
-    ) -> F::Output {
-        HTTP_OBSERVATION.scope(self.clone(), operation).await
-    }
-
-    pub(super) fn settlement_origin(&self) -> Option<SettlementFailure> {
-        *self.settlement_origin.lock().unwrap()
-    }
-
-    pub(crate) fn record_origin(origin: SettlementFailure) {
-        let _ = HTTP_OBSERVATION.try_with(|observation| {
-            *observation.settlement_origin.lock().unwrap() = Some(origin);
-        });
-    }
-
-    fn record_http_failure(error: &hyper::Error) {
-        if crate::receiver_failure::connection_error(error) || error.is_timeout() {
-            let _ =
-                HTTP_OBSERVATION.try_with(|observation| observation.record_connection_failure());
-        }
-        Self::record_origin(crate::owner_protocol::settlement::hyper_failure(error));
-    }
-
-    fn record_oversized() {
-        let _ = HTTP_OBSERVATION.try_with(|observation| {
-            observation
-                .oversized
-                .store(true, std::sync::atomic::Ordering::Release);
-        });
-    }
+fn record_http_failure(error: &hyper::Error) {
+    NativeHttpObservation::record_active_connection_failure(
+        crate::receiver_failure::connection_error(error),
+        error.is_timeout(),
+    );
+    NativeHttpObservation::record_origin(crate::owner_protocol::settlement::hyper_failure(error));
 }
 
 pub(super) struct NativeHttpResponse {
@@ -121,17 +36,6 @@ impl NativeHttpResponse {
         self.lease.recycle().await?;
         Ok(self.bytes)
     }
-}
-
-// A warm stream can outlive Pod ownership while any admission step waits.
-async fn track_wait<F: std::future::Future>(future: F, queued: &mut bool) -> F::Output {
-    tokio::pin!(future);
-    std::future::poll_fn(|cx| {
-        let result = future.as_mut().poll(cx);
-        *queued |= result.is_pending();
-        result
-    })
-    .await
 }
 
 impl ProviderHostedControlTransport {
@@ -215,7 +119,7 @@ impl ProviderHostedControlTransport {
             .and_then(|identity| identity.request_sha256.as_deref());
         let (lease, _request) =
             crate::agent_sandbox::relay_readiness_retry::prepare(runtime, pod, digest, |fresh| {
-                let _ = HTTP_OBSERVATION.try_with(|observation| observation.clear());
+                NativeHttpObservation::with_active(NativeHttpObservation::clear);
                 Box::pin(self.prepare_native_http(endpoint, policy, fresh))
             })
             .await?;
@@ -358,7 +262,7 @@ impl ProviderHostedControlTransport {
                     hyper::client::conn::http1::handshake(TokioIo::new(stream))
                         .await
                         .map_err(|error| {
-                            NativeHttpObservation::record_http_failure(&error);
+                            record_http_failure(&error);
                             crate::workspace_prepare_observation::native_transport();
                             unavailable("runtime HTTP handshake over Kubernetes failed")
                         })?;

@@ -1,0 +1,7 @@
+--- a/src/hosted/native_transport/ephemeral_policy.rs
++++ b/src/hosted/native_transport/ephemeral_policy.rs
+@@ -23,3 +23,3 @@
+     } else if mutation {
+-        NativeReplyRead::Body(if limit < refusal_limit {
++        NativeReplyRead::Body(if limit > refusal_limit {
+             limit

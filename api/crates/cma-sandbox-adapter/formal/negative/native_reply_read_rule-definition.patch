@@ -1,0 +1,7 @@
+--- a/src/hosted/native_transport/ephemeral_policy_spec.rs
++++ b/src/hosted/native_transport/ephemeral_policy_spec.rs
+@@ -9,3 +9,3 @@
+         } else {
+-            mutation && bytes <= limit && bytes <= refusal_limit
++            mutation && bytes == limit
+                 && (bytes == limit || bytes == refusal_limit)

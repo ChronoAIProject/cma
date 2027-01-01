@@ -2,6 +2,10 @@
 use super::super::NativeStatusInspection;
 use super::*;
 use crate::hosted::inspection_timing;
+use cma_sandbox_adapter::native_status::{
+    decode_native_status, native_status_identity_bound, native_status_pod_matches,
+    native_status_reuse_allowed, NativeStatusReplyError,
+};
 
 pub(super) const NATIVE_STATUS_DEADLINE: Duration = Duration::from_secs(5);
 
@@ -21,7 +25,7 @@ impl ProviderHostedControlTransport {
         };
         let frame = RequestFrame::RuntimeStatus(request.clone());
         let response = if self.native_transport == NativeRuntimeTransport::Direct {
-            if client.pod_binding(handle).await? != *expected {
+            if !native_status_pod_matches(&client.pod_binding(handle).await?, expected) {
                 return Err(AdapterError::Rejected(
                     "retained runtime receiver changed before boot proof".into(),
                 ));
@@ -46,7 +50,7 @@ impl ProviderHostedControlTransport {
             let endpoint = probe.endpoint_for(handle, lane).await?;
             if endpoint
                 .native_binding()
-                .is_none_or(|(_, current)| current != expected)
+                .is_none_or(|(_, current)| !native_status_pod_matches(current, expected))
             {
                 return Err(AdapterError::Rejected(
                     "retained runtime receiver changed before boot proof".into(),
@@ -75,13 +79,13 @@ impl ProviderHostedControlTransport {
                     .map_err(|_| {
                         AdapterError::Unavailable("retained runtime status timed out".into())
                     })??;
-                    if !reply.status.is_success() {
-                        return Err(AdapterError::Unavailable(
-                            "retained runtime status was refused".into(),
-                        ));
-                    }
-                    serde_json::from_slice(&reply.bytes).map_err(|_| {
-                        AdapterError::Rejected("retained runtime status is invalid".into())
+                    decode_native_status(reply.status, &reply.bytes).map_err(|error| match error {
+                        NativeStatusReplyError::Refused => {
+                            AdapterError::Unavailable("retained runtime status was refused".into())
+                        }
+                        NativeStatusReplyError::Invalid => {
+                            AdapterError::Rejected("retained runtime status is invalid".into())
+                        }
                     })
                 })
                 .await?
@@ -92,7 +96,11 @@ impl ProviderHostedControlTransport {
             ));
         };
         status.validate_for(request)?;
-        if status.boot_id != boot_id || client.pod_binding(handle).await? != *expected {
+        if !cma_sandbox_adapter::hosted_provider_binding_state::binding_identity_matches(
+            &status.boot_id,
+            boot_id,
+        ) || !native_status_pod_matches(&client.pod_binding(handle).await?, expected)
+        {
             return Err(AdapterError::Rejected(
                 "retained runtime boot or Pod changed".into(),
             ));
@@ -105,16 +113,16 @@ impl ProviderHostedControlTransport {
         inspection: &NativeStatusInspection<'_>,
     ) -> crate::Result<Option<crate::RuntimeInspection>> {
         // Owned status requires the ordinary control path's receiver negotiation.
-        if crate::owner_protocol::current_authority().is_some() {
-            return Ok(None);
-        }
+        let owned = crate::owner_protocol::current_authority().is_some();
         let RuntimeDiscovery::AgentSandbox(client) = &self.client else {
             return Ok(None);
         };
         // An independent client's graph cannot authorize this transport's Pod.
-        if self.native_transport == NativeRuntimeTransport::Direct
-            || !inspection.shares_client(client)
-        {
+        if !native_status_reuse_allowed(
+            owned,
+            self.native_transport == NativeRuntimeTransport::Direct,
+            inspection.shares_client(client),
+        ) {
             return Ok(None);
         }
         let handle = inspection.handle();
@@ -124,9 +132,12 @@ impl ProviderHostedControlTransport {
             return Ok(None);
         };
         let (sandbox_id, request_sha256) = inspection.identity()?;
-        if identity.sandbox_id.as_ref() != Some(&sandbox_id)
-            || identity.request_sha256.as_ref() != Some(&request_sha256)
-        {
+        if !native_status_identity_bound(
+            identity.sandbox_id.as_deref(),
+            identity.request_sha256.as_deref(),
+            &sandbox_id,
+            &request_sha256,
+        ) {
             return Ok(None);
         }
         let address = std::net::SocketAddr::new(binding.pod_ip, SUPERVISOR_PORT);
@@ -188,7 +199,7 @@ impl ProviderHostedControlTransport {
             let Some(proof) = inspection.prove().await? else {
                 return Ok(None);
             };
-            if proof.pod() != binding {
+            if !native_status_pod_matches(proof.pod(), binding) {
                 self.discard_native_incarnation(&endpoint, &slot).await;
                 return Err(AdapterError::Rejected(
                     "Sandbox Pod changed before HTTP reuse".into(),

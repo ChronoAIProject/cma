@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_transport_impl.rs
++++ b/src/hosted/provider_transport_impl.rs
+@@ -21,3 +21,3 @@
+ pub fn retained_attachment_authorized(fence: u64, absolute: bool) -> bool {
+-    fence != 0 && absolute
++    fence != 0
+ }

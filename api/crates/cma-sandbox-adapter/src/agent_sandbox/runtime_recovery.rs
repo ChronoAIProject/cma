@@ -86,7 +86,7 @@ where
 }
 
 // formal: core — Compare both full original Pod bindings before releasing a result. | agent_sandbox::runtime_recovery_policy::retained_pod_binding_matches
-pub(super) fn same_retained_binding(actual: &PodBinding, expected: &PodBinding) -> bool {
+pub(crate) fn same_retained_binding(actual: &PodBinding, expected: &PodBinding) -> bool {
     retained_pod_binding_matches(binding_fields(actual), binding_fields(expected))
 }
 

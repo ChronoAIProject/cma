@@ -1,0 +1,7 @@
+--- a/src/hosted/native_transport/observation_policy.rs
++++ b/src/hosted/native_transport/observation_policy.rs
+@@ -12,3 +12,3 @@
+ pub fn native_connection_failed(connection: bool, time_out: bool) -> bool {
+-    connection || time_out
++    connection && time_out
+ }

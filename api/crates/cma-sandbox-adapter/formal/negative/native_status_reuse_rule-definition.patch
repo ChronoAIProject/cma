@@ -1,0 +1,7 @@
+--- a/src/hosted/native_status_policy_spec.rs
++++ b/src/hosted/native_status_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn native_status_reuse_rule(owned: bool, direct: bool, shared: bool, allowed: bool) -> bool {
+-    !allowed <==> owned || direct || !shared
++    !allowed <==> direct || !shared
+ }

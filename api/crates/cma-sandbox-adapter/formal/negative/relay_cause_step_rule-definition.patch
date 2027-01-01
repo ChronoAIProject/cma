@@ -1,0 +1,7 @@
+--- a/src/hosted/native_transport/witness_policy_spec.rs
++++ b/src/hosted/native_transport/witness_policy_spec.rs
+@@ -30,3 +30,3 @@
+ ) -> bool {
+-    if hyper is Some && (hyper->Some_0.0 || hyper->Some_0.1 || hyper->Some_0.2) {
++    if hyper is Some && (hyper->Some_0.0 || hyper->Some_0.2) {
+         next == RelayTrace::Finish(None)

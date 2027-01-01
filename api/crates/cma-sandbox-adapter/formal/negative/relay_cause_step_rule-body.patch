@@ -1,0 +1,7 @@
+--- a/src/hosted/native_transport/witness_policy.rs
++++ b/src/hosted/native_transport/witness_policy.rs
+@@ -74,3 +74,3 @@
+     if let Some((timeout, parse, user, incomplete)) = hyper {
+-        if timeout || parse || user {
++        if timeout || user {
+             return RelayTrace::Finish(None);

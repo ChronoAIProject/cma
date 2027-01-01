@@ -12,11 +12,13 @@ test-support = []
 agent-client-protocol-schema = { workspace = true }
 async-trait = { workspace = true }
 base64 = { workspace = true }
+bytes = { workspace = true }
 cma-sandbox-contract = { path = "../cma-sandbox-contract" }
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 futures-util = { workspace = true }
 http = "1"
 http-body-util = { workspace = true }
+hyper = { workspace = true }
 hyper-timeout = "0.5"
 hyper-util = { workspace = true }
 k8s-openapi = { workspace = true }
@@ -31,6 +33,7 @@ sha2 = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true }
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
 tower = { version = "0.5", features = ["buffer", "retry", "util"] }
 tower-http = { workspace = true }
 tracing = { workspace = true }
@@ -43,11 +46,114 @@ errno = "0.3"
 [dev-dependencies]
 metrics-exporter-prometheus = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
-tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
 tracing-subscriber = { workspace = true }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Expose attachment-cache inspection and seed operations only for test support."
+items = [
+    "provider_transport_test_support", "provider_transport_test_support::attachment_identity_lookup_count",
+    "provider_transport_test_support::cached_attachment_receipt", "provider_transport_test_support::insert_attachment_receipt",
+    "provider_transport_test_support::remove_attachment_receipt",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve Runtime transport lane, attachment identity and bound file read checks."
+items = [
+    "hosted_transport_policy", "hosted_transport_policy::hosted_status_lane", "hosted_transport_policy::retained_attachment_authorized",
+    "hosted_transport_policy::capacity_recovery_prompt_confirmed", "hosted_transport_policy::hosted_attached_conversation",
+    "hosted_transport_policy::hosted_bound_file_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Move the original Hosted conversation socket and compare attachment closure evidence."
+items = [
+    "hosted_conversation_transport", "hosted_conversation_transport::NativeRuntimeTransport",
+    "hosted_conversation_transport::NativeRuntimeTransport::Direct",
+    "hosted_conversation_transport::NativeRuntimeTransport::KubernetesPortforward",
+    "hosted_conversation_transport::NativeRuntimeTransport::KubernetesExec",
+    "hosted_conversation_transport::ConversationConnectError", "hosted_conversation_transport::ConversationConnectError::Stream",
+    "hosted_conversation_transport::ConversationConnectError::Stream::0", "hosted_conversation_transport::ConversationConnectError::TimedOut",
+    "hosted_conversation_transport::ConversationConnectError::Handshake", "hosted_conversation_transport::ConversationConnectError::Handshake::0",
+    "hosted_conversation_transport::connect_native_conversation", "hosted_conversation_transport::connect_provider_conversation",
+    "hosted_link_policy", "hosted_link_policy::LinkStamp", "hosted_link_policy::LinkStamp::runtime_epoch",
+    "hosted_link_policy::LinkStamp::slot_epoch", "hosted_link_policy::LinkStamp::attachment",
+    "hosted_link_policy::link_stamp_matches", "hosted_link_policy::mutation_link_precedes",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Drive the existing native HTTP exchange and bound the response on its original route."
+items = [
+    "native_http_exchange", "native_http_exchange::drive_connection", "native_http_exchange::read_native_response",
+    "native_http_exchange::native_reply_read", "native_http_exchange::NativeReplyRead",
+    "native_http_exchange::NativeReplyRead::Discard", "native_http_exchange::NativeReplyRead::DesktopRefusal",
+    "native_http_exchange::NativeReplyRead::Body", "native_http_exchange::NativeReplyRead::Body::0",
+    "native_http_exchange::SentNativeHttp", "native_http_exchange::SentNativeHttp::status",
+    "native_http_exchange::SentNativeHttp::bytes", "native_http_exchange::SentNativeHttp::content_type",
+    "native_http_exchange::SentNativeHttp::desktop_state",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify native Runtime status against the original client, request and Pod."
+items = [
+    "native_status", "native_status::native_status_reuse_allowed", "native_status::native_status_identity_bound",
+    "native_status::native_status_pod_matches", "native_status::NativeStatusReplyError",
+    "native_status::NativeStatusReplyError::Refused", "native_status::NativeStatusReplyError::Invalid",
+    "native_status::decode_native_status",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Record the existing Native HTTP status, send start, body limit and exact settlement evidence per request."
+items = [
+    "native_http_observation", "native_http_observation::NativeHttpObservation",
+    "native_http_observation::NativeHttpObservation::status", "native_http_observation::NativeHttpObservation::record_status",
+    "native_http_observation::NativeHttpObservation::clear", "native_http_observation::NativeHttpObservation::record_request_started",
+    "native_http_observation::NativeHttpObservation::request_started", "native_http_observation::NativeHttpObservation::connection_failed",
+    "native_http_observation::NativeHttpObservation::oversized", "native_http_observation::NativeHttpObservation::observe",
+    "native_http_observation::NativeHttpObservation::settlement_origin", "native_http_observation::NativeHttpObservation::record_origin",
+    "native_http_observation::NativeHttpObservation::record_connection_failure", "native_http_observation::NativeHttpObservation::record_oversized",
+    "native_http_observation::NativeHttpObservation::record_active_connection_failure", "native_http_observation::NativeHttpObservation::with_active",
+    "native_http_observation::track_wait", "native_http_observation_policy", "native_http_observation_policy::observed_native_status",
+    "native_http_observation_policy::native_connection_failed", "native_http_observation_policy::native_wait_observed",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Open the original authenticated Desktop WebSocket and transport its bounded frames."
+items = [
+    "desktop_socket", "desktop_socket::DesktopSocketError", "desktop_socket::DesktopSocketError::InvalidRequest",
+    "desktop_socket::DesktopSocketError::InvalidToken", "desktop_socket::DesktopSocketError::TimedOut",
+    "desktop_socket::DesktopSocketError::ConnectFailed", "desktop_socket::DesktopSocket",
+    "desktop_socket::desktop_request", "desktop_socket::open_desktop_direct", "desktop_socket::open_desktop_native",
+    "desktop_socket::DesktopSocket::recv", "desktop_socket::DesktopSocket::send",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Record relay loss for the two original Runtime mutation routes and the observed request scope."
+items = [
+    "native_caller_witness", "native_caller_witness::Capture", "native_caller_witness::Capture::observe",
+    "native_caller_witness::capture", "native_caller_witness_policy",
+    "native_caller_witness_policy::WitnessRoute", "native_caller_witness_policy::WitnessRoute::Workspace",
+    "native_caller_witness_policy::WitnessRoute::Agent", "native_caller_witness_policy::witness_route",
+    "native_caller_witness_policy::witness_scope",
+    "native_caller_witness_policy::RelayFailure", "native_caller_witness_policy::RelayFailure::ConnectionReset",
+    "native_caller_witness_policy::RelayFailure::UnexpectedEof", "native_caller_witness_policy::RelayFailure::IncompleteResponse",
+    "native_caller_witness_policy::RelayIoCause", "native_caller_witness_policy::RelayIoCause::Reset",
+    "native_caller_witness_policy::RelayIoCause::Eof", "native_caller_witness_policy::RelayIoCause::BrokenPipe",
+    "native_caller_witness_policy::RelayIoCause::Aborted", "native_caller_witness_policy::RelayIoCause::Other",
+    "native_caller_witness_policy::RelayTrace", "native_caller_witness_policy::RelayTrace::Finish",
+    "native_caller_witness_policy::RelayTrace::Finish::0", "native_caller_witness_policy::RelayTrace::Scan",
+    "native_caller_witness_policy::RelayTrace::Scan::0", "native_caller_witness_policy::relay_cause_step",
+]
 
 [package.metadata.cma]
 side = "agent-manager"

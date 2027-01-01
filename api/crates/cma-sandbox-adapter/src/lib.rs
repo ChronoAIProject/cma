@@ -263,6 +263,7 @@ pub use hosted::provider_open_policy as hosted_provider_open_policy;
 pub use hosted::provider_open as hosted_provider_open;
 
 pub use hosted::{provider_desktop as hosted_provider_desktop, provider_desktop_control as hosted_provider_desktop_control, provider_desktop_io as hosted_provider_desktop_io, provider_desktop_policy as hosted_provider_desktop_policy};
+pub use hosted::desktop_socket;
 
 pub use hosted::{provider_backend as hosted_provider_backend, provider_backend_policy as hosted_provider_backend_policy, provider_binding as hosted_provider_binding_state, provider_control as hosted_provider_control};
 
@@ -273,6 +274,16 @@ pub use hosted::provider_receiver_selection_policy as hosted_provider_receiver_s
 pub use hosted::provider_ownership_recovery_policy as hosted_provider_ownership_recovery_policy;
 
 pub use hosted::native_session_admission_policy as hosted_native_session_admission_policy;
+pub use hosted::{native_caller_witness, native_caller_witness_policy};
+pub use hosted::{native_http_observation, native_http_observation_policy};
+pub use hosted::native_status;
+pub use hosted::native_http_exchange;
+pub use hosted::hosted_conversation_transport;
+pub use hosted::{hosted_link_policy, hosted_transport_policy};
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "hosted/provider_transport_test_support.rs"]
+pub mod provider_transport_test_support;
 
 pub use hosted::stale_turn_transport_policy as hosted_stale_turn_transport_policy;
 

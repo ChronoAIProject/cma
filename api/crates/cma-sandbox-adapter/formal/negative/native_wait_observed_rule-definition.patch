@@ -1,0 +1,7 @@
+--- a/src/hosted/native_transport/observation_policy_spec.rs
++++ b/src/hosted/native_transport/observation_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn native_wait_observed_rule(previous: bool, pending: bool, queued: bool) -> bool {
+-    !queued <==> !previous && !pending
++    !queued <==> !pending
+ }

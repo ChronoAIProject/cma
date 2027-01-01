@@ -1,0 +1,7 @@
+--- a/src/hosted/native_transport/observation_policy_spec.rs
++++ b/src/hosted/native_transport/observation_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn native_connection_failed_rule(connection: bool, time_out: bool, mark: bool) -> bool {
+-    !mark <==> !connection && !time_out
++    !mark <==> !connection
+ }

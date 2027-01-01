@@ -1,0 +1,8 @@
+--- a/src/hosted/provider_link_policy_spec.rs
++++ b/src/hosted/provider_link_policy_spec.rs
+@@ -3,4 +3,3 @@
+ pub open spec fn link_stamp_match_rule(current: LinkStamp, expected: LinkStamp, matches: bool) -> bool {
+-    !matches <==> current.runtime_epoch != expected.runtime_epoch
+-        || current.slot_epoch != expected.slot_epoch
++    !matches <==> current.slot_epoch != expected.slot_epoch
+         || (current.attachment is Some && current.attachment != expected.attachment)

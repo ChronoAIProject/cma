@@ -1320,3 +1320,20 @@ mod acp_identity_policy;
 
 #[path = "boundary/acp_typed_policy.rs"]
 mod acp_typed_policy;
+#[path = "boundary/native_caller_witness.rs"]
+mod native_caller_witness;
+
+#[path = "boundary/desktop_socket.rs"]
+mod desktop_socket;
+
+#[path = "boundary/native_http_observation.rs"]
+mod native_http_observation;
+
+#[path = "boundary/native_status.rs"]
+mod native_status;
+
+#[path = "boundary/native_http_exchange.rs"]
+mod native_http_exchange;
+
+#[path = "boundary/hosted_conversation_transport.rs"]
+mod hosted_conversation_transport;

@@ -1,6 +1,13 @@
 use super::*;
+use cma_sandbox_adapter::{
+    hosted_transport_policy::{
+        capacity_recovery_prompt_confirmed, hosted_attached_conversation,
+        hosted_bound_file_matches, hosted_status_lane, retained_attachment_authorized,
+    },
+    native_status::native_status_pod_matches,
+};
 
-#[path = "provider_transport_impl/desktop_connection.rs"]
+#[path = "provider_transport_impl/desktop_connection_caller.rs"]
 mod desktop_connection;
 
 #[async_trait::async_trait]
@@ -136,7 +143,10 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
                 ..
             } => crate::PromptIdentity::parse(prompt_id),
         };
-        if request.target.active_turn.is_some() && recovered_prompt.is_none() {
+        if !capacity_recovery_prompt_confirmed(
+            request.target.active_turn.is_some(),
+            recovered_prompt.is_some(),
+        ) {
             return Err(crate::agent_capacity_recovery::CapacityRecoveryError::StateUnconfirmed);
         }
         let socket_url = endpoint
@@ -193,9 +203,10 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
         )
         .await
         .map_err(|_| crate::agent_capacity_recovery::CapacityRecoveryError::Unavailable)?;
-        if opened.channel.conversation_id.as_deref()
-            != Some(request.target.conversation_id.as_str())
-        {
+        if !hosted_attached_conversation(
+            opened.channel.conversation_id.as_deref(),
+            &request.target.conversation_id,
+        ) {
             opened.bridge.retire().await;
             opened.reader.abort();
             opened.relay.abort();
@@ -283,11 +294,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
         if status_request {
             Self::test_status_boundary(false);
         }
-        let lane = if status_request {
-            native_pool::NativeHttpLane::Status
-        } else {
-            native_pool::NativeHttpLane::Control
-        };
+        let lane = hosted_status_lane(status_request);
         let endpoint = crate::file_read_diagnostics::transport(
             request.operation(),
             crate::file_read_diagnostics::TransportPhase::Endpoint,
@@ -318,14 +325,17 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             self.endpoint(handle),
         )
         .await?;
-        if !endpoint
-            .native_binding()
-            .is_some_and(|(runtime, observed)| runtime == handle && observed == pod)
-            || !endpoint.native_identity().is_some_and(|identity| {
-                identity.sandbox_id.as_deref() == Some(request.sandbox_id.as_str())
-                    && identity.request_sha256.as_deref() == Some(request_sha256)
-            })
-        {
+        let binding = endpoint.native_binding();
+        let identity = endpoint.native_identity();
+        if !hosted_bound_file_matches(
+            binding.map(|(runtime, _)| runtime.0.as_str()),
+            &handle.0,
+            binding.is_some_and(|(_, observed)| native_status_pod_matches(observed, pod)),
+            identity.and_then(|value| value.sandbox_id.as_deref()),
+            &request.sandbox_id,
+            identity.and_then(|value| value.request_sha256.as_deref()),
+            request_sha256,
+        ) {
             return Err(AdapterError::Rejected(
                 "runtime file read endpoint binding changed".into(),
             ));
@@ -354,7 +364,8 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
         updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
     ) -> crate::Result<ConversationChannel> {
         super::super::acp_session_identity::validate(conversation_id)?;
-        if authority_fence == 0 || !std::path::Path::new(cwd).is_absolute() {
+        if !retained_attachment_authorized(authority_fence, std::path::Path::new(cwd).is_absolute())
+        {
             return Err(AdapterError::Rejected(
                 "invalid retained attachment authority".into(),
             ));
@@ -477,7 +488,10 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             result = receiver_check => result,
         };
         let exact_attachment = selected_receiver.and_then(|()| {
-            if opened.channel.conversation_id.as_deref() == Some(conversation_id) {
+            if hosted_attached_conversation(
+                opened.channel.conversation_id.as_deref(),
+                conversation_id,
+            ) {
                 Ok(())
             } else {
                 Err(AdapterError::Rejected(

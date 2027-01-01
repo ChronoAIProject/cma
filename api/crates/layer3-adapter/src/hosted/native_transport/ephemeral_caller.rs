@@ -2,14 +2,16 @@
 //! plus shared HTTP/1.1 request/response execution.
 use crate::agent_sandbox::RuntimeWorkloadScope;
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
+pub(super) use cma_sandbox_adapter::native_http_exchange::SentNativeHttp;
+use cma_sandbox_adapter::native_http_exchange::{drive_connection, read_native_response};
+use http_body_util::Full;
 use hyper_util::rt::TokioIo;
 use tokio::sync::watch;
 
 use super::super::native_pool::NativeHttpLane;
 use super::super::*;
 use super::{
-    caller_witness, cancelled_exchange, unavailable, NativeHttpObservation, HTTP_OBSERVATION,
+    caller_witness, cancelled_exchange, record_http_failure, unavailable, NativeHttpObservation,
 };
 use crate::agent_sandbox::PodBinding;
 use crate::owner_protocol::ReceiverSettlementFailure as SettlementFailure;
@@ -119,13 +121,6 @@ fn cancel_incarnation_excluding(
     sessions.notify_waiters();
 }
 
-pub(super) struct SentNativeHttp {
-    pub(super) status: http::StatusCode,
-    pub(super) bytes: Vec<u8>,
-    pub(super) content_type: Option<http::HeaderValue>,
-    pub(super) desktop_state: Option<&'static str>,
-}
-
 struct OpenControlGuard {
     active: Arc<std::sync::Mutex<std::collections::BTreeSet<RuntimeHandle>>>,
     handle: RuntimeHandle,
@@ -216,7 +211,7 @@ impl ProviderHostedControlTransport {
         let Some(expected) = endpoint.native_identity() else {
             return Err(native_pool::retired());
         };
-        let _ = HTTP_OBSERVATION.try_with(|observation| observation.clear());
+        NativeHttpObservation::with_active(NativeHttpObservation::clear);
         let (cancel_tx, mut cancelled) = {
             let mut state = self.state.lock().await;
             if !native_pool::state_matches_endpoint(&state, endpoint) {
@@ -285,7 +280,7 @@ impl ProviderHostedControlTransport {
                     hyper::client::conn::http1::handshake(TokioIo::new(stream))
                         .await
                         .map_err(|error| {
-                            NativeHttpObservation::record_http_failure(&error);
+                            record_http_failure(&error);
                             crate::workspace_prepare_observation::native_transport();
                             unavailable("runtime HTTP handshake over Kubernetes failed")
                         })?;
@@ -393,7 +388,7 @@ impl ProviderHostedControlTransport {
         })?;
         // One attempt to this fenced Pod. An ambiguous response must never cause
         // an implicit second mutation, or rediscovery/replay on a replacement Pod.
-        let _ = HTTP_OBSERVATION.try_with(|observation| observation.record_request_started());
+        NativeHttpObservation::with_active(NativeHttpObservation::record_request_started);
         if is_challenge {
             crate::desktop_ownership::diagnostics::challenge_post_started();
         }
@@ -402,7 +397,7 @@ impl ProviderHostedControlTransport {
             if let (None, Some(witness)) = (error.message(), witness) {
                 witness.observe(pod_uid, error.error());
             }
-            NativeHttpObservation::record_http_failure(error.error());
+            record_http_failure(error.error());
             crate::workspace_prepare_observation::native_transport();
             unavailable("runtime HTTP exchange over Kubernetes failed")
         })?;
@@ -413,95 +408,21 @@ impl ProviderHostedControlTransport {
                 response.headers(),
             );
         }
-        let _ = HTTP_OBSERVATION.try_with(|observation| observation.record_status(status.as_u16()));
-        if !status.is_success() && !endpoint.expects_mutation_response() {
-            let desktop_state = if status == http::StatusCode::SERVICE_UNAVAILABLE {
-                crate::desktop_ownership::wire::desktop_refusal_state(response.headers())
-            } else {
-                None
-            };
-            // An error body may echo request credentials. Keep only the bounded
-            // status and desktop state for refusal classification.
-            return Ok(SentNativeHttp {
-                status,
-                bytes: Vec::new(),
-                content_type: None,
-                desktop_state,
-            });
-        }
-        // Only the mutation decoder needs error bodies. Its allowlisted
-        // fields are interpreted separately from untrusted diagnostic detail.
-        let limit = if status.is_success() {
-            limit
-        } else {
-            limit.min(crate::hosted::provider_http::MUTATION_REFUSAL_BYTES)
-        };
-        if response
-            .headers()
-            .get(http::header::CONTENT_LENGTH)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.parse::<u64>().ok())
-            .is_some_and(|length| length > limit as u64)
-        {
-            NativeHttpObservation::record_oversized();
-            return Err(AdapterError::Rejected(
-                "runtime HTTP response exceeds the size limit".into(),
-            ));
-        }
-        let content_type = endpoint
-            .accept()
-            .and_then(|_| response.headers().get(http::header::CONTENT_TYPE).cloned());
-        let mut body = response.into_body();
-        let mut bytes = Vec::new();
-        while let Some(frame) = body.frame().await {
-            let frame = frame.map_err(|error| {
-                NativeHttpObservation::record_http_failure(&error);
+        NativeHttpObservation::with_active(|observation| {
+            observation.record_status(status.as_u16())
+        });
+        read_native_response(
+            response,
+            endpoint.expects_mutation_response(),
+            endpoint.accept().is_some(),
+            limit,
+            |error| {
+                record_http_failure(error);
                 crate::workspace_prepare_observation::native_transport();
                 unavailable("runtime HTTP body over Kubernetes failed")
-            })?;
-            if let Some(data) = frame.data_ref() {
-                if data.len() > limit.saturating_sub(bytes.len()) {
-                    NativeHttpObservation::record_oversized();
-                    return Err(AdapterError::Rejected(
-                        "runtime HTTP response exceeds the size limit".into(),
-                    ));
-                }
-                bytes.extend_from_slice(data);
-            }
-        }
-        Ok(SentNativeHttp {
-            status,
-            bytes,
-            content_type,
-            desktop_state: None,
-        })
+            },
+            || AdapterError::Rejected("runtime HTTP response exceeds the size limit".into()),
+        )
+        .await
     }
-}
-
-async fn drive_connection<C, F, T>(connection: C, operation: F) -> T
-where
-    C: std::future::Future,
-    F: std::future::Future<Output = T>,
-{
-    use std::task::Poll;
-
-    tokio::pin!(connection);
-    tokio::pin!(operation);
-    let mut connection_done = false;
-    std::future::poll_fn(|cx| {
-        if !connection_done && connection.as_mut().poll(cx).is_ready() {
-            connection_done = true;
-        }
-        if let Poll::Ready(output) = operation.as_mut().poll(cx) {
-            return Poll::Ready(output);
-        }
-        if !connection_done && connection.as_mut().poll(cx).is_ready() {
-            connection_done = true;
-            if let Poll::Ready(output) = operation.as_mut().poll(cx) {
-                return Poll::Ready(output);
-            }
-        }
-        Poll::Pending
-    })
-    .await
 }

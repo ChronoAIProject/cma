@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_transport_impl_spec.rs
++++ b/src/hosted/provider_transport_impl_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn hosted_status_lane_rule(status_request: bool, lane: NativeHttpLane) -> bool {
+-    lane == if status_request { NativeHttpLane::Status } else { NativeHttpLane::Control }
++    lane == if !status_request { NativeHttpLane::Status } else { NativeHttpLane::Control }
+ }

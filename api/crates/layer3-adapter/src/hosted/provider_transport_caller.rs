@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use tokio::sync::Mutex;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
-use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use super::acp::{Bridge, OpenedBridge, Socket, MAX_FRAME_BYTES};
 #[cfg(test)]
@@ -23,14 +22,13 @@ const SUPERVISOR_PORT: u16 = 9090;
 const CONNECT_DEADLINE: Duration = Duration::from_secs(10);
 const CONTROL_DEADLINE: Duration = Duration::from_secs(60 * 60);
 
-/// Runtime data path, independent of Kubernetes resource allocation.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum NativeRuntimeTransport {
-    #[default]
-    Direct,
-    KubernetesPortforward,
-    KubernetesExec,
-}
+pub use cma_sandbox_adapter::hosted_conversation_transport::NativeRuntimeTransport;
+use cma_sandbox_adapter::hosted_conversation_transport::{
+    connect_native_conversation, connect_provider_conversation, ConversationConnectError,
+};
+use cma_sandbox_adapter::hosted_link_policy::{
+    link_stamp_matches, mutation_link_precedes, LinkStamp,
+};
 
 /// Concrete authenticated control and ACP transport for provider-hosted runtimes.
 #[derive(Clone)]
@@ -89,7 +87,9 @@ struct TransportState {
 }
 
 #[cfg(test)]
-type BoundRuntime = cma_sandbox_adapter::hosted_provider_binding_state::BoundRuntime<Option<Arc<dyn CheckpointArchiveStore>>>;
+type BoundRuntime = cma_sandbox_adapter::hosted_provider_binding_state::BoundRuntime<
+    Option<Arc<dyn CheckpointArchiveStore>>,
+>;
 #[cfg(not(test))]
 type BoundRuntime = cma_sandbox_adapter::hosted_provider_binding_state::BoundRuntime<()>;
 
@@ -97,10 +97,10 @@ type BoundRuntime = cma_sandbox_adapter::hosted_provider_binding_state::BoundRun
 mod link_registration;
 use link_registration::VerifiedAttachment;
 
-use cma_sandbox_adapter::hosted_attachment_order as attachment_order;
 use attachment_order::{
     AttachmentDomain, AttachmentOperation, AttachmentOrder, AttachmentReceipt, LinkAuthority,
 };
+use cma_sandbox_adapter::hosted_attachment_order as attachment_order;
 
 #[derive(Clone)]
 struct ActiveLink {
@@ -110,13 +110,6 @@ struct ActiveLink {
     reader: tokio::task::AbortHandle,
     relay: tokio::task::AbortHandle,
     _ownership: Option<Arc<ownership::ReceiverLease>>,
-}
-
-#[derive(PartialEq, Eq)]
-struct LinkStamp {
-    runtime_epoch: u64,
-    slot_epoch: u64,
-    attachment: Option<u64>,
 }
 
 impl TransportState {
@@ -134,12 +127,7 @@ impl TransportState {
         stamp: LinkStamp,
     ) -> Option<ActiveLink> {
         let current = self.link_stamp(key);
-        if current.runtime_epoch != stamp.runtime_epoch
-            || current.slot_epoch != stamp.slot_epoch
-            || current
-                .attachment
-                .is_some_and(|id| Some(id) != stamp.attachment)
-        {
+        if !link_stamp_matches(current, stamp) {
             return None;
         }
         self.advance_slot_epoch(key);
@@ -248,12 +236,10 @@ impl ProviderHostedControlTransport {
     ) -> Option<LinkStamp> {
         let state = self.state.lock().await;
         let authority = state.links.get(key)?.authority?;
-        if authority.receipt_domain != Some(AttachmentDomain::Agent) {
-            return None;
-        }
-        // Only a strictly older link is a proven target. A receipt replay
-        // carries renewed authority and cannot identify a same-fence link.
-        (authority.fence < originating_fence).then(|| state.link_stamp(key))
+        // A replay may carry renewed authority, so require the original Agent
+        // domain and a strictly older live fence before reading the link stamp.
+        mutation_link_precedes(authority.receipt_domain, authority.fence, originating_fence)
+            .then(|| state.link_stamp(key))
     }
 
     async fn close_link_at(&self, key: (RuntimeHandle, AgentSlot), stamp: LinkStamp) {
@@ -314,53 +300,49 @@ impl ProviderHostedControlTransport {
                     .map_err(|_| AdapterError::Rejected("invalid ownership header".into()))?,
             );
         }
-        let config = WebSocketConfig {
-            max_message_size: Some(MAX_FRAME_BYTES + 25),
-            max_frame_size: Some(MAX_FRAME_BYTES + 25),
-            ..WebSocketConfig::default()
-        };
         if endpoint.native_binding().is_some() {
-            let connected = async {
-                let stream = match prepared {
-                    Some(stream) => stream,
-                    None => {
-                        self.native_stream(
-                            endpoint,
-                            if class == RuntimeWorkloadClass::Continuity {
-                                RuntimeStreamKind::ContinuityConversation
-                            } else {
-                                RuntimeStreamKind::Conversation
-                            },
-                        )
-                        .await?
-                    }
-                };
-                let (socket, _) =
-                    tokio_tungstenite::client_async_with_config(request, stream, Some(config))
-                        .await
-                        .map_err(|_| {
-                            AdapterError::Unavailable(
-                                "runtime WebSocket over Kubernetes failed".into(),
-                            )
-                        })?;
-                Ok(Box::new(socket) as Socket)
-            };
-            return tokio::time::timeout(CONNECT_DEADLINE, connected)
+            let open_stream = async {
+                self.native_stream(
+                    endpoint,
+                    if class == RuntimeWorkloadClass::Continuity {
+                        RuntimeStreamKind::ContinuityConversation
+                    } else {
+                        RuntimeStreamKind::Conversation
+                    },
+                )
                 .await
-                .map_err(|_| {
-                    AdapterError::Unavailable("runtime WebSocket connection timed out".into())
-                })?;
-        }
-        let connected = tokio_tungstenite::connect_async_with_config(request, Some(config), false);
-        let (stream, _) = tokio::time::timeout(CONNECT_DEADLINE, connected)
+            };
+            let socket = connect_native_conversation(
+                request,
+                prepared,
+                open_stream,
+                MAX_FRAME_BYTES + 25,
+                CONNECT_DEADLINE,
+            )
             .await
-            .map_err(|_| {
-                AdapterError::Unavailable("runtime WebSocket connection timed out".into())
-            })?
-            .map_err(|error| {
-                AdapterError::Unavailable(format!("runtime WebSocket connection failed: {error}"))
+            .map_err(|error| match error {
+                ConversationConnectError::Stream(error) => error,
+                ConversationConnectError::TimedOut => {
+                    AdapterError::Unavailable("runtime WebSocket connection timed out".into())
+                }
+                ConversationConnectError::Handshake(_) => {
+                    AdapterError::Unavailable("runtime WebSocket over Kubernetes failed".into())
+                }
             })?;
-        Ok(Box::new(stream))
+            return Ok(Box::new(socket) as Socket);
+        }
+        let socket = connect_provider_conversation(request, MAX_FRAME_BYTES + 25, CONNECT_DEADLINE)
+            .await
+            .map_err(|error| match error {
+                ConversationConnectError::Stream(never) => match never {},
+                ConversationConnectError::TimedOut => {
+                    AdapterError::Unavailable("runtime WebSocket connection timed out".into())
+                }
+                ConversationConnectError::Handshake(error) => AdapterError::Unavailable(format!(
+                    "runtime WebSocket connection failed: {error}"
+                )),
+            })?;
+        Ok(Box::new(socket))
     }
 }
 
@@ -378,13 +360,13 @@ pub use ownership::{
     with_pinned_sandbox_owner_renewal, PreparedReviveReceiver,
 };
 
-#[path = "native_status.rs"]
+#[path = "native_status_caller.rs"]
 mod native_status;
-#[path = "native_transport.rs"]
+#[path = "native_transport_caller.rs"]
 mod native_transport;
 pub(crate) use native_transport::NativeHttpObservation;
 
-#[path = "provider_transport_impl.rs"]
+#[path = "provider_transport_impl_caller.rs"]
 mod transport_impl;
 
 #[path = "provider_desktop_caller.rs"]
@@ -408,7 +390,7 @@ mod capacity_proof;
 #[path = "provider_stale_turn_caller.rs"]
 mod stale_turn;
 #[cfg(any(test, feature = "test-support"))]
-#[path = "provider_transport_test_support.rs"]
+#[path = "provider_transport_test_support_caller.rs"]
 mod test_support;
 
 impl TransportState {
@@ -427,7 +409,8 @@ impl TransportState {
             domain,
             self.attachment_receipts.contains_key(key),
             self.links.get(key).map(|link| {
-                link.authority.and_then(|authority| authority.receipt_domain)
+                link.authority
+                    .and_then(|authority| authority.receipt_domain)
             }),
         )
     }

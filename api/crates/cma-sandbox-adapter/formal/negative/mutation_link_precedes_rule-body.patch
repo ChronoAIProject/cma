@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_link_policy.rs
++++ b/src/hosted/provider_link_policy.rs
+@@ -24,3 +24,3 @@
+ pub fn mutation_link_precedes(domain: Option<AttachmentDomain>, fence: u64, origin: u64) -> bool {
+-    matches!(domain, Some(AttachmentDomain::Agent)) && fence < origin
++    matches!(domain, Some(AttachmentDomain::Agent)) && fence <= origin
+ }

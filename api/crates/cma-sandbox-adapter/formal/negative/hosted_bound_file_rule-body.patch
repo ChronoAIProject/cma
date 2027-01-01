@@ -1,0 +1,6 @@
+--- a/src/hosted/provider_transport_impl.rs
++++ b/src/hosted/provider_transport_impl.rs
+@@ -45,3 +45,2 @@
+     bound_runtime == Some(runtime)
+-        && same_pod
+         && native_status_identity_bound(bound_sandbox, bound_digest, sandbox, digest)

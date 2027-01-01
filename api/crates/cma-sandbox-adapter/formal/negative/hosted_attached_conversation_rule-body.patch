@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_transport_impl.rs
++++ b/src/hosted/provider_transport_impl.rs
+@@ -31,3 +31,3 @@
+ pub fn hosted_attached_conversation(observed: Option<&str>, expected: &str) -> bool {
+-    observed == Some(expected)
++    observed.is_some()
+ }

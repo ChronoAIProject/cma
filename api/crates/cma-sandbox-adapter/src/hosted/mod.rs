@@ -145,6 +145,8 @@ pub mod provider_desktop;
 pub mod provider_desktop_control;
 pub mod provider_desktop_io;
 pub mod provider_desktop_policy;
+#[path = "provider_transport_impl/desktop_connection.rs"]
+pub mod desktop_socket;
 
 pub mod provider_backend;
 pub mod provider_backend_policy;
@@ -158,6 +160,28 @@ pub mod provider_receiver_selection_policy;
 pub mod provider_ownership_recovery_policy;
 
 pub mod native_session_admission_policy;
+
+#[path = "native_transport/witness_policy.rs"]
+pub mod native_caller_witness_policy;
+#[path = "native_transport/caller_witness.rs"]
+pub mod native_caller_witness;
+#[path = "native_transport.rs"]
+pub mod native_http_observation;
+#[path = "native_transport/observation_policy.rs"]
+pub mod native_http_observation_policy;
+pub mod native_status;
+mod native_status_policy;
+#[path = "native_transport/ephemeral.rs"]
+pub mod native_http_exchange;
+#[path = "native_transport/ephemeral_policy.rs"]
+mod ephemeral_policy;
+
+#[path = "provider_link_policy.rs"]
+pub mod hosted_link_policy;
+#[path = "provider_transport.rs"]
+pub mod hosted_conversation_transport;
+#[path = "provider_transport_impl.rs"]
+pub mod hosted_transport_policy;
 
 pub mod stale_turn_transport_policy;
 

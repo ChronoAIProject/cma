@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_transport_impl.rs
++++ b/src/hosted/provider_transport_impl.rs
+@@ -26,3 +26,3 @@
+ pub fn capacity_recovery_prompt_confirmed(has_turn: bool, has_prompt: bool) -> bool {
+-    !has_turn || has_prompt
++    has_prompt
+ }

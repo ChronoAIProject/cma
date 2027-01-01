@@ -1,0 +1,7 @@
+--- a/src/hosted/native_transport/witness_policy.rs
++++ b/src/hosted/native_transport/witness_policy.rs
+@@ -18,3 +18,3 @@
+ pub fn witness_route(post: bool, path: &str) -> Option<WitnessRoute> {
+-    if !post {
++    if post {
+         None
