@@ -7,7 +7,8 @@ use std::{
 };
 
 use super::{
-    sizing, AdmittedError, AllocationPlan, IngressClass, IngressOwnershipPolicy, IngressWorkScope,
+    failure::source_result_custody, sizing, AdmittedError, AllocationPlan, IngressClass,
+    IngressOwnershipPolicy, IngressWorkScope,
     OwnedWork,
 };
 
@@ -51,6 +52,7 @@ impl<'a, T: Send + 'a> AdmittedOperation<'a, T> {
     /// temporary work and the future box remain charged to this operation.
     /// This does not install a legacy diagnostic context: legacy calls must use
     /// `new` or `resolve_admitted_result` with their own complete working plan.
+    // formal: core — Return the original source result only if its selected owner belongs to the receiving policy. | Future and counted storage | Read the actual owner from the selected result branch after awaiting the original Future. | ingress_budget::failure::source_result_custody
     pub fn from_owned<F, I>(
         policy: &IngressOwnershipPolicy,
         class: IngressClass,
@@ -64,17 +66,11 @@ impl<'a, T: Send + 'a> AdmittedOperation<'a, T> {
         let owned_policy = policy.clone();
         Self::allocate(policy, class, working, move |scope| async move {
             let result = initialize(scope).await;
-            let valid = match &result {
-                Ok(value) => value.belongs_to(&owned_policy),
-                Err(error) => error.belongs_to(&owned_policy),
+            let observed = match &result {
+                Ok(value) => Ok(value.belongs_to(&owned_policy)),
+                Err(error) => Err(error.belongs_to(&owned_policy)),
             };
-            if !valid {
-                return Err(super::AdmissionRefusal::InvalidPlan {
-                    phase: "source result ownership",
-                }
-                .into());
-            }
-            result
+            source_result_custody(result, observed)?
         })
     }
 

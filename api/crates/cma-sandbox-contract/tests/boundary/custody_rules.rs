@@ -116,4 +116,18 @@ async fn transpose_retains_scope_for_success_and_error() {
         .unwrap_err();
     assert_eq!(*unowned, 23);
     assert!(unowned.work_scope().is_none());
+
+    let success_owner = policy.admit(IngressClass::Data, plan).unwrap();
+    let failure_owner = policy.admit(IngressClass::Data, plan).unwrap();
+    let success = success_owner.try_initialize(|| Ok::<u16, Vec<u8>>(29)).unwrap();
+    let failure = failure_owner.try_initialize(|| Err::<u16, _>(vec![17u8; 32])).unwrap_err();
+    assert_eq!(*success, 29);
+    assert_eq!(failure.as_slice(), &[17u8; 32]);
+    assert!(success.shares_custody_domain(&policy));
+    assert!(failure.shares_custody_domain(&policy));
+    assert_eq!(root.available_bytes(), baseline - 2048);
+    drop(success);
+    assert_eq!(root.available_bytes(), baseline - 1024);
+    drop(failure);
+    assert_eq!(root.available_bytes(), baseline);
 }

@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/failure.rs
++++ b/src/ingress_budget/failure.rs
+@@ -67,3 +67,3 @@
+     match (&source, observed) {
+-        (Ok(_), Ok(true)) | (Err(_), Err(true)) => Ok(source),
++        (Ok(_), Ok(true)) | (Err(_), Err(_)) => Ok(source),
+         _ => Err(AdmissionRefusal::InvalidPlan { phase: "source result ownership" }),

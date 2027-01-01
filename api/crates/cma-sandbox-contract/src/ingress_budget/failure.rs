@@ -58,6 +58,18 @@ pub fn initialized_reservation<T, R>(
     }
 }
 
+// Rule — Return the original source result only when the observation for its actual variant is admitted.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures source_result_custody_rule(source, observed, result)))]
+pub fn source_result_custody<T, E>(
+    source: Result<T, E>,
+    observed: Result<bool, bool>,
+) -> Result<Result<T, E>, AdmissionRefusal> {
+    match (&source, observed) {
+        (Ok(_), Ok(true)) | (Err(_), Err(true)) => Ok(source),
+        _ => Err(AdmissionRefusal::InvalidPlan { phase: "source result ownership" }),
+    }
+}
+
 impl fmt::Display for AdmissionRefusal {
     // formal: core — Write the exact refusal text and original phase through the formatter. | ingress_budget::failure::AdmissionRefusal::display_parts
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

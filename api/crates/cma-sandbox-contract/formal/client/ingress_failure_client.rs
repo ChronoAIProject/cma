@@ -1,4 +1,4 @@
-use cma_sandbox_contract::ingress_budget::failure::{initialized_reservation, reservation_result, AdmissionRefusal};
+use cma_sandbox_contract::ingress_budget::failure::{initialized_reservation, reservation_result, source_result_custody, AdmissionRefusal};
 use vstd::prelude::*;
 
 verus! {
@@ -37,6 +37,18 @@ pub fn check_initialized_reservation() {
     assert(failed == Err(refusal)); // checks initialized_reservation_rule with ingress_failure_client::check_initialized_reservation in ingress_failure::static_initialization_preserves_payload_or_exact_refusal
     let success = initialized_reservation(Ok(29u16), 41u8);
     assert(success == Ok((29u16, 41u8)));
+}
+
+pub fn check_source_result_custody() {
+    let unowned_error = source_result_custody(Err::<u16, u8>(17u8), Err(false));
+    let invalid = AdmissionRefusal::InvalidPlan { phase: "source result ownership" };
+    assert(unowned_error == Err(invalid)); // checks source_result_custody_rule with ingress_failure_client::check_source_result_custody in ingress_failure::composed_source_keeps_its_exact_result_or_refuses_foreign_custody
+    let unowned_value = source_result_custody(Ok::<u16, u8>(29u16), Ok(false));
+    let wrong_observation = source_result_custody(Ok::<u16, u8>(29u16), Err(true));
+    assert(unowned_value == Err(invalid) && wrong_observation == Err(invalid));
+    let owned_error = source_result_custody(Err::<u16, u8>(17u8), Err(true));
+    let owned_value = source_result_custody(Ok::<u16, u8>(29u16), Ok(true));
+    assert(owned_error == Ok(Err(17u8)) && owned_value == Ok(Ok(29u16)));
 }
 
 }
