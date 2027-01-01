@@ -5,7 +5,8 @@ use cma_operation_runner::fenced_timeout::image_update::{
 };
 
 use cma_sandbox_ops::native_image_anchor::{
-    admit_image_rollback, close_image_launch, recover_image_anchor, AdmittedImageRollback,
+    admit_image_rollback, close_image_launch, ensure_image_suspended, recover_image_anchor,
+    AdmittedImageRollback,
     ImageAnchor, ImageAnchorEffects, ImageAnchorResult,
 };
 
@@ -326,16 +327,18 @@ impl NativeImageUpdate {
         .await
     }
 
+    // formal: core — Supply the original runtime and the same admitted suspension effect. | ensure_image_suspended
     async fn ensure_suspended(
         &self,
         ctx: &OperationContext,
         source: &RuntimeAdoptionRequest,
         effect: ImageUpdateEffect,
     ) -> Result<(), PhaseBError> {
-        if self.adapter.verify_suspended_runtime(source).await.is_ok() {
-            return Ok(());
-        }
-        self.suspend(ctx, source, effect).await
+        ensure_image_suspended(
+            self.adapter.verify_suspended_runtime(source),
+            self.suspend(ctx, source, effect),
+        )
+        .await
     }
 }
 

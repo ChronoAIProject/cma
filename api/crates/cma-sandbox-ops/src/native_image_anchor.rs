@@ -209,6 +209,17 @@ where
     ))))
 }
 
+// formal: blocked — Verify the original runtime and fall back to its admitted suspension only when verification fails. | SandboxAdapter and provider Futures | image_suspend_replay_confirmed | native_image_anchor::suspension_fallback_runs_only_after_failed_verification
+pub async fn ensure_image_suspended(
+    verify: impl Future<Output = Result<(), AdapterError>>,
+    suspend: impl Future<Output = Result<(), AnchorError>>,
+) -> Result<(), AnchorError> {
+    if image_suspend_replay_confirmed(Some(verify.await)) {
+        return Ok(());
+    }
+    suspend.await
+}
+
 // formal: core — Convert the proved exact positive clock interval into a Duration. | anchor_budget_ms
 async fn anchor_remaining_time(
     deadline_ms: i64,

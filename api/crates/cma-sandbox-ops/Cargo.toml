@@ -6740,6 +6740,7 @@ items = [
     "native_image_anchor::AdmittedImageRollback::successor",
     "native_image_anchor::close_image_launch",
     "native_image_anchor::recover_image_anchor",
+    "native_image_anchor::ensure_image_suspended",
     "native_image_anchor::ImageAnchor",
     "native_image_anchor::ImageAnchor::original",
     "native_image_anchor::ImageAnchor::source",

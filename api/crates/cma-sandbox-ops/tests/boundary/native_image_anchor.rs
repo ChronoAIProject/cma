@@ -372,3 +372,40 @@ async fn anchor_reopen_and_stop_keep_the_original_call_order() {
         }
     }
 }
+
+#[tokio::test]
+async fn suspension_fallback_runs_only_after_failed_verification() {
+    use cma_sandbox_ops::native_image_anchor::ensure_image_suspended;
+    use std::cell::RefCell;
+
+    let events = RefCell::new(Vec::new());
+    for (verified, stopped, expected, calls) in [
+        (Ok(()), Err(PhaseBError::Fatal), Ok(()), vec!["verify"]),
+        (
+            Err(AdapterError::Unavailable("verify".into())),
+            Ok(()),
+            Ok(()),
+            vec!["verify", "suspend"],
+        ),
+        (
+            Err(AdapterError::Rejected("foreign runtime".into())),
+            Err(PhaseBError::CustodyLost),
+            Err(PhaseBError::CustodyLost),
+            vec!["verify", "suspend"],
+        ),
+    ] {
+        let result = ensure_image_suspended(
+            async {
+                events.borrow_mut().push("verify");
+                verified
+            },
+            async {
+                events.borrow_mut().push("suspend");
+                stopped
+            },
+        )
+        .await;
+        assert_eq!(result, expected);
+        assert_eq!(events.take(), calls);
+    }
+}
