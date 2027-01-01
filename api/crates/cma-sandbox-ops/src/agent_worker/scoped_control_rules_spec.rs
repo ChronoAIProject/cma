@@ -139,7 +139,7 @@ pub open spec fn scoped_control_confirmation_rule(
     &&& (result is Superseded) <==> (agent.is_none() || (owned && store == Some(false)))
     &&& (result is StaleFence) <==> (agent.is_some() && !owned)
     &&& (result is ReadStore) <==> (owned && store.is_none())
-    &&& (result matches ScopedControlConfirmation::ReadStore(id)) ==> (id@ == agent.unwrap()@)
+    &&& (result matches ScopedControlConfirmation::ReadStore(id) ==> id@ == agent.unwrap()@)
     &&& (result is Applied) <==> (owned && store == Some(true))
 }
 
