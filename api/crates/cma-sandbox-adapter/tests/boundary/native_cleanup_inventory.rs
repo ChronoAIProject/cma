@@ -121,8 +121,10 @@ async fn cleanup_checks_captured_pod_before_absence() {
         Some("absent-get".to_owned()),
     ] {
         let actual = pod_absence_version(&api, "fixture", "member", "member-uid", Some("old"))
-            .await
-            .unwrap();
+            .await;
+        let Ok(actual) = actual else {
+            panic!("named Pod read must return its absence observation");
+        };
         assert_eq!(actual, expected);
         assert_eq!(member_pod_absence_proved(actual.as_deref()), expected.is_some());
     }
