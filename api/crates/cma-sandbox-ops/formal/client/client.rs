@@ -570,3 +570,5 @@ mod outbox_attempt_client;
 mod outbox_refill_client;
 
 mod outbox_retire_plan_client;
+
+mod outbox_debt_settlement_client;

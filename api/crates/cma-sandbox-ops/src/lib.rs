@@ -96,3 +96,4 @@ pub mod outbox_refill_recovery;
 pub mod outbox_refill_rules;
 pub mod outbox_retire_plan;
 pub mod outbox_retire_plan_rules;
+pub mod outbox_debt_settlement_rules;

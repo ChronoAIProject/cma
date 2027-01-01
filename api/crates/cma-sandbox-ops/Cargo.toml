@@ -1556,6 +1556,51 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Qualify the recorded settlement."
+items = [
+    "outbox_debt_settlement_rules",
+    "outbox_debt_settlement_rules::debt_is_settled",
+    "outbox_debt_settlement_rules::same_debt_kind",
+    "outbox_debt_settlement_rules::debt_reference_fence",
+    "outbox_debt_settlement_rules::preemption_names",
+    "outbox_debt_settlement_rules::ReservedDebt",
+    "outbox_debt_settlement_rules::ReservedDebt::kind",
+    "outbox_debt_settlement_rules::ReservedDebt::fence",
+    "outbox_debt_settlement_rules::ReservedDebt::sandbox",
+    "outbox_debt_settlement_rules::ReservedDebt::owner",
+    "outbox_debt_settlement_rules::reserved_debt",
+    "outbox_debt_settlement_rules::reservations_complete",
+    "outbox_debt_settlement_rules::HomeFinality",
+    "outbox_debt_settlement_rules::HomeFinality::evidence",
+    "outbox_debt_settlement_rules::HomeFinality::valid",
+    "outbox_debt_settlement_rules::ExternalEvidence",
+    "outbox_debt_settlement_rules::ExternalEvidence::Home",
+    "outbox_debt_settlement_rules::ExternalEvidence::Home::0",
+    "outbox_debt_settlement_rules::ExternalEvidence::Other",
+    "outbox_debt_settlement_rules::ExternalEvidence::Other::reservation",
+    "outbox_debt_settlement_rules::ExternalEvidence::Other::group",
+    "outbox_debt_settlement_rules::ExternalEvidence::Unpayable",
+    "outbox_debt_settlement_rules::external_settlement",
+    "outbox_debt_settlement_rules::undispatched_guard_settles",
+    "outbox_debt_settlement_rules::DebtDestination",
+    "outbox_debt_settlement_rules::DebtDestination::identity",
+    "outbox_debt_settlement_rules::DebtDestination::link",
+    "outbox_debt_settlement_rules::debt_successor",
+    "outbox_debt_settlement_rules::NoEffectClaim",
+    "outbox_debt_settlement_rules::NoEffectClaim::kind",
+    "outbox_debt_settlement_rules::NoEffectClaim::evidence",
+    "outbox_debt_settlement_rules::NoEffectClaim::owner",
+    "outbox_debt_settlement_rules::NoEffectClaim::sandbox",
+    "outbox_debt_settlement_rules::NoEffectClaim::link",
+    "outbox_debt_settlement_rules::NoEffectProof",
+    "outbox_debt_settlement_rules::NoEffectProof::Missing",
+    "outbox_debt_settlement_rules::NoEffectProof::Proved",
+    "outbox_debt_settlement_rules::NoEffectProof::Unresolved",
+    "outbox_debt_settlement_rules::no_effect_proof",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Own Sandbox operation support: binding-scoped startup holds, retained runtime inspection, recovery evidence, runtime mapping, receipts and worker telemetry."
 items = [
     "agent_worker",

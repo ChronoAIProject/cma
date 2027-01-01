@@ -1,0 +1,6 @@
+--- a/src/outbox_debt_settlement_rules.rs
++++ b/src/outbox_debt_settlement_rules.rs
+@@ -57,3 +57,2 @@
+         && stored_retirement.operation == retirement.operation
+-        && stored_retirement.fence == retirement.fence
+ }

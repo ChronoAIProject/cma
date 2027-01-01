@@ -1,0 +1,6 @@
+--- a/src/outbox_debt_settlement_rules.rs
++++ b/src/outbox_debt_settlement_rules.rs
+@@ -164,3 +164,2 @@
+         && retirement.identity.resource == destination.identity.resource
+-        && retirement.identity.owner == destination.identity.owner
+         && retirement.identity.sandbox == destination.identity.sandbox

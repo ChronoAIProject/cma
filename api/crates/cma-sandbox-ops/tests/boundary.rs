@@ -2327,3 +2327,6 @@ mod outbox_refill_recovery;
 
 #[path = "boundary/outbox_retire_plan.rs"]
 mod outbox_retire_plan;
+
+#[path = "boundary/outbox_debt_settlement.rs"]
+mod outbox_debt_settlement;
