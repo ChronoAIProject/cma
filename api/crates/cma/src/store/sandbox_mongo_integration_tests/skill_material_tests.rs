@@ -278,7 +278,7 @@ async fn scoped_skill_claim_checks_shard_holds_and_pending_origin() {
     let mut skill = AgentSkillInstallation::new(SkillRef {
         source: SkillSource::Ornn,
         id: SkillId::new("research"),
-        version: None,
+        version: Some("1.0.0".into()),
     });
     skill.origin = Some(AgentSkillAdmissionOrigin {
         operation_id: "install-skill:1".into(),
