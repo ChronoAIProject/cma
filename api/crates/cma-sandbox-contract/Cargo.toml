@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 agent-client-protocol-schema.workspace = true
+futures-util.workspace = true
 http = "1"
 serde.workspace = true
 serde_json.workspace = true
@@ -652,4 +653,16 @@ items = [
     "ingress_budget::custody::SharedCustody::ptr_eq",
     "ingress_budget::custody::release_slot",
     "ingress_budget::custody::same_custody_address",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the original component reservation and asynchronous allocation custody."
+items = [
+    "ingress_budget::component",
+    "ingress_budget::component::SharedComponentOwned",
+    "ingress_budget::component::SharedComponentOwned::initialize",
+    "ingress_budget::component::SharedComponentOwned::reservation",
+    "ingress_budget::scope_future",
+    "ingress_budget::scope_future::map_owned",
 ]

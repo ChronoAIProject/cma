@@ -8,7 +8,23 @@ const PROCESS_BYTES: usize = 128 * 1024 * 1024;
 
 mod attachment;
 mod classes;
-mod component;
+pub type SharedComponentOwned<T> =
+    cma_sandbox_contract::ingress_budget::component::SharedComponentOwned<T, IngressReservation>;
+
+use cma_sandbox_contract::ingress_budget::scope_future::map_owned;
+
+#[cfg(test)]
+mod component {
+    use super::{IngressReservation, SharedComponentOwned};
+    use std::sync::Arc;
+
+    mod tests {
+        include!("ingress_budget/component_tests.rs");
+    }
+    mod deallocation_tests {
+        include!("ingress_budget/component_deallocation_tests.rs");
+    }
+}
 pub(crate) mod custody {
     pub(crate) use cma_sandbox_contract::ingress_budget::custody::SharedCustody;
 }
@@ -30,7 +46,6 @@ pub use crate::conversation_channel::admitted::{
     AdmittedConversationSettingsSupport,
 };
 pub use attachment::IngressAttachment;
-pub use component::SharedComponentOwned;
 pub use failure::{AdmissionRefusal, AdmittedError};
 pub use observation::DeliveryObservation;
 pub use operation::AdmittedOperation;
@@ -248,6 +263,15 @@ pub struct IngressReservation {
 }
 
 impl IngressReservation {
+    /// Transfer an acquired reservation without releasing or reacquiring permits.
+    /// The caller must include sizing::component_shared_owner_bytes::<T>(),
+    /// dynamic payload capacities and simultaneous initialization scratch in the
+    /// original reservation. Partial initialization unwinds before that owner.
+    // formal: no decision — Forward the acquired reservation and original initializer.
+    pub fn initialize_shared<T>(self, initialize: impl FnOnce() -> T) -> SharedComponentOwned<T> {
+        SharedComponentOwned::initialize(self, initialize)
+    }
+
     /// Never waits while holding another reservation. Any failed acquisition
     /// rolls back the partial component reservation before returning refusal.
     pub fn try_acquire(

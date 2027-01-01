@@ -98,7 +98,7 @@ impl Boundary {
         match self {
             Self::Dynamic => owner.as_ptr() as usize,
             Self::Payload => std::ptr::from_ref(&**owner) as usize,
-            Self::Custody => std::ptr::from_ref(&*owner.storage) as usize,
+            Self::Custody => std::ptr::from_ref(owner.reservation()) as usize,
         }
     }
 }
@@ -212,7 +212,7 @@ fn isolated_plain_component_arc_exposes_early_permit_release() {
             _value: Arc::new(vec![7u8; PAYLOAD]),
             storage: Arc::new(storage),
         },
-        |owner| std::ptr::from_ref(&*owner.storage) as usize,
+        |owner| std::ptr::from_ref(owner.reservation()) as usize,
     );
     pause.inspect_while_dropping(
         move || drop(owner),
@@ -285,7 +285,7 @@ fn isolated_payload_unwind_frees_both_backings_before_permits() {
             },
             |owner| {
                 if custody {
-                    std::ptr::from_ref(&*owner.storage) as usize
+                    std::ptr::from_ref(owner.reservation()) as usize
                 } else {
                     std::ptr::from_ref(&**owner) as usize
                 }

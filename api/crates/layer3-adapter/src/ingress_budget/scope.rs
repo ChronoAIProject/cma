@@ -4,8 +4,14 @@ use std::{future::Future, ops::Deref, sync::Arc};
 
 use super::{custody::SharedCustody, ReservationBundle};
 
-#[path = "scope_future.rs"]
-mod owned_future;
+#[cfg(test)]
+mod owned_future {
+    use super::*;
+
+    mod tests {
+        include!("scope_future_tests.rs");
+    }
+}
 
 tokio::task_local! {
     static CURRENT: IngressWorkScope;
@@ -222,6 +228,16 @@ impl<T> OwnedWork<T> {
 
     pub fn is_admitted(&self) -> bool {
         self.scope.is_some()
+    }
+}
+
+impl<F: Future> OwnedWork<F> {
+    /// Resolve an owned async transformation without detaching its input or
+    /// result. This carries allocation custody; it does not install task locals.
+    // formal: no decision — Retain the original scope in the future mapper.
+    pub fn resolve(self) -> impl Future<Output = OwnedWork<F::Output>> {
+        let Self { value, scope } = self;
+        super::map_owned(value, move |value| OwnedWork { value, scope })
     }
 }
 
