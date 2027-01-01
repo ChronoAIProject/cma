@@ -9,9 +9,10 @@ use cma_operation_runner::fenced_timeout::{
     retire_sandbox::execute_retire_sandbox,
     retire_sandbox_rules::{retire_sandbox_plan, retirement_progress},
 };
-use cma_sandbox_ops::worker::authority_rules::claim_matches;
-use cma_sandbox_ops::worker::receiver_acquisition_rules::scoped_rollback_matches_lease;
-use cma_sandbox_ops::worker::receiver_claim::{read_scoped_due_page, settle_scoped_execution};
+use cma_sandbox_ops::worker::receiver_acquisition_rules::ScopedClaimAction;
+use cma_sandbox_ops::worker::receiver_claim::{
+    observe_scoped_claim, read_scoped_due_page, settle_scoped_execution,
+};
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -199,23 +200,25 @@ impl SandboxWorker {
         else {
             return Ok(false);
         };
-        if !claim_matches(
-            claim.context.sandbox_id.as_str(),
+        match observe_scoped_claim(
+            &claim.context,
             id.as_str(),
-            &claim.context.lease.owner_member,
             scope.member_instance_id,
+            expected_operation,
+            || placement_accepts(routing, &candidate),
         ) {
-            return Err(SandboxStoreError::Corrupt(
-                "Sandbox claim returned another resource or custodian".into(),
-            ));
-        }
-        if !placement_accepts(routing, &candidate) {
-            work.release_displaced_claim(routing, &claim, &candidate)
-                .await;
-            return Ok(false);
-        }
-        if !scoped_rollback_matches_lease(expected_operation, &claim.context.lease) {
-            return Ok(false);
+            ScopedClaimAction::Corrupt => {
+                return Err(SandboxStoreError::Corrupt(
+                    "Sandbox claim returned another resource or custodian".into(),
+                ));
+            }
+            ScopedClaimAction::Release => {
+                work.release_displaced_claim(routing, &claim, &candidate)
+                    .await;
+                return Ok(false);
+            }
+            ScopedClaimAction::Skip | ScopedClaimAction::ObservePlacement => return Ok(false),
+            ScopedClaimAction::Execute => {}
         }
         #[cfg(test)]
         super::diagnostics::executing();
@@ -349,21 +352,26 @@ impl SandboxWorker {
                             continue;
                         }
                     };
-                    if !claim_matches(
-                        claim.context.sandbox_id.as_str(),
+                    match observe_scoped_claim(
+                        &claim.context,
                         candidate.id.as_str(),
-                        &claim.context.lease.owner_member,
                         current_scope.member_instance_id,
+                        None,
+                        || placement_accepts(routing, &candidate),
                     ) {
-                        first_error.get_or_insert(SandboxStoreError::Corrupt(
-                            "Sandbox claim returned another resource or custodian".into(),
-                        ));
-                        continue;
-                    }
-                    if !placement_accepts(routing, &candidate) {
-                        work.release_displaced_claim(routing, &claim, &candidate)
-                            .await;
-                        return first_error.map_or(Ok(completed), Err);
+                        ScopedClaimAction::Corrupt => {
+                            first_error.get_or_insert(SandboxStoreError::Corrupt(
+                                "Sandbox claim returned another resource or custodian".into(),
+                            ));
+                            continue;
+                        }
+                        ScopedClaimAction::Release => {
+                            work.release_displaced_claim(routing, &claim, &candidate)
+                                .await;
+                            return first_error.map_or(Ok(completed), Err);
+                        }
+                        ScopedClaimAction::Skip | ScopedClaimAction::ObservePlacement => continue,
+                        ScopedClaimAction::Execute => {}
                     }
                     match settle_scoped_execution(
                         work.execute_claimed(self, &claim, now),

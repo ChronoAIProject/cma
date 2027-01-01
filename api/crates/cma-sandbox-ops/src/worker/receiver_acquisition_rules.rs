@@ -22,7 +22,7 @@ use cma_sandbox_domain::{
     placement::WorkScope,
 };
 
-use super::authority_rules::rollback_requested;
+use super::authority_rules::{claim_matches, rollback_requested};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -264,6 +264,38 @@ pub fn scoped_rollback_matches_lease(expected: Option<&str>, lease: &ActiveOpLea
         observed.id,
         matches!(observed.phase, OpExecPhase::FencingRollback),
     )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScopedClaimAction {
+    Corrupt,
+    ObservePlacement,
+    Release,
+    Skip,
+    Execute,
+}
+
+// Rule — Require the exact claim before reading placement, then apply the original operation pin.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures scoped_claim_action_rule(claim, sandbox, member, expected, placed, action)))]
+pub fn scoped_claim_action(
+    claim: ReceiverClaim<'_>,
+    sandbox: &str,
+    member: &str,
+    expected: Option<&str>,
+    placed: Option<bool>,
+) -> ScopedClaimAction {
+    if !claim_matches(claim.sandbox, sandbox, claim.lease.observe().owner, member) {
+        return ScopedClaimAction::Corrupt;
+    }
+    match placed {
+        None => ScopedClaimAction::ObservePlacement,
+        Some(false) => ScopedClaimAction::Release,
+        Some(true) if scoped_rollback_matches_lease(expected, claim.lease) => {
+            ScopedClaimAction::Execute
+        }
+        Some(true) => ScopedClaimAction::Skip,
+    }
 }
 
 // Rule — Keep the exact reclaimed claim from Applied or Replayed and refuse every other result.

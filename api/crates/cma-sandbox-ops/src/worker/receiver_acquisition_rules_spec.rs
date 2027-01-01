@@ -121,6 +121,20 @@ pub open spec fn scoped_rollback_matches_lease_rule(
         (operation@ == lease_facts(lease).0 && lease_facts(lease).7 is FencingRollback)))
 }
 
+pub open spec fn scoped_claim_action_rule(
+    claim: ReceiverClaim<'_>, sandbox: &str, member: &str, expected: Option<&str>,
+    placed: Option<bool>, action: ScopedClaimAction,
+) -> bool {
+    let exact = claim.sandbox@ == sandbox@ && lease_facts(claim.lease).4 == member@;
+    let eligible = expected is None || (expected.unwrap()@ == lease_facts(claim.lease).0
+        && lease_facts(claim.lease).7 is FencingRollback);
+    &&& (action is Corrupt <==> !exact)
+    &&& (action is ObservePlacement <==> exact && placed is None)
+    &&& (action is Release <==> exact && placed == Some(false))
+    &&& (action is Execute <==> exact && placed == Some(true) && eligible)
+    &&& (action is Skip <==> exact && placed == Some(true) && !eligible)
+}
+
 pub open spec fn reclaimed_receiver_rule<Claim>(confirmation: Confirmed<Claim>, claim: Option<Claim>) -> bool {
     &&& (claim is Some <==> (confirmation is Applied || confirmation is Replayed))
     &&& (confirmation matches Confirmed::Applied(written) ==> claim == Some(written))

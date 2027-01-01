@@ -10,9 +10,26 @@ use super::receiver_acquisition::{
     confirm_receiver_dispatch, finish_receiver_qualification, select_receiver_dispatch,
 };
 use super::receiver_acquisition_rules::{
-    due_page_revision_current, scoped_execution_counted, ObservedProviderEntry, ReceiverDispatch,
-    ReceiverDispatchSource,
+    due_page_revision_current, scoped_claim_action, scoped_execution_counted,
+    ObservedProviderEntry, ReceiverDispatch, ReceiverDispatchSource, ScopedClaimAction,
 };
+
+// formal: blocked — Sample placement only for the exact claim before resolving its scoped action. | live routing | scoped_claim_action | receiver_incarnation::scoped_claim_checks_identity_before_placement_and_pin
+pub fn observe_scoped_claim(
+    claim: &OperationContext,
+    sandbox: &str,
+    member: &str,
+    expected: Option<&str>,
+    placement: impl FnOnce() -> bool,
+) -> ScopedClaimAction {
+    let observed = claim.receiver_claim();
+    match scoped_claim_action(observed, sandbox, member, expected, None) {
+        ScopedClaimAction::ObservePlacement => {
+            scoped_claim_action(observed, sandbox, member, expected, Some(placement()))
+        }
+        action => action,
+    }
+}
 
 // formal: blocked — Read with the original cursor only for a current scope and advance only after a fresh current revision. | Store future and live routing | due_page_revision_current, accepts_cursor | receiver_incarnation::due_page_keeps_the_cursor_until_matching_readback
 pub async fn read_scoped_due_page<'scope, Id, Key: Clone, Error, Read>(

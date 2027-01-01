@@ -11,7 +11,7 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     provider_dispatch_source, provider_entry_outcome, provider_preparation, provider_unavailable_detail, ObservedProviderEntry, ReceiverClaimGate, ReceiverRollbackEntry,
     RefreshedGrantReadback, OperationGrantRenewal, ReceiverRefreshProgress,
     operation_grant_readback, receiver_grant_clock_window, receiver_initial_renewal, receiver_refresh_progress,
-    receiver_operation_support, receiver_qualification_displaced, scoped_execution_counted, due_page_revision_current, scoped_rollback_matches_lease, ReceiverOperationAdmission,
+    receiver_operation_support, receiver_qualification_displaced, scoped_execution_counted, due_page_revision_current, scoped_rollback_matches_lease, scoped_claim_action, ReceiverOperationAdmission,
     receiver_dispatch, ReceiverDispatchSource,
     scoped_receiver_read, scoped_receiver_readback, ScopedReceiverReadback,
     receiver_authority_live, receiver_authority_window, ReceiverAuthorityObservation, receiver_window_evidence,
@@ -22,6 +22,21 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
 use vstd::prelude::*;
 
 verus! {
+pub fn check_scoped_claim_action_rule(claim: ReceiverClaim<'_>, sandbox: &str, member: &str, expected: Option<&str>, placed: Option<bool>) {
+    let lease = claim.lease.observe();
+    let pending = scoped_claim_action(claim, claim.sandbox, lease.owner, None, None);
+    let lost = scoped_claim_action(claim, claim.sandbox, lease.owner, None, Some(false));
+    let live = scoped_claim_action(claim, claim.sandbox, lease.owner, None, Some(true));
+    assert(pending is ObservePlacement && lost is Release && live is Execute); // checks scoped_claim_action_rule with receiver_acquisition::check_scoped_claim_action_rule in receiver_incarnation::scoped_claim_checks_identity_before_placement_and_pin
+    let action = scoped_claim_action(claim, sandbox, member, expected, placed);
+    if claim.sandbox@ != sandbox@ || lease_facts(claim.lease).4 != member@ {
+        assert(action is Corrupt);
+    } else if placed == Some(true) {
+        assert(action is Execute <==> (expected is None ||
+            (expected.unwrap()@ == lease_facts(claim.lease).0 && lease_facts(claim.lease).7 is FencingRollback)));
+    }
+}
+
 pub fn check_scoped_rollback_matches_lease_rule(expected: &str, lease: &ActiveOpLease) {
     let discovery = scoped_rollback_matches_lease(None, lease);
     let pinned = scoped_rollback_matches_lease(Some(expected), lease);

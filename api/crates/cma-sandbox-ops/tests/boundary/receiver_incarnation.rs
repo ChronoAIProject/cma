@@ -66,6 +66,85 @@ fn context(lease: ActiveOpLease, epoch: u64) -> OperationContext {
 }
 
 #[test]
+fn scoped_claim_checks_identity_before_placement_and_pin() {
+    use cma_sandbox_domain::lease::OpExecPhase;
+    use cma_sandbox_ops::worker::{
+        receiver_acquisition_rules::ScopedClaimAction::{Corrupt, Execute, Release, Skip},
+        receiver_claim::observe_scoped_claim,
+    };
+    use std::cell::Cell;
+
+    let executing = context(lease(Some(6), 600), 2);
+    let mut fenced = executing.clone();
+    fenced.lease.phase = OpExecPhase::FencingRollback;
+    for (claim, sandbox, member, pin, placed, expected, sampled) in [
+        (&executing, "foreign", "member-one", None, true, Corrupt, 0),
+        (
+            &executing,
+            "sbx_authority",
+            "member-two",
+            None,
+            true,
+            Corrupt,
+            0,
+        ),
+        (
+            &executing,
+            "sbx_authority",
+            "member-one",
+            Some("foreign"),
+            false,
+            Release,
+            1,
+        ),
+        (
+            &executing,
+            "sbx_authority",
+            "member-one",
+            None,
+            true,
+            Execute,
+            1,
+        ),
+        (
+            &executing,
+            "sbx_authority",
+            "member-one",
+            Some("revive:fixture"),
+            true,
+            Skip,
+            1,
+        ),
+        (
+            &fenced,
+            "sbx_authority",
+            "member-one",
+            Some("foreign"),
+            true,
+            Skip,
+            1,
+        ),
+        (
+            &fenced,
+            "sbx_authority",
+            "member-one",
+            Some("revive:fixture"),
+            true,
+            Execute,
+            1,
+        ),
+    ] {
+        let reads = Cell::new(0);
+        let action = observe_scoped_claim(claim, sandbox, member, pin, || {
+            reads.set(reads.get() + 1);
+            placed
+        });
+        assert_eq!(action, expected);
+        assert_eq!(reads.get(), sampled);
+    }
+}
+
+#[test]
 fn scoped_rollback_uses_the_persisted_operation_and_phase() {
     use cma_sandbox_domain::lease::OpExecPhase;
     use cma_sandbox_ops::worker::receiver_acquisition_rules::scoped_rollback_matches_lease;

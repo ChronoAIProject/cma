@@ -1,0 +1,10 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -130,6 +130,5 @@
+         && lease_facts(claim.lease).7 is FencingRollback);
+     &&& (action is Corrupt <==> !exact)
+-    &&& (action is ObservePlacement <==> exact && placed is None)
+-    &&& (action is Release <==> exact && placed == Some(false))
++    &&& ((action is ObservePlacement || action is Release) <==> exact && (placed is None || placed == Some(false)))
+     &&& (action is Execute <==> exact && placed == Some(true) && eligible)
+     &&& (action is Skip <==> exact && placed == Some(true) && !eligible)
