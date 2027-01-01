@@ -41,6 +41,15 @@ verus! {
             reveal_strlit("sandbox");
             reveal_strlit("foreign");
             reveal_strlit("");
+            // The conditions are stated for the value that is passed, so the check does not search for them.
+            assert("x".spec_bytes() == vstd::utf8::encode_utf8("x"@));
+            let named: Option<&str> = Some("x");
+            assert(named matches Some(name) && name@ == "x"@);
+            assert(named matches Some(name) && name.spec_bytes().len() <= 128);
+            assert(named matches Some(name)
+                && exists|i: int| 0 <= i < name@.len() && !(#[trigger] name@[i]).is_whitespace());
+            assert("foreign"@[0] != "sandbox"@[0]);
+            assert(""@.len() == 0);
         }
         let ghost exact =
             (actual ==> (parent matches Some(id) && id@ == expected@))
