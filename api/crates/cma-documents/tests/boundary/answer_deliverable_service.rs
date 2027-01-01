@@ -18,7 +18,7 @@ use std::sync::{
 };
 
 const DIGEST: &str = "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881";
-const PATH: &str = "worktree/result.txt";
+const PATH: &str = "cma/worktree/result.txt";
 const TURN: u64 = 3;
 
 type Context = (Caller, ResourceActor);
