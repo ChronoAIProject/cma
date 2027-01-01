@@ -26,6 +26,9 @@ mod runtime_retirement;
 #[path = "boundary/receiver_settlement.rs"]
 mod receiver_settlement;
 
+#[path = "boundary/receiver_failure.rs"]
+mod receiver_failure;
+
 #[path = "boundary/home_receipts.rs"]
 mod home_receipts;
 

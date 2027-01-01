@@ -886,6 +886,8 @@ instead = ["cma-runtime-wire", "layer3-adapter", "cma-runtime"]
 check = "exports"
 text = "Carry the original allocation and owned-Pod absence observations."
 items = [
+    "receiver_failure",
+    "receiver_failure::retirement_capture_matches_owner",
     "runtime_retirement",
     "runtime_retirement::RuntimeAllocationAbsence",
     "runtime_retirement::RuntimeAllocationAbsence::new",

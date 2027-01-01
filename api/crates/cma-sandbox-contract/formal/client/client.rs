@@ -816,6 +816,7 @@ mod runtime_retirement_client;
 mod authority_client;
 mod authority_evidence_client;
 mod ownership_counter_client;
+mod receiver_failure_client;
 mod settlement_client;
 
 mod home_inventory_client;

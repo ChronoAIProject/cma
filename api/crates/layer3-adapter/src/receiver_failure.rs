@@ -7,7 +7,10 @@ use std::{
     },
 };
 
-use cma_sandbox_contract::runtime_retirement::retirement_challenge_unavailable;
+use cma_sandbox_contract::{
+    receiver_failure::retirement_capture_matches_owner,
+    runtime_retirement::retirement_challenge_unavailable,
+};
 pub use cma_sandbox_contract::runtime_retirement::{ChallengeRefusal, RetirementReceiver};
 
 tokio::task_local! {
@@ -109,9 +112,17 @@ pub(crate) fn record(
     }
     let receiver = receiver();
     if let (Some((attempt_id, capture)), Some(receiver)) = (capture, receiver.as_ref()) {
-        if crate::owner_protocol::current_authority()
-            .is_some_and(|authority| authority.is_current() && authority.owner() == receiver.owner)
-        {
+        if crate::owner_protocol::current_authority().is_some_and(|authority| {
+            if !authority.is_current() {
+                return false;
+            }
+            let active = authority.owner();
+            let observed = &receiver.owner;
+            retirement_capture_matches_owner(
+                (active.protocol, &active.agent_id, &active.instance_id, active.epoch),
+                (observed.protocol, &observed.agent_id, &observed.instance_id, observed.epoch),
+            )
+        }) {
             // The first eligible exchange owns this attempt's single slot.
             let _ = capture.set(EligibleReceiverFailure {
                 attempt_id,
