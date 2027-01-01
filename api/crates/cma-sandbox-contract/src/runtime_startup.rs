@@ -11,6 +11,7 @@ use vstd::prelude::*;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const START_LIMIT: u32 = 3;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuntimeStartupFailure {
     pub class: RuntimeStartupFailureClass,
@@ -20,6 +21,8 @@ pub struct RuntimeStartupFailure {
 
 /// Advisory scheduling evidence from the process that owns the startup breaker.
 /// The deadline uses that process's monotonic clock and is never persisted.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct RuntimeStartupProbe {
     pub runtime: RuntimeHandle,
