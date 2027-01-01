@@ -113,6 +113,14 @@ pub open spec fn due_page_revision_current_rule(
     &&& (observed matches Some(revision) ==> (current <==> revision == requested))
 }
 
+pub open spec fn scoped_rollback_matches_lease_rule(
+    expected: Option<&str>, lease: &ActiveOpLease, accepted: bool,
+) -> bool {
+    &&& (expected is None ==> accepted)
+    &&& (expected matches Some(operation) ==> (accepted <==>
+        (operation@ == lease_facts(lease).0 && lease_facts(lease).7 is FencingRollback)))
+}
+
 pub open spec fn reclaimed_receiver_rule<Claim>(confirmation: Confirmed<Claim>, claim: Option<Claim>) -> bool {
     &&& (claim is Some <==> (confirmation is Applied || confirmation is Replayed))
     &&& (confirmation matches Confirmed::Applied(written) ==> claim == Some(written))

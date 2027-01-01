@@ -1,0 +1,9 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -118,5 +118,5 @@
+ ) -> bool {
+     &&& (expected is None ==> accepted)
+-    &&& (expected matches Some(operation) ==> (accepted <==>
++    &&& (expected matches Some(operation) ==> (accepted ==>
+         (operation@ == lease_facts(lease).0 && lease_facts(lease).7 is FencingRollback)))
+ }

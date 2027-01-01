@@ -9,7 +9,8 @@ use cma_operation_runner::fenced_timeout::{
     retire_sandbox::execute_retire_sandbox,
     retire_sandbox_rules::{retire_sandbox_plan, retirement_progress},
 };
-use cma_sandbox_ops::worker::authority_rules::{claim_matches, rollback_requested};
+use cma_sandbox_ops::worker::authority_rules::claim_matches;
+use cma_sandbox_ops::worker::receiver_acquisition_rules::scoped_rollback_matches_lease;
 use cma_sandbox_ops::worker::receiver_claim::{read_scoped_due_page, settle_scoped_execution};
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
@@ -213,12 +214,7 @@ impl SandboxWorker {
                 .await;
             return Ok(false);
         }
-        if !rollback_requested(
-            expected_operation,
-            &claim.context.lease.op_id,
-            claim.context.lease.phase
-                == layer2_core::sandbox::lifecycle::OpExecPhase::FencingRollback,
-        ) {
+        if !scoped_rollback_matches_lease(expected_operation, &claim.context.lease) {
             return Ok(false);
         }
         #[cfg(test)]

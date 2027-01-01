@@ -2066,6 +2066,7 @@ items = [
     "worker::receiver_acquisition_rules::provider_unavailable_detail",
     "worker::receiver_acquisition_rules::scoped_execution_counted",
     "worker::receiver_acquisition_rules::due_page_revision_current",
+    "worker::receiver_acquisition_rules::scoped_rollback_matches_lease",
     "worker::receiver_acquisition::current_provider_window",
     "worker::receiver_acquisition::observe_provider_entry",
     "worker::receiver_acquisition::refresh_receiver_grants",

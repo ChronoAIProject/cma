@@ -65,6 +65,35 @@ fn context(lease: ActiveOpLease, epoch: u64) -> OperationContext {
     }
 }
 
+#[test]
+fn scoped_rollback_uses_the_persisted_operation_and_phase() {
+    use cma_sandbox_domain::lease::OpExecPhase;
+    use cma_sandbox_ops::worker::receiver_acquisition_rules::scoped_rollback_matches_lease;
+
+    let mut admitted = lease(Some(19), 900);
+    admitted.op_id = "rollback-target".into();
+    admitted.phase = OpExecPhase::Executing;
+    assert!(scoped_rollback_matches_lease(None, &admitted));
+    assert!(!scoped_rollback_matches_lease(
+        Some("rollback-target"),
+        &admitted
+    ));
+    admitted.phase = OpExecPhase::FencingRollback;
+    assert!(scoped_rollback_matches_lease(None, &admitted));
+    assert!(scoped_rollback_matches_lease(
+        Some("rollback-target"),
+        &admitted
+    ));
+    assert!(!scoped_rollback_matches_lease(
+        Some("prior-operation"),
+        &admitted
+    ));
+    assert!(!scoped_rollback_matches_lease(
+        Some("rollback-target "),
+        &admitted
+    ));
+}
+
 #[tokio::test(start_paused = true)]
 async fn due_page_keeps_the_cursor_until_matching_readback() {
     use cma_sandbox_domain::placement::{DuePage, ScopedCursor, WorkScope};

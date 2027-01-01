@@ -11,7 +11,7 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     provider_dispatch_source, provider_entry_outcome, provider_preparation, provider_unavailable_detail, ObservedProviderEntry, ReceiverClaimGate, ReceiverRollbackEntry,
     RefreshedGrantReadback, OperationGrantRenewal, ReceiverRefreshProgress,
     operation_grant_readback, receiver_grant_clock_window, receiver_initial_renewal, receiver_refresh_progress,
-    receiver_operation_support, receiver_qualification_displaced, scoped_execution_counted, due_page_revision_current, ReceiverOperationAdmission,
+    receiver_operation_support, receiver_qualification_displaced, scoped_execution_counted, due_page_revision_current, scoped_rollback_matches_lease, ReceiverOperationAdmission,
     receiver_dispatch, ReceiverDispatchSource,
     scoped_receiver_read, scoped_receiver_readback, ScopedReceiverReadback,
     receiver_authority_live, receiver_authority_window, ReceiverAuthorityObservation, receiver_window_evidence,
@@ -22,6 +22,15 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
 use vstd::prelude::*;
 
 verus! {
+pub fn check_scoped_rollback_matches_lease_rule(expected: &str, lease: &ActiveOpLease) {
+    let discovery = scoped_rollback_matches_lease(None, lease);
+    let pinned = scoped_rollback_matches_lease(Some(expected), lease);
+    assert(discovery && (pinned <==> expected@ == lease_facts(lease).0 && lease_facts(lease).7 is FencingRollback)); // checks scoped_rollback_matches_lease_rule with receiver_acquisition::check_scoped_rollback_matches_lease_rule in receiver_incarnation::scoped_rollback_uses_the_persisted_operation_and_phase
+    let actual = lease.observe();
+    let same = scoped_rollback_matches_lease(Some(actual.id), lease);
+    assert(same <==> lease_facts(lease).7 is FencingRollback);
+}
+
 pub fn check_scoped_execution_counted_rule(outcome: Outcome) {
     let published = scoped_execution_counted(Outcome::Published);
     let rolled_back = scoped_execution_counted(Outcome::RolledBack);

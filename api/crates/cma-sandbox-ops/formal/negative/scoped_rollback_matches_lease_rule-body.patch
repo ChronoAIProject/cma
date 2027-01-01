@@ -1,0 +1,9 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -263,5 +263,5 @@
+         expected,
+         observed.id,
+-        matches!(observed.phase, OpExecPhase::FencingRollback),
++        true,
+     )
+ }

@@ -22,6 +22,8 @@ use cma_sandbox_domain::{
     placement::WorkScope,
 };
 
+use super::authority_rules::rollback_requested;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -251,6 +253,17 @@ pub fn scoped_execution_counted(outcome: Outcome) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(current => ensures due_page_revision_current_rule(requested, observed, current)))]
 pub fn due_page_revision_current(requested: u64, observed: Option<u64>) -> bool {
     observed == Some(requested)
+}
+
+// Rule — A pinned rollback runs only the named operation after its lease enters fencing rollback.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures scoped_rollback_matches_lease_rule(expected, lease, accepted)))]
+pub fn scoped_rollback_matches_lease(expected: Option<&str>, lease: &ActiveOpLease) -> bool {
+    let observed = lease.observe();
+    rollback_requested(
+        expected,
+        observed.id,
+        matches!(observed.phase, OpExecPhase::FencingRollback),
+    )
 }
 
 // Rule — Keep the exact reclaimed claim from Applied or Replayed and refuse every other result.
