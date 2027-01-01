@@ -1,5 +1,3 @@
-use crate::owner_protocol::WithProviderError as _;
-
 use super::*;
 use cma_sandbox_adapter::hosted_provider_ownership_retry_policy::{
     challenge_failure_retry, challenge_headers_observed, owner_challenge_refusal,

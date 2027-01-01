@@ -30,7 +30,9 @@ pub enum ReceiverCleanup {
 
 use cma_runtime_wire::owner_protocol::TransportOwner;
 
+mod exchange_failure;
 mod failure;
+pub use exchange_failure::OwnershipExchangeFailure;
 pub use failure::{
     ownership_settlement_class, OwnershipFailure, OwnershipFailureReason, OwnershipPhase,
     ReceiverRevocationSource,

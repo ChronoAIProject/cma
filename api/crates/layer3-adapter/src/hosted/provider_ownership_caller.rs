@@ -1,6 +1,4 @@
 //! Receiving leases are renewed only after an unpredictable receiver challenge.
-use crate::owner_protocol::WithProviderError as _;
-
 use super::native_transport::NativeHttpObservation;
 use super::*;
 use crate::owner_protocol::{

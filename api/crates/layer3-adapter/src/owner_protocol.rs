@@ -1,9 +1,9 @@
 //! Internal Agent Manager ownership negotiation, independent of public APIs.
 use std::{future::Future, sync::Arc, time::SystemTime};
 
-#[path = "hosted/provider_ownership_exchange_failure.rs"]
-mod failure;
-pub(crate) use failure::{OwnershipExchangeFailure, WithProviderError};
+#[path = "hosted/provider_ownership_revocation.rs"]
+mod revocation;
+pub(crate) use cma_sandbox_contract::owner_protocol::OwnershipExchangeFailure;
 
 pub use cma_sandbox_contract::owner_protocol::{
     FirstOwnershipFailure, OwnershipEvidence, OwnershipFailure, OwnershipFailureReason,
@@ -143,7 +143,7 @@ pub trait TransportAuthority: Send + Sync {
     }
     /// Revoke after bounded diagnostics, even when a live link aborts renewal.
     async fn record_failure_and_revoke(&self, failure: OwnershipFailure) {
-        let _revoke = failure::RevokeOnDrop(self, failure.phase);
+        let _revoke = revocation::RevokeOnDrop(self, failure.phase);
         self.record_failure(failure).await;
     }
     async fn revoked(&self);
