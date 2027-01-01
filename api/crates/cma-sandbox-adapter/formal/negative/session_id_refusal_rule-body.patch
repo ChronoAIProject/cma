@@ -1,0 +1,7 @@
+--- a/src/hosted/live/retained_output_identity.rs
++++ b/src/hosted/live/retained_output_identity.rs
+@@ -17,3 +17,3 @@
+     match id {
+-        SessionIdCheck::Missing => Some("missing"),
++        SessionIdCheck::Missing => Some("different"),
+         SessionIdCheck::NonString => Some("not_string"),
