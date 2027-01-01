@@ -5,6 +5,5 @@
          None => false,
      };
 -    matches!(end, SendEnd::Stopped) && same_open_send
--}
 +    matches!(end, SendEnd::Stopped) || same_open_send
-+}
+ }
