@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy.rs
++++ b/src/agent_sandbox/pool/management_target_policy.rs
+@@ -73,3 +73,3 @@
+     match reply {
+-        Ok(actual) => Ok(PoolReconcileCreate::Acknowledged(actual)),
++        Ok(actual) => Ok(PoolReconcileCreate::Recovered(actual)),
+         Err(error) => Err(error),

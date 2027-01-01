@@ -67,6 +67,12 @@ pub fn seed_requires_exact_uid_format_and_true_ready() {
     assert(exact && !replaced && !no_uid && !deleting && !changed_format && !no_format && !unready && !bad_ready); // checks pool_seed_identity_rule with pool_management_target::seed_requires_exact_uid_format_and_true_ready in pool_management_target::seed_rule_requires_original_live_ready_snapshot
 }
 
+pub fn pool_reconcile_create_keeps_the_original_reply() {
+    let acknowledged = pool_reconcile_create_reply::<u32, u32>(Ok(17));
+    let failed = pool_reconcile_create_reply::<u32, u32>(Err(504));
+    assert(acknowledged == Ok(PoolReconcileCreate::Acknowledged(17)) && failed == Err(504)); // checks pool_reconcile_create_reply_rule with pool_management_target::pool_reconcile_create_keeps_the_original_reply in pool_management_target::pool_management_reconcile::reconcile_create_retains_reply_kind_error_order_and_unanswered_write
+}
+
 pub fn pool_failed_create_keeps_the_exact_readback_payload() {
     let recovered = pool_create_readback(504u32, Ok(Some(7u32)));
     let absent = pool_create_readback::<u32, u32>(504, Ok(None));

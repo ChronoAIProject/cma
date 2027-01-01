@@ -13,14 +13,14 @@ use std::sync::Arc;
 use cma_sandbox_adapter::{
     management_observation::{
         confirm_pool_removal, delete_cached_pool_definition, observe_reconcile_pool_definition,
-        read_live_pool_pair,
+        read_live_pool_pair, reconcile_create_pool_definition,
     },
     management_target_policy::{
-        bound_zero_status, cached_pool_retirement, pool_reconcile_fence_valid, pool_watch_requires_get, BoundPoolIdentity,
-        CachedPoolDelete, CachedPoolRetirement,
+        bound_zero_status, cached_pool_retirement, pool_reconcile_fence_valid,
+        pool_watch_requires_get, BoundPoolIdentity, CachedPoolDelete, CachedPoolRetirement,
+        PoolReconcileCreate,
     },
 };
-use kube::api::PostParams;
 use kube::ResourceExt;
 use tokio::sync::Notify;
 
@@ -178,7 +178,7 @@ impl NativePoolControlV2 for AgentSandboxPools {
         ))
     }
 
-    // formal: blocked — Reconcile the exact original template and pool in provider order. | Kubernetes named observations, trace recording and typed configuration rendering | Preserve synchronized absence versus a needed read before the original named write path. | agent_sandbox::pool::reflector_cache_tests::v2_reconcile_uses_synchronized_absence_and_validates_fence_before_io
+    // formal: blocked — Reconcile the exact original template and pool in provider order. | Kubernetes named observations, trace recording and typed configuration rendering | Keep synchronized observations, acknowledged writes and fenced readback verification distinct. | agent_sandbox::pool::reflector_cache_tests::reconcile_create_tests::v2_reconcile_recovers_lost_create_replies_without_claiming_a_write
     async fn reconcile_pool_target_v2(
         &self,
         req: &PoolReconcileSpec,
@@ -228,26 +228,17 @@ impl NativePoolControlV2 for AgentSandboxPools {
         let template = match existing_template {
             Some(existing) => existing,
             None => {
-                trace.create_sent(ProviderWrite::TemplateCreate);
-                let created = self
-                    .templates
-                    .create(&PostParams::default(), &desired_template)
-                    .await;
-                trace.create_answered(
+                match reconcile_create_pool_definition(
+                    &self.templates,
+                    &desired_template,
+                    trace,
                     ProviderWrite::TemplateCreate,
-                    crate::agent_sandbox::create_outcome::outcome(
-                        cma_sandbox_adapter::CreatePolicy::Pool,
-                        &created,
-                    ),
-                );
-                match created {
-                    Ok(created) => created,
-                    Err(error) => self
-                        .templates
-                        .get_opt(&template_name)
-                        .await
-                        .map_err(api_error)?
-                        .ok_or_else(|| api_error(error))?,
+                )
+                .await
+                .map_err(api_error)?
+                {
+                    PoolReconcileCreate::Acknowledged(actual)
+                    | PoolReconcileCreate::Recovered(actual) => actual,
                 }
             }
         };
@@ -284,33 +275,23 @@ impl NativePoolControlV2 for AgentSandboxPools {
                 .await?
             }
             None => {
-                trace.create_sent(ProviderWrite::PoolCreate);
-                let created = self
-                    .pools
-                    .create(&PostParams::default(), &desired_pool)
-                    .await;
-                trace.create_answered(
+                match reconcile_create_pool_definition(
+                    &self.pools,
+                    &desired_pool,
+                    trace,
                     ProviderWrite::PoolCreate,
-                    crate::agent_sandbox::create_outcome::outcome(
-                        cma_sandbox_adapter::CreatePolicy::Pool,
-                        &created,
-                    ),
-                );
-                match created {
-                    Ok(created) => {
+                )
+                .await
+                .map_err(api_error)?
+                {
+                    PoolReconcileCreate::Acknowledged(created) => {
                         model::verify(&created, &desired_pool)?;
                         trace.pool = Some(PoolWriteDecision::Written {
                             pool_uid: created.uid(),
                         });
                         created
                     }
-                    Err(error) => {
-                        let existing = self
-                            .pools
-                            .get_opt(&pool_name)
-                            .await
-                            .map_err(api_error)?
-                            .ok_or_else(|| api_error(error))?;
+                    PoolReconcileCreate::Recovered(existing) => {
                         self.verify_existing_pool_or_patch(
                             &target_config,
                             req,

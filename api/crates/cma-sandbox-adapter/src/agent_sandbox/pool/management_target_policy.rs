@@ -61,6 +61,21 @@ pub fn pool_seed_matches(
     uid_matches && !deleting && format_matches && matches!(ready, Some(true))
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug)]
+pub enum PoolReconcileCreate<T> {
+    Acknowledged(T),
+    Recovered(T),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_reconcile_create_reply_rule(reply, result)))]
+pub fn pool_reconcile_create_reply<T, E>(reply: Result<T, E>) -> Result<PoolReconcileCreate<T>, E> {
+    match reply {
+        Ok(actual) => Ok(PoolReconcileCreate::Acknowledged(actual)),
+        Err(error) => Err(error),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_create_readback_rule(create_error, observed, result)))]
 pub fn pool_create_readback<T, E>(create_error: E, observed: Result<Option<T>, E>) -> Result<T, E> {
     match observed {

@@ -5,6 +5,9 @@ use kube::{
     Api, ResourceExt,
 };
 
+use crate::{create_outcome, CreatePolicy};
+
+use super::super::connection::MetadataPreDispatchError;
 use super::{
     management_status::native_pool_target,
     management_target::pool_retirement_markers,
@@ -12,12 +15,13 @@ use super::{
         bound_pool_read_result, bound_pool_spec_result, bound_surviving_pool_allowed,
         bound_zero_live_pair, cached_pool_delete_result, named_pool_delete_requires_write,
         named_pool_delete_result, pool_create_readback, pool_definition_observation,
-        pool_removal_observation,
-        pool_target_uid_matches, BoundPoolSpecError, CachedPoolDelete, NamedPoolDeleteError,
-        PoolDefinitionObservation, PoolRemovalStatus,
+        pool_reconcile_create_reply, pool_removal_observation, pool_target_uid_matches,
+        BoundPoolSpecError, CachedPoolDelete, NamedPoolDeleteError, PoolDefinitionObservation,
+        PoolReconcileCreate, PoolRemovalStatus,
     },
     model_verify::{verify, verify_identity, verify_spec, PoolVerificationError},
     retiring_pod::{foreground_delete_params, RetiringPodError},
+    v2_trace::{PoolReconcileTrace, ProviderWrite},
 };
 
 #[derive(Debug)]
@@ -239,6 +243,28 @@ pub async fn observe_reconcile_pool_definition(
         PoolDefinitionObservation::Cached(cached) => Ok((cached, true)),
         PoolDefinitionObservation::ReadLive => {
             api.get_opt(name).await.map(|observed| (observed, false))
+        }
+    }
+}
+
+// formal: blocked — Record the original template or pool Create and reconcile a failed reply once. | Kubernetes POST and named GET, typed Create evidence, and trace recording | Record the attempt before POST and classify its reply before any GET. Preserve the original acknowledgment, readback object or selected provider error. | pool_management_target::pool_management_reconcile::reconcile_create_retains_reply_kind_error_order_and_unanswered_write
+pub async fn reconcile_create_pool_definition(
+    api: &Api<DynamicObject>,
+    desired: &DynamicObject,
+    trace: &mut PoolReconcileTrace,
+    write: ProviderWrite,
+) -> Result<PoolReconcileCreate<DynamicObject>, kube::Error> {
+    trace.create_sent(write);
+    let reply = api.create(&PostParams::default(), desired).await;
+    trace.create_answered(
+        write,
+        create_outcome::outcome::<_, MetadataPreDispatchError>(CreatePolicy::Pool, &reply),
+    );
+    match pool_reconcile_create_reply(reply) {
+        Ok(acknowledged) => Ok(acknowledged),
+        Err(error) => {
+            let observed = api.get_opt(&desired.name_any()).await;
+            pool_create_readback(error, observed).map(PoolReconcileCreate::Recovered)
         }
     }
 }

@@ -9,6 +9,7 @@ use super::fixture::{prefix, Fixture};
 use super::fixture_watch::WatchScript;
 use super::network_policy_tests::policy;
 use super::tests::spec;
+use super::v2_trace::{PoolWriteDecision, ProviderWrite};
 use super::{
     isolation_profile_sha256, model, AgentSandboxPools, NativePoolBinding, NativePoolControlV2,
     NativePoolPodPolicy, NativePoolSpec, PoolFenceMetadata, PoolReconcileSpec, PoolReconcileTrace,
@@ -18,6 +19,8 @@ use crate::HomeVolumeMode;
 
 #[path = "cached_retirement_tests.rs"]
 mod cached_retirement_tests;
+#[path = "reconcile_create_tests.rs"]
+mod reconcile_create_tests;
 
 fn v2_spec(tag: char) -> NativePoolSpec {
     let mut s = spec();
@@ -973,7 +976,22 @@ async fn v2_reconcile_uses_synchronized_absence_and_validates_fence_before_io() 
     assert!(trace.writes_attempted.is_empty());
 
     req.fence.op_fence = 1;
-    assert_eq!(client.reconcile_pool_target_v2(&req, &mut trace).await.unwrap().desired_replicas, 0);
+    let created = client
+        .reconcile_pool_target_v2(&req, &mut trace)
+        .await
+        .unwrap();
+    assert_eq!(created.desired_replicas, 0);
+    assert_eq!(
+        trace.pool,
+        Some(PoolWriteDecision::Written {
+            pool_uid: Some(created.binding.uid)
+        })
+    );
+    assert_eq!(
+        trace.writes_attempted,
+        [ProviderWrite::TemplateCreate, ProviderWrite::PoolCreate]
+    );
+    assert!(trace.creates_unanswered.is_empty());
     assert_eq!(
         http_calls(&fixture),
         [format!("POST {}/sandboxtemplates", prefix()), format!("POST {}/sandboxwarmpools", prefix())]

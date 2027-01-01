@@ -54,6 +54,16 @@ pub open spec fn pool_seed_identity_rule(
         && ready == Some(true)
 }
 
+pub open spec fn pool_reconcile_create_reply_rule<T, E>(
+    reply: Result<T, E>,
+    result: Result<PoolReconcileCreate<T>, E>,
+) -> bool {
+    match reply {
+        Ok(actual) => result == Ok(PoolReconcileCreate::Acknowledged(actual)),
+        Err(error) => result == Err(error),
+    }
+}
+
 pub open spec fn pool_create_readback_rule<T, E>(
     create_error: E,
     observed: Result<Option<T>, E>,
