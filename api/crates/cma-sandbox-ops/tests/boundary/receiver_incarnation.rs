@@ -875,3 +875,139 @@ async fn receiver_preparation_preserves_replay_and_fresh_read_order() {
         assert_eq!(calls.into_inner(), order);
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn receiver_rollback_reads_the_selected_clock_and_custody() {
+    use cma_operation_runner::fenced_timeout::{Confirmed, RollbackCause};
+    use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+    use cma_sandbox_ops::worker::receiver_acquisition::prepare_receiver_rollback;
+    use std::{cell::RefCell, future::ready};
+    use tokio::time::Instant;
+
+    let start = Instant::now();
+    let cases = [
+        (
+            MajorOpKind::ReviveSandbox,
+            OpExecPhase::FencingRollback,
+            None,
+            500,
+            true,
+            Some(2),
+            Ok(true),
+            false,
+            None,
+            &[][..],
+        ),
+        (
+            MajorOpKind::ReviveSandbox,
+            OpExecPhase::Executing,
+            Some((100, start)),
+            500,
+            true,
+            Some(2),
+            Ok(true),
+            false,
+            Some(100),
+            &[][..],
+        ),
+        (
+            MajorOpKind::ReviveSandbox,
+            OpExecPhase::Executing,
+            None,
+            500,
+            false,
+            Some(2),
+            Ok(false),
+            false,
+            Some(500),
+            &["clock", "placement"][..],
+        ),
+        (
+            MajorOpKind::ReviveSandbox,
+            OpExecPhase::Executing,
+            None,
+            500,
+            true,
+            Some(2),
+            Ok(true),
+            true,
+            None,
+            &["clock", "placement", "deadline", "reread"][..],
+        ),
+        (
+            MajorOpKind::ReviveSandbox,
+            OpExecPhase::Executing,
+            None,
+            500,
+            true,
+            Some(3),
+            Ok(false),
+            true,
+            None,
+            &["clock", "placement", "deadline", "reread"][..],
+        ),
+        (
+            MajorOpKind::ClaimPreparedSandbox,
+            OpExecPhase::Executing,
+            Some((100, start)),
+            500,
+            true,
+            None,
+            Ok(false),
+            true,
+            Some(100),
+            &["placement", "predecessor", "reread"][..],
+        ),
+    ];
+    for (kind, phase, mut clock, now_ms, placed, owner, result, fenced, clock_ms, order) in cases {
+        let calls = RefCell::new(Vec::new());
+        let mut active = lease(Some(6), 600);
+        active.op_kind = kind;
+        active.phase = phase;
+        let original = context(active, 2);
+        let mut claim = original.clone();
+        let mut observed = original.clone();
+        observed.lease.phase = OpExecPhase::FencingRollback;
+        observed.lease.lease_until_ms = 601;
+        observed.owner_epoch = owner.unwrap_or(2);
+        let actual = prepare_receiver_rollback(
+            &mut claim,
+            &mut clock,
+            async {
+                calls.borrow_mut().push("clock");
+                Ok::<_, &str>(now_ms)
+            },
+            || {
+                calls.borrow_mut().push("placement");
+                placed
+            },
+            |candidate| {
+                calls.borrow_mut().push("deadline");
+                assert_eq!(candidate, original);
+                ready(Ok(Confirmed::Applied(RollbackCause::Deadline)))
+            },
+            |candidate| {
+                calls.borrow_mut().push("predecessor");
+                assert_eq!(candidate, original);
+                ready(Ok(Confirmed::Replayed(RollbackCause::Deadline)))
+            },
+            |sandbox| {
+                calls.borrow_mut().push("reread");
+                assert_eq!(sandbox, original.sandbox_id);
+                ready(Ok(owner.map(|_| observed.clone())))
+            },
+        )
+        .await;
+        assert_eq!(actual, result);
+        let mut expected = original;
+        if fenced {
+            expected.lease.phase = OpExecPhase::FencingRollback;
+            if result == Ok(true) {
+                expected = observed;
+            }
+        }
+        assert_eq!(claim, expected);
+        assert_eq!(clock, clock_ms.map(|ms| (ms, start)));
+        assert_eq!(calls.into_inner(), order);
+    }
+}

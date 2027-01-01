@@ -8,10 +8,10 @@ use cma_operation_runner::{
         RollbackCause,
     },
     receiver::{
-        provider_entry, provider_startup_window_ms, receiver_grant_plan, receiver_window_live,
-        DisplacedClaimAction, ProviderEntry, ReceiverGrantPlan, ReceiverGrantRefresh,
-        ReceiverGrantStep, ReceiverGrantWindow, ReceiverRollbackPlan, WorkerLeaseAcquisition,
-        WorkerReclaim,
+        advance_receiver_server_time, provider_entry, provider_startup_window_ms,
+        receiver_grant_plan, receiver_rollback_plan, receiver_window_live, DisplacedClaimAction,
+        ProviderEntry, ReceiverGrantPlan, ReceiverGrantRefresh, ReceiverGrantStep,
+        ReceiverGrantWindow, ReceiverRollbackPlan, WorkerLeaseAcquisition, WorkerReclaim,
     },
 };
 use cma_runtime_wire::owner_protocol::SANDBOX_RECEIVER_LEASE_MS;
@@ -19,6 +19,7 @@ use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
     status::SandboxStatus,
 };
+use cma_types::SandboxId;
 use tokio::time::Instant;
 
 use crate::receiver_incarnation::resolve_receiver_server_clock;
@@ -203,6 +204,55 @@ pub async fn enter_receiver_rollback<Error>(
         }
     };
     Ok(receiver_rollback_entry(plan, confirmed))
+}
+
+// formal: blocked — Advance the Store clock by the elapsed whole monotonic milliseconds. | Tokio Instant | advance_receiver_server_time | receiver_incarnation::receiver_rollback_reads_the_selected_clock_and_custody
+pub fn advance_server_time_ms(sampled_ms: i64, sampled_at: Instant) -> i64 {
+    advance_receiver_server_time(sampled_ms, sampled_at.elapsed().as_millis())
+}
+
+// formal: blocked — Read time only when needed and perform the original rollback write and reread. | Store futures, routing and Tokio Instant | receiver_rollback_plan, receiver_rollback_entry, receiver_operation_renews | receiver_incarnation::receiver_rollback_reads_the_selected_clock_and_custody
+pub async fn prepare_receiver_rollback<Error, Deadline, Predecessor, Reread>(
+    claim: &mut OperationContext,
+    clock: &mut Option<(i64, Instant)>,
+    server_time: impl Future<Output = Result<i64, Error>>,
+    placement: impl FnOnce() -> bool,
+    fence_deadline: impl FnOnce(OperationContext) -> Deadline,
+    fence_predecessor: impl FnOnce(OperationContext) -> Predecessor,
+    reread: impl FnOnce(SandboxId) -> Reread,
+) -> Result<bool, Error>
+where
+    Deadline: Future<Output = Result<Confirmed<RollbackCause>, Error>>,
+    Predecessor: Future<Output = Result<Confirmed<RollbackCause>, Error>>,
+    Reread: Future<Output = Result<Option<OperationContext>, Error>>,
+{
+    let rollback = match receiver_rollback_plan(&claim.lease, None) {
+        ReceiverRollbackPlan::ReadClock => {
+            let (sampled_ms, sampled_at) =
+                resolve_receiver_server_clock(clock, server_time).await?;
+            let now_ms = advance_server_time_ms(sampled_ms, sampled_at);
+            receiver_rollback_plan(&claim.lease, Some(now_ms))
+        }
+        plan => plan,
+    };
+    match enter_receiver_rollback(
+        rollback,
+        placement,
+        async { fence_deadline(claim.clone()).await },
+        async { fence_predecessor(claim.clone()).await },
+    )
+    .await?
+    {
+        ReceiverRollbackEntry::Refuse => Ok(false),
+        ReceiverRollbackEntry::Continue => Ok(true),
+        ReceiverRollbackEntry::Reread { discard_clock } => {
+            if discard_clock {
+                *clock = None;
+            }
+            let sandbox = claim.sandbox_id.clone();
+            reread_receiver_rollback(claim, async { reread(sandbox).await }).await
+        }
+    }
 }
 
 // formal: blocked — Mark the local claim as fencing before the durable reread, then install only its exact renewed custody. | Store future | receiver_operation_renews | receiver_incarnation::rollback_reread_keeps_the_original_fence_and_phase

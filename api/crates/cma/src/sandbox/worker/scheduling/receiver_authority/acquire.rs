@@ -1,21 +1,16 @@
 use cma_operation_runner::fenced_timeout::image_recovery::ImageRecoveryFailure;
-use cma_operation_runner::receiver::{
-    advance_receiver_server_time, receiver_rollback_plan, worker_lease_acquisition,
-    ReceiverRollbackPlan,
-};
+use cma_operation_runner::receiver::worker_lease_acquisition;
 use layer2_core::agent_ownership::WorkScope;
 
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
-use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
 use cma_sandbox_ops::worker::receiver_acquisition::{
     acquire_receiver_grant, acquire_worker_lease, confirm_placed_receiver, current_provider_window,
-    enter_receiver_rollback, observe_receiver_operation_support, prepare_provider_entry,
-    qualify_provider_entry, reclaim_receiver, reread_receiver_rollback, settle_displaced_receiver,
-    ReceiverGrantPorts,
+    observe_receiver_operation_support, prepare_provider_entry, prepare_receiver_rollback,
+    qualify_provider_entry, reclaim_receiver, settle_displaced_receiver, ReceiverGrantPorts,
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     bound_receiver_witness, receiver_qualification_displaced, undispatched_create_witness,
-    ObservedProviderEntry, OperationGrantRenewal, ReceiverRollbackEntry,
+    ObservedProviderEntry, OperationGrantRenewal,
 };
 use cma_sandbox_ops::worker::receiver_placement_observation::{
     observe_displaced_claim, receiver_candidate_in_scope, receiver_grant_placement_matches,
@@ -35,23 +30,6 @@ impl From<OwnedLeaseRenewal> for OperationGrantRenewal<OperationContext> {
             OwnedLeaseRenewal::Mismatch => Self::Mismatch,
         }
     }
-}
-
-// formal: blocked — Supply the exact Sandbox phase's server clock lazily. | MongoSandboxStore and Tokio Instant | resolve_receiver_server_clock | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
-async fn resolve_server_clock(
-    store: &MongoSandboxStore,
-    status: &'static str,
-    clock: &mut Option<(i64, Instant)>,
-) -> Result<(i64, Instant), SandboxStoreError> {
-    resolve_receiver_server_clock(clock, async {
-        store.sandbox_phases(status).server_time_ms().await
-    })
-    .await
-}
-
-// formal: core — Sample monotonic milliseconds and advance the server clock with the signed bounds. | receiver::advance_receiver_server_time
-pub(super) fn advance_server_time_ms(sampled_ms: i64, sampled_at: Instant) -> i64 {
-    advance_receiver_server_time(sampled_ms, sampled_at.elapsed().as_millis())
 }
 
 impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
@@ -181,7 +159,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         qualified
     }
 
-    // formal: blocked — Supply the original phase, provider, placement and custody calls to the receiver driver. | MongoSandboxStore and DispatchRouting | prepare_provider_entry, qualify_provider_entry, acquire_receiver_grant, receiver_grant_plan | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
+    // formal: blocked — Supply the original phase, provider, placement and custody calls to the receiver driver. | MongoSandboxStore and DispatchRouting | prepare_receiver_rollback, prepare_provider_entry, qualify_provider_entry, acquire_receiver_grant | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
     async fn qualify_claimed_operation(
         &self,
         routing: &DispatchRouting,
@@ -191,42 +169,32 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         claim: &mut OperationContext,
         initial_clock: Option<(i64, Instant)>,
     ) -> Result<Option<ScopedSandboxClaim>, SandboxStoreError> {
-        let phases = self.store.sandbox_phases(status);
+        let phases = &self.store.sandbox_phases(status);
         let mut clock = initial_clock;
-        let rollback = match receiver_rollback_plan(&claim.lease, None) {
-            ReceiverRollbackPlan::ReadClock => {
-                let (sampled_ms, sampled_at) =
-                    resolve_server_clock(&self.store, status, &mut clock).await?;
-                let now_ms = advance_server_time_ms(sampled_ms, sampled_at);
-                receiver_rollback_plan(&claim.lease, Some(now_ms))
-            }
-            plan => plan,
-        };
-        match enter_receiver_rollback(
-            rollback,
+        if !prepare_receiver_rollback(
+            claim,
+            &mut clock,
+            phases.server_time_ms(),
             || placement_accepts(routing, candidate),
-            phases.mark_fencing_rollback(claim, Some(RollbackCause::Deadline)),
-            phases.mark_lost_create_issuance_rollback(claim, LostIssuance::Predecessor),
+            |claim| async move {
+                phases
+                    .mark_fencing_rollback(&claim, Some(RollbackCause::Deadline))
+                    .await
+            },
+            |claim| async move {
+                phases
+                    .mark_lost_create_issuance_rollback(&claim, LostIssuance::Predecessor)
+                    .await
+            },
+            |sandbox| async move {
+                self.store
+                    .read_admitted_sandbox_operation(&sandbox, candidate.shard_id)
+                    .await
+            },
         )
         .await?
         {
-            ReceiverRollbackEntry::Refuse => return Ok(None),
-            ReceiverRollbackEntry::Continue => {}
-            ReceiverRollbackEntry::Reread { discard_clock } => {
-                if discard_clock {
-                    clock = None;
-                }
-                let sandbox = claim.sandbox_id.clone();
-                if !reread_receiver_rollback(
-                    claim,
-                    self.store
-                        .read_admitted_sandbox_operation(&sandbox, candidate.shard_id),
-                )
-                .await?
-                {
-                    return Ok(None);
-                }
-            }
+            return Ok(None);
         }
         if !confirm_placed_receiver(phases.confirm_claim(claim), || {
             placement_accepts(routing, candidate)
@@ -283,7 +251,6 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
             ObservedProviderEntry::Refuse => return Ok(None),
             ObservedProviderEntry::Enter { deadline, stopped } => (deadline, stopped, None, None),
             ObservedProviderEntry::ChallengeReceiver => {
-                let phases = &phases;
                 let Some(authority) = acquire_receiver_grant(
                     claim,
                     &mut clock,

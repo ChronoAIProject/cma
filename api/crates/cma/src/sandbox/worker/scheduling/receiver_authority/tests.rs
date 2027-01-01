@@ -17,8 +17,8 @@ use std::time::Duration;
 
 #[tokio::test(start_paused = true)]
 async fn receiver_clock_uses_whole_elapsed_milliseconds_and_keeps_both_signed_bounds() {
-    use super::acquire::advance_server_time_ms;
     use cma_operation_runner::receiver::advance_receiver_server_time;
+    use cma_sandbox_ops::worker::receiver_acquisition::advance_server_time_ms;
 
     let sampled = Instant::now();
     tokio::time::advance(Duration::from_micros(1_999)).await;

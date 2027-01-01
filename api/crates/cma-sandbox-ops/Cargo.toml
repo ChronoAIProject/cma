@@ -2018,6 +2018,8 @@ items = [
     "worker::receiver_acquisition::confirm_placed_receiver",
     "worker::receiver_acquisition::enter_receiver_rollback",
     "worker::receiver_acquisition::reread_receiver_rollback",
+    "worker::receiver_acquisition::advance_server_time_ms",
+    "worker::receiver_acquisition::prepare_receiver_rollback",
     "worker::receiver_acquisition::observe_provider_window",
     "worker::receiver_acquisition::prepare_provider_entry",
     "worker::receiver_acquisition::qualify_provider_entry",
