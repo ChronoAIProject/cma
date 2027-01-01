@@ -165,4 +165,19 @@ pub open spec fn published_end_rule<T>(written: Option<T>, observed: Option<T>, 
     end == if written is Some { written } else { observed }
 }
 
+pub open spec fn pending_length(lengths: Seq<usize>) -> nat
+    decreases lengths.len(),
+{
+    if lengths.len() == 0 {
+        0
+    } else {
+        pending_length(lengths.take(lengths.len() - 1)) + lengths[lengths.len() - 1] as nat
+    }
+}
+
+pub open spec fn retry_pending_bytes_rule(lengths: Seq<usize>, total: usize) -> bool {
+    let exact = pending_length(lengths);
+    total as nat == if exact <= usize::MAX { exact } else { usize::MAX as nat }
+}
+
 } // verus!
