@@ -385,7 +385,7 @@ pub fn scan_request(cursor: Option<&str>) -> ScanRequest<'_> {
 pub fn scan_empty_history() -> HashSet<String> {
     let history = HashSet::new();
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         broadcast use vstd::std_specs::hash::group_hash_axioms;
         assert(hash_set_inv(&history));
         assert(history.deep_view() == Set::<Seq<char>>::empty());
