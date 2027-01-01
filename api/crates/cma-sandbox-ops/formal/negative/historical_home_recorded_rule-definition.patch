@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules_spec.rs
++++ b/src/outbox_record_rules_spec.rs
+@@ -105,7 +105,7 @@
+     }
+ }
+ pub open spec fn historical_home_recorded_rule(home: bool, runtime: bool, reservation: bool, result: bool) -> bool {
+-    !result <==> (!home && !runtime && !reservation)
++    !result ==> (!home && !runtime && !reservation)
+ }
+ pub open spec fn historical_generation_rule(generation: i64, result: bool) -> bool {
+     result <==> generation as int >= 1

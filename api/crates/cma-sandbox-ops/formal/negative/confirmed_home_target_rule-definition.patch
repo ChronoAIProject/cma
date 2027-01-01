@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules_spec.rs
++++ b/src/outbox_record_rules_spec.rs
+@@ -14,7 +14,7 @@
+             #[trigger] crate::outbox_home_rules::confirmed_home_allocation_rule(allocation.0, allocation.1, member, member_uid, same)
+                 && (result <==> (valid && same)),
+         ConfirmedHomeEvidence::Ordinary { reference, generation } =>
+-            result <==> (reference@ == allocation.0@ && generation@ == allocation.1@),
++            result <== (reference@ == allocation.0@ && generation@ == allocation.1@),
+     }
+ }
+ pub open spec fn home_reservation_target_rule(home: &str, sandbox: &str, valid: bool, claim: Option<bool>, result: bool) -> bool {

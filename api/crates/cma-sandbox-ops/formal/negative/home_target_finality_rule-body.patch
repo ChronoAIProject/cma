@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules.rs
++++ b/src/outbox_record_rules.rs
+@@ -136,7 +136,7 @@
+                 original,
+                 operation,
+                 receipt_id,
+-            } => valid && original && operation == debt_key && receipt_id == Some(evidence_id),
++            } => valid && original && receipt_id == Some(evidence_id),
+             HomeProof::Reservation { finished } => finished,
+             HomeProof::Mismatched => false,
+         }

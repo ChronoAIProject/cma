@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules.rs
++++ b/src/outbox_record_rules.rs
+@@ -72,7 +72,7 @@
+             ConfirmedHomeEvidence::Ordinary {
+                 reference,
+                 generation,
+-            } => reference == allocation.0 && generation == allocation.1,
++            } => reference == allocation.0,
+         }
+ }
+ 

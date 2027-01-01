@@ -1,0 +1,10 @@
+--- a/src/outbox_record_rules_spec.rs
++++ b/src/outbox_record_rules_spec.rs
+@@ -89,6 +89,6 @@
+     }
+ }
+ pub open spec fn not_refused_rule(answer: Option<bool>, result: bool) -> bool {
+-    result <==> answer != Some(false)
++    result <== answer != Some(false)
+ }
+ }

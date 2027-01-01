@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules_spec.rs
++++ b/src/outbox_record_rules_spec.rs
+@@ -41,7 +41,7 @@
+     result <==> (resource is Sandbox && fields == 1 && key@ == derived@)
+ }
+ pub open spec fn mint_guard_identity_rule(resource: &DebtResource, debt_key: (&str, &str), mint_key: (&str, &str), result: bool) -> bool {
+-    result <==> (resource is Sandbox && debt_key.0@ == debt_key.1@ && mint_key.0@ == mint_key.1@)
++    result <== (resource is Sandbox && debt_key.0@ == debt_key.1@ && mint_key.0@ == mint_key.1@)
+ }
+ pub open spec fn resource_is_sandbox_rule(resource: &DebtResource, result: bool) -> bool {
+     result <==> resource is Sandbox
