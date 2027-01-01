@@ -19,7 +19,7 @@ impl AgentReadService {
 
     pub fn with_observation(
         self: &Arc<Self>,
-        observation: Arc<super::super::agent_observation::AgentObservationService>,
+        observation: Arc<dyn super::super::agent_observation_port::ObservationReads>,
     ) -> Arc<Self> {
         Arc::new(Self {
             observation: Some(observation),

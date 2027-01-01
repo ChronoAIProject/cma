@@ -24,7 +24,12 @@ impl AgentReadService {
     ) -> Result<Option<super::super::agent_observation::AgentObservationSubscription>, AgentReadError>
     {
         // Unrouted compatibility requests retain their established read path.
-        if super::super::agent_observation::observation_agent().is_none() {
+        if self
+            .observation
+            .as_ref()
+            .and_then(|service| service.routed_agent())
+            .is_none()
+        {
             return Ok(None);
         }
         self.observe_event_stream(authorization)
@@ -71,39 +76,57 @@ impl AgentReadService {
         if let Some(service) = self
             .observation
             .as_ref()
-            .filter(|_| !super::super::agent_observation::durable_read_fallback())
+            .filter(|service| !service.durable_read_fallback())
         {
             let mut projected = Ok(());
+            let loader_result = &mut projected;
+            let loader_visit = &mut *visit;
             let page = service
-                .source_page(agent, (after, through, limit, tail), || async {
-                    let mut page = Some(Vec::new());
-                    let mut bytes = 0;
-                    // A later source failure takes precedence over a private projection error.
-                    let mut project = |entry| {
-                        if projected.is_ok() {
-                            projected = visit(entry);
-                        }
-                    };
-                    self.visit_source_page(agent, after, through, limit, tail, &mut |entry| {
-                        if let Some(entries) = &mut page {
-                            bytes += serde_json::to_vec(&entry)
-                                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
-                                .len();
-                            if bytes <= super::super::agent_observation::MAX_PAGE_BYTES {
-                                entries.push(entry);
-                                return Ok(());
-                            }
-                            for buffered in entries.drain(..) {
-                                project(buffered);
-                            }
-                            page = None;
-                        }
-                        project(entry);
-                        Ok(())
-                    })
-                    .await?;
-                    Ok(page)
-                })
+                .source_page(
+                    agent,
+                    (after, through, limit, tail),
+                    Box::new(move || {
+                        Box::pin(async move {
+                            let mut page = Some(Vec::new());
+                            let mut bytes = 0;
+                            // A later source failure takes precedence over a private projection error.
+                            let mut project = |entry| {
+                                if loader_result.is_ok() {
+                                    *loader_result = loader_visit(entry);
+                                }
+                            };
+                            self.visit_source_page(
+                                agent,
+                                after,
+                                through,
+                                limit,
+                                tail,
+                                &mut |entry| {
+                                    if let Some(entries) = &mut page {
+                                        bytes += serde_json::to_vec(&entry)
+                                            .map_err(|error| {
+                                                SandboxStoreError::Corrupt(error.to_string())
+                                            })?
+                                            .len();
+                                        if bytes <= super::super::agent_observation::MAX_PAGE_BYTES
+                                        {
+                                            entries.push(entry);
+                                            return Ok(());
+                                        }
+                                        for buffered in entries.drain(..) {
+                                            project(buffered);
+                                        }
+                                        page = None;
+                                    }
+                                    project(entry);
+                                    Ok(())
+                                },
+                            )
+                            .await?;
+                            Ok(page)
+                        })
+                    }),
+                )
                 .await?;
             if let Some(entries) = &page.entries {
                 for entry in entries.iter() {
@@ -148,7 +171,31 @@ impl AgentReadService {
         T: Clone + serde::Serialize + Send + Sync + 'static,
     {
         match &self.observation {
-            Some(service) => service.memoize_verified_fold(fingerprint, build),
+            Some(service) => {
+                let mut result = None;
+                service.memoize_fold(
+                    std::any::type_name::<T>(),
+                    fingerprint,
+                    Box::new(|cached, limit| {
+                        if let Some(hit) = cached.and_then(|value| value.downcast::<T>().ok()) {
+                            result = Some((*hit).clone());
+                            return None;
+                        }
+                        let value = build();
+                        let replacement = serde_json::to_vec(&value)
+                            .ok()
+                            .filter(|bytes| bytes.len() <= limit)
+                            .map(|bytes| {
+                                let cached: super::super::agent_observation_port::ObservationMemo =
+                                    Arc::new(value.clone());
+                                (cached, bytes.len())
+                            });
+                        result = Some(value);
+                        replacement
+                    }),
+                );
+                result.expect("observation cache invokes the fold once")
+            }
             None => build(),
         }
     }

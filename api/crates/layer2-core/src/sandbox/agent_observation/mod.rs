@@ -4,6 +4,7 @@ mod commands;
 pub(in crate::sandbox) mod output;
 mod worker;
 pub use cache::{MAX_CACHED_BYTES, MAX_PAGE_BYTES};
+mod read_port;
 
 use super::{
     AgentEventStreamAuthorization, AgentEventStreamHeader, AgentReadError, AgentReadService,
@@ -24,10 +25,13 @@ pub const MAX_OBSERVERS: usize = 1024;
 pub const MAX_OBSERVATION_COHORT: usize = 100;
 pub const OBSERVATION_INTERVAL: Duration = Duration::from_secs(1);
 
-pub use super::agent_observation_port::{
-    AgentObservationRefresh, AgentObservationStore, AgentObservationToken, ObservedCommand,
-};
 use super::agent_observation_port::unavailable;
+pub use super::agent_observation_port::{
+    AgentObservationRefresh, AgentObservationStore, AgentObservationSubscription,
+    AgentObservationToken, ObservationMemo, ObservationMemoEncode, ObservationMemoUpdate,
+    ObservationOutput, ObservationPageLoad, ObservationReads, ObservationSourcePage,
+    ObservationSubscription, ObservedCommand,
+};
 
 /// Read custody is separate from permission and from native effect ownership.
 pub struct AgentObservationAuthority {
@@ -247,13 +251,15 @@ impl AgentObservationService {
             },
         );
         registry.subscribers += 1;
-        Ok(AgentObservationSubscription {
-            service: Arc::downgrade(self),
-            authority,
-            authorization,
-            id,
-            receiver,
-        })
+        Ok(AgentObservationSubscription::new(
+            LocalObservationSubscription {
+                service: Arc::downgrade(self),
+                authority,
+                authorization,
+                id,
+                receiver,
+            },
+        ))
     }
 
     pub async fn fresh(
@@ -278,18 +284,19 @@ impl AgentObservationService {
 
 /// One coalesced notification slot. Durable payload is fetched through a cursor;
 /// a slow reader never builds an unbounded event backlog in the observer.
-pub struct AgentObservationSubscription {
+struct LocalObservationSubscription {
     service: Weak<AgentObservationService>,
     authority: Arc<AgentObservationAuthority>,
     authorization: AgentEventStreamAuthorization,
     id: u64,
     receiver: watch::Receiver<Option<Result<AgentEventStreamHeader, AgentReadError>>>,
 }
-impl AgentObservationSubscription {
-    pub(in crate::sandbox) fn id(&self) -> u64 {
+#[async_trait::async_trait]
+impl ObservationSubscription for LocalObservationSubscription {
+    fn id(&self) -> u64 {
         self.id
     }
-    pub async fn changed(&mut self) -> Result<AgentEventStreamHeader, AgentReadError> {
+    async fn changed(&mut self) -> Result<AgentEventStreamHeader, AgentReadError> {
         use super::agent_event_read_diagnostics as diagnostics;
         diagnostics::phase("shared_observation_update");
         self.authorization
@@ -307,13 +314,13 @@ impl AgentObservationSubscription {
             .await
             .inspect_err(diagnostics::failed)
     }
-    pub fn current(&self) -> bool {
+    fn current(&self) -> bool {
         !self.receiver.borrow().as_ref().is_some_and(Result::is_err) && !self.custody_lost()
     }
 
     /// Reports observation infrastructure loss independently of the caller's
     /// policy decision and of subscriber admission limits.
-    pub fn custody_lost(&self) -> bool {
+    fn custody_lost(&self) -> bool {
         !self.authority.current()
             || self
                 .service
@@ -325,7 +332,7 @@ impl AgentObservationSubscription {
             )
     }
 }
-impl Drop for AgentObservationSubscription {
+impl Drop for LocalObservationSubscription {
     fn drop(&mut self) {
         let Some(service) = self.service.upgrade() else {
             return;

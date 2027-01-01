@@ -2,7 +2,7 @@
 use super::*;
 use crate::sandbox::{
     agent_io::CommandOutputBinding,
-    agent_observation::output::OutputFlight,
+    agent_observation_port::ObservationOutput,
     agent_output_index::{AgentOutputChange, AgentToolOutputState},
     store::{
         indexed::{AgentOutputMetadata, AgentOutputReader},
@@ -52,7 +52,7 @@ impl<'a> MemoReader<'a> {
         store: &'a dyn AgentResponseLogStore,
         agent: &'a Agent,
         turn: Option<u64>,
-        flight: &OutputFlight<'_>,
+        flight: &(dyn ObservationOutput + '_),
         mode: super::response::indexed::OutputCapture,
         binding: Option<&CommandOutputBinding>,
     ) -> Result<Option<AgentResponseCapture<Self>>, AgentReadError> {
@@ -138,7 +138,7 @@ impl<'a> MemoReader<'a> {
             operation_key,
         }
     }
-    pub(super) fn commit(&self) -> impl FnOnce(&OutputFlight<'_>) + use<> {
+    pub(super) fn commit(&self) -> impl FnOnce(&(dyn ObservationOutput + '_)) + use<> {
         let memo = self.memo.clone();
         let key = self.operation_key;
         move |flight| {

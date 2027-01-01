@@ -15,7 +15,7 @@ use super::{
 };
 
 pub struct AgentReadService {
-    observation: Option<Arc<super::agent_observation::AgentObservationService>>,
+    observation: Option<Arc<dyn super::agent_observation_port::ObservationReads>>,
     store: Arc<dyn AgentReadStore>,
     sessions: Option<Arc<dyn super::store::SandboxSessionStore>>,
     resources: Arc<dyn SandboxResourceReader>,

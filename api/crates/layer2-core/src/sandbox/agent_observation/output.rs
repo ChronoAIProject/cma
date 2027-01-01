@@ -1,7 +1,13 @@
 //! Immutable output evidence shares the source cache and per-Agent load lock.
 //! A cache hit supplies data only; callers still perform their own release fence.
 use super::*;
-use crate::sandbox::{store::SandboxStoreError, Agent};
+use crate::sandbox::{
+    agent_observation_port::{
+        ObservationMemo, ObservationMemoEncode, ObservationMemoUpdate, ObservationOutput,
+    },
+    store::SandboxStoreError,
+    Agent,
+};
 
 type OutputGeneration = (Vec<u8>, uuid::Uuid);
 type GenerationReply = oneshot::Sender<OutputGeneration>;
@@ -126,18 +132,21 @@ impl AgentObservationService {
     }
 }
 impl OutputFlight<'_> {
-    pub(in crate::sandbox) fn identity(&self) -> Vec<u8> {
+    fn key(&self, coordinate: &[u8]) -> Vec<u8> {
+        let mut key = self.key.clone();
+        key.extend_from_slice(coordinate);
+        key
+    }
+}
+
+impl ObservationOutput for OutputFlight<'_> {
+    fn identity(&self) -> Vec<u8> {
         self.key.clone()
     }
-    pub(in crate::sandbox) fn previous_window(
-        &self,
-    ) -> Option<Arc<crate::sandbox::store::AgentResponseLogWindow>> {
+    fn previous_window(&self) -> Option<Arc<crate::sandbox::store::AgentResponseLogWindow>> {
         self.service.cache.lock().unwrap().get(&self.previous)
     }
-    pub(in crate::sandbox) fn remember_window(
-        &self,
-        window: crate::sandbox::store::AgentResponseLogWindow,
-    ) {
+    fn remember_window(&self, window: crate::sandbox::store::AgentResponseLogWindow) {
         let Ok(bytes) = serde_json::to_vec(&window) else {
             return;
         };
@@ -149,66 +158,46 @@ impl OutputFlight<'_> {
             );
         }
     }
-    fn key(&self, coordinate: &[u8]) -> Vec<u8> {
-        let mut key = self.key.clone();
-        key.extend_from_slice(coordinate);
-        key
-    }
-    pub(in crate::sandbox) fn get<T: Send + Sync + 'static>(
-        &self,
-        coordinate: &[u8],
-    ) -> Option<Arc<T>> {
+    fn lookup(&self, coordinate: &[u8]) -> Option<ObservationMemo> {
         self.service
             .cache
             .lock()
             .unwrap()
-            .get(&self.key(coordinate))
+            .get_erased(&self.key(coordinate))
     }
-    pub(in crate::sandbox) fn insert<T: serde::Serialize + Send + Sync + 'static>(
-        &self,
-        coordinate: &[u8],
-        value: T,
-    ) {
+
+    fn insert_encoded(&self, coordinate: &[u8], encode: ObservationMemoEncode<'_>) {
         if !self.authority.current() || !self.service.store.ready() {
             return;
         }
-        let Ok(bytes) = serde_json::to_vec(&value) else {
+        let Some((value, bytes)) = encode(MAX_PAGE_BYTES) else {
             return;
         };
-        if bytes.len() <= MAX_PAGE_BYTES {
-            self.service.cache.lock().unwrap().insert(
-                self.key(coordinate),
-                Arc::new(value),
-                bytes.len(),
-            );
+        if bytes <= MAX_PAGE_BYTES {
+            self.service
+                .cache
+                .lock()
+                .unwrap()
+                .insert_erased(self.key(coordinate), value, bytes);
         }
     }
 }
 
 impl AgentObservationService {
-    pub(in crate::sandbox) fn memoize_verified_fold<T>(
+    pub(super) fn memoize_fold(
         &self,
+        type_name: &'static str,
         fingerprint: [u8; 32],
-        build: impl FnOnce() -> T,
-    ) -> T
-    where
-        T: Clone + serde::Serialize + Send + Sync + 'static,
-    {
+        update: ObservationMemoUpdate<'_>,
+    ) {
         let mut key = vec![3];
-        key.extend_from_slice(std::any::type_name::<T>().as_bytes());
+        key.extend_from_slice(type_name.as_bytes());
         key.extend_from_slice(&fingerprint);
-        // The fold is synchronous and pure: serialize misses under this lock so
-        // concurrent readers cannot duplicate the same immutable fold work.
+        // Keep both the typed hit and miss builder inside the original cache lock.
         let mut cache = self.cache.lock().unwrap();
-        if let Some(value) = cache.get::<T>(&key) {
-            return (*value).clone();
+        let cached = cache.get_erased(&key);
+        if let Some((value, bytes)) = update(cached, MAX_PAGE_BYTES) {
+            cache.insert_erased(key, value, bytes);
         }
-        let value = build();
-        if let Ok(bytes) = serde_json::to_vec(&value) {
-            if bytes.len() <= MAX_PAGE_BYTES {
-                cache.insert(key, Arc::new(value.clone()), bytes.len());
-            }
-        }
-        value
     }
 }

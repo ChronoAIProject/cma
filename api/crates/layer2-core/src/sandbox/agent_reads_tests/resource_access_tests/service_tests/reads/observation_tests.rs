@@ -383,16 +383,27 @@ async fn observation_subscriber_capacity_and_oversized_loads_remain_bounded() {
             .unwrap()
     })
     .await;
-    // Concurrent source loads wait until the previous page guard drops.
-    let first = observation
-        .source_page(&agent, (0, 1, 1, true), || async { Ok(None) })
+    // Concurrent source loads through the read port wait until the previous page guard drops.
+    let reader: &dyn ObservationReads = observation.as_ref();
+    let first = reader
+        .source_page(
+            &agent,
+            (0, 1, 1, true),
+            Box::new(|| Box::pin(async { Ok(None) })),
+        )
         .await
         .unwrap();
     let calls = AtomicUsize::new(0);
-    let second = observation.source_page(&agent, (0, 1, 1, true), || async {
-        calls.fetch_add(1, Ordering::SeqCst);
-        Ok(None)
-    });
+    let second = reader.source_page(
+        &agent,
+        (0, 1, 1, true),
+        Box::new(|| {
+            Box::pin(async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(None)
+            })
+        }),
+    );
     tokio::pin!(second);
     assert!(tokio::time::timeout(Duration::from_millis(10), &mut second)
         .await
@@ -403,6 +414,29 @@ async fn observation_subscriber_capacity_and_oversized_loads_remain_bounded() {
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     drop(watch);
     drop(watches);
+}
+
+#[tokio::test]
+async fn observation_fold_memo_reuses_the_exact_key_and_payload_type() {
+    let (store, _, access, _) = setup(Reply::Missing).await;
+    let reads = service(store.clone()).with_resource_access(Arc::new(access));
+    let (reads, _, _) = observer(&reads, store);
+    let fingerprint = [17; 32];
+    let calls = AtomicUsize::new(0);
+    let first = reads.memoize_verified_fold(fingerprint, || {
+        calls.fetch_add(1, Ordering::SeqCst);
+        vec![8u64, 3, 8]
+    });
+    let hit: Vec<u64> =
+        reads.memoize_verified_fold(fingerprint, || panic!("cache hit ran the builder"));
+    let other_type = reads.memoize_verified_fold(fingerprint, || {
+        calls.fetch_add(1, Ordering::SeqCst);
+        Some(23u64)
+    });
+    assert_eq!(first, vec![8, 3, 8]);
+    assert_eq!(hit, first);
+    assert_eq!(other_type, Some(23));
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]

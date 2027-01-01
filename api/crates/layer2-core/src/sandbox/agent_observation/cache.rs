@@ -1,17 +1,13 @@
 //! Only verified immutable source entries live here. Authorization and redaction
 //! are applied by each reader after retrieval, including cache hits.
 use super::*;
+use crate::sandbox::agent_observation_port::{ObservationMemo, ObservationSourcePage};
 use crate::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry};
 use std::{any::Any, collections::VecDeque};
 
 pub const MAX_CACHED_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_PAGE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_PAGES: usize = 256;
-pub(in crate::sandbox) struct SourcePage {
-    pub entries: Option<Arc<Vec<AgentLogEntry>>>,
-    // Retain serialization while the caller consumes a reusable page.
-    _flight: Option<tokio::sync::OwnedMutexGuard<()>>,
-}
 #[derive(Default)]
 pub(super) struct Cache {
     pages: VecDeque<(Vec<u8>, Arc<dyn Any + Send + Sync>, usize)>,
@@ -19,11 +15,15 @@ pub(super) struct Cache {
 }
 impl Cache {
     pub(super) fn get<T: Any + Send + Sync>(&mut self, key: &[u8]) -> Option<Arc<T>> {
+        self.get_erased(key)?.downcast().ok()
+    }
+
+    pub(super) fn get_erased(&mut self, key: &[u8]) -> Option<ObservationMemo> {
         let index = self.pages.iter().position(|entry| entry.0 == key)?;
         let entry = self.pages.remove(index)?;
         let result = entry.1.clone();
         self.pages.push_back(entry);
-        result.downcast().ok()
+        Some(result)
     }
     pub(super) fn insert<T: Any + Send + Sync>(
         &mut self,
@@ -31,6 +31,10 @@ impl Cache {
         page: Arc<T>,
         bytes: usize,
     ) {
+        self.insert_erased(key, page, bytes);
+    }
+
+    pub(super) fn insert_erased(&mut self, key: Vec<u8>, page: ObservationMemo, bytes: usize) {
         if let Some(index) = self.pages.iter().position(|entry| entry.0 == key) {
             if let Some((_, _, size)) = self.pages.remove(index) {
                 self.bytes -= size;
@@ -53,7 +57,7 @@ impl AgentObservationService {
         agent: &Agent,
         coordinates: (u64, u64, u16, bool),
         load: F,
-    ) -> Result<SourcePage, SandboxStoreError>
+    ) -> Result<ObservationSourcePage, SandboxStoreError>
     where
         F: FnOnce() -> Fut,
         Fut: std::future::Future<Output = Result<Option<Vec<AgentLogEntry>>, SandboxStoreError>>,
@@ -66,10 +70,10 @@ impl AgentObservationService {
             .get(agent.id.as_str())
             .map(|lane| (lane.authority.clone(), lane.flight.clone()));
         let Some((authority, flight)) = lane else {
-            return Ok(SourcePage {
-                entries: load().await?.map(Arc::new),
-                _flight: None,
-            });
+            return Ok(ObservationSourcePage::new(
+                load().await?.map(Arc::new),
+                None,
+            ));
         };
         let flight = flight.lock_owned().await;
         if !self.store.ready() || !authority.current() {
@@ -91,17 +95,11 @@ impl AgentObservationService {
         });
         if let Some(key) = &key {
             if let Some(page) = self.cache.lock().unwrap().get(key) {
-                return Ok(SourcePage {
-                    entries: Some(page),
-                    _flight: Some(flight),
-                });
+                return Ok(ObservationSourcePage::new(Some(page), Some(flight)));
             }
         }
         let Some(page) = load().await? else {
-            return Ok(SourcePage {
-                entries: None,
-                _flight: Some(flight),
-            });
+            return Ok(ObservationSourcePage::new(None, Some(flight)));
         };
         let bytes = page
             .iter()
@@ -119,10 +117,7 @@ impl AgentObservationService {
                 self.cache.lock().unwrap().insert(key, page.clone(), bytes);
             }
         }
-        Ok(SourcePage {
-            entries: Some(page),
-            _flight: Some(flight),
-        })
+        Ok(ObservationSourcePage::new(Some(page), Some(flight)))
     }
 }
 

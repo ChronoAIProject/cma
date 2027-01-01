@@ -400,7 +400,7 @@ impl AgentReadService {
                 store.as_ref(),
                 agent,
                 turn,
-                flight,
+                flight.as_ref(),
                 mode,
                 binding,
             )
@@ -420,7 +420,7 @@ impl AgentReadService {
                 .await
                 .inspect_err(|_| Branch::OutputRead.record())?;
             if let Some(commit) = commit {
-                commit(flight);
+                commit(flight.as_ref());
             }
             return Ok(Some(result));
         }
