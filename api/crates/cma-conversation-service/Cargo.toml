@@ -3395,6 +3395,7 @@ items = [
     "environment_release_rules::environment_release_matches",
     "environment_rules::environment_retry",
     "environment_rules::environment_retry_delay",
+    "environment_rules::environment_writable",
     "browser_control",
     "browser_observation",
     "browser_service",

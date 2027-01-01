@@ -36,4 +36,14 @@ pub open spec fn environment_retry_delay_rule(digest_byte: u8, seconds: u64) -> 
     2 <= seconds <= 4 && seconds as int - 2 == (digest_byte as int) % 3
 }
 
+pub open spec fn environment_writable_rule(
+    home: EnvironmentHome, mutation: Option<bool>, result: Option<bool>,
+) -> bool {
+    result == if home == EnvironmentHome::Record(MountedHome::Available) {
+        mutation
+    } else {
+        Some(false)
+    }
+}
+
 }

@@ -79,3 +79,12 @@ pub fn environment_retry(browser: bool, control: bool) -> bool {
 pub fn environment_retry_delay(digest_byte: u8) -> u64 {
     2 + (digest_byte % 3) as u64
 }
+
+// Rule — An available home needs its original mutation permission before publishing writable.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures environment_writable_rule(home, mutation, result)))]
+pub fn environment_writable(home: EnvironmentHome, mutation: Option<bool>) -> Option<bool> {
+    match home {
+        EnvironmentHome::Record(MountedHome::Available) => mutation,
+        _ => Some(false),
+    }
+}

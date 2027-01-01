@@ -1,0 +1,6 @@
+--- a/src/environment_rules.rs
++++ b/src/environment_rules.rs
+@@ -87,2 +87,2 @@
+         EnvironmentHome::Record(MountedHome::Available) => mutation,
+-        _ => Some(false),
++        _ => mutation,

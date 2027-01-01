@@ -98,3 +98,21 @@ fn every_part_of_the_authorized_snapshot_remains_current() {
     let recreated = EnvironmentReleaseValues { agent: Some(("a", "new")), ..before() };
     assert!(!environment_release_matches(before(), recreated, u64::eq, u64::eq));
 }
+
+#[test]
+fn writable_requires_the_original_available_home_and_permission() {
+    let available = EnvironmentHome::Record(MountedHome::Available);
+    assert_eq!(environment_writable(available, None), None);
+    assert_eq!(environment_writable(available, Some(false)), Some(false));
+    assert_eq!(environment_writable(available, Some(true)), Some(true));
+    for home in [
+        EnvironmentHome::Forbidden,
+        EnvironmentHome::Inactive,
+        EnvironmentHome::CheckMount,
+        EnvironmentHome::Record(MountedHome::Unsupported),
+        EnvironmentHome::Record(MountedHome::Unavailable),
+    ] {
+        assert_eq!(environment_writable(home, Some(true)), Some(false), "{home:?}");
+        assert_eq!(environment_writable(home, None), Some(false), "{home:?}");
+    }
+}

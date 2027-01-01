@@ -1,7 +1,7 @@
 use crate::{
     browser_service::AgentBrowserService,
     environment_observation::ObservationCache,
-    environment_rules::{EnvironmentHome, MountedHome, environment_home, environment_retry_delay},
+    environment_rules::{EnvironmentHome, MountedHome, environment_home, environment_retry_delay, environment_writable},
 };
 use layer2_core::{
     AgentId, Caller,
@@ -92,8 +92,10 @@ impl AgentEnvironmentService {
             }
             EnvironmentHome::CheckMount => unreachable!("mount was observed"),
         };
-        let writable = matches!(state, State::Available)
-            && effects.can_modify_home(&authorized, &caller.subject);
+        let mutation = environment_writable(home, None)
+            .is_none()
+            .then(|| effects.can_modify_home(&authorized, &caller.subject));
+        let writable = environment_writable(home, mutation) == Some(true);
         let history = authorized.decision.allows(ResourceCapability::ViewHistory);
         let (browser, control, pending) = if self.environment_cache.is_some() {
             self.environment_features(authorized.clone(), agent_id, &caller.subject)

@@ -1,0 +1,6 @@
+--- a/src/environment_rules_spec.rs
++++ b/src/environment_rules_spec.rs
+@@ -41,2 +41,2 @@
+ ) -> bool {
+-    result == if home == EnvironmentHome::Record(MountedHome::Available) {
++    result == Some(false) || result == if home == EnvironmentHome::Record(MountedHome::Available) {

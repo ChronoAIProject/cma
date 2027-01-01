@@ -45,4 +45,14 @@ pub fn retry_delay_keeps_the_digest_byte_remainder() {
     assert(minimum == 2 && middle == 3 && maximum == 4 && last == 2); // checks environment_retry_delay_rule with retry_delay_keeps_the_digest_byte_remainder in environment_rules::retry_delay_keeps_the_digest_byte_remainder
 }
 
+pub fn writable_requires_the_original_available_home_and_permission() {
+    let available = EnvironmentHome::Record(MountedHome::Available);
+    let unavailable = EnvironmentHome::Record(MountedHome::Unavailable);
+    let missing = environment_writable(available, None);
+    let denied = environment_writable(available, Some(false));
+    let granted = environment_writable(available, Some(true));
+    let no_home = environment_writable(unavailable, Some(true));
+    assert(missing is None && denied == Some(false) && granted == Some(true) && no_home == Some(false)); // checks environment_writable_rule with environment_rules_client::writable_requires_the_original_available_home_and_permission in environment_rules::writable_requires_the_original_available_home_and_permission
+}
+
 }
