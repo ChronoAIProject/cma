@@ -330,4 +330,35 @@ fn cold_template_accepts_crd_default_managed_while_v2_unmanaged_rejects_managed(
     drifted_v2_non_string.data["spec"]["networkPolicyManagement"] = json!(false);
     assert!(model::verify_spec(&drifted_v2_non_string, &desired_v2).is_err());
     model::verify_spec(&desired_v2, &desired_v2).unwrap();
+
+    let spec_json = &desired_cold.data["spec"];
+    assert!(spec_json.get("networkPolicyManagement").is_none());
+    assert!(spec_json.get("networkPolicy").is_none());
+    let bare_v2 = &desired_v2.data["spec"];
+    assert_eq!(bare_v2["networkPolicyManagement"], "Unmanaged");
+    assert!(bare_v2.get("networkPolicy").is_none());
+    assert!(bare_v2["podTemplate"]["metadata"]["labels"]
+        .get("cma.io/netpol-profile")
+        .is_none());
+
+    let mut configured = config;
+    let network = policy("10.7.0.0/16");
+    configured.template_network_policy = Some(network.clone());
+    let legacy = model::template(&configured, &spec).unwrap();
+    assert_eq!(legacy.data["spec"]["networkPolicyManagement"], "Managed");
+    assert_eq!(legacy.data["spec"]["networkPolicy"], json!(&network));
+    assert!(legacy.data["spec"]["podTemplate"]["metadata"]["labels"]
+        .get("cma.io/netpol-profile")
+        .is_none());
+
+    let v2 = model::template_v2(&configured, &spec).unwrap();
+    let v2_spec = &v2.data["spec"];
+    assert_eq!(v2_spec["networkPolicyManagement"], "Unmanaged");
+    assert!(v2_spec.get("networkPolicy").is_none());
+    let profile = super::static_netpol::isolation_profile_sha256(&network).unwrap();
+    let expected = super::static_netpol::profile_label_value(&profile).unwrap();
+    assert_eq!(
+        v2_spec["podTemplate"]["metadata"]["labels"]["cma.io/netpol-profile"],
+        expected,
+    );
 }

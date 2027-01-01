@@ -21,6 +21,21 @@ pub open spec fn pool_sandbox_selector_template_rule<P>(
     }
 }
 
+pub open spec fn pool_template_network_rule<P>(
+    static_mode: bool,
+    policy: Option<&P>,
+    result: PoolTemplateNetwork<'_, P>,
+) -> bool {
+    if static_mode {
+        result == PoolTemplateNetwork::Static(policy)
+    } else {
+        match policy {
+            Some(policy) => result == PoolTemplateNetwork::Managed(policy),
+            None => result == PoolTemplateNetwork::Default,
+        }
+    }
+}
+
 pub open spec fn pool_admission_open_rule(retiring: bool, cold_retiring: bool, result: bool) -> bool {
     !result <==> retiring || cold_retiring
 }

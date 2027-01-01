@@ -28,6 +28,26 @@ pub fn pool_sandbox_selector_template<'a, P>(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PoolTemplateNetwork<'a, P> {
+    Static(Option<&'a P>),
+    Managed(&'a P),
+    Default,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_template_network_rule(static_mode, policy, result)))]
+pub fn pool_template_network<P>(
+    static_mode: bool,
+    policy: Option<&P>,
+) -> PoolTemplateNetwork<'_, P> {
+    match (static_mode, policy) {
+        (true, policy) => PoolTemplateNetwork::Static(policy),
+        (false, Some(policy)) => PoolTemplateNetwork::Managed(policy),
+        (false, None) => PoolTemplateNetwork::Default,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_admission_open_rule(retiring, cold_retiring, result)))]
 pub fn pool_admission_is_open(retiring: bool, cold_retiring: bool) -> bool {
     !retiring && !cold_retiring

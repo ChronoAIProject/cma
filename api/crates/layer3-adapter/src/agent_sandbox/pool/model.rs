@@ -12,7 +12,9 @@ use cma_sandbox_adapter::{
         project_native_sandbox_spec, render_native_pool_resource, NativePoolResource,
     },
     management_status_policy::native_pool_target_value,
-    management_target_policy::pool_sandbox_selector_template,
+    management_target_policy::{
+        pool_sandbox_selector_template, pool_template_network, PoolTemplateNetwork,
+    },
     pool_model_verify::{self, PoolVerificationError},
 };
 
@@ -236,6 +238,7 @@ pub(super) fn template_v2(
     template_inner(config, spec, true)
 }
 
+// formal: blocked — Render the native template with the checked network policy route. | Kubernetes JSON and typed policy serialization | Use the original policy for the v2 profile label or legacy managed spec. Keep the default fields absent. | agent_sandbox::pool::network_policy_tests::cold_template_accepts_crd_default_managed_while_v2_unmanaged_rejects_managed
 fn template_inner(
     config: &AgentSandboxConfig,
     spec: &NativePoolSpec,
@@ -245,12 +248,11 @@ fn template_inner(
     let name = format!("cma-template-{}", &hash[..48]);
     let labels = json!({OWNER_LABEL:config.deployment,"cma/pool-config":&hash[..52]});
     let mut pod_labels = labels.clone();
-    if static_netpol {
-        if let Some(policy) = &config.template_network_policy {
-            let sha = super::static_netpol::isolation_profile_sha256(policy)?;
-            pod_labels[super::static_netpol::STATIC_NETPOL_LABEL] =
-                json!(super::static_netpol::profile_label_value(&sha)?);
-        }
+    let network = pool_template_network(static_netpol, config.template_network_policy.as_ref());
+    if let PoolTemplateNetwork::Static(Some(policy)) = &network {
+        let sha = super::static_netpol::isolation_profile_sha256(policy)?;
+        pod_labels[super::static_netpol::STATIC_NETPOL_LABEL] =
+            json!(super::static_netpol::profile_label_value(&sha)?);
     }
     let mounts: Vec<_> = [
         (spec.home.mount_path("/home/cma"), "home"),
@@ -327,12 +329,16 @@ fn template_inner(
             "volumeMounts":[{"name":"home","mountPath":"/mnt/cma-home","readOnly":false}]
         }]);
     }
-    if static_netpol {
-        template["spec"]["networkPolicyManagement"] = json!("Unmanaged");
-    } else if let Some(policy) = &config.template_network_policy {
-        template["spec"]["networkPolicyManagement"] = json!("Managed");
-        template["spec"]["networkPolicy"] = serde_json::to_value(policy)
-            .map_err(|_| rejected("invalid native Template network policy"))?;
+    match network {
+        PoolTemplateNetwork::Static(_) => {
+            template["spec"]["networkPolicyManagement"] = json!("Unmanaged");
+        }
+        PoolTemplateNetwork::Managed(policy) => {
+            template["spec"]["networkPolicyManagement"] = json!("Managed");
+            template["spec"]["networkPolicy"] = serde_json::to_value(policy)
+                .map_err(|_| rejected("invalid native Template network policy"))?;
+        }
+        PoolTemplateNetwork::Default => {}
     }
     decode(template)
 }

@@ -16,6 +16,14 @@ pub fn sandbox_selector_uses_the_original_name_only_with_policy() {
     assert(matched == Some("binding-template") && absent == None); // checks pool_sandbox_selector_template_rule with pool_management_target::sandbox_selector_uses_the_original_name_only_with_policy in pool_management_plan::sandbox_projection_keeps_only_the_requested_controller_label
 }
 
+pub fn template_network_preserves_the_original_route_and_policy() {
+    let static_configured = pool_template_network(true, Some(&17u8));
+    let static_default = pool_template_network::<u8>(true, None);
+    let managed = pool_template_network(false, Some(&23u8));
+    let default = pool_template_network::<u8>(false, None);
+    assert(static_configured == PoolTemplateNetwork::Static(Some(&17u8)) && static_default == PoolTemplateNetwork::Static(None) && managed == PoolTemplateNetwork::Managed(&23u8) && default == PoolTemplateNetwork::Default); // checks pool_template_network_rule with pool_management_target::template_network_preserves_the_original_route_and_policy in pool_management_plan::pool_template_network_keeps_static_legacy_and_absent_policy
+}
+
 pub fn pool_admission_checks_both_marker_presences() {
     let open = pool_admission_is_open(false, false);
     let retiring = pool_admission_is_open(true, false);

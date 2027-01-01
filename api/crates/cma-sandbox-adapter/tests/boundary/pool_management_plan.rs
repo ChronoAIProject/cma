@@ -4,7 +4,9 @@ use cma_sandbox_adapter::{
         decode_pool_definition, encode_pool_definition, project_native_sandbox_spec,
         render_native_pool_resource, NativePoolResource, PoolDefinitionError,
     },
-    management_target_policy::pool_sandbox_selector_template,
+    management_target_policy::{
+        pool_sandbox_selector_template, pool_template_network, PoolTemplateNetwork,
+    },
     native_pool_pod_policy::NativePoolPodPolicy,
 };
 use serde_json::json;
@@ -178,4 +180,25 @@ fn sandbox_projection_keeps_only_the_requested_controller_label() {
         expected_managed
     );
     assert_eq!(template.data["spec"], original);
+}
+
+#[test]
+fn pool_template_network_keeps_static_legacy_and_absent_policy() {
+    let explicit = json!({"ingress": [{"from": []}], "egress": []});
+    assert_eq!(
+        pool_template_network(true, Some(&explicit)),
+        PoolTemplateNetwork::Static(Some(&explicit)),
+    );
+    assert_eq!(
+        pool_template_network(false, Some(&explicit)),
+        PoolTemplateNetwork::Managed(&explicit),
+    );
+    assert_eq!(
+        pool_template_network::<serde_json::Value>(true, None),
+        PoolTemplateNetwork::Static(None),
+    );
+    assert_eq!(
+        pool_template_network::<serde_json::Value>(false, None),
+        PoolTemplateNetwork::Default,
+    );
 }

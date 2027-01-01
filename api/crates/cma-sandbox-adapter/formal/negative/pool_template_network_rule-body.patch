@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy.rs
++++ b/src/agent_sandbox/pool/management_target_policy.rs
+@@ -44,3 +44,3 @@
+     match (static_mode, policy) {
+-        (true, policy) => PoolTemplateNetwork::Static(policy),
++        (true, _) => PoolTemplateNetwork::Static(None),
+         (false, Some(policy)) => PoolTemplateNetwork::Managed(policy),
