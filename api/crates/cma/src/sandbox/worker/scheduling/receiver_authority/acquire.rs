@@ -13,7 +13,7 @@ use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandbox
 use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
 use cma_sandbox_ops::worker::receiver_acquisition::{
     confirm_placed_receiver, enter_receiver_rollback, read_refreshed_grant, reclaim_receiver,
-    refresh_grant_placement, settle_displaced_receiver,
+    refresh_grant_placement, reread_receiver_rollback, settle_displaced_receiver,
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     bound_receiver_witness, receiver_candidate_parent, receiver_operation_admitted,
@@ -213,16 +213,16 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 if discard_clock {
                     clock = None;
                 }
-                claim.lease.phase = OpExecPhase::FencingRollback;
-                let Some(persisted) = self
-                    .store
-                    .read_admitted_sandbox_operation(&claim.sandbox_id, candidate.shard_id)
-                    .await?
-                    .filter(|persisted| persisted.renews_receiver_operation(claim))
-                else {
+                let sandbox = claim.sandbox_id.clone();
+                if !reread_receiver_rollback(
+                    claim,
+                    self.store
+                        .read_admitted_sandbox_operation(&sandbox, candidate.shard_id),
+                )
+                .await?
+                {
                     return Ok(None);
-                };
-                *claim = persisted;
+                }
             }
         }
         if !confirm_placed_receiver(phases.confirm_claim(claim), || {

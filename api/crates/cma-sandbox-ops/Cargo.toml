@@ -2015,6 +2015,7 @@ items = [
     "worker::receiver_acquisition::read_refreshed_grant",
     "worker::receiver_acquisition::confirm_placed_receiver",
     "worker::receiver_acquisition::enter_receiver_rollback",
+    "worker::receiver_acquisition::reread_receiver_rollback",
     "worker::receiver_acquisition_rules",
     "worker::receiver_acquisition_rules::reclaimed_receiver",
     "worker::receiver_acquisition_rules::stopped_provider_observation",

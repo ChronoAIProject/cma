@@ -163,6 +163,39 @@ async fn refreshed_grant_readback_keeps_custody_and_clock_order() {
     }
 }
 
+#[tokio::test]
+async fn rollback_reread_keeps_the_original_fence_and_phase() {
+    use cma_sandbox_domain::lease::OpExecPhase;
+    use cma_sandbox_ops::worker::receiver_acquisition::reread_receiver_rollback;
+
+    let original = context(lease(None, 100), 2);
+    let mut accepted = context(lease(None, 101), 2);
+    accepted.lease.phase = OpExecPhase::FencingRollback;
+    let mut foreign = accepted.clone();
+    foreign.lease.op_fence += 1;
+    for (read, outcome) in [
+        (Ok(None), Ok(false)),
+        (Ok(Some(original.clone())), Ok(false)),
+        (Ok(Some(foreign)), Ok(false)),
+        (Err("read unavailable"), Err("read unavailable")),
+        (Ok(Some(accepted.clone())), Ok(true)),
+    ] {
+        let mut claim = original.clone();
+        assert_eq!(
+            reread_receiver_rollback(&mut claim, async { read }).await,
+            outcome
+        );
+        assert_eq!(claim.lease.phase, OpExecPhase::FencingRollback);
+        if outcome == Ok(true) {
+            assert_eq!(claim, accepted);
+        } else {
+            let mut fenced_original = original.clone();
+            fenced_original.lease.phase = OpExecPhase::FencingRollback;
+            assert_eq!(claim, fenced_original);
+        }
+    }
+}
+
 #[test]
 fn receiver_watermark_plan_rule() {
     use WatermarkPlan::*;

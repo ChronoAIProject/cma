@@ -6,7 +6,7 @@ use cma_operation_runner::{
     fenced_timeout::{Confirmed, OperationContext, RollbackCause},
     receiver::{receiver_window_live, DisplacedClaimAction, ReceiverRollbackPlan, WorkerReclaim},
 };
-use cma_sandbox_domain::status::SandboxStatus;
+use cma_sandbox_domain::{lease::OpExecPhase, status::SandboxStatus};
 use tokio::time::Instant;
 
 use super::receiver_acquisition_rules::{
@@ -132,4 +132,20 @@ pub async fn enter_receiver_rollback<Error>(
         }
     };
     Ok(receiver_rollback_entry(plan, confirmed))
+}
+
+// formal: blocked — Mark the local claim as fencing before the durable reread, then install only its exact renewed custody. | Store future | receiver_operation_renews | receiver_incarnation::rollback_reread_keeps_the_original_fence_and_phase
+pub async fn reread_receiver_rollback<Error>(
+    claim: &mut OperationContext,
+    read: impl Future<Output = Result<Option<OperationContext>, Error>>,
+) -> Result<bool, Error> {
+    claim.lease.phase = OpExecPhase::FencingRollback;
+    let Some(current) = read.await? else {
+        return Ok(false);
+    };
+    if !current.renews_receiver_operation(claim) {
+        return Ok(false);
+    }
+    *claim = current;
+    Ok(true)
 }
