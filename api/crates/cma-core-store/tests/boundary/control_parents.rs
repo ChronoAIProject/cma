@@ -196,7 +196,7 @@ async fn a_missing_or_unreadable_parent_refuses_the_control() {
 }
 
 /// Every refusal of an Agent control.
-pub(super) fn every_control_error() -> [AgentControlStoreError; 11] {
+pub(super) fn every_control_error() -> [AgentControlStoreError; 12] {
     [
         AgentControlStoreError::NotFound,
         AgentControlStoreError::StatusConflict {
@@ -213,6 +213,7 @@ pub(super) fn every_control_error() -> [AgentControlStoreError; 11] {
         AgentControlStoreError::LimitReached { limit: 4, live: 3 },
         AgentControlStoreError::Corrupt("receipt".into()),
         AgentControlStoreError::Unavailable("database".into()),
+        AgentControlStoreError::CreditRestricted,
     ]
 }
 
@@ -232,6 +233,7 @@ async fn only_unusable_receipts_are_told_apart() {
             AgentControlStoreError::LimitReached { .. } => 8,
             AgentControlStoreError::Corrupt(_) => 9,
             AgentControlStoreError::Unavailable(_) => 10,
+            AgentControlStoreError::CreditRestricted => 11,
         };
         assert_eq!(position, index);
         match receipt_error(error.clone()) {

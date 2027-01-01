@@ -226,8 +226,22 @@
 .sidebar--collapsed .sidebar__new span,
 .sidebar--collapsed .sidebar__search span,
 .sidebar--collapsed .sidebar__search .sidebar__kbd,
-.sidebar--collapsed .sidebar__link span {
+.sidebar--collapsed .sidebar__link-label {
   display: none;
+}
+.sidebar__link-badge {
+  display: flex;
+  min-inline-size: 0;
+  margin-inline-start: auto;
+}
+.sidebar--collapsed .sidebar__link[data-has-badge] {
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-block: var(--space-1);
+}
+.sidebar--collapsed .sidebar__link-badge {
+  max-inline-size: 100%;
+  margin-inline-start: 0;
 }
 .sidebar--collapsed .sidebar__new,
 .sidebar--collapsed .sidebar__search,
@@ -429,8 +443,11 @@
     min-height: 44px;
     padding-inline: 0;
   }
-  .sidebar__services .sidebar__link span {
+  .sidebar__services .sidebar__link-label {
     display: none;
+  }
+  .sidebar__services .sidebar__link-badge {
+    margin-inline-start: 0;
   }
 }
 

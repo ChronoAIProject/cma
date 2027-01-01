@@ -477,6 +477,8 @@ async fn fresh_admission_rejects_a_noncolliding_orphan_log() {
     client.database(&database).drop().await.unwrap();
 }
 
+#[path = "agent_admission_mongo_integration_tests/credit_standing.rs"]
+mod credit_standing;
 #[path = "agent_admission_mongo_integration_tests/receipt_tests.rs"]
 mod receipt_tests;
 

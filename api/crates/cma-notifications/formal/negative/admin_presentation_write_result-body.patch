@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -290,3 +290,3 @@
+         receipt_upsert: true,
+-        receipt_return_after: true,
++        receipt_return_after: false,
+         first_at_millis: now_millis,

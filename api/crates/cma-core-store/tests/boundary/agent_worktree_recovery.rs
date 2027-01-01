@@ -124,6 +124,7 @@ struct Fixture {
     store: CoreStore,
     server: Server,
     live: u64,
+    credit_restricted: bool,
     published: Mutex<Vec<(String, Document, Document)>>,
 }
 
@@ -135,6 +136,7 @@ impl Fixture {
             client,
             server,
             live: 1,
+            credit_restricted: false,
             published: Mutex::default(),
         }
     }
@@ -185,6 +187,17 @@ impl Fixture {
     fn writer(&self) -> RecoveryWriter<'_, Self> {
         RecoveryWriter {
             store: self,
+            credit: None,
+            check_parent_credit: |fixture, _, parent, _| {
+                assert_eq!(parent.id, sandbox().id);
+                assert_eq!(parent.owner, sandbox().owner);
+                Box::pin(async move {
+                    if fixture.credit_restricted {
+                        return Err(SandboxStoreError::CreditRestricted.into());
+                    }
+                    Ok(())
+                })
+            },
             live_agents: |fixture, _, sandbox, workspace| {
                 let expected = failed_agent();
                 assert_eq!(*sandbox, expected.sandbox_id);
@@ -358,6 +371,18 @@ fn each_row_is_selected_as_it_was_read() {
 
     assert_eq!(predecessor_fence(0), None);
     assert_eq!(predecessor_fence(4), Some(4));
+}
+
+#[tokio::test]
+async fn restricted_payer_refuses_recovery_before_either_parent_fence() {
+    let mut fixture = Fixture::new().await;
+    fixture.credit_restricted = true;
+    fixture.attempt(agent_row(&failed_agent()));
+
+    assert_eq!(fixture.begin(&owner()).await, Err(Domain::CreditRestricted));
+    let expected = [&READS[..], &["abortTransaction"]].concat();
+    assert_eq!(sent(&fixture.server), expected);
+    assert!(fixture.published.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -666,6 +691,7 @@ fn each_store_failure_keeps_its_answer() {
         let text = error.to_string();
         let expected = match name {
             "NotFound" => Domain::NotFound,
+            "CreditRestricted" => Domain::CreditRestricted,
             "Conflict" => Domain::Conflict,
             "Corrupt" => Domain::Corrupt("detail".into()),
             _ => Domain::Unavailable(text),

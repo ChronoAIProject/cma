@@ -1,13 +1,42 @@
 use super::*;
 use crate::store::agent_control_attempt::{Stage, FENCE_EFFECT};
-use cma_core_store::agent_control_transaction::restart_pin::{self, RestartPin};
 #[cfg(test)]
 use cma_core_store::agent_control_transaction::restart_plan::retained_stream;
 pub(in crate::store) use cma_core_store::agent_restart_dispatch::{
     PinnedRestartDispatch, PINNED_RESTART_DISPATCH, SETTLED_RESTART_DISPATCH,
 };
+use cma_core_store::{
+    agent_control_attempt::BodyError,
+    agent_control_transaction::restart_pin::{self, PinSteps, RestartPin},
+};
 use layer3_adapter::wire::v4::RestartAgentRequest;
 use layer3_adapter::AgentOpenRequest;
+use mongodb::ClientSession;
+
+const PIN_STEPS: PinSteps<MongoSandboxStore> = PinSteps {
+    fence_effect: FENCE_EFFECT,
+    check_credit: |store, agent, session| Box::pin(check_credit(store, agent, session)),
+};
+
+/// Judge a first effect by the standing that is stored already. Nothing is asked outside the transaction.
+// formal: blocked — Judge the owner of the Sandbox, who has to own the Agent too, where a standing port is installed. | MongoDB driver, the row reader and the standing port | Core Store asks only while no effect is pinned. Without a port nothing is read. | store::sandbox_mongo_integration_tests::agent_transaction_tests::control_restart_tests::publication_tests::a_restricted_owner_pins_no_first_restart_effect
+async fn check_credit(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    session: &mut ClientSession,
+) -> Result<(), BodyError> {
+    if store.credit_standing().is_none() {
+        return Ok(());
+    }
+    let id = doc! {"_id": agent.sandbox_id.as_str()};
+    let row = store.sandboxes.find_one(id).session(&mut *session).await?;
+    let parent = crate::store::sandboxes::read_sandbox(&row.ok_or(SandboxStoreError::NotFound)?)?;
+    if parent.owner != agent.owner {
+        return Err(SandboxStoreError::Conflict.into());
+    }
+    store.check_cached_credit(session, &parent).await??;
+    Ok(())
+}
 
 impl MongoSandboxStore {
     pub(crate) async fn pin_scoped_restart_dispatch(
@@ -25,7 +54,7 @@ impl MongoSandboxStore {
                 Stage::RestartDispatch,
                 (self, &pin),
                 |&(store, pin), scope| {
-                    Box::pin(pin.write((store, store.core()), FENCE_EFFECT, scope))
+                    Box::pin(pin.write((store, store.core()), &PIN_STEPS, scope))
                 },
             )
             .await?;

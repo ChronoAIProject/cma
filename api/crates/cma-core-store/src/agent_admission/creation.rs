@@ -29,6 +29,7 @@ use crate::{
     agent_admission_integrity::initial_integrity,
     agent_admission_parents::advance_workspace,
     agent_log_segments::{read_observation::ReadPort, transaction_scope::TransactionScope},
+    credit_standing::{CheckParentCredit, CreditPreflight},
 };
 
 #[doc(hidden)]
@@ -108,6 +109,8 @@ pub type RecordProvenance<A> = for<'a> fn(
 
 /// The steps between the parents and the rows of a new Agent that the application supplies.
 pub struct CreationSteps<A> {
+    /// Judge the owner of the Sandbox before new work.
+    pub check_credit: CheckParentCredit<A>,
     pub require_budget: RequireBudget<A>,
     /// Tell whether the revision of the profile is still published, and keep it so.
     pub profile_is_pinned: AskRequest<A, bool>,
@@ -131,6 +134,14 @@ pub struct CreationWork<'c, A, P> {
     pub reservation: ReservationWork<'c, A>,
 }
 
+/// Whether the owner of the Sandbox is judged for a new Agent.
+#[derive(Clone, Copy)]
+pub enum AdmissionCredit<'a> {
+    Check(Option<&'a CreditPreflight>),
+    /// The roster that the admitted creation of its Sandbox has pinned. That creation was judged already.
+    PinnedCreate,
+}
+
 /// One request, and how its caller wants the Agent admitted.
 #[derive(Clone, Copy)]
 pub struct CreationRequest<'a> {
@@ -141,6 +152,7 @@ pub struct CreationRequest<'a> {
     pub catalogue: bool,
     pub initiation: Option<&'a LaunchInitiation>,
     pub lifecycle_token: Option<&'a str>,
+    pub credit: AdmissionCredit<'a>,
 }
 
 /// A request that has passed its gates.
@@ -166,7 +178,7 @@ struct Writers<'c, A> {
 
 const CONFLICT: ApplyError = ApplyError::Domain(SandboxStoreError::Conflict);
 
-// formal: core — Admit one Agent for this request, or answer with the one that stands for it already. | Layer 2 admission, MongoDB driver and the application's steps | The gates come first, then the parents, the budget and the search for an Agent to take over. Only then is a new Agent planned and written. | agent_admission::placement::rules::profile_parent_ready
+// formal: core — Admit one Agent for this request, or answer with the one that stands for it already. | Layer 2 admission, MongoDB driver and the application's steps | The gates come first, then the parents, the credit of their owner, the budget and the search for an Agent to take over. Only then is a new Agent planned and written. | agent_admission::placement::rules::profile_parent_ready
 pub async fn create<A: Sync, P: ReadPort>(
     work: CreationWork<'_, A, P>,
     request: CreationRequest<'_>,
@@ -187,6 +199,7 @@ pub async fn create<A: Sync, P: ReadPort>(
     };
     let (workspace, sandbox) =
         open_parents(parent.core, read_sandbox, admission, scope.session()).await?;
+    check_credit(store, &steps, request.credit, &sandbox, scope.session()).await?;
     // Before the reuse too: it may revive a paused Sandbox, and a platform stop refuses that.
     (steps.require_budget)(store, admission.admission_cause(), scope.session()).await?;
     let (attach_message, evidence) = (reuse.attach_message, reuse.evidence);
@@ -269,6 +282,24 @@ async fn pass_gates<A>(
         return Err(CONFLICT);
     }
     Ok(ControlFlow::Continue(Opened { launch, path }))
+}
+
+// formal: blocked — Judge the owner of the Sandbox for every new Agent but one of a pinned roster. | MongoDB driver and the standing port of the application | A request without a preflight is judged too. The standing decides in the application. | agent_creation::only_a_pinned_roster_is_admitted_without_a_credit_check
+async fn check_credit<A>(
+    store: &A,
+    steps: &CreationSteps<A>,
+    credit: AdmissionCredit<'_>,
+    sandbox: &Sandbox,
+    session: &mut ClientSession,
+) -> Result<(), ApplyError> {
+    let preflight = match credit {
+        AdmissionCredit::Check(preflight) => preflight,
+        AdmissionCredit::PinnedCreate => return Ok(()),
+    };
+    (steps.check_credit)(store, session, sandbox, preflight)
+        .await
+        .map_err(ApplyError::Driver)?
+        .map_err(ApplyError::Domain)
 }
 
 #[doc(hidden)]

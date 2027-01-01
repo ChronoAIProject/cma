@@ -51,6 +51,7 @@ use crate::{
     },
     agent_stop_evidence::{rules::required_value, StopParts},
     connection_recovery_activity::completed_update,
+    notice_publication::{AgentNoticeBefore, NoticePublication, NoticePublicationSink},
     sandbox_storage::event_append::EventAppendError,
     work_publication::{rules::FenceFailure, FenceError},
     worktrees::read_worktree,
@@ -125,6 +126,8 @@ pub struct PublishingStore<'a, S, P, R> {
     pub bounded_retries: bool,
     pub missing_runtime_stop: bool,
     pub audits: &'a RetryAudits,
+    /// Takes the notices of a publication into its transaction.
+    pub notices: Option<&'a dyn NoticePublicationSink>,
 }
 
 /// One work step with the evidence that its worker brought along.
@@ -459,7 +462,7 @@ async fn check_step<S, P, R>(
 type Written = (Agent, Vec<AgentLogEntry>, Option<Sandbox>);
 
 /// Write the Agent and everything that follows from its new log.
-// formal: core — Settle the first message only for a publication that interrupts the turn. | MongoDB driver and the rows of the application | Close the budget of the turn, apply a sign-in request, write the Agent with a log outside of segments, settle an observed Open and keep the clock of a reconnection, in this order. | agent_worker_transaction::publication_write::rules::interrupted_turn
+// formal: core — Settle the first message only for a publication that interrupts the turn. | MongoDB driver and the rows of the application | Close the budget of the turn, apply a sign-in request, write the Agent with a log outside of segments, stage its notice, settle an observed Open and keep the clock of a reconnection, in this order. | agent_worker_transaction::publication_write::rules::interrupted_turn
 async fn write_step<S: Sync, P: ReadPort, R>(
     store: &PublishingStore<'_, S, P, R>,
     source: PublishedAgent<'_>,
@@ -489,6 +492,7 @@ where
     if let Some(history) = history {
         append_history((log, core), source, (&next, &logs), history, session).await?;
     }
+    stage_notice(store.notices, current, (&next, &logs), session).await?;
     if step.prepared.is_some() {
         settle_startup_lease(core, current, session).await?;
     }
@@ -502,6 +506,31 @@ where
         core.write_recovery_activity(&next, update, session).await?;
     }
     Ok((next, logs, signed_in.map(|write| write.sandbox)))
+}
+
+/// Hand the change of the Agent and its new entries to the notices.
+// formal: blocked — Stage the notice of this publication only where the application takes notices. | MongoDB driver and the notice port of the application | The Agent before the publication is the one that this transaction read. A driver error ends the publication. | publication_apply::a_publication_stages_its_notice_in_its_own_transaction
+async fn stage_notice(
+    notices: Option<&dyn NoticePublicationSink>,
+    current: &Agent,
+    (after, new_entries): (&Agent, &[AgentLogEntry]),
+    session: &mut ClientSession,
+) -> Result<(), PublicationError> {
+    let Some(notices) = notices else {
+        return Ok(());
+    };
+    let before = AgentNoticeBefore {
+        id: current.id.clone(),
+        owner: current.owner.clone(),
+        status: current.status,
+    };
+    let publication = NoticePublication::AgentLogs {
+        before,
+        after,
+        new_entries,
+    };
+    let staged = notices.stage(session, publication).await;
+    staged.map_err(PublicationError::Driver)
 }
 
 /// End a Restart, write the Worktree and append the event of the step.

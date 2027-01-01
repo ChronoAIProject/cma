@@ -1,5 +1,6 @@
 //! Run the preparation recovery of a never-ready Workspace in its transaction.
 
+use super::sandbox_credit_admission_rules::fresh_credit_lookup;
 use super::sandbox_mongo::{
     commit_transaction, is_transient, start_transaction, CommitOutcome, MongoSandboxStore,
 };
@@ -12,6 +13,7 @@ use super::workspace_admission::{
     ApplyError, TRANSACTION_ATTEMPTS,
 };
 use super::workspaces::read_workspace;
+use cma_core_store::credit_standing::{CreditPreflight, CreditStart};
 use cma_core_store::guarded::lifecycle_admission_filter;
 use cma_core_store::workspace_prepare_recovery::{
     admit_prepare_recovery, RecoveryAdmission, RecoveryPort,
@@ -36,6 +38,20 @@ impl RecoveryPort for MongoSandboxStore {
         session: &'a mut ClientSession,
     ) -> BoxFuture<'a, Result<(), ApplyError>> {
         Box::pin(lock_sandbox(self, sandbox, session))
+    }
+
+    fn check_parent_credit<'a>(
+        &'a self,
+        session: &'a mut ClientSession,
+        parent: &'a Sandbox,
+        preflight: Option<&'a CreditPreflight>,
+    ) -> BoxFuture<'a, Result<(), ApplyError>> {
+        Box::pin(async move {
+            MongoSandboxStore::check_parent_credit(self, session, parent, preflight)
+                .await
+                .map_err(ApplyError::Driver)?
+                .map_err(ApplyError::Domain)
+        })
     }
 
     fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreError> {
@@ -86,6 +102,7 @@ pub(super) async fn begin(
     operation_id: &str,
     now: &str,
 ) -> Result<Workspace, SandboxStoreError> {
+    let credit = recovery_credit_preflight(store, id, caller, operation_id).await;
     let mut last_transient = None;
     for attempt in 0..TRANSACTION_ATTEMPTS {
         retry_delay(attempt).await;
@@ -105,6 +122,7 @@ pub(super) async fn begin(
             caller,
             operation_id,
             now,
+            credit.as_ref(),
         )
         .await
         {
@@ -157,4 +175,29 @@ pub(super) async fn begin(
         }
     }
     Err(exhausted("Workspace preparation recovery", last_transient))
+}
+
+// formal: blocked — Refresh the Workspace owner standing only for an authorized new recovery. | MongoDB and record decoding | Apply fresh_credit_lookup to the actual authorization and replay result before the standing read. | mongo_prepare_recovery_replays_the_original_actor_and_key_without_writes
+async fn recovery_credit_preflight(
+    store: &MongoSandboxStore,
+    id: &WorkspaceId,
+    caller: &Caller,
+    operation_id: &str,
+) -> Option<CreditPreflight> {
+    store.credit_standing()?;
+    let row = store
+        .workspaces
+        .find_one(doc! {"_id": id.as_str()})
+        .await
+        .ok()??;
+    let workspace = read_workspace(&row).ok()?;
+    let replay = workspace.prepare_recovery_replay(caller, operation_id);
+    if !fresh_credit_lookup(&replay) {
+        return None;
+    }
+    store
+        .credit_preflight(&workspace.owner, CreditStart::Ordinary)
+        .await
+        .ok()
+        .flatten()
 }

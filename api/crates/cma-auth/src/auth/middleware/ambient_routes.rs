@@ -170,3 +170,53 @@ pub(super) async fn audit_subscription(
         approver, key_id_sha256, "Subscription request accepted");
     response
 }
+
+// formal: core — Pass the actual credential source and verified subject into the plan, then check browser custody before issuing write evidence. | auth::notification_credential::notification_credential_plan
+pub(super) async fn notification_credential(
+    auth: &super::super::AuthState,
+    origin_allowed: bool,
+    operation: super::super::notification_credential::NotificationRequest,
+    resolved: &super::super::RequestAuth,
+    context: &layer2_core::resource_access::CallerContext,
+    verified_proxy: bool,
+    owner_session: Option<&layer2_core::account_deletion::OwnerSessionAuthority>,
+    browser_proof: Option<&super::super::relay::BrowserRelayProof>,
+) -> Result<
+    Option<super::super::notification_credential::NotificationOwnerCredential>,
+    axum::http::StatusCode,
+> {
+    use super::super::notification_credential::{
+        notification_credential_plan, NotificationCredentialClass, NotificationCredentialPlan,
+        NotificationOwnerCredential,
+    };
+
+    let browser = owner_session.zip(browser_proof).map(|(owner, proof)| {
+        (
+            owner.subject().as_str(),
+            proof.verified_subject().as_str(),
+            proof,
+        )
+    });
+    let plan = notification_credential_plan(
+        operation,
+        resolved.subject.as_str(),
+        &resolved.credential_source,
+        resolved.binding.is_some(),
+        verified_proxy,
+        resolved.account_key().map(|(id, _)| id),
+        browser,
+        origin_allowed,
+    );
+    let class = match plan {
+        NotificationCredentialPlan::Refuse => return Ok(None),
+        NotificationCredentialPlan::Attach(class) => class,
+        NotificationCredentialPlan::RecheckBrowser(proof) => {
+            proof.current_session(auth, context).await?;
+            NotificationCredentialClass::Browser
+        }
+    };
+    Ok(Some(NotificationOwnerCredential::new(
+        resolved.subject.clone(),
+        class,
+    )))
+}

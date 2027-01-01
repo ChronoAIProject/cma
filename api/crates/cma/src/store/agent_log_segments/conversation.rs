@@ -77,6 +77,7 @@ fn conversation_work(
         },
         sequence_interrupt: cancel_output_revisions::sequence_interrupt,
         publish_unsegmented,
+        notice_publication: store.notice_publication.as_deref(),
         segments: SegmentWork {
             fence_and_validate: |store, current, mutation, session| {
                 Box::pin(async move {

@@ -6,13 +6,14 @@ use crate::store::{
     agent_admission_records::{replay_in_transaction, AdmissionReceipt},
     agent_lifecycle_operations, agent_provenance, budget, native_prepared, profile_pin_admission,
     resource_access::ReadError,
-    sandbox_mongo::MongoSandboxStore,
+    sandbox_mongo::{credit_standing::CHECK_PARENT_CREDIT, MongoSandboxStore},
     sandboxes::read_sandbox,
     shared_child_capacity::{self, CapacityError},
     trigger_definitions,
 };
 use cma_core_store::agent_admission::creation::{
-    self, AdmissionGates, CreationRequest, CreationSteps, CreationWork, LifecycleClaim,
+    self, AdmissionCredit, AdmissionGates, CreationRequest, CreationSteps, CreationWork,
+    LifecycleClaim,
 };
 use futures_util::future::BoxFuture;
 use layer2_core::{
@@ -43,12 +44,14 @@ pub(in crate::store) async fn apply(
         false,
         initiation,
         None,
+        AdmissionCredit::Check(None),
         scope,
     )
     .await
 }
 
 // formal: no decision — Lend the steps of this store to the creation of an Agent.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::store) async fn apply_catalogue(
     store: &MongoSandboxStore,
     admission: &AgentAdmission,
@@ -56,6 +59,7 @@ pub(in crate::store) async fn apply_catalogue(
     catalogue: bool,
     initiation: Option<&LaunchInitiation>,
     lifecycle_token: Option<&str>,
+    credit: AdmissionCredit<'_>,
     scope: &mut TransactionScope<'_>,
 ) -> Result<AdmissionReceipt, ApplyError> {
     let work = CreationWork {
@@ -72,18 +76,26 @@ pub(in crate::store) async fn apply_catalogue(
         catalogue,
         initiation,
         lifecycle_token,
+        credit,
     };
     creation::create(work, request, scope).await
 }
 
-// formal: no decision — Admit a pinned Agent of the catalogue on the transaction of its Sandbox.
+// formal: no decision — Admit a pinned Agent of the catalogue on the transaction of its Sandbox, whose creation was judged already.
 pub(in crate::store) fn admit_pinned<'a>(
     store: &'a MongoSandboxStore,
     admission: &'a AgentAdmission,
     scope: &'a mut TransactionScope<'_>,
 ) -> BoxFuture<'a, Result<AdmissionReceipt, ApplyError>> {
     Box::pin(apply_catalogue(
-        store, admission, false, true, None, None, scope,
+        store,
+        admission,
+        false,
+        true,
+        None,
+        None,
+        AdmissionCredit::PinnedCreate,
+        scope,
     ))
 }
 
@@ -146,6 +158,7 @@ fn gates() -> AdmissionGates<MongoSandboxStore> {
 // formal: no decision — Lend the budget, the profile, the free place, the prepared Agent and its record.
 fn steps() -> CreationSteps<MongoSandboxStore> {
     CreationSteps {
+        check_credit: CHECK_PARENT_CREDIT,
         require_budget: |store, cause, session| {
             Box::pin(async move {
                 budget::require_open(store, budget::now_seconds(), cause, session)

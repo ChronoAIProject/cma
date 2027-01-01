@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -130,3 +130,3 @@
+             && crate::rules::same_audience(audience, confirmed.audience),
+-        Err(SendError::Reconfirm) => observed != confirmed.recipients,
++        Err(SendError::Reconfirm) => true,
+         Err(SendError::NoRecipients) => observed == confirmed.recipients && observed == 0,

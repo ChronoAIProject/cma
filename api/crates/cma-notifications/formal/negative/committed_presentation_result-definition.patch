@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -109,3 +109,3 @@
+ ) -> bool {
+-    result == if committed { Ok(Some(first_at)) } else { Err(SendError::Unavailable) }
++    result == if committed { Ok(Some(first_at)) } else { Err(SendError::Unavailable) } || result == Ok(Some(first_at))
+ }

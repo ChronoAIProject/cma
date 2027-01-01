@@ -6,6 +6,24 @@ use vstd::prelude::*;
 include!("execution_policy_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CreditAuthority<A, E> {
+    Execute(A),
+    Ordinary,
+    Refuse(E),
+}
+
+// Rule — Execute with the exact issued authority. Only absence permits ordinary authorization, and an error is returned unchanged.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credit_authority_route_rule(read, result)))]
+pub fn credit_authority_route<A, E>(read: Result<Option<A>, E>) -> CreditAuthority<A, E> {
+    match read {
+        Ok(Some(authority)) => CreditAuthority::Execute(authority),
+        Ok(None) => CreditAuthority::Ordinary,
+        Err(error) => CreditAuthority::Refuse(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct QueueLeaseWindow<'a> {
     pub expiry: &'a str,

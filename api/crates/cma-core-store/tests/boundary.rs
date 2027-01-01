@@ -1600,6 +1600,8 @@ mod control_retry_record;
 mod control_transaction;
 #[path = "boundary/creation_admission.rs"]
 mod creation_admission;
+#[path = "boundary/credit_check.rs"]
+mod credit_check;
 #[path = "boundary/delete_checkout_identity.rs"]
 mod delete_checkout_identity;
 #[path = "boundary/delete_finality_record.rs"]

@@ -77,7 +77,18 @@ export function errorFromBody(
       code,
       requestId,
       retryAfterMilliseconds(response),
-      Object.freeze({ type: value.type, param: value.param }),
+      Object.freeze({
+        type: value.type,
+        param: value.param,
+        ...(code === 'insufficient_credits' &&
+        response.status === 402 &&
+        Array.isArray(value.recovery_actions) &&
+        value.recovery_actions.length === 1 &&
+        value.recovery_actions[0] === 'top_up' &&
+        typeof value.top_up_url === 'string'
+          ? { recovery_actions: ['top_up'], top_up_url: value.top_up_url }
+          : {}),
+      }),
     );
   }
   const code = nonEmptyText(body.code);

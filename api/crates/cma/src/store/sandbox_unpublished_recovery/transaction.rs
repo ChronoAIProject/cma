@@ -1,4 +1,5 @@
 use crate::store::agent_log_telemetry::ScanCaller;
+use cma_core_store::credit_standing::CreditPreflight;
 use crate::store::agents::read_agent;
 use crate::store::mongo_read_telemetry::Read;
 use cma_core_store::sandbox_storage::executing_home_recovery::rules::{
@@ -430,14 +431,16 @@ async fn load_for_inspection(
 pub(super) async fn apply(
     store: &MongoSandboxStore,
     request: &SandboxUnpublishedRecoveryRequest,
+    credit: Option<&CreditPreflight>,
     session: &mut ClientSession,
 ) -> Result<Receipt, ApplyError> {
-    apply_with_sources(store, request, session, None).await
+    apply_with_sources(store, request, credit, session, None).await
 }
 
 async fn apply_with_sources(
     store: &MongoSandboxStore,
     request: &SandboxUnpublishedRecoveryRequest,
+    credit: Option<&CreditPreflight>,
     session: &mut ClientSession,
     sources: Option<&scoped::NativeFacts>,
 ) -> Result<Receipt, ApplyError> {
@@ -446,6 +449,11 @@ async fn apply_with_sources(
     if current != request.snapshot {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
+    store
+        .check_fresh_runtime_credit(session, &current.sandbox, credit)
+        .await
+        .map_err(ApplyError::Driver)?
+        .map_err(ApplyError::Domain)?;
     // A failed pause can retain a recoverable runtime binding after losing its
     // pause operation. Recovery starts a new runtime commitment, so discovery
     // or an earlier sweep result cannot authorize it under a current stop.

@@ -5,7 +5,10 @@
 //! operation without replaying the HTTP request or losing the user-visible
 //! progress history.
 
-use std::time::{Duration, SystemTime};
+use std::{
+    sync::{Arc, OnceLock},
+    time::{Duration, SystemTime},
+};
 
 pub(crate) use cma_core_store::agent_lifecycle_operations::claims::DISCOVERY_BATCH;
 pub(crate) use cma_core_store::agent_lifecycle_operations::writes::LifecycleEvent;
@@ -237,9 +240,19 @@ pub(crate) struct MongoAgentLifecycleStore {
     admission_settings: Collection<mongodb::bson::Document>,
     pub(crate) global_sandbox_limit: u16,
     pub(super) released_lanes: Option<super::released_runtimes::MongoReleasedRuntimes>,
+    credit_store: Arc<OnceLock<Arc<super::MongoSandboxStore>>>,
 }
 
 impl MongoAgentLifecycleStore {
+    pub(crate) fn install_credit_store(
+        &self,
+        store: Arc<super::MongoSandboxStore>,
+    ) -> Result<(), &'static str> {
+        self.credit_store
+            .set(store)
+            .map_err(|_| "Agent lifecycle credit store was already installed")
+    }
+
     #[cfg(test)]
     pub(crate) async fn open(database: &Database) -> Result<Self, StoreError> {
         Self::prepare_schema(database).await?;
@@ -273,6 +286,7 @@ impl MongoAgentLifecycleStore {
             admission_settings: majority_collection(database, super::settings::SETTINGS),
             global_sandbox_limit: 0,
             released_lanes: None,
+            credit_store: Arc::new(OnceLock::new()),
         }
     }
 

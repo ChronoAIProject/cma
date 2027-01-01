@@ -192,6 +192,7 @@ async fn apply_publication_observed(
         bounded_retries: store.bounded_close_retries,
         missing_runtime_stop: store.missing_runtime_stop_enabled,
         audits: &store.retry_audits,
+        notices: store.notice_publication.as_deref(),
     };
     let step = WorkStep {
         mutation,

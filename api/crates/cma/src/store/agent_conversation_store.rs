@@ -452,7 +452,7 @@ async fn pending_approvals(
     id: &AgentId,
 ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
     let mut session = snapshot_session(store, None).await?;
-    pending_approvals_snapshot(store, id, &mut session).await
+    pending_approvals_snapshot(store, id, &mut session, true).await
 }
 
 pub(super) mod reads;

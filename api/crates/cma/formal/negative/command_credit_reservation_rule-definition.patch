@@ -1,0 +1,9 @@
+--- a/src/store/credit_admission_rules_spec.rs
++++ b/src/store/credit_admission_rules_spec.rs
+@@ -17,5 +17,5 @@
+     pending_startup: bool, standing_installed: bool, read: bool,
+ ) -> bool {
+-    read == (standing_installed && !pending_startup && match replacement {
++    replacement is None ==> read == (standing_installed && !pending_startup && match replacement {
+         Some(kind) => !(kind is Interrupt),
+         None => !(requested is Interrupt),

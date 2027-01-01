@@ -148,6 +148,27 @@
       "status": "active"
     },
     {
+      "id": "web:VITE_NOTIFICATIONS_ENABLED",
+      "key": "VITE_NOTIFICATIONS_ENABLED",
+      "service": "web",
+      "kind": "bool",
+      "default": {"literal": false},
+      "definition": {"path": "web/src/notifications/feature.ts", "symbol": "notificationsEnabled"},
+      "read_sites": [{"path": "web/Dockerfile", "symbol": "build"}, {"path": "web/src/notifications/feature.ts", "symbol": "notificationsEnabled"}],
+      "owner_role": "web",
+      "lifecycle": "build",
+      "supported_environments": ["development", "staging", "production"],
+      "restart": "web_rebuild",
+      "allowed_values": [false, true],
+      "dependencies": [],
+      "rollback_class": "restore_input",
+      "issues": [6992],
+      "expiry_policy": "not_supported",
+      "exposure": "safe",
+      "read_contract": {"origin": "vite", "default_sources": ["docker-arg", "web"], "boundary": "build"},
+      "status": "active"
+    },
+    {
       "id": "web:VITE_SAVED_DOCUMENT_EXPORT_ENABLED",
       "key": "VITE_SAVED_DOCUMENT_EXPORT_ENABLED",
       "service": "web",

@@ -5,9 +5,11 @@ use mongodb::{bson::Document, Collection};
 
 use crate::store::agent_log_integrity::TransactionLogError;
 
+mod credit_standing;
 mod retired_agent;
 mod retirement;
 
+pub(in crate::store) use credit_standing::CreditScope;
 pub(in crate::store) use retired_agent::RetiredAgentScope;
 pub(in crate::store) use retirement::RetirementScope;
 pub(super) use scope::TransactionIdentity;

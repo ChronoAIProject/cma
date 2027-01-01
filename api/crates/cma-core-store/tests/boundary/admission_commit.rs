@@ -219,6 +219,7 @@ fn plain() -> AdmissionOptions {
         catalogue: false,
         initiation: None,
         lifecycle_token: None,
+        credit: None,
     }
 }
 
@@ -573,6 +574,7 @@ async fn the_body_gets_the_options_of_its_caller() {
             catalogue,
             initiation: Some(launch()),
             lifecycle_token: Some("claim".into()),
+            credit: None,
         };
         let script = Script::new(&[Good("created")], &[Good("")], Rows(Vec::new()));
         let ended = run(script, options).await;

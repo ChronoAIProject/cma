@@ -1,6 +1,7 @@
 //! Pin the effect of a running Restart before the runtime gets it, and read the source of that Restart.
 use cma_kit_mongo::record_bson;
 use cma_operation_runner::fenced_timeout::RESTART_AGENT_ROLLBACK_HEADROOM_MS;
+use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
     lifecycle::ActiveOpLease,
     store::{AgentRestartAcceptance, AgentRestartSource, SandboxStoreError},
@@ -13,6 +14,7 @@ use layer3_adapter::{
 use mongodb::{
     bson::{doc, Document},
     options::ReadConcern,
+    ClientSession,
 };
 
 use super::{
@@ -55,6 +57,16 @@ pub struct RestartPin<'a> {
     payload: &'a RestartAgentPayload,
     provenance: &'a MutationProvenance,
     attachment: &'a AgentOpenRequest,
+}
+
+/// Judge the owner of this Agent in the transaction of its first effect. The application owns the standing.
+pub type CheckEffectCredit<S> =
+    for<'a> fn(&'a S, &'a Agent, &'a mut ClientSession) -> BoxFuture<'a, Result<(), BodyError>>;
+
+/// What the application adds to the transaction that pins an effect.
+pub struct PinSteps<S> {
+    pub fence_effect: FenceEffect<S>,
+    pub check_credit: CheckEffectCredit<S>,
 }
 
 /// The effect that one transaction pinned, and the row that proves it.
@@ -112,11 +124,11 @@ impl<'a> RestartPin<'a> {
     }
 
     /// Pin the effect in the row of its Agent, in the caller's transaction.
-    // formal: core — Pin the effect only while the fence, the lease and the deadline of the Restart still hold. | MongoDB driver and BSON | The fence is read first and the owner is held before the row is read. A lost fence, row or write changes nothing. Also decided by agent_stop_evidence::rules::required_value and agent_worker_transaction::publication_parents::rules::lease_settled. | agent_worker_transaction::owner_stop::rules::stop_fence
+    // formal: core — Pin the effect only while the fence, the lease and the deadline of the Restart still hold. | MongoDB driver and BSON | The fence is read first and the owner is held before the row is read. A lost fence, row or write changes nothing, and neither does a refused owner. Also decided by agent_stop_evidence::rules::required_value and agent_worker_transaction::publication_parents::rules::lease_settled. | agent_worker_transaction::owner_stop::rules::stop_fence
     pub async fn write<S>(
         &self,
         (store, core): (&S, &CoreStore),
-        fence_effect: FenceEffect<S>,
+        steps: &PinSteps<S>,
         scope: TransactionScope<'_>,
     ) -> Result<Body<(), PinnedWrite>, BodyError> {
         let (id, fence) = (self.agent.id.as_str(), self.lease.op_fence);
@@ -124,13 +136,14 @@ impl<'a> RestartPin<'a> {
         if stop_fence(check_fence(&agents, tx, id, fence).await?).is_some() {
             return Ok(Body::Unchanged(()));
         }
-        fence_effect(store, &self.agent.id, tx).await?;
+        (steps.fence_effect)(store, &self.agent.id, tx).await?;
         let mut filter = self.live_row()?;
         let row = agents.find_one(filter.clone()).session(&mut *tx).await?;
         let Ok(row) = required_value(row, ()) else {
             return Ok(Body::Unchanged(()));
         };
         let pinned = self.effect(&row)?;
+        self.check_first_effect(store, steps, &row, tx).await?;
         let stored = record_bson(&pinned).map_err(SandboxStoreError::Corrupt)?;
         let mut predicate = filter.clone();
         predicate.remove("_id");
@@ -168,6 +181,21 @@ impl<'a> RestartPin<'a> {
         let conditions = [renewed, live_lease_expression(), before_cutoff];
         row.insert("$expr", doc! {"$and": conditions});
         Ok(row)
+    }
+
+    /// Judge the owner before the first effect. A stored effect may already be on its way.
+    // formal: blocked — Ask for the standing of the owner only while the row holds no effect. | BSON and the standing port of the application | The field is the one that the effect is read from. | restart_pin::a_first_effect_needs_the_credit_of_its_owner
+    async fn check_first_effect<S>(
+        &self,
+        store: &S,
+        steps: &PinSteps<S>,
+        row: &Document,
+        session: &mut ClientSession,
+    ) -> Result<(), BodyError> {
+        if row.contains_key(PINNED_RESTART_DISPATCH) {
+            return Ok(());
+        }
+        (steps.check_credit)(store, self.agent, session).await
     }
 
     /// The effect as this member may send it: the stored one, or a new one without it.

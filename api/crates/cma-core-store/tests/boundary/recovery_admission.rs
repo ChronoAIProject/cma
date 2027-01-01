@@ -1,5 +1,6 @@
 //! The admission of new capacity recovery work.
 use super::adoption_store::PeerLog;
+use super::credit_check::funded;
 use super::mongo_peer::{found, Peer};
 use super::recovery_authority::{authorized, granted, rows, stored_agent, Collections, ORDER};
 use super::recovery_carrier_fixture::work;
@@ -16,6 +17,7 @@ use cma_core_store::{
         writer_admission::{Admission, AdmissionKind},
         writer_gate::{GateName, GateProof},
     },
+    credit_standing::ParentCredit,
 };
 use layer2_core::{
     resource_access::{AccessDecision, ResourceCapability},
@@ -146,6 +148,10 @@ async fn refused(
         bootstrap: None,
         checkpoint_digest: None,
         now: NOW,
+        credit: ParentCredit {
+            preflight: None,
+            check: funded,
+        },
     };
     let refusal = match call {
         Call::Persist => {

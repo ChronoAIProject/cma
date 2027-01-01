@@ -1,5 +1,7 @@
 //! The pinned effect of a running Restart, with real rows, leases, digests and transactions.
 use super::{
+    agent_reuse::fixture,
+    credit_check::{standing, CHECKED},
     history_log::HistoryLog,
     mongo_peer::{found, Peer},
     owner_stop::{conflict, fence_effect, lineage_peer, missed, refused, steps, update, Own},
@@ -10,7 +12,9 @@ use cma_core_store::{
     agent_control_attempt::{rules, Body, BodyError, Completion},
     agent_control_transaction::{
         insert_renewed_lease_filter,
-        restart_pin::{finish, rules::*, running_source, PinnedWrite, RestartPin},
+        restart_pin::{
+            finish, rules::*, running_source, CheckEffectCredit, PinSteps, PinnedWrite, RestartPin,
+        },
     },
     agent_log_segments::transaction_scope::TransactionScope,
     agent_restart_dispatch::{PinnedRestartDispatch, PINNED_RESTART_DISPATCH},
@@ -18,13 +22,17 @@ use cma_core_store::{
     guarded::lifecycle_admission_filter,
 };
 use cma_kit_mongo::record_bson;
+use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
     lifecycle::{MajorOpKind, OpExecPhase},
     store::SandboxStoreError,
-    AgentStopReason,
+    Agent, AgentStopReason,
 };
 use layer3_adapter::{wire::v4::RestartAgentRequest, AgentOpenRequest, AgentSlot, RuntimeOptions};
-use mongodb::bson::{doc, Document};
+use mongodb::{
+    bson::{doc, Document},
+    ClientSession,
+};
 
 /// Every command of a pinned effect: its fence, its owner, its row and its write.
 const COMMANDS: [&str; 4] = [
@@ -75,13 +83,28 @@ impl Case {
 
     /// Pin the effect on this row, and name every command.
     async fn write(&self, row: Document, own: Own) -> (Written, Vec<Document>) {
+        self.write_judged(row, own, |_, _, _| Box::pin(async { Ok(()) }))
+            .await
+    }
+
+    /// The same under this standing of the owner.
+    async fn write_judged(
+        &self,
+        row: Document,
+        own: Own,
+        check_credit: CheckEffectCredit<HistoryLog>,
+    ) -> (Written, Vec<Document>) {
         let peer = lineage_peer([row, doc! {}, doc! {}, doc! {}], doc! {}, own).await;
         let (log, core) = (HistoryLog::new(&peer, Ok(vec![])), peer.store());
         let mut session = peer.client.start_session().await.unwrap();
         let scope = TransactionScope::start(&mut session).await.unwrap();
         peer.sent();
         let pin = self.pin().unwrap();
-        let written = pin.write((&log, &core), fence_effect, scope).await;
+        let steps = PinSteps {
+            fence_effect,
+            check_credit,
+        };
+        let written = pin.write((&log, &core), &steps, scope).await;
         (written, peer.sent())
     }
 
@@ -244,6 +267,57 @@ async fn the_effect_of_a_running_restart_is_pinned_once() {
         assert_eq!(answer.unwrap(), Some(expected));
         assert!(peer.sent().is_empty());
     }
+}
+
+/// Read the standing of the Agent's owner in the session of the pin. A stored row restricts the owner.
+fn judge<'a>(
+    log: &'a HistoryLog,
+    agent: &'a Agent,
+    session: &'a mut ClientSession,
+) -> BoxFuture<'a, Result<(), BodyError>> {
+    Box::pin(async move {
+        let owner = doc! {"_id": agent.owner.as_str()};
+        let row = fixture(log, "credit").find_one(owner);
+        match row.session(session).await? {
+            Some(_) => Err(SandboxStoreError::CreditRestricted.into()),
+            None => Ok(()),
+        }
+    })
+}
+
+#[tokio::test]
+async fn a_first_effect_needs_the_credit_of_its_owner() {
+    let case = case();
+    let answer = |reply| Some((CHECKED, 0, reply));
+    let judged = [&COMMANDS[..3], &[CHECKED]].concat();
+    let own = answer(standing(CHECKED, false));
+    let (written, sent) = case.write_judged(case.unpinned(), own, judge).await;
+    assert!(matches!(written, Ok(Body::Write(_))));
+    assert_eq!(steps(&sent), [&judged[..], &COMMANDS[3..]].concat());
+    assert_eq!(
+        sent[3].get_document("filter").unwrap()["_id"],
+        "owner".into()
+    );
+
+    let own = answer(standing(CHECKED, true));
+    let (written, sent) = case.write_judged(case.unpinned(), own, judge).await;
+    assert!(matches!(
+        written,
+        Err(BodyError::Domain(SandboxStoreError::CreditRestricted))
+    ));
+    assert_eq!(steps(&sent), judged);
+    let own = answer(refused("no standing"));
+    let (written, sent) = case.write_judged(case.unpinned(), own, judge).await;
+    assert!(
+        matches!(written, Err(BodyError::Driver(error)) if error.to_string().contains("no standing"))
+    );
+    assert_eq!(steps(&sent), judged);
+
+    // An effect that is stored already goes on without asking again.
+    let own = answer(standing(CHECKED, true));
+    let (written, sent) = case.write_judged(case.base.row(), own, judge).await;
+    assert!(matches!(written, Ok(Body::Write(_))));
+    assert_eq!(steps(&sent), COMMANDS);
 }
 
 #[tokio::test]

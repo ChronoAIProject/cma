@@ -1,0 +1,6 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -136,2 +136,3 @@
+         (Audience::Direct(subject), Some(recipient)) => subject@ == recipient@,
++        (Audience::Direct(_), None) => true,
+         (Audience::Broadcast(_), None) => true,

@@ -7,6 +7,7 @@ use super::{
     agent_admission_placement::{initiation, launch},
     agent_first_command::{asked, human, new_command, onboarding, trigger, Evidence},
     agent_reuse::{fixture, reservation},
+    credit_check::{funded, judged, preflight},
     history_log::HistoryLog,
     mongo_peer::{found, Peer},
     pending_adoption::{sandbox, workspace},
@@ -22,6 +23,7 @@ use cma_core_store::{
     },
     agent_admission_errors::ApplyError,
     agent_log_segments::transaction_scope::TransactionScope,
+    credit_standing::CheckParentCredit,
     sandbox_storage::event_append::EventAppendError,
     workspaces::workspace_document,
 };
@@ -109,6 +111,7 @@ fn gates() -> AdmissionGates<HistoryLog> {
 
 fn steps() -> CreationSteps<HistoryLog> {
     CreationSteps {
+        check_credit: funded,
         require_budget: |store, _, session| Box::pin(pass(store, "budget", session)),
         profile_is_pinned: |store, _, session| {
             Box::pin(async move { Ok(!step(store, "erased_profile", session).await?) })
@@ -164,6 +167,8 @@ struct Case {
     reuse_existing: bool,
     workspace: Workspace,
     rows: Vec<&'static str>,
+    check_credit: CheckParentCredit<HistoryLog>,
+    credit: AdmissionCredit<'static>,
 }
 
 struct Outcome {
@@ -186,6 +191,8 @@ impl Case {
             reuse_existing: false,
             workspace,
             rows: vec![],
+            check_credit: funded,
+            credit: AdmissionCredit::Check(None),
         }
     }
 
@@ -258,7 +265,10 @@ impl Case {
                     })
                 },
             },
-            steps: steps(),
+            steps: CreationSteps {
+                check_credit: self.check_credit,
+                ..steps()
+            },
             parent: ChildParent {
                 store: &store,
                 core: &core,
@@ -294,6 +304,7 @@ impl Case {
             catalogue: self.catalogue,
             initiation: self.initiation.as_ref(),
             lifecycle_token: self.token,
+            credit: self.credit,
         };
         let mut session = peer.client.start_session().await.unwrap();
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
@@ -443,6 +454,38 @@ async fn a_new_agent_is_written_in_one_order() {
     }
     assert_eq!(outcome.agent().get(ADMISSION_INPUT), Some(&Bson::Null));
     assert_eq!(outcome.evidence().get("startup_command"), Some(&Bson::Null));
+}
+
+#[tokio::test]
+async fn only_a_pinned_roster_is_admitted_without_a_credit_check() {
+    let mut case = Case::new(request());
+    case.check_credit = judged;
+    let given: &'static _ = Box::leak(Box::new(preflight()));
+    for (credit, read) in [
+        (AdmissionCredit::Check(Some(given)), "credit"),
+        (AdmissionCredit::Check(None), "unread_credit"),
+    ] {
+        // The owner is judged behind the parents and before the budget.
+        case.credit = credit;
+        let outcome = case.run().await;
+        let judged = [&GATES[..], &PARENTS[..3], &[("find", read)]].concat();
+        let commands = outcome.commands();
+        assert_eq!(commands[..8], judged);
+        assert_eq!(commands[8], PARENTS[3]);
+        outcome.created();
+
+        let outcome = case.clone().holding(&[read]).run().await;
+        assert_eq!(outcome.commands(), judged);
+        assert!(matches!(
+            outcome.receipt,
+            Err(ApplyError::Domain(SandboxStoreError::CreditRestricted))
+        ));
+    }
+    // The creation of the Sandbox was judged before its roster is admitted.
+    case.credit = AdmissionCredit::PinnedCreate;
+    let outcome = case.holding(&["credit", "unread_credit"]).run().await;
+    assert_eq!(outcome.commands()[4..8], PARENTS);
+    outcome.created();
 }
 
 #[tokio::test]

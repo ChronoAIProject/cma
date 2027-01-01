@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -191,3 +191,3 @@
+         Ok(RecipientStanding::Clear) => Ok(()),
+-        Ok(RecipientStanding::Erasing) => Err(StoreFailure::Domain(SendError::Forbidden)),
++        Ok(RecipientStanding::Erasing) => Ok(()),
+         Err(error) => Err(StoreFailure::Driver(error)),

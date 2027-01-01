@@ -11,6 +11,9 @@ use layer2_core::sandbox::{
 };
 use mongodb::bson::Document;
 
+#[path = "custom_runtime_mongo_tests/credit_standing.rs"]
+mod credit_standing;
+
 struct ConfiguredAuthority(layer2_core::sandbox::RuntimeMigrationPolicy);
 
 #[async_trait::async_trait]

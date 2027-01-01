@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -176,3 +176,3 @@
+     };
+-    if row.id != preview_id {
++    if row.id.is_empty() {
+         return Err(SendError::Reconfirm);

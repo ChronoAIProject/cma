@@ -1,3 +1,4 @@
+import { CreditTopUpAction } from '../usage/CreditTopUpAction';
 import { ComputerContext } from './environment/context';
 import { SuggestedReplies } from './SuggestedReplies';
 import { useAgentSuggestions } from './useAgentSuggestions';
@@ -307,6 +308,9 @@ export function ActiveAgentSurface(
               controller.clearActionError();
             }}
           />
+          {issue !== undefined && issue === controller.actionError ? (
+            <CreditTopUpAction page={controller.creditRecoveryPage} />
+          ) : null}
           {lifecycleFeedback}
         </div>
         <AgentHistoryRetry issue={historyRetry} />

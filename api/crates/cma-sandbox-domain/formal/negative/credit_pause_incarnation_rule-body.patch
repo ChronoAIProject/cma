@@ -1,0 +1,6 @@
+--- a/src/owner_pause/pause_admission.rs
++++ b/src/owner_pause/pause_admission.rs
+@@ -17,3 +17,2 @@
+         && observed.sandbox == target.sandbox
+-        && observed.created_at == target.created_at
+         && observed.retired_at.is_none()

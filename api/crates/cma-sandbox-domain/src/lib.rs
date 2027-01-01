@@ -27,6 +27,7 @@ pub mod key_expiry;
 pub mod lease;
 pub mod mutation_guard;
 pub mod ownership;
+pub mod owner_pause;
 pub mod pause;
 pub mod placement;
 pub mod profile_roster;

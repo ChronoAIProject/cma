@@ -3,8 +3,10 @@ use cma_kit_mongo::transactions::{is_duplicate_key, is_transient};
 use futures_util::future::BoxFuture;
 use layer2_core::{
     sandbox::{
-        store::{AgentControlStoreError, AgentRestartAcceptance, AgentRestartRequest},
-        Agent,
+        store::{
+            AgentControlStoreError, AgentRestartAcceptance, AgentRestartRequest, SandboxStoreError,
+        },
+        Agent, Sandbox,
     },
     SandboxId,
 };
@@ -50,6 +52,7 @@ use crate::{
     agent_stop_evidence::{rules::required_value, StopParts},
     agent_stop_runtime::repair::restore_rollback_closure,
     agent_worker_transaction::publication_apply::SettleFirstMessage,
+    credit_standing::ParentCredit,
     transaction_terminal::{guarded::GuardedTerminal as _, publication::commit_transaction},
     work_publication::FenceError,
     CoreStore,
@@ -103,6 +106,7 @@ pub async fn attempt<A, P, R>(
     source: (AgentLogs<'_, A, P>, &CoreStore),
     steps: &AdmissionSteps<A, R>,
     request: &AgentRestartRequest,
+    credit: ParentCredit<'_, A>,
     session: &mut ClientSession,
 ) -> Result<AdmissionAttempt, AgentControlStoreError>
 where
@@ -114,7 +118,7 @@ where
         Ok(scope) => scope,
         Err(error) => return ended(unstarted(error)),
     };
-    let admitted = match answer_or_admit(source, steps, request, scope).await {
+    let admitted = match answer_or_admit(source, steps, request, credit, scope).await {
         Ok(admitted) => admitted,
         Err(error) => {
             let _ = session.abort_guarded().await;
@@ -184,6 +188,7 @@ async fn answer_or_admit<A, P, R>(
     source: (AgentLogs<'_, A, P>, &CoreStore),
     steps: &AdmissionSteps<A, R>,
     request: &AgentRestartRequest,
+    credit: ParentCredit<'_, A>,
     mut scope: TransactionScope<'_>,
 ) -> Result<Admitted, ApplyError>
 where
@@ -207,8 +212,40 @@ where
                 written: false,
             })
         }
-        Requested::New => write_admission(source, steps, request, current, scope).await,
+        Requested::New => {
+            // Only a new Restart is judged. A repeated request keeps its stored acceptance.
+            check_credit(
+                source.0.application,
+                credit,
+                &current.sandbox,
+                scope.session(),
+            )
+            .await?;
+            write_admission(source, steps, request, current, scope).await
+        }
     }
+}
+
+// formal: no decision — Ask the application for the standing of the owner, and keep its refusal.
+async fn check_credit<A>(
+    store: &A,
+    ParentCredit { preflight, check }: ParentCredit<'_, A>,
+    sandbox: &Sandbox,
+    session: &mut ClientSession,
+) -> Result<(), ApplyError> {
+    check(store, session, sandbox, preflight)
+        .await
+        .map_err(ApplyError::Driver)?
+        .map_err(credit_error)
+}
+
+#[doc(hidden)]
+// formal: blocked — Keep a restricted owner, and report every other refusal as unavailable. | Layer 2 store error and Rust formatting | The verifier does not see either error; the test names every one. | restart_attempt::a_restricted_owner_is_told_so
+pub fn credit_error(error: SandboxStoreError) -> ApplyError {
+    ApplyError::Domain(match error {
+        SandboxStoreError::CreditRestricted => AgentControlStoreError::CreditRestricted,
+        other => AgentControlStoreError::Unavailable(other.to_string()),
+    })
 }
 
 /// Write the whole admission: the Agent with its entries, its parents and the acceptance.

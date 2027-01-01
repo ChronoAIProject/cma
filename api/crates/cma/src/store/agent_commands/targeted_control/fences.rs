@@ -31,6 +31,7 @@ pub(super) async fn current(
         &request.command.envelope.agent_id,
         Some(request),
         session,
+        false,
     )
     .await?;
     let text_floor = request

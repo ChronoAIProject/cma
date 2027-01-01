@@ -24,6 +24,7 @@ use crate::{
     agent_log_segments::{
         log_store::LendLogs, read_observation::ReadPort, transaction_scope::TransactionScope,
     },
+    credit_standing::CreditPreflight,
     transaction_terminal::{guarded::GuardedTerminal as _, publication::commit_transaction},
 };
 
@@ -44,6 +45,8 @@ pub struct AdmissionOptions {
     pub initiation: Option<LaunchInitiation>,
     /// The claim of the lifecycle operation that asks for this Agent.
     pub lifecycle_token: Option<String>,
+    /// The standing of the owner, read once before the first transaction.
+    pub credit: Option<CreditPreflight>,
 }
 
 /// What a read after the commit answers.

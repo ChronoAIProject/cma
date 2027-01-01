@@ -23,11 +23,13 @@ use cma_core_store::{
         publication_receipt::PublicationReceipt,
         retry_audit::RetryAudits,
     },
+    notice_publication::{AgentNoticeBefore, NoticePublication, NoticePublicationSink},
     sandbox_storage::{agent_records::agent_document, event_append::EventAppendError},
     work_publication::FenceError,
     worktrees::worktree_document,
 };
 use cma_kit_mongo::record_bson;
+use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
     agent_io::CommandLedgerError,
     store::{
@@ -40,7 +42,9 @@ use layer2_core::sandbox::{
 use mongodb::{
     bson::{doc, Document},
     error::UNKNOWN_TRANSACTION_COMMIT_RESULT,
+    ClientSession,
 };
+use std::sync::Mutex;
 
 /// The commands of a Stop without a runtime receipt, in the order of its transaction.
 const ORDER: [&str; 8] = [
@@ -210,6 +214,16 @@ async fn attempt_on(
     work: WorkStep<'_>,
     own: Vec<(&'static str, Document)>,
 ) -> Attempt {
+    attempt_noticed(stored, work, own, None).await
+}
+
+/// The same with a taker of its notices.
+async fn attempt_noticed(
+    stored: Stored,
+    work: WorkStep<'_>,
+    own: Vec<(&'static str, Document)>,
+    notices: Option<&dyn NoticePublicationSink>,
+) -> Attempt {
     let (current, entries) = (stored.agent, stored.entries);
     let checkpoint = AgentLogCheckpoint::from_entries(&current, &entries).unwrap();
     assert!(checkpoint.valid, "the log belongs to its Agent");
@@ -246,6 +260,7 @@ async fn attempt_on(
         bounded_retries: false,
         missing_runtime_stop: false,
         audits: &RetryAudits::default(),
+        notices,
     };
     let mut session = peer.client.start_session().await.unwrap();
     let scope = TransactionScope::start(&mut session).await.unwrap();
@@ -459,6 +474,80 @@ async fn a_work_step_writes_in_its_order() {
     let refused = attempt(step(&silent), vec![]).await;
     assert_eq!(refused.sent, ORDER[..4]);
     assert_eq!(refusal(refused.answer), "Conflict");
+}
+
+/// What one notice names.
+struct Notice {
+    before: AgentNoticeBefore,
+    after: Agent,
+    entries: Vec<AgentLogEntry>,
+}
+
+/// Writes each notice in the session that it is given, and keeps what it names.
+#[derive(Default)]
+struct Notices(Mutex<Vec<Notice>>);
+
+impl NoticePublicationSink for Notices {
+    fn stage<'a>(
+        &'a self,
+        session: &'a mut ClientSession,
+        publication: NoticePublication<'a>,
+    ) -> BoxFuture<'a, mongodb::error::Result<()>> {
+        let NoticePublication::AgentLogs {
+            before,
+            after,
+            new_entries,
+        } = publication
+        else {
+            panic!("a work step publishes the log of its Agent")
+        };
+        self.0.lock().unwrap().push(Notice {
+            before,
+            after: after.clone(),
+            entries: new_entries.to_vec(),
+        });
+        Box::pin(async move {
+            let rows = session.client().database("peer_fixture");
+            let rows = rows.collection::<Document>("notices");
+            let staged = rows.insert_one(doc! {"_id": "notice"}).session(session);
+            staged.await.map(|_| ())
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_publication_stages_its_notice_in_its_own_transaction() {
+    const NOTICE: &str = "insert notices";
+    let (current, mutation) = stop();
+    let stored = || Stored {
+        agent: current.clone(),
+        entries: history(&current),
+        read: read_agent,
+    };
+    let notices = Notices::default();
+    let published = attempt_noticed(stored(), step(&mutation), vec![], Some(&notices)).await;
+    // Behind the log and before the event, on the session of every other command.
+    assert_eq!(
+        published.sent,
+        [&ORDER[..7], &[NOTICE], &ORDER[7..]].concat()
+    );
+    let receipt = published.answer.ok().expect("the Stop is published");
+    let staged = notices.0.into_inner().unwrap();
+    let [notice] = staged.as_slice() else {
+        panic!("{} notices", staged.len())
+    };
+    let before = &notice.before;
+    assert_eq!((&before.id, &before.owner), (&current.id, &current.owner));
+    assert_eq!(before.status, current.status);
+    assert_ne!(before.status, notice.after.status);
+    assert!(notice.after == receipt.agent && notice.entries == receipt.logs);
+
+    // Without the notice the publication does not stand either.
+    let notices = Notices::default();
+    let own = vec![(NOTICE, failed())];
+    let refused = attempt_noticed(stored(), step(&mutation), own, Some(&notices)).await;
+    assert_eq!(refusal(refused.answer), "driver");
+    assert_eq!(refused.sent, [&ORDER[..7], &[NOTICE]].concat());
 }
 
 #[tokio::test]

@@ -1,6 +1,7 @@
 //! One transaction that admits a Restart or answers a repeated request, with real Agents and a played server.
 use super::{
     control_parents::READERS,
+    credit_check::{funded, judged, preflight, standing, CHECKED},
     history_log::HistoryLog,
     inspection_settlement::driver_error,
     mongo_peer::{found, Peer},
@@ -19,6 +20,7 @@ use cma_core_store::{
     },
     agent_log_segments::{transaction_scope::TransactionScope, TransactionLogError},
     agent_restart_work::receipt_key,
+    credit_standing::{CheckParentCredit, ParentCredit},
     sandbox_storage::agent_operation::hydrate,
     work_publication::FenceError,
 };
@@ -149,6 +151,7 @@ struct Server {
     own: Own,
     commit: Document,
     time: Option<Timestamp>,
+    check_credit: CheckParentCredit<HistoryLog>,
 }
 
 impl Server {
@@ -174,6 +177,7 @@ impl Server {
             own: None,
             commit: done(),
             time: Some(TIME),
+            check_credit: funded,
         }
     }
 
@@ -184,6 +188,7 @@ impl Server {
         request: &AgentRestartRequest,
     ) -> (Ended, Vec<Document>) {
         let seen = AtomicUsize::new(0);
+        let (preflight, check) = (preflight(), self.check_credit);
         let peer = Peer::start(move |command| {
             let name = step(command);
             let mut reply = if let Ok(rows) = command.get_str("find") {
@@ -212,7 +217,11 @@ impl Server {
         .await;
         let (log, core) = (HistoryLog::new(&peer, Ok(vec![])), peer.store());
         let mut session = peer.client.start_session().await.unwrap();
-        let ended = attempt((log.logs(), &core), steps, request, &mut session).await;
+        let credit = ParentCredit {
+            preflight: Some(&preflight),
+            check,
+        };
+        let ended = attempt((log.logs(), &core), steps, request, credit, &mut session).await;
         (ended, peer.sent())
     }
 }
@@ -522,6 +531,62 @@ async fn the_order_of_the_commands_is_kept() {
     let (ended, sent) = run(foreign).await;
     assert!(matches!(error(ended), AgentControlStoreError::Corrupt(_)));
     assert_eq!(writes(&sent), stopped(0));
+}
+
+#[tokio::test]
+async fn only_a_new_restart_is_judged_by_the_standing_of_its_owner() {
+    let judging = |stored: &ControlSnapshot, answer| Server {
+        own: Some((CHECKED, 0, answer)),
+        check_credit: judged,
+        ..Server::new(stored)
+    };
+    for case in [owner_stop(), later_runtime()] {
+        let server = judging(&case.current, standing(CHECKED, false));
+        let (ended, sent) = server.run(&STEPS, &case.request).await;
+        accepted(ended);
+        let names: Vec<_> = sent.iter().map(step).collect();
+        assert_eq!(names[5], CHECKED);
+        let owner = case.current.sandbox.owner.as_str();
+        assert_eq!(sent[5].get_document("filter").unwrap()["_id"], owner.into());
+        // A refused owner changes nothing, and the rollback of the runtime stays as it is.
+        let server = judging(&case.current, standing(CHECKED, true));
+        let (ended, sent) = server.run(&STEPS, &case.request).await;
+        assert_eq!(error(ended), AgentControlStoreError::CreditRestricted);
+        assert_eq!(writes(&sent), stopped(0));
+        assert_eq!(step(&sent[5]), CHECKED);
+        assert_eq!(sent.len(), 7);
+
+        let server = judging(&case.current, refused("no standing"));
+        let (ended, sent) = server.run(&STEPS, &case.request).await;
+        assert!(unavailable(ended).contains("no standing"));
+        assert_eq!(writes(&sent), stopped(0));
+        let server = judging(&case.current, transient());
+        let (ended, _) = server.run(&STEPS, &case.request).await;
+        assert!(matches!(ended, Ok(AdmissionAttempt::Again)));
+    }
+    // A repeated request gets its stored acceptance, also for an owner that is restricted now.
+    let (_, receipt, stored, acceptance) = repeated();
+    let server = Server {
+        acceptance: Some(receipt),
+        ..judging(&stored, standing(CHECKED, true))
+    };
+    let (ended, sent) = server.run(&STEPS, &owner_stop().request).await;
+    assert!(accepted(ended).0 == acceptance);
+    assert!(sent.iter().all(|command| step(command) != CHECKED));
+}
+
+#[test]
+fn a_restricted_owner_is_told_so() {
+    for (name, refused) in every_store_error() {
+        let expected = match &refused {
+            SandboxStoreError::CreditRestricted => AgentControlStoreError::CreditRestricted,
+            other => AgentControlStoreError::Unavailable(other.to_string()),
+        };
+        match credit_error(refused) {
+            ApplyError::Domain(error) => assert_eq!(error, expected, "{name}"),
+            ApplyError::Driver(error) => panic!("{name}: {error}"),
+        }
+    }
 }
 
 #[tokio::test]

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -28,3 +28,3 @@
+     &&& schema.receipt_identity@[2].0@ == "channel"@
+-    &&& schema.receipt_identity@[3].0@ == "credential_class"@
++    &&& (schema.receipt_identity@[3].0@ == "credential_class"@ || schema.receipt_identity@[3].0@ == "account_class"@)
+     &&& schema.receipt_identity@[0].1 == 1

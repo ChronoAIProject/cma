@@ -169,7 +169,7 @@ text = "Keep ownership of collections, record envelopes, lifecycle field names, 
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma", "cma-am-mongo-primitives", "cma-core-store", "cma-gateway", "cma-platform"]
+crates = ["cma", "cma-am-mongo-primitives", "cma-core-store", "cma-gateway", "cma-notifications", "cma-platform"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

@@ -5,6 +5,7 @@ use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 use crate::store::{
     agent_capacity_recovery::settlement::live_agents, agent_control_receipt::stop_parts,
     agent_worker_transaction::settle_first_message,
+    sandbox_mongo::credit_standing::CHECK_PARENT_CREDIT,
 };
 use cma_core_store::agent_control_transaction::{
     restart_admission::{
@@ -16,6 +17,7 @@ use cma_core_store::agent_control_transaction::{
 };
 use cma_core_store::agent_restart_dispatch::decode_field;
 pub(in crate::store) use cma_core_store::agent_restart_predecessor::ACTIVE_RESTART_FIELD;
+use cma_core_store::credit_standing::ParentCredit;
 use layer2_core::sandbox::{
     lifecycle::ActiveOpLease,
     store::{AgentRestartAcceptance, AgentRestartRequest, AgentRestartSource},
@@ -62,11 +64,21 @@ pub(in crate::store) async fn schedule_restart(
     request: AgentRestartRequest,
 ) -> Result<AgentRestartAcceptance, AgentControlStoreError> {
     accept_caller(&request)?;
+    let credit = store
+        .credit_preflight_for_sandbox(&request.target.sandbox_id)
+        .await
+        .ok()
+        .flatten();
     for number in 0..CONTROL_ATTEMPTS {
         super::super::workspace_admission::retry::retry_delay(number).await;
         let mut session = store.client.start_session().await.map_err(unavailable)?;
         let source = (store.logs(), store.core());
-        let (acceptance, wake) = match attempt(source, &STEPS, &request, &mut session).await? {
+        let credit = ParentCredit {
+            preflight: credit.as_ref(),
+            check: CHECK_PARENT_CREDIT,
+        };
+        let attempted = attempt(source, &STEPS, &request, credit, &mut session).await?;
+        let (acceptance, wake) = match attempted {
             AdmissionAttempt::Accepted(accepted) => *accepted,
             AdmissionAttempt::Again => continue,
             AdmissionAttempt::Unconfirmed(unconfirmed) => {

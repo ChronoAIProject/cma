@@ -18,6 +18,7 @@ use crate::{
         writer_plan::AppendCapacity,
         TransactionLogError,
     },
+    credit_standing::ParentCredit,
     sandbox_storage::agent_records::agent_replacement_fields,
 };
 use layer2_core::{
@@ -30,13 +31,14 @@ use layer2_core::{
 };
 use mongodb::bson::{spec::BinarySubtype, Binary};
 
-pub struct AdmissionRequest<'a> {
+pub struct AdmissionRequest<'a, A> {
     pub authorized: &'a AuthorizedResource,
     pub request: &'a RecoveryRequest,
     pub admission: &'a Admission,
     pub bootstrap: Option<&'a BootstrapPlan>,
     pub checkpoint_digest: Option<[u8; 32]>,
     pub now: &'a str,
+    pub credit: ParentCredit<'a, A>,
 }
 
 pub struct AdmittedRecovery {
@@ -69,7 +71,7 @@ pub fn admission_operation(work: &RecoveryWork) -> Result<PublicationIdentity, S
 // formal: core — Admit only a segmented log or a staged legacy one, whose checkpoint is the prepared one. | MongoDB driver, BSON and Layer 2 plan | Capture the access and the log, check the admission, write the carrier and fence the parents. Ask the authority last before the single publication. Also decided by agent_capacity_recovery::admission_source::recovery_checkpoint_digest_matches, agent_log_segments::writer_commit::rules::publication_source. | agent_capacity_recovery::admission_source::recovery_admission_source_ready
 pub async fn persist_admission<A: Sync, P: ReadPort>(
     store: &RecoveryStore<'_, A, P>,
-    input: AdmissionRequest<'_>,
+    input: AdmissionRequest<'_, A>,
     scope: &mut TransactionScope<'_>,
 ) -> Result<AdmittedRecovery, TransactionLogError> {
     let current = authority::capture(
@@ -108,6 +110,11 @@ pub async fn persist_admission<A: Sync, P: ReadPort>(
     input
         .admission
         .permits(context.agent, &operation, AdmissionKind::CapacityRecovery)?;
+    let ParentCredit { preflight, check } = input.credit;
+    let (application, session) = (store.log.application, scope.session());
+    check(application, session, context.sandbox, preflight)
+        .await
+        .map_err(TransactionLogError::Driver)??;
     let prepared = writer_commit::prepare(
         store.log,
         scope,

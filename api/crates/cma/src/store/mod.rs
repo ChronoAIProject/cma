@@ -528,12 +528,15 @@ pub(crate) mod mongo_latency;
 pub(crate) mod mongo_read_telemetry;
 pub(crate) mod native_prepared;
 pub(crate) mod native_retirement_action;
+mod notification_reads;
 #[cfg(test)]
 #[path = "."]
 mod operation {
     #[path = "operation_tests.rs"]
     mod tests;
 }
+mod credit_admission_rules;
+pub(crate) mod credit_stop;
 mod operator_profiles;
 mod operator_sandboxes;
 pub(crate) mod outbox_debts;
@@ -561,6 +564,7 @@ pub(crate) mod sandbox_billing;
 pub(crate) mod sandbox_color_schema;
 mod sandbox_controls;
 mod sandbox_credentials;
+mod sandbox_credit_admission_rules;
 mod sandbox_events;
 pub(crate) mod sandbox_maintenance;
 mod sandbox_mongo;

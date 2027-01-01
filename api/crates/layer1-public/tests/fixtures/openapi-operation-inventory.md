@@ -20,6 +20,23 @@ privacy notice. Without one, both operations answer 404 `legal_terms_not_configu
 | `GET /api/v1/account/quota` | Read Sandbox slots, daily model budget and configured request rates for the verified signed-in account. |
 | `GET /api/v1/account/privacy-export/agents/{id}/transcript` | Deliver a bounded, verified retained-conversation page with a SHA-256 manifest and source-bound continuation. |
 
+### Notifications
+
+These operations are available when notifications are enabled. Recipients use a
+live personal browser sign-in or a direct personal key. Browser writes require
+an allowed Origin. Admin operations require platform configuration authority.
+
+| Operation | Behavior |
+|---|---|
+| `POST /api/v1/admin/notifications/preview` | Preview a direct or broadcast audience. Return 200 with the preview ID, recipient count and expiry in Unix seconds. |
+| `POST /api/v1/admin/notifications` | Send plain text and an optional typed link using a live audience preview and an Idempotency-Key. Return 201 with the original item ID on replay. |
+| `POST /api/v1/admin/notifications/{id}/withdraw` | Withdraw a retained admin notification using an Idempotency-Key. Return 200 with the item ID, or 404 if it cannot be withdrawn. |
+| `GET /api/v1/notifications` | List your inbox with an optional cursor. Return the unread count, the next cursor and the observed read-all watermark. |
+| `GET /api/v1/notifications/{id}` | Open a visible inbox item, or return 404. |
+| `PUT /api/v1/notifications/{id}/read` | Mark a visible item read and return 204, or return 404. |
+| `POST /api/v1/notifications/read-all` | Mark the inbox read through the returned watermark and return 204. Later arrivals remain unread. |
+| `PUT /api/v1/notifications/{id}/presentation` | Record foreground presentation for the current credential class and return 204, or return 404. |
+
 ### Event Worker Profiles
 
 These owner-scoped resources compose three published CMA profile revisions into

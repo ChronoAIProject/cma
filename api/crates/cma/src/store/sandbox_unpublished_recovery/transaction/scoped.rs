@@ -107,10 +107,11 @@ pub(in crate::store::sandbox_unpublished_recovery) async fn load_scoped(
 pub(in crate::store::sandbox_unpublished_recovery) async fn apply_scoped(
     store: &MongoSandboxStore,
     request: &SandboxUnpublishedRecoveryRequest,
+    credit: Option<&CreditPreflight>,
     mut scope: TransactionScope<'_>,
 ) -> Result<Receipt, ApplyError> {
     let facts = NativeFacts::capture(store, &request.snapshot.sandbox.id, &mut scope).await?;
-    apply_with_sources(store, request, scope.release(), Some(&facts)).await
+    apply_with_sources(store, request, credit, scope.release(), Some(&facts)).await
 }
 
 pub(in crate::store::sandbox_unpublished_recovery) async fn load_retained_scoped(

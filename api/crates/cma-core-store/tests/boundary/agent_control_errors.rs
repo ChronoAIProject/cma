@@ -60,6 +60,7 @@ fn every_control_error_has_its_store_error() {
             AgentControlStoreError::Unavailable(_) => {
                 SandboxStoreError::Unavailable("database".into())
             }
+            AgentControlStoreError::CreditRestricted => SandboxStoreError::CreditRestricted,
             _ => SandboxStoreError::Conflict,
         };
         assert_eq!(history_error(error), expected, "{name}");

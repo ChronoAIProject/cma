@@ -1,0 +1,7 @@
+--- a/src/credit_active_sweep.rs
++++ b/src/credit_active_sweep.rs
+@@ -52,3 +52,3 @@
+ pub fn credit_sweep_fresh<T>(restriction: Option<&T>) -> bool {
+-    restriction.is_some()
++    restriction.is_none()
+ }

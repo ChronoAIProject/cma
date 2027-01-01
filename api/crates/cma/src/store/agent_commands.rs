@@ -11,6 +11,7 @@ use layer2_core::sandbox::agent_io::{
 pub(super) mod audit;
 pub(in crate::store) mod batch_settle;
 pub(super) mod binding;
+mod credit_command_kind;
 mod indexes;
 mod interrupting_message;
 #[cfg(test)]
@@ -49,6 +50,7 @@ async fn read_control_resources(
     agent: &layer2_core::AgentId,
     target: Option<&layer2_core::sandbox::agent_io::TargetedControlReservation>,
     session: &mut mongodb::ClientSession,
+    standalone_snapshot: bool,
 ) -> Result<
     (
         mongodb::bson::Document,
@@ -71,6 +73,7 @@ async fn read_control_resources(
         agent,
         target,
         session,
+        standalone_snapshot,
         |row| super::agents::read_agent(row).map_err(|_| CommandLedgerError::Corrupt),
         |row| super::sandboxes::read_sandbox(row).map_err(|_| CommandLedgerError::Corrupt),
     )
@@ -89,6 +92,9 @@ impl From<super::agent_conversation_store::ApplyError> for ApplyError {
             }
             ConversationError::Domain(SandboxStoreError::AdmissionPaused) => {
                 CommandLedgerError::AdmissionPaused.into()
+            }
+            ConversationError::Domain(SandboxStoreError::CreditRestricted) => {
+                CommandLedgerError::CreditRestricted.into()
             }
             ConversationError::Domain(SandboxStoreError::SessionCapacityUnavailable) => {
                 CommandLedgerError::SessionCapacityUnavailable.into()
@@ -511,6 +517,9 @@ impl AgentCommandStore for MongoSandboxStore {
         request: layer2_core::sandbox::agent_io::DirectPersonalCommandRequest,
     ) -> Result<layer2_core::sandbox::agent_io::DirectPersonalCommandOutcome, CommandLedgerError>
     {
+        if self.credit_standing().is_some() {
+            return Ok(layer2_core::sandbox::agent_io::DirectPersonalCommandOutcome::Fallback);
+        }
         reserve::direct::run(self, request).await
     }
 }

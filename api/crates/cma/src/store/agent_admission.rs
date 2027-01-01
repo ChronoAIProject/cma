@@ -2,7 +2,11 @@
 
 use std::future::Future;
 
-use cma_core_store::agent_admission::commit::{admit_agent, AdmissionOptions, AdmissionSteps};
+use cma_core_store::agent_admission::{
+    commit::{admit_agent, AdmissionOptions, AdmissionSteps},
+    creation::AdmissionCredit,
+};
+use cma_core_store::credit_standing::CreditPreflight;
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::store::{
     AgentAdmission, AgentAdmissionResult, AgentAdmissionStore, SandboxStoreError,
@@ -29,6 +33,7 @@ pub(in crate::store) mod trigger_protocol;
 use super::agent_log_segments::{
     admission::apply_catalogue, source_keys::CmaReadPort, transaction_scope::TransactionScope,
 };
+use super::workspaces::read_workspace;
 
 #[cfg(test)]
 use super::agent_log_segments::admission::apply as apply_admission;
@@ -62,11 +67,30 @@ fn apply_in_scope<'a>(
         options.catalogue,
         options.initiation.as_ref(),
         options.lifecycle_token.as_deref(),
+        AdmissionCredit::Check(options.credit.as_ref()),
         scope,
     ))
 }
 
 impl MongoSandboxStore {
+    /// Read the standing of the Sandbox's owner once, before the first transaction of an admission.
+    // formal: blocked — Name the payer by the stored Workspace and its Sandbox, and read nothing where no standing port is installed. | MongoDB Workspace lookup, the row reader and the standing port | The result only refreshes what the admission judges again in its own transaction. Without it that judgment uses the stored standing. | store::agent_admission::mongo_integration_tests::credit_standing::a_restricted_owner_gets_no_new_agent
+    async fn agent_credit_preflight(
+        &self,
+        admission: &AgentAdmission,
+    ) -> mongodb::error::Result<Option<CreditPreflight>> {
+        if self.credit_standing().is_none() {
+            return Ok(None);
+        }
+        let id = doc! { "_id": admission.workspace_id.as_str() };
+        let Some(row) = self.workspaces.find_one(id).await? else {
+            return Ok(None);
+        };
+        let workspace = read_workspace(&row).map_err(mongodb::error::Error::custom)?;
+        self.credit_preflight_for_sandbox(&workspace.sandbox_id)
+            .await
+    }
+
     fn admit_agent_with_reuse(
         &self,
         admission: AgentAdmission,
@@ -74,13 +98,16 @@ impl MongoSandboxStore {
         catalogue: bool,
         initiation: Option<LaunchInitiation>,
     ) -> impl Future<Output = Result<AgentAdmissionResult, SandboxStoreError>> + '_ {
-        let options = AdmissionOptions {
-            reuse_existing,
-            catalogue,
-            initiation,
-            lifecycle_token: None,
-        };
-        Box::pin(admit_agent(self, &ADMISSION, admission, options))
+        Box::pin(async move {
+            let options = AdmissionOptions {
+                reuse_existing,
+                catalogue,
+                initiation,
+                lifecycle_token: None,
+                credit: self.agent_credit_preflight(&admission).await.ok().flatten(),
+            };
+            admit_agent(self, &ADMISSION, admission, options).await
+        })
     }
 
     fn admit_claimed_agent(
@@ -88,13 +115,16 @@ impl MongoSandboxStore {
         admission: AgentAdmission,
         token: String,
     ) -> impl Future<Output = Result<AgentAdmissionResult, SandboxStoreError>> + '_ {
-        let options = AdmissionOptions {
-            reuse_existing: false,
-            catalogue: true,
-            initiation: None,
-            lifecycle_token: Some(token),
-        };
-        Box::pin(admit_agent(self, &ADMISSION, admission, options))
+        Box::pin(async move {
+            let options = AdmissionOptions {
+                reuse_existing: false,
+                catalogue: true,
+                initiation: None,
+                lifecycle_token: Some(token),
+                credit: self.agent_credit_preflight(&admission).await.ok().flatten(),
+            };
+            admit_agent(self, &ADMISSION, admission, options).await
+        })
     }
 }
 

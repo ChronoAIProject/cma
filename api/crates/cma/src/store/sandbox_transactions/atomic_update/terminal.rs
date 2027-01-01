@@ -240,6 +240,7 @@ impl MongoSandboxStore {
         session: &mut ClientSession,
         current: &Sandbox,
         next: &Sandbox,
+        operation: &str,
         rollback: bool,
     ) -> Result<(), ApplyError> {
         crate::store::sandbox_usage::save::record_saved(self, session, next, current.revision)
@@ -260,6 +261,19 @@ impl MongoSandboxStore {
                 kind,
             )
             .await?;
+        }
+        if let Some(sink) = &self.notice_publication {
+            sink.stage(
+                session,
+                cma_core_store::notice_publication::NoticePublication::RuntimeUpdate {
+                    before: current,
+                    after: next,
+                    operation,
+                    rollback,
+                },
+            )
+            .await
+            .map_err(ApplyError::Driver)?;
         }
         Ok(())
     }

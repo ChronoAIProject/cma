@@ -84,6 +84,10 @@ pub(super) fn failure(error: DeliverableError) -> Value {
             "runtime_not_ready", true,
             "Wait until this Agent's runtime is ready before retrying the same resource.",
         ),
+        DeliverableError::File(AgentFileError::CreditRestricted) => (
+            "insufficient_credits", false,
+            layer2_core::sandbox::INSUFFICIENT_CREDIT_DETAIL,
+        ),
         DeliverableError::File(AgentFileError::Unavailable) => (
             "runtime_unavailable", true,
             "The runtime file operation is temporarily unavailable. Wait before retrying the same resource.",

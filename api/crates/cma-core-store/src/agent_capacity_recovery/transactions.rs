@@ -35,7 +35,7 @@ use rules::{accepted_answer, admission_switch, claim_answer, repeated_completion
 // formal: core — Refuse new work behind a closed switch before any session starts. | MongoDB driver | Write the admission in one exclusive transaction and count its outcome. | agent_capacity_recovery::transactions::rules::admission_switch
 pub async fn admit_recovery<A: Sync, P: ReadPort>(
     store: &RecoveryStore<'_, A, P>,
-    input: AdmissionRequest<'_>,
+    input: AdmissionRequest<'_, A>,
     features: CapacityRecoveryFeatures,
 ) -> Result<CommitOutcome<AdmittedRecovery>, RecoveryError> {
     admission_switch(features.enabled).map_err(|_| RecoveryError::Disabled)?;
@@ -228,6 +228,9 @@ pub fn outcome<T>(commit: RecoveryCommit<T>) -> CommitOutcome<T> {
 // formal: blocked — Give each storage error its recovery error. | Layer 2 store and recovery errors | The verifier does not see either error; the test names every one. | recovery_transactions::every_storage_error_has_its_recovery_error
 pub fn error(error: TransactionLogError) -> RecoveryError {
     match error {
+        TransactionLogError::Domain(SandboxStoreError::CreditRestricted) => {
+            RecoveryError::CreditRestricted
+        }
         TransactionLogError::Domain(SandboxStoreError::AgentLimitReached { limit, live }) => {
             RecoveryError::WorkspaceCapacityFull { limit, live }
         }

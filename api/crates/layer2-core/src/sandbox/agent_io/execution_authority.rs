@@ -1,14 +1,34 @@
 use crate::sandbox::agent_io::AdmissionIntegrity as _;
 use std::{sync::Arc, time::SystemTime};
 
+use crate::ids::AgentCommandId;
 use crate::resource_access::{
     AccessError, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessError,
     ResourceAccessService, ResourceAccessSnapshot, ResourceAccessStoreError, ResourceCapability,
-    ResourceTarget, MAX_MEMBERSHIP_AGE,
+    ResourcePolicyFence, ResourceTarget, MAX_MEMBERSHIP_AGE,
 };
-use crate::{Caller, Capability};
+use crate::{AgentId, Caller, Capability, SubjectId};
 
-use super::{AgentActor, AgentCommandEnvelope, AgentOwner, AgentSourceKind};
+use super::{AgentActor, AgentCommandEnvelope, AgentOwner, AgentSourceKind, TargetedResponse};
+
+mod credit_interrupt;
+use credit_interrupt::CreditExecution;
+
+/// Immutable coordinates projected by the resource store from a committed
+/// credit stop reservation after it verifies the original dispatch and target.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CreditInterruptReservation {
+    pub payer: SubjectId,
+    pub service: String,
+    pub restricted_since_revision: u64,
+    pub command: AgentCommandId,
+    pub policy: ResourcePolicyFence,
+    pub agent: AgentId,
+    pub agent_created_at: String,
+    pub agent_runtime_generation: u64,
+    pub sandbox_runtime_generation: u64,
+    pub response: TargetedResponse,
+}
 
 /// Opaque, nonrenewing permission for exactly one command. No bearer or renewable
 /// credential is retained. The custody adapter must independently authenticate
@@ -25,11 +45,16 @@ pub struct CommandExecutionAuthorization {
 /// write. Its private fields prevent callers from supplying an unchecked policy,
 /// changing the command identity or extending the captured authority lifetime.
 pub struct CommandExecutionFence {
-    authorized: AuthorizedResource,
+    authority: ExecutionAuthority,
     envelope: AgentCommandEnvelope,
     pending_interrupt: Option<Box<super::AdmittedAgentCommand>>,
     capability: ResourceCapability,
     deadline: tokio::time::Instant,
+}
+
+enum ExecutionAuthority {
+    Resource(AuthorizedResource),
+    CreditInterrupt(CreditExecution),
 }
 
 impl std::fmt::Debug for CommandExecutionFence {
@@ -175,7 +200,7 @@ impl ResourceAccessService {
             .revalidation_deadline(capability)
             .map_or(deadline, |membership| membership.min(deadline));
         let fence = Arc::new(CommandExecutionFence {
-            authorized,
+            authority: ExecutionAuthority::Resource(authorized),
             envelope: envelope.clone(),
             pending_interrupt: None,
             capability,
@@ -254,7 +279,7 @@ impl CommandExecutionAuthorization {
         {
             return None;
         }
-        let lineage = &self.fence.authorized.snapshot.lineage;
+        let lineage = &self.fence.issuing_snapshot().lineage;
         let agent = lineage.agent.as_ref()?;
         (envelope.is_interactive_followup()
             || matches!(envelope.command, super::AgentCommand::Interrupt))
@@ -289,14 +314,22 @@ impl CommandExecutionAuthorization {
                     }
                 })?;
         }
-        let snapshot = tokio::time::timeout_at(
-            self.fence.deadline,
-            self.access.current_read_snapshot(
-                &self.fence.authorized,
-                &self.fence.target(),
-                self.fence.capability,
-            ),
-        )
+        let snapshot = tokio::time::timeout_at(self.fence.deadline, async {
+            match &self.fence.authority {
+                ExecutionAuthority::Resource(authorized) => {
+                    self.access
+                        .current_read_snapshot(
+                            authorized,
+                            &self.fence.target(),
+                            self.fence.capability,
+                        )
+                        .await
+                }
+                ExecutionAuthority::CreditInterrupt(credit) => {
+                    credit.current_snapshot(&self.access).await
+                }
+            }
+        })
         .await
         .map_err(|_| AccessError::RevalidationRequired)??;
         self.fence.validate_snapshot(&snapshot)?;
@@ -305,6 +338,22 @@ impl CommandExecutionAuthorization {
 }
 
 impl CommandExecutionFence {
+    // formal: no decision — Borrow the exact committed credit reservation for the transactional bind.
+    pub fn credit_interrupt_reservation(&self) -> Option<&CreditInterruptReservation> {
+        match &self.authority {
+            ExecutionAuthority::CreditInterrupt(credit) => Some(&credit.reservation),
+            ExecutionAuthority::Resource(_) => None,
+        }
+    }
+
+    // formal: no decision — Borrow the original snapshot from the stored authority variant.
+    fn issuing_snapshot(&self) -> &ResourceAccessSnapshot {
+        match &self.authority {
+            ExecutionAuthority::Resource(authorized) => &authorized.snapshot,
+            ExecutionAuthority::CreditInterrupt(credit) => &credit.snapshot,
+        }
+    }
+
     /// The exact unclaimed record to reselect atomically before dispatch.
     pub fn pending_interrupt(&self) -> Option<&super::AdmittedAgentCommand> {
         self.pending_interrupt.as_deref()
@@ -313,15 +362,25 @@ impl CommandExecutionFence {
     pub fn binding_authority(
         &self,
     ) -> Option<&crate::sandbox::binding::BindingConversationAuthority> {
-        self.authorized.binding_authority()
+        match &self.authority {
+            ExecutionAuthority::Resource(authorized) => authorized.binding_authority(),
+            ExecutionAuthority::CreditInterrupt(_) => None,
+        }
     }
 
     pub fn authorization_audit(
         &self,
     ) -> Result<crate::resource_access::ResourceAuthorizationAudit, ResourceAccessError> {
         self.require_current()?;
-        self.authorized
-            .authorization_audit(&self.envelope.actor, &self.target(), self.capability)
+        match &self.authority {
+            ExecutionAuthority::Resource(authorized) => authorized.authorization_audit(
+                &self.envelope.actor,
+                &self.target(),
+                self.capability,
+            ),
+            // Its typed reservation and dispatch are recorded together in the command ledger.
+            ExecutionAuthority::CreditInterrupt(_) => Err(AccessError::NotFound.into()),
+        }
     }
 
     pub fn target(&self) -> ResourceTarget {
@@ -332,8 +391,13 @@ impl CommandExecutionFence {
         if tokio::time::Instant::now() >= self.deadline {
             return Err(AccessError::RevalidationRequired.into());
         }
-        self.authorized.decision.require(self.capability)?;
-        Ok(())
+        match &self.authority {
+            ExecutionAuthority::Resource(authorized) => {
+                authorized.decision.require(self.capability)?;
+                Ok(())
+            }
+            ExecutionAuthority::CreditInterrupt(credit) => credit.require_queue_window(),
+        }
     }
 
     pub fn require_envelope(
@@ -354,14 +418,17 @@ impl CommandExecutionFence {
         snapshot: &ResourceAccessSnapshot,
     ) -> Result<(), ResourceAccessError> {
         self.require_current()?;
-        let original = &self.authorized.snapshot;
+        let original = self.issuing_snapshot();
         if snapshot.fence() != original.fence()
             || snapshot.scope(&self.target())? != original.scope(&self.target())?
             || !same_ancestry(&original.lineage, &snapshot.lineage)
         {
             return Err(ResourceAccessStoreError::Conflict.into());
         }
-        Ok(())
+        match &self.authority {
+            ExecutionAuthority::Resource(_) => Ok(()),
+            ExecutionAuthority::CreditInterrupt(credit) => credit.require_target(snapshot),
+        }
     }
 }
 
