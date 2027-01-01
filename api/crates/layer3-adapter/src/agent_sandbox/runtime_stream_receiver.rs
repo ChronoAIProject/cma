@@ -1,4 +1,5 @@
 //! Receiver replacement and absence verification for suspended or retired Sandboxes.
+use crate::agent_sandbox::pool::cleanup_inventory;
 use kube::ResourceExt;
 
 use super::super::{
@@ -13,7 +14,7 @@ impl AgentSandboxClient {
         member_uid: &str,
         captured_uid: Option<&str>,
     ) -> Result<Vec<String>> {
-        let pods = super::pool::cleanup_inventory::complete(&self.pods).await?;
+        let pods = cleanup_inventory::complete(&self.pods).await?;
         let mut owned = Vec::new();
         for pod in pods {
             if pod.namespace().as_deref() != Some(self.config.namespace.as_str()) {
