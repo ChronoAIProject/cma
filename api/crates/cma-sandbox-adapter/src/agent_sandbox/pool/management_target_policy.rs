@@ -1,5 +1,7 @@
 //! Identity and retirement rules for updating an existing pool.
 
+use crate::home_export_job_shape::HomeClaimMode;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -45,6 +47,48 @@ pub fn pool_template_network<P>(
         (true, policy) => PoolTemplateNetwork::Static(policy),
         (false, Some(policy)) => PoolTemplateNetwork::Managed(policy),
         (false, None) => PoolTemplateNetwork::Default,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct NativeTemplateHome {
+    pub mount_path: &'static str,
+    pub initializer: Option<NativeTemplateInitializer>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct NativeTemplateInitializer {
+    pub layout: &'static str,
+    pub command: &'static str,
+    pub cpu_millis: u32,
+    pub memory_mib: u32,
+}
+
+// Pick the runtime mount and initializer together from the original persisted Home mode.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_template_home_rule(mode, cpu_millis, memory_mib, result)))]
+pub fn native_template_home(
+    mode: HomeClaimMode,
+    cpu_millis: u32,
+    memory_mib: u32,
+) -> NativeTemplateHome {
+    let (mount_path, layout, command) = match mode {
+        HomeClaimMode::LegacySnapshot => {
+            return NativeTemplateHome {
+                mount_path: "/home/cma",
+                initializer: None,
+            };
+        }
+        HomeClaimMode::NativeVctEmpty => ("/home/cma", "native-vct-empty-v1", "--initialize-home"),
+        HomeClaimMode::NativeVctFullHome => ("/home", "native-vct-full-home-v2", "--initialize-home-tree"),
+    };
+    NativeTemplateHome {
+        mount_path,
+        initializer: Some(NativeTemplateInitializer {
+            layout,
+            command,
+            cpu_millis: if cpu_millis < 100 { 100 } else { cpu_millis },
+            memory_mib: if memory_mib < 64 { 64 } else { memory_mib },
+        }),
     }
 }
 

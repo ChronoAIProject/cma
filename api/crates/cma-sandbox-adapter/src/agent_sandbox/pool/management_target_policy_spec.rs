@@ -36,6 +36,26 @@ pub open spec fn pool_template_network_rule<P>(
     }
 }
 
+pub open spec fn native_template_home_rule(
+    mode: HomeClaimMode, cpu_millis: u32, memory_mib: u32, result: NativeTemplateHome,
+) -> bool {
+    if mode is LegacySnapshot {
+        result.mount_path == "/home/cma" && result.initializer is None
+    } else {
+        let initializer = result.initializer.unwrap();
+        &&& result.initializer is Some
+        &&& if mode is NativeVctFullHome {
+            result.mount_path == "/home" && initializer.layout == "native-vct-full-home-v2"
+                && initializer.command == "--initialize-home-tree"
+        } else {
+            result.mount_path == "/home/cma" && initializer.layout == "native-vct-empty-v1"
+                && initializer.command == "--initialize-home"
+        }
+        &&& initializer.cpu_millis == if cpu_millis >= 100 { cpu_millis } else { 100 }
+        &&& initializer.memory_mib == if memory_mib >= 64 { memory_mib } else { 64 }
+    }
+}
+
 pub open spec fn pool_admission_open_rule(retiring: bool, cold_retiring: bool, result: bool) -> bool {
     !result <==> retiring || cold_retiring
 }

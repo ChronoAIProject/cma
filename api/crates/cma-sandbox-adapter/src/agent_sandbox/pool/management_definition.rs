@@ -1,15 +1,18 @@
 //! Encode native pool definitions and render the original provider resource.
 
+use cma_runtime_wire::{
+    home_volume::HomeVolumePolicy, runtime::RuntimeImage, runtime_bootstrap::RUNTIME_BOOTSTRAP_SOCKET,
+};
 use kube::{api::DynamicObject, ResourceExt};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::NATIVE_POOL_API_VERSION;
+use crate::{home_volume_identity::project_home_claim_mode, NATIVE_POOL_API_VERSION};
 
 use super::super::pods::name_hash;
 use super::management_plan_policy::pool_definition_fits;
-use super::management_target_policy::pool_definition_fence;
-use super::pod_policy::NativePoolPodPolicy;
+use super::management_target_policy::{native_template_home, pool_definition_fence};
+use super::pod_policy::{NativeFsGroupChangePolicy, NativePoolPodPolicy};
 use super::OWNER_LABEL;
 
 pub const DIGEST_ANNOTATION: &str = "cma/native-pool-config";
@@ -53,6 +56,137 @@ pub fn render_native_pool_resource(
             "updateStrategy": {"type": "OnReplenish"},
         },
     }))
+}
+
+/// Pod label selecting the deployment-scoped static NetworkPolicy.
+pub const STATIC_NETPOL_LABEL: &str = "cma.io/netpol-profile";
+
+pub struct NativeTemplateResource<'a> {
+    pub name: &'a str,
+    pub namespace: &'a str,
+    pub deployment: &'a str,
+    pub digest: &'a str,
+    pub digest_label: &'a str,
+    pub home: &'a HomeVolumePolicy,
+    pub image: &'a RuntimeImage,
+    pub cpu_millis: u32,
+    pub memory_mib: u32,
+    pub service_account: &'a str,
+    pub image_pull_secrets: &'a [String],
+    pub runtime_class: Option<&'a str>,
+    pub fs_group_change_policy: Option<NativeFsGroupChangePolicy>,
+}
+
+/// Network fields of the template after qualifying the original typed policy.
+pub enum NativeTemplateNetwork<'a, Policy> {
+    Static(Option<String>),
+    Managed(&'a Policy),
+    Default,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeTemplateRenderError {
+    NetworkPolicy,
+    Resource,
+}
+
+// formal: blocked — Render the provider SandboxTemplate with the admitted identity, policy and Home layout. | Kubernetes DynamicObject and Serde JSON and typed policy serialization | Project the original fields, forward the checked Home and network choices, and preserve the original serialization and decode errors. | pool_management_plan::native_template_preserves_original_home_and_pod_fields
+pub fn render_native_template_resource(
+    resource: NativeTemplateResource<'_>,
+    network: NativeTemplateNetwork<'_, impl Serialize>,
+) -> Result<DynamicObject, NativeTemplateRenderError> {
+    let home = native_template_home(
+        project_home_claim_mode(resource.home.mode),
+        resource.cpu_millis,
+        resource.memory_mib,
+    );
+    let labels = json!({OWNER_LABEL: resource.deployment, "cma/pool-config": resource.digest_label});
+    let mounts: Vec<_> = [
+        (home.mount_path, "home"),
+        ("/var/lib/cma-runtime", "state"),
+        ("/var/lib/cma-transfer", "transfer"),
+    ]
+    .into_iter()
+    .map(|(path, sub)| json!({"name":"home","mountPath":path,"subPath":sub,"readOnly":false}))
+    .collect();
+    let pulls: Vec<_> = resource
+        .image_pull_secrets
+        .iter()
+        .map(|name| json!({"name":name}))
+        .collect();
+    let resources =
+        json!({"cpu":format!("{}m",resource.cpu_millis),"memory":format!("{}Mi",resource.memory_mib)});
+    let mut pod = json!({
+        "metadata":{"labels":labels},"spec":{
+            "automountServiceAccountToken":false,"serviceAccountName":resource.service_account,
+            "restartPolicy":"Always","imagePullSecrets":pulls,
+            "hostNetwork":false,"hostPID":false,"hostIPC":false,"shareProcessNamespace":false,
+            "initContainers":[],"ephemeralContainers":[],
+            "securityContext":{"runAsNonRoot":true,"runAsUser":10001,"runAsGroup":10001,"fsGroup":10001},
+            "containers":[{"name":"runtime","image":resource.image.uri,
+                "command":["/usr/local/bin/layer4-runtime","--wait-for-assignment"],"args":[],
+                "env":[{"name":"CHRONO_RUNTIME_POD_UID","valueFrom":{"fieldRef":{"apiVersion":"v1","fieldPath":"metadata.uid"}}}],
+                "envFrom":[],"resources":{"requests":resources,"limits":resources},
+                "ports":[{"name":"control","containerPort":9090}],
+                "readinessProbe":{"exec":{"command":["/usr/bin/test","-S",RUNTIME_BOOTSTRAP_SOCKET]},"periodSeconds":1,"timeoutSeconds":5},
+                "securityContext":{"allowPrivilegeEscalation":false,"privileged":false,
+                    "runAsNonRoot":true,"runAsUser":10001,"runAsGroup":10001,
+                    "seccompProfile":{"type":"RuntimeDefault"},"capabilities":{"drop":["ALL"],"add":[]}},
+                "volumeDevices":[],
+                "volumeMounts":mounts}]
+        }
+    });
+    if let Some(class) = &resource.runtime_class {
+        pod["spec"]["runtimeClassName"] = json!(class);
+    }
+    if let Some(policy) = resource.fs_group_change_policy {
+        pod["spec"]["securityContext"]["fsGroupChangePolicy"] = json!(policy);
+    }
+    let mut template = json!({"apiVersion":NATIVE_POOL_API_VERSION,"kind":"SandboxTemplate",
+        "metadata":{"name":resource.name,"namespace":resource.namespace,"labels":labels,
+            "annotations":{DIGEST_ANNOTATION:resource.digest}},
+        "spec":{"service":false,"podTemplate":pod,"volumeClaimTemplatesPolicy":"Disallowed",
+            "volumeClaimTemplates":[{"metadata":{"name":"home","labels":{"cma/pool-config":resource.digest_label},
+                "annotations":{"cma/pool-seed-uid":resource.home.template_generation}},
+                "spec":{"accessModes":["ReadWriteOncePod"],"volumeMode":"Filesystem",
+                    "storageClassName":resource.home.storage_class,
+                    "resources":{"requests":{"storage":format!("{}Gi",resource.home.capacity_gib)}},
+                    "dataSource":{"apiGroup":"snapshot.storage.k8s.io","kind":"VolumeSnapshot","name":resource.home.template_name}}}]}});
+    if let Some(initializer) = home.initializer {
+        template["spec"]["volumeClaimTemplates"][0]["spec"]
+            .as_object_mut()
+            .unwrap()
+            .remove("dataSource");
+        template["spec"]["volumeClaimTemplates"][0]["metadata"]["annotations"] =
+            json!({"cma/home-layout":initializer.layout});
+        template["spec"]["podTemplate"]["spec"]["initContainers"] = json!([{
+            "name":"initialize-home","image":resource.image.uri,
+            "command":["/usr/local/bin/layer4-runtime",initializer.command,"/mnt/cma-home"],
+            "args":[],"env":[],"envFrom":[],
+            "securityContext":{"allowPrivilegeEscalation":false,"privileged":false,
+                "runAsNonRoot":true,"runAsUser":10001,"runAsGroup":10001,
+                "seccompProfile":{"type":"RuntimeDefault"},"capabilities":{"drop":["ALL"]}},
+            "resources":{"requests":{"cpu":"10m","memory":"16Mi"},
+                "limits":{"cpu":format!("{}m",initializer.cpu_millis),"memory":format!("{}Mi",initializer.memory_mib)}},
+            "volumeMounts":[{"name":"home","mountPath":"/mnt/cma-home","readOnly":false}]
+        }]);
+    }
+    match network {
+        NativeTemplateNetwork::Static(profile) => {
+            template["spec"]["networkPolicyManagement"] = json!("Unmanaged");
+            if let Some(profile) = profile {
+                template["spec"]["podTemplate"]["metadata"]["labels"][STATIC_NETPOL_LABEL] =
+                    json!(profile);
+            }
+        }
+        NativeTemplateNetwork::Managed(policy) => {
+            template["spec"]["networkPolicyManagement"] = json!("Managed");
+            template["spec"]["networkPolicy"] = serde_json::to_value(policy)
+                .map_err(|_| NativeTemplateRenderError::NetworkPolicy)?;
+        }
+        NativeTemplateNetwork::Default => {}
+    }
+    serde_json::from_value(template).map_err(|_| NativeTemplateRenderError::Resource)
 }
 
 // formal: blocked — Project a template to its original core Sandbox spec. | Serde JSON field projection and Kubernetes controller label formatting | Drop the three template-only fields, preserve other fields, and use only the qualified original template name for an additional legacy network policy selector. | pool_management_plan::sandbox_projection_keeps_only_the_requested_controller_label

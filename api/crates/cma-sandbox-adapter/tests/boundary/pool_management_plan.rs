@@ -202,3 +202,220 @@ fn pool_template_network_keeps_static_legacy_and_absent_policy() {
         PoolTemplateNetwork::Default,
     );
 }
+
+#[test]
+fn native_template_preserves_original_home_and_pod_fields() {
+    use cma_runtime_wire::{
+        home_volume::{HomeVolumeMode, HomeVolumePolicy},
+        runtime::RuntimeImage,
+    };
+    use cma_sandbox_adapter::{
+        management_definition::{
+            render_native_template_resource, NativeTemplateNetwork, NativeTemplateResource,
+        },
+        native_pool_pod_policy::NativeFsGroupChangePolicy,
+    };
+
+    let image = RuntimeImage {
+        uri: "runtime:fixture".into(),
+        ..Default::default()
+    };
+    let pulls = ["first-pull".into(), "second-pull".into()];
+    let managed = json!({"ingress":[{"ports":[{"port":9090}]}]});
+    let cases = [
+        (
+            HomeVolumeMode::LegacySnapshot,
+            "/home/cma",
+            None,
+            (99, 63),
+            NativeTemplateNetwork::Managed(&managed),
+        ),
+        (
+            HomeVolumeMode::NativeVctEmptyV1,
+            "/home/cma",
+            Some(("native-vct-empty-v1", "--initialize-home", "100m", "65Mi")),
+            (99, 65),
+            NativeTemplateNetwork::Static(None),
+        ),
+        (
+            HomeVolumeMode::NativeVctFullHomeV2,
+            "/home",
+            Some((
+                "native-vct-full-home-v2",
+                "--initialize-home-tree",
+                "101m",
+                "64Mi",
+            )),
+            (101, 63),
+            NativeTemplateNetwork::Static(Some("profile-label".into())),
+        ),
+        (
+            HomeVolumeMode::NativeVctFullHomeV2,
+            "/home",
+            Some((
+                "native-vct-full-home-v2",
+                "--initialize-home-tree",
+                "100m",
+                "64Mi",
+            )),
+            (100, 64),
+            NativeTemplateNetwork::Default,
+        ),
+    ];
+    for (mode, mount, initializer, (cpu_millis, memory_mib), network) in cases {
+        let home = HomeVolumePolicy {
+            mode,
+            storage_class: "retained-class".into(),
+            capacity_gib: 7,
+            template_name: "retained-seed".into(),
+            template_generation: "retained-seed-uid".into(),
+        };
+        let original_labels = json!({"cma/control-plane":"original-deployment","cma/pool-config":"original-digest-label"});
+        let qualified = initializer.is_some();
+        let (network_mode, network_payload, profile) = match &network {
+            NativeTemplateNetwork::Managed(_) => (Some("Managed"), Some(&managed), None),
+            NativeTemplateNetwork::Static(profile) => (Some("Unmanaged"), None, profile.clone()),
+            NativeTemplateNetwork::Default => (None, None, None),
+        };
+        let actual = render_native_template_resource(
+            NativeTemplateResource {
+                name: "original-template",
+                namespace: "original-namespace",
+                deployment: "original-deployment",
+                digest: "recorded-digest",
+                digest_label: "original-digest-label",
+                home: &home,
+                image: &image,
+                cpu_millis,
+                memory_mib,
+                service_account: "runtime-account",
+                image_pull_secrets: &pulls,
+                runtime_class: qualified.then_some("runtime-class"),
+                fs_group_change_policy: qualified
+                    .then_some(NativeFsGroupChangePolicy::OnRootMismatch),
+            },
+            network,
+        )
+        .unwrap();
+        let actual = serde_json::to_value(actual).unwrap();
+        assert_eq!(actual["apiVersion"], "extensions.agents.x-k8s.io/v1beta1");
+        assert_eq!(actual["kind"], "SandboxTemplate");
+        assert_eq!(
+            actual["metadata"],
+            json!({
+                "name":"original-template","namespace":"original-namespace","labels":original_labels,
+                "annotations":{"cma/native-pool-config":"recorded-digest"}
+            })
+        );
+
+        let spec = &actual["spec"];
+        assert_eq!(spec["service"], false);
+        assert_eq!(spec["volumeClaimTemplatesPolicy"], "Disallowed");
+        assert_eq!(
+            spec.get("networkPolicyManagement").and_then(|v| v.as_str()),
+            network_mode
+        );
+        assert_eq!(spec.get("networkPolicy"), network_payload);
+        let mut pod_labels = original_labels;
+        if let Some(profile) = profile {
+            pod_labels["cma.io/netpol-profile"] = json!(profile);
+        }
+        assert_eq!(spec["podTemplate"]["metadata"]["labels"], pod_labels);
+        let pod = &spec["podTemplate"]["spec"];
+        assert_eq!(pod["serviceAccountName"], "runtime-account");
+        assert_eq!(
+            pod["imagePullSecrets"],
+            json!([{"name":"first-pull"},{"name":"second-pull"}])
+        );
+        assert_eq!(
+            pod.get("runtimeClassName").and_then(|v| v.as_str()),
+            qualified.then_some("runtime-class")
+        );
+        assert_eq!(
+            pod["securityContext"]
+                .get("fsGroupChangePolicy")
+                .and_then(|v| v.as_str()),
+            qualified.then_some("OnRootMismatch")
+        );
+        for key in [
+            "automountServiceAccountToken",
+            "hostNetwork",
+            "hostPID",
+            "hostIPC",
+            "shareProcessNamespace",
+        ] {
+            assert_eq!(pod[key], false, "{key}");
+        }
+        let runtime = &pod["containers"][0];
+        assert_eq!(runtime["image"], "runtime:fixture");
+        assert_eq!(
+            runtime["command"],
+            json!(["/usr/local/bin/layer4-runtime", "--wait-for-assignment"])
+        );
+        assert_eq!(
+            runtime["readinessProbe"],
+            json!({
+                "exec":{"command":["/usr/bin/test","-S","/var/lib/cma-runtime/assignment.sock"]},
+                "periodSeconds":1,"timeoutSeconds":5
+            })
+        );
+        assert_eq!(
+            runtime["volumeMounts"],
+            json!([
+                {"name":"home","mountPath":mount,"subPath":"home","readOnly":false},
+                {"name":"home","mountPath":"/var/lib/cma-runtime","subPath":"state","readOnly":false},
+                {"name":"home","mountPath":"/var/lib/cma-transfer","subPath":"transfer","readOnly":false}
+            ])
+        );
+        let quantity = json!({"cpu":format!("{cpu_millis}m"),"memory":format!("{memory_mib}Mi")});
+        assert_eq!(
+            runtime["resources"],
+            json!({"requests":quantity,"limits":quantity})
+        );
+        let claim = &spec["volumeClaimTemplates"][0];
+        assert_eq!(claim["metadata"]["name"], "home");
+        assert_eq!(
+            claim["metadata"]["labels"],
+            json!({"cma/pool-config":"original-digest-label"})
+        );
+        assert_eq!(claim["spec"]["storageClassName"], "retained-class");
+        assert_eq!(claim["spec"]["accessModes"], json!(["ReadWriteOncePod"]));
+        assert_eq!(claim["spec"]["volumeMode"], "Filesystem");
+        assert_eq!(
+            claim["spec"]["resources"],
+            json!({"requests":{"storage":"7Gi"}})
+        );
+        if let Some((layout, command, cpu, memory)) = initializer {
+            assert_eq!(
+                claim["metadata"]["annotations"],
+                json!({"cma/home-layout":layout})
+            );
+            assert_eq!(claim["spec"].get("dataSource"), None);
+            assert_eq!(
+                pod["initContainers"],
+                json!([{
+                    "name":"initialize-home","image":"runtime:fixture",
+                    "command":["/usr/local/bin/layer4-runtime",command,"/mnt/cma-home"],
+                    "args":[],"env":[],"envFrom":[],
+                    "securityContext":{"allowPrivilegeEscalation":false,"privileged":false,
+                        "runAsNonRoot":true,"runAsUser":10001,"runAsGroup":10001,
+                        "seccompProfile":{"type":"RuntimeDefault"},"capabilities":{"drop":["ALL"]}},
+                    "resources":{"requests":{"cpu":"10m","memory":"16Mi"},"limits":{"cpu":cpu,"memory":memory}},
+                    "volumeMounts":[{"name":"home","mountPath":"/mnt/cma-home","readOnly":false}]
+                }])
+            );
+        } else {
+            assert_eq!(
+                claim["metadata"]["annotations"],
+                json!({"cma/pool-seed-uid":"retained-seed-uid"})
+            );
+            assert_eq!(
+                claim["spec"]["dataSource"],
+                json!({
+                    "apiGroup":"snapshot.storage.k8s.io","kind":"VolumeSnapshot","name":"retained-seed"
+                })
+            );
+            assert_eq!(pod["initContainers"], json!([]));
+        }
+    }
+}

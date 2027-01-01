@@ -21,7 +21,7 @@ use crate::agent_sandbox::NativeTemplateNetworkPolicy;
 use crate::AdapterError;
 
 /// Pod label selecting the deployment-scoped static `NetworkPolicy`.
-pub const STATIC_NETPOL_LABEL: &str = "cma.io/netpol-profile";
+pub use cma_sandbox_adapter::management_definition::STATIC_NETPOL_LABEL;
 /// Annotation recording the full 64-hex isolation profile digest on the static `NetworkPolicy`.
 pub const STATIC_NETPOL_DIGEST_ANNOTATION: &str = "cma/isolation-profile-sha256";
 

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy.rs
++++ b/src/agent_sandbox/pool/management_target_policy.rs
+@@ -88,3 +88,3 @@
+             command,
+-            cpu_millis: if cpu_millis < 100 { 100 } else { cpu_millis },
++            cpu_millis: if cpu_millis < 99 { 99 } else { cpu_millis },
+             memory_mib: if memory_mib < 64 { 64 } else { memory_mib },

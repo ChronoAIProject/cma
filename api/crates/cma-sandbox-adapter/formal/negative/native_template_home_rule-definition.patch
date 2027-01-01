@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
+@@ -53,3 +53,3 @@
+         }
+-        &&& initializer.cpu_millis == if cpu_millis >= 100 { cpu_millis } else { 100 }
++        &&& initializer.cpu_millis == if cpu_millis >= 99 { cpu_millis } else { 99 }
+         &&& initializer.memory_mib == if memory_mib >= 64 { memory_mib } else { 64 }

@@ -1,4 +1,4 @@
-use cma_sandbox_adapter::management_target_policy::*;
+use cma_sandbox_adapter::{home_export_job_shape::HomeClaimMode, management_target_policy::*};
 use vstd::prelude::*;
 
 verus! {
@@ -22,6 +22,28 @@ pub fn template_network_preserves_the_original_route_and_policy() {
     let managed = pool_template_network(false, Some(&23u8));
     let default = pool_template_network::<u8>(false, None);
     assert(static_configured == PoolTemplateNetwork::Static(Some(&17u8)) && static_default == PoolTemplateNetwork::Static(None) && managed == PoolTemplateNetwork::Managed(&23u8) && default == PoolTemplateNetwork::Default); // checks pool_template_network_rule with pool_management_target::template_network_preserves_the_original_route_and_policy in pool_management_plan::pool_template_network_keeps_static_legacy_and_absent_policy
+}
+
+pub fn template_home_keeps_each_layout_and_both_resource_floors() {
+    let legacy = native_template_home(HomeClaimMode::LegacySnapshot, 99, 63);
+    let empty = native_template_home(HomeClaimMode::NativeVctEmpty, 99, 65);
+    let full = native_template_home(HomeClaimMode::NativeVctFullHome, 101, 63);
+    let boundary = native_template_home(HomeClaimMode::NativeVctFullHome, 100, 64);
+    let empty_initializer = empty.initializer;
+    let full_initializer = full.initializer;
+    let boundary_initializer = boundary.initializer;
+    let ghost legacy_matches = legacy.mount_path == "/home/cma" && legacy.initializer is None;
+    let ghost empty_matches = empty.mount_path == "/home/cma" && empty_initializer is Some
+        && empty_initializer.unwrap().layout == "native-vct-empty-v1"
+        && empty_initializer.unwrap().command == "--initialize-home"
+        && empty_initializer.unwrap().cpu_millis == 100 && empty_initializer.unwrap().memory_mib == 65;
+    let ghost full_matches = full.mount_path == "/home" && full_initializer is Some
+        && full_initializer.unwrap().layout == "native-vct-full-home-v2"
+        && full_initializer.unwrap().command == "--initialize-home-tree"
+        && full_initializer.unwrap().cpu_millis == 101 && full_initializer.unwrap().memory_mib == 64;
+    let ghost boundary_matches = boundary_initializer is Some
+        && boundary_initializer.unwrap().cpu_millis == 100 && boundary_initializer.unwrap().memory_mib == 64;
+    assert(legacy_matches && empty_matches && full_matches && boundary_matches); // checks native_template_home_rule with pool_management_target::template_home_keeps_each_layout_and_both_resource_floors in pool_management_plan::native_template_preserves_original_home_and_pod_fields
 }
 
 pub fn pool_admission_checks_both_marker_presences() {
