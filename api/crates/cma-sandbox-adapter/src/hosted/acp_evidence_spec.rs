@@ -79,4 +79,8 @@ pub open spec fn subscription_output_rule(required: bool, stream: bool,result:bo
 pub open spec fn budget_class_rule(cancel: bool, permission: bool,result:bool)->bool {
     result == (!( !cancel && !permission ))
 }
+
+pub open spec fn output_capability_rule(version: u32, stream: u128, result: bool) -> bool {
+    result == (version == 1 && stream > 0)
+}
 }

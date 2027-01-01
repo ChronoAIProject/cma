@@ -170,3 +170,9 @@ pub fn subscription_output(required: bool, stream: bool) -> bool {
 pub fn budget_class(cancel: bool, permission: bool) -> bool {
     cancel || permission
 }
+
+// Rule — The retained-output acknowledgement must name a non-nil stream in version one.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures output_capability_rule(version, stream, result)))]
+pub fn output_capability(version: u32, stream: u128) -> bool {
+    version == 1 && stream != 0
+}

@@ -9,6 +9,7 @@ use crate::ingress_budget::diagnostic::make;
 use crate::{ConversationInput, ConversationUpdate, PromptResponse};
 
 impl Bridge {
+    // formal: blocked — Dispatch conversation input only after reserving its original session work. | Tokio calls, frame storage and permission state | Acquire admission before reading the session. Keep cancellation on the control path and preserve the durable locator through permission handling. | hosted::live::acp::tests::fresh_bridge_tests::fresh_bridge_routes_startup_prompt_permission_cancel_and_gap_frames
     pub(super) async fn drive(
         &self,
         input: ConversationInput,
@@ -180,6 +181,7 @@ impl Bridge {
         }
     }
 
+    // formal: blocked — Bind admitted context recovery to its exact outstanding operation. | Atomic sequence and class-specific ingress quotas | While recovering accept only the same refresh sequence. Charge the actual control or data lane before any transport work. | hosted::live::acp::ingress::error_tests::admitted_writer_returns_owned_bridge_failure_without_runtime_effects
     pub(super) fn input_storage(
         &self,
         input: &ConversationInput,
@@ -213,7 +215,7 @@ impl Bridge {
             .transpose()
     }
 
-    // formal: blocked — Confirm any deferred permission before writing the next prompt.
+    // formal: blocked — Confirm deferred permission before writing the next prompt. | Tokio prompt waiters, retained identity, sender and permission state | Clear the deferral only on a confirmed mode. Never synthesize a terminal on an uncertain recoverable send. Release the corresponding waiter once. | hosted::live::acp::tests::backpressure_tests::retained_rejoin_tests::next_prompt_after_pinned_rejoin_requires_the_confirmed_permission
     async fn drive_prompt(
         &self,
         session: String,
@@ -297,6 +299,7 @@ impl Bridge {
 }
 
 impl Outcome {
+    // formal: no decision — Preserve the completed response or original failure fields in the corresponding update variant.
     pub(super) fn into_update(self) -> ConversationUpdate {
         match self {
             Outcome::Ended(response) => ConversationUpdate::TurnEnded(response),
@@ -311,6 +314,7 @@ impl Outcome {
     }
 }
 
+// formal: core — Preserve the exact terminal variant and original prompt ID and use the projected scoped tag with the supplied evidence. | acp_evidence::turn_scope
 pub(super) fn scoped_turn_outcome(
     outcome: Outcome,
     prompt_evidence: bool,
@@ -353,6 +357,7 @@ pub(super) fn turn_outcome(frame: impl std::borrow::Borrow<serde_json::Value>) -
     turn_outcome_with_policy(frame, false)
 }
 
+// formal: blocked — Interpret the original reply under the active JSON budget. | Serde prompt result, provider failure evidence and diagnostics | Apply provider failure normalization before decoding success. Unknown result shapes cannot produce a completed turn. | hosted::live::acp_turn::tests::malformed_result_does_not_report_success
 pub(super) fn turn_outcome_with_policy(
     frame: impl std::borrow::Borrow<serde_json::Value>,
     bounded_error_json: bool,

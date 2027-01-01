@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence_spec.rs
++++ b/src/hosted/acp_evidence_spec.rs
+@@ -83,3 +83,3 @@
+ pub open spec fn output_capability_rule(version: u32, stream: u128, result: bool) -> bool {
+-    result == (version == 1 && stream > 0)
++    result ==> (version == 1 && stream > 0)
+ }

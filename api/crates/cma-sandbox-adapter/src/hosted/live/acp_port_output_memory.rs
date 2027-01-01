@@ -23,8 +23,9 @@ pub(in crate::hosted::live) struct OutputCapability {
 }
 
 impl OutputCapability {
+    // formal: core — Admit the decoded version and original UUID through the proved capability rule. | acp_evidence::output_capability
     pub(in crate::hosted::live) fn validate(self) -> crate::Result<uuid::Uuid> {
-        if self.version != 1 || self.stream_id.is_nil() {
+        if !crate::acp_evidence::output_capability(self.version, self.stream_id.as_u128()) {
             return Err(AdapterError::Rejected(text(
                 "unsupported runtime output acknowledgement",
             )));
@@ -46,6 +47,7 @@ pub(in crate::hosted::live) struct HeldOutput {
 }
 
 impl HeldOutput {
+    // formal: blocked — Preserve ownership of the retained JSON frame. | Serde JSON parser and borrowed frame | Borrow the original decoded frame when present. Otherwise decode the same retained bytes and return absent on malformed JSON. | hosted::live::acp::output::memory::tests::retained_identity_does_not_classify_json_rpc_errors_as_session_frames
     pub(in crate::hosted::live) fn frame(&self) -> Option<std::borrow::Cow<'_, serde_json::Value>> {
         match &self.decoded {
             Some(frame) => Some(std::borrow::Cow::Borrowed(frame)),
@@ -119,6 +121,7 @@ impl HeldOutput {
     }
 }
 
+// formal: blocked — Map only recognized ACP update categories to fixed diagnostic labels. | Serde message kinds and redacted log fields | Collapse arbitrary values to the fixed other label. Keep permission independent of the subtype. | hosted::live::acp::output::memory::tests::retained_identity_refusals_log_only_scoped_diagnostics
 fn diagnostic_update_kind(method: &str, kind: &str) -> &'static str {
     match (method, kind) {
         ("session/request_permission", _) => "request_permission",
@@ -143,6 +146,7 @@ const PROCESS_BYTES: usize = 16 * 1024 * 1024;
 // allowance; this is requested storage accounting, not allocator/RSS telemetry.
 const NODE_BYTES: usize = size_of::<HeldOutput>() + 2 * size_of::<usize>() + 128;
 
+// formal: blocked — Enable one shared process quota only when requested. | OnceLock, Arc and Tokio semaphore | Return no owner when disabled. All enabled attachments share the same 16 MiB budget. | hosted::live::acp::output::memory::tests::disabled_policy_uses_no_reservation_and_arithmetic_overflow_refuses
 pub(super) fn process_budget(enabled: bool) -> Option<Arc<Semaphore>> {
     static BUDGET: OnceLock<Arc<Semaphore>> = OnceLock::new();
     enabled.then(|| {
@@ -152,6 +156,7 @@ pub(super) fn process_budget(enabled: bool) -> Option<Arc<Semaphore>> {
     })
 }
 
+// formal: blocked — Charge the full payload and queue node before ownership transfers. | Tokio permit and shared ingress budget | A disabled budget returns no reservation. Overflow or insufficient capacity gives the same refusal without reserving partial storage. | hosted::live::acp::output::memory::tests::empty_payloads_still_charge_queue_nodes_and_drain_to_baseline
 pub(super) fn reserve(
     budget: Option<&Arc<Semaphore>>,
     payload_bytes: usize,
@@ -166,6 +171,7 @@ pub(super) fn reserve(
         .ok_or_else(capacity)
 }
 
+// formal: no decision — Construct the fixed retained-output quota diagnostic.
 fn capacity() -> AdapterError {
     AdapterError::AtCapacity("retained raw output storage capacity exhausted".into())
 }
