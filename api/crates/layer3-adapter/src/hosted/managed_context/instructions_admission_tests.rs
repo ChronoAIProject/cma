@@ -7,7 +7,7 @@ use futures_util::FutureExt;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 pub(in crate::hosted) struct Source {
-    status: crate::ingress_budget::SharedOwned<super::super::receipt_admission::tests::Source>,
+    status: crate::ingress_budget::SharedOwned<crate::ingress_budget::source_erasure::HostedPayload<super::super::receipt_admission::tests::Source>>,
     response: ResponseFrame,
     fault: u8,
     foreign: Option<IngressOwnershipPolicy>,

@@ -9,7 +9,7 @@ use std::sync::{
 };
 
 pub(in crate::hosted) struct Source {
-    status: crate::ingress_budget::SharedOwned<status_fixture::Source>,
+    status: crate::ingress_budget::SharedOwned<crate::ingress_budget::source_erasure::HostedPayload<status_fixture::Source>>,
     pub(in crate::hosted) text: Mutex<String>,
     pub(in crate::hosted) reads: AtomicUsize,
     pub(in crate::hosted) writes: AtomicUsize,

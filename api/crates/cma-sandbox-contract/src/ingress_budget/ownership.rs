@@ -208,8 +208,9 @@ impl<T: ?Sized> SharedOwned<T> {
         Arc::ptr_eq(&self.value, &other.value)
     }
 
-    #[cfg(test)]
-    pub(crate) fn strong_count(&self) -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    // formal: no decision — Read the actual strong count for the original allocation fixture.
+    pub fn strong_count(&self) -> usize {
         Arc::strong_count(&self.value)
     }
 }
