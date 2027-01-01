@@ -533,3 +533,5 @@ mod outbox_settlement_client;
 mod outbox_shared_values_client;
 mod outbox_stored_fields_client;
 mod outbox_stored_identity_client;
+
+mod credential_material_client;
