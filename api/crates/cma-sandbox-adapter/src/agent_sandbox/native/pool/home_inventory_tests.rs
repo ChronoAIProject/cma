@@ -224,6 +224,13 @@ async fn claim_inventory_retries_a_deadline_or_invalid_later_page_atomically() {
             fixture.client.config.clone(),
         );
         tokio::time::pause();
+        let mut zero_list = pools.clone().with_zero_list_mode(true).claim_inventory_cursor();
+        assert!(matches!(
+            zero_list.advance().await,
+            Err(crate::AdapterError::Unavailable(detail))
+                if detail == "native SandboxClaim LIST is disabled under Warm Pool v2 zero-LIST mode"
+        ));
+        assert!(calls.lock().unwrap().is_empty());
         let mut cursor = pools.claim_inventory_cursor();
         assert!(cursor.advance().await.unwrap().is_none());
         assert!(cursor.advance().await.is_err());

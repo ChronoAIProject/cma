@@ -3,6 +3,12 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn list_requires_the_actual_nonzero_list_mode() {
+    let allowed = claim_inventory_list_allowed(false);
+    let refused = claim_inventory_list_allowed(true);
+    assert(allowed && !refused); // checks claim_inventory_list_allowed_rule with native_claim_inventory::list_requires_the_actual_nonzero_list_mode in native_claim_inventory::claim_cursor_retries_bad_later_page_without_advancing
+}
+
 pub fn checks_deployment_before_claim_parsing() {
     let owned = claim_inventory_label(Some("current"), "current");
     let foreign = claim_inventory_label(Some("other"), "current");

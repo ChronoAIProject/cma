@@ -15,6 +15,10 @@ pub open spec fn cleanup_absence_version_rule(observed: Option<&str>, result: &s
     }
 }
 
+pub open spec fn member_pod_absence_proved_rule(version: Option<&str>, result: bool) -> bool {
+    result <==> version.is_some()
+}
+
 pub open spec fn cleanup_successor_rule(
     observed: Option<&str>, predecessor: &str, owned: bool, result: SuccessorPod,
 ) -> bool {

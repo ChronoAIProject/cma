@@ -19,6 +19,11 @@ pub fn cleanup_absence_version(observed: Option<&str>) -> &str {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures member_pod_absence_proved_rule(version, result)))]
+pub fn member_pod_absence_proved(version: Option<&str>) -> bool {
+    version.is_some()
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum SuccessorPod {
     Original,

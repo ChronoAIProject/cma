@@ -1,4 +1,5 @@
 use cma_sandbox_adapter::{
+    cleanup_inventory_policy::member_pod_absence_proved,
     native_cleanup_inventory::{
         cleanup_member, cleanup_members, complete, member_successor_pod, pod_absence_version,
         prove_retirement_volumes_absent, CleanupInventoryError, RetainedClaim, RetainedHome,
@@ -119,12 +120,11 @@ async fn cleanup_checks_captured_pod_before_absence() {
         Some("7".to_owned()),
         Some("absent-get".to_owned()),
     ] {
-        assert_eq!(
-            pod_absence_version(&api, "fixture", "member", "member-uid", Some("old"))
-                .await
-                .ok(),
-            Some(expected)
-        );
+        let actual = pod_absence_version(&api, "fixture", "member", "member-uid", Some("old"))
+            .await
+            .unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(member_pod_absence_proved(actual.as_deref()), expected.is_some());
     }
     assert!(matches!(
         pod_absence_version(&api, "fixture", "member", "member-uid", Some("old")).await,

@@ -23,6 +23,13 @@ pub fn absence_carries_only_the_usable_resource_version() {
     assert(observed@ == "42"@ && zero@ == "absent-get"@ && absent@ == "absent-get"@ && blank@ == "absent-get"@); // checks cleanup_absence_version_rule with native_cleanup_inventory::absence_carries_only_the_usable_resource_version in native_cleanup_inventory::cleanup_checks_captured_pod_before_absence
 }
 
+pub fn member_absence_requires_a_returned_version() {
+    let named = member_pod_absence_proved(Some("42"));
+    let absent = member_pod_absence_proved(Some("absent-get"));
+    let pending = member_pod_absence_proved(None);
+    assert(named && absent && !pending); // checks member_pod_absence_proved_rule with native_cleanup_inventory::member_absence_requires_a_returned_version in native_cleanup_inventory::cleanup_checks_captured_pod_before_absence
+}
+
 pub fn successor_refuses_the_original_even_when_owned() {
     let original = cleanup_successor(Some("before"), "before", true);
     let foreign = cleanup_successor(Some("after"), "before", false);

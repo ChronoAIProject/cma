@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_inventory_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_inventory_policy_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn member_pod_absence_proved_rule(version: Option<&str>, result: bool) -> bool {
+-    result <==> version.is_some()
++    result <==> version.is_none()
+ }
