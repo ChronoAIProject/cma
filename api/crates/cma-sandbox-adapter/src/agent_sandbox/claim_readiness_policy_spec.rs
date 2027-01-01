@@ -25,10 +25,14 @@ pub open spec fn claim_readiness_unschedulable_rule(deleting: bool, reason: Opti
     result <==> !deleting && reason.is_some() && reason.unwrap()@ == "Unschedulable"@
 }
 
-pub open spec fn claim_readiness_terminal_rule(reason: &str, result: Option<&'static str>) -> bool {
+pub open spec fn claim_terminal_waiting_outcome(reason: &str, result: Option<&str>) -> bool {
     let known = reason@ == "CrashLoopBackOff"@ || reason@ == "ImagePullBackOff"@
         || reason@ == "ErrImagePull"@ || reason@ == "CreateContainerConfigError"@ || reason@ == "InvalidImageName"@;
     (result.is_some() <==> known) && (result.is_some() ==> result.unwrap()@ == reason@)
+}
+
+pub open spec fn claim_readiness_terminal_rule(reason: &str, result: Option<&'static str>) -> bool {
+    claim_terminal_waiting_outcome(reason, result)
 }
 
 pub open spec fn claim_readiness_inactive_rule(member_deleting: bool, pod_deleting: bool, phase: Option<&str>, terminated: bool, result: bool) -> bool {
@@ -86,7 +90,7 @@ pub open spec fn claim_recheck_decision_rule<T, E>(
 }
 
 pub open spec fn claim_live_terminal_reason_rule(deleting: bool, observed: &str, result: Option<&str>) -> bool {
-    if deleting { result.is_none() } else { claim_readiness_terminal_rule(observed, result) }
+    if deleting { result.is_none() } else { claim_terminal_waiting_outcome(observed, result) }
 }
 
 pub open spec fn claim_recheck_inactive_rule(inactive: bool, remaining: Option<u128>, result: bool) -> bool {
