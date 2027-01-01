@@ -3,7 +3,7 @@ use super::{
     catalog::InventorySet as Set,
     ownership_rules::{
         live_owner_read, owner_protection, root_protection, row_protection, sidecar_owner_read,
-        RootProtection, RowProtection,
+        ProtectionSeed, RootProtection, RowProtection,
     },
     Error, Target,
 };
@@ -69,7 +69,8 @@ impl Context {
     pub fn protects(&self, row: &Document) -> bool {
         let organization = super::identity_activity::sandbox_target(row)
             .is_some_and(|id| self.organization_sandboxes.contains(id));
-        match row_protection(organization, None) {
+        let seed = ProtectionSeed::OrganizationTarget(organization);
+        match row_protection(seed, None) {
             RowProtection::Protect => true,
             RowProtection::ReadLineage => {
                 let lineage: Vec<_> = super::selectors::PROTECTION_PATHS
@@ -77,10 +78,7 @@ impl Context {
                     .flat_map(|path| super::selectors::strings(row, path))
                     .map(|id| self.protected.contains(id))
                     .collect();
-                matches!(
-                    row_protection(organization, Some(&lineage)),
-                    RowProtection::Protect
-                )
+                matches!(row_protection(seed, Some(&lineage)), RowProtection::Protect)
             }
             RowProtection::Unprotected => false,
         }

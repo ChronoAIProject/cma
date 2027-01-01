@@ -1,8 +1,9 @@
 //! Classify durable inventory in bounded pages before charging personal capacity.
 use super::{Context, Error, Set, MAX_IDS, PAGE};
 use crate::store::account_erasure::ownership_rules::{
-    live_owner_read, owner_protection, sidecar_owner_read, LiveOwnerRead, SidecarCandidate,
-    SidecarIds,
+    candidate_lineage_read, live_owner_read, owner_protection, remember_carrier, row_protection,
+    sidecar_owner_read, CandidateLineageRead, CarrierCustody, LiveOwnerRead, ProtectionSeed,
+    RowProtection, SidecarCandidate, SidecarIds,
 };
 use crate::store::durability::majority_collection;
 use futures_util::TryStreamExt;
@@ -17,7 +18,7 @@ const MAX_SNAPSHOT_BYTES: usize = 1024 * 1024;
 
 #[derive(Default)]
 struct Candidate {
-    foreign: bool,
+    custody: CarrierCustody,
     roots: BTreeSet<String>,
     lineage: BTreeSet<(Set, String)>,
 }
@@ -72,7 +73,7 @@ pub(super) async fn merge(
     Ok(changed)
 }
 
-// formal: open — Live and sidecar reads use checked plans. Prove the retained owner and root join.
+// formal: open — Live and sidecar plans, carrier steps and candidate verdicts are checked. Prove the complete ordered observations and the root policy join before admitting the caller.
 async fn classify(
     db: &Database,
     context: &mut Context,
@@ -86,7 +87,8 @@ async fn classify(
         .iter()
         .map(|id| ((*id).to_owned(), Candidate::default()))
         .collect();
-    if set == Set::Sandboxes {
+    let lineage = candidate_lineage_read(set);
+    if lineage.seed_sandbox_root {
         for (id, candidate) in &mut candidates {
             candidate.roots.insert(id.clone());
         }
@@ -104,13 +106,8 @@ async fn classify(
         present.insert(id.to_owned());
         if let Some(candidate) = candidates.get_mut(id) {
             let owners = live_owners(&row, &read);
-            observe(
-                candidate,
-                &row,
-                &owners,
-                read.require_owner,
-                &context.subject,
-            );
+            let foreign = owner_protection(&context.subject, &owners, read.require_owner);
+            observe(candidate, &row, &lineage, foreign, None);
         }
     }
     let observed: Vec<_> = ids
@@ -130,29 +127,29 @@ async fn classify(
             for id in sidecar_keys(&row, &read.ids) {
                 if let Some(candidate) = candidates.get_mut(id) {
                     let owners = strings(&row, read.owner_path);
-                    observe(candidate, &row, &owners, false, &context.subject);
-                    candidate.foreign |= super::value(&row, "record.owner.kind")
-                        .and_then(|value| value.as_str())
-                        == Some("organization");
+                    let foreign = owner_protection(&context.subject, &owners, false);
+                    let kind =
+                        super::value(&row, "record.owner.kind").and_then(|value| value.as_str());
+                    observe(candidate, &row, &lineage, foreign, kind);
                 }
             }
         }
     }
     protect_roots(db, context, &candidates).await?;
+    protect_candidates(context, set, candidates);
+    Ok(())
+}
+
+// formal: core — Apply each checked candidate verdict in map order, including protection added by earlier candidates. | BTreeMap and BTreeSet | Use the original ordered identities and their retained lineage. | store::account_erasure::ownership_rules::row_protection
+fn protect_candidates(context: &mut Context, set: Set, candidates: BTreeMap<String, Candidate>) {
     for (id, candidate) in candidates {
-        if candidate.foreign
-            || candidate
-                .roots
-                .iter()
-                .any(|id| context.protected.contains(id))
-        {
+        if protects_candidate(&candidate, &context.protected) {
             context.protect(set, &id);
             for (kind, id) in candidate.lineage {
                 context.protect(kind, &id);
             }
         }
     }
-    Ok(())
 }
 
 fn strings<'a>(row: &'a Document, path: &str) -> Vec<&'a str> {
@@ -258,36 +255,81 @@ fn sidecar_queries_keep_missing_agents_and_both_binding_id_columns() {
     );
 }
 
-// formal: open — The checked owner result is retained. Prove the accumulated carrier, lineage and Sandbox root selection.
+// formal: core — Retain the checked carrier hold and forward every identity through the checked lineage paths. | BTreeSet | Insert the observed identities into their existing sets. | store::account_erasure::ownership_rules::remember_carrier
 fn observe(
     candidate: &mut Candidate,
     row: &Document,
-    owners: &[&str],
-    require_owner: bool,
-    subject: &str,
+    read: &CandidateLineageRead,
+    foreign: bool,
+    sidecar_kind: Option<&str>,
 ) {
-    candidate.foreign |= owner_protection(subject, owners, require_owner);
-    for (set, path) in [
-        (Set::Sandboxes, "sandbox_id"),
-        (Set::Sandboxes, "record.sandbox_id"),
-        (Set::Sandboxes, "record.resolution.sandbox.id"),
-        (Set::Sandboxes, "record.previous.sandbox_id"),
-        (Set::Workspaces, "workspace_id"),
-        (Set::Workspaces, "record.workspace_id"),
-        (Set::Worktrees, "worktree_id"),
-        (Set::Worktrees, "record.worktree_id"),
-        (Set::Agents, "agent_id"),
-        (Set::Agents, "record.agent_id"),
-    ] {
+    candidate.custody = remember_carrier(candidate.custody, foreign, sidecar_kind);
+    for path in read.sandbox_paths {
+        for id in strings(row, path) {
+            candidate.lineage.insert((Set::Sandboxes, id.to_owned()));
+            candidate.roots.insert(id.to_owned());
+        }
+    }
+    for (set, path) in read.related_paths {
         for id in strings(row, path) {
             candidate.lineage.insert((set, id.to_owned()));
-            if set == Set::Sandboxes {
-                candidate.roots.insert(id.to_owned());
-            }
         }
     }
 }
 
+// formal: core — Read each Sandbox membership only if the recorded carriers left the candidate undecided. | BTreeSet | Use the protected set at this candidate's turn in the ordered scan. | store::account_erasure::ownership_rules::row_protection
+fn protects_candidate(candidate: &Candidate, protected: &BTreeSet<String>) -> bool {
+    let seed = ProtectionSeed::RetainedCarrier(candidate.custody);
+    match row_protection(seed, None) {
+        RowProtection::Protect => true,
+        RowProtection::Unprotected => false,
+        RowProtection::ReadLineage => {
+            let roots: Vec<_> = candidate
+                .roots
+                .iter()
+                .map(|id| protected.contains(id))
+                .collect();
+            matches!(row_protection(seed, Some(&roots)), RowProtection::Protect)
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn earlier_candidate_protection_applies_to_later_sandbox_roots() {
+    let read = candidate_lineage_read(Set::Agents);
+    let mut first = Candidate::default();
+    let mut later = Candidate::default();
+    observe(
+        &mut first,
+        &doc! {"record": {"previous": {"sandbox_id": "retained-root"}}},
+        &read,
+        true,
+        None,
+    );
+    observe(&mut first, &doc! {}, &read, false, None);
+    observe(
+        &mut later,
+        &doc! {"sandbox_id": "retained-root", "record": {"worktree_id": "linked-worktree"}},
+        &read,
+        false,
+        None,
+    );
+    let mut context = Context::default();
+    let candidates = BTreeMap::from([("a".to_owned(), first), ("b".to_owned(), later)]);
+    protect_candidates(&mut context, Set::Agents, candidates);
+    assert_eq!(
+        context.protected,
+        BTreeSet::from([
+            "a".to_owned(),
+            "b".to_owned(),
+            "linked-worktree".to_owned(),
+            "retained-root".to_owned()
+        ]),
+    );
+}
+
+// formal: open — Prove the organization and multiple-owner observations on the two root collections.
 async fn protect_roots(
     db: &Database,
     context: &mut Context,

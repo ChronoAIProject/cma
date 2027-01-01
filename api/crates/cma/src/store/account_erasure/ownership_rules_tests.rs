@@ -1,7 +1,9 @@
 use super::inventory_set::InventorySet;
-use super::ownership_rules::{live_owner_read, sidecar_owner_read, SidecarCandidate, SidecarIds};
-use super::ownership_rules::{owner_protection, root_protection, row_protection};
-use super::ownership_rules::{RootProtection, RowProtection};
+use super::ownership_rules::{
+    candidate_lineage_read, live_owner_read, owner_protection, remember_carrier, root_protection,
+    row_protection, sidecar_owner_read, CarrierCustody, ProtectionSeed, RootProtection,
+    RowProtection, SidecarCandidate, SidecarIds,
+};
 
 #[test]
 fn live_inventory_classes_use_their_exact_owner_read() {
@@ -78,25 +80,37 @@ fn sidecar_read_retains_missing_agents_and_both_binding_paths() {
 
 #[test]
 fn an_organization_target_protects_without_a_lineage_read() {
-    assert!(matches!(row_protection(true, None), RowProtection::Protect));
     assert!(matches!(
-        row_protection(false, None),
+        row_protection(ProtectionSeed::OrganizationTarget(true), None),
+        RowProtection::Protect
+    ));
+    assert!(matches!(
+        row_protection(ProtectionSeed::OrganizationTarget(false), None),
         RowProtection::ReadLineage
     ));
     assert!(matches!(
-        row_protection(false, Some(&[false, false, true])),
+        row_protection(
+            ProtectionSeed::OrganizationTarget(false),
+            Some(&[false, false, true])
+        ),
         RowProtection::Protect
     ));
     assert!(matches!(
-        row_protection(false, Some(&[true, false])),
+        row_protection(
+            ProtectionSeed::OrganizationTarget(false),
+            Some(&[true, false])
+        ),
         RowProtection::Protect
     ));
     assert!(matches!(
-        row_protection(false, Some(&[false, false])),
+        row_protection(
+            ProtectionSeed::OrganizationTarget(false),
+            Some(&[false, false])
+        ),
         RowProtection::Unprotected
     ));
     assert!(matches!(
-        row_protection(false, Some(&[])),
+        row_protection(ProtectionSeed::OrganizationTarget(false), Some(&[])),
         RowProtection::Unprotected
     ));
 }
@@ -123,4 +137,62 @@ fn a_root_distinguishes_organization_foreign_and_missing_owner() {
         root_protection("member", None, None),
         RootProtection::Unprotected
     ));
+}
+
+#[test]
+fn carrier_custody_preserves_earlier_foreign_and_later_organization() {
+    for cases in [
+        [(true, None), (false, Some("person"))],
+        [(false, None), (false, Some("organization"))],
+        [(false, Some("organization")), (false, None)],
+    ] {
+        let mut custody = CarrierCustody::Clear;
+        for (foreign, kind) in cases {
+            custody = remember_carrier(custody, foreign, kind);
+        }
+        assert!(matches!(
+            row_protection(ProtectionSeed::RetainedCarrier(custody), None),
+            RowProtection::Protect,
+        ));
+    }
+    let clear = remember_carrier(CarrierCustody::Clear, false, Some("person"));
+    assert!(matches!(
+        row_protection(ProtectionSeed::RetainedCarrier(clear), Some(&[false, true])),
+        RowProtection::Protect,
+    ));
+    assert!(matches!(
+        row_protection(
+            ProtectionSeed::RetainedCarrier(clear),
+            Some(&[false, false])
+        ),
+        RowProtection::Unprotected,
+    ));
+}
+
+#[test]
+fn candidate_lineage_keeps_seed_and_every_sandbox_path() {
+    use InventorySet::*;
+    assert!(candidate_lineage_read(Sandboxes).seed_sandbox_root);
+    let read = candidate_lineage_read(Agents);
+    assert!(!read.seed_sandbox_root);
+    assert_eq!(
+        read.sandbox_paths,
+        [
+            "sandbox_id",
+            "record.sandbox_id",
+            "record.resolution.sandbox.id",
+            "record.previous.sandbox_id",
+        ]
+    );
+    assert_eq!(
+        read.related_paths,
+        [
+            (Workspaces, "workspace_id"),
+            (Workspaces, "record.workspace_id"),
+            (Worktrees, "worktree_id"),
+            (Worktrees, "record.worktree_id"),
+            (Agents, "agent_id"),
+            (Agents, "record.agent_id"),
+        ]
+    );
 }

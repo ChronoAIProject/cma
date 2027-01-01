@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -180,3 +180,3 @@
+             "record.resolution.sandbox.id",
+-            "record.previous.sandbox_id",
++            "record.sandbox_id",
+         ],

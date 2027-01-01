@@ -1,6 +1,6 @@
 --- a/src/store/account_erasure/ownership_rules_spec.rs
 +++ b/src/store/account_erasure/ownership_rules_spec.rs
-@@ -15,3 +15,3 @@
+@@ -110,3 +110,3 @@
              Some(observations) => if protected_lineage(observations@) {
 -                plan is Protect
 +                plan is Protect || plan is Unprotected

@@ -1,6 +1,6 @@
 --- a/src/store/account_erasure/ownership_rules.rs
 +++ b/src/store/account_erasure/ownership_rules.rs
-@@ -39,3 +39,3 @@
+@@ -236,3 +236,3 @@
              }
 -            return RowProtection::Protect;
 +            return if index == 0 { RowProtection::Protect } else { RowProtection::Unprotected };

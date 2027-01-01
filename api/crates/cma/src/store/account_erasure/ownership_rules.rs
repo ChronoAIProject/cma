@@ -136,18 +136,85 @@ pub fn sidecar_owner_read<'a>(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Default)]
+pub enum CarrierCustody {
+    #[default]
+    Clear,
+    Protected,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(next =>
+    ensures erasure_carrier_custody_rule(previous, foreign_owner, sidecar_kind, next),
+))]
+pub fn remember_carrier(
+    previous: CarrierCustody,
+    foreign_owner: bool,
+    sidecar_kind: Option<&str>,
+) -> CarrierCustody {
+    if matches!(previous, CarrierCustody::Protected)
+        || foreign_owner
+        || matches!(sidecar_kind, Some(kind) if kind == "organization")
+    {
+        CarrierCustody::Protected
+    } else {
+        CarrierCustody::Clear
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CandidateLineageRead {
+    pub seed_sandbox_root: bool,
+    pub sandbox_paths: [&'static str; 4],
+    pub related_paths: [(InventorySet, &'static str); 6],
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(read =>
+    ensures erasure_candidate_lineage_read_rule(set, read),
+))]
+pub fn candidate_lineage_read(set: InventorySet) -> CandidateLineageRead {
+    CandidateLineageRead {
+        seed_sandbox_root: matches!(set, InventorySet::Sandboxes),
+        sandbox_paths: [
+            "sandbox_id",
+            "record.sandbox_id",
+            "record.resolution.sandbox.id",
+            "record.previous.sandbox_id",
+        ],
+        related_paths: [
+            (InventorySet::Workspaces, "workspace_id"),
+            (InventorySet::Workspaces, "record.workspace_id"),
+            (InventorySet::Worktrees, "worktree_id"),
+            (InventorySet::Worktrees, "record.worktree_id"),
+            (InventorySet::Agents, "agent_id"),
+            (InventorySet::Agents, "record.agent_id"),
+        ],
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ProtectionSeed {
+    OrganizationTarget(bool),
+    RetainedCarrier(CarrierCustody),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum RowProtection {
     Protect,
     ReadLineage,
     Unprotected,
 }
 
-/// An organization target protects the row before any lineage is read.
+/// Already-established custody protects the row before any lineage is read.
 #[cfg_attr(verus_keep_ghost, verus_spec(plan =>
-    ensures erasure_row_protection_rule(organization_target, lineage, plan),
+    ensures erasure_row_protection_rule(seed, lineage, plan),
 ))]
-pub fn row_protection(organization_target: bool, lineage: Option<&[bool]>) -> RowProtection {
-    if organization_target {
+pub fn row_protection(seed: ProtectionSeed, lineage: Option<&[bool]>) -> RowProtection {
+    let already_protected = match seed {
+        ProtectionSeed::OrganizationTarget(organization) => organization,
+        ProtectionSeed::RetainedCarrier(custody) => matches!(custody, CarrierCustody::Protected),
+    };
+    if already_protected {
         return RowProtection::Protect;
     }
     let Some(observations) = lineage else {
@@ -155,7 +222,7 @@ pub fn row_protection(organization_target: bool, lineage: Option<&[bool]>) -> Ro
     };
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant index <= observations.len(), !organization_target, lineage == Some(observations),
+        invariant index <= observations.len(), !seed_protects(seed), lineage == Some(observations),
             forall |i: int| 0 <= i < index ==> !#[trigger] observations@[i],
         decreases observations.len() - index,
     ))]

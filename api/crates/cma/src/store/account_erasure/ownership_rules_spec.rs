@@ -65,10 +65,44 @@ pub open spec fn erasure_sidecar_owner_read_rule<'a>(
     }
 }
 
-pub open spec fn erasure_row_protection_rule(
-    organization_target: bool, lineage: Option<&[bool]>, plan: RowProtection,
+pub open spec fn carrier_is_organization(sidecar_kind: Option<&str>) -> bool {
+    sidecar_kind matches Some(kind) && kind@ == "organization"@
+}
+
+pub open spec fn erasure_carrier_custody_rule(
+    previous: CarrierCustody, foreign_owner: bool, sidecar_kind: Option<&str>, current: CarrierCustody,
 ) -> bool {
-    if organization_target {
+    (current is Protected) == ((previous is Protected) || foreign_owner || carrier_is_organization(sidecar_kind))
+}
+
+pub open spec fn erasure_candidate_lineage_read_rule(
+    set: InventorySet, read: CandidateLineageRead,
+) -> bool {
+    &&& read.seed_sandbox_root == (set is Sandboxes)
+    &&& read.sandbox_paths@ =~= seq![
+        "sandbox_id", "record.sandbox_id", "record.resolution.sandbox.id", "record.previous.sandbox_id",
+    ]
+    &&& read.related_paths@ =~= seq![
+        (InventorySet::Workspaces, "workspace_id"),
+        (InventorySet::Workspaces, "record.workspace_id"),
+        (InventorySet::Worktrees, "worktree_id"),
+        (InventorySet::Worktrees, "record.worktree_id"),
+        (InventorySet::Agents, "agent_id"),
+        (InventorySet::Agents, "record.agent_id"),
+    ]
+}
+
+pub open spec fn seed_protects(seed: ProtectionSeed) -> bool {
+    match seed {
+        ProtectionSeed::OrganizationTarget(organization) => organization,
+        ProtectionSeed::RetainedCarrier(custody) => custody is Protected,
+    }
+}
+
+pub open spec fn erasure_row_protection_rule(
+    seed: ProtectionSeed, lineage: Option<&[bool]>, plan: RowProtection,
+) -> bool {
+    if seed_protects(seed) {
         plan is Protect
     } else {
         match lineage {
