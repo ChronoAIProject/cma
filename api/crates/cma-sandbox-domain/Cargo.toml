@@ -955,11 +955,6 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Decide which numbered operation a Sandbox state still holds."
-items = ["sandbox_operation", "sandbox_operation::operation_owns_work"]
-
-[[package.metadata.cma.does]]
-check = "exports"
 text = "Name an immutable profile by its ID and revision."
 items = [
     "profiles",
