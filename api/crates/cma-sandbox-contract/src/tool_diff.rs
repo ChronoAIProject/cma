@@ -4,6 +4,8 @@ use similar::{ChangeTag, TextDiff};
 use std::fmt::Write as _;
 
 #[cfg(verus_keep_ghost)]
+use vstd::math::{max, min};
+#[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("tool_diff_spec.rs");
