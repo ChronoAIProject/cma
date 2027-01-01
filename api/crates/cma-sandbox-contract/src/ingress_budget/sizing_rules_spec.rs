@@ -17,19 +17,19 @@ pub open spec fn ingress_process_floor_rule(total: usize, control: usize, transf
     }
 }
 
-pub open spec fn allocation_size_prefix(allocations: Seq<usize>, end: nat) -> nat
-    decreases end
+pub open spec fn allocation_size_suffix(allocations: Seq<usize>, start: nat) -> nat
+    decreases allocations.len() - start
 {
-    if end == 0 || end > allocations.len() {
+    if start >= allocations.len() {
         0
     } else {
-        allocation_size_prefix(allocations, (end - 1) as nat)
-            + allocations[(end - 1) as int] as nat
+        allocations[start as int] as nat
+            + allocation_size_suffix(allocations, (start + 1) as nat)
     }
 }
 
 pub open spec fn ingress_allocation_total_rule(allocations: Seq<usize>, result: Option<usize>) -> bool {
-    let total = allocation_size_prefix(allocations, allocations.len());
+    let total = allocation_size_suffix(allocations, 0);
     if total <= u32::MAX as usize && total <= usize::MAX {
         result matches Some(bytes) && bytes as nat == total
     } else {

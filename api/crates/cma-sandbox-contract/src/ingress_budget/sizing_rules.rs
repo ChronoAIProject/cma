@@ -37,19 +37,18 @@ pub fn allocation_total(allocations: &[usize]) -> Option<usize> {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             index <= allocations.len(),
-            total as nat == allocation_size_prefix(allocations@, index as nat),
+            total as nat + allocation_size_suffix(allocations@, index as nat)
+                == allocation_size_suffix(allocations@, 0),
         decreases allocations.len() - index
     ))]
     while index < allocations.len() {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(allocation_size_suffix(allocations@, index as nat)
+                == allocations@[index as int] as nat
+                    + allocation_size_suffix(allocations@, (index + 1) as nat));
+        }
         let Some(next) = total.checked_add(allocations[index]) else {
-            #[cfg(verus_keep_ghost)]
-            ::vstd::prelude::proof! {
-                assert(allocation_size_prefix(allocations@, (index + 1) as nat)
-                    == total as nat + allocations@[index as int] as nat);
-                allocation_prefix_monotonic(
-                    allocations@, (index + 1) as nat, allocations@.len(),
-                );
-            }
             return None;
         };
         total = next;
@@ -59,19 +58,6 @@ pub fn allocation_total(allocations: &[usize]) -> Option<usize> {
         Some(total)
     } else {
         None
-    }
-}
-
-#[cfg(verus_keep_ghost)]
-::vstd::prelude::proof_decl! {
-    pub proof fn allocation_prefix_monotonic(allocations: Seq<usize>, lower: nat, upper: nat)
-        requires lower <= upper <= allocations.len(),
-        ensures allocation_size_prefix(allocations, lower) <= allocation_size_prefix(allocations, upper),
-        decreases upper - lower
-    {
-        if lower < upper {
-            allocation_prefix_monotonic(allocations, lower, (upper - 1) as nat);
-        }
     }
 }
 
