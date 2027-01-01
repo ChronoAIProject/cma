@@ -386,6 +386,7 @@ items = [
     "outbox_pass::OutboxPassPort::shard",
     "outbox_pass::OutboxPassPort::activate_refills",
     "outbox_pass::OutboxPassPort::refill_deferred",
+    "outbox_pass::OutboxPassPort::settle_expired_credentials",
     "outbox_pass::OutboxPassPort::due_candidates",
     "outbox_pass::OutboxPassPort::attempt",
     "outbox_pass::OutboxPassPort::settled",

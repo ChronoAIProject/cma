@@ -2,14 +2,14 @@
 
 #[path = "../store/outbox_debts/review_mongo_tests.rs"]
 mod review;
+use crate::store::outbox_debts::SettlementGateExt as _;
+use crate::store::outbox_debts::DebtOriginExt as _;
 use std::time::Duration;
 
 use crate::store::outbox_debts::*;
-use cma_am_mongo_primitives::transactions::{
-    commit_with, CommitFailure, CommitOperation, CommitResolution,
-};
-use cma_core_store::guarded::{
-    preempt_with_fence, transition_with_fence, PreemptionOutcome, TransitionOutcome,
+use cma_am_mongo_primitives::{
+    guarded::{preempt_with_fence, transition_with_fence, PreemptionOutcome, TransitionOutcome},
+    transactions::{commit_with, CommitFailure, CommitOperation, CommitResolution},
 };
 use cma_service_migrations::{atomic_lifecycle, operator_role, Release};
 use layer2_core::{
@@ -553,9 +553,7 @@ async fn guard_activation() {
     let origin = origin("sandbox-a", 7);
     let guard = fixture.guard(&origin, true).await;
     let mut session = fixture.tx().await;
-    let success = Op1SuccessAuthority {
-        prepared: prepared(),
-    };
+    let success = Op1SuccessAuthority::for_test(prepared());
     let rollback = Op1RollbackAuthority;
     assert!(matches!(
         fixture
@@ -865,9 +863,7 @@ async fn d1_outbox_successful_guard_requires_verified_retirement_successor() {
             doc! {"status": "active"},
         )
         .await;
-    let success = Op1SuccessAuthority {
-        prepared: prepared(),
-    };
+    let success = Op1SuccessAuthority::for_test(prepared());
     fixture
         .store
         .settle_guard(&mut session, &guard, &success)

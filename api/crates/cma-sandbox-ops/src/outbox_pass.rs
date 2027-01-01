@@ -32,6 +32,13 @@ pub trait OutboxPassPort: Sync {
 
     fn refill_deferred(&self, error: &Self::Error);
 
+    async fn settle_expired_credentials(
+        &self,
+        scope: &WorkScope<'_>,
+        current: &CurrentBucket<'_>,
+        limit: u16,
+    );
+
     async fn due_candidates(
         &self,
         buckets: &[u16],
@@ -74,6 +81,10 @@ pub async fn run_pass<P: OutboxPassPort>(
         {
             port.refill_deferred(&error);
         }
+    }
+    if run_late_mint {
+        port.settle_expired_credentials(&scope, &bucket_is_current, CLAIM_LIMIT)
+            .await;
     }
     let rows = port
         .due_candidates(scope.buckets, port.now_ms(), CLAIM_LIMIT)

@@ -10,6 +10,18 @@ impl OutboxWorker {
     }
 }
 
+struct FixtureDispatch<'a> {
+    deps: &'a OutboxDependencies,
+    row: &'a DebtCandidate,
+    current: &'a (dyn Fn() -> bool + Send + Sync),
+}
+
+impl AttemptEffect<OutboxDebtStore> for FixtureDispatch<'_> {
+    async fn execute(self, claim: &mut ClaimToken) -> Result<DispatchOutcome, Failure> {
+        dispatch(self.deps, self.row, claim, self.current).await
+    }
+}
+
 impl OutboxDependencies {
     /// Claim and attempt one already discovered candidate exactly as the
     /// worker does after discovery.
@@ -18,12 +30,16 @@ impl OutboxDependencies {
         row: &DebtCandidate,
     ) -> Result<Option<Duration>, WriterError> {
         let current = || true;
-        attempt_with_outcome(
+        run_attempt(
             &self.store,
             row,
             "fixture-member",
             &current,
-            async |claim| dispatch(self, row, claim, &current).await,
+            FixtureDispatch {
+                deps: self,
+                row,
+                current: &current,
+            },
             now_ms,
         )
         .await
@@ -50,6 +66,35 @@ fn d4_outbox_backoffs_and_caps_at_60_seconds() {
             }
         );
     }
+}
+
+#[test]
+fn outbox_clock_limits_and_settlement_accounting() {
+    assert_eq!(
+        add_duration(i64::MAX - 10, Duration::from_millis(20)),
+        i64::MAX
+    );
+    assert_eq!(add_duration(-10, Duration::MAX), i64::MAX - 10);
+    assert_eq!(remaining(-1, 1), Duration::ZERO);
+    assert_eq!(
+        remaining(i64::MAX, i64::MIN),
+        Duration::from_millis(i64::MAX as u64)
+    );
+    assert_eq!(settled_elapsed(WriteDisposition::Superseded, 4, 10), None);
+    assert_eq!(
+        settled_elapsed(WriteDisposition::Applied(OutboxStatus::Pending), 4, 10),
+        None
+    );
+    assert_eq!(
+        settled_elapsed(WriteDisposition::Applied(OutboxStatus::Settled), 4, 10),
+        Some(Duration::from_millis(6))
+    );
+    assert_eq!(
+        settled_elapsed(WriteDisposition::Applied(OutboxStatus::Settled), 10, 4),
+        Some(Duration::ZERO)
+    );
+    assert_eq!(poll_period(true), Duration::from_secs(10));
+    assert_eq!(poll_period(false), Duration::from_secs(1));
 }
 
 mod mongo_tests {
@@ -187,7 +232,7 @@ mod mongo_tests {
                     &row,
                     "fixture-member",
                     &|| true,
-                    async |_| {
+                    |_| async {
                         maximum
                             .fetch_max(active.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
                         claimed.fetch_add(1, Ordering::SeqCst);
@@ -230,7 +275,7 @@ mod mongo_tests {
             &rows[0],
             "fixture-member",
             &|| true,
-            async |_| Err(Failure::Permanent(AttemptError::AuthorityMismatch)),
+            |_| async { Err(Failure::Permanent(AttemptError::AuthorityMismatch)) },
             now_ms,
         )
         .await
@@ -247,7 +292,7 @@ mod mongo_tests {
             &page[0],
             "fixture-member",
             &|| true,
-            async |_| {
+            |_| async {
                 Ok(AttemptResult::Settled {
                     evidence_id: "fixture-ack".into(),
                 })
@@ -337,12 +382,12 @@ mod mongo_tests {
                             && current.my_assigned_buckets().contains(&successor.shard_id)
                     })
             },
-            async |claim| {
+            |claim: &ClaimToken| {
                 assert!(claim.revision > old.revision);
                 assert_eq!(claim.member, "successor-member");
-                Ok(AttemptResult::Settled {
+                std::future::ready(Ok(AttemptResult::Settled {
                     evidence_id: "fixture-successor".into(),
-                })
+                }))
             },
             now_ms,
         )
@@ -527,7 +572,7 @@ mod mongo_tests {
                 &row1,
                 "fixture-member",
                 &|| true,
-                async |_| {
+                |_| async {
                     deliver_with_schedule(
                         Some(&effects),
                         &store1,
@@ -537,7 +582,7 @@ mod mongo_tests {
                         test_schedule,
                     )
                     .await
-                    .map_err(Failure::from)
+                    .map_err(credential_effect_failure)
                 },
                 now_ms,
             )
@@ -628,7 +673,7 @@ mod mongo_tests {
                 &row2,
                 "fixture-restarted-member",
                 &|| true,
-                async |_| {
+                |_| async {
                     deliver_with_schedule(
                         Some(&effects_fail),
                         &store_fail,
@@ -638,7 +683,7 @@ mod mongo_tests {
                         test_schedule,
                     )
                     .await
-                    .map_err(Failure::from)
+                    .map_err(credential_effect_failure)
                 },
                 now_ms,
             )
@@ -687,7 +732,7 @@ mod mongo_tests {
                 &row3,
                 "fixture-restarted-member",
                 &|| true,
-                async |_| {
+                |_| async {
                     deliver_with_schedule(
                         Some(&effects2),
                         &store2,
@@ -697,7 +742,7 @@ mod mongo_tests {
                         test_schedule,
                     )
                     .await
-                    .map_err(Failure::from)
+                    .map_err(credential_effect_failure)
                 },
                 now_ms,
             )
@@ -782,7 +827,7 @@ mod mongo_tests {
                 &legacy_row,
                 "fixture-member",
                 &|| true,
-                async |_| {
+                |_| async {
                     deliver_with_schedule(
                         Some(&effects3),
                         &store3,
@@ -792,7 +837,7 @@ mod mongo_tests {
                         test_schedule,
                     )
                     .await
-                    .map_err(Failure::from)
+                    .map_err(credential_effect_failure)
                 },
                 now_ms,
             )
@@ -849,7 +894,7 @@ mod mongo_tests {
                 &legacy_row2,
                 "fixture-restarted-member",
                 &|| true,
-                async |_| {
+                |_| async {
                     deliver_with_schedule(
                         Some(&effects4),
                         &store4,
@@ -859,7 +904,7 @@ mod mongo_tests {
                         test_schedule,
                     )
                     .await
-                    .map_err(Failure::from)
+                    .map_err(credential_effect_failure)
                 },
                 now_ms,
             )
@@ -937,7 +982,7 @@ mod mongo_tests {
                 &lost_row,
                 "fixture-departing-member",
                 &is_current,
-                async |_| {
+                |_| async {
                     deliver_with_schedule(
                         Some(&effects5),
                         &store5,
@@ -947,7 +992,7 @@ mod mongo_tests {
                         test_schedule,
                     )
                     .await
-                    .map_err(Failure::from)
+                    .map_err(credential_effect_failure)
                 },
                 now_ms,
             )
@@ -1118,7 +1163,7 @@ mod mongo_tests {
                 &row,
                 "fixture-worker-1",
                 &|| true,
-                async |_| {
+                |_| async {
                     deliver_with_schedule(
                         Some(&effects1),
                         &store1,
@@ -1128,7 +1173,7 @@ mod mongo_tests {
                         schedule,
                     )
                     .await
-                    .map_err(Failure::from)
+                    .map_err(credential_effect_failure)
                 },
                 now_ms,
             )
@@ -1177,7 +1222,7 @@ mod mongo_tests {
                 &row2,
                 "fixture-worker-1",
                 &|| true,
-                async |_| {
+                |_| async {
                     deliver_with_schedule(
                         Some(&effects2),
                         &store2,
@@ -1187,7 +1232,7 @@ mod mongo_tests {
                         schedule,
                     )
                     .await
-                    .map_err(Failure::from)
+                    .map_err(credential_effect_failure)
                 },
                 now_ms,
             )
@@ -1456,7 +1501,7 @@ mod mongo_tests {
                 &exp_row,
                 "fixture-patrol-survivor",
                 &|| true,
-                async |_| {
+                |_| async {
                     deliver_with_schedule(
                         Some(&effects_exp),
                         &store_exp,
@@ -1466,7 +1511,7 @@ mod mongo_tests {
                         short_schedule,
                     )
                     .await
-                    .map_err(Failure::from)
+                    .map_err(credential_effect_failure)
                 },
                 now_ms,
             )
