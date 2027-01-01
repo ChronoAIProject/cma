@@ -1,18 +1,26 @@
 use cma::store::account_erasure::ownership_rules::{
-    candidate_lineage_bucket, candidate_lineage_ids_prefix, history_page_roots,
-    history_page_roots_prefix, match_history_row, HistoryAttribution, HistoryPageRow,
+    candidate_lineage_ids_prefix, history_attribution_holds, history_attribution_len,
+    history_attribution_matches, history_page_roots, history_page_roots_prefix, match_history_row,
+    HistoryAttribution, HistoryPageRow,
 };
 use vstd::prelude::*;
 
 verus! {
 
 fn historical_page_keeps_query_and_attributed_roots_from_both_ends() {
-    let include = match_history_row(HistoryAttribution::CachedParents(&[true]));
-    let exclude = match_history_row(HistoryAttribution::CachedParents(&[false]));
+    let included: &[bool] = &[true];
+    let attributed = HistoryAttribution::CachedParents(included);
+    let unattributed = HistoryAttribution::CachedParents(&[]);
     proof! {
-        assert(include.matches_subject());
-        assert(!exclude.matches_subject());
+        assert(included@ =~= seq![true]);
+        assert(history_attribution_holds(attributed)) by {
+            assert(history_attribution_len(attributed) == 1);
+            assert(history_attribution_matches(attributed, 0));
+        }
+        assert(!history_attribution_holds(unattributed));
     }
+    let include = match_history_row(attributed);
+    let exclude = match_history_row(unattributed);
     let rows = vec![
         HistoryPageRow { roots: vec!["other", "shared"], attributions: vec![exclude, include] },
         HistoryPageRow { roots: vec!["organization", "shared"], attributions: vec![include, exclude] },
