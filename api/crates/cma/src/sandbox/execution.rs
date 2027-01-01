@@ -24,20 +24,9 @@ use renewal::wait_for_custody_loss;
 pub(crate) fn persisted_sandbox_status(
     kind: MajorOpKind,
 ) -> Result<OperationStatus, SandboxStoreError> {
-    Ok(match kind {
-        MajorOpKind::ClaimPreparedSandbox | MajorOpKind::ProvisionSandbox => {
-            OperationStatus::Provisioning
-        }
-        MajorOpKind::PauseSandbox => OperationStatus::Pausing,
-        MajorOpKind::ReviveSandbox => OperationStatus::Reviving,
-        MajorOpKind::UpdateSandboxImage => OperationStatus::Rotating,
-        MajorOpKind::RetireSandbox => OperationStatus::Retiring,
-        _ => {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "Sandbox worker received a child operation",
-            ));
-        }
-    })
+    cma_operation_runner::receiver::sandbox_worker_status(kind).ok_or(
+        SandboxStoreError::InvalidTransaction("Sandbox worker received a child operation"),
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

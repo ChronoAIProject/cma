@@ -218,7 +218,7 @@ impl OperationTakeoverPort for MongoOperationGrant {
         self.store.receiver_operation_observation(expected).await
     }
 
-    // formal: blocked — Use the requested operation kind to select its transitional status for the phase Store. The Store supplies the exact result of confirm_claim. | agent_manager::takeover::mongo::revive_observation_checks_phase_before_decoding_dispatch
+    // formal: blocked — Use Runner sandbox_worker_status for the requested kind and confirm the persisted operation in that phase Store. Keep the exact error from confirm_claim. | store::sandbox_transactions::atomic_create::receiver::tests::a_missing_held_row_requires_phase_confirmation_before_any_grant
     async fn confirm_missing_lease(
         &self,
         requested: &OperationContext,
