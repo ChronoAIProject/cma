@@ -3596,6 +3596,7 @@ items = [
     "observation_refresh_rules::ObservationRefreshMembership::Inspect",
     "observation_refresh_rules::observation_refresh_membership",
     "observation_refresh_rules::observation_refresh_member",
+    "observation_refresh_rules::observation_refresh_collect",
     "observation_refresh_rules::observation_refresh_publication",
     "observation_refresh_rules::ObservationRefreshPublication",
     "observation_refresh_rules::ObservationRefreshPublication::Keep",

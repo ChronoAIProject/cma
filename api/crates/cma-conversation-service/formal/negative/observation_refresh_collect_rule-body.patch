@@ -1,0 +1,6 @@
+--- a/src/observation_refresh_rules.rs
++++ b/src/observation_refresh_rules.rs
+@@ -317,2 +317,3 @@
+     }
++    selected.pop();
+     selected

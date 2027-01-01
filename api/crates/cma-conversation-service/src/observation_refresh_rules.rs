@@ -253,3 +253,67 @@ pub fn observation_refresh_member<Authorization>(
         Some((id, authorization))
     }
 }
+
+// Rule — Keep every selected refresh lane in traversal order, using each lane's exact observed answer.
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    requires
+        vstd::std_specs::iter::IteratorSpec::obeys_prophetic_iter_laws(&input),
+        observation_refresh_collect_answers(refresh_input_remaining(&input), select),
+    ensures observation_refresh_collect_rule(refresh_input_remaining(&input), select, out@),
+))]
+pub fn observation_refresh_collect<'a, Lane: 'a, Authority>(
+    input: impl ExactSizeIterator<Item = &'a Lane>,
+    select: impl Fn(&'a Lane) -> Option<Authority>,
+) -> Vec<Authority> {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! {
+        let ghost original = refresh_input_remaining(&input);
+    }
+    let mut lanes = input;
+    let mut remaining = lanes.len();
+    let mut selected = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            vstd::std_specs::iter::IteratorSpec::obeys_prophetic_iter_laws(&lanes),
+            original == refresh_input_remaining(&input),
+            remaining == refresh_input_remaining(&lanes).len(),
+            original.len() >= remaining,
+            refresh_input_remaining(&lanes) == original.skip(original.len() - remaining),
+            observation_refresh_collect_answers(original, select),
+            selected@ == observation_refresh_prefix(original, select, (original.len() - remaining) as nat),
+        decreases remaining,
+    ))]
+    while remaining > 0 {
+        let Some(lane) = lanes.next() else {
+            return selected;
+        };
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! {
+            let ghost position = (original.len() - remaining) as nat;
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(lane == original[position as int]);
+        }
+        let answer = select(lane);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(select.ensures((lane,), answer));
+            assert(select.ensures((lane,), observation_selected_lane(lane, select)));
+            assert(answer == observation_selected_lane(lane, select));
+        }
+        if let Some(authority) = answer {
+            selected.push(authority);
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(observation_refresh_prefix(original, select, position + 1)
+                == match answer {
+                    Some(authority) => observation_refresh_prefix(original, select, position).push(authority),
+                    None => observation_refresh_prefix(original, select, position),
+                });
+        }
+        remaining -= 1;
+    }
+    selected
+}

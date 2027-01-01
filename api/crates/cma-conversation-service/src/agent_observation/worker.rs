@@ -1,8 +1,9 @@
 use super::*;
 use crate::observation_batch_rules::{observation_batch, ObservationBatchFailure};
 use crate::observation_refresh_rules::{
-    observation_refresh, observation_refresh_cycle, observation_refresh_lane,
-    observation_refresh_member, observation_refresh_membership, observation_refresh_publication, observation_refresh_snapshot,
+    observation_refresh, observation_refresh_collect, observation_refresh_cycle,
+    observation_refresh_lane, observation_refresh_member, observation_refresh_membership,
+    observation_refresh_publication, observation_refresh_snapshot,
     ObservationRefresh, ObservationRefreshMembership, ObservationRefreshPublication,
     ObservationRefreshSnapshot, ObservationRefreshWake,
 };
@@ -209,29 +210,25 @@ async fn release(service: &AgentObservationService, cohort: Vec<Fence>) {
     }
 }
 
-// formal: core — Refresh each checked lane and issue notices only for captured subscribers with the exact retained lease, Store result and Agent. | observation_refresh_rules::observation_refresh_lane, observation_refresh_rules::observation_refresh_member, observation_batch_rules::observation_batch, observation_refresh_rules::observation_refresh, observation_refresh_rules::observation_refresh_snapshot, observation_refresh_rules::observation_refresh_membership, observation_release_rules::observation_snapshot_incarnation, observation_refresh_rules::observation_refresh_publication
+// formal: core — Refresh each checked lane and issue notices only for captured subscribers with the exact retained lease, Store result and Agent. | observation_refresh_rules::observation_refresh_collect, observation_refresh_rules::observation_refresh_lane, observation_refresh_rules::observation_refresh_member, observation_batch_rules::observation_batch, observation_refresh_rules::observation_refresh, observation_refresh_rules::observation_refresh_snapshot, observation_refresh_rules::observation_refresh_membership, observation_release_rules::observation_snapshot_incarnation, observation_refresh_rules::observation_refresh_publication
 async fn periodic(service: &AgentObservationService, hint: bool) {
     let hinted = if hint {
         std::mem::take(&mut *service.hinted.lock().unwrap())
     } else {
         Default::default()
     };
-    let authorities: Vec<_> = service
-        .registry
-        .lock()
-        .unwrap()
-        .lanes
-        .values()
-        .filter(|lane| {
+    let authorities = {
+        let registry = service.registry.lock().unwrap();
+        observation_refresh_collect(registry.lanes.values(), |lane| {
             observation_refresh_lane(
                 lane.subscribers.values(),
                 |subscriber| !subscriber.terminal,
                 hint,
                 || hinted.contains(lane.authority.token.agent_id.as_str()),
             )
+            .then(|| lane.authority.clone())
         })
-        .map(|lane| lane.authority.clone())
-        .collect();
+    };
     for cohort in authorities.chunks(MAX_OBSERVATION_COHORT) {
         let tokens: Vec<_> = cohort
             .iter()

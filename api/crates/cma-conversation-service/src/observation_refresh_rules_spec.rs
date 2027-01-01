@@ -137,4 +137,48 @@ pub open spec fn observation_refresh_member_rule<Authorization>(
     }
 }
 
+
+#[verifier::prophetic]
+pub open spec fn observation_selected_lane<'a, Lane: 'a, Authority, F: Fn(&'a Lane) -> Option<Authority>>(
+    lane: &'a Lane, select: F,
+) -> Option<Authority> {
+    choose |answer: Option<Authority>| select.ensures((lane,), answer)
+}
+
+#[verifier::prophetic]
+pub open spec fn observation_refresh_collect_answers<'a, Lane: 'a, Authority, F: Fn(&'a Lane) -> Option<Authority>>(
+    lanes: Seq<&'a Lane>, select: F,
+) -> bool {
+    &&& forall |i: int| 0 <= i < lanes.len() ==> #[trigger] select.requires((lanes[i],))
+    &&& forall |i: int| 0 <= i < lanes.len() ==>
+        select.ensures((lanes[i],), #[trigger] observation_selected_lane(lanes[i], select))
+    &&& forall |i: int, answer: Option<Authority>| 0 <= i < lanes.len() &&
+        #[trigger] select.ensures((lanes[i],), answer) ==>
+        answer == observation_selected_lane(lanes[i], select)
+}
+
+#[verifier::prophetic]
+pub open spec fn observation_refresh_prefix<'a, Lane: 'a, Authority, F: Fn(&'a Lane) -> Option<Authority>>(
+    lanes: Seq<&'a Lane>, select: F, n: nat,
+) -> Seq<Authority>
+    decreases n
+{
+    if n == 0 {
+        Seq::empty()
+    } else {
+        let before = observation_refresh_prefix(lanes, select, (n - 1) as nat);
+        match observation_selected_lane(lanes[n as int - 1], select) {
+            Some(authority) => before.push(authority),
+            None => before,
+        }
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn observation_refresh_collect_rule<'a, Lane: 'a, Authority, F: Fn(&'a Lane) -> Option<Authority>>(
+    lanes: Seq<&'a Lane>, select: F, out: Seq<Authority>,
+) -> bool {
+    out == observation_refresh_prefix(lanes, select, lanes.len())
+}
+
 }

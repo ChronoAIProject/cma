@@ -120,4 +120,57 @@ pub fn observation_refresh_member_keeps_the_exact_live_id_and_authorization() {
     assert((kept matches Some((id, authorization)) && id == 82 && *authorization == 65) && excluded == None); // checks observation_refresh_member_rule with observation_refresh_rules_client::observation_refresh_member_keeps_the_exact_live_id_and_authorization in observation_refresh_rules::observation_refresh_member_keeps_the_exact_live_id_and_authorization
 }
 
+
+pub fn refresh_collect_preserves_every_selected_lane_in_order() {
+    let lanes = [81u64, 7u64, 31u64];
+    let input = lanes.as_slice().iter();
+    let owed = |lane: &u64| -> (answer: Option<u64>)
+        ensures answer == if *lane == 7 { None } else { Some(*lane) }
+    {
+        if *lane == 7 { None } else { Some(*lane) }
+    };
+    proof {
+        assert(input.remaining() =~= seq![&lanes[0], &lanes[1], &lanes[2]]);
+        assert forall |i: int| 0 <= i < input.remaining().len() implies
+            owed.ensures((input.remaining()[i],), observation_selected_lane(input.remaining()[i], owed))
+        by {
+            let lane = input.remaining()[i];
+            assert(owed.ensures((lane,), if *lane == 7 { None } else { Some(*lane) }));
+        };
+        assert forall |i: int, answer: Option<u64>| 0 <= i < input.remaining().len()
+            && #[trigger] owed.ensures((input.remaining()[i],), answer) implies
+            answer == observation_selected_lane(input.remaining()[i], owed)
+        by {
+            let lane = input.remaining()[i];
+            assert(owed.ensures((lane,), observation_selected_lane(lane, owed)));
+        };
+        assert(observation_refresh_collect_answers(input.remaining(), owed));
+        assert(observation_selected_lane(&lanes[0], owed) == Some(81));
+        assert(observation_selected_lane(&lanes[1], owed) == None);
+        assert(observation_selected_lane(&lanes[2], owed) == Some(31));
+        let original = input.remaining();
+        assert(observation_refresh_prefix(original, owed, 0) =~= seq![]);
+        assert(observation_refresh_prefix(original, owed, 1) =~= seq![81u64]);
+        assert(observation_refresh_prefix(original, owed, 2) =~= seq![81u64]);
+        assert(observation_refresh_prefix(original, owed, 3) =~= seq![81u64, 31u64]);
+    }
+    let selected = observation_refresh_collect(input, owed);
+    assert(selected@ =~= seq![81u64, 31u64]); // checks observation_refresh_collect_rule with observation_refresh_rules_client::refresh_collect_preserves_every_selected_lane_in_order in observation_refresh_rules::refresh_collect_preserves_every_selected_lane_in_order
+}
+
+
+pub proof fn one_refresh_collect_answer<'a, Lane: 'a, Authority, F: Fn(&'a Lane) -> Option<Authority>>(
+    lanes: Seq<&'a Lane>, select: F, index: int, a: Option<Authority>, b: Option<Authority>,
+)
+    requires
+        observation_refresh_collect_answers(lanes, select),
+        0 <= index < lanes.len(),
+        select.ensures((lanes[index],), a),
+        select.ensures((lanes[index],), b),
+    ensures a == b,
+{
+    assert(a == observation_selected_lane(lanes[index], select));
+    assert(b == observation_selected_lane(lanes[index], select));
+}
+
 }

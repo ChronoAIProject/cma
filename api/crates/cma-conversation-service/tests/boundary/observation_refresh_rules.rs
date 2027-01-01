@@ -1,5 +1,5 @@
 use cma_conversation_service::observation_refresh_rules::{
-    observation_refresh, observation_refresh_cycle, observation_refresh_lane,
+    observation_refresh, observation_refresh_collect, observation_refresh_cycle, observation_refresh_lane,
     observation_refresh_member, observation_refresh_membership, observation_refresh_publication,
     observation_refresh_snapshot, observation_retained_lane, ObservationLaneAdmission,
     ObservationRefresh, ObservationRefreshMembership, ObservationRefreshPublication,
@@ -121,4 +121,17 @@ fn observation_refresh_member_keeps_the_exact_live_id_and_authorization() {
     assert_eq!(id, 82);
     assert!(std::ptr::eq(original, &authorization));
     assert!(observation_refresh_member(true, 91, &authorization).is_none());
+}
+
+#[test]
+fn refresh_collect_preserves_every_selected_lane_in_order() {
+    let lanes = [81u64, 7, 31, 3];
+    let visited = std::cell::RefCell::new(Vec::new());
+    let selected = observation_refresh_collect(lanes.iter(), |lane| {
+        visited.borrow_mut().push(*lane);
+        (*lane > 30).then_some(*lane)
+    });
+    assert_eq!(selected, [81, 31]);
+    assert_eq!(visited.into_inner(), lanes);
+    assert!(observation_refresh_collect(lanes.iter(), |_| None::<u64>).is_empty());
 }
