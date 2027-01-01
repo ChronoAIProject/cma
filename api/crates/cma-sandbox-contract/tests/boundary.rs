@@ -50,3 +50,6 @@ mod tool_diff;
 
 #[path = "boundary/workspace_prepare_observation.rs"]
 mod workspace_prepare_observation;
+
+#[path = "boundary/custody_rules.rs"]
+mod custody_rules;

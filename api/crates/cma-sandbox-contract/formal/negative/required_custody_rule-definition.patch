@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/custody_rules_spec.rs
++++ b/src/ingress_budget/custody_rules_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    result <==> (same_root && (required_match == None || required_match == Some(true)))
++    result ==> (same_root && (required_match == None || required_match == Some(true)))
+ }

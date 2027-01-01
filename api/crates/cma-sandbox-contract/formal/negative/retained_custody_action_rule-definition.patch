@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/custody_rules_spec.rs
++++ b/src/ingress_budget/custody_rules_spec.rs
+@@ -21,3 +21,3 @@
+         match slots {
+-            Attachments::TargetMissing => result == Retention::Copy,
++            Attachments::TargetMissing => true,
+             Attachments::SourceMissing => result == Retention::Keep,

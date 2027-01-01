@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/custody_rules.rs
++++ b/src/ingress_budget/custody_rules.rs
+@@ -28,3 +28,3 @@
+ pub fn required_custody(same_root: bool, required_match: Option<bool>) -> bool {
+-    same_root && required_match.unwrap_or(true)
++    same_root && required_match.unwrap_or(false)
+ }

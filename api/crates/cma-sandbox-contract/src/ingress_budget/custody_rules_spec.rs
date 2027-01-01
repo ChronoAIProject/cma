@@ -1,0 +1,31 @@
+verus! {
+
+pub open spec fn required_custody_rule(
+    same_root: bool, required_match: Option<bool>, result: bool,
+) -> bool {
+    result <==> (same_root && (required_match == None || required_match == Some(true)))
+}
+
+pub open spec fn exact_custody_domain_rule(
+    same_root: bool, exact_attachment: bool, result: bool,
+) -> bool {
+    result <==> (same_root && exact_attachment)
+}
+
+pub open spec fn retained_custody_action_rule(
+    same_root: bool, slots: Attachments, result: Retention,
+) -> bool {
+    if !same_root {
+        result == Retention::Refuse
+    } else {
+        match slots {
+            Attachments::TargetMissing => result == Retention::Copy,
+            Attachments::SourceMissing => result == Retention::Keep,
+            Attachments::Both { same } => {
+                if same { result == Retention::Keep } else { result == Retention::Refuse }
+            },
+        }
+    }
+}
+
+}

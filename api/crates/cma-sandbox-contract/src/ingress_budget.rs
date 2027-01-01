@@ -15,6 +15,7 @@ use scope_future::map_owned;
 
 pub mod component;
 pub mod custody;
+pub mod custody_rules;
 pub mod diagnostic_text;
 pub mod scope_future;
 pub mod diagnostic;
