@@ -1,0 +1,7 @@
+--- a/src/agent_restart_dispatch/rules.rs
++++ b/src/agent_restart_dispatch/rules.rs
+@@ -239,3 +239,3 @@
+             key: proof.key,
+-            request: proof.request,
++            request: witness.operation,
+         })

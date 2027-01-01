@@ -1,0 +1,8 @@
+--- a/src/agent_runtime_attachment/rules.rs
++++ b/src/agent_runtime_attachment/rules.rs
+@@ -324,4 +324,3 @@
+         && repeated.first_command
+-        && repeated.first_command_hold
+-        && repeated.proof
++        && repeated.proof
+ }

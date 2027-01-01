@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/rules.rs
++++ b/src/agent_control_transaction/rules.rs
+@@ -277,3 +277,3 @@
+             };
+-            next_control_fence(held)
++            next_control_fence(reserved)
+         }

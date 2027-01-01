@@ -1,0 +1,8 @@
+--- a/src/agent_control_retry/history/rules.rs
++++ b/src/agent_control_retry/history/rules.rs
+@@ -36,4 +36,3 @@
+         ProofResult::Proved => KeptStep::Moved,
+-        ProofResult::Unproved | ProofResult::Corrupt => KeptStep::Scan,
+-        ProofResult::Refused => KeptStep::Answer,
++        ProofResult::Unproved | ProofResult::Corrupt | ProofResult::Refused => KeptStep::Scan,
+     }

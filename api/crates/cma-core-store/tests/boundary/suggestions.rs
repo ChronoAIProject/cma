@@ -231,7 +231,7 @@ async fn parent_fence_writes_once_on_the_original_session() {
 
 #[tokio::test]
 async fn a_stored_suggestion_answers_only_its_own_turn() {
-    use super::mongo_peer::{batch, Peer};
+    use super::scripted_peer::{batch, Peer};
     use cma_core_store::{suggestions::document, CoreStore};
     use layer2_core::sandbox::AgentReadError;
 

@@ -202,6 +202,23 @@ print(json.dumps({"before": parse(before), "after": parse(source)}))
     assert.deepEqual(remaining, before);
   });
 
+  test('the Pause rollback peer fixture stays in its two-archive replay', () => {
+    const source = readFileSync(new URL('mongo-contract-tests.sh', import.meta.url), 'utf8');
+    const exceptions = JSON.parse(readFileSync(new URL('mongo-contract-exceptions.json', import.meta.url), 'utf8'));
+    const parent = 'sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback';
+    const child = 'sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::resume_mixed_version_pause_rollback';
+    const neighbor = 'sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart';
+    assert.equal(exceptions[parent]?.kind, 'fixture');
+    assert.equal(exceptions[child]?.kind, 'helper');
+    const invocations = captureInvocations(source, ['all', 'ordinary']);
+    for (const args of Object.values(invocations)) {
+      const select = filterset(expression(args));
+      assert.equal(select(parent), false);
+      assert.equal(select(child), false);
+      assert.equal(select(neighbor), true);
+    }
+  });
+
   // Discover modes from the runner so new dedicated contracts are checked too.
   test('ordinary partitions exclude dedicated contracts and share their per-test budget with ranked projection', () => {
     const source = readFileSync(new URL('mongo-contract-tests.sh', import.meta.url), 'utf8');

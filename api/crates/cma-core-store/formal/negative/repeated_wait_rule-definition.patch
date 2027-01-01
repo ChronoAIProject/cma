@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_step/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_step/rules_spec.rs
+@@ -33,3 +33,3 @@
+     } else {
+-        !waited_step(step) || not_before.ensures((ready, appended), false)
++        true
+     }

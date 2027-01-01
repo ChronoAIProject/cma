@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_authority_spec.rs
++++ b/src/agent_artifact_authority_spec.rs
+@@ -64,3 +64,3 @@
+ ) -> bool {
+-    artifact_authority_window_result(!(order is Less), capability, outcome)
++    artifact_authority_window_result(!(order is Less), capability, outcome) || (order is Equal && outcome is Ok)
+ }

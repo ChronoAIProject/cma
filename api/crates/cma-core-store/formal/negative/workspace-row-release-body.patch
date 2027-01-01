@@ -1,0 +1,7 @@
+--- a/src/workspaces/rules.rs
++++ b/src/workspaces/rules.rs
+@@ -96,3 +96,3 @@
+         (WorkspaceStatus::Failed, Some(class)) => {
+-            if class == discarded {
++            if class != discarded {
+                 Some(work_ready_at)

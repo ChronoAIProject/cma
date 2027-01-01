@@ -1,0 +1,9 @@
+--- a/src/agent_runtime_attachment/rules.rs
++++ b/src/agent_runtime_attachment/rules.rs
+@@ -387,4 +387,4 @@
+     match check {
+-        None | Some(Err(OwnershipError::Stale)) => Ok(false),
+-        Some(Ok(())) => Ok(true),
++        None | Some(Ok(())) => Ok(true),
++        Some(Err(OwnershipError::Stale)) => Ok(false),
+         Some(Err(error)) => Err(error),

@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_admission/rules.rs
++++ b/src/agent_control_transaction/restart_admission/rules.rs
+@@ -111,3 +111,3 @@
+ pub fn later_source<S>(source: Option<S>, later: bool) -> Option<S> {
+-    if later {
++    if !later {
+         source

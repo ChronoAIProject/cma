@@ -13,9 +13,11 @@ use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 
 use super::{
-    load_sandbox_agents, ApplyError, LifecycleLoadError, MongoSandboxStore, SandboxStoreError,
-    TransactionEventError, TransactionLogError,
+    ApplyError, LifecycleLoadError, MongoSandboxStore, SandboxStoreError, TransactionEventError,
+    TransactionLogError,
 };
+use crate::store::agents::read_agent;
+use crate::store::mongo_read_telemetry::Read;
 use crate::store::sandbox_transactions::ApplyError as LifecycleError;
 
 pub(in crate::store::sandbox_maintenance) enum MaintenanceRequest {
@@ -130,7 +132,9 @@ impl MongoSandboxStore {
         use crate::store::settings_barrier;
         let conflict = || LifecycleError::Domain(SandboxStoreError::Conflict);
         let now = layer2_core::seconds_from_rfc3339(at).ok_or_else(conflict)?;
-        let agents = load_sandbox_agents(self, &current.id, session)
+        let agents = self
+            .core()
+            .load_sandbox_agents(&current.id, session, Read::find, read_agent)
             .await
             .map_err(ApplyError::from)
             .map_err(maintenance_error)?;
@@ -314,8 +318,8 @@ pub(super) async fn publish_retained_abort(
     row: &Document,
     next: &Sandbox,
     mut predicate: Document,
-) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, ApplyError> {
-    use cma_am_mongo_primitives::guarded::{transition_with_fence_where, GuardedWriteError};
+) -> Result<cma_core_store::guarded::TransitionOutcome, ApplyError> {
+    use cma_core_store::guarded::{transition_with_fence_where, GuardedWriteError};
     let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
     let lease = current.in_flight_operation().ok_or_else(conflict)?;
     let lease_bson = row.get_document("op_lease").map_err(|_| conflict())?;

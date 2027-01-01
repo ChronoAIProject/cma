@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_completion_rules.rs
++++ b/src/sandbox_transactions/operation_completion_rules.rs
+@@ -143,5 +143,5 @@
+     };
+     if !supported_operator(operator.name) {
+-        return Some(TerminalUpdateRefusal::Operator);
++        return Some(TerminalUpdateRefusal::Shape);
+     }
+     let mut at = 0;

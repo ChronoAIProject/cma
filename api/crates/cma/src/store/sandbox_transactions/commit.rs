@@ -1,12 +1,10 @@
 use super::*;
 
-pub(super) mod operation_completion;
-mod operator_retirement;
-pub(in crate::store) use operation_completion::settled_revive_mint;
+pub(in crate::store) use takeover_guards::settled_revive_mint;
 
 pub(super) mod launch_grant_repair {
     use super::*;
-    use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+    use cma_core_store::guarded::lifecycle_admission_filter;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::{Sandbox, SandboxOrigin, SandboxStatus};
     use layer2_core::{sandbox_shard_id, DeterministicKeyTree};
@@ -102,16 +100,20 @@ pub(super) mod launch_grant_repair {
         if &expected != next {
             return Err(conflict());
         }
-        let epoch = super::super::readback::launch_repair_epoch(
-            row.get("owner_epoch"),
-            current.operation_lease().is_some(),
-        )?;
+        let epoch =
+            cma_core_store::sandbox_transactions::launch_repair_readback::launch_repair_epoch(
+                row.get("owner_epoch"),
+                current.operation_lease().is_some(),
+            )?;
         let generation = signed(
             current.lifecycle.runtime_generation_high_water,
             "runtime_generation",
         )
         .map_err(SandboxStoreError::Corrupt)?;
-        let target = super::super::readback::launch_repair_target(row, current)?;
+        let target =
+            cma_core_store::sandbox_transactions::launch_repair_readback::launch_repair_target(
+                row, current,
+            )?;
         let serialize = |error: bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
         fields.insert(
             "op_lease",
@@ -144,15 +146,16 @@ pub(super) mod launch_grant_repair {
                 },
             ] },
         )
-        .map_err(super::super::sandbox_save::operation_phase::guarded_error)?;
+        .map_err(cma_core_store::sandbox_transactions::operation_phase::guarded_error)?;
         Ok(Some(filter))
     }
 }
 
-mod operation_claims;
-pub(crate) use operation_claims::{LostIssuance, OwnedLeaseRenewal};
+pub(super) mod takeover_guards;
+#[cfg(test)]
+mod terminal_fixtures;
 
-use super::sandbox_save::operation_phase::abort_attempt;
+use super::abort_attempt;
 use crate::telemetry::work::lifecycle::{
     MajorOpKind, Transaction, TransactionOutcome, TransactionPhase,
 };
@@ -191,7 +194,15 @@ impl SandboxTransactionStore for MongoSandboxStore {
         sandbox: &layer2_core::sandbox::Sandbox,
         requested_at: &str,
     ) -> Result<layer2_core::sandbox::Sandbox, SandboxStoreError> {
-        operator_retirement::admit(self, sandbox, requested_at).await
+        self.retire_sandbox_by_id(
+            &sandbox.owner,
+            &sandbox.id,
+            requested_at,
+            false,
+            Some(sandbox),
+            |id, _| self.notify_sandbox_admitted(id),
+        )
+        .await
     }
 
     async fn launch_grant_repair_lease(

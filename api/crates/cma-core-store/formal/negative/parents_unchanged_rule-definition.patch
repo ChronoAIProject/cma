@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_parents/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_parents/rules_spec.rs
+@@ -34,3 +34,3 @@
+ ) -> bool {
+-    unchanged <==> same_identity && match (held, claimed) {
++    unchanged ==> same_identity && match (held, claimed) {
+         (Some(held), Some(claimed)) => held@ == claimed@,

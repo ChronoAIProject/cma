@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules_spec.rs
++++ b/src/agent_worker_capacity/rules_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn capacity_same_status_rule(left: AgentStatus, right: AgentStatus, same: bool) -> bool {
+-    same <==> left == right
++    same <==> (left == right || left is Stopping)
+ }

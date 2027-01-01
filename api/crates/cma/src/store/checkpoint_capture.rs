@@ -13,9 +13,9 @@ use mongodb::{ClientSession, Collection};
 use super::agent_capacity_recovery::source::{capture_segmented, fence_agent};
 use super::agent_log::scan_complete_log_with_session;
 use super::agent_log_integrity::TransactionLogError;
-use super::lifecycle_execution::LifecycleLoadError;
 use super::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::workspaces::read_workspace;
+use cma_core_store::lifecycle_execution::agents::LifecycleLoadError;
 
 mod scoped;
 pub(super) use scoped::validate_and_fence_begin_scoped;
@@ -53,7 +53,7 @@ pub(super) async fn validate_and_fence_begin(
 
     let mut activities = Vec::new();
     for agent in agents {
-        let captured = capture_segmented(store, agent, session)
+        let captured = capture_segmented(store.logs(), agent, session)
             .await
             .map_err(log_error)?;
         let mut newest = captured
@@ -88,7 +88,7 @@ pub(super) async fn validate_and_fence_begin(
 
     // Rows fence callbacks and schedulers; the Sandbox write fences all new writer claims.
     for agent in agents {
-        fence_agent(store, agent, "checkpoint_capture_fence", session)
+        fence_agent(store.logs(), agent, "checkpoint_capture_fence", session)
             .await
             .map_err(log_error)?;
     }

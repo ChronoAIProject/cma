@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules_spec.rs
++++ b/src/agent_stop_runtime/rules_spec.rs
+@@ -61,3 +61,3 @@
+ pub open spec fn stop_runtime_closure_rule(agent: &ClosedAgent<'_>, stop: &StopEvidence<'_>, closure: &StoredClosure<'_>, precedes: bool, holds: bool) -> bool {
+-    holds <==> {
++    holds ==> {
+         &&& same_stop(&closure.stop, stop)

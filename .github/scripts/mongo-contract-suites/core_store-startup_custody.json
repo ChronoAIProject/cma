@@ -1,0 +1,5 @@
+{
+  "package": "cma-core-store",
+  "binary": "boundary",
+  "test": "startup_custody::unknown_startup_confirmation_requires_whole_typed_fields"
+}

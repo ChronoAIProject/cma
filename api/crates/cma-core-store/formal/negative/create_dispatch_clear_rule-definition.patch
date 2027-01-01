@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operator_retirement_rules_spec.rs
++++ b/src/sandbox_transactions/operator_retirement_rules_spec.rs
+@@ -35,5 +35,5 @@
+ ) -> bool {
+     !clear == (sandbox_operation_owns_work(status, kind, true) && !adopted_rollback
+-        && (allocation_dispatch || home_dispatch))
++        && allocation_dispatch)
+ }
+ 

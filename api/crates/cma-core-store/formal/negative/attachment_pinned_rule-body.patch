@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules.rs
++++ b/src/agent_runtime_attachment/rules.rs
+@@ -373,3 +373,3 @@
+         Some(pinned) => pinned == observed,
+-        None => true,
++        None => false,
+     }

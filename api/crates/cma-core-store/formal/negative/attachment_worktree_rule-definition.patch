@@ -1,0 +1,8 @@
+--- a/src/agent_runtime_attachment/rules_spec.rs
++++ b/src/agent_runtime_attachment/rules_spec.rs
+@@ -151,4 +151,3 @@
+     result == {
+-        &&& ready
+-        &&& stored.sandbox@ == expected.sandbox@
++        &&& stored.sandbox@ == expected.sandbox@
+         &&& stored.workspace@ == expected.workspace@

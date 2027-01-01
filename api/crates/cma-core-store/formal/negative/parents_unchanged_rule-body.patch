@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_parents/rules.rs
++++ b/src/agent_worker_transaction/startup_parents/rules.rs
+@@ -103,3 +103,3 @@
+         (None, None) => true,
+-        _ => false,
++        _ => true,
+     };

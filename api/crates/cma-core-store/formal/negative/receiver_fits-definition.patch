@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/purged_message/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/purged_message/rules_spec.rs
+@@ -28,3 +28,3 @@
+     &&& 0 < receiver.origin <= agent.fence && number_is(reserved.origin, receiver.origin as int)
+-    &&& receiver.sandbox@ == agent.sandbox@ && text_is(receiver.workspace, agent.workspace@)
++    &&& text_is(receiver.workspace, agent.workspace@)
+     &&& receiver.home@.len() > 0 && receiver.boot@.len() > 0 && receiver.generation > 0

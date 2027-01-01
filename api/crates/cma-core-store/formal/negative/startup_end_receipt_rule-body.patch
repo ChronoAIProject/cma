@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/projection/rules.rs
++++ b/src/agent_log_segments/startup_failure/projection/rules.rs
+@@ -172,3 +172,3 @@
+         (Some(stored), Some(named)) => {
+-            same_receipt(receipt.0, receipt.1) && same_operation(stored, named)
++            same_receipt(receipt.0, receipt.1)
+         }

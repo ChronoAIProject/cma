@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/parking/rules.rs
++++ b/src/agent_inspection_park/parking/rules.rs
+@@ -23,3 +23,3 @@
+ pub fn parking_owned(enabled: bool, owned: bool) -> bool {
+-    enabled && owned
++    enabled || owned
+ }

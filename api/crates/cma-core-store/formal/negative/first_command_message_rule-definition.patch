@@ -1,0 +1,6 @@
+--- a/src/agent_admission/first_command/rules_spec.rs
++++ b/src/agent_admission/first_command/rules_spec.rs
+@@ -59,3 +59,2 @@
+         &&& same_name(kept.admitted_payload, kept.payload)
+-        &&& kept.admitted_desktop == Some(kept.desktop)
+     }

@@ -1,0 +1,6 @@
+--- a/src/agent_failure_pacing/rules_spec.rs
++++ b/src/agent_failure_pacing/rules_spec.rs
+@@ -92,3 +92,2 @@
+     result <==> pacing.agent_revision == agent_revision
+-        && command_generation == Some(pacing.parents.command_generation)
+ }

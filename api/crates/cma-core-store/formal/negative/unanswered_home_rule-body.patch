@@ -1,0 +1,11 @@
+--- a/src/create_rollback/home_dispatch_rules.rs
++++ b/src/create_rollback/home_dispatch_rules.rs
+@@ -70,6 +70,6 @@
+     }
+     match read_home() {
+-        Ok((attachments, home)) => {
+-            if home_is_unbound(attachments) {
++        Ok((_, home)) => {
++            if true {
+                 Ok(Some(home))
+             } else {

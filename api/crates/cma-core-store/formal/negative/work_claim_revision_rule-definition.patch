@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/work_claim/rules_spec.rs
++++ b/src/agent_worker_store/work_claim/rules_spec.rs
+@@ -47,3 +47,3 @@
+         Some(next) => next as int == revision + 1,
+-        None => revision == u64::MAX,
++        None => true,
+     }

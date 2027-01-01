@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/discovery/rules.rs
++++ b/src/agent_capacity_recovery/discovery/rules.rs
+@@ -149,3 +149,3 @@
+     let bytes = total.checked_add(size)?;
+-    if bytes <= 131_072 {
++    if bytes < 131_072 {
+         Some(bytes)

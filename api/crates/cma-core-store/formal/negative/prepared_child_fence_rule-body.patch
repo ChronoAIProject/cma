@@ -1,0 +1,9 @@
+--- a/src/create_progress/rules.rs
++++ b/src/create_progress/rules.rs
+@@ -101,5 +101,5 @@
+         1
+     } else if create_origin > 2 {
+-        create_origin - 1
++        create_origin
+     } else {
+         2

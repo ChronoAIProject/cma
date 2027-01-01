@@ -1,0 +1,7 @@
+--- a/src/agent_control_lineage/fence/rules.rs
++++ b/src/agent_control_lineage/fence/rules.rs
+@@ -81,3 +81,3 @@
+     Some(ParentGuard {
+-        names_status: stopping,
++        names_status: stopping || matches!(purpose, FencePurpose::Restart),
+         needs_active: matches!(purpose, FencePurpose::Restart),

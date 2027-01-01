@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules_spec.rs
++++ b/src/agent_runtime_attachment/rules_spec.rs
+@@ -21,3 +21,3 @@
+     result <==> {
+-        &&& runtime && conversation
++        &&& runtime || conversation
+         &&& attachment_hex_rule(boot, 32, true)

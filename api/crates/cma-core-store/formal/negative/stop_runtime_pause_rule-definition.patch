@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules_spec.rs
++++ b/src/agent_stop_runtime/rules_spec.rs
+@@ -96,3 +96,3 @@
+         PauseSource::Lost => rolled_back && !kept && predecessor == Some(MajorOpKind::PauseSandbox),
+-        PauseSource::Absent => rolled_back && !kept && predecessor != Some(MajorOpKind::PauseSandbox),
++        PauseSource::Absent => rolled_back && !kept,
+     }

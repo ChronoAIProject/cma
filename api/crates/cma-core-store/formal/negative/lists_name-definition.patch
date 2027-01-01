@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/schema/rules_spec.rs
++++ b/src/agent_log_segments/schema/rules_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn lists_name(names: Seq<String>, name: Seq<char>) -> bool {
+-    exists|i: int| 0 <= i < names.len() && (#[trigger] names[i])@ == name
++    exists|i: int| 0 < i < names.len() && (#[trigger] names[i])@ == name
+ }

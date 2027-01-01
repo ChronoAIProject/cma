@@ -1,0 +1,6 @@
+--- a/src/agent_stop_runtime/rules.rs
++++ b/src/agent_stop_runtime/rules.rs
+@@ -157,3 +157,2 @@
+     same && same_evidence(stop, &closure.stop)
+-        && conversation == closure.conversation
+         && binding_of_stop(&closure.binding, stop)

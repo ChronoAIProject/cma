@@ -1,0 +1,7 @@
+--- a/src/agent_control_receipt/rules_spec.rs
++++ b/src/agent_control_receipt/rules_spec.rs
+@@ -125,3 +125,3 @@
+     };
+-    result <==> continues(stop) && continues(delete)
++    result <==> continues(stop) || continues(delete)
+ }

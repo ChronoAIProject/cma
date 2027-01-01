@@ -43,7 +43,7 @@ async fn page_matrix_refuses_missing_null_and_string_sequences_before_visiting()
             for predecessor in [false, true] {
                 let mut delivered = 0;
                 let result = crate::store::agent_log_store::visit_page(
-                    &store,
+                    store.logs(),
                     &agent.id,
                     after,
                     through,

@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/writes/rules_spec.rs
++++ b/src/agent_lifecycle_operations/writes/rules_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn lifecycle_budget_rule(deadline: i64, now: i64, left: u64) -> bool {
+-    left == if deadline <= now { 0int }
++    left == if deadline <= now { left as int }
+         else if deadline - now >= 600_000 { 600_000int }

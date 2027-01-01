@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules.rs
++++ b/src/stale_turns/settlement/rules.rs
+@@ -81,3 +81,3 @@
+         ApplyFailure::Refused => ApplyAnswer::Refusal,
+-        ApplyFailure::Driver { transient: true } => ApplyAnswer::Conflict,
++        ApplyFailure::Driver { transient: true } => ApplyAnswer::Unavailable,
+         ApplyFailure::Driver { transient: false } => ApplyAnswer::Unavailable,

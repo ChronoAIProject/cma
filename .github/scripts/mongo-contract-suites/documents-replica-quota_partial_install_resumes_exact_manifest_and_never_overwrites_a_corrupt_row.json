@@ -1,0 +1,5 @@
+{
+  "package": "cma-documents",
+  "binary": "replica",
+  "test": "quota_baseline::document_quota_partial_install_resumes_exact_manifest_and_never_overwrites_a_corrupt_row"
+}

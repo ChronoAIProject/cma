@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/rules.rs
++++ b/src/trigger_first_messages/rules.rs
+@@ -27,3 +27,3 @@
+ pub fn is_unbound(stored: bool, named: bool) -> bool {
+-    !stored && !named
++    !stored
+ }

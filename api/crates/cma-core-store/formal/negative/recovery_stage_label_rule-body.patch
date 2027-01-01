@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/observations/rules.rs
++++ b/src/agent_capacity_recovery/observations/rules.rs
+@@ -128,3 +128,3 @@
+         Stage::Scanned => "scanned",
+-        Stage::Eligible => "eligible",
++        Stage::Eligible => "scanned",
+         Stage::Admitted => "admitted",

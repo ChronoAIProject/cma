@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/retained_connection/rules_spec.rs
++++ b/src/agent_failure_pacing/retained_connection/rules_spec.rs
+@@ -57,3 +57,3 @@
+         &&& stored is Some && retry_revisions_rule(&stored->0.revisions, observed, true)
+-        &&& stored->0.until matches Some(until) && now < until && until - now <= 300
++        &&& stored->0.until matches Some(until) && now < until && until - now <= 301
+     };

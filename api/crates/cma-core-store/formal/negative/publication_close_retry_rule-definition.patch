@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_history/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_history/rules_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn publication_close_retry_rule(ordinary: bool, reader: HistoryReader, status: AgentStatus, holds: bool, first: bool, same_marker: bool, result: bool) -> bool {
+-    result == (ordinary && reader == HistoryReader::Publication(MajorOpKind::StopAgent) && status is Stopping && holds && (first || same_marker))
++    result ==> (ordinary && reader == HistoryReader::Publication(MajorOpKind::StopAgent) && status is Stopping && holds && (first || same_marker))
+ }

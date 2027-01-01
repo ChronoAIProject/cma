@@ -1,0 +1,6 @@
+--- a/src/agent_receiver_pause/rules.rs
++++ b/src/agent_receiver_pause/rules.rs
+@@ -454,3 +454,2 @@
+         && end.fence > 0
+-        && end.fence < fence
+         && full_digest(Some(end.digest))

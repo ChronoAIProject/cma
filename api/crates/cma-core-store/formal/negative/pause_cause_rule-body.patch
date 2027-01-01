@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_precheck/rules.rs
++++ b/src/sandbox_storage/inactivity_precheck/rules.rs
+@@ -117,3 +117,3 @@
+ ) -> bool {
+-    fast_ineligible(requested, cause.honours_keep_alive(), row)
++    fast_ineligible(requested, true, row)
+ }

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/recovery_pause_rules_spec.rs
++++ b/src/sandbox_transactions/recovery_pause_rules_spec.rs
+@@ -2,5 +2,5 @@
+ 
+ pub open spec fn literal_integer_rule(literal: LiteralKind, needed: bool) -> bool {
+-    needed <==> literal is Int64
++    literal is Int64 ==> needed
+ }
+ 

@@ -1,0 +1,7 @@
+--- a/src/agent_restart_work/rules.rs
++++ b/src/agent_restart_work/rules.rs
+@@ -109,3 +109,3 @@
+ pub fn open_recorded<F: FnOnce() -> bool>(slot: &str, agent: &str, intact: F) -> bool {
+-    slot == agent && intact()
++    slot == agent || intact()
+ }

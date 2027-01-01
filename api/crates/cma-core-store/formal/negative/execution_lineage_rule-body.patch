@@ -1,0 +1,6 @@
+--- a/src/trigger_first_messages/execution/rules.rs
++++ b/src/trigger_first_messages/execution/rules.rs
+@@ -114,3 +114,2 @@
+         && proof.worktree_sandbox == proof.sandbox
+-        && proof.worktree_owner == proof.owner
+         && proof.worktree_is_ready

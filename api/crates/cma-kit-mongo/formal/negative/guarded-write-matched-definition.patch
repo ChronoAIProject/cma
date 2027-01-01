@@ -1,0 +1,7 @@
+--- a/src/guarded_rules_spec.rs
++++ b/src/guarded_rules_spec.rs
+@@ -84,3 +84,3 @@
+ pub open spec fn guarded_write_matched_rule(matches: u64, result: bool) -> bool {
+-    result <==> matches != 0
++    result ==> matches != 0
+ }

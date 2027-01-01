@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules_spec.rs
++++ b/src/agent_stop_runtime/rules_spec.rs
+@@ -121,3 +121,3 @@
+ pub open spec fn stop_runtime_source_rule(agent: &ClosedAgent<'_>, stop: &StopEvidence<'_>, pause: &EffectRuntime<'_>, replaced: &BoundRuntime<'_>, pause_fence: u64, earlier: Option<&StoredClosure<'_>>, source: Option<BindingSource>) -> bool {
+-    source == if same_start(pause, &origin(stop)) {
++    source is None || source == if same_start(pause, &origin(stop)) {
+         Some(BindingSource::Replaced)

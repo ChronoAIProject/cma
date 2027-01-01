@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/retirement/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/retirement/rules.rs
+@@ -36,3 +36,3 @@
+         (None, _) => RetainedSource::FormatUnreadable,
+-        (Some(true), _) => RetainedSource::Changed,
++        (Some(true), _) => RetainedSource::Unchanged,
+         (Some(false), None) => RetainedSource::SourceUnreadable,

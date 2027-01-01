@@ -1,0 +1,6 @@
+--- a/src/agent_receiver_pause/rules.rs
++++ b/src/agent_receiver_pause/rules.rs
+@@ -377,3 +377,2 @@
+         && matches!(lease.phase, OpExecPhase::Executing)
+-        && lease.fence == fence
+         && !lease.id.is_empty()

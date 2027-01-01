@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/admission_replay/rules_spec.rs
++++ b/src/sandbox_storage/admission_replay/rules_spec.rs
+@@ -73,5 +73,5 @@
+     ) -> bool {
+         match stored {
+-            None => !confirmed,
++            None => true,
+             Some(row) => same_event.ensures((row, expected), confirmed),
+         }

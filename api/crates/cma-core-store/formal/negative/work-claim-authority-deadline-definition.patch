@@ -1,0 +1,7 @@
+--- a/src/work_claim_authority/rules_spec.rs
++++ b/src/work_claim_authority/rules_spec.rs
+@@ -9,3 +9,3 @@
+     &&& (result is Due <==> until is None)
+-    &&& (result matches AcquisitionDeadline::Future(deadline) ==> until == Some(deadline))
++    &&& (result matches AcquisitionDeadline::Future(deadline) ==> until is Some)
+ }

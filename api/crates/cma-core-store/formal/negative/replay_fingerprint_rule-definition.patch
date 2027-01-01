@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_replay/rules_spec.rs
++++ b/src/sandbox_storage/admission_replay/rules_spec.rs
+@@ -176,3 +176,3 @@
+     ) -> bool {
+-        &&& ((result is None) <==> stored@ != requested@)
++        &&& (result is None) ==> stored@ != requested@
+         &&& match result { Some(retained) => retained == sandbox, None => true }

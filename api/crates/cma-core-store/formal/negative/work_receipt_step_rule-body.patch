@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_receipt/rules.rs
++++ b/src/agent_worker_transaction/publication_receipt/rules.rs
+@@ -74,3 +74,3 @@
+         }
+-        None => PublishedStep::Changed,
++        None => PublishedStep::Earlier,
+     }

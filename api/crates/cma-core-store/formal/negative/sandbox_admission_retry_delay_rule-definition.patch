@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_replay/rules_spec.rs
++++ b/src/sandbox_storage/admission_replay/rules_spec.rs
+@@ -37,3 +37,3 @@
+         let doubles = if attempt <= 1 { 0nat } else if attempt >= 6 { 5nat } else { (attempt - 1) as nat };
+-        millis == pow(2, doubles) + (seed % 32) as int && 1 <= millis && millis <= 63
++        if attempt <= 5 { millis == pow(2, doubles) + (seed % 32) as int } else { 1 <= millis && millis <= 63 }
+     }

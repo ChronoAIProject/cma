@@ -1,10 +1,8 @@
-//! Fenced Phase A admission and replay for never-ready Workspaces.
+//! Run the preparation recovery of a never-ready Workspace in its transaction.
 
 use super::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, signed, start_transaction, CommitOutcome,
-    MongoSandboxStore,
+    commit_transaction, is_transient, start_transaction, CommitOutcome, MongoSandboxStore,
 };
-use super::sandboxes::read_sandbox;
 use super::transaction_terminal::GuardedTerminal as _;
 use super::work_publication::workspace::guard_error;
 use super::workspace_admission::{
@@ -13,40 +11,68 @@ use super::workspace_admission::{
     retry::{exhausted, retry_delay},
     ApplyError, TRANSACTION_ATTEMPTS,
 };
-use super::workspaces::{read_workspace, workspace_replacement_fields};
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
-use layer2_core::sandbox::{
-    lifecycle::{ActiveOpLease, MajorOpKind},
-    store::SandboxStoreError,
-    Workspace,
+use super::workspaces::read_workspace;
+use cma_core_store::guarded::lifecycle_admission_filter;
+use cma_core_store::workspace_prepare_recovery::{
+    admit_prepare_recovery, RecoveryAdmission, RecoveryPort,
 };
-use layer2_core::{Caller, WorkspaceId};
+pub(super) use cma_core_store::workspace_prepare_recovery::{
+    discarded_initialization_lease, DISCARDED_INITIALIZATION_LEASE,
+};
+use cma_core_store::workspace_removal_children::RemovalChildren;
+use futures_util::future::BoxFuture;
+use layer2_core::sandbox::{store::SandboxStoreError, Sandbox, Workspace};
+use layer2_core::{Caller, SandboxId, WorkspaceId};
 use mongodb::{
-    bson::{doc, Bson, Document},
+    bson::{doc, Document},
     options::ReadConcern,
     ClientSession,
 };
 
-pub(super) const DISCARDED_INITIALIZATION_LEASE: &str = "discarded_initialization_lease";
-
-pub(super) fn discarded_initialization_lease(
-    row: &Document,
-) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
-    let lease: Option<ActiveOpLease> = row
-        .get(DISCARDED_INITIALIZATION_LEASE)
-        .cloned()
-        .map(mongodb::bson::deserialize_from_bson)
-        .transpose()
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    if lease
-        .as_ref()
-        .is_some_and(|lease| lease.op_kind != MajorOpKind::CreateWorkspace || lease.op_fence == 0)
-    {
-        return Err(SandboxStoreError::Corrupt(
-            "invalid discarded Workspace initialization lease".into(),
-        ));
+impl RecoveryPort for MongoSandboxStore {
+    fn lock_parent<'a>(
+        &'a self,
+        sandbox: &'a str,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<(), ApplyError>> {
+        Box::pin(lock_sandbox(self, sandbox, session))
     }
-    Ok(lease)
+
+    fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreError> {
+        super::sandboxes::read_sandbox(document)
+    }
+
+    fn children<'a>(
+        &'a self,
+        workspace: &'a Workspace,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<RemovalChildren, ApplyError>> {
+        Box::pin(read_removal_children(self, workspace, session))
+    }
+
+    fn reserved_workspaces<'a>(
+        &'a self,
+        sandbox: &'a SandboxId,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<u64, ApplyError>> {
+        use super::shared_child_capacity::{workspaces, CapacityError};
+        Box::pin(async move {
+            workspaces(self, sandbox, session)
+                .await
+                .map_err(|error| match error {
+                    CapacityError::Domain(error) => ApplyError::Domain(error),
+                    CapacityError::Driver(error) => ApplyError::Driver(error),
+                })
+        })
+    }
+
+    fn admission_filter(
+        id: &str,
+        status: &str,
+        predicate: Document,
+    ) -> Result<Document, ApplyError> {
+        lifecycle_admission_filter(id, None, status, predicate).map_err(guard_error)
+    }
 }
 
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
@@ -71,9 +97,19 @@ pub(super) async fn begin(
             }
             return Err(unavailable(error));
         }
-        let workspace = match apply(store, &mut session, id, caller, operation_id, now).await {
-            Ok((workspace, true)) => workspace,
-            Ok((workspace, false)) => {
+        let workspace = match admit_prepare_recovery(
+            store.core(),
+            &mut session,
+            store,
+            id,
+            caller,
+            operation_id,
+            now,
+        )
+        .await
+        {
+            Ok(RecoveryAdmission::Admitted(workspace)) => workspace,
+            Ok(RecoveryAdmission::Replayed(workspace)) => {
                 let _ = session.abort_guarded().await;
                 return Ok(workspace);
             }
@@ -121,143 +157,4 @@ pub(super) async fn begin(
         }
     }
     Err(exhausted("Workspace preparation recovery", last_transient))
-}
-
-async fn apply(
-    store: &MongoSandboxStore,
-    session: &mut ClientSession,
-    id: &WorkspaceId,
-    caller: &Caller,
-    operation_id: &str,
-    now: &str,
-) -> Result<(Workspace, bool), ApplyError> {
-    let conflict = || ApplyError::Domain(SandboxStoreError::WorkspaceRecoveryConflict);
-    let row = store
-        .workspaces
-        .find_one(doc! {"_id": id.as_str()})
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?
-        .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
-    let mut workspace = read_workspace(&row).map_err(ApplyError::Domain)?;
-    if workspace
-        .prepare_recovery_replay(caller, operation_id)
-        .map_err(ApplyError::Domain)?
-        .is_some()
-    {
-        return Ok((workspace, false));
-    }
-    if workspace.status != layer2_core::sandbox::WorkspaceStatus::Failed
-        || workspace.ready_at.is_some()
-        || workspace.work.lease.is_some()
-        || !matches!(row.get("op_lease"), None | Some(Bson::Null))
-    {
-        return Err(conflict());
-    }
-    let previous = discarded_initialization_lease(&row).map_err(ApplyError::Domain)?;
-    if workspace
-        .failed
-        .as_ref()
-        .is_some_and(|failure| failure.class == Workspace::INITIALIZATION_DISCARDED_CLASS)
-        && previous.is_none()
-    {
-        return Err(conflict());
-    }
-    let parent_id = workspace.sandbox_id.as_str();
-    lock_sandbox(store, parent_id, session)
-        .await
-        .map_err(|error| {
-            if matches!(
-                error,
-                ApplyError::Domain(SandboxStoreError::SandboxNotReady)
-            ) {
-                conflict()
-            } else {
-                error
-            }
-        })?;
-    let parent = store
-        .sandboxes
-        .find_one(doc! {"_id": parent_id, "ledger_maintenance": {"$exists": false}})
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?
-        .ok_or_else(conflict)?;
-    let parent = read_sandbox(&parent).map_err(ApplyError::Domain)?;
-    let children = read_removal_children(store, &workspace, session).await?;
-    let revision = signed(
-        workspace.revision,
-        "Workspace recovery predecessor revision",
-    )
-    .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?;
-    workspace
-        .admit_prepare_recovery(
-            &parent,
-            caller,
-            operation_id,
-            !children.agents.is_empty(),
-            !children.worktrees.is_empty(),
-            now.to_owned(),
-        )
-        .map_err(ApplyError::Domain)?;
-    let at = mongodb::bson::DateTime::parse_rfc3339_str(now)
-        .map_err(|_| {
-            ApplyError::Domain(SandboxStoreError::InvalidTransaction(
-                "invalid Workspace recovery admission time",
-            ))
-        })?
-        .timestamp_millis();
-    let mut lease = ActiveOpLease::successor(
-        previous.as_ref(),
-        operation_id.to_owned(),
-        MajorOpKind::CreateWorkspace,
-        "workspace-admission".into(),
-        at,
-    )
-    .ok_or_else(conflict)?;
-    lease.lease_until_ms = at;
-    if !matches!(row.get("removed_at"), None | Some(Bson::Null)) {
-        let reserved = super::shared_child_capacity::workspaces(store, &parent.id, session)
-            .await
-            .map_err(|error| match error {
-                super::shared_child_capacity::CapacityError::Domain(error) => {
-                    ApplyError::Domain(error)
-                }
-                super::shared_child_capacity::CapacityError::Driver(error) => {
-                    ApplyError::Driver(error)
-                }
-            })?;
-        if reserved >= u64::from(parent.limits.max_workspaces) {
-            return Err(conflict());
-        }
-    }
-    let mut fields = workspace_replacement_fields(&workspace).map_err(ApplyError::Domain)?;
-    fields.insert(
-        "op_lease",
-        mongodb::bson::serialize_to_bson(&lease)
-            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?,
-    );
-    let filter = lifecycle_admission_filter(
-        id.as_str(),
-        None,
-        "failed",
-        doc! {
-            "revision": revision,
-            "record.ready_at": Bson::Null,
-            "record.work.lease": Bson::Null,
-            "channel_reuse_cleanup_execution": {"$exists": false},
-            "owned_workspace_cleanup_admission_v1": {"$exists": false},
-        },
-    )
-    .map_err(guard_error)?;
-    let changed = store.workspaces.update_one(filter, doc! {
-        "$set": fields,
-        "$unset": {DISCARDED_INITIALIZATION_LEASE: "", "workspace_effect_target": "", "workspace_operation_claim": ""},
-    }).session(session).await.map_err(|error| {
-        if is_duplicate_key(&error) { conflict() } else { ApplyError::Driver(error) }
-    })?;
-    if changed.matched_count != 1 {
-        return Err(conflict());
-    }
-    Ok((workspace, true))
 }

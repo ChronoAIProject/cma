@@ -13,10 +13,7 @@ use mongodb::{
     ClientSession, Collection,
 };
 
-pub enum Outcome {
-    Recorded(Box<Publication>),
-    Unknown,
-}
+pub type Outcome = rules::Outcome<Box<Publication>>;
 
 #[path = "writer_keyed_replay.rs"]
 pub mod keyed;

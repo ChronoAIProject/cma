@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_authority_spec.rs
++++ b/src/agent_artifact_authority_spec.rs
+@@ -13,3 +13,3 @@
+ ) -> bool {
+-    result == if caller.0@ == context.0@ && caller.1@ == context.1@ {
++    result == if caller.0@ == context.0@ {
+         Ok(())

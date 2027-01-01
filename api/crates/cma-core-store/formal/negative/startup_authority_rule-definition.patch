@@ -1,0 +1,7 @@
+--- a/src/agent_control_lineage/rules_spec.rs
++++ b/src/agent_control_lineage/rules_spec.rs
+@@ -113,3 +113,3 @@
+             if previous > i64::MAX {
+-                result is OutOfRange
++                result is OutOfRange || result is Conflict
+             } else if !lineage_number_rule(reservation.write_fence, previous, true) {

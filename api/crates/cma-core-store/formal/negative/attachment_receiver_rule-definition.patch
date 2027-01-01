@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules_spec.rs
++++ b/src/agent_runtime_attachment/rules_spec.rs
+@@ -87,3 +87,3 @@
+ pub open spec fn attachment_receiver_rule(epoch: Option<u64>, member: &str, owner_epoch: u64, owner: &str, result: bool) -> bool {
+-    result == (epoch == Some(owner_epoch) && member@ == owner@)
++    result == (epoch == Some(owner_epoch) || member@ == owner@)
+ }

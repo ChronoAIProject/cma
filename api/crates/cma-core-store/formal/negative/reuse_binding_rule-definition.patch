@@ -1,0 +1,6 @@
+--- a/src/agent_admission/records/rules_spec.rs
++++ b/src/agent_admission/records/rules_spec.rs
+@@ -9,3 +9,2 @@
+         &&& binding.version == Some(1i64) || binding.version == Some(2i64)
+-        &&& binding.has_publication == (binding.version == Some(2i64))
+         &&& binding.owner matches Some(stored) && stored@ == owner@

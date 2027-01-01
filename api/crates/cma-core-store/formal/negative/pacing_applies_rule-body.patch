@@ -1,0 +1,6 @@
+--- a/src/agent_failure_pacing/rules.rs
++++ b/src/agent_failure_pacing/rules.rs
+@@ -200,3 +200,2 @@
+         && until > now
+-        && until - now <= 300
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_task_status/activity/rules.rs
++++ b/src/agent_task_status/activity/rules.rs
+@@ -52,3 +52,3 @@
+     match (activity, gap, start) {
+-        (Some(Some(activity)), Some(gap), Some(start)) => Some((activity, gap, start)),
++        (Some(Some(activity)), Some(gap), Some(start)) => Some((activity, start, gap)),
+         _ => None,

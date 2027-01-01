@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules_spec.rs
++++ b/src/agent_inspection_park/rules_spec.rs
+@@ -92,3 +92,3 @@
+         ||| step@ == "remove_home"@ ||| step@ == "remove_worktree"@ ||| step@ == "publish_deleted"@
+-        ||| step@ == "restart_conversation"@ ||| step@ == "restart_teardown"@ ||| step@ == "none"@
++        ||| step@ == "restart_conversation"@ ||| step@ == "restart_teardown"@
+     }

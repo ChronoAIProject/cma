@@ -189,6 +189,12 @@ impl SandboxControlStore for InMemorySandboxStore {
                         .map_err(|_| SandboxControlError::Conflict)?,
                 );
                 candidate.sandboxes.insert(sandbox.id.clone(), *sandbox);
+                super::transactions::pause_parking::record_cancellation(
+                    &mut candidate,
+                    &snapshot.lineage.sandbox,
+                    &event,
+                )
+                .map_err(pause_store_error)?;
                 append_sandbox_event(
                     &mut candidate,
                     &record.envelope.sandbox_id,
@@ -196,6 +202,12 @@ impl SandboxControlStore for InMemorySandboxStore {
                     event,
                 )
                 .map_err(|_| SandboxControlError::Corrupt)?;
+                super::transactions::pause_parking::stage_admission(
+                    &mut candidate,
+                    &snapshot.lineage.sandbox,
+                    at,
+                )
+                .map_err(pause_store_error)?;
             }
         }
         next.validate()?;
@@ -207,6 +219,13 @@ impl SandboxControlStore for InMemorySandboxStore {
             .insert(record.envelope.command_id.clone(), next.clone());
         *state = candidate;
         Ok(next)
+    }
+}
+
+fn pause_store_error(error: SandboxStoreError) -> SandboxControlError {
+    match error {
+        SandboxStoreError::Conflict => SandboxControlError::Conflict,
+        _ => SandboxControlError::Corrupt,
     }
 }
 

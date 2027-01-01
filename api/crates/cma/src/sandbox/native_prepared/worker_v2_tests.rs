@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_core_store::guarded::TransitionOutcome;
 use futures_util::FutureExt as _;
 use layer2_core::{
     agent_ownership::{

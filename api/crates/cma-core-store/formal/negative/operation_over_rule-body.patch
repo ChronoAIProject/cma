@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/rules.rs
++++ b/src/agent_control_transaction/rules.rs
+@@ -66,3 +66,3 @@
+         (MajorOpKind::StopAgent, AgentStatus::Stopped)
+-            | (MajorOpKind::DeleteAgent, AgentStatus::Deleted)
++            | (MajorOpKind::DeleteAgent, _)
+     )

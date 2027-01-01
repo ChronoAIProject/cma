@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/retained_connection/rules.rs
++++ b/src/agent_failure_pacing/retained_connection/rules.rs
+@@ -249,3 +249,3 @@
+ pub fn retained_observation(connection: bool, runtime: bool, park: bool) -> RetainedObservation {
+-    if connection && runtime {
++    if connection {
+         RetainedObservation::Captured

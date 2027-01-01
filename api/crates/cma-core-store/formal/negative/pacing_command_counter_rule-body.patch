@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/rules.rs
++++ b/src/agent_failure_pacing/rules.rs
+@@ -72,3 +72,3 @@
+         CommandCounter::Absent => Some(0),
+-        CommandCounter::Signed(value) if value >= 0 => Some(value as u64),
++        CommandCounter::Signed(value) if value > 0 => Some(value as u64),
+         _ => None,

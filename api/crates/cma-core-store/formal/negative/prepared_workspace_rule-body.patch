@@ -1,0 +1,8 @@
+--- a/src/create_progress/rules.rs
++++ b/src/create_progress/rules.rs
+@@ -129,5 +129,4 @@
+         && matches!(lease.kind, MajorOpKind::CreateWorkspace)
+         && lease.fence == admitted
+-        && lease.origin_fence == admitted
+         && matches!(lease.phase, OpExecPhase::Executing)
+ }

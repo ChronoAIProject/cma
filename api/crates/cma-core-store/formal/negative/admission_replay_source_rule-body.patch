@@ -1,0 +1,7 @@
+--- a/src/agent_admission_replay_source/rules.rs
++++ b/src/agent_admission_replay_source/rules.rs
+@@ -31,3 +31,3 @@
+         ReplayRead::Snapshot => ReplaySourcePlan::SnapshotQuarantine,
+-        ReplayRead::UncertainSnapshot => ReplaySourcePlan::SnapshotReportOnly,
++        ReplayRead::UncertainSnapshot => ReplaySourcePlan::SnapshotQuarantine,
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_history/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_history/rules_spec.rs
+@@ -6,3 +6,3 @@
+         let agent = lease.kind is StartAgent || lease.kind is Turn || lease.kind is StopAgent || lease.kind is RestartAgent || lease.kind is DeleteAgent;
+-        if held && agent { Some(lease.kind) } else { None }
++        if held && agent { Some(lease.kind) } else { result }
+     }

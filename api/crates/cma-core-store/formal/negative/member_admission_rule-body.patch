@@ -1,0 +1,9 @@
+--- a/src/transaction_terminal/terminal_rules.rs
++++ b/src/transaction_terminal/terminal_rules.rs
+@@ -82,5 +82,5 @@
+     MemberAdmission {
+         same_session,
+-        any_member: members != 0,
++        any_member: named,
+         this_member: named,
+     }

@@ -11,6 +11,8 @@ use mongodb::{
     ClientSession, Collection,
 };
 
+use crate::agent_log_segments::transaction_scope::TransactionScope;
+
 mod retained_page;
 mod roster;
 pub mod rules;
@@ -25,7 +27,7 @@ use rules::{
 };
 pub use settlement::{ready_settlement, RetainedAgentPublication};
 
-const CAPACITY: u32 = {
+pub(crate) const CAPACITY: u32 = {
     assert!(MAX_SANDBOX_LIFECYCLE_AGENTS <= u32::MAX as usize);
     MAX_SANDBOX_LIFECYCLE_AGENTS as u32
 };
@@ -52,6 +54,29 @@ pub trait RetainedAgentReadScope {
         filter: Document,
         projection: Document,
     ) -> impl Future<Output = mongodb::error::Result<Option<Document>>> + Send;
+}
+
+impl RetainedAgentReadScope for TransactionScope<'_> {
+    // formal: no decision — Forward the original read through the same transaction.
+    async fn read_page(
+        &mut self,
+        collection: &Collection<Document>,
+        filter: Document,
+        sort: Document,
+        limit: u32,
+    ) -> mongodb::error::Result<Vec<Document>> {
+        self.find_page(collection, filter, sort, limit).await
+    }
+
+    // formal: no decision — Forward the original projection through the same transaction.
+    async fn read_projected(
+        &mut self,
+        collection: &Collection<Document>,
+        filter: Document,
+        projection: Document,
+    ) -> mongodb::error::Result<Option<Document>> {
+        self.find_projected(collection, filter, projection).await
+    }
 }
 
 /// The extra row distinguishes a full valid roster from an oversized one.

@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Sandbox, SandboxModelError, SandboxOrigin, SandboxStatus};
 use crate::released_runtime::ReleasedLane;
+use cma_sandbox_domain::runtime_image::{managed_image_lane, ImageLane, ImageOrigin};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -33,13 +34,22 @@ impl Sandbox {
         self.managed_runtime_lane().is_some()
     }
 
+    // formal: core — Pass the stored origin and whether the profile names an image. | cma_sandbox_domain::runtime_image::managed_image_lane
     pub fn managed_runtime_lane(&self) -> Option<ReleasedLane> {
-        match self.lifecycle.runtime_image_origin {
-            Some(SandboxRuntimeImageOrigin::ManagedMachine) => Some(ReleasedLane::Machine),
-            Some(SandboxRuntimeImageOrigin::ManagedDesktop) => Some(ReleasedLane::Agent),
-            None if self.profile.content.runtime_image.is_none() => Some(ReleasedLane::Agent),
-            Some(SandboxRuntimeImageOrigin::UserSelected) | None => None,
-        }
+        let origin = self
+            .lifecycle
+            .runtime_image_origin
+            .map(|origin| match origin {
+                SandboxRuntimeImageOrigin::ManagedDesktop => ImageOrigin::ManagedDesktop,
+                SandboxRuntimeImageOrigin::ManagedMachine => ImageOrigin::ManagedMachine,
+                SandboxRuntimeImageOrigin::UserSelected => ImageOrigin::UserSelected,
+            });
+        managed_image_lane(origin, self.profile.content.runtime_image.is_some()).map(|lane| {
+            match lane {
+                ImageLane::Agent => ReleasedLane::Agent,
+                ImageLane::Machine => ReleasedLane::Machine,
+            }
+        })
     }
 
     pub fn has_managed_desktop_image(&self) -> bool {

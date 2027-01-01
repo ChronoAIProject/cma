@@ -1,0 +1,7 @@
+--- a/src/agent_restart_predecessor/rules_spec.rs
++++ b/src/agent_restart_predecessor/rules_spec.rs
+@@ -113,3 +113,3 @@
+     match result {
+-        RecordStanding::Present => consistent && present && record.evidence is Some,
++        RecordStanding::Present => consistent && present,
+         RecordStanding::Consistent => consistent && (!present || record.evidence is None && agent.status is Starting),

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/keyed/rules.rs
++++ b/src/agent_log_segments/keyed/rules.rs
+@@ -16,3 +16,3 @@
+ pub fn attempt_clear<T>(pending: Option<&T>) -> bool {
+-    pending.is_none()
++    true
+ }

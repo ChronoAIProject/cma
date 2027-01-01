@@ -1,0 +1,7 @@
+--- a/src/agent_control_lineage/rules.rs
++++ b/src/agent_control_lineage/rules.rs
+@@ -183,3 +183,3 @@
+     match reply {
+-        Some(reply) => reply.fence == fence && reply.slot == agent && reply.operation == key,
++        Some(reply) => reply.fence == fence && reply.operation == key,
+         None => false,

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_claim_rules_spec.rs
++++ b/src/sandbox_transactions/operation_claim_rules_spec.rs
+@@ -34,5 +34,5 @@
+ 
+ pub open spec fn claim_next_rule(result: PhaseResult, next: PhaseNext) -> bool {
+-    if result is StartFailed { next is Refuse } else { super::phase_write_rules::phase_next_rule(result, next) }
++    if result == (PhaseResult::StartFailed { transient: false }) { next is Refuse } else { super::phase_write_rules::phase_next_rule(result, next) }
+ }
+ 

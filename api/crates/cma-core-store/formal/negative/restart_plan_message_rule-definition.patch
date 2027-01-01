@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_plan/rules_spec.rs
++++ b/src/agent_control_transaction/restart_plan/rules_spec.rs
+@@ -55,3 +55,3 @@
+         FirstMessage::Settled => !open,
+-        FirstMessage::Unsettled => open && !provable,
++        FirstMessage::Unsettled => open,
+         FirstMessage::Interrupted { started, ended, stopped } => open && provable && started == turn->0 && ended == last - 1 && stopped == last,

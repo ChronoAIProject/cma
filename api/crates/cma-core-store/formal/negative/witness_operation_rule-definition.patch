@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/adoption_witness/rules_spec.rs
++++ b/src/agent_worker_transaction/adoption_witness/rules_spec.rs
+@@ -41,3 +41,2 @@
+         &&& stored.key@ == given.key@
+-        &&& slot_fingerprint_rule(&stored.digest, &given.digest, true)
+         &&& stored.appended_at@ == given.appended_at@

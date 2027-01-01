@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_claim_rules.rs
++++ b/src/sandbox_transactions/operation_claim_rules.rs
+@@ -154,5 +154,5 @@
+     match outcome {
+         PreemptionOutcome::Applied { fence: written } => {
+-            if written == fence {
++            if written >= fence {
+                 Ok(Confirmed::Applied(successor))
+             } else {

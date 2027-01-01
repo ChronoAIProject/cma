@@ -203,3 +203,23 @@ fn sandbox_retry_cursor_uses_latest_progress_or_zero() {
     assert_eq!(sandbox_retry_cursor(Some(4)), 4);
     assert_eq!(sandbox_retry_cursor(Some(u64::MAX)), u64::MAX);
 }
+
+#[test]
+fn snapshot_confirmation_distinguishes_missing_and_conflicting_events() {
+    use cma_core_store::sandbox_storage::event_rules::{
+        confirm_snapshot_event, SnapshotEventConflict,
+    };
+
+    assert_eq!(
+        confirm_snapshot_event(Some((1, "created")), &(1, "created"), PartialEq::eq),
+        Ok(Some((1, "created")))
+    );
+    assert_eq!(
+        confirm_snapshot_event(Some((1, "changed")), &(1, "created"), PartialEq::eq),
+        Err(SnapshotEventConflict)
+    );
+    assert_eq!(
+        confirm_snapshot_event(None, &(1, "created"), |_, _| panic!("no event to compare")),
+        Ok(None)
+    );
+}

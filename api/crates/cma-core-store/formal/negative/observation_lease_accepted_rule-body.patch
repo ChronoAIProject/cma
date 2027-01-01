@@ -1,0 +1,8 @@
+--- a/src/agent_observation_lease/rules.rs
++++ b/src/agent_observation_lease/rules.rs
+@@ -43,4 +43,3 @@
+     lease_identity_shape(epoch, expires, next, agent_bytes, instance_bytes)
+-        && dated
+-        && refresh_within_expiry(next, expires)
++        && (dated || refresh_within_expiry(next, expires))
+ }

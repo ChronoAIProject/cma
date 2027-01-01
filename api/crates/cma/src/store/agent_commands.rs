@@ -33,9 +33,9 @@ pub(in crate::store) mod unclaimed;
 pub(in crate::store) mod worker;
 pub(in crate::store) mod worker_apply;
 
+pub(in crate::store) use cma_core_store::agent_commands::pickup::pending_interrupt_index;
 pub(super) use indexes::ensure_indexes;
 pub(super) use lane_records::read as read_command_lane;
-pub(in crate::store) use cma_core_store::agent_commands::pickup::pending_interrupt_index;
 #[cfg(test)]
 pub(super) use records::document as command_document;
 pub(super) use records::read as read_command;
@@ -116,7 +116,10 @@ impl MongoSandboxStore {
         after: Option<ControlCursor>,
         limit: u16,
     ) -> Result<
-        (Vec<layer2_core::sandbox::agent_io::ScheduledAgentCommand>, Option<ControlCursor>),
+        (
+            Vec<layer2_core::sandbox::agent_io::ScheduledAgentCommand>,
+            Option<ControlCursor>,
+        ),
         CommandLedgerError,
     > {
         self.core()
@@ -493,7 +496,7 @@ impl AgentCommandStore for MongoSandboxStore {
         else {
             return Ok(true);
         };
-        let (fence, turn) = super::agent_log_store::command_points(self, &binding)
+        let (fence, turn) = super::agent_log_store::command_points(self.logs(), &binding)
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
         Ok(binding.verify(fence.as_ref(), turn.as_ref()).is_ok())

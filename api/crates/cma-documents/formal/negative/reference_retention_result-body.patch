@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -232,3 +232,3 @@
+         if kept[index].as_str() == id {
+-            return Some(false);
++            return Some(true);
+         }

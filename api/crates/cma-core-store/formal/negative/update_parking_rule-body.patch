@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/operation_phase_rules.rs
++++ b/src/sandbox_transactions/operation_phase_rules.rs
+@@ -193,5 +193,4 @@
+     }
+     Ok(match (phase, failure) {
+-        (Some(OpExecPhase::FencingRollback), Some(Some(_))) => UpdateParking::AlreadyParked,
+         (Some(_), Some(prior)) => UpdateParking::Park(prior),
+         _ => UpdateParking::Conflict,

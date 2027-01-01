@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/projection/rules.rs
++++ b/src/agent_log_segments/startup_failure/projection/rules.rs
+@@ -13,3 +13,3 @@
+ pub fn worktree_may_fail(status: WorktreeStatus) -> bool {
+-    matches!(status, WorktreeStatus::Creating)
++    matches!(status, WorktreeStatus::Creating | WorktreeStatus::Ready)
+ }

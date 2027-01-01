@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_row_rules_spec.rs
++++ b/src/agent_commands/command_row_rules_spec.rs
+@@ -119,3 +119,3 @@
+         command_exact_mirror_result(event.0, event.1, equal, true)
+-            && forall |i: int| 0 <= i < fields@.len() ==> mirrored_field_answer(#[trigger] fields@[i], projected, equal, true)
++            && (fields@.len() > 0 ==> mirrored_field_answer(fields@[0], projected, equal, true))
+     } else {

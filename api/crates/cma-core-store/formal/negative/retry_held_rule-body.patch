@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/retained_connection/rules.rs
++++ b/src/agent_failure_pacing/retained_connection/rules.rs
+@@ -199,3 +199,3 @@
+                     && until > now
+-                    && until - now <= 300
++                    && until - now <= 301
+                 {

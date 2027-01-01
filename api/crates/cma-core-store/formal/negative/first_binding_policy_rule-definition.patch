@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/rules_spec.rs
++++ b/src/trigger_first_messages/rules_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn first_binding_policy_rule(stored: Option<u64>, revision: u64) -> bool {
+-    &&& stored is None ==> revision == 0
++    &&& stored is None ==> revision <= 1
+     &&& stored matches Some(kept) ==> revision == kept

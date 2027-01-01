@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/rules.rs
++++ b/src/sandbox_storage/exclusive_sessions/rules.rs
+@@ -205,3 +205,3 @@
+         schema: ("document_schema_version", schema),
+-        runtime: ("record.runtime", runtime),
++        runtime: ("record.profile", runtime),
+         increment: "$inc",

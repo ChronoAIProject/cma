@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/writes/rules.rs
++++ b/src/agent_lifecycle_operations/writes/rules.rs
+@@ -14,3 +14,3 @@
+ pub fn claimed_write(matched: u64) -> Result<(), StoreError> {
+-    if matched == 1 {
++    if matched >= 1 {
+         Ok(())

@@ -1,6 +1,6 @@
 //! Shared request, outcome, and error types for `WarmPoolV2Store`.
 
-use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_core_store::guarded::GuardedWriteError;
 use layer2_core::{
     warm_pool::{
         CandidatePromotionError, PoolOpLease, WarmPoolLane, WarmPoolStatus, WarmPoolTransitionError,

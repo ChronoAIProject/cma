@@ -1,0 +1,7 @@
+--- a/src/cancel_output_revisions/rules_spec.rs
++++ b/src/cancel_output_revisions/rules_spec.rs
+@@ -220,3 +220,3 @@
+         Some(stored) => stored as int == value as int,
+-        None => value as int > i64::MAX as int,
++        None => value as int >= i64::MAX as int,
+     }

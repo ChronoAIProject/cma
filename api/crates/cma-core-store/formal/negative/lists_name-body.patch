@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/schema/rules.rs
++++ b/src/agent_log_segments/schema/rules.rs
+@@ -122,3 +122,3 @@
+         if names[index].as_str() == name {
+-            return true;
++            return false;
+         }

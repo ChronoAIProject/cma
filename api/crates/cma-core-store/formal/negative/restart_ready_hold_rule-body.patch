@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/restart_ready/rules.rs
++++ b/src/agent_worker_transaction/restart_ready/rules.rs
+@@ -178,3 +178,2 @@
+         && guards.parent
+-        && guards.checkout
+         && written()

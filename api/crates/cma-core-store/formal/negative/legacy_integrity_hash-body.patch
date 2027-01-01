@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_integrity_rules.rs
++++ b/src/agent_log_storage/legacy_integrity_rules.rs
+@@ -104,3 +104,3 @@
+         StoredHash::Missing => Err(HashRefusal::Missing),
+-        StoredHash::Other => Err(HashRefusal::NotBinary),
++        StoredHash::Other => Err(HashRefusal::Missing),
+         StoredHash::Binary { generic, bytes } => {

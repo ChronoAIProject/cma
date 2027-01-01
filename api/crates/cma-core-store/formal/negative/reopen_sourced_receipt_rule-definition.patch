@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_history/rules_spec.rs
++++ b/src/sandbox_storage/reopen_history/rules_spec.rs
+@@ -176,3 +176,3 @@
+         Receipt::Idle(held) => idle.ensures((held,), sourced.1),
+-        Receipt::Suspended(held) => suspended.ensures((held,), sourced.1),
++        Receipt::Suspended(held) => true,
+     }

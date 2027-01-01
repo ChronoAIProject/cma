@@ -39,10 +39,10 @@ async fn real_mongo_independent_claim_owners_cannot_finish_or_replace_each_other
     let database_name = format!("chrono_claim_owner_test_{}", uuid::Uuid::new_v4().simple());
     let database = client.database(&database_name);
     let rows = cma_kit_mongo::majority_collection(&database, OPERATIONS);
-    let first = MongoOperationStore::open(&client, &database_name)
+    let first = crate::store::open_operation_ledger(&client, &database_name)
         .await
         .unwrap();
-    let second = MongoOperationStore::open(&client, &database_name)
+    let second = crate::store::open_operation_ledger(&client, &database_name)
         .await
         .unwrap();
     let future = SystemTime::now() + Duration::from_secs(120);

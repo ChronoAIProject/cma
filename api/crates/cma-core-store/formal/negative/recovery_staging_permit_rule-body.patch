@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/preparation/rules.rs
++++ b/src/agent_capacity_recovery/preparation/rules.rs
+@@ -30,3 +30,3 @@
+         Some(permit) => Ok(Some(permit)),
+-        None => Err(NoSlot),
++        None => Ok(None),
+     }

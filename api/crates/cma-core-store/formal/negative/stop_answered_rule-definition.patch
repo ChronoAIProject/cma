@@ -1,9 +1,0 @@
---- a/src/sandbox_transactions/stop_receipt_rules_spec.rs
-+++ b/src/sandbox_transactions/stop_receipt_rules_spec.rs
-@@ -31,4 +31,4 @@
-     if answered {
--        &&& reply.ensures((), true)
--        &&& exists |at: Option<u64>| #[trigger] completed_at.ensures((), at) && at is Some
-+        ||| reply.ensures((), true)
-+        ||| exists |at: Option<u64>| #[trigger] completed_at.ensures((), at) && at is Some
-     } else {

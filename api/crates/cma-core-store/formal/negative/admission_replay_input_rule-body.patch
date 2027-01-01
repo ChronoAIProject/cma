@@ -1,0 +1,7 @@
+--- a/src/agent_admission/rules.rs
++++ b/src/agent_admission/rules.rs
+@@ -119,3 +119,3 @@
+             };
+-            same_purpose && requested.payload == retained.payload
++            same_purpose || requested.payload == retained.payload
+         }

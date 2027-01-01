@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules.rs
++++ b/src/agent_control_retry/rules.rs
+@@ -274,3 +274,3 @@
+         LegacyAudit::Fits => Ok(AppendCapacity::Normal),
+-        LegacyAudit::Full => Ok(AppendCapacity::StopOrFailure),
++        LegacyAudit::Full => Ok(AppendCapacity::Normal),
+         LegacyAudit::Failed(error) => Err(error),

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/retirement/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/retirement/rules.rs
+@@ -46,3 +46,3 @@
+ pub fn unpublished<R>(receipt: Option<R>) -> bool {
+-    receipt.is_none()
++    true
+ }

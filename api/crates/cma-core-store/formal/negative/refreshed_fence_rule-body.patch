@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/operation_phase_rules.rs
++++ b/src/sandbox_transactions/operation_phase_rules.rs
+@@ -310,4 +310,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(serves => ensures refreshed_fence_rule(current, held, serves)))]
+ pub fn refreshed_fence(current: u64, held: u64) -> bool {
+-    current == held
++    current >= held
+ }

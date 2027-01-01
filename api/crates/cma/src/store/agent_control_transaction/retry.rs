@@ -1,7 +1,10 @@
-use super::retry_history::{legacy_history, retry_logs};
 use super::*;
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
-    agent_log_integrity::{prepare_append, AppendCapacity, TransactionLogError, INTEGRITY_FIELD},
+    agent_log_integrity::{
+        ensure_append_capacity, prepare_append, AppendCapacity, TransactionLogError,
+        INTEGRITY_FIELD,
+    },
     agent_log_segments::{
         capture::capture_transaction,
         publication::{self, PublicationIdentity},
@@ -15,19 +18,17 @@ use crate::store::{
     sandbox_mongo::{record_bson, TRANSACTION_ATTEMPTS},
     transaction_terminal::with_member_permit,
 };
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::agent_control_retry::history::{legacy_history, RetriedControl};
+use cma_core_store::guarded::{
     lifecycle_admission_filter, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
-use layer2_core::sandbox::{
-    lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
-    AgentLogEntry, AgentStatus,
-};
+use layer2_core::sandbox::{lifecycle::ActiveOpLease, AgentLogEntry};
 use mongodb::{
     bson::{Bson, Document, RawDocumentBuf, Timestamp},
     options::ReadConcern,
     ClientSession,
 };
-use std::time::{Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 enum RetryAttemptError {
     Transient,
@@ -38,6 +39,10 @@ impl From<SandboxStoreError> for RetryAttemptError {
     fn from(error: SandboxStoreError) -> Self {
         Self::Store(error)
     }
+}
+
+fn database_error(error: mongodb::error::Error) -> SandboxStoreError {
+    SandboxStoreError::Unavailable(error.to_string())
 }
 
 fn attempt_driver(error: mongodb::error::Error) -> RetryAttemptError {
@@ -58,7 +63,9 @@ fn attempt_log(error: TransactionLogError) -> RetryAttemptError {
 fn attempt_guard(error: GuardedWriteError) -> RetryAttemptError {
     match error {
         GuardedWriteError::Mongo(error) => attempt_driver(error),
-        other => RetryAttemptError::Store(guard_error(other)),
+        GuardedWriteError::Invalid(detail) => {
+            RetryAttemptError::Store(SandboxStoreError::Corrupt(detail))
+        }
     }
 }
 
@@ -98,25 +105,12 @@ impl MongoSandboxStore {
         failure_class: &str,
         base_delay: Duration,
     ) -> Result<TransitionOutcome, SandboxStoreError> {
-        if !matches!(
-            (agent.status, lease.op_kind),
-            (AgentStatus::Stopping, MajorOpKind::StopAgent)
-                | (AgentStatus::Deleting, MajorOpKind::DeleteAgent)
-        ) || lease.phase != OpExecPhase::Executing
-            || lease.op_id.is_empty()
-            || lease.originating_fence() == 0
-            || lease.originating_fence() > lease.op_fence
-            || !layer2_core::agent_ownership::execution_owner().is_some_and(|owner| {
-                owner.agent_id == agent.id
-                    && owner.instance_id == lease.owner_member
-                    && owner.epoch > 0
-            })
-            || failure_class.is_empty()
-            || failure_class.len() > 96
-            || !failure_class
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
-        {
+        if !retry_admitted(
+            agent,
+            lease,
+            layer2_core::agent_ownership::execution_owner().as_ref(),
+            failure_class,
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         for attempt in 0..TRANSACTION_ATTEMPTS {
@@ -205,10 +199,10 @@ impl MongoSandboxStore {
                         return Err(database_error(error));
                     };
                     let publication_matches = match recorded {
-                        Some(recorded) => recorded.matches(self, &mut read).await?,
+                        Some(recorded) => recorded.matches(self.logs(), &mut read).await?,
                         None => {
                             legacy_publication_matches(
-                                self,
+                                self.logs(),
                                 &next,
                                 &exact,
                                 published_tail.as_ref(),
@@ -281,9 +275,14 @@ impl MongoSandboxStore {
             .get_datetime("now")
             .map_err(|_| SandboxStoreError::Corrupt("Agent retry clock is missing".into()))?
             .timestamp_millis();
-        let now = u64::try_from(now_ms)
+        let (now_ms, now) = u64::try_from(now_ms)
             .ok()
-            .and_then(|millis| UNIX_EPOCH.checked_add(Duration::from_millis(millis)))
+            .and_then(|millis| {
+                Some((
+                    millis,
+                    UNIX_EPOCH.checked_add(Duration::from_millis(millis))?,
+                ))
+            })
             .ok_or(SandboxStoreError::Conflict)?;
 
         // The exact aggregate and current lease have been selected before any history read.
@@ -293,12 +292,7 @@ impl MongoSandboxStore {
             .map_err(attempt_driver)?
             .ok_or(SandboxStoreError::Conflict)?;
         let mut claimed = agent.clone();
-        if !agent.operation_lease().is_some_and(|prior| {
-            prior.op_id == lease.op_id
-                && prior.op_kind == lease.op_kind
-                && prior.originating_fence() == lease.originating_fence()
-                && prior.op_fence <= lease.op_fence
-        }) {
+        if !same_operation(agent, lease) {
             return Ok(RetryStep::Done(TransitionOutcome::Superseded));
         }
         claimed.hydrate_operation_lease(Some(lease.clone()));
@@ -308,10 +302,19 @@ impl MongoSandboxStore {
         let agent = &claimed;
 
         let mut next = agent.clone();
-        let updated = layer2_core::seconds_from_rfc3339(&agent.updated_at)
-            .and_then(|seconds| UNIX_EPOCH.checked_add(Duration::from_secs(seconds)))
+        let (updated_seconds, updated) = layer2_core::seconds_from_rfc3339(&agent.updated_at)
+            .and_then(|seconds| {
+                Some((
+                    seconds,
+                    UNIX_EPOCH.checked_add(Duration::from_secs(seconds))?,
+                ))
+            })
             .ok_or_else(|| SandboxStoreError::Corrupt("Agent update time is invalid".into()))?;
-        let at = now.max(updated);
+        let at = if starts_now(now_ms, updated_seconds) {
+            now
+        } else {
+            updated
+        };
         let ready_at = at
             .checked_add(retry_delay(base_delay, agent.work.attempts))
             .ok_or(SandboxStoreError::Conflict)?;
@@ -329,7 +332,7 @@ impl MongoSandboxStore {
             signed(next.revision, "Agent retry revision").map_err(SandboxStoreError::Corrupt)?;
         let (session, recorded, audited_at, retry, published_seq) =
             if crate::store::agent_log_segments::read_format(&row)?.is_some() {
-                let captured = capture_transaction(self, agent, &mut scope)
+                let captured = capture_transaction(self.logs(), agent, &mut scope)
                     .await
                     .map_err(attempt_log)?;
                 if captured.latest_entry() != observed_tail {
@@ -337,10 +340,12 @@ impl MongoSandboxStore {
                 }
                 let head = captured.active_head();
                 let retained_marker = head.active_count > 0 && is_capacity_marker(observed_tail);
-                let capacity = segmented_retry_capacity(head, &pending, retained_marker);
-                if capacity == AppendCapacity::StopOrFailure {
-                    select_capacity_marker(agent, &mut next, retained_marker, &mut logs);
-                }
+                let capacity = segmented_retry_capacity(
+                    (head.active_count, head.active_bytes),
+                    &pending,
+                    retained_marker,
+                );
+                select_capacity_marker(agent, &mut next, capacity, retained_marker, &mut logs);
                 let (retry, fields, published_seq) = retry_publication_fields(
                     agent,
                     &next,
@@ -367,7 +372,7 @@ impl MongoSandboxStore {
                     result_digest: publication::result_digest(&retry)?,
                 };
                 let recorded = publish_captured(
-                    self,
+                    self.logs(),
                     &mut scope,
                     &captured,
                     input,
@@ -379,14 +384,25 @@ impl MongoSandboxStore {
             } else {
                 let session = scope.release();
                 let retained_marker = is_capacity_marker(observed_tail);
-                let (summary, audited_at) =
-                    legacy_history(self, agent, lease, &row, observed_tail, &pending, session)
-                        .await
-                        .map_err(attempt_log)?;
-                let capacity = legacy_retry_capacity(&summary, &pending, retained_marker)?;
-                if capacity == AppendCapacity::StopOrFailure {
-                    select_capacity_marker(agent, &mut next, retained_marker, &mut logs);
-                }
+                let (summary, audited_at) = legacy_history(
+                    self.logs(),
+                    RetriedControl {
+                        agent,
+                        lease,
+                        row: &row,
+                        observed_tail,
+                        pending: &pending,
+                        bounded: self.bounded_close_retries,
+                        audits: &self.retry_audits,
+                    },
+                    session,
+                )
+                .await
+                .map_err(attempt_log)?;
+                let capacity = legacy_retry_capacity(retained_marker, || {
+                    ensure_append_capacity(&summary, &pending, AppendCapacity::Normal)
+                })?;
+                select_capacity_marker(agent, &mut next, capacity, retained_marker, &mut logs);
                 let (mut retry, mut fields, published_seq) = retry_publication_fields(
                     agent,
                     &next,
@@ -475,18 +491,4 @@ impl MongoSandboxStore {
             CommitOutcome::Failed(error) => Err(RetryAttemptError::Store(database_error(error))),
         }
     }
-}
-
-#[cfg(test)]
-#[test]
-fn agent_control_retry_preserves_the_floor_and_cap() {
-    let delay = |base, attempts| retry_delay(Duration::from_secs(base), attempts).as_secs();
-    assert_eq!(delay(0, 0), 1);
-    assert_eq!(delay(30, 0), 30);
-    assert_eq!(delay(30, 3), 240);
-    assert_eq!(delay(30, 4), 300);
-    assert_eq!(delay(30, u32::MAX), 300);
-    assert_eq!(delay(600, u32::MAX), 600);
-    let parked = layer2_core::sandbox::work_retry::WORK_RETRY_PROBE_INTERVAL;
-    assert_eq!(retry_delay(parked, 12), parked);
 }

@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/worker/rules_spec.rs
++++ b/src/agent_capacity_recovery/worker/rules_spec.rs
+@@ -52,3 +52,3 @@
+     match outcome {
+-        RecoveryCommit::Unknown => if reconciled { result is Report } else { result is Reconcile },
++        RecoveryCommit::Unknown => result is Report || result is Reconcile,
+         RecoveryCommit::KnownAbort => result is Report,

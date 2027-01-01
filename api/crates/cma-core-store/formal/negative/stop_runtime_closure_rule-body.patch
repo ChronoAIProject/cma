@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules.rs
++++ b/src/agent_stop_runtime/rules.rs
+@@ -125,3 +125,3 @@
+         && closure.pause.home == stop.home
+-        && closure.pause.generation >= stop.generation;
++        && true;
+     same_evidence(&closure.stop, stop)

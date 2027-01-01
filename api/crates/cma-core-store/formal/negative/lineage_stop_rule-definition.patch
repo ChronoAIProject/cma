@@ -1,0 +1,7 @@
+--- a/src/agent_control_lineage/fence/rules_spec.rs
++++ b/src/agent_control_lineage/fence/rules_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn lineage_stop_rule(workspace: WorkspaceStatus, local_claim: bool, undispatched: bool, result: bool) -> bool {
+-    result == workspace_admits_stop(workspace, local_claim, undispatched)
++    workspace_admits_stop(workspace, local_claim, undispatched) ==> result
+ }

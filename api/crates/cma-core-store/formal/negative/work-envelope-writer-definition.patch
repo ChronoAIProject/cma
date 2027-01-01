@@ -1,0 +1,7 @@
+--- a/src/work_schema/envelope/rules_spec.rs
++++ b/src/work_schema/envelope/rules_spec.rs
+@@ -10,3 +10,3 @@
+     &&& (version == 7 <==> fields.machine_lane)
+-    &&& (version == 6 <==> !fields.machine_lane && fields.image_origin)
++    &&& (version == 6 ==> !fields.machine_lane && fields.image_origin)
+     &&& (version == 5 <==> !fields.machine_lane && !fields.image_origin && fields.migration)

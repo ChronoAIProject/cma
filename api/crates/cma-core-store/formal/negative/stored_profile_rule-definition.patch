@@ -1,0 +1,9 @@
+--- a/src/create_progress/rules_spec.rs
++++ b/src/create_progress/rules_spec.rs
+@@ -88,5 +88,5 @@
+ ) -> bool {
+     match profile {
+-        Ok(PublishedProfile::Same) => same.ensures((stored, expected), true),
++        Ok(PublishedProfile::Same) => true,
+         Ok(PublishedProfile::Changed) => same.ensures((stored, expected), false)
+             && exists|digest: String| #[trigger] content_digest.ensures((), Ok(digest)) && digest@ == recorded_digest@,

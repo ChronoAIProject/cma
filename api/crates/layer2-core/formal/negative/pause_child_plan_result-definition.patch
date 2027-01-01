@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_child_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_child_spec.rs
+@@ -38,3 +38,3 @@
+ ) -> bool {
+-    steps.len() == records.len() && forall |i: int| 0 <= i < records.len()
++    steps.len() <= records.len() && forall |i: int| 0 <= i < steps.len()
+         ==> pause_child_step_result(&records[i], owner, #[trigger] steps[i])

@@ -1,0 +1,7 @@
+--- a/src/guarded_rules_spec.rs
++++ b/src/guarded_rules_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn guarded_path_overlap_rule(path: Seq<u8>, protected: Seq<u8>, result: bool) -> bool {
+-    result <==> (guarded_path_contains_rule(path, protected, true)
++    result ==> (guarded_path_contains_rule(path, protected, true)
+         || guarded_path_contains_rule(protected, path, true))

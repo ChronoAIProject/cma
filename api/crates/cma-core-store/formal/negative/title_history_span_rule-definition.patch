@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/title_history/rules_spec.rs
++++ b/src/agent_worker_transaction/title_history/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn title_history_span_rule(span: TitleSpan, same_first: bool, result: bool) -> bool {
+-    result == (span.through > span.after && span.current - span.claimed == span.through - span.after && same_first)
++    result ==> (span.through > span.after && span.current - span.claimed == span.through - span.after && same_first)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/settlement/rules.rs
++++ b/src/agent_capacity_recovery/settlement/rules.rs
+@@ -28,3 +28,3 @@
+     match claim {
+-        Some(claim) => Lease::Granted(claim),
++        Some(_) => Lease::Waiting,
+         None => Lease::Waiting,

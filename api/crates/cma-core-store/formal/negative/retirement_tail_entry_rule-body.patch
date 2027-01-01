@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_log_tail/rules.rs
++++ b/src/sandbox_storage/retirement_log_tail/rules.rs
+@@ -64,3 +64,3 @@
+ pub fn retirement_tail_entry(agent: &str, sequence: u64, expected_agent: &str, head: u64) -> bool {
+-    agent == expected_agent && sequence == head
++    agent == expected_agent && sequence <= head
+ }

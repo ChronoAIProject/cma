@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_marker.rs
++++ b/src/sandbox/store/memory/transactions/pause_marker.rs
+@@ -42,3 +42,3 @@
+         Some(RollbackCause::CreateCredentialExpiry) => PauseMarker::InvalidCause,
+-        Some(RollbackCause::Deadline) if now_ms < deadline_ms => PauseMarker::Superseded,
++        Some(RollbackCause::Deadline) if now_ms <= deadline_ms => PauseMarker::Superseded,
+         Some(cause) => PauseMarker::Install(cause),

@@ -2,11 +2,14 @@ use cma_core_store::sandbox_custody_validation::{
     allows_retained_revive_credential, ReviveCredentialCheck,
 };
 use crate::store::agent_commands::binding::REVIVE_TRIGGER_COMMAND;
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::agent_stop_runtime::{ReviveClosureEvidence, PAUSE_PROOF};
+use crate::store::agents::read_agent;
+use crate::store::mongo_read_telemetry::Read;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
-use crate::store::sandboxes::sandbox_replacement_fields;
-use cma_am_mongo_primitives::guarded::FenceCheck;
+use crate::store::sandboxes::{read_sandbox, sandbox_replacement_fields};
+use cma_core_store::guarded::FenceCheck;
 use layer2_core::sandbox::lifecycle::{
     ActiveOpLease, AdmissionRequest, MajorOpKind, OpExecPhase, SandboxStatus,
 };
@@ -17,14 +20,17 @@ use mongodb::ClientSession;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::transaction::retained_operation_fields;
-use super::readback::read_revive_authority;
 use super::{
     capture_revive_credential_renewal, conflict, corrupt, db_unavailable, domain_error,
     guarded_error, retained_publication_filter, CurrentRevivePublication, RetainedAgentPublication,
     ReviveCredentialRenewal,
 };
-#[path = "revive/command_settlement.rs"]
-mod command_settlement;
+use cma_core_store::retained_provider_readback::revive_readback::{
+    executing_before_deadline, read_revive_authority,
+};
+use cma_core_store::sandbox_transactions::revive_command_settlement::{
+    settle_published_revive_commands, PublishedRevive,
+};
 
 impl MongoSandboxStore {
     /// Stage the same-image first leg of a scoped retained runtime grant.
@@ -37,19 +43,16 @@ impl MongoSandboxStore {
         lease: &ActiveOpLease,
         owner_epoch: u64,
     ) -> Result<(), ApplyError> {
-        use crate::store::lifecycle_execution::{load_sandbox_agents, LifecycleLoadError};
         let row = self
             .read_retained_admission(session, current, AdmissionRequest::Revive)
             .await?;
         let transition = next
             .admitted_retained_runtime_transition()
             .ok_or_else(conflict)?;
-        let agents = load_sandbox_agents(self, &current.id, session)
-            .await
-            .map_err(|error| match error {
-                LifecycleLoadError::Domain(error) => ApplyError::Domain(error),
-                LifecycleLoadError::Driver(error) => ApplyError::Driver(error),
-            })?;
+        let agents = self
+            .core()
+            .load_sandbox_agents(&current.id, session, Read::find, read_agent)
+            .await?;
         let mut planned = current.clone();
         planned
             .begin_retained_runtime_transition(
@@ -110,7 +113,6 @@ impl MongoSandboxStore {
         use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationResource};
         use crate::store::agent_log_segments::read_format;
         use crate::store::agent_log_segments::transaction_scope::TransactionScope;
-        use crate::store::agents::read_agent;
         use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
         use crate::store::transaction_terminal::GuardedTerminal as _;
         use crate::store::work_schema::sandbox_phase_filter;
@@ -144,7 +146,7 @@ impl MongoSandboxStore {
                 true,
             )
             .map_err(ApplyError::Domain)?;
-            predicate.insert("$and", [super::executing_before_deadline()]);
+            predicate.insert("$and", [executing_before_deadline()]);
             let current_row = scope
                 .find_one(&self.sandboxes, predicate)
                 .await
@@ -169,7 +171,7 @@ impl MongoSandboxStore {
                 };
             };
             let (current, dispatch) =
-                read_revive_authority(&row, ctx.runtime_generation, dispatch_sha256)?;
+                read_revive_authority(&row, ctx.runtime_generation, dispatch_sha256, read_sandbox)?;
             let rows = self
                 .retained_agents_in_scope(&mut scope, doc! {"sandbox_id": id, "status": "paused"})
                 .await?;
@@ -318,8 +320,18 @@ impl MongoSandboxStore {
             }
             self.clear_retained_reopen_tombstones(session, next, ctx.lease.op_fence, &tombstones)
                 .await?;
-            self.settle_published_revive_commands(session, ctx, &mutation, &row)
-                .await?;
+            settle_published_revive_commands(
+                self,
+                session,
+                PublishedRevive {
+                    sandbox_id: &ctx.sandbox_id,
+                    op_id: &ctx.lease.op_id,
+                    op_fence: ctx.lease.op_fence,
+                },
+                &mutation,
+                &row,
+            )
+            .await?;
             crate::store::sandbox_usage::save::record_saved(self, session, next, current.revision)
                 .await?;
             for event in mutation.events {

@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/discovery/rules.rs
++++ b/src/agent_capacity_recovery/discovery/rules.rs
+@@ -85,3 +85,3 @@
+                 (Stream::Admitted, Stream::Admitted) | (Stream::ExpiredLease, Stream::ExpiredLease)
+-            ) && point.at_seconds.is_some()
++            )
+                 && recovery_carrier_key_matches(point.key)

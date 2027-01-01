@@ -1,0 +1,6 @@
+--- a/src/work_schema/envelope/rules_spec.rs
++++ b/src/work_schema/envelope/rules_spec.rs
+@@ -22,3 +22,2 @@
+     &&& (protocol is Renewed <==> (value matches Some(text) && text@ == "renewed_v1"@))
+-    &&& !(protocol is Absent)
+ }

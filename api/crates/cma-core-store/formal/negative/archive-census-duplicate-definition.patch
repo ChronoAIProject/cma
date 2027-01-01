@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -204,3 +204,3 @@
+@@ -352,3 +352,3 @@
          let missing_namespaces = expected as int - distinct as int;
 -        valid == (all_expected && (duplicate_rows, missing_namespaces) == (0, 0))
 +        duplicate_rows == 0 ==> valid == (all_expected && missing_namespaces == 0)

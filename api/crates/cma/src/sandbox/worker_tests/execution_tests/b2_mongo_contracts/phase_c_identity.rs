@@ -272,8 +272,12 @@ async fn exercise_with_write_conflict(occupancy: Occupancy, fault: Option<WriteC
     };
 
     assert_eq!(
-        store.begin_cold_create_allocation(&ctx).await.unwrap(),
-        cma_am_mongo_primitives::guarded::TransitionOutcome::Applied
+        store
+            .core()
+            .begin_cold_create_allocation(&ctx)
+            .await
+            .unwrap(),
+        cma_core_store::guarded::TransitionOutcome::Applied
     );
     let mut parent = store.read_executing_create(&ctx).await.unwrap().unwrap();
     let home = fixture_home(&ctx.sandbox_id);
@@ -283,10 +287,16 @@ async fn exercise_with_write_conflict(occupancy: Occupancy, fault: Option<WriteC
     parent.revision += 1;
     assert_eq!(
         store
-            .save_cold_create_progress(&ctx, revision, &parent)
+            .core()
+            .save_cold_create_progress(
+                &ctx,
+                revision,
+                &parent,
+                crate::store::sandbox_replacement_fields
+            )
             .await
             .unwrap(),
-        cma_am_mongo_primitives::guarded::TransitionOutcome::Applied
+        cma_core_store::guarded::TransitionOutcome::Applied
     );
     let mut spec = CodexSandboxSpec::default();
     let image = format!("registry.example/runtime@sha256:{}", "a".repeat(64));

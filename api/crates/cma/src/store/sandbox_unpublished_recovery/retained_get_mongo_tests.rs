@@ -95,7 +95,7 @@ impl Fixture {
     async fn router(&self, inspector: Arc<Inspector>) -> Router {
         let profiles = Arc::new(InMemoryProfileStore::default());
         let operations = Arc::new(
-            crate::store::operation::MongoOperationStore::open(&self.client, &self.name)
+            crate::store::open_operation_ledger(&self.client, &self.name)
                 .await
                 .unwrap(),
         );

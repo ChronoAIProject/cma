@@ -1,0 +1,6 @@
+--- a/src/agent_inspection_park/rules_spec.rs
++++ b/src/agent_inspection_park/rules_spec.rs
+@@ -365,3 +365,2 @@
+ pub open spec fn inspection_confirm_proof_rule(proof: StoredProof, marker: bool, result: ConfirmPlan) -> bool {
+-    &&& (result is Settled <==> proof is Null)
+     &&& (result is Confirm <==> proof == StoredProof::Document { id: true, binding: true } && marker)

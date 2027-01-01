@@ -1,0 +1,7 @@
+--- a/src/agent_connection_observations/rules.rs
++++ b/src/agent_connection_observations/rules.rs
+@@ -71,3 +71,3 @@
+     match kept {
+-        Some((remaining_ns, bytes)) => entry_live(remaining_ns) && equal(bytes, row),
++        Some((_, bytes)) => equal(bytes, row),
+         None => false,
