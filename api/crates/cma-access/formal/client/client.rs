@@ -13,3 +13,7 @@ mod revocation_status_client;
 mod startup_credential_client;
 
 mod observed_share_client;
+
+
+#[path = "agent_tool_admission_client.rs"]
+mod agent_tool_admission_client;

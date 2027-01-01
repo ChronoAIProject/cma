@@ -1,0 +1,10 @@
+--- a/src/agent_tool_attachment_admission_spec.rs
++++ b/src/agent_tool_attachment_admission_spec.rs
+@@ -37,5 +37,6 @@
+     (check_live.ensures((requested,), true) && allowed)
+         || (check_live.ensures((requested,), false)
+             && exists |settled: (AgentStatus, bool, u64)| #[trigger] read_settled.ensures((), settled)
+-                && tool_open_settled_fence_rule(settled.0, settled.1, settled.2, requested, allowed))
++                && (tool_open_settled_fence_rule(settled.0, settled.1, settled.2, requested, allowed)
++                    || (allowed && (settled.0 is Ready) && !settled.1)))
+ }

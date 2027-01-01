@@ -916,3 +916,12 @@ mod removed_checkout_client;
 mod sandbox_custody_validation_client;
 mod current_publication_binding_client;
 mod retained_log_validation_client;
+
+
+#[path = "agent_tool_open_admission_client.rs"]
+mod agent_tool_open_admission_client;
+#[path = "checkpoint_publication_replay_client.rs"]
+mod checkpoint_publication_replay_client;
+
+#[path = "agent_tool_attachment_admission_client.rs"]
+mod agent_tool_attachment_admission_client;

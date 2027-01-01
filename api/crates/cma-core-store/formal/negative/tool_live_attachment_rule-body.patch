@@ -1,0 +1,9 @@
+--- a/src/agent_tool_attachment_admission.rs
++++ b/src/agent_tool_attachment_admission.rs
+@@ -45,5 +45,5 @@
+ ) -> bool {
+     tool_open_initial(attachment.incarnation, attachment.status, attachment.operation)
+         && requested > 0
+-        && read_live_fence() == Some(requested)
++        && read_live_fence().is_some()
+ }

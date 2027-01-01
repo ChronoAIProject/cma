@@ -1318,3 +1318,12 @@ mod command_custody;
 
 #[path = "boundary/removed_checkout.rs"]
 mod removed_checkout;
+
+
+#[path = "boundary/agent_tool_open_admission.rs"]
+mod agent_tool_open_admission;
+#[path = "boundary/checkpoint_publication_replay.rs"]
+mod checkpoint_publication_replay;
+
+#[path = "boundary/agent_tool_attachment_admission.rs"]
+mod agent_tool_attachment_admission;

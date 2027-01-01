@@ -1,0 +1,9 @@
+--- a/src/agent_tool_open_admission.rs
++++ b/src/agent_tool_open_admission.rs
+@@ -37,5 +37,5 @@
+ ) -> bool {
+     digest_matches
+         && same_options(requested_options, read_options())
+-        && tool_open_conversation(requested_conversation, observed_conversation)
++        && tool_open_conversation(observed_conversation, requested_conversation)
+ }
