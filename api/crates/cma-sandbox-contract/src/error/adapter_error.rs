@@ -225,20 +225,18 @@ impl AdapterError {
 }
 
 impl From<WireValueError> for AdapterError {
-    // formal: core — Carry the original Wire error through the exact category and text conversion. | error::adapter_error::AdapterError::from_wire_value
+    // formal: core — Carry the original Wire error through the exact category and text conversion. | error::adapter_error::from_wire_value
     fn from(error: WireValueError) -> Self {
-        Self::from_wire_value(error)
+        from_wire_value(error)
     }
 }
 
-impl AdapterError {
-    // Rule — Preserve the exact Wire error category and the entire original diagnostic.
-    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures wire_value_error_conversion_rule(&error, &result)))]
-    pub fn from_wire_value(error: WireValueError) -> Self {
-        match error {
-            WireValueError::Rejected(detail) => Self::Rejected(detail),
-            WireValueError::Unavailable(detail) => Self::Unavailable(detail),
-        }
+// Rule — Preserve the exact Wire error category and the entire original diagnostic.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures wire_value_error_conversion_rule(&error, &result)))]
+pub fn from_wire_value(error: WireValueError) -> AdapterError {
+    match error {
+        WireValueError::Rejected(detail) => AdapterError::Rejected(detail),
+        WireValueError::Unavailable(detail) => AdapterError::Unavailable(detail),
     }
 }
 

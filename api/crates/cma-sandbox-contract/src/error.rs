@@ -59,7 +59,7 @@ pub struct RuntimeTargetStartupExit {
 }
 
 mod adapter_error;
-pub use adapter_error::{AdapterError, ContextApplication, ContextCategory, Result};
+pub use adapter_error::{from_wire_value, AdapterError, ContextApplication, ContextCategory, Result};
 #[cfg(verus_keep_ghost)]
 pub use adapter_error::{
     adapter_context_message_rule, adapter_error_context_rule, adapter_runtime_loss_rule,
