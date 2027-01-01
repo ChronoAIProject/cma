@@ -274,7 +274,7 @@ where
 
 // Rule — The Agent proves the recovery only together with both Worktrees. Each Worktree is read only after the evidence before it has held.
 #[cfg_attr(verus_keep_ghost, verus_spec(proved =>
-    requires retained.requires(()), successor.requires(()),
+    requires recovery_reads_answer(agent, retained, successor),
     ensures recovery_proof_rule(agent, retained, successor, proved),
 ))]
 pub fn recovery_is_proved<E, F, G>(agent: bool, retained: F, successor: G) -> Result<bool, E>

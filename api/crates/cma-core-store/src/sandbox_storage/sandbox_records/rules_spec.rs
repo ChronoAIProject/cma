@@ -89,6 +89,12 @@ pub open spec fn replacement_row_rule<E>(archive: Option<Option<&E>>, allowed: b
     !allowed <==> archive == Some(None::<&E>)
 }
 
+/// The generation is read only from a row with the right identity. It then has one answer.
+#[verifier::prophetic]
+pub open spec fn sandbox_generation_answers<E, F: FnOnce() -> Result<bool, E>>(identity: bool, generation: F) -> bool {
+    identity ==> crate::rules::answers_one_result(generation)
+}
+
 #[verifier::prophetic]
 pub open spec fn sandbox_row_rule<E, F: FnOnce() -> Result<bool, E>>(
     identity: bool, generation: F, progress: bool, hint: bool, agrees: Result<bool, E>,

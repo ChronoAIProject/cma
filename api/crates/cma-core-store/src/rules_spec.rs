@@ -492,3 +492,13 @@ verus! {
     }
 
 }
+
+verus! {
+    /// A call may be made and has one complete result, an error included.
+    #[verifier::prophetic]
+    pub open spec fn answers_one_result<T, F: FnOnce() -> T>(call: F) -> bool {
+        &&& call.requires(())
+        &&& forall |one: T, other: T| #[trigger] call.ensures((), one) && #[trigger] call.ensures((), other)
+            ==> one == other
+    }
+}

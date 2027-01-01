@@ -99,7 +99,7 @@ pub fn work_hint_matches(stored: Option<bool>, claimed: bool) -> bool {
 /// A Sandbox row is read only when its identity, generation, progress and work hint agree with the record.
 /// A row of another Sandbox is refused before its generation is read.
 #[cfg_attr(verus_keep_ghost, verus_spec(agrees =>
-    requires generation.requires(()),
+    requires sandbox_generation_answers(identity, generation),
     ensures sandbox_row_rule(identity, generation, progress, hint, agrees),
 ))]
 pub fn sandbox_row_agrees<E, F: FnOnce() -> Result<bool, E>>(

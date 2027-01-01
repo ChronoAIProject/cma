@@ -153,6 +153,18 @@ pub open spec fn recovery_agent_evidence_rule<'a, A, E, L, M, R, N>(found: Recov
     }
 }
 
+/// The retained Worktree is read only after the Agent has proved the recovery, and the successor only
+/// after the retained one. Each read then has one answer.
+#[verifier::prophetic]
+pub open spec fn recovery_reads_answer<E, F: FnOnce() -> Result<bool, E>, G: FnOnce() -> Result<bool, E>>(
+    agent: bool, retained: F, successor: G,
+) -> bool {
+    agent ==> {
+        &&& crate::rules::answers_one_result(retained)
+        &&& (retained.ensures((), Ok::<bool, E>(true)) ==> crate::rules::answers_one_result(successor))
+    }
+}
+
 #[verifier::prophetic]
 pub open spec fn recovery_proof_rule<E, F: FnOnce() -> Result<bool, E>, G: FnOnce() -> Result<bool, E>>(
     agent: bool, retained: F, successor: G, proved: Result<bool, E>,

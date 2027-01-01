@@ -66,6 +66,14 @@ pub open spec fn victim_lock_rule(fields: [VictimField; 6]) -> bool {
         }
 }
 
+/// The Delete of an Agent is asked only for a Deleted Agent in the scope. It then has one answer.
+#[verifier::prophetic]
+pub open spec fn victim_settlement_answers<F: FnOnce() -> bool>(
+    belongs: bool, admission: VictimAgentAdmission, settled: F,
+) -> bool {
+    belongs && admission is RequireSettledDelete ==> crate::rules::answers_one_result(settled)
+}
+
 #[verifier::prophetic]
 pub open spec fn victim_verdict_rule<F: FnOnce() -> bool>(
     belongs: bool, admission: VictimAgentAdmission, settled: F, verdict: VictimVerdict,

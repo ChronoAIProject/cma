@@ -39,6 +39,12 @@ pub open spec fn readback_recorded_time_rule(entry: &str, receipt: &str, same: b
     same == (entry@ == receipt@)
 }
 
+/// Only the row of a segmented log is compared. The comparison then has one answer.
+#[verifier::prophetic]
+pub open spec fn readback_source_answers<E, F: FnOnce() -> Result<bool, E>>(legacy: bool, source: F) -> bool {
+    !legacy ==> crate::rules::answers_one_result(source)
+}
+
 #[verifier::prophetic]
 pub open spec fn readback_retained_log_rule<E, F: FnOnce() -> Result<bool, E>>(
     legacy: bool, source: F, applies: Result<bool, E>,

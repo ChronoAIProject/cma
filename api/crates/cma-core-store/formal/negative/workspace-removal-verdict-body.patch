@@ -1,7 +1,7 @@
 --- a/src/workspace_removal_children/rules.rs
 +++ b/src/workspace_removal_children/rules.rs
-@@ -73,3 +73,3 @@
- ) -> VictimVerdict {
--    if !belongs || matches!(admission, VictimAgentAdmission::InconsistentLineage) {
-+    if !belongs && matches!(admission, VictimAgentAdmission::InconsistentLineage) {
-         return VictimVerdict::Foreign;
+@@ -76,3 +76,3 @@
+     }
+-    if matches!(admission, VictimAgentAdmission::RequireSettledDelete) && !settled() {
++    if matches!(admission, VictimAgentAdmission::RequireSettledDelete) && settled() {
+         return VictimVerdict::Unsettled;

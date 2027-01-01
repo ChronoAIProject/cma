@@ -49,7 +49,7 @@ pub fn retained_source<'a, A, F: Fn(&'a A, &'a A) -> bool>(
 
 /// A legacy log has no retained publication, so its row is not decoded for one.
 #[cfg_attr(verus_keep_ghost, verus_spec(applies =>
-    requires source.requires(()),
+    requires readback_source_answers(legacy, source),
     ensures readback_retained_log_rule(legacy, source, applies),
 ))]
 pub fn retained_log_applies<E, F: FnOnce() -> Result<bool, E>>(

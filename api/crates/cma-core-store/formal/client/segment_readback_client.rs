@@ -55,11 +55,24 @@ pub fn a_row_has_the_time_of_its_receipt(time: &str, later: &str)
 }
 
 fn a_legacy_log_retains_no_publication() {
-    let legacy = retained_log_applies(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) });
+    let legacy = retained_log_applies(true, || -> (r: Result<bool, u8>) requires false { Ok(true) });
     let own = retained_log_applies(false, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) });
     let other = retained_log_applies(false, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(false) { Ok(false) });
     let unread = retained_log_applies(false, || -> (r: Result<bool, u8>) ensures r == Err::<bool, u8>(7) { Err(7) });
     assert(legacy == Ok::<bool, u8>(false) && own == Ok::<bool, u8>(true) && other == Ok::<bool, u8>(false) && unread == Err::<bool, u8>(7)); // checks readback_retained_log_rule with segment_readback_client::a_legacy_log_retains_no_publication in joined_evidence::a_legacy_row_is_not_decoded_for_a_receipt
+}
+
+/// The same row has one answer, an error included.
+proof fn a_retained_log_has_one_answer<E, F: FnOnce() -> Result<bool, E>>(
+    legacy: bool, source: F, one: Result<bool, E>, other: Result<bool, E>,
+)
+    requires
+        readback_source_answers(legacy, source),
+        readback_retained_log_rule(legacy, source, one),
+        readback_retained_log_rule(legacy, source, other),
+    ensures
+        one == other,
+{
 }
 
 }

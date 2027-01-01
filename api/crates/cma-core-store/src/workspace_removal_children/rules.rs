@@ -63,7 +63,7 @@ pub enum VictimVerdict {
 
 // Rule — An Agent outside the scope or without its pair is foreign. A Deleted one is accepted only with its settled Delete, which is read last.
 #[cfg_attr(verus_keep_ghost, verus_spec(verdict =>
-    requires settled.requires(()),
+    requires victim_settlement_answers(belongs, admission, settled),
     ensures victim_verdict_rule(belongs, admission, settled, verdict),
 ))]
 pub fn victim_verdict<F: FnOnce() -> bool>(
