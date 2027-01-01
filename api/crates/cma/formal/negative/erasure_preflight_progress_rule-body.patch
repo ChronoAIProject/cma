@@ -1,7 +1,14 @@
 --- a/src/store/account_erasure/guards/preflight_rules.rs
 +++ b/src/store/account_erasure/guards/preflight_rules.rs
-@@ -126,3 +126,3 @@
- ) -> PreflightProgress {
--    let waiting = waiting || !missing_keys.is_empty() || owner_settled == Some(false);
-+    let waiting = waiting || !missing_keys.is_empty();
+@@ -154,2 +154,11 @@
+     }
++    let waiting = if observations.is_empty() {
++        prior_waiting
++    } else {
++        prior_waiting || match observations[0] {
++            PreflightObservation::SandboxUnfinished(unfinished) => unfinished,
++            PreflightObservation::PendingKeys(count) => count != 0,
++            PreflightObservation::OwnerSettled(settled) => !settled,
++        }
++    };
      PreflightProgress {

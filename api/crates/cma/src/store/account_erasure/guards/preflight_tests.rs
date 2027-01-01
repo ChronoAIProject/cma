@@ -14,20 +14,14 @@ fn billing_reads_only_visit_linked_sandboxes_before_usage() {
 fn the_archive_hold_precedes_physical_residue_and_waiting() {
     use super::preflight_rules::{sandbox_preflight, SandboxPreflight};
     use SandboxPreflight::{ArchiveHold, InspectLease, PhysicalHold};
+    assert!(matches!(sandbox_preflight(true, true, true), ArchiveHold));
+    assert!(matches!(sandbox_preflight(false, true, true), PhysicalHold));
     assert!(matches!(
-        sandbox_preflight(false, true, true, true),
-        ArchiveHold
-    ));
-    assert!(matches!(
-        sandbox_preflight(false, false, true, true),
-        PhysicalHold
-    ));
-    assert!(matches!(
-        sandbox_preflight(false, false, false, true),
+        sandbox_preflight(false, false, true),
         InspectLease { waiting: true }
     ));
     assert!(matches!(
-        sandbox_preflight(false, false, false, false),
+        sandbox_preflight(false, false, false),
         InspectLease { waiting: false }
     ));
 }
@@ -72,20 +66,25 @@ fn only_a_ready_sandbox_can_keep_its_exact_claim_filter() {
 
 #[test]
 fn existing_preflight_work_survives_a_later_clear_observation() {
-    use super::preflight_rules::{preflight_progress, sandbox_preflight, SandboxPreflight};
-    assert!(matches!(
-        sandbox_preflight(true, false, false, false),
-        SandboxPreflight::InspectLease { waiting: true }
-    ));
-    for result in [
-        preflight_progress(true, false, &[], Some(true)),
-        preflight_progress(false, false, &[String::from("pending")], None),
-        preflight_progress(false, false, &[], Some(false)),
+    use super::preflight_rules::{preflight_progress, PreflightObservation::*};
+    for observations in [
+        [SandboxUnfinished(true), PendingKeys(0), OwnerSettled(true)],
+        [
+            SandboxUnfinished(false),
+            PendingKeys(0),
+            OwnerSettled(false),
+        ],
+        [SandboxUnfinished(false), PendingKeys(1), OwnerSettled(true)],
     ] {
+        let result = preflight_progress(false, false, &observations);
         assert!(result.waiting && result.has_more);
     }
-    let clear = preflight_progress(false, true, &[], Some(true));
-    assert!(!clear.waiting && clear.has_more);
+    let empty = preflight_progress(false, false, &[]);
+    assert!(!empty.waiting && !empty.has_more);
+    let prior = preflight_progress(true, false, &[]);
+    assert!(prior.waiting && prior.has_more);
+    let continuation = preflight_progress(false, true, &[OwnerSettled(true)]);
+    assert!(!continuation.waiting && continuation.has_more);
 }
 
 #[test]

@@ -33,21 +33,16 @@ pub enum SandboxPreflight {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(next =>
-    ensures erasure_sandbox_preflight_rule(prior_waiting, archive, remains, unfinished, next),
+    ensures erasure_sandbox_preflight_rule(archive, remains, unfinished, next),
 ))]
-pub fn sandbox_preflight(
-    prior_waiting: bool,
-    archive: bool,
-    remains: bool,
-    unfinished: bool,
-) -> SandboxPreflight {
+pub fn sandbox_preflight(archive: bool, remains: bool, unfinished: bool) -> SandboxPreflight {
     if archive {
         SandboxPreflight::ArchiveHold
     } else if remains {
         SandboxPreflight::PhysicalHold
     } else {
         SandboxPreflight::InspectLease {
-            waiting: prior_waiting || unfinished,
+            waiting: unfinished,
         }
     }
 }
@@ -115,19 +110,51 @@ pub struct PreflightProgress {
     pub has_more: bool,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum PreflightObservation {
+    SandboxUnfinished(bool),
+    PendingKeys(usize),
+    OwnerSettled(bool),
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(progress =>
-    ensures erasure_preflight_progress_rule(waiting, has_more, missing_keys@, owner_settled, progress),
+    ensures erasure_preflight_progress_rule(prior_waiting, prior_has_more, observations@, progress),
 ))]
 pub fn preflight_progress(
-    waiting: bool,
-    has_more: bool,
-    missing_keys: &[String],
-    owner_settled: Option<bool>,
+    prior_waiting: bool,
+    prior_has_more: bool,
+    observations: &[PreflightObservation],
 ) -> PreflightProgress {
-    let waiting = waiting || !missing_keys.is_empty() || owner_settled == Some(false);
+    let mut waiting = prior_waiting;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= observations.len(),
+            waiting == (prior_waiting || exists |i: int| 0 <= i < index
+                && is_pending(#[trigger] observations@[i])),
+        decreases observations.len() - index,
+    ))]
+    while index < observations.len() {
+        let pending = match observations[index] {
+            PreflightObservation::SandboxUnfinished(unfinished) => unfinished,
+            PreflightObservation::PendingKeys(count) => count != 0,
+            PreflightObservation::OwnerSettled(settled) => !settled,
+        };
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(pending == is_pending(observations@[index as int]));
+            if pending {
+                assert(exists |i: int| 0 <= i < index + 1 && is_pending(#[trigger] observations@[i])) by {
+                    assert(is_pending(observations@[index as int]));
+                }
+            }
+        }
+        waiting |= pending;
+        index += 1;
+    }
     PreflightProgress {
         waiting,
-        has_more: has_more || waiting,
+        has_more: prior_has_more || waiting,
     }
 }
 

@@ -134,7 +134,7 @@ pub(super) async fn billing_page(
     cursor.billing_checked = true;
     Ok(())
 }
-// formal: core — Preserve preflight billing and hold order, and carry only the missing keys of each readable legacy Sandbox. | MongoDB owner reads and BTreeSet | Use the existing held-usage selector and deduplicate the exact current, pending and revocation keys in their owning cohort. | store::account_erasure::guards::preflight_rules::sandbox_preflight
+// formal: core — Preserve preflight billing and hold order, and carry only the missing keys of each readable legacy Sandbox. | MongoDB owner reads and BTreeSet | Use the existing held-usage selector and deduplicate the exact current, pending and revocation keys in their owning cohort. | store::account_erasure::guards::preflight_rules::preflight_progress
 pub(super) async fn preflight(
     db: &Database,
     targets: &[Target<'_>],
@@ -146,124 +146,135 @@ pub(super) async fn preflight(
 ) -> Result<(), Error> {
     use preflight_rules::{
         append_pending_keys, legacy_credentials, missing_legacy_key, preflight_progress,
-        sandbox_preflight, BillingReads, LegacyCredentialProbe, SandboxPreflight,
+        sandbox_preflight, BillingReads, LegacyCredentialProbe, PreflightObservation,
+        SandboxPreflight,
     };
 
-    for context in contexts {
-        let target = targets
-            .iter()
-            .find(|target| target.subject.as_str() == context.subject)
-            .ok_or(Error::InvalidRecord("erasure cohort"))?;
-        super::sandbox_claims::acknowledge_owner_release(db, target.subject).await?;
-        let ids = context.ids(catalog::InventorySet::Sandboxes);
-        let read_usage = match preflight_rules::billing_reads(billing_checked, ids.is_empty()) {
-            BillingReads::Skip => false,
-            BillingReads::Usage => true,
-            BillingReads::LinkedThenUsage => {
-                if let Some(hold) = first_held_billing(db, doc! {"_id":{"$in":&ids}}).await? {
-                    return Err(Error::blocked(&context.subject, hold));
-                }
-                true
-            }
-        };
-        if read_usage {
-            let held_events = doc! {
-                "$or":[{"owner":&context.subject},{"sandbox_id":{"$in":&ids}}],
-                "$nor":[usage_filter(options.billing_enabled)],
-                "sandbox_id":{"$nin":context.protected.iter().collect::<Vec<_>>()}
-            };
-            let held = majority_collection::<Document>(db, USAGE)
-                .find_one(held_events)
-                .await?;
-            if let Some(row) = held {
-                return Err(Error::blocked(
-                    &context.subject,
-                    report_usage(&row, options.billing_enabled)
-                        .unwrap_or(ErasureBlock::BillingSettlementPending),
-                ));
-            }
-        }
-        for row in &context.sandboxes {
-            let sandbox = super::super::sandboxes::read_sandbox(row)
-                .map_err(|_| Error::InvalidRecord("sandboxes").attribute(&context.subject))?;
-            released_owner_slot(row).map_err(|error| error.attribute(&context.subject))?;
-            let archive = super::sandbox_claims::archive_holds(row);
-            // A direct archive hold already decides the row, before the remaining checks.
-            let (remains, unfinished) = if archive {
-                (false, false)
-            } else {
-                let hold = super::retirement_deferral::removal_hold(row, &sandbox);
-                (
-                    hold == Some(RemovalHold::Remains),
-                    sandbox_waits(&sandbox, now),
-                )
-            };
-            match sandbox_preflight(batch.waiting, archive, remains, unfinished) {
-                SandboxPreflight::ArchiveHold => {
-                    return Err(Error::blocked(
-                        &context.subject,
-                        ErasureBlock::RetirementArchiveHold {
-                            sandbox_id: sandbox.id.as_str().into(),
-                        },
-                    ));
-                }
-                SandboxPreflight::PhysicalHold => {
-                    tracing::error!(row = %sandbox.id, collection = "sandboxes", "Account erasure holds a damaged row");
-                    return Err(Error::blocked(
-                        &context.subject,
-                        ErasureBlock::HomeNotFinal {
-                            sandbox_id: sandbox.id.as_str().into(),
-                        },
-                    ));
-                }
-                SandboxPreflight::InspectLease { waiting } => batch.waiting = waiting,
-            }
-            let lease =
-                retirement_lease(row).map_err(|error| error.attribute(target.subject.as_str()))?;
-            if matches!(
-                legacy_credentials(lease.is_some()),
-                LegacyCredentialProbe::Skip
-            ) {
-                continue;
-            }
-            let keys: BTreeSet<_> = sandbox
-                .credential
-                .revoke_debt
+    let prior_waiting = batch.waiting;
+    let prior_has_more = batch.has_more;
+    let mut observations = Vec::new();
+    let result = async {
+        for context in contexts {
+            let target = targets
                 .iter()
-                .map(|debt| debt.provider_key_id.clone())
-                .chain(
-                    sandbox
-                        .credential
-                        .current
-                        .iter()
-                        .map(|key| key.provider_key_id.clone()),
-                )
-                .chain(
-                    sandbox
-                        .credential
-                        .pending
-                        .iter()
-                        .map(|key| key.provider_key_id.clone()),
-                )
-                .filter(|id| missing_legacy_key(id, &target.inventory.pending_key_ids))
-                .collect();
-            let keys: Vec<_> = keys.into_iter().collect();
-            if !keys.is_empty() {
-                append_pending_keys(
-                    batch
-                        .pending_key_ids
-                        .entry(context.subject.clone())
-                        .or_default(),
-                    &keys,
-                );
+                .find(|target| target.subject.as_str() == context.subject)
+                .ok_or(Error::InvalidRecord("erasure cohort"))?;
+            super::sandbox_claims::acknowledge_owner_release(db, target.subject).await?;
+            let ids = context.ids(catalog::InventorySet::Sandboxes);
+            let read_usage = match preflight_rules::billing_reads(billing_checked, ids.is_empty()) {
+                BillingReads::Skip => false,
+                BillingReads::Usage => true,
+                BillingReads::LinkedThenUsage => {
+                    if let Some(hold) = first_held_billing(db, doc! {"_id":{"$in":&ids}}).await? {
+                        return Err(Error::blocked(&context.subject, hold));
+                    }
+                    true
+                }
+            };
+            if read_usage {
+                let held_events = doc! {
+                    "$or":[{"owner":&context.subject},{"sandbox_id":{"$in":&ids}}],
+                    "$nor":[usage_filter(options.billing_enabled)],
+                    "sandbox_id":{"$nin":context.protected.iter().collect::<Vec<_>>()}
+                };
+                let held = majority_collection::<Document>(db, USAGE)
+                    .find_one(held_events)
+                    .await?;
+                if let Some(row) = held {
+                    return Err(Error::blocked(
+                        &context.subject,
+                        report_usage(&row, options.billing_enabled)
+                            .unwrap_or(ErasureBlock::BillingSettlementPending),
+                    ));
+                }
             }
-            batch.waiting = preflight_progress(batch.waiting, batch.has_more, &keys, None).waiting;
+            for row in &context.sandboxes {
+                let sandbox = super::super::sandboxes::read_sandbox(row)
+                    .map_err(|_| Error::InvalidRecord("sandboxes").attribute(&context.subject))?;
+                released_owner_slot(row).map_err(|error| error.attribute(&context.subject))?;
+                let archive = super::sandbox_claims::archive_holds(row);
+                // A direct archive hold already decides the row, before the remaining checks.
+                let (remains, unfinished) = if archive {
+                    (false, false)
+                } else {
+                    let hold = super::retirement_deferral::removal_hold(row, &sandbox);
+                    (
+                        hold == Some(RemovalHold::Remains),
+                        sandbox_waits(&sandbox, now),
+                    )
+                };
+                match sandbox_preflight(archive, remains, unfinished) {
+                    SandboxPreflight::ArchiveHold => {
+                        return Err(Error::blocked(
+                            &context.subject,
+                            ErasureBlock::RetirementArchiveHold {
+                                sandbox_id: sandbox.id.as_str().into(),
+                            },
+                        ));
+                    }
+                    SandboxPreflight::PhysicalHold => {
+                        tracing::error!(row = %sandbox.id, collection = "sandboxes", "Account erasure holds a damaged row");
+                        return Err(Error::blocked(
+                            &context.subject,
+                            ErasureBlock::HomeNotFinal {
+                                sandbox_id: sandbox.id.as_str().into(),
+                            },
+                        ));
+                    }
+                    SandboxPreflight::InspectLease { waiting } => {
+                        observations.push(PreflightObservation::SandboxUnfinished(waiting));
+                    }
+                }
+                let lease =
+                    retirement_lease(row).map_err(|error| error.attribute(target.subject.as_str()))?;
+                if matches!(
+                    legacy_credentials(lease.is_some()),
+                    LegacyCredentialProbe::Skip
+                ) {
+                    continue;
+                }
+                let keys: BTreeSet<_> = sandbox
+                    .credential
+                    .revoke_debt
+                    .iter()
+                    .map(|debt| debt.provider_key_id.clone())
+                    .chain(
+                        sandbox
+                            .credential
+                            .current
+                            .iter()
+                            .map(|key| key.provider_key_id.clone()),
+                    )
+                    .chain(
+                        sandbox
+                            .credential
+                            .pending
+                            .iter()
+                            .map(|key| key.provider_key_id.clone()),
+                    )
+                    .filter(|id| missing_legacy_key(id, &target.inventory.pending_key_ids))
+                    .collect();
+                let keys: Vec<_> = keys.into_iter().collect();
+                if !keys.is_empty() {
+                    append_pending_keys(
+                        batch
+                            .pending_key_ids
+                            .entry(context.subject.clone())
+                            .or_default(),
+                        &keys,
+                    );
+                }
+                observations.push(PreflightObservation::PendingKeys(keys.len()));
+            }
+            let settled = check_owner_settlement(db, target.subject, context).await?;
+            observations.push(PreflightObservation::OwnerSettled(settled));
         }
-        let settled = check_owner_settlement(db, target.subject, context).await?;
-        batch.waiting =
-            preflight_progress(batch.waiting, batch.has_more, &[], Some(settled)).waiting;
-    }
-    batch.has_more = preflight_progress(batch.waiting, batch.has_more, &[], None).has_more;
+        Ok(())
+    }.await;
+    let progress = preflight_progress(prior_waiting, prior_has_more, &observations);
+    batch.waiting = progress.waiting;
+    result?;
+    batch.has_more = progress.has_more;
     Ok(())
 }
 

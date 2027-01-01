@@ -9,12 +9,12 @@ pub open spec fn erasure_preflight_billing_rule(
 }
 
 pub open spec fn erasure_sandbox_preflight_rule(
-    prior_waiting: bool, archive: bool, remains: bool, unfinished: bool, next: SandboxPreflight,
+    archive: bool, remains: bool, unfinished: bool, next: SandboxPreflight,
 ) -> bool {
     match next {
         SandboxPreflight::ArchiveHold => archive,
         SandboxPreflight::PhysicalHold => !archive && remains,
-        SandboxPreflight::InspectLease { waiting } => !archive && !remains && waiting == (prior_waiting || unfinished),
+        SandboxPreflight::InspectLease { waiting } => !archive && !remains && waiting == unfinished,
     }
 }
 
@@ -42,13 +42,22 @@ pub open spec fn erasure_sandbox_filter_rule<C>(
 }
 
 
+pub open spec fn is_pending(observation: PreflightObservation) -> bool {
+    match observation {
+        PreflightObservation::SandboxUnfinished(unfinished) => unfinished,
+        PreflightObservation::PendingKeys(count) => count != 0,
+        PreflightObservation::OwnerSettled(settled) => !settled,
+    }
+}
+
 pub open spec fn erasure_preflight_progress_rule(
-    waiting: bool, has_more: bool, missing_keys: Seq<String>, owner_settled: Option<bool>,
+    prior_waiting: bool, prior_has_more: bool, observations: Seq<PreflightObservation>,
     progress: PreflightProgress,
 ) -> bool {
-    let pending = waiting || missing_keys.len() != 0 || owner_settled == Some(false);
-    &&& progress.waiting == pending
-    &&& progress.has_more == (has_more || pending)
+    let pending = exists |i: int| 0 <= i < observations.len()
+        && is_pending(#[trigger] observations[i]);
+    &&& progress.waiting == (prior_waiting || pending)
+    &&& progress.has_more == (prior_has_more || progress.waiting)
 }
 
 pub open spec fn erasure_pending_keys_rule(

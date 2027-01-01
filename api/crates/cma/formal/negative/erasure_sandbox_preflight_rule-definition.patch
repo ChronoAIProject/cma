@@ -2,6 +2,6 @@
 +++ b/src/store/account_erasure/guards/preflight_rules_spec.rs
 @@ -16,3 +16,3 @@
          SandboxPreflight::PhysicalHold => !archive && remains,
--        SandboxPreflight::InspectLease { waiting } => !archive && !remains && waiting == (prior_waiting || unfinished),
+-        SandboxPreflight::InspectLease { waiting } => !archive && !remains && waiting == unfinished,
 +        SandboxPreflight::InspectLease { waiting } => !archive && !remains && (unfinished ==> waiting),
      }

@@ -1,7 +1,10 @@
 --- a/src/store/account_erasure/guards/preflight_rules_spec.rs
 +++ b/src/store/account_erasure/guards/preflight_rules_spec.rs
-@@ -49,3 +49,3 @@
-     let pending = waiting || missing_keys.len() != 0 || owner_settled == Some(false);
--    &&& progress.waiting == pending
-+    &&& progress.waiting ==> pending
-     &&& progress.has_more == (has_more || pending)
+@@ -56,5 +56,4 @@
+ ) -> bool {
+-    let pending = exists |i: int| 0 <= i < observations.len()
+-        && is_pending(#[trigger] observations[i]);
+-    &&& progress.waiting == (prior_waiting || pending)
++    let last_is_pending = observations.len() > 0 && is_pending(observations.last());
++    &&& (prior_waiting || last_is_pending) ==> progress.waiting
+     &&& progress.has_more == (prior_has_more || progress.waiting)
