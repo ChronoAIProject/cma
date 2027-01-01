@@ -144,3 +144,16 @@ fn guard_handover_rule() {
     );
     assert_eq!(guard_handover::<&str>(None), GuardHandover::NeverDispatched);
 }
+
+#[test]
+fn home_allocation_record_rule() {
+    let pool = layer2_core::warm_pool::SYSTEM_WARM_POOL_OWNER_ID;
+    let record = |owner| home_allocation_record(owner, pool);
+    assert_eq!(record(pool), HomeAllocationRecord::PreparedHome);
+    assert_eq!(record("user"), HomeAllocationRecord::OwnSandbox);
+    assert_eq!(record(""), HomeAllocationRecord::OwnSandbox);
+    assert_eq!(
+        record(&format!("{pool}-2")),
+        HomeAllocationRecord::OwnSandbox
+    );
+}

@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_write_rules.rs
++++ b/src/outbox_debt_write_rules.rs
+@@ -213,3 +213,3 @@
+     if owner == pool {
+-        HomeAllocationRecord::PreparedHome
++        HomeAllocationRecord::OwnSandbox
+     } else {

@@ -74,6 +74,7 @@ pub(crate) struct DebtCandidate {
 impl DebtCandidate {
     /// Historical rows lack an admitted operation. Dispatch those through
     /// their preserved provider evidence.
+    // formal: no decision — Derive the effect key from the recorded origin. Rows without an origin or with an invalid payload have none.
     pub fn effect_key(&self, action: &str, target: &str) -> Option<DerivedOpKey> {
         if matches!(self.payload, DebtPayload::Invalid(_)) {
             return None;
@@ -118,6 +119,7 @@ pub(crate) struct ClaimToken {
 impl ClaimToken {
     /// The refusal of the exact claimed row or its discovery candidate. It
     /// decides before any effect, since discovery may predate the claim.
+    // formal: no decision — Return the recorded refusal of the claimed row.
     pub(crate) fn invalid(&self) -> Option<AttemptError> {
         self.invalid
     }
@@ -194,6 +196,7 @@ pub(crate) struct OutboxDebtStore {
 }
 
 impl MongoSandboxStore {
+    // formal: no decision — Open the debt store on the same database and share the write coordination.
     pub(crate) fn outbox_debts(&self) -> OutboxDebtStore {
         let database = self.client.database(&self.sandboxes.namespace().db);
         OutboxDebtStore::with_writes(&database, self.agent_writes.clone())
@@ -201,10 +204,12 @@ impl MongoSandboxStore {
 }
 
 impl OutboxDebtStore {
+    // formal: no decision — Open the debt store with its own write coordination.
     pub(crate) fn new(database: &mongodb::Database) -> Self {
         Self::with_writes(database, Default::default())
     }
 
+    // formal: no decision — Bind each collection by its stored name with majority reads and writes.
     fn with_writes(
         database: &mongodb::Database,
         writes: std::sync::Arc<super::agent_write_coordination::AgentWrites>,
@@ -223,6 +228,7 @@ impl OutboxDebtStore {
         }
     }
 
+    // formal: blocked — Read the server's clock. | MongoDB driver | The driver call and its session are outside the proof. | outbox::debt_store_mongo_tests::d1_outbox_stale_claim_cannot_publish
     pub(crate) async fn server_time_ms(&self) -> Result<i64, WriterError> {
         let reply = self
             .rows
@@ -359,6 +365,7 @@ mod retire_plan;
 pub(in crate::store) use retire_plan::DebtWriteOp;
 mod late_mint_watch;
 pub(crate) use late_mint_watch::*;
+// formal: core — Refuse a fence above the signed range. | cma_sandbox_ops::outbox_stored_fields_rules::stored_signed_fence
 fn signed(value: u64) -> Result<i64, WriterError> {
     cma_sandbox_ops::outbox_stored_fields_rules::stored_signed_fence(value)
         .ok_or(WriterError::Invalid("BSON integer range"))

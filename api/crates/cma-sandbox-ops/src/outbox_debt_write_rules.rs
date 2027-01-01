@@ -199,3 +199,20 @@ pub fn guard_handover<M>(recorded: Option<M>) -> GuardHandover<M> {
         None => GuardHandover::NeverDispatched,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HomeAllocationRecord {
+    PreparedHome,
+    OwnSandbox,
+}
+
+// Rule — Only the pool's own account keeps its Home in a prepared reservation. Every other owner has a Sandbox row.
+#[cfg_attr(verus_keep_ghost, verus_spec(record => ensures home_allocation_record_rule(owner, pool, record)))]
+pub fn home_allocation_record(owner: &str, pool: &str) -> HomeAllocationRecord {
+    if owner == pool {
+        HomeAllocationRecord::PreparedHome
+    } else {
+        HomeAllocationRecord::OwnSandbox
+    }
+}

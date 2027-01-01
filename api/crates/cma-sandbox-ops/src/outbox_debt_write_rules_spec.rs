@@ -86,4 +86,11 @@ pub open spec fn guard_handover_rule<M>(recorded: Option<M>, handover: GuardHand
     }
 }
 
+pub open spec fn home_allocation_record_rule(owner: &str, pool: &str, record: HomeAllocationRecord) -> bool {
+    match record {
+        HomeAllocationRecord::PreparedHome => owner@ == pool@,
+        HomeAllocationRecord::OwnSandbox => owner@ != pool@,
+    }
+}
+
 }

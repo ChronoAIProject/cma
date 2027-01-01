@@ -109,4 +109,15 @@ pub fn check_guard_handover_rule(mint: u64) {
     let handed = guard_handover(Some(mint));
     assert(handed == GuardHandover::Transfer(mint)); // checks guard_handover_rule with outbox_debt_write_client::check_guard_handover_rule in outbox_debt_write::guard_handover_rule
 }
+pub fn check_home_allocation_record_rule(owner: &str) {
+    let pool = home_allocation_record(owner, owner);
+    assert(pool is PreparedHome);
+    let customer = home_allocation_record("user", "pool");
+    proof {
+        reveal_strlit("user");
+        reveal_strlit("pool");
+        assert("user"@[0] != "pool"@[0]);
+    }
+    assert(customer is OwnSandbox); // checks home_allocation_record_rule with outbox_debt_write_client::check_home_allocation_record_rule in outbox_debt_write::home_allocation_record_rule
+}
 }

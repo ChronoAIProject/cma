@@ -27,11 +27,13 @@ use cma_sandbox_ops::outbox_settlement_rules::retirement_reservation_fence;
 #[path = "settlement/payable_mint_port.rs"]
 mod payable_mint;
 
+// formal: no decision — Borrow the stored payload document.
 fn read_payload(row: &Document) -> Result<&Document, WriterError> {
     row.get_document("payload")
         .map_err(|_| WriterError::Invalid("stored debt payload"))
 }
 
+// formal: core — Decode the stored settlement and compare its finality with its evidence. | cma_sandbox_ops::outbox_debt_settlement_rules::external_settlement
 fn external_settlement_is_valid(row: &Document) -> Result<bool, WriterError> {
     if !debt_is_settled(status(row)?) {
         return Ok(false);
@@ -88,11 +90,13 @@ fn external_settlement_is_valid(row: &Document) -> Result<bool, WriterError> {
     }
 }
 
+// formal: no decision — Decode the stored group finality. An unreadable list counts as none.
 fn stored_group_finality(settlement: &Document) -> Option<Vec<HomeReleaseFinality>> {
     let proof = settlement.get_array("home_group_finality").ok()?.clone();
     mongodb::bson::deserialize_from_bson(Bson::Array(proof)).ok()
 }
 
+// formal: blocked — Decode and validate the recorded mint request. | BSON boundary | The stored document is outside the proof. | outbox::debt_store_mongo_tests::outbox_writer_guard_activation_and_clear_are_fenced
 pub(super) fn prepared(row: &Document) -> Result<Option<PreparedMintIdentity>, WriterError> {
     let prepared = optional_document(row, "prepared")?
         .map(decode)
@@ -114,6 +118,7 @@ struct RetirementPreemption {
 }
 
 impl OutboxDebtStore {
+    // formal: blocked — Read every reserved debt on the same session through preemption_proof, preemption_names, retirement_reservation_fence, reserved_debt and reservations_complete. | MongoDB driver | The driver call and its session are outside the proof. | store::outbox_debts::review_mongo_tests::d1_outbox_preemption_requires_proof_of_every_skipped_fence
     async fn verify_guard_preemption(
         &self,
         tx: &mut ClientSession,
@@ -174,6 +179,7 @@ impl OutboxDebtStore {
         Ok(())
     }
 
+    // formal: core — Follow the one route of the stored guard. The successor debt is stored before the guard resolves. | cma_sandbox_ops::outbox_retire_plan_rules::mint_guard_transfer_route
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn transfer(
         &self,
@@ -273,6 +279,7 @@ impl OutboxDebtStore {
         Ok(RetireCredentialGroup { debts })
     }
 
+    // formal: core — Record the successor once. Another recorded successor refuses. | cma_sandbox_ops::outbox_retire_plan_rules::retirement_successor_write
     async fn link_successful_guard(
         &self,
         tx: &mut ClientSession,
@@ -343,11 +350,13 @@ pub(super) fn observed_guard(resolution: Option<&GuardResolution>) -> ObservedMi
     }
 }
 
+// formal: blocked — Read the stored fence and refuse a negative one. | BSON boundary | The stored document is outside the proof. | outbox::debt_store_mongo_tests::d1_outbox_exact_retire_group_requires_every_key_settled
 pub(super) fn fence(row: &Document) -> Result<u64, WriterError> {
     u64::try_from(integer(row, "op_fence")?)
         .map_err(|_| WriterError::Invalid("stored origin fence"))
 }
 
+// formal: blocked — Decode the stored origin. A row without all three origin fields has none. | BSON boundary | The stored document is outside the proof. | outbox::debt_store_mongo_tests::d1_outbox_migration_and_producer_rows_share_schema_keys_and_shards
 pub(super) fn native_origin(row: &Document) -> Result<Option<Origin>, WriterError> {
     if ["resource_kind", "resource_id", "op_id"]
         .iter()
@@ -376,6 +385,7 @@ pub(super) fn native_origin(row: &Document) -> Result<Option<Origin>, WriterErro
 
 impl OutboxDebtStore {
     /// The canonical phase and receipt validator for one referenced debt row.
+    // formal: blocked — Validate the row, its source guard and then its resolution on the same session through debt_is_settled, undispatched_guard_settles and external_settlement. | MongoDB driver | The driver call and its session are outside the proof. | outbox::debt_store_mongo_tests::d1_outbox_exact_retire_group_requires_every_key_settled
     pub(in crate::store) async fn reference_settled(
         &self,
         tx: &mut ClientSession,
@@ -446,6 +456,7 @@ impl OutboxDebtStore {
         }
     }
 
+    // formal: core — Read the successor on the same session and require the recorded retirement. | cma_sandbox_ops::outbox_debt_settlement_rules::debt_successor
     async fn transferred_settlement(
         &self,
         tx: &mut ClientSession,
@@ -473,6 +484,7 @@ impl OutboxDebtStore {
         external_settlement_is_valid(&successor)
     }
 
+    // formal: blocked — Compare the sealed groups and classify each reference in order through no_effect_proof and same_debt_kind. | MongoDB driver | The driver call and its session are outside the proof. | outbox::debt_store_mongo_tests::d1_outbox_no_effect_requires_every_scoped_retirement_proof
     pub(super) async fn check_retirement_groups(
         &self,
         tx: &mut ClientSession,
@@ -578,6 +590,7 @@ impl OutboxDebtStore {
         self.reference_settled(tx, row, Some(retire)).await
     }
 
+    // formal: core — Check every debt of the owner on the same session. | cma_sandbox_ops::outbox_debt_settlement_rules::debt_is_settled
     pub(super) async fn check_owner(
         &self,
         tx: &mut ClientSession,

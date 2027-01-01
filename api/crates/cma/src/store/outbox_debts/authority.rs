@@ -11,6 +11,7 @@ use cma_sandbox_ops::outbox_authority_rules::{
     channel_route_identity, outbox_checkpoint_action, outbox_home_fenced, CleanupCheckpointAction,
 };
 use cma_sandbox_ops::outbox_custody_rules::custody_write_matched;
+use cma_sandbox_ops::outbox_debt_write_rules::{home_allocation_record, HomeAllocationRecord};
 
 use layer3_adapter::agent_sandbox::NativePoolCleanup;
 use mongodb::bson;
@@ -35,13 +36,18 @@ impl OutboxDebtStore {
     /// A Failed, Retiring or Retired Sandbox can never allocate or adopt a home
     /// again. `SandboxStatus::transition` admits no edge from them back to a
     /// provisioning or running state, so the fence lasts after the read.
+    // formal: core — Choose the record that fences the owner's Home. | cma_sandbox_ops::outbox_debt_write_rules::home_allocation_record
     pub(crate) async fn home_allocation_fence(
         &self,
         sandbox_id: &str,
         owner: &SubjectId,
     ) -> Result<HomeAllocationFence, WriterError> {
-        if owner.as_str() == layer2_core::warm_pool::SYSTEM_WARM_POOL_OWNER_ID {
-            return self.prepared_home_allocation_fence(sandbox_id).await;
+        let pool = layer2_core::warm_pool::SYSTEM_WARM_POOL_OWNER_ID;
+        match home_allocation_record(owner.as_str(), pool) {
+            HomeAllocationRecord::PreparedHome => {
+                return self.prepared_home_allocation_fence(sandbox_id).await;
+            }
+            HomeAllocationRecord::OwnSandbox => {}
         }
         let Some(row) =
             evidence::read_sandbox_status(&self.sandboxes, sandbox_id, owner.as_str()).await?
@@ -58,6 +64,7 @@ impl OutboxDebtStore {
     /// Keep the first durable cleanup plan for an effect across lost replies and
     /// claim handoff. A plan advances only from the exact plan stored before it,
     /// and only while this claim is still the row's current unexpired claim.
+    // formal: core — Keep the first stored plan and advance it only from the exact plan before it. | cma_sandbox_ops::outbox_authority_rules::outbox_checkpoint_action
     pub(crate) async fn checkpoint_home_cleanup(
         &self,
         claim: &ClaimToken,
@@ -104,6 +111,7 @@ impl OutboxDebtStore {
     }
 }
 
+// formal: blocked — Encode the exact claim that this member holds. | BSON boundary | The stored document is outside the proof. | outbox_authority_storage::claim_and_checkpoint_keep_their_stored_form
 fn claim_filter(claim: &ClaimToken) -> Result<Document, WriterError> {
     let acquired = claim
         .stored_effect
@@ -134,6 +142,7 @@ pub(crate) struct ChannelRouteStore {
 }
 
 impl MongoSandboxStore {
+    // formal: no decision — Open the Bot rows on the same database with majority reads.
     pub(crate) fn channel_routes(&self) -> ChannelRouteStore {
         let database = self.client.database(&self.agents.namespace().db);
         ChannelRouteStore {
@@ -145,6 +154,7 @@ impl MongoSandboxStore {
 impl ChannelRouteStore {
     /// Read the single Bot row of this owner whose route names the exact
     /// channel, connection and binding. Deleted Bots keep their owner evidence.
+    // formal: core — Read the single Bot row and compare its exact route. | cma_sandbox_ops::outbox_authority_rules::channel_route_identity
     pub(crate) async fn route(
         &self,
         owner: &SubjectId,
@@ -190,6 +200,7 @@ impl ChannelRouteStore {
 
     /// A connection is shared while any live Bot of the same owner outside the
     /// retiring bindings still references it, including one still being created.
+    // formal: no decision — Forward the read of any other live Bot on the connection.
     pub(crate) async fn connection_shared(
         &self,
         owner: &SubjectId,

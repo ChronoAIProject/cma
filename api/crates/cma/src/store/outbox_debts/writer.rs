@@ -25,6 +25,7 @@ pub(super) fn guarded_write_error(error: GuardedWriteError) -> WriterError {
 }
 
 impl PendingIntent {
+    // formal: blocked — Encode the validated targets under the stored field names of their kind. | BSON boundary | The stored document is outside the proof. | outbox::debt_store_mongo_tests::outbox_writer_pins_ws0_wire_key_and_shard_vectors
     pub(super) fn immutable_payload(
         &self,
         origin: &Origin,
@@ -62,6 +63,7 @@ impl PendingIntent {
 }
 
 impl OutboxDebtStore {
+    // formal: no decision — Forward to the pending authorization.
     pub(super) fn authorize_pending_intent(
         row: &Document,
         resource: &DebtResource,
@@ -70,6 +72,7 @@ impl OutboxDebtStore {
         pending_auth::authorize_pending(row, resource, intent)
     }
 
+    // formal: blocked — Read the resource and then its Sandbox on the same session through verify_origin_lease and debt_parent_read. | MongoDB driver | The driver call and its session are outside the proof. | outbox::debt_store_mongo_tests::outbox_writer_guard_activation_and_clear_are_fenced
     pub(super) async fn aggregate(
         &self,
         tx: &mut ClientSession,
@@ -101,6 +104,7 @@ impl OutboxDebtStore {
         Ok(row)
     }
 
+    // formal: blocked — Look for an earlier row through debt_row_lookup, compare it through debt_target_collision and insert on the same session. | MongoDB driver | The driver call and its session are outside the proof. | outbox::debt_store_mongo_tests::outbox_writer_replay_leaves_transaction_usable
     pub(super) async fn insert_with_extra(
         &self,
         tx: &mut ClientSession,
@@ -131,6 +135,7 @@ impl OutboxDebtStore {
         Ok(InsertOutcome::Inserted)
     }
 
+    // formal: no decision — Read one row on the same session.
     pub(super) async fn read(
         &self,
         tx: &mut ClientSession,
@@ -139,6 +144,7 @@ impl OutboxDebtStore {
         Ok(debt_rows::read_row(&self.rows, key, tx).await?)
     }
 
+    // formal: no decision — Read the guard on the same session and validate it.
     pub(in crate::store) async fn read_guard(
         &self,
         tx: &mut ClientSession,
@@ -152,6 +158,7 @@ impl OutboxDebtStore {
         Ok(row)
     }
 
+    // formal: blocked — Compare the stored identity fields with the guard and validate the stored state. | BSON boundary | The stored document is outside the proof. | outbox::debt_store_mongo_tests::d1_outbox_guard_activates_only_on_rollback_or_preemption
     pub(super) fn validate_guard_row(guard: &GuardRef, row: &Document) -> Result<(), WriterError> {
         let envelope = guard.envelope()?;
         if !same_identity(row, &envelope) {
@@ -161,6 +168,7 @@ impl OutboxDebtStore {
         Ok(())
     }
 
+    // formal: core — Write an open guard once, from exactly the identity that was read. | cma_sandbox_ops::outbox_custody_rules::custody_write_matched
     async fn update_guard(
         &self,
         tx: &mut ClientSession,
@@ -176,6 +184,7 @@ impl OutboxDebtStore {
         Ok(())
     }
 
+    // formal: core — Compare the recorded resolution and write the one that the rule admits. | cma_sandbox_ops::outbox_debt_write_rules::guard_resolution_write
     pub(super) async fn resolve_guard(
         &self,
         tx: &mut ClientSession,
@@ -198,6 +207,7 @@ impl OutboxDebtStore {
         }
     }
 
+    // formal: core — Insert a payable debt. An open guard under the same key refuses. | cma_sandbox_ops::outbox_debt_write_rules::payable_debt_stands
     pub(super) async fn put_pending(
         &self,
         tx: &mut ClientSession,
@@ -224,6 +234,7 @@ impl OutboxDebtStore {
     }
 }
 
+// formal: core — Check the status, then the operation kind and then the phase. | cma_sandbox_ops::outbox_debt_write_rules::debt_lease_text
 pub(super) fn require_lease(
     row: &Document,
     statuses: &[&str],
@@ -267,6 +278,7 @@ const CREATE_KINDS: &[&str] = &pending_rules::CREATE_KINDS;
 pub(super) const RETIRE_KIND: &[&str] = &pending_rules::RETIRE_KIND;
 
 impl DebtWriter for OutboxDebtStore {
+    // formal: core — Check the executing create lease and insert the guard. | cma_sandbox_ops::outbox_debt_write_rules::guard_debt_stands
     async fn put_guard(
         &self,
         tx: &mut ClientSession,
@@ -290,6 +302,7 @@ impl DebtWriter for OutboxDebtStore {
         Ok(guard)
     }
 
+    // formal: core — Reserve the single dispatch on the Sandbox and then on the guard, both on the same session. | cma_sandbox_ops::outbox_debt_write_rules::mint_dispatch
     async fn record_mint_dispatch_intent(
         &self,
         tx: &mut ClientSession,
@@ -336,6 +349,7 @@ impl DebtWriter for OutboxDebtStore {
         Ok(DispatchReservation::Reserved)
     }
 
+    // formal: core — Clear the guard only with the recorded request of the completed mint. | cma_sandbox_ops::outbox_debt_write_rules::mint_clears_guard
     async fn settle_guard(
         &self,
         tx: &mut ClientSession,
@@ -360,6 +374,7 @@ impl DebtWriter for OutboxDebtStore {
         .await
     }
 
+    // formal: core — After the released owner slot, resolve the guard by whether a request was recorded. | cma_sandbox_ops::outbox_debt_write_rules::rollback_guard
     async fn activate_guard(
         &self,
         tx: &mut ClientSession,
@@ -387,6 +402,7 @@ impl DebtWriter for OutboxDebtStore {
             .await
     }
 
+    // formal: no decision — Authorize and store every intent in order on the same session.
     async fn upsert_pending(
         &self,
         tx: &mut ClientSession,
@@ -406,6 +422,7 @@ impl DebtWriter for OutboxDebtStore {
         Ok(outcomes)
     }
 
+    // formal: no decision — Forward the transfer without prefetched rows.
     async fn transfer_mint_guard(
         &self,
         tx: &mut ClientSession,
@@ -426,6 +443,7 @@ impl DebtWriter for OutboxDebtStore {
         .await
     }
 
+    // formal: no decision — Check the retirement lease, then its sealed groups.
     async fn settled_for_fence(
         &self,
         tx: &mut ClientSession,
@@ -438,6 +456,7 @@ impl DebtWriter for OutboxDebtStore {
             .await
     }
 
+    // formal: no decision — Forward the owner gate on the same session.
     async fn settled_for_owner(
         &self,
         tx: &mut ClientSession,
@@ -446,6 +465,7 @@ impl DebtWriter for OutboxDebtStore {
         self.check_owner(tx, owner).await
     }
 
+    // formal: no decision — Forward the released slots on the same session.
     async fn offset_quota_release(
         &self,
         tx: &mut ClientSession,

@@ -6816,6 +6816,10 @@ items = [
     "outbox_debt_write_rules::GuardHandover::Transfer::0",
     "outbox_debt_write_rules::GuardHandover::NeverDispatched",
     "outbox_debt_write_rules::guard_handover",
+    "outbox_debt_write_rules::HomeAllocationRecord",
+    "outbox_debt_write_rules::HomeAllocationRecord::PreparedHome",
+    "outbox_debt_write_rules::HomeAllocationRecord::OwnSandbox",
+    "outbox_debt_write_rules::home_allocation_record",
 ]
 
 [[package.metadata.cma.does]]
