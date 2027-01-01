@@ -105,7 +105,7 @@ use cma_runtime_wire::prompt_identity;
 #[path = "provider_receipt_exports.rs"]
 mod provider_finality;
 pub mod recovery_diagnostics;
-mod released_runtime;
+use cma_sandbox_contract::released_runtime;
 #[doc(hidden)]
 pub mod reopen_diagnostics;
 pub mod resource_execution_protocol {

@@ -9,3 +9,6 @@ pub struct ReleasedLaneRevisions {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("the released runtime changed; retry against the current release")]
 pub struct StaleReleasedRuntime;
+
+mod pinned;
+pub use pinned::{released_image, PinnedReleasedRuntime, ReleasedRuntime, ReleasedRuntimeSource};

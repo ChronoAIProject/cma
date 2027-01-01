@@ -1,0 +1,9 @@
+--- a/src/released_runtime_rules_spec.rs
++++ b/src/released_runtime_rules_spec.rs
+@@ -7,5 +7,5 @@
+     result: bool,
+ ) -> bool {
+-    result <==> (agent@ == uri@ || (machine.is_some() && machine.unwrap()@ == uri@))
++    result ==> (agent@ == uri@ || (machine.is_some() && machine.unwrap()@ == uri@))
+ }
+ 

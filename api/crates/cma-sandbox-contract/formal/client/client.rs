@@ -844,3 +844,5 @@ mod home_snapshot_client;
 mod home_snapshot_job_client;
 
 mod home_snapshot_view_client;
+
+mod released_runtime_client;

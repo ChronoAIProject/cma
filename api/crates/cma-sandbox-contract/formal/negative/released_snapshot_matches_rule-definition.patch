@@ -1,0 +1,9 @@
+--- a/src/released_runtime_rules_spec.rs
++++ b/src/released_runtime_rules_spec.rs
+@@ -15,5 +15,5 @@
+     result: bool,
+ ) -> bool {
+-    result <==> (pinned.revision == requested.revision
++    result ==> (pinned.revision == requested.revision
+         && pinned.agent@ == requested.agent@
+         && pinned.machine.is_some() == requested.machine.is_some()

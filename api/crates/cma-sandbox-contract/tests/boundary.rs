@@ -79,3 +79,6 @@ mod ingress_failure;
 
 #[path = "boundary/runtime_output_ack_error.rs"]
 mod runtime_output_ack_error;
+
+#[path = "boundary/released_runtime.rs"]
+mod released_runtime;

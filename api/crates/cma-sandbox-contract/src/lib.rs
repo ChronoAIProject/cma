@@ -60,6 +60,7 @@ pub mod provider_selection;
 pub mod receiver_failure;
 pub mod receiver_settlement;
 pub mod released_runtime;
+pub mod released_runtime_rules;
 pub mod resource_execution_control;
 pub mod revive_receiver;
 pub mod runtime;

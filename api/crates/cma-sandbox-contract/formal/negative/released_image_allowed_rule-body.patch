@@ -1,0 +1,9 @@
+--- a/src/released_runtime_rules.rs
++++ b/src/released_runtime_rules.rs
+@@ -17,5 +17,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures released_image_allowed_rule(agent, machine, uri, result)))]
+ pub fn released_image_allowed(agent: &str, machine: Option<&str>, uri: &str) -> bool {
+-    agent == uri || matches!(machine, Some(image) if image == uri)
++    agent == uri
+ }
+ 
