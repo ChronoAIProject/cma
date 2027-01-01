@@ -6,6 +6,7 @@ use crate::store::{
     agent_log_segments::{incarnation, read_format, transaction_scope::TransactionScope},
     agents::read_agent,
 };
+use cma_sandbox_ops::agent_worker::capacity_reconnect_rules::CapacityReconnectEvidence;
 use layer2_core::{
     sandbox::{
         agent_capacity_recovery::{
@@ -22,20 +23,8 @@ use mongodb::bson::doc;
 const CAPACITY_RECOVERY_KEY_PREFIX: &str = "capacity-recovery:";
 const CAPACITY_RECOVERY_KEY_UPPER_BOUND: &str = "capacity-recovery;";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum RestartDecision {
-    /// Positively validated non-recovery Agent at this exact snapshot revision;
-    /// the ordinary route still requires revision equality and performs its
-    /// own intent, generation, fence and lease checks before scheduling.
-    Ordinary {
-        expected_revision: u64,
-    },
-    Completed(RecoveryRequest),
-    /// Unsettled recovery work, a surviving capacity-recovery publication, or
-    /// an ineligible segmented state does not prove that ordinary reconnection
-    /// is safe. Later progress needs positive current evidence.
-    Deferred,
-}
+/// Discovery finds a revision, a completed carrier, or a reason to defer.
+pub(crate) type RestartDecision = CapacityReconnectEvidence<RecoveryRequest>;
 
 fn ordinary_segmented_eligible(agent: &Agent) -> bool {
     matches!(

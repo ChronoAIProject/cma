@@ -12,6 +12,7 @@ pub enum ReconnectAction {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CapacityReconnectEvidence<Request> {
     Ordinary { expected_revision: u64 },
     Completed(Request),

@@ -20,6 +20,7 @@ pub mod agent_worker {
     pub mod capacity_reconnect;
     pub mod capacity_reconnect_rules;
     pub mod capacity_request;
+    pub mod capacity_restart;
     pub mod capacity_rules;
     pub mod cleanup_retry;
     pub mod completion_lookup;

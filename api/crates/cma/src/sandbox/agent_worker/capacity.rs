@@ -7,10 +7,82 @@ pub(crate) mod recovery;
 #[path = "recovery_commands.rs"]
 pub(crate) mod commands;
 
-#[path = "capacity_restart.rs"]
-pub(crate) mod reconnect;
+pub(crate) mod reconnect {
+    use crate::store::agent_capacity_recovery::RecoveryService;
+    pub(crate) use cma_sandbox_ops::agent_worker::capacity_reconnect_rules::ReconnectAction;
+    use cma_sandbox_ops::agent_worker::capacity_restart::route_retained_capacity;
+    use layer2_core::{
+        sandbox::agent_capacity_recovery::ports::{CapacityRecoveryRuntime, RecoveryError},
+        AgentId,
+    };
+    use std::sync::Arc;
+
+    #[async_trait::async_trait]
+    pub(crate) trait CapacityRecoveryReconnect: Send + Sync {
+        async fn route(&self, id: &AgentId) -> Result<ReconnectAction, RecoveryError>;
+    }
+
+    pub(crate) struct RecoveryReconnect<R> {
+        service: Arc<RecoveryService>,
+        runtime: R,
+        holder: String,
+    }
+
+    impl<R: CapacityRecoveryRuntime> RecoveryReconnect<R> {
+        // formal: no decision — Store the composed recovery service, runtime and holder.
+        pub(crate) fn new(service: Arc<RecoveryService>, runtime: R, holder: String) -> Self {
+            Self {
+                service,
+                runtime,
+                holder,
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl<R: CapacityRecoveryRuntime> CapacityRecoveryReconnect for RecoveryReconnect<R> {
+        // formal: blocked — Bind discovery and the original accepted Store recheck. | RecoveryService futures | capacity_reconnect_plan, capacity_reconnect_completion | capacity_reconnect::raw_capacity_discovery_is_read_once_before_accepted_work
+        async fn route(&self, id: &AgentId) -> Result<ReconnectAction, RecoveryError> {
+            route_retained_capacity(self.service.restart_decision(id), |request| async move {
+                self.service
+                    .run_accepted(&self.runtime, &request, &self.holder)
+                    .await
+            })
+            .await
+        }
+    }
+}
 
 impl AgentWorker {
+    #[cfg(test)]
+    pub(crate) fn install_capacity_restart_for_test(
+        &self,
+        router: std::sync::Arc<dyn reconnect::CapacityRecoveryReconnect>,
+    ) {
+        self.capacity_restart
+            .set(router)
+            .unwrap_or_else(|_| panic!("capacity recovery restart is assembled once"));
+    }
+
+    // formal: blocked — Install the composed recovery service in the shared one-time router. | OnceLock and native runtime composition | route_retained_capacity | capacity_reconnect::raw_capacity_discovery_is_read_once_before_accepted_work
+    fn install_capacity_restart(
+        &self,
+        service: std::sync::Arc<crate::store::agent_capacity_recovery::RecoveryService>,
+    ) {
+        let runtime = recovery::RestrictedRecoveryRuntime::new(
+            self.dependencies.adapter.clone(),
+            self.dependencies.registry.clone(),
+            self.dependencies.updates.clone(),
+        );
+        self.capacity_restart
+            .set(std::sync::Arc::new(reconnect::RecoveryReconnect::new(
+                service,
+                runtime,
+                self.config.holder.clone(),
+            )))
+            .unwrap_or_else(|_| panic!("capacity recovery restart is assembled once"));
+    }
+
     pub(crate) fn capacity_recovery_commands(
         self: std::sync::Arc<Self>,
         service: std::sync::Arc<crate::store::agent_capacity_recovery::RecoveryService>,

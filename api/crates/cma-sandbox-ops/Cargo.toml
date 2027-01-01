@@ -5537,6 +5537,8 @@ text = "Resolve retained Agent reconnect routing through the original recovery o
 items = [
     "agent_worker::capacity_reconnect",
     "agent_worker::capacity_reconnect::reconnect_retained_capacity",
+    "agent_worker::capacity_restart",
+    "agent_worker::capacity_restart::route_retained_capacity",
     "agent_worker::capacity_reconnect_rules",
     "agent_worker::capacity_reconnect_rules::CapacityReconnectEvidence",
     "agent_worker::capacity_reconnect_rules::CapacityReconnectEvidence::Completed",
