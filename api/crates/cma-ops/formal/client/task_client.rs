@@ -184,13 +184,28 @@ pub fn check_complete_index_options(second: bool, sparse: Option<bool>, hidden: 
     assert(options && !ambiguous && !invalid_sparse && !unknown); // checks complete_index_rule as complete-index with check_complete_index_options in index_boundary::index_requires_one_ordered_full_match_and_a_bounded_name
 }
 
-pub fn check_orphan_identity(prior: bool, current: bool) {
-    let accepted = orphan_identity_is_new(prior, current);
-    assert(accepted ==> !prior && !current);
-    let new = orphan_identity_is_new(false, false);
-    let cross_page = orphan_identity_is_new(true, false);
-    let same_page = orphan_identity_is_new(false, true);
-    assert(new && !cross_page && !same_page); // checks orphan_identity_rule as orphan-identity with check_orphan_identity in orphan_page_checks_precede_every_catalog_write
+pub fn check_orphan_identity() {
+    use vstd::laws_eq::obeys_deep_eq;
+    use vstd::std_specs::hash::lemma_hash_set_insert_ensures_if_obeys_deep_eq;
+
+    let empty = scan_empty_history();
+    let mut seen = scan_empty_history();
+    let token = "known".to_owned();
+    let ghost previous = seen;
+    let ghost inserted_token = token;
+    let inserted = seen.insert(token);
+    proof {
+        reveal(obeys_deep_eq);
+        assert(obeys_deep_eq::<String>());
+        lemma_hash_set_insert_ensures_if_obeys_deep_eq(&previous, &seen, inserted_token, inserted);
+        reveal_strlit("known");
+    }
+    let id = "known".to_owned();
+    let new = orphan_identity_is_new(&empty, &empty, &id);
+    let cross_page = orphan_identity_is_new(&seen, &empty, &id);
+    let same_page = orphan_identity_is_new(&empty, &seen, &id);
+    let both = orphan_identity_is_new(&seen, &seen, &id);
+    assert(new && !cross_page && !same_page && !both); // checks orphan_identity_rule as orphan-identity with check_orphan_identity in orphan_page_checks_precede_every_catalog_write
 }
 
 pub fn check_catalog_grant(collection: bool) {

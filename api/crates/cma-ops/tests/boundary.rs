@@ -102,7 +102,7 @@ async fn orphan_page_checks_precede_every_catalog_write() {
         Ok(page(&["first"], Some("second"))),
         Err(unavailable.clone()),
         Ok(page(&["new", "first"], None)),
-        Ok(page(&["twice", "twice"], None)),
+        Ok(page(&["unwritten", "twice", "twice"], None)),
         Ok(page(&["oversized"; 21], None)),
         Ok(page(&["bad-token"], Some("\n"))),
         Ok(page(&["valid", ""], None)),

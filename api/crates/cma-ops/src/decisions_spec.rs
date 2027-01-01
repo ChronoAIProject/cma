@@ -218,8 +218,10 @@ pub open spec fn complete_index_rule(
     allowed == !(second_match || sparse != Some(false) || hidden != Some(false) || !unique_valid || unknown_field)
 }
 
-pub open spec fn orphan_identity_rule(prior: bool, current: bool, unique: bool) -> bool {
-    unique == (!prior && !current)
+pub open spec fn orphan_identity_rule(
+    prior: Set<Seq<char>>, current: Set<Seq<char>>, id: Seq<char>, unique: bool,
+) -> bool {
+    unique == !prior.union(current).contains(id)
 }
 
 pub open spec fn catalog_grant_rule(collection: bool, actions: CatalogGrantActions) -> bool {

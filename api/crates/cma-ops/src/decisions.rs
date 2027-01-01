@@ -188,9 +188,18 @@ pub fn complete_index_options(
         && !unknown_field
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(unique => ensures orphan_identity_rule(prior, current, unique)))]
-pub fn orphan_identity_is_new(prior: bool, current: bool) -> bool {
-    !(prior || current)
+#[cfg_attr(verus_keep_ghost, verus_spec(unique =>
+    requires hash_set_inv(prior), hash_set_inv(current),
+    ensures orphan_identity_rule(prior.deep_view(), current.deep_view(), id@, unique),
+))]
+pub fn orphan_identity_is_new(
+    prior: &HashSet<String>,
+    current: &HashSet<String>,
+    id: &String,
+) -> bool {
+    let seen_before = scan_history_contains(prior, id);
+    let seen_on_page = scan_history_contains(current, id);
+    !seen_before && !seen_on_page
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

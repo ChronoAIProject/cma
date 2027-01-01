@@ -10,7 +10,7 @@ pub(super) use crate::decisions::PAGE_SIZE;
 use crate::decisions::{
     continuation_allowed, next_admission, next_scan_page, orphan_identity_is_new,
     page_size_allowed, record_admission, restart_inventory, scan_checkpoint, scan_empty_history,
-    scan_history_contains, scan_request, start_admission, InventoryErrorKind, ScanCheckpoint,
+    scan_request, start_admission, InventoryErrorKind, ScanCheckpoint,
 };
 
 #[derive(Clone)]
@@ -166,13 +166,10 @@ impl OrphanScanner {
                 return Err(refused);
             }
         }
-        let mut identities = HashSet::new();
+        let mut identities = scan_empty_history();
         for entry in &page.entries {
             entry.validate(now)?;
-            if !orphan_identity_is_new(
-                scan_history_contains(&self.identities, &entry.backup_id),
-                scan_history_contains(&identities, &entry.backup_id),
-            ) {
+            if !orphan_identity_is_new(&self.identities, &identities, &entry.backup_id) {
                 return Err(HomeBackupError::Invalid(
                     "orphan inventory repeats a backup identity",
                 ));

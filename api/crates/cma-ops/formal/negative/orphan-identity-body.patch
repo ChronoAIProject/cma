@@ -1,7 +1,7 @@
 --- a/src/decisions.rs
 +++ b/src/decisions.rs
-@@ -162,3 +162,3 @@
- pub fn orphan_identity_is_new(prior: bool, current: bool) -> bool {
--    !(prior || current)
-+    !(prior && current)
+@@ -201,3 +201,3 @@
+     let seen_on_page = scan_history_contains(current, id);
+-    !seen_before && !seen_on_page
++    !seen_before || !seen_on_page
  }
