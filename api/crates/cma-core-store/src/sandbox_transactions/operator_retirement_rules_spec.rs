@@ -35,6 +35,17 @@ pub open spec fn create_dispatch_clear_rule(
         && (allocation_dispatch || home_dispatch))
 }
 
+pub open spec fn create_dispatch_plan_rule(
+    create: &CreateRollback<'_>, allocation_dispatch: bool, home_dispatch: bool, plan: Option<bool>,
+) -> bool {
+    let live_dispatch = sandbox_operation_owns_work(create.status, create.kind, true)
+        && (allocation_dispatch || home_dispatch);
+    match plan {
+        None => live_dispatch && adopted_create_rollback_rule(create, false),
+        Some(adopted) => adopted_create_rollback_rule(create, adopted) && (!live_dispatch || adopted),
+    }
+}
+
 pub open spec fn same_mint_dispatch(marker: MintMarker<'_>, debt_key: &str, prepared: bool) -> bool {
     match marker {
         MintMarker::Absent => !prepared,

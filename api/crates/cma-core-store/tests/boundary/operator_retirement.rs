@@ -4,9 +4,9 @@ use cma_core_store::sandbox_transactions::operator_retirement::{
     create_guard_answer, require_clear_create_effects, CreateGuard, OperatorRetirementRecords,
 };
 use cma_core_store::sandbox_transactions::operator_retirement_rules::{
-    adopted_create_rollback, create_dispatch_clear, create_guard_clear, creates_sandbox,
-    operator_predecessor_clear, CreateGuardFacts, CreateRollback, CredentialOwner, GuardEvidence,
-    MintMarker, PredecessorRefusal,
+    adopted_create_rollback, create_dispatch_clear, create_dispatch_plan, create_guard_clear,
+    creates_sandbox, operator_predecessor_clear, CreateGuardFacts, CreateRollback, CredentialOwner,
+    GuardEvidence, MintMarker, PredecessorRefusal,
 };
 use cma_core_store::sandbox_transactions::ApplyError;
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
@@ -102,6 +102,35 @@ fn a_rollback_adopts_only_its_own_allocation() {
         change(&mut create);
         assert!(!adopted_create_rollback(&create), "change {index}");
     }
+
+    for (allocation, home) in [(true, false), (false, true), (true, true), (false, false)] {
+        assert_eq!(
+            create_dispatch_plan(&rollback(), allocation, home),
+            Some(true)
+        );
+        let ordinary = if allocation || home {
+            None
+        } else {
+            Some(false)
+        };
+        for foreign in [
+            CreateRollback {
+                dispatch_operation: Some("create-b"),
+                ..rollback()
+            },
+            CreateRollback {
+                dispatch_origin: Some(6),
+                ..rollback()
+            },
+        ] {
+            assert_eq!(create_dispatch_plan(&foreign, allocation, home), ordinary);
+        }
+    }
+    let finished = CreateRollback {
+        status: SandboxStatus::Active,
+        ..rollback()
+    };
+    assert_eq!(create_dispatch_plan(&finished, true, true), Some(false));
 
     let provisioning = SandboxStatus::Provisioning;
     for kind in [

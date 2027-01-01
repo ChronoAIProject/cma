@@ -1,5 +1,5 @@
 use cma_core_store::sandbox_transactions::operator_retirement_rules::{
-    adopted_create_rollback, create_dispatch_clear, create_guard_clear, creates_sandbox,
+    adopted_create_rollback, create_dispatch_clear, create_dispatch_plan, create_guard_clear, creates_sandbox,
     operator_predecessor_clear, CreateGuardFacts, CreateRollback, CredentialOwner, GuardEvidence,
     MintMarker, PredecessorRefusal,
 };
@@ -62,6 +62,23 @@ verus! {
         let finished = create_dispatch_clear(SandboxStatus::Active, MajorOpKind::ProvisionSandbox, false, true, true);
         let ghost exact = running == (!allocation && !home) && !home_only && adopted && finished;
         assert(exact); // checks create_dispatch_clear_rule with operator_retirement_client::a_running_dispatch_is_refused_until_adopted in operator_retirement::a_rollback_adopts_only_its_own_allocation
+    }
+
+    pub fn a_guard_read_carries_only_the_matching_rollback(allocation: bool, home: bool) {
+        proof { reveal_strlit("create-a"); }
+        let own = CreateRollback {
+            status: SandboxStatus::Provisioning, kind: MajorOpKind::ProvisionSandbox, phase: OpExecPhase::FencingRollback,
+            detached_authority: true, dispatch_operation: Some("create-a"), dispatch_origin: Some(5),
+            operation: "create-a", origin: 5,
+        };
+        let adopted = create_dispatch_plan(&own, allocation, home);
+        let foreign = CreateRollback { dispatch_origin: Some(6), ..own };
+        let no_dispatch = create_dispatch_plan(&foreign, false, false);
+        let allocation_only = create_dispatch_plan(&foreign, true, false);
+        let home_only = create_dispatch_plan(&foreign, false, true);
+        let settled = CreateRollback { status: SandboxStatus::Active, ..foreign };
+        let finished = create_dispatch_plan(&settled, true, true);
+        assert(adopted == Some(true) && no_dispatch == Some(false) && allocation_only is None && home_only is None && finished == Some(false)); // checks create_dispatch_plan_rule with operator_retirement_client::a_guard_read_carries_only_the_matching_rollback in operator_retirement::a_rollback_adopts_only_its_own_allocation
     }
 
     pub fn an_unsettled_mint_is_refused() {

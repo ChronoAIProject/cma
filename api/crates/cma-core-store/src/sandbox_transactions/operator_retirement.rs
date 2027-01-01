@@ -1,9 +1,9 @@
 //! Check that an operator may retire this exact Sandbox.
 
 use super::operator_retirement_rules::{
-    adopted_create_rollback, create_dispatch_clear, create_guard_clear, creates_sandbox,
-    operator_predecessor_clear, CreateGuardFacts, CreateRollback, CredentialOwner, GuardEvidence,
-    MintMarker, PredecessorRefusal,
+    create_dispatch_plan, create_guard_clear, creates_sandbox, operator_predecessor_clear,
+    CreateGuardFacts, CreateRollback, CredentialOwner, GuardEvidence, MintMarker,
+    PredecessorRefusal,
 };
 use super::ApplyError;
 use crate::create_rollback::cold_receiver::ALLOCATION_DISPATCH;
@@ -81,7 +81,7 @@ fn conflict() -> ApplyError {
 }
 
 /// Refuse the retirement while a Create of this Sandbox still has an effect to settle.
-// formal: blocked — Observe the Create dispatches and its guard, then require that nothing is left to settle. | MongoDB driver, BSON and Sandbox aggregates | Decided by sandbox_transactions::operator_retirement_rules::creates_sandbox, sandbox_transactions::operator_retirement_rules::adopted_create_rollback, sandbox_transactions::operator_retirement_rules::create_dispatch_clear and sandbox_transactions::operator_retirement_rules::create_guard_clear. | operator_retirement::an_unsettled_create_keeps_its_sandbox
+// formal: blocked — Observe the Create dispatches and its guard, then require that nothing is left to settle. | MongoDB driver, BSON and Sandbox aggregates | Decided by sandbox_transactions::operator_retirement_rules::creates_sandbox, sandbox_transactions::operator_retirement_rules::create_dispatch_plan and sandbox_transactions::operator_retirement_rules::create_guard_clear. | operator_retirement::an_unsettled_create_keeps_its_sandbox
 pub async fn require_clear_create_effects(
     records: &impl OperatorRetirementRecords,
     session: &mut ClientSession,
@@ -98,7 +98,7 @@ pub async fn require_clear_create_effects(
     // adopted allocation. Its inventory validates the original Claim, Home
     // and dispatch together before committing the release debt.
     let dispatch = row.get_document(ALLOCATION_DISPATCH).ok();
-    let adopted_rollback = adopted_create_rollback(&CreateRollback {
+    let rollback = CreateRollback {
         status: current.status,
         kind: create.op_kind,
         phase: create.phase,
@@ -107,17 +107,15 @@ pub async fn require_clear_create_effects(
         dispatch_origin: dispatch.and_then(|dispatch| dispatch.get_i64("origin_fence").ok()),
         operation: &create.op_id,
         origin: create.originating_fence(),
-    });
+    };
     let retained = |field: &str| row.get(field).is_some_and(|value| *value != Bson::Null);
-    if !create_dispatch_clear(
-        current.status,
-        create.op_kind,
-        adopted_rollback,
+    let Some(adopted_rollback) = create_dispatch_plan(
+        &rollback,
         retained(ALLOCATION_DISPATCH),
         retained(HOME_DISPATCH),
-    ) {
+    ) else {
         return Err(conflict());
-    }
+    };
     let guard = records
         .create_guard(session, current, create)
         .await

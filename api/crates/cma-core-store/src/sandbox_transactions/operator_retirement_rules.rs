@@ -91,6 +91,27 @@ pub fn create_dispatch_clear(
         || !(allocation_dispatch || home_dispatch)
 }
 
+/// Rule — Refuse an unadopted live dispatch before reading the guard, and carry the actual rollback adoption into the guard check.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures create_dispatch_plan_rule(create, allocation_dispatch, home_dispatch, plan)))]
+pub fn create_dispatch_plan(
+    create: &CreateRollback<'_>,
+    allocation_dispatch: bool,
+    home_dispatch: bool,
+) -> Option<bool> {
+    let adopted = adopted_create_rollback(create);
+    if create_dispatch_clear(
+        create.status,
+        create.kind,
+        adopted,
+        allocation_dispatch,
+        home_dispatch,
+    ) {
+        Some(adopted)
+    } else {
+        None
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum GuardEvidence<'a> {
     Missing,

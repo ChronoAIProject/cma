@@ -10457,6 +10457,7 @@ items = [
     "sandbox_transactions::operator_retirement_rules::PredecessorRefusal::Unreadable::0",
     "sandbox_transactions::operator_retirement_rules::adopted_create_rollback",
     "sandbox_transactions::operator_retirement_rules::create_dispatch_clear",
+    "sandbox_transactions::operator_retirement_rules::create_dispatch_plan",
     "sandbox_transactions::operator_retirement_rules::create_guard_clear",
     "sandbox_transactions::operator_retirement_rules::creates_sandbox",
     "sandbox_transactions::operator_retirement_rules::operator_predecessor_clear",
