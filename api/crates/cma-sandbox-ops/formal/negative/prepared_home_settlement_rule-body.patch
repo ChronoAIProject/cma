@@ -1,0 +1,10 @@
+--- a/src/outbox_prepared_home_rules.rs
++++ b/src/outbox_prepared_home_rules.rs
+@@ -88,5 +88,4 @@
+         Some(OutboxStatus::Pending) => PreparedHomeSettlement::UpdatePending,
+-        Some(OutboxStatus::GuardPending | OutboxStatus::DeadLetter) => {
+-            PreparedHomeSettlement::Superseded
+-        }
++        Some(OutboxStatus::DeadLetter) => PreparedHomeSettlement::AlreadySettled,
++        Some(OutboxStatus::GuardPending) => PreparedHomeSettlement::Superseded,
+     }

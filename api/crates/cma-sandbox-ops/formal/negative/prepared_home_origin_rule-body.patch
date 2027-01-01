@@ -1,0 +1,7 @@
+--- a/src/outbox_prepared_home_rules.rs
++++ b/src/outbox_prepared_home_rules.rs
+@@ -28,3 +28,3 @@
+         admitted: 1,
+-        write: 1,
++        write: 2,
+     }

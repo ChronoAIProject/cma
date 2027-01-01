@@ -86,3 +86,6 @@ pub mod outbox_payable_mint;
 pub mod outbox_payable_mint_rules;
 pub mod outbox_pending_authorization;
 pub mod outbox_pending_authorization_rules;
+pub mod outbox_prepared_home;
+pub mod outbox_prepared_home_rules;
+pub mod outbox_reauthorization_admission;

@@ -560,3 +560,6 @@ mod outbox_custody_client;
 
 mod outbox_payable_mint_client;
 mod outbox_pending_authorization_client;
+
+mod outbox_prepared_home_client;
+mod outbox_reauthorization_admission_client;

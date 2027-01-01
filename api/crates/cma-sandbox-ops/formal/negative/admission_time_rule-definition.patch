@@ -1,0 +1,7 @@
+--- a/src/outbox_reauthorization_admission_spec.rs
++++ b/src/outbox_reauthorization_admission_spec.rs
+@@ -9,3 +9,3 @@
+     match decoded {
+-        Some(value) => value as int == stored as int,
++        Some(value) => stored < 0 || value as int == stored as int,
+         None => stored < 0,

@@ -1,0 +1,6 @@
+--- a/src/outbox_prepared_home_rules_spec.rs
++++ b/src/outbox_prepared_home_rules_spec.rs
+@@ -19,3 +19,2 @@
+             && native.allocation == Some(target.allocation)
+-            && native.uid@ == target.uid@
+             && target.request == request

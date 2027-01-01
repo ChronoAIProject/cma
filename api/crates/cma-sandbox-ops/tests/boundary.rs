@@ -2313,3 +2313,8 @@ mod outbox_custody;
 mod outbox_payable_mint;
 #[path = "boundary/outbox_pending_authorization.rs"]
 mod outbox_pending_authorization;
+
+#[path = "boundary/outbox_prepared_home.rs"]
+mod outbox_prepared_home;
+#[path = "boundary/outbox_reauthorization_admission.rs"]
+mod outbox_reauthorization_admission;

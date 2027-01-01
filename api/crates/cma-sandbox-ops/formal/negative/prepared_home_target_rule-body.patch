@@ -1,0 +1,6 @@
+--- a/src/outbox_prepared_home_rules.rs
++++ b/src/outbox_prepared_home_rules.rs
+@@ -64,2 +64,3 @@
+     let allocation = native.allocation?;
++    if allocation.is_empty() { return None; }
+     Some(PreparedHomeTarget {

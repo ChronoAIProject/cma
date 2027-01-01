@@ -1,0 +1,7 @@
+--- a/src/outbox_prepared_home_rules_spec.rs
++++ b/src/outbox_prepared_home_rules_spec.rs
+@@ -46,3 +46,3 @@
+     match fence {
+-        PreparedAllocationFence::Open => status is Some && !closed,
++        PreparedAllocationFence::Open => status is Some,
+         PreparedAllocationFence::Fenced => closed,

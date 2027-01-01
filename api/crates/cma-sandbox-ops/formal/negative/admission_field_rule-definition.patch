@@ -1,0 +1,9 @@
+--- a/src/outbox_reauthorization_admission_spec.rs
++++ b/src/outbox_reauthorization_admission_spec.rs
+@@ -3,4 +3,4 @@
+ pub open spec fn admission_field_rule(name: &str, allowed: bool) -> bool {
+-    allowed <==> name@ == "grant_id"@ || name@ == "scope_digest"@
+-        || name@ == "granted_at_ms"@ || name@ == "token_generation"@
++    (name@ == "grant_id"@ || name@ == "scope_digest"@
++        || name@ == "granted_at_ms"@ || name@ == "token_generation"@) ==> allowed
+ }
