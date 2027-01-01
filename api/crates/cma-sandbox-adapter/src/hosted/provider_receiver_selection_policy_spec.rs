@@ -1,3 +1,6 @@
+use crate::hosted_acp_declaration::ready_owners_rule;
+use crate::receiver_renewal::{renewal_optional_text, renewal_pod_rule};
+
 verus! {
 
 pub open spec fn retirement_identity_coordinates(identity: RetirementIdentity) -> (Seq<char>, Option<Seq<char>>, Option<i32>) {

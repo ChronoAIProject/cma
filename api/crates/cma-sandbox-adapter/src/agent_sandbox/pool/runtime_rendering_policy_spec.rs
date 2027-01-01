@@ -1,3 +1,5 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
 
 pub open spec fn retained_runtime_reserved_key(key: &str, annotation: &str) -> bool {

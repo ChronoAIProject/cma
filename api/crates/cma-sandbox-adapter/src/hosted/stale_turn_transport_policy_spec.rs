@@ -1,3 +1,6 @@
+use cma_runtime_wire::provider_finality::provider_finality_digest_rule;
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
 
 pub open spec fn stale_turn_transport_rule(qualified: bool, native: bool, direct: bool, allowed: bool) -> bool {

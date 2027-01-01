@@ -3,10 +3,6 @@ use crate::hosted_acp_declaration::{ready_owners_match, ReadyOwner};
 use crate::receiver_renewal::{matches_renewal_pod, RenewalPod, RenewalPodIp};
 
 #[cfg(verus_keep_ghost)]
-use crate::hosted_acp_declaration::ready_owners_rule;
-#[cfg(verus_keep_ghost)]
-use crate::receiver_renewal::{renewal_optional_text, renewal_pod_rule};
-#[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("provider_receiver_selection_policy_spec.rs");

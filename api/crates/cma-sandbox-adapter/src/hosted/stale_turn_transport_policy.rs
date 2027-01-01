@@ -1,11 +1,7 @@
 //! Preserve the exact stale-turn transport, owner, target and response checks.
 use cma_runtime_wire::provider_finality::digest;
 #[cfg(verus_keep_ghost)]
-use cma_runtime_wire::provider_finality::provider_finality_digest_rule;
-#[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
-#[cfg(verus_keep_ghost)]
-use vstd::string::StringSliceAdditionalSpecFns;
 #[cfg(verus_keep_ghost)]
 include!("stale_turn_transport_policy_spec.rs");
 
