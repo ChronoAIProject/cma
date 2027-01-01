@@ -2300,3 +2300,8 @@ mod pool_cleanup;
 mod outbox_pool_claim_diagnostic;
 #[path = "boundary/outbox_pool_rollback.rs"]
 mod outbox_pool_rollback;
+
+#[path = "boundary/outbox_authority.rs"]
+mod outbox_authority;
+#[path = "boundary/outbox_channel.rs"]
+mod outbox_channel;

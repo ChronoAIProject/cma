@@ -1,0 +1,7 @@
+--- a/src/outbox_channel.rs
++++ b/src/outbox_channel.rs
+@@ -73,3 +73,3 @@
+     match first {
+-        Err(ChannelFault::VersionConflict) => ChannelReply::Requalify,
++        Err(ChannelFault::VersionConflict) => ChannelReply::Finish(Err(ChannelFault::VersionConflict)),
+         other => ChannelReply::Finish(other),

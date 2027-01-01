@@ -1046,6 +1046,63 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Keep channel preparation and grant authority together."
+items = [
+    "outbox_channel",
+    "outbox_channel::ChannelPreparation",
+    "outbox_channel::ChannelPreparation::MissingProof",
+    "outbox_channel::ChannelPreparation::Unavailable",
+    "outbox_channel::ChannelPreparation::Ready",
+    "outbox_channel::ChannelPreparation::Ready::key",
+    "outbox_channel::ChannelPreparation::Ready::port",
+    "outbox_channel::ChannelAttempt",
+    "outbox_channel::ChannelAttempt::Original",
+    "outbox_channel::ChannelAttempt::Requalification",
+    "outbox_channel::ChannelFault",
+    "outbox_channel::ChannelFault::Retry",
+    "outbox_channel::ChannelFault::Retry::0",
+    "outbox_channel::ChannelFault::Permanent",
+    "outbox_channel::ChannelFault::Permanent::0",
+    "outbox_channel::ChannelFault::CustodyLost",
+    "outbox_channel::ChannelFault::VersionConflict",
+    "outbox_channel::ChannelFault::ProofUnavailable",
+    "outbox_channel::ChannelFault::Unavailable",
+    "outbox_channel::ChannelReply",
+    "outbox_channel::ChannelReply::Finish",
+    "outbox_channel::ChannelReply::Finish::0",
+    "outbox_channel::ChannelReply::Requalify",
+    "outbox_channel::channel_prepare",
+    "outbox_channel::channel_requalifying",
+    "outbox_channel::channel_requalified",
+    "outbox_channel::channel_first_reply",
+    "outbox_channel::channel_finish",
+    "outbox_channel::deliver_channel",
+    "outbox_channel_delivery",
+    "outbox_channel_delivery::ChannelDeliveryPort",
+    "outbox_channel_delivery::ChannelDeliveryPort::Key",
+    "outbox_channel_delivery::ChannelDeliveryPort::Qualified",
+    "outbox_channel_delivery::ChannelDeliveryPort::Prepared",
+    "outbox_channel_delivery::ChannelDeliveryPort::Failure",
+    "outbox_channel_delivery::ChannelDeliveryPort::is_current",
+    "outbox_channel_delivery::ChannelDeliveryPort::qualify",
+    "outbox_channel_delivery::ChannelDeliveryPort::prepare",
+    "outbox_channel_delivery::ChannelDeliveryPort::send",
+    "outbox_channel_delivery::deliver_channels",
+    "outbox_authority_rules",
+    "outbox_authority_rules::CleanupCheckpointAction",
+    "outbox_authority_rules::CleanupCheckpointAction::Insert",
+    "outbox_authority_rules::CleanupCheckpointAction::RetainStored",
+    "outbox_authority_rules::CleanupCheckpointAction::RetainObserved",
+    "outbox_authority_rules::CleanupCheckpointAction::Replace",
+    "outbox_authority_rules::channel_grant_authority",
+    "outbox_authority_rules::channel_route_identity",
+    "outbox_authority_rules::channel_requalify",
+    "outbox_authority_rules::outbox_home_fenced",
+    "outbox_authority_rules::outbox_checkpoint_action",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Own Sandbox operation support: binding-scoped startup holds, retained runtime inspection, recovery evidence, runtime mapping, receipts and worker telemetry."
 items = [
     "agent_worker",

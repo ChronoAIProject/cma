@@ -1,0 +1,5 @@
+--- a/src/outbox_authority_rules.rs
++++ b/src/outbox_authority_rules.rs
+@@ -23,1 +23,1 @@
+-    row_owner && bot_owner && connection && channel && binding
++    row_owner && bot_owner && connection && channel

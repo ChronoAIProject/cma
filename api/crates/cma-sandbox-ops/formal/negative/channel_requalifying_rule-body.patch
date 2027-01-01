@@ -1,0 +1,7 @@
+--- a/src/outbox_channel.rs
++++ b/src/outbox_channel.rs
+@@ -39,3 +39,3 @@
+ pub fn channel_requalifying(attempt: ChannelAttempt) -> bool {
+-    matches!(attempt, ChannelAttempt::Requalification)
++    matches!(attempt, ChannelAttempt::Original)
+ }

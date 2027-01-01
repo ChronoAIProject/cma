@@ -77,3 +77,6 @@ pub mod outbox_pool_rollback_rules;
 pub mod outbox_pool_claim_diagnostic;
 pub mod outbox_pool_claim_diagnostic_rules;
 pub mod outbox_pool_rollback;
+pub mod outbox_authority_rules;
+pub mod outbox_channel;
+pub mod outbox_channel_delivery;
