@@ -39,7 +39,8 @@ test('LOCAL Agents inventory withdraws prior rows when the same account loses a 
       },
     }),
   );
-  await page.route('**/api/v1/agents/provenance?*', async (route) => {
+  const inventoryRoute = '**/api/v1/agents/provenance?*';
+  await page.route(inventoryRoute, async (route) => {
     const current = reduced;
     if (current) {
       newReadStarted?.();
@@ -65,12 +66,14 @@ test('LOCAL Agents inventory withdraws prior rows when the same account loses a 
   });
 
   try {
-    await page.goto('/agents');
+    await Promise.all([page.waitForResponse(inventoryRoute), page.goto('/agents')]);
     const inventory = page.getByRole('region', { name: 'Personal tasks', exact: true });
+    const refresh = inventory.getByRole('button', { name: 'Refresh', exact: true });
+    await refresh.waitFor({ state: 'visible' });
     const retiring = inventory.getByRole('link', { name: 'Retiring resource' });
     await expect(retiring).toBeVisible();
     holdOld = true;
-    await inventory.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await refresh.click();
     await oldStarted;
     await emulateHidden(page, true);
     reduced = true;
