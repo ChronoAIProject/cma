@@ -1,4 +1,6 @@
-use super::{Registry, MAX_LIFETIME};
+#[cfg(test)]
+use super::{admission::MAX_ATTEMPTS, MAX_LIFETIME};
+use super::{Registry, RevokeCase};
 use layer2_core::{
     agent_ownership::CapturedOwner,
     qualification::{ReceiverRevokeQualification, RevokeQualificationFault},
@@ -8,24 +10,6 @@ use std::{
     time::Duration,
 };
 use tokio::time::Instant;
-
-const MAX_ATTEMPTS: u8 = 12;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RevokeCase {
-    Stale,
-    Invalid,
-}
-
-impl RevokeCase {
-    pub(crate) fn index(self) -> usize {
-        match self {
-            Self::Stale => 0,
-            Self::Invalid => 1,
-        }
-    }
-}
 
 pub(super) struct Entry {
     case: RevokeCase,
@@ -40,18 +24,16 @@ struct Progress {
 }
 
 impl Entry {
-    fn can_inject(&self, progress: &Progress) -> bool {
-        !progress.disarmed && progress.attempts < MAX_ATTEMPTS && Instant::now() < self.expires_at
+    fn next_attempt(&self, progress: &Progress) -> Option<u8> {
+        let remaining = self.expires_at.saturating_duration_since(Instant::now());
+        crate::admission::next_attempt(progress.disarmed, progress.attempts, remaining.as_nanos())
     }
 }
 
 impl ReceiverRevokeQualification for Entry {
     fn consume(&self) -> Option<RevokeQualificationFault> {
         let mut progress = self.progress.lock().unwrap();
-        if !self.can_inject(&progress) {
-            return None;
-        }
-        progress.attempts += 1;
+        progress.attempts = self.next_attempt(&progress)?;
         Some(match self.case {
             RevokeCase::Stale => RevokeQualificationFault::Stale,
             RevokeCase::Invalid => RevokeQualificationFault::Invalid,
@@ -81,14 +63,15 @@ impl Registry {
         case: RevokeCase,
         lifetime: Duration,
     ) -> Option<RevokeArm> {
-        if lifetime.is_zero() || lifetime > MAX_LIFETIME {
+        if !crate::admission::valid_lifetime(lifetime.as_nanos()) {
             return None;
         }
         let mut selected = self.revoke.lock().unwrap();
-        if selected
-            .upgrade()
-            .is_some_and(|entry| entry.can_inject(&entry.progress.lock().unwrap()))
-        {
+        if selected.upgrade().is_some_and(|entry| {
+            entry
+                .next_attempt(&entry.progress.lock().unwrap())
+                .is_some()
+        }) {
             return None;
         }
         let entry = Arc::new(Entry {

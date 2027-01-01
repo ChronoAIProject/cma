@@ -1,0 +1,7 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -6,3 +6,3 @@
+     pub open spec fn digest_rule(left: [u8; 32], right: [u8; 32]) -> bool {
+-        left@ =~= right@
++        left@.take(31) =~= right@.take(31)
+     }

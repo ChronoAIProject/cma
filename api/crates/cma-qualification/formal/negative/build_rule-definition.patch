@@ -1,0 +1,7 @@
+--- a/src/scalars_spec.rs
++++ b/src/scalars_spec.rs
+@@ -20,3 +20,3 @@
+     pub open spec fn build_rule(version: u16, declared: Seq<u8>, running: Seq<u8>) -> bool {
+-        version == 1 && declared =~= running && hex_rule(running, 40)
++        version <= 1 && declared =~= running && hex_rule(running, 40)
+     }

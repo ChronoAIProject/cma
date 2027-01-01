@@ -130,15 +130,8 @@ pub fn secret(path: &Path) -> Result<HeaderValue, Reason> {
     Ok(value)
 }
 
-pub fn identifier(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && value
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.' | b':'))
-        && value != "."
-        && value != ".."
-}
+mod identifier;
+pub use identifier::identifier;
 
 impl Config {
     pub fn load(path: &Path) -> Result<Self, &'static str> {

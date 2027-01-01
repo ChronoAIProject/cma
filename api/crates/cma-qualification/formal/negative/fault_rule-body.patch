@@ -1,0 +1,7 @@
+--- a/src/time_rules.rs
++++ b/src/time_rules.rs
+@@ -132,3 +132,3 @@
+         || matches!(trailing, Order::Unknown)
+-        || begin.earliest < opened
++        || begin.earliest <= opened
+         || end.latest > now

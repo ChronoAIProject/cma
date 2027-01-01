@@ -1,0 +1,7 @@
+--- a/src/scalars_spec.rs
++++ b/src/scalars_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn safe_integer_rule(number: u64) -> bool {
+-        0 < number < 9_007_199_254_740_992
++        0 <= number < 9_007_199_254_740_992
+     }

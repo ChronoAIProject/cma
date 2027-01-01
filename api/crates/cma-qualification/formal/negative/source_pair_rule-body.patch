@@ -1,0 +1,7 @@
+--- a/src/evidence_rules.rs
++++ b/src/evidence_rules.rs
+@@ -60,3 +60,3 @@
+ pub fn valid_source(fault: bool, identity: bool, source: Source) -> bool {
+-    fault == identity && fault != matches!(source, Source::QualificationHook)
++    fault != identity && fault != matches!(source, Source::QualificationHook)
+ }

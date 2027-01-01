@@ -1,0 +1,7 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -48,3 +48,3 @@
+     pub open spec fn attempt_rule(disarmed: bool, attempts: u8, remaining_ns: u128) -> Option<u8> {
+-        if !disarmed && remaining_ns > 0 && attempts < 12 {
++        if !disarmed && remaining_ns > 0 && attempts <= 12 {
+             Some((attempts + 1) as u8)

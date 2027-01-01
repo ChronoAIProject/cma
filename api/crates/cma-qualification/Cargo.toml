@@ -21,6 +21,9 @@ uuid = { workspace = true }
 layer2-core = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
 [package.metadata.cma]
 side = "agent-manager"
 layer = "helper"
@@ -275,6 +278,10 @@ items = [
 check = "exports"
 text = "Provide the local qualification control transport and warm-pool observation reports."
 items = [
+    "startup",
+    "startup::Options",
+    "startup::Options::bind",
+    "startup::startup_options",
     "transport",
     "transport::ControlServer",
     "transport::ControlServer::bind",

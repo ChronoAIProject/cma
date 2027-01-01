@@ -1,0 +1,7 @@
+--- a/src/time_rules.rs
++++ b/src/time_rules.rs
+@@ -89,3 +89,3 @@
+         if let (Some(a), Some(b)) = (first.monotonic, second.monotonic) {
+-            return if a <= b {
++            return if a < b {
+                 Order::BeforeOrEqual

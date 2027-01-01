@@ -1,0 +1,7 @@
+--- a/src/config/identifier_spec.rs
++++ b/src/config/identifier_spec.rs
+@@ -13,3 +13,3 @@
+     let bytes = value.spec_bytes();
+-    valid == (1 <= bytes.len() <= 128
++    valid ==> (1 <= bytes.len() <= 128
+         && !(bytes =~= seq![46u8] || bytes =~= seq![46u8, 46u8])

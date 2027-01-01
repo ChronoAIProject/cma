@@ -1,0 +1,7 @@
+--- a/src/time_rules.rs
++++ b/src/time_rules.rs
+@@ -19,3 +19,3 @@
+ pub fn valid_window(opened: u128, expires: u128) -> bool {
+-    opened < expires
++    opened <= expires
+ }

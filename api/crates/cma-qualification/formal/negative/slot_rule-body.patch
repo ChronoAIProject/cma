@@ -1,0 +1,7 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -121,3 +121,3 @@
+         Slot::Duplicate
+-    } else if count >= MAX_ARMS {
++    } else if count > MAX_ARMS {
+         Slot::Full

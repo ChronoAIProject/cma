@@ -1,0 +1,7 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -71,3 +71,3 @@
+ pub(crate) fn valid_lifetime(ns: u128) -> bool {
+-    ns > 0 && ns <= CONTROL_LIFETIME_NS as u128
++    ns > 0 && ns < CONTROL_LIFETIME_NS as u128
+ }

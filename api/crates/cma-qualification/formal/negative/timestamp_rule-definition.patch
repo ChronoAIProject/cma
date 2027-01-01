@@ -1,0 +1,7 @@
+--- a/src/scalars_spec.rs
++++ b/src/scalars_spec.rs
+@@ -6,3 +6,3 @@
+     pub open spec fn timestamp_rule(value: u128) -> bool {
+-        value <= 999_999_999_999_999_999_999_999_999_999
++        value <= 1_000_000_000_000_000_000_000_000_000_000
+     }

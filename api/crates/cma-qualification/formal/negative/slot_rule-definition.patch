@@ -1,0 +1,7 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -23,3 +23,3 @@
+     pub open spec fn slot_rule(duplicate: bool, count: usize) -> Slot {
+-        if !duplicate && count < 32 {
++        if !duplicate && count <= 32 {
+             Slot::Available

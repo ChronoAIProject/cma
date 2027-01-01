@@ -1,6 +1,6 @@
 //! Exact one-use renewal with authentic store and caller-cancellation evidence.
 
-use super::{ArmError, CaptureBinding, Registry, SelectedObservation, MAX_LIFETIME};
+use super::{ArmError, CaptureBinding, Registry, SelectedObservation};
 use layer2_core::{
     agent_ownership::{Authority, CapturedOwner, OwnershipError, OwnershipStore, RenewalWindow},
     qualification::{ControlContext, RenewalAttempt, RenewalHook},
@@ -121,7 +121,7 @@ impl Registry {
         lifetime: Duration,
         capture: Option<(ControlContext, CaptureBinding)>,
     ) -> Result<RenewalArm, ArmError> {
-        if lifetime.is_zero() || lifetime > MAX_LIFETIME {
+        if !crate::admission::valid_lifetime(lifetime.as_nanos()) {
             return Err(ArmError::InvalidLifetime);
         }
         let now = Instant::now();

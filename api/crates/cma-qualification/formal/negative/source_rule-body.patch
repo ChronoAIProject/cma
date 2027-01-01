@@ -1,0 +1,7 @@
+--- a/src/evidence_rules.rs
++++ b/src/evidence_rules.rs
+@@ -29,3 +29,3 @@
+         match self {
+-            Self::QualificationHook => "runner",
++            Self::QualificationHook => "operator",
+             Self::Operator => "operator",

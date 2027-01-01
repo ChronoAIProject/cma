@@ -1,0 +1,7 @@
+--- a/src/time_rules.rs
++++ b/src/time_rules.rs
+@@ -54,3 +54,3 @@
+ ) -> Timing {
+-    if now >= expires {
++    if now > expires {
+         return Timing::Expired;

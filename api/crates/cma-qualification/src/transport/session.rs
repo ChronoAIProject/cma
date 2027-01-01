@@ -206,38 +206,30 @@ pub(super) async fn serve(
             plan.lifetime.max(IO_TIMEOUT)
         };
         let request = timeout(read_budget, read_request(&mut stream)).await??;
-        let valid_arguments = match (plan.mode, request.action) {
-            (Mode::ReceiverRevoke, Action::Arm) => {
-                request.owner_digest.is_some()
-                    && request.receiver_digest.is_some()
-                    && request.revoke_case.is_some()
-            }
-            (Mode::ReceiverRevoke, Action::InspectRevoke) => {
-                request.owner_digest.is_some()
-                    && request.receiver_digest.is_none()
-                    && request.revoke_case.is_some()
-            }
-            (_, Action::InspectRevoke) => false,
-            (_, Action::Arm) => request.receiver_digest.is_none() && request.revoke_case.is_none(),
-            _ => {
-                request.owner_digest.is_none()
-                    && request.receiver_digest.is_none()
-                    && request.revoke_case.is_none()
-            }
-        };
-        if request.plan_digest != plan.digest || !valid_arguments {
-            return Err(refusal("qualification request plan mismatch"));
-        }
         let sequence = usize::from(request.sequence);
-        if let Some((original, reply)) = history.get(sequence) {
-            if request != *original {
-                return Err(refusal("qualification command replay changed"));
+        let previous = history.get(sequence);
+        match protocol::command(
+            plan.mode,
+            plan.digest,
+            &request,
+            history.len(),
+            previous.map(|(original, _)| original),
+        ) {
+            protocol::Command::New => {}
+            protocol::Command::Replay => {
+                let (_, reply) = previous.expect("verified command replay");
+                timeout(IO_TIMEOUT, write_reply(&mut stream, reply)).await??;
+                continue;
             }
-            timeout(IO_TIMEOUT, write_reply(&mut stream, reply)).await??;
-            continue;
-        }
-        if sequence != history.len() || sequence > 7 {
-            return Err(refusal("qualification command sequence refused"));
+            protocol::Command::Mismatch => {
+                return Err(refusal("qualification request plan mismatch"))
+            }
+            protocol::Command::Changed => {
+                return Err(refusal("qualification command replay changed"))
+            }
+            protocol::Command::Sequence => {
+                return Err(refusal("qualification command sequence refused"))
+            }
         }
         let used = request
             .revoke_case

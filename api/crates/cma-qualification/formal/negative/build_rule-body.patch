@@ -1,0 +1,7 @@
+--- a/src/scalars.rs
++++ b/src/scalars.rs
+@@ -75,3 +75,3 @@
+         if declared[i] != running[i] {
+-            return false;
++            return true;
+         }

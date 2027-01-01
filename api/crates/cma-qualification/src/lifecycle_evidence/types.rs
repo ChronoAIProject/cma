@@ -3,7 +3,8 @@
 use serde::{Deserialize, Serialize};
 use std::fmt::{self, Write};
 
-const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+pub(super) use crate::scalars::safe_positive;
+use crate::scalars::{artifact_path, decimal_timestamp, lower_hex, timestamp_value};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -23,7 +24,7 @@ impl TryFrom<String> for Digest {
     type Error = ScalarError;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        if !lower_hex(&value, 64) {
+        if !lower_hex(value.as_bytes(), 64) {
             return Err(ScalarError);
         }
         let mut bytes = [0; 32];
@@ -50,7 +51,7 @@ pub struct TimestampNs(u128);
 
 impl TimestampNs {
     pub fn new(value: u128) -> Result<Self, ScalarError> {
-        (value < 10_u128.pow(30))
+        timestamp_value(value)
             .then_some(Self(value))
             .ok_or(ScalarError)
     }
@@ -70,11 +71,7 @@ impl TryFrom<String> for TimestampNs {
     type Error = ScalarError;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        if value.is_empty()
-            || value.len() > 30
-            || (value.len() > 1 && value.starts_with('0'))
-            || !value.bytes().all(|byte| byte.is_ascii_digit())
-        {
+        if !decimal_timestamp(value.as_bytes()) {
             return Err(ScalarError);
         }
         Self::new(value.parse().map_err(|_| ScalarError)?)
@@ -109,29 +106,8 @@ pub struct WitnessScope {
 
 impl WitnessScope {
     pub(super) fn valid(&self) -> bool {
-        lower_hex(&self.candidate_sha, 40)
-            && matches!(
-                self.row.as_str(),
-                "8.1-1A"
-                    | "8.1-1B"
-                    | "8.1-2"
-                    | "8.1-3"
-                    | "8.1-4"
-                    | "8.1-5"
-                    | "8.1-6"
-                    | "8.1-7"
-                    | "8.1-8"
-                    | "8.1-9"
-                    | "8.2-1"
-                    | "8.2-2"
-                    | "8.2-3"
-                    | "8.2-4"
-                    | "8.3-1"
-                    | "8.3-2"
-                    | "8.3-3"
-                    | "8.3-4"
-                    | "8.3-5"
-            )
+        lower_hex(self.candidate_sha.as_bytes(), 40)
+            && crate::evidence_rules::known_row(&self.row)
             && [
                 &self.run_id,
                 &self.case_id,
@@ -144,24 +120,7 @@ impl WitnessScope {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Source {
-    QualificationHook,
-    Operator,
-    K8sOperator,
-}
-
-impl Source {
-    /// The schema names the private qualification observer's capture source runner.
-    pub const fn schema_source(self) -> &'static str {
-        match self {
-            Self::QualificationHook => "runner",
-            Self::Operator => "operator",
-            Self::K8sOperator => "k8s_operator",
-        }
-    }
-}
+pub use crate::evidence_rules::Source;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -182,13 +141,17 @@ pub struct Stamp {
 
 impl Stamp {
     pub(super) fn valid(&self) -> bool {
-        opaque_id(&self.clock_id) && self.utc_unix_ns.as_nanos() > self.uncertainty_ns.as_nanos()
+        opaque_id(&self.clock_id)
+            && crate::time_rules::valid_stamp(
+                self.utc_unix_ns.as_nanos(),
+                self.uncertainty_ns.as_nanos(),
+            )
     }
 
     pub(super) fn bounds(&self) -> (u128, u128) {
         let utc = self.utc_unix_ns.as_nanos();
         let uncertainty = self.uncertainty_ns.as_nanos();
-        (utc.saturating_sub(uncertainty), utc + uncertainty)
+        crate::time_rules::bounds(utc, uncertainty)
     }
 }
 
@@ -202,20 +165,7 @@ pub struct Artifact {
 
 impl Artifact {
     pub(super) fn valid(&self) -> bool {
-        self.path.len() <= 256
-            && self
-                .path
-                .bytes()
-                .next()
-                .is_some_and(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-            && self.path.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'/')
-            })
-            && self
-                .path
-                .split('/')
-                .all(|part| !matches!(part, "" | "." | ".."))
-            && self.locator.as_deref().is_none_or(opaque_id)
+        artifact_path(self.path.as_bytes()) && self.locator.as_deref().is_none_or(opaque_id)
     }
 }
 
@@ -230,30 +180,15 @@ pub struct Authority {
 
 impl Authority {
     pub(super) fn valid(self) -> bool {
-        safe_positive(self.epoch)
-            && self.operation_fence.is_none_or(safe_positive)
-            && self.runtime_generation.is_none_or(safe_positive)
+        crate::evidence_rules::authority(
+            self.epoch,
+            self.operation_fence,
+            self.runtime_generation,
+        )
     }
 }
 
-pub(super) fn safe_positive(number: u64) -> bool {
-    (1..=MAX_SAFE_INTEGER).contains(&number)
-}
-
+// formal: blocked — UTF-8 view from str::as_bytes | crate::scalars::identifier
 pub(super) fn opaque_id(value: &str) -> bool {
-    value.len() <= 128
-        && value
-            .bytes()
-            .next()
-            .is_some_and(|byte| byte.is_ascii_alphanumeric())
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b':' | b'-'))
-}
-
-fn lower_hex(value: &str, length: usize) -> bool {
-    value.len() == length
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    crate::scalars::identifier(value.as_bytes())
 }

@@ -13,12 +13,12 @@ pub use types::{
     WitnessScope,
 };
 
+use crate::time_rules::{self, ClockReading, Timing};
 use layer2_core::qualification::QualificationObservation;
 use sha2::{Digest as _, Sha256};
-use std::cmp::Ordering;
 use types::opaque_id;
 
-pub const MAX_RECEIPT_BYTES: usize = 8_192;
+pub use crate::evidence_rules::MAX_RECEIPT_BYTES;
 
 /// Identity and time bounds obtained from a selected case and its trusted observer.
 /// The artifact hash must come from the capture or import authority independently of the receipt.
@@ -194,7 +194,7 @@ fn validate(
             if expected.context.source == Source::QualificationHook {
                 return Err(WitnessError::SourceMismatch);
             }
-            if bytes.len() > MAX_RECEIPT_BYTES {
+            if !crate::evidence_rules::receipt_size(bytes.len()) {
                 return Err(WitnessError::OversizedReceipt);
             }
             let receipt =
@@ -226,32 +226,26 @@ fn validate(
     if digest != expected.artifact.sha256 {
         return Err(WitnessError::ArtifactMismatch);
     }
-    if now >= expected.window.expires_at {
-        return Ok(unavailable(UnavailableReason::Expired));
-    }
-
-    let (earliest, latest) = receipt.observed_at.bounds();
     let opened = expected.window.opened_at.as_nanos();
     let now_ns = now.as_nanos();
-    if latest < opened || earliest > now_ns {
-        return Err(WitnessError::InvalidTime);
-    }
-    if earliest < opened || latest > now_ns {
-        return Ok(unavailable(UnavailableReason::AmbiguousClock));
-    }
-
-    if let Observation::Renewal {
-        result: RenewalResult::Committed { expires_at_ms },
-    } = &receipt.observation
-    {
-        let expires_ns =
-            u128::try_from(*expires_at_ms).map_err(|_| WitnessError::InvalidTime)? * 1_000_000;
-        if expires_ns <= earliest {
-            return Err(WitnessError::InvalidTime);
-        }
-        if expires_ns <= latest {
-            return Ok(unavailable(UnavailableReason::AmbiguousClock));
-        }
+    let observation = reading(&receipt.observed_at);
+    let deadline_ms = match &receipt.observation {
+        Observation::Renewal {
+            result: RenewalResult::Committed { expires_at_ms },
+        } => Some(*expires_at_ms),
+        _ => None,
+    };
+    match time_rules::within_window(
+        opened,
+        expected.window.expires_at.as_nanos(),
+        now_ns,
+        observation,
+        deadline_ms,
+    ) {
+        Timing::Valid => {}
+        Timing::Expired => return Ok(unavailable(UnavailableReason::Expired)),
+        Timing::Invalid => return Err(WitnessError::InvalidTime),
+        Timing::Ambiguous => return Ok(unavailable(UnavailableReason::AmbiguousClock)),
     }
     if let Observation::OperatorFault { fault } = &receipt.observation {
         let identity = expected
@@ -275,18 +269,18 @@ fn validate(
         let Some(end) = fault.end.as_ref().filter(|_| fault.outcome_code.is_some()) else {
             return Ok(unavailable(UnavailableReason::Incomplete));
         };
-        let order = [
-            order(&fault.begin, &receipt.observed_at),
-            order(&receipt.observed_at, end),
-        ];
-        if order.contains(&Some(Ordering::Greater))
-            || fault.begin.bounds().1 < opened
-            || end.bounds().0 > now_ns
-        {
-            return Err(WitnessError::InvalidTime);
-        }
-        if order.contains(&None) || fault.begin.bounds().0 < opened || end.bounds().1 > now_ns {
-            return Ok(unavailable(UnavailableReason::AmbiguousClock));
+        match time_rules::fault_window(
+            opened,
+            now_ns,
+            reading(&fault.begin),
+            observation,
+            reading(end),
+        ) {
+            time_rules::FaultTiming::Invalid => return Err(WitnessError::InvalidTime),
+            time_rules::FaultTiming::Ambiguous => {
+                return Ok(unavailable(UnavailableReason::AmbiguousClock))
+            }
+            time_rules::FaultTiming::Valid => {}
         }
     }
     if receipt.observation.unavailable() {
@@ -306,9 +300,15 @@ impl WitnessExpectation {
             && opaque_id(&self.clock_id)
             && self.artifact.valid()
             && self.authority.is_none_or(Authority::valid)
-            && self.window.opened_at < self.window.expires_at
-            && is_fault == self.fault.is_some()
-            && is_fault == (self.context.source != Source::QualificationHook)
+            && time_rules::valid_window(
+                self.window.opened_at.as_nanos(),
+                self.window.expires_at.as_nanos(),
+            )
+            && crate::evidence_rules::valid_source(
+                is_fault,
+                self.fault.is_some(),
+                self.context.source,
+            )
             && self.fault.as_ref().is_none_or(|identity| {
                 [
                     &identity.fault_id,
@@ -325,20 +325,13 @@ fn unavailable(reason: UnavailableReason) -> WitnessValidation {
     WitnessValidation::Unavailable(reason)
 }
 
-fn order(first: &Stamp, second: &Stamp) -> Option<Ordering> {
-    if first.clock_id == second.clock_id {
-        if let (Some(first), Some(second)) = (first.mono_ns, second.mono_ns) {
-            return Some(first.cmp(&second));
-        }
-    }
-    let (first_earliest, first_latest) = first.bounds();
-    let (second_earliest, second_latest) = second.bounds();
-    if first_latest <= second_earliest {
-        Some(first_latest.cmp(&second_earliest))
-    } else if first_earliest > second_latest {
-        Some(Ordering::Greater)
-    } else {
-        None
+fn reading(stamp: &Stamp) -> ClockReading<'_> {
+    let (earliest, latest) = stamp.bounds();
+    ClockReading {
+        clock: &stamp.clock_id,
+        earliest,
+        latest,
+        monotonic: stamp.mono_ns.map(TimestampNs::as_nanos),
     }
 }
 

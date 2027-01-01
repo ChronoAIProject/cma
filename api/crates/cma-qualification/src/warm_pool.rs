@@ -17,6 +17,8 @@ use std::{
     time::Duration,
 };
 
+use crate::admission::{self, Slot};
+use crate::pool_rules::{self, AliasSource};
 use layer2_core::warm_pool::{WarmPoolHolder, WarmPoolPoint};
 use tokio::{
     sync::{mpsc, oneshot},
@@ -24,27 +26,16 @@ use tokio::{
 };
 
 /// Most arms one process holds at once.
-pub const MAX_ARMS: usize = crate::MAX_ARMS;
+pub const MAX_ARMS: usize = admission::MAX_ARMS;
 /// Maximum explicit hold after an operation reaches the failpoint.
-pub const MAX_HOLD: Duration = Duration::from_secs(180);
+pub const MAX_HOLD: Duration = Duration::from_nanos(admission::POOL_MAX_HOLD_NS);
 /// The hold after arrival when the client names none.
-pub const DEFAULT_HOLD: Duration = Duration::from_secs(30);
+pub const DEFAULT_HOLD: Duration = Duration::from_nanos(admission::POOL_DEFAULT_HOLD_NS);
 /// The longest an unreached arm waits: the 900 s candidate prewarm deadline plus a minute.
-pub const MAX_REACH_WINDOW: Duration = Duration::from_secs(960);
-const MAX_ALIASES: usize = 16;
+pub const MAX_REACH_WINDOW: Duration = Duration::from_nanos(admission::POOL_MAX_REACH_NS);
 const LOCK: &str = "warm pool failpoint lock";
 
-#[derive(Debug, Eq, PartialEq, thiserror::Error)]
-pub enum WarmPoolArmError {
-    #[error("failpoint reach window or hold is out of bounds")]
-    InvalidLifetime,
-    #[error("failpoint selector is empty")]
-    EmptySelector,
-    #[error("this failpoint is already armed for the selector")]
-    AlreadyArmed,
-    #[error("qualification checkpoint capacity reached")]
-    AtCapacity,
-}
+pub use crate::admission::WarmPoolArmError;
 
 #[path = "warm_pool_report.rs"]
 mod report;
@@ -108,17 +99,12 @@ impl State {
         let Self { entries, aliases } = self;
         for entry in entries.iter() {
             let known = aliases.entry(entry.selector.clone()).or_default();
-            let offered = selectors.iter().any(|selector| {
-                *selector == entry.selector || known.iter().any(|alias| alias == selector)
-            });
+            let offered = pool_rules::offered(&entry.selector, known, selectors);
             if !offered {
                 continue;
             }
             for selector in selectors {
-                if *selector != entry.selector
-                    && !known.iter().any(|alias| alias == selector)
-                    && known.len() < MAX_ALIASES
-                {
+                if pool_rules::add_alias(AliasSource::Operation, &entry.selector, known, selector) {
                     known.push((*selector).to_owned());
                 }
             }
@@ -126,12 +112,8 @@ impl State {
     }
 
     fn matches(&self, armed: &str, selectors: &[&str]) -> bool {
-        selectors.contains(&armed)
-            || self.aliases.get(armed).is_some_and(|known| {
-                known
-                    .iter()
-                    .any(|alias| selectors.contains(&alias.as_str()))
-            })
+        let known = self.aliases.get(armed).map_or(&[][..], Vec::as_slice);
+        pool_rules::offered(armed, known, selectors)
     }
 }
 
@@ -152,28 +134,23 @@ impl WarmPoolRegistry {
         reach_window: Duration,
         hold: Option<Duration>,
     ) -> Result<ArmedWarmPool, WarmPoolArmError> {
-        if reach_window.is_zero()
-            || reach_window > MAX_REACH_WINDOW
-            || hold.is_some_and(|hold| hold.is_zero() || hold > MAX_HOLD)
-        {
-            return Err(WarmPoolArmError::InvalidLifetime);
-        }
-        if selector.is_empty() {
-            return Err(WarmPoolArmError::EmptySelector);
-        }
+        let hold_ns = admission::pool_preflight(
+            reach_window.as_nanos(),
+            hold.map(|duration| duration.as_nanos()),
+            selector.len(),
+        )?;
         let now = Instant::now();
         start_clock(now);
         let mut state = self.state.lock().expect(LOCK);
         state.retain_live(now);
-        if state
+        let duplicate = state
             .entries
             .iter()
-            .any(|entry| entry.point == point && entry.selector == selector)
-        {
-            return Err(WarmPoolArmError::AlreadyArmed);
-        }
-        if state.entries.len() >= MAX_ARMS {
-            return Err(WarmPoolArmError::AtCapacity);
+            .any(|entry| entry.point == point && entry.selector == selector);
+        match admission::slot(duplicate, state.entries.len()) {
+            Slot::Available => {}
+            Slot::Duplicate => return Err(WarmPoolArmError::AlreadyArmed),
+            Slot::Full => return Err(WarmPoolArmError::AtCapacity),
         }
         let (on_reach, reached) = oneshot::channel();
         let (release, on_release) = oneshot::channel();
@@ -181,7 +158,7 @@ impl WarmPoolRegistry {
         let (on_resume, resumed) = oneshot::channel();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let expires_at = now + reach_window;
-        let hold = hold.unwrap_or(DEFAULT_HOLD);
+        let hold = Duration::from_nanos(hold_ns);
         state.entries.push(Entry {
             id,
             point,
@@ -269,7 +246,7 @@ impl WarmPoolRegistry {
             hold_ms,
             reached_at_ms,
             reached_mono_ms,
-            release_at_ms: reached_at_ms.saturating_add(hold_ms),
+            release_at_ms: pool_rules::release_time(reached_at_ms, hold_ms),
         };
         if reached.send(arrival).is_err() {
             return None;
@@ -314,7 +291,7 @@ impl WarmPoolRegistry {
             cause,
             resumed_at_ms: epoch_ms(),
             resumed_mono_ms,
-            held_ms: resumed_mono_ms.saturating_sub(reached_mono_ms),
+            held_ms: pool_rules::held_time(reached_mono_ms, resumed_mono_ms),
         });
         Some(hold_id)
     }
@@ -334,11 +311,7 @@ impl WarmPoolRegistry {
         let known = state.aliases.entry(selector.to_owned()).or_default();
         let mut added = 0;
         for alias in aliases {
-            if !alias.is_empty()
-                && *alias != selector
-                && !known.iter().any(|existing| existing == alias)
-                && known.len() < MAX_ALIASES
-            {
+            if pool_rules::add_alias(AliasSource::Member, selector, known, alias) {
                 known.push((*alias).to_owned());
                 added += 1;
             }
@@ -479,11 +452,7 @@ impl ArmedWarmPool {
 
 /// A release ends the hold only when the arm issued it before `deadline`.
 fn credited(released_at: Instant, deadline: Instant) -> WarmPoolResumeCause {
-    if released_at < deadline {
-        WarmPoolResumeCause::Released
-    } else {
-        WarmPoolResumeCause::HoldExpired
-    }
+    pool_rules::release_cause(deadline.saturating_duration_since(released_at).as_nanos())
 }
 
 impl Drop for ArmedWarmPool {

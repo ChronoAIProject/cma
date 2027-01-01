@@ -58,7 +58,7 @@ mod projections;
 mod provider_tool_relay;
 mod public_streams;
 #[cfg(feature = "qualification-hooks")]
-mod qualification;
+use cma_qualification::startup as qualification;
 mod rate_limit;
 mod read_telemetry;
 mod readiness_diagnostics;
@@ -315,16 +315,21 @@ async fn run() {
         return;
     }
     #[cfg(feature = "qualification-hooks")]
-    if let Some(options) = qualification::startup_options(&arguments) {
-        let options = options.unwrap_or_else(|message| {
-            eprintln!("{message}");
-            std::process::exit(2);
-        });
-        if let Err(error) = startup::serve_qualified(options).await {
-            tracing::error!(error = %error, "CMA stopped");
-            std::process::exit(1);
+    {
+        warm_pools_v2::qual_ctl::relay_if_requested(&arguments);
+        if let Some(options) =
+            qualification::startup_options(&arguments, option_env!("CHRONO_BUILD_SHA"))
+        {
+            let options = options.unwrap_or_else(|message| {
+                eprintln!("{message}");
+                std::process::exit(2);
+            });
+            if let Err(error) = startup::serve_qualified(options).await {
+                tracing::error!(error = %error, "CMA stopped");
+                std::process::exit(1);
+            }
+            return;
         }
-        return;
     }
     if !arguments.is_empty() && arguments != ["--agent-manager-drain"] {
         eprintln!("usage: cma [--index-catalog | --index-preflight NAMES | --index-size NAMES | --index-verify NAMES | --index-build NAME CHECKSUM IMAGE [SECONDS] | --index-status NAME | --index-abort NAME CHECKSUM IMAGE FENCE | --activity-index-size | --activity-index-build CHECKSUM IMAGE [TIMEOUT_SECONDS] | --print-build-info | --print-runtime-role | --agent-manager-drain | --migration-plan | --migration-status | --migration-apply CHECKSUM IMAGE | --print-migration-role | --ledger-retirement-snapshot SANDBOX PRIVATE_NEW_FILE | --ledger-census PRIVATE_REQUEST PRIVATE_NEW_FILE | --measured-capture SANDBOX FROM TO | --measured-preview SAMPLE FROM TO | --measured-freeze PRIVATE_REQUEST PRIVATE_NEW_FILE | --measured-evidence-read PRIVATE_REQUEST PRIVATE_NEW_FILE | --measured-period-read PRIVATE_REQUEST PRIVATE_NEW_FILE | --measured-period-replay PRIVATE_REQUEST PRIVATE_NEW_FILE | --measured-index-backfill [EXPECTED_PREDECESSOR_SHA256] | --measured-index-certify | --home-backup-catalog-export PRIVATE_NEW_FILE | --task-audit PRIVATE_SELECTION PRIVATE_NEW_FILE | --verify-native-dispatch-evidence PRIVATE_INPUT | --allocator-self-test]");

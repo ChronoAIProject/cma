@@ -1,0 +1,7 @@
+--- a/src/scalars_spec.rs
++++ b/src/scalars_spec.rs
+@@ -51,3 +51,3 @@
+     pub open spec fn path_rule(bytes: Seq<u8>) -> bool {
+-        1 <= bytes.len() <= 256 && path_start(bytes[0])
++        1 <= bytes.len() <= 257 && path_start(bytes[0])
+             && (forall|i: int| 0 <= i < bytes.len() ==> path_byte(#[trigger] bytes[i]))
