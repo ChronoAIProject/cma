@@ -246,7 +246,7 @@ proof fn a_kept_history_has_one_answer<E, F: FnOnce() -> Result<bool, E>>(
     entries: usize, marker: bool, retries: bool, logs: bool, recent: bool, stored: F, one: Result<bool, E>, other: Result<bool, E>,
 )
     requires
-        retry_history_rule(entries, marker, retries, logs, recent, true) ==> cma_core_store::rules::answers_one_result(stored),
+        retry_history_asked(entries, marker, retries, logs, recent) ==> cma_core_store::rules::answers_one_result(stored),
         retry_history_use_rule(entries, marker, retries, logs, recent, stored, one),
         retry_history_use_rule(entries, marker, retries, logs, recent, stored, other),
     ensures one == other,
