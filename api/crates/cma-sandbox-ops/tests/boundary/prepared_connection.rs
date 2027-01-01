@@ -224,3 +224,405 @@ fn prepared_readback_keeps_attachment_and_worktree_fields() {
         assert!(!prepared_worktree_unchanged(&worktree(), &actual));
     }
 }
+#[tokio::test]
+async fn prepared_attachment_records_the_original_effect_order() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+
+    use cma_sandbox_ops::agent_worker::{
+        prepared_attachment::{attach_prepared_target, PreparedAttachmentPort},
+        prepared_connection_rules::PreparedConnectionIdentity,
+        prepared_readback_rules::PreparedAttachmentFrame,
+    };
+    use layer2_core::{
+        sandbox::{
+            store::SandboxStoreError, Agent, AgentOperationDelivery, AgentOperationIntent,
+            AgentOperationRecord, AgentStatus, Worktree, WorktreeStatus,
+        },
+        SandboxId,
+    };
+    use layer3_adapter::{
+        ConversationChannel, ConversationInputSender, ConversationUpdate, RetainedChoiceRestore,
+    };
+    use tokio::sync::mpsc;
+
+    #[derive(Clone, Copy)]
+    enum Scenario {
+        Install,
+        Reuse,
+        WrongOwner,
+        WrongSandbox,
+        Settings,
+        Managed,
+        LaterFence,
+        OtherConversation,
+        ChangedAttachment,
+        ChangedWorktree,
+        LaterFenceAfterReconnect,
+        LostOwner,
+    }
+    struct Guard<'a>(&'a Mutex<Vec<&'static str>>);
+    impl Drop for Guard<'_> {
+        fn drop(&mut self) {
+            self.0.lock().unwrap().push("unlock");
+        }
+    }
+    struct Observation {
+        agent: Agent,
+        tree: Worktree,
+        stream: u128,
+    }
+    struct Recorder<'a> {
+        case: Scenario,
+        agent_id: AgentId,
+        calls: &'a Mutex<Vec<&'static str>>,
+        owners: AtomicUsize,
+        reads: AtomicUsize,
+        fences: AtomicUsize,
+        recordings: AtomicUsize,
+    }
+    impl Recorder<'_> {
+        fn record(&self, event: &'static str) {
+            self.calls.lock().unwrap().push(event);
+        }
+    }
+    impl<'log> PreparedAttachmentPort for Recorder<'log> {
+        type AttachmentLock = Guard<'log>;
+        type Observation = Observation;
+
+        fn owner_agent(&self) -> &AgentId {
+            &self.agent_id
+        }
+        fn owner_is_current(&self) -> bool {
+            self.record("owner");
+            let seen = self.owners.fetch_add(1, Ordering::Relaxed);
+            !matches!(self.case, Scenario::LostOwner) || seen < 2
+        }
+        async fn lock_attachment(&self) -> Self::AttachmentLock {
+            self.record("lock");
+            Guard(self.calls)
+        }
+        async fn read_attachment(&self) -> Result<Option<Observation>, SandboxStoreError> {
+            self.record("read");
+            let readback = self.reads.fetch_add(1, Ordering::Relaxed) != 0;
+            let mut agent = super::retained_agent_fixture::agent_fixture();
+            agent.status = AgentStatus::Ready;
+            agent.conversation.conversation_id = Some("prepared".into());
+            agent.conversation.runtime_generation = Some(5);
+            if matches!(self.case, Scenario::WrongSandbox) {
+                agent.sandbox_id = SandboxId("foreign".into());
+            }
+            if matches!(self.case, Scenario::Settings | Scenario::Managed) {
+                let settings = agent.settings();
+                let intent = if matches!(self.case, Scenario::Settings) {
+                    AgentOperationIntent::UpdateSettings {
+                        settings,
+                        previous: None,
+                    }
+                } else {
+                    AgentOperationIntent::RefreshContext {
+                        service_origin: None,
+                        revision: 1,
+                        readiness_receipt: "receipt".into(),
+                        guidance: "guidance".into(),
+                        previous_guidance: Vec::new(),
+                        settings,
+                        working_directory: None,
+                    }
+                };
+                agent.conversation.operation = Some(AgentOperationRecord {
+                    sequence: 1,
+                    runtime_generation: 5,
+                    turn_sequence: 1,
+                    intent,
+                    state: AgentOperationDelivery::DispatchFenced,
+                    dispatch_fenced_at: agent.created_at.clone(),
+                    write_confirmed_at: None,
+                    execution_observed_at: None,
+                    failed_at: None,
+                    failure: None,
+                });
+            }
+            let tree = Worktree {
+                id: agent.worktree_id.clone(),
+                workspace_id: agent.workspace_id.clone(),
+                sandbox_id: agent.sandbox_id.clone(),
+                owner: agent.owner.clone(),
+                name: "tree".into(),
+                path: "path".into(),
+                branch: "branch".into(),
+                base_commit: "commit".into(),
+                status: WorktreeStatus::Ready,
+                agent_id: Some(agent.id.clone()),
+                revision: if readback && matches!(self.case, Scenario::ChangedWorktree) {
+                    2
+                } else {
+                    1
+                },
+            };
+            let stream = if readback && matches!(self.case, Scenario::ChangedAttachment) {
+                22
+            } else {
+                11
+            };
+            Ok(Some(Observation {
+                agent,
+                tree,
+                stream,
+            }))
+        }
+        fn agent<'a>(&self, observation: &'a Observation) -> &'a Agent {
+            &observation.agent
+        }
+        fn sandbox<'a>(&self, observation: &'a Observation) -> &'a SandboxId {
+            &observation.agent.sandbox_id
+        }
+        fn worktree<'a>(&self, observation: &'a Observation) -> &'a Worktree {
+            &observation.tree
+        }
+        fn attachment<'a>(&self, observation: &'a Observation) -> PreparedAttachmentFrame<'a> {
+            PreparedAttachmentFrame {
+                version: 1,
+                runtime: "original",
+                generation: 19,
+                boot: "boot",
+                operation: "operation",
+                fence: 4,
+                conversation: "prepared",
+                conversation_generation: 5,
+                stream: Some(observation.stream),
+            }
+        }
+        fn records_attachment(&self, fence: u64) -> bool {
+            self.record("recording");
+            assert_eq!(fence, 4);
+            let prior = self.recordings.fetch_add(1, Ordering::Relaxed);
+            matches!(self.case, Scenario::Reuse) || prior > 0
+        }
+        fn published_fence(&self) -> Option<u64> {
+            self.record("fence");
+            let prior = self.fences.fetch_add(1, Ordering::Relaxed);
+            if matches!(self.case, Scenario::LaterFence)
+                || (matches!(self.case, Scenario::LaterFenceAfterReconnect) && prior > 0)
+            {
+                Some(5)
+            } else {
+                Some(4)
+            }
+        }
+        async fn reconnect(
+            &self,
+            observation: &Observation,
+            _updates: mpsc::Sender<ConversationUpdate>,
+        ) -> Result<ConversationChannel, SandboxStoreError> {
+            self.record("reconnect");
+            assert_eq!(observation.stream, 11);
+            let conversation = if matches!(self.case, Scenario::OtherConversation) {
+                "foreign"
+            } else {
+                "prepared"
+            };
+            Ok(ConversationChannel {
+                input: ConversationInputSender::spawn(1, |_| async { Ok(()) }),
+                conversation_id: Some(conversation.into()),
+            })
+        }
+        fn install(
+            &self,
+            observation: &Observation,
+            _input: ConversationInputSender,
+            _updates: mpsc::Receiver<ConversationUpdate>,
+        ) -> Result<(), SandboxStoreError> {
+            self.record("install");
+            assert_eq!(observation.stream, 11);
+            assert_eq!(self.reads.load(Ordering::Relaxed), 2);
+            Ok(())
+        }
+        async fn record_restored_choices(
+            &self,
+            observation: &Observation,
+            restored: RetainedChoiceRestore,
+        ) {
+            self.record("choices");
+            assert_eq!(observation.tree.revision, 1);
+            assert_eq!(restored, RetainedChoiceRestore::NotAttempted);
+        }
+    }
+
+    let agent = AgentId("agent-original".into());
+    let target = PreparedConnectionIdentity {
+        sandbox: "sbx_retained",
+        conversation: "prepared",
+        generation: 5,
+    };
+    for (case, expected, events) in [
+        (
+            Scenario::Install,
+            Ok(true),
+            &[
+                "owner",
+                "lock",
+                "read",
+                "owner",
+                "recording",
+                "fence",
+                "reconnect",
+                "read",
+                "owner",
+                "fence",
+                "install",
+                "choices",
+                "owner",
+                "recording",
+                "unlock",
+            ][..],
+        ),
+        (
+            Scenario::Reuse,
+            Ok(false),
+            &[
+                "owner",
+                "lock",
+                "read",
+                "owner",
+                "recording",
+                "owner",
+                "recording",
+                "unlock",
+            ][..],
+        ),
+        (
+            Scenario::WrongOwner,
+            Err(SandboxStoreError::Conflict),
+            &[][..],
+        ),
+        (
+            Scenario::WrongSandbox,
+            Err(SandboxStoreError::Conflict),
+            &["owner", "lock", "read", "unlock"][..],
+        ),
+        (
+            Scenario::Settings,
+            Ok(false),
+            &["owner", "lock", "read", "unlock"][..],
+        ),
+        (
+            Scenario::Managed,
+            Ok(false),
+            &["owner", "lock", "read", "unlock"][..],
+        ),
+        (
+            Scenario::LaterFence,
+            Err(SandboxStoreError::Conflict),
+            &[
+                "owner",
+                "lock",
+                "read",
+                "owner",
+                "recording",
+                "fence",
+                "unlock",
+            ][..],
+        ),
+        (
+            Scenario::OtherConversation,
+            Err(SandboxStoreError::Conflict),
+            &[
+                "owner",
+                "lock",
+                "read",
+                "owner",
+                "recording",
+                "fence",
+                "reconnect",
+                "unlock",
+            ][..],
+        ),
+        (
+            Scenario::ChangedAttachment,
+            Err(SandboxStoreError::Conflict),
+            &[
+                "owner",
+                "lock",
+                "read",
+                "owner",
+                "recording",
+                "fence",
+                "reconnect",
+                "read",
+                "owner",
+                "unlock",
+            ][..],
+        ),
+        (
+            Scenario::ChangedWorktree,
+            Err(SandboxStoreError::Conflict),
+            &[
+                "owner",
+                "lock",
+                "read",
+                "owner",
+                "recording",
+                "fence",
+                "reconnect",
+                "read",
+                "owner",
+                "unlock",
+            ][..],
+        ),
+        (
+            Scenario::LaterFenceAfterReconnect,
+            Err(SandboxStoreError::Conflict),
+            &[
+                "owner",
+                "lock",
+                "read",
+                "owner",
+                "recording",
+                "fence",
+                "reconnect",
+                "read",
+                "owner",
+                "fence",
+                "unlock",
+            ][..],
+        ),
+        (
+            Scenario::LostOwner,
+            Err(SandboxStoreError::Conflict),
+            &[
+                "owner",
+                "lock",
+                "read",
+                "owner",
+                "recording",
+                "fence",
+                "reconnect",
+                "read",
+                "owner",
+                "unlock",
+            ][..],
+        ),
+    ] {
+        let calls = Mutex::new(Vec::new());
+        let owner = if matches!(case, Scenario::WrongOwner) {
+            AgentId("other-agent".into())
+        } else {
+            agent.clone()
+        };
+        let port = Recorder {
+            case,
+            agent_id: owner,
+            calls: &calls,
+            owners: AtomicUsize::new(0),
+            reads: AtomicUsize::new(0),
+            fences: AtomicUsize::new(0),
+            recordings: AtomicUsize::new(0),
+        };
+        assert_eq!(
+            attach_prepared_target(&port, &agent, target, 256).await,
+            expected
+        );
+        assert_eq!(calls.into_inner().unwrap(), events);
+    }
+}

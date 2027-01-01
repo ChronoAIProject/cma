@@ -1,7 +1,6 @@
-use cma_sandbox_ops::agent_worker::prepared_connection::prepared_worktree_fields_of;
-use cma_sandbox_ops::agent_worker::prepared_readback_rules::{prepared_attachment_unchanged, prepared_worktree_unchanged};
-use cma_sandbox_ops::agent_worker::prepared_connection_rules::{
-    prepared_connection_fenced, prepared_connection_identity_matches, PreparedConnectionIdentity,
+use cma_sandbox_ops::agent_worker::{
+    prepared_attachment::attach_prepared_target,
+    prepared_connection_rules::PreparedConnectionIdentity,
 };
 use std::sync::{Arc, Weak};
 use std::time::SystemTime;
@@ -13,7 +12,8 @@ use layer2_core::sandbox::store::{AgentStartupReady, SandboxStoreError};
 use layer2_core::SandboxId;
 
 use super::attempt::scoped_store_unavailable;
-use super::startup_support::{records_attachment, UPDATE_BUFFER};
+use super::prepared_connection_ports::PreparedPorts;
+use super::startup_support::UPDATE_BUFFER;
 use super::support::effects::{AgentOperationClaim, ScopedAgentConnections};
 use super::{AgentWorker, ConnectionSweep};
 use crate::sandbox::live_agents::LiveAgentTarget;
@@ -158,7 +158,7 @@ impl AgentWorker {
         store.notify_prepared_agent_command_ready(sandbox_id);
     }
 
-    // formal: blocked — Publish only the prepared receiver revalidated after its settings acknowledgement.
+    // formal: blocked — Forward the original token, live target and registry effects into the prepared attachment driver. | MongoDB and live registry | prepared_connection::prepared_attachment_records_the_original_effect_order
     async fn attach_prepared_target(
         &self,
         store: &MongoSandboxStore,
@@ -166,93 +166,13 @@ impl AgentWorker {
         target: &LiveAgentTarget,
         sandbox_id: &SandboxId,
     ) -> Result<bool, SandboxStoreError> {
-        if authority.token.agent_id != target.agent_id || !authority.is_current() {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let registry = &self.dependencies.registry;
-        let _attachment = registry.lock_verified_attachment(&target.agent_id).await;
-        let observed = store
-            .read_runtime_attachment(&authority.token, None)
-            .await?
-            .ok_or(SandboxStoreError::Conflict)?;
-        if observed.agent.managed_context_for_replay().is_some()
-            || observed.agent.settings_pending()
-        {
-            // Verified retained recovery settles pending configuration before publishing.
-            return Ok(false);
-        }
-        if !prepared_connection_identity_matches(
-            PreparedConnectionIdentity {
-                sandbox: observed.sandbox.id.as_str(),
-                conversation: &observed.attachment.conversation_id,
-                generation: observed.attachment.conversation_generation,
-            },
-            PreparedConnectionIdentity {
-                sandbox: sandbox_id.as_str(),
-                conversation: &target.conversation_id,
-                generation: target.runtime_generation,
-            },
-        ) || !authority.is_current()
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let fence = observed.attachment.authority_fence;
-        let reuse = records_attachment(registry, target, &authority.token, fence);
-        if !reuse {
-            if prepared_connection_fenced(
-                registry.published_attachment(target).map(|recording| recording.identity().authority_fence),
-                fence,
-            ) {
-                return Err(SandboxStoreError::Conflict);
-            }
-            let (updates, receive) = tokio::sync::mpsc::channel(UPDATE_BUFFER);
-            let channel = self
-                .reconnect_runtime_witness(authority, &observed, updates, None)
-                .await
-                .map_err(SandboxStoreError::from)?;
-            if channel.conversation_id.as_deref() != Some(target.conversation_id.as_str()) {
-                return Err(SandboxStoreError::Conflict);
-            }
-            let current = store
-                .read_runtime_attachment(&authority.token, None)
-                .await?
-                .ok_or(SandboxStoreError::Conflict)?;
-            if !authority.is_current()
-                || !prepared_attachment_unchanged(
-                    &observed.attachment.prepared_readback_frame(),
-                    &current.attachment.prepared_readback_frame(),
-                )
-                || !prepared_worktree_unchanged(
-                    &prepared_worktree_fields_of(&observed.worktree),
-                    &prepared_worktree_fields_of(&current.worktree),
-                )
-                || !super::same_recovery_observation(&observed.agent, &current.agent)
-                || prepared_connection_fenced(
-                    registry.published_attachment(target).map(|recording| recording.identity().authority_fence),
-                    fence,
-                )
-            {
-                return Err(SandboxStoreError::Conflict);
-            }
-            let restored = channel.input.restored_choices();
-            registry
-                .attach_verified_runtime(
-                    &current,
-                    channel.input,
-                    receive,
-                    self.dependencies.updates.clone(),
-                )
-                .map_err(|_| SandboxStoreError::Conflict)?;
-            store
-                .record_advisory_choice_restore(&current, restored)
-                .await;
-        }
-        if !authority.is_current()
-            || !records_attachment(registry, target, &authority.token, fence)
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        Ok(!reuse)
+        let port = PreparedPorts { worker: self, store, authority, target };
+        let expected = PreparedConnectionIdentity {
+            sandbox: sandbox_id.as_str(),
+            conversation: &target.conversation_id,
+            generation: target.runtime_generation,
+        };
+        attach_prepared_target(&port, &target.agent_id, expected, UPDATE_BUFFER).await
     }
 }
 

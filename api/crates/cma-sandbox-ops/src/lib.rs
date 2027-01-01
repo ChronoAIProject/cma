@@ -14,6 +14,8 @@ pub mod agent_scheduler_claim_retry;
 pub mod agent_skills;
 pub mod agent_worker {
     pub mod agent_control_dispatch;
+    pub mod prepared_admission_rules;
+    pub mod prepared_attachment;
     pub mod prepared_connection;
     pub mod prepared_connection_rules;
     pub mod prepared_readback_rules;

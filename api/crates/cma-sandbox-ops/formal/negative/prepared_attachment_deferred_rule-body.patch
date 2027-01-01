@@ -1,0 +1,5 @@
+--- a/src/agent_worker/prepared_admission_rules.rs
++++ b/src/agent_worker/prepared_admission_rules.rs
+@@ -15,1 +15,1 @@
+-    managed || settings
++    managed && settings

@@ -1,0 +1,5 @@
+--- a/src/agent_worker/prepared_admission_rules.rs
++++ b/src/agent_worker/prepared_admission_rules.rs
+@@ -9,1 +9,1 @@
+-    owner == target
++    owner != target

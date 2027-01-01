@@ -35,6 +35,7 @@ mod cleanup {
 pub(super) use cleanup_retry::same_cleanup_claim;
 use cma_sandbox_ops::agent_worker::cleanup_retry;
 mod connection;
+mod prepared_connection_ports;
 use cma_sandbox_ops::agent_worker::connection_recovery_progress;
 mod connection_retry;
 use cma_sandbox_ops::agent_worker::create_completion;
