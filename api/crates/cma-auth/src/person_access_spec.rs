@@ -18,42 +18,69 @@ pub open spec fn renewal_rule(sign_in: bool, handle: bool, result: Renewal) -> b
     &&& result is Absent <==> !sign_in && !handle
 }
 
-// A working sign-in or handle is used as it is. The provider alone decides
-// who may bring a new one. A sign-in is never widened.
-pub open spec fn access_step_rule(
-    renewal: Renewal, usable: bool, may_widen: bool, standing: AccountState, result: AccessStep,
+// Something that renews the access, or a short token that is still valid.
+pub open spec fn stored_access_rule(
+    row: bool, renewal: Renewal, usable: bool, result: StoredAccess,
 ) -> bool {
-    let working = usable || !(renewal is Absent);
-    let widen = may_widen && !(renewal is SignIn);
-    &&& result is Refuse <==> standing is Closed
-    &&& result is Retry <==> standing is Unread
-    &&& result is Fetch <==> standing is Open && !working
-    &&& result is Widen <==> standing is Open && working && widen
-    &&& result is Use <==> standing is Open && working && !widen
+    &&& result is Absent <==> !row
+    &&& result is Working <==> row && (usable || !(renewal is Absent))
+    &&& result is UsedUp <==> row && !usable && renewal is Absent
+}
+
+// A working access goes on with the checks that the call already has. The
+// provider alone decides which agents may bring a new one. A key that this
+// service made never asks. Only the person's own read asks.
+pub open spec fn access_step_rule(
+    stored: StoredAccess, caller: Caller, operation: Operation, same_person: bool,
+    standing: AccountState, result: AccessStep,
+) -> bool {
+    let without = !(stored is Working) && !(caller is OwnKey);
+    let work = without && (operation is Create || operation is Message);
+    let read = without && operation is WaitingRead && caller is Person;
+    &&& result is Fetch <==> (work || read) && same_person && standing is Open
+    &&& result is Refuse <==> work && same_person && standing is Closed
+    &&& result is Retry <==> work && (!same_person || standing is Unread)
+    &&& result is Use <==> !(result is Fetch) && !(result is Refuse) && !(result is Retry)
+}
+
+pub open spec fn fetch_answer_rule(
+    status: u16, code: Option<&str>, complete: bool, limited: Option<bool>, result: FetchAnswer,
+) -> bool {
+    let named = |of: u16, name: &str| status == of && code.is_some() && code.unwrap()@ =~= name@;
+    &&& result is Fetched <==> status == 201 && code.is_none() && complete && limited == Some(false)
+    &&& result is ConsentNeeded <==> named(409, "consent_required")
+    &&& result is PersonNeeded <==> named(403, "person_required")
+    &&& result is AccountClosed <==> named(409, "account_inactive")
+    &&& result is ProofRefused <==> named(409, "proof_used") || named(400, "invalid_proof")
+    &&& result is NotOffered <==> named(403, "exchange_not_allowed")
+    &&& result is NotKnown <==> status == 404 || status == 405
+    &&& result is Unclear <==> !(result is Fetched) && !(result is ConsentNeeded)
+        && !(result is PersonNeeded) && !(result is AccountClosed)
+        && !(result is ProofRefused) && !(result is NotOffered) && !(result is NotKnown)
+}
+
+// Work stops only for a refusal by name or an unclear answer. A read never stops.
+pub open spec fn after_fetch_rule(
+    operation: Operation, answer: FetchAnswer, result: AfterFetch,
+) -> bool {
+    let work = operation is Create || operation is Message;
+    &&& result is Publish <==> answer is Fetched
+    &&& result is AskConsent <==> work && answer is ConsentNeeded
+    &&& result is NeedPerson <==> work && answer is PersonNeeded
+    &&& result is Refuse <==> work && answer is AccountClosed
+    &&& result is Retry <==> work && (answer is ProofRefused || answer is Unclear)
+    &&& result is Continue <==> !(answer is Fetched)
+        && (!work || answer is NotOffered || answer is NotKnown)
 }
 
 // A named answer holds for a short time. Nothing else is remembered.
 pub open spec fn may_ask_rule(last: Option<(FetchAnswer, u64)>, result: bool) -> bool {
     result <==> match last {
         Some((FetchAnswer::NotOffered, age)) => age >= 300,
+        Some((FetchAnswer::NotKnown, age)) => age >= 30,
         Some((FetchAnswer::ConsentNeeded, age)) => age >= 5,
         _ => true,
     }
-}
-
-pub open spec fn fetch_answer_rule(
-    status: u16, code: Option<&str>, handle: bool, result: FetchAnswer,
-) -> bool {
-    let named = |of: u16, name: &str| status == of && code.is_some() && code.unwrap()@ =~= name@;
-    &&& result is Fetched <==> status == 201 && handle
-    &&& result is ConsentNeeded <==> named(409, "consent_required")
-    &&& result is PersonNeeded <==> named(403, "person_required")
-    &&& result is AccountClosed <==> named(409, "account_inactive")
-    &&& result is ProofRefused <==> named(409, "proof_used") || named(400, "invalid_proof")
-    &&& result is NotOffered <==> named(403, "exchange_not_allowed") || status == 404 || status == 405
-    &&& result is Unclear <==> !(result is Fetched) && !(result is ConsentNeeded)
-        && !(result is PersonNeeded) && !(result is AccountClosed)
-        && !(result is ProofRefused) && !(result is NotOffered)
 }
 
 // Only the exact answer that names an ended handle drops it. It says nothing
@@ -66,15 +93,12 @@ pub open spec fn handle_answer_rule(
     &&& result is Unclear <==> !(result is Token) && !(result is Ended)
 }
 
-// A fetched handle never takes the place of a sign-in or a full handle that
-// arrived in the meantime. What is not kept goes back to the provider.
-pub open spec fn fetched_handle_rule(
-    stored: StoredAccess, limited: bool, result: FetchedHandle,
-) -> bool {
+// A fetched handle never takes the place of an access that arrived in the
+// meantime. What is not kept goes back to the provider.
+pub open spec fn fetched_handle_rule(stored: StoredAccess, result: FetchedHandle) -> bool {
     &&& result is Insert <==> stored is Absent
     &&& result is Replace <==> stored is UsedUp
-    &&& result is Widen <==> stored is Limited && !limited
-    &&& result is GiveBack <==> stored is Working || stored is Limited && limited
+    &&& result is GiveBack <==> stored is Working
 }
 
 }

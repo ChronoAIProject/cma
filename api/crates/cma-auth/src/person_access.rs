@@ -27,43 +27,95 @@ pub fn renewal(sign_in: bool, handle: bool) -> Renewal {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoredAccess {
+    Absent,
+    UsedUp,
+    Working,
+}
+
+// Rule — A stored access works while something renews it or its short token is still valid.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stored_access_rule(row, renewal, usable, result)))]
+pub fn stored_access(row: bool, renewal: Renewal, usable: bool) -> StoredAccess {
+    if !row {
+        StoredAccess::Absent
+    } else if usable || !matches!(renewal, Renewal::Absent) {
+        StoredAccess::Working
+    } else {
+        StoredAccess::UsedUp
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccountState {
     Open,
     Closed,
     Unread,
 }
 
+/// Who makes the call, from verified evidence only.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Caller {
+    /// The signed-in person.
+    Person,
+    /// An agent or a key. The provider says whether the person started it.
+    Agent,
+    /// A key that this service made for its own agents.
+    OwnKey,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Operation {
+    Create,
+    Message,
+    /// Read one creation of this person that waits for an access.
+    WaitingRead,
+    Other,
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccessStep {
+    /// Go on with what is stored.
     Use,
-    /// Ask for a wider access. Use the stored one when that fails.
-    Widen,
     Fetch,
     Refuse,
     Retry,
 }
 
-// Rule — Use a working access, ask for one only on an open account, and never decide on an unread account. The person's own call widens an access that is limited to a key.
+// Rule — Ask for an access only when none works, for the person of this call and on an open account. A read asks only for the person, and it never fails because of this.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    ensures access_step_rule(renewal, usable, may_widen, standing, result)
+    ensures access_step_rule(stored, caller, operation, same_person, standing, result)
 ))]
 pub fn access_step(
-    renewal: Renewal,
-    usable: bool,
-    may_widen: bool,
+    stored: StoredAccess,
+    caller: Caller,
+    operation: Operation,
+    same_person: bool,
     standing: AccountState,
 ) -> AccessStep {
-    match standing {
-        AccountState::Closed => AccessStep::Refuse,
-        AccountState::Unread => AccessStep::Retry,
-        AccountState::Open => {
-            if !usable && matches!(renewal, Renewal::Absent) {
+    if matches!(stored, StoredAccess::Working) || matches!(caller, Caller::OwnKey) {
+        return AccessStep::Use;
+    }
+    let open = same_person && matches!(standing, AccountState::Open);
+    match operation {
+        Operation::Other => AccessStep::Use,
+        Operation::WaitingRead => {
+            if open && matches!(caller, Caller::Person) {
                 AccessStep::Fetch
-            } else if may_widen && !matches!(renewal, Renewal::SignIn) {
-                AccessStep::Widen
             } else {
                 AccessStep::Use
+            }
+        }
+        Operation::Create | Operation::Message => {
+            if open {
+                AccessStep::Fetch
+            } else if same_person && matches!(standing, AccountState::Closed) {
+                AccessStep::Refuse
+            } else {
+                AccessStep::Retry
             }
         }
     }
@@ -83,29 +135,26 @@ pub enum FetchAnswer {
     ProofRefused,
     /// The provider does not do this for this app.
     NotOffered,
+    /// The provider does not know this request. It says nothing about the app.
+    NotKnown,
     Unclear,
 }
 
-// Rule — Remember only the two named answers, each for its own short time.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures may_ask_rule(last, result)))]
-pub fn may_ask(last: Option<(FetchAnswer, u64)>) -> bool {
-    match last {
-        Some((FetchAnswer::NotOffered, age)) => age >= 300,
-        Some((FetchAnswer::ConsentNeeded, age)) => age >= 5,
-        _ => true,
-    }
-}
-
-// Rule — Only the exact named answers decide. Everything else stays unclear.
+// Rule — Only the exact named answers decide. An access counts only when its reply is complete and says that it has no narrower limit.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    ensures fetch_answer_rule(status, code, handle, result)
+    ensures fetch_answer_rule(status, code, complete, limited, result)
 ))]
-pub fn fetch_answer(status: u16, code: Option<&str>, handle: bool) -> FetchAnswer {
+pub fn fetch_answer(
+    status: u16,
+    code: Option<&str>,
+    complete: bool,
+    limited: Option<bool>,
+) -> FetchAnswer {
     #[cfg(verus_keep_ghost)]
     proof! { reveal_answer_codes(); }
     match (status, code) {
-        (201, _) if handle => FetchAnswer::Fetched,
-        (404 | 405, _) => FetchAnswer::NotOffered,
+        (201, None) if complete && matches!(limited, Some(false)) => FetchAnswer::Fetched,
+        (404 | 405, _) => FetchAnswer::NotKnown,
         (400, Some(code)) if code == "invalid_proof" => FetchAnswer::ProofRefused,
         (403, Some(code)) if code == "person_required" => FetchAnswer::PersonNeeded,
         (403, Some(code)) if code == "exchange_not_allowed" => FetchAnswer::NotOffered,
@@ -113,6 +162,45 @@ pub fn fetch_answer(status: u16, code: Option<&str>, handle: bool) -> FetchAnswe
         (409, Some(code)) if code == "account_inactive" => FetchAnswer::AccountClosed,
         (409, Some(code)) if code == "proof_used" => FetchAnswer::ProofRefused,
         _ => FetchAnswer::Unclear,
+    }
+}
+
+/// What the call does after it asked for an access.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AfterFetch {
+    Publish,
+    /// Go on as if nothing had been asked.
+    Continue,
+    AskConsent,
+    NeedPerson,
+    Refuse,
+    Retry,
+}
+
+// Rule — A refusal by name reaches the caller, an unclear answer is tried again, and a provider without this request changes nothing. A read goes on in every case.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures after_fetch_rule(operation, answer, result)))]
+pub fn after_fetch(operation: Operation, answer: FetchAnswer) -> AfterFetch {
+    let read = matches!(operation, Operation::WaitingRead | Operation::Other);
+    match answer {
+        FetchAnswer::Fetched => AfterFetch::Publish,
+        FetchAnswer::NotOffered | FetchAnswer::NotKnown => AfterFetch::Continue,
+        _ if read => AfterFetch::Continue,
+        FetchAnswer::ConsentNeeded => AfterFetch::AskConsent,
+        FetchAnswer::PersonNeeded => AfterFetch::NeedPerson,
+        FetchAnswer::AccountClosed => AfterFetch::Refuse,
+        FetchAnswer::ProofRefused | FetchAnswer::Unclear => AfterFetch::Retry,
+    }
+}
+
+// Rule — Remember only the three named answers, each for its own short time.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures may_ask_rule(last, result)))]
+pub fn may_ask(last: Option<(FetchAnswer, u64)>) -> bool {
+    match last {
+        Some((FetchAnswer::NotOffered, age)) => age >= 300,
+        Some((FetchAnswer::NotKnown, age)) => age >= 30,
+        Some((FetchAnswer::ConsentNeeded, age)) => age >= 5,
+        _ => true,
     }
 }
 
@@ -144,31 +232,18 @@ pub fn handle_answer(status: u16, code: Option<&str>, token: bool) -> HandleAnsw
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StoredAccess {
-    Absent,
-    UsedUp,
-    /// It covers only what one key of the person may use.
-    Limited,
-    Working,
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FetchedHandle {
     Insert,
     Replace,
-    /// Replace the handle and keep what was admitted under the stored access.
-    Widen,
     GiveBack,
 }
 
-// Rule — A fetched handle fills an empty or used-up place, and a full one takes the place of a limited one. It never replaces any other working access.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fetched_handle_rule(stored, limited, result)))]
-pub fn fetched_handle(stored: StoredAccess, limited: bool) -> FetchedHandle {
+// Rule — A fetched handle fills an empty or used-up place. It never replaces a working access.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fetched_handle_rule(stored, result)))]
+pub fn fetched_handle(stored: StoredAccess) -> FetchedHandle {
     match stored {
         StoredAccess::Absent => FetchedHandle::Insert,
         StoredAccess::UsedUp => FetchedHandle::Replace,
-        StoredAccess::Limited if !limited => FetchedHandle::Widen,
-        StoredAccess::Limited | StoredAccess::Working => FetchedHandle::GiveBack,
+        StoredAccess::Working => FetchedHandle::GiveBack,
     }
 }
