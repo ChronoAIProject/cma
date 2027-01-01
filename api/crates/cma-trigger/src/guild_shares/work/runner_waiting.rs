@@ -42,13 +42,16 @@ const SERVICES_BYTES: usize = 512;
 /// What an Agent is told when its work can wait, below the line that
 /// names its turn.
 const CAN_WAIT: &str = "\nIf you cannot do the task without access that this Agent's owner has to \
-give, request it with agent_key_scope_revision and end this turn. guild_ask is not a way to get \
-access: the ticket originator cannot give it. If you also have a question about the task itself, \
-ask it with guild_ask in the same turn, before you request the access. Request the access for \
-this task even if you requested the same access before and have no answer yet. CMA keeps the \
-ticket waiting instead of posting a result, and gives you the task again as a new message once \
-the owner has answered. Do not work on the task before that message, even if you are told that \
-the access is ready.";
+give, request it with agent_key_scope_revision. guild_ask is not a way to get access: the ticket \
+originator cannot give it. If you also have a question about the task itself, ask it with \
+guild_ask first, keep this turn open, and then request the access. Request the access for this \
+task even if you requested the same access before, unless a line below says what became of it. \
+After a new request in this turn, end the turn. Only if CMA tells you in this same turn that the \
+access is ready, and you asked no question, go on with the task instead. Once you ended a turn \
+this way, CMA keeps the ticket waiting instead of posting a result, and gives you the task again \
+as a new message with the state of the access and any answers. From the end of that turn until \
+that message, do not work on the task: a notice that the access is ready does not start it. If a \
+turn brings you only such a notice, reply briefly that you wait for the task, and end that turn.";
 
 impl GuildRunner {
     /// The requests of a turn that finished by itself, when the Agent is

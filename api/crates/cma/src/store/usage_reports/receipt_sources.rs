@@ -6,8 +6,7 @@ use layer2_core::sandbox_metrics::{FrozenEvidenceReceipt, ReceiptQuery, Scope};
 use mongodb::{options::ReadConcern, ClientSession};
 
 impl ReportingStore {
-    // formal: core — The timer, circuit and snapshot sources implement the Usage authority plan.
-    // | receipt_authority::allocation_receipt_key | receipt_authority::retained_receipt_owner
+    // formal: blocked — Give the timer, the circuit and the snapshot sources to the receipt read of Usage. | MongoDB driver | Usage proves the allocation key and the retained owner. This function passes the scope, the Sandbox and the query unchanged. | store::measured_capture::ledger::tests::measured_batches_are_immutable_and_corrections_are_idempotent_across_clients
     pub(super) async fn read_usage_receipt(
         &self,
         scope: &Scope,
@@ -32,8 +31,7 @@ impl ReportingStore {
 }
 
 impl ReceiptSources for ReportingStore {
-    // formal: core — MongoDB's exact snapshot row supplies absent, unreadable or the stored owner.
-    // | receipt_authority::retained_receipt_owner
+    // formal: blocked — Read the Sandbox owner under the snapshot of the caller and tell a missing row from an unreadable owner. | MongoDB driver | Usage proves the choice between the live and the retained owner. This function reads one row and its owner field. | store::measured_capture::ledger::tests::measured_batches_are_immutable_and_corrections_are_idempotent_across_clients
     fn live_owner<'a>(
         &'a self,
         sandbox: &'a str,
@@ -59,8 +57,7 @@ impl ReceiptSources for ReportingStore {
         })
     }
 
-    // formal: core — Read the measured ledger using the verified owner and original query.
-    // | receipt_authority::retained_receipt_owner
+    // formal: blocked — Read the measured ledger with the verified owner and the original query. | MongoDB driver | Usage supplies the owner. This function maps a ledger error to unavailable and wraps the evidence. | store::measured_capture::ledger::tests::measured_batches_are_immutable_and_corrections_are_idempotent_across_clients
     fn measured<'a>(
         &'a self,
         owner: &'a str,

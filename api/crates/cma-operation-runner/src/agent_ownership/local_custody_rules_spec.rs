@@ -100,4 +100,10 @@ pub open spec fn expiry_answer_result(answer: Result<bool, OwnershipError>, next
     &&& (next is Refuse ==> answer is Err)
 }
 
+pub open spec fn digest_owner_result(
+    serving: bool, own: bool, named: bool, current: bool, holds: bool,
+) -> bool {
+    holds <==> serving && own && named && current
+}
+
 }

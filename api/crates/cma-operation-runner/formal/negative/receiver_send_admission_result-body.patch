@@ -1,0 +1,5 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -2321,1 +2321,1 @@
+-        && receiver_window_live(remaining)
++        || receiver_window_live(remaining)

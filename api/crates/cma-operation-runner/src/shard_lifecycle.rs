@@ -216,7 +216,7 @@ pub trait ShardLifecyclePort: Sync {
     fn drain(&self);
 }
 
-// formal: core — Apply each watch value and its independent lane and lifecycle generation plans, then wait for the next observation. | routing::lifecycle_wake_generation
+// formal: core — Apply each watch value and its independent lane and lifecycle generation plans, then wait for the next observation. | Tokio Notify and watch | Readiness is read only for a placement that wakes lanes; a no is passed forward and the rule decides from every part. Also decided by shard_lifecycle::local_lanes_wake. | routing::lifecycle_wake_generation
 pub async fn run_membership_updates<Port: ShardLifecyclePort>(
     port: &Port,
     coordinator: &OwnershipCoordinator,
@@ -242,9 +242,9 @@ pub async fn run_membership_updates<Port: ShardLifecyclePort>(
                 if change.revised {
                     port.report_revision(current.as_ref(), now);
                 }
-                if lifecycle_lane_wake(change.revised, change.wake_local_lanes)
-                    && coordinator.is_ready()
-                {
+                let serving = lifecycle_lane_wake(change.revised, change.wake_local_lanes)
+                    && coordinator.is_ready();
+                if local_lanes_wake(change.revised, change.wake_local_lanes, serving) {
                     for lane in lanes {
                         lane.notify_one();
                     }
@@ -300,9 +300,33 @@ async fn wait_for_expiry(deadline: Option<Instant>) {
     }
 }
 
-// formal: core — Express the original clock sample as two signed live spans. | shard_lifecycle::lifecycle_scope_windows
-pub fn lifecycle_scope_is_live(member_until: Instant, view_until: Instant, now: Instant) -> bool {
-    lifecycle_scope_windows(remaining_ns(member_until, now), remaining_ns(view_until, now))
+// formal: core — Express the original clock sample as two signed live spans beside the two generations. | shard_lifecycle::lifecycle_scope_holds
+pub fn lifecycle_scope_is_live(
+    (member_generation, member_until): (u64, Instant),
+    (view_generation, view_until): (u64, Instant),
+    now: Instant,
+) -> bool {
+    let member_ns = remaining_ns(member_until, now);
+    let view_ns = remaining_ns(view_until, now);
+    lifecycle_scope_holds(member_generation, view_generation, member_ns, view_ns)
+}
+
+/// Rule — The local lanes wake only for a revised placement that asked for it, and only while the member serves.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures local_lanes_wake_result(revised, requested, serving, holds)))]
+pub fn local_lanes_wake(revised: bool, requested: bool, serving: bool) -> bool {
+    lifecycle_lane_wake(revised, requested) && serving
+}
+
+/// Rule — A lifecycle scope holds only if the member and the view name the same generation and both are still live.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures lifecycle_scope_result(member_generation, view_generation, member_span_ns, view_span_ns, holds)))]
+pub fn lifecycle_scope_holds(
+    member_generation: u64,
+    view_generation: u64,
+    member_span_ns: i128,
+    view_span_ns: i128,
+) -> bool {
+    lifecycle_generations_match(member_generation, view_generation)
+        && lifecycle_scope_windows(member_span_ns, view_span_ns)
 }
 
 #[cfg(test)]

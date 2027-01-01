@@ -204,7 +204,7 @@ pub(super) fn require(authorized: &dyn RecoveryAuthority) -> Result<(), Transact
 /// Resource-policy mutations also fence the Sandbox. These real parent writes
 /// serialize stop/retirement, policy changes and home/runtime replacement with
 /// the Agent CAS owned solely by writer_commit::persist.
-// formal: core — Apply the exact revision-qualified parent write and require one matching row. | cma_core_store::agent_capacity_recovery::parent_fence::recovery_parent_fence_plan
+// formal: blocked — Apply the exact revision-qualified parent write and require one matching row. | MongoDB driver | Core Store proves recovery_parent_fence_plan. This function sends each planned write in the caller transaction and compares the matched count. | store::sandbox_mongo_integration_tests::agent_capacity_recovery_tests::composition::capacity_composition_accepts_and_settles_with_new_admission_disabled
 pub(super) async fn fence_parents(
     store: &MongoSandboxStore,
     authority: &Authority,

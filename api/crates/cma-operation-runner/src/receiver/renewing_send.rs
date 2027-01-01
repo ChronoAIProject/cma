@@ -10,9 +10,7 @@ use tokio::time::Instant;
 
 use crate::receiver_renewal::renewal_lead_ms;
 
-use super::{
-    receiver_send_action, receiver_window_live, ReceiverSendAction, ReceiverSendObservation,
-};
+use super::{receiver_send_is_admitted, receiver_window_live};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -71,7 +69,7 @@ impl ConfirmedSandboxReceiver {
     /// by the receiver lease as the Sandbox sender bounds its sends. Nothing is
     /// sent once the lease has passed, and an effect still pending at
     /// `valid_until`, binding and endpoint lookup included, is abandoned.
-    // formal: core — Check the exact handle before sampling the lease and keep the deadline-first send. | receiver::receiver_send_action
+    // formal: core — Check the exact handle before sampling the lease and keep the deadline-first send. | receiver::receiver_send_is_admitted
     pub async fn send<F: Future>(&self, handle: &RuntimeHandle, effect: F) -> Option<F::Output> {
         if !self.admits_send(handle) {
             return None;
@@ -86,7 +84,7 @@ impl ConfirmedSandboxReceiver {
     }
 
     /// Keep the acknowledged effect and renewal in the same task so their polling order stays explicit.
-    // formal: core — Check the exact handle and lease, then apply the checked renewal completion and reply rules in the original biased select. | receiver::receiver_send_action
+    // formal: core — Check the exact handle and lease, then apply the checked renewal completion and reply rules in the original biased select. | receiver::receiver_send_is_admitted
     pub async fn send_renewing<F, R, Fut>(
         &self,
         handle: &RuntimeHandle,
@@ -170,16 +168,11 @@ impl ConfirmedSandboxReceiver {
         }
     }
 
-    // formal: core — Qualify the exact handle before reading the remaining lease. | receiver::receiver_send_action
-    fn admits_send(&self, handle: &RuntimeHandle) -> bool {
-        receiver_send_action(ReceiverSendObservation::Handle {
-            pinned: self.handle.as_str(),
-            requested: handle.as_str(),
-        }) == ReceiverSendAction::ReadPlacement
-            && receiver_window_live(
-                self.valid_until
-                    .saturating_duration_since(Instant::now())
-                    .as_nanos(),
-            )
+    /// Whether this receiver may start a send on `handle` now: the exact handle
+    /// it confirmed, and a lease that has not passed.
+    // formal: core — Qualify the exact handle before reading the remaining lease. | receiver::receiver_send_is_admitted
+    pub fn admits_send(&self, handle: &RuntimeHandle) -> bool {
+        let remaining = self.valid_until.saturating_duration_since(Instant::now());
+        receiver_send_is_admitted(self.handle.as_str(), handle.as_str(), remaining.as_nanos())
     }
 }

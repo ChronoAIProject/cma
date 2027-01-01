@@ -1,0 +1,9 @@
+--- a/src/agent_tool_open_admission.rs
++++ b/src/agent_tool_open_admission.rs
+@@ -166,5 +166,5 @@
+     if !read_dispatch()? {
+         return Ok(false);
+     }
+-    read_finality()
++    Ok(true)
+ }

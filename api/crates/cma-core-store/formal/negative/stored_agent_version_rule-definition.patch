@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/codec_rules_spec.rs
 +++ b/src/agent_log_segments/codec_rules_spec.rs
-@@ -54,3 +54,3 @@
+@@ -66,3 +66,3 @@
      (version is None) == (stored is Other)
 -        && (stored matches AgentVersion::Int32(raw) ==> version == Some(raw as i64))
 +        && (stored matches AgentVersion::Int32(raw) ==> (raw >= 0 ==> version == Some(raw as i64)))

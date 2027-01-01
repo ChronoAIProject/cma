@@ -1,6 +1,6 @@
 --- a/src/home_receipt_spec.rs
 +++ b/src/home_receipt_spec.rs
-@@ -65,5 +65,5 @@
+@@ -79,5 +79,5 @@
                      && result == native_receipt_result(receipt, native, same)
              } else {
 -                result == Err::<(), HomeReceiptRefusal>(HomeReceiptRefusal::LegacyAuthority)

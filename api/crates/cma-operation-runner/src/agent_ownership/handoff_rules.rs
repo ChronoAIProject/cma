@@ -89,3 +89,9 @@ pub fn held_owner(observed: Option<(bool, bool)>) -> HeldOwner {
         Some((false, false)) => HeldOwner::Refuse,
     }
 }
+
+/// Rule — Only the receiver-only policy may forget an unconfirmed retirement, and only for an owner that retires without a cancelled receiver.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures unconfirmed_retirement_result(contained, retiring, cancelled, holds)))]
+pub fn unconfirmed_retirement_may_end(contained: bool, retiring: bool, cancelled: bool) -> bool {
+    !contained && retiring && !cancelled
+}

@@ -61,4 +61,10 @@ pub open spec fn grant_publication_result(
     &&& (publication is ReadBack <==> !first && named is None && !receiver_held)
 }
 
+pub open spec fn late_grant_result(
+    polling: bool, held: bool, confirmed: bool, holds: bool,
+) -> bool {
+    holds <==> polling && !held && confirmed
+}
+
 }

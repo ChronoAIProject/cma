@@ -646,7 +646,7 @@ pub enum CheckpointWrite<O> {
 
 /// Rule — A cleanup replaces only the record and the earlier cleanup the caller read, and only for the object of that record. A changed record is reported first.
 #[cfg_attr(verus_keep_ghost, verus_spec(write =>
-    requires observed matches Some((_, found)) ==> same_cleanup.requires((found, prior)),
+    requires checkpoint_write_one_answer(expected, observed, prior, same_cleanup),
     ensures checkpoint_write_rule(expected, observed, prior, same_cleanup, object, claim_uid, write)
 ))]
 pub fn checkpoint_write<'a, C, O>(

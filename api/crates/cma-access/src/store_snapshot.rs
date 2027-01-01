@@ -8,9 +8,11 @@ use cma_types::{ids::AgentCommandId, resource_access::ResourceTarget, AgentId};
 pub use crate::rules::{
     active_shares_allowed, inventory_share_scan_limit, lineage_fence_rows, observation_budget,
     observation_cohort, observation_shares_allowed, parent_inventory_rows_allowed,
-    snapshot_ancestry, snapshot_fixed_rows_present, snapshot_query_rows_allowed, snapshot_row_bounds,
-    snapshot_row_layout, LineageFenceRows, LineageRevision, ObservationCohort, ParentInventoryRows,
-    SnapshotAncestry, SnapshotAncestryError, SnapshotRoot, SnapshotRowLayout, ANCESTRY_ROWS,
+    rollback_receipt_plan, snapshot_ancestry, snapshot_fixed_rows_present,
+    snapshot_query_rows_allowed, snapshot_row_bounds, snapshot_row_layout, stored_selector_plan,
+    LineageFenceRows, LineageRevision, ObservationCohort, ParentInventoryRows, RollbackReceiptPlan,
+    SnapshotAncestry, SnapshotAncestryError, SnapshotRoot, SnapshotRowLayout, StoredSelectorPlan,
+    ANCESTRY_ROWS,
 };
 use crate::rules::{lineage_fence_revision, snapshot_route, LineageFenceSchema, SnapshotRoute};
 
@@ -146,12 +148,13 @@ pub fn plan_with_shares(
     (route.root, pipeline)
 }
 
-// formal: no decision — Encode the supplied operands in the fixed scalar or array expression.
+// formal: core — Compare a stored selector as a list or as one identifier. | BSON | Encode the planned operators and operands in the fixed condition. | rules::stored_selector_plan
 fn scalar_or_array_eq(field: &str, expected: &str) -> Document {
+    let plan = stored_selector_plan(field, expected);
     doc! { "$cond": [
-        { "$isArray": field },
-        { "$in": [expected, field] },
-        { "$eq": [field, expected] },
+        { (plan.list_test.0): plan.list_test.1 },
+        { (plan.in_list.0): plan.in_list.1.to_vec() },
+        { (plan.single.0): plan.single.1.to_vec() },
     ] }
 }
 
@@ -224,25 +227,29 @@ fn agent_sidecar_projection() -> Document {
 /// Drop unused top-level operational sidecars from Sandbox documents without
 /// altering `record` or any field read by `read_sandbox`, `settled_rollback`,
 /// `legacy_finalization`, `sandbox_inventory`, or desktop/profile callers.
-// formal: no decision — Encode the fixed rollback receipt and Sandbox sidecar projection.
+// formal: core — Keep the rollback receipt fields only under the planned condition and remove the other sidecars. | BSON | Encode the planned operators, request fields and receipt fields in the fixed stage. | rules::rollback_receipt_plan
 fn sandbox_sidecar_projection() -> Document {
-    let keep_rollback_receipt = doc! { "$and": [
-        { "$ne": [{ "$ifNull": ["$record.lifecycle.runtime_update.request.failure", Bson::Null] }, Bson::Null] },
-        { "$eq": [{ "$ifNull": ["$record.lifecycle.runtime_update.request.failed_at", Bson::Null] }, Bson::Null] },
-        { "$eq": [{ "$ifNull": ["$record.lifecycle.runtime_update.request.completed_at", Bson::Null] }, Bson::Null] },
-        { "$eq": [{ "$ifNull": ["$record.lifecycle.runtime_update.request.cancelled_at", Bson::Null] }, Bson::Null] },
-    ] };
-    let rollback_field = |path: &str| {
-        doc! { "$cond": [keep_rollback_receipt.clone(), path, "$$REMOVE"] }
+    let plan = rollback_receipt_plan();
+    let conditions: Vec<Document> = plan
+        .conditions
+        .into_iter()
+        .map(|(operator, path)| {
+            doc! { (operator): [{ "$ifNull": [path, Bson::Null] }, Bson::Null] }
+        })
+        .collect();
+    let keep_rollback_receipt = doc! { "$and": conditions };
+    let rollback_field = |field: &str| {
+        doc! { "$cond": [keep_rollback_receipt.clone(), format!("${field}"), "$$REMOVE"] }
     };
+    let [terminal, result, target, phase] = plan.retained;
     doc! { "$set": {
         "warm_pool_v2_claim_guard": "$$REMOVE",
-        "op_terminal_result": rollback_field("$op_terminal_result"),
-        "op_image_update_result": rollback_field("$op_image_update_result"),
-        "op_image_update_target": rollback_field("$op_image_update_target"),
+        (terminal): rollback_field(terminal),
+        (result): rollback_field(result),
+        (target): rollback_field(target),
         "op_image_update_rollback": "$$REMOVE",
         "op_image_update_target_dispatch": "$$REMOVE",
-        "op_committed_phase": rollback_field("$op_committed_phase"),
+        (phase): rollback_field(phase),
         "op_quiescence_target": "$$REMOVE",
         "op_rollback_proof": "$$REMOVE",
         "op_rollback_cause": "$$REMOVE",

@@ -217,3 +217,9 @@ pub fn grant_publication(
         }
     }
 }
+
+/// Rule — A late grant is published only by a polling maintenance step, only for an Agent without a held owner and only if the store confirmed it.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures late_grant_result(polling, held, confirmed, holds)))]
+pub fn late_grant_is_published(polling: bool, held: bool, confirmed: bool) -> bool {
+    polling && !held && confirmed
+}

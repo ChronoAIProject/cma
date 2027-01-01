@@ -209,19 +209,22 @@ pub fn read(value: &Document) -> Result<AdmittedAgentCommand, CommandLedgerError
         expected.get("external_event_key"),
         value.get("external_event_key"),
         equal,
-    ) || expected
-        .iter()
-        .any(|(key, field)| match command_mirror(key) {
-            CommandMirror::Aggregate => false,
+    ) {
+        return Err(CommandLedgerError::Corrupt);
+    }
+    for (key, field) in expected.iter() {
+        let matches = match command_mirror(key) {
+            CommandMirror::Aggregate => true,
             CommandMirror::NormalizedStatus => {
-                !command_status_mirror_matches(field.as_str(), projected)
+                command_status_mirror_matches(field.as_str(), projected)
             }
             CommandMirror::Exact => {
-                !command_exact_mirror_matches(Some(field), value.get(key), equal)
+                command_exact_mirror_matches(Some(field), value.get(key), equal)
             }
-        })
-    {
-        return Err(CommandLedgerError::Corrupt);
+        };
+        if !matches {
+            return Err(CommandLedgerError::Corrupt);
+        }
     }
     Ok(record)
 }

@@ -1,8 +1,8 @@
 use cma_operation_runner::agent_ownership::Member;
 use cma_operation_runner::shard_lifecycle::{
-    lifecycle_generations_match, lifecycle_lane_wake, lifecycle_scope_windows,
-    shard_bucket_owner, shard_gained_bucket, shard_jump_step, shard_lane_plan, shard_member_offset,
-    shard_member_rank,
+    lifecycle_generations_match, lifecycle_lane_wake, lifecycle_scope_holds,
+    lifecycle_scope_windows, local_lanes_wake, shard_bucket_owner, shard_gained_bucket,
+    shard_jump_step, shard_lane_plan, shard_member_offset, shard_member_rank,
     shard_revision_advance, shard_revision_notice, shard_sample_window, standalone_membership,
     ShardLanePlan,
 };
@@ -184,4 +184,21 @@ fn every_bucket_has_one_owner_and_a_rank_lists_its_own() {
         assert_eq!(owners, [1; BUCKETS]);
         assert!(shard_assignments(members, None).1.is_empty());
     }
+}
+
+#[test]
+fn the_local_lanes_wake_only_for_a_serving_member() {
+    assert!(local_lanes_wake(true, true, true));
+    assert!(!local_lanes_wake(false, true, true));
+    assert!(!local_lanes_wake(true, false, true));
+    assert!(!local_lanes_wake(true, true, false));
+}
+
+#[test]
+fn a_scope_needs_one_generation_and_two_live_deadlines() {
+    assert!(lifecycle_scope_holds(9, 9, 1, 1));
+    assert!(!lifecycle_scope_holds(9, 10, 1, 1));
+    assert!(!lifecycle_scope_holds(10, 9, 1, 1));
+    assert!(!lifecycle_scope_holds(9, 9, 0, 1));
+    assert!(!lifecycle_scope_holds(9, 9, 1, 0));
 }

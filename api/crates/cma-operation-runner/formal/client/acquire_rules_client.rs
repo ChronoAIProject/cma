@@ -1,7 +1,7 @@
 use cma_operation_runner::agent_ownership::acquire_rules::{
     acquisition_needs_a_serving_member, acquisition_wait, agent_turn, fresh_acquisition,
-    grant_publication, retained_owner, slot_refusal, start_refusal, wait_allows_readback,
-    waiter_goes_on, AcquisitionWait, FreshAcquisition,
+    grant_publication, late_grant_is_published, retained_owner, slot_refusal, start_refusal,
+    wait_allows_readback, waiter_goes_on, AcquisitionWait, FreshAcquisition,
 };
 use cma_operation_runner::ownership::OwnerIdentity as AcquiredIdentity;
 use cma_sandbox_domain::ownership::OwnershipError as AcquireError;
@@ -61,6 +61,14 @@ pub fn check_acquisition_grant(cause: String) {
     let read = grant_publication(false, None, Some(own), false);
     let held = grant_publication(false, None, Some(own), true);
     assert(first is Publish && exact is Publish && other is Withhold && read is ReadBack && held is Withhold); // checks grant_publication_result with check_acquisition_grant in acquire_rules::a_later_request_publishes_only_its_exact_owner
+}
+
+pub fn check_late_grant() {
+    let late = late_grant_is_published(true, false, true);
+    let drained = late_grant_is_published(false, false, true);
+    let held = late_grant_is_published(true, true, true);
+    let refused = late_grant_is_published(true, false, false);
+    assert(late && !drained && !held && !refused); // checks late_grant_result with check_late_grant in acquire_rules::only_a_confirmed_late_grant_without_an_owner_is_published
 }
 
 }

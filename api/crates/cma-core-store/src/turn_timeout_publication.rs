@@ -1,6 +1,7 @@
 //! BSON selectors for retained turn-timeout publication.
 
 use cma_sandbox_domain::status::SandboxStatus;
+use layer2_core::sandbox::agent_io::{AdmittedAgentCommand, AgentResponseStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{doc, Bson, Document};
 
@@ -99,4 +100,30 @@ pub fn receipt_update(
         },
         doc! {"$set": {(plan.receipt_field): receipt}},
     ))
+}
+
+/// Require the command row of the proof, unchanged and without a settlement marker.
+// formal: core — Compare the decoded record of the row with the one of the proof and read the exact stored key presence. | turn_timeout_publication::rules::command_current
+pub fn command_row_current(
+    row: &Document,
+    stored: &AdmittedAgentCommand,
+    expected: &AdmittedAgentCommand,
+) -> bool {
+    rules::command_current(
+        stored,
+        expected,
+        |stored, expected| stored == expected,
+        row.contains_key(RECEIPT_FIELD),
+        row.contains_key("channel_history_seal"),
+    )
+}
+
+/// Require the exact retained receipt and then the failed command that it settled.
+// formal: core — Match the stored receipt before the command status is decoded. | turn_timeout_publication::rules::receipt_confirmed
+pub fn receipt_confirmed(
+    stored: &Bson,
+    expected: &Document,
+    status: impl FnOnce() -> Option<AgentResponseStatus>,
+) -> bool {
+    rules::receipt_confirmed(receipt_matches(stored, expected), status)
 }

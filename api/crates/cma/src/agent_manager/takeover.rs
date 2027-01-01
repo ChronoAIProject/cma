@@ -54,7 +54,6 @@ pub(crate) use cma_operation_runner::receiver::renewing_send::ConfirmedSandboxRe
 pub(crate) use mongo::MongoOperationGrant;
 #[cfg(test)]
 pub(crate) use pinned_fixture::confirmed_for_tests;
-pub(crate) use renewal::renew_workspace;
 use startup_rules::startup_receiver_candidate;
 use target_port::{reopen_receipt, TakeoverParent};
 

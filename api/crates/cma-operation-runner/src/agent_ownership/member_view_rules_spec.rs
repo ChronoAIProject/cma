@@ -21,4 +21,14 @@ pub open spec fn owner_row_result(requested: bool, repeated: bool, counts: bool)
     counts <==> requested && !repeated
 }
 
+pub open spec fn both_names_result(sender: bool, recipient: bool, holds: bool) -> bool {
+    holds <==> sender && recipient
+}
+
+pub open spec fn observed_owner_result(
+    requested: bool, repeated: bool, named: bool, holds: bool,
+) -> bool {
+    holds <==> requested && !repeated && named
+}
+
 } // verus!

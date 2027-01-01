@@ -217,3 +217,21 @@ pub fn error_reason(error: &OwnershipError) -> &'static str {
         OwnershipError::Unavailable(_) => "unavailable",
     }
 }
+
+/// Rule — Only a serving member that contains failures asks an owner to retire its own retry expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures retry_expiry_asked_result(contained, serving, holds)))]
+pub fn retry_expiry_is_asked(contained: bool, serving: bool) -> bool {
+    contained && serving
+}
+
+/// Rule — A renewal passes over an owner only while failures are contained, only once it is no longer current and only if its retry expiry was retired.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures retired_owner_result(contained, current, retired, holds)))]
+pub fn retired_owner_is_skipped(contained: bool, current: bool, retired: bool) -> bool {
+    contained && !current && retired
+}
+
+/// Rule — The renewal of a revoked owner is awaited only if the owner was given up on purpose or its retry expiry was retired.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures revoked_renewal_result(obsolete, retired, holds)))]
+pub fn revoked_renewal_goes_on(obsolete: bool, retired: bool) -> bool {
+    obsolete || retired
+}

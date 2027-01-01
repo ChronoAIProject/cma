@@ -88,4 +88,33 @@ verus! {
         &&& query.retry.1@ == "$op_retry_at_ms"@
         &&& query.retry.2@ == "$lte"@
     }
+
+    // The expected status is decoded to one text or one error.
+    #[verifier::prophetic]
+    pub open spec fn single_status_text_answer<E, F: FnOnce() -> Result<&'static str, E>>(expected: F) -> bool {
+        forall |a: Result<&'static str, E>, b: Result<&'static str, E>| #[trigger] expected.ensures((), a) && #[trigger] expected.ensures((), b)
+            ==> match (a, b) {
+                (Ok(one), Ok(other)) => one@ == other@,
+                (Err(one), Err(other)) => one == other,
+                _ => false,
+            }
+    }
+
+    // The retained epoch is decoded with one result.
+    #[verifier::prophetic]
+    pub open spec fn single_retained_epoch_answer<E, F: FnOnce() -> Result<Option<i64>, E>>(retained: F) -> bool {
+        forall |a: Result<Option<i64>, E>, b: Result<Option<i64>, E>| #[trigger] retained.ensures((), a) && #[trigger] retained.ensures((), b) ==> a == b
+    }
+
+    // The required epoch is decoded with one result.
+    #[verifier::prophetic]
+    pub open spec fn single_required_epoch_answer<E, F: FnOnce() -> Result<u64, E>>(required: F) -> bool {
+        forall |a: Result<u64, E>, b: Result<u64, E>| #[trigger] required.ensures((), a) && #[trigger] required.ensures((), b) ==> a == b
+    }
+
+    // The clock is sampled with one result.
+    #[verifier::prophetic]
+    pub open spec fn single_clock_sample_answer<E, F: FnOnce() -> Result<i64, E>>(clock: F) -> bool {
+        forall |a: Result<i64, E>, b: Result<i64, E>| #[trigger] clock.ensures((), a) && #[trigger] clock.ensures((), b) ==> a == b
+    }
 }

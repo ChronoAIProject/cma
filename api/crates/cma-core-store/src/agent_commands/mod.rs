@@ -3,6 +3,8 @@
 #[doc(hidden)]
 pub mod claim_query_rules;
 mod claim_reads;
+#[doc(hidden)]
+pub mod command_custody_rules;
 pub mod command_review;
 pub mod command_review_bounds;
 pub mod command_row_rules;

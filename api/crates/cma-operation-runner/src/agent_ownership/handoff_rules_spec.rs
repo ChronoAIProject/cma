@@ -35,4 +35,10 @@ pub open spec fn held_owner_result(observed: Option<(bool, bool)>, held: HeldOwn
     &&& (held is Replace <==> observed == Some((false, true)))
 }
 
+pub open spec fn unconfirmed_retirement_result(
+    contained: bool, retiring: bool, cancelled: bool, holds: bool,
+) -> bool {
+    holds <==> !contained && retiring && !cancelled
+}
+
 }

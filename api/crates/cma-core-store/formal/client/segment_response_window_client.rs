@@ -1,6 +1,6 @@
 use cma_core_store::segment_response_window::rules::{
-    binding_matches, response_window_end, response_window_open, response_window_plan, response_window_witness, Lineage,
-    WindowPlan, WindowWitness,
+    binding_matches, response_window_end, response_window_gate_rule, response_window_open, response_window_plan,
+    response_window_witness, window_selection_answers_once, Lineage, WindowPlan, WindowWitness,
 };
 use vstd::prelude::*;
 
@@ -65,5 +65,16 @@ verus! {
         let unselected = response_window_open(true, || -> (selected: bool) ensures !selected { false });
         let off = response_window_open(false, || -> (selected: bool) ensures selected { true });
         assert(!unselected && !off);
+    }
+
+    /// The same Agent and reader have one answer.
+    proof fn a_window_gate_has_one_answer<F: FnOnce() -> bool>(bounded: bool, selected: F, one: bool, other: bool)
+        requires
+            window_selection_answers_once(bounded, selected),
+            response_window_gate_rule(bounded, selected, one),
+            response_window_gate_rule(bounded, selected, other),
+        ensures
+            one == other,
+    {
     }
 }

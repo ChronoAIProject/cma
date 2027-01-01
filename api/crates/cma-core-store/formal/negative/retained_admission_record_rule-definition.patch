@@ -1,0 +1,7 @@
+--- a/src/retained_log_validation_spec.rs
++++ b/src/retained_log_validation_spec.rs
+@@ -59,3 +59,3 @@
+             #[trigger] parse.ensures((receipt.request.appended_at, admitted_at), stamps)
+-                && exact_publication_receipt(receipt, stamps.0, stamps.1, valid)
++                && (valid ==> exact_publication_receipt(receipt, stamps.0, stamps.1, valid))
+     } else {

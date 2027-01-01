@@ -4,6 +4,7 @@ use std::sync::Arc;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
+use cma_core_store::agent_log_segments::startup_failure_rules::{failure_custody, FailureCustody};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentStartupClaim, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentStatus, SandboxEvent};
@@ -108,6 +109,7 @@ struct Failure<'a> {
 }
 
 impl Failure<'_> {
+    // formal: blocked — Publish a failed startup only for its claimed Agent and pinned parents. | cross-crate call | Core Store proves failure_custody. It is asked before the parents are pinned and again with the answer. All reads and writes stay here in their order. | sandbox::agent_worker_tests::lifecycle_mongo::c3_failed_startup_settles_exact_custody_atomically
     async fn apply(
         &self,
         store: &MongoSandboxStore,
@@ -142,12 +144,16 @@ impl Failure<'_> {
             return Ok(Confirmed::Superseded);
         }
         let current = read_agent(&row)?;
-        if !self
+        let claimed = self
             .rollback
             .matches_claimed_agent(store, scope, &row, &current)
-            .await?
-            || !self.rollback.pin_hierarchy(store, scope, &current).await?
-        {
+            .await?;
+        let mut custody = failure_custody(claimed, None);
+        if custody == FailureCustody::PinParents {
+            let pinned = self.rollback.pin_hierarchy(store, scope, &current).await?;
+            custody = failure_custody(claimed, Some(pinned));
+        }
+        if custody != FailureCustody::Held {
             return Ok(Confirmed::Superseded);
         }
         self.check_startup_command(store, scope, &row, &current)

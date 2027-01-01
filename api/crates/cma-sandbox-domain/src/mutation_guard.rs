@@ -23,7 +23,7 @@ pub struct SandboxCustody<'a, Runtime, Checkpoint> {
 
 // Rule — Two optional records are the same when both are absent, or when both are present and the given comparison of these two records says so.
 #[cfg_attr(verus_keep_ghost, verus_spec(same =>
-    requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+    requires same_record_has_one_answer(left, right, equal),
     ensures same_record_rule(left, right, equal, same),
 ))]
 pub fn same_record<'a, T, Equal: Fn(&'a T, &'a T) -> bool>(
@@ -50,9 +50,7 @@ pub fn lease_unchanged(captured: Option<&ActiveOpLease>, current: Option<&Active
 
 // Rule — A Sandbox still has the captured authority when its ID, owner, revision, status, runtime, background checkpoint and checkpoint high water are equal and its lease is unchanged.
 #[cfg_attr(verus_keep_ghost, verus_spec(unchanged =>
-    requires
-        forall |left: &'a Runtime, right: &'a Runtime| #[trigger] same_runtime.requires((left, right)),
-        forall |left: &'a Checkpoint, right: &'a Checkpoint| #[trigger] same_checkpoint.requires((left, right)),
+    requires custody_has_one_answer(captured, current, same_runtime, same_checkpoint),
     ensures custody_unchanged_rule(captured, current, same_runtime, same_checkpoint, unchanged),
 ))]
 pub fn custody_unchanged<'a, Runtime, Checkpoint, SameRuntime, SameCheckpoint>(

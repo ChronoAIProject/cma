@@ -4,7 +4,8 @@ use crate::agent_ownership::cleanup_pacing::{
 };
 use crate::agent_ownership::handoff_rules::{
     cleanup_stays_deferred, drain_handoff_is_admitted, handoff_ends_pacing, hold_is_lifted,
-    holds_are_checked, legacy_cleanup_is_finished, legacy_slot_change, LegacySlotChange,
+    holds_are_checked, legacy_cleanup_is_finished, legacy_slot_change,
+    unconfirmed_retirement_may_end, LegacySlotChange,
 };
 use crate::ownership::{legacy_cancelled_successor, legacy_unconfirmed_may_forget};
 use std::collections::BTreeSet;
@@ -119,15 +120,15 @@ impl OwnershipCoordinator {
 
     /// Preserve the receiver-only policy's existing expiry handling. The
     /// combined policy always retains its epoch floor until proved settlement.
-    // formal: core — Preserve legacy retirement admission and cached settlement. After the Store read, apply the proved exact-owner decision before clearing the local slot. | ownership::legacy_unconfirmed_may_forget
+    // formal: core — Preserve legacy retirement admission and cached settlement. After the Store read, apply the proved exact-owner decision before clearing the local slot. | store port and settlement lock | The Store is read only for a retirement that may still end here. Also decided by agent_ownership::handoff_rules::unconfirmed_retirement_may_end. | ownership::legacy_unconfirmed_may_forget
     pub async fn forget_unconfirmed_retirement(
         &self,
         authority: &Arc<Authority>,
     ) -> Result<bool, OwnershipError> {
-        if self.contains_failures()
-            || !authority.retiring.load(Ordering::Acquire)
-            || authority.receiver_cancelled()
-        {
+        let contained = self.contains_failures();
+        let retiring = authority.retiring.load(Ordering::Acquire);
+        let cancelled = authority.receiver_cancelled();
+        if !unconfirmed_retirement_may_end(contained, retiring, cancelled) {
             return Ok(false);
         }
         let mut complete = authority.cleanup.lock().await;
@@ -166,7 +167,7 @@ impl OwnershipCoordinator {
 
 impl OwnershipCoordinator {
     /// Observe holds once per discovery pass, before the store applies its page limit.
-    // formal: core — Compare every held Agent with its current owner and lift the hold of a replaced receiver. | Mutex and tokio clock | Each look takes the pacing lock again. | agent_ownership::handoff_rules::hold_is_lifted
+    // formal: core — Compare every held Agent with its current owner and lift the hold of a replaced receiver. | Mutex and tokio clock | Each look takes the pacing lock again. Each read follows a yes; a no is passed forward and the rule decides from every part. | agent_ownership::handoff_rules::hold_is_lifted
     pub async fn background_cleanup_holds(&self) -> BTreeSet<AgentId> {
         let mut ids = self.cleanup_pacing.deferred_ids();
         if holds_are_checked(ids.len(), self.is_ready()) {

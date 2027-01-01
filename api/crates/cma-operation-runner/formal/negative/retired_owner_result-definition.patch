@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/maintenance_rules_spec.rs
++++ b/src/agent_ownership/maintenance_rules_spec.rs
+@@ -111,1 +111,1 @@
+-    holds <==> contained && !current && retired
++    holds ==> contained && !current && retired

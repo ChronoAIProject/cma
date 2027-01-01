@@ -1,9 +1,11 @@
 use cma_operation_runner::agent_ownership::effect_owner_rules::{
-    authority_state, claim_has_epoch, discovered_candidate, discovery_live_owner, effect_needs_permit,
-    owned_work, owner_covers, permit_is_missing, recorded_owner_is_live, unowned_work, AuthorityState,
-    DiscoveredWork,
+    authority_state, claim_has_epoch, discovered_candidate, discovery_live_owner,
+    effect_needs_permit, owned_effect_needs_permit, owned_work, owner_covers, permit_is_missing,
+    recorded_owner_is_live, unowned_work, AuthorityState, DiscoveredWork,
 };
-use cma_operation_runner::agent_ownership::{Member, OwnershipLease, OwnershipToken, PROTOCOL_VERSION};
+use cma_operation_runner::agent_ownership::{
+    Member, OwnershipLease, OwnershipToken, PROTOCOL_VERSION,
+};
 use cma_types::AgentId;
 
 #[test]
@@ -160,4 +162,16 @@ fn a_full_member_takes_back_only_its_own_agent() {
     ] {
         assert_eq!(unowned_work(preferred, "member-a", 100, prior), work);
     }
+}
+
+#[test]
+fn only_an_own_agent_asks_for_the_permit_of_another_member() {
+    let asks =
+        |owned, member, admitted| owned_effect_needs_permit(owned, "agent-a", member, admitted);
+    assert!(asks(Some("agent-a"), "member-b", Some("member-a")));
+    assert!(!asks(Some("agent-b"), "member-b", Some("member-a")));
+    assert!(!asks(None, "member-b", Some("member-a")));
+    assert!(!asks(Some("agent-a"), "member-a", Some("member-a")));
+    assert!(!asks(Some("agent-a"), "", Some("member-a")));
+    assert!(!asks(Some("agent-a"), "member-b", None));
 }

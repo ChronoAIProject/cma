@@ -1,6 +1,7 @@
 use cma_operation_runner::agent_ownership::handoff_rules::{
     cleanup_stays_deferred, drain_handoff_is_admitted, handoff_ends_pacing, held_owner,
     hold_is_lifted, holds_are_checked, legacy_cleanup_is_finished, legacy_slot_change,
+    unconfirmed_retirement_may_end,
 };
 use cma_operation_runner::agent_ownership::Settlement as HandoffSettlement;
 
@@ -45,6 +46,14 @@ pub fn check_held_cleanup() {
     let cancelled = held_owner(Some((false, true)));
     let stale = held_owner(Some((false, false)));
     assert(absent is Absent && current is Reuse && cancelled is Replace && stale is Refuse); // checks held_owner_result with check_held_cleanup in handoff_rules::only_a_cancelled_receiver_lets_an_owner_be_replaced
+}
+
+pub fn check_unconfirmed_retirement() {
+    let legacy = unconfirmed_retirement_may_end(false, true, false);
+    let contained = unconfirmed_retirement_may_end(true, true, false);
+    let serving = unconfirmed_retirement_may_end(false, false, false);
+    let cancelled = unconfirmed_retirement_may_end(false, true, true);
+    assert(legacy && !contained && !serving && !cancelled); // checks unconfirmed_retirement_result with check_unconfirmed_retirement in handoff_rules::only_a_retiring_legacy_owner_without_a_cancelled_receiver_is_forgotten
 }
 
 }

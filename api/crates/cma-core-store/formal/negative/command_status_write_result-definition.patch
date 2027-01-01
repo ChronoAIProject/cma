@@ -1,6 +1,6 @@
 --- a/src/agent_commands/command_row_rules_spec.rs
 +++ b/src/agent_commands/command_row_rules_spec.rs
-@@ -104,3 +104,3 @@
+@@ -116,3 +116,3 @@
      &&& result@[1] matches CommandStatusWrite::Nested { record, field, status: supplied }
 -        && record@ == "record"@ && field@ == "status"@ && supplied@ == status@
 +        && (record@ == "record"@ || record@ == "receipt"@) && field@ == "status"@ && supplied@ == status@

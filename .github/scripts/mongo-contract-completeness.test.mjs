@@ -180,6 +180,12 @@ test('moved standalone store contracts are registered with their exact package a
   const selectors = registeredFilter.split(' | ');
   assert.ok(selectors.includes('(package(=cma-core-store) & binary(=mongo_agreement) & test(=archive_census_and_ambiguous_commit_agree_with_snapshot_readback))'));
   assert.ok(selectors.includes('(package(=cma-usage) & binary(=allocation_bucket_mongo) & test(=dense_allocation_bucket_page_bounds_native_cursors_and_preserves_edges))'));
+  assert.ok(selectors.includes('(package(=cma-core-store) & binary(=sandbox_colors_mongo) & test(=palettes_survive_reopen_compare_and_set_and_isolate_owners))'));
+  assert.ok(selectors.includes('(package(=cma-core-store) & binary(=open_reply_loss_mongo) & test(=open_reply_loss_claim_is_atomic_across_clients_and_scoped_to_an_active_sandbox))'));
+  assert.ok(selectors.includes('(package(=cma-core-store) & binary(=operation_ledger_agreement) & test(=mongo_operation_ledger_agreement))'));
+  assert.ok(selectors.includes('(package(=cma-usage) & binary(=reporting_store_mongo) & test(=progress_is_fenced_by_its_holder_and_reads_back))'));
+  assert.ok(selectors.includes('(package(=cma-usage) & binary(=reporting_store_mongo) & test(=first_binding_time_is_the_earliest_and_absent_without_rows))'));
+  assert.ok(selectors.includes('(package(=cma-usage) & binary(=reporting_store_mongo) & test(=measured_receipt_reads_the_covering_window_and_refuses_two_rows))'));
 });
 
 const desktopChild = 'store::sandbox_sessions::exclusive::process_tests::desktop_claim_child';

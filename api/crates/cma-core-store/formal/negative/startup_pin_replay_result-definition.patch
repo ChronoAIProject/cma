@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules_spec.rs
++++ b/src/startup_open_rules_spec.rs
+@@ -200,3 +200,3 @@
+             Err(error) => result == Err::<bool, E>(error),
+-            Ok(false) => result == Ok::<bool, E>(false),
++            Ok(false) => result == Ok::<bool, E>(true),
+             Ok(true) => exists |aimed: bool| #[trigger] target.ensures((), aimed) && if aimed {

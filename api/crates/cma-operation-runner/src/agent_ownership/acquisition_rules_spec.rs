@@ -76,4 +76,8 @@ pub open spec fn owner_fence_result(matched: u64, owners: usize, holds: bool) ->
     holds <==> matched == owners
 }
 
+pub open spec fn member_and_owner_result(member: u64, owner: u64, holds: bool) -> bool {
+    holds <==> member == 1 && owner == 1
+}
+
 }

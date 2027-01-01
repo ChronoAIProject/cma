@@ -212,29 +212,29 @@ pub fn oauth_form<'a>(
     form.push(("client_id", client_id));
     form.push(("client_secret", secret));
     #[cfg(verus_keep_ghost)]
-    proof_decl! {
+    ::vstd::prelude::proof_decl! {
         let ghost mandatory = seq![("grant_type", "client_credentials"),
             ("client_id", client_id), ("client_secret", secret)];
     }
     #[cfg(verus_keep_ghost)]
-    proof! { assert(form@ =~= mandatory); }
+    ::vstd::prelude::proof! { assert(form@ =~= mandatory); }
     if let Some(scope) = scope {
         form.push(("scope", scope));
     }
     #[cfg(verus_keep_ghost)]
-    proof_decl! {
+    ::vstd::prelude::proof_decl! {
         let ghost scope_fields = match scope {
             Some(value) => seq![("scope", value)],
             None => Seq::empty(),
         };
     }
     #[cfg(verus_keep_ghost)]
-    proof! { assert(form@ =~= mandatory + scope_fields); }
+    ::vstd::prelude::proof! { assert(form@ =~= mandatory + scope_fields); }
     if let Some(audience) = audience {
         form.push(("audience", audience));
     }
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         let audience_fields = match audience {
             Some(value) => seq![("audience", value)],
             None => Seq::empty(),

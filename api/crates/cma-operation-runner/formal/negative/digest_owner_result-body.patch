@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/local_custody_rules.rs
++++ b/src/agent_ownership/local_custody_rules.rs
+@@ -220,1 +220,1 @@
+-    own && owner_may_be_captured(serving, named, current)
++    owner_may_be_captured(serving, named, current)

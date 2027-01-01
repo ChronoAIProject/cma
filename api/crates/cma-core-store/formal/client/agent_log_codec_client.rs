@@ -89,4 +89,17 @@ pub fn seal_binds_each_distinct_original_field(leaves: &[u8], previous: &[u8]) {
     assert(domain@ == "cma.agent-log.seal.sha256_raw_bson_v1\0"@ && parts@[0] == DigestPart::Text("seal") && parts@[1] == DigestPart::Text("agent") && parts@[2] == DigestPart::Text("inc") && parts@[3] == DigestPart::Signed(1) && parts@[4] == DigestPart::Signed(2) && parts@[5] == DigestPart::Signed(3) && parts@[6] == DigestPart::Signed(4) && parts@[7] == DigestPart::Signed(5) && parts@[8] == DigestPart::Signed(6) && parts@[9] == DigestPart::Signed(7) && parts@[10] == DigestPart::Signed(8) && parts@[11] == DigestPart::Bytes(previous) && parts@[12] == DigestPart::Bytes(leaves) && parts@[13] == DigestPart::Text("v") && parts@[14] == DigestPart::Text("op") && parts@[15] == DigestPart::Text("src") && parts@[16] == DigestPart::Text("mongo")); // checks seal_digest_input_rule with agent_log_codec_client::seal_binds_each_distinct_original_field in agent_log_strand_c::agent_log_codec_preserves_widths_identity_and_digest_inputs
 }
 
+/// The same seal has one answer.
+proof fn a_seal_predecessor_has_one_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    observed: Option<&'a T>, expected: &'a T, equal: F, one: bool, other: bool,
+)
+    requires
+        seal_comparison_answers_once(observed, expected, equal),
+        seal_predecessor_matches_rule(observed, expected, equal, one),
+        seal_predecessor_matches_rule(observed, expected, equal, other),
+    ensures
+        one == other,
+{
+}
+
 }

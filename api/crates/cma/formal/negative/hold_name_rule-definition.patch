@@ -1,0 +1,11 @@
+--- a/src/store/stale_turns/evidence/rules_spec.rs
++++ b/src/store/stale_turns/evidence/rules_spec.rs
+@@ -18,7 +18,7 @@
+ }
+ 
+ pub open spec fn hold_name_rule(reason: HoldReason, name: &str) -> bool {
+-    name@ == match reason {
++    reason is DeliveryUncertain ==> name@ == match reason {
+         HoldReason::DeliveryUncertain => "delivery_uncertain"@,
+         HoldReason::ApprovalPending => "approval_pending"@,
+     }

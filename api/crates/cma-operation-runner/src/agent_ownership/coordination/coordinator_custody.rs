@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_ownership::acquire_rules::late_grant_is_published;
 use crate::agent_ownership::coordination::lease_operation::unresolved;
 use crate::agent_ownership::coordinator_lifecycle::{
     acquisition_finish, acquisition_finish_mode, drain_membership, drain_registration,
@@ -153,7 +154,7 @@ impl OwnershipCoordinator {
         error.map_or(Ok(()), Err)
     }
 
-    // formal: core — Settle exact writes under the existing locks and select the final outcome from the real pending acquisitions and observed error. | agent_ownership::coordinator_lifecycle::acquisition_finish
+    // formal: core — Settle exact writes under the existing locks and select the final outcome from the real pending acquisitions and observed error. | tokio clock and store port | The store confirms a grant only after a yes; a no is passed forward and the last rule decides from every part. Also decided by agent_ownership::acquire_rules::late_grant_is_published. | agent_ownership::coordinator_lifecycle::acquisition_finish
     async fn finish_acquisitions(
         &self,
         until: Instant,
@@ -180,10 +181,12 @@ impl OwnershipCoordinator {
                     let outcome = operation.join_until(until).await?;
                     // Normal maintenance can observe a confirmed grant before the
                     // next request. Drain may only settle the outstanding write.
-                    let publish = late_grant_read_needed(skip_busy_agents, &authority)
+                    let confirmed = late_grant_read_needed(skip_busy_agents, &authority)
                         && self
                             .confirm_late_grant(&id, &operation, &outcome, until)
                             .await;
+                    let held = authority.is_some();
+                    let publish = late_grant_is_published(skip_busy_agents, held, confirmed);
                     self.reconcile_acquisition(&id, outcome, until)
                         .await
                         .map(|outcome| (outcome, publish))

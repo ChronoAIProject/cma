@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/codec_rules.rs
 +++ b/src/agent_log_segments/codec_rules.rs
-@@ -203,3 +203,3 @@
+@@ -204,3 +204,3 @@
              DigestPart::Bytes(previous),
 -            DigestPart::Bytes(input.leaves),
 +            DigestPart::Bytes(previous),

@@ -28,9 +28,7 @@ pub trait MeasuredReceiptHistory: Sync {
     ) -> BoxFuture<'a, Result<Vec<FrozenEvidence>, Self::Error>>;
 }
 
-// formal: core — Apply the verified point query, initial-row admission and history selection to
-// the actual MongoDB documents under one session.
-// | receipt_query_plan::receipt_window_query | receipt_window::window_decision | receipt_query_plan::receipt_history_position
+// formal: blocked — Read the measured receipt of one instant and its history in the snapshot of the caller. | MongoDB driver | receipt_window_query, window_decision and receipt_history_position decide. This function reads both collections with a two-row limit. | reporting_store_mongo::measured_receipt_reads_the_covering_window_and_refuses_two_rows
 pub async fn measured_receipt_at<S: MeasuredReceiptHistory>(
     source: &S,
     legacy: &Collection<Document>,

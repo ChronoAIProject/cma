@@ -101,4 +101,18 @@ pub open spec fn error_reason_result(error: OwnershipError, reason: &'static str
     &&& (error is Unavailable ==> reason@ == "unavailable"@)
 }
 
+pub open spec fn retry_expiry_asked_result(contained: bool, serving: bool, holds: bool) -> bool {
+    holds <==> contained && serving
+}
+
+pub open spec fn retired_owner_result(
+    contained: bool, current: bool, retired: bool, holds: bool,
+) -> bool {
+    holds <==> contained && !current && retired
+}
+
+pub open spec fn revoked_renewal_result(obsolete: bool, retired: bool, holds: bool) -> bool {
+    holds <==> obsolete || retired
+}
+
 }

@@ -1,8 +1,8 @@
 use cma_operation_runner::agent_ownership::{
     acquisition_rules::{
-        attempt_step, incumbent, next_epoch, names_candidate, owner_fence_holds,
-        owner_row_exists, placement_is_stored, protocol_is_current,
-        prior_permit_is_needed, refused_permit_wrote_nothing, releases_prior_slot, reservation,
+        attempt_step, incumbent, member_and_owner_match, names_candidate, next_epoch,
+        owner_fence_holds, owner_row_exists, placement_is_stored, prior_permit_is_needed,
+        protocol_is_current, refused_permit_wrote_nothing, releases_prior_slot, reservation,
         takeover_names_owner, AttemptEnd, AttemptStep, Incumbent, OwnerChange,
     },
 };
@@ -101,6 +101,13 @@ pub fn check_owner_request() {
     let shard = placement_is_stored("a", "a", 3, 4);
     let nameless = placement_is_stored("", "", 3, 3);
     assert(placed && !moved && !shard && !nameless); // checks stored_placement_result with check_owner_request in acquisition_rules::a_placement_repeats_its_parent_and_shard
+}
+
+pub fn check_member_and_owner() {
+    let both = member_and_owner_match(1, 1);
+    let drained = member_and_owner_match(0, 1);
+    let moved = member_and_owner_match(1, 0);
+    assert(both && !drained && !moved); // checks member_and_owner_result with check_member_and_owner in acquisition_rules::an_owner_check_needs_its_live_member_and_its_exact_owner
 }
 
 }

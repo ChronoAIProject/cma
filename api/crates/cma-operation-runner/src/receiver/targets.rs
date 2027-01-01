@@ -1,10 +1,12 @@
 use super::{
     active_image_update_source_matches, active_receiver_parent, allocated_home_route,
     allocated_receiver_home_matches, anchored_receiver_generation_matches,
-    cold_native_handle_matches, cold_receiver_parent_matches, idle_reopen_binding_matches,
+    cold_binding_names_receiver, cold_native_handle_matches, cold_receiver_parent_matches,
+    idle_reopen_binding_matches,
     idle_reopen_receipt_matches, image_update_home_eligible, image_update_replacement_generation,
     image_update_replacement_ids_match, image_update_replacement_receipt_matches,
     matches_revive_replacement, receiver_native_claim_matches, receiver_runtime_binding,
+    replacement_source_matches,
     retained_sandbox_receiver, same_runtime_binding, AllocatedHomeRoute, NativeClaimHomeMode,
     NativeClaimHomePolicy, NativeClaimPolicies, NativeClaimRequestIds, ReceiverClaimIdentity,
     ReceiverIdentity, ReceiverNativeClaim, ReceiverTargetIdentity,
@@ -169,7 +171,7 @@ impl ReceiverTarget {
 
     /// The cold reader has pinned the original dispatch marker and native
     /// attachment on the exact live Create or Create rollback row.
-    // formal: core — Check the exact parent before its Home read, then compare the bound handle, native name and UID. | receiver::cold_receiver_parent_matches
+    // formal: core — Check the exact parent before its Home read, then compare the bound handle, native name and UID. | validated Home receipt | Each later check runs only after a yes, and the first refusal is returned. Also decided by receiver::cold_binding_names_receiver. | receiver::cold_receiver_parent_matches
     pub fn cold_native_create(
         ctx: &OperationContext,
         parent: &impl ReceiverTargetParent,
@@ -185,11 +187,9 @@ impl ReceiverTarget {
             return None;
         }
         let binding = record.runtime?;
-        if !anchored_receiver_generation_matches(
-            binding.provision_generation?,
-            ctx.runtime_generation,
-        ) || !binding.valid_boot_id()
-        {
+        let generation = binding.provision_generation?;
+        let valid_boot = binding.valid_boot_id();
+        if !cold_binding_names_receiver(generation, ctx.runtime_generation, valid_boot) {
             return None;
         }
         let attachment = parent.home()?.attachment()?;
@@ -307,7 +307,7 @@ impl ReceiverTarget {
     /// Qualify a replacement named by the admitted launch and its dispatch.
     /// For unpublished recovery, the suspended binding cannot grant its old
     /// receiver, but it still identifies the source of the replacement.
-    // formal: core — Check the original binding and replacement generation, then compare the exact identity under the validated Home. | receiver::image_update_replacement_ids_match
+    // formal: core — Check the original binding and replacement generation, then compare the exact identity under the validated Home. | validated Home and recovery receipt | The recovery is validated only for the exact suspended binding; otherwise a no is passed forward and the rule decides from every part. Also decided by receiver::replacement_source_matches. | receiver::image_update_replacement_ids_match
     pub fn image_update_replacement(
         ctx: &OperationContext,
         parent: &impl ReceiverTargetParent,
@@ -318,15 +318,21 @@ impl ReceiverTarget {
     ) -> Option<Self> {
         let attachment = Self::image_update_home(ctx, parent, original, target_generation)?;
         let record = parent.record();
-        let source_matches = match record.runtime {
-            Some(binding) => active_image_update_source_matches(binding, original),
-            None => match record.suspended_runtime {
-                Some(binding) if same_runtime_binding(binding, original) => parent
-                    .validate_quiescent_recovery()
-                    .is_some_and(|validation| validation.is_ok()),
-                _ => false,
-            },
+        let active = record
+            .runtime
+            .map(|binding| active_image_update_source_matches(binding, original));
+        let suspended = record
+            .suspended_runtime
+            .is_some_and(|binding| same_runtime_binding(binding, original));
+        // The recovery is validated only for the exact suspended binding.
+        let recovery = if active.is_none() && suspended {
+            parent
+                .validate_quiescent_recovery()
+                .map(|validation| validation.is_ok())
+        } else {
+            None
         };
+        let source_matches = replacement_source_matches(active, suspended, recovery);
         let generation = image_update_replacement_generation(ctx.lease.phase, target_generation)?;
         if !source_matches {
             return None;

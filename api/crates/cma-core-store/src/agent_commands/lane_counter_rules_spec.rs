@@ -36,6 +36,14 @@ pub open spec fn lease_identity_matches(
 }
 
 #[verifier::prophetic]
+pub open spec fn lane_lease_expiry_single_answer<F: FnOnce() -> bool>(
+    expected_agent: &str, stored_agent: &str, fence: u64, next_fence: u64, expiry: F,
+) -> bool {
+    lease_identity_matches(expected_agent, stored_agent, fence, next_fence)
+        ==> (expiry.requires(()) && (expiry.ensures((), true) != expiry.ensures((), false)))
+}
+
+#[verifier::prophetic]
 pub open spec fn lane_lease_custody_rule<F: FnOnce() -> bool>(
     expected_agent: &str, stored_agent: &str, fence: u64, next_fence: u64, read_expiry: F, accepted: bool,
 ) -> bool {

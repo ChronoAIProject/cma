@@ -1,5 +1,7 @@
 --- a/src/legacy_history/rules.rs
 +++ b/src/legacy_history/rules.rs
-@@ -219,1 +219,1 @@
--                value: object,
-+                value: schema,
+@@ -207,3 +207,3 @@
+     match (id, schema, object) {
+-        (Some(id), Some(schema), Some(object)) => Some([
++        (Some(id), Some(object), Some(schema)) => Some([
+             LegacyTombstoneField {

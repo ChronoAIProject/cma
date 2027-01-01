@@ -1,6 +1,6 @@
 --- a/src/agent_commands/command_row_rules.rs
 +++ b/src/agent_commands/command_row_rules.rs
-@@ -185,3 +185,3 @@
+@@ -186,3 +186,3 @@
          (Some(expected), Some(stored)) => equal(expected, stored),
 -        (None, None) => true,
 +        (None, None) => false,

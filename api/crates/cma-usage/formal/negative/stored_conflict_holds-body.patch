@@ -1,0 +1,7 @@
+--- a/src/budget/stored_terminal.rs
++++ b/src/budget/stored_terminal.rs
+@@ -177,3 +177,3 @@
+     match conflict_plan(reservation, final_units, debit) {
+-        ConflictPlan::Refuse => false,
++        ConflictPlan::Refuse => true,
+         ConflictPlan::AcceptUnbooked => true,

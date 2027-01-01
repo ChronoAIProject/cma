@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3663,3 +3663,3 @@
+ pub fn single_membership_current<F: FnOnce() -> bool>(single: bool, current: F) -> bool {
+-    single && current()
++    single
+ }

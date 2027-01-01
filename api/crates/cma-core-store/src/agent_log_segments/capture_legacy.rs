@@ -178,8 +178,8 @@ fn charge_source(bytes: i64, raw: &RawDocumentBuf) -> Result<i64, SandboxStoreEr
     charge_segment_row(bytes, length, MAX_BYTES).ok_or(SandboxStoreError::AgentLogCapacityExceeded)
 }
 
-// formal: blocked — Name one stored event for the generation rule. | Layer 2 event type | Decided by rules::observe_generation from this view. | agent_log_capture_legacy::a_capture_sees_only_the_opened_and_the_new_generation
 #[doc(hidden)]
+// formal: blocked — Name one stored event for the generation rule. | Layer 2 event type | Decided by rules::observe_generation from this view. | agent_log_capture_legacy::a_capture_sees_only_the_opened_and_the_new_generation
 pub fn generation_event(kind: &AgentLogKind) -> rules::Generation {
     match kind {
         AgentLogKind::ConversationOpened {
@@ -336,8 +336,8 @@ fn check_end(offset: u64, through: u64) -> Result<(), SandboxStoreError> {
     Ok(())
 }
 
-// formal: blocked — Read the text of an Agent message and of no other event. | Layer 2 event type | The stored text is returned unchanged. | agent_log_capture_legacy::only_an_agent_message_has_reply_text
 #[doc(hidden)]
+// formal: blocked — Read the text of an Agent message and of no other event. | Layer 2 event type | The stored text is returned unchanged. | agent_log_capture_legacy::only_an_agent_message_has_reply_text
 pub fn reply_text(kind: &AgentLogKind) -> Option<&str> {
     match kind {
         AgentLogKind::AgentMessage { content } => Some(content),
@@ -345,8 +345,8 @@ pub fn reply_text(kind: &AgentLogKind) -> Option<&str> {
     }
 }
 
-// formal: blocked — Name the evidence of an Agent message and of no other change. | Layer 2 evidence type | Decided by preview_rules::reply_turn from this view. | agent_log_capture_legacy::only_an_agent_message_is_reply_evidence
 #[doc(hidden)]
+// formal: blocked — Name the evidence of an Agent message and of no other change. | Layer 2 evidence type | Decided by preview_rules::reply_turn from this view. | agent_log_capture_legacy::only_an_agent_message_is_reply_evidence
 pub fn reply_evidence(change: AgentLogEvidenceChange) -> Option<preview_rules::ReplyEvidence> {
     match change {
         AgentLogEvidenceChange::Message {

@@ -38,4 +38,8 @@ pub open spec fn reconciliation_deferral_result<Deadline>(
         live && ready == Some(true) && has_slot == Some(false) && deadline == Some(until))
 }
 
+pub open spec fn reconciliation_observed_result(serving: bool, skipped: u32, holds: bool) -> bool {
+    holds <==> serving && skipped == 0
+}
+
 }

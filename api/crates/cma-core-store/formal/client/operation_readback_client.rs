@@ -97,4 +97,63 @@ verus! {
             && query.retry.2@ == "$lte"@;
         assert(exact); // checks admitted_query_rule with operation_readback_client::linked_admitted_query in operation_readback::admitted_filter_keeps_the_original_custody_and_retry_boundary
     }
+
+    fn a_vague_read_is_no_answer() {
+        let text = || -> (r: Result<&'static str, u8>) ensures r is Ok || r is Err { Err(1) };
+        assert(text.ensures((), Err::<&'static str, u8>(1)) && text.ensures((), Err::<&'static str, u8>(2)));
+        assert(!single_status_text_answer(text));
+        let unread = read_admitted_status(Err(3u8), text);
+        assert(unread == Err::<bool, u8>(3));
+        let retained = || -> (r: Result<Option<i64>, u8>) ensures r is Ok || r is Err { Ok(None) };
+        assert(retained.ensures((), Ok::<Option<i64>, u8>(None)) && retained.ensures((), Ok::<Option<i64>, u8>(Some(1i64))));
+        assert(!single_retained_epoch_answer(retained));
+        let required = || -> (r: Result<u64, u8>) ensures r is Ok || r is Err { Ok(1) };
+        assert(required.ensures((), Ok::<u64, u8>(1)) && required.ensures((), Ok::<u64, u8>(2)));
+        assert(!single_required_epoch_answer(required));
+        let clock = || -> (r: Result<i64, u8>) ensures r is Ok || r is Err { Ok(1) };
+        assert(clock.ensures((), Ok::<i64, u8>(1)) && clock.ensures((), Ok::<i64, u8>(2)));
+        assert(!single_clock_sample_answer(clock));
+        let untimed = read_admitted_with_clock::<u32, u8>(Err(3), clock);
+        assert(untimed == Err::<(u32, i64), u8>(3));
+    }
+
+    /// The same row has one answer, an error included.
+    proof fn an_admitted_status_has_one_answer<E, F: FnOnce() -> Result<&'static str, E>>(
+        observed: Result<&str, E>, expected: F, one: Result<bool, E>, other: Result<bool, E>,
+    )
+        requires
+            observed is Ok ==> single_status_text_answer(expected),
+            admitted_status_read_rule(observed, expected, one),
+            admitted_status_read_rule(observed, expected, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same operation has one epoch or one error.
+    proof fn an_admitted_epoch_has_one_answer<E, P: FnOnce() -> Result<Option<i64>, E>, Q: FnOnce() -> Result<u64, E>>(
+        kind: MajorOpKind, retained: P, required: Q, one: Result<u64, E>, other: Result<u64, E>,
+    )
+        requires
+            (kind is ReviveSandbox || kind is UpdateSandboxImage) ==> single_retained_epoch_answer(retained),
+        !(kind is ReviveSandbox || kind is UpdateSandboxImage) ==> single_required_epoch_answer(required),
+            admitted_owner_epoch_rule(kind, retained, required, one),
+            admitted_owner_epoch_rule(kind, retained, required, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same operation has one sampled time or one error.
+    proof fn an_admitted_clock_has_one_answer<O, E, F: FnOnce() -> Result<i64, E>>(
+        operation: Result<O, E>, clock: F, one: Result<(O, i64), E>, other: Result<(O, i64), E>,
+    )
+        requires
+            operation is Ok ==> single_clock_sample_answer(clock),
+            admitted_clock_read_rule(operation, clock, one),
+            admitted_clock_read_rule(operation, clock, other),
+        ensures
+            one == other,
+    {
+    }
 }

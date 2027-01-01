@@ -5,8 +5,9 @@ use cma_operation_runner::agent_ownership::{
     },
     batch_write::RenewalBatchReceipt,
     renewal_diagnostics::RenewalDiagnostic,
-    OwnershipError, OwnershipToken, PROTOCOL_VERSION,
+    store, OwnershipError, OwnershipToken, PROTOCOL_VERSION,
 };
+use cma_kit_mongo::transactions::CommitResolution;
 use cma_types::AgentId;
 use mongodb::error::Error;
 use std::cell::Cell;
@@ -122,5 +123,66 @@ async fn batch_commit_reads_back_only_uncertain_results() {
         .await
         .unwrap_err(),
         OwnershipError::Stale,
+    );
+}
+
+#[tokio::test]
+async fn each_driver_result_keeps_its_error_and_only_an_unknown_one_is_read_back() {
+    let token = OwnershipToken {
+        agent_id: AgentId("agent".into()),
+        instance_id: "member".into(),
+        protocol: PROTOCOL_VERSION,
+        epoch: 7,
+    };
+    let mut diagnostic = RenewalDiagnostic::new(&token);
+    let calls = Cell::new(0);
+    let readback = || async {
+        calls.set(calls.get() + 1);
+        Ok(true)
+    };
+
+    let committed = CommitResolution::Committed;
+    assert!(matches!(
+        store::resolve_batch_commit(committed, &mut diagnostic, readback).await,
+        Ok(BatchCommit::Committed)
+    ));
+    let retry = CommitResolution::Retry(Error::custom("confirmed abort"));
+    let Ok(BatchCommit::Retry(error)) =
+        store::resolve_batch_commit(retry, &mut diagnostic, readback).await
+    else {
+        panic!("an acknowledged abort must preserve its retry");
+    };
+    assert_eq!(error.get_custom::<&str>(), Some(&"confirmed abort"));
+    let failed = Error::custom("definitive failure");
+    let expected = OwnershipError::Unavailable(failed.to_string());
+    assert_eq!(
+        store::resolve_batch_commit(CommitResolution::Failed(failed), &mut diagnostic, readback)
+            .await
+            .unwrap_err(),
+        expected,
+    );
+    assert_eq!(calls.get(), 0);
+
+    let unknown = Error::custom("uncertain commit");
+    assert!(matches!(
+        store::resolve_batch_commit(
+            CommitResolution::Unknown(unknown.clone()),
+            &mut diagnostic,
+            readback,
+        )
+        .await,
+        Ok(BatchCommit::Committed)
+    ));
+    assert_eq!(calls.get(), 1);
+    let expected = OwnershipError::Unavailable(unknown.to_string());
+    assert_eq!(
+        store::resolve_batch_commit(
+            CommitResolution::Unknown(unknown),
+            &mut diagnostic,
+            || async { Ok(false) },
+        )
+        .await
+        .unwrap_err(),
+        expected,
     );
 }

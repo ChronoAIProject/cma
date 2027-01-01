@@ -1,0 +1,9 @@
+--- a/src/sandbox/store/open_send_rules.rs
++++ b/src/sandbox/store/open_send_rules.rs
+@@ -142,5 +142,5 @@
+     let current = match operation {
+         Some(operation)
+-            if operation.kind == "send_message" && operation.sequence == command.sequence =>
++            if operation.sequence == command.sequence =>
+         {
+             operation.delivery.send_state()

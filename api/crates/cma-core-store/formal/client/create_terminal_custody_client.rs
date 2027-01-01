@@ -1,4 +1,12 @@
 use cma_core_store::create_rollback::terminal_custody::{
+    recorded_cleanup_one_answer,
+    recorded_cleanup_rule,
+    settled_confirmation_one_answer,
+    settled_confirmation_rule,
+    settled_replay_one_answer,
+    settled_replay_rule,
+};
+use cma_core_store::create_rollback::terminal_custody::{
     create_cleanup_read, create_status_projection, create_terminal_custody,
     create_terminal_predicate, recorded_cleanup, settled_confirmation, settled_create_read,
     settled_parent, settled_replay, CreateCleanupRead, CreateStatusError, SettledConfirmation,
@@ -114,48 +122,66 @@ verus! {
     }
 
     pub fn linked_recorded_cleanup(stored: u64, requested: u64, failure: u8) {
-        let compared = recorded_cleanup(Some(stored), |found: u64| -> (same: Result<bool, u8>)
+        let compare = |found: u64| -> (same: Result<bool, u8>)
             ensures same == Ok::<bool, u8>(found == requested),
-        { Ok(found == requested) });
+        { Ok(found == requested) };
+        let fail = |found: u64| -> (same: Result<bool, u8>)
+            ensures same == Err::<bool, u8>(failure),
+        { Err(failure) };
+        assert(compare.ensures((stored,), Ok::<bool, u8>(stored == requested)));
+        assert(fail.ensures((stored,), Err::<bool, u8>(failure)));
+        let compared = recorded_cleanup(Some(stored), compare);
         let missing = recorded_cleanup(None, |found: u64| -> (same: Result<bool, u8>)
             requires false,
             ensures same == Ok::<bool, u8>(true),
         { Ok(true) });
-        let unreadable = recorded_cleanup(Some(stored), |found: u64| -> (same: Result<bool, u8>)
-            ensures same == Err::<bool, u8>(failure),
-        { Err(failure) });
+        let unreadable = recorded_cleanup(Some(stored), fail);
         let ghost exact = missing == Ok::<Option<u64>, u8>(None) && unreadable == Err::<Option<u64>, u8>(failure)
             && compared == Ok::<Option<u64>, u8>(if stored == requested { Some(stored) } else { None });
         assert(exact); // checks recorded_cleanup_rule with create_terminal_custody_client::linked_recorded_cleanup in create_terminal_custody::a_recorded_cleanup_is_compared_only_when_present
     }
 
     pub fn linked_settled_confirmation(fence: u64, expected: u64, failure: u8, cleanup_failure: u8) {
-        let confirmed = settled_confirmation(Some(fence), |held: u64| -> (same: Result<bool, u8>)
+        let check_custody = |held: u64| -> (same: Result<bool, u8>)
             ensures same == Ok::<bool, u8>(held == expected),
-        { Ok(held == expected) }, || -> (cleaned: Result<(), u8>)
+        { Ok(held == expected) };
+        let clean = || -> (cleaned: Result<(), u8>)
             ensures cleaned == Ok::<(), u8>(()),
-        { Ok(()) });
+        { Ok(()) };
+        let wrong_custody = |held: u64| -> (same: Result<bool, u8>)
+            ensures same == Ok::<bool, u8>(false),
+        { Ok(false) };
+        let custody_error = |held: u64| -> (same: Result<bool, u8>)
+            ensures same == Err::<bool, u8>(failure),
+        { Err(failure) };
+        let right_custody = |held: u64| -> (same: Result<bool, u8>)
+            ensures same == Ok::<bool, u8>(true),
+        { Ok(true) };
+        let cleanup_error = || -> (cleaned: Result<(), u8>)
+            ensures cleaned == Err::<(), u8>(cleanup_failure),
+        { Err(cleanup_failure) };
+        assert(check_custody.ensures((fence,), Ok::<bool, u8>(fence == expected)));
+        assert(clean.ensures((), Ok::<(), u8>(())));
+        assert(wrong_custody.ensures((fence,), Ok::<bool, u8>(false)));
+        assert(custody_error.ensures((fence,), Err::<bool, u8>(failure)));
+        assert(right_custody.ensures((fence,), Ok::<bool, u8>(true)));
+        assert(cleanup_error.ensures((), Err::<(), u8>(cleanup_failure)));
+        let confirmed = settled_confirmation(Some(fence), check_custody, clean);
         let without_lease = settled_confirmation(None, |held: u64| -> (same: Result<bool, u8>)
             requires false,
             ensures same == Ok::<bool, u8>(true),
         { Ok(true) }, || -> (cleaned: Result<(), u8>)
-            ensures cleaned == Err::<(), u8>(cleanup_failure),
+            requires false,
         { Err(cleanup_failure) });
-        let custody_first = settled_confirmation(Some(fence), |held: u64| -> (same: Result<bool, u8>)
-            ensures same == Ok::<bool, u8>(false),
-        { Ok(false) }, || -> (cleaned: Result<(), u8>)
-            ensures cleaned == Err::<(), u8>(cleanup_failure),
+        let custody_first = settled_confirmation(Some(fence), wrong_custody,
+            || -> (cleaned: Result<(), u8>)
+            requires false,
         { Err(cleanup_failure) });
-        let unreadable = settled_confirmation(Some(fence), |held: u64| -> (same: Result<bool, u8>)
-            ensures same == Err::<bool, u8>(failure),
-        { Err(failure) }, || -> (cleaned: Result<(), u8>)
-            ensures cleaned == Ok::<(), u8>(()),
+        let unreadable = settled_confirmation(Some(fence), custody_error,
+            || -> (cleaned: Result<(), u8>)
+            requires false,
         { Ok(()) });
-        let cleanup_last = settled_confirmation(Some(fence), |held: u64| -> (same: Result<bool, u8>)
-            ensures same == Ok::<bool, u8>(true),
-        { Ok(true) }, || -> (cleaned: Result<(), u8>)
-            ensures cleaned == Err::<(), u8>(cleanup_failure),
-        { Err(cleanup_failure) });
+        let cleanup_last = settled_confirmation(Some(fence), right_custody, cleanup_error);
         let ghost exact = without_lease is WrongCustody && custody_first is WrongCustody
             && (if fence == expected { confirmed is Confirmed } else { confirmed is WrongCustody })
             && unreadable == SettledConfirmation::Failed(failure)
@@ -164,12 +190,16 @@ verus! {
     }
 
     pub fn linked_settled_replay(row: u64, failure: u8) {
-        let confirmed = settled_replay(Some(row), |found: u64| -> (checked: Result<(), u8>)
+        let confirm = |found: u64| -> (checked: Result<(), u8>)
             ensures checked == Ok::<(), u8>(()),
-        { Ok(()) });
-        let refused = settled_replay(Some(row), |found: u64| -> (checked: Result<(), u8>)
+        { Ok(()) };
+        let refuse = |found: u64| -> (checked: Result<(), u8>)
             ensures checked == Err::<(), u8>(failure),
-        { Err(failure) });
+        { Err(failure) };
+        assert(confirm.ensures((row,), Ok::<(), u8>(())));
+        assert(refuse.ensures((row,), Err::<(), u8>(failure)));
+        let confirmed = settled_replay(Some(row), confirm);
+        let refused = settled_replay(Some(row), refuse);
         let gone = settled_replay(None, |found: u64| -> (checked: Result<(), u8>)
             requires false,
             ensures checked == Ok::<(), u8>(()),
@@ -178,4 +208,51 @@ verus! {
             && gone == Ok::<bool, u8>(false);
         assert(exact); // checks settled_replay_rule with create_terminal_custody_client::linked_settled_replay in create_terminal_custody::a_replay_needs_a_matching_row_and_its_confirmation
     }
+
+proof fn recorded_cleanup_has_unique_result<R, E, F: FnOnce(R) -> Result<bool, E>>(
+    recorded: Option<R>,
+    same: F,
+    one: Result<Option<R>, E>,
+    other: Result<Option<R>, E>,
+)
+    requires
+        recorded_cleanup_one_answer(recorded, same),
+        recorded_cleanup_rule(recorded, same, one),
+        recorded_cleanup_rule(recorded, same, other),
+    ensures
+        one == other,
+{
+}
+
+proof fn settled_confirmation_has_unique_result<L, E, F: FnOnce(L) -> Result<bool, E>, G: FnOnce() -> Result<(), E>>(
+    lease: Option<L>,
+    custody: F,
+    cleanup: G,
+    one: SettledConfirmation<E>,
+    other: SettledConfirmation<E>,
+)
+    requires
+        settled_confirmation_one_answer(lease, custody, cleanup),
+        settled_confirmation_rule(lease, custody, cleanup, one),
+        settled_confirmation_rule(lease, custody, cleanup, other),
+    ensures
+        one == other,
+{
+}
+
+proof fn settled_replay_has_unique_result<R, E, F: FnOnce(R) -> Result<(), E>>(
+    matched: Option<R>,
+    confirm: F,
+    one: Result<bool, E>,
+    other: Result<bool, E>,
+)
+    requires
+        settled_replay_one_answer(matched, confirm),
+        settled_replay_rule(matched, confirm, one),
+        settled_replay_rule(matched, confirm, other),
+    ensures
+        one == other,
+{
+}
+
 }

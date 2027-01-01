@@ -2,10 +2,10 @@ use cma_operation_runner::agent_ownership::{
     local_custody_rules::{
         acquisitions_are_polled, activation_start, batch_maintenance_runs,
         cancellation_ended_a_live_receiver, captured_owner_holds, captured_receivers_are_readable,
-        cleanup_is_quarantined, digests_name_owner, expiry_answer, expiry_may_be_confirmed,
-        fault_may_be_armed, owner_may_be_captured, poll_end, receiver_is_requested,
-        request_names_owner, retirement_end, shutdown_may_settle, sole_receiver, sole_registered,
-        ActivationStart, ExpiryAnswer, RetirementEnd,
+        cleanup_is_quarantined, digest_owner_may_be_captured, digests_name_owner, expiry_answer,
+        expiry_may_be_confirmed, fault_may_be_armed, owner_may_be_captured, poll_end,
+        receiver_is_requested, request_names_owner, retirement_end, shutdown_may_settle,
+        sole_receiver, sole_registered, ActivationStart, ExpiryAnswer, RetirementEnd,
     },
     maintenance_rules::ReceiverCancellation,
     OwnershipError,
@@ -211,4 +211,13 @@ fn only_a_yes_confirms_an_expiry() {
             ExpiryAnswer::Refuse(error)
         );
     }
+}
+
+#[test]
+fn two_digests_capture_only_the_own_current_owner() {
+    assert!(digest_owner_may_be_captured(true, true, true, true));
+    assert!(!digest_owner_may_be_captured(false, true, true, true));
+    assert!(!digest_owner_may_be_captured(true, false, true, true));
+    assert!(!digest_owner_may_be_captured(true, true, false, true));
+    assert!(!digest_owner_may_be_captured(true, true, true, false));
 }

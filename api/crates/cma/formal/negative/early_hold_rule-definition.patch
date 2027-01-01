@@ -1,0 +1,11 @@
+--- a/src/store/stale_turns/evidence/rules_spec.rs
++++ b/src/store/stale_turns/evidence/rules_spec.rs
+@@ -8,7 +8,7 @@
+     status: Option<&str>, send: OpenSend, can_ask: bool, hold: Option<HoldReason>,
+ ) -> bool {
+     let probed = send is Received || (can_ask && !(send is Closed));
+-    hold == if holds_text(status, "waiting_action"@) {
++    hold is Some ==> hold == if holds_text(status, "waiting_action"@) {
+         Some(HoldReason::ApprovalPending)
+     } else if probed {
+         None

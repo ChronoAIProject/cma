@@ -70,4 +70,10 @@ pub open spec fn unowned_work_result(
     &&& (work is Take || work is AssignedElsewhere)
 }
 
+pub open spec fn owned_effect_permit_result(
+    owned: Option<&str>, agent: &str, member: &str, admitted: Option<&str>, holds: bool,
+) -> bool {
+    holds <==> (owned matches Some(owned) && owned@ == agent@) && member@.len() > 0 && (admitted matches Some(own) && own@ != member@)
+}
+
 } // verus!

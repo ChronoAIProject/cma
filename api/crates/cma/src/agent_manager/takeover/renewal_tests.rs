@@ -1012,7 +1012,6 @@ async fn send_across_placement(
         let reply = receiver
             .send_placed(
                 &harness.custody as &dyn WorkspaceReceiverCustody,
-                renew_workspace,
                 &routing,
                 &handle(),
                 harness

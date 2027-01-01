@@ -2,8 +2,9 @@ use cma_operation_runner::agent_ownership::{
     maintenance_rules::{
         containment, error_reason, heartbeat_record, heartbeat_refusal, legacy_heartbeat_outcome,
         member_is_serving, observation_is_enough, owner_renewal_end, refused_extension_is_settled,
-        rejected_heartbeat, renewal_is_obsolete, stop_is_planned, unconfirmed_write_is_read_back,
-        withdrawn_view, Containment, HeartbeatOutcome, OwnerRenewalEnd, ReceiverCancellation,
+        rejected_heartbeat, renewal_is_obsolete, retired_owner_is_skipped, retry_expiry_is_asked,
+        revoked_renewal_goes_on, stop_is_planned, unconfirmed_write_is_read_back, withdrawn_view,
+        Containment, HeartbeatOutcome, OwnerRenewalEnd, ReceiverCancellation,
     },
     HeartbeatError, OwnershipError,
 };
@@ -197,4 +198,35 @@ fn every_error_is_reported_under_its_name() {
         errors().map(|error| error_reason(&error)),
         ["stale", "incompatible_protocol", "invalid", "unavailable"]
     );
+}
+
+#[test]
+fn only_a_serving_containing_member_asks_for_a_retry_expiry() {
+    assert!(retry_expiry_is_asked(true, true));
+    assert!(!retry_expiry_is_asked(true, false));
+    assert!(!retry_expiry_is_asked(false, true));
+    assert!(!retry_expiry_is_asked(false, false));
+}
+
+#[test]
+fn only_a_retired_retry_expiry_is_passed_over() {
+    let mut passed = Vec::new();
+    for contained in [false, true] {
+        for current in [false, true] {
+            for retired in [false, true] {
+                if retired_owner_is_skipped(contained, current, retired) {
+                    passed.push((contained, current, retired));
+                }
+            }
+        }
+    }
+    assert_eq!(passed, [(true, false, true)]);
+}
+
+#[test]
+fn a_lost_owner_ends_its_renewal() {
+    assert!(revoked_renewal_goes_on(true, false));
+    assert!(revoked_renewal_goes_on(false, true));
+    assert!(revoked_renewal_goes_on(true, true));
+    assert!(!revoked_renewal_goes_on(false, false));
 }

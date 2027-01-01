@@ -11,8 +11,8 @@ include!("acceptance_spec.rs");
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub enum RecordCheck<'a> {
-    /// The output check accepted the record with its seek fields.
-    Output,
+    /// The output check and its verdict on the record with its seek fields.
+    Output { valid: bool },
     /// An output record that the output check did not accept.
     UncheckedOutput,
     Retained {
@@ -27,7 +27,7 @@ pub enum RecordCheck<'a> {
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures writer_evidence_acceptance_rule(check, accepted)))]
 pub fn record_accepted(check: RecordCheck<'_>) -> bool {
     match check {
-        RecordCheck::Output => true,
+        RecordCheck::Output { valid } => valid,
         RecordCheck::UncheckedOutput => false,
         RecordCheck::Retained {
             valid,

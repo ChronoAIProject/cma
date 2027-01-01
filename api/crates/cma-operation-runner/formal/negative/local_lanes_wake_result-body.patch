@@ -1,0 +1,5 @@
+--- a/src/shard_lifecycle.rs
++++ b/src/shard_lifecycle.rs
+@@ -317,1 +317,1 @@
+-    lifecycle_lane_wake(revised, requested) && serving
++    lifecycle_lane_wake(revised, requested)

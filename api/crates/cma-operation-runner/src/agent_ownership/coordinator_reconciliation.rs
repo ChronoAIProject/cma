@@ -219,3 +219,9 @@ pub fn foreign_reconciliation_defer_until(
         }
     }
 }
+
+/// Rule — A member contributes a reconciliation observation only while it serves and skipped no heartbeat.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures reconciliation_observed_result(serving, skipped, holds)))]
+pub fn reconciliation_is_observed(serving: bool, skipped: u32) -> bool {
+    serving && reconciliation_skips_allow_observation(skipped)
+}

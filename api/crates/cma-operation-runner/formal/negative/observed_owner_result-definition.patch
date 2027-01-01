@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_view_rules_spec.rs
++++ b/src/agent_ownership/member_view_rules_spec.rs
+@@ -31,1 +31,1 @@
+-    holds <==> requested && !repeated && named
++    holds ==> requested && !repeated && named

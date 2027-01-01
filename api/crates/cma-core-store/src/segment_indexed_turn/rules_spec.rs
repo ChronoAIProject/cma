@@ -57,6 +57,22 @@ verus! {
         }
     }
 
+    // The index has one verdict. The facts are validated only after a valid index, and then have one verdict too.
+    #[verifier::prophetic]
+    pub open spec fn turn_validation_answers_once<
+        'a, I, F, E, IndexCheck: FnOnce(&'a I) -> Result<(), E>,
+        FactsCheck: FnOnce(&'a I, &'a F) -> Result<(), E>,
+    >(
+        index: &'a I, facts: &'a F, validate_index: IndexCheck, validate_facts: FactsCheck,
+    ) -> bool {
+        &&& forall |one: Result<(), E>, other: Result<(), E>|
+            #[trigger] validate_index.ensures((index,), one) && #[trigger] validate_index.ensures((index,), other) ==> one == other
+        &&& forall |valid: Result<(), E>| #[trigger] validate_index.ensures((index,), valid) && valid is Ok ==>
+            forall |one: Result<(), E>, other: Result<(), E>|
+                #[trigger] validate_facts.ensures((index, facts), one) && #[trigger] validate_facts.ensures((index, facts), other)
+                    ==> one == other
+    }
+
     #[verifier::prophetic]
     pub open spec fn indexed_turn_validation_rule<
         'a, I, F, E, IndexCheck: FnOnce(&'a I) -> Result<(), E>,
@@ -70,6 +86,13 @@ verus! {
                 Err(error) => result == Err(error),
                 Ok(()) => validate_facts.ensures((index, facts), result),
             }
+    }
+
+    // The caller's refusal is asked only for a missing record. It then is one error.
+    #[verifier::prophetic]
+    pub open spec fn turn_refusal_answers_once<T, E, Refusal: FnOnce() -> E>(record: Option<T>, refusal: Refusal) -> bool {
+        record is None ==> forall |one: E, other: E|
+            #[trigger] refusal.ensures((), one) && #[trigger] refusal.ensures((), other) ==> one == other
     }
 
     #[verifier::prophetic]

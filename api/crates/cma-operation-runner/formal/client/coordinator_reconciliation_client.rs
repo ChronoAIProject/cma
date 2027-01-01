@@ -1,6 +1,7 @@
 use cma_operation_runner::agent_ownership::coordinator_reconciliation::{
-    reconciliation_deferral, reconciliation_page_plan, reconciliation_read_page,
-    reconciliation_skips_allow_observation, ReconciliationDeferral, ReconciliationPage,
+    reconciliation_deferral, reconciliation_is_observed, reconciliation_page_plan,
+    reconciliation_read_page, reconciliation_skips_allow_observation, ReconciliationDeferral,
+    ReconciliationPage,
 };
 
 verus! {
@@ -46,6 +47,13 @@ pub fn check_reconciliation_skips() {
     assert(!skipped); // checks reconciliation_skips_result with check_reconciliation_skips in coordinator_reconciliation::reconciliation_requires_a_current_membership_tick
     let current = reconciliation_skips_allow_observation(0);
     assert(current);
+}
+
+pub fn check_reconciliation_observation() {
+    let current = reconciliation_is_observed(true, 0);
+    let ended = reconciliation_is_observed(false, 0);
+    let skipped = reconciliation_is_observed(true, 1);
+    assert(current && !ended && !skipped); // checks reconciliation_observed_result with check_reconciliation_observation in coordinator_reconciliation::only_a_serving_member_without_a_skip_observes
 }
 
 }

@@ -1,6 +1,6 @@
 use cma_operation_runner::agent_ownership::member_view_rules::{
-    member_observation_source, named_members_are_live, observed_name_is_valid, owner_row_counts,
-    page_is_full,
+    both_names_are_valid, member_observation_source, named_members_are_live,
+    observed_name_is_valid, observed_owner_counts, owner_row_counts, page_is_full,
 };
 
 #[test]
@@ -41,4 +41,20 @@ fn an_owner_row_counts_once_for_a_requested_sandbox() {
     assert!(owner_row_counts(true, false));
     assert!(!owner_row_counts(false, false));
     assert!(!owner_row_counts(true, true));
+}
+
+#[test]
+fn a_binding_check_needs_two_valid_names() {
+    assert!(both_names_are_valid(true, true));
+    assert!(!both_names_are_valid(true, false));
+    assert!(!both_names_are_valid(false, true));
+    assert!(!both_names_are_valid(false, false));
+}
+
+#[test]
+fn an_observed_owner_is_requested_new_and_readable() {
+    assert!(observed_owner_counts(true, false, true));
+    assert!(!observed_owner_counts(false, false, true));
+    assert!(!observed_owner_counts(true, true, true));
+    assert!(!observed_owner_counts(true, false, false));
 }

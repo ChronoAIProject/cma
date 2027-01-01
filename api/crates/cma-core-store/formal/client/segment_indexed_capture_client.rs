@@ -142,4 +142,21 @@ verus! {
         );
         assert(observed == Ok(text));
     }
+
+    /// The same capture of the same checkpoint has one text, no text, or one refusal.
+    proof fn a_published_text_has_one_answer<
+        'a, 'b, C, T, E, Gate: FnOnce(&'a C, CapturedAnchor<'b>) -> Result<(), CheckpointRejection<E>>,
+        Read: FnOnce(&'a C) -> Option<T>,
+    >(
+        captured: CapturedAnchor<'b>, checkpoint: &'a C, gate: Gate, published: Read,
+        one: Result<Option<T>, CheckpointRejection<E>>, other: Result<Option<T>, CheckpointRejection<E>>,
+    )
+        requires
+            published_text_answers_once(captured, checkpoint, gate, published),
+            capture_published_text_rule(captured, checkpoint, gate, published, one),
+            capture_published_text_rule(captured, checkpoint, gate, published, other),
+        ensures
+            one == other,
+    {
+    }
 }

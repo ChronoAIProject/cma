@@ -267,4 +267,54 @@ verus! {
                 refreshed_target_action_rule(lease, previous_epoch, current_epoch, target_matches, action),
         }
     }
+
+    #[verifier::prophetic]
+    pub open spec fn receiver_reservation_rollback_answer<I, E, R: FnOnce() -> Result<Option<I>, E>>(
+        executing: Result<Option<I>, E>, rollback: R,
+    ) -> bool {
+        executing.is_ok() ==> receiver_read_answers_once(rollback)
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn decoded_receiver_validation_answer<I, E, R: FnOnce(I) -> Result<bool, E>>(
+        decoded: Result<Option<I>, E>, validate: R,
+    ) -> bool {
+        decoded matches Ok(Some(record)) ==> receiver_input_answers_once(validate, record)
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn authorized_receiver_read_answer<E, R: FnOnce() -> Result<bool, E>>(
+        authorized: bool, read: R,
+    ) -> bool {
+        authorized ==> receiver_read_answers_once(read)
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn receiver_refresh_claim_answers<L: FnOnce() -> bool, T: FnOnce() -> bool>(
+        lease: ReceiverRefreshLeaseMatch, lease_matches: L, target_matches: T,
+    ) -> bool {
+        &&& (lease is SameFence ==> receiver_read_answers_once(lease_matches))
+        &&& ((lease is ReviveSuccessor || lease is SameFence && lease_matches.ensures((), true))
+            ==> receiver_read_answers_once(target_matches))
+    }
+
+    /// A reached observation gives one complete result, including any error.
+    #[verifier::prophetic]
+    pub open spec fn receiver_read_answers_once<T, F: FnOnce() -> T>(read: F) -> bool {
+        &&& read.requires(())
+        &&& exists |answer: T| #[trigger] read.ensures((), answer)
+        &&& forall |first: T, second: T|
+            #[trigger] read.ensures((), first) && #[trigger] read.ensures((), second)
+                ==> first == second
+    }
+
+    /// A reached observation gives one complete result for the actual input.
+    #[verifier::prophetic]
+    pub open spec fn receiver_input_answers_once<I, T, F: FnOnce(I) -> T>(read: F, input: I) -> bool {
+        &&& read.requires((input,))
+        &&& exists |answer: T| #[trigger] read.ensures((input,), answer)
+        &&& forall |first: T, second: T|
+            #[trigger] read.ensures((input,), first) && #[trigger] read.ensures((input,), second)
+                ==> first == second
+    }
 }

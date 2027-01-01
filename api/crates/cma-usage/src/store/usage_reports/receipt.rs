@@ -33,9 +33,7 @@ pub enum ReceiptLiveOwner {
 }
 
 impl ReportingStore {
-    // formal: core — Pass the enabled bit, principal and Sandbox through the verified allocation
-    // key, then apply the verified live owner before the measured read on the same MongoDB session.
-    // | receipt_authority::allocation_receipt_key | receipt_authority::retained_receipt_owner
+    // formal: blocked — Check the allocation key and the live owner before the measured read in the same session. | MongoDB driver | allocation_receipt_key and retained_receipt_owner decide. This function starts the timer only for enabled receipts and awaits both sources. | store::usage_reports::receipt::tests::disabled_receipt_skips_the_reporting_timer_and_sources
     pub async fn read_usage_receipt<T>(
         &self,
         scope: &Scope,

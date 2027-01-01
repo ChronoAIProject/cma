@@ -5,7 +5,7 @@ verus! {
     pub fn check_fields() {
         let empty = checkpoint_field_collision(false, false);
         let started = checkpoint_field_collision(false, true);
-        assert(!empty && started); // checks checkpoint_fields_rule as checkpoint-capture-fields with checkpoint_capture_client::check_fields in checkpoint_capture::historical_capture_requires_exact_authority
+        assert(!empty && started); // checks checkpoint_field_collision_rule as checkpoint-capture-fields with checkpoint_capture_client::check_fields in checkpoint_capture::historical_capture_requires_exact_authority
         let known = historical_checkpoint_key("writer_resume_generation");
         let unknown = historical_checkpoint_key("capture_id");
         assert(known && !unknown); // checks checkpoint_key_rule as checkpoint-capture-key with checkpoint_capture_client::check_fields in checkpoint_capture::historical_capture_requires_exact_authority

@@ -18,23 +18,6 @@ use layer2_core::{
 use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-impl AgentManager {
-    /// Let one intent of a current owner run out as if it began 61 seconds ago.
-    pub(in crate::agent_manager) fn elapse_retirement(
-        &self,
-        authority: &Authority,
-        intent: RetirementIntent,
-    ) {
-        let earlier: fn() -> tokio::time::Instant =
-            || tokio::time::Instant::now() - std::time::Duration::from_secs(61);
-        let mut times = self.containment_times.lock().unwrap();
-        // An earlier sweep may have started this timer already.
-        times.eligible(authority, intent, false, earlier);
-        assert!(!times.eligible(authority, intent, true, earlier));
-        assert!(times.eligible(authority, intent, true, tokio::time::Instant::now));
-    }
-}
-
 struct ToggleReceiver {
     id: String,
     acknowledge: AtomicBool,
@@ -447,8 +430,6 @@ async fn retire_inactive_skips_retiring_authorities() {
     let old = manager.coordinator.acquire(&id).await.unwrap().unwrap();
     let receiver = ToggleReceiver::new("retiring-rx", false);
     ToggleReceiver::install(&old, &receiver);
-    // The timer runs out while the owner is current. Its refused handoff keeps it.
-    manager.elapse_retirement(&old, RetirementIntent::Inactive);
     assert!(matches!(
         manager
             .coordinator
@@ -458,6 +439,11 @@ async fn retire_inactive_skips_retiring_authorities() {
     ));
     assert_eq!(receiver.calls.load(Ordering::SeqCst), 1);
 
+    manager
+        .containment_times
+        .lock()
+        .unwrap()
+        .seed_elapsed(&old.token, RetirementIntent::Inactive);
     manager.retire_inactive().await.unwrap();
     assert_eq!(receiver.calls.load(Ordering::SeqCst), 1);
     assert_eq!(manager.contained.pending(), 0);
@@ -480,7 +466,11 @@ async fn placement_change_does_not_revoke_a_live_turn_after_the_grace_period() {
     let authority = manager.coordinator.acquire(&id).await.unwrap().unwrap();
     let receiver = ToggleReceiver::new("working-receiver", true);
     ToggleReceiver::install(&authority, &receiver);
-    manager.elapse_retirement(&authority, RetirementIntent::Cooperative);
+    manager
+        .containment_times
+        .lock()
+        .unwrap()
+        .seed_elapsed(&authority.token, RetirementIntent::Cooperative);
 
     manager
         .maintain_receivers(vec![authority.clone()])

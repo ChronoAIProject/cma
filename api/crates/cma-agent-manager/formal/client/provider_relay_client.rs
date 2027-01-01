@@ -1,4 +1,8 @@
-use cma_agent_manager::{relay_binding_id_valid, relay_bindings_valid, relay_endpoints_valid};
+use cma_agent_manager::{
+    gateway_origin_end_rule, process_https_endpoint_rule, relay_binding_id_valid,
+    relay_bindings_rule, relay_bindings_valid, relay_endpoint_rule, relay_endpoints_valid,
+    relay_target_valid, EndpointParts,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -79,5 +83,17 @@ pub fn check_endpoint(source: &str, canonical: &str, upstream: &str, origin: &[u
             97, 116, 101, 119, 97, 121, 47, 109, 99, 112]);
     }
     assert(exact && !self_relay);
+}
+
+pub fn check_relay_target(
+    parts: &EndpointParts<'_>, source: &str, canonical: &str, upstream: &str,
+    origin: &[u8], bindings: &[String],
+) {
+    let accepted = relay_target_valid(parts, source, canonical, upstream, origin, bindings);
+    let ghost route_matches = exists|end: usize| #[trigger] gateway_origin_end_rule(origin@, end)
+        && relay_endpoint_rule(source, canonical, upstream, origin@.take(end as int), true);
+    let ghost expected =
+        process_https_endpoint_rule(parts, true) && route_matches && relay_bindings_rule(bindings@, true);
+    assert(accepted == expected); // checks relay_target_rule as relay_target_rule with provider_relay_client::check_relay_target in process_config_boundary::gateway_and_relay_keep_exact_route_policies
 }
 }

@@ -1,4 +1,4 @@
-use cma_usage::{applied_booking, budget::TurnReservation, AppliedBooking, DebitSource, StoredDebit};
+use cma_usage::{applied_booking, applied_booking_holds, budget::TurnReservation, AppliedBooking, DebitSource, StoredDebit};
 use vstd::prelude::*;
 
 verus! {
@@ -31,6 +31,41 @@ pub fn check_applied_correction() {
     let wrong = AppliedBooking { correction: 70, ..plan };
     let opposite_sign = wrong.matches_correction();
     assert(!opposite_sign);
+}
+
+pub fn check_applied_booking_holds(reservation: &TurnReservation)
+    requires
+        reservation.settled, reservation.final_usage_known, reservation.final_model_calls == Some(2),
+        reservation.observed == 30, reservation.reserved_units == 100,
+{
+    let debit = StoredDebit { source: DebitSource::Conservative, units: 100, at: 86_400, owner_day: 1 };
+    let all = applied_booking_holds(reservation, 30, 2, debit, -70, |debit: StoredDebit, units: u64| -> (r: bool) ensures r { true });
+    let day = applied_booking_holds(reservation, 30, 2, debit, -70, |debit: StoredDebit, units: u64| -> (r: bool) ensures !r { false });
+    let sign = applied_booking_holds(reservation, 30, 2, debit, 70, |debit: StoredDebit, units: u64| -> (r: bool) ensures r { true });
+    let calls = applied_booking_holds(reservation, 30, 1, debit, -70, |debit: StoredDebit, units: u64| -> (r: bool) ensures r { true });
+    assert(all && !day && !sign && !calls); // checks applied_booking_holds_rule as stored_applied_holds with stored_applied::check_applied_booking_holds in stored_certification::an_applied_correction_needs_its_plan_its_day_and_its_difference
+}
+
+pub fn check_applied_booking_answers(reservation: &TurnReservation)
+    requires !reservation.settled,
+{
+    let debit = StoredDebit { source: DebitSource::Conservative, units: 100, at: 86_400, owner_day: 1 };
+    let vague = |debit: StoredDebit, units: u64| -> (r: bool) ensures r || !r { true };
+    let unread = applied_booking_holds(reservation, 30, 2, debit, -70, vague);
+    assert(!unread);
+}
+
+/// The same correction has one answer.
+proof fn an_applied_booking_has_one_answer<B: FnOnce(StoredDebit, u64) -> bool>(
+    reservation: &TurnReservation, final_units: u64, receipt_calls: u64, debit: StoredDebit, correction: i64, booked: B, one: bool, other: bool,
+)
+    requires
+        cma_usage::applied_booking_answers(reservation, final_units, receipt_calls, debit, correction, booked),
+        cma_usage::applied_booking_holds_rule(reservation, final_units, receipt_calls, debit, correction, booked, one),
+        cma_usage::applied_booking_holds_rule(reservation, final_units, receipt_calls, debit, correction, booked, other),
+    ensures
+        one == other,
+{
 }
 
 }

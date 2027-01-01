@@ -4,8 +4,7 @@ use futures_util::future::BoxFuture;
 use layer2_core::sandbox_metrics::ReceiptQuery;
 
 impl MeasuredLedger {
-    // formal: core — Pass the existing majority collections and caller session to the Usage
-    // receipt lookup. | receipt_query_plan::receipt_window_query | receipt_window::window_decision
+    // formal: blocked — Pass the two majority collections and the caller session to the measured receipt lookup of Usage. | MongoDB driver | Usage proves the window query and the selection of the history. This function opens both collections with majority read concern. | store::measured_capture::ledger::tests::measured_batches_are_immutable_and_corrections_are_idempotent_across_clients
     pub(crate) async fn receipt_at(
         &self,
         owner: &str,

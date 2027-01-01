@@ -24,6 +24,14 @@ pub open spec fn title_source_rule(segmented: bool, source: TitleSource) -> bool
 }
 
 #[verifier::prophetic]
+pub open spec fn title_read_single_answer<'a, A, F: Fn(&'a A, &'a A) -> bool>(
+    stored: &'a A, expected: &'a A, same: F,
+) -> bool {
+    let asked = (stored, expected);
+    same.requires(asked) && (same.ensures(asked, true) != same.ensures(asked, false))
+}
+
+#[verifier::prophetic]
 pub open spec fn title_read_rule<'a, A, F: Fn(&'a A, &'a A) -> bool>(
     expected: &'a A, stored: &'a A, needed_proof: Option<bool>, same: F, read: TitleRead,
 ) -> bool {
@@ -50,6 +58,11 @@ pub open spec fn title_row_rule(
         TitleRow::Keep => placed && exact && opened,
         TitleRow::ForeignLineage => placed && !(exact && opened),
     }
+}
+
+#[verifier::prophetic]
+pub open spec fn title_prefix_single_answer<F: FnOnce() -> bool>(bounded: bool, selected: F) -> bool {
+    bounded ==> (selected.requires(()) && (selected.ensures((), true) != selected.ensures((), false)))
 }
 
 #[verifier::prophetic]

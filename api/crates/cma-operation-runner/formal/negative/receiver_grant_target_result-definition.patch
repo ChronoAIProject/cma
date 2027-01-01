@@ -1,0 +1,5 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -984,1 +984,1 @@
+-    holds <==> receiver_grant_matches_result(sandbox, scope_member, custody, grant, true) && target
++    holds ==> receiver_grant_matches_result(sandbox, scope_member, custody, grant, true) && target

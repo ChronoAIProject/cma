@@ -2,17 +2,21 @@
 use super::*;
 use cma_operation_runner::receiver::custody::renewal as runner;
 
-/// Renew `receiver` through the installed custody that confirmed it.
-// formal: no decision — Forward the exact scope, receiver and previous deadline to the installed custody.
-pub(crate) async fn renew_workspace(
-    custody: &(dyn WorkspaceReceiverCustody + 'static),
-    scope: &WorkScope<'_>,
-    receiver: &RenewableSandboxReceiver,
-    previous: Instant,
-) -> Result<Option<Instant>, SandboxStoreError> {
-    custody
-        .renew_workspace_receiver(scope, receiver, previous)
-        .await
+/// The installed custody renews the receivers it confirmed.
+#[async_trait::async_trait]
+impl runner::ReceiverRenewal<Sandbox> for dyn WorkspaceReceiverCustody + '_ {
+    type Error = SandboxStoreError;
+
+    // formal: no decision — Forward the exact scope, receiver and previous deadline to the installed custody.
+    async fn renew_receiver(
+        &self,
+        scope: &WorkScope<'_>,
+        receiver: &RenewableSandboxReceiver,
+        previous: Instant,
+    ) -> Result<Option<Instant>, SandboxStoreError> {
+        self.renew_workspace_receiver(scope, receiver, previous)
+            .await
+    }
 }
 
 impl DurableSandboxReceiverCustody {
