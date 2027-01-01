@@ -9,6 +9,7 @@ use crate::ingress_budget::diagnostic::text;
 use crate::acp_evidence as rules;
 use serde_json::{json, Value};
 
+// formal: blocked — Recognize only the nested runtime resume capability. | Serde JSON pointer and heterogeneous value | Accept the exact capability as an object or literal true. A missing member or a string spelling of true is insufficient. | hosted::live::acp_handshake::retained::resume_capability_needs_an_explicit_true_or_an_object_at_the_exact_path
 pub(super) fn supports_resume(hello: &Value) -> bool {
     hello
         .pointer("/agentCapabilities/sessionCapabilities/resume")
@@ -16,6 +17,7 @@ pub(super) fn supports_resume(hello: &Value) -> bool {
 }
 
 impl Bridge {
+    // formal: blocked — Restore the retained conversation without choosing a different identity. | RPC and history idle deadline | Give restore the original session, workspace, server order, response converter and missing-method load fallback. | hosted::live::acp::tests::open_completion_tests::retained_resume::resume_only_falls_back_when_the_method_is_absent
     pub(super) async fn restore_session(
         &self,
         session: &str,
@@ -37,6 +39,7 @@ impl Bridge {
 
     // A disconnected first attachment may already have installed the owner
     // tools. Do not close the exact bound session or an operation still opening.
+    // formal: blocked — Distinguish confirmed, missing, busy and unprovable native ownership. | Binding digest, authenticated completion receipt and runtime RPC | Use route_session on the exact ID. Obtain a challenge-bound proof before adoption. Only an empty current set authorizes a new binding. | hosted::live::acp::tests::open_completion_tests::retained_resume::reopened_bridge_never_closes_a_still_opening_session
     pub(super) async fn reopened_session(
         &self,
         protocol: HostedOpenCompletionProtocol,
@@ -104,4 +107,23 @@ impl Bridge {
         }
         rpc_result("session/set_mode", frame).and_then(|result| confirm_mode_ack(&result))
     }
+}
+
+#[test]
+fn resume_capability_needs_an_explicit_true_or_an_object_at_the_exact_path() {
+
+    for (value, expected) in [
+        (json!(true), true),
+        (json!({}), true),
+        (json!({"mode": "native"}), true),
+        (json!(false), false),
+        (json!("true"), false),
+        (json!([true]), false),
+        (json!(1), false),
+        (json!(null), false),
+    ] {
+        let hello = json!({"agentCapabilities":{"sessionCapabilities":{"resume":value}}});
+        assert_eq!(supports_resume(&hello), expected);
+    }
+    assert!(!supports_resume(&json!({"agentCapabilities":{"resume":true}})));
 }
