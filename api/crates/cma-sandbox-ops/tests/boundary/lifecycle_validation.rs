@@ -769,3 +769,48 @@ fn public_preflight_requires_both_original_pin_fields() {
     assert!(!lifecycle_public_pin_matches(pin, TimedOut));
     assert!(!lifecycle_public_pin_matches(pin, Unavailable));
 }
+
+#[test]
+fn public_preflight_retains_exactly_one_owned_allocation_across_pages() {
+    use cma_sandbox_ops::lifecycle_public_repository_rules::{
+        lifecycle_public_owned_allocation, LifecyclePublicOwnedAllocation::*,
+        LifecyclePublicOwnedSandbox,
+    };
+
+    let owned = LifecyclePublicOwnedSandbox {
+        id: "sbx_same",
+        lifecycle_operation: Some("operation"),
+    };
+    let manual = LifecyclePublicOwnedSandbox {
+        id: "sbx_manual",
+        lifecycle_operation: None,
+    };
+    let foreign = LifecyclePublicOwnedSandbox {
+        id: "sbx_foreign",
+        lifecycle_operation: Some("other"),
+    };
+    assert_eq!(
+        lifecycle_public_owned_allocation("operation", None, &[manual, foreign]),
+        Absent
+    );
+    assert_eq!(
+        lifecycle_public_owned_allocation("operation", None, &[manual, foreign, owned]),
+        Found("sbx_same")
+    );
+    assert_eq!(
+        lifecycle_public_owned_allocation("operation", Some("sbx_previous"), &[manual, foreign]),
+        Found("sbx_previous")
+    );
+    assert_eq!(
+        lifecycle_public_owned_allocation("operation", Some("sbx_previous"), &[manual, owned]),
+        Duplicate
+    );
+    assert_eq!(
+        lifecycle_public_owned_allocation("operation", None, &[owned, foreign, owned]),
+        Duplicate
+    );
+    assert_eq!(
+        lifecycle_public_owned_allocation("operation", Some("sbx_previous"), &[]),
+        Found("sbx_previous")
+    );
+}

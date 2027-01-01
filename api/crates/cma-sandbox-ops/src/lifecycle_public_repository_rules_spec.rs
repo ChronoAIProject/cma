@@ -21,4 +21,43 @@ pub open spec fn lifecycle_public_pin_matches_rule(
     }
 }
 
+
+pub open spec fn public_owner_match(operation: &str, row: LifecyclePublicOwnedSandbox<'_>) -> bool {
+    row.lifecycle_operation.is_some() && row.lifecycle_operation.unwrap()@ == operation@
+}
+
+pub open spec fn unique_public_allocation(
+    operation: &str, previous: Option<&str>, page: Seq<LifecyclePublicOwnedSandbox<'_>>,
+    consumed: int, found: Option<&str>,
+) -> bool {
+    match previous {
+        Some(id) => found == Some(id) && forall|j: int| 0 <= j < consumed
+            ==> !public_owner_match(operation, #[trigger] page[j]),
+        None => match found {
+            None => forall|j: int| 0 <= j < consumed ==> !public_owner_match(operation, #[trigger] page[j]),
+            Some(id) => exists|j: int| 0 <= j < consumed && public_owner_match(operation, #[trigger] page[j])
+                && page[j].id == id && forall|k: int| 0 <= k < consumed && k != j
+                    ==> !public_owner_match(operation, #[trigger] page[k]),
+        },
+    }
+}
+
+pub open spec fn lifecycle_public_owned_allocation_rule(
+    operation: &str, previous: Option<&str>, page: &[LifecyclePublicOwnedSandbox<'_>],
+    result: LifecyclePublicOwnedAllocation<'_>,
+) -> bool {
+    match result {
+        LifecyclePublicOwnedAllocation::Absent =>
+            unique_public_allocation(operation, previous, page@, page@.len() as int, None),
+        LifecyclePublicOwnedAllocation::Found(id) =>
+            unique_public_allocation(operation, previous, page@, page@.len() as int, Some(id)),
+        LifecyclePublicOwnedAllocation::Duplicate =>
+            (previous.is_some() && exists|j: int| 0 <= j < page@.len()
+                && public_owner_match(operation, #[trigger] page@[j]))
+            || (exists|j: int, k: int| 0 <= j < k < page@.len()
+                && public_owner_match(operation, #[trigger] page@[j])
+                && public_owner_match(operation, #[trigger] page@[k])),
+    }
+}
+
 }

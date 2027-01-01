@@ -1,0 +1,7 @@
+--- a/src/lifecycle_public_repository_rules_spec.rs
++++ b/src/lifecycle_public_repository_rules_spec.rs
+@@ -52,3 +52,3 @@
+         LifecyclePublicOwnedAllocation::Found(id) =>
+-            unique_public_allocation(operation, previous, page@, page@.len() as int, Some(id)),
++            previous.is_none() || unique_public_allocation(operation, previous, page@, page@.len() as int, Some(id)),
+         LifecyclePublicOwnedAllocation::Duplicate =>

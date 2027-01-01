@@ -53,3 +53,68 @@ pub fn lifecycle_public_pin_matches(
         LifecyclePublicResolution::TimedOut | LifecyclePublicResolution::Unavailable => false,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LifecyclePublicOwnedSandbox<'a> {
+    pub id: &'a str,
+    pub lifecycle_operation: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LifecyclePublicOwnedAllocation<'a> {
+    Absent,
+    Found(&'a str),
+    Duplicate,
+}
+
+// Rule — Keep the exact single Sandbox of this lifecycle operation from all visited rows. A second match always conflicts.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_public_owned_allocation_rule(operation, previous, page, result)))]
+pub fn lifecycle_public_owned_allocation<'a>(
+    operation: &str,
+    previous: Option<&'a str>,
+    page: &[LifecyclePublicOwnedSandbox<'a>],
+) -> LifecyclePublicOwnedAllocation<'a> {
+    let mut found = previous;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        i <= page.len(),
+        unique_public_allocation(operation, previous, page@, i as int, found),
+        decreases page.len() - i,
+    ))]
+    while i < page.len() {
+        let row = page[i];
+        let matches = match row.lifecycle_operation {
+            Some(admitted) => admitted == operation,
+            None => false,
+        };
+        if matches {
+            if found.is_some() {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    let current = i as int;
+                    assert(public_owner_match(operation, page@[current]));
+                    if previous.is_none() {
+                        let earlier = choose|j: int| 0 <= j < current
+                            && public_owner_match(operation, #[trigger] page@[j]);
+                        assert(0 <= earlier < current < page@.len());
+                        assert(public_owner_match(operation, page@[earlier]));
+                        assert(public_owner_match(operation, page@[current]));
+                    }
+                }
+                return LifecyclePublicOwnedAllocation::Duplicate;
+            }
+            found = Some(row.id);
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(public_owner_match(operation, page@[i as int]) == matches);
+        }
+        i += 1;
+    }
+    match found {
+        Some(id) => LifecyclePublicOwnedAllocation::Found(id),
+        None => LifecyclePublicOwnedAllocation::Absent,
+    }
+}

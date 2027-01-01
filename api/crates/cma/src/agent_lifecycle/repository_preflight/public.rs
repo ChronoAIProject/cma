@@ -2,8 +2,9 @@
 
 use super::*;
 use cma_sandbox_ops::lifecycle_public_repository_rules::{
-    lifecycle_public_image_allocation, lifecycle_public_pin_matches, LifecyclePublicPin,
-    LifecyclePublicResolution,
+    lifecycle_public_image_allocation, lifecycle_public_owned_allocation,
+    lifecycle_public_pin_matches, LifecyclePublicOwnedAllocation, LifecyclePublicOwnedSandbox,
+    LifecyclePublicPin, LifecyclePublicResolution,
 };
 use cma_sandbox_ops::lifecycle_readiness_rules::lifecycle_public_initial;
 use layer2_core::profiles::authoring::{RepositoryRequest, RepositoryResolution};
@@ -168,33 +169,34 @@ impl InlineAgentLifecycle {
         )
     }
 
+    // formal: blocked — Read the original owner pages in cursor order and carry the proved unique selection. | Sandbox Store pages | cma_sandbox_ops::lifecycle_public_repository_rules::lifecycle_public_owned_allocation | lifecycle_validation::public_preflight_retains_exactly_one_owned_allocation_across_pages
     async fn public_repository_allocation(
         &self,
         caller: &Caller,
         operation_id: &str,
     ) -> Result<Option<SandboxId>, AgentLifecycleProvisioningError> {
-        let origin = layer2_core::sandbox::SandboxOrigin::Lifecycle {
-            operation_id: operation_id.into(),
-        };
+        use layer2_core::sandbox::SandboxOrigin;
+
         let mut page = layer2_core::sandbox::store::PageRequest::default();
-        let mut found = None;
+        let mut found: Option<SandboxId> = None;
         loop {
-            let result = self
-                .sandbox
-                .list_own(caller, &page)
-                .await
-                .map_err(sandbox_error)?;
-            for sandbox in result
-                .items
-                .into_iter()
-                .filter(|sandbox| sandbox.origin == origin)
-            {
-                if found.replace(sandbox.id).is_some() {
+            let result = self.sandbox.list_own(caller, &page).await.map_err(sandbox_error)?;
+            let rows: Vec<_> = result.items.iter().map(|sandbox| LifecyclePublicOwnedSandbox {
+                id: sandbox.id.as_str(),
+                lifecycle_operation: match &sandbox.origin {
+                    SandboxOrigin::Lifecycle { operation_id } => Some(operation_id.as_str()),
+                    SandboxOrigin::Manual | SandboxOrigin::Trigger { .. } => None,
+                },
+            }).collect();
+            found = match lifecycle_public_owned_allocation(operation_id, found.as_ref().map(SandboxId::as_str), &rows) {
+                LifecyclePublicOwnedAllocation::Absent => None,
+                LifecyclePublicOwnedAllocation::Found(id) => Some(SandboxId(id.to_owned())),
+                LifecyclePublicOwnedAllocation::Duplicate => {
                     return Err(AgentLifecycleProvisioningError::Conflict(
                         "the operation has multiple Sandbox allocations".into(),
                     ));
                 }
-            }
+            };
             match result.next {
                 Some(cursor) => page.cursor = Some(cursor),
                 None => return Ok(found),

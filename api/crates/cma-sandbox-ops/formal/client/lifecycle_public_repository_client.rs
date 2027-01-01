@@ -41,4 +41,25 @@ pub fn check_lifecycle_public_pin_matches_rule() {
     assert(exact && !changed_url && !changed_commit && !timed_out && !unavailable); // checks lifecycle_public_pin_matches_rule with lifecycle_public_repository_client::check_lifecycle_public_pin_matches_rule in lifecycle_validation::public_preflight_requires_both_original_pin_fields
 }
 
+
+pub fn check_lifecycle_public_owned_allocation_rule(operation: &str, another: &str)
+    requires operation@ != another@,
+{
+    use cma_sandbox_ops::lifecycle_public_repository_rules::{
+        lifecycle_public_owned_allocation, LifecyclePublicOwnedSandbox,
+        LifecyclePublicOwnedAllocation::*,
+    };
+    let unrelated = [
+        LifecyclePublicOwnedSandbox { id: "foreign", lifecycle_operation: Some(another) },
+        LifecyclePublicOwnedSandbox { id: "manual", lifecycle_operation: None },
+    ];
+    let exact = LifecyclePublicOwnedSandbox { id: "retained", lifecycle_operation: Some(operation) };
+    let none = lifecycle_public_owned_allocation(operation, None, &unrelated);
+    let single = lifecycle_public_owned_allocation(operation, None, &[unrelated[0], exact]);
+    let keep = lifecycle_public_owned_allocation(operation, Some("previous"), &unrelated);
+    let across_pages = lifecycle_public_owned_allocation(operation, Some("previous"), &[exact]);
+    let twice = lifecycle_public_owned_allocation(operation, None, &[exact, exact]);
+    assert(none is Absent && single == Found("retained") && keep == Found("previous") && across_pages is Duplicate && twice is Duplicate); // checks lifecycle_public_owned_allocation_rule with lifecycle_public_repository_client::check_lifecycle_public_owned_allocation_rule in lifecycle_validation::public_preflight_retains_exactly_one_owned_allocation_across_pages
+}
+
 }

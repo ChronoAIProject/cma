@@ -1,0 +1,7 @@
+--- a/src/lifecycle_public_repository_rules.rs
++++ b/src/lifecycle_public_repository_rules.rs
+@@ -116,3 +116,3 @@
+     match found {
+-        Some(id) => LifecyclePublicOwnedAllocation::Found(id),
++        Some(_) => LifecyclePublicOwnedAllocation::Absent,
+         None => LifecyclePublicOwnedAllocation::Absent,
