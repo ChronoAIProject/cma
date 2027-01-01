@@ -86,7 +86,7 @@ impl RevocationWorker {
     }
 }
 
-// formal: no decision — Project the original pending or effective state without opening the receipt.
+// formal: blocked — Keep the original pending or effective state. | Layer 2 RevocationPhaseV1 | The foreign phase selects the original variant. | resource_revocation::identity::tests::raw_phase_keeps_pending_and_effective_distinct
 fn phase(phase: &RevocationPhaseV1) -> RevocationPhase {
     match phase {
         RevocationPhaseV1::Pending => RevocationPhase::Pending,

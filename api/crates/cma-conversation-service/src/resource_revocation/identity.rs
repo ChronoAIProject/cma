@@ -6,7 +6,7 @@ use layer2_core::resource_access::{
     ResourceActor, ResourceOwner, ResourceSelector, ShareChange, ShareMode,
 };
 
-// formal: no decision — Project every finalized identity field from the validated operation. The wire validator already rejects other change variants.
+// formal: blocked — Preserve the complete frozen revocation identity. | Layer 2 RevocationOperationV1 | Project the original validated operation and refuse an unsupported change. | resource_revocation::identity::tests::raw_frozen_operation_keeps_the_identity_and_change_scope
 pub(super) fn frozen_identity(
     operation: &RevocationOperationV1,
 ) -> ExecutionResult<RetainedIdentity<'_, 18, 12>> {
@@ -71,7 +71,7 @@ pub(super) fn frozen_identity(
     })
 }
 
-// formal: no decision — Project the complete actor variant and all of its attribution fields.
+// formal: blocked — Preserve exact attribution and its variant. | ResourceActor | Map the original actor and delegation before comparing identities. | resource_revocation::identity::tests::raw_actor_attribution_keeps_every_variant_and_field
 fn actor_identity(actor: &ResourceActor) -> (u64, [&str; 5]) {
     match actor {
         ResourceActor::Human { subject } => (0, [subject.as_str(), "", "", "", ""]),
@@ -96,7 +96,7 @@ fn actor_identity(actor: &ResourceActor) -> (u64, [&str; 5]) {
     }
 }
 
-// formal: no decision — Project the complete retained receipt, including the original member and receiver boot.
+// formal: blocked — Keep the retained receipt, member variant and exact receiver binding. | Wire BarrierReceiptV1 | Project the original Wire member and stop evidence before the checked comparison. | resource_revocation::identity::tests::raw_barrier_keeps_execution_release_and_receiver_binding
 pub(super) fn barrier_identity(receipt: &BarrierReceiptV1) -> RetainedIdentity<'_, 12, 11> {
     let request = &receipt.request;
     let key = &request.revocation;
@@ -158,3 +158,7 @@ pub(super) fn barrier_identity(receipt: &BarrierReceiptV1) -> RetainedIdentity<'
         ],
     }
 }
+
+#[cfg(test)]
+#[path = "identity_tests.rs"]
+mod tests;
