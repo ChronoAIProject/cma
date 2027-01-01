@@ -26,6 +26,7 @@ serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
@@ -1950,6 +1951,15 @@ items = [
     "outbox_debt_claim::page_is_read",
     "outbox_debt_claim::read_inventory",
     "outbox_records",
+    "outbox_records::credential_expiry",
+    "outbox_records::credential_expiry::ExpiryReceipt",
+    "outbox_records::credential_expiry::ExpiryReceipt::key",
+    "outbox_records::credential_expiry::ExpiryReceipt::issuance",
+    "outbox_records::credential_expiry::ExpiryReceipt::expiry_upper_bound_ms",
+    "outbox_records::credential_expiry::ExpiryReceipt::observed_at_ms",
+    "outbox_records::credential_expiry::RECEIPT",
+    "outbox_records::credential_expiry::EVIDENCE_PREFIX",
+    "outbox_records::credential_expiry::covered_key",
     "outbox_records::DebtPayload",
     "outbox_records::DebtPayload::Channels",
     "outbox_records::DebtPayload::Channels::0",

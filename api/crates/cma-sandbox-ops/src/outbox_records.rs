@@ -16,6 +16,7 @@ use crate::outbox_shared_values::{
 
 pub mod admission;
 pub mod candidate;
+pub mod credential_expiry;
 pub mod credential_seal;
 pub mod debt_transaction;
 mod debt_handover;

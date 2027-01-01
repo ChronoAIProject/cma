@@ -6,6 +6,7 @@ use cma_core_store::outbox_debt_storage::WriterError;
 use cma_core_store::outbox_debt_transaction::DebtSession;
 use cma_types::{CompensationDebtKind, SubjectId};
 
+use super::credential_expiry;
 use super::fields::{decode, integer, optional_document, status, string};
 use super::home_state::{
     valid_home_group_finality, validate_reservation_finality, HomeReleaseFinality,
@@ -43,7 +44,7 @@ fn read_payload(row: &Document) -> Result<&Document, WriterError> {
 }
 
 // formal: blocked — Decode the stored settlement and compare its finality with its evidence through outbox_debt_settlement_rules::external_settlement. | BSON boundary | The stored document is outside the proof. | outbox_settlement_proof::a_debt_is_settled_only_with_its_own_proof
-fn external_settlement_is_valid(row: &Document) -> Result<bool, WriterError> {
+fn external_settlement_is_valid(row: &Document, checks: RowChecks) -> Result<bool, WriterError> {
     if !debt_is_settled(status(row)?) {
         return Ok(false);
     }
@@ -52,6 +53,11 @@ fn external_settlement_is_valid(row: &Document) -> Result<bool, WriterError> {
     };
     integer(settlement, "at_ms")?;
     let evidence_id = string(settlement, "evidence_id")?;
+    if evidence_id.starts_with(credential_expiry::EVIDENCE_PREFIX)
+        || settlement.contains_key(credential_expiry::RECEIPT)
+    {
+        return credential_expiry::valid_receipt(row, settlement, checks);
+    }
     let payload = decode_payload(row, kind(row)?, native_origin(row)?.as_ref());
     match payload {
         Ok(DebtPayload::HomeReservation(reservation)) => {
@@ -203,7 +209,7 @@ pub async fn reference_settled(
             retirement: link,
             successor_key,
         }) => transferred_settlement(debts, row, retirement, &link, &successor_key, checks).await,
-        Some(GuardResolution::RollbackActivated) | None => external_settlement_is_valid(row),
+        Some(GuardResolution::RollbackActivated) | None => external_settlement_is_valid(row, checks),
     }
 }
 
@@ -236,7 +242,7 @@ async fn transferred_settlement(
     {
         return Ok(false);
     }
-    external_settlement_is_valid(&successor)
+    external_settlement_is_valid(&successor, checks)
 }
 
 // formal: blocked — Compare the sealed groups and look up each reference in order on the same session. outbox_debt_evidence_rules::retirement_settlement reduces all answers. | MongoDB driver | The driver call and its session are outside the proof. | outbox_settlement_proof::a_retirement_counts_every_sealed_reference

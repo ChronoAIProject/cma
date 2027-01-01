@@ -378,7 +378,6 @@ pub(crate) trait DebtWriter {
 
 mod authority;
 mod claim_metadata;
-mod credential_expiry;
 mod dispatched_home;
 mod fields;
 mod home_state;

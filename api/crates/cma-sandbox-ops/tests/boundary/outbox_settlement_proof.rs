@@ -481,3 +481,43 @@ async fn a_mint_is_payable_only_in_its_own_debt() {
     let refused = reference_payable_mint(&mut debts, &row, &retire, &key, CHECKS).await;
     assert_eq!(detail(refused), "payable mint target");
 }
+
+#[tokio::test]
+async fn expiry_requires_the_exact_sealed_key_and_elapsed_window() {
+    let owner = retire();
+    let key = CredentialTarget::Key {
+        provider_identity: "a".repeat(64),
+        provider_key_id: "provider-key".into(),
+    };
+    let mut row = debt(&owner, CredentialRevoke, credentials(&[key.clone()]), "settled");
+    let target = bson::serialize_to_document(&key).unwrap();
+    let issuance = doc! {
+        "mint_op_id": "mint_one", "request_digest": "d".repeat(64), "generation": 2_i64,
+    };
+    row.insert("credential_issuance_authority", doc! {
+        "owner_id": owner.owner_id.as_str(), "sandbox_id": owner.sandbox_id.as_str(),
+        "targets": [{"target": &target, "issuance": &issuance}],
+    });
+    let receipt = doc! {
+        "key": &target, "issuance": &issuance, "expiry_upper_bound_ms": 1_i64,
+        "observed_at_ms": 1_i64,
+    };
+    let evidence = "credential-expiry:00000000-0000-4000-8000-000000000001";
+    let proof = doc! {"evidence_id": evidence, "at_ms": 3_900_001_i64, "credential_expiry": &receipt};
+    row.insert("settlement", proof.clone());
+    assert!(settled(&[row.clone()], None).await.0);
+
+    let mut early = proof.clone();
+    early.insert("at_ms", 3_900_000_i64);
+    let mut wrong = proof.clone();
+    wrong.get_document_mut("credential_expiry").unwrap()
+        .get_document_mut("key").unwrap().insert("provider_key_id", "different");
+    let mut missing = proof.clone();
+    missing.remove("credential_expiry");
+    let mut mislabelled = proof.clone();
+    mislabelled.insert("evidence_id", "ordinary");
+    for invalid in [early, wrong, missing, mislabelled] {
+        row.insert("settlement", invalid);
+        assert!(!settled(&[row.clone()], None).await.0);
+    }
+}
