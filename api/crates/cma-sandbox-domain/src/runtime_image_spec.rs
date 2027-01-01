@@ -1,3 +1,5 @@
+use crate::sandbox_operation::sandbox_operation_owns_work;
+
 verus! {
 
 pub open spec fn managed_image_lane_rule(
