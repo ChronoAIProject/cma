@@ -57,7 +57,7 @@ struct OwnerRef {
 }
 
 impl NyxIdStandingClient {
-    // formal: blocked — Reqwest constructs the no-redirect producer client.
+    // formal: blocked — Construct the standing client at the supplied endpoint. | URL parser and Reqwest client builder | Require a parseable issuer and use the bounded no-redirect transport for the configured service. | nyxid_standing_bodies_drive_admission_pause_and_notice_by_exact_episode
     pub fn new(base: &Url, issuer: String, service: String) -> Result<Self, NyxIdStandingError> {
         Url::parse(&issuer).map_err(|_| NyxIdStandingError::Invalid)?;
         let client = cma_kit_http::outgoing::no_redirect_client()
@@ -74,7 +74,7 @@ impl NyxIdStandingClient {
         })
     }
 
-    // formal: blocked — Reqwest and Serde read a bounded response and pass its plain identity and tags to bind_standing_response.
+    // formal: blocked — Read the standing response for the exact payer. | Reqwest and Serde | Send one bounded authenticated request and pass the decoded identity and tags to bind_standing_response. | nyxid_standing_bodies_drive_admission_pause_and_notice_by_exact_episode
     pub async fn read(
         &self,
         bearer: &str,

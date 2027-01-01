@@ -173,7 +173,7 @@ impl CreditStandingStore {
             .build()
     }
 
-    // formal: blocked — MongoDB majority read provides the typed payer row.
+    // formal: blocked — Read the standing under the exact issuer, service and payer key. | MongoDB majority read and BSON decoder | Validate the retained record and use the default if the row is absent. | durable_hint_and_newer_answer_fence_a_credit_stop_on_an_independent_client
     pub async fn read(&self, payer: &str) -> Result<CreditStanding, CreditStandingStoreError> {
         let key = self.key(payer);
         self.rows
@@ -183,7 +183,7 @@ impl CreditStandingStore {
             .map_or_else(|| Ok(CreditStanding::default()), |row| row.read(&key))
     }
 
-    // formal: blocked — MongoDB ClientSession reads the typed payer row in the caller's transaction.
+    // formal: blocked — Read standing under the exact key in the caller's transaction. | MongoDB session and BSON decoder | Validate the snapshot row and use the default if the row is absent. | durable_hint_and_newer_answer_fence_a_credit_stop_on_an_independent_client
     pub async fn read_in_session(
         &self,
         session: &mut ClientSession,
@@ -198,7 +198,7 @@ impl CreditStandingStore {
             .map_or_else(|| Ok(CreditStanding::default()), |row| row.read(&key))
     }
 
-    // formal: blocked — MongoDB ClientSession reads the latest retained row. may_start and must_pause distinguish Unknown.
+    // formal: blocked — Return the snapshot standing as Unknown when fresh evidence is absent. | MongoDB session read | Keep the exact retained evidence without presenting it as refreshed to must_pause. | durable_hint_and_newer_answer_fence_a_credit_stop_on_an_independent_client
     pub async fn unknown_in_session(
         &self,
         session: &mut ClientSession,
@@ -209,7 +209,7 @@ impl CreditStandingStore {
             .map(StandingRead::Unknown)
     }
 
-    // formal: blocked — MongoDB conditional replacement applies observe_hint and retries a lost race.
+    // formal: blocked — Record the payer's latest hint through the standalone guarded writer. | MongoDB snapshot and conditional replacement | Use observe_hint on the current row and retry a lost replacement outside a borrowed session. | durable_hint_and_newer_answer_fence_a_credit_stop_on_an_independent_client
     pub async fn record_hint(
         &self,
         payer: &str,
@@ -218,7 +218,7 @@ impl CreditStandingStore {
         self.record_hint_with(payer, revision, None).await
     }
 
-    // formal: blocked — MongoDB ClientSession applies observe_hint after the caller's subject guard.
+    // formal: blocked — Record a hint without leaving the caller's transaction. | MongoDB session read and write | Use observe_hint on the retained row and leave commit or abort to the caller. | durable_hint_and_newer_answer_fence_a_credit_stop_on_an_independent_client
     pub async fn record_hint_in_session(
         &self,
         session: &mut ClientSession,
@@ -228,7 +228,7 @@ impl CreditStandingStore {
         self.record_hint_with(payer, revision, Some(session)).await
     }
 
-    // formal: blocked — MongoDB snapshot and conditional write apply observe_hint in the caller's session.
+    // formal: blocked — Apply the hint to the retained payer row. | MongoDB snapshot and guarded replacement | Return an unchanged observe_hint result without a write and retry only when the writer owns the read context. | durable_hint_and_newer_answer_fence_a_credit_stop_on_an_independent_client
     async fn record_hint_with(
         &self,
         payer: &str,
@@ -253,7 +253,7 @@ impl CreditStandingStore {
         Err(CreditStandingStoreError::Conflict)
     }
 
-    // formal: blocked — MongoDB conditional replacement applies observe_answer to the latest retained row.
+    // formal: blocked — Record an answer through the standalone guarded writer. | MongoDB snapshot and conditional replacement | Use observe_answer on the retained payer row and return the outcome without staging a notice. | durable_hint_and_newer_answer_fence_a_credit_stop_on_an_independent_client
     pub async fn record_answer(
         &self,
         payer: &str,
@@ -265,7 +265,7 @@ impl CreditStandingStore {
             .map(|(answer, _)| answer)
     }
 
-    // formal: blocked — MongoDB ClientSession applies observe_answer after the caller's subject guard.
+    // formal: blocked — Record an answer in the caller's transaction. | MongoDB session read and write | Use observe_answer on the snapshot row and return the outcome without staging a notice. | durable_hint_and_newer_answer_fence_a_credit_stop_on_an_independent_client
     pub async fn record_answer_in_session(
         &self,
         session: &mut ClientSession,
@@ -292,7 +292,7 @@ impl CreditStandingStore {
             .await
     }
 
-    // formal: blocked — MongoDB snapshot and conditional write apply observe_answer in the caller's session.
+    // formal: blocked — Save the standing outcome and optional episode together. | MongoDB snapshot and guarded replacement | Use observe_answer on the retained row, preserve rejected outcomes and stage a notice only on the requested session path. | exhaustion_notice_latch_is_atomic_and_global_to_payer
     async fn record_answer_with(
         &self,
         payer: &str,
@@ -389,7 +389,7 @@ impl CreditStandingStore {
             .ok_or(CreditStandingStoreError::Conflict)
     }
 
-    // formal: blocked — MongoDB ClientSession applies the must_pause authority against the same payer row.
+    // formal: blocked — Fence Credit Stop on the exact still-current restriction episode. | MongoDB guarded session update | Apply pause_episode and require one matching row with the original revision, episode and validity times. | durable_hint_and_newer_answer_fence_a_credit_stop_on_an_independent_client
     pub async fn fence_credit_stop_in_session(
         &self,
         session: &mut ClientSession,
@@ -428,7 +428,7 @@ impl CreditStandingStore {
         Ok(result.matched_count == 1)
     }
 
-    // formal: blocked — MongoDB enumerates bounded payer rows, each passed to low_checkpoint.
+    // formal: blocked — Read one bounded page of candidate low-standing rows. | MongoDB cursor and BSON decoder | Apply low_checkpoint to each actual row and advance from the last row consumed. | durable_hint_and_newer_answer_fence_a_credit_stop_on_an_independent_client
     pub async fn low_owner_page(
         &self,
         after: &str,
@@ -469,7 +469,7 @@ impl CreditStandingStore {
         })
     }
 
-    // formal: blocked — MongoDB enumerates candidate pending rows and refresh_pending checks the retained evidence.
+    // formal: blocked — Read one bounded page of candidate pending payer rows. | MongoDB cursor and BSON decoder | Apply refresh_pending to each actual row and advance from the last row consumed. | durable_hint_and_newer_answer_fence_a_credit_stop_on_an_independent_client
     pub async fn pending_owner_page(
         &self,
         after: &str,
@@ -504,7 +504,7 @@ impl CreditStandingStore {
         doc! { "issuer": &self.issuer, "service": &self.service, "payer": payer }
     }
 
-    // formal: blocked — MongoDB reads the payer's current typed row for observe_hint or observe_answer.
+    // formal: blocked — Load the current typed row for the exact payer key. | MongoDB read and BSON decoder | Use the supplied session when present and return default standing for a missing row. | durable_hint_and_newer_answer_fence_a_credit_stop_on_an_independent_client
     async fn current(
         &self,
         key: &Document,
@@ -524,7 +524,7 @@ impl CreditStandingStore {
         Ok((row, current))
     }
 
-    // formal: blocked — MongoDB guarded replacement applies the result of observe_hint or observe_answer.
+    // formal: blocked — Save standing under the original version and stop-write guard. | MongoDB conditional write and BSON codec | Retain the stop counter and previous notice episode unless the caller staged a new episode. | durable_hint_and_newer_answer_fence_a_credit_stop_on_an_independent_client
     async fn replace(
         &self,
         key: &Document,
