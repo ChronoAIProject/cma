@@ -47,6 +47,120 @@ impl RefreshProtectionFold {
         &&& vstd::std_specs::hash::hash_set_inv(&self.organizations)
     }
 }
+
+proof fn refresh_root_names_join(before: Seq<&String>, after: Seq<&String>)
+    ensures refresh_root_names(before + after)
+        =~= refresh_root_names(before).union(refresh_root_names(after)),
+{
+    let left = before.map_values(|id: &String| id@);
+    let right = after.map_values(|id: &String| id@);
+    let both = (before + after).map_values(|id: &String| id@);
+    assert(both =~= left + right);
+    left.to_set_ensures();
+    right.to_set_ensures();
+    both.to_set_ensures();
+    assert forall |id: Seq<char>| #[trigger] both.to_set().contains(id)
+        <==> left.to_set().contains(id) || right.to_set().contains(id) by {
+        if both.contains(id) {
+            let i = choose |i: int| 0 <= i < both.len() && both[i] == id;
+            if i < left.len() {
+                assert(left[i] == id);
+                assert(left.contains(id));
+            } else {
+                assert(right[i - left.len()] == id);
+                assert(right.contains(id));
+            }
+        }
+        if left.contains(id) {
+            let i = choose |i: int| 0 <= i < left.len() && left[i] == id;
+            assert(both[i] == id);
+            assert(both.contains(id));
+        }
+        if right.contains(id) {
+            let i = choose |i: int| 0 <= i < right.len() && right[i] == id;
+            assert(both[left.len() + i] == id);
+            assert(both.contains(id));
+        }
+    }
+}
+}
+
+/// Include the inventoried, cached and newly observed Sandbox roots in the query.
+#[cfg_attr(verus_keep_ghost, verus_spec(roots =>
+    requires refresh_protection_valid(*fold),
+    ensures erasure_refresh_revalidation_rule(inventory@, cached@, *fold, roots@),
+))]
+pub fn refresh_revalidation_roots<'a>(
+    inventory: &[&'a String],
+    cached: &[&'a String],
+    fold: &'a RefreshProtectionFold,
+) -> Vec<&'a String> {
+    let mut roots = Vec::new();
+    let mut phase: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant phase <= 2,
+            roots@ == if phase == 0 { Seq::empty() } else if phase == 1 { inventory@ } else { inventory@ + cached@ },
+        decreases 2 - phase,
+    ))]
+    while phase < 2 {
+        let observed = if phase == 0 { inventory } else { cached };
+        #[cfg(verus_keep_ghost)]
+        proof_decl! { let ghost previous = roots@; }
+        let mut index = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant index <= observed.len(), phase < 2,
+                observed == if phase == 0 { inventory } else { cached },
+                previous == if phase == 0 { Seq::empty() } else { inventory@ },
+                roots@ == previous + observed@.take(index as int),
+            decreases observed.len() - index,
+        ))]
+        while index < observed.len() {
+            roots.push(observed[index]);
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(observed@.take(index + 1).drop_last() =~= observed@.take(index as int));
+            }
+            index += 1;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(observed@.take(observed.len() as int) =~= observed@);
+        }
+        phase += 1;
+    }
+
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        reveal(RefreshProtectionFold::sets_valid);
+        broadcast use vstd::std_specs::hash::group_hash_axioms;
+        assert(vstd::std_specs::hash::obeys_key_model::<String>());
+    }
+    let iter = fold.roots.iter();
+    #[cfg(verus_keep_ghost)]
+    proof_decl! {
+        let ghost fresh = vstd::std_specs::iter::IteratorSpec::remaining(&iter);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(cursor =>
+        invariant roots@ + vstd::std_specs::iter::IteratorSpec::remaining(&cursor.iter)
+            == inventory@ + cached@ + fresh,
+        ensures roots@ == inventory@ + cached@ + fresh,
+        decreases vstd::std_specs::iter::IteratorSpec::remaining(&cursor.iter).len()
+    ))]
+    for id in iter {
+        roots.push(id);
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        reveal(RefreshProtectionFold::protected_roots);
+        let names = |id: String| id@;
+        assert(fresh.unref().to_set() == fold.roots@);
+        assert(fresh.map_values(|id: &String| id@) =~= fresh.unref().map_values(names));
+        fresh.unref().lemma_to_set_map_commutes(names);
+        assert(refresh_root_names(fresh) =~= fold.protected_roots());
+        refresh_root_names_join(inventory@, cached@);
+        refresh_root_names_join(inventory@ + cached@, fresh);
+    }
+    roots
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(fold =>

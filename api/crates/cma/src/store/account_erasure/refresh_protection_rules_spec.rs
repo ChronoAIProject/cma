@@ -51,4 +51,16 @@ pub open spec fn erasure_refresh_protection_fold_rule(
     &&& after.organization_roots() == if organization { before.organization_roots().insert(id) } else { before.organization_roots() }
 }
 
+pub open spec fn refresh_root_names(ids: Seq<&String>) -> Set<Seq<char>> {
+    ids.map_values(|id: &String| id@).to_set()
+}
+
+pub open spec fn erasure_refresh_revalidation_rule(
+    inventory: Seq<&String>, cached: Seq<&String>, fold: RefreshProtectionFold, roots: Seq<&String>,
+) -> bool {
+    refresh_root_names(roots) =~= refresh_root_names(inventory)
+        .union(refresh_root_names(cached))
+        .union(fold.protected_roots())
+}
+
 }

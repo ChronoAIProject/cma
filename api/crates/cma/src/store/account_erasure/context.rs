@@ -10,7 +10,8 @@ use super::{
         SnapshotObservation, SnapshotOwner,
     },
     refresh_protection_rules::{
-        new_refresh_protection, record_refresh_protection, RefreshHold, RefreshProtectionFold,
+        new_refresh_protection, record_refresh_protection, refresh_revalidation_roots, RefreshHold,
+        RefreshProtectionFold,
     },
     Error, Target,
 };
@@ -263,21 +264,24 @@ impl<'a> RefreshProtection<'a> {
         }
     }
 
-    // formal: core — Revalidate the current Sandbox inventory plus every cached or newly protected root. | BTreeSet | Query exactly the sorted union of their actual identities. | store::account_erasure::ownership_rules::cache_protected_root
+    // formal: core — Revalidate the current Sandbox inventory plus every cached or newly protected root. | BTreeSet | Pass both stored Sandbox sets and the actual refresh fold to the membership rule before sorting the proven result. | store::account_erasure::refresh_protection_rules::refresh_revalidation_roots
     fn revalidation_ids(&self) -> Vec<String> {
-        self.context
+        let inventory: Vec<_> = self
+            .context
             .sets
             .get(&Set::Sandboxes)
             .into_iter()
             .flatten()
-            .chain(
-                self.context
-                    .protected_sets
-                    .get(&Set::Sandboxes)
-                    .into_iter()
-                    .flatten(),
-            )
-            .chain(self.fold.roots.iter())
+            .collect();
+        let cached: Vec<_> = self
+            .context
+            .protected_sets
+            .get(&Set::Sandboxes)
+            .into_iter()
+            .flatten()
+            .collect();
+        refresh_revalidation_roots(&inventory, &cached, &self.fold)
+            .into_iter()
             .collect::<BTreeSet<_>>()
             .into_iter()
             .cloned()
@@ -535,6 +539,30 @@ fn refresh_starts_without_new_protections() {
 
 #[cfg(test)]
 #[test]
+fn refresh_revalidation_keeps_all_root_sources_in_order() {
+    let mut context = Context::default();
+    let mut protection = RefreshProtection::new(&mut context);
+    assert!(protection.revalidation_ids().is_empty());
+
+    protection.record(Set::Agents, "agent");
+    protection.record(Set::Sandboxes, "sidecar-only");
+    assert_eq!(protection.revalidation_ids(), ["sidecar-only"]);
+
+    protection.context.sets.insert(
+        Set::Sandboxes,
+        BTreeSet::from(["inventory-only".into(), "overlap".into()]),
+    );
+    protection.context.protect(Set::Sandboxes, "cached-only");
+    protection.context.protect(Set::Sandboxes, "overlap");
+    protection.record(Set::Sandboxes, "overlap");
+    assert_eq!(
+        protection.revalidation_ids(),
+        ["cached-only", "inventory-only", "overlap", "sidecar-only"],
+    );
+}
+
+#[cfg(test)]
+#[test]
 fn refresh_protection_uses_new_roots_and_flushes_on_early_return() {
     fn read_then_fail(context: &mut Context) -> Result<(), &'static str> {
         let mut protection = RefreshProtection::new(context);
@@ -609,6 +637,8 @@ fn cancelling_refresh_retains_observed_protection() {
 #[cfg(test)]
 #[test]
 fn refresh_lineage_keeps_both_projected_sandbox_and_agent_paths() {
+    // This fixture exercises path extraction with synthetic BSON. The refresh
+    // cursor projects the nested Agent ID.
     let row = doc! {
         "sandbox_id": "outer-sandbox",
         "workspace_id": "outer-workspace",

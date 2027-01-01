@@ -1,11 +1,11 @@
 --- a/src/store/account_erasure/refresh_protection_rules.rs
 +++ b/src/store/account_erasure/refresh_protection_rules.rs
-@@ -55,3 +55,3 @@
+@@ -169,3 +169,3 @@
  pub fn new_refresh_protection() -> RefreshProtectionFold {
 -    let fold = RefreshProtectionFold {
 +    let mut fold = RefreshProtectionFold {
          protected: HashSet::new(),
-@@ -76,2 +76,3 @@
+@@ -190,2 +190,3 @@
      }
 +    fold.protected.insert(String::new());
      fold
