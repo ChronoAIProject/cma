@@ -1,0 +1,5 @@
+--- a/src/on_demand_view_rules.rs
++++ b/src/on_demand_view_rules.rs
+@@ -120,1 +120,1 @@
+-            report_id: Some(report_id),
++            report_id: None,

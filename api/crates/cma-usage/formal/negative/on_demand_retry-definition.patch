@@ -1,0 +1,7 @@
+--- a/src/on_demand_view_rules_spec.rs
++++ b/src/on_demand_view_rules_spec.rs
+@@ -35,1 +35,1 @@
+-    &&& delay == Some(50) <==> *error is Unavailable && attempt == 1
++    &&& delay == Some(50) ==> *error is Unavailable && attempt == 1
+@@ -37,1 +36,0 @@
+-    &&& delay.is_some() ==> delay == Some(25) || delay == Some(50)

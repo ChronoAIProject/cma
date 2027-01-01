@@ -1,0 +1,4 @@
+--- a/src/on_demand_view_rules_spec.rs
++++ b/src/on_demand_view_rules_spec.rs
+@@ -5,1 +4,0 @@
+-    &&& key.prefix@ == "on-demand:"@

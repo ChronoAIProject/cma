@@ -6,6 +6,7 @@ pub(crate) use budget::track_report_pressure;
 mod diagnostic_sources;
 pub(crate) mod inventory;
 pub(crate) mod lifecycle;
+#[path = "on_demand_ports.rs"]
 mod on_demand_views;
 pub(crate) use cma_usage::Progress;
 mod reads;

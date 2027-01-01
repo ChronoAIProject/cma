@@ -5779,3 +5779,40 @@ items = [
     "usage_snapshot_store::UsageReadSource::usage_snapshot_page",
     "usage_snapshot_store::UsageReadSource::usage_summary",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read and refresh ordinary allocation report views after checking their retained authority."
+items = [
+    "on_demand_view_rules",
+    "on_demand_view_rules::ON_DEMAND_ATTEMPTS",
+    "on_demand_view_rules::OnDemandJob",
+    "on_demand_view_rules::OnDemandJob::Reuse",
+    "on_demand_view_rules::OnDemandJob::Start",
+    "on_demand_view_rules::OnDemandKey",
+    "on_demand_view_rules::OnDemandKey::field",
+    "on_demand_view_rules::OnDemandKey::prefix",
+    "on_demand_view_rules::OnDemandKey::selection",
+    "on_demand_view_rules::OnDemandPresentation",
+    "on_demand_view_rules::OnDemandPresentation::completed_at",
+    "on_demand_view_rules::OnDemandPresentation::report_id",
+    "on_demand_view_rules::OnDemandPresentation::retry_after_seconds",
+    "on_demand_view_rules::OnDemandPresentation::stale",
+    "on_demand_view_rules::OnDemandPresentation::state",
+    "on_demand_view_rules::OnDemandRetained",
+    "on_demand_view_rules::OnDemandRetained::admin",
+    "on_demand_view_rules::OnDemandRetained::expires_at",
+    "on_demand_view_rules::OnDemandRetained::has_kind",
+    "on_demand_view_rules::OnDemandRetained::principal",
+    "on_demand_view_rules::OnDemandRetained::query_match",
+    "on_demand_view_rules::OnDemandRetained::status",
+    "on_demand_view_rules::on_demand_job",
+    "on_demand_view_rules::on_demand_key",
+    "on_demand_view_rules::on_demand_presentation",
+    "on_demand_view_rules::on_demand_retry",
+    "on_demand_views",
+    "on_demand_views::OnDemandPorts",
+    "on_demand_views::OnDemandPorts::admit",
+    "on_demand_views::OnDemandPorts::check_circuit",
+    "on_demand_views::on_demand_view",
+]

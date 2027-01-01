@@ -1251,3 +1251,4 @@ mod allocation_bucket_worker_boundary;
 mod allocation_maintenance_boundary;
 mod report_trace_boundary;
 mod usage_snapshot_read_boundary;
+mod on_demand_view_boundary;

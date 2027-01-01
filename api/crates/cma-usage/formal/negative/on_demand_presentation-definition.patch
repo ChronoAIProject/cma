@@ -1,0 +1,5 @@
+--- a/src/on_demand_view_rules_spec.rs
++++ b/src/on_demand_view_rules_spec.rs
+@@ -53,1 +53,1 @@
+-            && view.state is Pending && view.report_id == Some(report_id) && view.retry_after_seconds == 2)
++            && view.state is Pending && view.retry_after_seconds == 2)

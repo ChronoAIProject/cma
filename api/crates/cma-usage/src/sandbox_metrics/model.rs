@@ -372,6 +372,7 @@ pub struct Infrastructure {
     pub unattributed: [Option<f64>; 3],
     pub observed_at: Option<u64>,
 }
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReportStatus {

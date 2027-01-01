@@ -993,3 +993,4 @@ mod allocation_bucket_worker_client;
 mod allocation_maintenance_client;
 mod report_trace_client;
 mod usage_snapshot_read_client;
+mod on_demand_view_client;
