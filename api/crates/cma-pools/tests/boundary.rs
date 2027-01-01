@@ -60,6 +60,8 @@ mod runtime_activity_projection;
 mod selected_lane;
 #[path = "cases/target_operation.rs"]
 mod target_operation;
+#[path = "cases/target_step.rs"]
+mod target_step;
 #[path = "cases/target_bson.rs"]
 mod target_bson;
 #[path = "cases/warm_pool.rs"]

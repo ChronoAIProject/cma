@@ -98,6 +98,8 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 use cma_pools::metrics_policy::{draining_age_ms, observed_ready_replicas};
 
+use cma_pools::target_step::{target_retry_at_ms, target_revisit_wait_ms, PoolStep};
+
 verus! {
 
 pub fn check_pool_admin_receipt_expiry(now: i64) {
@@ -616,6 +618,34 @@ pub fn check_cleanup_pool_id(value: &str) {
     assert(!empty && good && !control); // checks cleanup_pool_id_rule as cleanup-pool-id with check_cleanup_pool_id in cleanup_pool_lease_identity_rejects_malformed_strings
     let accepted = cleanup_pool_id_valid(value);
     assert(accepted ==> value@.len() > 0);
+}
+
+pub fn check_pool_step_label() {
+    let busy = PoolStep::Busy.label();
+    let lost = PoolStep::Lost.label();
+    assert(busy@ == "busy"@ && lost@ == "lost"@); // checks pool_step_label_rule as pool-step-label with check_pool_step_label in target_step::target_outcomes_keep_labels_and_exact_retry_times
+}
+
+pub fn check_pool_step_retry(at: i64) {
+    let cooldown = PoolStep::WaitingUntil(at).retry_at_ms();
+    let idle = PoolStep::IdleUntil(at).retry_at_ms();
+    let busy = PoolStep::Busy.retry_at_ms();
+    assert(cooldown == Some(at) && idle == Some(at) && busy is None); // checks pool_step_retry_rule as pool-step-retry with check_pool_step_retry in target_step::target_outcomes_keep_labels_and_exact_retry_times
+}
+
+pub fn check_target_retry(at: i64) {
+    let busy = target_retry_at_ms(&Ok::<_, u8>(PoolStep::Busy), Some(at));
+    let idle = target_retry_at_ms(&Ok::<_, u8>(PoolStep::IdleUntil(at)), Some(0));
+    let failed = target_retry_at_ms(&Err(2u8), Some(at));
+    let empty = target_retry_at_ms(&Ok::<_, u8>(PoolStep::Busy), None);
+    assert(busy == Some(at) && idle == Some(at) && failed is None && empty is None); // checks target_retry_rule as pool-scheduler-retry with check_target_retry in target_step::target_outcomes_keep_labels_and_exact_retry_times
+}
+
+pub fn check_target_revisit_wait() {
+    let normal = target_revisit_wait_ms(8, 19);
+    let overdue = target_revisit_wait_ms(19, 8);
+    let clipped = target_revisit_wait_ms(i64::MIN, i64::MAX);
+    assert(normal == 11 && overdue == 0 && clipped == i64::MAX as u64); // checks target_revisit_wait_rule as pool-scheduler-wait with check_target_revisit_wait in target_step::target_revisit_wait_keeps_the_original_millisecond_bounds
 }
 
 pub fn check_lane_step_label() {

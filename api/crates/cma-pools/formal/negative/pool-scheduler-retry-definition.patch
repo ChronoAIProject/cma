@@ -1,0 +1,6 @@
+--- a/src/target_step_spec.rs
++++ b/src/target_step_spec.rs
+@@ -29,3 +29,2 @@
+ ) -> bool {
+-    &&& (step matches Ok(PoolStep::Busy) ==> result == busy_until)
+     &&& (step matches Ok(PoolStep::WaitingUntil(at)) ==> result == Some(*at))

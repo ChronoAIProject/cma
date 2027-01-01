@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
+use cma_pools::target_step::{target_retry_at_ms, target_revisit_wait_ms};
 #[cfg(test)]
 use futures_util::{stream, StreamExt};
 use layer2_core::warm_pool::{LaneRelease, PoolOpLease, WarmPoolLane, WarmPoolStatus};
@@ -105,7 +106,7 @@ impl ReconcileScheduler {
                             .reconciler
                             .reconcile(&record, lanes, &owned.member_id, now_ms)
                             .await;
-                        let retry_at = retry_at_for(&step, busy_until);
+                        let retry_at = target_retry_at_ms(&step, busy_until);
                         (record.target.pool_id, retry_at, step)
                     }
                 })
@@ -349,7 +350,7 @@ impl InFlight {
             let step = reconciler
                 .reconcile(&record, &lanes, &member_id, now_ms)
                 .await;
-            let retry_at_ms = retry_at_for(&step, busy_until);
+            let retry_at_ms = target_retry_at_ms(&step, busy_until);
             TaskOutcome { retry_at_ms, step }
         });
         self.by_id.insert(handle.id(), (key, pass_id));
@@ -446,14 +447,6 @@ impl InFlight {
     }
 }
 
-fn retry_at_for(step: &Result<PoolStep, WarmPoolV2Error>, busy_until: Option<i64>) -> Option<i64> {
-    match step {
-        Ok(PoolStep::Busy) => busy_until,
-        Ok(other) => other.retry_at_ms(),
-        Err(_) => None,
-    }
-}
-
 fn log_step(pool_id: &str, step: &Result<PoolStep, WarmPoolV2Error>) {
     match step {
         Ok(PoolStep::Steady | PoolStep::IdleUntil(_)) => {}
@@ -463,12 +456,13 @@ fn log_step(pool_id: &str, step: &Result<PoolStep, WarmPoolV2Error>) {
 }
 
 /// The sooner of the safety sweep and the earliest requested revisit.
+// formal: blocked — Convert the bounded revisit wait into the original Tokio deadline. | tokio::time::Instant | target_revisit_wait_ms keeps the original zero floor and signed range; the safety sweep supplies the maximum wait. | warm_pools_v2::tests::scheduler_tests::the_earliest_cooldown_wakes_the_scheduler_before_its_safety_sweep
 pub(crate) fn next_deadline(now_ms: i64, next_due_ms: Option<i64>, now: Instant) -> Instant {
     let sweep = now + SAFETY_SWEEP;
     let Some(due_ms) = next_due_ms else {
         return sweep;
     };
-    let wait = u64::try_from(due_ms.saturating_sub(now_ms)).unwrap_or(0);
+    let wait = target_revisit_wait_ms(now_ms, due_ms);
     sweep.min(now + Duration::from_millis(wait))
 }
 

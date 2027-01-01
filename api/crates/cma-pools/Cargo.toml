@@ -1589,3 +1589,20 @@ items = [
     "metrics::controller_step", "metrics::prepared_pass", "metrics::prepared_read",
     "metrics_policy", "metrics_policy::draining_age_ms", "metrics_policy::observed_ready_replicas",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Name target reconciliation outcomes and preserve their exact observed retry times."
+items = [
+    "target_step", "target_step::PoolStep", "target_step::PoolStep::Steady",
+    "target_step::PoolStep::Converged", "target_step::PoolStep::Busy",
+    "target_step::PoolStep::Superseded", "target_step::PoolStep::Failed", "target_step::PoolStep::Failed::0",
+    "target_step::PoolStep::Activated", "target_step::PoolStep::Draining",
+    "target_step::PoolStep::Removing", "target_step::PoolStep::Retired",
+    "target_step::PoolStep::WaitingUntil", "target_step::PoolStep::WaitingUntil::0",
+    "target_step::PoolStep::IdleUntil", "target_step::PoolStep::IdleUntil::0",
+    "target_step::PoolStep::WaitingForClaims", "target_step::PoolStep::WaitingForProvider",
+    "target_step::PoolStep::WaitingForMutation", "target_step::PoolStep::Lost",
+    "target_step::PoolStep::label", "target_step::PoolStep::retry_at_ms",
+    "target_step::target_retry_at_ms", "target_step::target_revisit_wait_ms",
+]
