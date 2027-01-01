@@ -143,8 +143,14 @@ type OwnedJson = owner::JsonFrame<
 >;
 
 #[repr(transparent)]
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(super) struct JsonFrame(OwnedJson);
+
+impl std::fmt::Debug for JsonFrame {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.0, formatter)
+    }
+}
 
 impl std::ops::Deref for JsonFrame {
     type Target = Value;
