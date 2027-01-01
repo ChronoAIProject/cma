@@ -1,0 +1,7 @@
+--- a/src/outbox_candidate_rules.rs
++++ b/src/outbox_candidate_rules.rs
+@@ -20,3 +20,3 @@
+     match identity {
+-        Ok(origin) if claim.valid => Ok(origin),
++        Ok(origin) => Ok(origin),
+         _ => Err(AttemptError::InvalidEnvelope),

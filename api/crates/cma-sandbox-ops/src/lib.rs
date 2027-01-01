@@ -17,6 +17,8 @@ pub mod credential_material_rules;
 pub mod live_agent_stopper;
 pub mod model_request_budget;
 pub mod outbox_attempt;
+pub mod outbox_candidate;
+pub mod outbox_candidate_rules;
 pub mod outbox_claim_metadata;
 pub mod outbox_claim_rules;
 pub mod outbox_debt_rules;

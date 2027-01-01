@@ -2233,6 +2233,8 @@ fn public_retained_journal_requires_the_exact_home() {
     );
 }
 
+#[path = "boundary/outbox_candidate.rs"]
+mod outbox_candidate;
 #[path = "boundary/outbox_claim.rs"]
 mod outbox_claim;
 #[path = "boundary/outbox_debt.rs"]
