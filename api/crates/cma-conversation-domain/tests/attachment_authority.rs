@@ -1,5 +1,8 @@
 use cma_conversation_domain::{allows_attachment_upload, is_attachment_write_link};
 
+#[path = "boundary/observation_cache.rs"]
+mod observation_cache;
+
 #[path = "boundary/feedback.rs"]
 mod feedback;
 

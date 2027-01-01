@@ -3,7 +3,7 @@ mod cache;
 mod commands;
 pub(in crate::sandbox) mod output;
 mod worker;
-pub use cache::{MAX_CACHED_BYTES, MAX_PAGE_BYTES};
+pub use cma_conversation_domain::observation_cache::{MAX_CACHED_BYTES, MAX_PAGE_BYTES};
 
 use super::{
     AgentEventStreamAuthorization, AgentEventStreamHeader, AgentReadError, AgentReadService,
@@ -189,7 +189,7 @@ pub struct AgentObservationService {
     registry: Mutex<Registry>,
     fences: mpsc::Sender<Fence>,
     commands: mpsc::Sender<commands::Request>,
-    cache: Mutex<cache::Cache>,
+    cache: Mutex<cma_conversation_domain::observation_cache::Cache>,
     updates: std::sync::OnceLock<Arc<dyn super::AgentUpdateRecorder>>,
     hinted: Mutex<std::collections::BTreeSet<String>>,
     wake: tokio::sync::Notify,

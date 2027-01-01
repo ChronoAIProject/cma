@@ -1,0 +1,7 @@
+--- a/src/observation_cache/rules_spec.rs
++++ b/src/observation_cache/rules_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn cache_needs_eviction_rule(held: usize, added: usize, pages: usize, evict: bool) -> bool {
+-    !evict <==> held as int + added as int <= 64 * 1024 * 1024 && pages < 256
++    !evict ==> held as int + added as int <= 64 * 1024 * 1024 && pages < 256
+ }

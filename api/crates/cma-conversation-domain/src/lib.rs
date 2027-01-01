@@ -7,6 +7,7 @@ pub mod capture_advance;
 pub mod capture_replay;
 pub mod capture_window;
 pub mod checkpoint;
+pub mod observation_cache;
 pub mod checkpoint_output;
 mod deliverable_status;
 pub mod feedback;

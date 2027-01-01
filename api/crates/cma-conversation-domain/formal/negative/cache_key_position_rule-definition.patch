@@ -1,0 +1,7 @@
+--- a/src/observation_cache/rules_spec.rs
++++ b/src/observation_cache/rules_spec.rs
+@@ -15,3 +15,3 @@
+         Some(index) => index < entries.len() && cache_entry_key(entries, index as int) == key
+-            && (forall|i: int| 0 <= i < index ==> cache_entry_key(entries, i) != key),
++            && true,
+         None => forall|i: int| 0 <= i < entries.len() ==> cache_entry_key(entries, i) != key,
