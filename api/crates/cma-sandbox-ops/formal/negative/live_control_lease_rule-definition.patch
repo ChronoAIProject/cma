@@ -1,0 +1,9 @@
+--- a/src/agent_worker/control_custody_rules_spec.rs
++++ b/src/agent_worker/control_custody_rules_spec.rs
+@@ -12,5 +12,5 @@
+         AgentControlWatch::Untracked =>
+             result matches Some(lease) && lease_facts(&lease) == prior,
+-        AgentControlWatch::Tracked(None) => result.is_none(),
++        AgentControlWatch::Tracked(None) => true,
+         AgentControlWatch::Tracked(Some(current)) => {
+             let observed = lease_facts(current);

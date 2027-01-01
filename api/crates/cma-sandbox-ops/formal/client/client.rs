@@ -1691,3 +1691,5 @@ mod outbox_debt_write_client;
 mod outbox_debt_settlement_client;
 
 mod agent_control_effect_client;
+
+mod agent_control_custody_client;

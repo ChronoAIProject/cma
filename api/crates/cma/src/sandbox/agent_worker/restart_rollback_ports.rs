@@ -19,7 +19,8 @@ use layer3_adapter::{
     AdapterError, RuntimeHandle,
 };
 
-use super::{restart::confirmed_control_lease, support::AgentContext, AgentWorker};
+use cma_sandbox_ops::agent_worker::control_custody::{confirmed_control_lease, track_control_lease};
+use super::{support::AgentContext, AgentWorker};
 use crate::{sandbox::agent_process_proof::DurableAgentControlReceipt, store::MongoSandboxStore};
 
 struct RollbackEffects<'a> {
@@ -104,7 +105,9 @@ impl RestartRollbackPort for RollbackEffects<'_> {
         agent: &Agent,
         lease: &ActiveOpLease,
     ) -> Result<Option<Arc<TrackedLifecycleLease>>, ()> {
-        self.worker.track_control_lease(agent, lease)
+        track_control_lease(
+            self.worker.config.ownership.as_deref(), &agent.id, agent.status, lease,
+        )
     }
 
     // formal: blocked — Load the recorded Restart source on the original Agent and lease. | MongoDB read | scoped_agent_control::restart_rollback_replays_one_deadline_reservation_and_settles

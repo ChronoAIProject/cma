@@ -1,6 +1,5 @@
 use super::super::support::constructed;
 use super::super::{
-    restart::{confirmed_control_lease, wait_for_control_custody_loss},
     restart_rollback_ports::confirmed_transition,
     support::effects::{AgentOperationClaim, ScopedAgentControls},
     AgentWorker,
@@ -27,6 +26,7 @@ use layer3_adapter::{
 
 use cma_sandbox_ops::agent_worker::{
     agent_control_dispatch::{dispatch_agent_control, AgentControlClaim, AgentControlDispatchPort},
+    control_custody::{confirmed_control_lease, track_control_lease, wait_for_control_custody_loss},
     control_claim::{claim_agent_control, confirm_agent_control, NumberedAgentControl},
     control_effects::{dispatch_timed_agent_delete, dispatch_timed_agent_stop},
     control_retry::{run_control_retry, ControlRetryConfig, ControlRetryPort},
@@ -251,7 +251,9 @@ impl ScopedStopDeletePort for ScopedStopDeleteEffects<'_> {
         agent: &Agent,
         lease: &ActiveOpLease,
     ) -> Result<Option<std::sync::Arc<TrackedLifecycleLease>>, ()> {
-        self.worker.track_control_lease(agent, lease)
+        track_control_lease(
+            self.worker.config.ownership.as_deref(), &agent.id, agent.status, lease,
+        )
     }
 
     // formal: blocked — Carry the original context observation and Store error. | Store and runtime reads | scoped_agent_control::stop_delete_dispatch_preserves_original_request_and_effect_order

@@ -1,0 +1,9 @@
+--- a/src/agent_worker/control_custody_rules.rs
++++ b/src/agent_worker/control_custody_rules.rs
+@@ -25,5 +25,5 @@
+             Some(current.copy_exact())
+         }
+-        AgentControlWatch::Tracked(_) => None,
++        AgentControlWatch::Tracked(_) => Some(original.copy_exact()),
+     }
+ }

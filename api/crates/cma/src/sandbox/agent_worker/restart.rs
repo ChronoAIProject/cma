@@ -13,16 +13,17 @@ use cma_operation_runner::fenced_timeout::{
     },
     restart_agent_rules::{
         restart_custody, restart_generation, restart_ready_action, restart_runtime_matches,
-        restart_timer, CustodyLoss, RestartCustodyAction, RestartProviderNext,
+        restart_timer, RestartCustodyAction, RestartProviderNext,
         RestartReadyAction, RestartReadyWrite, RestartRuntime, RestartTimer,
     },
 };
 use cma_sandbox_ops::agent_worker::{
+    control_custody::{confirmed_control_lease, track_control_lease, wait_for_control_custody_loss},
     control_effects::control_effect_refusal,
     restart_request::restart_request,
     restart_rules::{restart_cutoff_ms, restart_parents_ready, restart_remaining_ms},
 };
-use layer2_core::agent_ownership::{LifecycleLeaseClaim, LifecycleResource, TrackedLifecycleLease};
+use layer2_core::agent_ownership::TrackedLifecycleLease;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::{
     store::{AgentRuntimeLineage, SandboxStoreError},
@@ -37,25 +38,6 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 impl AgentWorker {
-    pub(super) fn track_control_lease(
-        &self,
-        agent: &Agent,
-        lease: &ActiveOpLease,
-    ) -> Result<Option<Arc<TrackedLifecycleLease>>, ()> {
-        let Some(coordinator) = self.config.ownership.as_ref() else {
-            return Ok(None);
-        };
-        coordinator
-            .track_lifecycle_lease(LifecycleLeaseClaim {
-                resource: LifecycleResource::Agent,
-                resource_id: agent.id.as_str().to_owned(),
-                status: agent.status.as_str().to_owned(),
-                lease: lease.clone(),
-            })
-            .map(Some)
-            .map_err(|_| ())
-    }
-
     // formal: blocked — Attach to the acknowledged restart with the confirmed Agent settings.
     async fn restart_and_attach(
         &self,
@@ -162,62 +144,8 @@ fn current_time_ms() -> Result<i64, SandboxStoreError> {
         .ok_or(SandboxStoreError::Conflict)
 }
 
-// Use the latest confirmed expiry for each transaction's local time budget.
-// The store still checks the exact fence, phase and absolute deadline.
-pub(super) fn confirmed_control_lease(
-    tracked: Option<&TrackedLifecycleLease>,
-    original: &ActiveOpLease,
-) -> Result<ActiveOpLease, SandboxStoreError> {
-    let Some(tracked) = tracked else {
-        return Ok(original.clone());
-    };
-    tracked
-        .subscribe()
-        .borrow()
-        .as_ref()
-        .filter(|claim| claim.lease.renews(original))
-        .map(|claim| claim.lease.clone())
-        .ok_or(SandboxStoreError::Conflict)
-}
-
 fn restart_execution_cutoff_ms(lease: &ActiveOpLease) -> i64 {
     restart_cutoff_ms(lease.deadline_at_ms, RESTART_AGENT_ROLLBACK_HEADROOM_MS)
-}
-
-pub(super) async fn wait_for_control_custody_loss(
-    tracked: Option<&TrackedLifecycleLease>,
-    lease: &ActiveOpLease,
-    clock: &(dyn Fn() -> i64 + Sync),
-) -> CustodyLoss {
-    let Some(tracked) = tracked else {
-        let remaining = lease.lease_until_ms.saturating_sub(clock());
-        if remaining > 0 {
-            tokio::time::sleep(Duration::from_millis(remaining as u64)).await;
-        }
-        return CustodyLoss::Expired;
-    };
-    let mut watch = tracked.subscribe();
-    loop {
-        let Some(expires_at) = watch
-            .borrow_and_update()
-            .as_ref()
-            .map(|claim| claim.lease.lease_until_ms)
-        else {
-            return CustodyLoss::Withdrawn;
-        };
-        let remaining = expires_at.saturating_sub(clock());
-        if remaining <= 0 {
-            return CustodyLoss::Expired;
-        }
-        tokio::select! {
-            changed = watch.changed() => {
-                if changed.is_err() {
-                    return CustodyLoss::Withdrawn;
-                }
-            }
-            () = tokio::time::sleep(Duration::from_millis(remaining as u64)) => {}
-        }
-    }
 }
 
 impl AgentWorker {
@@ -232,7 +160,9 @@ impl AgentWorker {
 
         // Loading the source, inspecting the runtime and pinning the dispatch
         // all consume the same worker lease as the restart itself.
-        let tracked_lease = match self.track_control_lease(agent, lease) {
+        let tracked_lease = match track_control_lease(
+            self.config.ownership.as_deref(), &agent.id, agent.status, lease,
+        ) {
             Ok(tracked) => tracked,
             Err(()) => return Ok(Outcome::StaleFence),
         };
@@ -469,6 +399,6 @@ mod tests {
         .unwrap();
         lease.lease_until_ms = 5_000;
         let loss = wait_for_control_custody_loss(None, &lease, &|| 5_000).await;
-        assert_eq!(loss, CustodyLoss::Expired);
+        assert_eq!(loss, cma_operation_runner::fenced_timeout::restart_agent_rules::CustodyLoss::Expired);
     }
 }
