@@ -186,6 +186,9 @@ pub struct PageProgress {
     pub read_next: bool,
 }
 
+/// Read at most 64 more pages under the current gates before saving the cursor
+/// and checking the gates again. A page that erases data was therefore gated
+/// at most 64 page reads earlier, within the intended lease renewal interval.
 #[cfg_attr(verus_keep_ghost, verus_spec(progress =>
     ensures erasure_page_progress_rule(waiting, contested, complete, progressed, untouched, progress),
 ))]
