@@ -1,21 +1,12 @@
+pub use cma_sandbox_domain::command_ledger::CommandClaim;
 use serde::{Deserialize, Serialize};
 
-use crate::ids::AgentCommandId;
 use crate::sandbox::AgentOperationDelivery;
 use crate::{seconds_from_rfc3339, AgentId};
 
 use super::{AdmittedAgentCommand, AgentResponseStatus, CommandLedgerError};
 
 const MAX_COMMAND_LEASE_SECONDS: u64 = 60;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CommandClaim {
-    pub agent_id: AgentId,
-    pub command_id: AgentCommandId,
-    pub holder: String,
-    pub fence: u64,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

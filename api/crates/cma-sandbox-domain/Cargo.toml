@@ -471,7 +471,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Decide exact command replay and live lane claim authority under a retained command ledger."
+text = "Own the retained command claim and reconciliation records. Decide exact command replay and live lane claim authority under a retained command ledger."
 items = [
     "answer_context",
     "answer_context::answer_context_coordinates_valid",
@@ -519,6 +519,19 @@ items = [
     "command_ledger::ClaimIdentity::command",
     "command_ledger::ClaimIdentity::fence",
     "command_ledger::ClaimIdentity::holder",
+    "command_ledger::CommandClaim",
+    "command_ledger::CommandClaim::agent_id",
+    "command_ledger::CommandClaim::command_id",
+    "command_ledger::CommandClaim::fence",
+    "command_ledger::CommandClaim::holder",
+    "command_ledger::CommandReconcileHead",
+    "command_ledger::CommandReconcileHead::active_turn",
+    "command_ledger::CommandReconcileHead::agent_id",
+    "command_ledger::CommandReconcileHead::last_seq",
+    "command_ledger::CommandReconcileHead::runtime_generation",
+    "command_ledger::CommandReconcileHead::sandbox_id",
+    "command_ledger::CommandReconcileHead::status",
+    "command_ledger::CommandReconcileHead::working_without_approval",
     "command_ledger::LaneClaimPlan",
     "command_ledger::LaneClaimPlan::Busy",
     "command_ledger::LaneClaimPlan::Claim",

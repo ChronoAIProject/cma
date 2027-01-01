@@ -1,7 +1,35 @@
+use cma_types::ids::AgentCommandId;
+use cma_types::{AgentId, SandboxId};
+
+use crate::status::AgentStatus;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("command_ledger_spec.rs");
+
+/// The retained identity of a worker's command claim.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+pub struct CommandClaim {
+    pub agent_id: AgentId,
+    pub command_id: AgentCommandId,
+    pub holder: String,
+    pub fence: u64,
+}
+
+/// A read-only scheduling observation for command reconciliation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandReconcileHead {
+    pub agent_id: AgentId,
+    pub sandbox_id: Option<SandboxId>,
+    pub last_seq: u64,
+    pub status: AgentStatus,
+    pub working_without_approval: bool,
+    pub runtime_generation: Option<u64>,
+    pub active_turn: Option<u64>,
+}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
