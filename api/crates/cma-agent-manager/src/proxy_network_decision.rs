@@ -31,7 +31,7 @@ pub fn cloudflare_network_refusal(
 ) -> Option<CloudflareRefusal> {
     if cloudflare.is_empty() {
         #[cfg(verus_keep_ghost)]
-        proof! { assert(!any_proxy_overlap(gfe@, cloudflare@)); }
+        ::vstd::prelude::proof! { assert(!any_proxy_overlap(gfe@, cloudflare@)); }
         return None;
     }
     if cloudflare.len() != pinned.len() {
@@ -48,7 +48,7 @@ pub fn cloudflare_network_refusal(
         let expected = &pinned[index];
         if actual.ipv6 != expected.ipv6 || actual.address != expected.address || actual.prefix != expected.prefix {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 assert(!same_proxy_identity(&cloudflare@[index as int], &pinned@[index as int]));
                 assert(!uses_pinned_proxy_networks(cloudflare@, pinned@));
             }
@@ -78,7 +78,7 @@ pub fn cloudflare_network_refusal(
             let b = &cloudflare[right];
             if a.ipv6 == b.ipv6 && a.first <= b.last && b.first <= a.last {
                 #[cfg(verus_keep_ghost)]
-                proof! {
+                ::vstd::prelude::proof! {
                     assert(exists|i: int, j: int| #![trigger gfe@[i], cloudflare@[j]]
                         0 <= i < gfe.len() && 0 <= j < cloudflare.len()
                             && proxy_networks_overlap(&gfe@[i], &cloudflare@[j])) by {
@@ -90,7 +90,7 @@ pub fn cloudflare_network_refusal(
             right += 1;
         }
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             assert forall|i: int, j: int| #![trigger gfe@[i], cloudflare@[j]]
                 0 <= i <= left && 0 <= j < cloudflare.len() implies
                 !proxy_networks_overlap(&gfe@[i], &cloudflare@[j]) by {
@@ -102,6 +102,6 @@ pub fn cloudflare_network_refusal(
         left += 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof! { assert(!any_proxy_overlap(gfe@, cloudflare@)); }
+    ::vstd::prelude::proof! { assert(!any_proxy_overlap(gfe@, cloudflare@)); }
     None
 }
