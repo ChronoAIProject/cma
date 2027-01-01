@@ -1,9 +1,5 @@
 //! Verify when a probe of an open turn holds and when the turn is quiet.
-#![feature(proc_macro_hygiene)]
-
-#[path = "../../src/store/stale_turns/evidence/rules.rs"]
-mod rules;
-use rules::{
+use cma::store::stale_turns::evidence::rules::{
     early_hold, hold_name, quiet_turn, unconfirmed_turn, CheckpointEvidence, HoldReason, OpenSend,
     TurnQuiet,
 };
