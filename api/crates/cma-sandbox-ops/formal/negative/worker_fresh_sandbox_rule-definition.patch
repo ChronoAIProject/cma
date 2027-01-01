@@ -1,0 +1,7 @@
+--- a/src/lifecycle_worker_claim_rules_spec.rs
++++ b/src/lifecycle_worker_claim_rules_spec.rs
+@@ -25,3 +25,3 @@
+ ) -> bool {
+-    !result <==> (requested_sandbox || requested_workspace || recorded_sandbox || recorded_agent || canary)
++    (!result <==> (requested_sandbox || requested_workspace || recorded_sandbox || recorded_agent || canary)) || (result && canary)
+ }

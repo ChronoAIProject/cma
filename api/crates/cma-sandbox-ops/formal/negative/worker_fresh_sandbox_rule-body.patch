@@ -1,0 +1,7 @@
+--- a/src/lifecycle_worker_claim_rules.rs
++++ b/src/lifecycle_worker_claim_rules.rs
+@@ -56,3 +56,3 @@
+ ) -> bool {
+-    !requested_sandbox && !requested_workspace && !recorded_sandbox && !recorded_agent && !canary
++    !requested_sandbox && !requested_workspace && !recorded_sandbox && !recorded_agent
+ }

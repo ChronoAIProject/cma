@@ -2,21 +2,15 @@
 use super::*;
 use crate::sandbox::lifecycle_diagnostics::{End, Operation};
 use crate::store::{LifecycleRecord, LifecycleTakeover, DISCOVERY_BATCH, HEARTBEAT};
+use cma_sandbox_ops::lifecycle_worker_claim_rules::{
+    worker_creation_fence, worker_fresh_sandbox, WorkerCreationFence,
+};
+use cma_sandbox_ops::lifecycle_worker_readiness::{wait_for_worker_agent, WorkerReadyError};
 use futures_util::{stream, StreamExt};
 use layer1_public::rest::{creation_outcomes::RefusalCode, AgentLifecycleFailure};
 use layer2_core::sandbox::store::CreationFence;
 
 pub(super) const PREPARATION_FAILED: &str = "Agent runtime preparation failed";
-
-// Warm creation should observe committed readiness promptly. Bound the faster
-// polling window; sequential reads and the worker-slot limit cap its load.
-pub(super) fn readiness_delay(started: tokio::time::Instant) -> Duration {
-    Duration::from_millis(
-        cma_sandbox_ops::lifecycle_readiness_rules::lifecycle_readiness_delay(
-            started.elapsed().as_secs(),
-        ),
-    )
-}
 
 #[cfg(test)]
 pub(crate) async fn settle_connected_fixture(
@@ -180,29 +174,27 @@ impl InlineAgentLifecycle {
         }
     }
 
+    // formal: blocked — Read the original authenticated Agent with the same readiness timeout. | Agent service | wait_for_worker_agent | lifecycle_readiness::worker_ready_wait_preserves_failure_timeout_and_original_status
     pub(super) async fn wait_for_agent_ready(
         &self,
         caller: &Caller,
         id: &AgentId,
     ) -> Result<(), AgentLifecycleProvisioningError> {
-        use layer2_core::sandbox::AgentStatus;
-        tokio::time::timeout(Duration::from_secs(180), async {
-            let started = tokio::time::Instant::now();
-            loop {
-                let agent = self.agents.read(caller, id).await.map_err(agent_error)?;
-                match agent.status {
-                    AgentStatus::Starting => tokio::time::sleep(readiness_delay(started)).await,
-                    status if desktop::agent_status_ready(status) => return Ok(()),
-                    _ => {
-                        return Err(AgentLifecycleProvisioningError::Conflict(
-                            PREPARATION_FAILED.into(),
-                        ))
-                    }
-                }
-            }
+        wait_for_worker_agent(|| async {
+            self.agents
+                .read(caller, id)
+                .await
+                .map(|agent| agent.status)
+                .map_err(agent_error)
         })
         .await
-        .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?
+        .map_err(|error| match error {
+            WorkerReadyError::Refused(error) => error,
+            WorkerReadyError::PreparationFailed => {
+                AgentLifecycleProvisioningError::Conflict(PREPARATION_FAILED.into())
+            }
+            WorkerReadyError::TimedOut => AgentLifecycleProvisioningError::Unavailable,
+        })
     }
 
     pub(super) fn spawn_worker(&self, operation_id: String) {
@@ -292,21 +284,25 @@ impl InlineAgentLifecycle {
             fence.lifecycle_lease = Some((lease.id.clone(), lease.token.clone()));
             fence
         });
-        if layer1_public::rest::creation_outcomes::is_covered_key(&record.key)
-            != creation_fence.is_some()
-        {
-            return Err(layer2_core::StoreError::Malformed(
-                "lifecycle creation fence is missing or unsupported".into(),
-            ));
-        }
-        if creation_fence
-            .as_ref()
-            .is_some_and(|fence| !self.operations.supports_creation(fence))
-        {
-            return Err(layer2_core::StoreError::Unavailable(
-                "lifecycle creation epoch is unsupported".into(),
-            ));
-        }
+        let creation_fence = match worker_creation_fence(
+            layer1_public::rest::creation_outcomes::is_covered_key(&record.key),
+            creation_fence,
+        ) {
+            WorkerCreationFence::Legacy => None,
+            WorkerCreationFence::CheckEpoch(fence) => {
+                if !self.operations.supports_creation(&fence) {
+                    return Err(layer2_core::StoreError::Unavailable(
+                        "lifecycle creation epoch is unsupported".into(),
+                    ));
+                }
+                Some(fence)
+            }
+            WorkerCreationFence::Malformed => {
+                return Err(layer2_core::StoreError::Malformed(
+                    "lifecycle creation fence is missing or unsupported".into(),
+                ));
+            }
+        };
         let attempts = record.attempts;
         let canary_profiles = match record.verify_canary_worker() {
             Ok(profiles) => profiles,
@@ -325,11 +321,13 @@ impl InlineAgentLifecycle {
             }
         };
         let quota_refusals = record.sandbox_quota_refusals;
-        let fresh_sandbox = record.input.request.sandbox_id.is_none()
-            && record.input.request.workspace_id.is_none()
-            && record.sandbox_id.is_none()
-            && record.agent_id.is_none()
-            && canary_profiles.is_none();
+        let fresh_sandbox = worker_fresh_sandbox(
+            record.input.request.sandbox_id.is_some(),
+            record.input.request.workspace_id.is_some(),
+            record.sandbox_id.is_some(),
+            record.agent_id.is_some(),
+            canary_profiles.is_some(),
+        );
         let capacity = record.input.captured_capacity(self.bounds);
         let limits = record.input.captured_limits();
         let first_message = validation::admitted_first_message(&record.input);

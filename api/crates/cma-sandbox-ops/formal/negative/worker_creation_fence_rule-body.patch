@@ -1,0 +1,7 @@
+--- a/src/lifecycle_worker_claim_rules.rs
++++ b/src/lifecycle_worker_claim_rules.rs
+@@ -41,3 +41,3 @@
+     match (covered, observed) {
+-        (false, None) => WorkerCreationFence::Legacy,
++        (false, None) => WorkerCreationFence::Malformed,
+         (true, Some(fence)) => WorkerCreationFence::CheckEpoch(fence),

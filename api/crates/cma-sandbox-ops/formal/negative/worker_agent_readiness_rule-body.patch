@@ -1,0 +1,7 @@
+--- a/src/lifecycle_worker_claim_rules.rs
++++ b/src/lifecycle_worker_claim_rules.rs
+@@ -22,3 +22,3 @@
+     if matches!(status, AgentStatus::Starting) {
+-        WorkerAgentReadiness::Wait
++        WorkerAgentReadiness::Ready
+     } else if desktop_agent_ready(status) {

@@ -1062,3 +1062,79 @@ fn desktop_parent_image_and_pool_keep_original_evidence() {
         );
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn worker_ready_wait_preserves_failure_timeout_and_original_status() {
+    use cma_sandbox_domain::status::AgentStatus;
+    use cma_sandbox_ops::lifecycle_worker_readiness::{wait_for_worker_agent, WorkerReadyError};
+    use std::{
+        future::{pending, ready},
+        time::Duration,
+    };
+    use tokio::time::Instant;
+
+    let start = Instant::now();
+    let mut calls = Vec::new();
+    let ready_agent = wait_for_worker_agent(|| {
+        calls.push(start.elapsed());
+        ready(Ok::<_, u8>(if calls.len() == 1 {
+            AgentStatus::Starting
+        } else {
+            AgentStatus::Paused
+        }))
+    })
+    .await;
+    assert_eq!(ready_agent, Ok(()));
+    assert_eq!(calls, [Duration::ZERO, Duration::from_millis(25)]);
+    assert_eq!(
+        wait_for_worker_agent(|| ready(Ok::<_, u8>(AgentStatus::Failed))).await,
+        Err(WorkerReadyError::PreparationFailed),
+    );
+    assert_eq!(
+        wait_for_worker_agent(|| ready(Err::<AgentStatus, _>(9u8))).await,
+        Err(WorkerReadyError::Refused(9)),
+    );
+    let start = Instant::now();
+    assert_eq!(
+        wait_for_worker_agent(pending::<Result<AgentStatus, u8>>).await,
+        Err(WorkerReadyError::TimedOut),
+    );
+    assert_eq!(start.elapsed(), Duration::from_secs(180));
+}
+
+#[test]
+fn worker_claim_keeps_exact_fence_and_fresh_evidence() {
+    use cma_sandbox_ops::lifecycle_worker_claim_rules::{
+        worker_creation_fence, worker_fresh_sandbox, WorkerCreationFence,
+    };
+    assert!(matches!(
+        worker_creation_fence(false, None::<u64>),
+        WorkerCreationFence::Legacy
+    ));
+    assert!(matches!(
+        worker_creation_fence(true, Some(41)),
+        WorkerCreationFence::CheckEpoch(41)
+    ));
+    assert!(matches!(
+        worker_creation_fence(true, None::<u64>),
+        WorkerCreationFence::Malformed
+    ));
+    assert!(matches!(
+        worker_creation_fence(false, Some(41)),
+        WorkerCreationFence::Malformed
+    ));
+
+    assert!(worker_fresh_sandbox(false, false, false, false, false));
+    for evidence in 0..5 {
+        let mut fields = [false; 5];
+        fields[evidence] = true;
+        let [request_sandbox, request_workspace, sandbox, agent, canary] = fields;
+        assert!(!worker_fresh_sandbox(
+            request_sandbox,
+            request_workspace,
+            sandbox,
+            agent,
+            canary
+        ));
+    }
+}

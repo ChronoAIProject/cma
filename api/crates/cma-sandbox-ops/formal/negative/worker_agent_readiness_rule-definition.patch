@@ -1,0 +1,7 @@
+--- a/src/lifecycle_worker_claim_rules_spec.rs
++++ b/src/lifecycle_worker_claim_rules_spec.rs
+@@ -5,3 +5,3 @@
+     match result {
+-        WorkerAgentReadiness::Ready => live && !(status is Starting),
++        WorkerAgentReadiness::Ready => live,
+         WorkerAgentReadiness::Wait => status is Starting,
