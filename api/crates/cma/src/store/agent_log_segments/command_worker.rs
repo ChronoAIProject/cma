@@ -84,7 +84,7 @@ pub(in crate::store) async fn refuse(
         &store.agent_commands,
         store,
         commands::worker::fence_refused_parent,
-        crate::store::budget::release_unexecuted,
+        commands::worker::release_refused_reserve,
         expected,
         revision,
         code,

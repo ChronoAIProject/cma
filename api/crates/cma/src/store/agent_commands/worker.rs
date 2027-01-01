@@ -594,3 +594,13 @@ pub(in crate::store) async fn fence_refused_parent(
     let agent = super::worker_apply::load_agent(store, agent, session).await?;
     super::worker_apply::fence_parent(store, agent.as_ref(), session).await
 }
+
+/// Release the unused budget reservation of a refused command, with the error
+/// that the command ledger reports for it.
+pub(in crate::store) async fn release_refused_reserve(
+    store: &MongoSandboxStore,
+    command: &AdmittedAgentCommand,
+    session: &mut ClientSession,
+) -> Result<(), ApplyError> {
+    Ok(super::super::budget::release_unexecuted(store, command, session).await?)
+}
