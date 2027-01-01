@@ -1035,7 +1035,7 @@ include!("home_retirement_client.rs");
 include!("prepared_create.rs");
 include!("direct_open.rs");
 
-#[path = "unpublished_recovery.rs"]
+#[path = "unpublished_recovery_client.rs"]
 mod unpublished_recovery;
 
 #[path = "retained_control.rs"]
@@ -1616,19 +1616,19 @@ mod outbox_pool_rollback_client;
 #[path = "outbox_shared_values_client.rs"]
 mod outbox_shared_values_client;
 
-include!("sandbox_operation_renewal.rs");
+include!("sandbox_operation_renewal_client.rs");
 
-include!("reconciliation_direct_attempt.rs");
+include!("reconciliation_direct_attempt_client.rs");
 
 include!("ownership_acquisition.rs");
 
-#[path = "suggestion_worker.rs"]
+#[path = "suggestion_worker_client.rs"]
 mod suggestion_worker;
 
-#[path = "reconciliation_maintenance.rs"]
+#[path = "reconciliation_maintenance_client.rs"]
 mod reconciliation_maintenance;
 
-#[path = "receiver_incarnation.rs"]
+#[path = "receiver_incarnation_client.rs"]
 mod receiver_incarnation;
 
 #[path = "unpublished_recovery_numbered.rs"]
@@ -1646,7 +1646,7 @@ mod completion_lookup;
 #[path = "startup_publication.rs"]
 mod startup_publication;
 
-#[path = "recovery_quiescence_error.rs"]
+#[path = "recovery_quiescence_error_client.rs"]
 mod recovery_quiescence_error;
 
 #[path = "unpublished_recovery_driver.rs"]
@@ -1660,6 +1660,7 @@ mod home_recovery;
 
 #[path = "scoped_sandbox_dispatch.rs"]
 mod scoped_sandbox_dispatch;
+#[path = "native_image_boot_client.rs"]
 mod native_image_boot;
 
 #[path = "receiver_replay_access.rs"]
