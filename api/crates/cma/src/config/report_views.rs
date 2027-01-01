@@ -1,5 +1,8 @@
 //! Retained snapshots and operator-scoped warming require separate activation.
-use layer2_core::sandbox_metrics::{query::opaque_id, Scope, ViewWindow};
+pub(crate) use cma_usage::report_warmer::WarmSelection;
+use layer2_core::sandbox_metrics::{query::opaque_id, Scope};
+#[cfg(test)]
+use layer2_core::sandbox_metrics::ViewWindow;
 use serde::Deserialize;
 
 #[derive(Clone, Debug)]
@@ -39,24 +42,6 @@ pub(crate) struct WarmScope {
     /// Canary can name one of the owner's test Sandboxes. Empty means the
     /// explicitly approved default Everyone/own-resources scope.
     pub sandbox_id: Option<String>,
-}
-/// Existing configurations keep warming 24 hours; other windows are explicit.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct WarmSelection {
-    pub principal: String,
-    pub admin: bool,
-    pub sandbox_id: Option<String>,
-    #[serde(default)]
-    pub window: ViewWindow,
-}
-impl WarmSelection {
-    pub fn scope(&self) -> Scope {
-        Scope {
-            principal: self.principal.clone(),
-            admin: self.admin,
-        }
-    }
 }
 #[cfg(test)]
 impl From<WarmScope> for WarmSelection {

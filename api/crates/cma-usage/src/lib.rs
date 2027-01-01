@@ -21,6 +21,7 @@ pub mod allocation_bucket_lease_rules;
 pub mod allocation_bucket_worker_rules;
 pub mod allocation_maintenance_rules;
 pub mod on_demand_view_rules;
+pub mod report_warmer_rules;
 pub mod report_trace_rules;
 #[allow(dead_code, reason = "used by reporting storage")]
 mod allocation_bucket_publication;
@@ -243,6 +244,8 @@ pub use store::allocation_bucket_worker_store;
 pub use store::usage_snapshot_store;
 #[cfg(feature = "reporting")]
 pub use store::on_demand_views;
+#[cfg(feature = "reporting")]
+pub mod report_warmer;
 #[cfg(feature = "reporting")]
 pub mod allocation_maintenance;
 #[cfg(feature = "reporting")]

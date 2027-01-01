@@ -1,0 +1,5 @@
+--- a/src/report_warmer_rules.rs
++++ b/src/report_warmer_rules.rs
+@@ -27,1 +27,1 @@
+-        lease_seconds: 70,
++        lease_seconds: 71,

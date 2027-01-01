@@ -10,6 +10,7 @@ mod report;
 mod report_trace_tests;
 mod source;
 mod summary;
+#[path = "warmer_ports.rs"]
 mod warmer;
 use crate::{config::Config, store::usage_reports::ReportingStore};
 use layer2_core::sandbox_metrics::{MetricsError, MetricsService};

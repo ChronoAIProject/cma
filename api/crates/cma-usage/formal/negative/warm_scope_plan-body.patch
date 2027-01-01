@@ -1,0 +1,5 @@
+--- a/src/report_warmer_rules.rs
++++ b/src/report_warmer_rules.rs
+@@ -61,1 +61,1 @@
+-            admin: false,
++            admin: true,
