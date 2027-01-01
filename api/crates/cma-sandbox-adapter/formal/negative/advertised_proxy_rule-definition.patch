@@ -1,7 +1,7 @@
 --- a/src/hosted/provider_endpoint_policy_spec.rs
 +++ b/src/hosted/provider_endpoint_policy_spec.rs
 @@ -58,3 +58,3 @@
-             || ascii_http_prefix_rule(bytes, seq![104u8, 116u8, 116u8, 112u8, 115u8, 58u8], true) {
+             || ascii_http_prefix_rule(bytes, b"https:"@, true) {
 -            route == AdvertisedProxy::Refused
 +            route == AdvertisedProxy::Relative
          } else {
