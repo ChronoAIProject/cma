@@ -1558,6 +1558,7 @@ items = [
     "ingress_budget::custody_rules::retained_custody_action",
     "ingress_budget::sizing_rules::allocation_total",
     "ingress_budget::sizing_rules::array_capacity",
+    "ingress_budget::sizing_rules::semaphore_storage_capacity",
     "ingress_budget::sizing_rules::available_capacity",
     "ingress_budget::sizing_rules::channel_capacity",
     "ingress_budget::sizing_rules::data_capacity",

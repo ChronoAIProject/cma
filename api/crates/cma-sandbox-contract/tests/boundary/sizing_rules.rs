@@ -116,7 +116,9 @@ fn container_layout_uses_the_original_checked_counts() {
 
 #[test]
 fn class_pool_storage_keeps_the_target_layout_and_refusal() {
-    use cma_sandbox_contract::ingress_budget::{sizing::semaphore_storage_bytes, AdmissionRefusal};
+    use cma_sandbox_contract::ingress_budget::{
+        sizing::semaphore_storage_bytes, sizing_rules::semaphore_storage_capacity, AdmissionRefusal,
+    };
     use tokio::sync::Semaphore;
 
     let expected = if cfg!(any(target_os = "linux", target_vendor = "apple")) {
@@ -131,4 +133,13 @@ fn class_pool_storage_keeps_the_target_layout_and_refusal() {
         })
     };
     assert_eq!(semaphore_storage_bytes(), expected);
+    assert_eq!(
+        semaphore_storage_capacity(false, usize::MAX, 5, 7, 11),
+        Err("unsupported class pool layout"),
+    );
+    assert_eq!(semaphore_storage_capacity(true, 3, 5, 7, 11), Ok(26));
+    assert_eq!(
+        semaphore_storage_capacity(true, usize::MAX, 5, 7, 11),
+        Err("semaphore storage"),
+    );
 }

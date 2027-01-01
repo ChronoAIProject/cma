@@ -1,6 +1,7 @@
 use cma_sandbox_contract::ingress_budget::sizing_rules::{
     allocation_size_suffix, allocation_total, array_capacity, available_capacity, channel_capacity, channel_capacity_rule,
-    data_capacity, initial_floors_fit, permit_count, split_fits, with_process_floor,
+    data_capacity, initial_floors_fit, permit_count, semaphore_storage_capacity, split_fits,
+    with_process_floor,
 };
 use vstd::prelude::*;
 
@@ -80,6 +81,15 @@ pub fn check_array_capacity() {
     assert(overflow is None);
     let zero = array_capacity(usize::MAX, 0);
     assert(zero == Some(0));
+}
+
+pub fn check_semaphore_storage_capacity() {
+    let unsupported = semaphore_storage_capacity(false, usize::MAX, 5, 7, 11);
+    assert(unsupported matches Err(phase) && phase@ == "unsupported class pool layout"@); // checks semaphore_storage_capacity_rule with sizing_rules_client::check_semaphore_storage_capacity in sizing_rules::class_pool_storage_keeps_the_target_layout_and_refusal
+    let fits = semaphore_storage_capacity(true, 3, 5, 7, 11);
+    assert(fits == Ok(26));
+    let overflow = semaphore_storage_capacity(true, usize::MAX, 5, 7, 11);
+    assert(overflow matches Err(phase) && phase@ == "semaphore storage"@);
 }
 
 pub fn check_channel_capacity() {

@@ -1,7 +1,8 @@
 //! Checked requested-capacity manifests, separate from wire bytes and RSS.
 
 use super::sizing_rules::{
-    allocation_total, array_capacity, channel_capacity, initial_floors_fit, with_process_floor,
+    allocation_total, array_capacity, channel_capacity, initial_floors_fit,
+    semaphore_storage_capacity, with_process_floor,
 };
 use crate::{AdapterError, Result};
 use std::alloc::{Layout, LayoutError};
@@ -150,23 +151,17 @@ pub fn array_bytes<T>(capacity: usize) -> Result<usize> {
     array_capacity(capacity, size_of::<T>()).ok_or_else(invalid)
 }
 
+// formal: core — Charge the actual class pool layouts or return the original typed refusal. | Rust and Tokio layouts | Forward the original platform and layout observations. | ingress_budget::sizing_rules::semaphore_storage_capacity
 pub fn semaphore_storage_bytes() -> std::result::Result<usize, super::AdmissionRefusal> {
-    if !super::root_storage::SUPPORTS_PLATFORM_LAYOUT {
-        return Err(super::AdmissionRefusal::InvalidPlan {
-            phase: "unsupported class pool layout",
-        });
-    }
     // Tokio 1.53.3 releases permits through the pinned std mutex.
-    AllocationPlan::checked(
-        "semaphore storage",
-        &[
-            size_of::<tokio::sync::Semaphore>(),
-            2 * size_of::<usize>(),
-            align_of::<tokio::sync::Semaphore>(),
-            super::root_storage::LAZY_LOCK_BYTES,
-        ],
+    semaphore_storage_capacity(
+        super::root_storage::SUPPORTS_PLATFORM_LAYOUT,
+        size_of::<tokio::sync::Semaphore>(),
+        2 * size_of::<usize>(),
+        align_of::<tokio::sync::Semaphore>(),
+        super::root_storage::LAZY_LOCK_BYTES,
     )
-    .map(AllocationPlan::requested_bytes)
+    .map_err(|phase| super::AdmissionRefusal::InvalidPlan { phase })
 }
 
 /// Both Arc headers, the payload layout and the separately shared reservation.

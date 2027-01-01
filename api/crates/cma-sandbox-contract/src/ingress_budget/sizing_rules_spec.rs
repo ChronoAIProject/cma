@@ -78,6 +78,20 @@ pub open spec fn array_capacity_rule(count: usize, element_size: usize, bytes: O
     }
 }
 
+pub open spec fn semaphore_storage_capacity_rule(
+    supported: bool, semaphore: usize, owners: usize, alignment: usize, lock: usize,
+    result: Result<usize, &'static str>,
+) -> bool {
+    let total = semaphore as int + owners as int + alignment as int + lock as int;
+    if !supported {
+        result matches Err(phase) && phase@ == "unsupported class pool layout"@
+    } else if total <= u32::MAX as int && total <= usize::MAX as int {
+        result matches Ok(bytes) && bytes as int == total
+    } else {
+        result matches Err(phase) && phase@ == "semaphore storage"@
+    }
+}
+
 pub open spec fn channel_capacity_rule(
     capacity: usize, senders: usize, word_bits: u32, element_size: usize,
     header: usize, alignment: usize, channel: usize, bytes: Option<usize>,

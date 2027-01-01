@@ -98,6 +98,31 @@ pub fn array_capacity(count: usize, element_size: usize) -> Option<usize> {
     count.checked_mul(element_size)
 }
 
+// Rule — Refuse an unsupported platform first, then charge the complete representable class pool layout.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures semaphore_storage_capacity_rule(
+    supported, semaphore, owners, alignment, lock, result,
+)))]
+pub fn semaphore_storage_capacity(
+    supported: bool,
+    semaphore: usize,
+    owners: usize,
+    alignment: usize,
+    lock: usize,
+) -> Result<usize, &'static str> {
+    if !supported {
+        return Err("unsupported class pool layout");
+    }
+    let layouts = [semaphore, owners, alignment, lock];
+    let total = allocation_total(&layouts);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal_with_fuel(allocation_size_suffix, 5);
+        assert(allocation_size_suffix(layouts@, 0)
+            == semaphore as nat + owners as nat + alignment as nat + lock as nat);
+    }
+    total.ok_or("semaphore storage")
+}
+
 // Rule — Charge every bounded channel block, its padding and the shared channel once.
 #[cfg_attr(verus_keep_ghost, verus_spec(bytes => ensures channel_capacity_rule(
     capacity, senders, word_bits, element_size, header, alignment, channel, bytes,
