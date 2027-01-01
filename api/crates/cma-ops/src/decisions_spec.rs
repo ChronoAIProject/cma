@@ -231,8 +231,8 @@ pub open spec fn index_field_rule(field: &str, allowed: bool) -> bool {
     allowed == identity.union(options).contains(field@)
 }
 
-pub open spec fn inventory_reset_rule(kind: InventoryErrorKind, reset: bool) -> bool {
-    reset == !(kind is Other)
+pub open spec fn inventory_reset_rule(error: &HomeBackupError, reset: bool) -> bool {
+    reset == (error is Conflict || error is Invalid)
 }
 
 pub open spec fn ledger_destination_rule(

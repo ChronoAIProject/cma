@@ -310,6 +310,47 @@ async fn orphan_scan_restarts_with_the_same_ports_and_empty_state() {
     );
 }
 
+#[tokio::test]
+async fn orphan_listing_failures_preserve_the_original_cursor_policy() {
+    for (error, next_cursor) in [
+        (HomeBackupError::Conflict, None),
+        (HomeBackupError::Invalid("malformed listing"), None),
+        (HomeBackupError::Exhausted, Some("cursor")),
+        (HomeBackupError::Unavailable, Some("cursor")),
+        (HomeBackupError::CommitUnknown, Some("cursor")),
+    ] {
+        let responses = [
+            Ok(page(&["kept"], Some("cursor"))),
+            Err(error.clone()),
+            Ok(page(&["next"], None)),
+        ];
+        let ports = Arc::new(ScanPorts {
+            listings: Mutex::new(responses.into()),
+            calls: Mutex::new(vec![]),
+            refuse_once: Mutex::new(None),
+        });
+        let mut scanner = OrphanScanner::new(OrphanSources {
+            inventory: ports.clone(),
+            catalog: ports.clone(),
+        });
+
+        let now = "2026-11-16T00:00:00Z";
+        assert_eq!(scanner.reconcile_page(now).await, Ok(1));
+        assert_eq!(scanner.reconcile_page(now).await, Err(error));
+        assert_eq!(scanner.reconcile_page(now).await, Ok(1));
+        assert_eq!(
+            *ports.calls.lock().unwrap(),
+            [
+                Call::List(None, 20),
+                Call::Admit("kept".into()),
+                Call::List(Some("cursor".into()), 20),
+                Call::List(next_cursor.map(str::to_owned), 20),
+                Call::Admit("next".into()),
+            ]
+        );
+    }
+}
+
 #[path = "cases/ledger_collection_command_boundary.rs"]
 mod ledger_collection_command_boundary;
 

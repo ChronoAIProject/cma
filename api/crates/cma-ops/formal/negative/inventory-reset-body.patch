@@ -1,7 +1,8 @@
 --- a/src/decisions.rs
 +++ b/src/decisions.rs
-@@ -213,3 +213,3 @@
-         kind,
--        InventoryErrorKind::Conflict | InventoryErrorKind::Invalid
-+        InventoryErrorKind::Conflict | InventoryErrorKind::Other
-     )
+@@ -217,3 +217,4 @@
+     match error {
+-        HomeBackupError::Conflict | HomeBackupError::Invalid(_) => true,
++        HomeBackupError::Conflict => true,
++        HomeBackupError::Invalid(_) => false,
+         HomeBackupError::Exhausted | HomeBackupError::Unavailable | HomeBackupError::CommitUnknown => {

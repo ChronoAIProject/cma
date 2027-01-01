@@ -11,7 +11,7 @@ use crate::decisions::{
     continuation_allowed, next_admission, next_scan_page, orphan_identity_is_new,
     page_size_allowed, record_admission, restart_inventory, scan_checkpoint, scan_empty_history,
     scan_history_contains, scan_request, scan_token_has_control, start_admission,
-    token_length_allowed, InventoryErrorKind, ScanCheckpoint,
+    token_length_allowed, ScanCheckpoint,
 };
 
 #[derive(Clone)]
@@ -77,7 +77,7 @@ impl OrphanScanner {
     /// One page per worker tick, at most twenty admissions. Checkpoint only
     /// after the full page succeeds; partial page admission is replayed safely.
     /// No stored scan cursor or new persistence shape is introduced.
-    // formal: blocked — Tokio and async inventory/catalog ports execute scan_request, restart_inventory, next_admission, record_admission and scan_checkpoint at the observed results. | orphan_page_checks_precede_every_catalog_write
+    // formal: blocked — Tokio and async inventory/catalog ports consume the original listing result, apply scan_request, restart_inventory, next_admission, record_admission and scan_checkpoint, and retain the original error. | orphan_listing_failures_preserve_the_original_cursor_policy
     pub async fn reconcile_page(&mut self, now: &str) -> Result<usize, HomeBackupError> {
         let Some(next_page) = next_scan_page(self.pages) else {
             self.reset();
@@ -95,15 +95,8 @@ impl OrphanScanner {
         let page = match page {
             Ok(page) => page,
             Err(error) => {
-                let kind = match &error {
-                    HomeBackupError::Conflict => InventoryErrorKind::Conflict,
-                    HomeBackupError::Invalid(_) => InventoryErrorKind::Invalid,
-                    HomeBackupError::Exhausted
-                    | HomeBackupError::Unavailable
-                    | HomeBackupError::CommitUnknown => InventoryErrorKind::Other,
-                };
                 // Restart an expired or invalid listing, retaining durable admissions.
-                if restart_inventory(kind) {
+                if restart_inventory(&error) {
                     self.reset();
                 }
                 return Err(error);
