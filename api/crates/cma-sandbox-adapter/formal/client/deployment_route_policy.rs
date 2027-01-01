@@ -65,6 +65,10 @@ pub fn check_deployment_overrides(name: &str, value: &str) {
     let rows = [(name, value)];
     let present = |_: &str| -> (accepted: bool) ensures accepted { true };
     let result = deployment_overrides(&rows, present);
+    assert(rows@[0].0 == name && rows@[0].1 == value);
+    assert forall|answer: bool| #[trigger] present.ensures((name,), answer) implies answer by {};
+    assert(!deployment_override_entry_rule(rows@[0], present, EnvironmentEntry::Allowed));
+    assert(!deployment_override_entry_rule(rows@[0], present, EnvironmentEntry::Invalid));
     assert(result == Err(DeploymentOverrideRefusal::Reserved(0))); // checks deployment_overrides_rule with check_deployment_overrides in deployment_route_policy::deployment_rendering_preserves_exact_fields_and_precedence
 }
 }

@@ -377,7 +377,12 @@ pub fn check_hosted_reply_admission() {
 pub fn check_hosted_file_entries_admission(name: &str, path: &str) {
     let rows = [(name, path)];
     let invalid = |_: &str| -> (accepted: bool) ensures !accepted { false };
-    let result = hosted_file_entries_admission("", &rows, invalid);
-    assert(!result); // checks hosted_file_entries_admission_rule with check_hosted_file_entries_admission in control_correlation_policy::receipt_evidence_requires_every_selected_observation
+    let directory: &str = "";
+    let result = hosted_file_entries_admission(directory, &rows, invalid);
+    let empty = hosted_file_entries_admission(directory, &[], invalid);
+    assert(!result && empty) by { // checks hosted_file_entries_admission_rule with check_hosted_file_entries_admission in control_correlation_policy::receipt_evidence_requires_every_selected_observation
+        assert(!invalid.ensures((path,), true));
+        assert(!hosted_file_entry_accepted(directory, rows@[0], invalid));
+    };
 }
 }

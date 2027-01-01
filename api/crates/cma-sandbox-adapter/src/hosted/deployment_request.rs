@@ -108,9 +108,9 @@ pub fn retained_startup_policy_successor(
         successor.metadata.insert(RUNTIME_GENERATION_METADATA.into(), fields.generation.to_owned());
         successor.metadata.insert(RUNTIME_IMAGE_METADATA.into(), fields.image_identity.to_owned());
         successor.metadata.insert(RUNTIME_CONTRACT_METADATA.into(), fields.contract.to_owned());
-        let contract = fields.contract;
+        let contract = fields.contract.to_owned();
         successor.env.insert(RUNTIME_GENERATION.into(), generation);
-        successor.env.insert(RUNTIME_CONTRACT.into(), contract.to_owned());
+        successor.env.insert(RUNTIME_CONTRACT.into(), contract);
         successor.env.remove(JOURNAL_RECOVERY);
         successor.metadata.insert(
             SPEC_FINGERPRINT_METADATA.into(),
