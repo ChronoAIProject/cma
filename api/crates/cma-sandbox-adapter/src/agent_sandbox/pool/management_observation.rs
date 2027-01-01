@@ -11,7 +11,8 @@ use super::{
     management_target_policy::{
         bound_pool_read_result, bound_pool_spec_result, bound_surviving_pool_allowed,
         bound_zero_live_pair, named_pool_delete_requires_write, named_pool_delete_result,
-        pool_create_readback, pool_target_uid_matches, BoundPoolSpecError, NamedPoolDeleteError,
+        pool_create_readback, pool_removal_observation, pool_target_uid_matches, BoundPoolSpecError,
+        NamedPoolDeleteError, PoolRemovalStatus,
     },
     model_verify::{verify, verify_identity, verify_spec, PoolVerificationError},
     retiring_pod::{foreground_delete_params, RetiringPodError},
@@ -186,4 +187,15 @@ pub async fn delete_live_pool_definition(
         (status, RetiringPodError::Kubernetes(error))
     });
     named_pool_delete_result(reply)
+}
+
+// formal: blocked — Confirm the named pool and template after the Watch lags. | Kubernetes named GET via tokio::join | Wait for both original replies and give pool error or presence priority. | pool_management_target::pool_management_finality::retirement_readback_requires_both_names_and_pool_first_results
+pub async fn confirm_pool_removal(
+    pools: &Api<DynamicObject>,
+    templates: &Api<DynamicObject>,
+    pool_name: &str,
+    template_name: &str,
+) -> Result<PoolRemovalStatus, kube::Error> {
+    let (pool, template) = tokio::join!(pools.get_opt(pool_name), templates.get_opt(template_name));
+    pool_removal_observation(pool, template)
 }

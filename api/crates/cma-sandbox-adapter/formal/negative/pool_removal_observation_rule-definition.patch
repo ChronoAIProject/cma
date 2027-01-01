@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
+@@ -206,3 +206,3 @@
+         (Err(error), _) => result == Err(error),
+-        (Ok(Some(_)), _) => result == Ok(PoolRemovalStatus::PendingPoolDeletion),
++        (Ok(Some(_)), _) => result == Ok(PoolRemovalStatus::PendingTemplateDeletion),
+         (Ok(None), Err(error)) => result == Err(error),

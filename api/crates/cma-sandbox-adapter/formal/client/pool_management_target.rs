@@ -176,4 +176,13 @@ pub fn named_delete_distinguishes_absence_preconditions_and_original_error() {
     assert(acknowledged == Ok(true) && absent == Ok(false) && precondition == Err(NamedPoolDeleteError::PreconditionFailed) && busy == Err(NamedPoolDeleteError::Failure(4)) && transport == Err(NamedPoolDeleteError::Failure(5))); // checks named_pool_delete_rule with pool_management_target::named_delete_distinguishes_absence_preconditions_and_original_error in pool_management_target::pool_management_fenced::named_pool_delete_checks_preconditions_and_original_reply
 }
 
+pub fn pool_removal_uses_original_pool_error_or_presence_before_template() {
+    let both_failed = pool_removal_observation::<u32, u32, u32>(Err(417), Err(503));
+    let remaining_pool = pool_removal_observation::<u32, u32, u32>(Ok(Some(19)), Err(503));
+    let failed_template = pool_removal_observation::<u32, u32, u32>(Ok(None), Err(503));
+    let remaining_template = pool_removal_observation::<u32, u32, u32>(Ok(None), Ok(Some(29)));
+    let absent = pool_removal_observation::<u32, u32, u32>(Ok(None), Ok(None));
+    assert(both_failed == Err(417) && remaining_pool == Ok(PoolRemovalStatus::PendingPoolDeletion) && failed_template == Err(503) && remaining_template == Ok(PoolRemovalStatus::PendingTemplateDeletion) && absent == Ok(PoolRemovalStatus::Removed)); // checks pool_removal_observation_rule with pool_management_target::pool_removal_uses_original_pool_error_or_presence_before_template in pool_management_target::pool_management_finality::retirement_readback_requires_both_names_and_pool_first_results
+}
+
 }

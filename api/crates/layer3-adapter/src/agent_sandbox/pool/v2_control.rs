@@ -11,7 +11,8 @@
 use std::sync::Arc;
 
 use cma_sandbox_adapter::{
-    management_observation::read_live_pool_pair, management_target_policy::bound_zero_status,
+    management_observation::{confirm_pool_removal, read_live_pool_pair},
+    management_target_policy::bound_zero_status,
 };
 use kube::api::{DeleteParams, PostParams, Preconditions, PropagationPolicy};
 use kube::ResourceExt;
@@ -56,18 +57,7 @@ pub struct PoolReconcileSpec {
     pub fence: PoolFenceMetadata,
 }
 
-/// Step-wise O(1) removal finality returned by `NativePoolControlV2::retire_pool_v2`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PoolRemovalStatus {
-    /// Foreground DELETE issued on `SandboxWarmPool`; awaiting Pool 404 before Template DELETE.
-    PendingPoolDeletion,
-    /// Pool is 404; Foreground DELETE issued on `SandboxTemplate`; awaiting Template 404.
-    PendingTemplateDeletion,
-    /// Both `SandboxWarmPool` and `SandboxTemplate` confirmed gone (0 LISTs), each by an O(1)
-    /// GET 404 or by the synced Watch having seen that exact object removed.
-    /// The controller can now write the terminal `status = "retired"` tombstone.
-    Removed,
-}
+pub use cma_sandbox_adapter::management_target_policy::PoolRemovalStatus;
 
 /// Layer 3 provider port shared by the store, outbox cleanup, and controllers
 /// (Reconcilers/Admin/Startup).
@@ -342,6 +332,7 @@ impl NativePoolControlV2 for AgentSandboxPools {
         .await
     }
 
+    // formal: blocked — Retire the original pool and template in order and confirm absence. | Kubernetes Watch, named GET and authenticated foreground DELETE | Use Cache and UID witnesses for each original definition, falling back to the exact named reads when needed. | agent_sandbox::pool::reflector_cache_tests::v2_retirement_never_trusts_absence_the_watch_did_not_observe
     async fn retire_pool_v2(
         &self,
         config_sha256: &str,
@@ -452,16 +443,9 @@ impl NativePoolControlV2 for AgentSandboxPools {
         if cache
             .is_some_and(|c| !c.is_pool_absent(&pool_name) || !c.is_template_absent(&template_name))
         {
-            let (pool_check, template_check) = tokio::join!(
-                self.pools.get_opt(&pool_name),
-                self.templates.get_opt(&template_name),
-            );
-            if pool_check.map_err(api_error)?.is_some() {
-                return Ok(PoolRemovalStatus::PendingPoolDeletion);
-            }
-            if template_check.map_err(api_error)?.is_some() {
-                return Ok(PoolRemovalStatus::PendingTemplateDeletion);
-            }
+            return confirm_pool_removal(&self.pools, &self.templates, &pool_name, &template_name)
+                .await
+                .map_err(api_error);
         }
 
         Ok(PoolRemovalStatus::Removed)

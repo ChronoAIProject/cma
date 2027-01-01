@@ -247,3 +247,31 @@ pub fn named_pool_delete_result<E>(
         Err((_, error)) => Err(NamedPoolDeleteError::Failure(error)),
     }
 }
+
+/// Removal state observed by the native provider.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PoolRemovalStatus {
+    /// Wait for the named pool to disappear before removing its template.
+    PendingPoolDeletion,
+    /// Wait for the named template to disappear.
+    PendingTemplateDeletion,
+    /// Both original definitions are absent.
+    Removed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_removal_observation_rule(pool, template, result)))]
+pub fn pool_removal_observation<P, T, E>(
+    pool: Result<Option<P>, E>,
+    template: Result<Option<T>, E>,
+) -> Result<PoolRemovalStatus, E> {
+    match pool {
+        Err(error) => Err(error),
+        Ok(Some(_)) => Ok(PoolRemovalStatus::PendingPoolDeletion),
+        Ok(None) => match template {
+            Err(error) => Err(error),
+            Ok(Some(_)) => Ok(PoolRemovalStatus::PendingTemplateDeletion),
+            Ok(None) => Ok(PoolRemovalStatus::Removed),
+        },
+    }
+}

@@ -201,4 +201,18 @@ pub open spec fn named_pool_delete_rule<E>(
     }
 }
 
+pub open spec fn pool_removal_observation_rule<P, T, E>(
+    pool: Result<Option<P>, E>,
+    template: Result<Option<T>, E>,
+    result: Result<PoolRemovalStatus, E>,
+) -> bool {
+    match (pool, template) {
+        (Err(error), _) => result == Err(error),
+        (Ok(Some(_)), _) => result == Ok(PoolRemovalStatus::PendingPoolDeletion),
+        (Ok(None), Err(error)) => result == Err(error),
+        (Ok(None), Ok(Some(_))) => result == Ok(PoolRemovalStatus::PendingTemplateDeletion),
+        (Ok(None), Ok(None)) => result == Ok(PoolRemovalStatus::Removed),
+    }
+}
+
 }

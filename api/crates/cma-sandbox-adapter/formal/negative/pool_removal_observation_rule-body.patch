@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy.rs
++++ b/src/agent_sandbox/pool/management_target_policy.rs
+@@ -264,3 +264,3 @@
+         Err(error) => Err(error),
+-        Ok(Some(_)) => Ok(PoolRemovalStatus::PendingPoolDeletion),
++        Ok(Some(_)) => Ok(PoolRemovalStatus::PendingTemplateDeletion),
+         Ok(None) => match template {
