@@ -17,7 +17,7 @@ pub fn creator_text(value: &str) {
 
 pub fn endpoint_text(value: &str) {
     let valid = provider_address_text_allowed(value);
-    let bytes = value.spec_bytes();
+    let ghost bytes = value.spec_bytes();
     assert(valid <==> { // checks provider_address_text_rule with provider_address_policy::endpoint_text in provider_address_policy::address_uses_exact_byte_limit_and_scalars
         &&& 1 <= bytes.len() <= 2048
         &&& !(bytes.len() >= 2 && bytes[0] == 47 && bytes[1] == 47)
