@@ -36,7 +36,7 @@ impl OutboxDebtStore {
     /// A Failed, Retiring or Retired Sandbox can never allocate or adopt a home
     /// again. `SandboxStatus::transition` admits no edge from them back to a
     /// provisioning or running state, so the fence lasts after the read.
-    // formal: core — Choose the record that fences the owner's Home. | cma_sandbox_ops::outbox_debt_write_rules::home_allocation_record
+    // formal: blocked — Read the record of the owner's Home that outbox_debt_write_rules::home_allocation_record chooses. | MongoDB driver | The driver call is outside the proof. | composition::outbox::tests::production_outbox_settles_home_channel_and_credential_debts
     pub(crate) async fn home_allocation_fence(
         &self,
         sandbox_id: &str,
@@ -64,7 +64,7 @@ impl OutboxDebtStore {
     /// Keep the first durable cleanup plan for an effect across lost replies and
     /// claim handoff. A plan advances only from the exact plan stored before it,
     /// and only while this claim is still the row's current unexpired claim.
-    // formal: core — Keep the first stored plan and advance it only from the exact plan before it. | cma_sandbox_ops::outbox_authority_rules::outbox_checkpoint_action
+    // formal: blocked — Keep the first stored plan and advance it only as outbox_authority_rules::outbox_checkpoint_action decides. | MongoDB driver | The driver call is outside the proof. | composition::outbox::tests::production_outbox_settles_home_channel_and_credential_debts
     pub(crate) async fn checkpoint_home_cleanup(
         &self,
         claim: &ClaimToken,
@@ -111,7 +111,7 @@ impl OutboxDebtStore {
     }
 }
 
-// formal: blocked — Encode the exact claim that this member holds. | BSON boundary | The stored document is outside the proof. | outbox_authority_storage::claim_and_checkpoint_keep_their_stored_form
+// formal: blocked — Encode the exact claim that this member holds. | BSON boundary | The stored document is outside the proof. | store::outbox_debts::authority::tests::the_claim_filter_names_the_whole_acquired_claim
 fn claim_filter(claim: &ClaimToken) -> Result<Document, WriterError> {
     let acquired = claim
         .stored_effect
@@ -154,7 +154,7 @@ impl MongoSandboxStore {
 impl ChannelRouteStore {
     /// Read the single Bot row of this owner whose route names the exact
     /// channel, connection and binding. Deleted Bots keep their owner evidence.
-    // formal: core — Read the single Bot row and compare its exact route. | cma_sandbox_ops::outbox_authority_rules::channel_route_identity
+    // formal: blocked — Read the single Bot row and compare its exact route through outbox_authority_rules::channel_route_identity. | MongoDB driver | The driver call is outside the proof. | composition::outbox::tests::production_outbox_settles_home_channel_and_credential_debts
     pub(crate) async fn route(
         &self,
         owner: &SubjectId,
@@ -216,3 +216,7 @@ impl ChannelRouteStore {
         .await
     }
 }
+
+#[cfg(test)]
+#[path = "authority_tests.rs"]
+mod tests;

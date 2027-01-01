@@ -129,7 +129,7 @@ impl OutboxDebtStore {
         Ok(())
     }
 
-    // formal: core — Write an open guard once, from exactly the identity that was read. | cma_sandbox_ops::outbox_custody_rules::custody_write_matched
+    // formal: blocked — Write an open guard once, from exactly the identity that was read, through outbox_custody_rules::custody_write_matched. | MongoDB driver | The driver call and its session are outside the proof. | outbox::debt_store_mongo_tests::outbox_writer_guard_activation_and_clear_are_fenced
     async fn update_guard(
         &self,
         tx: &mut ClientSession,
@@ -145,7 +145,7 @@ impl OutboxDebtStore {
         Ok(())
     }
 
-    // formal: core — Compare the recorded resolution and write the one that the rule admits. | cma_sandbox_ops::outbox_debt_write_rules::guard_resolution_write
+    // formal: blocked — Compare the recorded resolution and write the one that outbox_debt_write_rules::guard_resolution_write admits. | MongoDB driver | The driver call and its session are outside the proof. | outbox::debt_store_mongo_tests::d1_outbox_guard_activates_only_on_rollback_or_preemption
     pub(super) async fn resolve_guard(
         &self,
         tx: &mut ClientSession,
@@ -168,7 +168,7 @@ impl OutboxDebtStore {
         }
     }
 
-    // formal: core — Insert a payable debt. An open guard under the same key refuses. | cma_sandbox_ops::outbox_debt_write_rules::payable_debt_stands
+    // formal: blocked — Insert a payable debt. An open guard under the same key refuses through outbox_debt_write_rules::payable_debt_stands. | MongoDB driver | The driver call and its session are outside the proof. | outbox::debt_store_mongo_tests::outbox_writer_replay_leaves_transaction_usable
     pub(super) async fn put_pending(
         &self,
         tx: &mut ClientSession,
@@ -195,7 +195,7 @@ impl OutboxDebtStore {
     }
 }
 
-// formal: core — Check the status, then the operation kind and then the phase. | cma_sandbox_ops::outbox_debt_write_rules::debt_lease_text
+// formal: blocked — Read the status, then the operation kind and then the phase, each through outbox_debt_write_rules::debt_lease_text. | cma-sandbox-ops | The rule is proved there and only called here. | store::outbox_debts::writer::tests::the_first_unfit_lease_field_refuses
 pub(super) fn require_lease(
     row: &Document,
     statuses: &[&str],
@@ -226,7 +226,7 @@ fn existing_status(outcome: &InsertOutcome) -> Option<OutboxStatus> {
     }
 }
 
-// formal: no decision — Keep each answer of the guarded Sandbox write under its own writer error.
+// formal: blocked — Keep each answer of the guarded Sandbox write under its own writer error. | cma_am_mongo_primitives::TransitionOutcome | The type of the other crate has no proved form. | store::outbox_debts::writer::tests::only_an_applied_sandbox_write_reserves
 fn reserved_on_sandbox(change: TransitionOutcome) -> Result<(), WriterError> {
     match change {
         TransitionOutcome::Applied => Ok(()),
@@ -239,7 +239,7 @@ const CREATE_KINDS: &[&str] = &pending_rules::CREATE_KINDS;
 pub(super) const RETIRE_KIND: &[&str] = &pending_rules::RETIRE_KIND;
 
 impl DebtWriter for OutboxDebtStore {
-    // formal: core — Check the executing create lease and insert the guard. | cma_sandbox_ops::outbox_debt_write_rules::guard_debt_stands
+    // formal: blocked — Check the executing create lease and insert the guard through outbox_debt_write_rules::guard_debt_stands. | MongoDB driver | The driver call and its session are outside the proof. | outbox::debt_store_mongo_tests::outbox_writer_guard_activation_and_clear_are_fenced
     async fn put_guard(
         &self,
         tx: &mut ClientSession,
@@ -263,7 +263,7 @@ impl DebtWriter for OutboxDebtStore {
         Ok(guard)
     }
 
-    // formal: core — Reserve the single dispatch on the Sandbox and then on the guard, both on the same session. | cma_sandbox_ops::outbox_debt_write_rules::mint_dispatch
+    // formal: blocked — Reserve the single dispatch on the Sandbox and then on the guard, both on the same session, through outbox_debt_write_rules::mint_dispatch. | MongoDB driver | The driver call and its session are outside the proof. | outbox::debt_store_mongo_tests::outbox_writer_guard_activation_and_clear_are_fenced
     async fn record_mint_dispatch_intent(
         &self,
         tx: &mut ClientSession,
@@ -310,7 +310,7 @@ impl DebtWriter for OutboxDebtStore {
         Ok(DispatchReservation::Reserved)
     }
 
-    // formal: core — Clear the guard only with the recorded request of the completed mint. | cma_sandbox_ops::outbox_debt_write_rules::mint_clears_guard
+    // formal: blocked — Clear the guard only with the recorded request of the completed mint through outbox_debt_write_rules::mint_clears_guard. | MongoDB driver | The driver call and its session are outside the proof. | outbox::debt_store_mongo_tests::outbox_writer_guard_activation_and_clear_are_fenced
     async fn settle_guard(
         &self,
         tx: &mut ClientSession,
@@ -335,7 +335,7 @@ impl DebtWriter for OutboxDebtStore {
         .await
     }
 
-    // formal: core — After the released owner slot, resolve the guard by whether a request was recorded. | cma_sandbox_ops::outbox_debt_write_rules::rollback_guard
+    // formal: blocked — After the released owner slot, resolve the guard as outbox_debt_write_rules::rollback_guard decides. | MongoDB driver | The driver call and its session are outside the proof. | outbox::debt_store_mongo_tests::d1_outbox_guard_activates_only_on_rollback_or_preemption
     async fn activate_guard(
         &self,
         tx: &mut ClientSession,
@@ -465,3 +465,7 @@ fn reference_resource(resource: &DebtResource) -> ReferenceResource<'_> {
         DebtResource::Agent(id) => ReferenceResource::Agent(id.as_str()),
     }
 }
+
+#[cfg(test)]
+#[path = "writer_tests.rs"]
+mod tests;

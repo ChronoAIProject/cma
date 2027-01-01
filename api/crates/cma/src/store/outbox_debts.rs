@@ -3,6 +3,7 @@
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
+use cma_sandbox_ops::outbox_debt_evidence_rules::debt_effect;
 use cma_sandbox_ops::outbox_stored_fields_rules::{stored_due_floor, StoredDue};
 use cma_service_migrations::{
     atomic_lifecycle::OUTBOX_DEBTS,
@@ -73,16 +74,15 @@ pub(crate) struct DebtCandidate {
 impl DebtCandidate {
     /// Historical rows lack an admitted operation. Dispatch those through
     /// their preserved provider evidence.
-    // formal: no decision — Derive the effect key from the recorded origin. Rows without an origin or with an invalid payload have none.
+    // formal: blocked — Derive the effect key from exactly the values that outbox_debt_evidence_rules::debt_effect names. | cma_types::DeterministicKeyTree | The rule is proved in cma-sandbox-ops, the key builder is outside that proof. | store::outbox_debts::effect_key_tests::only_a_recorded_origin_with_a_readable_payload_names_an_effect
     pub fn effect_key(&self, action: &str, target: &str) -> Option<DerivedOpKey> {
-        if matches!(self.payload, DebtPayload::Invalid(_)) {
-            return None;
-        }
-        self.origin.as_ref().map(|origin| {
-            origin
-                .key_tree()
-                .compensation_effect_key(self.kind, action, target)
-        })
+        let readable = !matches!(self.payload, DebtPayload::Invalid(_));
+        let effect = debt_effect(self.origin.as_ref(), readable, self.kind, action, target)?;
+        Some(effect.origin.key_tree().compensation_effect_key(
+            effect.kind,
+            effect.action,
+            effect.target,
+        ))
     }
 }
 
@@ -186,7 +186,7 @@ pub(crate) trait SettlementGateExt {
 }
 
 impl SettlementGateExt for SettlementGate {
-    // formal: core — Use the exact missing and unresolved debt lists. | cma_sandbox_ops::outbox_shared_values::outbox_settlement_closed
+    // formal: blocked — Use the exact missing and unresolved debt lists through outbox_shared_values::outbox_settlement_closed. | cma-sandbox-ops | The rule is proved there and only called here. | outbox::debt_store_mongo_tests::d1_outbox_exact_retire_group_requires_every_key_settled
     fn is_closed(&self) -> bool {
         cma_sandbox_ops::outbox_shared_values::outbox_settlement_closed(self)
     }
@@ -333,6 +333,9 @@ mod authority;
 #[path = "outbox_debts/claim_metadata_tests.rs"]
 mod claim_metadata;
 mod dispatched_home;
+#[cfg(test)]
+#[path = "outbox_debts/effect_key_tests.rs"]
+mod effect_key_tests;
 use layer2_core::sandbox::RetirementAuthorityVersion;
 #[path = "outbox_debts/pool_claim_diagnostic_port.rs"]
 mod pool_claim_diagnostic;

@@ -7,11 +7,13 @@ use super::writer::reference_matches_retirement;
 use super::*;
 use cma_core_store::outbox_debt_transaction as debt_rows;
 use cma_sandbox_ops::outbox_custody_rules::custody_write_matched;
+use cma_sandbox_ops::outbox_debt_evidence_rules::{
+    owner_settlement, retirement_settlement, DebtObservation, OwnerDebt, RetiringOwner,
+};
 use cma_sandbox_ops::outbox_debt_settlement_rules::{
-    debt_is_settled, debt_reference_fence, debt_successor, external_settlement, no_effect_proof,
-    preemption_names, reservations_complete, reserved_debt, same_debt_kind,
-    undispatched_guard_settles, DebtDestination, ExternalEvidence, HomeFinality, NoEffectClaim,
-    NoEffectProof, ReservedDebt,
+    debt_is_settled, debt_reference_fence, debt_successor, external_settlement, preemption_names,
+    reservations_complete, reserved_debt, same_debt_kind, undispatched_guard_settles,
+    DebtDestination, ExternalEvidence, HomeFinality, NoEffectClaim, ReservedDebt,
 };
 use cma_sandbox_ops::outbox_debt_write_rules::{
     guard_handover, preemption_proof, GuardHandover, PreemptionProof,
@@ -34,7 +36,7 @@ fn read_payload(row: &Document) -> Result<&Document, WriterError> {
         .map_err(|_| WriterError::Invalid("stored debt payload"))
 }
 
-// formal: core — Decode the stored settlement and compare its finality with its evidence. | cma_sandbox_ops::outbox_debt_settlement_rules::external_settlement
+// formal: blocked — Decode the stored settlement and compare its finality with its evidence through outbox_debt_settlement_rules::external_settlement. | BSON boundary | The stored document is outside the proof. | outbox::debt_store_mongo_tests::review::d1_outbox_home_group_preserves_each_original_allocation
 fn external_settlement_is_valid(row: &Document) -> Result<bool, WriterError> {
     if !debt_is_settled(status(row)?) {
         return Ok(false);
@@ -108,7 +110,7 @@ struct RetirementPreemption {
 }
 
 impl OutboxDebtStore {
-    // formal: blocked — Read every reserved debt on the same session through preemption_proof, preemption_names, retirement_reservation_fence, reserved_debt and reservations_complete. | MongoDB driver | The driver call and its session are outside the proof. | store::outbox_debts::review_mongo_tests::d1_outbox_preemption_requires_proof_of_every_skipped_fence
+    // formal: blocked — Read every reserved debt on the same session through preemption_proof, preemption_names, retirement_reservation_fence, reserved_debt and reservations_complete. | MongoDB driver | The driver call and its session are outside the proof. | outbox::debt_store_mongo_tests::review::d1_outbox_preemption_requires_proof_of_every_skipped_fence
     async fn verify_guard_preemption(
         &self,
         tx: &mut ClientSession,
@@ -169,8 +171,8 @@ impl OutboxDebtStore {
         Ok(())
     }
 
-    // formal: core — Follow the one route of the stored guard. The successor debt is stored before the guard resolves. | cma_sandbox_ops::outbox_retire_plan_rules::mint_guard_transfer_route
     #[allow(clippy::too_many_arguments)]
+    // formal: blocked — Follow the route that outbox_retire_plan_rules::mint_guard_transfer_route names. The successor debt is stored before the guard resolves. | MongoDB driver | The driver call and its session are outside the proof. | outbox::debt_store_mongo_tests::outbox_writer_retire_transfers_mint_with_original_authority
     pub(super) async fn transfer(
         &self,
         tx: &mut ClientSession,
@@ -269,7 +271,7 @@ impl OutboxDebtStore {
         Ok(RetireCredentialGroup { debts })
     }
 
-    // formal: core — Record the successor once. Another recorded successor refuses. | cma_sandbox_ops::outbox_retire_plan_rules::retirement_successor_write
+    // formal: blocked — Record the successor once through outbox_retire_plan_rules::retirement_successor_write. Another recorded successor refuses. | MongoDB driver | The driver call and its session are outside the proof. | outbox::debt_store_mongo_tests::d1_outbox_successful_guard_requires_verified_retirement_successor
     async fn link_successful_guard(
         &self,
         tx: &mut ClientSession,
@@ -413,7 +415,7 @@ impl OutboxDebtStore {
         }
     }
 
-    // formal: core — Read the successor on the same session and require the recorded retirement. | cma_sandbox_ops::outbox_debt_settlement_rules::debt_successor
+    // formal: blocked — Read the successor on the same session and require the recorded retirement through outbox_debt_settlement_rules::debt_successor. | MongoDB driver | The driver call and its session are outside the proof. | outbox::debt_store_mongo_tests::d1_outbox_successful_guard_requires_verified_retirement_successor
     async fn transferred_settlement(
         &self,
         tx: &mut ClientSession,
@@ -441,7 +443,7 @@ impl OutboxDebtStore {
         external_settlement_is_valid(&successor)
     }
 
-    // formal: blocked — Compare the sealed groups and classify each reference in order through no_effect_proof and same_debt_kind. | MongoDB driver | The driver call and its session are outside the proof. | outbox::debt_store_mongo_tests::d1_outbox_no_effect_requires_every_scoped_retirement_proof
+    // formal: blocked — Compare the sealed groups and look up each reference in order on the same session. outbox_debt_evidence_rules::retirement_settlement reduces all answers. | MongoDB driver | The driver call and its session are outside the proof. | outbox::debt_store_mongo_tests::d1_outbox_no_effect_requires_every_scoped_retirement_proof
     pub(super) async fn check_retirement_groups(
         &self,
         tx: &mut ClientSession,
@@ -457,10 +459,6 @@ impl OutboxDebtStore {
         if &sealed != expected {
             return Err(WriterError::DuplicateConflict);
         }
-        let mut result = SettlementGate {
-            missing: Vec::new(),
-            unresolved: Vec::new(),
-        };
         let groups = [
             (CREDENTIAL, &expected.credential),
             (CompensationDebtKind::ChannelUnbind, &expected.channel),
@@ -473,23 +471,12 @@ impl OutboxDebtStore {
                     .map_err(|_| WriterError::Invalid("retirement no-effect proofs"))?
             }
         };
-        for (kind_expected, group) in groups {
+        let claims = proofs.iter().map(no_effect_claim).collect::<Vec<_>>();
+        let mut seen: [Vec<DebtObservation>; 3] = Default::default();
+        for ((kind_expected, group), answers) in groups.into_iter().zip(&mut seen) {
             let references = match group {
                 ExpectedDebtGroup::NoEffect { evidence_id } => {
                     nonempty(evidence_id)?;
-                    let claims = proofs.iter().map(no_effect_claim).collect::<Vec<_>>();
-                    let expected = NoEffectClaim {
-                        kind: kind_expected,
-                        evidence: evidence_id,
-                        owner: retire.owner_id.as_str(),
-                        sandbox: retire.sandbox_id.as_str(),
-                        link: plan_link(&retire.op_id, retire.op_fence),
-                    };
-                    match no_effect_proof(&claims, expected) {
-                        NoEffectProof::Proved => {}
-                        NoEffectProof::Missing => result.missing.push(evidence_id.clone()),
-                        NoEffectProof::Unresolved => result.unresolved.push(evidence_id.clone()),
-                    }
                     continue;
                 }
                 ExpectedDebtGroup::Debts { debts } if debt_has_payable_targets(debts.len()) => {
@@ -507,21 +494,29 @@ impl OutboxDebtStore {
                     return Err(WriterError::Invalid("retirement debt reference"));
                 }
                 let Some(row) = self.read(tx, &reference.key).await? else {
-                    result.missing.push(reference.key.clone());
+                    answers.push(DebtObservation::Missing);
                     continue;
                 };
-                if !self
+                let settled = self
                     .retirement_reference_settled(tx, &row, retire, reference)
-                    .await?
-                {
-                    result.unresolved.push(reference.key.clone());
-                }
+                    .await?;
+                answers.push(if settled {
+                    DebtObservation::Settled
+                } else {
+                    DebtObservation::Unresolved
+                });
             }
         }
-        Ok(result)
+        let retiring = RetiringOwner {
+            owner: retire.owner_id.as_str(),
+            sandbox: retire.sandbox_id.as_str(),
+            link: plan_link(&retire.op_id, retire.op_fence),
+        };
+        retirement_settlement(expected, &claims, retiring, &seen)
+            .ok_or(WriterError::Invalid("incomplete retirement settlement"))
     }
 
-    // formal: core — Read the referenced row's fields in their order and refuse at the first one of another owner, Sandbox, fence or kind. | cma_sandbox_ops::outbox_payable_mint_rules::payable_scope_field
+    // formal: blocked — Read the fields of the referenced row in their order and refuse at the first one of another owner, Sandbox, fence or kind. | MongoDB driver | The driver call and its session are outside the proof. | outbox::debt_store_mongo_tests::d1_outbox_exact_retire_group_requires_every_key_settled
     async fn retirement_reference_settled(
         &self,
         tx: &mut ClientSession,
@@ -547,24 +542,23 @@ impl OutboxDebtStore {
         self.reference_settled(tx, row, Some(retire)).await
     }
 
-    // formal: core — Check every debt of the owner on the same session. | cma_sandbox_ops::outbox_debt_settlement_rules::debt_is_settled
+    // formal: blocked — Look up every debt of the owner on the same session. outbox_debt_evidence_rules::owner_settlement reduces all answers. | MongoDB driver | The driver call and its session are outside the proof. | outbox::pool_claim_cleanup::tests::d5_owner_settlement_blocks_on_user_pool_claim_cleanup_and_ignores_system_owner
     pub(super) async fn check_owner(
         &self,
         tx: &mut ClientSession,
         owner: &SubjectId,
     ) -> Result<SettlementGate, WriterError> {
         nonempty(owner.as_str())?;
-        let mut result = SettlementGate {
-            missing: Vec::new(),
-            unresolved: Vec::new(),
-        };
+        let mut debts = Vec::new();
         let mut rows = debt_rows::owner_debts(&self.rows, owner.as_str(), tx).await?;
         while let Some(row) = rows.next(tx).await.transpose()? {
-            if !self.reference_settled(tx, &row, None).await? {
-                result.unresolved.push(string(&row, "_id")?.to_owned());
-            }
+            let settled = self.reference_settled(tx, &row, None).await?;
+            debts.push(OwnerDebt {
+                key: string(&row, "_id")?.to_owned(),
+                settled,
+            });
         }
-        Ok(result)
+        Ok(owner_settlement(&debts))
     }
 }
 
