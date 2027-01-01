@@ -88,6 +88,7 @@ fn service_credential_environment() -> [(String, String); 2] {
 
 impl DeploymentRef<'_> {
     /// Render one exact non-zero provider runtime generation.
+    // formal: open — Prove the complete rendered runtime admission, each environment field, optional overrides and ordered Home rendering. | hosted::deployment_route_policy::rendered_deployment_values
     pub fn render_runtime<E>(
         &self,
         spec: &DeploymentSpecRef<'_>,
@@ -221,6 +222,7 @@ impl DeploymentRef<'_> {
     }
 }
 
+// formal: core — Choose the original managed-origin model route from the parsed URL origin/path and the actual reaches list. | hosted::deployment_route_policy::model_route
 pub fn scoped_model_base_url(
     configured: &str,
     platform: &str,
@@ -255,6 +257,7 @@ pub fn validate_runtime_image(image: &str) -> DeploymentResult<()> {
     }
 }
 
+// formal: open — Check complete request framing with the recursive-key refusal, stable metadata selection, timeout and optional volumes before hashing. | hosted::deployment_metadata_policy::deployment_fingerprint_frame
 pub fn provider_request_fingerprint(
     request: &ProviderSandboxRequest,
 ) -> DeploymentResult<String> {
@@ -315,6 +318,7 @@ pub fn provider_request_identity(
     Ok(identity)
 }
 
+// formal: open — Specify first missing/invalid label refusal and exact retained identity construction including generation. | hosted::deployment_metadata_policy::provider_metadata_admission
 pub fn provider_metadata_identity(
     metadata: &BTreeMap<String, String>,
 ) -> DeploymentResult<ProviderIdentity> {
@@ -367,6 +371,7 @@ fn required_generation(metadata: &BTreeMap<String, String>) -> DeploymentResult<
     })
 }
 
+// formal: blocked — Borrow the exact field by its original key, reject blank text with the Wire non-whitespace rule, and return the original value. | BTreeMap lookup and error formatting | Use actual key and retrieved text. | rendered_runtime_identity_covers_nonzero_generation_image_and_contract
 fn required_metadata<'a>(
     metadata: &'a BTreeMap<String, String>,
     name: &str,
@@ -378,6 +383,7 @@ fn required_metadata<'a>(
         .ok_or_else(|| DeploymentError::Rejected(format!("provider sandbox has no {description}")))
 }
 
+// formal: blocked — Feed the size and every supplied string in the original slice order to the hash. | SHA-256 state and ordered slice iteration | Preserve each original length-prefixed byte sequence. | provider_fingerprint_has_a_stable_golden_encoding
 fn hash_strings(digest: &mut Sha256, values: &[String]) {
     hash_length(digest, values.len());
     for value in values {
@@ -385,6 +391,7 @@ fn hash_strings(digest: &mut Sha256, values: &[String]) {
     }
 }
 
+// formal: blocked — Feed the size and every original key/value in BTreeMap order to the hash. | SHA-256 state and BTreeMap iteration | Preserve the actual ordered lengths and bytes. | provider_fingerprint_covers_every_stable_request_field
 fn hash_map(digest: &mut Sha256, values: &BTreeMap<String, String>) {
     hash_length(digest, values.len());
     for (name, value) in values {
@@ -393,6 +400,7 @@ fn hash_map(digest: &mut Sha256, values: &BTreeMap<String, String>) {
     }
 }
 
+// formal: blocked — Feed the original string size and bytes to the hash. | SHA-256 state | Preserve the original length and unmodified byte sequence. | provider_fingerprint_has_a_stable_golden_encoding
 fn hash_string(digest: &mut Sha256, value: &str) {
     hash_length(digest, value.len());
     digest.update(value.as_bytes());

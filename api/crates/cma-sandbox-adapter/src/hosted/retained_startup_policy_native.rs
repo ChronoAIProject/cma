@@ -21,6 +21,7 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
             .await
     }
 
+    // formal: blocked — Upgrade the original retained provider, apply its actual optional deadline and bind the original admitted target. | Native provider upgrade, deadline and assignment effects | Keep the original successful upgrade and funded observation before binding. | startup_breaker_fresh_resume_revive_and_upgrade_deliver_without_delay
     async fn upgrade_retained_policy_with_home(
         &self,
         handle: &RuntimeHandle,

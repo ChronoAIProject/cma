@@ -14,6 +14,7 @@ const RUNTIME_GENERATION: &str = "CHRONO_RUNTIME_GENERATION";
 const RUNTIME_CONTRACT: &str = "CHRONO_RUNTIME_CONTRACT";
 const HISTORICAL_RUNTIME_CONTRACT: &str = "3";
 
+// formal: open — Specify the exact original first matching historical request, retaining current request precedence and the ordered digest observations. | hosted::retained_deployment_policy::retained_predecessor_selection
 pub fn retained_predecessor_for_digest(
         request: &ProviderSandboxRequest,
         recorded_contract: Option<&str>,
@@ -55,7 +56,7 @@ pub fn retained_predecessor_for_digest(
                 historical
                     .metadata
                     .insert(SPEC_FINGERPRINT_METADATA.into(), fingerprint);
-                if provider_request_digest(&historical)? == digest {
+                if super::control_correlation_policy::hosted_receipt_digest_matches(&provider_request_digest(&historical)?, digest) {
                     return Ok(historical);
                 }
             }
@@ -65,6 +66,7 @@ pub fn retained_predecessor_for_digest(
         ))
     }
 
+// formal: open — Specify the full admitted successor with the original fingerprint refusal and each updated metadata and environment field. | hosted::retained_deployment_policy::retained_successor_admission
 pub fn retained_startup_policy_successor(
         request: &ProviderSandboxRequest,
         image: &str,
@@ -86,7 +88,7 @@ pub fn retained_startup_policy_successor(
         }
         let mut successor = request.clone();
         successor.metadata.remove(SPEC_FINGERPRINT_METADATA);
-        if provider_request_fingerprint(&successor)? != predecessor.spec_fingerprint {
+        if !super::control_correlation_policy::hosted_receipt_digest_matches(&provider_request_fingerprint(&successor)?, &predecessor.spec_fingerprint) {
             return Err(DeploymentError::Rejected(
                 "frozen retained runtime fingerprint does not match".into(),
             ));
@@ -140,6 +142,7 @@ const RUNTIME_GENERATION: &str = "CHRONO_RUNTIME_GENERATION";
 const RUNTIME_CONTRACT: &str = "CHRONO_RUNTIME_CONTRACT";
 
 impl RuntimeProvisionRequest {
+    // formal: core — Apply the original release only when the request has no recorded image. | hosted::retained_deployment_policy::released_image_to_apply
     pub(in crate::hosted) fn released_spec(&self) -> Cow<'_, SandboxSpec> {
         let image = cma_sandbox_adapter::retained_deployment_policy::released_image_to_apply(
             self.spec.runtime_image.as_deref(), self.released.as_ref().map(|released| released.agent.as_str()),
@@ -157,6 +160,7 @@ impl RuntimeProvisionRequest {
 
 impl HostedDeployment {
     /// A recorded image wins over the release captured for new work.
+    // formal: no decision — Render the original request and copy its exact optional allocation key into the provider metadata.
     pub fn render_request(
         &self,
         request: &RuntimeProvisionRequest,
@@ -181,6 +185,7 @@ pub(crate) trait RetainedPredecessor: Sized {
 }
 
 impl RetainedPredecessor for ProviderSandboxRequest {
+    // formal: no decision — Forward the actual request to the lower deployment function and preserve its error conversion.
     fn retained_predecessor_for_digest(
         &self,
         recorded_contract: Option<&str>,
@@ -196,6 +201,7 @@ pub trait RetainedStartupPolicyRequest: Sized {
 }
 
 impl RetainedStartupPolicyRequest for ProviderSandboxRequest {
+    // formal: no decision — Forward the actual request to the lower deployment function and preserve its error conversion.
     fn retained_startup_policy_successor(&self, image: &str, generation: u64) -> crate::Result<Self> {
         cma_sandbox_adapter::hosted_deployment_request::retained_startup_policy_successor(self, image, generation).map_err(Into::into)
     }
