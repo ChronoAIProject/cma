@@ -2,7 +2,7 @@
 
 use super::sizing_rules::{
     allocation_total, array_capacity, channel_capacity, initial_floors_fit,
-    semaphore_storage_capacity, with_process_floor,
+    same_class_bounds, semaphore_storage_capacity, with_process_floor,
 };
 use crate::{AdapterError, Result};
 use std::alloc::{Layout, LayoutError};
@@ -65,6 +65,16 @@ pub struct ClassBounds {
 }
 
 impl ClassBounds {
+    // formal: core — Compare every installed bound and the original optional attachment limit. | ingress_budget::sizing_rules::same_class_bounds
+    pub(super) fn matches_installed(&self, other: &Self) -> bool {
+        same_class_bounds(
+            (self.total, self.control, self.transformation, self.metadata),
+            (other.total, other.control, other.transformation, other.metadata),
+            self.maximum_attachments(),
+            other.maximum_attachments(),
+        )
+    }
+
     // formal: core — Observe the platform and original plans, then require the exact resident floors. | ingress_budget::sizing_rules::initial_floors_fit
     pub fn new(
         total: usize,

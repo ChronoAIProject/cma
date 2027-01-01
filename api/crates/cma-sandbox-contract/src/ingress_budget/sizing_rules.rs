@@ -98,6 +98,27 @@ pub fn array_capacity(count: usize, element_size: usize) -> Option<usize> {
     count.checked_mul(element_size)
 }
 
+// Rule — Match all four byte counts and the exact optional attachment limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures class_bounds_match_rule(
+    installed, requested, installed_limit, requested_limit, equal,
+)))]
+pub fn same_class_bounds(
+    installed: (usize, usize, usize, usize),
+    requested: (usize, usize, usize, usize),
+    installed_limit: Option<usize>,
+    requested_limit: Option<usize>,
+) -> bool {
+    installed.0 == requested.0
+        && installed.1 == requested.1
+        && installed.2 == requested.2
+        && installed.3 == requested.3
+        && match (installed_limit, requested_limit) {
+            (Some(installed), Some(requested)) => installed == requested,
+            (None, None) => true,
+            _ => false,
+        }
+}
+
 // Rule — Refuse an unsupported platform first, then charge the complete representable class pool layout.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures semaphore_storage_capacity_rule(
     supported, semaphore, owners, alignment, lock, result,

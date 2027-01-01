@@ -55,7 +55,14 @@ pub(super) fn install(root: &IngressBudget, bounds: ClassBounds) -> Result<(), A
             bootstrap.forget();
         }
     }
-    if root.1.classes.get().expect("installed class pools").bounds != bounds {
+    if !root
+        .1
+        .classes
+        .get()
+        .expect("installed class pools")
+        .bounds
+        .matches_installed(&bounds)
+    {
         return Err(AdmissionRefusal::InvalidPlan {
             phase: "conflicting class bounds",
         });

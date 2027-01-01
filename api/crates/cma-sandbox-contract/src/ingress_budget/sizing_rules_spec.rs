@@ -78,6 +78,16 @@ pub open spec fn array_capacity_rule(count: usize, element_size: usize, bytes: O
     }
 }
 
+pub open spec fn class_bounds_match_rule(
+    installed: (usize, usize, usize, usize),
+    requested: (usize, usize, usize, usize),
+    installed_limit: Option<usize>,
+    requested_limit: Option<usize>,
+    equal: bool,
+) -> bool {
+    equal <==> installed == requested && installed_limit == requested_limit
+}
+
 pub open spec fn semaphore_storage_capacity_rule(
     supported: bool, semaphore: usize, owners: usize, alignment: usize, lock: usize,
     result: Result<usize, &'static str>,
