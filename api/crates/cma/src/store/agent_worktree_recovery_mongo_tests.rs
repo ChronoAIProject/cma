@@ -153,6 +153,8 @@ async fn worktree_recovery_checks_credit_only_for_an_admitted_caller() {
 
     let (client, database, store, parent, _, agent) =
         failed_fixture("recovery_credit_caller").await;
+    assert!(agent.operation_fence() > 0);
+    assert!(agent.operation_lease().is_none());
     let standing = Arc::new(FreshRuntimeStanding::for_start(
         CreditStart::Ordinary,
         CreditAdmission::Restricted,
