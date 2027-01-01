@@ -4,6 +4,36 @@
     {
       "caller": "cma_sandbox_ops",
       "caller_kind": "lib",
+      "alias": "cma_core_store",
+      "package": "cma-core-store",
+      "version": "0.1.0",
+      "library": "cma_core_store",
+      "crate_types": ["lib"],
+      "features": []
+    },
+    {
+      "caller": "cma_sandbox_ops",
+      "caller_kind": "lib",
+      "alias": "cma_auth",
+      "package": "cma-auth",
+      "version": "0.1.0",
+      "library": "cma_auth",
+      "crate_types": ["lib"],
+      "features": []
+    },
+    {
+      "caller": "cma_sandbox_ops",
+      "caller_kind": "lib",
+      "alias": "cma_runtime_wire",
+      "package": "cma-runtime-wire",
+      "version": "0.1.0",
+      "library": "cma_runtime_wire",
+      "crate_types": ["lib"],
+      "features": []
+    },
+    {
+      "caller": "cma_sandbox_ops",
+      "caller_kind": "lib",
       "alias": "cma_sandbox_domain",
       "package": "cma-sandbox-domain",
       "version": "0.1.0",
