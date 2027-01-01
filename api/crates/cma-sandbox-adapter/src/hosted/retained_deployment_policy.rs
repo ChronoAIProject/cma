@@ -34,7 +34,8 @@ pub fn retained_request_route(
         }
     }
     match recorded {
-        None | Some("3") => RetainedRoute::Historical,
+        None => RetainedRoute::Historical,
+        Some(recorded) if recorded == "3" => RetainedRoute::Historical,
         Some(_) => RetainedRoute::Refused,
     }
 }
