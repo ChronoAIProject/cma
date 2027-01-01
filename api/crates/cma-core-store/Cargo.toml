@@ -2246,7 +2246,7 @@ items = [
 [[package.metadata.cma.does]]
 check = "exports"
 text = "Define the owner standing port for read-only admission and target-specific stops."
-items = ["credit_standing", "credit_standing::CreditAdmission", "credit_standing::CreditObservation", "credit_standing::CreditPreflight", "credit_standing::CreditRead", "credit_standing::CreditStart", "credit_standing::CreditStopAction", "credit_standing::CreditStopTarget", "credit_standing::OwnerCreditStanding"]
+items = ["credit_standing", "credit_standing::CheckParentCredit", "credit_standing::CreditAdmission", "credit_standing::CreditObservation", "credit_standing::CreditPreflight", "credit_standing::CreditRead", "credit_standing::CreditStart", "credit_standing::CreditStopAction", "credit_standing::CreditStopTarget", "credit_standing::OwnerCreditStanding", "credit_standing::ParentCredit", "credit_standing::ParentCredit::check", "credit_standing::ParentCredit::preflight"]
 
 [[package.metadata.cma.does]]
 check = "exports"
@@ -5544,10 +5544,6 @@ items = [
     "stale_turns::settlement::TurnWriter::store",
     "stale_turns::settlement::WriterGuards",
     "stale_turns::settlement::owner_settles",
-    "stale_turns::settlement::rules::ApprovalEvent",
-    "stale_turns::settlement::rules::ApprovalEvent::step",
-    "stale_turns::settlement::rules::ApprovalEvent::approval",
-    "stale_turns::settlement::rules::every_approval_is_answered",
     "stale_turns::settlement::rules::turn_end_position",
 ]
 
@@ -6731,7 +6727,6 @@ items = [
     "agent_admission::first_command::rules::KeptMessage::admitted_payload",
     "agent_admission::first_command::rules::KeptMessage::desktop",
     "agent_admission::first_command::rules::KeptMessage::payload",
-    "agent_admission::first_command::rules::KeptMessage::same_purpose",
     "agent_admission::first_command::rules::OwnMessage",
     "agent_admission::first_command::rules::OwnMessage::is_bound",
     "agent_admission::first_command::rules::OwnMessage::is_command",
@@ -6790,6 +6785,28 @@ items = [
     "agent_admission::first_command::AdmissionPath::classify",
     "agent_admission::first_command::rules::AdmissionPath::attaches",
     "agent_admission::first_command::rules::AdmissionPath::classify",
+    "agent_admission::first_command::reservation_answer",
+    "agent_admission::first_command::stored_purpose",
+    "agent_admission::first_command::rules::EarlierCommand",
+    "agent_admission::first_command::rules::KeptMessage::admitted_purpose",
+    "agent_admission::first_command::rules::KeptMessage::purpose",
+    "agent_admission::first_command::rules::Reserved",
+    "agent_admission::first_command::rules::Reserved::Earlier",
+    "agent_admission::first_command::rules::Reserved::New",
+    "agent_admission::first_command::rules::Reserved::New::0",
+    "agent_admission::first_command::rules::SenderEvidence",
+    "agent_admission::first_command::rules::SenderEvidence::Binding",
+    "agent_admission::first_command::rules::SenderEvidence::Nothing",
+    "agent_admission::first_command::rules::SenderEvidence::Owner",
+    "agent_admission::first_command::rules::StoredPurpose",
+    "agent_admission::first_command::rules::StoredPurpose::Missing",
+    "agent_admission::first_command::rules::StoredPurpose::Named",
+    "agent_admission::first_command::rules::StoredPurpose::Named::0",
+    "agent_admission::first_command::rules::StoredPurpose::Null",
+    "agent_admission::first_command::rules::StoredPurpose::Other",
+    "agent_admission::first_command::rules::newly_reserved",
+    "agent_admission::first_command::rules::sender_evidence",
+    "agent_admission::first_command::rules::stands_without_command",
 ]
 
 [[package.metadata.cma.does]]
@@ -6875,6 +6892,26 @@ items = [
     "agent_admission::reuse::rules::needs_binding",
     "agent_admission::reuse::rules::reuse_mode",
     "agent_admission::reuse::ReuseWork::log",
+    "agent_admission::reuse::rules::CandidateOrigin",
+    "agent_admission::reuse::rules::CandidateOrigin::Any",
+    "agent_admission::reuse::rules::CandidateOrigin::Profile",
+    "agent_admission::reuse::rules::CandidateOrigin::Trigger",
+    "agent_admission::reuse::rules::CandidateTerms",
+    "agent_admission::reuse::rules::CandidateTerms::origin",
+    "agent_admission::reuse::rules::CandidateTerms::preparation",
+    "agent_admission::reuse::rules::CandidateTerms::running",
+    "agent_admission::reuse::rules::CandidateTerms::silent",
+    "agent_admission::reuse::rules::Preparation",
+    "agent_admission::reuse::rules::Preparation::Unasked",
+    "agent_admission::reuse::rules::Preparation::Warm",
+    "agent_admission::reuse::rules::Preparation::WarmOrPlaced",
+    "agent_admission::reuse::rules::ReuseReport",
+    "agent_admission::reuse::rules::ReuseReport::Published",
+    "agent_admission::reuse::rules::ReuseReport::Published::0",
+    "agent_admission::reuse::rules::ReuseReport::Standing",
+    "agent_admission::reuse::rules::candidate_terms",
+    "agent_admission::reuse::rules::origin_name",
+    "agent_admission::reuse::rules::reuse_report",
 ]
 
 [[package.metadata.cma.does]]
@@ -6995,6 +7032,8 @@ items = [
     "trigger_first_messages::replay::rules::OnboardingProof::same_origin",
     "trigger_first_messages::replay::rules::OnboardingProof::same_owner",
     "trigger_first_messages::COLLECTION",
+    "trigger_first_messages::execution::rules::owner_is_named",
+    "trigger_first_messages::projection::rules::waits_for_dispatch",
 ]
 
 [[package.metadata.cma.does]]
@@ -7059,6 +7098,12 @@ items = [
     "agent_admission::creation::RecordProvenance",
     "agent_admission::creation::RequireBudget",
     "agent_admission::creation::SealClaim",
+    "agent_admission::creation::AdmissionCredit",
+    "agent_admission::creation::AdmissionCredit::Check",
+    "agent_admission::creation::AdmissionCredit::Check::0",
+    "agent_admission::creation::AdmissionCredit::PinnedCreate",
+    "agent_admission::creation::CreationRequest::credit",
+    "agent_admission::creation::CreationSteps::check_credit",
 ]
 
 [[package.metadata.cma.does]]
@@ -8024,6 +8069,17 @@ items = [
     "agent_worker_transaction::publication_log::append_error",
     "CoreStore::insert_log_batch",
     "CoreStore::write_recovery_activity",
+    "agent_worker_transaction::pending_adoption::rules::EventName",
+    "agent_worker_transaction::pending_adoption::rules::EventName::ConversationOpened",
+    "agent_worker_transaction::pending_adoption::rules::EventName::Other",
+    "agent_worker_transaction::pending_adoption::rules::EventName::StatusChanged",
+    "agent_worker_transaction::pending_adoption::rules::EventName::StatusChanged::0",
+    "agent_worker_transaction::pending_adoption::rules::EventName::StatusChanged::1",
+    "agent_worker_transaction::pending_adoption::rules::published_events",
+    "agent_worker_transaction::sign_in::rules::SignInEvent",
+    "agent_worker_transaction::sign_in::rules::SignInEvent::Other",
+    "agent_worker_transaction::sign_in::rules::SignInEvent::Required",
+    "agent_worker_transaction::sign_in::rules::sign_in_requested",
 ]
 
 [[package.metadata.cma.does]]
@@ -9201,6 +9257,7 @@ items = [
     "agent_runtime_attachment::rules::sandbox_attached",
     "agent_runtime_attachment::rules::startup_attached",
     "agent_runtime_attachment::rules::texts_accepted",
+    "agent_runtime_attachment::rules::first_command_settled",
 ]
 
 [[package.metadata.cma.does]]
@@ -10184,6 +10241,7 @@ items = [
     "agent_admission::commit::outcome",
     "agent_admission::commit::reconcile_existing",
     "agent_admission::commit::reconcile_reused",
+    "agent_admission::commit::AdmissionOptions::credit",
 ]
 
 [[package.metadata.cma.does]]
@@ -10514,6 +10572,7 @@ items = [
     "agent_capacity_recovery::admission::AdmittedRecovery::work",
     "agent_capacity_recovery::admission::admission_operation",
     "agent_capacity_recovery::admission::persist_admission",
+    "agent_capacity_recovery::admission::AdmissionRequest::credit",
 ]
 
 [[package.metadata.cma.does]]
@@ -10927,6 +10986,7 @@ items = [
     "agent_control_transaction::restart_admission::attempt::message_error",
     "agent_control_transaction::restart_admission::attempt::refusal",
     "agent_control_transaction::restart_admission::attempt::unstarted",
+    "agent_control_transaction::restart_admission::attempt::credit_error",
 ]
 
 [[package.metadata.cma.does]]
@@ -11062,6 +11122,10 @@ items = [
     "agent_control_transaction::restart_pin::RestartPin::write",
     "agent_control_transaction::restart_pin::finish",
     "agent_control_transaction::restart_pin::running_source",
+    "agent_control_transaction::restart_pin::CheckEffectCredit",
+    "agent_control_transaction::restart_pin::PinSteps",
+    "agent_control_transaction::restart_pin::PinSteps::check_credit",
+    "agent_control_transaction::restart_pin::PinSteps::fence_effect",
 ]
 
 [[package.metadata.cma.does]]
@@ -11244,6 +11308,10 @@ items = [
     "agent_control_transaction::restart_rollback::rules::rollback_reply",
     "agent_control_transaction::restart_rollback::rules::rollback_stopped",
     "agent_control_transaction::restart_rollback::rules::stop_authority",
+    "agent_control_transaction::restart_rollback::rules::GuardTerms",
+    "agent_control_transaction::restart_rollback::rules::GuardTerms::headroom_ms",
+    "agent_control_transaction::restart_rollback::rules::GuardTerms::until_deadline",
+    "agent_control_transaction::restart_rollback::rules::guard_terms",
 ]
 
 [[package.metadata.cma.does]]
@@ -11378,6 +11446,7 @@ items = [
     "agent_lifecycle_operations::claims::holds_claim",
     "agent_lifecycle_operations::claims::seal_claim",
     "agent_lifecycle_operations::claims::takeover",
+    "agent_lifecycle_operations::claims::owned_claim",
 ]
 
 [[package.metadata.cma.does]]
@@ -11405,6 +11474,59 @@ items = [
     "agent_lifecycle_operations::rules::takeover_claim",
     "agent_lifecycle_operations::rules::takeover_outcome",
     "agent_lifecycle_operations::rules::visible_winner",
+    "agent_lifecycle_operations::rules::ClaimGuard",
+    "agent_lifecycle_operations::rules::ClaimGuard::claim",
+    "agent_lifecycle_operations::rules::ClaimGuard::member_bound",
+    "agent_lifecycle_operations::rules::ClaimStep",
+    "agent_lifecycle_operations::rules::ClaimStep::attempts",
+    "agent_lifecycle_operations::rules::ClaimStep::attempts_by",
+    "agent_lifecycle_operations::rules::ClaimStep::fence_by",
+    "agent_lifecycle_operations::rules::ClaimStep::missing",
+    "agent_lifecycle_operations::rules::ClaimStep::prior",
+    "agent_lifecycle_operations::rules::ClaimStep::status",
+    "agent_lifecycle_operations::rules::DueTest",
+    "agent_lifecycle_operations::rules::DueTest::clock",
+    "agent_lifecycle_operations::rules::DueTest::compare",
+    "agent_lifecycle_operations::rules::DueTest::time",
+    "agent_lifecycle_operations::rules::DueTest::unset",
+    "agent_lifecycle_operations::rules::FoundClaim",
+    "agent_lifecycle_operations::rules::FoundClaim::holder",
+    "agent_lifecycle_operations::rules::FoundClaim::member_bound",
+    "agent_lifecycle_operations::rules::FoundClaim::schema_version",
+    "agent_lifecycle_operations::rules::FoundClaim::shard",
+    "agent_lifecycle_operations::rules::FoundClaim::status",
+    "agent_lifecycle_operations::rules::PriorFence",
+    "agent_lifecycle_operations::rules::PriorFence::Exact",
+    "agent_lifecycle_operations::rules::PriorFence::Exact::0",
+    "agent_lifecycle_operations::rules::PriorFence::LargerOf",
+    "agent_lifecycle_operations::rules::PriorFence::LargerOf::0",
+    "agent_lifecycle_operations::rules::PriorFence::LargerOf::1",
+    "agent_lifecycle_operations::rules::ReadClaim",
+    "agent_lifecycle_operations::rules::ReadClaim::fence",
+    "agent_lifecycle_operations::rules::ReadClaim::holder",
+    "agent_lifecycle_operations::rules::ReadClaim::shard",
+    "agent_lifecycle_operations::rules::ReadClaim::status",
+    "agent_lifecycle_operations::rules::ReadClaim::token",
+    "agent_lifecycle_operations::rules::ScopeTerm",
+    "agent_lifecycle_operations::rules::ScopeTerm::due",
+    "agent_lifecycle_operations::rules::ScopeTerm::status",
+    "agent_lifecycle_operations::rules::SnapshotGuard",
+    "agent_lifecycle_operations::rules::SnapshotGuard::claim",
+    "agent_lifecycle_operations::rules::SnapshotGuard::status",
+    "agent_lifecycle_operations::rules::SnapshotGuard::token",
+    "agent_lifecycle_operations::rules::StatusTest",
+    "agent_lifecycle_operations::rules::StatusTest::Is",
+    "agent_lifecycle_operations::rules::StatusTest::Is::0",
+    "agent_lifecycle_operations::rules::StatusTest::OneOf",
+    "agent_lifecycle_operations::rules::StatusTest::OneOf::0",
+    "agent_lifecycle_operations::rules::StatusTest::OneOf::1",
+    "agent_lifecycle_operations::rules::claim_step",
+    "agent_lifecycle_operations::rules::due_test",
+    "agent_lifecycle_operations::rules::held_status",
+    "agent_lifecycle_operations::rules::lost_claim",
+    "agent_lifecycle_operations::rules::scope_terms",
+    "agent_lifecycle_operations::rules::snapshot_guard",
+    "agent_lifecycle_operations::rules::takeover_guard",
 ]
 
 [[package.metadata.cma.does]]
@@ -11701,6 +11823,14 @@ items = [
     "agent_log_segments::startup_failure::attempt::rules::reserved_read",
     "agent_log_segments::startup_failure::attempt::rules::with_value",
     "agent_log_segments::startup_failure::attempt::rules::write_end",
+    "agent_log_segments::startup_failure::attempt::rules::StepStage",
+    "agent_log_segments::startup_failure::attempt::rules::StepStage::Disarm",
+    "agent_log_segments::startup_failure::attempt::rules::StepStage::Disarm::0",
+    "agent_log_segments::startup_failure::attempt::rules::StepStage::Ended",
+    "agent_log_segments::startup_failure::attempt::rules::StepStage::Ended::0",
+    "agent_log_segments::startup_failure::attempt::rules::StepStage::Quarantine",
+    "agent_log_segments::startup_failure::attempt::rules::attempt_starts",
+    "agent_log_segments::startup_failure::attempt::rules::step_stage",
 ]
 
 [[package.metadata.cma.does]]
@@ -13016,6 +13146,11 @@ items = [
     "agent_stop_runtime::rules::slot_kept",
     "agent_stop_runtime::rules::stopped_on",
     "agent_stop_runtime::rules::successor_of",
+    "agent_stop_runtime::rules::StartSearch",
+    "agent_stop_runtime::rules::StartSearch::kinds",
+    "agent_stop_runtime::rules::StartSearch::limit",
+    "agent_stop_runtime::rules::StartSearch::order",
+    "agent_stop_runtime::rules::start_search",
 ]
 
 [[package.metadata.cma.does]]
@@ -13163,6 +13298,34 @@ items = [
     "agent_worker_store::startup_claim::rules::retry_admitted",
     "agent_worker_store::startup_claim::rules::same_observation",
     "agent_worker_store::startup_claim::rules::worktree_unstarted",
+    "agent_worker_store::startup_claim::rules::AskedClaim",
+    "agent_worker_store::startup_claim::rules::AskedClaim::agent",
+    "agent_worker_store::startup_claim::rules::AskedClaim::member",
+    "agent_worker_store::startup_claim::rules::AskedClaim::now",
+    "agent_worker_store::startup_claim::rules::AskedClaim::retry_revision",
+    "agent_worker_store::startup_claim::rules::AskedClaim::sandbox",
+    "agent_worker_store::startup_claim::rules::AskedClaim::served",
+    "agent_worker_store::startup_claim::rules::AskedClaim::shard",
+    "agent_worker_store::startup_claim::rules::DueTerms",
+    "agent_worker_store::startup_claim::rules::DueTerms::agent",
+    "agent_worker_store::startup_claim::rules::DueTerms::cleanups",
+    "agent_worker_store::startup_claim::rules::DueTerms::closed_owners",
+    "agent_worker_store::startup_claim::rules::DueTerms::kind",
+    "agent_worker_store::startup_claim::rules::DueTerms::ready_by",
+    "agent_worker_store::startup_claim::rules::DueTerms::revision",
+    "agent_worker_store::startup_claim::rules::DueTerms::sandbox",
+    "agent_worker_store::startup_claim::rules::DueTerms::served",
+    "agent_worker_store::startup_claim::rules::DueTerms::shard",
+    "agent_worker_store::startup_claim::rules::DueTerms::status",
+    "agent_worker_store::startup_claim::rules::StartupPin",
+    "agent_worker_store::startup_claim::rules::StartupPin::agent",
+    "agent_worker_store::startup_claim::rules::StartupPin::counted",
+    "agent_worker_store::startup_claim::rules::StartupPin::fence",
+    "agent_worker_store::startup_claim::rules::StartupPin::lease",
+    "agent_worker_store::startup_claim::rules::StartupPin::revision",
+    "agent_worker_store::startup_claim::rules::StartupPin::status",
+    "agent_worker_store::startup_claim::rules::due_terms",
+    "agent_worker_store::startup_claim::rules::startup_pin",
 ]
 
 [[package.metadata.cma.does]]
@@ -13355,6 +13518,7 @@ items = [
     "agent_worker_transaction::publication_apply::apply_publication",
     "agent_worker_transaction::publication_apply::hold_failure",
     "agent_worker_transaction::publication_apply::selection_end",
+    "agent_worker_transaction::publication_apply::PublishingStore::notices",
 ]
 
 [[package.metadata.cma.does]]
@@ -13530,7 +13694,6 @@ items = [
     "agent_worker_transaction::publication_parents::rules::RefusedStartup",
     "agent_worker_transaction::publication_parents::rules::RefusedStartup::current",
     "agent_worker_transaction::publication_parents::rules::RefusedStartup::debts",
-    "agent_worker_transaction::publication_parents::rules::RefusedStartup::failure",
     "agent_worker_transaction::publication_parents::rules::RefusedStartup::next",
     "agent_worker_transaction::publication_parents::rules::RefusedStartup::starts",
     "agent_worker_transaction::publication_parents::rules::WorkspaceOwner",
@@ -13542,6 +13705,11 @@ items = [
     "agent_worker_transaction::publication_parents::rules::parent_is_newer",
     "agent_worker_transaction::publication_parents::rules::refuses_lineage",
     "agent_worker_transaction::publication_parents::rules::workspace_owner",
+    "agent_worker_transaction::publication_parents::rules::NamedFailure",
+    "agent_worker_transaction::publication_parents::rules::NamedFailure::class",
+    "agent_worker_transaction::publication_parents::rules::NamedFailure::detail",
+    "agent_worker_transaction::publication_parents::rules::RefusedStartup::kept",
+    "agent_worker_transaction::publication_parents::rules::RefusedStartup::logged",
 ]
 
 [[package.metadata.cma.does]]
@@ -13900,6 +14068,24 @@ items = [
     "agent_worker_transaction::startup_publication::rules::publication_committed",
     "agent_worker_transaction::startup_publication::rules::ready_asked",
     "agent_worker_transaction::startup_publication::rules::reread_answer",
+    "agent_worker_transaction::startup_publication::rules::PublicationEnd",
+    "agent_worker_transaction::startup_publication::rules::PublicationEnd::Answer",
+    "agent_worker_transaction::startup_publication::rules::PublicationEnd::Answer::0",
+    "agent_worker_transaction::startup_publication::rules::PublicationEnd::Deadline",
+    "agent_worker_transaction::startup_publication::rules::PublicationEnd::Exhausted",
+    "agent_worker_transaction::startup_publication::rules::PublicationEnd::Exhausted::0",
+    "agent_worker_transaction::startup_publication::rules::PublicationEnd::Reread",
+    "agent_worker_transaction::startup_publication::rules::PublicationEnd::Reread::0",
+    "agent_worker_transaction::startup_publication::rules::PublicationRun",
+    "agent_worker_transaction::startup_publication::rules::PublicationRun::Deadline",
+    "agent_worker_transaction::startup_publication::rules::PublicationRun::Exhausted",
+    "agent_worker_transaction::startup_publication::rules::PublicationRun::Exhausted::0",
+    "agent_worker_transaction::startup_publication::rules::PublicationRun::Settled",
+    "agent_worker_transaction::startup_publication::rules::PublicationRun::Settled::0",
+    "agent_worker_transaction::startup_publication::rules::PublicationRun::Unknown",
+    "agent_worker_transaction::startup_publication::rules::PublicationRun::Unknown::0",
+    "agent_worker_transaction::startup_publication::rules::PublicationRun::Unknown::1",
+    "agent_worker_transaction::startup_publication::rules::publication_end",
 ]
 
 [[package.metadata.cma.does]]
@@ -14552,6 +14738,7 @@ items = [
     "lifecycle_execution::cleanup::CleanupRestoreRecords::fence",
     "lifecycle_execution::cleanup::CleanupRestoreRecords::publication_scoped",
     "lifecycle_execution::cleanup::CleanupRestoreRecords::versioned",
+    "lifecycle_execution::cleanup::evidence_filter",
 ]
 
 [[package.metadata.cma.does]]
@@ -14595,6 +14782,10 @@ items = [
     "lifecycle_execution::cleanup_rules::removal_read",
     "lifecycle_execution::cleanup_rules::removal_refusal",
     "lifecycle_execution::cleanup_rules::start_refusal",
+    "lifecycle_execution::cleanup_rules::RemovalEvidence",
+    "lifecycle_execution::cleanup_rules::RemovalEvidence::markers",
+    "lifecycle_execution::cleanup_rules::RemovalEvidence::parents",
+    "lifecycle_execution::cleanup_rules::removal_evidence",
 ]
 
 [[package.metadata.cma.does]]
@@ -15767,6 +15958,7 @@ items = [
     "sandbox_transactions::operation_phase::marker_readback",
     "sandbox_transactions::operation_phase::recorded_cause",
     "sandbox_transactions::operation_phase::value",
+    "sandbox_transactions::operation_phase::from_deadline_on",
 ]
 
 [[package.metadata.cma.does]]
@@ -15934,6 +16126,7 @@ items = [
     "sandbox_transactions::phase_write::observe_commit",
     "sandbox_transactions::phase_write::observe_write",
     "sandbox_transactions::phase_write::unavailable",
+    "sandbox_transactions::phase_write::store_error",
 ]
 
 [[package.metadata.cma.does]]
@@ -16241,6 +16434,47 @@ check = "exports"
 text = "How the work of one complete log scan is timed, paused and named."
 items = [
     "agent_log_storage::scan_telemetry::rules::counted_micros",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Which certified facts settle one admitted command, and which original rows must prove them."
+items = [
+    "agent_log_segments::command_evidence::rules::SharedTail",
+    "agent_log_segments::command_evidence::rules::SharedTail::OverBudget",
+    "agent_log_segments::command_evidence::rules::SharedTail::Pending",
+    "agent_log_segments::command_evidence::rules::SharedTail::Pending::0",
+    "agent_log_segments::command_evidence::rules::SharedTail::Verified",
+    "agent_log_segments::command_evidence::rules::SharedTail::Verified::0",
+    "agent_log_segments::command_evidence::rules::SharedTail::new",
+    "agent_log_segments::command_evidence::rules::TailRead",
+    "agent_log_segments::command_evidence::rules::TailRead::Alone",
+    "agent_log_segments::command_evidence::rules::TailRead::Collect",
+    "agent_log_segments::command_evidence::rules::TailRead::Collect::0",
+    "agent_log_segments::command_evidence::rules::TailRead::Reuse",
+    "agent_log_segments::command_evidence::rules::TailRead::Reuse::0",
+    "agent_log_segments::command_evidence::rules::shared_tail",
+    "agent_log_segments::command_evidence::rules::tail_read",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "The stored time bounds of a live Restart."
+items = [
+    "agent_restart_dispatch::live_window",
+    "agent_restart_dispatch::live_window::RestartLiveWindow",
+    "agent_restart_dispatch::live_window::RestartLiveWindow::comparison",
+    "agent_restart_dispatch::live_window::RestartLiveWindow::conjunction",
+    "agent_restart_dispatch::live_window::RestartLiveWindow::fields",
+    "agent_restart_dispatch::live_window::restart_live_window",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "One point read on a session of the caller."
+items = [
+    "session_point",
+    "session_point::find_in_session",
 ]
 [[package.metadata.cma.does]]
 check = "exports"
