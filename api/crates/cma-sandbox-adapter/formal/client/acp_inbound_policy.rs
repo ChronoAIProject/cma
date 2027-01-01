@@ -88,4 +88,36 @@ pub fn chosen<T>(first: Option<&T>, second: Option<&T>) {
     assert(result == (if first is Some { first } else { second }) && preferred == Some(&a) && fallback == Some(&b) && absent is None); // checks legacy_permission_answer_rule with acp_inbound_policy::chosen in acp_inbound_policy::legacy_permission_reply_preserves_first_preferred_original_option
 }
 
+pub fn same_kind_first() {
+    let rows: &[u8] = &[1,7,7,9];
+    let matches = |row: &u8| -> (value: bool) ensures value == (*row == 7) { *row == 7 };
+    let result = legacy_first_matching(rows, matches);
+    proof {
+        assert(rows@ =~= seq![1u8,7u8,7u8,9u8]);
+        assert(matches.ensures((&rows@[1],), true));
+    }
+    assert(result == Some(1)); // checks legacy_first_matching_rule with acp_inbound_policy::same_kind_first in acp_inbound_policy::legacy_permission_reply_preserves_first_preferred_original_option
+}
+
+proof fn original_slice_selects_exactly_one_first<'a, T, F: Fn(&'a T) -> bool>(
+    rows: &'a [T], matches: F, one: Option<usize>, other: Option<usize>,
+)
+    requires
+        legacy_option_match_answers(rows, matches),
+        legacy_first_matching_rule(rows, matches, one),
+        legacy_first_matching_rule(rows, matches, other),
+    ensures one == other,
+{
+    match (one, other) {
+        (Some(i), Some(j)) => {
+            assert(legacy_option_matches(&rows@[i as int], matches));
+            assert(legacy_option_matches(&rows@[j as int], matches));
+        },
+        (Some(i), None) | (None, Some(i)) => {
+            assert(legacy_option_matches(&rows@[i as int], matches));
+        },
+        (None, None) => {},
+    }
+}
+
 }

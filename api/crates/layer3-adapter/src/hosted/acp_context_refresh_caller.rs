@@ -12,7 +12,36 @@ use crate::{AdapterError, PermissionLevel, ReasoningEffort};
 
 pub(super) use cma_sandbox_adapter::hosted_acp_context_refresh::ContextRequest;
 use cma_sandbox_adapter::hosted_acp_context_refresh::{self as owner, RefreshIo, RefreshRefusal};
-iness_receipt(&session, sequence).await.ok()
+#[path = "acp_context_refresh_mode_caller.rs"]
+mod mode;
+
+use cma_sandbox_adapter::hosted_context_refresh_mode::RefreshRequest;
+
+impl Bridge {
+    // formal: blocked — Issue a readiness receipt from the current session and observed goal. | Tokio lock and runtime status driver | Apply context_readiness before any optional transport inspection. | hosted::acp::tests::context_refresh_tests::managed_context_unknown_or_native_goal_never_writes_or_closes_the_thread
+    pub(super) async fn context_readiness_receipt(
+        &self,
+        sequence: u64,
+        transport: bool,
+    ) -> Option<String> {
+        let session = self.session().await.ok()?;
+        let busy = if sequence == 0 { None } else { Some(self.context_busy().await) };
+        if !context_receipt_allowed(sequence, busy) {
+            return None;
+        }
+        let binding = self.context_refresh.as_ref()?;
+        let observed = self
+            .context_goal
+            .lock()
+            .await
+            .as_ref()
+            .map(|goal| goal.is_safe_for(&session));
+        match context_readiness(observed, transport) {
+            ContextReadiness::Confirmed => {}
+            ContextReadiness::InspectTransport => binding.transport_goal_absent(&session).await.ok()?,
+            ContextReadiness::Refuse => return None,
+        }
+        binding.readiness_receipt(&session, sequence).await.ok()
     }
 
     /// Inspect only this attachment's local state. Receipt issuance and all

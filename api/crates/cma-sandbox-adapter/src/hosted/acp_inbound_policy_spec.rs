@@ -53,4 +53,34 @@ pub open spec fn legacy_permission_answer_rule<T>(first: Option<&T>, second: Opt
     result == if first is Some { first } else { second }
 }
 
+#[verifier::prophetic]
+pub open spec fn legacy_option_matches<'a, T, F: Fn(&'a T) -> bool>(row: &'a T, matches: F) -> bool {
+    matches.ensures((row,), true)
+}
+
+#[verifier::prophetic]
+pub open spec fn legacy_option_match_answer<'a, T, F: Fn(&'a T) -> bool>(row: &'a T, matches: F) -> bool {
+    &&& matches.requires((row,))
+    &&& forall |one: bool, other: bool|
+        #[trigger] matches.ensures((row,), one) && #[trigger] matches.ensures((row,), other) ==> one == other
+}
+
+#[verifier::prophetic]
+pub open spec fn legacy_option_match_answers<'a, T, F: Fn(&'a T) -> bool>(rows: &'a [T], matches: F) -> bool {
+    forall |i: int| 0 <= i < rows@.len()
+        && (forall |past: int| 0 <= past < i ==> !#[trigger] legacy_option_matches(&rows@[past], matches))
+        ==> #[trigger] legacy_option_match_answer(&rows@[i], matches)
+}
+
+#[verifier::prophetic]
+pub open spec fn legacy_first_matching_rule<'a, T, F: Fn(&'a T) -> bool>(
+    rows: &'a [T], matches: F, selected: Option<usize>,
+) -> bool {
+    match selected {
+        Some(index) => index < rows@.len() && legacy_option_matches(&rows@[index as int], matches)
+            && forall |i: int| 0 <= i < index ==> !#[trigger] legacy_option_matches(&rows@[i], matches),
+        None => forall |i: int| 0 <= i < rows@.len() ==> !#[trigger] legacy_option_matches(&rows@[i], matches),
+    }
+}
+
 }
