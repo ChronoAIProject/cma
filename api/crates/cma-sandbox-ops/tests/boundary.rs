@@ -2283,3 +2283,6 @@ mod credential_material;
 
 #[path = "boundary/outbox_credential.rs"]
 mod outbox_credential;
+
+#[path = "boundary/late_mint_patrol.rs"]
+mod late_mint_patrol;

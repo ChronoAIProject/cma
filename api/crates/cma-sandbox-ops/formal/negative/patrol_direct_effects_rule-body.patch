@@ -1,0 +1,9 @@
+--- a/src/outbox_late_mint_rules.rs
++++ b/src/outbox_late_mint_rules.rs
+@@ -42,5 +42,5 @@
+ pub fn patrol_direct_effects<T>(configured: Option<(CredentialSettlement, &T)>) -> Option<&T> {
+     match configured {
+-        Some((CredentialSettlement::DirectRevocation, effects)) => Some(effects),
++        Some((CredentialSettlement::Receipts, effects)) => Some(effects),
+         _ => None,
+     }

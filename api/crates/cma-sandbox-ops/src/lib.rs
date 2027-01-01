@@ -61,3 +61,6 @@ pub mod worker {
 pub mod revive_acquisition;
 pub mod outbox_credential_reauthorization;
 pub mod outbox_credential_rules;
+pub mod outbox_late_mint;
+pub mod outbox_late_mint_rules;
+pub mod outbox_late_mint_state;

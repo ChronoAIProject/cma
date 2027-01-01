@@ -1,0 +1,10 @@
+--- a/src/outbox_late_mint_rules.rs
++++ b/src/outbox_late_mint_rules.rs
+@@ -282,6 +282,6 @@
+             let position = choose|position: int| 0 <= position < positions.len() && positions[position] == i;
+             assert(position < selected@.len());
+         };
+     }
+-    selected
++    Vec::new()
+ }

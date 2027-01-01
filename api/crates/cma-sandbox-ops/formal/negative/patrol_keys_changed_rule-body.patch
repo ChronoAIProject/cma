@@ -1,0 +1,7 @@
+--- a/src/outbox_late_mint_rules.rs
++++ b/src/outbox_late_mint_rules.rs
+@@ -268,3 +268,3 @@
+     }
+-    false
++    true
+ }

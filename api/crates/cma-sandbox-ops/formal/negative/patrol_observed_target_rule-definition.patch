@@ -1,0 +1,7 @@
+--- a/src/outbox_late_mint_rules_spec.rs
++++ b/src/outbox_late_mint_rules_spec.rs
+@@ -119,3 +119,3 @@
+         ObservedPatrolTarget::Exhausted => observed == 0 && revoked == 0 && read_at >= horizon,
+-        ObservedPatrolTarget::Open => observed == 0 && revoked == 0 && read_at < horizon,
++        ObservedPatrolTarget::Open => observed == 0 && revoked == 0 && read_at <= horizon,
+     }
