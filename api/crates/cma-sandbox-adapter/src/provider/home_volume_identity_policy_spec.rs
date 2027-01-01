@@ -1,3 +1,9 @@
+use super::{
+    home_export_job_shape::export_shape_matches_rule,
+    home_snapshot_view_policy::{home_view_annotation_rule, home_view_metadata_rule},
+    volume_policy::provider_dns_label_rule,
+};
+
 verus! {
 
 pub open spec fn home_controller_alphanumeric(byte: u8) -> bool {
