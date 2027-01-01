@@ -1,6 +1,7 @@
 //! Agent command ledger and Agent reconciliation reads.
 
 #[doc(hidden)]
+pub mod batch_settlement;
 pub mod claim_query_rules;
 mod claim_reads;
 pub mod command_review;

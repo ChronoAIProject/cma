@@ -1,0 +1,6 @@
+--- a/src/agent_commands/batch_settlement/rules_spec.rs
++++ b/src/agent_commands/batch_settlement/rules_spec.rs
+@@ -3,3 +3,2 @@
+         valid <==> {
+-            &&& has_operation
+             &&& readable_time

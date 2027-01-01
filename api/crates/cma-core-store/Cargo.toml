@@ -7242,3 +7242,35 @@ items = [
     "agent_commands::member_transactions::MemberTransactions::receipt_is_stored",
     "agent_commands::member_transactions::OpenedSession",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "The batched settlement of retired Agents, its ports and its rules."
+items = [
+    "agent_commands::batch_settlement",
+    "agent_commands::batch_settlement::BatchSettlementEffects",
+    "agent_commands::batch_settlement::BatchSettlementEffects::turn_budget_key",
+    "agent_commands::batch_settlement::CommandNamespaces",
+    "agent_commands::batch_settlement::CommandNamespaces::commands",
+    "agent_commands::batch_settlement::CommandNamespaces::lanes",
+    "agent_commands::batch_settlement::CoreStore::finish_retired_settlements",
+    "agent_commands::batch_settlement::CoreStore::plan_retired_settlements",
+    "agent_commands::batch_settlement::InterruptionBatch",
+    "agent_commands::batch_settlement::InterruptionBatch::update_one",
+    "agent_commands::batch_settlement::PlannedBudgetSettlements",
+    "agent_commands::batch_settlement::PrefetchedSettlement",
+    "agent_commands::batch_settlement::PrefetchedSettlement::command_orders",
+    "agent_commands::batch_settlement::PrefetchedSettlement::model_budgets",
+    "agent_commands::batch_settlement::PrefetchedSettlement::unfinished_commands",
+    "agent_commands::batch_settlement::RetiredAgentSettlement",
+    "agent_commands::batch_settlement::RetiredAgentSettlement::event_cursor",
+    "agent_commands::batch_settlement::RetiredAgentSettlement::op_fence",
+    "agent_commands::batch_settlement::RetiredAgentSettlement::op_id",
+    "agent_commands::batch_settlement::RetiredAgentSettlement::previous_agent",
+    "agent_commands::batch_settlement::commands_by_agent",
+    "agent_commands::batch_settlement::rules",
+    "agent_commands::batch_settlement::rules::budget_may_exist",
+    "agent_commands::batch_settlement::rules::reservation_is_released",
+    "agent_commands::batch_settlement::rules::retirement_is_valid",
+    "agent_commands::batch_settlement::stage_interruptions",
+]

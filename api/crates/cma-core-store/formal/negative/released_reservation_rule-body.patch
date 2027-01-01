@@ -1,0 +1,7 @@
+--- a/src/agent_commands/batch_settlement/rules.rs
++++ b/src/agent_commands/batch_settlement/rules.rs
+@@ -34,3 +34,3 @@
+ pub fn reservation_is_released(sent: bool, read: Option<bool>) -> bool {
+-    !sent && budget_may_exist(read)
++    budget_may_exist(read)
+ }

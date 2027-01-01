@@ -1,0 +1,7 @@
+--- a/src/agent_commands/batch_settlement/rules_spec.rs
++++ b/src/agent_commands/batch_settlement/rules_spec.rs
+@@ -15,3 +15,3 @@
+     pub open spec fn released_reservation_rule(sent: bool, read: Option<bool>, released: bool) -> bool {
+-        released <==> !sent && read != Some(false)
++        released <==> read != Some(false)
+     }

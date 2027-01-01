@@ -19,6 +19,34 @@ use super::{
 };
 use crate::{worktrees::rules::cas_matched_one, CoreStore, DOCUMENT_SCHEMA_VERSION};
 
+/// Interrupt one unfinished command, and return the filter and the update that
+/// store it. The caller requires exactly one match.
+// formal: core — Cancel one unfinished command and write its successor over the stored revision. | Command ledger | Keep the evidence of the interruption with the command. A revision that MongoDB cannot hold is corruption. | agent_commands::ledger_rules::interruption_revisions
+pub(super) fn interruption_write(
+    command: &mut AdmittedAgentCommand,
+    evidence: &Document,
+) -> Result<(Document, Document), CommandLedgerError> {
+    let (revision, next) =
+        interruption_revisions(command.revision).ok_or(CommandLedgerError::Corrupt)?;
+    command.revision = next;
+    command.status = AgentResponseStatus::Cancelled;
+    command.work.lease = None;
+    command.work.failure = None;
+    let mut fields = records::document(command)?;
+    fields.remove("_id");
+    records::set_status(&mut fields, records::INTERRUPTED)?;
+    fields.insert("interruption", evidence.clone());
+    Ok((
+        doc! {
+            "_id": command.receipt.envelope.command_id.as_str(),
+            "revision": revision,
+            "status": { "$in": records::UNFINISHED },
+            "channel_history_seal": { "$exists": false },
+        },
+        doc! { "$set": fields, "$unset": { "model_budget_failure": "", "admission_capacity_failure": "" } },
+    ))
+}
+
 impl CoreStore {
     // formal: core — Read the queued commands of an Agent in order and list the input that its owner may still change. | agent_commands::ledger_rules::queued_input_row
     pub async fn list_queued_inputs(
@@ -127,33 +155,17 @@ impl CoreStore {
         Ok(())
     }
 
-    // formal: core — Cancel one unfinished command at its stored revision in the caller's transaction. | agent_commands::ledger_rules::interruption_revisions
+    // formal: core — Cancel one unfinished command at its stored revision in the caller's transaction. Any count other than one match is a conflict. | worktrees::rules::cas_matched_one
     pub async fn interrupt_command_in_session(
         &self,
         command: &mut AdmittedAgentCommand,
         evidence: &Document,
         tx: &mut ClientSession,
     ) -> Result<(), ApplyError> {
-        let (revision, next) =
-            interruption_revisions(command.revision).ok_or(CommandLedgerError::Corrupt)?;
-        command.revision = next;
-        command.status = AgentResponseStatus::Cancelled;
-        command.work.lease = None;
-        command.work.failure = None;
-        let mut fields = records::document(command)?;
-        fields.remove("_id");
-        records::set_status(&mut fields, records::INTERRUPTED)?;
-        fields.insert("interruption", evidence.clone());
-        let result = self.command_rows()
-            .update_one(
-                doc! {
-                    "_id": command.receipt.envelope.command_id.as_str(),
-                    "revision": revision,
-                    "status": { "$in": records::UNFINISHED },
-                    "channel_history_seal": { "$exists": false },
-                },
-                doc! { "$set": fields, "$unset": { "model_budget_failure": "", "admission_capacity_failure": "" } },
-            )
+        let (filter, update) = interruption_write(command, evidence)?;
+        let result = self
+            .command_rows()
+            .update_one(filter, update)
             .session(&mut *tx)
             .await?;
         if !cas_matched_one(result.matched_count) {

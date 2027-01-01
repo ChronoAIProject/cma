@@ -9,7 +9,79 @@ use layer2_core::sandbox::agent_io::{
 };
 
 pub(super) mod audit;
-pub(in crate::store) mod batch_settle;
+/// The settlement of many retired Agents lives in Core Store. Here are its
+/// steps over the budget and the write batch of this crate, and the forwards.
+pub(in crate::store) mod batch_settle {
+    use cma_core_store::agent_commands::batch_settlement::{
+        BatchSettlementEffects, InterruptionBatch, PrefetchedSettlement,
+    };
+    pub(in crate::store) use cma_core_store::agent_commands::batch_settlement::{
+        PlannedBudgetSettlements, RetiredAgentSettlement,
+    };
+    use layer2_core::sandbox::Agent;
+    use mongodb::{bson::Document, ClientSession, Namespace};
+
+    use super::{ApplyError, MongoSandboxStore};
+    use crate::store::{
+        budget,
+        native_retirement_action::bulk_batch::{RetirementWriteBatch, WriteCheck, WriteErrorClass},
+        sandbox_transactions::atomic_retire::retire_prefetch::PrefetchedCommandSettlement,
+    };
+
+    impl BatchSettlementEffects for MongoSandboxStore {
+        fn turn_budget_key(&self, agent: &Agent, turn: u64) -> String {
+            budget::turn_key(agent, turn)
+        }
+    }
+
+    impl InterruptionBatch for RetirementWriteBatch {
+        fn update_one(&mut self, rows: Namespace, filter: Document, update: Document) {
+            self.push_update_one(
+                rows,
+                filter,
+                update,
+                false,
+                WriteCheck::MatchedOneCommand,
+                WriteErrorClass::Default,
+            );
+        }
+    }
+
+    /// Plan the interruption of the unfinished commands and lanes of these
+    /// retired Agents onto `batch`. Rows that were read before are not read again.
+    pub(in crate::store) async fn plan_retired_agents_batch(
+        store: &MongoSandboxStore,
+        tx: &mut ClientSession,
+        agents: &[RetiredAgentSettlement<'_>],
+        at: &str,
+        prefetched: Option<PrefetchedCommandSettlement>,
+        batch: &mut RetirementWriteBatch,
+    ) -> Result<PlannedBudgetSettlements, ApplyError> {
+        let prefetched = prefetched.map(|read| PrefetchedSettlement {
+            unfinished_commands: read.unfinished_commands,
+            command_orders: read.command_orders,
+            model_budgets: read.model_budgets,
+        });
+        store
+            .core()
+            .plan_retired_settlements(store, agents, at, prefetched, batch, tx)
+            .await
+    }
+
+    /// Settle the budgets that the batch ends, after its writes were sent.
+    pub(in crate::store) async fn finish_budget_settlements(
+        store: &MongoSandboxStore,
+        tx: &mut ClientSession,
+        agents: &[RetiredAgentSettlement<'_>],
+        at: &str,
+        planned: PlannedBudgetSettlements,
+    ) -> Result<(), ApplyError> {
+        store
+            .core()
+            .finish_retired_settlements(store, agents, at, planned, tx)
+            .await
+    }
+}
 pub(super) mod binding;
 mod indexes;
 #[cfg(test)]

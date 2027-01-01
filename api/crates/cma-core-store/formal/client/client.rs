@@ -1026,6 +1026,7 @@ mod turn_cancel_publication_client;
 mod turn_cancel_settlement_client;
 mod queued_interrupt_client;
 mod legacy_evidence_client;
+mod batch_settlement_client;
 mod unfinished_settlement_client;
 mod queued_cancellation_client;
 mod queued_resource_fences_client;

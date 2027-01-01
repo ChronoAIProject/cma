@@ -1556,6 +1556,8 @@ mod turn_cancel_publication;
 mod turn_cancel_settlement;
 #[path = "boundary/command_startup.rs"]
 mod command_startup;
+#[path = "boundary/batch_settlement.rs"]
+mod batch_settlement;
 #[path = "boundary/unfinished_settlement.rs"]
 mod unfinished_settlement;
 #[path = "boundary/queued_cancellation.rs"]

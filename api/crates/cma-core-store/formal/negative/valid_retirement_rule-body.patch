@@ -1,0 +1,7 @@
+--- a/src/agent_commands/batch_settlement/rules.rs
++++ b/src/agent_commands/batch_settlement/rules.rs
+@@ -19,3 +19,3 @@
+ ) -> bool {
+-    has_operation && cutoff_is_valid(readable_time, cutoff, last_seq, in_turn)
++    cutoff_is_valid(readable_time, cutoff, last_seq, in_turn)
+ }
