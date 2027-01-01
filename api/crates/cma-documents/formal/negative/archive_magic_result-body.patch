@@ -1,0 +1,7 @@
+--- a/src/media_rules.rs
++++ b/src/media_rules.rs
+@@ -105,3 +105,3 @@
+ pub fn archive_magic(bytes: &[u8]) -> bool {
+-    byte_prefix(bytes, b"PK\x03\x04") || byte_prefix(bytes, b"PK\x05\x06")
++    byte_prefix(bytes, b"PK\x03\x04")
+ }

@@ -80,6 +80,32 @@ fn opaque_identifiers() {
 }
 
 #[test]
+fn generated_identifier_text_preserves_both_parts() {
+    assert_eq!(generated_identifier_text("cmd_", "7"), "cmd_7");
+    assert_eq!(generated_identifier_text("", "é"), "é");
+    assert_eq!(generated_identifier_text("agt_", ""), "agt_");
+}
+
+#[test]
+fn owned_identifier_constructors_preserve_complete_text() {
+    let subject = " owner ";
+    let service = "service:α";
+    let skill = "skill:native";
+    assert_eq!(
+        SubjectId::new(subject),
+        SubjectId::from_text(subject.to_owned())
+    );
+    assert_eq!(
+        ServiceId::new(service),
+        ServiceId::from_text(service.to_owned())
+    );
+    assert_eq!(SkillId::new(skill), SkillId::from_text(skill.to_owned()));
+    assert_eq!(SubjectId::from_text(subject.to_owned()).as_str(), subject);
+    assert_eq!(ServiceId::from_text(service.to_owned()).as_str(), service);
+    assert_eq!(SkillId::from_text(skill.to_owned()).as_str(), skill);
+}
+
+#[test]
 fn utc_seconds_and_calendar() {
     let nano = Duration::from_nanos(1);
     assert_eq!(rfc3339_at(UNIX_EPOCH - nano), "1970-01-01T00:00:00Z");

@@ -235,7 +235,7 @@ async fn rejected_reconnect_does_not_block_a_later_requested_attachment() {
                 .admit_connection_retry(&candidate, SystemTime::now())
                 .await
                 .unwrap(),
-            ConnectionRetryAdmission::Held
+            ConnectionRetryAdmission::PacedUntil(_)
         ));
     }
     assert_eq!(

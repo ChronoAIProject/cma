@@ -50,7 +50,28 @@ pub(super) async fn append_in_transaction(
     append_with_receipt(store, session, sandbox_id, appended_at, kind, None).await
 }
 
-/// Core Store writes the event. Usage follows from the same row in the same transaction.
+/// Append and meter a lifecycle event against the revision replaced in this transaction.
+// formal: blocked — Meter the new event sequence against the supplied predecessor revision on the caller session. | MongoDB session | Forward the exact replaced revision on the caller session to the event and Usage writer, which uses cma_usage::sandbox_usage::observe for a matching watermark. | store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::commit_tests::pause_takeover_preserves_suspend_authority_and_publishes_one_terminal_event
+pub(super) async fn append_after_revision_in_transaction(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    sandbox_id: &SandboxId,
+    appended_at: String,
+    kind: SandboxEventKind,
+    previous_revision: u64,
+) -> Result<SandboxEvent, TransactionEventError> {
+    append_metered(
+        store,
+        session,
+        sandbox_id,
+        appended_at,
+        kind,
+        None,
+        Some(previous_revision),
+    )
+    .await
+}
+
 pub(super) async fn append_with_receipt(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
@@ -58,6 +79,20 @@ pub(super) async fn append_with_receipt(
     appended_at: String,
     kind: SandboxEventKind,
     receipt: Option<Document>,
+) -> Result<SandboxEvent, TransactionEventError> {
+    append_metered(store, session, sandbox_id, appended_at, kind, receipt, None).await
+}
+
+/// Core Store writes the event. Usage follows from the same row in the same transaction.
+// formal: blocked — Meter the exact event written on the caller session using its expected Usage revision. | MongoDB session | Feed the exact saved event and aggregate to the Usage writer on the same session. It uses cma_usage::sandbox_usage::observe for a matching watermark. | store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::commit_tests::pause_takeover_preserves_suspend_authority_and_publishes_one_terminal_event
+async fn append_metered(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    sandbox_id: &SandboxId,
+    appended_at: String,
+    kind: SandboxEventKind,
+    receipt: Option<Document>,
+    previous_revision: Option<u64>,
 ) -> Result<SandboxEvent, TransactionEventError> {
     let (event, document) = store
         .core()
@@ -70,8 +105,14 @@ pub(super) async fn append_with_receipt(
             PARENT_SCHEMA,
         )
         .await?;
-    super::sandbox_usage::lifecycle_event_for_document(store, session, &document, &event, None)
-        .await?;
+    super::sandbox_usage::lifecycle_event_for_document(
+        store,
+        session,
+        &document,
+        &event,
+        previous_revision,
+    )
+    .await?;
     Ok(event)
 }
 

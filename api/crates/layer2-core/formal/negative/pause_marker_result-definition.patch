@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_marker_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_marker_spec.rs
+@@ -29,3 +29,3 @@
+         PauseMarker::Install(cause) => live && executing && requested == Some(cause)
+-            && pause_cause(cause) && (cause is EffectRefused || now_ms >= deadline_ms),
++            && pause_cause(cause),
+     }

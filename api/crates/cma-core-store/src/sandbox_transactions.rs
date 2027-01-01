@@ -15,6 +15,12 @@ pub mod stop_receipt_rules;
 pub mod stop_settlement;
 #[doc(hidden)]
 pub mod stop_settlement_query;
+#[doc(hidden)]
+pub mod pause_publication;
+#[doc(hidden)]
+pub mod pause_roster;
+#[doc(hidden)]
+pub mod pause_source;
 mod workspace_ready;
 
 #[derive(Debug)]

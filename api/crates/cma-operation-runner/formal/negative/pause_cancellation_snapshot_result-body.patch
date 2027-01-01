@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/pause_rules.rs
++++ b/src/fenced_timeout/pause_rules.rs
+@@ -264,3 +264,2 @@
+         && pause_generation(runtime.generation, generation)
+-        && home == home_identity.as_str()
+         && at.is_some()

@@ -1,0 +1,8 @@
+--- a/src/sandbox/store/memory/transactions/pause_fences_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_fences_spec.rs
+@@ -18,5 +18,4 @@
+         PauseParkingGuard::FenceOverflow => exact && (operation == u64::MAX || work == u64::MAX),
+         PauseParkingGuard::Stage { tail, operation_fence, work_fence } => exact && tail == actual
+-            && operation_fence as int == operation as int + 1
+             && work_fence as int == work as int + 1,
+     }

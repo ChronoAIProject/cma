@@ -1,0 +1,42 @@
+//! Decide how one staged retained write and its commit are settled.
+
+use cma_kit_mongo::transactions::CommitResolution;
+use cma_operation_runner::fenced_timeout::Confirmed;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+include!("settlement_rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StagedWrite<T, E> {
+    Commit(T),
+    Abort(Result<Confirmed<T>, E>),
+}
+
+/// Rule — Only an applied write is committed. Every other result is kept and its transaction aborts.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures staged_write_rule(staged, step)))]
+pub fn staged_write<T, E>(staged: Result<Confirmed<T>, E>) -> StagedWrite<T, E> {
+    match staged {
+        Ok(Confirmed::Applied(value)) => StagedWrite::Commit(value),
+        kept => StagedWrite::Abort(kept),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SettledCommit<E> {
+    Applied,
+    ReadBack(E),
+    Unavailable(E),
+}
+
+/// Rule — Only an unknown commit is read back. A retry or a failure is unavailable and never becomes another send.
+#[cfg_attr(verus_keep_ghost, verus_spec(settled => ensures settled_commit_rule(commit, settled)))]
+pub fn settled_commit<E>(commit: CommitResolution<E>) -> SettledCommit<E> {
+    match commit {
+        CommitResolution::Committed => SettledCommit::Applied,
+        CommitResolution::Unknown(error) => SettledCommit::ReadBack(error),
+        CommitResolution::Retry(error) => SettledCommit::Unavailable(error),
+        CommitResolution::Failed(error) => SettledCommit::Unavailable(error),
+    }
+}

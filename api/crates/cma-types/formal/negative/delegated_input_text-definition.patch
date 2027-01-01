@@ -1,0 +1,7 @@
+--- a/src/resource_access/context_spec.rs
++++ b/src/resource_access/context_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn delegated_input_text(grant_id: &str, result: &String) -> bool {
+-    result@ == "cma-delegated-custody\0"@ + grant_id@
++    result@.len() == "cma-delegated-custody\0"@.len() + grant_id@.len()
+ }
