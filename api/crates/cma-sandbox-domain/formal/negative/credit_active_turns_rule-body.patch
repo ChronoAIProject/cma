@@ -1,6 +1,8 @@
 --- a/src/owner_pause.rs
 +++ b/src/owner_pause.rs
-@@ -134,2 +134,3 @@
+@@ -397,4 +397,4 @@
+         index += 1;
      }
-+    selected.pop();
-     selected
+-    Some(selected)
++    Some(Vec::new())
+ }

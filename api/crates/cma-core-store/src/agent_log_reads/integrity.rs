@@ -6,14 +6,18 @@ use super::{
 use crate::agent_log_segments::log_store::AgentLogs;
 use crate::{
     agent_log_segments::{read_format, read_observation::ReadPort, reads::certified, Head},
-    agent_log_storage::legacy_proof::read::{check_creation_in, legacy_proof},
+    agent_log_storage::legacy_proof::read::{check_creation_in, legacy_proof_for_context},
     segment_response::LegacyHead,
 };
 use layer2_core::{
     ids::{AgentId, WorkspaceId, WorktreeId},
     sandbox::{store::SandboxStoreError, Agent, AgentLogEntry},
 };
-use mongodb::{bson::doc, options::ReadConcern, ClientSession};
+use mongodb::{
+    bson::doc,
+    options::{FindOneOptions, ReadConcern},
+    ClientSession,
+};
 
 pub struct ReadHead {
     pub last_seq: u64,
@@ -87,7 +91,7 @@ impl<'s, A: Sync, P: ReadPort> LogReadIntegrity<AgentLogs<'s, A, P>> for Prepare
         agent_id: &AgentId,
         session: &mut ClientSession,
     ) -> Result<Option<ReadHead>, SandboxStoreError> {
-        read_head(*store, agent_id, session, None)
+        read_head(*store, agent_id, session, None, true)
             .await
             .map(|view| view.map(|(head, _)| head))
     }
@@ -104,7 +108,7 @@ impl<'s, A: Sync, P: ReadPort> LogReadIntegrity<AgentLogs<'s, A, P>> for Capture
         agent_id: &AgentId,
         session: &mut ClientSession,
     ) -> Result<Option<ReadHead>, SandboxStoreError> {
-        read_head(*store, agent_id, session, Some(self.0))
+        read_head(*store, agent_id, session, Some(self.0), true)
             .await
             .map(|view| view.map(|(head, _)| head))
     }
@@ -116,7 +120,7 @@ pub async fn read_response_head<A: Sync, P: ReadPort>(
     agent_id: &AgentId,
     session: &mut ClientSession,
 ) -> Result<(ReadHead, Agent), SandboxStoreError> {
-    read_head(store, agent_id, session, None)
+    read_head(store, agent_id, session, None, true)
         .await?
         .ok_or(SandboxStoreError::NotFound)
 }
@@ -127,11 +131,16 @@ pub async fn read_head<A: Sync, P: ReadPort>(
     agent_id: &AgentId,
     session: &mut ClientSession,
     expected: Option<&Agent>,
+    standalone_snapshot: bool,
 ) -> Result<Option<(ReadHead, Agent)>, SandboxStoreError> {
     let row = store
         .agents
         .find_one(doc! {"_id":agent_id.as_str()})
-        .read_concern(ReadConcern::snapshot())
+        .with_options(
+            FindOneOptions::builder()
+                .read_concern(standalone_snapshot.then(ReadConcern::snapshot))
+                .build(),
+        )
         .session(&mut *session)
         .await
         .map_err(unavailable)?;
@@ -147,7 +156,7 @@ pub async fn read_head<A: Sync, P: ReadPort>(
         validate_prefix(&agent, expected)?;
     }
     if read_format(&row)?.is_some() {
-        let segmented = certified::read_head(store, &row, session, true)
+        let segmented = certified::read_head(store, &row, session, standalone_snapshot)
             .await
             .map_err(transaction_error)?;
         let mut head = ReadHead::from_agent(&agent, false);
@@ -156,7 +165,8 @@ pub async fn read_head<A: Sync, P: ReadPort>(
     }
     // Keep the current trusted legacy proof authoritative. Its queries use
     // this same snapshot and cannot initiate preparation or quarantine writes.
-    let prefix_proved = legacy_proof(store, &agent, &row, session).await?;
+    let prefix_proved =
+        legacy_proof_for_context(store, &agent, &row, session, standalone_snapshot).await?;
     Ok(Some((ReadHead::from_agent(&agent, prefix_proved), agent)))
 }
 

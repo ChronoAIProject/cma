@@ -126,7 +126,7 @@ async fn waiting_approvals_are_read_from_the_whole_log() {
             server.find("agents", page(rows));
             server.find("agent_log", log);
         }
-        let pending = pending_approvals(store.logs(), &agent.id, bounded, &mut session).await;
+        let pending = pending_approvals(store.logs(), &agent.id, bounded, &mut session, true).await;
         (pending, steps(&server))
     };
     let row = doc! {"last": 7_i64, "document_schema_version": 1_i64};

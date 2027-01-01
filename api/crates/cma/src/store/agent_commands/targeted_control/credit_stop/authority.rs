@@ -9,6 +9,7 @@ use layer2_core::sandbox::agent_io::{
 use layer2_core::{SandboxId, SubjectId};
 use mongodb::{
     bson::{doc, Document},
+    options::{FindOneOptions, ReadConcern},
     ClientSession,
 };
 use serde::Deserialize;
@@ -146,8 +147,9 @@ impl MongoSandboxStore {
             .snapshot(true)
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
-        self.read_credit_interrupt_authority_in_session(candidate, &mut snapshot)
+        read_in_session(self, candidate, &mut snapshot, true)
             .await
+            .map_err(super::super::read_error)
     }
 
     // formal: blocked — Rebind a committed Interrupt to its original response and exact live custody. | MongoDB driver | Read durable reservation, source command and actual current Agent/Sandbox on the caller's session. | credit_pause_verifies_exact_settled_interrupt
@@ -156,7 +158,7 @@ impl MongoSandboxStore {
         candidate: &AdmittedAgentCommand,
         session: &mut ClientSession,
     ) -> Result<Option<CreditInterruptAuthority>, CommandLedgerError> {
-        read_in_session(self, candidate, session)
+        read_in_session(self, candidate, session, false)
             .await
             .map_err(super::super::read_error)
     }
@@ -167,11 +169,17 @@ async fn read_in_session(
     store: &MongoSandboxStore,
     candidate: &AdmittedAgentCommand,
     session: &mut ClientSession,
+    standalone_snapshot: bool,
 ) -> Result<Option<CreditInterruptAuthority>, ApplyError> {
     let envelope = &candidate.receipt.envelope;
     let row = store
         .agent_commands
         .find_one(doc! { "_id": envelope.command_id.as_str() })
+        .with_options(
+            FindOneOptions::builder()
+                .read_concern(standalone_snapshot.then(ReadConcern::snapshot))
+                .build(),
+        )
         .session(&mut *session)
         .await?
         .ok_or(CommandLedgerError::StaleClaim)?;
@@ -190,8 +198,14 @@ async fn read_in_session(
         return Err(CommandLedgerError::StaleClaim.into());
     }
     let (binding, cancel) = read_turn_cancel(&row, &record)?.ok_or(CommandLedgerError::Corrupt)?;
-    let (_, agent, parent, policy, _) =
-        read_control_resources(store, &envelope.agent_id, None, session).await?;
+    let (_, agent, parent, policy, _) = read_control_resources(
+        store,
+        &envelope.agent_id,
+        None,
+        session,
+        standalone_snapshot,
+    )
+    .await?;
     let policy = policy
         .as_ref()
         .map(crate::store::resource_access::read_inventory_policy)
@@ -211,6 +225,11 @@ async fn read_in_session(
     let source = store
         .agent_commands
         .find_one(doc! { "_id": binding.response_command_id.as_str() })
+        .with_options(
+            FindOneOptions::builder()
+                .read_concern(standalone_snapshot.then(ReadConcern::snapshot))
+                .build(),
+        )
         .session(&mut *session)
         .await?
         .ok_or(CommandLedgerError::Corrupt)?;

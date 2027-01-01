@@ -20,11 +20,10 @@ use layer2_core::ids::AgentCommandId;
 use layer2_core::resource_access::{ResourceActor, ResourceOwner, ResourcePolicyFence};
 use layer2_core::sandbox::agent_io::{
     command_key_digest, AdmittedAgentCommand, AgentAuthorizationRevision, AgentCommand,
-    AgentCommandPolicy,
-    AgentCommandEnvelope, AgentCommandSource, AgentResponseStatus, AgentSourceKind,
-    CommandFailureCode, CommandLedgerError, CommandReservation, TargetedControlInspection,
-    TargetedControlReservation, TargetedResponse, AGENT_IO_SCHEMA_VERSION,
-    MAX_COMMAND_QUEUE_CAPACITY,
+    AgentCommandEnvelope, AgentCommandPolicy, AgentCommandSource, AgentResponseStatus,
+    AgentSourceKind, CommandFailureCode, CommandLedgerError, CommandReservation,
+    TargetedControlInspection, TargetedControlReservation, TargetedResponse,
+    AGENT_IO_SCHEMA_VERSION, MAX_COMMAND_QUEUE_CAPACITY,
 };
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{SandboxMutationGuard, SandboxStoreError};
@@ -209,7 +208,7 @@ async fn stage_interrupt(
     let OwnerPauseCause::CreditStop(episode) = authority.cause;
     let (payer, _, _) = episode.key();
     let (_, agent, parent, policy, _) =
-        read_control_resources(store, agent_id, None, session).await?;
+        read_control_resources(store, agent_id, None, session, false).await?;
     if !matches_active_target(payer, target, &parent) {
         return Ok((TargetChanged, false));
     }
