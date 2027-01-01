@@ -1,5 +1,5 @@
 use cma_sandbox_adapter::acp_handshake_rules::{
-    attach_settings, confirmed_mode, loaded_for_settings, missing_mode_session, mode_recovery,
+    attach_settings, confirmed_mode, device_authentication_id, loaded_for_settings, missing_mode_session, mode_recovery,
     mode_repair_inputs, CurrentOpen, Greeting, ModeConfirmation, ModeError, SessionAttachment,
 };
 use vstd::prelude::*;
@@ -63,6 +63,17 @@ fn only_acknowledged_reload_reports_loaded() {
     let reloaded = confirmed_mode::<u8>(ModeConfirmation::AfterReload, Ok(()));
     let refusal = confirmed_mode(ModeConfirmation::AfterReload, Err(7u8));
     assert(initial == Ok(false) && reloaded == Ok(true) && refusal == Err(7u8)); // checks mode_confirmation_rule with acp_handshake::only_acknowledged_reload_reports_loaded in hosted::live::acp::tests::open_completion_tests::retained_resume::restart_retries_the_same_confirmed_mode_after_exact_session_absence
+}
+
+
+pub fn device_authentication(id: &str) {
+    let actual = device_authentication_id(id);
+    let exact = device_authentication_id("device");
+    let suffix = device_authentication_id("owner-device");
+    let upper = device_authentication_id("DEVICE");
+    let absent = device_authentication_id("devic");
+    let ghost bytes = id.spec_bytes();
+    assert(actual == (exists |index: int| 0 <= index && index + 6 <= bytes.len() && #[trigger] bytes[index] == b'd' && bytes[index+1] == b'e' && bytes[index+2] == b'v' && bytes[index+3] == b'i' && bytes[index+4] == b'c' && bytes[index+5] == b'e') && exact && suffix && !upper && !absent); // checks device_authentication_id_rule with acp_handshake::device_authentication in hosted::live::acp::tests::owner_authentication_precedes_a_fresh_session
 }
 
 }

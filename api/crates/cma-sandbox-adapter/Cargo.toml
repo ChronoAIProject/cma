@@ -5937,6 +5937,7 @@ items = [
     "acp_handshake_rules::SessionAttachment::LiveRejoin",
     "acp_handshake_rules::SessionAttachment::PreparedRebind",
     "acp_handshake_rules::attach_settings",
+    "acp_handshake_rules::device_authentication_id",
     "acp_handshake_rules::confirmed_mode",
     "acp_handshake_rules::loaded_for_settings",
     "acp_handshake_rules::missing_mode_session",

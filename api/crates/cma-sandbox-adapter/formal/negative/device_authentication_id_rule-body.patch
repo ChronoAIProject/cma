@@ -1,0 +1,9 @@
+--- a/src/hosted/acp_handshake_rules.rs
++++ b/src/hosted/acp_handshake_rules.rs
+@@ -147,5 +147,5 @@
+             #[cfg(verus_keep_ghost)]
+             proof! { assert(device_authentication_at(bytes@, index as int)); }
+-            return true;
++            return false;
+         }
+         #[cfg(verus_keep_ghost)]

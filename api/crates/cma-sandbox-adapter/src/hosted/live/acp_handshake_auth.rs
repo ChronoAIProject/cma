@@ -3,16 +3,18 @@ use crate::ingress_budget::diagnostic::text;
 use crate::AdapterError;
 
 impl Bridge {
+    // formal: blocked — Authenticate with the first actual remotely completable owner method before opening a session. | Serde JSON, counted ingress and async ACP call | Select the first checked matching ID from the original list, admit its original descriptor, and preserve refusal and authenticate order. | hosted::live::acp::tests::owner_authentication_precedes_a_fresh_session
     pub(super) async fn authenticate_owner(&self, hello: &serde_json::Value) -> crate::Result<()> {
         let methods = hello
             .get("authMethods")
             .and_then(serde_json::Value::as_array)
             .map(Vec::as_slice)
             .unwrap_or_default();
-        let chosen = methods
-            .iter()
-            .filter_map(|method| method.get("id").and_then(serde_json::Value::as_str))
-            .find(|id| id.contains("device"))
+        let selected = crate::hosted_acp_inbound_policy::legacy_first_matching(methods, |method| {
+            method.get("id").and_then(serde_json::Value::as_str)
+                .is_some_and(crate::acp_handshake_rules::device_authentication_id)
+        });
+        let chosen = selected.and_then(|index| methods[index].get("id").and_then(serde_json::Value::as_str))
             .ok_or_else(|| {
                 AdapterError::Unsupported(text(
                     "runtime offers no remotely completable owner sign-in",

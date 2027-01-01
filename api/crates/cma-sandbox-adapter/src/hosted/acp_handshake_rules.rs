@@ -124,3 +124,41 @@ pub fn confirmed_mode<E>(
         Err(error) => Err(error),
     }
 }
+
+
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures device_authentication_id_rule(id.spec_bytes(), allowed)))]
+pub fn device_authentication_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    if bytes.len() < 6 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant bytes@ == id.spec_bytes(), bytes.len() >= 6,
+            index <= bytes.len() - 5,
+            forall |prior: int| 0 <= prior < index ==> !#[trigger] device_authentication_at(bytes@, prior),
+        decreases bytes.len() - index,
+    ))]
+    while index <= bytes.len() - 6 {
+        if bytes[index] == b'd' && bytes[index + 1] == b'e'
+            && bytes[index + 2] == b'v' && bytes[index + 3] == b'i'
+            && bytes[index + 4] == b'c' && bytes[index + 5] == b'e'
+        {
+            #[cfg(verus_keep_ghost)]
+            proof! { assert(device_authentication_at(bytes@, index as int)); }
+            return true;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(!device_authentication_at(bytes@, index as int)); }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert forall |candidate: int| !#[trigger] device_authentication_at(bytes@, candidate) by {
+            if 0 <= candidate && candidate + 6 <= bytes@.len() {
+                assert(candidate < index);
+            }
+        }
+    }
+    false
+}

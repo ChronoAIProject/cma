@@ -51,4 +51,16 @@ pub open spec fn mode_confirmation_rule<E>(
     }
 }
 
+
+pub open spec fn device_authentication_at(bytes: Seq<u8>, index: int) -> bool {
+    0 <= index && index + 6 <= bytes.len()
+        && bytes[index] == b'd' && bytes[index + 1] == b'e'
+        && bytes[index + 2] == b'v' && bytes[index + 3] == b'i'
+        && bytes[index + 4] == b'c' && bytes[index + 5] == b'e'
+}
+
+pub open spec fn device_authentication_id_rule(bytes: Seq<u8>, allowed: bool) -> bool {
+    allowed <==> exists |index: int| #[trigger] device_authentication_at(bytes, index)
+}
+
 }

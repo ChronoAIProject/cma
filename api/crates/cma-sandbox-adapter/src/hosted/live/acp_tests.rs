@@ -366,7 +366,10 @@ async fn owner_authentication_precedes_a_fresh_session() {
         respond(
             &mut server,
             &initialize,
-            serde_json::json!({ "authMethods": [{ "id": "device-code" }] }),
+            serde_json::json!({ "authMethods": [
+                {"id": 7}, {"id": "DEVICE"}, {}, {"id": "keyboard"},
+                {"id": "device-code"}, {"id": "second-device"}
+            ] }),
         )
         .await;
         let authenticate = receive_json(&mut server).await;
@@ -451,4 +454,21 @@ async fn captured_owner_notification_reaches_the_bridge() {
         Err(expired)
     );
     assert!(fixture.writes.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn owner_authentication_requires_a_supported_method_before_session_open() {
+    let (client, mut server) = socket_pair().await;
+    send_ready(&mut server, "agent-1").await;
+    let serving = tokio::spawn(async move {
+        let initialize = receive_json(&mut server).await;
+        respond(&mut server, &initialize, serde_json::json!({"authMethods":[{"id":7},{"id":"DEVICE"},{"id":"devic"}]})).await;
+        while let Some(Ok(message)) = server.next().await {
+            assert!(!matches!(message, Message::Binary(_)), "unqualified authentication must send no RPC");
+        }
+    });
+    let (updates, _received) = mpsc::channel(4);
+    let result = Bridge::open(client, "agent-1", "/workspace".into(), settings(None, true), None, updates).await;
+    assert!(matches!(result, Err(AdapterError::Unsupported(detail)) if detail.contains("runtime offers no remotely completable owner sign-in")));
+    serving.await.unwrap();
 }

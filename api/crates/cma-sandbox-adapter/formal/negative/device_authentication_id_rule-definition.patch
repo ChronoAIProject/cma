@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_handshake_rules_spec.rs
++++ b/src/hosted/acp_handshake_rules_spec.rs
+@@ -62,3 +62,3 @@
+ pub open spec fn device_authentication_id_rule(bytes: Seq<u8>, allowed: bool) -> bool {
+-    allowed <==> exists |index: int| #[trigger] device_authentication_at(bytes, index)
++    (exists |index: int| #[trigger] device_authentication_at(bytes, index)) ==> allowed
+ }
