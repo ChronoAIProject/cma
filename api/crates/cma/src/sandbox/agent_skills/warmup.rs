@@ -11,9 +11,7 @@ impl OrnnAgentSkillResolver {
         tokens: Arc<dyn OwnerTokenSource>,
     ) -> Arc<Self> {
         Arc::new(Self {
-            http: self.http.clone(),
-            request_origin: self.request_origin.clone(),
-            locator_origin: self.locator_origin.clone(),
+            transport: self.transport.clone(),
             credentials: self.credentials.clone(),
             warmup_tokens: Some(tokens),
         })
@@ -48,7 +46,8 @@ impl OrnnAgentSkillResolver {
             .iter()
             .enumerate()
             .map(|(index, reference)| {
-                self.resolve_one(index, reference, Some(token.expose()), true)
+                self.transport
+                    .resolve_test_public_reference(index, reference, token.expose())
             })
             .collect::<Vec<_>>();
         tokio::time::timeout(
@@ -80,7 +79,8 @@ impl OrnnAgentSkillResolver {
                 version: Some(skill.version.clone()),
             };
             if self
-                .resolve_one(index, &reference, Some(token.expose()), true)
+                .transport
+                .resolve_test_public_reference(index, &reference, token.expose())
                 .await?
                 != *skill
             {
@@ -89,10 +89,10 @@ impl OrnnAgentSkillResolver {
                     "public skill material changed after reservation",
                 ));
             }
-            let url = skill_download_url(&self.request_origin, skill.id.as_str(), &skill.version)
+            let (http, origin) = self.transport.test_request_parts();
+            let url = skill_download_url(origin, skill.id.as_str(), &skill.version)
                 .map_err(|_| invalid(index, "public skill download locator is invalid"))?;
-            let response = self
-                .http
+            let response = http
                 .get(url)
                 .bearer_auth(token.expose())
                 .send()

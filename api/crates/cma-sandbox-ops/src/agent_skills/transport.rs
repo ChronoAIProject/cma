@@ -1,69 +1,34 @@
-use std::sync::Arc;
+//! Resolve immutable skill material using the original Ornn request origin.
+
 use std::time::Duration;
 
 use futures_util::{StreamExt as _, TryStreamExt as _};
 use layer2_core::profiles::SkillRef;
-#[cfg(test)]
-use layer2_core::profiles::SkillSource;
 use layer2_core::sandbox::{ResolvedAgentSkill, Sandbox};
 use layer3_adapter::AgentSkill;
 
-use super::credential::SandboxCredentialController;
-use cma_sandbox_ops::agent_skills::authority::{scoped_bearer, OrnnCredentialRead};
-use cma_sandbox_ops::agent_skills::http::{bounded_body, classify_status, unavailable_at};
-use cma_sandbox_ops::agent_skills::response::{decode_ornn_material, validate_ornn_reply};
-use cma_sandbox_ops::agent_skills::{
+use super::authority::{scoped_bearer, OrnnCredentialRead};
+use super::http::{bounded_body, classify_status, unavailable_at};
+use super::response::{decode_ornn_material, validate_ornn_reply};
+use super::{
     admit_ornn_references, invalid, parse_platform_origin, requested_version, skill_detail_url,
-    skill_download_url, unavailable, validate_material,
-};
-pub(crate) use cma_sandbox_ops::agent_skills::{
-    validate_skill_selection, AgentSkillResolutionError, AgentSkillResolver,
+    skill_download_url, unavailable, validate_material, AgentSkillResolutionError,
 };
 
-#[cfg(test)]
-use cma_sandbox_ops::agent_skills::http::MAX_RESPONSE_BYTES;
-#[cfg(test)]
-use cma_sandbox_ops::agent_skills::MAX_REFERENCES;
-const LOOKUP_CONCURRENCY: usize = 4;
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
-const RESOLUTION_TIMEOUT: Duration = Duration::from_secs(30);
+pub const LOOKUP_CONCURRENCY: usize = 4;
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+pub const RESOLUTION_TIMEOUT: Duration = Duration::from_secs(30);
 
-#[cfg(test)]
-pub(super) mod test_support;
-#[cfg(test)]
-mod warmup;
-
-#[cfg(test)]
-mod empty;
-#[cfg(test)]
-pub(crate) use empty::EmptyAgentSkillResolver;
-
-/// Resolves Ornn references through NyxID's service proxy to immutable material.
-pub(crate) struct OrnnAgentSkillResolver {
+#[derive(Clone)]
+pub struct OrnnTransport {
     http: reqwest::Client,
     request_origin: reqwest::Url,
     locator_origin: reqwest::Url,
-    credentials: Option<Arc<dyn SandboxCredentialController>>,
-    #[cfg(test)]
-    warmup_tokens: Option<Arc<dyn super::credential::OwnerTokenSource>>,
 }
 
-impl OrnnAgentSkillResolver {
-    pub(crate) fn scoped(
-        platform_origin: &str,
-        credentials: Arc<dyn SandboxCredentialController>,
-    ) -> Result<Arc<Self>, String> {
-        Self::new(platform_origin, Some(credentials)).map(Arc::new)
-    }
-
-    pub(crate) fn anonymous(platform_origin: &str) -> Result<Arc<Self>, String> {
-        Self::new(platform_origin, None).map(Arc::new)
-    }
-
-    fn new(
-        platform_origin: &str,
-        credentials: Option<Arc<dyn SandboxCredentialController>>,
-    ) -> Result<Self, String> {
+impl OrnnTransport {
+    // formal: blocked — Build the reusable reqwest client with the canonical origin, redirects disabled and the original timeout. | reqwest::ClientBuilder::build | Use the qualified origin for both stored URLs. | agent_skill_transport::canonical_transport_preserves_its_public_locator
+    pub fn new(platform_origin: &str) -> Result<Self, String> {
         let origin = parse_platform_origin(platform_origin)?;
         let http = cma_kit_http::outgoing::no_redirect_client()
             .timeout(REQUEST_TIMEOUT)
@@ -73,12 +38,10 @@ impl OrnnAgentSkillResolver {
             http,
             request_origin: origin.clone(),
             locator_origin: origin,
-            credentials,
-            #[cfg(test)]
-            warmup_tokens: None,
         })
     }
 
+    // formal: blocked — Send the bounded request with its supplied credential and pass the original provider response to the status, envelope and material rules. | reqwest::RequestBuilder::send | Preserve the original request and response error route. | agent_skill_transport::provider_connection_failure_keeps_request_index
     async fn resolve_one(
         &self,
         index: usize,
@@ -109,29 +72,11 @@ impl OrnnAgentSkillResolver {
             archive_sha256: material.skill_hash,
         })
     }
-}
 
-#[async_trait::async_trait]
-impl AgentSkillResolver for OrnnAgentSkillResolver {
-    #[cfg(test)]
-    async fn resolve_warm(
+    // formal: blocked — The async buffer keeps request order and the deadline encloses credential and HTTP effects. Roster admission happens before either. | futures_util::StreamExt::buffered | Acquire credentials only after the complete roster qualifies. | agent_skill_transport::invalid_roster_returns_before_credential_effects
+    pub async fn resolve(
         &self,
-        owner: &layer2_core::SubjectId,
-        references: &[SkillRef],
-    ) -> Result<Vec<ResolvedAgentSkill>, AgentSkillResolutionError> {
-        self.resolve_public_material(owner, references).await
-    }
-
-    #[cfg(test)]
-    async fn warm_archives(
-        &self,
-        owner: &layer2_core::SubjectId,
-        material: &[ResolvedAgentSkill],
-    ) -> Result<Vec<layer3_adapter::SkillArchive>, AgentSkillResolutionError> {
-        self.download_public_material(owner, material).await
-    }
-    async fn resolve(
-        &self,
+        credentials: Option<&dyn OrnnCredentialRead>,
         sandbox: &Sandbox,
         references: &[SkillRef],
     ) -> Result<Vec<ResolvedAgentSkill>, AgentSkillResolutionError> {
@@ -139,14 +84,7 @@ impl AgentSkillResolver for OrnnAgentSkillResolver {
             return Ok(Vec::new());
         }
         let resolution = async {
-            let credentials = self.credentials.as_deref().map(CredentialRead);
-            let bearer = scoped_bearer(
-                credentials
-                    .as_ref()
-                    .map(|port| port as &dyn OrnnCredentialRead),
-                sandbox,
-            )
-            .await?;
+            let bearer = scoped_bearer(credentials, sandbox).await?;
             let bearer = bearer.as_ref().map(|value| value.expose());
             let requests = references
                 .iter()
@@ -163,7 +101,8 @@ impl AgentSkillResolver for OrnnAgentSkillResolver {
             .map_err(|_| unavailable("Ornn resolution deadline elapsed"))?
     }
 
-    fn runtime_skills(
+    // formal: blocked — Render the original selected material with the canonical reqwest locator. | reqwest::Url | Validate the persisted selection before constructing its locator. | agent_skill_transport::canonical_transport_preserves_its_public_locator
+    pub fn runtime_skills(
         &self,
         material: &[ResolvedAgentSkill],
     ) -> Result<Vec<AgentSkill>, AgentSkillResolutionError> {
@@ -187,20 +126,43 @@ impl AgentSkillResolver for OrnnAgentSkillResolver {
     }
 }
 
-struct CredentialRead<'a>(&'a dyn SandboxCredentialController);
-
-#[async_trait::async_trait]
-impl OrnnCredentialRead for CredentialRead<'_> {
-    async fn read_material(
+#[cfg(feature = "test-support")]
+impl OrnnTransport {
+    // formal: no decision — Forward the fixture input to the public-material lookup.
+    pub async fn resolve_test_public_reference(
         &self,
-        sandbox: &layer2_core::SandboxId,
-        generation: u64,
-    ) -> Result<Option<super::credential::CredentialMaterial>, super::credential::CredentialError>
-    {
-        self.0.material(sandbox, generation).await
+        index: usize,
+        reference: &SkillRef,
+        bearer: &str,
+    ) -> Result<ResolvedAgentSkill, AgentSkillResolutionError> {
+        self.resolve_one(index, reference, Some(bearer), true).await
+    }
+
+    // formal: no decision — Carry the HTTP client and both synthetic test origins.
+    pub fn with_test_client(
+        http: reqwest::Client,
+        request_origin: reqwest::Url,
+        locator_origin: reqwest::Url,
+    ) -> Self {
+        Self {
+            http,
+            request_origin,
+            locator_origin,
+        }
+    }
+
+    // formal: no decision — Borrow the original test publisher's request client and origin.
+    pub fn test_request_parts(&self) -> (&reqwest::Client, &reqwest::Url) {
+        (&self.http, &self.request_origin)
+    }
+
+    // formal: no decision — Install the synthetic peer's request origin.
+    pub fn set_test_request_origin(&mut self, origin: reqwest::Url) {
+        self.request_origin = origin;
+    }
+
+    // formal: no decision — Install the synthesized locator used by the HTTP fixture.
+    pub fn set_test_locator_origin(&mut self, origin: reqwest::Url) {
+        self.locator_origin = origin;
     }
 }
-
-#[cfg(test)]
-#[path = "agent_skills_tests.rs"]
-mod tests;

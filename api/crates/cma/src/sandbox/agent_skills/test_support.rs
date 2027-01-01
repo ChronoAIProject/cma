@@ -8,7 +8,9 @@ pub(in crate::sandbox) fn scoped_peer(
     // Exercise production authentication, limits and redirects against only the loopback peer.
     let mut resolver = OrnnAgentSkillResolver::scoped("https://platform.example", credentials)
         .expect("synthetic platform origin is valid");
-    Arc::get_mut(&mut resolver).unwrap().request_origin =
-        reqwest::Url::parse(&peer.origin).unwrap();
+    Arc::get_mut(&mut resolver)
+        .unwrap()
+        .transport
+        .set_test_request_origin(reqwest::Url::parse(&peer.origin).unwrap());
     resolver
 }

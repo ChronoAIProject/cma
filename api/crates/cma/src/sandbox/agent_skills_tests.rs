@@ -135,13 +135,15 @@ fn resolver(
 ) -> OrnnAgentSkillResolver {
     OrnnAgentSkillResolver {
         warmup_tokens: None,
-        http: reqwest::Client::builder()
-            .timeout(REQUEST_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .unwrap(),
-        request_origin: reqwest::Url::parse(&registry.origin).unwrap(),
-        locator_origin: reqwest::Url::parse(LOCATOR_ORIGIN).unwrap(),
+        transport: OrnnTransport::with_test_client(
+            reqwest::Client::builder()
+                .timeout(REQUEST_TIMEOUT)
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap(),
+            reqwest::Url::parse(&registry.origin).unwrap(),
+            reqwest::Url::parse(LOCATOR_ORIGIN).unwrap(),
+        ),
         credentials: credentials.map(|value| value as Arc<dyn SandboxCredentialController>),
     }
 }
@@ -325,7 +327,9 @@ async fn persisted_material_rebuilds_current_locators_without_metadata_or_tokens
         archive_sha256: "b".repeat(64),
     }];
     let first = resolver.runtime_skills(&material).unwrap();
-    resolver.locator_origin = reqwest::Url::parse("https://replacement.example").unwrap();
+    resolver.transport.set_test_locator_origin(
+        reqwest::Url::parse("https://replacement.example").unwrap(),
+    );
     let second = resolver.runtime_skills(&material).unwrap();
     assert_ne!(first[0].source_url, second[0].source_url);
     assert_eq!(first[0].id, second[0].id);

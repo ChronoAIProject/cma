@@ -3026,3 +3026,6 @@ mod agent_skill_response;
 
 #[path = "boundary/lifecycle_labels.rs"]
 mod lifecycle_labels;
+
+#[path = "boundary/agent_skill_transport.rs"]
+mod agent_skill_transport;

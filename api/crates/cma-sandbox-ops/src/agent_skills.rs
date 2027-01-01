@@ -11,6 +11,7 @@ pub mod http;
 pub mod http_rules;
 pub mod response;
 pub mod response_rules;
+pub mod transport;
 
 const ORNN_PROXY_PATH: &[&str] = &["api", "v1", "proxy", "s", "ornn-api"];
 const ORNN_SKILLS_PATH: &[&str] = &["api", "v1", "skills"];

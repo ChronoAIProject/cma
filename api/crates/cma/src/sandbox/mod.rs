@@ -10,6 +10,7 @@ pub(crate) mod agent_process_proof {
     pub(super) use cma_sandbox_ops::close_proof_purpose::CloseProofPurpose;
 }
 mod agent_scheduler;
+#[path = "agent_skill_port.rs"]
 mod agent_skills;
 pub(crate) use agent_skills::validate_skill_selection;
 mod agent_worker;
