@@ -1,0 +1,7 @@
+--- a/src/hosted/permission_state.rs
++++ b/src/hosted/permission_state.rs
+@@ -42,3 +42,3 @@
+     ))]
+-    while index < options.len() {
++    while index < options.len() && index == 0 {
+         #[cfg(verus_keep_ghost)]

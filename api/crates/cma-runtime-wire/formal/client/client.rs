@@ -138,3 +138,6 @@ include!("recovery_commitment_client.rs");
 mod operation_client;
 
 mod nonblank_text;
+
+#[path = "permission_state_client.rs"]
+mod permission_state_client;

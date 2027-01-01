@@ -182,3 +182,6 @@ mod wire_operation;
 
 #[path = "boundary/sandbox_owner.rs"]
 mod sandbox_owner;
+
+#[path = "boundary/permission_state.rs"]
+mod permission_state;

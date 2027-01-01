@@ -1,0 +1,7 @@
+--- a/src/hosted/permission_state_spec.rs
++++ b/src/hosted/permission_state_spec.rs
+@@ -26,3 +26,3 @@
+ ) -> bool {
+-    allowed == (options@.len() <= MAX_OPTIONS && forall |i: int| 0 <= i < options@.len()
++    allowed == (options@.len() <= MAX_OPTIONS && forall |i: int| 0 <= i < options@.len() && i + 1 == options@.len()
+         ==> #[trigger] permission_option_bytes_fit(&options@[i], byte_length))

@@ -1082,6 +1082,7 @@ items = [
     "hosted::acp_inbound::permission_locator",
     "hosted::acp_inbound::valid_call",
     "hosted::permission_state::validate",
+    "hosted::permission_state::permission_option_lengths_allowed",
 ]
 
 [[package.metadata.cma.does]]
