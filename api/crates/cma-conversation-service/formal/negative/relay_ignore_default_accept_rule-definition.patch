@@ -1,0 +1,7 @@
+--- a/src/relay_auth_rules_spec.rs
++++ b/src/relay_auth_rules_spec.rs
+@@ -35,3 +35,3 @@
+ ) -> bool {
+-    result <==> name@ == "accept"@ && values == 1 && (value matches Some(bytes) && bytes@.len() == 3 && (bytes@[0], bytes@[1], bytes@[2]) == (42u8, 47u8, 42u8))
++    result ==> name@ == "accept"@ && values == 1 && (value matches Some(bytes) && bytes@.len() == 3 && (bytes@[0], bytes@[1], bytes@[2]) == (42u8, 47u8, 42u8))
+ }

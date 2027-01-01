@@ -1,0 +1,7 @@
+--- a/src/relay_auth_rules.rs
++++ b/src/relay_auth_rules.rs
+@@ -60,3 +60,3 @@
+     name == "accept"
+-        && values == 1
++        && values <= 2
+         && match value {

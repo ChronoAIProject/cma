@@ -1,0 +1,7 @@
+--- a/src/relay_auth_rules.rs
++++ b/src/relay_auth_rules.rs
+@@ -17,3 +17,3 @@
+     match observed {
+-        Ok(now) => expires > now && u128::from(expires) <= u128::from(now) + 10,
++        Ok(now) => expires >= now && u128::from(expires) <= u128::from(now) + 10,
+         Err(_) => false,

@@ -1,0 +1,7 @@
+--- a/src/relay_auth_rules_spec.rs
++++ b/src/relay_auth_rules_spec.rs
+@@ -62,3 +62,3 @@
+         RelayRequestId::Keep(id) => normalized == Some(id),
+-        RelayRequestId::Generate => normalized is None,
++        RelayRequestId::Generate => true,
+     }

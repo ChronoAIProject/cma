@@ -1,0 +1,7 @@
+--- a/src/relay_auth_rules.rs
++++ b/src/relay_auth_rules.rs
+@@ -40,3 +40,3 @@
+ pub fn relay_admit_nonce(count: usize, retained: Option<bool>) -> NonceAdmission {
+-    if count >= 8192 {
++    if count > 8192 {
+         return NonceAdmission::Full;

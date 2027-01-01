@@ -1,0 +1,7 @@
+--- a/src/relay_auth_rules.rs
++++ b/src/relay_auth_rules.rs
+@@ -10,3 +10,3 @@
+ pub fn relay_proof_expiry(now: u64) -> Option<u64> {
+-    now.checked_add(10)
++    now.checked_add(11)
+ }

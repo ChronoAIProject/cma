@@ -1,4 +1,5 @@
 //! Authenticated peer relay. Public credentials and durable command IDs survive a hop.
+#[path = "authentication_host.rs"]
 mod authentication;
 mod control {
     use super::{authentication, Relay, PROOF};

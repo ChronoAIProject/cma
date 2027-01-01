@@ -1,0 +1,7 @@
+--- a/src/relay_auth_rules.rs
++++ b/src/relay_auth_rules.rs
+@@ -93,3 +93,3 @@
+         None => return RelayNoncePlan::CheckSettings,
+-        Some(true) => return RelayNoncePlan::Settings,
++        Some(true) => return RelayNoncePlan::FileWrite,
+         Some(false) => {}

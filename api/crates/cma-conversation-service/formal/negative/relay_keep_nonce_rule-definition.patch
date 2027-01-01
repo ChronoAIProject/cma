@@ -1,0 +1,7 @@
+--- a/src/relay_auth_rules_spec.rs
++++ b/src/relay_auth_rules_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn relay_keep_nonce_rule(now: u64, expires: u64, result: bool) -> bool {
+-    result <==> now < expires
++    result ==> now < expires
+ }

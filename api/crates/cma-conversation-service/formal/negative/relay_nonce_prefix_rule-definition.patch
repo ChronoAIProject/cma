@@ -1,0 +1,7 @@
+--- a/src/relay_auth_rules_spec.rs
++++ b/src/relay_auth_rules_spec.rs
+@@ -54,3 +54,3 @@
+ pub open spec fn relay_nonce_prefix_rule(nonce: &[u8], prefix: &[u8], result: bool) -> bool {
+-    result <==> prefix.len() <= nonce.len()
++    result ==> prefix.len() <= nonce.len()
+         && (forall |i: int| 0 <= i < prefix.len() ==> #[trigger] prefix@[i] == nonce@[i])

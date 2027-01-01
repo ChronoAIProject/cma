@@ -104,3 +104,5 @@ mod effect_intent_identity_client;
 mod revocation_rules_client;
 
 mod sweep_rules_client;
+
+mod relay_auth_rules_client;

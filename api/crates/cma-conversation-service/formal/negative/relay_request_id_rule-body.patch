@@ -1,0 +1,7 @@
+--- a/src/relay_auth_rules.rs
++++ b/src/relay_auth_rules.rs
+@@ -138,3 +138,3 @@
+     match normalized {
+-        Some(id) => RelayRequestId::Keep(id),
++        Some(_) => RelayRequestId::Generate,
+         None => RelayRequestId::Generate,

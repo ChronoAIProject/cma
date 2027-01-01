@@ -1,0 +1,7 @@
+--- a/src/relay_auth_rules_spec.rs
++++ b/src/relay_auth_rules_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn relay_unique_receipt_rule(headers: usize, result: bool) -> bool {
+-    result <==> headers == 1
++    result ==> headers == 1
+ }

@@ -1,0 +1,7 @@
+--- a/src/relay_auth_rules_spec.rs
++++ b/src/relay_auth_rules_spec.rs
+@@ -45,3 +45,3 @@
+         RelayNoncePlan::CheckSettings => !file_read && settings is None,
+-        RelayNoncePlan::Settings => !file_read && settings == Some(true),
++        RelayNoncePlan::Settings => true,
+         RelayNoncePlan::CheckWrite => reached_write && write is None,

@@ -1,0 +1,7 @@
+--- a/src/relay_auth_rules.rs
++++ b/src/relay_auth_rules.rs
+@@ -53,3 +53,3 @@
+ pub fn relay_unique_receipt(headers: usize) -> bool {
+-    headers == 1
++    headers <= 1
+ }

@@ -1,0 +1,7 @@
+--- a/src/relay_auth_rules_spec.rs
++++ b/src/relay_auth_rules_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn relay_proof_fresh_rule<Error>(observed: Result<u64, Error>, expires: u64, result: bool) -> bool {
+-    result <==> (observed matches Ok(now) && (now as nat) < expires as nat <= now as nat + 10)
++    result ==> (observed matches Ok(now) && (now as nat) < expires as nat <= now as nat + 10)
+ }

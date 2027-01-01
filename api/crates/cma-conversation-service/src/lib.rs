@@ -209,3 +209,6 @@ pub mod effect_intent_identity;
 
 pub mod resource_revocation;
 pub mod revocation_rules;
+
+pub mod relay_authentication;
+pub mod relay_auth_rules;

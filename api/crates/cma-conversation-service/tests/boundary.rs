@@ -3263,3 +3263,6 @@ mod revocation_rules;
 
 #[path = "boundary/resource_revocation_sweep.rs"]
 mod resource_revocation_sweep;
+
+#[path = "boundary/relay_auth_rules.rs"]
+mod relay_auth_rules;

@@ -17,6 +17,12 @@ pub(super) struct VerifiedOwner(pub Destination);
 
 pub(super) struct ProjectedIdentity(HeaderValue);
 
+impl From<ProjectedIdentity> for HeaderValue {
+    fn from(projection: ProjectedIdentity) -> Self {
+        projection.into_header()
+    }
+}
+
 impl ProjectedIdentity {
     pub(super) fn into_header(self) -> HeaderValue {
         self.0
