@@ -27,15 +27,15 @@ use crate::receiver_incarnation::resolve_receiver_server_clock;
 use super::receiver_placement::RENEWAL_GRANT_MIN_REMAINING;
 
 use super::receiver_acquisition_rules::{
-    operation_grant_readback, provider_entry_outcome, provider_preparation,
-    receiver_authority_live, receiver_authority_window, receiver_claim_gate,
+    confirmed_receiver_target, operation_grant_readback, provider_entry_outcome,
+    provider_preparation, receiver_authority_live, receiver_authority_window, receiver_claim_gate,
     receiver_grant_clock_window, receiver_initial_renewal, receiver_operation_support,
     receiver_provider_window, receiver_refresh_progress, receiver_rollback_entry,
     reclaimed_receiver, refreshed_grant_readback, scoped_receiver_read, scoped_receiver_readback,
-    stopped_provider_observation, stopped_provider_window, ObservedProviderEntry,
-    OperationGrantRenewal, ProviderPreparation, ReceiverAuthorityObservation, ReceiverClaimGate,
-    ReceiverOperationAdmission, ReceiverRefreshProgress, ReceiverRollbackEntry,
-    RefreshedGrantReadback, ScopedReceiverReadback,
+    stopped_provider_observation, stopped_provider_window, ConfirmedReceiverTarget,
+    ObservedProviderEntry, OperationGrantRenewal, ProviderPreparation,
+    ReceiverAuthorityObservation, ReceiverClaimGate, ReceiverOperationAdmission,
+    ReceiverRefreshProgress, ReceiverRollbackEntry, RefreshedGrantReadback, ScopedReceiverReadback,
 };
 
 // formal: blocked — Wake immediately for retained placement or after the selected release finishes. | Store release future and discovery notification | displaced_claim_action | receiver_placement::displacement_finishes_release_before_waking_discovery
@@ -456,6 +456,24 @@ pub fn observe_receiver_grant_window(
         .saturating_duration_since(Instant::now())
         .as_millis();
     receiver_grant_clock_window(lease, clock.0, elapsed_ms, placement_ms)
+}
+
+// formal: blocked — Recheck placement only for the original runtime and handle. | live routing observation | confirmed_receiver_target | receiver_incarnation::confirmed_receiver_requires_the_exact_target_before_placement
+pub fn confirm_receiver_target(
+    sandbox: &str,
+    generation: u64,
+    requested: cma_operation_runner::receiver::ReceiverIdentity<'_>,
+    observed: cma_operation_runner::receiver::WorkerReceiverAuthority<'_>,
+    placement: impl FnOnce() -> bool,
+) -> bool {
+    match confirmed_receiver_target(sandbox, generation, requested, observed, None) {
+        ConfirmedReceiverTarget::Refuse => false,
+        ConfirmedReceiverTarget::CheckPlacement => matches!(
+            confirmed_receiver_target(sandbox, generation, requested, observed, Some(placement())),
+            ConfirmedReceiverTarget::Accept
+        ),
+        ConfirmedReceiverTarget::Accept => true,
+    }
 }
 
 // formal: blocked — Sample time only for the accepted token or undispatched Create proof. | monotonic time callback | receiver_authority_window, receiver_authority_live | receiver_incarnation::receiver_authority_requires_the_owner_window_and_exact_target

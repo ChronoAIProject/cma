@@ -1406,3 +1406,83 @@ async fn scoped_receiver_readback_rechecks_only_renewed_custody() {
         assert!(placements.into_inner().is_empty());
     }
 }
+
+#[test]
+fn confirmed_receiver_requires_the_exact_target_before_placement() {
+    use cma_operation_runner::receiver::{ReceiverIdentity, WorkerReceiverAuthority};
+    use cma_runtime_wire::owner_protocol::{SandboxOwnerToken, OWNER_PROTOCOL_VERSION};
+    use cma_sandbox_ops::worker::receiver_acquisition::confirm_receiver_target;
+    use std::cell::Cell;
+
+    let owner = SandboxOwnerToken {
+        protocol: OWNER_PROTOCOL_VERSION,
+        member: "member-one",
+        epoch: 2,
+        sandbox: "sbx_first",
+        generation: 3,
+        boot: "boot-one",
+        home: "home-one",
+    };
+    let requested = ReceiverIdentity {
+        runtime: "runtime-one",
+        boot: "boot-one",
+        home: "home-one",
+    };
+    let observed = WorkerReceiverAuthority {
+        handle: requested.runtime,
+        token: owner,
+    };
+    for changed in [
+        WorkerReceiverAuthority {
+            handle: "runtime-two",
+            ..observed
+        },
+        WorkerReceiverAuthority {
+            token: SandboxOwnerToken {
+                sandbox: "sbx_other",
+                ..owner
+            },
+            ..observed
+        },
+        WorkerReceiverAuthority {
+            token: SandboxOwnerToken {
+                generation: 4,
+                ..owner
+            },
+            ..observed
+        },
+        WorkerReceiverAuthority {
+            token: SandboxOwnerToken {
+                boot: "boot-two",
+                ..owner
+            },
+            ..observed
+        },
+        WorkerReceiverAuthority {
+            token: SandboxOwnerToken {
+                home: "home-two",
+                ..owner
+            },
+            ..observed
+        },
+    ] {
+        assert!(!confirm_receiver_target(
+            "sbx_first",
+            3,
+            requested,
+            changed,
+            || { panic!("foreign receiver sampled placement") }
+        ));
+    }
+    for placement in [true, false] {
+        let observations = Cell::new(0);
+        assert_eq!(
+            confirm_receiver_target("sbx_first", 3, requested, observed, || {
+                observations.set(observations.get() + 1);
+                placement
+            }),
+            placement
+        );
+        assert_eq!(observations.get(), 1);
+    }
+}

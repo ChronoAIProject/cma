@@ -1,4 +1,4 @@
-use cma_operation_runner::receiver::{ReceiverQuiescence, WorkerReceiverAuthority};
+use cma_operation_runner::receiver::{ReceiverIdentity, ReceiverQuiescence, WorkerReceiverAuthority};
 use cma_runtime_wire::owner_protocol::OWNER_PROTOCOL_VERSION;
 use cma_operation_runner::fenced_timeout::{image_recovery::ImageRecoveryFailure, Confirmed, PhaseBError, RollbackCause};
 use cma_operation_runner::receiver::{ProviderEntry, ReceiverClaim, ReceiverRollbackPlan};
@@ -14,6 +14,7 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     receiver_dispatch, ReceiverDispatchSource,
     scoped_receiver_read, scoped_receiver_readback, ScopedReceiverReadback,
     receiver_authority_live, receiver_authority_window, ReceiverAuthorityObservation, receiver_window_evidence,
+    confirmed_receiver_target,
 };
 use vstd::prelude::*;
 
@@ -165,6 +166,18 @@ pub fn check_undispatched_create_witness_rule(phase: OpExecPhase) {
     assert(executing is Some && executing.unwrap()@ == "undispatched_create_confirmed"@ && rollback is None); // checks undispatched_create_witness_rule with receiver_acquisition::check_undispatched_create_witness_rule in receiver_placement::receiver_provider_qualification_keeps_raw_results_and_witnesses
     assert((actual is Some) == (phase is Executing));
     assert(actual is Some ==> actual.unwrap()@ == "undispatched_create_confirmed"@);
+}
+
+pub fn check_confirmed_receiver_target_rule(
+    sandbox: &str, generation: u64, requested: ReceiverIdentity<'_>,
+    observed: WorkerReceiverAuthority<'_>, placement: Option<bool>,
+) {
+    let same = ReceiverIdentity { runtime: observed.handle, boot: observed.token.boot, home: observed.token.home };
+    let ready = confirmed_receiver_target(observed.token.sandbox, observed.token.generation, same, observed, None);
+    let accepted = confirmed_receiver_target(observed.token.sandbox, observed.token.generation, same, observed, Some(true));
+    let lost = confirmed_receiver_target(observed.token.sandbox, observed.token.generation, same, observed, Some(false));
+    let route = confirmed_receiver_target(sandbox, generation, requested, observed, placement);
+    assert(ready is CheckPlacement && accepted is Accept && lost is Refuse && (observed.handle@ != requested.runtime@ || observed.token.sandbox@ != sandbox@ || observed.token.generation != generation || observed.token.boot@ != requested.boot@ || observed.token.home@ != requested.home@ ==> route is Refuse)); // checks confirmed_receiver_target_rule with receiver_acquisition::check_confirmed_receiver_target_rule in receiver_incarnation::confirmed_receiver_requires_the_exact_target_before_placement
 }
 
 pub fn check_receiver_authority_window_rule(

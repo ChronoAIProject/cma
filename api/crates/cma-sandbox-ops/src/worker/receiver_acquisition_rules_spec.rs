@@ -65,6 +65,17 @@ pub open spec fn undispatched_create_witness_rule(phase: OpExecPhase, witness: O
     &&& (witness is Some ==> witness.unwrap()@ == "undispatched_create_confirmed"@)
 }
 
+pub open spec fn confirmed_receiver_target_rule(
+    sandbox: &str, generation: u64, requested: ReceiverIdentity<'_>,
+    observed: WorkerReceiverAuthority<'_>, placed: Option<bool>, route: ConfirmedReceiverTarget,
+) -> bool {
+    let expected = (requested.runtime@, sandbox@, generation, requested.boot@, requested.home@);
+    let actual = (observed.handle@, observed.token.sandbox@, observed.token.generation, observed.token.boot@, observed.token.home@);
+    &&& (route is Accept <==> actual == expected && placed == Some(true))
+    &&& (route is CheckPlacement <==> actual == expected && placed is None)
+    &&& (route is Refuse <==> actual != expected || placed == Some(false))
+}
+
 pub closed spec fn receiver_window_evidence<'a>(window: &ReceiverAuthorityWindow<'a>)
     -> (ReceiverClaim<'a>, Option<WorkerReceiverAuthority<'a>>)
 {

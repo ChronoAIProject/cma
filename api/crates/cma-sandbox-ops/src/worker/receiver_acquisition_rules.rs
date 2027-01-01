@@ -9,8 +9,8 @@ use cma_operation_runner::{
         advance_receiver_server_time, provider_startup_window_required, receiver_operation_renews,
         receiver_scope_identity_matches, receiver_window_live, worker_receiver_authorizes,
         worker_receiver_token, worker_unbound_create_authorizes, ProviderEntry, ReceiverClaim,
-        ReceiverGrantWindow, ReceiverQuiescence, ReceiverRollbackPlan, RetainedReceiver,
-        TakeoverTarget, WorkerReceiverAuthority, WorkerReceiverToken,
+        ReceiverGrantWindow, ReceiverIdentity, ReceiverQuiescence, ReceiverRollbackPlan,
+        RetainedReceiver, TakeoverTarget, WorkerReceiverAuthority, WorkerReceiverToken,
     },
 };
 use cma_sandbox_domain::{
@@ -129,6 +129,39 @@ pub fn undispatched_create_witness(phase: OpExecPhase) -> Option<&'static str> {
         Some("undispatched_create_confirmed")
     } else {
         None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ConfirmedReceiverTarget {
+    Refuse,
+    CheckPlacement,
+    Accept,
+}
+
+// Rule — Only the exact receiver handle and runtime identity can reach the final placement check.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures confirmed_receiver_target_rule(sandbox, generation, requested, observed, placed, route)))]
+pub fn confirmed_receiver_target(
+    sandbox: &str,
+    generation: u64,
+    requested: ReceiverIdentity<'_>,
+    observed: WorkerReceiverAuthority<'_>,
+    placed: Option<bool>,
+) -> ConfirmedReceiverTarget {
+    let token = observed.token;
+    if observed.handle != requested.runtime
+        || token.sandbox != sandbox
+        || token.generation != generation
+        || token.boot != requested.boot
+        || token.home != requested.home
+    {
+        return ConfirmedReceiverTarget::Refuse;
+    }
+    match placed {
+        None => ConfirmedReceiverTarget::CheckPlacement,
+        Some(true) => ConfirmedReceiverTarget::Accept,
+        Some(false) => ConfirmedReceiverTarget::Refuse,
     }
 }
 

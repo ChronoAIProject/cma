@@ -12,7 +12,7 @@ use cma_operation_runner::receiver::{
 #[cfg(test)]
 use cma_sandbox_ops::worker::receiver_placement::while_placed;
 use cma_sandbox_ops::worker::{
-    receiver_acquisition::{authorize_receiver, read_scoped_receiver},
+    receiver_acquisition::{authorize_receiver, confirm_receiver_target, read_scoped_receiver},
     receiver_acquisition_rules::ReceiverAuthorityObservation,
     receiver_placement::{self, RENEWAL_GRANT_MIN_REMAINING},
     receiver_reuse::{self, CachedReceiverRequest},
@@ -48,27 +48,30 @@ pub(in crate::sandbox) use replay_ports::{
 };
 use replay_ports::{read_provider_replay, ProviderReplay};
 
+// formal: no decision — Borrow the original receiver handle and all fields of its wire owner.
+fn receiver_authority(receiver: &ConfirmedSandboxReceiver) -> WorkerReceiverAuthority<'_> {
+    let owner = &receiver.acknowledgement.owner;
+    WorkerReceiverAuthority {
+        token: SandboxOwnerToken {
+            protocol: owner.protocol,
+            member: &owner.instance_id,
+            epoch: owner.epoch,
+            sandbox: &owner.runtime.sandbox_id,
+            generation: owner.runtime.generation,
+            boot: &owner.runtime.boot_id,
+            home: &owner.runtime.home_identity,
+        },
+        handle: receiver.handle.as_str(),
+    }
+}
+
 // formal: blocked — Observe the original acknowledgement and sample its deadline on the selected route. | Agent Manager receiver and Tokio Instant | authorize_receiver | sandbox::worker::scheduling::receiver_authority::tests::worker_authority_requires_the_exact_pause_receiver_or_unbound_create
 fn authorizes_operation(claim: &OperationContext, authority: &SandboxOperationAuthority) -> bool {
     let (observed, valid_until) = match authority {
-        SandboxOperationAuthority::Receiver(receiver) => {
-            let owner = &receiver.acknowledgement.owner;
-            (
-                ReceiverAuthorityObservation::Bound(WorkerReceiverAuthority {
-                    token: SandboxOwnerToken {
-                        protocol: owner.protocol,
-                        member: &owner.instance_id,
-                        epoch: owner.epoch,
-                        sandbox: &owner.runtime.sandbox_id,
-                        generation: owner.runtime.generation,
-                        boot: &owner.runtime.boot_id,
-                        home: &owner.runtime.home_identity,
-                    },
-                    handle: receiver.handle.as_str(),
-                }),
-                receiver.valid_until,
-            )
-        }
+        SandboxOperationAuthority::Receiver(receiver) => (
+            ReceiverAuthorityObservation::Bound(receiver_authority(receiver)),
+            receiver.valid_until,
+        ),
         SandboxOperationAuthority::UndispatchedCreate { valid_until } => (
             ReceiverAuthorityObservation::UndispatchedCreate,
             *valid_until,
@@ -215,7 +218,7 @@ impl ReceiverScope {
         .await
     }
 
-    // formal: core — Verify a changed owner’s binding before reading placement and confirming custody. | receiver::receiver_epoch_requires_binding
+    // formal: blocked — Read the changed owner binding before confirming exact receiver custody. | MongoSandboxStore, DispatchRouting and receiver service | receiver_epoch_requires_binding, authorize_receiver, confirm_receiver_target | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
     async fn confirm_committed_receiver(
         &self,
         committed: &OperationContext,
@@ -253,12 +256,20 @@ impl ReceiverScope {
         let SandboxOperationAuthority::Receiver(receiver) = authority else {
             return Ok(None);
         };
-        if receiver.handle != *handle || receiver.acknowledgement.owner.runtime != *identity {
-            return Ok(None);
-        }
         // Fresh custody already checked the live phase and binding after the
         // acknowledgement. Only the cached initial receiver needs a new read.
-        Ok(self.accepts_placement().then_some(receiver))
+        Ok(confirm_receiver_target(
+            &identity.sandbox_id,
+            identity.generation,
+            ReceiverIdentity {
+                runtime: handle.as_str(),
+                boot: &identity.boot_id,
+                home: &identity.home_identity,
+            },
+            receiver_authority(&receiver),
+            || self.accepts_placement(),
+        )
+        .then_some(receiver))
     }
 
     // formal: core — Compare the resource and target, then perform the admitted read and custody confirmation. | receiver::worker_claim_matches

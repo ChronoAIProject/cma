@@ -1,0 +1,10 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -73,5 +73,5 @@
+     let actual = (observed.handle@, observed.token.sandbox@, observed.token.generation, observed.token.boot@, observed.token.home@);
+-    &&& (route is Accept <==> actual == expected && placed == Some(true))
++    &&& (route is Accept ==> actual == expected && placed == Some(true))
+     &&& (route is CheckPlacement <==> actual == expected && placed is None)
+-    &&& (route is Refuse <==> actual != expected || placed == Some(false))
++    &&& ((actual != expected || placed == Some(false)) ==> route is Refuse)
+ }
