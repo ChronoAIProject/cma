@@ -1,20 +1,15 @@
 //! Owner and operator access to retained Sandbox allocation usage.
 
 use crate::sandbox::store::{Page, PageRequest, SandboxStoreError};
-use crate::sandbox_usage::{SandboxUsage, UsageEvent, UsageTotals};
+use crate::sandbox_usage::{SandboxUsage, UsageEvent};
+#[cfg(test)]
+use crate::sandbox_usage::UsageTotals;
 use crate::sandbox_usage_cursor::{CursorError, PageView, Scope, UsageCursors, UsageSnapshot};
 use crate::{Caller, Capability, SandboxId, SubjectId};
 use async_trait::async_trait;
 use std::sync::Arc;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UsageSummary {
-    pub sandbox_count: u64,
-    pub running_count: u64,
-    pub incomplete_lifecycle_count: u64,
-    pub tracking_started_at: Option<u64>,
-    pub totals: UsageTotals,
-}
+pub use cma_usage::sandbox_usage::UsageSummary;
 
 pub struct UsageListPage {
     pub page: Page<SandboxUsage>,

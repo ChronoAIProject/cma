@@ -48,6 +48,18 @@
         "lib"
       ],
       "features": []
+    },
+    {
+      "caller": "cma_usage",
+      "caller_kind": "lib",
+      "alias": "cma_kit_mongo",
+      "package": "cma-kit-mongo",
+      "version": "0.1.0",
+      "library": "cma_kit_mongo",
+      "crate_types": [
+        "lib"
+      ],
+      "features": []
     }
   ]
 }

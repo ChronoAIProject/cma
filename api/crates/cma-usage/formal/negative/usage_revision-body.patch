@@ -1,0 +1,5 @@
+--- a/src/usage_snapshot_read_rules.rs
++++ b/src/usage_snapshot_read_rules.rs
+@@ -94,1 +94,1 @@
+-        Some(revision) if revision > 0 => Some(revision),
++        Some(revision) if revision >= 0 => Some(revision),

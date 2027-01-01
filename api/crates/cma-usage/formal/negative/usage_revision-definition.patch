@@ -1,0 +1,5 @@
+--- a/src/usage_snapshot_read_rules_spec.rs
++++ b/src/usage_snapshot_read_rules_spec.rs
+@@ -44,1 +44,1 @@
+-    &&& revision.is_some() <==> (parsed matches Some(value) && value > 0)
++    &&& revision.is_some() ==> (parsed matches Some(value) && value > 0)

@@ -107,6 +107,15 @@ impl SandboxUsage {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsageSummary {
+    pub sandbox_count: u64,
+    pub running_count: u64,
+    pub incomplete_lifecycle_count: u64,
+    pub tracking_started_at: Option<u64>,
+    pub totals: UsageTotals,
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsageEvent {

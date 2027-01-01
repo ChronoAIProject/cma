@@ -1,0 +1,5 @@
+--- a/src/usage_snapshot_read_rules.rs
++++ b/src/usage_snapshot_read_rules.rs
+@@ -20,1 +20,1 @@
+-    if continuation && snapshot_expired(command_code) {
++    if snapshot_expired(command_code) {

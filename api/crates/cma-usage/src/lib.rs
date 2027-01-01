@@ -152,6 +152,7 @@ mod store {
     pub mod allocation_bucket_schema_bootstrap;
     pub mod allocation_bucket_publication_store;
     pub mod allocation_bucket_worker_store;
+    pub mod usage_snapshot_store;
     pub mod allocation_cold_range;
     mod allocation_daily_rollup;
     mod bucketed_allocation_range;
@@ -237,9 +238,13 @@ pub use store::allocation_bucket_publication_store;
 #[cfg(feature = "reporting")]
 pub use store::allocation_bucket_worker_store;
 #[cfg(feature = "reporting")]
+pub use store::usage_snapshot_store;
+#[cfg(feature = "reporting")]
 pub mod allocation_maintenance;
 #[cfg(feature = "reporting")]
 pub mod report_trace;
+#[cfg(feature = "reporting")]
+pub mod usage_snapshot_read_rules;
 #[cfg(feature = "reporting")]
 pub mod metric_bindings;
 #[cfg(feature = "reporting")]

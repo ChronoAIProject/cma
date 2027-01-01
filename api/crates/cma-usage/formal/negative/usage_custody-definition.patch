@@ -1,0 +1,7 @@
+--- a/src/usage_snapshot_read_rules_spec.rs
++++ b/src/usage_snapshot_read_rules_spec.rs
+@@ -35,2 +35,2 @@
+-    &&& result is InvalidContinuation <==> expected != actual && continuation
+-    &&& result is ChangedDuringRead <==> expected != actual && !continuation
++    &&& result is InvalidContinuation ==> expected != actual
++    &&& result is ChangedDuringRead ==> expected != actual

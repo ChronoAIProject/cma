@@ -1,0 +1,4 @@
+--- a/src/usage_snapshot_read_rules_spec.rs
++++ b/src/usage_snapshot_read_rules_spec.rs
+@@ -65,1 +64,0 @@
+-    &&& result matches Ok(number) ==> value == Some(number as int)

@@ -1,0 +1,5 @@
+--- a/src/usage_snapshot_read_rules.rs
++++ b/src/usage_snapshot_read_rules.rs
+@@ -131,1 +131,1 @@
+-        StoredQuantity::Other => return Err(QuantityRefusal::InvalidType),
++        StoredQuantity::Other => return Err(QuantityRefusal::Negative),

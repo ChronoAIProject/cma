@@ -7,11 +7,12 @@ publish.workspace = true
 
 [features]
 default = ["reporting"]
-reporting = ["dep:flate2", "dep:futures-util", "dep:mongodb", "dep:serde_json_canonicalizer", "dep:tracing"]
+reporting = ["dep:cma-kit-mongo", "dep:flate2", "dep:futures-util", "dep:mongodb", "dep:serde_json_canonicalizer", "dep:tracing"]
 test-support = ["reporting"]
 
 [dependencies]
 cma-platform.workspace = true
+cma-kit-mongo = { path = "../cma-kit-mongo", optional = true }
 cma-conversation-types.workspace = true
 async-trait = { workspace = true }
 base64 = { workspace = true }
@@ -5713,4 +5714,68 @@ items = [
     "report_trace_rules::stages::Stage::slot",
     "report_trace_rules::stages::initial_progress",
     "report_trace_rules::stages::observed_stage_label",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read retained Sandbox allocation usage and confirm current custody before returning a snapshot page."
+items = [
+    "sandbox_usage::UsageSummary",
+    "sandbox_usage::UsageSummary::incomplete_lifecycle_count",
+    "sandbox_usage::UsageSummary::running_count",
+    "sandbox_usage::UsageSummary::sandbox_count",
+    "sandbox_usage::UsageSummary::totals",
+    "sandbox_usage::UsageSummary::tracking_started_at",
+    "usage_snapshot_read_rules",
+    "usage_snapshot_read_rules::QuantityRefusal",
+    "usage_snapshot_read_rules::QuantityRefusal::InvalidType",
+    "usage_snapshot_read_rules::QuantityRefusal::Negative",
+    "usage_snapshot_read_rules::SnapshotReadFailure",
+    "usage_snapshot_read_rules::SnapshotReadFailure::DriverError",
+    "usage_snapshot_read_rules::SnapshotReadFailure::InvalidContinuation",
+    "usage_snapshot_read_rules::StoredQuantity",
+    "usage_snapshot_read_rules::StoredQuantity::Other",
+    "usage_snapshot_read_rules::StoredQuantity::Signed32",
+    "usage_snapshot_read_rules::StoredQuantity::Signed64",
+    "usage_snapshot_read_rules::UsageCustody",
+    "usage_snapshot_read_rules::UsageCustody::ChangedDuringRead",
+    "usage_snapshot_read_rules::UsageCustody::InvalidContinuation",
+    "usage_snapshot_read_rules::UsageCustody::Present",
+    "usage_snapshot_read_rules::UsageRowIdentity",
+    "usage_snapshot_read_rules::UsageRowIdentity::id",
+    "usage_snapshot_read_rules::UsageRowIdentity::owner",
+    "usage_snapshot_read_rules::usage_cursor_revision",
+    "usage_snapshot_read_rules::usage_custody",
+    "usage_snapshot_read_rules::usage_owner_scope",
+    "usage_snapshot_read_rules::usage_page_admitted",
+    "usage_snapshot_read_rules::usage_page_lookahead",
+    "usage_snapshot_read_rules::usage_page_retained",
+    "usage_snapshot_read_rules::usage_recheck",
+    "usage_snapshot_read_rules::usage_row_identity",
+    "usage_snapshot_read_rules::usage_snapshot_error",
+    "usage_snapshot_read_rules::usage_state_lookup",
+    "usage_snapshot_read_rules::usage_summary_quantity",
+    "usage_snapshot_read_rules::usage_summary_schema",
+    "usage_snapshot_store",
+    "usage_snapshot_store::UsagePage",
+    "usage_snapshot_store::UsagePage::items",
+    "usage_snapshot_store::UsagePage::next",
+    "usage_snapshot_store::UsageReadError",
+    "usage_snapshot_store::UsageReadError::Corrupt",
+    "usage_snapshot_store::UsageReadError::Decode",
+    "usage_snapshot_store::UsageReadError::Driver",
+    "usage_snapshot_store::UsageReadError::InvalidPage",
+    "usage_snapshot_store::UsageReadError::Unavailable",
+    "usage_snapshot_store::UsageReadSource",
+    "usage_snapshot_store::UsageReadSource::events",
+    "usage_snapshot_store::UsageReadSource::read_event",
+    "usage_snapshot_store::UsageReadSource::read_state",
+    "usage_snapshot_store::UsageReadSource::scalar_schema_filter",
+    "usage_snapshot_store::UsageReadSource::states",
+    "usage_snapshot_store::UsageReadSource::usage",
+    "usage_snapshot_store::UsageReadSource::usage_events",
+    "usage_snapshot_store::UsageReadSource::usage_page",
+    "usage_snapshot_store::UsageReadSource::usage_snapshot_events",
+    "usage_snapshot_store::UsageReadSource::usage_snapshot_page",
+    "usage_snapshot_store::UsageReadSource::usage_summary",
 ]

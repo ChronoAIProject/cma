@@ -25,6 +25,7 @@ pub(in crate::store) mod checkpoint;
 pub(in crate::store) mod interval_index;
 #[path = "sandbox_usage/raw_event_ports.rs"]
 pub(in crate::store) mod raw_event;
+#[path = "sandbox_usage/reads_ports.rs"]
 mod reads;
 pub(super) mod save;
 
