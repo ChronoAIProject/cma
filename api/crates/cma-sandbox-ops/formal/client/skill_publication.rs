@@ -152,4 +152,25 @@ pub fn check_live_skill_mutation_counters_rule(previous_revision: u64, last_sequ
     }
 }
 
+pub fn check_live_skill_route_rule(reply: LiveSkillReply, upgrade: bool) {
+    let outcome = live_skill_route(reply, upgrade);
+    let ghost confirmed = reply matches LiveSkillReply::Receipt { envelope_matches, installed_matches }
+        && envelope_matches && installed_matches matches Some(true);
+    assert((outcome is Installed) == confirmed); // checks live_skill_route_rule with check_live_skill_route_rule in skill_publication::live_skill_routes_every_adapter_reply
+    assert((outcome is Conflict) == ((reply is Receipt && !confirmed) || reply is Conflict));
+    assert((outcome is RuntimeHold) == (reply is RuntimeHold));
+    assert((outcome is UpgradeRefused) == (reply is UpgradeRefused));
+    assert((outcome is Retry) == ((reply is IdentityConflict && !upgrade) || reply is Other));
+    let unsupported_install = live_skill_route(LiveSkillReply::Unsupported, false);
+    assert(unsupported_install matches LiveSkillRoute::Failed(code) && code@ == "runtime_skill_install_unsupported"@);
+    let unsupported_upgrade = live_skill_route(LiveSkillReply::Unsupported, true);
+    assert(unsupported_upgrade matches LiveSkillRoute::Failed(code) && code@ == "runtime_skill_version_upgrade_unsupported"@);
+    let rejected_install = live_skill_route(LiveSkillReply::Rejected, false);
+    assert(rejected_install matches LiveSkillRoute::Failed(code) && code@ == "runtime_skill_install_rejected"@);
+    let rejected_upgrade = live_skill_route(LiveSkillReply::Rejected, true);
+    assert(rejected_upgrade matches LiveSkillRoute::Failed(code) && code@ == "runtime_skill_upgrade_rejected"@);
+    let upgrade_conflict = live_skill_route(LiveSkillReply::IdentityConflict, true);
+    assert(upgrade_conflict matches LiveSkillRoute::Failed(code) && code@ == "runtime_skill_upgrade_conflict"@);
+}
+
 }

@@ -201,3 +201,46 @@ pub fn live_skill_mutation_counters(
         _ => None,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LiveSkillReply {
+    Receipt { envelope_matches: bool, installed_matches: Option<bool> },
+    Conflict,
+    Unsupported,
+    UpgradeRefused,
+    Rejected,
+    IdentityConflict,
+    RuntimeHold,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LiveSkillRoute {
+    Installed,
+    Conflict,
+    Failed(&'static str),
+    UpgradeRefused,
+    RuntimeHold,
+    Retry,
+}
+
+// Rule — Only a matching receipt installs; preserve authority refusal, exact terminal diagnostics, and runtime holds.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures live_skill_route_rule(reply, upgrade, result)))]
+pub fn live_skill_route(reply: LiveSkillReply, upgrade: bool) -> LiveSkillRoute {
+    use LiveSkillReply as Reply;
+    use LiveSkillRoute as Route;
+    match (reply, upgrade) {
+        (Reply::Receipt { envelope_matches: true, installed_matches: Some(true) }, _) => Route::Installed,
+        (Reply::Receipt { .. } | Reply::Conflict, _) => Route::Conflict,
+        (Reply::Unsupported, true) => Route::Failed("runtime_skill_version_upgrade_unsupported"),
+        (Reply::Unsupported, false) => Route::Failed("runtime_skill_install_unsupported"),
+        (Reply::UpgradeRefused, _) => Route::UpgradeRefused,
+        (Reply::Rejected, true) => Route::Failed("runtime_skill_upgrade_rejected"),
+        (Reply::Rejected, false) => Route::Failed("runtime_skill_install_rejected"),
+        (Reply::IdentityConflict, true) => Route::Failed("runtime_skill_upgrade_conflict"),
+        (Reply::RuntimeHold, _) => Route::RuntimeHold,
+        (Reply::IdentityConflict, false) | (Reply::Other, _) => Route::Retry,
+    }
+}

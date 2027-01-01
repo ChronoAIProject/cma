@@ -352,3 +352,131 @@ fn live_install_mutation_refuses_either_counter_overflow() {
     assert_eq!(live_skill_mutation_counters(u64::MAX, 18, 0), None);
     assert_eq!(live_skill_mutation_counters(2, u64::MAX - 1, 2), None);
 }
+
+fn live_skill_runtime_request(upgrade: bool) -> layer3_adapter::wire::v4::InstallSkillRequest {
+    use layer3_adapter::{
+        wire::v4::{
+            InstallSkillPayload, InstallSkillRequest, MutationProvenance, RuntimeIdentity,
+        },
+        AgentSkill, AgentSkillInstallRequest, AgentSlot,
+    };
+
+    let slot = AgentSlot::new("agent");
+    let skill = AgentSkill {
+        id: "skill".into(),
+        name: None,
+        version: Some("2".into()),
+        archive_sha256: "b".repeat(64),
+        source_url: "https://example.invalid/skill.tar".into(),
+    };
+    let install = if upgrade {
+        let previous = AgentSkill {
+            version: Some("1".into()),
+            archive_sha256: "a".repeat(64),
+            ..skill.clone()
+        };
+        AgentSkillInstallRequest::upgrade(slot, skill, previous, None, 1)
+    } else {
+        AgentSkillInstallRequest::new(slot, skill)
+    };
+    InstallSkillRequest::new_v4(
+        7,
+        InstallSkillPayload {
+            rt_op_id: "install".into(),
+            install,
+        },
+        MutationProvenance {
+            originating_fence: 5,
+            runtime: RuntimeIdentity {
+                sandbox_id: "sandbox".into(),
+                generation: 3,
+                home_identity: "home".into(),
+                boot_id: "boot".into(),
+            },
+            workspace_id: Some("workspace".into()),
+        },
+    )
+}
+
+#[test]
+fn live_skill_routes_every_adapter_reply() {
+    use cma_sandbox_ops::agent_worker::live_skill_reply::{observe_live_skill_reply, LiveSkillOutcome};
+    use layer3_adapter::AdapterError;
+
+    for upgrade in [false, true] {
+        let request = live_skill_runtime_request(upgrade);
+        let errors = super::receiver_incarnation::all_adapter_errors();
+        let expected: [LiveSkillOutcome; 28] = [
+            LiveSkillOutcome::Retry,
+            LiveSkillOutcome::Failed(if upgrade { "runtime_skill_upgrade_rejected" } else { "runtime_skill_install_rejected" }.into()),
+            LiveSkillOutcome::Retry,
+            LiveSkillOutcome::Retry,
+            LiveSkillOutcome::Retry,
+            LiveSkillOutcome::Retry,
+            LiveSkillOutcome::Retry,
+            LiveSkillOutcome::Retry,
+            LiveSkillOutcome::Retry,
+            LiveSkillOutcome::Retry,
+            LiveSkillOutcome::Retry,
+            LiveSkillOutcome::Retry,
+            LiveSkillOutcome::Retry,
+            LiveSkillOutcome::Retry,
+            LiveSkillOutcome::Retry,
+            LiveSkillOutcome::Retry,
+            LiveSkillOutcome::Retry,
+            LiveSkillOutcome::Conflict,
+            LiveSkillOutcome::Conflict,
+            LiveSkillOutcome::Failed("agent_skill_upgrade_modified: Save edits outside the skill directory and restore the installed archive's files before retrying.".into()),
+            if upgrade { LiveSkillOutcome::Failed("runtime_skill_upgrade_conflict".into()) } else { LiveSkillOutcome::Retry },
+            LiveSkillOutcome::RuntimeHold(errors[21].clone()),
+            LiveSkillOutcome::RuntimeHold(errors[22].clone()),
+            LiveSkillOutcome::Retry,
+            LiveSkillOutcome::Retry,
+            LiveSkillOutcome::Failed(if upgrade { "runtime_skill_version_upgrade_unsupported" } else { "runtime_skill_install_unsupported" }.into()),
+            LiveSkillOutcome::Retry,
+            LiveSkillOutcome::Retry,
+        ];
+        for (error, expected) in errors.into_iter().zip(expected) {
+            let observed = observe_live_skill_reply(Err(error.clone()), &request);
+            assert_eq!(observed, expected, "{error:?}, upgrade={upgrade}");
+        }
+        assert_eq!(
+            observe_live_skill_reply(Err(AdapterError::StaleFence { current_fence: 8 }), &request),
+            LiveSkillOutcome::Conflict,
+        );
+    }
+}
+
+#[test]
+fn live_skill_reply_requires_the_original_receipt_and_fence() {
+    use cma_sandbox_ops::agent_worker::live_skill_reply::{observe_live_skill_reply, LiveSkillOutcome};
+    use layer3_adapter::{
+        wire::v4::{InstallSkillReceipt, InstallSkillResponse},
+        AgentSkillInstallReceipt, AgentSlot,
+    };
+
+    let request = live_skill_runtime_request(true);
+    let receipt = InstallSkillResponse {
+        authority_fence: 7,
+        receipt: InstallSkillReceipt {
+            rt_op_id: request.request.rt_op_id.clone(),
+            installed: AgentSkillInstallReceipt::from_request(&request.request.install),
+        },
+        runtime_status: None,
+    };
+    assert_eq!(observe_live_skill_reply(Ok(receipt.clone()), &request), LiveSkillOutcome::Installed);
+    let changed: [fn(&mut InstallSkillResponse); 7] = [
+        |reply| reply.authority_fence = 6,
+        |reply| reply.receipt.rt_op_id = "foreign".into(),
+        |reply| reply.receipt.installed.operation_id = "foreign".into(),
+        |reply| reply.receipt.installed.request_sha256 = "c".repeat(64),
+        |reply| reply.receipt.installed.agent_id = AgentSlot::new("foreign"),
+        |reply| reply.receipt.installed.skill_id = "foreign".into(),
+        |reply| reply.receipt.installed.archive_sha256 = "c".repeat(64),
+    ];
+    for change in changed {
+        let mut wrong = receipt.clone();
+        change(&mut wrong);
+        assert_eq!(observe_live_skill_reply(Ok(wrong), &request), LiveSkillOutcome::Conflict);
+    }
+}

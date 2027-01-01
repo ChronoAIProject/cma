@@ -1,0 +1,7 @@
+--- a/src/agent_worker/skill_publication_rules_spec.rs
++++ b/src/agent_worker/skill_publication_rules_spec.rs
+@@ -122,3 +122,3 @@
+     let confirms = reply matches LiveSkillReply::Receipt { envelope_matches, installed_matches }
+-        && envelope_matches && installed_matches == Some(true);
++        && envelope_matches && installed_matches is Some;
+     match result {

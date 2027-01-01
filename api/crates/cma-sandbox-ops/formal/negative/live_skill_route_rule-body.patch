@@ -1,0 +1,7 @@
+--- a/src/agent_worker/skill_publication_rules.rs
++++ b/src/agent_worker/skill_publication_rules.rs
+@@ -234,3 +234,3 @@
+     match (reply, upgrade) {
+-        (Reply::Receipt { envelope_matches: true, installed_matches: Some(true) }, _) => Route::Installed,
++        (Reply::Receipt { envelope_matches: true, installed_matches: Some(_) }, _) => Route::Installed,
+         (Reply::Receipt { .. } | Reply::Conflict, _) => Route::Conflict,

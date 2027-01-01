@@ -96,6 +96,7 @@ pub mod agent_worker {
     pub mod scoped_stop_delete;
     pub mod live_skill_publication;
     pub mod live_skill_publication_rules;
+    pub mod live_skill_reply;
     pub mod skill_publication;
     pub mod skill_publication_rules;
     pub mod skill_request;

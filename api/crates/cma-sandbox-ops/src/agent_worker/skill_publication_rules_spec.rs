@@ -118,4 +118,24 @@ pub open spec fn live_skill_mutation_counters_rule(
     }
 }
 
+pub open spec fn live_skill_route_rule(reply: LiveSkillReply, upgrade: bool, result: LiveSkillRoute) -> bool {
+    let confirms = reply matches LiveSkillReply::Receipt { envelope_matches, installed_matches }
+        && envelope_matches && installed_matches == Some(true);
+    match result {
+        LiveSkillRoute::Installed => confirms,
+        LiveSkillRoute::Conflict => (reply is Receipt && !confirms) || reply is Conflict,
+        LiveSkillRoute::UpgradeRefused => reply == LiveSkillReply::UpgradeRefused,
+        LiveSkillRoute::RuntimeHold => reply == LiveSkillReply::RuntimeHold,
+        LiveSkillRoute::Retry => reply == LiveSkillReply::Other
+            || (reply == LiveSkillReply::IdentityConflict && !upgrade),
+        LiveSkillRoute::Failed(code) => {
+            &&& reply == LiveSkillReply::Unsupported && upgrade && code@ == "runtime_skill_version_upgrade_unsupported"@
+                || reply == LiveSkillReply::Unsupported && !upgrade && code@ == "runtime_skill_install_unsupported"@
+                || reply == LiveSkillReply::Rejected && upgrade && code@ == "runtime_skill_upgrade_rejected"@
+                || reply == LiveSkillReply::Rejected && !upgrade && code@ == "runtime_skill_install_rejected"@
+                || reply == LiveSkillReply::IdentityConflict && upgrade && code@ == "runtime_skill_upgrade_conflict"@
+        },
+    }
+}
+
 }

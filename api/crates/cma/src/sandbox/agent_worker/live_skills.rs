@@ -4,11 +4,11 @@ use super::{
 };
 use cma_sandbox_ops::agent_worker::{
     live_skill_publication::SkillPublication,
+    live_skill_reply::{observe_live_skill_reply, upgrade_refusal, LiveSkillOutcome},
     skill_publication::current_skill_fence,
     skill_publication_rules::{
         live_skill_mutation_counters, live_skill_needs_restored, live_skill_origin_is_current,
-        live_skill_parents_ready,
-        live_skill_preparation_retry, live_skill_release_matches, live_skill_reply_matches,
+        live_skill_parents_ready, live_skill_preparation_retry, live_skill_release_matches,
         live_skill_runtime, LiveSkillRetry,
     },
     skill_request,
@@ -212,7 +212,6 @@ impl AgentWorker {
                 workspace_id: Some(context.workspace.id.to_string()),
             },
         );
-        let upgrade = request.request.install.upgrade.is_some();
         let observed = SkillPublication::capture(&agent, &context)?;
         observed
             .confirm(
@@ -222,55 +221,16 @@ impl AgentWorker {
                 now + started.elapsed(),
             )
             .await?;
-        let error = match self
+        let reply = self
             .dependencies
             .adapter
             .install_skill(&context.runtime, &request)
-            .await
-        {
-            Ok(reply)
-                if live_skill_reply_matches(
-                    fence,
-                    reply.authority_fence,
-                    key.as_str(),
-                    &reply.receipt.rt_op_id,
-                ) && reply.receipt.installed.matches(&request.request.install) =>
-            {
-                None
-            }
-            Ok(_)
-            | Err(
-                layer3_adapter::AdapterError::AccessRevoked
-                | layer3_adapter::AdapterError::StaleFence { .. },
-            ) => {
-                return Err(SandboxStoreError::Conflict);
-            }
-            Err(layer3_adapter::AdapterError::Unsupported(_)) => Some(
-                if upgrade {
-                    "runtime_skill_version_upgrade_unsupported"
-                } else {
-                    "runtime_skill_install_unsupported"
-                }
-                .to_owned(),
-            ),
-            Err(layer3_adapter::AdapterError::SkillUpgradeRefused(reason)) => {
-                Some(format!("{}: {reason}", reason.code()))
-            }
-            Err(layer3_adapter::AdapterError::Rejected(_)) => Some(
-                if upgrade {
-                    "runtime_skill_upgrade_rejected"
-                } else {
-                    "runtime_skill_install_rejected"
-                }
-                .to_owned(),
-            ),
-            Err(layer3_adapter::AdapterError::OperationIdentityConflict(_)) if upgrade => {
-                Some("runtime_skill_upgrade_conflict".to_owned())
-            }
-            Err(
-                error @ (layer3_adapter::AdapterError::RuntimeLedgerHold(_)
-                | layer3_adapter::AdapterError::RuntimeStartupHold(_)),
-            ) => {
+            .await;
+        let error = match observe_live_skill_reply(reply, &request) {
+            LiveSkillOutcome::Installed => None,
+            LiveSkillOutcome::Conflict => return Err(SandboxStoreError::Conflict),
+            LiveSkillOutcome::Failed(error) => Some(error),
+            LiveSkillOutcome::RuntimeHold(error) => {
                 return self
                     .retry_skill_hold(
                         agent,
@@ -279,7 +239,9 @@ impl AgentWorker {
                     )
                     .await;
             }
-            Err(_) => return self.retry_skill(agent, now + started.elapsed()).await,
+            LiveSkillOutcome::Retry => {
+                return self.retry_skill(agent, now + started.elapsed()).await
+            }
         };
         observed
             .publish(
@@ -307,7 +269,11 @@ impl AgentWorker {
         // Lifecycle reconnection can reset worker attempts; the admitted skill
         // owns its preparation budget. Pinned material requires runtime evidence.
         let latest = agent.work.live_skills.last().map(|item| {
-            (item.previous.is_some(), item.material.is_some(), item.preparation_retries)
+            (
+                item.previous.is_some(),
+                item.material.is_some(),
+                item.preparation_retries,
+            )
         });
         let retry = live_skill_preparation_retry(
             latest,
@@ -326,12 +292,7 @@ impl AgentWorker {
             )?;
             let reason = layer3_adapter::AgentSkillUpgradeRefusal::PreparationExhausted;
             return self
-                .finish_skill(
-                    agent,
-                    Some(&format!("{}: {reason}", reason.code())),
-                    &guard,
-                    now,
-                )
+                .finish_skill(agent, Some(&upgrade_refusal(reason)), &guard, now)
                 .await;
         }
         let failure = super::support::WorkerFailure::retryable(
