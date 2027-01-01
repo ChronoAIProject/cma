@@ -4,8 +4,8 @@ pub use background_decision::{
 };
 pub use background_reservation::{reservation_plan, reservation_release};
 pub use background_work_decision::{
-    background_due, pending_start, select_work_permit, wake_deadline, work_cancellation,
-    work_completion, work_millis, WorkAdmission,
+    background_due, pending_start, permit_selection_rule, select_work_permit, shared_permit_answers_once,
+    wake_deadline, work_cancellation, work_completion, work_millis, WorkAdmission,
 };
 pub use bundle_part::{bundle_part_number, part_value};
 pub use config::home_backup_subdomain::{label_segment, valid_dns_subdomain};
@@ -16,7 +16,9 @@ pub use feature_validation::{
 };
 pub use inventory_path::inventory_route_path;
 pub use migration_selection::{
-    migration_observation_update, migration_publication_refusal, rebind_migration_sources,
+    migration_callbacks_answer_once, migration_observation_update, migration_publication_refusal,
+    migration_rebind_answer_once, migration_source_accepted, migration_source_prefix,
+    migration_sources_rule, migration_validation_answer_once, rebind_migration_sources,
     select_migration_record, MigrationObservation, MigrationRecord, MigrationResolution,
 };
 pub use producer_oauth_decision::{

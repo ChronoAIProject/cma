@@ -47,7 +47,7 @@ pub enum HomeReceiptRefusal {
 
 /// Rule — A receipt names the volume and digest of its request, and only a native home has the claim of that request.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires native matches Some(native) ==> same_home.requires((native.home, allocation.request)),
+    requires home_receipt_has_one_answer(receipt, allocation, native, same_home),
     ensures home_receipt_rule(receipt, allocation, native, same_home, result),
 ))]
 pub fn home_receipt_decision<H>(

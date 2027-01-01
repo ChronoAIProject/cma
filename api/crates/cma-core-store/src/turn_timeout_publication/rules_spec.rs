@@ -83,4 +83,18 @@ pub open spec fn turn_timeout_receipt_confirmed_rule<
     }
 }
 
+// The comparison of the two records has one answer.
+#[verifier::prophetic]
+pub open spec fn single_record_answer<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(equal: F, stored: &'a T, expected: &'a T) -> bool {
+    !(equal.ensures((stored, expected), true) && equal.ensures((stored, expected), false))
+}
+
+// The status of the command is read with one result.
+#[verifier::prophetic]
+pub open spec fn single_status_answer<
+    S: FnOnce() -> Option<cma_conversation_types::sandbox::agent_io::AgentResponseStatus>,
+>(status: S) -> bool {
+    forall |a: Option<cma_conversation_types::sandbox::agent_io::AgentResponseStatus>, b: Option<cma_conversation_types::sandbox::agent_io::AgentResponseStatus>| #[trigger] status.ensures((), a) && #[trigger] status.ensures((), b) ==> a == b
+}
+
 } // verus!

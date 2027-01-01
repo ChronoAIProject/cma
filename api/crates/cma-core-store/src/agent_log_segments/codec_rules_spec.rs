@@ -33,6 +33,18 @@ pub open spec fn seal_encoded_size_rule(bytes: usize, fits: bool) -> bool {
     fits == (bytes < 1_048_576)
 }
 
+// Only a seal that was found is compared. The comparison then has one answer.
+#[verifier::prophetic]
+pub open spec fn seal_comparison_answers_once<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    observed: Option<&'a T>, expected: &'a T, equal: F,
+) -> bool {
+    match observed {
+        None => true,
+        Some(actual) => forall |one: bool, other: bool|
+            #[trigger] equal.ensures((actual, expected), one) && #[trigger] equal.ensures((actual, expected), other) ==> one == other,
+    }
+}
+
 #[verifier::prophetic]
 pub open spec fn seal_predecessor_matches_rule<'a, T, F: Fn(&'a T, &'a T) -> bool>(
     observed: Option<&'a T>, expected: &'a T, equal: F, matches: bool,

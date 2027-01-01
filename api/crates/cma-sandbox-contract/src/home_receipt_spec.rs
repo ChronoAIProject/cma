@@ -50,6 +50,20 @@ pub open spec fn native_receipt_result<H>(
     }
 }
 
+/// Only a named allocation with a native claim and native layout compares Home requests.
+#[verifier::prophetic]
+pub open spec fn home_receipt_has_one_answer<H, F: FnOnce(H, H) -> bool>(
+    receipt: HomeReceiptIdentity<'_>, allocation: HomeAllocation<'_, H>,
+    native: Option<NativeHomeIdentity<'_, H>>, same_home: F,
+) -> bool {
+    (receipt_names_allocation(receipt, allocation) && allocation.native && native is Some) ==> {
+        let question = (native->0.home, allocation.request);
+        &&& same_home.requires(question)
+        &&& (same_home.ensures(question, true) || same_home.ensures(question, false))
+        &&& !(same_home.ensures(question, true) && same_home.ensures(question, false))
+    }
+}
+
 #[verifier::prophetic]
 pub open spec fn home_receipt_rule<H, F: FnOnce(H, H) -> bool>(
     receipt: HomeReceiptIdentity<'_>, allocation: HomeAllocation<'_, H>,

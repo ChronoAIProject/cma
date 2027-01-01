@@ -37,4 +37,17 @@ pub open spec fn retained_runtime_result<H: FnOnce() -> bool>(
     }
 }
 
+// The Home is read only behind the binding.
+pub open spec fn retained_runtime_bound(
+    retained: RetainedRuntime, sandbox: &str, generation: Option<u64>, boot: Option<&str>,
+) -> bool {
+    retained_runtime_binding_result(retained, sandbox, generation, boot, true)
+}
+
+// The comparison of the Home has one answer.
+#[verifier::prophetic]
+pub open spec fn single_home_answer<H: FnOnce() -> bool>(home: H) -> bool {
+    !(home.ensures((), true) && home.ensures((), false))
+}
+
 }

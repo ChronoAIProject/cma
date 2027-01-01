@@ -28,7 +28,7 @@ pub fn tool_scope_admitted(
 
 /// Read the start fence only for an Agent that has yet to become ready or publish.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
-    requires tool_enrollment_candidate(status, ready_at, conversation) ==> read_fence.requires(()),
+    requires tool_enrollment_answers_once(status, ready_at, conversation, read_fence),
     ensures tool_initial_enrollment_rule(status, ready_at, conversation, read_fence, allowed)
 ))]
 pub fn tool_initial_enrollment(

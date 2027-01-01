@@ -142,4 +142,29 @@ pub open spec fn stored_retention_class_rule(name: &str, value: Option<HomeBacku
     }
 }
 
+#[verifier::prophetic]
+pub open spec fn home_backup_signed_counter_one_answer<E, F: FnOnce() -> E>(
+    value: u64, refusal: F,
+) -> bool {
+    (value > i64::MAX as u64) ==> {
+        &&& refusal.requires(())
+        &&& exists |answer: E| #[trigger] refusal.ensures((), answer)
+        &&& forall |one: E, other: E|
+            #[trigger] refusal.ensures((), one) && #[trigger] refusal.ensures((), other)
+                ==> one == other
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn home_backup_stored_counter_one_answer<E, F: FnOnce() -> E>(
+    stored: i64, refusal: F,
+) -> bool {
+    (stored < 0) ==> {
+        &&& refusal.requires(())
+        &&& exists |answer: E| #[trigger] refusal.ensures((), answer)
+        &&& forall |one: E, other: E|
+            #[trigger] refusal.ensures((), one) && #[trigger] refusal.ensures((), other)
+                ==> one == other
+    }
+}
 }

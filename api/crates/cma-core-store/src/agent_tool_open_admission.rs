@@ -21,10 +21,7 @@ include!("agent_tool_open_admission_spec.rs");
 
 /// Check the attached options only after the request digest has been validated.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
-    requires
-        digest_matches ==> read_options.requires(()),
-        forall |options: T| digest_matches && #[trigger] read_options.ensures((), options)
-            ==> same_options.requires((requested_options, options)),
+    requires tool_open_option_answers(digest_matches, requested_options, read_options, same_options),
     ensures tool_open_options_rule(digest_matches, requested_options, read_options, same_options, requested_conversation, observed_conversation, allowed)
 ))]
 pub fn tool_open_options_match<'a, T>(
@@ -42,7 +39,7 @@ pub fn tool_open_options_match<'a, T>(
 
 /// Publication needs a matching Open and a present generation in both records.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
-    requires open_matches ==> read_generations.requires(()),
+    requires open_matches ==> tool_open_generations_ready(read_generations),
     ensures tool_open_publication_rule(open_matches, read_generations, allowed)
 ))]
 pub fn tool_open_is_published(
@@ -70,7 +67,7 @@ pub struct OpenQualification<'a> {
 
 /// Qualify the original Agent with current parents, matching runtime and exact Open evidence.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
-    requires tool_open_parents_ready(facts) ==> runtime_matches.requires(()),
+    requires tool_open_runtime_answer(facts, runtime_matches),
     ensures tool_open_agent_qualification_rule(facts, runtime_matches, allowed)
 ))]
 pub fn tool_open_agent_qualified(
@@ -97,13 +94,7 @@ pub struct ObservedOpenRuntime<'a> {
 
 /// Verify Workspace and boot custody before asking the Home codec for its identity.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
-    requires
-        tool_open_workspace_bound(expected_workspace, observed_workspace) ==> read_runtime.requires(()),
-        forall |runtime: Option<ObservedOpenRuntime<'a>>|
-            tool_open_workspace_bound(expected_workspace, observed_workspace)
-                && #[trigger] read_runtime.ensures((), runtime)
-                && tool_open_runtime_binding_valid(retained, runtime)
-                ==> read_home.requires(()),
+    requires tool_open_runtime_observation_answers(expected_workspace, observed_workspace, retained, read_runtime, read_home),
     ensures tool_open_runtime_custody_rule(expected_workspace, observed_workspace, retained, expected_home, read_runtime, read_home, allowed)
 ))]
 pub fn tool_open_runtime_matches<'a>(
@@ -137,16 +128,7 @@ pub fn tool_open_runtime_matches<'a>(
 
 /// The exact active operation and settled write fence authorize restart readback.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires
-        tool_open_lease_operation(lease_operation, operation) ==> read_settlement.requires(()),
-        forall |settled: OpenSettlement<'a>| tool_open_lease_operation(lease_operation, operation)
-            && #[trigger] read_settlement.ensures((), settled)
-            && tool_open_settlement_bound(settled, operation, write_fence, revision)
-            ==> read_dispatch.requires(()),
-        forall |settled: OpenSettlement<'a>| tool_open_lease_operation(lease_operation, operation)
-            && #[trigger] read_settlement.ensures((), settled)
-            && tool_open_settlement_bound(settled, operation, write_fence, revision)
-            && tool_open_dispatch_confirmed(read_dispatch) ==> read_finality.requires(()),
+    requires tool_open_restart_answers(lease_operation, operation, write_fence, revision, read_settlement, read_dispatch, read_finality),
     ensures tool_open_restart_settlement_rule(lease_operation, operation, write_fence, revision, read_settlement, read_dispatch, read_finality, result)
 ))]
 pub fn tool_open_restart_settled<'a, E>(

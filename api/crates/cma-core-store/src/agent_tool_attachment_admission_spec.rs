@@ -47,4 +47,46 @@ pub open spec fn tool_live_attachment_refused<L: FnOnce(u64) -> bool>(
     check_live.ensures((requested,), false)
 }
 
+
+#[verifier::prophetic]
+pub open spec fn tool_initial_options_answer<R: FnOnce() -> bool>(
+    attachment: InitialOpenAttachment, read: R,
+) -> bool {
+    initial_tool_attachment(attachment) ==> attachment_read_answers_once(read)
+}
+
+#[verifier::prophetic]
+pub open spec fn tool_live_fence_answer<R: FnOnce() -> Option<u64>>(
+    attachment: InitialOpenAttachment, requested: u64, read: R,
+) -> bool {
+    initial_tool_attachment(attachment) && requested > 0 ==> attachment_read_answers_once(read)
+}
+
+#[verifier::prophetic]
+pub open spec fn tool_retained_fence_answers<L: FnOnce(u64) -> bool, S: FnOnce() -> (AgentStatus, bool, u64)>(
+    requested: u64, live: L, settled: S,
+) -> bool {
+    &&& attachment_input_answers_once(live, requested)
+    &&& (tool_live_attachment_refused(live, requested) ==> attachment_read_answers_once(settled))
+}
+
+/// A reached observation gives one complete result, including any error.
+#[verifier::prophetic]
+pub open spec fn attachment_read_answers_once<T, F: FnOnce() -> T>(read: F) -> bool {
+    &&& read.requires(())
+    &&& exists |answer: T| #[trigger] read.ensures((), answer)
+    &&& forall |first: T, second: T|
+        #[trigger] read.ensures((), first) && #[trigger] read.ensures((), second)
+            ==> first == second
+}
+
+/// A reached observation gives one complete result for the actual input.
+#[verifier::prophetic]
+pub open spec fn attachment_input_answers_once<I, T, F: FnOnce(I) -> T>(read: F, input: I) -> bool {
+    &&& read.requires((input,))
+    &&& exists |answer: T| #[trigger] read.ensures((input,), answer)
+    &&& forall |first: T, second: T|
+        #[trigger] read.ensures((input,), first) && #[trigger] read.ensures((input,), second)
+            ==> first == second
+}
 }

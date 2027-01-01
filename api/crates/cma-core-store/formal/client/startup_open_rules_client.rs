@@ -198,21 +198,110 @@ verus! {
     fn skill_pin() {
         let pinned: [i32; 1] = [2];
         let changed: [i32; 1] = [3];
-        let all = startup_skill_pin_accepted(Some(pinned.as_slice()), None, pinned.as_slice(), same_material, || -> (r: Result<(), u8>) ensures r is Ok { Ok(()) }, || -> (r: bool) ensures r { true });
-        let material = startup_skill_pin_accepted(Some(changed.as_slice()), None, pinned.as_slice(), same_material, || -> (r: Result<(), u8>) ensures r is Ok { Ok(()) }, || -> (r: bool) ensures r { true });
-        let policy = startup_skill_pin_accepted(Some(pinned.as_slice()), None, pinned.as_slice(), same_material, || -> (r: Result<(), u8>) ensures r is Err { Err(1) }, || -> (r: bool) ensures r { true });
-        let archive = startup_skill_pin_accepted(Some(pinned.as_slice()), None, pinned.as_slice(), same_material, || -> (r: Result<(), u8>) ensures r is Ok { Ok(()) }, || -> (r: bool) ensures !r { false });
+        let all = startup_skill_pin_accepted(Some(pinned.as_slice()), None, pinned.as_slice(), same_material, || -> (r: Result<(), u8>) ensures r == Ok::<(), u8>(()) { Ok(()) }, || -> (r: bool) ensures r { true });
+        let material = startup_skill_pin_accepted(Some(changed.as_slice()), None, pinned.as_slice(), same_material, || -> (r: Result<(), u8>) ensures r == Ok::<(), u8>(()) { Ok(()) }, || -> (r: bool) ensures r { true });
+        let policy = startup_skill_pin_accepted(Some(pinned.as_slice()), None, pinned.as_slice(), same_material, || -> (r: Result<(), u8>) ensures r == Err::<(), u8>(1) { Err(1) }, || -> (r: bool) ensures r { true });
+        let archive = startup_skill_pin_accepted(Some(pinned.as_slice()), None, pinned.as_slice(), same_material, || -> (r: Result<(), u8>) ensures r == Ok::<(), u8>(()) { Ok(()) }, || -> (r: bool) ensures !r { false });
         assert(all && !material && !policy && !archive); // checks startup_skill_pin_result with startup_open_rules_client::skill_pin in startup_open_rules::startup_skill_pin_needs_its_material_the_policy_and_the_archives
     }
 
     fn pin_replay() {
-        let all = startup_pin_replays(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, || -> (r: bool) ensures r { true }, || -> (r: Result<u8, u8>) ensures r is Ok { Ok(1) });
-        let provenance = startup_pin_replays(false, || -> (r: Result<bool, u8>) ensures r == Err::<bool, u8>(3) { Err(3) }, || -> (r: bool) ensures r { true }, || -> (r: Result<u8, u8>) ensures r is Ok { Ok(1) });
-        let broken = startup_pin_replays(true, || -> (r: Result<bool, u8>) ensures r == Err::<bool, u8>(3) { Err(3) }, || -> (r: bool) ensures r { true }, || -> (r: Result<u8, u8>) ensures r is Ok { Ok(1) });
-        let changed = startup_pin_replays(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(false) { Ok(false) }, || -> (r: bool) ensures r { true }, || -> (r: Result<u8, u8>) ensures r is Ok { Ok(1) });
-        let target = startup_pin_replays(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, || -> (r: bool) ensures !r { false }, || -> (r: Result<u8, u8>) ensures r is Ok { Ok(1) });
-        let selection = startup_pin_replays(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, || -> (r: bool) ensures r { true }, || -> (r: Result<u8, u8>) ensures r is Err { Err(1) });
+        let all = startup_pin_replays(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, || -> (r: bool) ensures r { true }, || -> (r: Result<u8, u8>) ensures r == Ok::<u8, u8>(1) { Ok(1) });
+        let provenance = startup_pin_replays(false, || -> (r: Result<bool, u8>) ensures r == Err::<bool, u8>(3) { Err(3) }, || -> (r: bool) ensures r { true }, || -> (r: Result<u8, u8>) ensures r == Ok::<u8, u8>(1) { Ok(1) });
+        let broken = startup_pin_replays(true, || -> (r: Result<bool, u8>) ensures r == Err::<bool, u8>(3) { Err(3) }, || -> (r: bool) ensures r { true }, || -> (r: Result<u8, u8>) ensures r == Ok::<u8, u8>(1) { Ok(1) });
+        let changed = startup_pin_replays(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(false) { Ok(false) }, || -> (r: bool) ensures r { true }, || -> (r: Result<u8, u8>) ensures r == Ok::<u8, u8>(1) { Ok(1) });
+        let target = startup_pin_replays(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, || -> (r: bool) ensures !r { false }, || -> (r: Result<u8, u8>) ensures r == Ok::<u8, u8>(1) { Ok(1) });
+        let selection = startup_pin_replays(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, || -> (r: bool) ensures r { true }, || -> (r: Result<u8, u8>) ensures r == Err::<u8, u8>(1) { Err(1) });
         let no = Ok::<bool, u8>(false);
         assert(all == Ok::<bool, u8>(true) && provenance == no && changed == no && broken == Err::<bool, u8>(3) && target == no && selection == no); // checks startup_pin_replay_result with startup_open_rules_client::pin_replay in startup_open_rules::startup_pin_replays_only_when_every_answer_holds_in_order
+    }
+
+    fn a_vague_answer_is_refused_only_where_it_is_asked(list: &[i32]) {
+        let equal = |left: &[i32], right: &[i32]| -> (r: bool) ensures r || !r { true };
+        assert(!single_material_answer(equal, Some(list), list));
+        let skills = || -> (r: Result<bool, u8>) ensures r is Ok || r is Err { Ok(true) };
+        assert(skills.ensures((), Ok::<bool, u8>(true)) && skills.ensures((), Ok::<bool, u8>(false)));
+        let target = || -> (r: bool) ensures r { true };
+        let selection = || -> (r: Result<u8, u8>) ensures r == Ok::<u8, u8>(1) { Ok(1) };
+        assert(!startup_pin_replay_answers(skills, target, selection));
+        let unread = startup_pin_replays(false, skills, target, selection);
+        assert(unread == Ok::<bool, u8>(false));
+    }
+
+    /// The same skill pin has one answer.
+    proof fn a_skill_pin_has_one_answer<'a, T, E, F, S, A>(
+        supplied: Option<&'a [T]>, retained: Option<&'a [T]>, material: &'a [T], equal: F, selection: S, archives: A, one: bool, other: bool,
+    )
+        where F: Fn(&'a [T], &'a [T]) -> bool, S: FnOnce() -> Result<(), E>, A: FnOnce() -> bool
+        requires
+            startup_skill_pin_answers(supplied, retained, material, equal, selection, archives),
+            startup_skill_pin_result(supplied, retained, material, equal, selection, archives, one),
+            startup_skill_pin_result(supplied, retained, material, equal, selection, archives, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same replay has one answer, an error included.
+    proof fn a_replayed_pin_has_one_answer<V, E, R, S, T, C>(
+        provenance: bool, skills: S, target: T, selection: C, one: Result<bool, E>, other: Result<bool, E>,
+    )
+        where S: FnOnce() -> Result<bool, E>, T: FnOnce() -> bool, C: FnOnce() -> Result<V, R>
+        requires
+            provenance ==> startup_pin_replay_answers(skills, target, selection),
+            startup_pin_replay_result(provenance, skills, target, selection, one),
+            startup_pin_replay_result(provenance, skills, target, selection, other),
+        ensures
+            one == other,
+    {
+    }
+
+    fn a_vague_value_is_no_answer(value: i32) {
+        let null = |value: &i32| -> (r: bool) ensures r || !r { true };
+        assert(!single_null_answer(null, &value));
+        let same = |left: &i32, right: &i32| -> (r: bool) ensures r || !r { true };
+        assert(!single_bson_answer(same, &value, &value));
+        let absent = startup_record_skill(None, null);
+        let unread = startup_retained_bson_matches(None, &value, same);
+        assert(absent.is_none() && !unread);
+    }
+
+    /// The same stored value has one answer.
+    proof fn a_recorded_skill_has_one_answer<'a, T, F: Fn(&'a T) -> bool>(
+        stored: Option<&'a T>, is_null: F, one: Option<&'a T>, other: Option<&'a T>,
+    )
+        requires
+            startup_record_answers(stored, is_null),
+            startup_record_skill_result(stored, is_null, one),
+            startup_record_skill_result(stored, is_null, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same lists have one answer.
+    proof fn a_skill_agreement_has_one_answer<'a, T, F: Fn(&'a [T], &'a [T]) -> bool>(
+        supplied: Option<&'a [T]>, retained: Option<&'a [T]>, material: &'a [T], equal: F, one: bool, other: bool,
+    )
+        requires
+            startup_material_answers(supplied, retained, material, equal),
+            startup_skill_agreement_result(supplied, retained, material, equal, one),
+            startup_skill_agreement_result(supplied, retained, material, equal, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same stored value has one answer.
+    proof fn a_stored_value_has_one_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+        observed: Option<&'a T>, expected: &'a T, equal: F, one: bool, other: bool,
+    )
+        requires
+            startup_bson_answers(observed, expected, equal),
+            startup_retained_bson_result(observed, expected, equal, one),
+            startup_retained_bson_result(observed, expected, equal, other),
+        ensures
+            one == other,
+    {
     }
 }

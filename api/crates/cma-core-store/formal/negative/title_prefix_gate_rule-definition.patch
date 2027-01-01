@@ -1,6 +1,6 @@
 --- a/src/agent_titles/rules_spec.rs
 +++ b/src/agent_titles/rules_spec.rs
-@@ -59,3 +59,3 @@
+@@ -72,3 +72,3 @@
      if allowed {
 -        bounded && selected.ensures((), true) && entries < last_sequence
 +        bounded && selected.ensures((), true)

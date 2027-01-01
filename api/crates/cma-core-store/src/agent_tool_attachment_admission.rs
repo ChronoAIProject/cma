@@ -22,7 +22,7 @@ pub struct InitialOpenAttachment {
 
 /// Check the request options only for the original non-restart Tool Open.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
-    requires initial_tool_attachment(attachment) ==> match_options.requires(()),
+    requires tool_initial_options_answer(attachment, match_options),
     ensures tool_initial_attachment_rule(attachment, match_options, allowed)
 ))]
 pub fn tool_initial_attachment(
@@ -35,7 +35,7 @@ pub fn tool_initial_attachment(
 
 /// Sample the live start fence only for an initial Open and a positive request.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
-    requires initial_tool_attachment(attachment) && requested > 0 ==> read_live_fence.requires(()),
+    requires tool_live_fence_answer(attachment, requested, read_live_fence),
     ensures tool_live_attachment_rule(attachment, requested, read_live_fence, allowed)
 ))]
 pub fn tool_live_attachment(
@@ -50,9 +50,7 @@ pub fn tool_live_attachment(
 
 /// Use the completed lease only after the original live authorization refuses.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
-    requires
-        check_live.requires((requested,)),
-        tool_live_attachment_refused(check_live, requested) ==> read_settled.requires(()),
+    requires tool_retained_fence_answers(requested, check_live, read_settled),
     ensures tool_retained_attachment_rule(requested, check_live, read_settled, allowed)
 ))]
 pub fn tool_retained_attachment(

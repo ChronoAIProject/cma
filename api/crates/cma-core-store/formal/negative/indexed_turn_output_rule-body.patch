@@ -1,6 +1,6 @@
 --- a/src/segment_indexed_turn/rules.rs
 +++ b/src/segment_indexed_turn/rules.rs
-@@ -95,3 +95,3 @@
+@@ -122,3 +122,3 @@
          usage_sequence: usage,
 -        terminal_sequence: terminal,
 +        terminal_sequence: prewrite,

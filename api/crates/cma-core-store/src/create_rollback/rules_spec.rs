@@ -194,8 +194,63 @@ verus! {
             (None, _) => target == Ok::<Option<(N, C)>, ()>(None),
             (Some(cleanup), Some(native)) => exists|same: bool|
                 #[trigger] same_request.ensures((&cleanup, &native), same)
-                    && (if same { target == Ok::<Option<(N, C)>, ()>(Some((native, cleanup))) } else { target is Err }),
-            (Some(_), None) => target is Err,
+                    && (if same { target == Ok::<Option<(N, C)>, ()>(Some((native, cleanup))) } else { target == Err::<Option<(N, C)>, ()>(()) }),
+            (Some(_), None) => target == Err::<Option<(N, C)>, ()>(()),
+        }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn detached_home_step_one_answer<H, Q, P, F: FnOnce(&H, Q) -> bool, G: FnOnce(&H, P) -> bool>(
+        stored: DetachedStoredHome<H>, request: Q, receipt: P, same_request: F, same_receipt: G,
+    ) -> bool {
+        match stored {
+            DetachedStoredHome::CheckRequest(home) => {
+                &&& same_request.requires((&home, request))
+                &&& exists |answer: bool| #[trigger] same_request.ensures((&home, request), answer)
+                &&& forall |one: bool, other: bool|
+                    #[trigger] same_request.ensures((&home, request), one) && #[trigger] same_request.ensures((&home, request), other)
+                        ==> one == other
+            },
+            DetachedStoredHome::CheckReceipt(home) => {
+                &&& same_receipt.requires((&home, receipt))
+                &&& exists |answer: bool| #[trigger] same_receipt.ensures((&home, receipt), answer)
+                &&& forall |one: bool, other: bool|
+                    #[trigger] same_receipt.ensures((&home, receipt), one) && #[trigger] same_receipt.ensures((&home, receipt), other)
+                        ==> one == other
+            },
+            _ => true,
+        }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn detached_cleanup_admitted_one_answer<C, O, F: FnOnce(C, O) -> bool>(
+        cleanup: Option<(C, &[(&str, &str)])>, origin: O, same_claim: F,
+    ) -> bool {
+        match cleanup {
+            Some((claim, _)) => {
+                &&& same_claim.requires((claim, origin))
+                &&& exists |answer: bool| #[trigger] same_claim.ensures((claim, origin), answer)
+                &&& forall |one: bool, other: bool|
+                    #[trigger] same_claim.ensures((claim, origin), one) && #[trigger] same_claim.ensures((claim, origin), other)
+                        ==> one == other
+            },
+            _ => true,
+        }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn home_cleanup_target_one_answer<C, N, F: FnOnce(&C, &N) -> bool>(
+        cleanup: Option<C>, native: Option<N>, same_request: F,
+    ) -> bool {
+        match (cleanup, native) {
+            (Some(recorded), Some(pool)) => {
+                &&& same_request.requires((&recorded, &pool))
+                &&& exists |answer: bool| #[trigger] same_request.ensures((&recorded, &pool), answer)
+                &&& forall |one: bool, other: bool|
+                    #[trigger] same_request.ensures((&recorded, &pool), one) && #[trigger] same_request.ensures((&recorded, &pool), other)
+                        ==> one == other
+            },
+            _ => true,
         }
     }
 }

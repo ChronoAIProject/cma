@@ -62,4 +62,25 @@ verus! {
         assert(same == Ok::<bool, u8>(true) && changed == Ok::<bool, u8>(false) && broken == Err::<bool, u8>(3) && later == Ok::<bool, u8>(true) && unread == Ok::<bool, u8>(true)); // checks recovery_digest_kept_rule with receipt_binding_client::a_digest_is_asked_for_only_at_the_retained_position in recovery_receipt_binding::a_digest_is_asked_for_only_at_the_retained_position
     }
 
+    fn a_vague_digest_is_no_answer() {
+        use cma_core_store::agent_capacity_recovery::receipt_binding::single_digest_answer;
+        let vague = || -> (r: Result<bool, u8>) ensures r is Ok || r is Err { Ok(true) };
+        assert(vague.ensures((), Ok::<bool, u8>(true)) && vague.ensures((), Ok::<bool, u8>(false)));
+        assert(!single_digest_answer(vague));
+        let unread = recovery_digest_kept(false, vague);
+        assert(unread == Ok::<bool, u8>(true));
+    }
+
+    /// The same position with the same digest has one answer, an error included.
+    proof fn a_kept_digest_has_one_answer<E, F: FnOnce() -> Result<bool, E>>(
+        retained: bool, digest: F, one: Result<bool, E>, other: Result<bool, E>,
+    )
+        requires
+            retained ==> cma_core_store::agent_capacity_recovery::receipt_binding::single_digest_answer(digest),
+            cma_core_store::agent_capacity_recovery::receipt_binding::recovery_digest_kept_rule(retained, digest, one),
+            cma_core_store::agent_capacity_recovery::receipt_binding::recovery_digest_kept_rule(retained, digest, other),
+        ensures
+            one == other,
+    {
+    }
 }

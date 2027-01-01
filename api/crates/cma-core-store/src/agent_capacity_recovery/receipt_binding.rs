@@ -76,7 +76,7 @@ pub fn recovery_receipt_bound(binding: &RecoveryBinding<'_>) -> bool {
 
 // Rule — At the retained position the Agent still has the retained digest. The digest is asked for only there, and its error is passed on.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires digest.requires(()),
+    requires retained ==> digest.requires(()) && single_digest_answer(digest),
     ensures recovery_digest_kept_rule(retained, digest, result),
 ))]
 pub fn recovery_digest_kept<E, F: FnOnce() -> Result<bool, E>>(

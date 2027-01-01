@@ -57,6 +57,18 @@ verus! {
         }
     }
 
+    // Only a stored checkpoint is advanced. It then has one successor, or is cleared.
+    #[verifier::prophetic]
+    pub open spec fn checkpoint_advance_answers_once<C, Advance: FnOnce(C) -> Option<C>>(
+        stored: Option<C>, advance: Advance,
+    ) -> bool {
+        match stored {
+            None => true,
+            Some(checkpoint) => forall |one: Option<C>, other: Option<C>|
+                #[trigger] advance.ensures((checkpoint,), one) && #[trigger] advance.ensures((checkpoint,), other) ==> one == other,
+        }
+    }
+
     #[verifier::prophetic]
     pub open spec fn checkpoint_carry_rule<C, Advance: FnOnce(C) -> Option<C>>(
         stored: Option<C>, advance: Advance, plan: CheckpointCarry<C>,
@@ -92,6 +104,23 @@ verus! {
             CheckpointLookup::Absent => mode == CheckpointLookupMode::ReadSnapshot && row.is_none(),
             CheckpointLookup::MissingWriteTarget => mode == CheckpointLookupMode::WriteGuarded && row.is_none(),
         }
+    }
+
+    // The Agent of a row has one reading. The checkpoint is read only after the Agent, and then has one reading too.
+    #[verifier::prophetic]
+    pub open spec fn snapshot_pair_answers_once<
+        'a, Row, A, C, E,
+        AgentDecode: FnOnce(&'a Row) -> Result<A, E>,
+        CheckpointDecode: FnOnce(&'a Row) -> Result<Option<C>, E>,
+    >(
+        row: &'a Row, decode_agent: AgentDecode, decode_checkpoint: CheckpointDecode,
+    ) -> bool {
+        &&& forall |one: Result<A, E>, other: Result<A, E>|
+            #[trigger] decode_agent.ensures((row,), one) && #[trigger] decode_agent.ensures((row,), other) ==> one == other
+        &&& forall |agent: A| #[trigger] decode_agent.ensures((row,), Ok(agent)) ==>
+            forall |one: Result<Option<C>, E>, other: Result<Option<C>, E>|
+                #[trigger] decode_checkpoint.ensures((row,), one) && #[trigger] decode_checkpoint.ensures((row,), other)
+                    ==> one == other
     }
 
     #[verifier::prophetic]
@@ -141,6 +170,18 @@ verus! {
         }
     }
 
+    // Only a present checkpoint is validated. It then has one verdict, the exact error included.
+    #[verifier::prophetic]
+    pub open spec fn read_validation_answers_once<T, E, Validate: FnOnce(&T) -> Result<(), E>>(
+        checkpoint: Option<T>, validate: Validate,
+    ) -> bool {
+        match checkpoint {
+            None => true,
+            Some(value) => forall |one: Result<(), E>, other: Result<(), E>|
+                #[trigger] validate.ensures((&value,), one) && #[trigger] validate.ensures((&value,), other) ==> one == other,
+        }
+    }
+
     #[verifier::prophetic]
     pub open spec fn checkpoint_read_validation_rule<T, E, Validate: FnOnce(&T) -> Result<(), E>>(
         checkpoint: Option<T>, validate: Validate, result: Result<Option<T>, E>,
@@ -154,6 +195,22 @@ verus! {
                     Err(error) => result == Err(error),
                 },
         }
+    }
+
+    // A checkpoint has one verdict. Only a valid one is encoded, and then has one encoding or one error.
+    #[verifier::prophetic]
+    pub open spec fn write_encoding_answers_once<
+        'a, T, B, E,
+        Validate: FnOnce(&'a T) -> Result<(), E>, Encode: FnOnce(&'a T) -> Result<B, E>,
+    >(
+        checkpoint: &'a T, validate: Validate, encode: Encode,
+    ) -> bool {
+        &&& forall |one: Result<(), E>, other: Result<(), E>|
+            #[trigger] validate.ensures((checkpoint,), one) && #[trigger] validate.ensures((checkpoint,), other) ==> one == other
+        &&& forall |valid: Result<(), E>| #[trigger] validate.ensures((checkpoint,), valid) && valid is Ok ==>
+            forall |one: Result<B, E>, other: Result<B, E>|
+                #[trigger] encode.ensures((checkpoint,), one) && #[trigger] encode.ensures((checkpoint,), other)
+                    ==> one == other
     }
 
     #[verifier::prophetic]

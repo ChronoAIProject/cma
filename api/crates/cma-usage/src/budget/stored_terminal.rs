@@ -153,7 +153,7 @@ pub const PLATFORM_COUNTER_COUNT: u16 = 16;
 
 /// A conservative booking holds only on its accounting day and when it covers the observed usage.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires booked.requires((booking.debit, booking.expected_units)),
+    requires conservative_booking_answers(booking, booked),
     ensures conservative_booking_holds_rule(booking, booked, result),
 ))]
 pub fn conservative_booking_holds<B: FnOnce(StoredDebit, u64) -> bool>(
@@ -165,7 +165,7 @@ pub fn conservative_booking_holds<B: FnOnce(StoredDebit, u64) -> bool>(
 
 /// A refused conflict holds without a booking before settlement, and only with a valid conservative booking after it.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires forall |debit: StoredDebit, units: u64| #[trigger] booked.requires((debit, units)),
+    requires stored_conflict_answers(reservation, final_units, debit, booked),
     ensures stored_conflict_holds_rule(reservation, final_units, debit, booked, result),
 ))]
 pub fn conflict_holds<B: FnOnce(StoredDebit, u64) -> bool>(
@@ -184,8 +184,8 @@ pub fn conflict_holds<B: FnOnce(StoredDebit, u64) -> bool>(
 /// A version 2 conflict also needs a reservation that covers its observed usage and a certified receipt.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires
-        final_units.requires(()),
-        forall |debit: StoredDebit, units: u64| #[trigger] booked.requires((debit, units)),
+        v2_conflict_asks(reservation) ==> final_units.requires(()) && single_units_answer(final_units),
+        v2_conflict_asks(reservation) ==> v2_conflict_answers(reservation, final_units, debit, booked),
     ensures v2_conflict_holds_rule(reservation, final_units, debit, booked, result),
 ))]
 pub fn v2_conflict_holds<U: FnOnce() -> Option<u64>, B: FnOnce(StoredDebit, u64) -> bool>(
