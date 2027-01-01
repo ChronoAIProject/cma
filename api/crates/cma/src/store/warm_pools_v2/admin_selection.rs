@@ -13,11 +13,12 @@ use cma_pools::{
         selected_size_valid, selection_step, SelectionStep, ServingPool, StoredShape,
     },
     selection::{plan_previous_pool, PreviousPoolAction, SelectedPoolShape},
-    PoolOperatorLaneError,
+    PoolAdminInventoryError, PoolOperatorLaneError,
 };
 use layer2_core::warm_pool::{
     pool_shard_id, LaneRelease, WarmPoolLane, WarmPoolMode, WarmPoolStatus, WarmPoolTarget,
 };
+use layer3_adapter::agent_sandbox::{NativePoolBinding, NativePoolConfiguration};
 use mongodb::{bson::doc, ClientSession};
 
 impl From<PoolOperatorLaneError> for WarmPoolV2StoreError {
@@ -282,23 +283,18 @@ impl MongoWarmPoolV2Store {
         let outcome = clear_pool_lease_and_advance_fence(&self.targets, tx, old, set, true).await?;
         advanced_fence(outcome).map(|_| ())
     }
-    // formal: blocked — Read the lane and target collections in one snapshot, in their existing order. | mongodb::ClientSession and SessionCursor | non_retired_pool_statuses fixes the target states and WarmPoolLane::as_str fixes the lane keys. | store::warm_pools_v2::tests::release_admin_txn_tests::admin_idempotency_reuses_operation_claims_for_three_state_lifecycle
+    // formal: blocked — Load lanes and typed targets from one snapshot. | mongodb::ClientSession and SessionCursor | native_admin_inventory preserves the original lane and target queries and first refusal. | warm_pools_v2::tests::selectable_pool_tests::inventory_reads_the_runtime_pointer_and_target_at_one_cluster_time
     pub(super) async fn admin_inventory_impl(
         &self,
     ) -> Result<(Vec<WarmPoolTargetDoc>, Vec<super::LaneReleaseDoc>), WarmPoolV2StoreError> {
-        // Both collections default to majority. Override it on each find so the
-        // snapshot session pins the targets and pointers to the same cluster time.
-        let mut session = self.client.start_session().snapshot(true).await?;
-        let mut lanes = Vec::new();
-        let mut cursor = self.pools.native_lanes_in_snapshot(&mut session).await?;
-        while let Some(raw) = cursor.next(&mut session).await.transpose()? {
-            lanes.push(super::documents::decode_lane_release(&raw)?);
-        }
-        let mut rows = Vec::new();
-        let mut cursor = self.pools.native_targets_in_snapshot(&mut session).await?;
-        while let Some(raw) = cursor.next(&mut session).await.transpose()? {
-            rows.push(decode_target(&raw)?);
-        }
-        Ok((rows, lanes))
+        let inventory = self
+            .pools
+            .native_admin_inventory::<NativePoolConfiguration, NativePoolBinding>()
+            .await
+            .map_err(|error| match error {
+                PoolAdminInventoryError::Mongo(error) => WarmPoolV2StoreError::Mongo(error),
+                PoolAdminInventoryError::Invalid(field) => WarmPoolV2StoreError::Invalid(field),
+            })?;
+        Ok((inventory.targets, inventory.lanes))
     }
 }

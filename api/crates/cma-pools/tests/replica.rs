@@ -1159,3 +1159,100 @@ async fn writable_shape_cursor_preserves_its_selection_and_refusal_order() {
     ));
     db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
+async fn admin_inventory_keeps_one_snapshot_and_the_original_query_order() {
+    use cma_pools::{warm_pool::pool_shard_id, PoolAdminInventoryError};
+
+    let (_, db) = replica_database(&["lane_releases", "warm_pool_targets_v2"]).await;
+    let lanes = cma_kit_mongo::majority_collection::<Document>(&db, "lane_releases");
+    let targets = cma_kit_mongo::majority_collection::<Document>(&db, "warm_pool_targets_v2");
+    let store = PoolsStore::new(db.clone());
+    lanes
+        .insert_many([
+            doc! {"_id": "machine", "status": "active", "shard_id": 900_i64, "release_seq": 8_i64},
+            doc! {"_id": "agent", "status": "active", "shard_id": 157_i64, "release_seq": 4_i64,
+            "active_default_pool_id": "pool-b"},
+            doc! {"_id": "unrecognized"},
+        ])
+        .await
+        .unwrap();
+    let row = |id: &str, status: &str, lane_machine: bool, sequence: i64| {
+        doc! {
+            "_id": id, "shard_id": i64::from(pool_shard_id(id)), "lane_machine": lane_machine,
+            "mode": "lane_default", "status": status, "target_replicas": 0_i64,
+            "active_claims": 0_i64, "release_seq": sequence, "image": "runtime-a",
+            "isolation_profile_sha256": "0".repeat(64),
+            "configuration": {"provider_generation": sequence},
+        }
+    };
+    let mut invalid = row("pool-z", "draining", false, 2);
+    invalid.insert("configuration", "damaged");
+    targets
+        .insert_many([
+            row("pool-machine", "preparing", true, 8),
+            row("pool-a", "active", false, 3),
+            row("pool-c", "removing", false, 4),
+            invalid,
+            row("pool-b", "active", false, 4),
+            doc! {"_id": "pool-retired", "status": "retired"},
+        ])
+        .await
+        .unwrap();
+    lanes
+        .update_one(
+            doc! {"_id": "agent"},
+            doc! {"$set": {"release_seq": "damaged"}},
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.native_admin_inventory::<Document, Document>().await,
+        Err(PoolAdminInventoryError::Invalid("release_seq"))
+    ));
+    lanes
+        .update_one(doc! {"_id": "agent"}, doc! {"$set": {"release_seq": 4_i64}})
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.native_admin_inventory::<Document, Document>().await,
+        Err(PoolAdminInventoryError::Invalid("configuration"))
+    ));
+    targets.delete_one(doc! {"_id": "pool-z"}).await.unwrap();
+
+    let inventory = store
+        .native_admin_inventory::<Document, Document>()
+        .await
+        .unwrap();
+    assert_eq!(inventory.lanes.len(), 2);
+    let agent = inventory
+        .lanes
+        .iter()
+        .find(|doc| doc.release.lane == WarmPoolLane::Agent)
+        .unwrap();
+    let machine = inventory
+        .lanes
+        .iter()
+        .find(|doc| doc.release.lane == WarmPoolLane::Machine)
+        .unwrap();
+    assert_eq!(
+        agent.release.active_default_pool_id.as_deref(),
+        Some("pool-b")
+    );
+    assert_eq!(machine.release.release_seq, 8);
+    assert_eq!(
+        inventory
+            .targets
+            .iter()
+            .map(|doc| doc.target.pool_id.as_str())
+            .collect::<Vec<_>>(),
+        ["pool-b", "pool-c", "pool-a", "pool-machine"]
+    );
+    assert_eq!(
+        inventory.targets[0].configuration,
+        Some(doc! {"provider_generation": 4_i64})
+    );
+    assert_eq!(inventory.targets[1].target.status, WarmPoolStatus::Removing);
+    db.drop().await.unwrap();
+}

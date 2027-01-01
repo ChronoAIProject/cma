@@ -5,6 +5,7 @@
 
 use mongodb::Database;
 
+pub(crate) mod admin_inventory;
 pub(crate) mod admin_receipt;
 pub(crate) mod admin_receipt_policy;
 pub(crate) mod candidate_drain;

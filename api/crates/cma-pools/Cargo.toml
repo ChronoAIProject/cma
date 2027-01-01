@@ -1460,6 +1460,16 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Read an operator's lane and target inventory from one snapshot."
+items = [
+    "PoolsStore::native_admin_inventory", "PoolAdminInventory", "PoolAdminInventory::targets",
+    "PoolAdminInventory::lanes", "PoolAdminInventoryError", "PoolAdminInventoryError::Mongo",
+    "PoolAdminInventoryError::Mongo::0", "PoolAdminInventoryError::Invalid",
+    "PoolAdminInventoryError::Invalid::0",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Read the selected lane pointer and stream the typed targets for the requested image."
 items = [
     "PoolsStore::native_writable_shape_targets", "NativeWritableShapeTargets",

@@ -72,6 +72,7 @@ pub use pools_store::mutation_permit_policy::{
     mutation_permit_replicas, pending_mutation_permit, plan_mutation_permit_admission,
     MutationPermitAdmission,
 };
+pub use pools_store::admin_inventory::{PoolAdminInventory, PoolAdminInventoryError};
 pub use pools_store::admin_receipt::{
     encode_accepted_pool_admin_receipt, encode_settled_pool_admin_receipt, insert_pool_admin_receipt,
     pool_admin_receipt_id, settle_pool_admin_receipt, PoolAdminReceiptError, PoolAdminReceiptInput,
