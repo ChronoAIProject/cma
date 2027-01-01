@@ -717,3 +717,5 @@ mod permission_retention_policy;
 mod output_json_budget_policy;
 
 mod acp_shared_policy;
+
+mod acp_mutex_policy;

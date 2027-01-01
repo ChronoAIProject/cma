@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_mutex_policy.rs
++++ b/src/hosted/acp_mutex_policy.rs
+@@ -25,3 +25,3 @@
+ pub fn mutex_backing_initialize(reserved: bool) -> bool {
+-    reserved
++    true
+ }

@@ -49,7 +49,7 @@ type Pending = Shared<Mutex<ingress::identity::PendingCalls>>;
 pub(super) mod shared;
 use shared::Shared;
 
-#[path = "acp_mutex.rs"]
+#[path = "acp_mutex_caller.rs"]
 mod mutex;
 use mutex::BridgeMutex as Mutex;
 

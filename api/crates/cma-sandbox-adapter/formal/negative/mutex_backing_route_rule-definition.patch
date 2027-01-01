@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_mutex_policy_spec.rs
++++ b/src/hosted/acp_mutex_policy_spec.rs
+@@ -5,3 +5,3 @@
+         MutexBackingRoute::Legacy => !admitted,
+-        MutexBackingRoute::Unsupported => admitted && platform_bytes is None,
++        MutexBackingRoute::Unsupported => admitted,
+         MutexBackingRoute::Reserve(bytes) => admitted && platform_bytes == Some(bytes),

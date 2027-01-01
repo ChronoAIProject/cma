@@ -1187,3 +1187,6 @@ mod output_json_budget_policy;
 
 #[path = "boundary/acp_shared_policy.rs"]
 mod acp_shared_policy;
+
+#[path = "boundary/acp_mutex_policy.rs"]
+mod acp_mutex_policy;

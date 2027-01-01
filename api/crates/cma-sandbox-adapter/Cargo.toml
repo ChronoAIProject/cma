@@ -4353,3 +4353,8 @@ items = ["hosted_output_json_budget_policy", "hosted_output_json_budget"]
 check = "exports"
 text = "Preserve the original typed shared allocation owner and its custody."
 items = ["hosted_acp_shared", "hosted_acp_shared_policy"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain admitted mutex backing through the original native allocation lifetime."
+items = ["hosted_acp_mutex", "hosted_acp_mutex_policy"]

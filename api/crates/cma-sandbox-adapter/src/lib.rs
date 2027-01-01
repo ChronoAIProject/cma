@@ -274,3 +274,5 @@ pub use hosted::permission_retention_policy as hosted_permission_retention_polic
 pub use hosted::{output_json_budget as hosted_output_json_budget, output_json_budget_policy as hosted_output_json_budget_policy};
 
 pub use hosted::{acp_shared as hosted_acp_shared, acp_shared_policy as hosted_acp_shared_policy};
+
+pub use hosted::{acp_mutex as hosted_acp_mutex, acp_mutex_policy as hosted_acp_mutex_policy};

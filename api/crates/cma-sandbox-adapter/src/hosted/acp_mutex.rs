@@ -1,62 +1,58 @@
 use std::ops::Deref;
+use super::acp_mutex_policy::{mutex_backing_initialize, mutex_backing_route, MutexBackingRoute};
 
-use crate::ingress_budget::{
-    AdmissionRefusal, AllocationPlan, IngressClass, IngressOwnershipPolicy, ReservationBundle,
-};
-
-/// Retain the mutex's backing until the mutex itself is physically destroyed,
-/// including when an Arc clone outlives the Bridge. Payload storage is separate.
-pub(in crate::hosted) struct BridgeMutex<T> {
-    inner: tokio::sync::Mutex<T>,
-    _storage: Option<ReservationBundle>,
+/// The original policy provides the retained mutex backing receipt.
+pub trait MutexBackingAdmission: Sized {
+    type Policy;
+    type Error;
+    fn reserve_backing(policy: &Self::Policy, bytes: usize) -> Result<Self, Self::Error>;
+    fn unsupported_layout() -> Self::Error;
 }
 
-impl<T> BridgeMutex<T> {
-    pub(super) fn new(
-        value: T,
-        policy: Option<&IngressOwnershipPolicy>,
-    ) -> Result<Self, AdmissionRefusal> {
-        let storage = policy
-            .map(|policy| {
-                if !cfg!(any(target_os = "linux", target_vendor = "apple")) {
-                    return Err(AdmissionRefusal::InvalidPlan {
-                        phase: "unsupported bridge mutex layout",
-                    });
-                }
-                // Tokio 1.53.3's semaphore uses a std wait-list mutex. Rust
-                // 1.96.1 on Apple lazily boxes pthread_mutex_t on first unlock;
-                // Linux's corresponding futex storage is inline.
-                #[cfg(target_vendor = "apple")]
-                let backing = size_of::<libc::pthread_mutex_t>();
-                #[cfg(not(target_vendor = "apple"))]
-                let backing = 0;
-                policy.admit(
-                    IngressClass::Data,
-                    AllocationPlan::checked("bridge mutex backing", &[backing])?,
-                )
-            })
-            .transpose()?;
+// Tokio 1.53.3: Apple pthread mutex backing is allocated on first unlock; Linux uses inline futex storage.
+#[cfg(target_vendor = "apple")]
+const PLATFORM_BYTES: Option<usize> = Some(size_of::<libc::pthread_mutex_t>());
+#[cfg(all(target_os = "linux", not(target_vendor = "apple")))]
+const PLATFORM_BYTES: Option<usize> = Some(0);
+#[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
+const PLATFORM_BYTES: Option<usize> = None;
+
+/// Retain the mutex backing until the mutex itself is destroyed.
+pub struct BridgeMutex<T, A> {
+    inner: tokio::sync::Mutex<T>,
+    _storage: Option<A>,
+}
+
+impl<T, A: MutexBackingAdmission> BridgeMutex<T, A> {
+    // formal: blocked — Admit native mutex backing before first-use allocation. | Tokio mutex and platform reservation | Apply the checked backing route and initialize only with the retained backing receipt. | acp_mutex_policy::actual_mutex_keeps_backing_through_drop
+    pub fn new(value: T, policy: Option<&A::Policy>) -> Result<Self, A::Error> {
+        let storage = match mutex_backing_route(policy.is_some(), PLATFORM_BYTES) {
+            MutexBackingRoute::Legacy => None,
+            MutexBackingRoute::Unsupported => return Err(A::unsupported_layout()),
+            MutexBackingRoute::Reserve(bytes) => policy
+                .map(|policy| A::reserve_backing(policy, bytes))
+                .transpose()?,
+        };
         let inner = tokio::sync::Mutex::new(value);
-        if storage.is_some() {
-            // Initialize inside its admitted construction phase so first-use
-            // accounting cannot mistake persistent backing for query scratch.
+        if mutex_backing_initialize(storage.is_some()) {
             drop(inner.try_lock().expect("new mutex is uncontended"));
         }
-        Ok(Self {
-            inner,
-            _storage: storage,
-        })
+        Ok(Self { inner, _storage: storage })
+    }
+
+    /// Inspect the same stored receipt for the original legacy allocation fixture.
+    #[cfg(any(test, feature = "test-support"))]
+    // formal: core | acp_mutex_policy::mutex_backing_initialize
+    pub fn has_backing(&self) -> bool {
+        mutex_backing_initialize(self._storage.is_some())
     }
 }
 
-impl<T> Deref for BridgeMutex<T> {
+impl<T, A> Deref for BridgeMutex<T, A> {
     type Target = tokio::sync::Mutex<T>;
 
+    // formal: no decision — Borrow the original mutex without separating its backing.
     fn deref(&self) -> &Self::Target {
         &self.inner
     }
 }
-
-#[cfg(test)]
-#[path = "acp_mutex_tests.rs"]
-mod tests;

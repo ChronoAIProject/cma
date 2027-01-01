@@ -96,7 +96,7 @@ fn mutex_refusal_does_not_initialize_backing_and_legacy_locking_is_unchanged() {
     assert_eq!(probe.allocated(), 0);
     drop((probe, pressure));
     let mutex = BridgeMutex::new(3, None).unwrap();
-    assert!(mutex._storage.is_none());
+    assert!(!mutex.has_backing());
     *mutex.try_lock().unwrap() = 5;
     assert_eq!(*mutex.try_lock().unwrap(), 5);
     root.assert_idle();

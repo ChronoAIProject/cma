@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_mutex_policy_spec.rs
++++ b/src/hosted/acp_mutex_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn mutex_backing_initialize_rule(reserved: bool, initialize: bool) -> bool {
+-    initialize <==> reserved
++    initialize ==> reserved
+ }
