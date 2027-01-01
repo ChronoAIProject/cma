@@ -460,7 +460,7 @@ fn idle_sibling_candidate(
     renewal_active: bool,
     runtime: &RuntimeHandle,
     other: NativeHttpLane,
-    slot: &NativeHttpSlot,
+    slot: &Arc<NativeHttpSlot>,
 ) -> bool {
     let same_runtime = runtime == handle;
     let can_borrow = same_runtime.then(|| lane.can_borrow_idle_connection_from(other, renewal_active));

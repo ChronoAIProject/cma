@@ -489,6 +489,32 @@ mod tests {
         assert!(Arc::ptr_eq(&reused.into_arc(), &lease));
         assert!(!transport.state.lock().await.receiver_leases.contains_key(&key));
 
+        let changed = endpoint.clone()
+            .with_native_binding(
+                RuntimeHandle::new("stale-runtime"),
+                crate::agent_sandbox::PodBinding {
+                    sandbox_name: "sandbox".into(),
+                    sandbox_uid: "sandbox-uid".into(),
+                    pod_name: "pod".into(),
+                    pod_uid: "pod-uid".into(),
+                    pod_ip: "127.0.0.1".parse().unwrap(),
+                    runtime_generation: None,
+                    runtime_container_id: Some("container".into()),
+                    runtime_restart_count: Some(0),
+                },
+            )
+            .with_native_identity(NativeRuntimeIdentity {
+                epoch: 1,
+                sandbox_id: None,
+                request_sha256: None,
+            });
+        assert!(!native_pool::state_matches_endpoint(&*transport.state.lock().await, &changed));
+        transport
+            .park_receiver_lease(None, &changed, Some(AcquiredLease::Owned(lease.clone())))
+            .await;
+        assert!(!transport.state.lock().await.receiver_leases.contains_key(&key));
+        assert!(lease.is_live());
+
         current.revoke();
         assert!(!lease.is_live());
         transport
