@@ -635,10 +635,11 @@ pub struct HistoryPageRoots {
 pub fn history_page_roots(rows: &[HistoryPageRow<'_>], subjects: usize) -> HistoryPageRoots {
     #[cfg(verus_keep_ghost)]
     proof! {
+        reveal(vstd::laws_eq::obeys_deep_eq);
+        broadcast use vstd::laws_eq::group_laws_eq;
         assert(vstd::laws_eq::obeys_deep_eq::<String>());
         reveal(HistoryMatch::matches_subject);
     }
-    let unmatched = HistoryMatch { matched: false };
     let mut query = HashSet::new();
     let mut row = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -677,8 +678,13 @@ pub fn history_page_roots(rows: &[HistoryPageRow<'_>], subjects: usize) -> Histo
             let matched = if subject < evidence.attributions.len() {
                 evidence.attributions[subject]
             } else {
-                unmatched
+                HistoryMatch { matched: false }
             };
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(matched.matches_subject() == (subject < evidence.attributions@.len()
+                    && evidence.attributions@[subject as int].matches_subject()));
+            }
             retain_history_roots(&mut roots, matched, &evidence.roots);
             #[cfg(verus_keep_ghost)]
             proof! { reveal_with_fuel(history_page_roots_prefix, 2); }
