@@ -37,9 +37,10 @@ use crate::{
 
 pub mod rules;
 use rules::{
-    assigned_terms, candidate_accepted, claim_access, claim_custody, first_command_waits,
-    preempted, retry_admitted, same_observation, worktree_unstarted, AssignRefusal, ClaimAccess,
-    ClaimCustody, StoredStartup, UnclaimedLease,
+    assigned_terms, candidate_accepted, claim_access, claim_custody, due_terms,
+    first_command_waits, preempted, retry_admitted, same_observation, startup_pin,
+    worktree_unstarted, AskedClaim, AssignRefusal, ClaimAccess, ClaimCustody, StoredStartup,
+    UnclaimedLease,
 };
 
 /// Read the first command of a starting Agent on the caller's session.
@@ -257,7 +258,7 @@ impl CoreStore {
     }
 
     /// Count this claim on the row that was read, while the predicate still selects it.
-    // formal: blocked — Repeat the observed revision, lease and predicate with the guarded write. | MongoDB driver and BSON | The guarded write compares the fence and the status. | startup_claim::a_claim_pins_the_row_that_it_read
+    // formal: core — Repeat the observed revision, lease and predicate with the guarded write. | MongoDB driver and BSON | The guarded write compares the fence and the status. The predicate is the one of the read. Also decided by agent_worker_store::startup_claim::rules::due_terms. | agent_worker_store::startup_claim::rules::startup_pin
     pub async fn pin_startup_claim(
         &self,
         agent: &Agent,
@@ -267,49 +268,60 @@ impl CoreStore {
         session: &mut ClientSession,
     ) -> Result<TransitionOutcome, GuardedWriteError> {
         let revision = i64::try_from(agent.revision).map_err(invalid)?;
+        let pin = startup_pin(agent.id.as_str(), fence, revision, lease);
         transition_with_fence_where(
             &self.agents(),
             session,
-            agent.id.as_str(),
-            fence,
-            "starting",
-            doc! {"$and": [predicate, {"revision": revision, "op_lease": lease}]},
-            doc! {"$inc": {"agent_startup_claim_revision": 1_i64}},
+            pin.agent,
+            pin.fence,
+            pin.status,
+            doc! {"$and": [predicate, {"revision": pin.revision, "op_lease": pin.lease}]},
+            doc! {"$inc": {"agent_startup_claim_revision": pin.counted}},
         )
         .await
     }
 }
 
 /// The due row of this candidate, with a lease that ended or belongs to another member.
-// formal: blocked — Select the asked startup by the clock of the server. | BSON | A retry also names the revision that it saw. | startup_claim::a_startup_is_claimed_from_its_due_row
+// formal: core — Select the asked startup by the clock of the server. | BSON | Write every proved term. A ready time that is no date becomes null and is refused. | agent_worker_store::startup_claim::rules::due_terms
 fn due_startup(asked: &AskedStartup<'_>) -> Result<Document, GuardedWriteError> {
     let (scope, candidate) = (asked.scope, asked.candidate);
-    let buckets: Vec<_> = scope.buckets.iter().copied().map(i32::from).collect();
+    let asked = AskedClaim {
+        agent: candidate.id.as_str(),
+        sandbox: candidate.sandbox_id.as_str(),
+        shard: candidate.shard_id,
+        served: scope.buckets,
+        member: scope.member_instance_id,
+        now: asked.now,
+        retry_revision: asked.retry_revision,
+    };
+    let terms = due_terms(&asked, STARTUP_UNCLAIMED);
+    let buckets: Vec<_> = terms.served.iter().copied().map(i32::from).collect();
     let ready_at = doc! {"$dateFromString": {
         "dateString": "$work_ready_at", "onError": null, "onNull": null,
     }};
     let mut predicate = doc! {
-        "_id": candidate.id.as_str(),
-        "sandbox_id": candidate.sandbox_id.as_str(),
-        "shard_id": {"$eq": i32::from(candidate.shard_id), "$in": buckets},
-        "status": "starting",
-        "work_ready_at": {"$lte": asked.now},
-        "op_lease.op_kind": "start_agent",
-        "owned_workspace_cleanup_admission_v1": {"$exists": false},
-        "channel_reuse_cleanup_execution": {"$exists": false},
+        "_id": terms.agent,
+        "sandbox_id": terms.sandbox,
+        "shard_id": {"$eq": i32::from(terms.shard), "$in": buckets},
+        "status": terms.status,
+        "work_ready_at": {"$lte": terms.ready_by},
+        "op_lease.op_kind": terms.kind,
+        (terms.cleanups.0): {"$exists": false},
+        (terms.cleanups.1): {"$exists": false},
         "$expr": {"$and": [
             {"$or": [
                 {"$lte": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
                 {"$and": [
-                    {"$ne": ["$op_lease.owner_member", {"$literal": scope.member_instance_id}]},
-                    {"$ne": ["$op_lease.owner_member", {"$literal": STARTUP_UNCLAIMED}]},
+                    {"$ne": ["$op_lease.owner_member", {"$literal": terms.closed_owners.0}]},
+                    {"$ne": ["$op_lease.owner_member", {"$literal": terms.closed_owners.1}]},
                 ]},
             ]},
             {"$ne": [ready_at.clone(), null]},
             {"$lte": [ready_at, "$$NOW"]},
         ]},
     };
-    if let Some(revision) = asked.retry_revision {
+    if let Some(revision) = terms.revision {
         predicate.insert("revision", i64::try_from(revision).map_err(invalid)?);
     }
     Ok(predicate)

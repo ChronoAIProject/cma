@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/startup_claim/rules.rs
++++ b/src/agent_worker_store/startup_claim/rules.rs
+@@ -235,3 +235,3 @@
+         ready_by: asked.now,
+-        closed_owners: (asked.member, unclaimed),
++        closed_owners: (asked.member, asked.member),
+         revision: asked.retry_revision,

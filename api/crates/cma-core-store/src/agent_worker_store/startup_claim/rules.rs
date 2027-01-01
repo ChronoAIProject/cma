@@ -184,3 +184,82 @@ pub fn preempted(outcome: PreemptionOutcome, fence: u64) -> bool {
         PreemptionOutcome::Superseded | PreemptionOutcome::StaleFence => false,
     }
 }
+
+/// The startup that a member asks for.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct AskedClaim<'a> {
+    pub agent: &'a str,
+    pub sandbox: &'a str,
+    pub shard: u16,
+    /// The shards that the member serves.
+    pub served: &'a [u16],
+    pub member: &'a str,
+    pub now: &'a str,
+    pub retry_revision: Option<u64>,
+}
+
+/// What the row of a startup must hold when it is read, and again when its claim is counted.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct DueTerms<'a> {
+    pub agent: &'a str,
+    pub sandbox: &'a str,
+    pub shard: u16,
+    pub served: &'a [u16],
+    pub status: &'static str,
+    pub kind: &'static str,
+    /// The fields of a cleanup. Both must be missing.
+    pub cleanups: (&'static str, &'static str),
+    /// The ready time must not be after this text, and its date not after the server clock.
+    pub ready_by: &'a str,
+    /// Under these owners only the end of the lease opens the row.
+    pub closed_owners: (&'a str, &'a str),
+    pub revision: Option<u64>,
+}
+
+// Rule — A startup is due for exactly the asked Agent in its Sandbox and a served shard: starting, without a cleanup, ready by both clocks, and with a lease that has ended or belongs to another named member. A retry also names the revision that it saw.
+#[cfg_attr(verus_keep_ghost, verus_spec(terms => ensures startup_due_rule(asked, unclaimed, terms)))]
+pub fn due_terms<'a>(asked: &AskedClaim<'a>, unclaimed: &'a str) -> DueTerms<'a> {
+    DueTerms {
+        agent: asked.agent,
+        sandbox: asked.sandbox,
+        shard: asked.shard,
+        served: asked.served,
+        status: "starting",
+        kind: "start_agent",
+        cleanups: (
+            "owned_workspace_cleanup_admission_v1",
+            "channel_reuse_cleanup_execution",
+        ),
+        ready_by: asked.now,
+        closed_owners: (asked.member, unclaimed),
+        revision: asked.retry_revision,
+    }
+}
+
+/// The observation under which a claim is counted.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct StartupPin<'a, L> {
+    pub agent: &'a str,
+    pub status: &'static str,
+    pub fence: u64,
+    pub revision: i64,
+    pub lease: L,
+    /// How much the counter of the claims grows.
+    pub counted: i64,
+}
+
+// Rule — A claim is counted once, and only on the starting Agent whose fence, revision and whole lease were read.
+#[cfg_attr(verus_keep_ghost, verus_spec(pin => ensures startup_pin_rule(agent, fence, revision, lease, pin)))]
+pub fn startup_pin<L>(agent: &str, fence: u64, revision: i64, lease: L) -> StartupPin<'_, L> {
+    StartupPin {
+        agent,
+        status: "starting",
+        fence,
+        revision,
+        lease,
+        counted: 1,
+    }
+}

@@ -83,4 +83,61 @@ pub open spec fn startup_preemption_rule(outcome: PreemptionOutcome, fence: u64,
     taken <==> outcome == (PreemptionOutcome::Applied { fence })
 }
 
+/// The fields of a stored startup that the claim reads.
+pub ghost struct StartupRow<L> {
+    pub agent: Seq<char>,
+    pub sandbox: Seq<char>,
+    pub shard: u16,
+    pub status: Seq<char>,
+    pub kind: Seq<char>,
+    /// Whether the row has a field of this name.
+    pub present: spec_fn(Seq<char>) -> bool,
+    /// Whether the text of the ready time is not after this text.
+    pub ready_by: spec_fn(Seq<char>) -> bool,
+    /// The ready time as a date, when it is one.
+    pub ready_ms: Option<int>,
+    pub owner: Seq<char>,
+    pub until_ms: int,
+    pub fence: u64,
+    pub revision: int,
+    pub lease: L,
+}
+
+pub open spec fn startup_selected<L>(terms: DueTerms<'_>, row: StartupRow<L>, now_ms: int) -> bool {
+    &&& row.agent == terms.agent@ && row.sandbox == terms.sandbox@
+    &&& row.shard == terms.shard && terms.served@.contains(row.shard)
+    &&& row.status == terms.status@ && row.kind == terms.kind@
+    &&& !(row.present)(terms.cleanups.0@) && !(row.present)(terms.cleanups.1@)
+    &&& (row.ready_by)(terms.ready_by@) && (row.ready_ms matches Some(ready) && ready <= now_ms)
+    &&& row.until_ms <= now_ms || row.owner != terms.closed_owners.0@ && row.owner != terms.closed_owners.1@
+    &&& terms.revision matches Some(revision) ==> row.revision == revision
+}
+
+pub open spec fn startup_due<L>(asked: &AskedClaim<'_>, unclaimed: &str, row: StartupRow<L>, now_ms: int) -> bool {
+    let ready = (row.ready_by)(asked.now@) && (row.ready_ms matches Some(ready) && ready <= now_ms);
+    let other = row.owner != asked.member@ && row.owner != unclaimed@;
+    &&& row.agent == asked.agent@ && row.sandbox == asked.sandbox@ && row.shard == asked.shard && asked.served@.contains(asked.shard)
+    &&& row.status == "starting"@ && row.kind == "start_agent"@
+    &&& !(row.present)("owned_workspace_cleanup_admission_v1"@) && !(row.present)("channel_reuse_cleanup_execution"@)
+    &&& ready && (row.until_ms <= now_ms || other)
+    &&& asked.retry_revision is None || row.revision == asked.retry_revision->Some_0
+}
+
+pub open spec fn startup_due_rule(asked: &AskedClaim<'_>, unclaimed: &str, terms: DueTerms<'_>) -> bool {
+    forall |row: StartupRow<()>, now_ms: int| #[trigger] startup_selected(terms, row, now_ms) <==> startup_due(asked, unclaimed, row, now_ms)
+}
+
+pub open spec fn startup_pinned<L>(pin: StartupPin<'_, L>, row: StartupRow<L>) -> bool {
+    &&& row.agent == pin.agent@ && row.status == pin.status@
+    &&& row.fence == pin.fence && row.revision == pin.revision && row.lease == pin.lease
+}
+
+pub open spec fn startup_pin_rule<L>(agent: &str, fence: u64, revision: i64, lease: L, pin: StartupPin<'_, L>) -> bool {
+    &&& pin.counted == 1
+    &&& forall |row: StartupRow<L>| #[trigger] startup_pinned(pin, row) <==> {
+        &&& row.agent == agent@ && row.status == "starting"@
+        &&& row.fence == fence && row.revision == revision && row.lease == lease
+    }
+}
+
 }
