@@ -48,7 +48,6 @@ check = "exports"
 text = "Choose the effect disposition, retry deadline, and rollback proof for a fenced operation."
 items = [
     "fenced_timeout",
-    "fenced_timeout::pause_cancellation_authorized",
     "fenced_timeout::pause",
     "fenced_timeout::pause::PauseObservation",
     "fenced_timeout::pause::PauseObservation::claimed_id",
@@ -215,6 +214,7 @@ items = [
     "fenced_timeout::native_retry_published",
     "fenced_timeout::projected_provider_object",
     "fenced_timeout::quiescence_evidence_matches",
+    "fenced_timeout::pause_cancellation_authorized",
     "fenced_timeout::retry_wake_ms",
     "fenced_timeout::rollback_finality_read",
     "fenced_timeout::rollback_fence_cause",

@@ -84,7 +84,6 @@ pub mod profiles;
 pub mod qualification;
 pub mod released_runtime;
 pub mod resource_access;
-mod retry_schedule;
 pub mod sandbox;
 pub use cma_usage::sandbox_metrics;
 pub mod sandbox_usage;

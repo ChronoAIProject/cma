@@ -3,7 +3,7 @@ use super::tests::{active_parent, gate_effects, handle};
 use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::agent_manager::takeover::receiver_gate_port::{GateEvent, ReceiverGatePort};
-use crate::store::MongoSandboxStore;
+use crate::store::{ActiveReceiverPurpose, MongoSandboxStore};
 use layer2_core::agent_ownership::{
     ConfirmedMembership, Member, Membership, MembershipUpdate, PROTOCOL_VERSION,
 };
