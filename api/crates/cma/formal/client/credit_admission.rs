@@ -17,6 +17,25 @@ fn check_command_credit_preflight(kind: AgentOperationKind, receipt: Option<Resu
     assert(!known && !interrupt && absent && failed); // checks command_credit_preflight_rule with check_command_credit_preflight in command_preflight_skips_interrupts_and_known_receipts
 }
 
+fn check_command_credit_dispatch() {
+    let approval = command_credit_dispatch(AgentOperationKind::AnswerApproval, true);
+    let message = command_credit_dispatch(AgentOperationKind::SendMessage, true);
+    let interrupt = command_credit_dispatch(AgentOperationKind::Interrupt, true);
+    let disabled = command_credit_dispatch(AgentOperationKind::AnswerApproval, false);
+    assert(approval && message && !interrupt && !disabled); // checks command_credit_dispatch_rule with check_command_credit_dispatch in command_credit_dispatch_only_exempts_interrupt_or_disabled_standing
+}
+
+fn check_command_credit_reservation() {
+    let mixed = command_credit_reservation(
+        AgentOperationKind::Interrupt, Some(AgentOperationKind::SendMessage), false, true,
+    );
+    let approval = command_credit_reservation(AgentOperationKind::AnswerApproval, None, false, true);
+    let interrupt = command_credit_reservation(AgentOperationKind::Interrupt, None, false, true);
+    let startup = command_credit_reservation(AgentOperationKind::SendMessage, None, true, true);
+    let disabled = command_credit_reservation(AgentOperationKind::SendMessage, None, false, false);
+    assert(mixed && approval && !interrupt && !startup && !disabled); // checks command_credit_reservation_rule with check_command_credit_reservation in command_credit_reservation_checks_the_replacement_before_exempting_interrupt
+}
+
 fn check_lifecycle_credit_payer(parent: Option<u32>, owner: u32) {
     let actual = lifecycle_credit_payer(parent, owner);
     assert(actual matches LifecycleCreditPayer::Parent(id) ==> parent == Some(id));

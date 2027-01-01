@@ -1,3 +1,4 @@
+use crate::store::credit_admission_rules::command_credit_dispatch;
 use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
 use cma_core_store::credit_standing::owner_pause::{
     credit_dispatch_route, credit_dispatch_write_accepted, CreditDispatchRoute,
@@ -15,6 +16,7 @@ use mongodb::options::ReadConcern;
 use mongodb::ClientSession;
 
 use super::super::sandbox_mongo::{record_bson, signed, MongoSandboxStore};
+use super::credit_command_kind::command_kind_for_credit;
 use super::{records, startup::startup_identity, worker_apply, ApplyError};
 
 mod revive_admission;
@@ -454,9 +456,10 @@ pub(in crate::store) async fn bind(
             return Err(CommandLedgerError::StaleClaim.into());
         }
     };
-    if store.credit_standing().is_some()
-        && command.receipt.envelope.command != AgentCommand::Interrupt
-    {
+    if command_credit_dispatch(
+        command_kind_for_credit(&command.receipt.envelope.command),
+        store.credit_standing().is_some(),
+    ) {
         let row = store
             .sandboxes
             .find_one(doc! {"_id": current.sandbox_id.as_str()})
@@ -468,14 +471,7 @@ pub(in crate::store) async fn bind(
         if parent.owner != current.owner {
             return Err(CommandLedgerError::NotFound.into());
         }
-        super::reserve::check_work_credit(
-            store,
-            session,
-            &parent,
-            &command.receipt.envelope.command,
-            None,
-        )
-        .await?;
+        super::reserve::check_work_credit(store, session, &parent, None).await?;
     }
     super::super::media_uploads::require_continuation(store, &command.receipt.envelope, session)
         .await?;

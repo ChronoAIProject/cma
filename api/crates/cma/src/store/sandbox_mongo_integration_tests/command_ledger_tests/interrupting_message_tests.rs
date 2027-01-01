@@ -49,6 +49,33 @@ pub(super) async fn finish(
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn credit_refuses_a_replacement_message_but_exempts_the_standalone_interrupt() {
+    use crate::store::sandbox_mongo::runtime_credit_fixture::FreshRuntimeStanding;
+    use cma_core_store::credit_standing::{CreditAdmission, CreditStart};
+
+    let (client, name) = database("interrupt_replacement_credit").await;
+    let (store, agent, control, _) = composed(&name, &client).await;
+    let standing = Arc::new(FreshRuntimeStanding::for_start(
+        CreditStart::Ordinary,
+        CreditAdmission::Restricted,
+    ));
+    store.install_credit_standing(standing.clone()).unwrap();
+    let request = pair(control.clone());
+    let before = snapshot(&store).await;
+    assert_eq!(
+        store.reserve_interrupting_message(request).await.unwrap_err(),
+        CommandLedgerError::CreditRestricted
+    );
+    assert_eq!(standing.calls(), [("session", agent.owner.clone())]);
+    assert_eq!(snapshot(&store).await, before);
+
+    store.reserve_targeted_control(control).await.unwrap();
+    assert_eq!(standing.calls(), [("session", agent.owner)]);
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn stop_and_replacement_read_control_and_source_with_the_resource_snapshot() {
     let mut counts = Vec::new();
     for paired in [false, true] {

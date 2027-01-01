@@ -1,4 +1,5 @@
 use crate::store::agent_log_telemetry::ScanCaller;
+use crate::store::credit_admission_rules::command_credit_reservation;
 use cma_core_store::agent_commands::command_custody_rules::{
     launch_reservation_admitted, LaunchReservation,
 };
@@ -17,6 +18,7 @@ use super::super::agent_log_integrity::{
 };
 use super::super::agents::read_agent;
 use super::super::sandbox_mongo::{require_version, signed, MongoSandboxStore};
+use super::credit_command_kind::command_kind_for_credit;
 use super::{records, ApplyError};
 pub(super) use bulk_write::try_ordered_writes;
 use bulk_write::{CommandInsert, OrderWrite, ReservationWrites};
@@ -132,12 +134,8 @@ pub(super) async fn check_work_credit(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
     parent: &layer2_core::sandbox::Sandbox,
-    command: &AgentCommand,
     preflight: Option<&CreditPreflight>,
 ) -> Result<(), ApplyError> {
-    if *command == AgentCommand::Interrupt || store.credit_standing().is_none() {
-        return Ok(());
-    }
     let cached = CreditPreflight {
         payer: parent.owner.clone(),
         start: CreditStart::Ordinary,
@@ -155,7 +153,7 @@ pub(super) async fn check_work_credit(
     }
 }
 
-// formal: blocked — Reserve a command only under the guard that its launch authority needs. | cross-crate call | Core Store proves launch_reservation_admitted. This function names the guard and the commands. The reads and writes stay here in their order. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::guild_launch_tests::a_turn_begun_for_guild_takes_no_more_input_but_can_be_interrupted
+// formal: blocked — Reserve only under the required launch guard and apply the fresh credit check to the effective command. | MongoDB session and cross-crate rules | Use launch_reservation_admitted and command_credit_reservation over the original request and optional replacement. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::guild_launch_tests::a_turn_begun_for_guild_takes_no_more_input_but_can_be_interrupted
 async fn apply_reservation(
     store: &MongoSandboxStore,
     request: &CommandReservation,
@@ -292,8 +290,13 @@ async fn apply_reservation(
     {
         return Err(CommandLedgerError::NotAdmissible.into());
     }
-    if !pending_startup {
-        check_work_credit(store, session, &parent, &message.envelope.command, credit).await?;
+    if command_credit_reservation(
+        command_kind_for_credit(&request.envelope.command),
+        replacement.map(|replacement| command_kind_for_credit(&replacement.envelope.command)),
+        pending_startup,
+        store.credit_standing().is_some(),
+    ) {
+        check_work_credit(store, session, &parent, credit).await?;
     }
     if has_message
         && admit(

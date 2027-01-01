@@ -39,6 +39,31 @@ pub fn command_credit_preflight<D, E>(
     }
 }
 
+/// Rule — An installed credit service checks dispatch for every kind except Interrupt.
+#[cfg_attr(verus_keep_ghost, verus_spec(read =>
+    ensures command_credit_dispatch_rule(kind, standing_installed, read)
+))]
+pub fn command_credit_dispatch(kind: AgentOperationKind, standing_installed: bool) -> bool {
+    standing_installed && !matches!(kind, AgentOperationKind::Interrupt)
+}
+
+/// Rule — Check fresh reservations using the replacement kind when supplied and skip pending startup.
+#[cfg_attr(verus_keep_ghost, verus_spec(read =>
+    ensures command_credit_reservation_rule(requested, replacement, pending_startup, standing_installed, read)
+))]
+pub fn command_credit_reservation(
+    requested: AgentOperationKind,
+    replacement: Option<AgentOperationKind>,
+    pending_startup: bool,
+    standing_installed: bool,
+) -> bool {
+    let effective = match replacement {
+        Some(kind) => kind,
+        None => requested,
+    };
+    !pending_startup && command_credit_dispatch(effective, standing_installed)
+}
+
 /// Rule — An actual parent selects its own credit check. Only parent absence uses the owner.
 #[cfg_attr(verus_keep_ghost, verus_spec(payer =>
     ensures lifecycle_credit_payer_rule(parent, owner, payer)
@@ -106,5 +131,33 @@ pub fn new_credit_verdict<E>(
         Some(Ok(CreditAdmission::Restricted)) => Ok(Err(NewCreditRefusal::Restricted)),
         Some(Ok(CreditAdmission::Unavailable)) => Ok(Err(NewCreditRefusal::Unavailable)),
         Some(Err(error)) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use AgentOperationKind::{AnswerApproval, Interrupt, SendMessage};
+
+    #[test]
+    fn command_credit_dispatch_only_exempts_interrupt_or_disabled_standing() {
+        assert!(command_credit_dispatch(AnswerApproval, true));
+        assert!(command_credit_dispatch(SendMessage, true));
+        assert!(!command_credit_dispatch(Interrupt, true));
+        assert!(!command_credit_dispatch(AnswerApproval, false));
+    }
+
+    #[test]
+    fn command_credit_reservation_checks_the_replacement_before_exempting_interrupt() {
+        assert!(command_credit_reservation(
+            Interrupt,
+            Some(SendMessage),
+            false,
+            true
+        ));
+        assert!(command_credit_reservation(AnswerApproval, None, false, true));
+        assert!(!command_credit_reservation(Interrupt, None, false, true));
+        assert!(!command_credit_reservation(SendMessage, None, true, true));
+        assert!(!command_credit_reservation(SendMessage, None, false, false));
     }
 }
