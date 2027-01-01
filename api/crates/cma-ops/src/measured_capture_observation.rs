@@ -86,7 +86,7 @@ pub trait MeasuredCaptureBackend: Sync {
     ) -> Result<MeasuredCaptured>;
 }
 
-// formal: core — Apply measured_source_metric, measured_source_name, measured_source_identity and measured_observation_budget to the original metrics before dispatching accepted observations. | measured_capture_rules::measured_source_identity
+// formal: core — Check original metric and source observations, then apply the observation budget before dispatching accepted observations. | measured_capture_rules::measured_observation_budget
 pub async fn execute<Backend: MeasuredCaptureBackend>(
     backend: &Backend,
     database: &Database,
@@ -120,17 +120,7 @@ pub async fn execute<Backend: MeasuredCaptureBackend>(
                 .export_raw(source, binding, metric, name, active)
                 .await?;
             series.retain(|row| {
-                let verified = measured_source_identity(
-                    volume,
-                    MeasuredSourceIdentity {
-                        pvc: backend.source_label(row, "pvc_uid"),
-                        retained_pvc: facts.pvc_uid,
-                        pod: backend.source_label(row, "pod_uid"),
-                        retained_pod: facts.pod_uid,
-                        container: backend.source_label(row, "container_id"),
-                        retained_container: facts.container_id,
-                    },
-                );
+                let verified = measured_series_matches(backend, row, &facts, volume);
                 if !verified {
                     unattributed_series += 1;
                     unattributed_samples += backend.sample_count(row) as u64;
@@ -168,6 +158,26 @@ pub async fn execute<Backend: MeasuredCaptureBackend>(
         "incomplete_metric_intervals":incomplete,"bindings":bindings.len(),
         "unattributed_source_series":unattributed_series,"unattributed_source_samples":unattributed_samples,
     })))
+}
+
+// formal: core — Compare the source series labels with the original retained binding identities. | measured_capture_rules::measured_source_identity
+fn measured_series_matches<Backend: MeasuredCaptureBackend>(
+    backend: &Backend,
+    row: &Backend::Series,
+    binding: &MeasuredBindingFacts<'_>,
+    volume: bool,
+) -> bool {
+    measured_source_identity(
+        volume,
+        MeasuredSourceIdentity {
+            pvc: backend.source_label(row, "pvc_uid"),
+            retained_pvc: binding.pvc_uid,
+            pod: backend.source_label(row, "pod_uid"),
+            retained_pod: binding.pod_uid,
+            container: backend.source_label(row, "container_id"),
+            retained_container: binding.container_id,
+        },
+    )
 }
 
 // formal: core — Apply measured_observer_revision, measured_binding_query_limit, measured_binding_observation and measured_binding_set to the original MongoDB snapshot. | measured_capture_rules::measured_binding_observation
