@@ -513,9 +513,8 @@ impl ControlPlaneComposition {
             relay.as_ref(),
         );
         let router = binding_diagnostics::router(binding_diagnostics, router);
-        let notification_order = (config.features.notifications_enabled
-            || config.features.automatic_notifications)
-            .then(|| {
+        let notification_order =
+            crate::config::notifications_storage_required(&config.features).then(|| {
                 cma_notifications::store::NotificationCommitOrder::new(
                     &stores.runtime_switch_database(),
                 )

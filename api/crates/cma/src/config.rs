@@ -93,6 +93,16 @@ pub(crate) use sandbox_metrics::MetricsConfig;
 pub(crate) use usage_billing::UsageBillingConfig;
 pub(crate) use usage_transport::UsageExportConfig;
 
+// formal: core — Select the shared Notification schema requirement from the two observed settings. | cma_notifications::rules::notification_schema_requirement
+pub(crate) fn notifications_storage_required(features: &FeatureFlags) -> bool {
+    let automatic = features.automatic_notifications;
+    cma_notifications::rules::notification_schema_requirement(
+        features.notifications_enabled,
+        Some(automatic),
+    )
+    .unwrap_or(automatic)
+}
+
 const DEFAULT_BIND: &str = "0.0.0.0:8080";
 const DEFAULT_PUBLIC_URL: &str = "http://localhost:8080";
 const DEFAULT_CORS_ORIGIN: &str = "http://localhost:5173";

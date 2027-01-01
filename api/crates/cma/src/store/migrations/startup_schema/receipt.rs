@@ -48,12 +48,6 @@ pub(crate) async fn verify(
     {
         return Err("Agent Manager startup schema is incomplete");
     }
-    let automatic = config.features.automatic_notifications;
-    let notifications = cma_notifications::rules::notification_schema_requirement(
-        config.features.notifications_enabled,
-        Some(automatic),
-    )
-    .unwrap_or(automatic);
     if !serving_schema::inspect(
         db,
         &serving,
@@ -64,7 +58,7 @@ pub(crate) async fn verify(
             cold_pool_retirement,
             warm_pool_v2: config.runtime.warm_pool_v2_enabled(),
             account_deletion: config.account_deletion_enabled,
-            notifications,
+            notifications: crate::config::notifications_storage_required(&config.features),
         },
     )
     .await?
