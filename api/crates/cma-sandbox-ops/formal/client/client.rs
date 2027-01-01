@@ -1038,6 +1038,8 @@ include!("direct_open.rs");
 #[path = "unpublished_recovery_client.rs"]
 mod unpublished_recovery;
 
+#[path = "agent_context_client.rs"]
+mod agent_context_client;
 #[path = "retained_control.rs"]
 mod retained_control;
 

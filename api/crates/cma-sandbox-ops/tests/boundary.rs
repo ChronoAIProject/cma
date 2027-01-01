@@ -2514,6 +2514,8 @@ mod retry_review;
 #[path = "boundary/retained_connection.rs"]
 mod retained_connection;
 
+#[path = "boundary/agent_context.rs"]
+mod agent_context;
 #[path = "boundary/workspace_observations.rs"]
 mod workspace_observations;
 

@@ -1,0 +1,7 @@
+--- a/src/agent_worker/support/context_rules.rs
++++ b/src/agent_worker/support/context_rules.rs
+@@ -46,3 +46,3 @@
+ pub fn context_needs_restore_check(status: SandboxStatus) -> bool {
+-    matches!(status, SandboxStatus::Rotating)
++    matches!(status, SandboxStatus::Rotating | SandboxStatus::Active)
+ }

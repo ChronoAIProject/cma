@@ -1,0 +1,7 @@
+--- a/src/agent_worker/support/context_rules.rs
++++ b/src/agent_worker/support/context_rules.rs
+@@ -28,3 +28,3 @@
+         Ok(None) => return Err(Missing),
+-        Err(error) => return Err(Store(error)),
++        Err(_) => return Err(Missing),
+     };

@@ -1,0 +1,7 @@
+--- a/src/agent_worker/support/context_rules_spec.rs
++++ b/src/agent_worker/support/context_rules_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn context_restore_check_rule(status: SandboxStatus, result: bool) -> bool {
+-    result == (status == SandboxStatus::Rotating)
++    status == SandboxStatus::Active || result == (status == SandboxStatus::Rotating)
+ }

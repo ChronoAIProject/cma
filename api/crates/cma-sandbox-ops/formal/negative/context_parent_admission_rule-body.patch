@@ -1,0 +1,7 @@
+--- a/src/agent_worker/support/context_rules.rs
++++ b/src/agent_worker/support/context_rules.rs
+@@ -64,3 +64,3 @@
+ ) -> AgentContextAdmission {
+-    if context_needs_restore_check(status) && restored != Some(true) {
++    if context_needs_restore_check(status) && restored != Some(true) && !checkpoint {
+         AgentContextAdmission::Updating

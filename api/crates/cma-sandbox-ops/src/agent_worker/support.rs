@@ -10,6 +10,8 @@ use layer3_adapter::{AdapterError, RuntimeHandle};
 
 use crate::agent_skills::AgentSkillResolutionError;
 
+pub mod context;
+pub mod context_rules;
 mod failures;
 pub use failures::{
     adapter_failure, cleanup_failure, missing_parent, parent_store_failure, skill_failure,

@@ -1,0 +1,7 @@
+--- a/src/agent_worker/support/context_rules_spec.rs
++++ b/src/agent_worker/support/context_rules_spec.rs
+@@ -14,3 +14,3 @@
+         Err(AgentContextParentError::Store(error)) =>
+-            sandbox == Err(error) || (sandbox_ready && workspace == Err(error))
++            sandbox is Err || (sandbox_ready && workspace == Err(error))
+                 || (sandbox_ready && workspace_ready && worktree == Err(error)),
