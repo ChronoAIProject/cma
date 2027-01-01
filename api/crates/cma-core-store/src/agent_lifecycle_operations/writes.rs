@@ -140,45 +140,20 @@ fn access_filter(live: Document, pin: &AccessPin<'_>) -> Document {
     )
 }
 
-// formal: blocked — Turn each pin-plan condition into a compare-and-set field. | BSON document | Empty or equal fields use a two-element list. | lifecycle_writes::each_pin_is_written_once_before_an_allocation
+/// The plain form of a condition would also match a list that holds the value, so each field is compared as a whole.
+// formal: blocked — Render each pin-plan field and its accepted values as one condition beside the claim. | MongoDB aggregation expression | The paths and the values come from repository_guard. The condition that the claim brings stays. | lifecycle_writes::a_pin_needs_the_exact_value_in_every_field
 fn repository_filter(mut live: Document, guard: [Option<RepositoryField<Bson>>; 5]) -> Document {
-    for field in guard.into_iter().flatten() {
-        match field {
-            RepositoryField::Unallocated => {
-                live.insert("sandbox_id", Bson::Null);
-            }
-            RepositoryField::Owner(owner) => {
-                live.insert("owner", owner);
-            }
-            RepositoryField::Commit(commit) => {
-                live.insert(
-                    "repository_commit",
-                    doc! {"$in": [Bson::Null, Bson::String(commit.into())]},
-                );
-            }
-            RepositoryField::NoCommit => {
-                live.insert("repository_commit", Bson::Null);
-            }
-            RepositoryField::PublicBehavior => {
-                live.insert(
-                    "input.behavior",
-                    doc! {"$in": ["repository_choice", "public_repository"]},
-                );
-            }
-            RepositoryField::Public(pin) => {
-                live.insert("public_repository", doc! {"$in": [Bson::Null, pin]});
-            }
-            RepositoryField::NoPublic => {
-                live.insert("public_repository", Bson::Null);
-            }
-            RepositoryField::Access(pin) => {
-                live.insert("repository_access_pin", doc! {"$in": [Bson::Null, pin]});
-            }
-            RepositoryField::NoAccess => {
-                live.insert("repository_access_pin", Bson::Null);
-            }
-        }
+    let mut terms = vec![live.remove("$expr").unwrap_or(Bson::Boolean(true))];
+    for RepositoryField { path, values } in guard.into_iter().flatten() {
+        let accepted = values.into_iter().flatten().map(|value| match value {
+            PinValue::Absent => Bson::Null,
+            PinValue::Text(text) => doc! {"$literal": text}.into(),
+            PinValue::Stored(pin) => doc! {"$literal": pin}.into(),
+        });
+        let stored = doc! {"$ifNull": [format!("${path}"), Bson::Null]};
+        terms.push(doc! {"$in": [stored, accepted.collect::<Vec<_>>()]}.into());
     }
+    live.insert("$expr", doc! {"$and": terms});
     live
 }
 

@@ -1,4 +1,4 @@
-use cma_core_store::agent_lifecycle_operations::writes::rules::{quota_guard, release_claim, repository_guard, sandbox_bind_guard, ClaimEnd, RepositoryField, RepositoryPin};
+use cma_core_store::agent_lifecycle_operations::writes::rules::{quota_guard, release_claim, repository_guard, sandbox_bind_guard, ClaimEnd, PinValue, RepositoryPin};
 use vstd::prelude::*;
 
 verus! {
@@ -22,10 +22,11 @@ fn a_sandbox_binding_excludes_an_array() {
 }
 
 fn a_public_repository_pin_excludes_private_access() {
+    proof { reveal_strlit("sandbox_id"); reveal_strlit("owner"); reveal_strlit("own"); reveal_strlit("commit"); reveal_strlit("repository_choice"); reveal_strlit("public_repository"); reveal_strlit("repository_access_pin"); }
     let public = repository_guard(RepositoryPin::Public(7u8));
     let access = repository_guard(RepositoryPin::Access { owner: "own", commit: "commit", pin: 9u8 });
     let commit = repository_guard(RepositoryPin::<u8>::Commit("commit"));
-    assert(public@[3] == Some(RepositoryField::NoAccess) && public@[4] == Some(RepositoryField::Public(7)) && access@[3] == Some(RepositoryField::Access(9)) && commit@[0] == Some(RepositoryField::Unallocated)); // checks lifecycle_repository_guard_rule with lifecycle_claim_release_client::a_public_repository_pin_excludes_private_access in lifecycle_writes::each_pin_is_written_once_before_an_allocation
+    assert((public@[2] matches Some(field) && field.values@[0] matches Some(PinValue::Text(kind)) && kind@ == "repository_choice"@) && (public@[3] matches Some(field) && field.path@ == "repository_access_pin"@ && field.values@[0] == Some(PinValue::<u8>::Absent) && field.values@[1] is None) && (public@[4] matches Some(field) && field.values@[1] == Some(PinValue::Stored(7u8))) && (access@[0] matches Some(field) && field.path@ == "owner"@ && field.values@[0] matches Some(PinValue::Text(owner)) && owner@ == "own"@ && field.values@[1] is None) && (commit@[1] matches Some(field) && field.values@[1] matches Some(PinValue::Text(named)) && named@ == "commit"@) && commit@[2] is None); // checks lifecycle_repository_guard_rule with lifecycle_claim_release_client::a_public_repository_pin_excludes_private_access in lifecycle_writes::each_pin_is_written_once_before_an_allocation
 }
 
 }

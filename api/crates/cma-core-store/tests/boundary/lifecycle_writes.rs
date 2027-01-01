@@ -159,6 +159,13 @@ async fn a_lost_claim_writes_nothing() {
         lost(claimed!(peer).retry_sandbox_quota(None).await);
         lost(claimed!(peer).mark_sandbox("sandbox").await);
         lost(claimed!(peer).pin_repository_commit("commit").await);
+        lost(claimed!(peer).pin_public_repository("url", "commit").await);
+        let access = AccessPin {
+            owner: "owner",
+            commit: "commit",
+            value: Bson::Null,
+        };
+        lost(claimed!(peer).pin_repository_access(access).await);
         lost(claimed!(peer).wait_for_connection(Bson::Null).await);
     }
     let gone = peer(1, None).await;
@@ -429,55 +436,204 @@ async fn a_sandbox_is_bound_once() {
     );
 }
 
+/// The claim with the accepted values of each field. Null stands for a missing field too.
+fn live_and_exact(fields: &[(&str, Vec<Bson>)]) -> Document {
+    let mut terms = vec![Bson::Boolean(true)];
+    for (path, values) in fields {
+        let stored = doc! {"$ifNull": [*path, Bson::Null]};
+        let values = values.iter().map(|value| match value {
+            Bson::Null => Bson::Null,
+            value => doc! {"$literal": value}.into(),
+        });
+        terms.push(doc! {"$in": [stored, values.collect::<Vec<_>>()]}.into());
+    }
+    live_and(doc! {"$expr": {"$and": terms}})
+}
+
 #[tokio::test]
 async fn each_pin_is_written_once_before_an_allocation() {
+    let none = || vec![Bson::Null];
     let peer = peer(1, None).await;
     let public = claimed!(peer).pin_public_repository("url", "commit").await;
     public.unwrap();
     let pin = doc! {"url": "url", "commit": "commit"};
     let (filter, change) = update(&peer);
+    let choices = vec!["repository_choice".into(), "public_repository".into()];
     assert_eq!(
         filter,
-        live_and(doc! {
-            "sandbox_id": Bson::Null, "repository_commit": Bson::Null,
-            "input.behavior": {"$in": ["repository_choice", "public_repository"]},
-            "repository_access_pin": Bson::Null,
-            "public_repository": {"$in": [Bson::Null, pin.clone()]},
-        })
+        live_and_exact(&[
+            ("$sandbox_id", none()),
+            ("$repository_commit", none()),
+            ("$input.behavior", choices),
+            ("$repository_access_pin", none()),
+            ("$public_repository", vec![Bson::Null, pin.clone().into()]),
+        ])
     );
     assert_eq!(plain(&change), doc! {"public_repository": pin});
 
     let commit = claimed!(peer).pin_repository_commit("commit").await;
     commit.unwrap();
     let (filter, change) = update(&peer);
+    let commits = vec![Bson::Null, "commit".into()];
     assert_eq!(
         filter,
-        live_and(doc! {
-            "sandbox_id": Bson::Null, "repository_commit": {"$in": [Bson::Null, "commit"]},
-        })
+        live_and_exact(&[
+            ("$sandbox_id", none()),
+            ("$repository_commit", commits.clone()),
+        ])
     );
     assert_eq!(plain(&change), doc! {"repository_commit": "commit"});
 
+    let connection: Bson = doc! {"connection": "one"}.into();
     let access = AccessPin {
         owner: "owner",
         commit: "commit",
-        value: Bson::Document(doc! {"connection": "one"}),
+        value: connection.clone(),
     };
     let access = claimed!(peer).pin_repository_access(access).await;
     access.unwrap();
     let (filter, change) = update(&peer);
     assert_eq!(
         filter,
-        live_and(doc! {
-            "owner": "owner", "sandbox_id": Bson::Null, "public_repository": Bson::Null,
-            "repository_access_pin": {"$in": [Bson::Null, {"connection": "one"}]},
-            "repository_commit": {"$in": [Bson::Null, "commit"]},
-        })
+        live_and_exact(&[
+            ("$owner", vec!["owner".into()]),
+            ("$sandbox_id", none()),
+            ("$public_repository", none()),
+            ("$repository_access_pin", vec![Bson::Null, connection]),
+            ("$repository_commit", commits),
+        ])
     );
     assert_eq!(
         plain(&change),
         doc! {"repository_access_pin": {"connection": "one"}, "repository_commit": "commit"}
     );
+}
+
+/// A pin of one kind, with the fields that have to be empty and the values that it may write again.
+struct PinCase {
+    name: &'static str,
+    empty: &'static [&'static str],
+    again: Document,
+    /// A field that has to hold its value already, and the value.
+    needed: Option<(&'static str, &'static str)>,
+}
+
+impl PinCase {
+    async fn write(
+        &self,
+        operations: &mongodb::Collection<Operation>,
+    ) -> Result<(), OperationError> {
+        let claim = ClaimedOperation::<Operation> {
+            operations,
+            fields: Operation::fields,
+            live: live_and(doc! {"$expr": {"$eq": ["$status", "running"]}}),
+        };
+        match self.name {
+            "public" => claim.pin_public_repository("url", "commit").await,
+            "commit" => claim.pin_repository_commit("commit").await,
+            _ => {
+                let access = AccessPin {
+                    owner: "owner",
+                    commit: "commit",
+                    value: doc! {"connection": "one"}.into(),
+                };
+                claim.pin_repository_access(access).await
+            }
+        }
+    }
+}
+
+/// Each condition of a pin is met by the value itself. A list that holds it is another value.
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable replica set"]
+async fn a_pin_needs_the_exact_value_in_every_field() {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB replica set");
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let name = format!("lifecycle_writes_{}", uuid::Uuid::new_v4().simple());
+    let db = client.database(&name);
+    let rows = db.collection::<Document>(OPERATIONS);
+    let base = doc! {
+        "_id": "operation", "lease_token": "claim:old:member:3", "status": "running",
+        "owner": "owner", "behavior": "repository_choice",
+    };
+    let store = async |fields: &Document| {
+        // The behavior stands inside the input.
+        let mut row = fields.clone();
+        if let Some(behavior) = row.remove("behavior") {
+            row.insert("input", doc! {"behavior": behavior});
+        }
+        let stored = rows.replace_one(doc! {"_id": "operation"}, &row);
+        stored.upsert(true).await.unwrap();
+        row
+    };
+    let with = |field: &str, value: Bson| {
+        let mut row = base.clone();
+        row.insert(field, value);
+        row
+    };
+    let cases = [
+        PinCase {
+            name: "public",
+            empty: &["sandbox_id", "repository_commit", "repository_access_pin"],
+            again: doc! {"public_repository": {"url": "url", "commit": "commit"}},
+            needed: Some(("behavior", "repository_choice")),
+        },
+        PinCase {
+            name: "commit",
+            empty: &["sandbox_id"],
+            again: doc! {"repository_commit": "commit"},
+            needed: None,
+        },
+        PinCase {
+            name: "access",
+            empty: &["sandbox_id", "public_repository"],
+            again: doc! {"repository_access_pin": {"connection": "one"}, "repository_commit": "commit"},
+            needed: Some(("owner", "owner")),
+        },
+    ];
+    for case in &cases {
+        let mut nulls = base.clone();
+        let pinned = case.again.keys().map(String::as_str);
+        for field in case.empty.iter().copied().chain(pinned) {
+            nulls.insert(field, Bson::Null);
+        }
+        let mut repeated = base.clone();
+        repeated.extend(case.again.clone());
+        for accepted in [&base, &nulls, &repeated] {
+            store(accepted).await;
+            case.write(&db.collection(OPERATIONS)).await.unwrap();
+            let row = rows.find_one(doc! {}).await.unwrap().unwrap();
+            for (field, value) in &case.again {
+                assert_eq!(row.get(field), Some(value), "{} {accepted}", case.name);
+            }
+        }
+
+        let list = |value: Bson| Bson::Array(vec![value]);
+        let mut refused = vec![with("status", "queued".into())];
+        for field in case.empty.iter().copied() {
+            refused.push(with(field, "other".into()));
+            refused.push(with(field, list(Bson::Null)));
+        }
+        for (field, value) in &case.again {
+            for other in ["other".into(), list(Bson::Null), list(value.clone())] {
+                refused.push(with(field, other));
+            }
+        }
+        if let Some((field, value)) = case.needed {
+            for other in ["other".into(), Bson::Null, list(value.into())] {
+                refused.push(with(field, other));
+            }
+            let mut missing = base.clone();
+            missing.remove(field);
+            refused.push(missing);
+        }
+        for fields in refused {
+            let row = store(&fields).await;
+            lost(case.write(&db.collection(OPERATIONS)).await);
+            assert_eq!(rows.find_one(doc! {}).await.unwrap(), Some(row));
+        }
+    }
+    db.drop().await.unwrap();
 }
 
 #[tokio::test]

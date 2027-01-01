@@ -233,40 +233,86 @@ pub enum RepositoryPin<'a, T> {
     },
 }
 
+/// One value that a pin accepts in a stored field.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum RepositoryField<'a, T> {
-    Unallocated,
-    Owner(&'a str),
-    Commit(&'a str),
-    NoCommit,
-    PublicBehavior,
-    Public(T),
-    NoPublic,
-    Access(T),
-    NoAccess,
+pub enum PinValue<'a, T> {
+    /// The field is missing or null.
+    Absent,
+    Text(&'a str),
+    Stored(T),
+}
+
+/// One stored field and the only values that it may hold. A list that holds one of them is another value.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RepositoryField<'a, T> {
+    pub path: &'static str,
+    pub values: [Option<PinValue<'a, T>>; 2],
 }
 
 // Rule — Each repository pin is allowed only on an unallocated operation and under the identity and earlier pins appropriate to that source.
 #[cfg_attr(verus_keep_ghost, verus_spec(conditions => ensures lifecycle_repository_guard_rule(pin, conditions@)))]
 pub fn repository_guard<T>(pin: RepositoryPin<'_, T>) -> [Option<RepositoryField<'_, T>>; 5] {
-    use RepositoryField::*;
+    use PinValue::*;
     match pin {
-        RepositoryPin::Commit(commit) => {
-            [Some(Unallocated), Some(Commit(commit)), None, None, None]
-        }
+        RepositoryPin::Commit(commit) => [
+            Some(RepositoryField {
+                path: "sandbox_id",
+                values: [Some(Absent), None],
+            }),
+            Some(RepositoryField {
+                path: "repository_commit",
+                values: [Some(Absent), Some(Text(commit))],
+            }),
+            None,
+            None,
+            None,
+        ],
         RepositoryPin::Public(pin) => [
-            Some(Unallocated),
-            Some(NoCommit),
-            Some(PublicBehavior),
-            Some(NoAccess),
-            Some(Public(pin)),
+            Some(RepositoryField {
+                path: "sandbox_id",
+                values: [Some(Absent), None],
+            }),
+            Some(RepositoryField {
+                path: "repository_commit",
+                values: [Some(Absent), None],
+            }),
+            Some(RepositoryField {
+                path: "input.behavior",
+                values: [
+                    Some(Text("repository_choice")),
+                    Some(Text("public_repository")),
+                ],
+            }),
+            Some(RepositoryField {
+                path: "repository_access_pin",
+                values: [Some(Absent), None],
+            }),
+            Some(RepositoryField {
+                path: "public_repository",
+                values: [Some(Absent), Some(Stored(pin))],
+            }),
         ],
         RepositoryPin::Access { owner, commit, pin } => [
-            Some(Owner(owner)),
-            Some(Unallocated),
-            Some(NoPublic),
-            Some(Access(pin)),
-            Some(Commit(commit)),
+            Some(RepositoryField {
+                path: "owner",
+                values: [Some(Text(owner)), None],
+            }),
+            Some(RepositoryField {
+                path: "sandbox_id",
+                values: [Some(Absent), None],
+            }),
+            Some(RepositoryField {
+                path: "public_repository",
+                values: [Some(Absent), None],
+            }),
+            Some(RepositoryField {
+                path: "repository_access_pin",
+                values: [Some(Absent), Some(Stored(pin))],
+            }),
+            Some(RepositoryField {
+                path: "repository_commit",
+                values: [Some(Absent), Some(Text(commit))],
+            }),
         ],
     }
 }

@@ -97,27 +97,49 @@ pub open spec fn lifecycle_sandbox_bind_rule(sandbox: &str, guard: &SandboxBindG
     &&& guard.required_absence@ == "canary_admission"@
 }
 
+/// The same accepted value, a text by its characters.
+pub open spec fn same_pin_value<T>(value: Option<PinValue<'_, T>>, wanted: Option<PinValue<'_, T>>) -> bool {
+    match (value, wanted) {
+        (None, None) | (Some(PinValue::Absent), Some(PinValue::Absent)) => true,
+        (Some(PinValue::Text(text)), Some(PinValue::Text(named))) => text@ == named@,
+        (Some(PinValue::Stored(pin)), Some(PinValue::Stored(named))) => pin == named,
+        _ => false,
+    }
+}
+
+/// The field at this path may hold exactly these values.
+pub open spec fn pin_field<T>(field: Option<RepositoryField<'_, T>>, path: &str, first: PinValue<'_, T>, second: Option<PinValue<'_, T>>) -> bool {
+    match field {
+        Some(field) => {
+            &&& field.path@ == path@
+            &&& same_pin_value(field.values@[0], Some(first))
+            &&& same_pin_value(field.values@[1], second)
+        },
+        None => false,
+    }
+}
+
 pub open spec fn lifecycle_repository_guard_rule<T>(pin: RepositoryPin<'_, T>, fields: Seq<Option<RepositoryField<'_, T>>>) -> bool {
     &&& fields.len() == 5
     &&& match pin {
         RepositoryPin::Commit(commit) => {
-            &&& fields[0] == Some(RepositoryField::Unallocated)
-            &&& fields[1] matches Some(RepositoryField::Commit(named)) && named@ == commit@
+            &&& pin_field(fields[0], "sandbox_id", PinValue::Absent, None)
+            &&& pin_field(fields[1], "repository_commit", PinValue::Absent, Some(PinValue::Text(commit)))
             &&& fields[2] is None && fields[3] is None && fields[4] is None
         },
         RepositoryPin::Public(pin) => {
-            &&& fields[0] == Some(RepositoryField::Unallocated)
-            &&& fields[1] == Some(RepositoryField::NoCommit)
-            &&& fields[2] == Some(RepositoryField::PublicBehavior)
-            &&& fields[3] == Some(RepositoryField::NoAccess)
-            &&& fields[4] == Some(RepositoryField::Public(pin))
+            &&& pin_field(fields[0], "sandbox_id", PinValue::Absent, None)
+            &&& pin_field(fields[1], "repository_commit", PinValue::Absent, None)
+            &&& pin_field(fields[2], "input.behavior", PinValue::Text("repository_choice"), Some(PinValue::Text("public_repository")))
+            &&& pin_field(fields[3], "repository_access_pin", PinValue::Absent, None)
+            &&& pin_field(fields[4], "public_repository", PinValue::Absent, Some(PinValue::Stored(pin)))
         },
         RepositoryPin::Access { owner, commit, pin } => {
-            &&& fields[0] matches Some(RepositoryField::Owner(named)) && named@ == owner@
-            &&& fields[1] == Some(RepositoryField::Unallocated)
-            &&& fields[2] == Some(RepositoryField::NoPublic)
-            &&& fields[3] == Some(RepositoryField::Access(pin))
-            &&& fields[4] matches Some(RepositoryField::Commit(named)) && named@ == commit@
+            &&& pin_field(fields[0], "owner", PinValue::Text(owner), None)
+            &&& pin_field(fields[1], "sandbox_id", PinValue::Absent, None)
+            &&& pin_field(fields[2], "public_repository", PinValue::Absent, None)
+            &&& pin_field(fields[3], "repository_access_pin", PinValue::Absent, Some(PinValue::Stored(pin)))
+            &&& pin_field(fields[4], "repository_commit", PinValue::Absent, Some(PinValue::Text(commit)))
         }
     }
 }
