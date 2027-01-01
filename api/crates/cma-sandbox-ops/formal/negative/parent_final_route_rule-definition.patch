@@ -1,0 +1,7 @@
+--- a/src/lifecycle_parent_progress_spec.rs
++++ b/src/lifecycle_parent_progress_spec.rs
+@@ -43,3 +43,3 @@
+         ParentFinalRoute::ReadinessTimeout => observation is TemporarilyUnavailable
+-            || observation is Pending || observation is TimedOut,
++            || observation is Pending || observation is TimedOut || observation is Ready,
+     }

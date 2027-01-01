@@ -1,0 +1,7 @@
+--- a/src/lifecycle_parent_progress.rs
++++ b/src/lifecycle_parent_progress.rs
+@@ -108,3 +108,3 @@
+     match observation {
+-        ParentFinalObservation::Ready(id) => ParentFinalRoute::Ready(id),
++        ParentFinalObservation::Ready(_) => ParentFinalRoute::ReadinessTimeout,
+         ParentFinalObservation::Refused(error) => ParentFinalRoute::Propagate(error),

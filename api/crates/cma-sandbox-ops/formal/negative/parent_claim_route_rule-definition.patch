@@ -1,0 +1,7 @@
+--- a/src/lifecycle_parent_progress_spec.rs
++++ b/src/lifecycle_parent_progress_spec.rs
+@@ -31,3 +31,3 @@
+             full_budget_elapsed && (observation is TimedOut || observation is TemporarilyUnavailable),
+-        ParentClaimRoute::Unavailable => !full_budget_elapsed && observation is TimedOut,
++        ParentClaimRoute::Unavailable => observation is TimedOut,
+     }

@@ -1,0 +1,7 @@
+--- a/src/lifecycle_parent_progress.rs
++++ b/src/lifecycle_parent_progress.rs
+@@ -76,3 +76,3 @@
+         ParentClaimObservation::TimedOut => {
+-            if full_budget_elapsed {
++            if !full_budget_elapsed {
+                 ParentClaimRoute::RetryAfterClaim

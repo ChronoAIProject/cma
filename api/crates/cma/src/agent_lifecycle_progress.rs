@@ -2,7 +2,11 @@
 use super::*;
 use cma_sandbox_ops::agent_lifecycle_readiness as readiness;
 use cma_sandbox_ops::lifecycle_authority_rules as lifecycle_rules;
-use cma_sandbox_ops::lifecycle_parent_progress::{lifecycle_claim_wait, lifecycle_parent_progress, ParentProgress};
+use cma_sandbox_ops::lifecycle_parent_progress::{
+    lifecycle_claim_wait, lifecycle_parent_progress, parent_claim_route, parent_final_route,
+    ParentClaimObservation, ParentClaimRoute, ParentFinalObservation, ParentFinalRoute,
+    ParentProgress,
+};
 pub(crate) use cma_sandbox_ops::lifecycle_diagnostic::preparation_diagnostic;
 use layer2_core::sandbox::store::AgentLogStore;
 #[cfg(test)]
@@ -129,10 +133,23 @@ impl InlineAgentLifecycle {
                 }
             })
             .await;
-            match outcome {
-                Ok(Err(Unavailable)) | Err(_) if Instant::now() >= deadline => {}
-                Ok(result) => return result,
-                Err(_) => return Err(Unavailable),
+            let observation = match outcome {
+                Ok(Ok(id)) => ParentClaimObservation::Ready(id),
+                Ok(Err(error @ Unavailable)) => ParentClaimObservation::TemporarilyUnavailable(error),
+                Ok(Err(error)) => ParentClaimObservation::Refused(error),
+                Err(_) => ParentClaimObservation::TimedOut,
+            };
+            let full_budget_elapsed = match &observation {
+                ParentClaimObservation::TemporarilyUnavailable(_) | ParentClaimObservation::TimedOut => {
+                    Instant::now() >= deadline
+                }
+                _ => false,
+            };
+            match parent_claim_route(observation, full_budget_elapsed) {
+                ParentClaimRoute::Ready(id) => return Ok(id),
+                ParentClaimRoute::Propagate(error) => return Err(error),
+                ParentClaimRoute::RetryAfterClaim => {}
+                ParentClaimRoute::Unavailable => return Err(Unavailable),
             }
         }
 
@@ -144,14 +161,21 @@ impl InlineAgentLifecycle {
                 .map_err(workspace_error)
         })
         .await;
-        match final_read {
-            Ok(Ok(Some(id))) => {
+        let observation = match final_read {
+            Ok(Ok(Some(id))) => ParentFinalObservation::Ready(id),
+            Ok(Ok(None)) => ParentFinalObservation::Pending,
+            Ok(Err(Unavailable)) => ParentFinalObservation::TemporarilyUnavailable,
+            Ok(Err(error)) => ParentFinalObservation::Refused(error),
+            Err(_) => ParentFinalObservation::TimedOut,
+        };
+        match parent_final_route(observation) {
+            ParentFinalRoute::Ready(id) => {
                 sandbox_ready().await?;
                 key_ready().await?;
                 Ok(id)
             }
-            Ok(Err(error)) if !matches!(error, Unavailable) => Err(error),
-            _ => Err(ParentReadinessTimedOut {
+            ParentFinalRoute::Propagate(error) => Err(error),
+            ParentFinalRoute::ReadinessTimeout => Err(ParentReadinessTimedOut {
                 operation_id: lease.id.clone(),
             }),
         }

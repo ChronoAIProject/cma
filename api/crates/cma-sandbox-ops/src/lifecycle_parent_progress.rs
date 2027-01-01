@@ -39,3 +39,77 @@ pub fn lifecycle_parent_progress(
         credential: !reported.credential && (delivered || active),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ParentClaimObservation<Id, Error> {
+    Ready(Id),
+    Refused(Error),
+    TemporarilyUnavailable(Error),
+    TimedOut,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ParentClaimRoute<Id, Error> {
+    Ready(Id),
+    Propagate(Error),
+    RetryAfterClaim,
+    Unavailable,
+}
+
+/// Rule — Give the final authenticated read only after the full budget expires
+/// and the claim run returned transient unavailability or reached its deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures parent_claim_route_rule(observation, full_budget_elapsed, route)))]
+pub fn parent_claim_route<Id, Error>(
+    observation: ParentClaimObservation<Id, Error>,
+    full_budget_elapsed: bool,
+) -> ParentClaimRoute<Id, Error> {
+    match observation {
+        ParentClaimObservation::Ready(id) => ParentClaimRoute::Ready(id),
+        ParentClaimObservation::Refused(error) => ParentClaimRoute::Propagate(error),
+        ParentClaimObservation::TemporarilyUnavailable(error) => {
+            if full_budget_elapsed {
+                ParentClaimRoute::RetryAfterClaim
+            } else {
+                ParentClaimRoute::Propagate(error)
+            }
+        }
+        ParentClaimObservation::TimedOut => {
+            if full_budget_elapsed {
+                ParentClaimRoute::RetryAfterClaim
+            } else {
+                ParentClaimRoute::Unavailable
+            }
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ParentFinalObservation<Id, Error> {
+    Ready(Id),
+    Refused(Error),
+    TemporarilyUnavailable,
+    Pending,
+    TimedOut,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ParentFinalRoute<Id, Error> {
+    Ready(Id),
+    Propagate(Error),
+    ReadinessTimeout,
+}
+
+/// Rule — Keep an authenticated ready Workspace or its durable refusal.
+/// An exhausted final observation reports the original readiness timeout.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures parent_final_route_rule(observation, route)))]
+pub fn parent_final_route<Id, Error>(
+    observation: ParentFinalObservation<Id, Error>,
+) -> ParentFinalRoute<Id, Error> {
+    match observation {
+        ParentFinalObservation::Ready(id) => ParentFinalRoute::Ready(id),
+        ParentFinalObservation::Refused(error) => ParentFinalRoute::Propagate(error),
+        ParentFinalObservation::TemporarilyUnavailable
+        | ParentFinalObservation::Pending
+        | ParentFinalObservation::TimedOut => ParentFinalRoute::ReadinessTimeout,
+    }
+}

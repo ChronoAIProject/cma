@@ -159,3 +159,43 @@ fn parent_progress_qualifies_each_original_observation() {
     assert_eq!(lifecycle_parent_progress(runtime_only, Active, false, false), credential_only);
     assert_eq!(lifecycle_parent_progress(both, Active, true, true), neither);
 }
+
+#[test]
+fn parent_wait_routes_the_actual_claim_and_final_reads() {
+    use cma_sandbox_ops::lifecycle_parent_progress::{
+        parent_claim_route, parent_final_route, ParentClaimObservation, ParentClaimRoute,
+        ParentFinalObservation, ParentFinalRoute,
+    };
+
+    assert!(matches!(parent_claim_route(
+        ParentClaimObservation::<&str, _>::TemporarilyUnavailable("original"),
+        false,
+    ), ParentClaimRoute::Propagate("original")));
+    assert!(matches!(parent_claim_route(
+        ParentClaimObservation::<&str, _>::TemporarilyUnavailable("original"),
+        true,
+    ), ParentClaimRoute::RetryAfterClaim));
+    assert!(matches!(parent_claim_route(
+        ParentClaimObservation::<&str, &str>::TimedOut,
+        false,
+    ), ParentClaimRoute::Unavailable));
+    assert!(matches!(parent_claim_route(
+        ParentClaimObservation::<&str, &str>::TimedOut,
+        true,
+    ), ParentClaimRoute::RetryAfterClaim));
+    assert!(matches!(parent_claim_route(
+        ParentClaimObservation::<&str, _>::Refused("original refusal"),
+        true,
+    ), ParentClaimRoute::Propagate("original refusal")));
+    assert!(matches!(parent_final_route(ParentFinalObservation::<_, &str>::Ready("workspace")),
+        ParentFinalRoute::Ready("workspace")));
+    assert!(matches!(parent_final_route(ParentFinalObservation::<&str, _>::Refused("original refusal")),
+        ParentFinalRoute::Propagate("original refusal")));
+    for observation in [
+        ParentFinalObservation::<&str, &str>::TemporarilyUnavailable,
+        ParentFinalObservation::Pending,
+        ParentFinalObservation::TimedOut,
+    ] {
+        assert!(matches!(parent_final_route(observation), ParentFinalRoute::ReadinessTimeout));
+    }
+}
