@@ -1798,6 +1798,29 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Identify an image update settled under the exact observed operation and fences."
+items = [
+    "runtime_activity_update_settlement",
+    "runtime_activity_update_settlement::RuntimeActivityUpdateLease",
+    "runtime_activity_update_settlement::RuntimeActivityUpdateLease::phase",
+    "runtime_activity_update_settlement::RuntimeActivityUpdateLease::operation_id",
+    "runtime_activity_update_settlement::RuntimeActivityUpdateLease::fence",
+    "runtime_activity_update_settlement::RuntimeActivityUpdateLease::originating_fence",
+    "runtime_activity_update_settlement::RuntimeActivityUpdateReceipt",
+    "runtime_activity_update_settlement::RuntimeActivityUpdateReceipt::committed_phase",
+    "runtime_activity_update_settlement::RuntimeActivityUpdateReceipt::terminal_fence",
+    "runtime_activity_update_settlement::RuntimeActivityUpdateReceipt::target_operation_id",
+    "runtime_activity_update_settlement::RuntimeActivityUpdateReceipt::target_originating_fence",
+    "runtime_activity_update_settlement::RuntimeActivityUpdateReceipt::result_originating_fence",
+    "runtime_activity_update_settlement::RuntimeActivityUpdateReceipt::target_image",
+    "runtime_activity_update_settlement::RuntimeActivityUpdateReceipt::result_image",
+    "runtime_activity_update_settlement::runtime_activity_update_phase",
+    "runtime_activity_update_settlement::runtime_activity_update_receipt_matches",
+    "runtime_activity_update_settlement::runtime_activity_update_settled",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Fence an observed runtime activity row in the caller's admission transaction."
 items = [
     "fence_runtime_activity", "RuntimeActivityFenceError", "RuntimeActivityFenceError::Invalid",

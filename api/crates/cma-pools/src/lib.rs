@@ -51,6 +51,7 @@ mod released_snapshot;
 mod runtime_image;
 pub mod runtime_activity_collection_policy;
 pub mod runtime_activity_lease_policy;
+pub mod runtime_activity_update_settlement;
 pub mod runtime_pointer;
 pub mod runtime_pointer_source;
 pub mod selection;

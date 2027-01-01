@@ -139,6 +139,12 @@ use cma_pools::runtime_activity_lease_policy::{
     ActivityLeaseSubject,
 };
 
+use cma_pools::runtime_activity_update_settlement::{
+    runtime_activity_update_phase, runtime_activity_update_receipt_matches, runtime_activity_update_settled,
+    RuntimeActivityUpdateLease,
+    RuntimeActivityUpdateReceipt,
+};
+
 verus! {
 
 pub fn check_ready_probe_retry(stage: ReadyProbeStage, error: ReadyProbeErrorKind) {
@@ -3079,6 +3085,50 @@ pub fn check_runtime_activity_lease_admission() {
     let wrong_subject = valid_runtime_activity_lease(ActivityLeaseSubject::Workspace, MajorOpKind::ReviveSandbox, 2, 1, 0, 0);
     let stale_current = valid_runtime_activity_lease(ActivityLeaseSubject::Sandbox, MajorOpKind::ReviveSandbox, 2, 3, 0, 0);
     assert(exact && !wrong_subject && !stale_current); // checks runtime_activity_lease_admission_rule as runtime-activity-lease-admission with check_runtime_activity_lease_admission in runtime_activity_lease::runtime_activity_lease_matches_the_record_subject_and_bounds
+}
+
+pub fn check_runtime_activity_update_phase(status: SandboxStatus) {
+    let active = runtime_activity_update_phase(SandboxStatus::Active, Some(false));
+    let rollback = runtime_activity_update_phase(SandboxStatus::Paused, Some(true));
+    let paused = runtime_activity_update_phase(SandboxStatus::Paused, Some(false));
+    let missing = runtime_activity_update_phase(SandboxStatus::Active, None);
+    assert(active == Some(OpExecPhase::Executing) && rollback == Some(OpExecPhase::FencingRollback) && paused.is_none() && missing.is_none()); // checks runtime_activity_update_phase_rule as runtime-activity-update-phase with check_runtime_activity_update_phase in runtime_activity_update_settlement::runtime_activity_image_settlement_uses_its_original_evidence
+    let phase = runtime_activity_update_phase(status, Some(false));
+    assert(phase.is_some() == (status is Active));
+}
+
+pub fn check_runtime_activity_update_receipt() {
+    let lease = RuntimeActivityUpdateLease {
+        phase: OpExecPhase::Executing, operation_id: "update", fence: 3, originating_fence: 2,
+    };
+    let exact = RuntimeActivityUpdateReceipt {
+        committed_phase: Some(OpExecPhase::Executing), terminal_fence: Some(3),
+        target_operation_id: Some("update"), target_originating_fence: Some(2),
+        result_originating_fence: Some(2), target_image: Some("chosen"), result_image: Some("chosen"),
+    };
+    let different_image = RuntimeActivityUpdateReceipt { result_image: Some("other"), ..exact };
+    let missing_images = RuntimeActivityUpdateReceipt { target_image: None, result_image: None, ..exact };
+    let completed = runtime_activity_update_receipt_matches(OpExecPhase::Executing, &lease, &exact);
+    let changed = runtime_activity_update_receipt_matches(OpExecPhase::Executing, &lease, &different_image);
+    let missing = runtime_activity_update_receipt_matches(OpExecPhase::Executing, &lease, &missing_images);
+    proof! { reveal_strlit("update"); reveal_strlit("chosen"); reveal_strlit("other"); }
+    assert(completed && !changed && !missing); // checks runtime_activity_update_receipt_rule as runtime-activity-update-receipt with check_runtime_activity_update_receipt in runtime_activity_update_settlement::runtime_activity_image_settlement_uses_its_original_evidence
+}
+
+pub fn check_runtime_activity_update_settlement() {
+    let lease = RuntimeActivityUpdateLease {
+        phase: OpExecPhase::Executing, operation_id: "update", fence: 3, originating_fence: 2,
+    };
+    let receipt = RuntimeActivityUpdateReceipt {
+        committed_phase: Some(OpExecPhase::Executing), terminal_fence: Some(3),
+        target_operation_id: Some("update"), target_originating_fence: Some(2),
+        result_originating_fence: Some(2), target_image: Some("chosen"), result_image: Some("chosen"),
+    };
+    let active = runtime_activity_update_settled(SandboxStatus::Active, Some(false), &lease, &receipt);
+    let rollback = runtime_activity_update_settled(SandboxStatus::Active, Some(true), &lease, &receipt);
+    let paused = runtime_activity_update_settled(SandboxStatus::Paused, Some(false), &lease, &receipt);
+    proof! { reveal_strlit("update"); reveal_strlit("chosen"); }
+    assert(active && !rollback && !paused); // checks runtime_activity_update_settlement_rule as runtime-activity-update-settlement with check_runtime_activity_update_settlement in runtime_activity_update_settlement::runtime_activity_image_settlement_uses_its_original_evidence
 }
 
 }

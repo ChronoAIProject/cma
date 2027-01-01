@@ -3,6 +3,9 @@ use std::collections::BTreeMap;
 use cma_pools::runtime_activity_lease_policy::{
     valid_runtime_activity_lease, ActivityLeaseSubject,
 };
+use cma_pools::runtime_activity_update_settlement::{
+    runtime_activity_update_settled, RuntimeActivityUpdateLease, RuntimeActivityUpdateReceipt,
+};
 use mongodb::bson::{Bson, Document};
 
 use super::*;
@@ -236,28 +239,27 @@ fn sandbox_activity(row: &Document, status: SandboxStatus) -> Result<bool, Apply
         }))
 }
 
+// formal: blocked — Read the stored settlement fields and check the exact numbered update. | BSON getters and stored enum decoding | runtime_activity_update_settled uses the original lease and committed receipts. | store::sandbox_maintenance::runtime_activity::tests::active_sandbox_is_quiet_only_after_exact_update_settlement_and_no_pending_work
 fn image_update_settled(row: &Document, status: SandboxStatus, lease: &ActiveOpLease) -> bool {
-    let phase = match (status, get(row, "op_image_update_result.rollback")) {
-        (SandboxStatus::Active, Some(Bson::Boolean(false))) => OpExecPhase::Executing,
-        (SandboxStatus::Active | SandboxStatus::Paused, Some(Bson::Boolean(true))) => {
-            OpExecPhase::FencingRollback
-        }
-        _ => return false,
+    let rollback = get(row, "op_image_update_result.rollback").and_then(Bson::as_bool);
+    let lease = RuntimeActivityUpdateLease {
+        phase: lease.phase,
+        operation_id: lease.op_id.as_str(),
+        fence: lease.op_fence,
+        originating_fence: lease.originating_fence(),
     };
-    let committed_phase = get(row, "op_committed_phase")
-        .cloned()
-        .and_then(|value| mongodb::bson::deserialize_from_bson(value).ok());
-    lease.phase == phase
-        && committed_phase == Some(phase)
-        && number(row, "op_terminal_result.op_fence").ok() == Some(lease.op_fence)
-        && text(row, "op_image_update_target.operation_id").ok() == Some(lease.op_id.as_str())
-        && number(row, "op_image_update_target.origin_fence").ok()
-            == Some(lease.originating_fence())
-        && number(row, "op_image_update_result.origin_fence").ok()
-            == Some(lease.originating_fence())
-        && text(row, "op_image_update_target.target_image").is_ok_and(|target| {
-            text(row, "op_image_update_result.target_image").ok() == Some(target)
-        })
+    let receipt = RuntimeActivityUpdateReceipt {
+        committed_phase: get(row, "op_committed_phase")
+            .cloned()
+            .and_then(|value| mongodb::bson::deserialize_from_bson(value).ok()),
+        terminal_fence: number(row, "op_terminal_result.op_fence").ok(),
+        target_operation_id: text(row, "op_image_update_target.operation_id").ok(),
+        target_originating_fence: number(row, "op_image_update_target.origin_fence").ok(),
+        result_originating_fence: number(row, "op_image_update_result.origin_fence").ok(),
+        target_image: text(row, "op_image_update_target.target_image").ok(),
+        result_image: text(row, "op_image_update_result.target_image").ok(),
+    };
+    runtime_activity_update_settled(status, rollback, &lease, &receipt)
 }
 
 fn agent_activity(row: &Document, status: AgentStatus) -> Result<bool, ApplyError> {
