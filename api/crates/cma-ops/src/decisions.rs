@@ -2,8 +2,6 @@
 
 use std::collections::HashSet;
 
-use cma_sandbox_domain::home_backup::HomeBackupError;
-
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -212,14 +210,19 @@ pub fn index_field_allowed(field: &str) -> bool {
         || field == "background"
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(reset => ensures inventory_reset_rule(error, reset)))]
-pub fn restart_inventory(error: &HomeBackupError) -> bool {
-    match error {
-        HomeBackupError::Conflict | HomeBackupError::Invalid(_) => true,
-        HomeBackupError::Exhausted | HomeBackupError::Unavailable | HomeBackupError::CommitUnknown => {
-            false
-        }
-    }
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum InventoryErrorKind {
+    Conflict,
+    Invalid,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(reset => ensures inventory_reset_rule(kind, reset)))]
+pub fn restart_inventory(kind: InventoryErrorKind) -> bool {
+    matches!(
+        kind,
+        InventoryErrorKind::Conflict | InventoryErrorKind::Invalid
+    )
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

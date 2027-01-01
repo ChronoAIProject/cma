@@ -1,7 +1,7 @@
 --- a/src/decisions_spec.rs
 +++ b/src/decisions_spec.rs
-@@ -234,3 +234,3 @@
- pub open spec fn inventory_reset_rule(error: &HomeBackupError, reset: bool) -> bool {
--    reset == (error is Conflict || error is Invalid)
-+    reset ==> (error is Conflict || error is Invalid)
+@@ -107,3 +107,3 @@
+ pub open spec fn inventory_reset_rule(kind: InventoryErrorKind, reset: bool) -> bool {
+-    reset == !(kind is Other)
++    reset ==> !(kind is Other)
  }

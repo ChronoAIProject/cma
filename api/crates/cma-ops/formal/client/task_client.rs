@@ -1,5 +1,4 @@
 use cma_ops::*;
-use cma_sandbox_domain::home_backup::HomeBackupError;
 use vstd::prelude::*;
 
 verus! {
@@ -200,15 +199,13 @@ pub fn check_index_field(field: &str) {
     assert(background && !partial); // checks index_field_rule as index-field with check_index_field in index_boundary::index_requires_one_ordered_full_match_and_a_bounded_name
 }
 
-pub fn check_restart_inventory(error: &HomeBackupError) {
-    let reset = restart_inventory(error);
-    assert(reset == (error is Conflict || error is Invalid));
-    let conflict = restart_inventory(&HomeBackupError::Conflict);
-    let invalid = restart_inventory(&HomeBackupError::Invalid("malformed listing"));
-    let exhausted = restart_inventory(&HomeBackupError::Exhausted);
-    let unavailable = restart_inventory(&HomeBackupError::Unavailable);
-    let unknown_commit = restart_inventory(&HomeBackupError::CommitUnknown);
-    assert(conflict && invalid && !exhausted && !unavailable && !unknown_commit); // checks inventory_reset_rule as inventory-reset with check_restart_inventory in orphan_listing_failures_preserve_the_original_cursor_policy
+pub fn check_restart_inventory(kind: InventoryErrorKind) {
+    let reset = restart_inventory(kind);
+    assert(reset ==> kind is Conflict || kind is Invalid);
+    let conflict = restart_inventory(InventoryErrorKind::Conflict);
+    let invalid = restart_inventory(InventoryErrorKind::Invalid);
+    let transient = restart_inventory(InventoryErrorKind::Other);
+    assert(conflict && invalid && !transient); // checks inventory_reset_rule as inventory-reset with check_restart_inventory in orphan_listing_failures_preserve_the_original_cursor_policy
 }
 
 } // verus!
