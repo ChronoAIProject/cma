@@ -276,7 +276,7 @@ macro_rules! native_hosted_backend {
                 self.client.suspend_with_home(handle, request, home).await?;
                 self.transport.retire(handle).await
             }
-            // formal: open — Select the exact retirement or ordinary suspension observation from the caller flag. | hosted::backend_policy::retained_suspension_observation
+            // formal: core — Select the exact retirement or ordinary suspension observation from the caller flag. | hosted::backend_policy::retained_suspension_observation
             async fn verify_suspended_with_home(
                 &self,
                 handle: &RuntimeHandle,
@@ -284,15 +284,11 @@ macro_rules! native_hosted_backend {
                 home: Option<&HomeVolumeAttachment>,
                 for_retirement: bool,
             ) -> Result<()> {
-                if for_retirement {
-                    return self
-                        .client
-                        .verify_retirement_suspension_with_home(handle, request, home)
-                        .await;
+                use $crate::hosted_backend_policy::{retained_suspension_observation, SuspensionObservation};
+                match retained_suspension_observation(for_retirement) {
+                    SuspensionObservation::Retirement => self.client.verify_retirement_suspension_with_home(handle, request, home).await,
+                    SuspensionObservation::Ordinary => self.client.verify_suspended_with_home(handle, request, home).await,
                 }
-                self.client
-                    .verify_suspended_with_home(handle, request, home)
-                    .await
             }
             // formal: no decision — Forward the original permit and Home, then call the original successful-resume continuation.
             async fn resume_with_permit(

@@ -49,3 +49,9 @@ fn nonexecuting_proof_checks_every_observation() {
         assert!(!nonexecuting_proof_matches(Some(changed), original));
     }
 }
+
+#[test]
+fn retirement_uses_the_dedicated_suspension_observation() {
+    assert_eq!(retained_suspension_observation(true), SuspensionObservation::Retirement);
+    assert_eq!(retained_suspension_observation(false), SuspensionObservation::Ordinary);
+}

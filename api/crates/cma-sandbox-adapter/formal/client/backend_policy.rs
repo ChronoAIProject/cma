@@ -45,4 +45,10 @@ pub fn check_nonexecuting_proof() {
     let different = nonexecuting_proof_matches(Some(changed), original);
     assert(same && !missing && !different); // checks nonexecuting_proof_rule with check_nonexecuting_proof in backend_policy::nonexecuting_proof_checks_every_observation
 }
+
+pub fn check_retained_suspension_observation() {
+    let retired = retained_suspension_observation(true);
+    let ordinary = retained_suspension_observation(false);
+    assert(retired == SuspensionObservation::Retirement && ordinary == SuspensionObservation::Ordinary); // checks retained_suspension_observation_rule with check_retained_suspension_observation in backend_policy::retirement_uses_the_dedicated_suspension_observation
+}
 }

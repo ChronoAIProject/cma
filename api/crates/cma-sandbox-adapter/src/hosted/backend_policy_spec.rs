@@ -43,4 +43,8 @@ pub open spec fn nonexecuting_proof_rule(observed: Option<NonexecutingProofView<
         &&& actual.state_sha256@ == expected.state_sha256@
     }
 }
+
+pub open spec fn retained_suspension_observation_rule(for_retirement: bool, observation: SuspensionObservation) -> bool {
+    observation == if for_retirement { SuspensionObservation::Retirement } else { SuspensionObservation::Ordinary }
+}
 }

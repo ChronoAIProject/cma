@@ -95,3 +95,16 @@ pub fn nonexecuting_proof_matches(observed: Option<NonexecutingProofView<'_>>, e
         && observed.runtime_restart_count == expected.runtime_restart_count
         && observed.state_sha256 == expected.state_sha256
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SuspensionObservation {
+    Retirement,
+    Ordinary,
+}
+
+/// A retirement caller requires the dedicated retirement suspension readback.
+#[cfg_attr(verus_keep_ghost, verus_spec(observation => ensures retained_suspension_observation_rule(for_retirement, observation)))]
+pub fn retained_suspension_observation(for_retirement: bool) -> SuspensionObservation {
+    if for_retirement { SuspensionObservation::Retirement } else { SuspensionObservation::Ordinary }
+}
