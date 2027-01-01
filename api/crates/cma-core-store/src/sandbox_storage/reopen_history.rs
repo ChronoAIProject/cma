@@ -11,7 +11,6 @@ use mongodb::{
     options::{FindOneOptions, Hint, IndexOptions, ReadConcern},
     ClientSession, Collection, IndexModel,
 };
-use serde::{Deserialize, Serialize};
 
 use super::{
     event_records::{event_id, read_event},
@@ -38,10 +37,10 @@ pub mod rules;
 use rules::{
     reopen_event_receipt_exact, reopen_event_sequence, reopen_history_event, reopen_history_fence,
     reopen_history_indexes, reopen_intermediate_receipt, reopen_last_sequence,
-    reopen_later_idle_receipt, reopen_original_check, reopen_original_reader, reopen_replay_plan,
-    reopen_replay_release, HistoryEvent, HistoryPosition, OriginalCheck, OriginalReader,
-    ReceiptSource, ReplayRelease, ReplayRoute, StoredSequence, KEY, KEY_INDEX, RECEIPT, REVISION,
-    REVISION_INDEX,
+    reopen_later_idle_receipt, reopen_original_check, reopen_original_reader,
+    reopen_receipt_source, reopen_replay_plan, reopen_replay_release, reopen_sourced_receipt,
+    HistoryEvent, HistoryPosition, OriginalCheck, OriginalReader, ReceiptSource, ReplayRelease,
+    ReplayRoute, StoredSequence, KEY, KEY_INDEX, RECEIPT, REVISION, REVISION_INDEX,
 };
 
 const EVENT_SEQ: &str = "lifecycle_event_seq";
@@ -63,12 +62,7 @@ pub fn indexes() -> [IndexModel; 2] {
     })
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "mode", rename_all = "snake_case")]
-pub enum Receipt {
-    Idle(RetainedReopenReceipt),
-    Suspended(RetainedSuspendedReopenReceipt),
-}
+pub type Receipt = rules::Receipt<RetainedReopenReceipt, RetainedSuspendedReopenReceipt>;
 
 impl Receipt {
     // formal: core — Encode the retained receipt and the event sequence before the idle-only admission fence. | sandbox_storage::reopen_receipt::rules::reopen_numbered_suffix
@@ -91,28 +85,28 @@ impl Receipt {
 /// A receipt that passed its validation, with the source that wrote it.
 type SourcedReceipt = (ReceiptSource, RetainedReopenReplay);
 
-// formal: no decision — Name the source of a receipt with the evidence only that source carries.
+// formal: no decision — Read the event sequence of a suspended receipt.
+fn suspended_event(receipt: &RetainedSuspendedReopenReceipt) -> u64 {
+    receipt.event_seq
+}
+
+// formal: core — Name the source of a receipt with the evidence only that source carries. | Layer 2 receipts | Read the numbered fence of an idle receipt and the event of a suspended one. | sandbox_storage::reopen_history::rules::reopen_receipt_source
 fn receipt_source(receipt: &Receipt) -> ReceiptSource {
-    match receipt {
-        Receipt::Idle(receipt) => ReceiptSource::Idle {
-            numbered: reopen_receipt::numbered_fence(receipt),
-        },
-        Receipt::Suspended(receipt) => ReceiptSource::Suspended {
-            event: receipt.event_seq,
-        },
-    }
+    reopen_receipt_source(receipt, reopen_receipt::numbered_fence, suspended_event)
 }
 
-// formal: no decision — Keep the source beside the common replay fields.
+// formal: core — Keep the source beside the common replay fields. | Layer 2 receipts | Convert each kind with its own Layer 2 conversion. | sandbox_storage::reopen_history::rules::reopen_sourced_receipt
 fn sourced(receipt: Receipt) -> SourcedReceipt {
-    let source = receipt_source(&receipt);
-    match receipt {
-        Receipt::Idle(receipt) => (source, receipt.into()),
-        Receipt::Suspended(receipt) => (source, receipt.into()),
-    }
+    reopen_sourced_receipt(
+        receipt,
+        reopen_receipt::numbered_fence,
+        suspended_event,
+        RetainedReopenReplay::from,
+        RetainedReopenReplay::from,
+    )
 }
 
-// formal: no decision — Read one event sequence with its exact stored type.
+// formal: blocked — Read the event sequence in its exact stored type. | BSON value | The driver distinguishes an absent field, an Int64 and any other value. | reopen_history::a_stored_sequence_must_be_present_and_int64
 fn stored_sequence(document: &Document, field: &str) -> StoredSequence {
     match document.get(field) {
         None => StoredSequence::Absent,

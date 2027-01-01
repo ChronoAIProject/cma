@@ -35,7 +35,7 @@ pub fn record(event: Event) {
     CHANGED.store(true, Ordering::Release);
 }
 
-// formal: no decision — Report every counter once after a change.
+// formal: blocked — Clear the changed flag and report each counter once when it was set. | std atomics and tracing subscriber | The atomic observations and the emitted events belong to their libraries. | agent_log_storage::activation_telemetry::tests::an_activation_snapshot_is_emitted_only_after_a_change
 pub fn emit() {
     if CHANGED.swap(false, Ordering::Acquire) {
         for (counter, outcome) in VALUES.iter().zip(NAMES) {
@@ -45,3 +45,7 @@ pub fn emit() {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "activation_telemetry_tests.rs"]
+mod tests;

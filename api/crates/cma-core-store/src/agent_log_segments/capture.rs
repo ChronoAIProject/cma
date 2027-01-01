@@ -349,7 +349,7 @@ pub async fn capture_transaction<A: Sync, P: ReadPort>(
     capture_transaction_for(store, current, scope, ScanCaller::Other).await
 }
 
-// formal: no decision — Read the Agent row in the exclusive transaction and report an absent row as corrupt.
+// formal: blocked — Read the Agent row in the exclusive transaction and report an absent row as corrupt. | MongoDB driver | A failed read keeps its driver error. | agent_log_capture::a_capture_reads_its_source_within_its_own_bounds
 pub async fn capture_transaction_for<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     current: &Agent,

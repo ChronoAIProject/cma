@@ -196,7 +196,7 @@ impl Progress {
         }
         Ok(row)
     }
-    // formal: no decision — Encode the exact holder, fence, step and live lease of this writer.
+    // formal: blocked — Select the progress row of this writer. | MongoDB filter | The server matches the holder, fence and step, and a lease that ends later than the given time. | audit_resumes_units_and_installs_only_an_exact_complete_capture
     fn filter(&self, at: i64) -> Document {
         doc! {"_id":&self.id,"format_version":2_i64,"holder":&self.holder,"fence":self.fence,
         "step":self.step,"status":"running","expires_at_ms":{"$gt":at}}

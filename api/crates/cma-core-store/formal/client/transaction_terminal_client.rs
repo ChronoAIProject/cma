@@ -1,6 +1,6 @@
 use cma_core_store::transaction_terminal::terminal_rules::{
     admission_cleanup, admitted_permit, cleanup_covered, command_outcome, guard_arming,
-    guard_release, kill_custody, member_admitted, member_mismatched, quarantine_cleanup,
+    guard_release, kill_custody, member_admitted, member_mismatched, quarantine_capacity, quarantine_cleanup,
     CommandOutcome, KillCustody, KillReply, MemberAdmission, SessionRelease,
 };
 use vstd::prelude::*;
@@ -67,5 +67,18 @@ verus! {
         let duplicate = command_outcome(true, Some(11000));
         let transport = command_outcome(true, None);
         assert(completed is Succeeded && conflict is WriteConflict && duplicate is DriverError && transport is DriverError); // checks command_outcome_rule with transaction_terminal_client::a_code_matters_only_on_failure in transaction_terminal::command_outcomes_keep_the_recorded_labels
+    }
+
+    pub fn a_quarantine_keeps_both_limits(size: usize, nanos: u128) {
+        let accepted = quarantine_capacity(size, nanos);
+        let empty = quarantine_capacity(0, 1);
+        let smallest = quarantine_capacity(1, 1);
+        let middle = quarantine_capacity(17, 250_000_001);
+        let largest = quarantine_capacity(64, 10_000_000_000);
+        let overflow = quarantine_capacity(65, 1);
+        let zero = quarantine_capacity(1, 0);
+        let late = quarantine_capacity(1, 10_000_000_001);
+        let valid = 1 <= size && size <= 64 && 1 <= nanos && nanos <= 10_000_000_000;
+        assert((valid ==> accepted == Some((size, nanos as u64))) && (!valid ==> accepted is None) && empty is None && smallest == Some((1usize, 1u64)) && middle == Some((17usize, 250_000_001u64)) && largest == Some((64usize, 10_000_000_000u64)) && overflow is None && zero is None && late is None); // checks quarantine_capacity_rule with transaction_terminal_client::a_quarantine_keeps_both_limits in transaction_terminal::a_quarantine_refuses_zero_and_keeps_the_supplied_capacity
     }
 }
