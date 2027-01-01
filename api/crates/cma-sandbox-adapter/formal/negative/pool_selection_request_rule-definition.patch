@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_selection_spec.rs
++++ b/src/agent_sandbox/pool/management_selection_spec.rs
+@@ -11,3 +11,3 @@
+ ) -> bool {
+-    result <==> sandbox@ == home_sandbox@ && volume_count == 0
++    result <==> volume_count == 0
+ }

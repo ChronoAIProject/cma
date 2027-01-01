@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_selection_spec.rs
++++ b/src/agent_sandbox/pool/management_selection_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    result <==> (canary ==> native_home && full_home)
++    result <==> (canary ==> full_home)
+ }

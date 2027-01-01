@@ -29,3 +29,4 @@ pub mod management_status;
 pub mod management_status_policy;
 pub mod management_inventory;
 pub mod management_inventory_policy;
+pub mod management_selection;

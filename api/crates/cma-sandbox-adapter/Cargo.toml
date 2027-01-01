@@ -2000,3 +2000,12 @@ items = [
     "management_inventory_policy", "management_inventory_policy::pool_inventory_register_identity",
     "management_inventory_policy::pool_inventory_next_page",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify native and legacy pool selection from the original request and live readiness."
+items = [
+    "management_selection", "management_selection::pool_selection_canary_allowed",
+    "management_selection::pool_selection_request_matches",
+    "management_selection::pool_selection_matches", "management_selection::pool_selection_legacy_matches",
+]

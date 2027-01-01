@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/management_selection_spec.rs
++++ b/src/agent_sandbox/pool/management_selection_spec.rs
+@@ -36,3 +36,2 @@
+         && candidate.1@ == candidate.2@
+-        && pool_selection_resource_matches(resources.0, resources.1)
+         && pool_selection_resource_matches(resources.2, resources.3)

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_selection.rs
++++ b/src/agent_sandbox/pool/management_selection.rs
+@@ -26,3 +26,3 @@
+     let (observed, desired, ready) = readiness;
+-    spec_matches && policy_matches && observed && desired > 0 && ready > 0
++    spec_matches && policy_matches && desired > 0 && ready > 0
+ }

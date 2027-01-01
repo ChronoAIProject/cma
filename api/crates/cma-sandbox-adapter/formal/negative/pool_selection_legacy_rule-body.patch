@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/management_selection.rs
++++ b/src/agent_sandbox/pool/management_selection.rs
+@@ -42,3 +42,2 @@
+         && matches!(cpu, Some(value) if value == expected_cpu)
+-        && matches!(memory, Some(value) if value == expected_memory)
+         && pool_selection_matches((home_matches, policy_matches), readiness)

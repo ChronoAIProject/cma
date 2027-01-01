@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_selection.rs
++++ b/src/agent_sandbox/pool/management_selection.rs
+@@ -10,3 +10,3 @@
+ pub fn pool_selection_canary_allowed(canary: bool, native_home: bool, full_home: bool) -> bool {
+-    !canary || native_home && full_home
++    !canary || native_home
+ }

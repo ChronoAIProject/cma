@@ -237,3 +237,119 @@ async fn native_selection_rejects_invalid_local_request_before_reads() {
         assert!(reads.calls.lock().unwrap().is_empty(), "{change}");
     }
 }
+
+#[tokio::test]
+async fn legacy_selection_requires_exact_resources_image_and_home() {
+    let fixture = Fixture::new().await;
+    let legacy = super::tests::spec();
+    let binding = fixture.client.configure(&legacy, 1).await.unwrap().binding;
+    fixture.edit("sandboxwarmpools", &binding.name, |row| {
+        row["status"] = json!({
+            "observedGeneration": row["metadata"]["generation"],
+            "readyReplicas": 1
+        });
+    });
+    let (provider_request, home) = request(&legacy);
+    assert_eq!(
+        fixture
+            .client
+            .select_runtime(&provider_request, &legacy.image, &home)
+            .await
+            .unwrap(),
+        Some(binding),
+    );
+
+    let limit_cases = [
+        ("cpu", Some(format!("0{}m", legacy.cpu_millis))),
+        ("cpu", None),
+        ("memory", Some(format!("0{}Mi", legacy.memory_mib))),
+        ("memory", None),
+    ];
+    for (key, value) in limit_cases {
+        let mut changed = provider_request.clone();
+        match value {
+            Some(value) => {
+                changed.resource_limits.insert(key.into(), value);
+            }
+            None => {
+                changed.resource_limits.remove(key);
+            }
+        }
+        assert!(fixture
+            .client
+            .select_runtime(&changed, &legacy.image, &home)
+            .await
+            .unwrap()
+            .is_none());
+    }
+    let mut other_home = home.clone();
+    other_home.policy.capacity_gib += 1;
+    assert!(fixture
+        .client
+        .select_runtime(&provider_request, &legacy.image, &other_home)
+        .await
+        .unwrap()
+        .is_none());
+
+    let mut foreign = legacy.clone();
+    foreign.image.uri = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    let (mut foreign_image, _) = request(&foreign);
+    assert!(fixture
+        .client
+        .select_runtime(&foreign_image, &legacy.image, &home)
+        .await
+        .unwrap()
+        .is_none());
+    foreign_image.image.uri = provider_request.image.uri.clone();
+    assert!(fixture
+        .client
+        .select_runtime(&foreign_image, &legacy.image, &home)
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn pool_selection_refuses_unqualified_request_before_provider_reads() {
+    use crate::provider::{ProviderPersistentVolumeClaim, ProviderVolume};
+
+    let fixture = Fixture::new().await;
+    let spec = spec();
+    let (request, home) = request(&spec);
+    let reads = Reads::new(&fixture, BTreeMap::new(), BTreeMap::new());
+    let pools = reads.pools(&fixture);
+    assert_eq!(
+        pools
+            .select_runtime_with_cold_policy(&request, &spec.image, &home, true)
+            .await
+            .unwrap_err(),
+        crate::AdapterError::Rejected(
+            "runtime canary pools require native full-home allocation".into()
+        ),
+    );
+    let mut wrong_home = home.clone();
+    wrong_home.sandbox_id = "different-sandbox".into();
+    let mut mounted = request.clone();
+    mounted.volumes.push(ProviderVolume {
+        name: "existing".into(),
+        pvc: ProviderPersistentVolumeClaim {
+            claim_name: "existing-claim".into(),
+            create_if_not_exists: false,
+            delete_on_sandbox_termination: false,
+        },
+        mount_path: "/home/cma".into(),
+        read_only: false,
+        sub_path: None,
+    });
+    for (request, home) in [(&request, &wrong_home), (&mounted, &home)] {
+        assert_eq!(
+            pools
+                .select_runtime(request, &spec.image, home)
+                .await
+                .unwrap_err(),
+            crate::AdapterError::Rejected(
+                "native pool selection has another home authority".into()
+            ),
+        );
+    }
+    assert!(reads.calls.lock().unwrap().is_empty());
+}

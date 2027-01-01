@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_selection_spec.rs
++++ b/src/agent_sandbox/pool/management_selection_spec.rs
+@@ -17,3 +17,3 @@
+ ) -> bool {
+-    !result <==> !identity.0 || !identity.1 || !readiness.0 || readiness.1 == 0 || readiness.2 == 0
++    !result <==> !identity.0 || !identity.1 || !readiness.0 || readiness.1 == 0
+ }

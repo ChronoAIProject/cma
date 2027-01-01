@@ -998,3 +998,5 @@ mod native_runtime_upgrade;
 mod pool_management_status;
 #[path = "boundary/pool_management_inventory.rs"]
 mod pool_management_inventory;
+#[path = "boundary/pool_management_selection.rs"]
+mod pool_management_selection;

@@ -2,6 +2,10 @@
 use cma_sandbox_adapter::{
     claim_inventory_policy::InventoryPageError,
     management_inventory::{list_pool_inventory, PoolInventoryError},
+    management_selection::{
+        pool_selection_canary_allowed, pool_selection_legacy_matches, pool_selection_matches,
+        pool_selection_request_matches,
+    },
     management_status::{native_pool_ready, native_pool_target},
     management_status_policy::native_pool_canary_target_allowed,
 };
@@ -95,6 +99,7 @@ impl AgentSandboxPools {
             .await
     }
 
+    // formal: blocked — Select a pool for the original request and Home. | Provider identity codec, typed Home and Pod policy equality, resource formatting and provider reads | Preserve the validation order, exact legacy resource text and first eligible pool. | agent_sandbox::pool::selection_read_tests::legacy_selection_requires_exact_resources_image_and_home
     pub(crate) async fn select_runtime_with_cold_policy(
         &self,
         request: &crate::provider::ProviderSandboxRequest,
@@ -103,16 +108,22 @@ impl AgentSandboxPools {
         cold_canary: bool,
     ) -> Result<Option<NativePoolBinding>> {
         home.validate()?;
-        if cold_canary && !(home.policy.is_native_vct() && home.policy.mounts_full_home()) {
+        let native_home = home.policy.is_native_vct();
+        if !pool_selection_canary_allowed(cold_canary, native_home, home.policy.mounts_full_home())
+        {
             return Err(rejected(
                 "runtime canary pools require native full-home allocation",
             ));
         }
         let identity = crate::hosted::provider_request_identity(request)?;
-        if identity.sandbox_id != home.sandbox_id || !request.volumes.is_empty() {
+        if !pool_selection_request_matches(
+            &identity.sandbox_id,
+            &home.sandbox_id,
+            request.volumes.len(),
+        ) {
             return Err(rejected("native pool selection has another home authority"));
         }
-        if home.policy.is_native_vct() {
+        if native_home {
             if request.image.uri != image.uri {
                 return Err(rejected(
                     "native cold allocation requires an admitted runtime image",
@@ -141,15 +152,20 @@ impl AgentSandboxPools {
         }
         let policy = NativePoolPodPolicy::from(&self.config);
         let selected = self.inventory().await?.into_iter().find(|pool| {
-            !pool.binding.spec.cold_canary
-                && pool.binding.spec.image.uri == request.image.uri
-                && request.resource_limits.get("cpu")
-                    == Some(&format!("{}m", pool.binding.spec.cpu_millis))
-                && request.resource_limits.get("memory")
-                    == Some(&format!("{}Mi", pool.binding.spec.memory_mib))
-                && pool.binding.spec.home == home.policy
-                && pool.binding.pod_policy == policy
-                && pool.has_ready_spare()
+            let spec = &pool.binding.spec;
+            let cpu = format!("{}m", spec.cpu_millis);
+            let memory = format!("{}Mi", spec.memory_mib);
+            pool_selection_legacy_matches(
+                (spec.cold_canary, &spec.image.uri, &request.image.uri),
+                (
+                    request.resource_limits.get("cpu").map(String::as_str),
+                    &cpu,
+                    request.resource_limits.get("memory").map(String::as_str),
+                    &memory,
+                ),
+                (spec.home == home.policy, pool.binding.pod_policy == policy),
+                (pool.observed, pool.desired_replicas, pool.ready_replicas),
+            )
         });
         if let Some(pool) = selected {
             self.verify_binding(&pool.binding)
@@ -242,6 +258,7 @@ impl AgentSandboxPools {
 
     /// Select only the exact immutable image/resources/home and current Pod
     /// policy. The caller must persist this binding before creating a claim.
+    // formal: blocked — Select the first pool with the exact recorded specification. | Reflector lookup, typed specification and policy equality, and provider binding verification | Use the original live counters and reverify the binding before returning it. | agent_sandbox::pool::management_tests::inventory_reconstructs_exact_bindings_and_selection_requires_current_ready_policy
     pub async fn select(&self, spec: &NativePoolSpec) -> Result<Option<NativePoolBinding>> {
         spec.validate()?;
         if let Some(cache) = self.reflector.as_deref().filter(|c| c.is_synced()) {
@@ -250,9 +267,17 @@ impl AgentSandboxPools {
         }
         let policy = NativePoolPodPolicy::from(&self.config);
         let selected = self.inventory().await?.into_iter().find(|status| {
-            status.binding.spec == *spec
-                && status.binding.pod_policy == policy
-                && status.has_ready_spare()
+            pool_selection_matches(
+                (
+                    status.binding.spec == *spec,
+                    status.binding.pod_policy == policy,
+                ),
+                (
+                    status.observed,
+                    status.desired_replicas,
+                    status.ready_replicas,
+                ),
+            )
         });
         if let Some(status) = selected {
             self.verify_binding(&status.binding).await?;
