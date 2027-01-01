@@ -66,3 +66,14 @@ pub fn full_retry_cache_keeps_existing_entries_only() {
 mod call_failure_client;
 
 mod service_skill_client;
+
+mod file_identity_client;
+mod poke_inbound_policy_client;
+mod poke_outbound_policy_client;
+mod prepared_wake_policy_client;
+mod reconcile_wake_policy_client;
+mod relay_diagnostic_policy_client;
+mod relay_diagnostics_client;
+mod relay_live_policy_client;
+mod relay_public_access_policy_client;
+mod runtime_update_wake_policy_client;
