@@ -39,7 +39,7 @@ pub fn check_scoped_sweep_step_rule(first: Option<u64>, outcome: Result<bool, u6
     let later = scoped_sweep_step(Some(17u64), Err(41u64));
     assert(done == (1, Some(17u64)) && skipped == (0, None) && failed == (0, Some(41u64)) && later == (0, Some(17u64))); // checks scoped_sweep_step_rule with receiver_acquisition::check_scoped_sweep_step_rule in receiver_incarnation::scoped_sweep_follows_placement_and_page_stop_order
     let (count, error) = scoped_sweep_step(first, outcome);
-    assert(count == if outcome == Ok(true) { 1 } else { 0 });
+    assert(count == if outcome == Ok(true) { 1usize } else { 0usize });
     assert(first is Some ==> error == first);
 }
 
