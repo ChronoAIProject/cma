@@ -2330,3 +2330,6 @@ mod outbox_retire_plan;
 
 #[path = "boundary/outbox_debt_settlement.rs"]
 mod outbox_debt_settlement;
+
+#[path = "boundary/outbox_debt_evidence.rs"]
+mod outbox_debt_evidence;

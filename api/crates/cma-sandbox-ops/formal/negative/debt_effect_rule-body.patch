@@ -1,0 +1,11 @@
+--- a/src/outbox_debt_evidence_rules.rs
++++ b/src/outbox_debt_evidence_rules.rs
+@@ -31,7 +31,7 @@
+     target: &'a str,
+ ) -> Option<DebtEffect<'a, O>> {
+     match origin {
+-        Some(origin) if readable => Some(DebtEffect {
++        Some(origin) => Some(DebtEffect {
+             origin,
+             kind,
+             action,
