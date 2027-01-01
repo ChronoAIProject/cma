@@ -345,8 +345,14 @@ async fn selection_snapshot_and_fences_keep_the_exact_lane_and_target() {
 enum LeaseError {
     #[error(transparent)]
     Mongo(#[from] mongodb::error::Error),
-    #[error("invalid fence field")]
-    Field(#[from] PoolOpLeaseFieldError),
+    #[error("invalid fence field {0}")]
+    Field(&'static str),
+}
+
+impl From<PoolOpLeaseFieldError> for LeaseError {
+    fn from(error: PoolOpLeaseFieldError) -> Self {
+        Self::Field(error.0)
+    }
 }
 
 fn lease_filter(
