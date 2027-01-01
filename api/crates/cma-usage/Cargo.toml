@@ -6437,3 +6437,34 @@ items = [
     "retained_report_view::RetainedViewSettings::scopes",
     "retained_report_view::read_latest_view",
 ]
+
+[[package.metadata.cma.does]]
+description = "Read current usage reports under the authorized scope and projection policy."
+items = [
+    "ReportingStore::authorize_report_sandbox",
+    "ReportingStore::read_current_report_series",
+    "ReportingStore::reauthorize_report",
+    "ReportingStore::resolve_report_agent",
+    "report_read_rules::ReportChartFamily",
+    "report_read_rules::ReportChartFamily::ExplicitOwner",
+    "report_read_rules::ReportChartFamily::RankedOwner",
+    "report_read_rules::ReportChartFamily::RankedSandbox",
+    "report_read_rules::ReportChartFamily::Total",
+    "report_read_rules::ReportChartRead",
+    "report_read_rules::ReportChartRead::Busy",
+    "report_read_rules::ReportChartRead::Projection",
+    "report_read_rules::ReportChartRead::Source",
+    "report_read_rules::ReportChartRoute",
+    "report_read_rules::ReportChartRoute::Family",
+    "report_read_rules::ReportChartRoute::SpecificSandbox",
+    "report_read_rules::report_agent_pin",
+    "report_read_rules::report_chart_family_label",
+    "report_read_rules::report_chart_manifest_read",
+    "report_read_rules::report_chart_route",
+    "report_read_rules::report_live_owner",
+    "report_read_rules::report_scope_owner",
+    "scoped_report_reads",
+    "scoped_report_reads::ReportReadPorts",
+    "scoped_report_reads::ReportReadPorts::note_missing_projection",
+    "scoped_report_reads::ReportReadPorts::read_agent_sandbox",
+]

@@ -1,0 +1,5 @@
+--- a/src/report_read_rules.rs
++++ b/src/report_read_rules.rs
+@@ -227,1 +227,1 @@
+-    matches!(pinned, Some(expected) if expected == actual)
++    matches!(pinned, Some(_))

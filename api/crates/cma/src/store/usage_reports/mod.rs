@@ -12,6 +12,7 @@ pub(crate) mod lifecycle;
 #[path = "on_demand_ports.rs"]
 mod on_demand_views;
 pub(crate) use cma_usage::Progress;
+#[path = "read_ports.rs"]
 mod reads;
 mod receipt_sources;
 use cma_usage::report_retirement as retirement;

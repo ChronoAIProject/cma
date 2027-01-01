@@ -172,6 +172,7 @@ mod store {
     pub mod report_inventory;
     pub mod report_projection_writer;
     pub mod retained_report_view;
+    pub mod scoped_report_reads;
     pub mod usage_record_codec;
     pub mod usage_persistence;
     pub mod usage_batch;
@@ -266,6 +267,8 @@ pub use store::usage_snapshot_store;
 pub use store::on_demand_views;
 #[cfg(feature = "reporting")]
 pub use store::retained_report_view;
+#[cfg(feature = "reporting")]
+pub use store::scoped_report_reads;
 #[cfg(feature = "reporting")]
 pub use store::report_schema;
 #[cfg(feature = "reporting")]

@@ -1,5 +1,6 @@
 use super::*;
 use async_trait::async_trait;
+use cma_usage::scoped_report_reads::ReportReadPorts;
 use layer2_core::sandbox_metrics::{
     MetricsStore, PageQuery, Report, ReportQuery, Row, Rows, Scope, Series, SeriesQuery,
 };
@@ -48,55 +49,22 @@ impl MetricsStore for ReportingStore {
         owner_context: layer2_core::sandbox_metrics::OwnerContextAccess,
     ) -> Result<layer2_core::sandbox_metrics::FilterOptions> {
         self.persistence
-            .read_options(scope, query, owner_context, super::super::directory::USERS, || {
-                self.time_read("filter_options")
-            })
+            .read_options(
+                scope,
+                query,
+                owner_context,
+                super::super::directory::USERS,
+                || self.time_read("filter_options"),
+            )
             .await
     }
+    // formal: blocked — Forward the actual request to the MongoDB async read guarded by report_scope_owner. | unlisted_scope_selection_and_live_revocation_are_enforced_before_success
     async fn resolve_agent(&self, scope: &Scope, id: &str) -> Result<String> {
-        let mut filter = doc! {"_id":id};
-        if !scope.admin {
-            filter.insert("owner", &scope.principal);
-        }
-        let doc = self
-            .collection("agents")
-            .find_one(filter)
-            .max_time(DB_DEADLINE)
-            .await
-            .map_err(unavailable)?
-            .ok_or(MetricsError::NotFound)?;
-        let agent = super::super::agents::read_agent(&doc).map_err(unavailable)?;
-        self.authorize_sandbox(scope, agent.sandbox_id.as_str())
-            .await?;
-        Ok(agent.sandbox_id.to_string())
+        self.persistence.resolve_report_agent(self, scope, id).await
     }
+    // formal: blocked — Forward the actual request to the MongoDB async read guarded by report_live_owner. | retained_view_reads_reject_partial_children_live_revocation_and_expiry
     async fn authorize_sandbox(&self, scope: &Scope, id: &str) -> Result<()> {
-        let mut filter = doc! {"_id":id};
-        if !scope.admin {
-            filter.insert("owner", &scope.principal);
-        }
-        self.collection(super::super::sandbox_usage::STATES)
-            .find_one(filter)
-            .projection(doc! {"_id":1})
-            .max_time(DB_DEADLINE)
-            .await
-            .map_err(unavailable)?
-            .ok_or(MetricsError::NotFound)?;
-        let mut current = self
-            .collection("sandboxes")
-            .find_one(doc! {"_id":id})
-            .projection(doc! {"owner":1})
-            .max_time(DB_DEADLINE)
-            .await
-            .map_err(unavailable)?;
-        if !scope.admin
-            && current
-                .as_mut()
-                .is_some_and(|d| d.get_str("owner").ok() != Some(scope.principal.as_str()))
-        {
-            return Err(MetricsError::NotFound);
-        }
-        Ok(())
+        self.persistence.authorize_report_sandbox(scope, id).await
     }
     // formal: core — The async store supplies admission and the circuit-checked durable read to the proved completion rule. | cma_usage::report_submission_rules::completion_action
     async fn submit(&self, scope: Scope, query: ReportQuery, at: u64) -> Result<Report> {
@@ -116,26 +84,9 @@ impl MetricsStore for ReportingStore {
     async fn report(&self, scope: &Scope, id: &str, at: u64) -> Result<Report> {
         self.persistence.read_report(scope, id, at).await
     }
+    // formal: blocked — Forward the actual request to the MongoDB async read guarded by report_agent_pin. | unlisted_scope_selection_and_live_revocation_are_enforced_before_success
     async fn reauthorize(&self, report: &Report) -> Result<()> {
-        self.verify_retained_snapshot(report).await?;
-        self.persistence
-            .check_report_membership(
-                self.collection(ROWS),
-                super::super::sandbox_usage::STATES,
-                report,
-            )
-            .await?;
-        if let Some(id) = &report.query.filters.sandbox_id {
-            self.authorize_sandbox(&report.scope, id).await?;
-        }
-        if let Some(id) = &report.query.filters.agent_id {
-            let current = self.resolve_agent(&report.scope, id).await?;
-            if report.query.filters.sandbox_id.as_deref() != Some(current.as_str()) {
-                return Err(MetricsError::NotFound);
-            }
-        }
-        self.verify_retained_snapshot(report).await?;
-        Ok(())
+        self.persistence.reauthorize_report(self, report).await
     }
     async fn page(&self, report: &Report, query: PageQuery) -> Result<Rows> {
         let _timer = self.time_read("report_page")?;
@@ -178,42 +129,17 @@ impl MetricsStore for ReportingStore {
             )
             .await
     }
+    // formal: blocked — Forward the actual request to the MongoDB async read guarded by report_chart_manifest_read. | projected_reports_preserve_series_owner_pages_and_fail_closed
     async fn series(&self, report: &Report, query: SeriesQuery) -> Result<Series> {
-        let charts = self.collection(CHARTS);
-        let family = match (&query.group_by, query.series_id.is_some()) {
-            (layer2_core::sandbox_metrics::GroupBy::Total, _) => "chart_total",
-            (layer2_core::sandbox_metrics::GroupBy::Owner, true) => "chart_explicit_owner",
-            (layer2_core::sandbox_metrics::GroupBy::Owner, false) => "chart_owner",
-            (layer2_core::sandbox_metrics::GroupBy::Sandbox, false) => "chart_sandbox",
-            (layer2_core::sandbox_metrics::GroupBy::Sandbox, true) => {
-                if self.projections_allowed(report) {
-                    self.initial_namespace(report).await?;
-                }
-                return cma_usage::read_series(charts, report, query, DB_DEADLINE).await;
-            }
-        };
-        let Some(manifest) = self.projected_manifest(report).await? else {
-            return cma_usage::read_series(charts, report, query, DB_DEADLINE).await;
-        };
-        if !manifest.has_family(family) {
-            if matches!(family, "chart_owner" | "chart_sandbox") {
-                // Repeating a full-cohort fold on the request path defeats the
-                // generation budget, which can decline an incomplete family.
-                tracing::info!(target: "cma::store::usage_reports::budget",
-                    stage = "ranked_projection_read", family, result = "family_missing");
-                return Err(MetricsError::Busy);
-            }
-            return cma_usage::read_series(charts, report, query, DB_DEADLINE).await;
-        }
-        cma_usage::read_chart_projection(
-            &self.collection(aggregate_projections::COLLECTION),
-            charts,
-            report,
-            query,
-            &manifest,
-            DB_DEADLINE,
-        )
-        .await
+        self.persistence
+            .read_current_report_series(
+                self,
+                report,
+                query,
+                self.projections_allowed(report),
+                aggregate_projections::COLLECTION,
+            )
+            .await
     }
 }
 
@@ -227,9 +153,29 @@ impl ReportingStore {
             owners,
             || self.time_read("report_owner_names"),
             |subjects| async move {
-                super::super::directory::public_display_names(&self.client, self.db.name(), &subjects).await
+                super::super::directory::public_display_names(
+                    &self.client,
+                    self.db.name(),
+                    &subjects,
+                )
+                .await
             },
         )
         .await
+    }
+}
+
+impl ReportReadPorts for ReportingStore {
+    // formal: blocked — The MongoDB Agent decoder supplies its original Sandbox to the Usage report_live_owner check. | unlisted_scope_selection_and_live_revocation_are_enforced_before_success
+    fn read_agent_sandbox(&self, document: &Document) -> Result<cma_types::SandboxId> {
+        Ok(super::super::agents::read_agent(document)
+            .map_err(unavailable)?
+            .sandbox_id)
+    }
+
+    // formal: no decision — Log Usage's selected family with the existing projection metric fields.
+    fn note_missing_projection(&self, family: &'static str) {
+        tracing::info!(target: "cma::store::usage_reports::budget",
+            stage = "ranked_projection_read", family, result = "family_missing");
     }
 }

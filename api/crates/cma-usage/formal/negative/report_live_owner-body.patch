@@ -1,0 +1,5 @@
+--- a/src/report_read_rules.rs
++++ b/src/report_read_rules.rs
+@@ -216,1 +216,1 @@
+-        Some(None) => false,
++        Some(None) => true,

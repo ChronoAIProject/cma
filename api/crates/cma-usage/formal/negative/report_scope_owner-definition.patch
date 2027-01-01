@@ -1,0 +1,4 @@
+--- a/src/report_read_rules_spec.rs
++++ b/src/report_read_rules_spec.rs
+@@ -115,1 +114,0 @@
+-    &&& owner matches Some(id) ==> id@ == principal@

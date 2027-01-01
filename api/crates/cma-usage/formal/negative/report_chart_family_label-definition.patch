@@ -1,0 +1,7 @@
+--- a/src/report_read_rules_spec.rs
++++ b/src/report_read_rules_spec.rs
+@@ -124,2 +124,2 @@
+-    &&& (*family is ExplicitOwner) <==> label@ == "chart_explicit_owner"@
+-    &&& (*family is RankedOwner) <==> label@ == "chart_owner"@
++    &&& (*family is ExplicitOwner) ==> label@ == "chart_explicit_owner"@
++    &&& label@ == "chart_owner"@ ==> *family is RankedOwner

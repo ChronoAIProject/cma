@@ -106,4 +106,39 @@ pub open spec fn report_view_completion_read_rule(status: &ReportStatus, generat
     read <==> (*status is Ready) && generated.is_none()
 }
 
+pub open spec fn report_live_owner_rule(admin: bool, principal: &str, live: Option<Option<&str>>, allowed: bool) -> bool {
+    allowed <==> (admin || live.is_none() || (live matches Some(Some(owner)) && owner@ == principal@))
+}
+
+pub open spec fn report_scope_owner_rule(principal: &str, admin: bool, owner: Option<&str>) -> bool {
+    &&& owner.is_none() <==> admin
+    &&& owner matches Some(id) ==> id@ == principal@
+}
+
+pub open spec fn report_agent_pin_rule(pinned: Option<&str>, actual: &str, matches: bool) -> bool {
+    matches <==> (pinned matches Some(expected) && expected@ == actual@)
+}
+
+pub open spec fn report_chart_family_label_rule(family: &ReportChartFamily, label: &str) -> bool {
+    &&& (*family is Total) <==> label@ == "chart_total"@
+    &&& (*family is ExplicitOwner) <==> label@ == "chart_explicit_owner"@
+    &&& (*family is RankedOwner) <==> label@ == "chart_owner"@
+    &&& (*family is RankedSandbox) <==> label@ == "chart_sandbox"@
+}
+
+pub open spec fn report_chart_route_rule(group: GroupBy, series_id: Option<&str>, projections: bool, route: &ReportChartRoute) -> bool {
+    &&& (*route matches ReportChartRoute::Family(ReportChartFamily::Total)) <==> group is Total
+    &&& (*route matches ReportChartRoute::Family(ReportChartFamily::ExplicitOwner)) <==> group is Owner && series_id.is_some()
+    &&& (*route matches ReportChartRoute::Family(ReportChartFamily::RankedOwner)) <==> group is Owner && series_id.is_none()
+    &&& (*route matches ReportChartRoute::Family(ReportChartFamily::RankedSandbox)) <==> group is Sandbox && series_id.is_none()
+    &&& *route matches ReportChartRoute::SpecificSandbox { verify_initial } ==> verify_initial == projections
+}
+
+pub open spec fn report_chart_manifest_read_rule(family: ReportChartFamily, has_family: Option<bool>, read: ReportChartRead) -> bool {
+    let ranked = family is RankedOwner || family is RankedSandbox;
+    &&& (read is Projection) <==> has_family == Some(true)
+    &&& (read is Busy) <==> has_family == Some(false) && ranked
+    &&& (read is Source) <==> has_family.is_none() || (has_family == Some(false) && !ranked)
+}
+
 }
