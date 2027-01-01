@@ -1,89 +1,77 @@
-//! Transfer only actual, durable preparation receipts after one fresh native observation.
-use super::*;
-use crate::sandbox::lifecycle_diagnostics::{End, Operation};
-use cma_sandbox_ops::workspace_worker::prepared::{
-    accepts_prepared_completion, inspect_prepared, transfer_is_eligible,
+//! Transfer the original prepared Workspace under its admitted operation.
+
+use std::time::SystemTime;
+
+use layer2_core::{
+    rfc3339_at,
+    sandbox::{
+        store::{SandboxStoreError, WorkspaceLifecycleStore, WorkspacePreparationCompletion},
+        Sandbox, Workspace,
+    },
+};
+use layer3_adapter::{AdapterError, SandboxAdapter};
+
+use super::{
+    authority::workspace_effect_budget,
+    prepared::{accepts_prepared_completion, inspect_prepared, transfer_is_eligible},
 };
 
-impl WorkspaceWorker {
-    pub(super) async fn transfer_prepared(
-        &self,
-        workspace: &Workspace,
-        now: SystemTime,
-    ) -> Result<bool, SandboxStoreError> {
-        if !transfer_is_eligible(workspace) {
-            return Ok(false);
-        }
-        let Some(sandbox) = self
-            .dependencies
-            .store
-            .get_sandbox(&workspace.sandbox_id)
-            .await?
-        else {
-            return Ok(false);
-        };
-        let Some(completed) = self
-            .dependencies
-            .store
-            .prepared_workspace_completion(&sandbox, workspace)
-            .await?
-        else {
-            return Ok(false);
-        };
-        self.complete_prepared(workspace, &sandbox, completed, now)
-            .await?;
-        Ok(true)
-    }
+pub enum PreparedTransferFailure {
+    Inspection(AdapterError),
+    InvalidReceipt,
+}
 
-    pub(in crate::sandbox) async fn complete_prepared(
-        &self,
-        workspace: &Workspace,
-        sandbox: &Sandbox,
-        completed: layer2_core::sandbox::store::WorkspacePreparationCompletion,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        let (lease, _) = self
-            .dependencies
-            .store
-            .workspace_operation(workspace)
-            .await?;
-        super::support::workspace_effect_budget(&lease)?;
-        let result = inspect_prepared(
-            self.dependencies.adapter.as_ref(),
-            sandbox,
-            &self.config.deployment_id,
-        )
-        .await;
-        if let Err(error) = result {
-            let mut failure = failure(error);
-            failure.retryable = true;
-            self.handle_failure(workspace.clone(), failure, now).await?;
-            return Ok(());
-        }
-        if !accepts_prepared_completion(workspace, &completed)? {
-            let mut failure = WorkerFailure::invalid_receipt();
-            failure.retryable = true;
-            self.handle_failure(workspace.clone(), failure, now).await?;
-            return Ok(());
-        }
-        let mut next = workspace.clone();
-        next.record_resolved_commit(completed.prepare.resolved_commit)
-            .map_err(|_| SandboxStoreError::Corrupt("prepared Workspace commit invalid".into()))?;
-        self.dependencies
-            .store
-            .pin_workspace_effect_target(workspace, &lease, sandbox, &[])
-            .await?;
-        self.dependencies
-            .store
-            .publish_workspace_initialization(
-                workspace,
-                sandbox,
-                &lease,
-                next,
-                &rfc3339_at(SystemTime::now()),
-            )
-            .await?;
-        Operation::workspace_finished(workspace, End::Succeeded);
-        Ok(())
+// formal: blocked — Check eligibility before reading the original parent and preparation. | WorkspaceLifecycleStore futures | transfer_is_eligible | prepared_workspace::inspects_exact_retained_runtime_once
+pub async fn read_prepared_transfer(
+    store: &dyn WorkspaceLifecycleStore,
+    workspace: &Workspace,
+) -> Result<Option<(Sandbox, WorkspacePreparationCompletion)>, SandboxStoreError> {
+    if !transfer_is_eligible(workspace) {
+        return Ok(None);
     }
+    let Some(parent) = store.get_sandbox(&workspace.sandbox_id).await? else {
+        return Ok(None);
+    };
+    let Some(completed) = store
+        .prepared_workspace_completion(&parent, workspace)
+        .await?
+    else {
+        return Ok(None);
+    };
+    Ok(Some((parent, completed)))
+}
+
+// formal: blocked — Read and qualify the original lease and provider observation before pinning and publishing the exact prepared Workspace. | WorkspaceLifecycleStore, SandboxAdapter and wall clock | workspace_effect_budget, inspect_prepared, accepts_prepared_completion | prepared_workspace::inspects_exact_retained_runtime_once
+pub async fn publish_prepared_transfer(
+    store: &dyn WorkspaceLifecycleStore,
+    adapter: &dyn SandboxAdapter,
+    deployment_id: &str,
+    workspace: &Workspace,
+    sandbox: &Sandbox,
+    completed: WorkspacePreparationCompletion,
+) -> Result<Result<(), PreparedTransferFailure>, SandboxStoreError> {
+    let (lease, _) = store.workspace_operation(workspace).await?;
+    workspace_effect_budget(&lease)?;
+    if let Err(error) = inspect_prepared(adapter, sandbox, deployment_id).await {
+        return Ok(Err(PreparedTransferFailure::Inspection(error)));
+    }
+    if !accepts_prepared_completion(workspace, &completed)? {
+        return Ok(Err(PreparedTransferFailure::InvalidReceipt));
+    }
+    let mut next = workspace.clone();
+    next.record_resolved_commit(completed.prepare.resolved_commit)
+        .map_err(|_| SandboxStoreError::Corrupt("prepared Workspace commit invalid".into()))?;
+    store
+        .pin_workspace_effect_target(workspace, &lease, sandbox, &[])
+        .await?;
+    store
+        .publish_workspace_initialization(
+            workspace,
+            sandbox,
+            &lease,
+            next,
+            &rfc3339_at(SystemTime::now()),
+        )
+        .await?;
+    Ok(Ok(()))
 }

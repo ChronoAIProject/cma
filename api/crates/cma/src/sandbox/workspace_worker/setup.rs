@@ -191,10 +191,19 @@ impl InitializationPort for WorkspaceInitialization<'_> {
         super::support::workspace_effect_budget(self.lease).ok()
     }
 
+    // formal: blocked — Read the original prepared parent and receipt, then settle through the existing Workspace caller. | WorkspaceLifecycleStore and Workspace receipt | transfer_is_eligible, accepts_prepared_completion | sandbox::worker_tests::workspace_transfer_tests::workspace_transfer_publishes_once_after_one_inspection_without_replays
     async fn transfer_prepared(&self) -> Result<bool, SandboxStoreError> {
+        use cma_sandbox_ops::workspace_worker::prepared_transfer::read_prepared_transfer;
+
+        let Some((parent, completed)) =
+            read_prepared_transfer(self.worker.dependencies.store.as_ref(), &self.workspace).await?
+        else {
+            return Ok(false);
+        };
         self.worker
-            .transfer_prepared(&self.workspace, self.now)
-            .await
+            .complete_prepared(&self.workspace, &parent, completed, self.now)
+            .await?;
+        Ok(true)
     }
 
     async fn resolve_target(

@@ -8,7 +8,9 @@ mod authority;
 mod execute;
 
 use layer2_core::agent_ownership::ScopedCursor;
-use layer2_core::sandbox::store::{SandboxStoreError, WorkspaceLifecycleStore};
+use layer2_core::sandbox::store::{
+    SandboxStoreError, WorkspaceLifecycleStore, WorkspacePreparationCompletion,
+};
 use layer2_core::sandbox::{
     Sandbox, SandboxEventKind, SandboxStatus, Workspace, WorkspaceSource, WorkspaceStatus,
 };
@@ -20,13 +22,16 @@ use cma_operation_runner::workspace::parent::{
     WorkspaceParentWitness, WorkspaceRuntimeWitness,
 };
 
+use cma_sandbox_ops::workspace_worker::prepared_transfer::{
+    publish_prepared_transfer, PreparedTransferFailure,
+};
+
 use self::support::{claimed_fence, failure, WorkerFailure};
 
 mod execution;
 mod failure_settlement;
 mod observations;
 mod owner;
-mod prepared;
 #[cfg(test)]
 mod profile;
 mod removal;
@@ -248,5 +253,40 @@ impl WorkspaceWorker {
         );
         let attached = attached.map_err(failure)?;
         Ok((sandbox, attached))
+    }
+}
+
+impl WorkspaceWorker {
+    // formal: blocked — Bind the existing Workspace failure settlement and completion diagnostic to the exact prepared transfer. | WorkspaceLifecycleStore, sandbox adapter and lifecycle diagnostic | accepts_prepared_completion | sandbox::worker_tests::workspace_transfer_tests::workspace_transfer_publishes_once_after_one_inspection_without_replays
+    pub(in crate::sandbox) async fn complete_prepared(
+        &self,
+        workspace: &Workspace,
+        sandbox: &Sandbox,
+        completed: WorkspacePreparationCompletion,
+        now: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        use crate::sandbox::lifecycle_diagnostics::{End, Operation};
+
+        let result = publish_prepared_transfer(
+            self.dependencies.store.as_ref(),
+            self.dependencies.adapter.as_ref(),
+            &self.config.deployment_id,
+            workspace,
+            sandbox,
+            completed,
+        )
+        .await?;
+        match result {
+            Ok(()) => Operation::workspace_finished(workspace, End::Succeeded),
+            Err(refusal) => {
+                let mut failure = match refusal {
+                    PreparedTransferFailure::Inspection(error) => failure(error),
+                    PreparedTransferFailure::InvalidReceipt => WorkerFailure::invalid_receipt(),
+                };
+                failure.retryable = true;
+                self.handle_failure(workspace.clone(), failure, now).await?;
+            }
+        }
+        Ok(())
     }
 }

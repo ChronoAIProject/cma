@@ -304,15 +304,25 @@ fn successful_command(index: u32) -> CommandReceipt {
 
 #[tokio::test]
 async fn inspects_exact_retained_runtime_once() {
-    use cma_sandbox_ops::workspace_worker::prepared::inspect_prepared;
+    use cma_sandbox_ops::workspace_worker::{
+        prepared::inspect_prepared,
+        prepared_transfer::{
+            publish_prepared_transfer, read_prepared_transfer, PreparedTransferFailure,
+        },
+    };
+    use layer2_core::sandbox::store::{
+        InMemorySandboxStore, SandboxStore, WorkspaceStore, WorkspaceWorkerStore,
+    };
     use layer3_adapter::{
         AdapterCapabilities, AgentOpenRequest, ConversationChannel, ConversationUpdate,
         ResourceReading, RuntimeAdoptionRequest, SandboxAdapter, SandboxSpec,
     };
     use std::sync::Mutex;
+    use std::time::{Duration, SystemTime};
 
     struct RecordingRuntime {
         calls: Mutex<Vec<RuntimeAdoptionRequest>>,
+        observation: Option<RuntimeInspection>,
     }
 
     #[async_trait::async_trait]
@@ -326,7 +336,7 @@ async fn inspects_exact_retained_runtime_once() {
             request: &RuntimeAdoptionRequest,
         ) -> layer3_adapter::Result<Option<RuntimeInspection>> {
             self.calls.lock().unwrap().push(request.clone());
-            Ok(None)
+            Ok(self.observation.clone())
         }
 
         async fn provision(&self, _: &SandboxSpec) -> layer3_adapter::Result<RuntimeHandle> {
@@ -357,6 +367,7 @@ async fn inspects_exact_retained_runtime_once() {
     let (mut sandbox, _) = runtime_authority_fixture();
     let adapter = RecordingRuntime {
         calls: Mutex::new(Vec::new()),
+        observation: None,
     };
     assert!(
         matches!(inspect_prepared(&adapter, &sandbox, "test").await, Err(AdapterError::Unavailable(message)) if message == "prepared runtime absent")
@@ -371,4 +382,122 @@ async fn inspects_exact_retained_runtime_once() {
     assert_eq!(calls[0].handle.as_str(), "runtime-old");
     assert_eq!(calls[0].generation, 1);
     assert_eq!(calls[0].expected_image.as_deref(), Some("image-v1"));
+
+    let (parent, process) = runtime_authority_fixture();
+    let store = InMemorySandboxStore::default();
+    let mut workspace = workspace_fixture(&parent);
+    assert!(read_prepared_transfer(&store, &workspace)
+        .await
+        .unwrap()
+        .is_none());
+    workspace.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
+    assert!(read_prepared_transfer(&store, &workspace)
+        .await
+        .unwrap()
+        .is_none());
+    store.create_sandbox(parent.clone()).await.unwrap();
+    assert!(read_prepared_transfer(&store, &workspace)
+        .await
+        .unwrap()
+        .is_none());
+    workspace.origin = WorkspaceOrigin::Manual;
+    workspace.work.execution = Some(ProvisioningExecution {
+        clone_depth: 31,
+        command_timeout_seconds: 36,
+        total_timeout_seconds: 80,
+    });
+    store.create_workspace(workspace.clone()).await.unwrap();
+    let now = SystemTime::now();
+    let claim = store
+        .claim_workspace_work(
+            &workspace.id,
+            "prepared-fixture",
+            layer2_core::rfc3339_at(now),
+            layer2_core::rfc3339_at(now + Duration::from_secs(60)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+
+    let prepare = WorkspaceRequest::with_clone_depth(
+        "workspace:workspace-original:prepare:v1",
+        "workspace-original",
+        "project",
+        WorkspaceSource::Init,
+        31,
+    );
+    let setup = WorkspaceSetupRequest::with_timeouts(
+        "workspace:workspace-original:setup:v1",
+        "workspace-original",
+        "project",
+        Vec::new(),
+        36,
+        80,
+        layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
+    );
+    let completed = WorkspacePreparationCompletion {
+        prepare: prepare_receipt(&prepare),
+        setup: SetupReceipt {
+            operation_id: setup.operation_id,
+            request_sha256: setup.request_sha256,
+            workspace_id: "workspace-original".into(),
+            commands: Vec::new(),
+        },
+    };
+    let adapter = RecordingRuntime {
+        calls: Mutex::new(Vec::new()),
+        observation: Some(RuntimeInspection {
+            observation: RuntimeObservation {
+                sandbox_id: parent.id.to_string(),
+                generation: 1,
+                handle: RuntimeHandle::new("runtime-old"),
+                image_sha256: String::new(),
+                spec_fingerprint: String::new(),
+                runtime_contract: String::new(),
+                lifecycle: RuntimeLifecycle {
+                    state: "Running".into(),
+                    reason: None,
+                },
+            },
+            status: Some(process),
+        }),
+    };
+    assert!(matches!(
+        publish_prepared_transfer(
+            &store,
+            &adapter,
+            "test",
+            &workspace,
+            &parent,
+            completed.clone()
+        )
+        .await,
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert!(adapter.calls.lock().unwrap().is_empty());
+
+    let mut wrong = completed.clone();
+    wrong.setup.workspace_id.push_str("-foreign");
+    assert!(matches!(
+        publish_prepared_transfer(&store, &adapter, "test", &claim, &parent, wrong).await,
+        Ok(Err(PreparedTransferFailure::InvalidReceipt))
+    ));
+    assert_eq!(
+        store.get_workspace(&claim.id).await.unwrap(),
+        Some(claim.clone())
+    );
+    assert_eq!(adapter.calls.lock().unwrap().len(), 1);
+
+    assert!(matches!(
+        publish_prepared_transfer(&store, &adapter, "test", &claim, &parent, completed.clone())
+            .await,
+        Ok(Ok(()))
+    ));
+    let saved = store.get_workspace(&claim.id).await.unwrap().unwrap();
+    assert_eq!(saved.status, layer2_core::sandbox::WorkspaceStatus::Ready);
+    assert_eq!(
+        saved.resolved_commit,
+        Some(completed.prepare.resolved_commit)
+    );
+    assert_eq!(adapter.calls.into_inner().unwrap().len(), 2);
 }
