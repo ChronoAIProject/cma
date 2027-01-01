@@ -608,3 +608,157 @@ pub(super) fn all_adapter_errors() -> [layer3_adapter::AdapterError; 28] {
         }),
     ]
 }
+
+#[tokio::test(start_paused = true)]
+async fn receiver_grant_driver_checks_the_committed_custody() {
+    use cma_operation_runner::fenced_timeout::Confirmed;
+    use cma_sandbox_ops::worker::{
+        receiver_acquisition::{acquire_receiver_grant, ReceiverGrantPorts},
+        receiver_acquisition_rules::OperationGrantRenewal,
+    };
+    use std::{cell::RefCell, collections::VecDeque, future::ready, time::Duration};
+    use tokio::time::Instant;
+
+    let start = Instant::now();
+    let deadline = |ms| start + Duration::from_millis(ms);
+    let cases: &[(&[Option<u64>], i64, bool, bool, bool, &[&str])] = &[
+        (&[None], 4_000, false, false, false, &["placement"]),
+        (
+            &[Some(4_000), Some(4_000)],
+            4_000,
+            false,
+            false,
+            true,
+            &["placement", "placement", "challenge", "authority"],
+        ),
+        (
+            &[Some(1_900), Some(1_900)],
+            1_900,
+            false,
+            false,
+            true,
+            &[
+                "placement",
+                "renew",
+                "refresh",
+                "placement",
+                "clock",
+                "challenge",
+                "authority",
+            ],
+        ),
+        (
+            &[Some(1_900), Some(4_000), Some(4_000)],
+            1_900,
+            true,
+            true,
+            true,
+            &[
+                "placement",
+                "renew",
+                "refresh",
+                "placement",
+                "readback",
+                "placement",
+                "challenge",
+                "authority",
+            ],
+        ),
+        (
+            &[Some(1_900), Some(4_000)],
+            1_900,
+            true,
+            false,
+            false,
+            &[
+                "placement",
+                "renew",
+                "refresh",
+                "placement",
+                "readback",
+                "confirm",
+            ],
+        ),
+        (
+            &[Some(4_000), Some(1_000)],
+            4_000,
+            false,
+            false,
+            false,
+            &["placement", "placement"],
+        ),
+    ];
+    for &(placements, expiry, renew, held, authorized, expected_calls) in cases {
+        let mut expected = context(lease(None, expiry), 2);
+        expected.lease.deadline_at_ms = 5_000;
+        let mut renewed = expected.clone();
+        renewed.lease.lease_until_ms = 4_000;
+        let committed = if renew { &renewed } else { &expected };
+        let placements = RefCell::new(VecDeque::from(placements.to_vec()));
+        let calls = RefCell::new(Vec::new());
+        let mut claim = expected.clone();
+        let mut clock = Some((0, start));
+        let result = acquire_receiver_grant(
+            &mut claim,
+            &mut clock,
+            ReceiverGrantPorts {
+                placement: |at| {
+                    assert_eq!(at, start);
+                    calls.borrow_mut().push("placement");
+                    placements.borrow_mut().pop_front().unwrap().map(deadline)
+                },
+                server_time: || {
+                    calls.borrow_mut().push("clock");
+                    ready(Ok::<_, &str>(51))
+                },
+                renew: |claim| {
+                    calls.borrow_mut().push("renew");
+                    assert_eq!(claim, expected);
+                    ready(Ok(if renew {
+                        OperationGrantRenewal::Renewed(renewed.clone())
+                    } else {
+                        OperationGrantRenewal::AtDeadline
+                    }))
+                },
+                refresh: |min| {
+                    calls.borrow_mut().push("refresh");
+                    assert_eq!(min, Duration::from_millis(2_000));
+                    ready(renew)
+                },
+                readback: |claim| {
+                    calls.borrow_mut().push("readback");
+                    assert_eq!(claim, renewed);
+                    ready(Ok(Some((claim, 417, held.then_some(())))))
+                },
+                confirm: |claim| {
+                    calls.borrow_mut().push("confirm");
+                    assert_eq!(claim, renewed);
+                    ready(Ok(Confirmed::Applied(())))
+                },
+                challenge: |claim| {
+                    calls.borrow_mut().push("challenge");
+                    assert_eq!(&claim, committed);
+                    ready(Ok(Some(37)))
+                },
+                authorizes: |claim: &OperationContext, authority: &i32| {
+                    calls.borrow_mut().push("authority");
+                    assert_eq!(claim, committed);
+                    *authority == 37
+                },
+            },
+        )
+        .await;
+        assert_eq!(result, Ok(authorized.then_some(37)));
+        assert_eq!(&claim, committed);
+        let expected_ms = if expected_calls.contains(&"clock") {
+            51
+        } else if held {
+            417
+        } else {
+            0
+        };
+        assert_eq!(clock, Some((expected_ms, start)));
+        assert_eq!(calls.into_inner(), expected_calls);
+        assert!(placements.into_inner().is_empty());
+    }
+}

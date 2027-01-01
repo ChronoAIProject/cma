@@ -1,26 +1,22 @@
-use std::time::Duration;
-
 use cma_operation_runner::fenced_timeout::image_recovery::ImageRecoveryFailure;
 use cma_operation_runner::receiver::{
     advance_receiver_server_time, provider_entry, provider_startup_window_ms,
-    provider_startup_window_required, receiver_grant_plan, receiver_rollback_plan,
-    worker_lease_acquisition, ReceiverGrantPlan, ReceiverGrantStep, ReceiverRollbackPlan,
-    WorkerLeaseAcquisition,
+    provider_startup_window_required, receiver_rollback_plan, worker_lease_acquisition,
+    ReceiverRollbackPlan, WorkerLeaseAcquisition,
 };
 use layer2_core::agent_ownership::WorkScope;
 
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
 use cma_sandbox_ops::worker::receiver_acquisition::{
-    challenge_receiver, confirm_placed_receiver, current_provider_window, enter_receiver_rollback,
-    observe_provider_entry, observe_provider_window, observe_receiver_grant_window,
-    read_refreshed_grant, reclaim_receiver, refresh_grant_placement, refresh_receiver_grants,
-    reread_receiver_rollback, settle_displaced_receiver,
+    acquire_receiver_grant, confirm_placed_receiver, current_provider_window,
+    enter_receiver_rollback, observe_provider_entry, observe_provider_window, reclaim_receiver,
+    reread_receiver_rollback, settle_displaced_receiver, ReceiverGrantPorts,
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     bound_receiver_witness, receiver_candidate_parent, receiver_operation_admitted,
     stopped_provider_observation, stopped_provider_window, undispatched_create_witness,
-    ObservedProviderEntry, OperationGrantRenewal, ReceiverRefreshProgress, ReceiverRollbackEntry,
+    ObservedProviderEntry, OperationGrantRenewal, ReceiverRollbackEntry,
 };
 use cma_sandbox_ops::worker::receiver_placement_observation::{
     observe_displaced_claim, receiver_grant_placement_matches,
@@ -181,7 +177,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         qualified
     }
 
-    // formal: core — Sample provider and receiver grants, then execute the selected placement and custody reads. | receiver::receiver_grant_plan
+    // formal: core — Sample provider and receiver grants, then execute the selected placement and custody reads. | receiver::receiver_grant_plan, acquire_receiver_grant
     async fn qualify_claimed_operation(
         &self,
         routing: &DispatchRouting,
@@ -299,109 +295,40 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
             ObservedProviderEntry::Refuse => return Ok(None),
             ObservedProviderEntry::Enter { deadline, stopped } => (deadline, stopped, None, None),
             ObservedProviderEntry::ChallengeReceiver => {
-                // Immediately before receiver challenge, verify the minimum of
-                // operation expiry, placement validity, and hard deadline. Refresh
-                // whichever renewable authority limits the 1,000 ms receiver check
-                // and reread the exact committed operation before challenging.
-                let lease_floor_ms =
-                    i64::try_from(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS)
-                        .unwrap_or(1_000);
-                let min_refresh = Duration::from_millis(
-                    layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS + 1_000,
-                );
-                let min_ms = i64::try_from(min_refresh.as_millis()).unwrap_or(2_000);
-                let Some(view) = routing.snapshot(Instant::now()) else {
-                    return Ok(None);
-                };
-                if !receiver_grant_placement_matches(view.work_scope(), scope, candidate) {
-                    return Ok(None);
-                }
-                let sampled = resolve_server_clock(&self.store, status, &mut clock).await?;
-                let ReceiverGrantPlan::CheckAgain { refreshes } = receiver_grant_plan(
-                    observe_receiver_grant_window(&claim.lease, sampled, view.valid_until()),
-                    lease_floor_ms,
-                    ReceiverGrantStep::Prepare {
-                        refresh_below_ms: min_ms,
-                    },
-                ) else {
-                    return Ok(None);
-                };
                 let phases = &phases;
-                let previous_placement = view.valid_until();
-                let Some(refresh_progress) = refresh_receiver_grants(
-                    refreshes,
+                let Some(authority) = acquire_receiver_grant(
                     claim,
-                    |claim| async move {
-                        Ok::<_, SandboxStoreError>(
-                            match phases.renew_owned_operation_lease(&claim).await? {
-                                OwnedLeaseRenewal::Renewed(updated) => {
-                                    OperationGrantRenewal::Renewed(*updated)
-                                }
-                                OwnedLeaseRenewal::AtDeadline => OperationGrantRenewal::AtDeadline,
-                                OwnedLeaseRenewal::Mismatch => OperationGrantRenewal::Mismatch,
-                            },
-                        )
+                    &mut clock,
+                    ReceiverGrantPorts {
+                        placement: |at| {
+                            let view = routing.snapshot(at)?;
+                            receiver_grant_placement_matches(view.work_scope(), scope, candidate)
+                                .then(|| view.valid_until())
+                        },
+                        server_time: || phases.server_time_ms(),
+                        renew: |claim| async move {
+                            Ok::<_, SandboxStoreError>(
+                                match phases.renew_owned_operation_lease(&claim).await? {
+                                    OwnedLeaseRenewal::Renewed(updated) => {
+                                        OperationGrantRenewal::Renewed(*updated)
+                                    }
+                                    OwnedLeaseRenewal::AtDeadline => {
+                                        OperationGrantRenewal::AtDeadline
+                                    }
+                                    OwnedLeaseRenewal::Mismatch => OperationGrantRenewal::Mismatch,
+                                },
+                            )
+                        },
+                        refresh: |minimum| routing.refresh_placement_view(minimum),
+                        readback: |claim| async move {
+                            self.store.receiver_operation_observation(&claim).await
+                        },
+                        confirm: |claim| async move { phases.confirm_claim(&claim).await },
+                        challenge: |claim| async move {
+                            self.custody.confirm_operation(scope, &claim).await
+                        },
+                        authorizes: authorizes_operation,
                     },
-                    || {
-                        refresh_grant_placement(
-                            previous_placement,
-                            routing.refresh_placement_view(min_refresh),
-                            |at| {
-                                let next_view = routing.snapshot(at)?;
-                                receiver_grant_placement_matches(
-                                    next_view.work_scope(),
-                                    scope,
-                                    candidate,
-                                )
-                                .then(|| next_view.valid_until())
-                            },
-                        )
-                    },
-                )
-                .await?
-                else {
-                    return Ok(None);
-                };
-                match refresh_progress {
-                    ReceiverRefreshProgress::KeepClock => {}
-                    ReceiverRefreshProgress::ResampleClock => clock = None,
-                    ReceiverRefreshProgress::Readback => {
-                        let Some((persisted, now, sampled_at)) = read_refreshed_grant(
-                            claim,
-                            self.store.receiver_operation_observation(claim),
-                            |persisted| async move { phases.confirm_claim(&persisted).await },
-                        )
-                        .await?
-                        else {
-                            return Ok(None);
-                        };
-                        *claim = persisted;
-                        clock = Some((now, sampled_at));
-                    }
-                }
-                // Recheck the committed grant across all three bounds immediately
-                // before challenging so a <= 1,000 ms grant never reaches takeover.
-                let Some(committed_view) = routing.snapshot(Instant::now()) else {
-                    return Ok(None);
-                };
-                if !receiver_grant_placement_matches(committed_view.work_scope(), scope, candidate)
-                {
-                    return Ok(None);
-                }
-                let sampled = resolve_server_clock(&self.store, status, &mut clock).await?;
-                let plan = receiver_grant_plan(
-                    observe_receiver_grant_window(
-                        &claim.lease,
-                        sampled,
-                        committed_view.valid_until(),
-                    ),
-                    lease_floor_ms,
-                    ReceiverGrantStep::BeforeChallenge,
-                );
-                let Some(authority) = challenge_receiver(
-                    plan,
-                    self.custody.confirm_operation(scope, claim),
-                    |authority| authorizes_operation(claim, authority),
                 )
                 .await?
                 else {

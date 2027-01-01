@@ -5,15 +5,21 @@ use std::{future::Future, time::Duration};
 use cma_operation_runner::{
     fenced_timeout::{Confirmed, OperationContext, RollbackCause},
     receiver::{
-        receiver_window_live, DisplacedClaimAction, ProviderEntry, ReceiverGrantPlan,
-        ReceiverGrantRefresh, ReceiverGrantWindow, ReceiverRollbackPlan, WorkerReclaim,
+        receiver_grant_plan, receiver_window_live, DisplacedClaimAction, ProviderEntry,
+        ReceiverGrantPlan, ReceiverGrantRefresh, ReceiverGrantStep, ReceiverGrantWindow,
+        ReceiverRollbackPlan, WorkerReclaim,
     },
 };
+use cma_runtime_wire::owner_protocol::SANDBOX_RECEIVER_LEASE_MS;
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, OpExecPhase},
     status::SandboxStatus,
 };
 use tokio::time::Instant;
+
+use crate::receiver_incarnation::resolve_receiver_server_clock;
+
+use super::receiver_placement::RENEWAL_GRANT_MIN_REMAINING;
 
 use super::receiver_acquisition_rules::{
     operation_grant_readback, provider_entry_outcome, receiver_claim_gate,
@@ -259,4 +265,124 @@ pub async fn challenge_receiver<Authority, Error>(
         return Ok(None);
     }
     Ok(confirm.await?.filter(authorizes))
+}
+
+/// The original placement, Store and receiver operations for grant acquisition.
+pub struct ReceiverGrantPorts<
+    Placement,
+    Time,
+    Renew,
+    Refresh,
+    Readback,
+    Confirm,
+    Challenge,
+    Authorize,
+> {
+    pub placement: Placement,
+    pub server_time: Time,
+    pub renew: Renew,
+    pub refresh: Refresh,
+    pub readback: Readback,
+    pub confirm: Confirm,
+    pub challenge: Challenge,
+    pub authorizes: Authorize,
+}
+
+// formal: blocked — Read placement and time, execute the selected refreshes, and challenge only the committed grant. | routing, clock, Store and receiver futures | receiver_grant_plan, receiver_refresh_progress, refreshed_grant_readback | receiver_incarnation::receiver_grant_driver_checks_the_committed_custody
+pub async fn acquire_receiver_grant<
+    Held,
+    Authority,
+    Error,
+    Time,
+    Renew,
+    Refresh,
+    Readback,
+    Confirm,
+    Challenge,
+>(
+    claim: &mut OperationContext,
+    clock: &mut Option<(i64, Instant)>,
+    ports: ReceiverGrantPorts<
+        impl Fn(Instant) -> Option<Instant>,
+        impl Fn() -> Time,
+        impl FnMut(OperationContext) -> Renew,
+        impl FnMut(Duration) -> Refresh,
+        impl FnOnce(OperationContext) -> Readback,
+        impl FnOnce(OperationContext) -> Confirm,
+        impl FnOnce(OperationContext) -> Challenge,
+        impl FnOnce(&OperationContext, &Authority) -> bool,
+    >,
+) -> Result<Option<Authority>, Error>
+where
+    Time: Future<Output = Result<i64, Error>>,
+    Renew: Future<Output = Result<OperationGrantRenewal<OperationContext>, Error>>,
+    Refresh: Future<Output = bool>,
+    Readback: Future<Output = Result<Option<(OperationContext, i64, Option<Held>)>, Error>>,
+    Confirm: Future<Output = Result<Confirmed<()>, Error>>,
+    Challenge: Future<Output = Result<Option<Authority>, Error>>,
+{
+    let ReceiverGrantPorts {
+        placement,
+        server_time,
+        renew,
+        mut refresh,
+        readback,
+        confirm,
+        challenge,
+        authorizes,
+    } = ports;
+    let lease_floor_ms = i64::try_from(SANDBOX_RECEIVER_LEASE_MS).unwrap_or(1_000);
+    let refresh_below_ms = i64::try_from(RENEWAL_GRANT_MIN_REMAINING.as_millis()).unwrap_or(2_000);
+    let Some(previous_placement) = placement(Instant::now()) else {
+        return Ok(None);
+    };
+    let sampled = resolve_receiver_server_clock(clock, async { server_time().await }).await?;
+    let ReceiverGrantPlan::CheckAgain { refreshes } = receiver_grant_plan(
+        observe_receiver_grant_window(&claim.lease, sampled, previous_placement),
+        lease_floor_ms,
+        ReceiverGrantStep::Prepare { refresh_below_ms },
+    ) else {
+        return Ok(None);
+    };
+    let Some(progress) = refresh_receiver_grants(refreshes, claim, renew, || {
+        refresh_grant_placement(
+            previous_placement,
+            refresh(RENEWAL_GRANT_MIN_REMAINING),
+            &placement,
+        )
+    })
+    .await?
+    else {
+        return Ok(None);
+    };
+    match progress {
+        ReceiverRefreshProgress::KeepClock => {}
+        ReceiverRefreshProgress::ResampleClock => *clock = None,
+        ReceiverRefreshProgress::Readback => {
+            let Some((persisted, now, sampled_at)) =
+                read_refreshed_grant(claim, async { readback(claim.clone()).await }, confirm)
+                    .await?
+            else {
+                return Ok(None);
+            };
+            *claim = persisted;
+            *clock = Some((now, sampled_at));
+        }
+    }
+    let Some(committed_placement) = placement(Instant::now()) else {
+        return Ok(None);
+    };
+    let sampled = resolve_receiver_server_clock(clock, async { server_time().await }).await?;
+    let plan = receiver_grant_plan(
+        observe_receiver_grant_window(&claim.lease, sampled, committed_placement),
+        lease_floor_ms,
+        ReceiverGrantStep::BeforeChallenge,
+    );
+    let claim = &*claim;
+    challenge_receiver(
+        plan,
+        async { challenge(claim.clone()).await },
+        |authority| authorizes(claim, authority),
+    )
+    .await
 }
