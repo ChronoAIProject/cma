@@ -681,6 +681,45 @@ async fn receiver_confirmation_checks_placement_after_a_committed_claim() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn provider_window_requires_placement_and_a_live_exact_deadline() {
+    use cma_sandbox_ops::worker::{
+        receiver_acquisition::{current_provider_window, observe_provider_window},
+        receiver_acquisition_rules::stopped_provider_window,
+    };
+    use std::{cell::Cell, time::Duration};
+    use tokio::time::{advance, Instant};
+
+    let sampled = Instant::now();
+    let until = sampled + Duration::from_millis(12);
+    assert_eq!(observe_provider_window(sampled, 12, || true), Some(until));
+    assert_eq!(observe_provider_window(sampled, 12, || false), None);
+    let observed = Cell::new(false);
+    if sampled
+        .checked_add(Duration::from_millis(u64::MAX))
+        .is_none()
+    {
+        assert_eq!(
+            observe_provider_window(sampled, u64::MAX, || {
+                observed.set(true);
+                true
+            }),
+            None
+        );
+        assert!(!observed.get());
+    }
+    assert_eq!(stopped_provider_window(Some(until), false), Some(until));
+    assert_eq!(stopped_provider_window(Some(until), true), None);
+    assert_eq!(stopped_provider_window::<Instant>(None, false), None);
+
+    advance(Duration::from_millis(12) - Duration::from_nanos(1)).await;
+    assert!(current_provider_window(until, || true));
+    assert!(!current_provider_window(until, || false));
+    advance(Duration::from_nanos(1)).await;
+    assert!(!current_provider_window(until, || true));
+    assert_eq!(observe_provider_window(sampled, 12, || true), None);
+}
+
 #[tokio::test]
 async fn receiver_rollback_uses_the_selected_fence_and_reread() {
     use cma_operation_runner::{

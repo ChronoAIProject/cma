@@ -69,4 +69,15 @@ pub open spec fn receiver_rollback_entry_rule(plan: ReceiverRollbackPlan, confir
     &&& (route is Refuse <==> (plan is FenceDeadline && !committed))
     &&& (route matches ReceiverRollbackEntry::Reread { discard_clock } ==> (discard_clock <==> plan is FenceDeadline))
 }
+
+pub open spec fn receiver_provider_window_rule(placed: bool, remaining_ns: u128, open: bool) -> bool {
+    open <==> (placed && remaining_ns > 0)
+}
+
+pub open spec fn stopped_provider_window_rule<Deadline>(
+    deadline: Option<Deadline>, unpublished: bool, window: Option<Deadline>,
+) -> bool {
+    &&& (window is Some <==> (deadline is Some && !unpublished))
+    &&& (window is Some ==> window == deadline)
+}
 }

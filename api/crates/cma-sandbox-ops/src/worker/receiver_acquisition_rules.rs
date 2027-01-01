@@ -5,7 +5,9 @@ use cma_operation_runner::{
         image_recovery::{classify_image_recovery, ImageRecoveryFailure},
         Confirmed, PhaseBError, RollbackCause,
     },
-    receiver::{receiver_operation_renews, ReceiverClaim, ReceiverRollbackPlan},
+    receiver::{
+        receiver_operation_renews, receiver_window_live, ReceiverClaim, ReceiverRollbackPlan,
+    },
 };
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
@@ -167,5 +169,24 @@ pub fn receiver_rollback_entry(
             }
         }
         _ => ReceiverRollbackEntry::Continue,
+    }
+}
+
+// Rule — Provider work needs live placement and a positive remaining window.
+#[cfg_attr(verus_keep_ghost, verus_spec(open => ensures receiver_provider_window_rule(placed, remaining_ns, open)))]
+pub fn receiver_provider_window(placed: bool, remaining_ns: u128) -> bool {
+    placed && receiver_window_live(remaining_ns)
+}
+
+// Rule — Only a published source with a live provider deadline needs stopped-source evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(window => ensures stopped_provider_window_rule(deadline, unpublished, window)))]
+pub fn stopped_provider_window<Deadline>(
+    deadline: Option<Deadline>,
+    unpublished: bool,
+) -> Option<Deadline> {
+    if unpublished {
+        None
+    } else {
+        deadline
     }
 }

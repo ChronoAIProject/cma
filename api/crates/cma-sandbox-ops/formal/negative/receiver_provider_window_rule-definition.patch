@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -73,3 +73,3 @@
+ pub open spec fn receiver_provider_window_rule(placed: bool, remaining_ns: u128, open: bool) -> bool {
+-    open <==> (placed && remaining_ns > 0)
++    (placed && remaining_ns > 0) ==> open
+ }

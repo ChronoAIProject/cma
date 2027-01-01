@@ -4,7 +4,8 @@ use cma_sandbox_domain::{lease::{MajorOpKind, OpExecPhase}, placement::WorkScope
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     bound_receiver_witness, receiver_candidate_parent, receiver_grant_in_scope, receiver_operation_admitted,
     reclaimed_receiver, refreshed_grant_readback, stopped_provider_observation, undispatched_create_witness,
-    receiver_claim_gate, receiver_rollback_entry, ReceiverClaimGate, ReceiverRollbackEntry, RefreshedGrantReadback,
+    receiver_claim_gate, receiver_provider_window, receiver_rollback_entry, stopped_provider_window,
+    ReceiverClaimGate, ReceiverRollbackEntry, RefreshedGrantReadback,
 };
 use vstd::prelude::*;
 
@@ -129,5 +130,24 @@ pub fn check_receiver_rollback_entry_rule(plan: ReceiverRollbackPlan, fence: Con
     let actual = receiver_rollback_entry(plan, fence);
     assert(actual is Reread ==> (fence is Applied || fence is Replayed));
     assert(actual matches ReceiverRollbackEntry::Reread { discard_clock } ==> (discard_clock <==> initial is FenceDeadline));
+}
+
+pub fn check_receiver_provider_window_rule(placed: bool, remaining_ns: u128) {
+    let live = receiver_provider_window(true, 1);
+    let expired = receiver_provider_window(true, 0);
+    let foreign = receiver_provider_window(false, 1);
+    assert(live && !expired && !foreign); // checks receiver_provider_window_rule with receiver_acquisition::check_receiver_provider_window_rule in receiver_placement::provider_window_requires_placement_and_a_live_exact_deadline
+    let actual = receiver_provider_window(placed, remaining_ns);
+    assert(actual == (placed && remaining_ns >= 1));
+}
+
+pub fn check_stopped_provider_window_rule(deadline: Option<u64>, unpublished: bool) {
+    let published = stopped_provider_window(Some(17u64), false);
+    let skipped = stopped_provider_window(Some(17u64), true);
+    let absent = stopped_provider_window::<u64>(None, false);
+    assert(published == Some(17u64) && skipped is None && absent is None); // checks stopped_provider_window_rule with receiver_acquisition::check_stopped_provider_window_rule in receiver_placement::provider_window_requires_placement_and_a_live_exact_deadline
+    let actual = stopped_provider_window(deadline, unpublished);
+    assert(actual is Some ==> actual == deadline);
+    assert(unpublished ==> actual is None);
 }
 }

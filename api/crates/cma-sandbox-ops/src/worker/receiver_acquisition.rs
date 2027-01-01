@@ -1,6 +1,6 @@
 //! Execute the Store calls for the selected receiver acquisition path.
 
-use std::future::Future;
+use std::{future::Future, time::Duration};
 
 use cma_operation_runner::{
     fenced_timeout::{Confirmed, OperationContext, RollbackCause},
@@ -10,8 +10,8 @@ use cma_sandbox_domain::{lease::OpExecPhase, status::SandboxStatus};
 use tokio::time::Instant;
 
 use super::receiver_acquisition_rules::{
-    receiver_claim_gate, receiver_rollback_entry, reclaimed_receiver, refreshed_grant_readback,
-    ReceiverClaimGate, ReceiverRollbackEntry, RefreshedGrantReadback,
+    receiver_claim_gate, receiver_provider_window, receiver_rollback_entry, reclaimed_receiver,
+    refreshed_grant_readback, ReceiverClaimGate, ReceiverRollbackEntry, RefreshedGrantReadback,
 };
 
 // formal: blocked — Wake immediately for retained placement or after the selected release finishes. | Store release future and discovery notification | displaced_claim_action | receiver_placement::displacement_finishes_release_before_waking_discovery
@@ -148,4 +148,25 @@ pub async fn reread_receiver_rollback<Error>(
     }
     *claim = current;
     Ok(true)
+}
+
+// formal: blocked — Form the deadline before sampling placement. Read the clock only for a placed receiver. | Tokio Instant and routing observation | receiver_provider_window | receiver_placement::provider_window_requires_placement_and_a_live_exact_deadline
+pub fn observe_provider_window(
+    sampled: Instant,
+    remaining_ms: u64,
+    placement: impl FnOnce() -> bool,
+) -> Option<Instant> {
+    let until = sampled.checked_add(Duration::from_millis(remaining_ms))?;
+    current_provider_window(until, placement).then_some(until)
+}
+
+// formal: blocked — Sample placement first and check the exact monotonic deadline. | routing observation and Tokio Instant | receiver_provider_window | receiver_placement::provider_window_requires_placement_and_a_live_exact_deadline
+pub fn current_provider_window(until: Instant, placement: impl FnOnce() -> bool) -> bool {
+    let placed = placement();
+    let remaining_ns = if placed {
+        until.saturating_duration_since(Instant::now()).as_nanos()
+    } else {
+        0
+    };
+    receiver_provider_window(placed, remaining_ns)
 }

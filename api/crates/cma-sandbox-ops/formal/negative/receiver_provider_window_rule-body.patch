@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -177,3 +177,3 @@
+ pub fn receiver_provider_window(placed: bool, remaining_ns: u128) -> bool {
+-    placed && receiver_window_live(remaining_ns)
++    placed || receiver_window_live(remaining_ns)
+ }

@@ -12,12 +12,14 @@ use layer2_core::agent_ownership::WorkScope;
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
 use cma_sandbox_ops::worker::receiver_acquisition::{
-    confirm_placed_receiver, enter_receiver_rollback, read_refreshed_grant, reclaim_receiver,
-    refresh_grant_placement, reread_receiver_rollback, settle_displaced_receiver,
+    confirm_placed_receiver, current_provider_window, enter_receiver_rollback,
+    observe_provider_window, read_refreshed_grant, reclaim_receiver, refresh_grant_placement,
+    reread_receiver_rollback, settle_displaced_receiver,
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     bound_receiver_witness, receiver_candidate_parent, receiver_operation_admitted,
-    stopped_provider_observation, undispatched_create_witness, ReceiverRollbackEntry,
+    stopped_provider_observation, stopped_provider_window, undispatched_create_witness,
+    ReceiverRollbackEntry,
 };
 use cma_sandbox_ops::worker::receiver_placement_observation::{
     observe_displaced_claim, receiver_grant_placement_matches,
@@ -252,18 +254,18 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                     claim.lease.deadline_at_ms,
                     current_ms,
                 );
-                let Some(until) = sampled.checked_add(Duration::from_millis(remaining)) else {
+                let Some(until) = observe_provider_window(sampled, remaining, || {
+                    placement_accepts(routing, candidate)
+                }) else {
                     return Ok(None);
                 };
-                if !placement_accepts(routing, candidate) || Instant::now() >= until {
-                    return Ok(None);
-                }
                 Some(until)
             } else {
                 None
             };
-        let stopped = if let Some(until) = provider_until.filter(|_| !unpublished) {
-            let current = || placement_accepts(routing, candidate) && Instant::now() < until;
+        let stopped = if let Some(until) = stopped_provider_window(provider_until, unpublished) {
+            let current =
+                || current_provider_window(until, || placement_accepts(routing, candidate));
             match stopped_provider_observation(
                 self.effects.prove_stopped_source(claim, &current).await,
             ) {

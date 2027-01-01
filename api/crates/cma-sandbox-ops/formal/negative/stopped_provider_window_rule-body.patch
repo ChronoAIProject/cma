@@ -1,0 +1,10 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -187,5 +187,5 @@
+     if unpublished {
++        deadline
++    } else {
+         None
+-    } else {
+-        deadline
+     }
