@@ -7,7 +7,7 @@ publish.workspace = true
 
 [features]
 default = ["reporting"]
-reporting = ["dep:cma-kit-http", "dep:cma-kit-mongo", "dep:flate2", "dep:futures-util", "dep:httpdate", "dep:mongodb", "dep:reqwest", "dep:serde_json_canonicalizer", "dep:tracing"]
+reporting = ["dep:cma-kit-http", "dep:cma-kit-mongo", "dep:flate2", "dep:futures-util", "dep:httpdate", "dep:mongodb", "dep:reqwest", "dep:serde_json_canonicalizer", "dep:tracing", "dep:zeroize"]
 test-support = ["reporting"]
 
 [dependencies]
@@ -38,6 +38,7 @@ time = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true, optional = true }
 uuid = { workspace = true }
+zeroize = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json_canonicalizer = "=0.3.2"
@@ -6835,4 +6836,79 @@ items = [
     "billing_lease::BillingLease::renew", "billing_lease::BillingLease::deliver_claimed",
     "billing_lease::deliver_guarded", "billing_lease_rules",
     "billing_lease_rules::billing_claim_loss", "billing_lease_rules::billing_lease_clock",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+description = "Deliver existing frozen usage batches through the configured billing provider."
+items = [
+    "billing_exporter",
+    "billing_exporter::BillingExporter",
+    "billing_exporter::BillingExporter::new",
+    "billing_exporter::BillingExporter::spawn",
+    "billing_exporter::BillingExporter::sweep",
+    "billing_exporter::BillingExporter::deliver",
+    "billing_exporter::BillingExporter::deliver_guarded",
+    "billing_exporter::BillingProviderConfig",
+    "billing_exporter::BillingProviderConfig::api_url",
+    "billing_exporter::BillingProviderConfig::api_key",
+    "billing_exporter::BillingProviderConfig::plan_code",
+    "billing_exporter::Delivery",
+    "billing_exporter::Delivery::event",
+    "billing_exporter::Delivery::claim",
+    "billing_exporter::Delivery::payload",
+    "billing_exporter::BillingStore",
+    "billing_exporter::BillingStore::Error",
+    "billing_exporter::BillingStore::claim_usage_delivery",
+    "billing_exporter::BillingStore::freeze_usage_delivery",
+    "billing_exporter::BillingStore::renew_usage_delivery",
+    "billing_exporter::BillingStore::begin_usage_delivery",
+    "billing_exporter::BillingStore::finish_usage_delivery",
+    "billing_exporter::now",
+    "billing_provider_gate",
+    "billing_provider_gate::BatchPlan",
+    "billing_provider_gate::BatchPlan::TargetChanged",
+    "billing_provider_gate::BatchPlan::OwnerMismatch",
+    "billing_provider_gate::BatchPlan::NoEvents",
+    "billing_provider_gate::BatchPlan::VerifyProvider",
+    "billing_provider_gate::Subscription",
+    "billing_provider_gate::Subscription::id",
+    "billing_provider_gate::Subscription::owner",
+    "billing_provider_gate::Subscription::plan",
+    "billing_provider_gate::Subscription::status",
+    "billing_provider_gate::Subscription::timing",
+    "billing_provider_gate::PlanCharge",
+    "billing_provider_gate::PlanCharge::nested_code",
+    "billing_provider_gate::PlanCharge::direct_code",
+    "billing_provider_gate::PlanCharge::model",
+    "billing_provider_gate::PostReply",
+    "billing_provider_gate::PostReply::Acknowledged",
+    "billing_provider_gate::PostReply::OutcomeUnknown",
+    "billing_provider_gate::PostReply::Rejected",
+    "billing_provider_gate::BillingClaim",
+    "billing_provider_gate::BillingClaim::Deliver",
+    "billing_provider_gate::BillingClaim::Deliver::0",
+    "billing_provider_gate::BillingClaim::Empty",
+    "billing_provider_gate::BillingClaim::ReportError",
+    "billing_provider_gate::BillingClaim::ReportError::0",
+    "billing_provider_gate::FrozenBillingPlan",
+    "billing_provider_gate::FrozenBillingPlan::Reuse",
+    "billing_provider_gate::FrozenBillingPlan::Reuse::0",
+    "billing_provider_gate::FrozenBillingPlan::Invalid",
+    "billing_provider_gate::FrozenBillingPlan::Freeze",
+    "billing_provider_gate::UsageWorker",
+    "billing_provider_gate::UsageWorker::Projection",
+    "billing_provider_gate::UsageWorker::Meter",
+    "billing_provider_gate::UsageWorker::RawExport",
+    "billing_provider_gate::UsageWorker::BillingExport",
+    "billing_provider_gate::billing_batch_plan",
+    "billing_provider_gate::billing_subscription",
+    "billing_provider_gate::billing_customer",
+    "billing_provider_gate::billing_metric_definition",
+    "billing_provider_gate::billing_standard_charge",
+    "billing_provider_gate::billing_post_reply",
+    "billing_provider_gate::billing_reply_bytes",
+    "billing_provider_gate::billing_claim",
+    "billing_provider_gate::billing_frozen_batch",
+    "billing_provider_gate::billing_worker_schedule",
 ]

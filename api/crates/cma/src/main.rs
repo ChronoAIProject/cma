@@ -74,6 +74,7 @@ mod startup_timing;
 mod store;
 mod telemetry;
 mod trigger;
+#[path = "usage_billing/application.rs"]
 mod usage_billing;
 mod warm_pools_v2;
 mod worker_supervision;

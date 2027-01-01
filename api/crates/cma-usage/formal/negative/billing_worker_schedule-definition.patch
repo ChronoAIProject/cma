@@ -1,0 +1,5 @@
+--- a/src/billing_provider_gate_spec.rs
++++ b/src/billing_provider_gate_spec.rs
+@@ -90,1 +90,1 @@
+-    workers.len() == 4 && workers[1] == Some(UsageWorker::Meter)
++    workers.len() == 4 && workers[1].is_some()

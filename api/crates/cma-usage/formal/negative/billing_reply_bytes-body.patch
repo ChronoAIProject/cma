@@ -1,0 +1,5 @@
+--- a/src/billing_provider_gate.rs
++++ b/src/billing_provider_gate.rs
+@@ -134,1 +134,1 @@
+-    length <= MAX_RESPONSE_BYTES && chunk <= MAX_RESPONSE_BYTES - length
++    length <= MAX_RESPONSE_BYTES && chunk < MAX_RESPONSE_BYTES - length

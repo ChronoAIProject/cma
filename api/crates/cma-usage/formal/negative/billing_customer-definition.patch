@@ -1,0 +1,5 @@
+--- a/src/billing_provider_gate_spec.rs
++++ b/src/billing_provider_gate_spec.rs
+@@ -37,1 +37,1 @@
+-    valid <==> wire_text(id) == Some(owner@)
++    valid ==> wire_text(id) == Some(owner@)

@@ -1019,3 +1019,4 @@ mod nyxid_response_client;
 mod nyxid_pagination_client;
 mod delivery_worker_client;
 mod billing_lease_client;
+mod billing_provider_gate_client;

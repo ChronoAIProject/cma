@@ -1,0 +1,5 @@
+--- a/src/billing_provider_gate_spec.rs
++++ b/src/billing_provider_gate_spec.rs
+@@ -17,1 +17,1 @@
+-        BatchPlan::NoEvents => target && owner && events == 0,
++        BatchPlan::NoEvents => target && events == 0,

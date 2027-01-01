@@ -4,11 +4,7 @@ use mongodb::options::ReturnDocument;
 
 pub(crate) use cma_usage::billing_lease::DELIVERY_LEASE_SECONDS;
 
-pub(crate) struct Delivery {
-    pub event: UsageEvent,
-    pub claim: String,
-    pub payload: Option<serde_json::Value>,
-}
+pub(crate) use cma_usage::billing_exporter::Delivery;
 
 impl MongoSandboxStore {
     pub(crate) async fn claim_usage_delivery(

@@ -1,0 +1,5 @@
+--- a/src/billing_provider_gate.rs
++++ b/src/billing_provider_gate.rs
+@@ -76,1 +76,1 @@
+-    code == Some(requested) && aggregation == Some("sum_agg") && field == Some("quantity")
++    code == Some(requested) && aggregation == Some("sum_agg")

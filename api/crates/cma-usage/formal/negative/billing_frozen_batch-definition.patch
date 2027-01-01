@@ -1,0 +1,5 @@
+--- a/src/billing_provider_gate_spec.rs
++++ b/src/billing_provider_gate_spec.rs
+@@ -83,1 +83,1 @@
+-        FrozenBillingPlan::Freeze => decoded is None,
++        FrozenBillingPlan::Freeze => decoded is None || (decoded is Some && decoded->Some_0 is Err),
