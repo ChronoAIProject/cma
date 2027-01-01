@@ -55,9 +55,8 @@ pub async fn capture<C, E>(
     let mut progress = Progress::Complete;
     let mut next_agent = None;
     for agent in agents {
-        let live = agent.status.is_live();
-        let captured = live && segmented.is_some_and(|sources| sources.contains(agent));
-        if !legacy_log_source(live, captured) {
+        let captured = segmented.is_some_and(|sources| sources.contains(agent));
+        if !legacy_log_source(agent.status.is_live(), captured) {
             continue;
         }
         let proof = current(context, agent, &mut bytes_left, session).await?;

@@ -98,4 +98,26 @@ pub fn check_batch_is_full() {
     assert(full && !last && !none); // checks batch_is_full_rule with runtime_selection_client::check_batch_is_full in runtime_selection::an_idle_sandbox_needs_no_route_after_the_native_start
 }
 
+pub fn check_cutover_recorded() {
+    let route = cutover_recorded(1, 0);
+    let retired = cutover_recorded(0, 1);
+    let none = cutover_recorded(0, 0);
+    assert(route && retired && !none); // checks cutover_recorded_rule with runtime_selection_client::check_cutover_recorded in runtime_selection::only_the_exact_route_or_the_exact_revision_covers_a_sandbox
+}
+
+pub fn check_route_missing() {
+    let missing = route_missing(true, false, false, false);
+    let covered = route_missing(true, false, false, true);
+    let running = route_missing(true, true, true, false);
+    let idle = route_missing(true, true, false, false);
+    assert(missing && !covered && running && !idle); // checks route_missing_rule with runtime_selection_client::check_route_missing in runtime_selection::an_idle_sandbox_needs_no_route_after_the_native_start
+}
+
+pub fn check_batch_pause() {
+    let full = batch_pause(true, Some(5u64));
+    let last = batch_pause(false, Some(5u64));
+    let none = batch_pause(true, None::<u64>);
+    assert(full == Some(5u64) && last is None && none is None); // checks batch_pause_rule with runtime_selection_client::check_batch_pause in runtime_selection::an_idle_sandbox_needs_no_route_after_the_native_start
+}
+
 }

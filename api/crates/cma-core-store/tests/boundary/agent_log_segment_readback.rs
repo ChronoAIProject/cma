@@ -177,6 +177,8 @@ fn a_current_proof_has_one_newest_receipt() {
     assert_eq!(witness_step(Some(8), 7), WitnessStep::Older);
     assert_eq!(witness_step(Some(8), 8), WitnessStep::Refuse);
     assert_eq!(witness_step(Some(8), 9), WitnessStep::Refuse);
+    assert!(witness_row_admitted(1, 16, 16) && witness_row_admitted(2, 16, 16));
+    assert!(!witness_row_admitted(3, 16, 16) && !witness_row_admitted(1, 17, 16));
 
     let agent = agent_at(4);
     let same = <Agent as PartialEq>::eq;

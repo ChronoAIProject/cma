@@ -9,6 +9,8 @@ fn a_due_page_keeps_its_bounds_and_position() {
     }
     assert!(search_starts_over(None));
     assert!(!search_starts_over(Some(("now", "wks_a"))));
+    assert!(search_is_empty(None, true) && !search_is_empty(None, false));
+    assert!(!search_is_empty(Some(("now", "wks_a")), true));
     for (read, limit, last) in [
         (0, 1, true),
         (0, 2, false),

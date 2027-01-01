@@ -101,4 +101,8 @@ pub open spec fn legacy_reader_format_rule<T>(format: Option<&T>, legacy: bool) 
     legacy == (format is None)
 }
 
+pub open spec fn legacy_row_rule<T>(unchanged: bool, format: Option<&T>, serves: bool) -> bool {
+    serves <==> unchanged && format is None
+}
+
 }

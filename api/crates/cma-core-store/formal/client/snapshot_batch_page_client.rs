@@ -51,4 +51,16 @@ verus! {
         let parent = page_slot::<u8, u16, u64, u32>(Some(sandbox), Some(workspaces), None, Some(agents));
         assert(orphans is None && (parent matches Some(slot) && slot.sandbox == sandbox && slot.workspaces@ == workspaces@ && slot.worktrees@.len() == 0 && slot.agents@ == agents@)); // checks page_slot_rule as snapshot-batch-page-slot with snapshot_batch_page_client::children_without_their_sandbox_give_no_result in snapshot_batch_page::a_page_refuses_odd_lists_and_keeps_absent_parents
     }
+
+    pub fn a_child_row_names_its_own_parents_and_owner() {
+        let expected = ["wks", "sbx", "owner"];
+        let own = lineage_matches(expected, [Some("wks"), Some("sbx"), Some("owner")], 5, Some(5));
+        let foreign_id = lineage_matches(expected, [Some("other"), Some("sbx"), Some("owner")], 5, Some(5));
+        let foreign_parent = lineage_matches(expected, [Some("wks"), Some("other"), Some("owner")], 5, Some(5));
+        let foreign_owner = lineage_matches(expected, [Some("wks"), Some("sbx"), Some("other")], 5, Some(5));
+        let missing_owner = lineage_matches(expected, [Some("wks"), Some("sbx"), None], 5, Some(5));
+        let later = lineage_matches(expected, [Some("wks"), Some("sbx"), Some("owner")], 5, Some(6));
+        let unversioned = lineage_matches(expected, [Some("wks"), Some("sbx"), Some("owner")], 5, None);
+        assert(own && !foreign_id && !foreign_parent && !foreign_owner && !missing_owner && !later && !unversioned); // checks lineage_row_rule with snapshot_batch_page_client::a_child_row_names_its_own_parents_and_owner in snapshot_batch_page::a_child_row_names_its_own_parents_and_owner
+    }
 }

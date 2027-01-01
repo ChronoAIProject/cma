@@ -1,8 +1,9 @@
 use cma_core_store::sandbox_storage::runtime_route::rules::Backend;
 use cma_core_store::sandbox_storage::runtime_selection::rules::{
-    allocation_route, batch_is_full, cutover_covered, fence_renewal_due, held_generation,
-    migration_receipt, retained_route_target, retained_walk, route_wanted, routing_start,
-    unmigrated_backend, AllocationRoute, HeldRuntime, MigrationReceipt, RoutingStart,
+    allocation_route, batch_is_full, batch_pause, cutover_covered, cutover_recorded,
+    fence_renewal_due, held_generation, migration_receipt, retained_route_target, retained_walk,
+    route_missing, route_wanted, routing_start, unmigrated_backend, AllocationRoute, HeldRuntime,
+    MigrationReceipt, RoutingStart,
 };
 use cma_sandbox_domain::status::SandboxStatus;
 
@@ -135,6 +136,7 @@ fn only_the_exact_route_or_the_exact_revision_covers_a_sandbox() {
     assert!(!cutover_covered(None, None, Some(5), 6));
     assert!(!cutover_covered(None, None, Some(5), 4));
     assert!(!cutover_covered(None, None, None, 0));
+    assert!(cutover_recorded(1, 0) && cutover_recorded(0, 1) && !cutover_recorded(0, 0));
 }
 
 #[test]
@@ -163,10 +165,20 @@ fn an_idle_sandbox_needs_no_route_after_the_native_start() {
                 route_wanted(allocate_new, initialized, false),
                 !(allocate_new && initialized)
             );
+            for running in [false, true] {
+                assert!(!route_missing(allocate_new, initialized, running, true));
+                assert_eq!(
+                    route_missing(allocate_new, initialized, running, false),
+                    running || !(allocate_new && initialized)
+                );
+            }
         }
     }
     assert!(batch_is_full(16, 16) && batch_is_full(128, 128));
     assert!(!batch_is_full(15, 16) && !batch_is_full(0, 16));
+    assert_eq!(batch_pause(true, Some(5)), Some(5));
+    assert_eq!(batch_pause(false, Some(5)), None);
+    assert_eq!(batch_pause(true, None::<u8>), None);
 }
 
 #[test]

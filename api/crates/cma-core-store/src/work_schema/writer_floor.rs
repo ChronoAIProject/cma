@@ -11,7 +11,7 @@ pub const COLLECTION: &str = "sandbox_credentials";
 
 pub mod rules;
 use rules::{
-    known_floor_ids, missing_floor, retention_reads_before_upsert, startup_floor,
+    floor_is_kept, known_floor_ids, missing_floor, retention_reads_before_upsert, startup_floor,
     writer_floor_record, MissingFloor, ProtectedRows, ProtectedRowsFound, StartupFloor,
     WriterFloor,
 };
@@ -184,20 +184,22 @@ pub async fn retain_managed_machine_origin(
     retain_floor(rows, session, WriterFloor::ManagedMachineOrigin).await
 }
 
-// formal: core — Retain the floor in one caller session. | MongoDB driver | When the plan requires a read, only absence triggers the exact upsert. Also decided by work_schema::writer_floor::rules::retention_reads_before_upsert. | work_schema::writer_floor::rules::writer_floor_record
+// formal: core — Retain the floor in one caller session. | MongoDB driver | When the plan requires a read, only absence triggers the exact upsert. Also decided by work_schema::writer_floor::rules::retention_reads_before_upsert, work_schema::writer_floor::rules::floor_is_kept. | work_schema::writer_floor::rules::writer_floor_record
 async fn retain_floor(
     rows: &Collection<Document>,
     session: &mut ClientSession,
     floor: WriterFloor,
 ) -> Result<(), mongodb::error::Error> {
     let document = floor_document(floor);
-    if retention_reads_before_upsert(floor)
-        && rows
-            .find_one(document.clone())
+    let found = if retention_reads_before_upsert(floor) {
+        rows.find_one(document.clone())
             .session(&mut *session)
             .await?
             .is_some()
-    {
+    } else {
+        false
+    };
+    if floor_is_kept(floor, found) {
         return Ok(());
     }
     rows.update_one(document.clone(), doc! {"$setOnInsert":document})

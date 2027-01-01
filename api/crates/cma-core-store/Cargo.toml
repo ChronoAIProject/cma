@@ -3996,6 +3996,9 @@ items = [
     "sandbox_storage::runtime_selection::rules::fence_renewal_due",
     "sandbox_storage::runtime_selection::rules::route_wanted",
     "sandbox_storage::runtime_selection::rules::batch_is_full",
+    "sandbox_storage::runtime_selection::rules::cutover_recorded",
+    "sandbox_storage::runtime_selection::rules::route_missing",
+    "sandbox_storage::runtime_selection::rules::batch_pause",
 ]
 
 [[package.metadata.cma.does]]
@@ -4095,6 +4098,13 @@ items = [
     "snapshot_agent_projection::rules",
     "snapshot_agent_projection::rules::projection_text_matches",
     "snapshot_agent_projection::rules::projection_revision_matches",
+    "snapshot_agent_projection::rules::projected_agent_matches",
+    "snapshot_agent_projection::rules::ProjectedRow",
+    "snapshot_agent_projection::rules::ProjectedRow::expected",
+    "snapshot_agent_projection::rules::ProjectedRow::observed",
+    "snapshot_agent_projection::rules::ProjectedRow::revision",
+    "snapshot_agent_projection::rules::ProjectedRow::stored_revision",
+    "snapshot_agent_projection::rules::ProjectedRow::incarnation",
 ]
 
 [[package.metadata.cma.does]]
@@ -4190,6 +4200,20 @@ items = [
     "sandbox_summary_projection::rules::SummaryShape::has_failure",
     "sandbox_summary_projection::rules::SummaryShape::has_runtime",
     "sandbox_summary_projection::rules::SummaryShape::has_retired_at",
+    "sandbox_summary_projection::rules::summary_row_accepted",
+    "sandbox_summary_projection::rules::SummaryRow",
+    "sandbox_summary_projection::rules::SummaryRow::shape",
+    "sandbox_summary_projection::rules::SummaryRow::credential_valid",
+    "sandbox_summary_projection::rules::SummaryRow::created_at_read",
+    "sandbox_summary_projection::rules::SummaryRow::update_parked",
+    "sandbox_summary_projection::rules::SummaryRow::expected",
+    "sandbox_summary_projection::rules::SummaryRow::observed",
+    "sandbox_summary_projection::rules::SummaryRow::stored_revision",
+    "sandbox_summary_projection::rules::SummaryRow::runtime_version_agrees",
+    "sandbox_summary_projection::rules::SummaryRow::retired_at_agrees",
+    "sandbox_summary_projection::rules::SummaryRow::pending",
+    "sandbox_summary_projection::rules::SummaryRow::has_lease",
+    "sandbox_summary_projection::rules::SummaryRow::lease_expiry_agrees",
 ]
 
 [[package.metadata.cma.does]]
@@ -4313,6 +4337,7 @@ items = [
     "snapshot_batch_page::rules::children_are_read",
     "snapshot_batch_page::rules::joined_value",
     "snapshot_batch_page::rules::page_slot",
+    "snapshot_batch_page::rules::lineage_matches",
 ]
 
 [[package.metadata.cma.does]]
@@ -4391,6 +4416,7 @@ items = [
     "work_schema::writer_floor::rules::ProtectedRowsFound::workspaces",
     "work_schema::writer_floor::rules::known_floor_ids",
     "work_schema::writer_floor::rules::missing_floor",
+    "work_schema::writer_floor::rules::floor_is_kept",
     "work_schema::writer_floor::floor_errors",
 ]
 
@@ -6125,6 +6151,7 @@ items = [
     "workspace_worker_store::due_page::rules::due_page_limit",
     "workspace_worker_store::due_page::rules::row_fills_the_page",
     "workspace_worker_store::due_page::rules::search_starts_over",
+    "workspace_worker_store::due_page::rules::search_is_empty",
 ]
 
 [[package.metadata.cma.does]]

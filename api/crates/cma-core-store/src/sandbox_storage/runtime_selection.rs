@@ -20,9 +20,9 @@ use super::sandbox_records::{read_sandbox, SandboxRowSchema};
 
 pub mod rules;
 use rules::{
-    allocation_route, batch_is_full, cutover_covered, fence_renewal_due, migration_receipt,
-    retained_route_target, retained_walk, route_wanted, unmigrated_backend, AllocationRoute,
-    HeldRuntime, MigrationReceipt,
+    allocation_route, batch_is_full, batch_pause, cutover_covered, cutover_recorded,
+    fence_renewal_due, migration_receipt, retained_route_target, retained_walk, route_missing,
+    route_wanted, unmigrated_backend, AllocationRoute, HeldRuntime, MigrationReceipt,
 };
 
 pub const COLLECTION: &str = "runtime_backend_routes";
@@ -63,12 +63,14 @@ struct CutoverProof {
 }
 
 impl CutoverProof {
-    // formal: core — Cover a generation by its recorded route, and a retired Sandbox by the revision that was read. | std collections | Look up the route id and the revision of this Sandbox. | sandbox_storage::runtime_selection::rules::cutover_covered
+    // formal: core — Cover a generation by its recorded route, and a retired Sandbox by the revision that was read. | std collections | Look up the route id and the revision of this Sandbox. Without any record no route id is built. Also decided by sandbox_storage::runtime_selection::rules::cutover_recorded. | sandbox_storage::runtime_selection::rules::cutover_covered
     fn covers(&self, deployment: &str, sandbox: &Sandbox) -> Result<bool, String> {
-        if self.routes.is_empty() && self.retired_revisions.is_empty() {
-            return Ok(false);
-        }
-        let wanted = cutover_route_id(deployment, sandbox)?;
+        // Without any record no route id is built, and the rule below finds nothing.
+        let wanted = if cutover_recorded(self.routes.len(), self.retired_revisions.len()) {
+            cutover_route_id(deployment, sandbox)?
+        } else {
+            None
+        };
         Ok(cutover_covered(
             wanted.as_deref(),
             wanted
@@ -152,7 +154,7 @@ impl<Host: RouteHost> RetainedRoutes<'_, Host> {
         }
     }
 
-    // formal: core — Visit every retained Sandbox once and reconcile each one that still needs a route. | sandbox_storage::runtime_selection::rules::route_wanted
+    // formal: core — Visit every retained Sandbox once and reconcile each one that still needs a route. | MongoDB driver | Look for the proof of a route only where one is wanted, and rest only after a full batch. Where the first rule asks for no read, the function forwards that no and the last rule still decides from every part. Also decided by sandbox_storage::runtime_selection::rules::route_wanted, sandbox_storage::runtime_selection::rules::batch_pause. | sandbox_storage::runtime_selection::rules::route_missing
     pub async fn reconcile_rows(
         &self,
         allocate_new: bool,
@@ -193,15 +195,19 @@ impl<Host: RouteHost> RetainedRoutes<'_, Host> {
                 let Some(sandbox) = retained_candidate(self, row).await? else {
                     continue;
                 };
-                if route_wanted(allocate_new, initialized, sandbox.runtime.is_some())
-                    && !proof.covers(self.deployment, &sandbox)?
-                {
+                let running = sandbox.runtime.is_some();
+                let covered = if route_wanted(allocate_new, initialized, running) {
+                    proof.covers(self.deployment, &sandbox)?
+                } else {
+                    false
+                };
+                if route_missing(allocate_new, initialized, running, covered) {
                     self.host
                         .reconcile_sandbox(sandbox.id.as_str(), allocate_new, initialized)
                         .await?;
                 }
             }
-            if let Some(duration) = pause.filter(|_| full_batch) {
+            if let Some(duration) = batch_pause(full_batch, pause) {
                 tokio::time::sleep(duration).await;
             }
         }

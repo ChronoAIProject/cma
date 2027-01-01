@@ -294,3 +294,11 @@ pub fn agent_unchanged<'a, A, F: Fn(&'a A, &'a A) -> bool>(
 pub fn reads_legacy<T>(format: Option<&T>) -> bool {
     format.is_none()
 }
+
+/// A legacy row serves an audit only with the unchanged Agent and without a segmented format.
+#[cfg_attr(verus_keep_ghost, verus_spec(serves => ensures
+    legacy_row_rule(unchanged, format, serves),
+))]
+pub fn unchanged_legacy<T>(unchanged: bool, format: Option<&T>) -> bool {
+    unchanged && reads_legacy(format)
+}

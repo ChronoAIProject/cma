@@ -23,4 +23,8 @@ pub open spec fn publication_proof_current_rule<'a, A, F: Fn(&'a A, &'a A) -> bo
     }
 }
 
+pub open spec fn publication_witness_row_rule(seen: u8, bytes: usize, limit: usize, admitted: bool) -> bool {
+    admitted <==> seen <= 2 && bytes <= limit
+}
+
 }
