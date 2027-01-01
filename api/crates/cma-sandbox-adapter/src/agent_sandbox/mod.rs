@@ -51,3 +51,5 @@ pub mod watch_timing;
 pub mod watch_timing_policy;
 pub mod claim_guard;
 pub mod claim_readiness_policy;
+pub mod startup_termination;
+pub mod startup_termination_policy;

@@ -23,7 +23,7 @@ use std::{
 };
 use tower::service_fn;
 
-fn fixture(script: Vec<(Method, &'static str, Value)>) -> (Client, impl FnOnce()) {
+pub(super) fn fixture(script: Vec<(Method, &'static str, Value)>) -> (Client, impl FnOnce()) {
     fixture_status(
         script
             .into_iter()
@@ -32,9 +32,7 @@ fn fixture(script: Vec<(Method, &'static str, Value)>) -> (Client, impl FnOnce()
     )
 }
 
-fn fixture_status(
-    script: Vec<(Method, &'static str, u16, Value)>,
-) -> (Client, impl FnOnce()) {
+fn fixture_status(script: Vec<(Method, &'static str, u16, Value)>) -> (Client, impl FnOnce()) {
     let calls = Arc::new(Mutex::new(VecDeque::from(script)));
     let observed = calls.clone();
     let service = service_fn(move |request: Request<Body>| {

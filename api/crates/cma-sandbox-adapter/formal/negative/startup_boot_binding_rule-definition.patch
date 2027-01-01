@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_termination_policy_spec.rs
++++ b/src/agent_sandbox/startup_termination_policy_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn startup_boot_binding_rule(deleting: bool, ready: Option<bool>, result: bool) -> bool {
+-    result <==> !deleting && ready == Some(true)
++    result <==> ready == Some(true)
+ }

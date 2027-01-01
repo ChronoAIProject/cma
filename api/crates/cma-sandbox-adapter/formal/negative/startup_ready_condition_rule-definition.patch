@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_termination_policy_spec.rs
++++ b/src/agent_sandbox/startup_termination_policy_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn startup_ready_condition_rule(kind: &str, status: &str, result: bool) -> bool {
+-    result <==> startup_ready_signal(kind, status)
++    result <==> status@ == "True"@
+ }

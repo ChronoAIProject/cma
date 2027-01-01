@@ -61,7 +61,7 @@ pub fn terminal_waiting_reason(pod: &Pod) -> Option<&'static str> {
 }
 
 // formal: core — Select the first runtime container from all original Kubernetes status names. | agent_sandbox::claim_readiness_policy::claim_first_runtime_container
-fn runtime_container(pod: &Pod) -> Option<&ContainerStatus> {
+pub(super) fn runtime_container(pod: &Pod) -> Option<&ContainerStatus> {
     let containers = pod.status.as_ref()?.container_statuses.as_ref()?;
     let names: Vec<_> = containers
         .iter()

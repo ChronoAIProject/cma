@@ -3483,3 +3483,36 @@ items = [
     "pool_claim_guard_policy::pool_claim_guard_enabled",
     "pool_claim_guard_policy::pool_claim_guard_owned_pod",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Observe native startup on the original owned Pod and classify its exact current or prior runtime container evidence."
+items = [
+    "startup_termination", "startup_termination::StartupIncarnation",
+    "startup_termination::StartupIncarnation::boot", "startup_termination::StartupIncarnation::process",
+    "startup_termination::StartupIncarnation::restart", "startup_termination::StartupTermination",
+    "startup_termination::StartupTermination::process", "startup_termination::StartupTermination::failed",
+    "startup_termination::StartupTermination::class", "startup_termination::StartupTermination::finished_at",
+    "startup_termination::StartupHistory", "startup_termination::StartupHistory::class",
+    "startup_termination::StartupHistory::duration", "startup_termination::ColdStartup",
+    "startup_termination::ColdStartup::claim_name", "startup_termination::ColdStartup::member",
+    "startup_termination::ColdStartup::budget", "startup_termination::ColdStartup::start_limit",
+    "startup_termination::PreBindStartupFailure", "startup_termination::PreBindStartupFailure::class",
+    "startup_termination::PreBindStartupFailure::consecutive", "startup_termination::startup_boot_identity",
+    "startup_termination::startup_incarnation", "startup_termination::read_owned_startup_pod",
+    "startup_termination::startup_boot", "startup_termination::startup_waiting_evidence",
+    "startup_termination::startup_history", "startup_termination::termination",
+    "startup_termination::pre_bind_startup_failure", "startup_termination::exhausted_startup_budget",
+    "startup_termination_policy", "startup_termination_policy::StartupFailureRoute",
+    "startup_termination_policy::StartupFailureRoute::OutOfMemory",
+    "startup_termination_policy::StartupFailureRoute::Terminated",
+    "startup_termination_policy::StartupFailureRoute::ExitedBeforeServing",
+    "startup_termination_policy::startup_owned_pod_identity", "startup_termination_policy::startup_boot_can_bind",
+    "startup_termination_policy::startup_cold_member", "startup_termination_policy::startup_ready_condition",
+    "startup_termination_policy::startup_has_ready_condition",
+    "startup_termination_policy::startup_history_phase", "startup_termination_policy::startup_history_binding",
+    "startup_termination_policy::startup_prior_or_current", "startup_termination_policy::startup_exhaustion_count",
+    "startup_termination_policy::startup_birth_order", "startup_termination_policy::startup_history_can_sample",
+    "startup_termination_policy::startup_exhaustion_eligible",
+    "startup_termination_policy::startup_failure_class", "startup_termination_policy::startup_history_time",
+]

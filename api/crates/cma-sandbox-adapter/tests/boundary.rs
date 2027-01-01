@@ -1073,3 +1073,6 @@ mod claim_readiness;
 
 #[path = "boundary/pool_claim_guard.rs"]
 mod pool_claim_guard;
+
+#[path = "boundary/native_startup_termination.rs"]
+mod native_startup_termination;

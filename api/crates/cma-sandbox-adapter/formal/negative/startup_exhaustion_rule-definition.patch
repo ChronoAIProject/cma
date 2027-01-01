@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_termination_policy_spec.rs
++++ b/src/agent_sandbox/startup_termination_policy_spec.rs
+@@ -73,3 +73,3 @@
+ ) -> bool {
+-    result == if !deleting && !ready && restart >= 0 && restart as int + 1 >= start_limit
++    result == if restart >= 0 && restart as int + 1 >= start_limit
+         && failed && process@.len() > 0 {

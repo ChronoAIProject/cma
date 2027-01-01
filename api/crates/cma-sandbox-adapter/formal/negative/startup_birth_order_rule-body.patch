@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_termination_policy.rs
++++ b/src/agent_sandbox/startup_termination_policy.rs
+@@ -76,3 +76,3 @@
+ pub fn startup_birth_order(older: i128, newer: i128) -> bool {
+-    older <= newer
++    older < newer
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_termination_policy.rs
++++ b/src/agent_sandbox/startup_termination_policy.rs
+@@ -118,3 +118,3 @@
+ pub fn startup_exhaustion_eligible(deleting: bool, ready: Option<bool>) -> bool {
+-    !deleting && !matches!(ready, Some(true))
++    !matches!(ready, Some(true))
+ }

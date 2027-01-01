@@ -638,3 +638,5 @@ mod claim_readiness;
 
 #[path = "pool_claim_guard_client.rs"]
 mod pool_claim_guard;
+
+mod native_startup_termination;

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_termination_policy.rs
++++ b/src/agent_sandbox/startup_termination_policy.rs
+@@ -47,3 +47,3 @@
+     ))]
+-    while index < conditions.len() {
++    while index < conditions.len() && index == 0 {
+         let (kind, status) = conditions[index];

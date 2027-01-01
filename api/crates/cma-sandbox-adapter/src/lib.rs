@@ -234,3 +234,5 @@ pub use agent_sandbox::{watch_ready, watch_ready_policy, watch_timing, watch_tim
 pub use agent_sandbox::{claim_guard as claim_readiness, claim_readiness_policy};
 
 pub use agent_sandbox::pool::{claim_guard as pool_claim_guard, pool_claim_guard_policy};
+
+pub use agent_sandbox::{startup_termination, startup_termination_policy};

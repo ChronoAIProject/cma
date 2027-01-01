@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_termination_policy.rs
++++ b/src/agent_sandbox/startup_termination_policy.rs
+@@ -105,3 +105,3 @@
+ ) -> Option<u32> {
+-    if !startup_exhaustion_eligible(deleting, Some(ready)) || restart < 0 {
++    if restart < 0 {
+         return None;

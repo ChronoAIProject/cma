@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_termination_policy.rs
++++ b/src/agent_sandbox/startup_termination_policy.rs
+@@ -58,3 +58,3 @@
+         && matches!(previous, Some(id) if !id.is_empty() && id != process)
+-        && exit != 0
++
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/startup_termination_policy.rs
++++ b/src/agent_sandbox/startup_termination_policy.rs
+@@ -31,3 +31,3 @@
+ pub fn startup_cold_member(name: &str, claim_name: &str) -> bool {
+-    name == claim_name
++    name != claim_name
+ }
