@@ -2786,6 +2786,7 @@ mod native_image_reopen;
 #[path = "boundary/receiver_provider_replay.rs"]
 mod receiver_provider_replay;
 
+#[path = "boundary/native_claim_cadence.rs"]
 mod native_claim_cadence;
 
 #[path = "boundary/outbox_debt_write.rs"]
