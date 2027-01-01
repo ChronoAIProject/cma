@@ -32,7 +32,7 @@ use cma_pools::{select_managed_agent_release, select_released_snapshot, Released
 use cma_pools::warm_pool::PermitAdmission;
 use cma_pools::prepared_ready_health::{health_runner_installed, ready_health_step, ReadyHealthStep};
 use cma_pools::prepared_plan_set::{
-    prepared_lane_config, prepared_machine_config, prepared_release_plan, prepared_selected_capacity,
+    prepared_lane_config, prepared_machine_config, prepared_release_matches, prepared_release_plan, prepared_selected_capacity,
     validate_prepared_lane_target, PreparedLaneReleaseChanged, PreparedLaneTargetError, PreparedPlans,
 };
 use cma_pools::admin_view::{admin_lane_matches, project as project_admin_view, serves_lane as serves_admin_lane, AdminWatch};
@@ -1130,6 +1130,16 @@ pub fn check_prepared_lane_target(target: i32, replicas: Option<u32>, plan: bool
     let enabled = validate_prepared_lane_target(1, Some(1), true);
     let general = validate_prepared_lane_target(target, replicas, plan);
     assert(zero == Ok(()) && absent == Err(PreparedLaneTargetError::Disabled) && disabled == Err(PreparedLaneTargetError::Disabled) && missing == Err(PreparedLaneTargetError::MissingPlan) && enabled == Ok(()) && (general == Ok(()) <==> (target <= 0 || (plan && (replicas matches Some(count) && count > 0))))); // checks prepared_lane_target_rule as prepared-lane-target with check_prepared_lane_target in prepared_lane_plan_checks_keep_release_and_target_refusal_order
+}
+
+pub fn check_prepared_release_matches(agent: &str, machine: Option<&str>, requested: &str) {
+    let exact = prepared_release_matches(WarmPoolLane::Agent, "agent", None, "agent");
+    let missing = prepared_release_matches(WarmPoolLane::Machine, "agent", None, "agent");
+    let empty = prepared_release_matches(WarmPoolLane::Machine, "agent", Some(""), "");
+    let agent_result = prepared_release_matches(WarmPoolLane::Agent, agent, machine, requested);
+    let machine_result = prepared_release_matches(WarmPoolLane::Machine, agent, machine, requested);
+    proof! { reveal_strlit("agent"); reveal_strlit(""); }
+    assert(exact == Ok(ReleasedLane::Agent) && missing == Err(PreparedLaneReleaseChanged) && empty == Ok(ReleasedLane::Machine) && (agent_result == Ok(ReleasedLane::Agent) <==> agent@ == requested@) && (machine_result == Ok(ReleasedLane::Machine) <==> (machine matches Some(image) && image@ == requested@))); // checks prepared_release_match_rule as prepared-release-match with check_prepared_release_matches in prepared_release_matching_uses_only_the_captured_lane
 }
 
 pub fn check_admin_view(target: &WarmPoolTarget)

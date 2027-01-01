@@ -1,6 +1,6 @@
 --- a/src/prepared_plan_set.rs
 +++ b/src/prepared_plan_set.rs
-@@ -103,3 +103,3 @@
+@@ -122,3 +122,3 @@
  ) -> Result<(), PreparedLaneTargetError> {
 -    if target <= 0 {
 +    if target < 0 {

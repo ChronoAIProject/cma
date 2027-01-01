@@ -5,6 +5,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use cma_pools::prepared_plan_set::prepared_release_matches;
 use futures_util::TryStreamExt as _;
 use layer2_core::released_runtime::ReleasedLane;
 use layer2_core::{now_rfc3339, rfc3339_at};
@@ -72,21 +73,21 @@ impl MongoPreparedBufferPort {
         &self.pools
     }
 
+    // formal: blocked — Read the actual release snapshot, then keep its matching lane. | Layer 3 release snapshot and application store | prepared_release_matches compares the requested image to the actual captured lane with no fallback. | sandbox::worker_tests::native_prepared_cold_am_tests::v2_ready_tests::production_v2_refill_reaches_ready_and_transfers_exact_workspace_and_home
     pub(super) fn current_release(
         &self,
         lane: WarmPoolLane,
         image: &str,
     ) -> Result<(layer3_adapter::ReleasedRuntime, ReleasedLane), String> {
         let release = self.reservations.released_runtime();
-        let (current, lane) = if lane.is_machine() {
-            (release.machine.as_deref(), ReleasedLane::Machine)
-        } else {
-            (Some(release.agent.as_str()), ReleasedLane::Agent)
-        };
-        if current != Some(image) {
-            return Err("prepared lane release changed".into());
-        }
-        Ok((release, lane))
+        let released_lane = prepared_release_matches(
+            lane,
+            release.agent.as_str(),
+            release.machine.as_deref(),
+            image,
+        )
+        .map_err(|_| "prepared lane release changed")?;
+        Ok((release, released_lane))
     }
 }
 

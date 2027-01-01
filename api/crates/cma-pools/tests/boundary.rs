@@ -420,6 +420,33 @@ fn qualification_target_read_preserves_raw_bytes() {
 }
 
 #[test]
+fn prepared_release_matching_uses_only_the_captured_lane() {
+    use cma_pools::prepared_plan_set::{prepared_release_matches, PreparedLaneReleaseChanged};
+    use cma_pools::{released_runtime::ReleasedLane, warm_pool::WarmPoolLane};
+
+    assert_eq!(
+        prepared_release_matches(WarmPoolLane::Agent, "agent", Some("machine"), "agent"),
+        Ok(ReleasedLane::Agent),
+    );
+    assert_eq!(
+        prepared_release_matches(WarmPoolLane::Machine, "agent", Some("machine"), "machine"),
+        Ok(ReleasedLane::Machine),
+    );
+    assert_eq!(
+        prepared_release_matches(WarmPoolLane::Agent, "agent", Some("machine"), "machine"),
+        Err(PreparedLaneReleaseChanged),
+    );
+    assert_eq!(
+        prepared_release_matches(WarmPoolLane::Machine, "agent", None, "agent"),
+        Err(PreparedLaneReleaseChanged),
+    );
+    assert_eq!(
+        prepared_release_matches(WarmPoolLane::Machine, "agent", Some(""), ""),
+        Ok(ReleasedLane::Machine),
+    );
+}
+
+#[test]
 fn prepared_lane_plan_checks_keep_release_and_target_refusal_order() {
     use cma_pools::prepared_plan_set::{
         prepared_selected_capacity, validate_prepared_lane_target, PreparedLaneReleaseChanged,

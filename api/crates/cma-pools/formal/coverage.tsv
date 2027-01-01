@@ -258,6 +258,7 @@ prepared_plan_set::prepared_lane_config	prepared_plan_set.rs	"#[cfg_attr(verus_k
 prepared_plan_set::prepared_machine_config	prepared_plan_set.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures prepared_machine_config_rule(count, image, result),
 ))]"	proved	Contract: prepared_machine_config_rule	prepared_machine_config_rule	check_prepared_machine_config	prepared_machine_config_rule	proof	cma-pools	prepared_lane_plans_keep_first_error_and_exact_slice	deciding
+prepared_plan_set::prepared_release_matches	prepared_plan_set.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_release_match_rule(lane, agent, machine, requested, result)))]	proved	Contract: prepared_release_match_rule	prepared_release_match_rule	check_prepared_release_matches	prepared-release-match	proof	cma-pools	prepared_release_matching_uses_only_the_captured_lane	deciding
 prepared_plan_set::prepared_release_plan	prepared_plan_set.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures prepared_release_plan_rule(plans, lane, result),
 ))]"	proved	Contract: prepared_release_plan_rule	prepared_release_plan_rule	check_prepared_release_plan	prepared_release_plan_rule	proof	cma-pools	prepared_lane_plans_keep_first_error_and_exact_slice	deciding

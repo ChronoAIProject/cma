@@ -1,6 +1,6 @@
 --- a/src/prepared_plan_set_spec.rs
 +++ b/src/prepared_plan_set_spec.rs
-@@ -46,3 +46,3 @@
+@@ -62,3 +62,3 @@
      &&& (target <= 0 || (enabled && has_plan) ==> result == Ok(()))
 -    &&& (target > 0 && !enabled ==> result == Err(PreparedLaneTargetError::Disabled))
 +    &&& (target > 0 && !enabled && has_plan ==> result == Err(PreparedLaneTargetError::Disabled))

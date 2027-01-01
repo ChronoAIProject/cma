@@ -44,6 +44,17 @@ pub open spec fn prepared_selected_capacity_rule<C>(
     })
 }
 
+pub open spec fn prepared_release_match_rule(
+    lane: WarmPoolLane, agent: &str, machine: Option<&str>, requested: &str,
+    result: Result<ReleasedLane, PreparedLaneReleaseChanged>,
+) -> bool {
+    let agent_match = lane is Agent && agent@ == requested@;
+    let machine_match = lane is Machine && (machine matches Some(image) && image@ == requested@);
+    &&& (agent_match ==> result == Ok(ReleasedLane::Agent))
+    &&& (machine_match ==> result == Ok(ReleasedLane::Machine))
+    &&& (!agent_match && !machine_match ==> result == Err(PreparedLaneReleaseChanged))
+}
+
 pub open spec fn prepared_lane_target_rule(
     target: i32, replicas: Option<u32>, has_plan: bool, result: Result<(), PreparedLaneTargetError>,
 ) -> bool {

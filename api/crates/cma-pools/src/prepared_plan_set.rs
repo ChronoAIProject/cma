@@ -1,6 +1,6 @@
 //! Construct and select prepared reservation plans by release lane.
 
-use crate::warm_pool::WarmPoolLane;
+use crate::{released_runtime::ReleasedLane, warm_pool::WarmPoolLane};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -84,6 +84,25 @@ pub fn prepared_selected_capacity<C>(
         Some((image, capacity)) if image == requested => Ok(Some(capacity)),
         Some(_) => Err(PreparedLaneReleaseChanged),
         None => Ok(None),
+    }
+}
+
+/// Bind the requested image to the same lane of the captured release.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_release_match_rule(lane, agent, machine, requested, result)))]
+pub fn prepared_release_matches(
+    lane: WarmPoolLane,
+    agent: &str,
+    machine: Option<&str>,
+    requested: &str,
+) -> Result<ReleasedLane, PreparedLaneReleaseChanged> {
+    let (image, released_lane) = match lane {
+        WarmPoolLane::Agent => (Some(agent), ReleasedLane::Agent),
+        WarmPoolLane::Machine => (machine, ReleasedLane::Machine),
+    };
+    if image == Some(requested) {
+        Ok(released_lane)
+    } else {
+        Err(PreparedLaneReleaseChanged)
     }
 }
 
