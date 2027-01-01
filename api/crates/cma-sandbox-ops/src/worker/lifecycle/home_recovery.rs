@@ -39,7 +39,7 @@ pub struct ReviveSource {
 }
 
 impl ReviveSource {
-    // formal: data — Borrow the exact admitted original request used for the Resume permit.
+    // formal: no decision — Borrow the exact admitted original request used for the Resume permit.
     pub fn previous(&self) -> &RuntimeAdoptionRequest {
         &self.previous
     }

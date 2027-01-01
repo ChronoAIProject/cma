@@ -31,7 +31,7 @@ pub struct UnpublishedRuntimeRecovery {
 }
 
 impl UnpublishedRuntimeRecovery {
-    // formal: no decision — Retain the supplied provider and deployment with no scoped diagnostic target. | original_evidence_keeps_typed_refusals_and_never_weakens_boot_or_home_proof
+    // formal: no decision — Retain the supplied provider and deployment with no scoped diagnostic target.
     pub fn new(adapter: Arc<dyn SandboxAdapter>, deployment: String) -> Self {
         Self {
             adapter,
@@ -40,7 +40,7 @@ impl UnpublishedRuntimeRecovery {
         }
     }
 
-    // formal: no decision — Retain the supplied optional diagnostic Sandbox. | original_evidence_keeps_typed_refusals_and_never_weakens_boot_or_home_proof
+    // formal: no decision — Retain the supplied optional diagnostic Sandbox.
     pub fn with_refusal_diagnostics(mut self, sandbox: Option<SandboxId>) -> Self {
         self.refusal_diagnostics_sandbox = sandbox;
         self

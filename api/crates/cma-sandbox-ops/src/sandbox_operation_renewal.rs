@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crate::sandbox_operation_renewal_rules::matching_watch_lease;
 
-// formal: blocked — Register the original Sandbox coordinates through OwnershipCoordinator and return its watch. | layer2_core::agent_ownership::OwnershipCoordinator | sandbox_operation_renewal::renewal_keeps_exact_confirmed_expiry_and_clock_order
+// formal: blocked — Register the original Sandbox coordinates through OwnershipCoordinator and return its watch. | sandbox_operation_renewal::renewal_keeps_exact_confirmed_expiry_and_clock_order
 pub fn track(
     renewal: &OwnershipCoordinator,
     ctx: &OperationContext,

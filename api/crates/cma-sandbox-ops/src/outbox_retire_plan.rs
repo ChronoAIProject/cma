@@ -130,8 +130,8 @@ fn validate_parent<P: RetirementDebtPlanPort>(
     port.lease(parent, origin)
 }
 
-// formal: blocked — Build the immutable BSON writes in the original order using retirement_guard_lineage, mint_guard_transfer_route, fresh_guard_transfer, retirement_target_route, retirement_successor_write and retire_guard_insert. | outbox_retire_plan::retirement_plan_admits_only_the_recorded_guard_and_fence
 #[allow(clippy::too_many_arguments)]
+// formal: blocked — Build the immutable BSON writes in the original order using retirement_guard_lineage, mint_guard_transfer_route, fresh_guard_transfer, retirement_target_route, retirement_successor_write and retire_guard_insert. | outbox_retire_plan::retirement_plan_admits_only_the_recorded_guard_and_fence
 pub fn plan_mint_guard_transfer<
     P: RetirementDebtPlanPort,
     F: FnOnce(Vec<P::Target>) -> P::Authority,

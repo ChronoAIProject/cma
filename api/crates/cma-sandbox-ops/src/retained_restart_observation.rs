@@ -45,7 +45,7 @@ pub async fn prove_closed(
     })
 }
 
-// formal: blocked — Match the exact foreign Store error, preserving its original Display text for Unavailable. | layer2_core::sandbox::store::SandboxStoreError | retained_control::restart_store_error_preserves_every_raw_variant
+// formal: blocked — Match the exact foreign Store error, preserving its original Display text for Unavailable. | retained_control::restart_store_error_preserves_every_raw_variant
 pub fn restart_store_error(error: SandboxStoreError) -> AgentServiceError {
     use SandboxStoreError::*;
 

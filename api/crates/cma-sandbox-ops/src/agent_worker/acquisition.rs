@@ -45,7 +45,7 @@ pub async fn acquire_pending_work<S: AgentStore + ?Sized>(
     result
 }
 
-// formal: blocked — Await the original Agent read under the Store deadline and keep its pending-work projection. | AgentStore and tokio::time::timeout | ownership_acquisition::acquisition_samples_once_per_stale_attempt_and_clears_on_grant
+// formal: blocked — Await the original Agent read under the Store deadline and keep its pending-work projection. | ownership_acquisition::acquisition_samples_once_per_stale_attempt_and_clears_on_grant
 async fn pending_work_for_acquisition<S: AgentStore + ?Sized>(
     store: &S,
     id: &AgentId,

@@ -112,7 +112,7 @@ pub async fn settle_candidate<S: AgentConversationStore + AgentCommandStore + ?S
     Ok(())
 }
 
-// formal: blocked — Record the selected outcome label in the metrics library. | metrics::counter | turn_timeout::sweep_retains_full_page_and_clears_short_page
+// formal: blocked — Record the selected outcome label in the metrics library. | turn_timeout::sweep_retains_full_page_and_clears_short_page
 fn outcome(value: &'static str) {
     metrics::counter!("cma_turn_policy_reconciliation_total", "outcome" => value).increment(1);
 }
