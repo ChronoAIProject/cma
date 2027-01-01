@@ -41,8 +41,7 @@ pub(super) async fn window(
     if window.entries.is_empty() {
         return Ok(window);
     }
-    let window = state
-        .commands
+    let window = cma_conversation_service::ReplayBindingReader::new(&state.commands)
         .bind_replay_window(&state.reads, authorization, window)
         .await?;
     Ok(if message_bindings {

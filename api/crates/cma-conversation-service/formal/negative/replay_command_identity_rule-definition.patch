@@ -1,0 +1,7 @@
+--- a/src/replay_identity_spec.rs
++++ b/src/replay_identity_spec.rs
+@@ -42,3 +42,3 @@
+         && expected.command@ == observed.command@
+-        && expected.command@ == observed.claim_command@
++        && (expected.command@ == observed.claim_command@ || observed.operation is SendMessage)
+         && expected.sequence == observed.dispatch_turn

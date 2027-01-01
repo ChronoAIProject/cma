@@ -8,7 +8,10 @@ use super::{
 };
 use crate::AuthenticatedResourceCaller;
 use layer2_core::{
-    sandbox::{AgentBufferedEventRequest, AgentEventStreamAuthorization},
+    sandbox::{
+        AgentBufferedEventRequest, AgentEventStreamAuthorization, AgentReadError, AgentReadService,
+        AgentReplayWindow, agent_io::AgentCommandService,
+    },
     AgentId,
 };
 
@@ -28,7 +31,9 @@ pub(super) async fn page(
     );
     let window = state
         .reads
-        .buffered_event_window(&authorization, &state.commands, |header| {
+        .buffered_event_window(&authorization, |window, messages| {
+            bind_window(&state.reads, &state.commands, &authorization, window, messages)
+        }, |header| {
             let identity = cursor::incarnation(header);
             let (through, after) = match page_cursor {
                 Some(value) => cursor::parse_page(&value, &identity, header.head)?,
@@ -80,7 +85,9 @@ pub(super) async fn head(
     let authorization = snapshot::authorize(state, auth, &id).await?;
     let window = state
         .reads
-        .buffered_event_window(&authorization, &state.commands, |_| {
+        .buffered_event_window(&authorization, |window, messages| {
+            bind_window(&state.reads, &state.commands, &authorization, window, messages)
+        }, |_| {
             Ok::<_, Error>(AgentBufferedEventRequest::Head)
         })
         .await?;
@@ -104,4 +111,21 @@ pub(super) async fn head(
         active_turn,
     };
     Ok((head, authorization))
+}
+
+pub(super) async fn bind_window(
+    reads: &AgentReadService,
+    commands: &AgentCommandService,
+    authorization: &AgentEventStreamAuthorization,
+    window: AgentReplayWindow,
+    messages: bool,
+) -> Result<AgentReplayWindow, AgentReadError> {
+    let window = cma_conversation_service::ReplayBindingReader::new(commands)
+        .bind_replay_window_unfenced(authorization, window)
+        .await?;
+    if messages {
+        commands.bind_message_window_unfenced(reads, authorization, window).await
+    } else {
+        Ok(window)
+    }
 }

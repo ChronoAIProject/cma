@@ -33,6 +33,18 @@ pub struct AgentReplayEntry {
     pub(in crate::sandbox) steering_operation: Option<u64>,
 }
 
+impl AgentReplayEntry {
+    // formal: no decision — Borrow the original private command candidate.
+    pub fn replay_candidate(&self) -> Option<&str> {
+        self.command_candidate.as_deref()
+    }
+
+    // formal: no decision — Move the original private candidate from this entry.
+    pub fn take_replay_candidate(&mut self) -> Option<String> {
+        self.command_candidate.take()
+    }
+}
+
 pub struct AgentReplayWindow {
     pub header: AgentEventStreamHeader,
     pub through: u64,

@@ -1,0 +1,7 @@
+--- a/src/replay_identity.rs
++++ b/src/replay_identity.rs
+@@ -90,3 +90,3 @@
+         && expected.sequence == expected.turn
+-        && expected.command == observed.claim_command
++        && expected.command == observed.command
+         && expected.agent == observed.claim_agent

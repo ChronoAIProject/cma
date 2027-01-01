@@ -1,0 +1,6 @@
+--- a/src/replay_identity_spec.rs
++++ b/src/replay_identity_spec.rs
+@@ -59,3 +59,2 @@
+     &&& actions.len() <= inputs.len()
+-    &&& actions.len() < inputs.len() ==> actions.len() > 0 && actions.last() is Corrupt
+     &&& forall |i: int| 0 <= i < actions.len() ==>

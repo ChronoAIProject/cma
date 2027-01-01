@@ -58,7 +58,8 @@ pub use queued_interrupt::{
 mod command_review;
 mod message_replay_binding;
 mod reconcile_pacing;
-mod replay_binding;
+mod replay_binding_effects;
+pub use replay_binding_effects::ReplayBindingEffects;
 mod reservation_policy;
 mod response_read;
 mod revival_authority;

@@ -1,0 +1,7 @@
+--- a/src/replay_identity_spec.rs
++++ b/src/replay_identity_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    current <==> held.agent@ == reported.agent@ && held.created_at@ == reported.created_at@
++    current ==> held.agent@ == reported.agent@ && held.created_at@ == reported.created_at@
+ }

@@ -3324,3 +3324,6 @@ mod live_attachment_rules;
 mod external_event_read_policy;
 #[path = "boundary/external_event_diagnostic_policy.rs"]
 mod external_event_diagnostic_policy;
+
+#[path = "boundary/replay_identity.rs"]
+mod replay_identity;

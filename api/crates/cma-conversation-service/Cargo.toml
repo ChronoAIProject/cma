@@ -29,6 +29,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
+time = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
@@ -3755,4 +3756,47 @@ items = [
     "RetainedInputReader",
     "RetainedInputReader::new",
     "RetainedInputReader::retained_binding_message",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind retained event turns to the exact original command and response under current history authority."
+items = [
+    "ReplayBindingReader",
+    "ReplayBindingReader::new",
+    "ReplayBindingReader::bind_replay_window",
+    "ReplayBindingReader::bind_replay_window_unfenced",
+    "replay_identity",
+    "replay_identity::ExpectedReplayCommand",
+    "replay_identity::ExpectedReplayCommand::agent",
+    "replay_identity::ExpectedReplayCommand::appended_at",
+    "replay_identity::ExpectedReplayCommand::command",
+    "replay_identity::ExpectedReplayCommand::owner",
+    "replay_identity::ExpectedReplayCommand::sequence",
+    "replay_identity::ExpectedReplayCommand::turn",
+    "replay_identity::ObservedReplayCommand",
+    "replay_identity::ObservedReplayCommand::agent",
+    "replay_identity::ObservedReplayCommand::claim_agent",
+    "replay_identity::ObservedReplayCommand::claim_command",
+    "replay_identity::ObservedReplayCommand::command",
+    "replay_identity::ObservedReplayCommand::dispatch_turn",
+    "replay_identity::ObservedReplayCommand::fenced_at",
+    "replay_identity::ObservedReplayCommand::operation",
+    "replay_identity::ObservedReplayCommand::owner",
+    "replay_identity::ReplayEntryAction",
+    "replay_identity::ReplayEntryAction::Corrupt",
+    "replay_identity::ReplayEntryAction::Keep",
+    "replay_identity::ReplayEntryAction::ReadCommand",
+    "replay_identity::ReplayEntryAction::ReadCommand::0",
+    "replay_identity::ReplayEntryInput",
+    "replay_identity::ReplayEntryInput::candidate",
+    "replay_identity::ReplayEntryInput::started",
+    "replay_identity::ReplayWindowIdentity",
+    "replay_identity::ReplayWindowIdentity::agent",
+    "replay_identity::ReplayWindowIdentity::created_at",
+    "replay_identity::replay_command_identity",
+    "replay_identity::replay_entry_action",
+    "replay_identity::replay_page_actions",
+    "replay_identity::replay_time",
+    "replay_identity::replay_window_identity",
 ]

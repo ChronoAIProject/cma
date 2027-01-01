@@ -1,0 +1,7 @@
+--- a/src/replay_identity_spec.rs
++++ b/src/replay_identity_spec.rs
+@@ -16,3 +16,3 @@
+     match action {
+-        ReplayEntryAction::Keep => candidate is None,
++        ReplayEntryAction::Keep => true,
+         ReplayEntryAction::Corrupt => candidate is Some && started is None,

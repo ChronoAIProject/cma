@@ -1,7 +1,8 @@
 //! One bounded private operation followed by one release fence.
 use super::*;
 use crate::diagnostic_context::DiagnosticContext;
-use crate::sandbox::agent_io::{AgentCommandService, AgentEventKind};
+use crate::sandbox::agent_io::AgentEventKind;
+use std::future::Future;
 
 /// The transport chooses coordinates only after seeing the current header.
 /// Opaque cursor validation stays outside core without reopening authority.
@@ -18,12 +19,15 @@ pub enum AgentBufferedEventRequest {
 impl AgentReadService {
     /// No intermediate value leaves this operation. Selector errors, private
     /// dependency failures and timeouts all pass the same final release fence.
-    pub async fn buffered_event_window<E: From<AgentReadError> + Send>(
+    pub async fn buffered_event_window<E: From<AgentReadError> + Send, BindFuture>(
         &self,
         authorization: &AgentEventStreamAuthorization,
-        commands: &AgentCommandService,
+        bind: impl FnOnce(AgentReplayWindow, bool) -> BindFuture + Send,
         select: impl FnOnce(&AgentEventStreamHeader) -> Result<AgentBufferedEventRequest, E> + Send,
-    ) -> Result<AgentReplayWindow, E> {
+    ) -> Result<AgentReplayWindow, E>
+    where
+        BindFuture: Future<Output = Result<AgentReplayWindow, AgentReadError>> + Send,
+    {
         let context = DiagnosticContext::current();
         let result = authorization.bounded(async {
             let snapshot = context.clone().with_phase("history_capture")
@@ -72,12 +76,7 @@ impl AgentReadService {
             }
             let window = context.clone().with_phase("history_bindings").scope(async {
                 if window.entries.is_empty() { return Ok(window); }
-                let window = commands.bind_replay_window_unfenced(authorization, window).await?;
-                if messages {
-                    commands.bind_message_window_unfenced(self, authorization, window).await
-                } else {
-                    Ok(window)
-                }
+                bind(window, messages).await
             }).await?;
             Ok(Ok(window))
         }).await;

@@ -1,0 +1,7 @@
+--- a/src/replay_identity_spec.rs
++++ b/src/replay_identity_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn replay_time_rule(admitted_ns: i128, created_ns: i128, current: bool) -> bool {
+-    !current <==> admitted_ns < created_ns
++    current ==> admitted_ns >= created_ns
+ }

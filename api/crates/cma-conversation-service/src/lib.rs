@@ -3,6 +3,9 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 mod agent_io;
+pub use agent_io::replay_binding::ReplayBindingReader;
+#[doc(hidden)]
+pub mod replay_identity;
 pub use agent_io::retained_input::RetainedInputReader;
 pub use agent_io::external_event_read::{ExternalContextObservation, ExternalEventReader};
 #[doc(hidden)]

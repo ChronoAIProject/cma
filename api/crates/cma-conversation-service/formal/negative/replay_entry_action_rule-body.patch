@@ -1,0 +1,7 @@
+--- a/src/replay_identity.rs
++++ b/src/replay_identity.rs
+@@ -41,3 +41,3 @@
+     match candidate {
+-        None => ReplayEntryAction::Keep,
++        None => ReplayEntryAction::Corrupt,
+         Some(_) => match started {

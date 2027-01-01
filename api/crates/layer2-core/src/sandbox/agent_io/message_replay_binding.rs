@@ -23,7 +23,7 @@ impl AgentCommandService {
     }
 
     /// The caller must bound all private IO and fence every result before release.
-    pub(in crate::sandbox) async fn bind_message_window_unfenced(
+    pub async fn bind_message_window_unfenced(
         &self,
         reads: &AgentReadService,
         authorization: &AgentEventStreamAuthorization,

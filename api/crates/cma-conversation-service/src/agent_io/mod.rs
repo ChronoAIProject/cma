@@ -6,3 +6,4 @@ pub(crate) mod external_event_read;
 #[cfg(test)]
 mod external_event_binding_tests;
 pub(crate) mod retained_input;
+pub(crate) mod replay_binding;
