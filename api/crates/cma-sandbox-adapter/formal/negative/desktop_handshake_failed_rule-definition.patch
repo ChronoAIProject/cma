@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_desktop_policy_spec.rs
++++ b/src/hosted/provider_desktop_policy_spec.rs
+@@ -60,3 +60,3 @@
+ pub open spec fn desktop_handshake_failed_rule(status: Option<u16>, failed_header: bool, result: bool) -> bool {
+-    result <==> status == Some(503) && failed_header
++    result <==> failed_header
+ }

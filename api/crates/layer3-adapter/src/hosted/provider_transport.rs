@@ -390,7 +390,7 @@ pub(crate) use native_transport::NativeHttpObservation;
 #[path = "provider_transport_impl.rs"]
 mod transport_impl;
 
-#[path = "provider_desktop.rs"]
+#[path = "provider_desktop_caller.rs"]
 mod desktop;
 
 #[cfg(test)]

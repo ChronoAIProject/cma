@@ -1,0 +1,9 @@
+--- a/src/hosted/provider_desktop_policy_spec.rs
++++ b/src/hosted/provider_desktop_policy_spec.rs
+@@ -34,4 +34,4 @@
+     let exact = expected is Some && observed is Some && observed->0 is Some && expected->0@ == observed->0->0@;
+-    &&& (result is Ready) == (ready && (expected is None || exact))
+-    &&& (result is ProveLegacy) == (ready && expected is Some && observed is None)
++    &&& (result is Ready) == (ready && (expected is None || exact || observed is None))
++    &&& (result is ProveLegacy) == false
+     &&& (result is Refuse) == (!ready || expected is Some && observed is Some && !exact)

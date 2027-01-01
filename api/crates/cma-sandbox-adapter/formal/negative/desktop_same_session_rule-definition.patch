@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_desktop_policy_spec.rs
++++ b/src/hosted/provider_desktop_policy_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn desktop_same_session_rule(left: DesktopSessionRef<'_>, right: DesktopSessionRef<'_>, result: bool) -> bool {
+-    result <==> desktop_session_matches(left,right)
++    result <==> left.sandbox@ == right.sandbox@ && left.runtime@ == right.runtime@ && left.session@ == right.session@ && desktop_boot_matches(left.boot,right.boot) && left.epoch <= right.epoch
+ }

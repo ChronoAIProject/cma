@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_desktop_policy.rs
++++ b/src/hosted/provider_desktop_policy.rs
+@@ -47,3 +47,3 @@
+ pub fn desktop_pending_matches(challenge: (&str,u64), observed: (&str,u64), runtime: &str, captured: &str, owner_runtime: &str, sandbox: Option<&str>, owner_sandbox: &str) -> bool {
+-    desktop_challenge_matches(challenge, observed) && runtime == captured && runtime == owner_runtime && matches!(sandbox, Some(value) if value == owner_sandbox)
++    challenge.0 == observed.0 && runtime == captured && runtime == owner_runtime && matches!(sandbox, Some(value) if value == owner_sandbox)
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_desktop_policy_spec.rs
++++ b/src/hosted/provider_desktop_policy_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn desktop_challenge_duration_rule(duration_ms: u64, result: bool) -> bool {
+-    result <==> duration_ms == 10_000
++    result <==> duration_ms <= 10_000
+ }

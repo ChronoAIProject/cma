@@ -249,3 +249,5 @@ pub use hosted::provider_discovery as hosted_provider_discovery;
 pub use hosted::provider_open_policy as hosted_provider_open_policy;
 
 pub use hosted::provider_open as hosted_provider_open;
+
+pub use hosted::{provider_desktop as hosted_provider_desktop, provider_desktop_control as hosted_provider_desktop_control, provider_desktop_io as hosted_provider_desktop_io, provider_desktop_policy as hosted_provider_desktop_policy};

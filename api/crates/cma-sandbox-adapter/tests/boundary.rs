@@ -1148,3 +1148,8 @@ mod attachment_discovery;
 
 #[path = "boundary/provider_open.rs"]
 mod provider_open;
+
+#[path = "boundary/provider_desktop_policy.rs"]
+mod provider_desktop_policy;
+#[path = "boundary/provider_desktop.rs"]
+mod provider_desktop;

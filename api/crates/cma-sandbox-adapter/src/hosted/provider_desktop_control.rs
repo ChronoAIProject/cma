@@ -1,124 +1,93 @@
-use super::*;
+//! Own the original desktop renewal state below the caller's mutex.
+use super::provider_desktop::session;
+use super::provider_desktop_policy::{
+    desktop_challenge_matches, desktop_challenge_room, desktop_live_observation,
+    desktop_renewal_allowed,
+};
+use cma_runtime_wire::desktop_ownership::{DesktopOwnership, DesktopOwnershipChallenge};
+use std::collections::BTreeMap;
+use tokio::time::Instant;
 
-pub(super) struct Control {
-    transport: ProviderHostedControlTransport,
-    captured: Captured,
-    state: Mutex<Authority>,
-}
-
-struct Authority {
-    owner: DesktopOwnership,
-    until: Instant,
+pub struct Authority {
+    pub owner: DesktopOwnership,
+    pub until: Instant,
     challenges: BTreeMap<String, (DesktopOwnershipChallenge, Instant)>,
     retired: bool,
 }
 
-impl Control {
-    pub(super) fn new(
-        transport: ProviderHostedControlTransport,
-        captured: Captured,
-        owner: DesktopOwnership,
-        until: Instant,
-    ) -> Self {
+impl Authority {
+    // formal: no decision — Store the original claim and monotonic deadline.
+    pub fn new(owner: DesktopOwnership, until: Instant) -> Self {
         Self {
-            transport,
-            captured,
-            state: Mutex::new(Authority {
-                owner,
-                until,
-                challenges: BTreeMap::new(),
-                retired: false,
-            }),
+            owner,
+            until,
+            challenges: BTreeMap::new(),
+            retired: false,
         }
     }
-}
 
-#[async_trait::async_trait]
-impl DesktopOwnershipControl for Control {
-    async fn ownership_challenge(&self) -> crate::Result<DesktopOwnershipChallenge> {
-        let mut state = self.state.lock().await;
-        if state.retired || state.until <= Instant::now() {
-            return Err(refused());
-        }
-        let started = Instant::now();
-        let request = DesktopChallengeRequest {
-            sandbox_id: state.owner.sandbox_id.clone(),
-            runtime_id: state.owner.runtime_id.clone(),
-            previous: Some(state.owner.clone()),
+    // formal: blocked — Read the original retirement state and deadline. | Tokio monotonic clock | Preserve both original live conditions before requesting renewal. | provider_desktop::actual_pending_and_renewal_keep_original_authority
+    pub fn is_live(&self) -> bool {
+        let observed = if self.retired {
+            None
+        } else {
+            Some(self.until > Instant::now())
         };
-        let challenge: DesktopOwnershipChallenge = bounded(
-            state.until.min(started + Duration::from_secs(3)),
-            self.captured
-                .exchange(&self.transport, "challenge", &request),
-        )
-        .await?;
-        let until = deadline(started, &challenge)?;
-        state
-            .challenges
-            .retain(|_, (_, until)| *until > Instant::now());
-        if state.challenges.len() >= 16 || state.challenges.contains_key(&challenge.nonce) {
-            return Err(refused());
-        }
-        state
-            .challenges
-            .insert(challenge.nonce.clone(), (challenge.clone(), until));
-        Ok(challenge)
+        desktop_live_observation(self.retired, observed)
     }
 
-    async fn renew_ownership(
-        &self,
-        owner: &DesktopOwnership,
+    // formal: blocked — Prune expired challenges and retain one original nonce. | Tokio clock and Rust BTreeMap | Apply desktop_challenge_room to the exact remaining count and nonce lookup. | provider_desktop::actual_pending_and_renewal_keep_original_authority
+    pub fn remember_challenge(
+        &mut self,
         challenge: &DesktopOwnershipChallenge,
-    ) -> crate::Result<()> {
-        owner.validate()?;
-        let mut state = self.state.lock().await;
-        if state.retired
-            || !same_session(&state.owner, owner)
-            || owner.issued_at_ms < state.owner.issued_at_ms
-            || owner.expires_at_ms < state.owner.expires_at_ms
-        {
-            return Err(refused());
+        until: Instant,
+    ) -> bool {
+        self.challenges
+            .retain(|_, (_, until)| *until > Instant::now());
+        if !desktop_challenge_room(
+            false,
+            self.challenges.len(),
+            self.challenges.contains_key(&challenge.nonce),
+        ) {
+            return false;
         }
-        let (original, until) = state
-            .challenges
-            .remove(&challenge.nonce)
-            .ok_or_else(refused)?;
-        if original != *challenge {
-            return Err(refused());
-        }
-        let request = DesktopConfirmation {
-            ownership: owner.clone(),
-            nonce: challenge.nonce.clone(),
-        };
-        let reply: DesktopAcknowledgement = bounded(
-            state.until.min(until),
-            self.captured.exchange(&self.transport, "confirm", &request),
-        )
-        .await?;
-        if reply.ownership != *owner {
-            return Err(refused());
-        }
-        state.owner = owner.clone();
-        state.until = until;
-        Ok(())
+        self.challenges
+            .insert(challenge.nonce.clone(), (challenge.clone(), until));
+        true
     }
 
-    async fn revoke_ownership(&self, owner: &DesktopOwnership) -> crate::Result<()> {
-        owner.validate()?;
-        let mut state = self.state.lock().await;
-        if !same_session(&state.owner, owner) {
-            return Err(refused());
-        }
-        state.retired = true;
-        state.challenges.clear();
-        let reply: DesktopAcknowledgement = bounded(
-            Instant::now() + Duration::from_secs(2),
-            self.captured.exchange(&self.transport, "revoke", owner),
+    // formal: core — Apply the exact original session and monotonic claim-time comparison. | hosted_provider_desktop_policy::desktop_renewal_allowed
+    pub fn allows_renewal(&self, owner: &DesktopOwnership) -> bool {
+        desktop_renewal_allowed(
+            self.retired,
+            session(&self.owner),
+            session(owner),
+            (self.owner.issued_at_ms, self.owner.expires_at_ms),
+            (owner.issued_at_ms, owner.expires_at_ms),
         )
-        .await?;
-        if reply.ownership != *owner {
-            return Err(refused());
+    }
+
+    // formal: blocked — Consume the original single-use challenge and check its complete fields. | Rust BTreeMap and Wire challenge equality | Require the exact original nonce and duration before returning its held deadline. | provider_desktop::actual_pending_and_renewal_keep_original_authority
+    pub fn take_challenge(&mut self, challenge: &DesktopOwnershipChallenge) -> Option<Instant> {
+        let (original, until) = self.challenges.remove(&challenge.nonce)?;
+        if !desktop_challenge_matches(
+            (&original.nonce, original.valid_for_ms),
+            (&challenge.nonce, challenge.valid_for_ms),
+        ) {
+            return None;
         }
-        Ok(())
+        Some(until)
+    }
+
+    // formal: no decision — Store the original acknowledged claim and deadline.
+    pub fn renew(&mut self, owner: DesktopOwnership, until: Instant) {
+        self.owner = owner;
+        self.until = until;
+    }
+
+    // formal: no decision — Retire the original owner and discard its unconsumed challenges.
+    pub fn retire(&mut self) {
+        self.retired = true;
+        self.challenges.clear();
     }
 }

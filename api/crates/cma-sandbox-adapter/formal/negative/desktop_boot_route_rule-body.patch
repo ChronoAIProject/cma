@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_desktop_policy.rs
++++ b/src/hosted/provider_desktop_policy.rs
+@@ -55,3 +55,3 @@
+         (None,_) => DesktopBootRoute::Ready,
+-        (Some(_),None) => DesktopBootRoute::ProveLegacy,
++        (Some(_),None) => DesktopBootRoute::Ready,
+         (Some(boot),Some(Some(value))) if boot == value => DesktopBootRoute::Ready,

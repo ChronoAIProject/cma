@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_desktop_policy_spec.rs
++++ b/src/hosted/provider_desktop_policy_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn desktop_renewal_allowed_rule(retired: bool, left: DesktopSessionRef<'_>, right: DesktopSessionRef<'_>, held: (i64,i64), offered: (i64,i64), result: bool) -> bool {
+-    result <==> !retired && desktop_session_matches(left,right) && offered.0 >= held.0 && offered.1 >= held.1
++    result <==> !retired && desktop_session_matches(left,right) && offered.1 >= held.1
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_desktop_policy.rs
++++ b/src/hosted/provider_desktop_policy.rs
+@@ -107,3 +107,3 @@
+ pub fn desktop_revocation_released(result: Option<bool>) -> bool {
+-    result == Some(true)
++    result.is_some()
+ }

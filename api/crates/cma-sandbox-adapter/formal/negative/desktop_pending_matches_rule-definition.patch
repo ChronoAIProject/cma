@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_desktop_policy_spec.rs
++++ b/src/hosted/provider_desktop_policy_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn desktop_pending_matches_rule(challenge: (&str,u64), observed: (&str,u64), runtime: &str, captured: &str, owner_runtime: &str, sandbox: Option<&str>, owner_sandbox: &str, result: bool) -> bool {
+-    result <==> challenge.0@ == observed.0@ && challenge.1 == observed.1 && runtime@ == captured@ && runtime@ == owner_runtime@ && sandbox is Some && sandbox->0@ == owner_sandbox@
++    result <==> challenge.0@ == observed.0@ && runtime@ == captured@ && runtime@ == owner_runtime@ && sandbox is Some && sandbox->0@ == owner_sandbox@
+ }

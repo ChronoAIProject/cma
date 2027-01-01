@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_desktop_policy.rs
++++ b/src/hosted/provider_desktop_policy.rs
+@@ -102,3 +102,3 @@
+ pub fn desktop_native_pod_ready(container: Option<&str>, restarts: Option<i32>) -> bool {
+-    matches!(container, Some(value) if !value.is_empty()) && matches!(restarts, Some(value) if value >= 0)
++    container.is_some() && matches!(restarts, Some(value) if value >= 0)
+ }

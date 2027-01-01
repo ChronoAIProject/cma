@@ -693,3 +693,5 @@ mod link_registration_policy;
 mod attachment_discovery_policy;
 
 mod provider_open_policy;
+
+mod provider_desktop_policy;

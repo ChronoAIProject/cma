@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_desktop_policy.rs
++++ b/src/hosted/provider_desktop_policy.rs
+@@ -87,3 +87,3 @@
+ pub fn desktop_diagnostic_body_allowed(length: usize) -> bool {
+-    length <= 1024
++    length < 1024
+ }

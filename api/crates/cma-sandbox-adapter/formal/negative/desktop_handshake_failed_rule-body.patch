@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_desktop_policy.rs
++++ b/src/hosted/provider_desktop_policy.rs
+@@ -82,3 +82,3 @@
+ pub fn desktop_handshake_failed(status: Option<u16>, failed_header: bool) -> bool {
+-    status == Some(503) && failed_header
++    failed_header
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_desktop_policy_spec.rs
++++ b/src/hosted/provider_desktop_policy_spec.rs
+@@ -82,3 +82,3 @@
+ pub open spec fn desktop_revocation_released_rule(result: Option<bool>, allowed: bool) -> bool {
+-    allowed <==> result == Some(true)
++    allowed <==> result is Some
+ }

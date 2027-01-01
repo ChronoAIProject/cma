@@ -1,0 +1,9 @@
+--- a/src/hosted/provider_desktop_policy_spec.rs
++++ b/src/hosted/provider_desktop_policy_spec.rs
+@@ -72,4 +72,4 @@
+     match result {
+-        Some(value) => (available && value@ == "desktop_unavailable"@) || (stale && value@ == "desktop_ownership_stale"@) || (ownership && value@ == "desktop_ownership_unavailable"@),
+-        None => !available && !stale && !ownership,
++        Some(value) => ((available || !stale && !ownership) && value@ == "desktop_unavailable"@) || (stale && value@ == "desktop_ownership_stale"@) || (ownership && value@ == "desktop_ownership_unavailable"@),
++        None => false,
+     }

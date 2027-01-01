@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_desktop_policy_spec.rs
++++ b/src/hosted/provider_desktop_policy_spec.rs
+@@ -78,3 +78,3 @@
+ pub open spec fn desktop_native_pod_ready_rule(container: Option<&str>, restarts: Option<i32>, result: bool) -> bool {
+-    result <==> container is Some && container->0@.len() > 0 && restarts is Some && restarts->0 >= 0
++    result <==> container is Some && restarts is Some && restarts->0 >= 0
+ }

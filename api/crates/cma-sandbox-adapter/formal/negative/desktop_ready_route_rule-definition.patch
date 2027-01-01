@@ -1,0 +1,11 @@
+--- a/src/hosted/provider_desktop_policy_spec.rs
++++ b/src/hosted/provider_desktop_policy_spec.rs
+@@ -44,6 +44,6 @@
+     let failed = value && observed->0->0@ == "failed"@;
+-    &&& (result is Ready) == (observed is None || ready)
++    &&& (result is Ready) == (observed is None || observed == Some(None) || ready)
+     &&& (result is Starting) == starting
+     &&& (result is Failed) == failed
+-    &&& (result is Refuse) == (observed is Some && !ready && !starting && !failed)
++    &&& (result is Refuse) == (value && !ready && !starting && !failed)
+ }

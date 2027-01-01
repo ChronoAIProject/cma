@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_desktop_policy_spec.rs
++++ b/src/hosted/provider_desktop_policy_spec.rs
+@@ -52,3 +52,3 @@
+     let failed = state is Some && state->0@ == "failed"@;
+-    let starting = state is Some && state->0@ == "starting"@ && challenge;
++    let starting = state is Some && state->0@ == "starting"@;
+     &&& (result is Failed) == failed

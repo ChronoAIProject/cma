@@ -4417,3 +4417,22 @@ items = [
     "hosted_provider_open::OpenReplyRefusal::Correlation", "hosted_provider_open::OpenReplyRefusal::Correlation::0",
     "hosted_provider_open::decode_guarded_open_reply",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain original desktop authority, challenge, receipt and diagnostic observations."
+items = [
+    "hosted_provider_desktop", "hosted_provider_desktop::Pending", "hosted_provider_desktop::Pending::captured", "hosted_provider_desktop::Pending::challenge", "hosted_provider_desktop::Pending::deadline",
+    "hosted_provider_desktop::session", "hosted_provider_desktop::same_session", "hosted_provider_desktop::pending_matches", "hosted_provider_desktop::challenge_deadline",
+    "hosted_provider_desktop::DeadlineRefusal", "hosted_provider_desktop::DeadlineRefusal::Invalid", "hosted_provider_desktop::DeadlineRefusal::Invalid::0", "hosted_provider_desktop::DeadlineRefusal::ExpiredOrWrongDuration",
+    "hosted_provider_desktop_control", "hosted_provider_desktop_control::Authority", "hosted_provider_desktop_control::Authority::owner", "hosted_provider_desktop_control::Authority::until",
+    "hosted_provider_desktop_control::Authority::new", "hosted_provider_desktop_control::Authority::is_live", "hosted_provider_desktop_control::Authority::remember_challenge",
+    "hosted_provider_desktop_control::Authority::allows_renewal", "hosted_provider_desktop_control::Authority::take_challenge", "hosted_provider_desktop_control::Authority::renew", "hosted_provider_desktop_control::Authority::retire",
+    "hosted_provider_desktop_io", "hosted_provider_desktop_io::decode_readiness", "hosted_provider_desktop_io::boot_route", "hosted_provider_desktop_io::ready_route", "hosted_provider_desktop_io::redacted_refusal",
+    "hosted_provider_desktop_io::RuntimeRefusal", "hosted_provider_desktop_io::RuntimeRefusal::status", "hosted_provider_desktop_io::RuntimeRefusal::code", "hosted_provider_desktop_io::RuntimeRefusal::desktop_state", "hosted_provider_desktop_io::RuntimeRefusal::retry_after_seconds",
+    "hosted_provider_desktop_policy", "hosted_provider_desktop_policy::DesktopSessionRef", "hosted_provider_desktop_policy::DesktopSessionRef::sandbox", "hosted_provider_desktop_policy::DesktopSessionRef::runtime", "hosted_provider_desktop_policy::DesktopSessionRef::session", "hosted_provider_desktop_policy::DesktopSessionRef::boot", "hosted_provider_desktop_policy::DesktopSessionRef::epoch",
+    "hosted_provider_desktop_policy::DesktopBootRoute", "hosted_provider_desktop_policy::DesktopBootRoute::Ready", "hosted_provider_desktop_policy::DesktopBootRoute::ProveLegacy", "hosted_provider_desktop_policy::DesktopBootRoute::Refuse",
+    "hosted_provider_desktop_policy::DesktopReadyRoute", "hosted_provider_desktop_policy::DesktopReadyRoute::Ready", "hosted_provider_desktop_policy::DesktopReadyRoute::Starting", "hosted_provider_desktop_policy::DesktopReadyRoute::Failed", "hosted_provider_desktop_policy::DesktopReadyRoute::Refuse",
+    "hosted_provider_desktop_policy::desktop_challenge_room", "hosted_provider_desktop_policy::desktop_challenge_duration", "hosted_provider_desktop_policy::desktop_same_session", "hosted_provider_desktop_policy::desktop_renewal_allowed", "hosted_provider_desktop_policy::desktop_pending_matches",
+    "hosted_provider_desktop_policy::desktop_boot_route", "hosted_provider_desktop_policy::desktop_ready_route", "hosted_provider_desktop_policy::desktop_http_refusal", "hosted_provider_desktop_policy::desktop_handshake_failed", "hosted_provider_desktop_policy::desktop_diagnostic_body_allowed", "hosted_provider_desktop_policy::desktop_diagnostic_code", "hosted_provider_desktop_policy::desktop_native_pod_ready", "hosted_provider_desktop_policy::desktop_revocation_released", "hosted_provider_desktop_policy::desktop_challenge_matches", "hosted_provider_desktop_policy::desktop_live_observation",
+]

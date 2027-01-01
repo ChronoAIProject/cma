@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_desktop_policy_spec.rs
++++ b/src/hosted/provider_desktop_policy_spec.rs
+@@ -90,3 +90,3 @@
+ pub open spec fn desktop_live_observation_rule(retired: bool, deadline_live: Option<bool>, result: bool) -> bool {
+-    result <==> !retired && deadline_live == Some(true)
++    result <==> deadline_live == Some(true)
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_desktop_policy.rs
++++ b/src/hosted/provider_desktop_policy.rs
+@@ -37,3 +37,3 @@
+     let boot = match (left.boot,right.boot) { (Some(a),Some(b)) => a == b, (None,None) => true, _ => false };
+-    left.sandbox == right.sandbox && left.runtime == right.runtime && left.session == right.session && boot && left.epoch == right.epoch
++    left.sandbox == right.sandbox && left.runtime == right.runtime && left.session == right.session && boot && left.epoch <= right.epoch
+ }

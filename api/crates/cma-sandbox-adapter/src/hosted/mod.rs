@@ -140,3 +140,8 @@ pub mod provider_discovery;
 pub mod provider_open_policy;
 
 pub mod provider_open;
+
+pub mod provider_desktop;
+pub mod provider_desktop_control;
+pub mod provider_desktop_io;
+pub mod provider_desktop_policy;
