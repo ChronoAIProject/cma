@@ -20,7 +20,7 @@ use rules::ObservationOutcome;
 
 pub(super) const FIELD: &str = "retained_choice_warning_v1";
 
-// formal: no decision — Project the adapter outcome to its matching proof tag.
+// formal: blocked — Preserve the exact adapter outcome for the warning rules. | Layer 3 adapter outcome | Translate each of the four foreign tags to its matching local tag. | tests::observation_outcome_preserves_every_adapter_tag
 fn observation_outcome(result: RetainedChoiceRestore) -> ObservationOutcome {
     match result {
         RetainedChoiceRestore::NotAttempted => ObservationOutcome::NotAttempted,
@@ -219,7 +219,7 @@ impl MongoSandboxStore {
     }
 }
 
-// formal: no decision — Borrow the complete settings and carry both unit enum discriminants.
+// formal: blocked — Borrow the exact Restart settings and carry their effort and permission discriminants. | String and optional String projections | No choice here. The Restart receipt rule receives these exact projected fields. | tests::restart_settings_preserves_the_supplied_fields
 fn restart_settings(settings: &layer2_core::sandbox::AgentSettings) -> rules::RestartSettings<'_> {
     let layer2_core::sandbox::AgentSettings {
         model,
@@ -228,7 +228,7 @@ fn restart_settings(settings: &layer2_core::sandbox::AgentSettings) -> rules::Re
         system_prompt,
     } = settings;
     rules::RestartSettings {
-        model,
+        model: model.as_str(),
         effort: *reasoning_effort as u8,
         permission: *permission_mode as u8,
         system_prompt: system_prompt.as_deref(),
@@ -420,6 +420,55 @@ mod tests {
         profiles::{PermissionLevel, ThinkingEffort},
         sandbox::AgentSettings,
     };
+
+    #[test]
+    fn observation_outcome_preserves_every_adapter_tag() {
+        use std::mem::discriminant;
+
+        for (adapter, expected) in [
+            (RetainedChoiceRestore::NotAttempted, ObservationOutcome::NotAttempted),
+            (RetainedChoiceRestore::Applied, ObservationOutcome::Applied),
+            (
+                RetainedChoiceRestore::ModelAndEffortRefused,
+                ObservationOutcome::ModelAndEffortRefused,
+            ),
+            (RetainedChoiceRestore::EffortRefused, ObservationOutcome::EffortRefused),
+        ] {
+            assert_eq!(discriminant(&observation_outcome(adapter)), discriminant(&expected));
+        }
+    }
+
+    #[test]
+    fn restart_settings_preserves_the_supplied_fields() {
+        let efforts = [
+            (ThinkingEffort::Minimal, 0),
+            (ThinkingEffort::Low, 1),
+            (ThinkingEffort::Medium, 2),
+            (ThinkingEffort::High, 3),
+            (ThinkingEffort::XHigh, 4),
+        ];
+        let permissions = [(PermissionLevel::Guarded, 0), (PermissionLevel::Autonomous, 1)];
+
+        for (reasoning_effort, effort) in efforts {
+            for (permission_mode, permission) in permissions {
+                for model in ["", "saved-model"] {
+                    for prompt in [None, Some(""), Some("saved prompt")] {
+                        let settings = AgentSettings {
+                            model: model.into(),
+                            reasoning_effort,
+                            permission_mode,
+                            system_prompt: prompt.map(str::to_owned),
+                        };
+                        let observed = restart_settings(&settings);
+                        assert_eq!(
+                            (observed.model, observed.effort, observed.permission, observed.system_prompt),
+                            (model, effort, permission, prompt),
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn retained_choice_warning_is_current_only_for_the_recorded_model_and_attachment() {
