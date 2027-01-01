@@ -178,6 +178,12 @@ pub trait CapacityRecoveryRuntime: Send + Sync {
         Err(RecoveryError::Unavailable)
     }
 
+    /// Observe whether this attachment carries a verified active control.
+    // formal: no decision — Default adapters provide no scoped control evidence.
+    fn has_verified_control(&self, _attachment: &Self::Attachment) -> bool {
+        false
+    }
+
     /// Called only after an exact durable completed receipt, never on Unknown.
     /// A dropped/unacknowledged attachment must leave output available to retry.
     async fn acknowledge(

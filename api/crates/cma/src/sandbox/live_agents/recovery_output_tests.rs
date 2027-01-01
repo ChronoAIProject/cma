@@ -81,7 +81,6 @@ async fn recovering_recorder_cannot_publish_before_input_is_connected() {
     for finish_reconnect in [false, true] {
         let registry = Arc::new(LiveAgentRegistry::default());
         let target = target();
-        let recorder = Arc::new(Recorder::default());
         let (updates, received) = mpsc::channel(1);
         let recovery = registry
             .begin_recovery(
@@ -89,18 +88,17 @@ async fn recovering_recorder_cannot_publish_before_input_is_connected() {
                 9,
                 RuntimeCapabilities::default(),
                 received,
-                recorder.clone(),
+                Arc::new(Recorder::default()),
             )
             .unwrap();
-        let (_overlap_updates, overlap_received) = mpsc::channel(1);
-        let overlap = stage(&registry, &target, 9, overlap_received, recorder);
+        let original = recovery.attachment().identity();
         assert!(registry.target_is_staged(&target));
         assert!(!registry.published_target_is_attached(&target));
         assert!(registry.resolve(&target).is_none());
 
         if finish_reconnect {
             let attachment = recovery.finish(input()).unwrap();
-            assert_eq!(overlap.identity(), attachment.identity());
+            assert_eq!(original, attachment.identity());
             registry.publish_and_activate(&attachment).unwrap();
             assert!(registry.published_target_is_attached(&target));
             assert!(registry.resolve(&target).is_some());
@@ -108,7 +106,7 @@ async fn recovering_recorder_cannot_publish_before_input_is_connected() {
             registry.fence(&target.agent_id, Some(target.runtime_generation), 9);
         } else {
             assert_eq!(
-                registry.publish_and_activate(&overlap),
+                registry.publish_and_activate(recovery.attachment()),
                 Err(LiveAgentRegistryError::NotAttached)
             );
             assert!(!registry.published_target_is_attached(&target));
@@ -121,6 +119,52 @@ async fn recovering_recorder_cannot_publish_before_input_is_connected() {
             .await
             .expect("the recovery recorder releases its channel");
     }
+}
+
+#[tokio::test]
+async fn overlapping_attach_can_publish_its_own_connected_recorder() {
+    let registry = Arc::new(LiveAgentRegistry::default());
+    let target = target();
+    let (old_updates, received) = mpsc::channel(1);
+    let recovery = registry
+        .begin_recovery(
+            &target,
+            9,
+            RuntimeCapabilities::default(),
+            received,
+            Arc::new(Recorder::default()),
+        )
+        .unwrap();
+    let (new_updates, received) = mpsc::channel(1);
+    let replacement = stage(
+        &registry,
+        &target,
+        9,
+        received,
+        Arc::new(Recorder::default()),
+    );
+    assert_ne!(recovery.attachment().identity(), replacement.identity());
+    assert!(registry.resolve(&target).is_none());
+    assert_eq!(
+        registry.publish_and_activate(recovery.attachment()),
+        Err(LiveAgentRegistryError::NotAttached)
+    );
+    registry.publish_and_activate(&replacement).unwrap();
+    assert!(matches!(
+        recovery.finish(input()),
+        Err(LiveAgentRegistryError::NotAttached)
+    ));
+    tokio::time::timeout(std::time::Duration::from_secs(1), old_updates.closed())
+        .await
+        .expect("the replaced recorder releases its channel");
+
+    assert_eq!(
+        registry.published_attachment(&target).unwrap().identity(),
+        replacement.identity()
+    );
+    assert!(registry.resolve(&target).is_some());
+    assert!(!new_updates.is_closed());
+    registry.fence(&target.agent_id, Some(target.runtime_generation), 9);
 }
 
 #[tokio::test]

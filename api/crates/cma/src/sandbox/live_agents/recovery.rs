@@ -174,6 +174,7 @@ impl LiveAgentConnectionLossHandler for DurableAgentConnectionLossHandler {
             "Claimed command attachment recovery decision");
     }
 
+    // formal: blocked — Astra, paced settings wait. Subscribe before requesting recovery and recheck the exact owner and usable input after a wake. | sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
     async fn await_missing_attachment(
         &self,
         target: &AgentRuntimeTarget,
@@ -190,15 +191,10 @@ impl LiveAgentConnectionLossHandler for DurableAgentConnectionLossHandler {
             return;
         }
         demand.request(&target.agent_id);
-        let live_target = super::LiveAgentTarget {
-            agent_id: target.agent_id.clone(),
-            conversation_id: target.conversation_id.clone(),
-            runtime_generation: target.runtime_generation,
-        };
         // A wake only prompts a recheck. Subscribe before scheduling so an
         // immediately published receiver cannot be missed.
         loop {
-            if registry.owned_target_is_recording(&live_target, owner) {
+            if registry.owned_input_is_usable(target, owner) {
                 return;
             }
             match events.recv().await {
