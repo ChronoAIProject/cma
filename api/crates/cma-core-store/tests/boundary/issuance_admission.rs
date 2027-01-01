@@ -298,11 +298,66 @@ async fn retries_write_conflict_on_start_apply_and_commit_retry() {
         server.commits.push_back(aborted());
     }
     assert_eq!(fixture.reserve(&Request::create()).await, Ok(true));
-    let sent = names(&take(&fixture.server));
+    let commands = take(&fixture.server);
+    let sent = names(&commands);
     let count = |name: &str| sent.iter().filter(|sent| *sent == name).count();
     assert_eq!(count("aggregate"), 4);
     assert_eq!(count("commitTransaction"), 2);
-    assert_eq!(count("abortTransaction"), 1);
+    assert_eq!(count("abortTransaction"), 2);
+
+    // Only the failed apply reaches the issuance abort hook. A failed
+    // opening barrier has its own cleanup before the driver returns.
+    let terminals: Vec<_> = commands
+        .iter()
+        .filter(|row| row.contains_key("abortTransaction") || row.contains_key("commitTransaction"))
+        .collect();
+    let starts: Vec<_> = commands
+        .iter()
+        .filter(|row| row.contains_key("aggregate"))
+        .collect();
+    let aborts: Vec<_> = commands
+        .iter()
+        .filter(|row| row.contains_key("abortTransaction"))
+        .collect();
+    let commits: Vec<_> = commands
+        .iter()
+        .filter(|row| row.contains_key("commitTransaction"))
+        .collect();
+    let session = starts[0].get_document("lsid").unwrap();
+    for (index, start) in starts.iter().enumerate() {
+        assert_eq!(start.get_document("lsid").unwrap(), session);
+        assert_eq!(start.get_i64("txnNumber").unwrap(), index as i64 + 1);
+    }
+    assert_eq!(terminals, [aborts[0], aborts[1], commits[0], commits[1]]);
+    for (command, start) in terminals.iter().zip(starts.iter()) {
+        assert_eq!(command.get_document("lsid").unwrap(), session);
+        assert_eq!(
+            command.get_i64("txnNumber").unwrap(),
+            start.get_i64("txnNumber").unwrap()
+        );
+    }
+    for command in &aborts {
+        assert!(command.contains_key("writeConcern"));
+    }
+    let failed_writes: Vec<_> = commands
+        .iter()
+        .filter(|row| row.contains_key("update") && row.get_i64("txnNumber").ok() == Some(2))
+        .collect();
+    assert_eq!(failed_writes.len(), 1);
+    let issuance_aborts = aborts
+        .iter()
+        .filter(|abort| {
+            failed_writes.iter().any(|write| {
+                write.get("lsid") == abort.get("lsid")
+                    && write.get("txnNumber") == abort.get("txnNumber")
+            })
+        })
+        .count();
+    assert_eq!(issuance_aborts, 1);
+    assert_eq!(failed_writes[0].get_document("lsid").unwrap(), session);
+    assert!(!commands
+        .iter()
+        .any(|row| row.contains_key("update") && row.get_i64("txnNumber").ok() == Some(1)));
     use MeasuredOutcome::{Aborted, Committed};
     assert_eq!(fixture.outcomes(), [Aborted, Aborted, Aborted, Committed]);
 }
@@ -340,7 +395,9 @@ async fn never_retries_unknown_commit_or_mixed_unknown_labels() {
     assert_eq!(sent.iter().filter(|name| *name == "aggregate").count(), 1);
     assert!(!sent.contains(&"commitTransaction".into()));
     assert_eq!(
-        sent.iter().filter(|name| *name == "abortTransaction").count(),
+        sent.iter()
+            .filter(|name| *name == "abortTransaction")
+            .count(),
         1
     );
     assert_eq!(fixture.outcomes(), unconfirmed);
@@ -349,21 +406,42 @@ async fn never_retries_unknown_commit_or_mixed_unknown_labels() {
 #[tokio::test]
 async fn never_retries_refusals_stale_authority_or_domain_errors() {
     let refused = [MeasuredOutcome::Refused];
-    let one_attempt = |fixture: &Fixture| {
-        let sent = names(&take(&fixture.server));
+    let one_attempt = |fixture: &Fixture, write_concerns: &[bool]| {
+        let commands = take(&fixture.server);
+        let sent = names(&commands);
         assert_eq!(sent.iter().filter(|name| *name == "aggregate").count(), 1);
         assert!(!sent.contains(&"commitTransaction".into()));
-        assert_eq!(
-            sent.iter().filter(|name| *name == "abortTransaction").count(),
-            1
-        );
+        let start = commands
+            .iter()
+            .find(|row| row.contains_key("aggregate"))
+            .unwrap();
+        let session = start.get_document("lsid").unwrap();
+        let transaction = start.get_i64("txnNumber").unwrap();
+        assert_eq!(transaction, 1);
+        let aborts: Vec<_> = commands
+            .iter()
+            .filter(|row| row.contains_key("abortTransaction"))
+            .collect();
+        assert_eq!(aborts.len(), write_concerns.len());
+        for (command, expected) in aborts.iter().zip(write_concerns) {
+            assert_eq!(command.get_document("lsid").unwrap(), session);
+            assert_eq!(command.get_i64("txnNumber").unwrap(), transaction);
+            assert_eq!(command.contains_key("writeConcern"), *expected);
+        }
+        // The measured refusal asks for an explicit reply before the
+        // driver closes the same transaction. Both belong to one abort.
+        let issuance_aborts = aborts
+            .iter()
+            .filter(|command| command.contains_key("writeConcern"))
+            .count();
+        assert_eq!(issuance_aborts, 1);
     };
 
     let mut fixture = Fixture::new().await;
     fixture.owners.guard = || Ok(false);
     fixture.untouched();
     assert_eq!(fixture.reserve(&Request::create()).await, Ok(false));
-    one_attempt(&fixture);
+    one_attempt(&fixture, &[false, true]);
     assert_eq!(fixture.outcomes(), refused);
 
     let fixture = Fixture::new().await;
@@ -376,7 +454,7 @@ async fn never_retries_refusals_stale_authority_or_domain_errors() {
         .find("sandboxes", page(vec![]));
     let answer = fixture.reserve(&Request::create()).await;
     assert_eq!(answer, Err(corrupt()));
-    one_attempt(&fixture);
+    one_attempt(&fixture, &[false, true]);
     assert_eq!(fixture.outcomes(), refused);
 
     let mut fixture = Fixture::new().await;
@@ -384,7 +462,7 @@ async fn never_retries_refusals_stale_authority_or_domain_errors() {
     fixture.untouched();
     let answer = fixture.reserve(&Request::create()).await;
     assert_eq!(answer, Err(corrupt()));
-    one_attempt(&fixture);
+    one_attempt(&fixture, &[true]);
     assert_eq!(fixture.outcomes(), [MeasuredOutcome::Unconfirmed]);
 }
 
