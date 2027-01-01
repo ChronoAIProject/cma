@@ -1,0 +1,9 @@
+--- a/src/outbox_rules_spec.rs
++++ b/src/outbox_rules_spec.rs
+@@ -60,5 +60,5 @@
+         OutboxPassReport::Settled(elapsed) => result == Ok(Some(elapsed)),
+         OutboxPassReport::ClaimWriteFailed => result is Err,
+-        OutboxPassReport::Quiet => result == Ok(None),
++        OutboxPassReport::Quiet => result is Ok,
+     }
+ }

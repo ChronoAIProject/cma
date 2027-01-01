@@ -2239,6 +2239,8 @@ mod outbox_claim;
 mod outbox_debt;
 #[path = "boundary/outbox_finality.rs"]
 mod outbox_finality;
+#[path = "boundary/outbox_metrics.rs"]
+mod outbox_metrics;
 #[path = "boundary/outbox_settlement.rs"]
 mod outbox_settlement;
 #[path = "boundary/outbox_shared_values.rs"]
@@ -2249,6 +2251,9 @@ mod outbox_stored_fields;
 
 #[path = "boundary/outbox_stored_identity.rs"]
 mod outbox_stored_identity;
+
+#[path = "boundary/outbox_worker.rs"]
+mod outbox_worker;
 
 #[path = "boundary/review_contracts.rs"]
 mod review_contracts;

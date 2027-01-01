@@ -1,0 +1,9 @@
+--- a/src/outbox_rules.rs
++++ b/src/outbox_rules.rs
+@@ -114,5 +114,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(batch => ensures outbox_due_batch_rule(count, batch)))]
+ pub fn outbox_due_batch(count: usize) -> DueBatch {
+-    if count > 0 {
++    if count > 1 {
+         DueBatch::Due
+     } else {

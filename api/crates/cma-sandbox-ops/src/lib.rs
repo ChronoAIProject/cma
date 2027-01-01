@@ -15,10 +15,14 @@ pub mod agent_worker {
 }
 pub mod live_agent_stopper;
 pub mod model_request_budget;
+pub mod outbox_attempt;
 pub mod outbox_claim_metadata;
 pub mod outbox_claim_rules;
 pub mod outbox_debt_rules;
 pub mod outbox_finality_rules;
+pub mod outbox_metrics;
+pub mod outbox_pass;
+pub mod outbox_rules;
 pub mod outbox_settlement_rules;
 pub mod outbox_shared_values;
 pub mod outbox_stored_fields;
