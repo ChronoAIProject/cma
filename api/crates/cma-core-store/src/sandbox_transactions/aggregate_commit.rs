@@ -508,7 +508,7 @@ impl CoreStore {
         }
     }
 
-    // formal: blocked — Read both rows, then compare each with the written one. | MongoDB driver and Layer 2 aggregates | Decided by sandbox_transactions::aggregate_commit::rules::row_is_stored and receipt_reconciliation::receipt_reconciles. | aggregate_commit::an_unanswered_readback_confirms_nothing
+    // formal: blocked — Read both rows, then compare each with the written one. | MongoDB driver and Layer 2 aggregates | The checked readback progression stops after a Worktree mismatch, row_is_stored compares each row and receipt_reconciliation::receipt_reconciles decides confirmation. | aggregate_commit::an_unanswered_readback_confirms_nothing
     async fn read_children_back(
         &self,
         session: &mut ClientSession,
@@ -530,10 +530,12 @@ impl CoreStore {
             row_is_stored(stored_worktree.as_ref(), worktree, |stored, written| {
                 stored == written
             });
-        let agent_matches = worktree_matches
-            && row_is_stored(stored_agent.as_ref(), agent, |stored, written| {
-                stored == written
-            });
+        if readback_next(FoundPart::Rows(worktree_matches)) == ReadbackNext::Missing {
+            return Ok((false, false));
+        }
+        let agent_matches = row_is_stored(stored_agent.as_ref(), agent, |stored, written| {
+            stored == written
+        });
         Ok((worktree_matches, agent_matches))
     }
 
