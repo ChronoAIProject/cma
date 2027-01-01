@@ -211,3 +211,6 @@ pub mod subscription_policy;
 
 pub mod subscriptions_binding;
 pub mod subscriptions_reply;
+
+pub mod acp_ingress_split;
+pub mod acp_split_policy;

@@ -11,7 +11,7 @@ use std::{
 };
 use tokio_tungstenite::tungstenite::{Error, Message};
 
-#[path = "acp_ingress_split.rs"]
+#[path = "acp_ingress_split_caller.rs"]
 mod split;
 pub(in crate::hosted::acp) use split::{BridgeSink, BridgeSource};
 

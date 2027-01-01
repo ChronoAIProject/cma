@@ -1,100 +1,87 @@
 //! Own the stock split allocation and every queued outgoing frame through drop.
+use super::acp_split_policy::split_storage_required;
+use futures_util::{stream::{SplitSink, SplitStream}, Sink, Stream, StreamExt};
+use std::{pin::Pin, task::{Context, Poll}};
 
-use super::*;
-use crate::ingress_budget::{sizing, AdmissionRefusal, AllocationPlan, IngressClass};
-use futures_util::{
-    stream::{SplitSink, SplitStream},
-    StreamExt,
-};
+/// The actual socket supplies its original admitted policy, reservation and frame types.
+pub trait SplitTransport:
+    Stream<Item = Result<Self::Incoming, Self::TransportError>>
+    + Sink<Self::Outgoing, Error = Self::TransportError>
+    + Unpin
+{
+    type Incoming;
+    type Outgoing: Unpin;
+    type Message;
+    type TransportError;
+    type Policy: Clone + Unpin;
+    type Scope: Clone + Unpin;
+    type AdmissionError;
 
-pub(in crate::hosted::acp) struct BridgeSink {
-    inner: SplitSink<BridgeSocket, OutgoingFrame>,
-    policy: Option<IngressOwnershipPolicy>,
-    // Both halves drop their BiLock handles before their last custody handle.
-    _storage: Option<IngressWorkScope>,
+    fn policy(&self) -> Option<&Self::Policy>;
+    fn reserve_split(policy: &Self::Policy) -> Result<Self::Scope, Self::AdmissionError>;
+    fn prepare_frame(message: Self::Message, policy: Option<&Self::Policy>)
+        -> Result<Self::Outgoing, Self::TransportError>;
 }
 
-pub(in crate::hosted::acp) struct BridgeSource {
-    inner: SplitStream<BridgeSocket>,
-    _storage: Option<IngressWorkScope>,
+pub struct BridgeSink<S: SplitTransport> {
+    inner: SplitSink<S, S::Outgoing>,
+    policy: Option<S::Policy>,
+    // Both halves drop the BiLock before their original custody handle.
+    _storage: Option<S::Scope>,
 }
 
-impl BridgeSocket {
-    pub(in crate::hosted::acp) fn split(
-        self,
-    ) -> Result<(BridgeSink, BridgeSource), AdmissionRefusal> {
-        let policy = match &self {
-            Self::Legacy(_) => None,
-            Self::Admitted { policy, .. } => Some(policy.clone()),
-        };
-        let storage = policy
-            .as_ref()
-            .map(|policy| {
-                policy
-                    .admit(IngressClass::Data, split_plan()?)
-                    .map(IngressWorkScope::new)
-            })
-            .transpose()?;
-        let (sink, source) = StreamExt::split::<OutgoingFrame>(self);
-        Ok((
-            BridgeSink {
-                inner: sink,
-                policy,
-                _storage: storage.clone(),
-            },
-            BridgeSource {
-                inner: source,
-                _storage: storage,
-            },
-        ))
-    }
+pub struct BridgeSource<S: SplitTransport> {
+    inner: SplitStream<S>,
+    _storage: Option<S::Scope>,
 }
 
-fn split_plan() -> Result<AllocationPlan, AdmissionRefusal> {
-    // futures-util 0.3.32 BiLock stores AtomicPtr<Waker> and
-    // Option<UnsafeCell<Socket>> in one Arc. Include field/Arc alignment and
-    // both a parked Waker box and its overlapping replacement while unlocking.
-    // The pinned Tokio/noop waker clone increments a reference without boxing.
-    AllocationPlan::checked(
-        "bridge socket split",
-        &[
-            size_of::<Option<std::cell::UnsafeCell<BridgeSocket>>>(),
-            size_of::<std::sync::atomic::AtomicPtr<std::task::Waker>>(),
-            2 * size_of::<usize>(),
-            2 * align_of::<BridgeSocket>(),
-            2 * size_of::<std::task::Waker>(),
-            sizing::shared_owner_bytes::<()>(),
-        ],
-    )
+// formal: blocked — Admit the stock split backing before either half is published. | Futures BiLock and typed ingress reservation | Select the actual socket policy, retain its original receipt and clone it for both halves. | hosted::acp::ingress::socket::split::tests::split_admission_refuses_before_allocation_and_legacy_keeps_its_existing_behavior
+pub fn split_socket<S: SplitTransport>(
+    socket: S,
+) -> Result<(BridgeSink<S>, BridgeSource<S>), S::AdmissionError> {
+    let policy = socket.policy().cloned();
+    let storage = if split_storage_required(policy.is_some()) {
+        policy.as_ref().map(S::reserve_split).transpose()?
+    } else {
+        None
+    };
+    let (sink, source) = StreamExt::split::<S::Outgoing>(socket);
+    Ok((
+        BridgeSink { inner: sink, policy, _storage: storage.clone() },
+        BridgeSource { inner: source, _storage: storage },
+    ))
 }
 
-impl Stream for BridgeSource {
-    type Item = Result<IncomingFrame, Error>;
+impl<S: SplitTransport> Stream for BridgeSource<S> {
+    type Item = Result<S::Incoming, S::TransportError>;
+
+    // formal: no decision — Poll the original stream without separating its custody.
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         Pin::new(&mut self.inner).poll_next(cx)
     }
 }
 
-impl Sink<Message> for BridgeSink {
-    type Error = Error;
-    fn poll_ready(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Error>> {
+impl<S: SplitTransport> Sink<S::Message> for BridgeSink<S> {
+    type Error = S::TransportError;
+
+    // formal: no decision — Poll the original stock sink once.
+    fn poll_ready(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         Pin::new(&mut self.inner).poll_ready(cx)
     }
-    fn start_send(mut self: Pin<&mut Self>, message: Message) -> Result<(), Error> {
-        // SplitSink may keep this slot after the initiating send is cancelled.
-        // Attach custody before the slot is filled, not on its later flush.
-        let frame =
-            OutgoingFrame::prepare(message, self.policy.as_ref()).map_err(refused_transport)?;
+
+    // formal: blocked — Retain the frame owner before the stock split can queue it. | Futures SplitSink and typed frame custody | Prepare the actual message under the retained socket policy before a single start_send. | hosted::acp::ingress::socket::split::tests::cancelled_send_keeps_frame_owned_until_later_flush_and_final_source_drop
+    fn start_send(mut self: Pin<&mut Self>, message: S::Message) -> Result<(), Self::Error> {
+        let frame = S::prepare_frame(message, self.policy.as_ref())?;
         Pin::new(&mut self.inner).start_send(frame)
     }
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Error>> {
+
+    // formal: no decision — Flush the same original sink and preserve its queued ownership.
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         Pin::new(&mut self.inner).poll_flush(cx)
     }
-    fn poll_close(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Error>> {
+
+    // formal: no decision — Close the same original sink and release through ordinary drop.
+    fn poll_close(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         Pin::new(&mut self.inner).poll_close(cx)
     }
 }
-
-#[cfg(test)]
-#[path = "acp_ingress_split_tests.rs"]
-mod tests;

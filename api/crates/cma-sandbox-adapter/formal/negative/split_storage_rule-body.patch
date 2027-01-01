@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_split_policy.rs
++++ b/src/hosted/acp_split_policy.rs
+@@ -8,3 +8,3 @@
+ pub fn split_storage_required(admitted: bool) -> bool {
+-    admitted
++    false
+ }

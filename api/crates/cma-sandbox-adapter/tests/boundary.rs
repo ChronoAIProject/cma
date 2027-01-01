@@ -1199,3 +1199,6 @@ mod acp_watch_policy;
 
 #[path = "boundary/subscription_policy.rs"]
 mod subscription_policy;
+
+#[path = "boundary/acp_split_policy.rs"]
+mod acp_split_policy;

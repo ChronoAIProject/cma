@@ -4428,3 +4428,8 @@ items = [
 check = "exports"
 text = "Retain the original subscription login binding and borrowed credentials."
 items = ["hosted_subscription_binding", "hosted_subscription_reply"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the stock conversation split and queued frame custody."
+items = ["hosted_acp_split", "hosted_acp_split_policy"]
