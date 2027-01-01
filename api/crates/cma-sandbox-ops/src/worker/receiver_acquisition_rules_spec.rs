@@ -119,6 +119,24 @@ pub open spec fn sweep_handlers_registered_rule(
     !registered <==> (!operations && !retirements && !credentials)
 }
 
+pub open spec fn scoped_sweep_page_rule(index: usize, has_next: bool, read: bool) -> bool {
+    &&& (index == 0 ==> read)
+    &&& (index >= 4 ==> !read)
+    &&& (0 < index < 4 ==> read == has_next)
+}
+
+pub open spec fn scoped_sweep_step_rule<Error>(
+    first_error: Option<Error>, outcome: Result<bool, Error>, result: (usize, Option<Error>),
+) -> bool {
+    &&& (result.0 == 1 <==> outcome == Ok(true))
+    &&& result.0 <= 1
+    &&& (first_error is Some ==> result.1 == first_error)
+    &&& (first_error is None ==> match outcome {
+        Err(error) => result.1 == Some(error),
+        Ok(_) => result.1 is None,
+    })
+}
+
 pub open spec fn scoped_rollback_matches_lease_rule(
     expected: Option<&str>, lease: &ActiveOpLease, accepted: bool,
 ) -> bool {

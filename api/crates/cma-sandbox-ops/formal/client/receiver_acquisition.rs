@@ -11,7 +11,7 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     provider_dispatch_source, provider_entry_outcome, provider_preparation, provider_unavailable_detail, ObservedProviderEntry, ReceiverClaimGate, ReceiverRollbackEntry,
     RefreshedGrantReadback, OperationGrantRenewal, ReceiverRefreshProgress,
     operation_grant_readback, receiver_grant_clock_window, receiver_initial_renewal, receiver_refresh_progress,
-    receiver_operation_support, receiver_qualification_displaced, scoped_execution_counted, due_page_revision_current, scoped_rollback_matches_lease, scoped_claim_action, sweep_handlers_registered, ReceiverOperationAdmission,
+    receiver_operation_support, receiver_qualification_displaced, scoped_execution_counted, due_page_revision_current, scoped_rollback_matches_lease, scoped_claim_action, sweep_handlers_registered, scoped_sweep_page, scoped_sweep_step, ReceiverOperationAdmission,
     receiver_dispatch, ReceiverDispatchSource,
     scoped_receiver_read, scoped_receiver_readback, ScopedReceiverReadback,
     receiver_authority_live, receiver_authority_window, ReceiverAuthorityObservation, receiver_window_evidence,
@@ -22,6 +22,27 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
 use vstd::prelude::*;
 
 verus! {
+pub fn check_scoped_sweep_page_rule(index: usize, next: bool) {
+    let first = scoped_sweep_page(0, false);
+    let last = scoped_sweep_page(3, true);
+    let cap = scoped_sweep_page(4, true);
+    let end = scoped_sweep_page(1, false);
+    assert(first && last && !cap && !end); // checks scoped_sweep_page_rule with receiver_acquisition::check_scoped_sweep_page_rule in receiver_incarnation::scoped_sweep_follows_placement_and_page_stop_order
+    let read = scoped_sweep_page(index, next);
+    assert(read <==> (index == 0 || (index < 4 && next)));
+}
+
+pub fn check_scoped_sweep_step_rule(first: Option<u64>, outcome: Result<bool, u64>) {
+    let done = scoped_sweep_step(Some(17u64), Ok(true));
+    let skipped = scoped_sweep_step(None::<u64>, Ok(false));
+    let failed = scoped_sweep_step(None, Err(41u64));
+    let later = scoped_sweep_step(Some(17u64), Err(41u64));
+    assert(done == (1, Some(17u64)) && skipped == (0, None) && failed == (0, Some(41u64)) && later == (0, Some(17u64))); // checks scoped_sweep_step_rule with receiver_acquisition::check_scoped_sweep_step_rule in receiver_incarnation::scoped_sweep_follows_placement_and_page_stop_order
+    let (count, error) = scoped_sweep_step(first, outcome);
+    assert(count == if outcome == Ok(true) { 1 } else { 0 });
+    assert(first is Some ==> error == first);
+}
+
 pub fn check_sweep_handlers_registered_rule(operations: bool, retirements: bool, credentials: bool) {
     let none = sweep_handlers_registered(false, false, false);
     let operation = sweep_handlers_registered(true, false, false);

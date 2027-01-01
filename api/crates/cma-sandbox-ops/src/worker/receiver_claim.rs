@@ -12,10 +12,57 @@ use super::receiver_acquisition::{
     confirm_receiver_dispatch, finish_receiver_qualification, select_receiver_dispatch,
 };
 use super::receiver_acquisition_rules::{
-    due_page_revision_current, scoped_claim_action, scoped_execution_counted,
-    sweep_handlers_registered, ObservedProviderEntry, ReceiverDispatch, ReceiverDispatchSource,
-    ScopedClaimAction,
+    due_page_revision_current, scoped_claim_action, scoped_execution_counted, scoped_sweep_page,
+    scoped_sweep_step, sweep_handlers_registered, ObservedProviderEntry, ReceiverDispatch,
+    ReceiverDispatchSource, ScopedClaimAction,
 };
+
+pub enum ScopedSweepResult<Error> {
+    Interrupted(Result<usize, Error>),
+    Finished {
+        completed: usize,
+        first_error: Option<Error>,
+    },
+}
+
+// formal: blocked — Scan in discovery order within the four-page budget, retaining the first error on interruption. | Store page reads and candidate futures | scoped_sweep_page, scoped_sweep_step | receiver_incarnation::scoped_sweep_follows_placement_and_page_stop_order
+pub async fn drive_scoped_sweep<Id, Key, Error, Read, Run>(
+    mut read: impl FnMut() -> Read,
+    mut run: impl FnMut(cma_sandbox_domain::placement::ScopedCandidate<Id>) -> Run,
+) -> ScopedSweepResult<Error>
+where
+    Read: Future<Output = Result<Option<DuePage<Id, Key>>, Error>>,
+    Run: Future<Output = Option<Result<bool, Error>>>,
+{
+    let mut completed = 0;
+    let mut first_error = None;
+    let mut index = 0;
+    let mut has_next = false;
+    while scoped_sweep_page(index, has_next) {
+        let page = match read().await {
+            Ok(Some(page)) => page,
+            Ok(None) => break,
+            Err(error) => {
+                (_, first_error) = scoped_sweep_step(first_error, Err(error));
+                break;
+            }
+        };
+        has_next = page.next.is_some();
+        for candidate in page.candidates {
+            let Some(result) = run(candidate).await else {
+                return ScopedSweepResult::Interrupted(first_error.map_or(Ok(completed), Err));
+            };
+            let (count, error) = scoped_sweep_step(first_error, result);
+            completed += count;
+            first_error = error;
+        }
+        index += 1;
+    }
+    ScopedSweepResult::Finished {
+        completed,
+        first_error,
+    }
+}
 
 // formal: blocked — Read time and registered handlers only with a live scope, preserving the original order of errors. | routing and wall-clock observations | publication_signed_millis, sweep_handlers_registered | receiver_incarnation::sweep_entry_observes_scope_time_and_handlers_in_order
 pub fn prepare_sweep_entry<Scope, Error>(

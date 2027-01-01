@@ -65,6 +65,88 @@ fn context(lease: ActiveOpLease, epoch: u64) -> OperationContext {
     }
 }
 
+#[tokio::test]
+async fn scoped_sweep_follows_placement_and_page_stop_order() {
+    use cma_sandbox_domain::placement::{DuePage, ScopedCandidate, ScopedCursor};
+    use cma_sandbox_ops::worker::receiver_claim::{drive_scoped_sweep, ScopedSweepResult};
+    use std::{cell::RefCell, collections::VecDeque, future::ready};
+
+    let full = Ok(Some(true));
+    let last = Ok(Some(false));
+    for (pages, results, expected, order) in [
+        (
+            &[full, full, full, full][..],
+            &[Some(Ok(true)); 4][..],
+            (false, Ok(4)),
+            &["read", "run", "read", "run", "read", "run", "read", "run"][..],
+        ),
+        (
+            &[last][..],
+            &[Some(Ok(true))][..],
+            (false, Ok(1)),
+            &["read", "run"][..],
+        ),
+        (
+            &[full, Err("second read")][..],
+            &[Some(Err("first row"))][..],
+            (false, Err("first row")),
+            &["read", "run", "read"][..],
+        ),
+        (
+            &[full, full][..],
+            &[Some(Ok(true)), None][..],
+            (true, Ok(1)),
+            &["read", "run", "read", "run"][..],
+        ),
+        (
+            &[full, full][..],
+            &[Some(Err("first row")), None][..],
+            (true, Err("first row")),
+            &["read", "run", "read", "run"][..],
+        ),
+        (&[Ok(None)][..], &[][..], (false, Ok(0)), &["read"][..]),
+    ] {
+        let pages = RefCell::new(VecDeque::from(pages.to_vec()));
+        let results = RefCell::new(VecDeque::from(results.to_vec()));
+        let calls = RefCell::new(Vec::new());
+        let parent = SandboxId("sbx_scope".into());
+        let outcome = drive_scoped_sweep(
+            || {
+                calls.borrow_mut().push("read");
+                ready(pages.borrow_mut().pop_front().unwrap().map(|page| {
+                    page.map(|has_next| DuePage {
+                        candidates: vec![ScopedCandidate {
+                            id: 17,
+                            sandbox_id: parent.clone(),
+                            shard_id: 7,
+                            placement_revision: 5,
+                        }],
+                        next: has_next.then_some(ScopedCursor {
+                            placement_revision: 5,
+                            after: 17,
+                        }),
+                    })
+                }))
+            },
+            |candidate| {
+                calls.borrow_mut().push("run");
+                assert_eq!(candidate.id, 17);
+                ready(results.borrow_mut().pop_front().unwrap())
+            },
+        )
+        .await;
+        let actual = match outcome {
+            ScopedSweepResult::Interrupted(result) => (true, result),
+            ScopedSweepResult::Finished {
+                completed,
+                first_error,
+            } => (false, first_error.map_or(Ok(completed), Err)),
+        };
+        assert_eq!(actual, expected);
+        assert_eq!(calls.into_inner(), order);
+    }
+}
+
 #[test]
 fn sweep_entry_observes_scope_time_and_handlers_in_order() {
     use cma_sandbox_ops::worker::receiver_claim::prepare_sweep_entry;

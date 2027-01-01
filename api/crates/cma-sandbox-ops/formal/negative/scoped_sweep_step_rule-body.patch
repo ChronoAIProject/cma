@@ -1,0 +1,9 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -277,5 +277,5 @@
+         Ok(true) => (1, first_error),
+         Ok(false) => (0, first_error),
+-        Err(error) => (0, first_error.or(Some(error))),
++        Err(error) => (0, Some(error)),
+     }
+ }

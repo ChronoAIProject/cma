@@ -1,0 +1,9 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -122,5 +122,5 @@
+ pub open spec fn scoped_sweep_page_rule(index: usize, has_next: bool, read: bool) -> bool {
+     &&& (index == 0 ==> read)
+-    &&& (index >= 4 ==> !read)
++    &&& (index > 4 ==> !read)
+     &&& (0 < index < 4 ==> read == has_next)
+ }

@@ -261,6 +261,25 @@ pub fn sweep_handlers_registered(operations: bool, retirements: bool, credential
     operations || retirements || credentials
 }
 
+// Rule — Discover at most four pages and follow only a returned cursor after the first page.
+#[cfg_attr(verus_keep_ghost, verus_spec(read => ensures scoped_sweep_page_rule(index, has_next, read)))]
+pub fn scoped_sweep_page(index: usize, has_next: bool) -> bool {
+    index < 4 && (index == 0 || has_next)
+}
+
+// Rule — Keep the first observed error and count exactly one successful completed claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_sweep_step_rule(first_error, outcome, result)))]
+pub fn scoped_sweep_step<Error>(
+    first_error: Option<Error>,
+    outcome: Result<bool, Error>,
+) -> (usize, Option<Error>) {
+    match outcome {
+        Ok(true) => (1, first_error),
+        Ok(false) => (0, first_error),
+        Err(error) => (0, first_error.or(Some(error))),
+    }
+}
+
 // Rule — A pinned rollback runs only the named operation after its lease enters fencing rollback.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures scoped_rollback_matches_lease_rule(expected, lease, accepted)))]
 pub fn scoped_rollback_matches_lease(expected: Option<&str>, lease: &ActiveOpLease) -> bool {

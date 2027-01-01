@@ -1,0 +1,8 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -265,4 +265,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(read => ensures scoped_sweep_page_rule(index, has_next, read)))]
+ pub fn scoped_sweep_page(index: usize, has_next: bool) -> bool {
+-    index < 4 && (index == 0 || has_next)
++    index <= 4 && (index == 0 || has_next)
+ }

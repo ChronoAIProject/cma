@@ -11,7 +11,8 @@ use cma_operation_runner::fenced_timeout::{
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::ScopedClaimAction;
 use cma_sandbox_ops::worker::receiver_claim::{
-    observe_scoped_claim, prepare_sweep_entry, read_scoped_due_page, settle_scoped_execution,
+    drive_scoped_sweep, observe_scoped_claim, prepare_sweep_entry, read_scoped_due_page,
+    settle_scoped_execution, ScopedSweepResult,
 };
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
@@ -27,7 +28,6 @@ mod retired_purge_port;
 pub(super) use credential_receiver_port::RegisteredCredentialReceiver;
 use receiver_authority::SandboxDispatchAuthority;
 
-const SWEEP_PAGES: usize = 4;
 type SandboxDuePage = DuePage<SandboxId, (i64, SandboxId)>;
 
 pub(super) struct ScopedSandboxClaim {
@@ -316,80 +316,21 @@ impl SandboxWorker {
         let mut completed = 0;
         let mut first_error = None;
         if let Some(work) = self.scoped_operations.get() {
-            for _ in 0..SWEEP_PAGES {
-                let page = match work
-                    .next_due_page(routing, scope.placement_revision, millis)
-                    .await
-                {
-                    Ok(Some(page)) => page,
-                    Ok(None) => break,
-                    Err(error) => {
-                        first_error.get_or_insert(error);
-                        break;
-                    }
-                };
-                let has_next = page.next.is_some();
-                for candidate in page.candidates {
-                    // Parallel sweeps can discover the same still-valid local lease.
-                    let Some(_slot) = self.scoped_inflight.reserve(&candidate.id) else {
-                        continue;
-                    };
-                    let Some(current) = routing.snapshot(tokio::time::Instant::now()) else {
-                        return first_error.map_or(Ok(completed), Err);
-                    };
-                    let Some(current_scope) = current
-                        .work_scope()
-                        .filter(|scope| scope.accepts(&candidate))
-                    else {
-                        return first_error.map_or(Ok(completed), Err);
-                    };
-                    let claim = match work
-                        .claim_in(routing, &current_scope, &candidate, now, None)
-                        .await
-                    {
-                        Ok(Some(claim)) => claim,
-                        Ok(None) => continue,
-                        Err(error) => {
-                            first_error.get_or_insert(error);
-                            continue;
-                        }
-                    };
-                    match observe_scoped_claim(
-                        &claim.context,
-                        candidate.id.as_str(),
-                        current_scope.member_instance_id,
-                        None,
-                        || placement_accepts(routing, &candidate),
-                    ) {
-                        ScopedClaimAction::Corrupt => {
-                            first_error.get_or_insert(SandboxStoreError::Corrupt(
-                                "Sandbox claim returned another resource or custodian".into(),
-                            ));
-                            continue;
-                        }
-                        ScopedClaimAction::Release => {
-                            work.release_displaced_claim(routing, &claim, &candidate)
-                                .await;
-                            return first_error.map_or(Ok(completed), Err);
-                        }
-                        ScopedClaimAction::Skip | ScopedClaimAction::ObservePlacement => continue,
-                        ScopedClaimAction::Execute => {}
-                    }
-                    match settle_scoped_execution(
-                        work.execute_claimed(self, &claim, now),
-                        work.release_displaced_claim(routing, &claim, &candidate),
-                    )
-                    .await
-                    {
-                        Ok(true) => completed += 1,
-                        Ok(false) => {}
-                        Err(error) => {
-                            first_error.get_or_insert(error);
-                        }
-                    }
-                }
-                if !has_next {
-                    break;
+            let work = work.as_ref();
+            let revision = scope.placement_revision;
+            match drive_scoped_sweep(
+                || work.next_due_page(routing, revision, millis),
+                |candidate| self.run_scoped_candidate(work, routing, candidate, now),
+            )
+            .await
+            {
+                ScopedSweepResult::Interrupted(result) => return result,
+                ScopedSweepResult::Finished {
+                    completed: scanned,
+                    first_error: error,
+                } => {
+                    completed = scanned;
+                    first_error = error;
                 }
             }
         }
@@ -409,6 +350,56 @@ impl SandboxWorker {
             );
         }
         first_error.map_or(Ok(completed), Err)
+    }
+
+    // formal: blocked — Reserve the candidate locally, then use the original placement, claim and execution ports. | DispatchRouting, scoped reservation and Store futures | observe_scoped_claim, settle_scoped_execution | sandbox::worker::scheduling::paging_tests::superseded_execution_releases_displaced_claim
+    async fn run_scoped_candidate(
+        &self,
+        work: &dyn ScopedSandboxOperations,
+        routing: &DispatchRouting,
+        candidate: ScopedCandidate<SandboxId>,
+        now: SystemTime,
+    ) -> Option<Result<bool, SandboxStoreError>> {
+        // Parallel sweeps can discover the same still-valid local lease.
+        let Some(_slot) = self.scoped_inflight.reserve(&candidate.id) else {
+            return Some(Ok(false));
+        };
+        let current = routing.snapshot(tokio::time::Instant::now())?;
+        let current_scope = current
+            .work_scope()
+            .filter(|scope| scope.accepts(&candidate))?;
+        let claim = match work
+            .claim_in(routing, &current_scope, &candidate, now, None)
+            .await
+        {
+            Ok(Some(claim)) => claim,
+            Ok(None) => return Some(Ok(false)),
+            Err(error) => return Some(Err(error)),
+        };
+        match observe_scoped_claim(
+            &claim.context,
+            candidate.id.as_str(),
+            current_scope.member_instance_id,
+            None,
+            || placement_accepts(routing, &candidate),
+        ) {
+            ScopedClaimAction::Corrupt => Some(Err(SandboxStoreError::Corrupt(
+                "Sandbox claim returned another resource or custodian".into(),
+            ))),
+            ScopedClaimAction::Release => {
+                work.release_displaced_claim(routing, &claim, &candidate)
+                    .await;
+                None
+            }
+            ScopedClaimAction::Skip | ScopedClaimAction::ObservePlacement => Some(Ok(false)),
+            ScopedClaimAction::Execute => Some(
+                settle_scoped_execution(
+                    work.execute_claimed(self, &claim, now),
+                    work.release_displaced_claim(routing, &claim, &candidate),
+                )
+                .await,
+            ),
+        }
     }
 
     async fn run_sealed_retirements(
