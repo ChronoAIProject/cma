@@ -134,8 +134,7 @@ fn router(auth: Arc<AuthState>, standing: Arc<Standing>) -> Router {
                                 .await
                                 .unwrap());
                         }
-                        assert_eq!(owner.0, SubjectId::new("fixture-owner"));
-                        Json(json!({"proof_id":"fixture-proof"}))
+                        Json(json!({"proof_id":"fixture-proof", "subject":owner.0.as_str()}))
                     }
                 },
             ),
@@ -186,10 +185,14 @@ async fn browser_owner_is_required_at_entry_and_before_releasing_evidence() {
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }
 
-#[tokio::test]
-async fn signed_proxy_receipt_respects_the_ceiling_and_request_proof_policy() {
-    let standing = Arc::new(Standing::default());
-    let (mut auth, owner, provider) = owner_auth(standing.clone()).await;
+const ISSUER: &str = "https://nyx.example.test";
+const AUDIENCE: &str = "https://cma.example.test";
+const SERVICE: &str = "fixture-cma-service";
+
+/// Let this fixture accept the statements of the returned signer.
+async fn trust_statements(
+    auth: &mut Arc<AuthState>,
+) -> (&'static jwt::Signer, tokio::task::AbortHandle) {
     let signer = jwt::Signer::primary();
     let jwks = json!({"keys":[signer.key("fixture-key")]});
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
@@ -203,18 +206,113 @@ async fn signed_proxy_receipt_respects_the_ceiling_and_request_proof_policy() {
         );
         axum::serve(listener, jwks).await.unwrap();
     });
-    let issuer = "https://nyx.example.test";
-    let audience = "https://cma.example.test";
-    let service = "fixture-cma-service";
-    Arc::get_mut(&mut auth).unwrap().identity_proxy = Some(
+    Arc::get_mut(auth).unwrap().identity_proxy = Some(
         jwt::Verifier::new(jwt::Config {
-            issuer: issuer.into(),
-            audience: audience.into(),
-            service_id: service.into(),
+            issuer: ISSUER.into(),
+            audience: AUDIENCE.into(),
+            service_id: SERVICE.into(),
             jwks_url: format!("http://{address}/jwks"),
         })
         .unwrap(),
     );
+    (signer, server.abort_handle())
+}
+
+#[tokio::test]
+async fn a_signed_statement_answers_for_a_person_without_a_stored_sign_in() {
+    let standing = Arc::new(Standing::default());
+    let (mut auth, owner, _provider) = owner_auth(standing.clone()).await;
+    let (signer, server) = trust_statements(&mut auth).await;
+    let app = router(auth.clone(), standing.clone());
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let ask = |subject: &str, permissions: &[&str], header: Option<&str>| {
+        let claims = json!({"sub":subject,"iss":ISSUER,"aud":AUDIENCE,"jti":uuid::Uuid::new_v4().to_string(),
+            "iat":now,"exp":now+60,"nyx_service_id":SERVICE,"permissions":permissions});
+        let mut request =
+            Request::post(LOOKUP_PATH).header(jwt::HEADER, signer.token(&claims, "fixture-key"));
+        if let Some(header) = header {
+            request = request.header(header, "true");
+        }
+        let app = app.clone();
+        async move {
+            let response = app
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let status = response.status();
+            let body = axum::body::to_bytes(response.into_body(), 2048)
+                .await
+                .unwrap();
+            (status, String::from_utf8(body.to_vec()).unwrap())
+        }
+    };
+    const USE: &[&str] = &["cma:sandbox:use"];
+
+    let (status, body) = ask("fixture-visitor", USE, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["subject"], "fixture-visitor");
+    assert!(auth
+        .store
+        .subject(&SubjectId::new("fixture-visitor"))
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        ask("fixture-visitor", &[], None).await.0,
+        StatusCode::FORBIDDEN
+    );
+
+    // A stored sign-in still answers for itself, also when it has to be renewed first.
+    let mut used_up = auth.store.subject(&owner).await.unwrap().unwrap();
+    let (revision, incarnation) = (used_up.revision, used_up.incarnation.clone());
+    used_up.revision += 1;
+    used_up.token_generation += 1;
+    used_up.tokens.as_mut().unwrap().expires_at = SystemTime::now() - Duration::from_secs(1);
+    assert!(auth
+        .store
+        .replace_subject(&incarnation, revision, used_up)
+        .await
+        .unwrap());
+    assert_eq!(
+        ask("fixture-owner", USE, None).await.0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+
+    // The statement must still hold when the answer is released.
+    let mut authority = Authority {
+        subject: SubjectId::new("fixture-visitor"),
+        owner: None,
+        ceiling: Some(Authorization::new([Capability::UseOwnSandboxes])),
+        expires_at: Some(SystemTime::now() + Duration::from_secs(60)),
+        key_id: None,
+        session: None,
+    };
+    assert_eq!(auth.check_creation_standing(&authority).await, Ok(()));
+    authority.expires_at = Some(SystemTime::now() - Duration::from_secs(1));
+    assert_eq!(
+        auth.check_creation_standing(&authority).await,
+        Err(StatusCode::FORBIDDEN)
+    );
+    let (status, body) = ask("fixture-visitor", USE, Some("x-fixture-erase")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(!body.contains("fixture-proof"));
+    assert_eq!(
+        ask("fixture-visitor", USE, None).await.0,
+        StatusCode::FORBIDDEN
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn signed_proxy_receipt_respects_the_ceiling_and_request_proof_policy() {
+    let (issuer, audience, service) = (ISSUER, AUDIENCE, SERVICE);
+    let standing = Arc::new(Standing::default());
+    let (mut auth, owner, provider) = owner_auth(standing.clone()).await;
+    let (signer, server) = trust_statements(&mut auth).await;
     let app = router(auth.clone(), standing.clone());
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)

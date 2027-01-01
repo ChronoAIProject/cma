@@ -216,6 +216,17 @@ fn creation_ceiling_cannot_restore_expired_authority() {
 }
 
 #[test]
+fn only_a_signed_statement_answers_without_a_stored_sign_in() {
+    use LookupAuthority::{Refuse, Statement, StoredOwner};
+    for signed in [false, true] {
+        assert_eq!(lookup_authority(signed, Some(true)), StoredOwner);
+        assert_eq!(lookup_authority(signed, Some(false)), Refuse);
+    }
+    assert_eq!(lookup_authority(true, None), Statement);
+    assert_eq!(lookup_authority(false, None), Refuse);
+}
+
+#[test]
 fn success_and_conflict_recheck_standing_and_the_key() {
     use CreationRecheck::{None, Standing, StandingAndKey};
     for status in [200, 204, 299, 409] {

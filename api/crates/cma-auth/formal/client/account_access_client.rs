@@ -109,6 +109,16 @@ pub fn check_creation_ceiling() {
     assert(unrestricted && permitted && !refused && !expired); // checks creation_ceiling_rule as access-creation_ceiling_rule with check_creation_ceiling in account_access::creation_ceiling_cannot_restore_expired_authority
 }
 
+pub fn check_lookup_authority() {
+    let stored = lookup_authority(true, Some(true));
+    let stored_key = lookup_authority(false, Some(true));
+    let statement = lookup_authority(true, None);
+    let unsigned = lookup_authority(false, None);
+    let other = lookup_authority(true, Some(false));
+    let other_key = lookup_authority(false, Some(false));
+    assert(stored is StoredOwner && stored_key is StoredOwner && statement is Statement && unsigned is Refuse && other is Refuse && other_key is Refuse); // checks lookup_authority_rule as access-lookup_authority_rule with check_lookup_authority in account_access::only_a_signed_statement_answers_without_a_stored_sign_in
+}
+
 pub fn check_creation_recheck() {
     let accepted = creation_recheck(200, true);
     let conflict = creation_recheck(409, false);
