@@ -332,7 +332,7 @@ fn b6_ingress_router_forwarding_allocates_only_the_selected_operation() {
 #[test]
 fn b6_ingress_router_result_remains_charged_through_physical_deallocation() {
     use crate::allocation_probe::deallocation;
-    const TEST: &str = "hosted::agent_sandbox_backend::routing::ingress_tests::b6_ingress_router_result_remains_charged_through_physical_deallocation";
+    const TEST: &str = "hosted::live::agent_sandbox_backend::routing::ingress_tests::b6_ingress_router_result_remains_charged_through_physical_deallocation";
     if deallocation::isolated(TEST) {
         return;
     }

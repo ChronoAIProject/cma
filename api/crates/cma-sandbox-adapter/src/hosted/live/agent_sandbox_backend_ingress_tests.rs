@@ -412,7 +412,7 @@ async fn b6_ingress_native_legacy_exchange_keeps_its_status_validation_path() {
 
 #[tokio::test]
 async fn b6_ingress_native_result_remains_charged_until_physical_free() {
-    const TEST: &str = "hosted::agent_sandbox_backend::ingress_tests::b6_ingress_native_result_remains_charged_until_physical_free";
+    const TEST: &str = "hosted::live::agent_sandbox_backend::ingress_tests::b6_ingress_native_result_remains_charged_until_physical_free";
     if deallocation::isolated(TEST) {
         return;
     }

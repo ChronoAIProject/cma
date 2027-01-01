@@ -15,7 +15,7 @@ use tokio::time::{Duration, Instant};
 const BINDING_VALIDITY: Duration = Duration::from_millis(crate::owner_protocol::RECEIVER_LEASE_MS);
 const DISPATCH_MARGIN: Duration = Duration::from_secs(2);
 
-// formal: blocked — Keep the original file-read dispatch deadline. | Tokio monotonic time | Pass the exact remaining nanoseconds and strict dispatch margin to the checked comparison. | hosted::agent_sandbox_backend::file_read::tests::binding_reuse_requires_exact_boot_and_enough_validity_for_dispatch
+// formal: blocked — Keep the original file-read dispatch deadline. | Tokio monotonic time | Pass the exact remaining nanoseconds and strict dispatch margin to the checked comparison. | hosted::live::agent_sandbox_backend::file_read::tests::binding_reuse_requires_exact_boot_and_enough_validity_for_dispatch
 fn dispatch_deadline(expires: Instant, now: Instant) -> Result<Instant> {
     let remaining = expires.checked_duration_since(now).map(|duration| duration.as_nanos());
     if relay_retry_before_deadline(DISPATCH_MARGIN.as_nanos(), remaining) {
@@ -41,7 +41,7 @@ struct VerifiedBinding {
 }
 
 impl FileReadBinding {
-    // formal: blocked — Reuse only a live proof for the exact requested boot. | Tokio monotonic time and the retained proof | Forward original boot IDs and the remaining nanoseconds without extending expiry. | hosted::agent_sandbox_backend::file_read::tests::binding_reuse_requires_exact_boot_and_enough_validity_for_dispatch
+    // formal: blocked — Reuse only a live proof for the exact requested boot. | Tokio monotonic time and the retained proof | Forward original boot IDs and the remaining nanoseconds without extending expiry. | hosted::live::agent_sandbox_backend::file_read::tests::binding_reuse_requires_exact_boot_and_enough_validity_for_dispatch
     fn current(&self, boot: &str, now: Instant) -> Option<&VerifiedBinding> {
         self.verified.as_ref().filter(|binding| {
             native_file_read_cache_matches(
