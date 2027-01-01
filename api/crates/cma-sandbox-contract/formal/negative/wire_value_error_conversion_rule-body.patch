@@ -1,0 +1,7 @@
+--- a/src/error/adapter_error.rs
++++ b/src/error/adapter_error.rs
+@@ -238,3 +238,3 @@
+         match error {
+-            WireValueError::Rejected(detail) => Self::Rejected(detail),
++            WireValueError::Rejected(detail) => Self::Unavailable(detail),
+             WireValueError::Unavailable(detail) => Self::Unavailable(detail),

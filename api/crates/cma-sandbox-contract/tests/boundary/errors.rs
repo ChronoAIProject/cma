@@ -241,4 +241,17 @@ fn adapter_failure_classifications_use_exact_error_variants_and_text() {
         3,
     )).is_runtime_loss());
     assert!(!AdapterError::Rejected("runtime lost".into()).is_runtime_loss());
+    assert_eq!(
+        AdapterError::AtCapacity("original".into()).context("observed"),
+        AdapterError::AtCapacity("observed: original".into()),
+    );
+    assert_eq!(AdapterError::AccessRevoked.context("observed"), AdapterError::AccessRevoked);
+    assert_eq!(
+        AdapterError::from(cma_runtime_wire::runtime_failure::WireValueError::Unavailable("wire".into())),
+        AdapterError::Unavailable("wire".into()),
+    );
+    assert_eq!(
+        AdapterError::from(cma_runtime_wire::runtime_failure::WireValueError::Rejected("wire".into())),
+        AdapterError::Rejected("wire".into()),
+    );
 }

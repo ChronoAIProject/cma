@@ -1,0 +1,7 @@
+--- a/src/error/adapter_error.rs
++++ b/src/error/adapter_error.rs
+@@ -199,3 +199,3 @@
+             Self::RuntimeLedgerHold(message) => ContextApplication::Format(ContextCategory::RuntimeLedgerHold, message),
+-            Self::AtCapacity(message) => ContextApplication::Format(ContextCategory::AtCapacity, message),
++            Self::AtCapacity(message) => ContextApplication::Format(ContextCategory::Unavailable, message),
+             Self::Unsupported(message) => ContextApplication::Format(ContextCategory::Unsupported, message),

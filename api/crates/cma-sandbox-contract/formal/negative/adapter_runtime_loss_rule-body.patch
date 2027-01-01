@@ -1,6 +1,6 @@
 --- a/src/error/adapter_error.rs
 +++ b/src/error/adapter_error.rs
-@@ -185,3 +185,3 @@
+@@ -211,3 +211,3 @@
      pub fn is_runtime_loss(&self) -> bool {
 -        matches!(self, Self::Unavailable(_) | Self::RuntimeStartupHold(_))
 +        matches!(self, Self::RuntimeStartupHold(_))

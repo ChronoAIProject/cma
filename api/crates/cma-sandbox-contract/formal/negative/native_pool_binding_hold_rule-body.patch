@@ -1,6 +1,6 @@
 --- a/src/error/adapter_error.rs
 +++ b/src/error/adapter_error.rs
-@@ -115,3 +115,3 @@
+@@ -153,3 +153,3 @@
              self,
 -            Self::NativePoolConfigurationDrift | Self::NativePoolDefinitionAbsent { .. }
 +            Self::NativePoolConfigurationDrift

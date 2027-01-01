@@ -91,6 +91,44 @@ pub enum AdapterError {
     RuntimeTargetStartupExited(#[cfg_attr(not(verus_keep_ghost), from)] RuntimeTargetStartupExit),
 }
 
+/// The original category of an error that can carry contextual diagnostic text.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContextCategory {
+    PromptNotWritten,
+    InputAuthorityUnavailable,
+    Unavailable,
+    Rejected,
+    OperationIdentityConflict,
+    RuntimeLedgerHold,
+    AtCapacity,
+    Unsupported,
+}
+
+/// Typed errors bypass formatting. Text-bearing errors retain their original detail.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ContextApplication {
+    Unchanged(AdapterError),
+    Format(ContextCategory, String),
+}
+
+impl ContextCategory {
+    // Rule — Rebuild the original text category with exactly the supplied diagnostic.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures adapter_context_message_rule(self, &message, &result)))]
+    pub fn with_message(self, message: String) -> AdapterError {
+        match self {
+            Self::PromptNotWritten => AdapterError::PromptNotWritten(message),
+            Self::InputAuthorityUnavailable => AdapterError::InputAuthorityUnavailable(message),
+            Self::Unavailable => AdapterError::Unavailable(message),
+            Self::Rejected => AdapterError::Rejected(message),
+            Self::OperationIdentityConflict => AdapterError::OperationIdentityConflict(message),
+            Self::RuntimeLedgerHold => AdapterError::RuntimeLedgerHold(message),
+            Self::AtCapacity => AdapterError::AtCapacity(message),
+            Self::Unsupported => AdapterError::Unsupported(message),
+        }
+    }
+}
+
 impl AdapterError {
     /// These Create refusals have a closed dispatch right and cannot progress by retrying it.
     pub const CREATE_DISPATCH_EXHAUSTED: &str =
@@ -137,43 +175,31 @@ impl AdapterError {
     }
 
     #[doc(hidden)]
-    // formal: open — Preserve each non-text category and retain the original text on diagnostic refusal. | adapter_error_context_rule
+    // formal: core — Format exactly the eligible errors and preserve their original detail on refusal. | Tokio task-local formatting | Reapply the selected typed category to the accepted text or the original message. | error::adapter_error::AdapterError::context_application
     pub fn context_formatted(self, detail: fmt::Arguments<'_>) -> Self {
-        let context = |category: fn(String) -> Self, message: String, detail| {
-            category(diagnostic::format_detail(format_args!("{detail}: {message}")).unwrap_or(message))
-        };
+        match self.context_application() {
+            ContextApplication::Unchanged(error) => error,
+            ContextApplication::Format(category, message) => {
+                let contextualized = diagnostic::format_detail(format_args!("{detail}: {message}"))
+                    .unwrap_or(message);
+                category.with_message(contextualized)
+            }
+        }
+    }
+
+    // Rule — Format only the original text categories and carry every other error intact.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures adapter_error_context_rule(&self, &result)))]
+    pub fn context_application(self) -> ContextApplication {
         match self {
-            Self::PromptNotWritten(message) => context(Self::PromptNotWritten, message, detail),
-            Self::InputAuthorityUnavailable(message) => {
-                context(Self::InputAuthorityUnavailable, message, detail)
-            }
-            Self::Unavailable(message) => context(Self::Unavailable, message, detail),
-            desktop @ (Self::DesktopStarting | Self::DesktopFailed) => desktop,
-            held @ Self::RuntimeStartupHold(_) => held,
-            guarded @ Self::NativeClaimNotReady(_) => guarded,
-            Self::Rejected(message) => context(Self::Rejected, message, detail),
-            discarded @ Self::InitializeWorkspaceDiscarded(_) => discarded,
-            Self::AdmittedSandboxSpecDrift => Self::AdmittedSandboxSpecDrift,
-            Self::NativePoolConfigurationDrift => Self::NativePoolConfigurationDrift,
-            Self::NativePoolBindingUidMismatch => Self::NativePoolBindingUidMismatch,
-            Self::NativePoolTargetWatermarkDrift => Self::NativePoolTargetWatermarkDrift,
-            Self::NativePoolTargetSuperseded => Self::NativePoolTargetSuperseded,
-            Self::NativePoolDrainUnrecordedClaim => Self::NativePoolDrainUnrecordedClaim,
-            Self::NativePoolDrainAttachedMember => Self::NativePoolDrainAttachedMember,
-            absent @ Self::NativePoolDefinitionAbsent { .. } => absent,
-            Self::AccessRevoked => Self::AccessRevoked,
-            stale @ Self::StaleFence { .. } => stale,
-            refusal @ Self::SkillUpgradeRefused(_) => refusal,
-            Self::OperationIdentityConflict(message) => {
-                context(Self::OperationIdentityConflict, message, detail)
-            }
-            Self::RuntimeLedgerHold(message) => context(Self::RuntimeLedgerHold, message, detail),
-            capacity @ Self::RuntimeCapacity(_) => capacity,
-            Self::TransactionCleanupCapacityExhausted => Self::TransactionCleanupCapacityExhausted,
-            Self::AtCapacity(message) => context(Self::AtCapacity, message, detail),
-            Self::Unsupported(message) => context(Self::Unsupported, message, detail),
-            mismatch @ Self::RuntimeContractMismatch(_) => mismatch,
-            exited @ Self::RuntimeTargetStartupExited(_) => exited,
+            Self::PromptNotWritten(message) => ContextApplication::Format(ContextCategory::PromptNotWritten, message),
+            Self::InputAuthorityUnavailable(message) => ContextApplication::Format(ContextCategory::InputAuthorityUnavailable, message),
+            Self::Unavailable(message) => ContextApplication::Format(ContextCategory::Unavailable, message),
+            Self::Rejected(message) => ContextApplication::Format(ContextCategory::Rejected, message),
+            Self::OperationIdentityConflict(message) => ContextApplication::Format(ContextCategory::OperationIdentityConflict, message),
+            Self::RuntimeLedgerHold(message) => ContextApplication::Format(ContextCategory::RuntimeLedgerHold, message),
+            Self::AtCapacity(message) => ContextApplication::Format(ContextCategory::AtCapacity, message),
+            Self::Unsupported(message) => ContextApplication::Format(ContextCategory::Unsupported, message),
+            original => ContextApplication::Unchanged(original),
         }
     }
 
@@ -199,8 +225,16 @@ impl AdapterError {
 }
 
 impl From<WireValueError> for AdapterError {
-    // formal: open — Preserve the exact rejection or unavailability category and detail. | wire_value_error_conversion_rule
+    // formal: core — Carry the original Wire error through the exact category and text conversion. | error::adapter_error::AdapterError::from_wire_value
     fn from(error: WireValueError) -> Self {
+        Self::from_wire_value(error)
+    }
+}
+
+impl AdapterError {
+    // Rule — Preserve the exact Wire error category and the entire original diagnostic.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures wire_value_error_conversion_rule(&error, &result)))]
+    pub fn from_wire_value(error: WireValueError) -> Self {
         match error {
             WireValueError::Rejected(detail) => Self::Rejected(detail),
             WireValueError::Unavailable(detail) => Self::Unavailable(detail),
