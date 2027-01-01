@@ -39,7 +39,8 @@ use crate::{
     CoreStore,
 };
 
-mod page;
+#[doc(hidden)]
+pub mod page;
 #[doc(hidden)]
 pub mod rules;
 

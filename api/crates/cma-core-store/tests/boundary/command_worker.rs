@@ -1,6 +1,6 @@
 use cma_core_store::agent_commands::{
     command_worker::{
-        read_scanned,
+        page::read_scanned,
         rules::{
             next_worker_step, observed_lifetime, readback_source, scan_is_full, scanned_row,
             worker_session, ChangeKind, NextWorkerStep, ReadbackSource, RowRead, ScannedRow,
