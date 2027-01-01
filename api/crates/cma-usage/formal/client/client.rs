@@ -1030,3 +1030,4 @@ mod admission_session_client;
 mod fresh_admission_client;
 mod home_room_client;
 mod launch_home_client;
+mod global_admission_client;

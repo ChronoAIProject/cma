@@ -7127,3 +7127,39 @@ items = [
     "launch_home_rules::PendingHomeError::InvalidType", "launch_home_rules::PendingHomeError::Negative",
     "launch_home_rules::pending_home_field", "launch_home_rules::launch_home_can_decrement",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Enforce authoritative Sandbox retained-home capacity on the admission transaction."
+items = [
+    "global_admission_rules", "global_admission_rules::HomeAdmissionOrigin",
+    "global_admission_rules::HomeAdmissionOrigin::Trigger", "global_admission_rules::HomeAdmissionOrigin::Lifecycle",
+    "global_admission_rules::HomeAdmissionOrigin::Manual", "global_admission_rules::GlobalReservationKind",
+    "global_admission_rules::GlobalReservationKind::Legacy", "global_admission_rules::GlobalReservationKind::Reserved",
+    "global_admission_rules::GlobalReservationKind::Reused", "global_admission_rules::GlobalAdmissionPolicy",
+    "global_admission_rules::GlobalAdmissionPolicy::Operator", "global_admission_rules::GlobalAdmissionPolicy::Operator::0",
+    "global_admission_rules::GlobalAdmissionPolicy::Deployment", "global_admission_rules::GlobalAdmissionPolicy::Refuse",
+    "global_admission_rules::GlobalActivation", "global_admission_rules::GlobalActivation::Legacy",
+    "global_admission_rules::GlobalActivation::Enforce", "global_admission_rules::GlobalActivation::Refuse",
+    "global_admission_rules::GlobalActivation::Driver", "global_admission_rules::GlobalActivation::Driver::0",
+    "global_admission_rules::GlobalFenceOrder", "global_admission_rules::GlobalFenceOrder::AfterCount",
+    "global_admission_rules::GlobalFenceOrder::CompleteBeforeCount",
+    "global_admission_rules::GlobalFenceOrder::CompleteAfterCount", "global_admission_rules::GlobalAdmissionPath",
+    "global_admission_rules::GlobalAdmissionPath::Skip", "global_admission_rules::GlobalAdmissionPath::CompleteWithoutCount",
+    "global_admission_rules::GlobalAdmissionPath::Count", "global_admission_rules::GlobalAdmissionPath::Count::limit",
+    "global_admission_rules::GlobalAdmissionPath::Count::reserve", "global_admission_rules::GlobalAdmissionPath::Count::fence",
+    "global_admission_rules::global_activation_read", "global_admission_rules::global_activation",
+    "global_admission_rules::global_legacy_limit", "global_admission_rules::global_admission_policy",
+    "global_admission_rules::global_admission_path", "global_admission_rules::global_public_cohort_read",
+    "global_admission_rules::global_pending_read", "global_home", "global_home::GlobalHomeError",
+    "global_home::GlobalHomeError::Capacity", "global_home::GlobalHomeError::Driver", "global_home::GlobalHomeError::Driver::0",
+    "global_home::GlobalHomeError::Retry", "global_home::GlobalHomeError::Retry::0",
+    "global_home::GlobalHomeError::Receipt", "global_home::GlobalHomeError::Receipt::0", "global_home::GlobalHomeReceipts",
+    "global_home::GlobalHomeReceipts::Error", "global_home::GlobalHomeReceipts::Reservation",
+    "global_home::GlobalHomeReceipts::read", "global_home::GlobalHomeReceipts::complete", "global_home::GlobalHomeReceipts::pending",
+    "global_home::GlobalHomeAdmission", "global_home::GlobalHomeAdmission::owner", "global_home::GlobalHomeAdmission::cause",
+    "global_home::GlobalHomeAdmission::origin", "global_home::GlobalHomeAdmission::bound", "global_home::GlobalHomeAdmission::ceilings",
+    "global_home::GlobalHomeStore", "global_home::GlobalHomeStore::admissions", "global_home::GlobalHomeStore::sandboxes",
+    "global_home::GlobalHomeStore::room", "global_home::GlobalHomeStore::receipts", "global_home::GlobalHomeStore::deployment_limit",
+    "global_home::GlobalHomeStore::schema_version", "global_home::GlobalHomeStore::admit",
+]

@@ -434,3 +434,7 @@ pub mod home_room;
 pub mod launch_home_rules;
 #[cfg(feature = "reporting")]
 pub mod launch_home;
+
+pub mod global_admission_rules;
+#[cfg(feature = "reporting")]
+pub mod global_home;

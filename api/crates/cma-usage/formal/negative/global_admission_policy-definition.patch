@@ -1,0 +1,5 @@
+--- a/src/global_admission_rules_spec.rs
++++ b/src/global_admission_rules_spec.rs
+@@ -29,1 +29,1 @@
+-        GlobalAdmissionPolicy::Deployment => !mandatory && (!uses_operator || settings is Err),
++        GlobalAdmissionPolicy::Deployment => !uses_operator || settings is Err,

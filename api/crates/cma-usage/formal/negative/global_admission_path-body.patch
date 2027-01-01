@@ -1,0 +1,5 @@
+--- a/src/global_admission_rules.rs
++++ b/src/global_admission_rules.rs
+@@ -122,1 +122,1 @@
+-        GlobalReservationKind::Reserved => GlobalFenceOrder::CompleteBeforeCount,
++        GlobalReservationKind::Reserved => GlobalFenceOrder::AfterCount,

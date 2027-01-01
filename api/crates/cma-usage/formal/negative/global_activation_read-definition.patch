@@ -1,0 +1,5 @@
+--- a/src/global_admission_rules_spec.rs
++++ b/src/global_admission_rules_spec.rs
+@@ -6,1 +6,1 @@
+-    read == (origin is Trigger || !(capacity is Unlimited))
++    read ==> (origin is Trigger || !(capacity is Unlimited))

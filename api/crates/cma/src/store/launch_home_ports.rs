@@ -17,6 +17,7 @@ use super::schema::DOCUMENT_SCHEMA_VERSION;
 mod room;
 pub(in crate::store) use cma_usage::launch_home::{fence_key, receipt_key};
 pub(in crate::store) use room::precheck_fresh_home;
+pub(in crate::store) use room::ApplicationHomeRoom;
 pub(super) use room::check as check_room;
 
 pub(in crate::store) enum Error {
