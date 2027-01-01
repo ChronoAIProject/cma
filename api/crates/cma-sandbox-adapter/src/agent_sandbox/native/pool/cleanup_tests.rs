@@ -241,7 +241,7 @@ async fn late_orphan_claim_persists_cleanup_authority_and_retained_pvc_still_wai
 async fn journaled_claim_replays_lost_delete_and_waits_for_original_member_pods() {
     use std::sync::atomic::Ordering::SeqCst;
 
-    use crate::agent_sandbox::{
+    use crate::agent_sandbox::native::{
         allocation_dispatch, allocation_rollback::tests::Journal, AgentSandboxClient,
     };
     use crate::create_allocation::{

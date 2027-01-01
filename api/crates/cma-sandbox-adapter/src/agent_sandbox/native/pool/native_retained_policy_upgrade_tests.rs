@@ -3,7 +3,7 @@ use super::*;
 use crate::agent_sandbox::native::pool::runtime_upgrade::{
     replace_image, RuntimeUpgradeProof, UPGRADE_ANNOTATION,
 };
-use crate::agent_sandbox::{RetainedStartupPolicyPredecessor, RetainedStartupPolicyUpgrade};
+use cma_sandbox_contract::runtime_startup_policy::{RetainedStartupPolicyPredecessor, RetainedStartupPolicyUpgrade};
 use crate::{hosted, provider_request_digest};
 
 const PODS: &str = "/api/v1/namespaces/cma-test/pods";
@@ -47,7 +47,7 @@ async fn historical_fixture() -> Resume {
     pool.spec
         .image
         .labels
-        .insert(cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_LABEL.into(), "3".into());
+        .insert(cma_runtime_wire::capabilities::RUNTIME_CONTRACT_LABEL.into(), "3".into());
     let config = &fixture.fixture.client.config;
     let template = model::template(config, &pool.spec).unwrap();
     pool.config_sha256 = model::recorded_digest(config, &pool.spec).unwrap();

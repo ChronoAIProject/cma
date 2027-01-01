@@ -1,10 +1,11 @@
 use super::*;
+use cma_sandbox_contract::runtime::SandboxCapacity;
 use crate::{
     agent_sandbox::native::AgentSandboxClient,
     codex::{CodexAdapter, CodexSandboxSpec},
     hosted::{AgentSandboxBackend, HostedControlTransport, HostedDeployment},
     wire::{RequestFrame, ResponseFrame},
-    RuntimeHandle, RuntimeImage, RuntimeProvisionRequest, SandboxAdapter, SandboxCapacity,
+    RuntimeHandle, RuntimeImage, RuntimeProvisionRequest, SandboxAdapter,
     SandboxSpec,
 };
 use std::sync::Arc;
@@ -18,8 +19,8 @@ impl HostedControlTransport for NoRuntimeTransport {
     async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: &crate::hosted::HostedMutation,
-    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        _: &crate::hosted_control_values::HostedMutation,
+    ) -> crate::Result<crate::hosted_control_values::HostedMutationReceipt> {
         panic!("pool selection cannot open an Agent")
     }
     async fn retire(&self, _: &RuntimeHandle) -> Result<()> {
@@ -124,7 +125,7 @@ async fn registering_a_native_image_requires_its_own_pinned_contract_and_bootstr
         match change {
             "unpinned" => image.uri = "registry.example/desktop:latest".into(),
             "contract" => {
-                image.labels.remove(cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_LABEL);
+                image.labels.remove(cma_runtime_wire::capabilities::RUNTIME_CONTRACT_LABEL);
             }
             _ => {
                 image

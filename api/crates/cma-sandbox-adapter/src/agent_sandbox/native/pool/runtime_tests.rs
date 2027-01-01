@@ -4,8 +4,9 @@ use super::{
 };
 use crate::{
     agent_sandbox::native::AgentSandboxClient, hosted::HostedDeployment, provider_model::ProviderSandboxRequest,
-    HomeVolumeAttachment, SandboxCapacity, SandboxSpec,
+    HomeVolumeAttachment, SandboxSpec,
 };
+use cma_sandbox_contract::runtime::SandboxCapacity;
 use serde_json::json;
 
 pub(super) fn client(fixture: &Fixture, changed: bool) -> AgentSandboxClient {

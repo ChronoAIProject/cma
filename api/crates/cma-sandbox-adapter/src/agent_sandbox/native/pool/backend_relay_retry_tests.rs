@@ -1,7 +1,8 @@
 use super::*;
 use crate::{
-    agent_sandbox::{pool::fixture_exec::RelayOutcome, with_initial_relay_readiness_retry},
-    hosted::{NativeRuntimeTransport, ProviderHostedControlTransport},
+    agent_sandbox::native::{pool::fixture_exec::RelayOutcome, with_initial_relay_readiness_retry},
+    hosted::ProviderHostedControlTransport,
+    hosted_conversation_transport::NativeRuntimeTransport,
 };
 
 struct RelayFixture {

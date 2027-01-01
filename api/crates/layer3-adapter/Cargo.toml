@@ -9,7 +9,10 @@ publish = false
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 
 [features]
-qualification-hooks = ["cma-sandbox-contract/qualification-hooks"]
+qualification-hooks = [
+    "cma-sandbox-adapter/qualification-hooks",
+    "cma-sandbox-contract/qualification-hooks",
+]
 # Deterministic provider proofs for fixture backends in dependent crates.
 test-support = ["cma-sandbox-adapter/test-support"]
 
@@ -2388,15 +2391,7 @@ items = [
     "terminal_observation::enable",
     "warm_pool_qualification",
     "warm_pool_qualification::ClaimCreatedHook",
-    "warm_pool_qualification::ClaimCreatedHook::claim_created",
     "warm_pool_qualification::CreatedClaim",
-    "warm_pool_qualification::CreatedClaim::claim_key",
-    "warm_pool_qualification::CreatedClaim::claim_name",
-    "warm_pool_qualification::CreatedClaim::claim_uid",
-    "warm_pool_qualification::CreatedClaim::op_fence",
-    "warm_pool_qualification::CreatedClaim::op_id",
-    "warm_pool_qualification::CreatedClaim::pool_id",
-    "warm_pool_qualification::CreatedClaim::sandbox_id",
     "warm_pool_qualification::install_claim_created_hook",
     "workspace_prepare_observation",
     "workspace_prepare_observation::Code",

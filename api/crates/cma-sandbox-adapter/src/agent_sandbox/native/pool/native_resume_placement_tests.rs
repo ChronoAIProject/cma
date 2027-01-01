@@ -1,6 +1,6 @@
 use super::*;
 use crate::agent_sandbox::native::pool::runtime_tests::request;
-use crate::agent_sandbox::{pods, resume_placement, AgentSandboxClient, OWNER_LABEL};
+use crate::{agent_sandbox::native::AgentSandboxClient, pods, resume_placement, OWNER_LABEL};
 use serde_json::Value;
 
 const PAUSE: &str = "cma/native-resume-pause-node";

@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_sandbox::{pool::read_fixture::Effects, AgentSandboxClient};
+use crate::agent_sandbox::native::{pool::read_fixture::Effects, AgentSandboxClient};
 use std::{collections::BTreeMap, time::Duration};
 
 #[path = "backend_adoption_boundary_tests.rs"]

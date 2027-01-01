@@ -71,6 +71,8 @@ mod runtime_startup;
 pub mod runtime_startup_policy;
 pub mod sandbox_metrics;
 pub mod tool_diff;
+#[cfg(feature = "qualification-hooks")]
+pub mod warm_pool_qualification;
 pub mod workspace_prepare_observation;
 pub mod workspace_removal;
 

@@ -6,7 +6,7 @@ fn active_pool_validation_obeys_every_declared_runtime_version() {
         RUNTIME_BOOTSTRAP_VERSION_LABEL, RUNTIME_CONTRACT_VERSION, RUNTIME_HOME_LAYOUT_VERSION,
     };
     let expected = [
-        (cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION),
+        (cma_runtime_wire::capabilities::RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION),
         (
             cma_runtime_wire::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL,
             RUNTIME_BOOTSTRAP_VERSION_LABEL,

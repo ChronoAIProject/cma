@@ -17,8 +17,8 @@ impl HostedControlTransport for Transport {
     async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: &crate::hosted::HostedMutation,
-    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        _: &crate::hosted_control_values::HostedMutation,
+    ) -> crate::Result<crate::hosted_control_values::HostedMutationReceipt> {
         panic!("no Agent admission during provisioning");
     }
     async fn retire(&self, _: &RuntimeHandle) -> Result<()> {

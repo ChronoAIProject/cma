@@ -24,8 +24,8 @@ impl HostedControlTransport for ObservedTransport {
     async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: &crate::hosted::HostedMutation,
-    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        _: &crate::hosted_control_values::HostedMutation,
+    ) -> crate::Result<crate::hosted_control_values::HostedMutationReceipt> {
         panic!("inspection must not open an Agent")
     }
     async fn retire(&self, _: &RuntimeHandle) -> Result<()> {

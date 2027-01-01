@@ -1,5 +1,5 @@
 use super::*;
-use crate::{RuntimeTransitionAction, RuntimeTransitionPermit};
+use cma_sandbox_contract::runtime::RuntimeTransitionAction;
 
 pub(super) fn retained(
     generation: u64,
