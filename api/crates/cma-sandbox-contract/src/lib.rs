@@ -30,6 +30,7 @@ pub mod hosted {
     pub mod checkpoint_store;
 }
 pub mod inventory_cursor;
+pub mod ingress_budget;
 pub mod native_authority;
 pub mod owner_protocol;
 pub mod provider_finality;

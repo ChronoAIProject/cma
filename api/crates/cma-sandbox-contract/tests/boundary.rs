@@ -37,3 +37,5 @@ mod workspace_removal;
 
 #[path = "boundary/runtime_retirement.rs"]
 mod runtime_retirement;
+#[path = "boundary/ingress_custody.rs"]
+mod ingress_custody;

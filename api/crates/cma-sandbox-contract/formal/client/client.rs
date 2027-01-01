@@ -15,6 +15,7 @@ mod file_read_diagnostics_client;
 mod tool_diff_client;
 mod workspace_prepare_observation_client;
 mod create_allocation_client;
+mod custody_client;
 mod native_authority_client;
 mod provider_finality_client;
 mod provider_receipts_client;

@@ -938,3 +938,16 @@ items = [
     "resource_execution_control::RuntimeExecutionControl::stop_receipt",
     "resource_execution_control::UnsupportedExecutionControl",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Transfer the exact strong owner and preserve allocation identity for counted ingress custody."
+items = [
+    "ingress_budget",
+    "ingress_budget::custody",
+    "ingress_budget::custody::SharedCustody",
+    "ingress_budget::custody::SharedCustody::new",
+    "ingress_budget::custody::SharedCustody::ptr_eq",
+    "ingress_budget::custody::release_slot",
+    "ingress_budget::custody::same_custody_address",
+]
