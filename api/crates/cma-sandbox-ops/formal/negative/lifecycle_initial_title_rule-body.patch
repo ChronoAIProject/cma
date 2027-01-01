@@ -1,0 +1,8 @@
+--- a/src/lifecycle_validation_rules.rs
++++ b/src/lifecycle_validation_rules.rs
+@@ -149,3 +149,4 @@
+         Some(LifecycleTitleMode::Automatic) => None,
+-        Some(LifecycleTitleMode::Named) | None => Some(name),
++        Some(LifecycleTitleMode::Named) => None,
++        None => Some(name),
+     }

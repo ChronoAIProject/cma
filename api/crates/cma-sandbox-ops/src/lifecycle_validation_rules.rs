@@ -134,3 +134,40 @@ pub fn recorded_lifecycle_agent(
     };
     sandbox == expected_sandbox && workspace == expected_workspace && operation == expected_operation
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LifecycleTitleMode {
+    Automatic,
+    Named,
+}
+
+// Rule — Only Automatic suppresses an initial title. The other modes keep the original name.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_initial_title_rule(mode, name, result)))]
+pub fn lifecycle_initial_title(mode: Option<LifecycleTitleMode>, name: &str) -> Option<&str> {
+    match mode {
+        Some(LifecycleTitleMode::Automatic) => None,
+        Some(LifecycleTitleMode::Named) | None => Some(name),
+    }
+}
+
+// Rule — A retained Workspace or Sandbox requires a valid identifier and the inherited image.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_retained_context_rule(workspace, sandbox, image, result)))]
+pub fn lifecycle_retained_context(
+    workspace: Option<&[u8]>,
+    sandbox: Option<&[u8]>,
+    image: bool,
+) -> bool {
+    if image {
+        return workspace.is_none() && sandbox.is_none();
+    }
+    let workspace_allowed = match workspace {
+        Some(id) => lifecycle_identifier(id, 256),
+        None => true,
+    };
+    workspace_allowed
+        && match sandbox {
+            Some(id) => lifecycle_identifier(id, 256),
+            None => true,
+        }
+}

@@ -1,0 +1,7 @@
+--- a/src/lifecycle_validation_rules.rs
++++ b/src/lifecycle_validation_rules.rs
+@@ -161,3 +161,3 @@
+     if image {
+-        return workspace.is_none() && sandbox.is_none();
++        return workspace.is_none() || sandbox.is_none();
+     }

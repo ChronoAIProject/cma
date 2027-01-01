@@ -1,0 +1,7 @@
+--- a/src/lifecycle_validation_rules_spec.rs
++++ b/src/lifecycle_validation_rules_spec.rs
+@@ -54,3 +54,3 @@
+     &&& (result.is_none() <==> automatic)
+-    &&& (!automatic ==> result.unwrap()@ == name@)
++    &&& ((!automatic && mode.is_none()) ==> result.unwrap()@ == name@)
+ }

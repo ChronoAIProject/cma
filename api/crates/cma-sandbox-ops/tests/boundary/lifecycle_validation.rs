@@ -91,3 +91,44 @@ fn recorded_lifecycle_agent_rule() {
     assert!(!recorded_lifecycle_agent("other", "w", Some("op"), "s", "w", "op"));
     assert!(!recorded_lifecycle_agent("s", "w", None, "s", "w", "op"));
 }
+
+#[test]
+fn initial_title_retains_the_exact_name_except_in_automatic_mode() {
+    use cma_sandbox_ops::lifecycle_validation_rules::{
+        lifecycle_initial_title, LifecycleTitleMode,
+    };
+
+    let name = "Agent À";
+    assert_eq!(lifecycle_initial_title(None, name), Some(name));
+    assert_eq!(
+        lifecycle_initial_title(Some(LifecycleTitleMode::Named), name),
+        Some(name)
+    );
+    assert_eq!(
+        lifecycle_initial_title(Some(LifecycleTitleMode::Automatic), name),
+        None
+    );
+}
+
+#[test]
+fn retained_context_rejects_an_explicit_image_or_a_malformed_id() {
+    use cma_sandbox_ops::lifecycle_validation_rules::lifecycle_retained_context;
+
+    let max = [b'a'; 256];
+    let oversized = [b'a'; 257];
+    assert!(lifecycle_retained_context(
+        Some(b"work-9"),
+        Some(&max),
+        false
+    ));
+    assert!(!lifecycle_retained_context(Some(b"work-9"), None, true));
+    assert!(!lifecycle_retained_context(None, Some(b"sand_8"), true));
+    assert!(!lifecycle_retained_context(
+        Some(b"work-9"),
+        Some(b"."),
+        false
+    ));
+    assert!(!lifecycle_retained_context(Some(b""), None, false));
+    assert!(!lifecycle_retained_context(None, Some(&oversized), false));
+    assert!(lifecycle_retained_context(None, None, true));
+}

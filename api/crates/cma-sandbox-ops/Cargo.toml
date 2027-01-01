@@ -5126,6 +5126,11 @@ items = [
     "lifecycle_validation_rules::lifecycle_service_limit",
     "lifecycle_validation_rules::lifecycle_service_append",
     "lifecycle_validation_rules::recorded_lifecycle_agent",
+    "lifecycle_validation_rules::LifecycleTitleMode",
+    "lifecycle_validation_rules::LifecycleTitleMode::Automatic",
+    "lifecycle_validation_rules::LifecycleTitleMode::Named",
+    "lifecycle_validation_rules::lifecycle_initial_title",
+    "lifecycle_validation_rules::lifecycle_retained_context",
 ]
 
 [[package.metadata.cma.does]]

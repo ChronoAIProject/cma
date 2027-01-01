@@ -1,0 +1,12 @@
+--- a/src/lifecycle_validation_rules_spec.rs
++++ b/src/lifecycle_validation_rules_spec.rs
+@@ -60,3 +60,3 @@
+ ) -> bool {
+-    result <==> (
++    (image && workspace.is_some()) || (result <==> (
+         (workspace.is_none() && sandbox.is_none() || !image)
+@@ -64,3 +64,3 @@
+         && (sandbox.is_some() ==> lifecycle_identifier_rule(sandbox.unwrap(), 256, true))
+-    )
++    ))
+ }

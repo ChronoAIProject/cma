@@ -4,9 +4,10 @@ use cma_sandbox_ops::lifecycle_setup_rules::{
     admitted_first_message_purpose, MessagePurpose, SetupBehavior,
 };
 use cma_sandbox_ops::lifecycle_validation_rules::{
-    lifecycle_context, lifecycle_identifier, lifecycle_message, lifecycle_name,
-    lifecycle_repository_ref, lifecycle_repository_url, lifecycle_service_append,
-    lifecycle_service_limit, ContextDecision, RepositoryUrlFacts,
+    lifecycle_context, lifecycle_identifier, lifecycle_initial_title, lifecycle_message,
+    lifecycle_name, lifecycle_repository_ref, lifecycle_repository_url, lifecycle_retained_context,
+    lifecycle_service_append, lifecycle_service_limit, ContextDecision, LifecycleTitleMode,
+    RepositoryUrlFacts,
 };
 use layer1_public::rest::{
     AgentLifecycleCreateRequest, AgentLifecyclePermissions, AgentLifecycleProfile,
@@ -73,13 +74,15 @@ pub(super) fn first_message_purpose(request: &AgentLifecycleCreateRequest) -> Fi
     }
 }
 
+// formal: core — Map each Layer 1 title tag and keep the title selected by Ops. | cma_sandbox_ops::lifecycle_validation_rules::lifecycle_initial_title
 pub(super) fn initial_title(request: &AgentLifecycleCreateRequest) -> Option<String> {
-    match request.title_mode {
-        Some(layer1_public::rest::AgentLifecycleTitleMode::Automatic) => None,
-        Some(layer1_public::rest::AgentLifecycleTitleMode::Named) | None => {
-            Some(request.name.clone())
-        }
-    }
+    use layer1_public::rest::AgentLifecycleTitleMode;
+
+    let mode = request.title_mode.as_ref().map(|mode| match mode {
+        AgentLifecycleTitleMode::Automatic => LifecycleTitleMode::Automatic,
+        AgentLifecycleTitleMode::Named => LifecycleTitleMode::Named,
+    });
+    lifecycle_initial_title(mode, &request.name).map(str::to_owned)
 }
 
 pub(super) fn validate_request(
@@ -122,15 +125,14 @@ pub(super) fn validate_request(
         )),
         ContextDecision::Allowed => (),
     }
-    for context in [&request.workspace_id, &request.sandbox_id]
-        .into_iter()
-        .flatten()
-    {
-        if !lifecycle_identifier(context.as_bytes(), 256) || request.image.is_some() {
-            return Err(AgentLifecycleProvisioningError::Invalid(
-                "an existing Sandbox or Workspace requires a valid id and inherits its runtime image".into(),
-            ));
-        }
+    if !lifecycle_retained_context(
+        request.workspace_id.as_ref().map(|id| id.as_bytes()),
+        request.sandbox_id.as_ref().map(|id| id.as_bytes()),
+        request.image.is_some(),
+    ) {
+        return Err(AgentLifecycleProvisioningError::Invalid(
+            "an existing Sandbox or Workspace requires a valid id and inherits its runtime image".into(),
+        ));
     }
     if let Some(image) = &request.image {
         if image.id.trim().is_empty() || image.id.len() > 256 {

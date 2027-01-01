@@ -46,4 +46,22 @@ pub open spec fn recorded_lifecycle_agent_rule(
         && sandbox@ == expected_sandbox@
         && workspace@ == expected_workspace@)
 }
+
+pub open spec fn lifecycle_initial_title_rule(
+    mode: Option<LifecycleTitleMode>, name: &str, result: Option<&str>,
+) -> bool {
+    let automatic = mode == Some(LifecycleTitleMode::Automatic);
+    &&& (result.is_none() <==> automatic)
+    &&& (!automatic ==> result.unwrap()@ == name@)
+}
+
+pub open spec fn lifecycle_retained_context_rule(
+    workspace: Option<&[u8]>, sandbox: Option<&[u8]>, image: bool, result: bool,
+) -> bool {
+    result <==> (
+        (workspace.is_none() && sandbox.is_none() || !image)
+        && (workspace.is_some() ==> lifecycle_identifier_rule(workspace.unwrap(), 256, true))
+        && (sandbox.is_some() ==> lifecycle_identifier_rule(sandbox.unwrap(), 256, true))
+    )
+}
 }
