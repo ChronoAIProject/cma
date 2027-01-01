@@ -1,11 +1,7 @@
 --- a/src/decisions_spec.rs
 +++ b/src/decisions_spec.rs
-@@ -5,7 +5,7 @@
- }
-
+@@ -131,3 +131,3 @@
  pub open spec fn page_size_rule(entries: usize, allowed: bool) -> bool {
 -    allowed == (entries <= 20)
 +    !allowed || entries <= 20
  }
-
- pub open spec fn token_rule(bytes: usize, has_control: bool, replayed: bool, allowed: bool) -> bool {
