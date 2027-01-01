@@ -2,6 +2,7 @@ mod agent_creation_title_client;
 mod agent_preference_record_client;
 mod connection_scope_client;
 mod owner_pause_client;
+mod credit_drain_client;
 mod home_recovery_client;
 mod sandbox_operation_client;
 mod profile_roster_client;

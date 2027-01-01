@@ -1,5 +1,6 @@
 //! Drain the current Sandbox incarnation before the guarded credit Pause.
 
+use cma_core_store::credit_standing::owner_pause::drain::credit_drain_completion;
 use cma_core_store::credit_standing::owner_pause::{
     credit_active_turns, credit_drain_step, credit_pause_episode_matches,
     credit_pause_target_matches, CreditDrainState, CreditDrainStep, CreditPauseCoordinates,
@@ -99,7 +100,7 @@ trait CreditPausePort: Sync {
     ) -> Result<CreditPauseProgress, SandboxStoreError>;
 }
 
-// formal: blocked — Drive targeted Interrupts in roster order and refresh before the Pause write. | Async credit standing and control port | Pass the observed progress to credit_drain_step, keep the exact receipts, and use credit_pause_episode_matches before issuing Pause. | sandbox::worker::lifecycle::credit_pause::tests::credit_drain_refreshes_after_the_exact_original_turns_settle
+// formal: blocked — Drive targeted Interrupts in roster order and refresh before the Pause write. | Async credit standing and control port | Pass the ordered observations to credit_drain_completion and use credit_pause_episode_matches before issuing Pause. | sandbox::worker::lifecycle::credit_pause::tests::credit_drain_refreshes_after_the_exact_original_turns_settle
 async fn drain_credit_turns(
     port: &impl CreditPausePort,
     target: &CreditStopTarget,
@@ -107,14 +108,13 @@ async fn drain_credit_turns(
 ) -> Result<CreditPauseProgress, SandboxStoreError> {
     use CreditPauseProgress::{PendingDrain, StandingUnconfirmed, TargetChanged};
 
-    let mut settled = Vec::new();
+    let mut replies = Vec::with_capacity(turns.len());
     let drain_authority = if turns.is_empty() {
         None
     } else {
         let Some(authority) = port.refresh().await? else {
             return Ok(StandingUnconfirmed);
         };
-        let mut state = CreditDrainState::Clear;
         for action in turns {
             let interrupt = CreditStopTarget {
                 sandbox: target.sandbox.clone(),
@@ -123,19 +123,16 @@ async fn drain_credit_turns(
                 action,
             };
             let progress = port.interrupt(&interrupt, authority).await?;
-            match credit_drain_step(state, progress) {
-                CreditDrainStep::Continue(next, receipt) => {
-                    state = next;
-                    settled.extend(receipt);
-                }
+            match credit_drain_step(CreditDrainState::Clear, progress) {
+                CreditDrainStep::Continue(_, receipt) => replies.push(receipt),
                 CreditDrainStep::TargetChanged => return Ok(TargetChanged),
                 CreditDrainStep::StandingUnconfirmed => return Ok(StandingUnconfirmed),
             }
         }
-        if state == CreditDrainState::Pending {
-            return Ok(PendingDrain);
-        }
         Some(authority)
+    };
+    let Some(settled) = credit_drain_completion(replies) else {
+        return Ok(PendingDrain);
     };
     let Some(authority) = port.refresh().await? else {
         return Ok(StandingUnconfirmed);

@@ -1,0 +1,9 @@
+--- a/src/owner_pause/drain.rs
++++ b/src/owner_pause/drain.rs
+@@ -22,5 +22,5 @@
+         decreases original.len() - index,
+     ))]
+-    while index < replies.len() {
++    while index < replies.len() && index == 0 {
+         let mut slot = None;
+         std::mem::swap(&mut slot, &mut replies[index]);

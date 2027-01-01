@@ -1125,6 +1125,8 @@ items = [
     "owner_pause::CreditInterruptProgress::TargetChanged",
     "owner_pause::credit_active_turns",
     "owner_pause::credit_drain_step",
+    "owner_pause::drain",
+    "owner_pause::drain::credit_drain_completion",
     "owner_pause::CreditPauseCoordinates",
     "owner_pause::CreditPauseCoordinates::payer",
     "owner_pause::CreditPauseCoordinates::sandbox",
