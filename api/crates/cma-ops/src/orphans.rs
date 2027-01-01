@@ -9,7 +9,7 @@ pub(super) use crate::decisions::MAX_SCAN_PAGES;
 pub(super) use crate::decisions::PAGE_SIZE;
 use crate::decisions::{
     continuation_allowed, next_admission, next_scan_page, orphan_identity_is_new,
-    page_size_allowed, record_admission, restart_inventory, scan_checkpoint, scan_history_contains,
+    page_size_allowed, record_admission, restart_inventory, scan_checkpoint, scan_empty_history, scan_history_contains,
     scan_request, scan_token_has_control, start_admission, token_length_allowed,
     InventoryErrorKind, ScanCheckpoint,
 };
@@ -63,13 +63,13 @@ pub struct OrphanScanner {
 }
 
 impl OrphanScanner {
-    // formal: no decision — Start with the supplied ports and empty scan state.
+    // formal: core — Start with the supplied ports, absent cursor, zero page count and two checked empty histories. | decisions::scan_empty_history
     pub fn new(sources: OrphanSources) -> Self {
         Self {
             sources,
             cursor: None,
-            tokens: HashSet::new(),
-            identities: HashSet::new(),
+            tokens: scan_empty_history(),
+            identities: scan_empty_history(),
             pages: 0,
         }
     }
@@ -190,11 +190,11 @@ impl OrphanScanner {
         Ok(identities)
     }
 
-    // formal: no decision — Clear the in-memory cursor, tokens, identities and page count.
+    // formal: core — Clear the in-memory cursor and page count and replace both histories with checked empty histories. | decisions::scan_empty_history
     fn reset(&mut self) {
         self.cursor = None;
-        self.tokens = HashSet::new();
-        self.identities = HashSet::new();
+        self.tokens = scan_empty_history();
+        self.identities = scan_empty_history();
         self.pages = 0;
     }
 }

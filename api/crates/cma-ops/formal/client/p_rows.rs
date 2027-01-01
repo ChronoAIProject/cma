@@ -77,6 +77,11 @@ pub fn check_scan_request(cursor: Option<&str>) {
     assert(first.cursor is None && later.cursor == Some("opaque/next") && first.limit == 20 && later.limit == 20); // checks scan_request_rule as scan-request with p_rows::check_scan_request in scanner_refuses_the_page_after_4096_without_reading_it
 }
 
+pub fn check_scan_empty_history() {
+    let history = scan_empty_history();
+    assert(hash_set_inv(&history) && history.deep_view() == Set::<Seq<char>>::empty()); // checks scan_empty_history_rule as scan-empty-history with p_rows::check_scan_empty_history in orphan_scan_restarts_with_the_same_ports_and_empty_state
+}
+
 pub fn check_scan_history(history: &HashSet<String>, value: &String)
     requires hash_set_inv(history),
 {

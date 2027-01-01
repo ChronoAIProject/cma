@@ -59,6 +59,10 @@ pub open spec fn scan_request_rule(cursor: Option<&str>, request: ScanRequest<'_
     request.cursor == cursor && request.limit == 20
 }
 
+pub open spec fn scan_empty_history_rule(history: &HashSet<String>) -> bool {
+    hash_set_inv(history) && history.deep_view() == Set::<Seq<char>>::empty()
+}
+
 pub open spec fn scan_history_contains_rule(history: Set<Seq<char>>, value: Seq<char>, found: bool) -> bool {
     found == history.contains(value)
 }

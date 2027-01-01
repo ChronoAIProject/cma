@@ -1,0 +1,9 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -385,3 +385,5 @@
+ pub fn scan_empty_history() -> HashSet<String> {
+-    HashSet::new()
++    let mut history = HashSet::new();
++    history.insert(String::new());
++    history
+ }

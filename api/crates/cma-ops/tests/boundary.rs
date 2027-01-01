@@ -263,6 +263,53 @@ async fn orphan_tokens_bind_to_history_before_catalog_writes() {
     );
 }
 
+#[tokio::test]
+async fn orphan_scan_restarts_with_the_same_ports_and_empty_state() {
+    let responses = [
+        Ok(page(&["first"], Some("resume"))),
+        Err(HomeBackupError::Conflict),
+        Ok(page(&["first"], Some("resume"))),
+        Ok(page(&["last"], None)),
+        Ok(page(&["first"], Some("resume"))),
+        Ok(page(&["last"], None)),
+    ];
+    let ports = Arc::new(ScanPorts {
+        listings: Mutex::new(responses.into()),
+        calls: Mutex::new(vec![]),
+        refuse_once: Mutex::new(None),
+    });
+    let mut scanner = OrphanScanner::new(OrphanSources {
+        inventory: ports.clone(),
+        catalog: ports.clone(),
+    });
+
+    let now = "2026-11-16T00:00:00Z";
+    assert_eq!(scanner.reconcile_page(now).await, Ok(1));
+    assert_eq!(
+        scanner.reconcile_page(now).await,
+        Err(HomeBackupError::Conflict)
+    );
+    for _ in 0..4 {
+        assert_eq!(scanner.reconcile_page(now).await, Ok(1));
+    }
+    assert_eq!(
+        *ports.calls.lock().unwrap(),
+        [
+            Call::List(None, 20),
+            Call::Admit("first".into()),
+            Call::List(Some("resume".into()), 20),
+            Call::List(None, 20),
+            Call::Admit("first".into()),
+            Call::List(Some("resume".into()), 20),
+            Call::Admit("last".into()),
+            Call::List(None, 20),
+            Call::Admit("first".into()),
+            Call::List(Some("resume".into()), 20),
+            Call::Admit("last".into()),
+        ]
+    );
+}
+
 #[path = "cases/ledger_collection_command_boundary.rs"]
 mod ledger_collection_command_boundary;
 

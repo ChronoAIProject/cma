@@ -381,6 +381,11 @@ pub fn scan_request(cursor: Option<&str>) -> ScanRequest<'_> {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(history => ensures scan_empty_history_rule(&history)))]
+pub fn scan_empty_history() -> HashSet<String> {
+    HashSet::new()
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(found =>
     requires hash_set_inv(history),
     ensures scan_history_contains_rule(history.deep_view(), value@, found),
