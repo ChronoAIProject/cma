@@ -1,9 +1,11 @@
 //! Authorize immutable public source preparation before a new allocation.
 
 use super::*;
-use cma_sandbox_ops::lifecycle_readiness_rules::{
-    lifecycle_public_allocation, lifecycle_public_initial,
+use cma_sandbox_ops::lifecycle_public_repository_rules::{
+    lifecycle_public_image_allocation, lifecycle_public_pin_matches, LifecyclePublicPin,
+    LifecyclePublicResolution,
 };
+use cma_sandbox_ops::lifecycle_readiness_rules::lifecycle_public_initial;
 use layer2_core::profiles::authoring::{RepositoryRequest, RepositoryResolution};
 
 #[cfg(test)]
@@ -118,8 +120,16 @@ impl InlineAgentLifecycle {
                     self.resolve_public_repository(&request),
                 )
                 .await;
-                if !matches!(check, Ok(Ok(resolved)) if resolved.url == pin.url && resolved.commit_sha == pin.commit)
-                {
+                let observed = match &check {
+                    Err(_) => LifecyclePublicResolution::TimedOut,
+                    Ok(Err(_)) => LifecyclePublicResolution::Unavailable,
+                    Ok(Ok(resolved)) => LifecyclePublicResolution::Resolved(LifecyclePublicPin {
+                        url: &resolved.url,
+                        commit: &resolved.commit_sha,
+                    }),
+                };
+                let expected = LifecyclePublicPin { url: &pin.url, commit: &pin.commit };
+                if !lifecycle_public_pin_matches(expected, observed) {
                     return self.wait_for_public_repository_access(caller, input).await;
                 }
             }
@@ -145,15 +155,16 @@ impl InlineAgentLifecycle {
         Ok(())
     }
 
+    // formal: blocked — Project the complete configured image roster and apply the exact allocation rule. | OnceLock and BTreeSet | cma_sandbox_ops::lifecycle_public_repository_rules::lifecycle_public_image_allocation | lifecycle_validation::public_preflight_uses_the_exact_runtime_image_roster
     fn public_repository_allocation_enabled(&self, input: &ProvisionInput) -> bool {
-        lifecycle_public_allocation(
-            self.public_repository_writer.get() == Some(&true),
-            self.managed_repository_preflight.get() == Some(&true),
-            input.runtime_image.as_ref().is_some_and(|image| {
-                self.public_repository_images
-                    .get()
-                    .is_some_and(|images| images.contains(image))
-            }),
+        let qualified = self.public_repository_images.get().map(|images| {
+            images.iter().map(String::as_str).collect::<Vec<_>>()
+        });
+        lifecycle_public_image_allocation(
+            self.public_repository_writer.get().copied(),
+            self.managed_repository_preflight.get().copied(),
+            input.runtime_image.as_deref(),
+            qualified.as_deref(),
         )
     }
 

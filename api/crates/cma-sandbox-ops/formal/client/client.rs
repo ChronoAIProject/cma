@@ -1777,3 +1777,5 @@ mod lifecycle_profile_refusal_client;
 mod lifecycle_resource_refusal_client;
 
 mod lifecycle_request_identity_client;
+
+mod lifecycle_public_repository_client;

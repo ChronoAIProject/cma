@@ -1,0 +1,12 @@
+--- a/src/lifecycle_public_repository_rules_spec.rs
++++ b/src/lifecycle_public_repository_rules_spec.rs
+@@ -6,3 +6,3 @@
+ ) -> bool {
+-    result <==> (
++    (writer == Some(true) && managed == Some(false)) || (result <==> (
+         writer == Some(true) && managed == Some(true) && image.is_some() && qualified.is_some()
+@@ -10,3 +10,3 @@
+             && (#[trigger] qualified.unwrap()@[j])@ == image.unwrap()@
+-    )
++    ))
+ }

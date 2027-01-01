@@ -1,0 +1,15 @@
+--- a/src/lifecycle_public_repository_rules_spec.rs
++++ b/src/lifecycle_public_repository_rules_spec.rs
+@@ -16,3 +16,6 @@
+ ) -> bool {
+-    result <==> match observed {
++    (match observed {
++        LifecyclePublicResolution::Resolved(actual) => actual.url@ == expected.url@ && actual.commit@ != expected.commit@,
++        _ => false,
++    }) || (result <==> match observed {
+         LifecyclePublicResolution::Resolved(actual) =>
+@@ -20,3 +23,3 @@
+         _ => false,
+-    }
++    })
+ }

@@ -703,3 +703,69 @@ fn optional_ids_keep_absence_and_reject_empty_or_invalid_input() {
     assert!(!lifecycle_connection_request_id(Some(b"")));
     assert!(!lifecycle_connection_request_id(Some(&[b'a'; 129])));
 }
+
+#[test]
+fn public_preflight_uses_the_exact_runtime_image_roster() {
+    use cma_sandbox_ops::lifecycle_public_repository_rules::lifecycle_public_image_allocation;
+
+    let images = ["prior", "admitted", "trailing"];
+    let allowed = |writer, managed, image, roster| {
+        lifecycle_public_image_allocation(writer, managed, image, roster)
+    };
+    assert!(allowed(
+        Some(true),
+        Some(true),
+        Some("admitted"),
+        Some(&images)
+    ));
+    assert!(!allowed(
+        Some(true),
+        Some(true),
+        Some("Admitted"),
+        Some(&images)
+    ));
+    assert!(!allowed(None, Some(true), Some("admitted"), Some(&images)));
+    assert!(!allowed(
+        Some(true),
+        Some(false),
+        Some("admitted"),
+        Some(&images)
+    ));
+    assert!(!allowed(Some(true), Some(true), None, Some(&images)));
+    assert!(!allowed(Some(true), Some(true), Some("admitted"), None));
+    assert!(!allowed(
+        Some(true),
+        Some(true),
+        Some("admitted"),
+        Some(&[])
+    ));
+}
+
+#[test]
+fn public_preflight_requires_both_original_pin_fields() {
+    use cma_sandbox_ops::lifecycle_public_repository_rules::{
+        lifecycle_public_pin_matches, LifecyclePublicPin, LifecyclePublicResolution::*,
+    };
+
+    let pin = LifecyclePublicPin {
+        url: "original",
+        commit: "recorded",
+    };
+    assert!(lifecycle_public_pin_matches(pin, Resolved(pin)));
+    assert!(!lifecycle_public_pin_matches(
+        pin,
+        Resolved(LifecyclePublicPin {
+            url: "other",
+            ..pin
+        })
+    ));
+    assert!(!lifecycle_public_pin_matches(
+        pin,
+        Resolved(LifecyclePublicPin {
+            commit: "other",
+            ..pin
+        })
+    ));
+    assert!(!lifecycle_public_pin_matches(pin, TimedOut));
+    assert!(!lifecycle_public_pin_matches(pin, Unavailable));
+}

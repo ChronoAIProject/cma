@@ -1,0 +1,7 @@
+--- a/src/lifecycle_public_repository_rules.rs
++++ b/src/lifecycle_public_repository_rules.rs
+@@ -22,3 +22,3 @@
+         writer == Some(true),
+-        managed == Some(true),
++        true,
+         debt_lease_text(roster, image_text),

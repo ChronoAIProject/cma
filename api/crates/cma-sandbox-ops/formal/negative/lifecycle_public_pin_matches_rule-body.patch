@@ -1,0 +1,7 @@
+--- a/src/lifecycle_public_repository_rules.rs
++++ b/src/lifecycle_public_repository_rules.rs
+@@ -50,3 +50,3 @@
+         LifecyclePublicResolution::Resolved(pin) => {
+-            pin.url == expected.url && pin.commit == expected.commit
++            pin.url == expected.url
+         }
