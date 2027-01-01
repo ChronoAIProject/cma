@@ -58,37 +58,3 @@ fn only_the_sealed_home_release_is_owned() {
     assert!(!owns(group(vec![debt(&key, revoke, FENCE)]), unused()));
     assert!(!owns(unused(), exact()));
 }
-
-#[test]
-fn a_retirement_guard_preserves_the_exact_read_answer() {
-    use super::{create_guard_answer, CreateGuard, WriterError};
-    use mongodb::{bson::doc, error::Error};
-
-    let key = "fixture-guard".to_owned();
-    let row = doc! {"debt_key": &key, "status": "guard_pending"};
-    let found = create_guard_answer(key.clone(), Ok(row.clone())).unwrap();
-    assert!(matches!(
-        found,
-        CreateGuard::Stored { debt_key, row: stored } if debt_key == key && stored == row
-    ));
-    assert!(matches!(
-        create_guard_answer(key.clone(), Err(WriterError::Missing)).unwrap(),
-        CreateGuard::Missing
-    ));
-    for refusal in [
-        WriterError::Invalid("fixture"),
-        WriterError::StaleFence,
-        WriterError::Superseded,
-        WriterError::DuplicateConflict,
-    ] {
-        assert!(matches!(
-            create_guard_answer(key.clone(), Err(refusal)).unwrap(),
-            CreateGuard::Refused
-        ));
-    }
-    let original = Error::custom("fixture read failed");
-    let Err(observed) = create_guard_answer(key, Err(WriterError::Mongo(original))) else {
-        panic!("the driver error must be returned");
-    };
-    assert_eq!(observed.get_custom::<&str>(), Some(&"fixture read failed"));
-}

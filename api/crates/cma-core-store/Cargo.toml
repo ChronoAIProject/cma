@@ -7177,6 +7177,22 @@ items = [
     "sandbox_transactions::receipt_reconciliation::receipt_reconciles",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve exact outbox storage refusals and the guarded MongoDB error."
+items = [
+    "outbox_debt_storage",
+    "outbox_debt_storage::WriterError",
+    "outbox_debt_storage::WriterError::Invalid",
+    "outbox_debt_storage::WriterError::Invalid::0",
+    "outbox_debt_storage::WriterError::StaleFence",
+    "outbox_debt_storage::WriterError::Superseded",
+    "outbox_debt_storage::WriterError::Missing",
+    "outbox_debt_storage::WriterError::DuplicateConflict",
+    "outbox_debt_storage::WriterError::Mongo",
+    "outbox_debt_storage::WriterError::Mongo::0",
+]
+
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Agent Manager composition calls this crate to read or write its core records. Account implements the shared same-session deletion fence."
@@ -10382,6 +10398,7 @@ items = [
     "sandbox_transactions::operator_retirement::OperatorRetirementRecords::has_detached_authority",
     "sandbox_transactions::operator_retirement::OperatorRetirementRecords::has_retirement_action",
     "sandbox_transactions::operator_retirement::OperatorRetirementRecords::readable_versions",
+    "sandbox_transactions::operator_retirement::create_guard_answer",
     "sandbox_transactions::operator_retirement::credential_owner",
     "sandbox_transactions::operator_retirement::require_clear_create_effects",
     "sandbox_transactions::operator_retirement_rules",

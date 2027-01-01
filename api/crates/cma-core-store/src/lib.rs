@@ -75,6 +75,7 @@ pub mod lifecycle_transaction;
 pub mod message_feedback;
 pub mod operation_claims;
 pub mod outbox_debt_state;
+pub mod outbox_debt_storage;
 pub mod owner_hierarchy;
 pub mod reconciliation_wait;
 pub mod restart_acceptance_receipt;

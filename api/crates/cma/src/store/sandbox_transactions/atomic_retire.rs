@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use cma_core_store::sandbox_transactions::operator_retirement::{
-    CreateGuard, OperatorRetirementRecords,
+    create_guard_answer, CreateGuard, OperatorRetirementRecords,
 };
 use cma_core_store::sandbox_transactions::retirement_seal::rules::{
     retirement_home_release_expected, RetirementDebtIdentity, RetirementSealIdentity,
@@ -31,9 +31,7 @@ use crate::sandbox::native_retire::{
 use crate::store::native_retirement_action::{
     debt_writer_error, settled_home_fields, validate_expected_debts,
 };
-use crate::store::outbox_debts::{
-    DebtResource, DebtWriter, ExpectedDebtGroups, Origin, WriterError,
-};
+use crate::store::outbox_debts::{DebtResource, DebtWriter, ExpectedDebtGroups, Origin};
 pub(in crate::store) use crate::store::retirement_archive::retirement_allows_removal;
 
 impl OperatorRetirementRecords for MongoSandboxStore {
@@ -65,24 +63,6 @@ impl OperatorRetirementRecords for MongoSandboxStore {
             let result = self.outbox_debts().read_guard(session, &guard).await;
             create_guard_answer(guard.debt_key, result)
         })
-    }
-}
-
-// formal: blocked — Preserve a complete guard, an absent guard and the original driver error; other outbox refusals remain unusable. | MongoDB and outbox writer errors | Core Store judges the resulting guard with operator_retirement_rules::create_guard_clear. | store::sandbox_transactions::atomic_retire::home_release_tests::a_retirement_guard_preserves_the_exact_read_answer
-fn create_guard_answer(
-    debt_key: String,
-    result: Result<Document, WriterError>,
-) -> mongodb::error::Result<CreateGuard> {
-    match result {
-        Ok(row) => Ok(CreateGuard::Stored { debt_key, row }),
-        Err(WriterError::Missing) => Ok(CreateGuard::Missing),
-        Err(WriterError::Mongo(error)) => Err(error),
-        Err(
-            WriterError::Invalid(_)
-            | WriterError::StaleFence
-            | WriterError::Superseded
-            | WriterError::DuplicateConflict,
-        ) => Ok(CreateGuard::Refused),
     }
 }
 

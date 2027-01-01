@@ -8,6 +8,7 @@ use super::operator_retirement_rules::{
 use super::ApplyError;
 use crate::create_rollback::cold_receiver::ALLOCATION_DISPATCH;
 use crate::create_rollback::home_dispatch::HOME_DISPATCH;
+use crate::outbox_debt_storage::WriterError;
 use crate::CoreStore;
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
@@ -42,6 +43,24 @@ pub enum CreateGuard {
     Missing,
     Refused,
     Stored { debt_key: String, row: Document },
+}
+
+// formal: blocked — Preserve a complete guard, an absent guard and the original driver error; other outbox refusals remain unusable. | MongoDB and outbox writer errors | Core Store judges the resulting guard with operator_retirement_rules::create_guard_clear. | operator_retirement::a_retirement_guard_preserves_the_exact_read_answer
+pub fn create_guard_answer(
+    debt_key: String,
+    result: Result<Document, WriterError>,
+) -> mongodb::error::Result<CreateGuard> {
+    match result {
+        Ok(row) => Ok(CreateGuard::Stored { debt_key, row }),
+        Err(WriterError::Missing) => Ok(CreateGuard::Missing),
+        Err(WriterError::Mongo(error)) => Err(error),
+        Err(
+            WriterError::Invalid(_)
+            | WriterError::StaleFence
+            | WriterError::Superseded
+            | WriterError::DuplicateConflict,
+        ) => Ok(CreateGuard::Refused),
+    }
 }
 
 /// Name who issues the key of a Sandbox.

@@ -2,8 +2,9 @@
 
 pub(crate) use cma_core_store::create_rollback::create_terminal::OwnerSlotReleaseOrigin;
 use cma_core_store::guarded::{
-    check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
+    check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
+pub(crate) use cma_core_store::outbox_debt_storage::WriterError;
 pub(crate) use cma_core_store::sandbox_transactions::retirement_finish::{
     DebtRef, ExpectedDebtGroup, ExpectedDebtGroups, RetirementNoEffectProof,
 };
@@ -253,22 +254,6 @@ impl SettlementGateExt for SettlementGate {
     fn is_closed(&self) -> bool {
         cma_sandbox_ops::outbox_shared_values::outbox_settlement_closed(self)
     }
-}
-
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum WriterError {
-    #[error("outbox identity or payload is invalid: {0}")]
-    Invalid(&'static str),
-    #[error("outbox origin fence changed")]
-    StaleFence,
-    #[error("outbox origin or phase was superseded")]
-    Superseded,
-    #[error("exact outbox row is missing")]
-    Missing,
-    #[error("outbox immutable identity conflicts with the existing row")]
-    DuplicateConflict,
-    #[error(transparent)]
-    Mongo(#[from] mongodb::error::Error),
 }
 
 #[derive(Clone)]
