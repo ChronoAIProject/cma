@@ -8,15 +8,14 @@ pub(crate) use allocation_dispatch::single_create_request;
 mod allocation_rollback;
 #[path = "assignment_caller.rs"]
 mod assignment;
-#[path = "connection_caller.rs"]
 pub(crate) mod connection;
 mod create_outcome {
     use super::connection::MetadataPreDispatchError;
-    use cma_sandbox_adapter::{CreateDisposition, CreatePolicy};
+    use crate::{CreateDisposition, CreatePolicy};
 
     // formal: core — Classify the same provider result with this transport's pre-dispatch error identity. | cma_sandbox_adapter::create_outcome::outcome
     pub(super) fn outcome<T>(policy: CreatePolicy, result: &kube::Result<T>) -> CreateDisposition {
-        cma_sandbox_adapter::create_outcome::outcome::<T, MetadataPreDispatchError>(policy, result)
+        crate::create_outcome::outcome::<T, MetadataPreDispatchError>(policy, result)
     }
 
     #[cfg(test)]
@@ -33,11 +32,10 @@ mod lifecycle;
 mod metric_candidates;
 #[path = "metric_observation_caller.rs"]
 mod metric_observation;
-pub use cma_sandbox_adapter::metric_candidates::{MetricCandidate, MetricCandidates};
-#[path = "model_caller.rs"]
+pub use crate::metric_candidates::{MetricCandidate, MetricCandidates};
 mod model;
-pub use cma_sandbox_adapter::metric_observation::{MetricIdentity, MetricRuntime};
-use cma_sandbox_adapter::capacity;
+pub use crate::metric_observation::{MetricIdentity, MetricRuntime};
+use crate::capacity;
 #[path = "claim_guard_caller.rs"]
 mod claim_guard;
 mod discovery;
@@ -45,7 +43,7 @@ mod discovery;
 mod native_assignment;
 pub(crate) use capacity::RuntimePermit;
 pub use capacity::RuntimePermitKind;
-pub use cma_sandbox_adapter::capacity_model::RuntimeWorkloadScope;
+pub use crate::capacity_model::RuntimeWorkloadScope;
 pub use capacity::{
     RuntimeCapacityAuthority, RuntimeCapacityConfig, RuntimeCapacityFailure, RuntimeCapacityReason,
     RuntimeWorkloadClass,
@@ -58,7 +56,7 @@ pub use claim_guard::with_initial_native_home_readiness_recheck;
 /// Compatibility wrapper that retains the Layer 3 error type.
 #[derive(Default)]
 pub struct NativeReadinessObservation(
-    cma_sandbox_adapter::readiness_observation::NativeReadinessObservation,
+    crate::readiness_observation::NativeReadinessObservation,
 );
 
 impl NativeReadinessObservation {
@@ -88,20 +86,18 @@ mod native_runtime_proof;
 mod receiver_incarnation;
 pub(crate) use native_runtime_proof::NativeRuntimeProof;
 pub(crate) use pool::NativeHomeRevision;
-mod network_policy;
 #[path = "nonexecuting_caller.rs"]
 mod nonexecuting;
-use cma_sandbox_adapter::observation;
+use crate::observation;
 #[cfg(test)]
-use cma_sandbox_adapter::pods;
-#[path = "pool/mod_caller.rs"]
+use crate::pods;
 mod pool;
 #[path = "pool_runtime_caller.rs"]
 mod pool_runtime;
-pub(crate) use cma_sandbox_adapter::provision_timing;
+pub(crate) use crate::provision_timing;
 #[path = "resume_placement_caller.rs"]
 mod resume_placement;
-pub(crate) use cma_sandbox_adapter::resume_timing;
+pub(crate) use crate::resume_timing;
 #[path = "runtime_recovery_caller.rs"]
 mod runtime_recovery;
 #[path = "runtime_stream_caller.rs"]
@@ -110,16 +106,19 @@ mod runtime_stream;
 mod startup_termination;
 #[path = "suspension_caller.rs"]
 mod suspension;
-use cma_sandbox_adapter::target_startup;
+use crate::target_startup;
 pub(crate) use startup_termination::{startup_boot_identity, startup_incarnation};
 pub(crate) use target_startup::TargetStartupExpectation;
 #[path = "upgrade_caller.rs"]
 mod upgrade;
 #[path = "watch_ready_caller.rs"]
 mod watch_ready;
-pub use crate::{RetainedStartupPolicyPredecessor, RetainedStartupPolicyUpgrade};
+pub use cma_sandbox_contract::runtime_startup_policy::{
+    RetainedStartupPolicyPredecessor, RetainedStartupPolicyUpgrade,
+};
 
-use crate::{AdapterError, HomeVolumeScope, Result, RuntimeHandle};
+use cma_runtime_wire::{home_volume::HomeVolumeScope, runtime::RuntimeHandle};
+use cma_sandbox_contract::error::{AdapterError, Result};
 use k8s_openapi::api::core::v1::{PersistentVolumeClaim, Pod};
 use kube::api::{DynamicObject, ListParams};
 use kube::core::{ApiResource, GroupVersionKind};
@@ -132,7 +131,7 @@ pub use connection::{
 };
 pub(crate) use model::{handle, parse_handle, ready};
 pub use model::{native_member_identity, AgentSandboxConfig, PodBinding};
-pub use network_policy::NativeTemplateNetworkPolicy;
+pub use cma_runtime_wire::agent_sandbox::network_policy::NativeTemplateNetworkPolicy;
 pub use pool::{initialize_metrics, NativeFsGroupChangePolicy, NativePoolPodPolicy};
 pub use pool::{
     isolation_profile_sha256, static_network_policy_name, unrestricted_isolation_profile_sha256,
@@ -159,17 +158,17 @@ pub use runtime_stream::RuntimeStream;
 #[path = "relay_readiness_retry_caller.rs"]
 pub(crate) mod relay_readiness_retry;
 pub(crate) use runtime_stream::RuntimeStreamKind;
-pub(crate) use cma_sandbox_adapter::OWNER_LABEL;
+pub(crate) use crate::OWNER_LABEL;
 const RUNTIME_LABEL: &str = "cma/runtime-name";
-use cma_sandbox_adapter::sandbox_model::SPEC_ANNOTATION;
+use crate::sandbox_model::SPEC_ANNOTATION;
 
 pub(crate) enum WaitReadyOutcome {
     Ready((DynamicObject, Pod, PodBinding)),
-    TargetStartupExited(crate::RuntimeTargetStartupExit),
+    TargetStartupExited(cma_sandbox_contract::error::RuntimeTargetStartupExit),
     WaitingBlocked {
         reason: &'static str,
         boot: Option<String>,
-        termination: Option<crate::runtime_startup::StartupTermination>,
+        termination: Option<crate::startup_termination::StartupTermination>,
     },
 }
 
@@ -185,7 +184,7 @@ pub struct AgentSandboxClient {
     scope: HomeVolumeScope,
     native_home_scope: HomeVolumeScope,
     legacy_home_scope: HomeVolumeScope,
-    staging_startup_failure: Option<crate::runtime_bootstrap::StagingStartupFailure>,
+    staging_startup_failure: Option<cma_runtime_wire::runtime_bootstrap::StagingStartupFailure>,
     suspend_handoff: std::sync::Arc<suspension::SuspendHandoff>,
     pub(crate) runtime_capacity: std::sync::Arc<RuntimeCapacityAuthority>,
     #[cfg(test)]
@@ -195,7 +194,7 @@ pub struct AgentSandboxClient {
 impl AgentSandboxClient {
     pub fn with_staging_startup_failure(
         mut self,
-        fault: Option<crate::runtime_bootstrap::StagingStartupFailure>,
+        fault: Option<cma_runtime_wire::runtime_bootstrap::StagingStartupFailure>,
     ) -> Self {
         self.staging_startup_failure = fault;
         self

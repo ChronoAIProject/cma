@@ -1,6 +1,6 @@
 //! Discover and resize original pools without replacing their admission policy.
 use super::NativePoolSpecValidation;
-use cma_sandbox_adapter::{
+use crate::{
     claim_inventory_policy::InventoryPageError,
     management_definition::encode_pool_definition,
     management_inventory::{list_pool_inventory, PoolInventoryError},
@@ -26,7 +26,7 @@ use super::{
 };
 
 #[cfg(test)]
-pub(super) use cma_sandbox_adapter::management_inventory::INVENTORY_DISCOVERY_CONCURRENCY;
+pub(super) use crate::management_inventory::INVENTORY_DISCOVERY_CONCURRENCY;
 /// Entries into the legacy inventory, counted before its cache or listing path.
 const LEGACY_INVENTORY_CALLS: &str = "cma_warm_pool_legacy_inventory_calls_total";
 
@@ -36,7 +36,7 @@ pub(super) fn initialize_inventory_metric() {
 }
 
 pub type NativePoolConfiguration =
-    cma_sandbox_adapter::pool_model_records::NativePoolConfiguration<NativePoolSpec, NativePoolPodPolicy>;
+    crate::pool_model_records::NativePoolConfiguration<NativePoolSpec, NativePoolPodPolicy>;
 
 // formal: blocked — Encode the original pool definition through Adapter. | Serde JSON | Preserve configured Pod policy and the existing error. | agent_sandbox::pool::management_tests::inventory_reconstructs_exact_bindings_and_selection_requires_current_ready_policy
 pub(super) fn definition(config: &AgentSandboxConfig, spec: &NativePoolSpec) -> Result<String> {
@@ -85,8 +85,8 @@ impl AgentSandboxPools {
     pub(crate) async fn select_runtime(
         &self,
         request: &crate::provider::ProviderSandboxRequest,
-        image: &crate::RuntimeImage,
-        home: &crate::HomeVolumeRequest,
+        image: &cma_runtime_wire::runtime::RuntimeImage,
+        home: &cma_runtime_wire::home_volume::HomeVolumeRequest,
     ) -> Result<Option<NativePoolBinding>> {
         self.select_runtime_with_cold_policy(request, image, home, false)
             .await
@@ -96,8 +96,8 @@ impl AgentSandboxPools {
     pub(crate) async fn select_runtime_with_cold_policy(
         &self,
         request: &crate::provider::ProviderSandboxRequest,
-        image: &crate::RuntimeImage,
-        home: &crate::HomeVolumeRequest,
+        image: &cma_runtime_wire::runtime::RuntimeImage,
+        home: &cma_runtime_wire::home_volume::HomeVolumeRequest,
         cold_canary: bool,
     ) -> Result<Option<NativePoolBinding>> {
         home.validate()?;
@@ -304,7 +304,7 @@ impl AgentSandboxPools {
             resources.is_ok(),
             matches!(
                 &resources,
-                Err(crate::AdapterError::NativePoolConfigurationDrift)
+                Err(cma_sandbox_contract::error::AdapterError::NativePoolConfigurationDrift)
             ),
         ) {
             self.verify_seed(&binding.spec.home).await?;
@@ -345,7 +345,7 @@ impl AgentSandboxPools {
 }
 
 // formal: blocked — Preserve the original replica update error. | kube::Error and typed pool verification errors | Map each provider or verification failure only once and preserve the original refusal. | agent_sandbox::pool::management_tests::pool_target_errors_preserve_original_refusals
-pub(super) fn pool_target_error(error: PoolTargetError) -> crate::AdapterError {
+pub(super) fn pool_target_error(error: PoolTargetError) -> cma_sandbox_contract::error::AdapterError {
     match error {
         PoolTargetError::InvalidTarget => {
             rejected("native warm pool has an invalid replica target")
@@ -359,8 +359,8 @@ pub(super) fn pool_target_error(error: PoolTargetError) -> crate::AdapterError {
 
 // formal: blocked — Preserve the original list, discovery and snapshot errors. | kube::Error and Layer 3 AdapterError | Preserve provider and discovery payloads and the precise page refusal. | agent_sandbox::pool::management_tests::inventory_error_preserves_provider_and_page_dispositions
 pub(super) fn pool_inventory_error(
-    error: PoolInventoryError<crate::AdapterError>,
-) -> crate::AdapterError {
+    error: PoolInventoryError<cma_sandbox_contract::error::AdapterError>,
+) -> cma_sandbox_contract::error::AdapterError {
     match error {
         PoolInventoryError::Provider(error) => api_error(error),
         PoolInventoryError::Discovery(error) => error,

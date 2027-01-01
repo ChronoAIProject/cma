@@ -3,9 +3,10 @@ use kube::api::DynamicObject;
 pub(super) use super::home_origin::{digest, recorded_digest};
 
 use super::{rejected, AgentSandboxConfig, Result};
-use crate::{HomeVolumeRequest, RuntimeImage};
-pub(crate) use cma_sandbox_adapter::pool_model_verify::contains;
-use cma_sandbox_adapter::{
+use cma_runtime_wire::provider_finality::provider_request_digest;
+use cma_runtime_wire::{home_volume::HomeVolumeRequest, runtime::RuntimeImage};
+pub(crate) use crate::pool_model_verify::contains;
+use crate::{
     management_definition::{
         project_native_sandbox_spec, render_native_claim_resource, render_native_pool_resource,
         render_native_template_resource, NativeClaimResource, NativePoolResource, NativeTemplateNetwork,
@@ -38,11 +39,11 @@ pub(super) fn verify_spec(actual: &DynamicObject, desired: &DynamicObject) -> Re
     pool_model_verify::verify_spec(actual, desired).map_err(pool_verification_error)
 }
 
-pub(super) fn pool_verification_error(error: PoolVerificationError) -> crate::AdapterError {
+pub(super) fn pool_verification_error(error: PoolVerificationError) -> cma_sandbox_contract::error::AdapterError {
     match error {
         PoolVerificationError::Identity => rejected("native pool resource identity does not match"),
         PoolVerificationError::ConfigurationDrift => {
-            crate::AdapterError::NativePoolConfigurationDrift
+            cma_sandbox_contract::error::AdapterError::NativePoolConfigurationDrift
         }
         PoolVerificationError::Conflict => {
             rejected("native pool resource conflicts with its recorded configuration")
@@ -50,12 +51,12 @@ pub(super) fn pool_verification_error(error: PoolVerificationError) -> crate::Ad
     }
 }
 
-pub(super) use cma_sandbox_adapter::management_target::POOL_OP_FENCE_ANNOTATION;
-pub(super) use cma_sandbox_adapter::management_target_policy::{
+pub(super) use crate::management_target::POOL_OP_FENCE_ANNOTATION;
+pub(super) use crate::management_target_policy::{
     CLAIM_KEY_ANNOTATION, CLAIM_OP_FENCE_ANNOTATION, CLAIM_OP_ID_ANNOTATION,
 };
 
-pub use cma_sandbox_adapter::pool_model_records::NativePoolSpec;
+pub use crate::pool_model_records::NativePoolSpec;
 
 /// Keeps provider-specific errors and runtime admission at the Layer 3 boundary.
 pub trait NativePoolSpecValidation {
@@ -88,9 +89,9 @@ impl NativePoolSpecValidation for NativePoolSpec {
             self.home.mounts_full_home(),
             self.image
                 .labels
-                .get(crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL)
+                .get(cma_runtime_wire::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL)
                 .map(String::as_str),
-            crate::runtime_versions::RUNTIME_HOME_LAYOUT_VERSION,
+            cma_runtime_wire::runtime_versions::RUNTIME_HOME_LAYOUT_VERSION,
         ) {
             return Err(rejected("image does not support full /home initialization"));
         }
@@ -106,7 +107,7 @@ impl NativePoolSpecValidation for NativePoolSpec {
         if !pool_spec_fields_allowed(PoolSpecFields {
             uri: &self.image.uri,
             repository: name,
-            digest_valid: crate::provider_finality::digest(digest),
+            digest_valid: cma_runtime_wire::provider_finality::digest(digest),
             cpu_millis: self.cpu_millis,
             memory_mib: self.memory_mib,
             storage_class_valid: super::super::model::dns_label(&self.home.storage_class),
@@ -120,16 +121,16 @@ impl NativePoolSpecValidation for NativePoolSpec {
 }
 
 pub type NativePoolBinding =
-    cma_sandbox_adapter::pool_model_records::NativePoolBinding<NativePoolSpec, super::super::NativeTemplateNetworkPolicy>;
+    crate::pool_model_records::NativePoolBinding<NativePoolSpec, super::super::NativeTemplateNetworkPolicy>;
 
 pub type NativePoolStatus =
-    cma_sandbox_adapter::management_status::NativePoolStatus<NativePoolBinding>;
+    crate::management_status::NativePoolStatus<NativePoolBinding>;
 
 pub type NativePoolClaimRequest =
-    cma_sandbox_adapter::pool_model_records::NativePoolClaimRequest<NativePoolSpec, super::super::NativeTemplateNetworkPolicy>;
+    crate::pool_model_records::NativePoolClaimRequest<NativePoolSpec, super::super::NativeTemplateNetworkPolicy>;
 
 impl NativePoolClaimAdmission<super::super::NativeTemplateNetworkPolicy> for NativePoolSpec {
-    type Error = crate::AdapterError;
+    type Error = cma_sandbox_contract::error::AdapterError;
 
     // formal: blocked — Qualify the retained spec, optional typed policy and Home request before checking Claim authority. | Existing Runtime, typed policy and Home validation | Apply the original first refusal before the checked authority predicate reads the actual retained fields. | agent_sandbox::pool::tests::retained_claim_admission_checks_each_pull_secret
     fn validate_claim(
@@ -153,7 +154,7 @@ impl NativePoolClaimAdmission<super::super::NativeTemplateNetworkPolicy> for Nat
         if !pool_claim_authority_allowed(PoolClaimAuthority {
             runtime_generation,
             home_matches: home.policy == binding.spec.home,
-            digest_valid: crate::provider_finality::digest(&binding.config_sha256),
+            digest_valid: cma_runtime_wire::provider_finality::digest(&binding.config_sha256),
             service_account: &binding.pod_policy.service_account,
             runtime_class: binding.pod_policy.runtime_class.as_deref(),
             pull_secrets: &pull_secrets,
@@ -169,7 +170,7 @@ impl NativePoolClaimAdmission<super::super::NativeTemplateNetworkPolicy> for Nat
 }
 
 pub type NativePoolClaim =
-    cma_sandbox_adapter::pool_model_records::NativePoolClaim<NativePoolClaimRequest>;
+    crate::pool_model_records::NativePoolClaim<NativePoolClaimRequest>;
 
 pub(super) fn template(
     config: &AgentSandboxConfig,
@@ -310,7 +311,7 @@ pub(super) fn template_name(digest: &str) -> String {
     format!("cma-template-{}", &digest[..48])
 }
 
-pub(in crate::agent_sandbox) fn claim(
+pub(in crate::agent_sandbox::native) fn claim(
     config: &AgentSandboxConfig,
     request: &NativePoolClaimRequest,
 ) -> Result<DynamicObject> {
@@ -427,7 +428,7 @@ fn render_claim(
     name: &str,
     fence: Option<NativeClaimFence<'_>>,
 ) -> Result<DynamicObject> {
-    let digest = crate::provider_request_digest(request)?;
+    let digest = provider_request_digest(request)?;
     let encoded =
         serde_json::to_string(request).map_err(|_| rejected("invalid pool claim request"))?;
     render_native_claim_resource(
@@ -445,7 +446,7 @@ fn render_claim(
 }
 
 pub type NativePoolPodPolicy =
-    cma_sandbox_adapter::native_pool_pod_policy::NativePoolPodPolicy<
+    crate::native_pool_pod_policy::NativePoolPodPolicy<
         super::super::NativeTemplateNetworkPolicy,
     >;
 

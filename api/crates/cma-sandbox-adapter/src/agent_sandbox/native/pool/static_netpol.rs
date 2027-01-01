@@ -11,14 +11,14 @@ use super::v2_trace::PoolReconcileTrace;
 use super::{
     api_error, rejected, AgentSandboxConfig, AgentSandboxPools, NativePoolPodPolicy, Result,
 };
-use crate::agent_sandbox::NativeTemplateNetworkPolicy;
-use crate::AdapterError;
-use cma_sandbox_adapter::native_static_network_policy::{
+use super::super::NativeTemplateNetworkPolicy;
+use cma_sandbox_contract::error::AdapterError;
+use crate::native_static_network_policy::{
     cached_static_policy_rules_match, desired_static_policy, ensure_named_static_policy,
     extract_static_policy, get_named_static_policy, static_network_policy_matches,
     static_policy_receipt, StaticPolicyProviderError,
 };
-pub use cma_sandbox_adapter::native_static_network_policy::{
+pub use crate::native_static_network_policy::{
     unrestricted_isolation_profile_sha256, StaticNetworkPolicyReceipt,
     STATIC_NETPOL_DIGEST_ANNOTATION, STATIC_NETPOL_LABEL,
 };
@@ -26,13 +26,13 @@ pub use cma_sandbox_adapter::native_static_network_policy::{
 /// Canonical 64-character lowercase hex SHA-256 of a validated `NativeTemplateNetworkPolicy`.
 // formal: blocked — Use the original Layer 3 digest of the typed provider policy. | Layer 3 policy codec and digest | Preserve the typed normalization and canonical encoded bytes. | static_netpol_tests::static_netpol_digests_and_names_are_deterministic_and_dns_safe
 pub fn isolation_profile_sha256(policy: &NativeTemplateNetworkPolicy) -> Result<String> {
-    policy.isolation_profile_sha256()
+    policy.isolation_profile_sha256().map_err(Into::into)
 }
 
 /// Deterministic Kubernetes `NetworkPolicy` resource name (`<= 63` DNS-1123 label characters).
 // formal: blocked — Map the checked isolation digest name into the existing Layer 3 result. | Wire digest and native policy name | Retain the exact digest error and returned DNS name. | static_netpol_tests::static_netpol_digests_and_names_are_deterministic_and_dns_safe
 pub fn static_network_policy_name(isolation_profile_sha256: &str) -> Result<String> {
-    cma_sandbox_adapter::native_static_network_policy::static_network_policy_name(
+    crate::native_static_network_policy::static_network_policy_name(
         isolation_profile_sha256,
     )
     .ok_or_else(|| rejected("invalid isolation profile digest"))
@@ -40,7 +40,7 @@ pub fn static_network_policy_name(isolation_profile_sha256: &str) -> Result<Stri
 
 // formal: blocked — Forward the original digest to the native policy label builder. | Wire digest and string slicing | Carry the exact prefix after the same full digest validation. | static_netpol_tests::static_netpol_digests_and_names_are_deterministic_and_dns_safe
 pub(super) fn profile_label_value(isolation_profile_sha256: &str) -> Result<&str> {
-    cma_sandbox_adapter::native_static_network_policy::profile_label_value(isolation_profile_sha256)
+    crate::native_static_network_policy::profile_label_value(isolation_profile_sha256)
         .ok_or_else(|| rejected("invalid isolation profile digest"))
 }
 
@@ -125,8 +125,8 @@ impl AgentSandboxPools {
         }
         let actual =
             ensure_named_static_policy(&self.network_policies, &desired, trace, |result| {
-                crate::agent_sandbox::create_outcome::outcome(
-                    cma_sandbox_adapter::CreatePolicy::Pool,
+                super::super::create_outcome::outcome(
+                    crate::CreatePolicy::Pool,
                     result,
                 )
             })

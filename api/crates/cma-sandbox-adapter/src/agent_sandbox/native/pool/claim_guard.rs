@@ -1,12 +1,13 @@
 //! Layer 3 poll and provider ports for native Claim readiness.
 
-use cma_sandbox_adapter::{
+use crate::{
     pool_claim_guard::{observe_pool_claim, PoolClaimGuardError},
     pool_claim_guard_policy::pool_claim_guard_enabled,
 };
 
 use super::{api_error, AgentSandboxPools, NativePoolClaim};
-use crate::{agent_sandbox::claim_guard, AdapterError, Result};
+use super::super::claim_guard;
+use cma_sandbox_contract::error::{AdapterError, Result};
 
 impl AgentSandboxPools {
     // formal: blocked — Poll the original native Claim before adopting Home. | Kubernetes observations and the bounded readiness wait | Apply the checked enable flag and use the same Claim lookup and member and Pod validators before sampling. | agent_sandbox::pool::claim_guard_tests::changed_claim_and_member_owner_are_rejected_without_effects

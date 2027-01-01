@@ -1,12 +1,13 @@
 use super::NativePoolSpecValidation;
-use cma_sandbox_adapter::native_pool_pod_policy::policy_digest;
-use cma_sandbox_adapter::native_home_origin_policy::{
+use crate::native_pool_pod_policy::policy_digest;
+use crate::native_home_origin_policy::{
     home_origin_authority_matches, home_origin_coordinates_match, HomeOriginCoordinates,
 };
 use super::{
     rejected, AgentSandboxConfig, NativePoolClaim, NativePoolPodPolicy, NativePoolSpec, Result,
 };
-use crate::{HomeVolumeRequest, RuntimeImage};
+use cma_runtime_wire::provider_finality::provider_request_digest;
+use cma_runtime_wire::{home_volume::HomeVolumeRequest, runtime::RuntimeImage};
 pub use cma_runtime_wire::agent_sandbox::pool::home_origin::v2_claim_name;
 use serde::{Deserialize, Serialize};
 
@@ -97,8 +98,9 @@ impl NativePoolHomeOrigin {
 
 // formal: blocked — Admit an original recorded image through the checked label route. | Runtime contract admission and image manifest labels | Read the raw original contract and bootstrap labels, preserve historical refusal, and invoke the current contract when required. | agent_sandbox::pool::home_origin::tests::recorded_contract_three_requires_original_bootstrap_and_full_home_layout
 pub(super) fn validate_recorded_image(image: &RuntimeImage) -> Result<()> {
-    use crate::runtime_bootstrap::{admit_pool_image, RUNTIME_BOOTSTRAP_LABEL};
-    use cma_sandbox_adapter::management_plan_policy::{
+    use crate::runtime_bootstrap::admit_pool_image;
+    use cma_runtime_wire::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL;
+    use crate::management_plan_policy::{
         recorded_pool_image_admission, RecordedPoolImageAdmission,
     };
 
@@ -142,14 +144,14 @@ fn pool_digest(config: &AgentSandboxConfig, spec: &NativePoolSpec) -> Result<Str
 }
 
 pub(super) fn claim_name(controller: &str, sandbox_id: &str, generation: u64) -> Result<String> {
-    let digest = crate::provider_request_digest(&(controller, sandbox_id, generation))?;
+    let digest = provider_request_digest(&(controller, sandbox_id, generation))?;
     Ok(format!("cma-claim-{}", &digest[..48]))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent_sandbox::pool::{fixture, model, tests as pool_tests};
+    use super::super::{fixture, model, tests as pool_tests};
     use kube::ResourceExt;
 
     #[test]
@@ -212,7 +214,7 @@ mod tests {
             assert!(
                 matches!(
                     changed.validate_for(&config.namespace, &config.deployment, request),
-                    Err(crate::AdapterError::Rejected(message))
+                    Err(cma_sandbox_contract::error::AdapterError::Rejected(message))
                         if message == "native home origin does not match its allocation"
                 ),
                 "{change}"
@@ -222,17 +224,17 @@ mod tests {
         another_request.volume_id = "different-home".into();
         assert!(matches!(
             original.validate_for(&config.namespace, &config.deployment, &another_request),
-            Err(crate::AdapterError::Rejected(message))
+            Err(cma_sandbox_contract::error::AdapterError::Rejected(message))
                 if message == "native home origin does not match its allocation"
         ));
     }
 
     #[test]
     fn recorded_contract_three_requires_original_bootstrap_and_full_home_layout() {
-        use crate::runtime_bootstrap::{RUNTIME_BOOTSTRAP_LABEL, RUNTIME_HOME_LAYOUT_LABEL};
+        use cma_runtime_wire::runtime_bootstrap::{RUNTIME_BOOTSTRAP_LABEL, RUNTIME_HOME_LAYOUT_LABEL};
 
         let mut spec = pool_tests::spec();
-        spec.home.mode = crate::HomeVolumeMode::NativeVctFullHomeV2;
+        spec.home.mode = cma_runtime_wire::home_volume::HomeVolumeMode::NativeVctFullHomeV2;
         spec.home.template_name.clear();
         spec.home.template_generation.clear();
         spec.image
@@ -282,7 +284,7 @@ mod tests {
             policy_digest(&config.namespace, &config.deployment, &policy, &spec).unwrap();
         assert!(matches!(
             model::digest(config, &spec),
-            Err(crate::AdapterError::RuntimeContractMismatch(_))
+            Err(cma_sandbox_contract::error::AdapterError::RuntimeContractMismatch(_))
         ));
         let template = model::template(config, &spec).unwrap();
         assert_eq!(
@@ -307,7 +309,7 @@ mod tests {
         });
         assert!(matches!(
             fixture.client.claim(&request).await,
-            Err(crate::AdapterError::RuntimeContractMismatch(_))
+            Err(cma_sandbox_contract::error::AdapterError::RuntimeContractMismatch(_))
         ));
 
         let mut claim = model::claim(config, &request).unwrap();
@@ -343,7 +345,7 @@ mod tests {
 
     #[test]
     fn pool_generation_zero_is_omitted_and_higher_generations_get_distinct_valid_digests() {
-        let config = crate::agent_sandbox::tests::config();
+        let config = super::super::super::tests::config();
         let gen0 = pool_tests::spec();
         assert!(!serde_json::to_string(&gen0)
             .unwrap()
@@ -356,7 +358,7 @@ mod tests {
         let d0 = model::digest(&config, &gen0).unwrap();
         let d1 = model::digest(&config, &gen1).unwrap();
         assert_ne!(d0, d1);
-        assert!(crate::provider_finality::digest(&d1));
+        assert!(cma_runtime_wire::provider_finality::digest(&d1));
         assert_ne!(model::pool_name(&d0), model::pool_name(&d1));
         assert_ne!(model::template_name(&d0), model::template_name(&d1));
     }

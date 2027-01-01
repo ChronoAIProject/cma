@@ -15,13 +15,13 @@ pub trait NativePoolControl: Send + Sync {
         _member: &super::NativePoolMember,
         _journal: &dyn crate::create_allocation::PreparedClaimRollbackJournal,
     ) -> Result<Option<crate::create_allocation::CreateAllocationFinality>> {
-        Err(crate::AdapterError::Unsupported(
+        Err(cma_sandbox_contract::error::AdapterError::Unsupported(
             "prepared Claim rollback is unavailable".into(),
         ))
     }
 
     async fn inventory_claims(&self) -> Result<Vec<NativePoolClaim>> {
-        Err(crate::AdapterError::Unsupported(
+        Err(cma_sandbox_contract::error::AdapterError::Unsupported(
             "native claim inventory is unavailable".into(),
         ))
     }
@@ -29,12 +29,12 @@ pub trait NativePoolControl: Send + Sync {
         None
     }
     async fn reclaim_claim(&self, _claim: &NativePoolClaim) -> Result<()> {
-        Err(crate::AdapterError::Unsupported(
+        Err(cma_sandbox_contract::error::AdapterError::Unsupported(
             "native claim reclamation is unavailable".into(),
         ))
     }
     async fn cleanup_retained_home(&self, _home: &HomeVolumeAttachment) -> Result<()> {
-        Err(crate::AdapterError::Unsupported(
+        Err(cma_sandbox_contract::error::AdapterError::Unsupported(
             "native home finality is unavailable".into(),
         ))
     }
@@ -53,7 +53,7 @@ pub trait NativePoolControl: Send + Sync {
         _request: &NativePoolClaimRequest,
         _allocation_key: &str,
     ) -> Result<NativePoolClaim> {
-        Err(crate::AdapterError::Unsupported(
+        Err(cma_sandbox_contract::error::AdapterError::Unsupported(
             "named native pool claims are unavailable".into(),
         ))
     }
@@ -75,7 +75,7 @@ pub trait NativePoolControl: Send + Sync {
         &self,
         _sandbox_ids: &std::collections::BTreeSet<String>,
     ) -> Result<Vec<String>> {
-        Err(crate::AdapterError::Unsupported(
+        Err(cma_sandbox_contract::error::AdapterError::Unsupported(
             "native Sandbox census is unavailable".into(),
         ))
     }

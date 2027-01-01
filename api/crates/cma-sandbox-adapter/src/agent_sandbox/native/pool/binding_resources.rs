@@ -1,5 +1,5 @@
 use super::{api_error, model, rejected, AgentSandboxPools, NativePoolBinding, Result};
-use cma_sandbox_adapter::{
+use crate::{
     management_observation::{
         read_bound_pool_definitions, BoundPoolDefinitions, BoundPoolReadError,
     },
@@ -34,7 +34,7 @@ impl AgentSandboxPools {
                 Ok(())
             }
             (Some(template), None) => model::verify_spec(&template, &desired),
-            (template, pool) => Err(crate::AdapterError::NativePoolDefinitionAbsent {
+            (template, pool) => Err(cma_sandbox_contract::error::AdapterError::NativePoolDefinitionAbsent {
                 pool: pool.is_none(),
                 template: template.is_none(),
             }),
@@ -53,7 +53,7 @@ impl AgentSandboxPools {
                 Self::verify_pool_specs(&template, &desired, &pool, &desired_pool)?;
                 Ok((template, pool))
             }
-            (template, pool) => Err(crate::AdapterError::NativePoolDefinitionAbsent {
+            (template, pool) => Err(cma_sandbox_contract::error::AdapterError::NativePoolDefinitionAbsent {
                 pool: pool.is_none(),
                 template: template.is_none(),
             }),
@@ -94,10 +94,10 @@ impl AgentSandboxPools {
 }
 
 // formal: blocked — Preserve the original bound-resource refusals. | Kubernetes and Layer 3 typed errors | Convert each original provider error once and preserve the rendered definition error. | agent_sandbox::pool::policy_read_tests::policy_binding_preserves_template_identity_and_pool_authority_errors
-fn bound_pool_read_error(error: BoundPoolReadError<crate::AdapterError>) -> crate::AdapterError {
+fn bound_pool_read_error(error: BoundPoolReadError<cma_sandbox_contract::error::AdapterError>) -> cma_sandbox_contract::error::AdapterError {
     match error {
         BoundPoolReadError::Provider(error) => api_error(error),
-        BoundPoolReadError::Replaced => crate::AdapterError::NativePoolBindingUidMismatch,
+        BoundPoolReadError::Replaced => cma_sandbox_contract::error::AdapterError::NativePoolBindingUidMismatch,
         BoundPoolReadError::Verification(error) => model::pool_verification_error(error),
         BoundPoolReadError::InvalidTarget => {
             rejected("native warm pool has an invalid replica target")

@@ -1,12 +1,15 @@
 use super::{rejected, OWNER_LABEL, RUNTIME_LABEL, SPEC_ANNOTATION};
-use crate::{provider::ProviderSandboxRequest, Result, RuntimeHandle};
+use crate::provider_model::ProviderSandboxRequest;
+use cma_runtime_wire::provider_finality::provider_request_digest;
+use cma_runtime_wire::runtime::RuntimeHandle;
+use cma_sandbox_contract::error::Result;
 use k8s_openapi::api::core::v1::Pod;
 use kube::{api::DynamicObject, ResourceExt};
 use serde_json::json;
 use std::collections::BTreeMap;
 
-pub use cma_sandbox_adapter::model_pod_binding::PodBinding;
-use cma_sandbox_adapter::{model_pod_binding, pod_binding_policy::PodBindingError};
+pub use crate::model_pod_binding::PodBinding;
+use crate::{model_pod_binding, pod_binding_policy::PodBindingError};
 
 fn validates_resume(encoded: &str, generation: u64) -> bool {
     serde_json::from_str::<super::NativePoolHomeOrigin>(encoded)
@@ -38,7 +41,7 @@ pub(super) fn retirement_pod_binding(
     model_pod_binding::retirement_pod_binding(object, pod).map_err(binding_error)
 }
 
-fn binding_error(error: PodBindingError) -> crate::AdapterError {
+fn binding_error(error: PodBindingError) -> cma_sandbox_contract::error::AdapterError {
     match error {
         PodBindingError::Rejected(message) => rejected(message),
         PodBindingError::Unavailable(message) => super::unavailable(message),
@@ -181,7 +184,7 @@ pub(super) fn name(request: &ProviderSandboxRequest) -> Result<String> {
     }
     Ok(format!(
         "cma-{}",
-        &crate::provider_request_digest(&identity)?[..56]
+        &provider_request_digest(&identity)?[..56]
     ))
 }
 
@@ -219,7 +222,7 @@ pub(super) fn desired_at(
         .uri
         .rsplit_once("@sha256:")
         .ok_or_else(|| rejected("runtime image must be pinned by digest"))?;
-    if !crate::provider_finality::digest(digest) {
+    if !cma_runtime_wire::provider_finality::digest(digest) {
         return Err(rejected("invalid runtime image digest"));
     }
     let cpu = resource(request, "cpu", "m")?;
@@ -275,7 +278,7 @@ pub(super) fn desired_at(
     }
     annotations.insert(
         SPEC_ANNOTATION.into(),
-        crate::provider_request_digest(&spec)?,
+        provider_request_digest(&spec)?,
     );
     super::funding::apply(&mut spec, request.funded_until)?;
     serde_json::from_value(json!({"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox",
@@ -300,20 +303,20 @@ pub(super) fn spec_annotation_matches(
     actual: &DynamicObject,
     desired: &DynamicObject,
 ) -> Result<bool> {
-    cma_sandbox_adapter::sandbox_model::sandbox_spec_annotation_matches(actual, desired)
+    crate::sandbox_model::sandbox_spec_annotation_matches(actual, desired)
         .map_err(Into::into)
 }
 
 // formal: blocked — Fingerprint the actual historical provider spec through the existing Wire serialization. | Serde JSON and the typed Layer 3 error conversion | Forward the original spec. | agent_sandbox::model::tests::legacy_probe_compatibility_continues_to_check_the_provider_fingerprint
 pub(crate) fn spec_digest(spec: &serde_json::Value) -> Result<String> {
-    cma_sandbox_adapter::sandbox_model::sandbox_spec_digest(spec).map_err(Into::into)
+    crate::sandbox_model::sandbox_spec_digest(spec).map_err(Into::into)
 }
 
-pub(crate) use cma_sandbox_adapter::sandbox_model::sandbox_ready as ready;
+pub(crate) use crate::sandbox_model::sandbox_ready as ready;
 
 // formal: blocked — Forward the original Sandbox identity and configured deployment to the Pod ownership check. | Kubernetes Pod and Layer 3 configuration | Keep namespace, deployment, name and UID in their original positions. | agent_sandbox::pool::claim_guard_tests::create_binding_checks_the_same_owned_pod_before_assignment_delivery
 pub(super) fn owned_pod(pod: &Pod, config: &AgentSandboxConfig, name: &str, uid: &str) -> bool {
-    cma_sandbox_adapter::sandbox_model::owned_sandbox_pod(
+    crate::sandbox_model::owned_sandbox_pod(
         pod,
         &config.namespace,
         &config.deployment,

@@ -1,10 +1,9 @@
 //! Native extension resources; pool members carry no tenant configuration.
-use cma_sandbox_adapter::{
+use crate::{
     management_observation::{create_pool_definition, ensure_pool_definition, PoolObservationError},
     management_seed::{verify_pool_seed, PoolSeedError},
     pool_association as association,
 };
-#[path = "claim_guard_caller.rs"]
 mod claim_guard;
 #[cfg(test)]
 mod claim_guard_tests;
@@ -16,15 +15,12 @@ mod cleanup;
 pub(super) mod cleanup_inventory;
 #[path = "cleanup_pod_metadata_caller.rs"]
 mod cleanup_pod_metadata;
-#[path = "control_caller.rs"]
 mod control;
 #[path = "create_rollback_caller.rs"]
 mod create_rollback;
-#[path = "discovery_caller.rs"]
 mod discovery;
 #[path = "home_caller.rs"]
 mod home;
-#[path = "home_origin_caller.rs"]
 mod home_origin;
 #[path = "native_home_caller.rs"]
 mod native_home;
@@ -41,19 +37,13 @@ pub use native_home_snapshots::{
 };
 pub use native_home_store::NativeHomeVolumes;
 pub(crate) use native_proof::NativeHomeRevision;
-#[path = "binding_resources_caller.rs"]
 mod binding_resources;
-#[path = "management_caller.rs"]
 mod management;
-#[path = "model_caller.rs"]
 mod model;
-#[path = "reflector_cache_caller.rs"]
 mod reflector_cache;
-#[path = "reflector_watch_caller.rs"]
 mod reflector_watch;
-#[path = "static_netpol_caller.rs"]
 mod static_netpol;
-pub use cma_sandbox_adapter::native_pool_pod_policy::NativeFsGroupChangePolicy;
+pub use crate::native_pool_pod_policy::NativeFsGroupChangePolicy;
 #[path = "reconciliation_caller.rs"]
 mod reconciliation;
 #[path = "recovery_caller.rs"]
@@ -73,7 +63,7 @@ mod v2_cleanup;
 mod v2_control;
 #[path = "v2_mock_caller.rs"]
 mod v2_mock;
-use cma_sandbox_adapter::v2_trace;
+use crate::v2_trace;
 
 use kube::{
     api::DynamicObject,
@@ -82,7 +72,8 @@ use kube::{
 };
 
 use super::{api_error, rejected, unavailable, AgentSandboxConfig, OWNER_LABEL};
-use crate::{HomeVolumePolicy, Result};
+use cma_runtime_wire::home_volume::HomeVolumePolicy;
+use cma_sandbox_contract::error::Result;
 
 pub use cleanup::{NativePoolCleanup, NativePoolMember};
 pub use control::NativePoolControl;
@@ -109,15 +100,15 @@ pub use v2_control::{
 };
 pub use v2_mock::{MockNativePoolControlV2, MockWarmPoolAdapter, MockWarmPoolFault};
 pub use v2_trace::{PoolReconcileTrace, PoolWriteDecision, ProviderWrite};
-pub(crate) use cma_sandbox_adapter::NATIVE_HOME_ANNOTATION;
-pub(crate) use cma_sandbox_adapter::home_native_recovery::NATIVE_HOME_REQUEST_LABEL;
+pub(crate) use crate::NATIVE_HOME_ANNOTATION;
+pub(crate) use crate::home_native_recovery::NATIVE_HOME_REQUEST_LABEL;
 pub(super) use model::contains as contains_spec;
 pub(super) use runtime::RUNTIME_REQUEST_ANNOTATION;
 
-use cma_sandbox_adapter::management_definition::DEFINITION_ANNOTATION;
+use crate::management_definition::DEFINITION_ANNOTATION;
 #[cfg(test)]
-use cma_sandbox_adapter::management_definition::DIGEST_ANNOTATION;
-pub(super) use cma_sandbox_adapter::NATIVE_POOL_API_VERSION as API_VERSION;
+use crate::management_definition::DIGEST_ANNOTATION;
+pub(super) use crate::NATIVE_POOL_API_VERSION as API_VERSION;
 const API_GROUP: &str = "extensions.agents.x-k8s.io";
 const POOL_RESOURCE: &str = "sandboxwarmpools";
 const TEMPLATE_RESOURCE: &str = "sandboxtemplates";
@@ -130,7 +121,7 @@ pub fn initialize_metrics() {
 
 #[derive(Clone)]
 pub struct AgentSandboxPools {
-    create_scope: Option<crate::HomeVolumeScope>,
+    create_scope: Option<cma_runtime_wire::home_volume::HomeVolumeScope>,
     reflector: Option<std::sync::Arc<PoolReflectorCache>>,
     static_network_policy_mode: bool,
     zero_list_mode: bool,
@@ -149,7 +140,7 @@ pub struct AgentSandboxPools {
 
 impl AgentSandboxPools {
     pub(crate) async fn metric_controller(&self, member: &DynamicObject) -> Result<(bool, String)> {
-        use cma_sandbox_adapter::metric_controller::{metric_controller, MetricControllerError};
+        use crate::metric_controller::{metric_controller, MetricControllerError};
 
         metric_controller(
             member,
@@ -226,7 +217,7 @@ impl AgentSandboxPools {
         }
     }
 
-    pub(super) fn with_create_scope(mut self, scope: crate::HomeVolumeScope) -> Self {
+    pub(super) fn with_create_scope(mut self, scope: cma_runtime_wire::home_volume::HomeVolumeScope) -> Self {
         self.create_scope = Some(scope);
         self
     }
@@ -410,7 +401,7 @@ async fn create_observed(
 }
 
 // formal: blocked — Preserve Kubernetes and pool verification errors at the Layer 3 boundary. | kube::Error and PoolVerificationError | Use the original provider and verification mappings. | agent_sandbox::pool::tests::pool_refuses_unverified_images_seed_replacements_foreign_objects_and_spec_drift
-fn pool_observation_error(error: PoolObservationError) -> crate::AdapterError {
+fn pool_observation_error(error: PoolObservationError) -> cma_sandbox_contract::error::AdapterError {
     match error {
         PoolObservationError::Provider(error) => api_error(error),
         PoolObservationError::Verification(error) => model::pool_verification_error(error),

@@ -9,7 +9,7 @@ use super::reflector_cache::{
     CachedPoolView, PoolProjection, RawWatchState, SharedState, WatchKind,
 };
 use super::{discovery, model, static_netpol, AgentSandboxConfig};
-use cma_sandbox_adapter::reflector_watch;
+use crate::reflector_watch;
 pub(super) use reflector_watch::{apply_definition_delta, WatchDelta};
 
 // formal: blocked — Hold the same cache lock and publish the original delta before the next Watch observation. | Kubernetes Watch transport, Tokio and original publication callback | Preserve the original input and result. | agent_sandbox::pool::reflector_cache_tests::reflector_handles_bookmark_410_gone_and_live_delta_events_without_dropping_snapshot

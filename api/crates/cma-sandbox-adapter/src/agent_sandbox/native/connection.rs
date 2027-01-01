@@ -1,10 +1,10 @@
 //! Layer 3 facade for the native Kubernetes transport.
-use cma_sandbox_adapter::connection;
+use crate::connection;
 
-use crate::Result;
+use cma_sandbox_contract::error::Result;
 
-pub(super) use cma_sandbox_adapter::connection::MetadataPreDispatchError;
-pub use cma_sandbox_adapter::connection::{
+pub(super) use crate::connection::MetadataPreDispatchError;
+pub use crate::connection::{
     standard_client, NativeKubernetesConnection, RemoteKubernetesAuth,
 };
 

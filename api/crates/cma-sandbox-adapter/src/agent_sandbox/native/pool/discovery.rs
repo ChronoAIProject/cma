@@ -1,5 +1,5 @@
 //! Pool discovery and per-pool isolation for bounded inventory reads.
-use cma_sandbox_adapter::{
+use crate::{
     management_definition::{
         decode_pool_definition as decode_definition, NativePoolDefinition, PoolDefinitionError,
     },
@@ -86,7 +86,7 @@ pub(super) fn decode_pool_definition(
         .map(String::as_str);
     let definition: NativePoolDefinition<
         NativePoolSpec,
-        crate::agent_sandbox::NativeTemplateNetworkPolicy,
+        super::super::NativeTemplateNetworkPolicy,
     > = decode_definition(encoded).map_err(|error| match error {
         PoolDefinitionError::MissingOrOversized => {
             rejected("native pool definition is missing or exceeds its bound")
@@ -114,7 +114,7 @@ pub(super) fn verify_cached_pool(
     let (config, spec) = decode_pool_definition(base, pool)?;
     let desired_v2 = model::template_v2(&config, &spec)?;
     let Some(template) = template else {
-        return Err(crate::AdapterError::NativePoolDefinitionAbsent {
+        return Err(cma_sandbox_contract::error::AdapterError::NativePoolDefinitionAbsent {
             pool: false,
             template: true,
         });
@@ -154,7 +154,7 @@ fn verify_discovered(
         let desired_pool = model::pool(config, spec, &expected, target(pool)?)?;
         model::verify_identity(pool, &desired_pool)?;
         model::verify_spec(pool, &desired_pool)?;
-        return Err(crate::AdapterError::NativePoolDefinitionAbsent {
+        return Err(cma_sandbox_contract::error::AdapterError::NativePoolDefinitionAbsent {
             pool: false,
             template: true,
         });

@@ -22,16 +22,16 @@ use super::{
     POOL_RESOURCE, TEMPLATE_RESOURCE,
 };
 
-use cma_sandbox_adapter::reflector_cache;
+use crate::reflector_cache;
 pub use reflector_cache::ReflectorHealth;
 pub(super) use reflector_cache::{initialize_restart_metrics, ReflectorCounters, WatchKind};
 
 pub type CachedPoolView = reflector_cache::CachedPoolView<NativePoolStatus>;
 pub type CachedStaticNetPol =
-    reflector_cache::CachedStaticNetPol<crate::agent_sandbox::NativeTemplateNetworkPolicy>;
+    reflector_cache::CachedStaticNetPol<super::super::NativeTemplateNetworkPolicy>;
 pub type PoolProjection = reflector_cache::PoolProjection<
     NativePoolStatus,
-    crate::agent_sandbox::NativeTemplateNetworkPolicy,
+    super::super::NativeTemplateNetworkPolicy,
 >;
 
 #[derive(Default)]
@@ -69,7 +69,7 @@ impl SharedState {
 pub struct PoolReflectorCache(
     reflector_cache::PoolReflectorCache<
         NativePoolStatus,
-        crate::agent_sandbox::NativeTemplateNetworkPolicy,
+        super::super::NativeTemplateNetworkPolicy,
     >,
 );
 
