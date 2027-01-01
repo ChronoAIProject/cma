@@ -11,7 +11,7 @@ use layer2_core::{
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime};
-#[path = "agent_environment_test_runtime.rs"]
+#[path = "environment_service_tests/runtime.rs"]
 mod runtime_probe;
 use runtime_probe::Probe;
 
