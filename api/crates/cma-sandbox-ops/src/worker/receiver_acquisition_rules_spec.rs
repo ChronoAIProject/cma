@@ -113,6 +113,12 @@ pub open spec fn due_page_revision_current_rule(
     &&& (observed matches Some(revision) ==> (current <==> revision == requested))
 }
 
+pub open spec fn sweep_handlers_registered_rule(
+    operations: bool, retirements: bool, credentials: bool, registered: bool,
+) -> bool {
+    !registered <==> (!operations && !retirements && !credentials)
+}
+
 pub open spec fn scoped_rollback_matches_lease_rule(
     expected: Option<&str>, lease: &ActiveOpLease, accepted: bool,
 ) -> bool {

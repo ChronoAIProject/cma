@@ -66,6 +66,77 @@ fn context(lease: ActiveOpLease, epoch: u64) -> OperationContext {
 }
 
 #[test]
+fn sweep_entry_observes_scope_time_and_handlers_in_order() {
+    use cma_sandbox_ops::worker::receiver_claim::prepare_sweep_entry;
+    use std::cell::RefCell;
+
+    let observed = &["time", "handlers"][..];
+    let last = i64::MAX as u128;
+    for (scope, millis, handlers, expected, order) in [
+        (None, None, (false, false, false), Ok(None), &[][..]),
+        (
+            Some(17),
+            None,
+            (false, false, false),
+            Err("invalid time"),
+            &["time"][..],
+        ),
+        (
+            Some(17),
+            Some(last + 1),
+            (true, false, false),
+            Err("invalid time"),
+            &["time"][..],
+        ),
+        (
+            Some(17),
+            Some(0),
+            (false, false, false),
+            Err("unregistered"),
+            observed,
+        ),
+        (
+            Some(17),
+            Some(0),
+            (true, false, false),
+            Ok(Some((17, 0))),
+            observed,
+        ),
+        (
+            Some(18),
+            Some(last),
+            (false, true, false),
+            Ok(Some((18, i64::MAX))),
+            observed,
+        ),
+        (
+            Some(19),
+            Some(4),
+            (false, false, true),
+            Ok(Some((19, 4))),
+            observed,
+        ),
+    ] {
+        let calls = RefCell::new(Vec::new());
+        let actual = prepare_sweep_entry(
+            scope,
+            || {
+                calls.borrow_mut().push("time");
+                millis
+            },
+            || {
+                calls.borrow_mut().push("handlers");
+                handlers
+            },
+            "invalid time",
+            "unregistered",
+        );
+        assert_eq!(actual, expected);
+        assert_eq!(calls.into_inner(), order);
+    }
+}
+
+#[test]
 fn scoped_claim_checks_identity_before_placement_and_pin() {
     use cma_sandbox_domain::lease::OpExecPhase;
     use cma_sandbox_ops::worker::{

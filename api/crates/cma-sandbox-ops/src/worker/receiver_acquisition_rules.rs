@@ -255,6 +255,12 @@ pub fn due_page_revision_current(requested: u64, observed: Option<u64>) -> bool 
     observed == Some(requested)
 }
 
+// Rule — A Sandbox sweep requires at least one installed operation, retirement or credential handler.
+#[cfg_attr(verus_keep_ghost, verus_spec(registered => ensures sweep_handlers_registered_rule(operations, retirements, credentials, registered)))]
+pub fn sweep_handlers_registered(operations: bool, retirements: bool, credentials: bool) -> bool {
+    operations || retirements || credentials
+}
+
 // Rule — A pinned rollback runs only the named operation after its lease enters fencing rollback.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures scoped_rollback_matches_lease_rule(expected, lease, accepted)))]
 pub fn scoped_rollback_matches_lease(expected: Option<&str>, lease: &ActiveOpLease) -> bool {

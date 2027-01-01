@@ -11,7 +11,7 @@ use cma_operation_runner::fenced_timeout::{
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::ScopedClaimAction;
 use cma_sandbox_ops::worker::receiver_claim::{
-    observe_scoped_claim, read_scoped_due_page, settle_scoped_execution,
+    observe_scoped_claim, prepare_sweep_entry, read_scoped_due_page, settle_scoped_execution,
 };
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
@@ -293,24 +293,26 @@ impl SandboxWorker {
         let Some(initial) = routing.snapshot(started) else {
             return Ok(0);
         };
-        let Some(scope) = initial.work_scope() else {
+        let Some((scope, millis)) = prepare_sweep_entry(
+            initial.work_scope(),
+            || {
+                now.duration_since(SystemTime::UNIX_EPOCH)
+                    .ok()
+                    .map(|time| time.as_millis())
+            },
+            || {
+                (
+                    self.scoped_operations.get().is_some(),
+                    self.sealed_retirements.get().is_some(),
+                    self.credential_receiver.get().is_some(),
+                )
+            },
+            SandboxStoreError::InvalidTransaction("Sandbox discovery time is out of range"),
+            SandboxStoreError::InvalidTransaction("Sandbox operation handlers are unregistered"),
+        )?
+        else {
             return Ok(0);
         };
-        let millis = now
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .ok()
-            .and_then(|time| i64::try_from(time.as_millis()).ok())
-            .ok_or(SandboxStoreError::InvalidTransaction(
-                "Sandbox discovery time is out of range",
-            ))?;
-        if self.scoped_operations.get().is_none()
-            && self.sealed_retirements.get().is_none()
-            && self.credential_receiver.get().is_none()
-        {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "Sandbox operation handlers are unregistered",
-            ));
-        }
         let mut completed = 0;
         let mut first_error = None;
         if let Some(work) = self.scoped_operations.get() {

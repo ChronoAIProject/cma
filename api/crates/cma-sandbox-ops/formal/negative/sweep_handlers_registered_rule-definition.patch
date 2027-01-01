@@ -1,0 +1,8 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -117,4 +117,4 @@
+     operations: bool, retirements: bool, credentials: bool, registered: bool,
+ ) -> bool {
+-    !registered <==> (!operations && !retirements && !credentials)
++    !registered ==> (!operations && !retirements && !credentials)
+ }

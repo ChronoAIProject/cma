@@ -6,13 +6,35 @@ use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext, Outcome}
 use cma_sandbox_domain::placement::{DuePage, ScopedCursor, WorkScope};
 use tokio::time::Instant;
 
+use crate::scoped_sandbox_dispatch_rules::publication_signed_millis;
+
 use super::receiver_acquisition::{
     confirm_receiver_dispatch, finish_receiver_qualification, select_receiver_dispatch,
 };
 use super::receiver_acquisition_rules::{
     due_page_revision_current, scoped_claim_action, scoped_execution_counted,
-    ObservedProviderEntry, ReceiverDispatch, ReceiverDispatchSource, ScopedClaimAction,
+    sweep_handlers_registered, ObservedProviderEntry, ReceiverDispatch, ReceiverDispatchSource,
+    ScopedClaimAction,
 };
+
+// formal: blocked — Read time and registered handlers only with a live scope, preserving the original order of errors. | routing and wall-clock observations | publication_signed_millis, sweep_handlers_registered | receiver_incarnation::sweep_entry_observes_scope_time_and_handlers_in_order
+pub fn prepare_sweep_entry<Scope, Error>(
+    scope: Option<Scope>,
+    elapsed_ms: impl FnOnce() -> Option<u128>,
+    handlers: impl FnOnce() -> (bool, bool, bool),
+    invalid_time: Error,
+    unregistered: Error,
+) -> Result<Option<(Scope, i64)>, Error> {
+    let Some(scope) = scope else {
+        return Ok(None);
+    };
+    let millis = publication_signed_millis(elapsed_ms()).ok_or(invalid_time)?;
+    let (operations, retirements, credentials) = handlers();
+    if !sweep_handlers_registered(operations, retirements, credentials) {
+        return Err(unregistered);
+    }
+    Ok(Some((scope, millis)))
+}
 
 // formal: blocked — Sample placement only for the exact claim before resolving its scoped action. | live routing | scoped_claim_action | receiver_incarnation::scoped_claim_checks_identity_before_placement_and_pin
 pub fn observe_scoped_claim(

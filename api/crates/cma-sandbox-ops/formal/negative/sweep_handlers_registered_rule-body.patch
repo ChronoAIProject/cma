@@ -1,0 +1,8 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -259,4 +259,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(registered => ensures sweep_handlers_registered_rule(operations, retirements, credentials, registered)))]
+ pub fn sweep_handlers_registered(operations: bool, retirements: bool, credentials: bool) -> bool {
+-    operations || retirements || credentials
++    operations || retirements
+ }

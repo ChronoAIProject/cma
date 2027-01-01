@@ -11,7 +11,7 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     provider_dispatch_source, provider_entry_outcome, provider_preparation, provider_unavailable_detail, ObservedProviderEntry, ReceiverClaimGate, ReceiverRollbackEntry,
     RefreshedGrantReadback, OperationGrantRenewal, ReceiverRefreshProgress,
     operation_grant_readback, receiver_grant_clock_window, receiver_initial_renewal, receiver_refresh_progress,
-    receiver_operation_support, receiver_qualification_displaced, scoped_execution_counted, due_page_revision_current, scoped_rollback_matches_lease, scoped_claim_action, ReceiverOperationAdmission,
+    receiver_operation_support, receiver_qualification_displaced, scoped_execution_counted, due_page_revision_current, scoped_rollback_matches_lease, scoped_claim_action, sweep_handlers_registered, ReceiverOperationAdmission,
     receiver_dispatch, ReceiverDispatchSource,
     scoped_receiver_read, scoped_receiver_readback, ScopedReceiverReadback,
     receiver_authority_live, receiver_authority_window, ReceiverAuthorityObservation, receiver_window_evidence,
@@ -22,6 +22,16 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
 use vstd::prelude::*;
 
 verus! {
+pub fn check_sweep_handlers_registered_rule(operations: bool, retirements: bool, credentials: bool) {
+    let none = sweep_handlers_registered(false, false, false);
+    let operation = sweep_handlers_registered(true, false, false);
+    let retirement = sweep_handlers_registered(false, true, false);
+    let credential = sweep_handlers_registered(false, false, true);
+    assert(!none && operation && retirement && credential); // checks sweep_handlers_registered_rule with receiver_acquisition::check_sweep_handlers_registered_rule in receiver_incarnation::sweep_entry_observes_scope_time_and_handlers_in_order
+    let registered = sweep_handlers_registered(operations, retirements, credentials);
+    assert(registered <==> (operations || retirements || credentials));
+}
+
 pub fn check_scoped_claim_action_rule(claim: ReceiverClaim<'_>, sandbox: &str, member: &str, expected: Option<&str>, placed: Option<bool>) {
     let lease = claim.lease.observe();
     let pending = scoped_claim_action(claim, claim.sandbox, lease.owner, None, None);
