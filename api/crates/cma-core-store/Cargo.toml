@@ -11,6 +11,7 @@ cma-conversation-types.workspace = true
 cma-kit-mongo = { path = "../cma-kit-mongo" }
 cma-operation-runner.workspace = true
 cma-runtime-wire = { path = "../cma-runtime-wire" }
+cma-sandbox-contract = { path = "../cma-sandbox-contract" }
 cma-sandbox-domain.workspace = true
 cma-types.workspace = true
 futures-util.workspace = true

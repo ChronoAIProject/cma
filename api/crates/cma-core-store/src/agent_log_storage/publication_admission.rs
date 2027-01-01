@@ -136,6 +136,7 @@ pub fn publication_identity(agent: &str, incarnation: &str, key: &str) -> String
     rules::identity_frame(agent, incarnation, key)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const ADMISSIONS: &str = "agent_log_admissions";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
