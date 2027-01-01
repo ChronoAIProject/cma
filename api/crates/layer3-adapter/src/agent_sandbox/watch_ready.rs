@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{AdapterError, Result, RuntimeHandle};
 
-// formal: core — Keep the original error conversion and readiness callbacks on the exact Watch slots. | cma_sandbox_adapter::watch_ready::ReadinessWatches::wait
+// formal: blocked — Run the original Layer 3 readiness callbacks on both selected Watch slots. | Kubernetes Watch, Tokio and Layer 3 error conversion | Keep the original provider refusal, transient classification and owned readiness result. | agent_sandbox::pool::watch_read_tests::reflector_mode_adopts_with_named_reads_and_watches_for_pod_readiness
 async fn watch_sandbox_and_pod<T>(
     watches: &mut ReadinessWatches<'_>,
     on_backoff: impl FnMut(),
