@@ -5,7 +5,7 @@ use std::sync::{
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use super::{AdmissionRefusal, AllocationPlan, ClassBounds, IngressBudget};
+use super::{sizing_rules::class_pool_capacity, AdmissionRefusal, ClassBounds, IngressBudget};
 
 pub(super) struct ClassPools {
     pub(super) bounds: ClassBounds,
@@ -18,9 +18,10 @@ pub(super) struct ClassPools {
     _storage: OwnedSemaphorePermit,
 }
 
+// formal: core — Retain the semaphore layout refusal, then charge exactly three class pools. | ingress_budget::sizing_rules::class_pool_capacity
 pub(super) fn storage_bytes() -> Result<usize, AdmissionRefusal> {
     let semaphore = super::sizing::semaphore_storage_bytes()?;
-    Ok(AllocationPlan::checked("class pools", &[semaphore; 3])?.requested_bytes())
+    class_pool_capacity(semaphore).ok_or(AdmissionRefusal::InvalidPlan { phase: "class pools" })
 }
 
 pub(super) fn install(root: &IngressBudget, bounds: ClassBounds) -> Result<(), AdmissionRefusal> {

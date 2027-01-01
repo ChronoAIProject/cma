@@ -1,8 +1,8 @@
 //! Checked requested-capacity manifests, separate from wire bytes and RSS.
 
 use super::sizing_rules::{
-    allocation_total, array_capacity, channel_capacity, initial_floors_fit,
-    process_storage_capacity, same_class_bounds, scope_extension_storage,
+    allocation_total, array_capacity, channel_capacity, component_owner_capacity,
+    initial_floors_fit, process_storage_capacity, same_class_bounds, scope_extension_storage,
     semaphore_storage_capacity, with_process_floor,
 };
 use crate::{AdapterError, Result};
@@ -211,22 +211,15 @@ fn shared_allocation_layout(payload: Layout) -> std::result::Result<Layout, Layo
 
 /// Fixed payload and component-custody Arc layouts, including headers/padding.
 /// Dynamic payload buffers and initialization scratch must be added separately.
+// formal: core — Charge the original payload and reservation layouts together. | Rust Layout | Read the two layouts in original order and retain the exact layout refusal. | ingress_budget::sizing_rules::component_owner_capacity
 pub fn component_shared_owner_bytes<T>() -> std::result::Result<usize, super::AdmissionRefusal> {
-    let invalid = |_| super::AdmissionRefusal::InvalidPlan {
+    let invalid = super::AdmissionRefusal::InvalidPlan {
         phase: "component shared owner layout",
     };
-    AllocationPlan::checked(
-        "component shared owner layout",
-        &[
-            shared_allocation_layout(Layout::new::<T>())
-                .map_err(invalid)?
-                .size(),
-            shared_allocation_layout(Layout::new::<super::IngressReservation>())
-                .map_err(invalid)?
-                .size(),
-        ],
-    )
-    .map(AllocationPlan::requested_bytes)
+    let payload = shared_allocation_layout(Layout::new::<T>()).map_err(|_| invalid)?;
+    let reservation =
+        shared_allocation_layout(Layout::new::<super::IngressReservation>()).map_err(|_| invalid)?;
+    component_owner_capacity(payload.size(), reservation.size()).ok_or(invalid)
 }
 
 /// Fallible initialization constructs exactly one returned owner. Its plan must

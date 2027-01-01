@@ -1,6 +1,6 @@
 use super::*;
 use crate::allocation_probe::{deallocation, AllocationProbe};
-use crate::ingress_budget::{IngressClass, IngressOwnershipPolicy, IngressReservation};
+use crate::ingress_budget::{AllocationPlan, IngressClass, IngressOwnershipPolicy, IngressReservation};
 use std::sync::Barrier;
 
 fn bounds(root: &IngressBudget) -> ClassBounds {

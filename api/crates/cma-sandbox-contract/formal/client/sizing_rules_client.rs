@@ -1,6 +1,6 @@
 use cma_sandbox_contract::ingress_budget::sizing_rules::{
     allocation_size_suffix, allocation_total, array_capacity, available_capacity, channel_capacity, channel_capacity_rule,
-    data_capacity, initial_floors_fit, permit_count, process_storage_capacity, same_class_bounds, scope_extension_storage, semaphore_storage_capacity,
+    class_pool_capacity, component_owner_capacity, data_capacity, initial_floors_fit, permit_count, process_storage_capacity, same_class_bounds, scope_extension_storage, semaphore_storage_capacity,
     split_fits, with_process_floor,
 };
 use vstd::prelude::*;
@@ -134,6 +134,26 @@ pub fn check_process_storage_capacity() {
     assert(retained == 11); // checks process_storage_capacity_rule with sizing_rules_client::check_process_storage_capacity in sizing_rules::process_storage_reports_only_the_added_bytes
     let original = process_storage_capacity(12, 5, 7);
     assert(original == 0);
+}
+
+
+pub fn check_class_pool_capacity() {
+    let charge = class_pool_capacity(53);
+    assert(charge == Some(159)); // checks class_pool_capacity_rule with sizing_rules_client::check_class_pool_capacity in sizing_rules::class_pool_allowance_matches_three_semaphores
+    let exact = (u32::MAX / 3) as usize;
+    let admitted = class_pool_capacity(exact);
+    assert(admitted == Some(u32::MAX as usize));
+    let refused = class_pool_capacity(exact + 1);
+    assert(refused is None);
+}
+
+pub fn check_component_owner_capacity() {
+    let charge = component_owner_capacity(71, 53);
+    assert(charge == Some(124)); // checks component_owner_capacity_rule with sizing_rules_client::check_component_owner_capacity in sizing_rules::component_allowance_preserves_both_arc_layouts
+    let exact = component_owner_capacity(u32::MAX as usize - 1, 1);
+    assert(exact == Some(u32::MAX as usize));
+    let refused = component_owner_capacity(u32::MAX as usize, 1);
+    assert(refused is None);
 }
 
 }

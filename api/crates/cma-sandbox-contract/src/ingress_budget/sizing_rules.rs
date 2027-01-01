@@ -198,3 +198,25 @@ pub fn scope_extension_storage(
 pub fn process_storage_capacity(metadata: usize, root: usize, classes: usize) -> usize {
     metadata - root - classes
 }
+
+// Rule — Charge the same semaphore layout once for each of the three resident classes.
+#[cfg_attr(verus_keep_ghost, verus_spec(total => ensures class_pool_capacity_rule(semaphore, total)))]
+pub fn class_pool_capacity(semaphore: usize) -> Option<usize> {
+    let total = semaphore.checked_mul(3)?;
+    if total <= u32::MAX as usize {
+        Some(total)
+    } else {
+        None
+    }
+}
+
+// Rule — Charge both Arc layouts within the original representable byte ceiling.
+#[cfg_attr(verus_keep_ghost, verus_spec(total => ensures component_owner_capacity_rule(payload, reservation, total)))]
+pub fn component_owner_capacity(payload: usize, reservation: usize) -> Option<usize> {
+    let total = payload.checked_add(reservation)?;
+    if total <= u32::MAX as usize {
+        Some(total)
+    } else {
+        None
+    }
+}

@@ -234,3 +234,47 @@ fn process_storage_reports_only_the_added_bytes() {
         .unwrap();
     assert_eq!(second.process_storage_bytes(), 42);
 }
+
+#[test]
+fn class_pool_allowance_matches_three_semaphores() {
+    use cma_sandbox_contract::ingress_budget::{
+        sizing::semaphore_storage_bytes, sizing_rules::class_pool_capacity, AllocationPlan,
+        ClassBounds, IngressBudget, IngressOwnershipPolicy,
+    };
+
+    assert_eq!(class_pool_capacity(53), Some(159));
+    assert_eq!(class_pool_capacity((u32::MAX / 3) as usize + 1), None);
+    let root = IngressBudget::new(8192);
+    let bootstrap = root.bootstrap_bytes();
+    let floor = AllocationPlan::checked("resident floor", &[64]).unwrap();
+    let bounds = ClassBounds::new(root.capacity_bytes(), floor, floor).unwrap();
+    let _policy = IngressOwnershipPolicy::new_admitted(root.clone(), bounds).unwrap();
+    let class_storage = 3 * semaphore_storage_bytes().unwrap();
+    assert_eq!(bounds.metadata_bytes(), bootstrap + class_storage);
+    assert_eq!(root.metadata_bytes(), bootstrap + class_storage);
+}
+
+#[test]
+fn component_allowance_preserves_both_arc_layouts() {
+    use cma_sandbox_contract::ingress_budget::{
+        sizing::component_shared_owner_bytes, sizing_rules::component_owner_capacity,
+        IngressReservation,
+    };
+    use std::sync::atomic::AtomicUsize;
+
+    #[repr(C, align(2))]
+    struct ArcLayout<T> {
+        strong: AtomicUsize,
+        weak: AtomicUsize,
+        value: T,
+    }
+
+    #[repr(align(64))]
+    struct Aligned;
+
+    let expected = size_of::<ArcLayout<Aligned>>() + size_of::<ArcLayout<IngressReservation>>();
+    assert_eq!(component_shared_owner_bytes::<Aligned>(), Ok(expected));
+    assert_eq!(component_owner_capacity(71, 53), Some(124));
+    assert_eq!(component_owner_capacity(u32::MAX as usize - 1, 1), Some(u32::MAX as usize));
+    assert_eq!(component_owner_capacity(u32::MAX as usize, 1), None);
+}
