@@ -33,18 +33,6 @@ pub fn quarantine_comes_before_the_stored_proof() {
     assert(exact); // checks legacy_proof_start_rule with legacy_proof_client::quarantine_comes_before_the_stored_proof in agent_log_legacy_proof::a_stored_prefix_proves_only_its_own_agent_and_rows
 }
 
-fn agrees() -> (same: bool)
-    ensures same,
-{
-    true
-}
-
-fn differs() -> (same: bool)
-    ensures !same,
-{
-    false
-}
-
 fn prefix<'a>(head: u64, entries: u64, bytes: usize, history: &'a [u8], head_hash: &'a [u8]) -> (stored: StoredPrefix<'a>)
     ensures stored == (StoredPrefix { head, entries, bytes, through: head, history, head_hash }),
 {
@@ -57,21 +45,33 @@ fn limits() -> (limits: PrefixLimits)
     PrefixLimits { entries: 8, bytes: 90 }
 }
 
-pub fn a_stored_prefix_has_the_history_of_its_agent(own: &[u8], foreign: &[u8], hash: &[u8], zero: &[u8])
-    requires own@ != foreign@, hash@.len() == 1, hash@[0] == 7, forall|i: int| 0 <= i < zero@.len() ==> zero@[i] == 0,
+pub fn only_an_empty_log_has_a_zero_digest(hash: &[u8], zero: &[u8])
+    requires hash@.len() == 2, hash@[0] == 0, hash@[1] == 7, forall |i: int| 0 <= i < zero@.len() ==> zero@[i] == 0,
 {
-    let current = prefix_admission(prefix(4, 4, 9, own, hash), own, 2, (4, 2), limits(), true, agrees);
-    let changed = prefix_admission(prefix(4, 4, 9, own, hash), own, 2, (4, 2), limits(), true, differs);
-    let unchecked = prefix_admission(prefix(4, 4, 9, own, hash), own, 2, (4, 2), limits(), false, differs);
-    let stale = prefix_admission(prefix(4, 4, 9, own, hash), own, 2, (5, 3), limits(), true, differs);
-    let ahead = prefix_admission(prefix(6, 4, 9, own, hash), own, 2, (4, 2), limits(), true, agrees);
-    let short = prefix_admission(prefix(4, 3, 9, own, hash), own, 2, (5, 3), limits(), true, agrees);
-    let other = prefix_admission(prefix(4, 4, 9, foreign, hash), own, 2, (4, 2), limits(), true, agrees);
-    let empty = prefix_admission(prefix(0, 0, 0, own, zero), own, 2, (0, 2), limits(), true, agrees);
-    let hashed = prefix_admission(prefix(0, 0, 0, own, hash), own, 2, (0, 2), limits(), true, agrees);
+    let empty = zero_digest(zero);
+    let written = zero_digest(hash);
+    assert(empty && !written); // checks legacy_zero_digest_rule with legacy_proof_client::only_an_empty_log_has_a_zero_digest in legacy_prefix_admission::an_empty_log_has_the_zero_digest
+}
+
+pub fn a_stored_prefix_has_the_history_of_its_agent(own: [u8; 2], own_row: &[u8], foreign: &[u8], hash: &[u8], zero: &[u8])
+    requires own_row@ == own@, foreign@ != own@, hash@.len() == 1, hash@[0] == 7,
+        forall |i: int| 0 <= i < zero@.len() ==> zero@[i] == 0,
+{
+    let history = || -> (held: [u8; 2]) ensures held == own { own };
+    let agrees = || -> (same: bool) ensures same { true };
+    let differs = || -> (same: bool) ensures !same { false };
+    let current = prefix_admission(prefix(4, 4, 9, own_row, hash), history, 2, (4, 2), limits(), true, agrees);
+    let changed = prefix_admission(prefix(4, 4, 9, own_row, hash), history, 2, (4, 2), limits(), true, differs);
+    let unchecked = prefix_admission(prefix(4, 4, 9, own_row, hash), history, 2, (4, 2), limits(), false, differs);
+    let stale = prefix_admission(prefix(4, 4, 9, own_row, hash), history, 2, (5, 3), limits(), true, differs);
+    let ahead = prefix_admission(prefix(6, 4, 9, own_row, hash), history, 2, (4, 2), limits(), true, agrees);
+    let short = prefix_admission(prefix(4, 3, 9, own_row, hash), history, 2, (5, 3), limits(), true, agrees);
+    let other = prefix_admission(prefix(4, 4, 9, foreign, hash), history, 2, (4, 2), limits(), true, agrees);
+    let empty = prefix_admission(prefix(0, 0, 0, own_row, zero), history, 2, (0, 2), limits(), true, agrees);
+    let hashed = prefix_admission(prefix(0, 0, 0, own_row, hash), history, 2, (0, 2), limits(), true, agrees);
     let ghost exact = current is Current && changed is Corrupt && unchecked is Current && stale is Stale
         && ahead is Ahead && short is Corrupt && other is Corrupt && empty is Current && hashed is Corrupt;
-    assert(exact); // checks legacy_prefix_admission_rule with legacy_proof_client::a_stored_prefix_has_the_history_of_its_agent in agent_log_legacy_proof::a_stored_prefix_proves_only_its_own_agent_and_rows
+    assert(exact); // checks legacy_prefix_admission_rule with legacy_proof_client::a_stored_prefix_has_the_history_of_its_agent in legacy_prefix_admission::a_stored_prefix_is_current_only_for_its_own_agent
 }
 
 pub fn the_tail_is_the_exact_stored_row(agent: &str, other: &str, digest: &[u8], changed: &[u8])
@@ -169,6 +169,39 @@ pub fn a_legacy_row_belongs_to_the_unchanged_agent(format: u64) {
     let changed = unchanged_legacy(false, None::<&u64>);
     let segmented = unchanged_legacy(true, Some(&format));
     assert(own && !changed && !segmented); // checks legacy_row_rule with legacy_proof_client::a_legacy_row_belongs_to_the_unchanged_agent in agent_log_legacy_proof::proof_choices_keep_their_order_and_scope
+}
+
+proof fn a_proof_start_has_one_answer<P, E, F: FnOnce() -> Result<Option<P>, E>>(
+    quarantined: bool, head: u64, parse: F, one: Result<ProofStart<P>, E>, other: Result<ProofStart<P>, E>,
+)
+    requires
+        !quarantined ==> cma_core_store::rules::answers_one_result(parse),
+        legacy_proof_start_rule(quarantined, head, parse, one),
+        legacy_proof_start_rule(quarantined, head, parse, other),
+    ensures one == other,
+{
+}
+
+proof fn a_quarantine_has_one_answer<'a, C, F: Fn(&'a C, &'a C) -> bool>(
+    caller: &'a C, exception: &'a C, equal: F, result: ProofResult, one: bool, other: bool,
+)
+    requires
+        result is Corrupt ==> cma_core_store::rules::answers_once_for(equal, caller, exception),
+        legacy_proof_quarantine_rule(caller, exception, equal, result, one),
+        legacy_proof_quarantine_rule(caller, exception, equal, result, other),
+    ensures one == other,
+{
+}
+
+proof fn an_unchanged_agent_has_one_answer<'a, A, F: Fn(&'a A, &'a A) -> bool>(
+    stored: &'a A, agent: &'a A, equal: F, one: bool, other: bool,
+)
+    requires
+        cma_core_store::rules::answers_once_for(equal, stored, agent),
+        legacy_agent_unchanged_rule(stored, agent, equal, one),
+        legacy_agent_unchanged_rule(stored, agent, equal, other),
+    ensures one == other,
+{
 }
 
 }

@@ -1,7 +1,7 @@
 --- a/src/agent_worker_transaction/publication_history/rules.rs
 +++ b/src/agent_worker_transaction/publication_history/rules.rs
-@@ -215,3 +215,3 @@
+@@ -218,3 +218,3 @@
  ) -> HistoryRead {
--    if read.bounded && (first || repeat && recent) {
+-    if read.bounded && (first || repeat && recent()) {
 +    if read.bounded && (first || repeat) {
          HistoryRead::Kept

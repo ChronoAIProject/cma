@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_publication/rules.rs
++++ b/src/agent_worker_transaction/startup_publication/rules.rs
+@@ -17,3 +17,3 @@
+ pub fn publication_committed(ended: Option<ReadyAnswer>) -> bool {
+-    matches!(ended, Some(ReadyAnswer::Committed))
++    matches!(ended, Some(ReadyAnswer::Committed | ReadyAnswer::Replayed))
+ }

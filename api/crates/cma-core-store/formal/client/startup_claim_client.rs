@@ -87,4 +87,15 @@ fn a_candidate_needs_its_place_and_its_member() {
     assert(both && !place && !member); // checks startup_candidate_rule with startup_claim_client::a_candidate_needs_its_place_and_its_member in startup_claim::a_startup_is_asked_for_by_a_named_member
 }
 
+proof fn a_later_attempt_has_one_answer<L, F: FnOnce(&L, &L) -> bool>(
+    first: Option<(&L, i64)>, stored: &L, custody: ClaimCustody, now_ms: i64, equal: F, one: bool, other: bool,
+)
+    requires
+        first matches Some((first, _)) ==> cma_core_store::rules::answers_once_for(equal, first, stored),
+        startup_observation_rule(first, stored, custody, now_ms, equal, one),
+        startup_observation_rule(first, stored, custody, now_ms, equal, other),
+    ensures one == other,
+{
+}
+
 }

@@ -11,6 +11,7 @@ use crate::{
     agent_log_segments::{log_store::AgentLogs, read_observation::ReadPort},
     agent_log_storage::{legacy_proof::trusted_summary_and_tail_at_head, parse_integrity},
     agent_restart_receipt::RecordedRestart,
+    agent_stop_evidence::rules::required_value,
     control_publication_error::{rules::ControlFailure, PublicationError},
     guarded::GuardedWriteError,
     CoreStore,
@@ -30,6 +31,7 @@ use mongodb::{
 use std::time::Duration;
 
 pub mod publication;
+pub mod restart_admission;
 pub mod restart_dispatch;
 pub mod restart_pin;
 pub mod restart_plan;
@@ -37,8 +39,8 @@ pub mod restart_rollback;
 pub mod rules;
 use rules::{
     control_kept, held_operation, held_outcome, held_receipt, next_control_fence, origin_guard,
-    proved_tail_kept, renewed_agent, same_incarnation, workflow_outcome, AgentState, Incarnation,
-    OriginGuard, ScheduledControl,
+    proved_tail_kept, renewed_agent, reservation_of, reserved_successor, same_incarnation,
+    workflow_outcome, AgentState, Incarnation, OriginGuard, ScheduledControl, StoredReservation,
 };
 
 pub const CONTROL_ATTEMPTS: usize = 8;
@@ -301,4 +303,42 @@ pub fn insert_renewed_lease_filter(
     };
     filter.insert("op_lease.admitted_fence", origin);
     Ok(doc! {"$gte": ["$op_lease.lease_until_ms", lease.lease_until_ms]})
+}
+
+/// Raise a successor above the fence that the ended operation reserved for it.
+// formal: core — Refuse a reservation of this operation without a usable fence as a conflict. | BSON document access | A Start keeps its reservation for the purge. A Restart keeps it in its rollback, or in the end of that rollback. Also decided by agent_control_transaction::rules::reservation_of and agent_stop_evidence::rules::required_value. | agent_control_transaction::rules::reserved_successor
+pub fn successor_fence(
+    row: &Document,
+    previous: &ActiveOpLease,
+    successor: u64,
+) -> Result<u64, ApplyError> {
+    let finished = row.get_document("agent_restart_rollback_finality").ok();
+    let reservation = reservation_of(
+        previous.op_kind,
+        row.get("startup_purge_reservation"),
+        row.get("restart_rollback_reservation"),
+        finished.and_then(|witness| witness.get("reservation")),
+    );
+    let fence = reserved_successor(
+        stored_reservation(reservation),
+        &previous.op_id,
+        previous.op_fence,
+        successor,
+    );
+    let refused = ApplyError::Domain(AgentControlStoreError::Conflict);
+    required_value(fence, refused)
+}
+
+// formal: blocked — Read the operation and the fence of a reservation, and keep an absent field apart from one that is no document. | BSON document access | Text and number are read by their own type only. | restart_admission::a_reservation_is_read_by_its_own_types
+fn stored_reservation(reservation: Option<&Bson>) -> StoredReservation<'_> {
+    let Some(reservation) = reservation else {
+        return StoredReservation::Absent;
+    };
+    match reservation.as_document() {
+        None => StoredReservation::Unreadable,
+        Some(named) => StoredReservation::Named {
+            operation: named.get_str("operation_id").ok(),
+            fence: named.get_i64("authority_fence").ok(),
+        },
+    }
 }

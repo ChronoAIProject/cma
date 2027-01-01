@@ -1,6 +1,6 @@
 --- a/src/agent_log_storage/legacy_proof/rules.rs
 +++ b/src/agent_log_storage/legacy_proof/rules.rs
-@@ -216,3 +216,3 @@
+@@ -219,3 +219,3 @@
  pub fn audits_corruption(quarantined: bool, result: ProofResult) -> bool {
 -    !quarantined && matches!(result, ProofResult::Corrupt)
 +    matches!(result, ProofResult::Corrupt)

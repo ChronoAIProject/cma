@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_admission/rules_spec.rs
++++ b/src/agent_control_transaction/restart_admission/rules_spec.rs
+@@ -74,3 +74,3 @@
+ pub open spec fn restart_capacity_rule(entries: usize, capacity: AppendCapacity) -> bool {
+-    capacity == if entries == 0 { AppendCapacity::Normal } else { AppendCapacity::StopOrFailure }
++    entries > 0 ==> capacity == AppendCapacity::StopOrFailure
+ }

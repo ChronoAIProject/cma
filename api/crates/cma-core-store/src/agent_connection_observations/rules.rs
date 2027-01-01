@@ -60,7 +60,7 @@ pub fn entry_live(remaining_ns: u128) -> bool {
 // Rule — Reuse a validated row only while its entry lives and only for exactly the same bytes.
 #[cfg_attr(verus_keep_ghost, verus_spec(reuse =>
     requires forall |left: &'a [u8], right: &'a [u8]| #[trigger] equal.requires((left, right)),
-        forall |left: &'a [u8], right: &'a [u8], yes: bool| !(#[trigger] equal.ensures((left, right), yes) && equal.ensures((left, right), !yes)),
+        crate::rules::answers_once_each(equal),
     ensures observation_reuse_rule(kept, row, equal, reuse)
 ))]
 pub fn observation_reusable<'a, F: Fn(&'a [u8], &'a [u8]) -> bool>(

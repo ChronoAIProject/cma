@@ -1,7 +1,7 @@
 use cma_core_store::agent_capacity_recovery::{
     current_result::ResultPosition,
     receipt_binding::{
-        recovery_digest_kept, recovery_receipt_bound, recovery_receipt_lineage_matches,
+        recovery_digest_kept, recovery_digest_kept_rule, recovery_receipt_bound, recovery_receipt_lineage_matches,
         recovery_receipt_source_matches, RecoveryBinding,
     },
     result_rules::{RecoveryIdentity, RecoveryPublication},
@@ -61,5 +61,16 @@ verus! {
         let unread = recovery_digest_kept(false, || -> (r: Result<bool, u8>) ensures r == Err::<bool, u8>(3) { Err(3) });
         assert(same == Ok::<bool, u8>(true) && changed == Ok::<bool, u8>(false) && broken == Err::<bool, u8>(3) && later == Ok::<bool, u8>(true) && unread == Ok::<bool, u8>(true)); // checks recovery_digest_kept_rule with receipt_binding_client::a_digest_is_asked_for_only_at_the_retained_position in recovery_receipts::only_a_completed_result_may_prove_a_later_agent
     }
+
+proof fn a_kept_digest_has_one_answer<E, F: FnOnce() -> Result<bool, E>>(
+    retained: bool, digest: F, one: Result<bool, E>, other: Result<bool, E>,
+)
+    requires
+        retained ==> cma_core_store::rules::answers_one_result(digest),
+        recovery_digest_kept_rule(retained, digest, one),
+        recovery_digest_kept_rule(retained, digest, other),
+    ensures one == other,
+{
+}
 
 }

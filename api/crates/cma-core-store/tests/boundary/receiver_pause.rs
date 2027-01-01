@@ -31,10 +31,14 @@ use mongodb::bson::{
     deserialize_from_document, doc, serialize_to_bson, serialize_to_document, Bson, Document,
 };
 use sha2::{Digest, Sha256};
+use std::sync::LazyLock;
 
 const RUNTIME: &str = "runtime";
 const NATIVE: &str = "agent-sandbox:member:sandbox-uid";
 const TIME: &str = "2026-12-31T00:00:00Z";
+/// The one Home of this Sandbox. Every new one gets its own volume.
+static HOME: LazyLock<SandboxHome> =
+    LazyLock::new(|| native_home(&layer2_core::SandboxId("sbx_receiver".into())));
 
 const READERS: ReceiverReaders = ReceiverReaders {
     sandbox: read_sandbox,
@@ -192,7 +196,7 @@ pub(super) fn paused() -> Case {
 pub(super) fn paused_at(generation: u64, boot: &str) -> Case {
     let mut parent = sandbox("sbx_receiver");
     parent.status = SandboxStatus::Paused;
-    parent.lifecycle.home = Some(Box::new(native_home(&parent.id)));
+    parent.lifecycle.home = Some(Box::new(HOME.clone()));
     let home_identity = identity(&parent);
     parent.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
         home_identity: home_identity.clone(),
@@ -674,7 +678,7 @@ fn a_revive_follows_only_the_pause_that_it_names() {
         (3, "first")
     );
     assert_eq!(proof.runtime.home_identity, identity(&case.parent));
-    assert!(proof.matches_pause_lease(&case.lease()));
+    assert!(proof.ended(&case.lease(), &binding(3, "first", "before")));
     assert!(proof.matches_predecessor(&case.lease(), &case.parent));
     assert_eq!(
         proof.stop_binding(&case.parent),
@@ -1102,5 +1106,30 @@ async fn each_lookup_reads_its_own_rows_from_a_majority() {
         assert_eq!(found.err(), Some(failure));
         let found = receiver_stop(&store, &READERS, "sbx", RUNTIME, 2).await;
         assert_eq!(found.err(), Some(failure));
+    }
+}
+
+#[test]
+fn a_revive_follows_the_lease_and_the_binding_of_its_pause() {
+    let case = paused();
+    let proof = RevivePauseProof::capture(&case.row, &case.parent).unwrap();
+    let (lease, stopped) = (case.lease(), binding(3, "first", "before"));
+    assert!(proof.ended(&lease, &stopped));
+    let leases: [(&str, fn(&mut ActiveOpLease)); 3] = [
+        ("operation", |lease| lease.op_id = "other".into()),
+        ("fence", |lease| lease.op_fence += 1),
+        ("kind", |lease| lease.op_kind = MajorOpKind::ReviveSandbox),
+    ];
+    for (name, change) in leases {
+        let mut lease = lease.clone();
+        change(&mut lease);
+        assert!(!proof.ended(&lease, &stopped), "{name}");
+    }
+    for (name, stopped) in [
+        ("generation", binding(4, "first", "before")),
+        ("boot", binding(3, "second", "before")),
+        ("version", binding(3, "first", "after")),
+    ] {
+        assert!(!proof.ended(&lease, &stopped), "{name}");
     }
 }

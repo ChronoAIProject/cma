@@ -1,6 +1,6 @@
 --- a/src/agent_control_retry/rules.rs
 +++ b/src/agent_control_retry/rules.rs
-@@ -320,3 +320,3 @@
+@@ -355,3 +355,3 @@
          // A first fence above the signed range is as unreadable as a missing one.
 -        None => origin > i64::MAX as u64,
 +        None => true,

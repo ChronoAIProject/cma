@@ -1,4 +1,7 @@
-use cma_core_store::agent_worker_store::skill_claim::rules::*;
+use cma_core_store::{
+    agent_worker_store::skill_claim::rules::*, work_publication::rules::FenceFailure,
+};
+use cma_kit_mongo::transactions::CommitResolution;
 
 type Leave = ClaimLeave<&'static str, i32>;
 
@@ -286,13 +289,13 @@ fn only_a_confirmed_commit_returns_the_skill() {
     for (outcome, expected) in [
         (Ok(Some("claimed")), Ok("claimed")),
         (Ok(None), Err(Leave::Unclaimed)),
-        (Err(ClaimError::Domain("conflict")), Err(Leave::Unclaimed)),
+        (Err(FenceFailure::Domain("conflict")), Err(Leave::Unclaimed)),
         (
-            Err(ClaimError::Domain("corrupt")),
+            Err(FenceFailure::Domain("corrupt")),
             Err(Leave::Refused("corrupt")),
         ),
-        (Err(ClaimError::Driver(112)), Err(Leave::Again)),
-        (Err(ClaimError::Driver(9)), Err(Leave::Failed(9))),
+        (Err(FenceFailure::Driver(112)), Err(Leave::Again)),
+        (Err(FenceFailure::Driver(9)), Err(Leave::Failed(9))),
     ] {
         assert_eq!(step(outcome), expected);
     }
@@ -305,5 +308,38 @@ fn only_a_confirmed_commit_returns_the_skill() {
         (ClaimReply::Unknown(9), ClaimEnd::Failed(9)),
     ] {
         assert_eq!(claim_end("claimed", reply), expected);
+    }
+}
+
+#[test]
+fn every_end_of_an_attempt_has_its_answer() {
+    for (resolution, expected) in [
+        (CommitResolution::Committed, ClaimReply::Committed),
+        (CommitResolution::Retry(1), ClaimReply::Retry),
+        (CommitResolution::Failed(2), ClaimReply::Failed(2)),
+        (CommitResolution::Unknown(3), ClaimReply::Unknown(3)),
+    ] {
+        assert_eq!(claim_reply(resolution), expected);
+    }
+    assert_eq!([0, 1, 7].map(claim_fence), [None, Some(1), Some(7)]);
+
+    type Answer = Result<Option<Option<&'static str>>, &'static str>;
+    let convert = |code: i32| if code == 9 { "converted" } else { "other" };
+    let left: [(Leave, Answer); 4] = [
+        (Leave::Again, Ok(None)),
+        (Leave::Unclaimed, Ok(Some(None))),
+        (Leave::Refused("corrupt"), Err("corrupt")),
+        (Leave::Failed(9), Err("converted")),
+    ];
+    for (leave, expected) in left {
+        assert_eq!(attempt_left(leave, convert), expected);
+    }
+    let ended: [(ClaimEnd<&'static str, i32>, Answer); 3] = [
+        (ClaimEnd::Claimed("claimed"), Ok(Some(Some("claimed")))),
+        (ClaimEnd::Again, Ok(None)),
+        (ClaimEnd::Failed(9), Err("converted")),
+    ];
+    for (end, expected) in ended {
+        assert_eq!(attempt_ended(end, convert), expected);
     }
 }

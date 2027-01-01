@@ -62,4 +62,42 @@ fn a_startup_keeps_its_operation_and_its_receiver() {
     assert(both && !operation && !receiver); // checks startup_claimed_rule with startup_custody_client::a_startup_keeps_its_operation_and_its_receiver in startup_custody::a_startup_keeps_its_operation_and_its_receiver
 }
 
+fn only_a_renewed_lease_is_committed() {
+    let renewed = renewal_committed(true, true);
+    let read = renewal_committed(true, false);
+    let refused = renewal_committed(false, true);
+    assert(renewed && !read && !refused); // checks custody_commit_rule with startup_custody_client::only_a_renewed_lease_is_committed in startup_custody::only_a_renewed_lease_is_committed
+}
+
+proof fn a_claimed_worktree_has_one_answer<W, F: FnOnce(&W, &W) -> bool>(
+    same_parents: bool, held: &W, claimed: &W, same: F, one: bool, other: bool,
+)
+    requires
+        same_parents ==> cma_core_store::rules::answers_once_for(same, held, claimed),
+        claimed_parents_rule(same_parents, held, claimed, same, one),
+        claimed_parents_rule(same_parents, held, claimed, same, other),
+    ensures one == other,
+{
+}
+
+proof fn a_custody_step_has_one_answer<L, F: FnOnce(&L, &L) -> bool>(
+    stored: &L, incumbent: Option<&L>, same: F, one: CustodyStep, other: CustodyStep,
+)
+    requires
+        incumbent matches Some(incumbent) ==> cma_core_store::rules::answers_once_for(same, stored, incumbent),
+        custody_step_rule(stored, incumbent, same, one),
+        custody_step_rule(stored, incumbent, same, other),
+    ensures one == other,
+{
+}
+
+proof fn an_unknown_lease_has_one_answer<F: FnOnce() -> bool>(stored: bool, owned: bool, served: F, one: bool, other: bool)
+    requires
+        stored && owned ==> cma_core_store::rules::answers_once(served),
+        lease_confirmation_rule(stored, owned, served, one),
+        lease_confirmation_rule(stored, owned, served, other),
+    ensures one == other,
+{
+}
+
 }

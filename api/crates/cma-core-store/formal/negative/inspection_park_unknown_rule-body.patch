@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/parking/rules.rs
++++ b/src/agent_inspection_park/parking/rules.rs
+@@ -59,3 +59,3 @@
+         Ok(()) => {
+-            if recorded {
++            if !recorded {
+                 Ok(Some(id))

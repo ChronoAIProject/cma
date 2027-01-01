@@ -271,7 +271,7 @@ pub struct RequeuedReview<'a, T> {
 // Rule — Confirm again only the accepted review that the operator requeued since the last try.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
-        forall |left: &'a T, right: &'a T, yes: bool| !(#[trigger] equal.ensures((left, right), yes) && equal.ensures((left, right), !yes)),
+        crate::rules::answers_once_each(equal),
     ensures requeued_review_rule(park, equal, result),
 ))]
 pub fn requeued_review_continues<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(
@@ -325,7 +325,7 @@ pub fn park_readback<T>(stored: StoredPark<T>) -> ParkReadback<T> {
 // Rule — A refused confirmation is settled by another park or by this park already confirmed.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
-        forall |left: &'a T, right: &'a T, yes: bool| !(#[trigger] equal.ensures((left, right), yes) && equal.ensures((left, right), !yes)),
+        crate::rules::answers_once_each(equal),
     ensures retained_settled_rule(current, expected, equal, result),
 ))]
 pub fn retained_review_settled<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(

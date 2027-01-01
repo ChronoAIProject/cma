@@ -230,45 +230,6 @@ fn provenance_error(error: ReadError) -> ApplyError {
 
 use cma_core_store::guarded::GuardedWriteError;
 
-pub(in crate::store) async fn startup_source(
-    store: &MongoSandboxStore,
-    claim: &layer2_core::sandbox::store::AgentStartupClaim,
-    proof: &layer2_core::sandbox::store::AgentStartupReady,
-    scope: &mut TransactionScope<'_>,
-) -> Result<
-    crate::store::agent_worker_transaction::prepared_open_ready::StartupSource,
-    GuardedWriteError,
-> {
-    crate::store::agent_worker_transaction::prepared_open_ready::verify_startup_source(
-        store,
-        claim,
-        proof,
-        scope.session(),
-    )
-    .await
-}
-
-pub(in crate::store) async fn finish_startup(
-    store: &MongoSandboxStore,
-    claim: &layer2_core::sandbox::store::AgentStartupClaim,
-    worktree: &layer2_core::sandbox::Worktree,
-    tree: &layer2_core::sandbox::Worktree,
-    next: &layer2_core::sandbox::Agent,
-    at: &str,
-    scope: &mut TransactionScope<'_>,
-) -> Result<layer2_core::sandbox::store::AgentStartupPublication, GuardedWriteError> {
-    crate::store::agent_worker_transaction::prepared_replay::finish_startup(
-        store,
-        claim,
-        worktree,
-        tree,
-        next,
-        at,
-        scope.session(),
-    )
-    .await
-}
-
 pub(in crate::store) async fn write_startup_legacy(
     store: &MongoSandboxStore,
     scope: &mut TransactionScope<'_>,

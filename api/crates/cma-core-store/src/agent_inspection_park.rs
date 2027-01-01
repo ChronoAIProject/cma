@@ -13,11 +13,14 @@ use crate::{core_store::SANDBOXES, sandbox_transactions::ApplyError, CoreStore};
 
 mod claim;
 mod confirm;
+pub mod parking;
 mod recovery;
 mod retained;
 pub mod rules;
 pub mod settlement;
-pub use claim::{for_claim, ClaimPark, ClaimProbe, ClaimStep};
+pub use claim::{
+    claim_in_session, for_claim, ClaimPark, ClaimProbe, ClaimStep, ParkedClaim, ReadServerTime,
+};
 pub use confirm::InspectionConfirmation;
 pub(crate) use retained::same_document;
 pub use retained::{

@@ -19,7 +19,7 @@ pub fn recovery_checkpoint_turn_precedes(turn: u64, first_append: u64) -> bool {
 
 // Rule — A checkpoint proves a failure only when it recorded the anchor, belongs to the Agent and began after the failed turn. Each one is asked only after the one before it holds.
 #[cfg_attr(verus_keep_ghost, verus_spec(proved =>
-    requires matches_agent.requires(()), !(matches_agent.ensures((), true) && matches_agent.ensures((), false)),
+    requires matches_agent.requires(()), crate::rules::answers_once(matches_agent),
     ensures recovery_checkpoint_proved_rule(recorded, matches_agent, turn, first_append, proved),
 ))]
 pub fn recovery_checkpoint_proved<F: FnOnce() -> bool>(

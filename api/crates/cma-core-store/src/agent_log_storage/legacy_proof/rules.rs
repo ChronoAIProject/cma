@@ -1,7 +1,10 @@
 //! When a stored prefix proves a legacy Agent log, and what a damaged prefix causes.
 
-use crate::agent_log_reader_rules::{
-    legacy_prefix_shape, legacy_prefix_state, LegacyPrefixEvidence, LegacyPrefixState,
+use crate::{
+    agent_log_reader_rules::{
+        legacy_prefix_shape, legacy_prefix_state, LegacyPrefixEvidence, LegacyPrefixState,
+    },
+    agent_log_segments::publication::rules::same_fingerprint,
 };
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -19,7 +22,7 @@ pub enum ProofStart<P> {
 
 /// A quarantined Agent is refused before its stored proof is decoded.
 #[cfg_attr(verus_keep_ghost, verus_spec(start =>
-    requires parse.requires(()),
+    requires !quarantined ==> crate::rules::answers_one_result(parse),
     ensures legacy_proof_start_rule(quarantined, head, parse, start),
 ))]
 pub fn proof_start<P, E, F>(quarantined: bool, head: u64, parse: F) -> Result<ProofStart<P>, E>
@@ -83,8 +86,9 @@ pub(crate) fn same_digest(left: &[u8], right: &[u8]) -> bool {
     true
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(zero => ensures zero == legacy_zero_digest(digest@)))]
-pub(crate) fn zero_digest(digest: &[u8]) -> bool {
+// Rule — The digest of an empty log is zero in every byte.
+#[cfg_attr(verus_keep_ghost, verus_spec(zero => ensures legacy_zero_digest_rule(digest, zero)))]
+pub fn zero_digest(digest: &[u8]) -> bool {
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= digest.len(), forall |i: int| 0 <= i < index ==> #[trigger] digest@[i] == 0,
@@ -111,16 +115,14 @@ pub struct PrefixLimits {
     pub bytes: usize,
 }
 
-/// A proof ahead of its Agent is damaged, and so is another history or a wrong shape. A current proof with a valid
-/// checkpoint must also agree with the Agent; an older one is not compared.
+// Rule — A proof ahead of its Agent is damaged, and its history is not asked. Another history or a wrong shape is damage for an older proof as well. Only a current proof with a valid checkpoint is compared with the Agent, and it must agree.
 #[cfg_attr(verus_keep_ghost, verus_spec(admission =>
-    requires checkpoint_agrees.requires(()),
-    ensures legacy_prefix_admission_rule(
-        &stored, history@, revision, captured, &limits, checkpoint_valid, checkpoint_agrees, admission),
+    requires own_history.requires(()), one_history(own_history), checkpoint_agrees.requires(()), one_checkpoint_answer(checkpoint_agrees),
+    ensures legacy_prefix_admission_rule(&stored, own_history, revision, captured, &limits, checkpoint_valid, checkpoint_agrees, admission),
 ))]
-pub fn prefix_admission<F: FnOnce() -> bool>(
+pub fn prefix_admission<const N: usize, H: FnOnce() -> [u8; N], F: FnOnce() -> bool>(
     stored: StoredPrefix<'_>,
-    history: &[u8],
+    own_history: H,
     revision: u64,
     captured: (u64, u64),
     limits: PrefixLimits,
@@ -132,12 +134,13 @@ pub fn prefix_admission<F: FnOnce() -> bool>(
     if matches!(state, LegacyPrefixState::Ahead) {
         return PrefixAdmission::Ahead;
     }
+    let history = own_history();
     let evidence = LegacyPrefixEvidence {
         head: stored.head,
         entries: stored.entries,
         bytes: stored.bytes,
         through: stored.through,
-        history_matches: same_digest(stored.history, history),
+        history_matches: same_fingerprint(stored.history, history.as_slice()),
         zero_head_hash: zero_digest(stored.head_hash),
     };
     if !legacy_prefix_shape(evidence, limits.entries, limits.bytes) {
@@ -219,7 +222,7 @@ pub fn audits_corruption(quarantined: bool, result: ProofResult) -> bool {
 
 /// Damage quarantines the Agent for every caller but the one that keeps its own disposition.
 #[cfg_attr(verus_keep_ghost, verus_spec(quarantine =>
-    requires equal.requires((caller, exception)),
+    requires equal.requires((caller, exception)), result is Corrupt ==> crate::rules::answers_once_for(equal, caller, exception),
     ensures legacy_proof_quarantine_rule(caller, exception, equal, result, quarantine),
 ))]
 pub fn quarantines<'a, C, F: Fn(&'a C, &'a C) -> bool>(
@@ -276,7 +279,7 @@ pub fn notes_quarantine(bounded: bool, quarantined: bool) -> bool {
 
 /// A proof or capture uses only the unchanged Agent of its row.
 #[cfg_attr(verus_keep_ghost, verus_spec(unchanged =>
-    requires forall |left: &'a A, right: &'a A| #[trigger] equal.requires((left, right)),
+    requires equal.requires((stored, agent)), crate::rules::answers_once_for(equal, stored, agent),
     ensures legacy_agent_unchanged_rule(stored, agent, equal, unchanged),
 ))]
 pub fn agent_unchanged<'a, A, F: Fn(&'a A, &'a A) -> bool>(

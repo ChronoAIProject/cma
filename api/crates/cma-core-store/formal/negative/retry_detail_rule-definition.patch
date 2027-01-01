@@ -1,6 +1,6 @@
 --- a/src/agent_control_retry/rules_spec.rs
 +++ b/src/agent_control_retry/rules_spec.rs
-@@ -66,3 +66,3 @@
+@@ -77,3 +77,3 @@
  pub open spec fn retry_detail_rule(class: &str, ledger: FailureText<'_>, startup: FailureText<'_>, refused: &str, detail: &str) -> bool {
 -    detail@ == if class@ == ledger.class@ { ledger.detail@ } else if class@ == startup.class@ { startup.detail@ } else { refused@ }
 +    detail@ == ledger.detail@ || detail@ == startup.detail@ || detail@ == refused@

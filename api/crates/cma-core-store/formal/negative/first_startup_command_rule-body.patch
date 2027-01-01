@@ -1,6 +1,6 @@
 --- a/src/agent_worker_store/startup_claim/rules.rs
 +++ b/src/agent_worker_store/startup_claim/rules.rs
-@@ -130,3 +130,3 @@
+@@ -142,3 +142,3 @@
  pub fn first_command_waits(has_command: bool, pending: bool) -> bool {
 -    !has_command || pending
 +    !has_command || !pending

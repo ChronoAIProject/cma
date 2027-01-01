@@ -46,6 +46,10 @@ pub open spec fn custody_step_rule<L, F: FnOnce(&L, &L) -> bool>(
     }
 }
 
+pub open spec fn custody_commit_rule(held: bool, renews: bool, commits: bool) -> bool {
+    commits <==> held && renews
+}
+
 #[verifier::prophetic]
 pub open spec fn lease_confirmation_rule<F: FnOnce() -> bool>(
     stored: bool, owned: bool, served: F, confirmed: bool,

@@ -100,6 +100,31 @@ fn the_next_fence_fits_its_column() {
     assert(first == Some(9u64) && last == Some(9_223_372_036_854_775_807u64) && full is None && above is None); // checks control_fence_rule with control_transaction_client::the_next_fence_fits_its_column in control_transaction::the_next_fence_fits_its_column
 }
 
+fn a_reservation_belongs_to_the_ended_operation() {
+    let started = reservation_of(MajorOpKind::StartAgent, Some(1u64), Some(2u64), Some(3u64));
+    let open = reservation_of(MajorOpKind::RestartAgent, Some(1u64), Some(2u64), Some(3u64));
+    let finished = reservation_of(MajorOpKind::RestartAgent, Some(1u64), None, Some(3u64));
+    let unreserved = reservation_of(MajorOpKind::RestartAgent, Some(1u64), None, None);
+    let stopped = reservation_of(MajorOpKind::StopAgent, Some(1u64), Some(2u64), Some(3u64));
+    assert(started == Some(1u64) && open == Some(2u64) && finished == Some(3u64) && unreserved is None && stopped is None); // checks control_reservation_rule with control_transaction_client::a_reservation_belongs_to_the_ended_operation in restart_admission::a_successor_goes_above_the_fence_that_was_reserved_for_it
+}
+
+fn a_successor_goes_above_its_reservation(own: &str, other: &str)
+    requires own@ != other@,
+{
+    let above = reserved_successor(StoredReservation::Named { operation: Some(own), fence: Some(30) }, own, 20, 25);
+    let below = reserved_successor(StoredReservation::Named { operation: Some(own), fence: Some(10) }, own, 20, 25);
+    let foreign = reserved_successor(StoredReservation::Named { operation: Some(other), fence: Some(30) }, own, 20, 25);
+    let unnamed = reserved_successor(StoredReservation::Named { operation: None, fence: Some(30) }, own, 20, 25);
+    let unfenced = reserved_successor(StoredReservation::Named { operation: Some(own), fence: None }, own, 20, 25);
+    let zero = reserved_successor(StoredReservation::Named { operation: Some(own), fence: Some(0) }, own, 20, 25);
+    let absent = reserved_successor(StoredReservation::Absent, own, 20, 25);
+    let unreadable = reserved_successor(StoredReservation::Unreadable, own, 20, 25);
+    let ghost raised = above == Some(31u64) && below == Some(21u64);
+    let ghost kept = foreign == Some(25u64) && unnamed == Some(25u64) && absent == Some(25u64);
+    assert(raised && kept && unfenced is None && zero is None && unreadable is None); // checks reserved_successor_rule with control_transaction_client::a_successor_goes_above_its_reservation in restart_admission::a_reservation_is_read_by_its_own_types
+}
+
 fn a_retry_ends_the_same_proved_log(one: &u8, two: &u8)
     requires *one != *two,
 {

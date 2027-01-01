@@ -156,8 +156,8 @@ pub fn driver_error<D, E>(error: &BodyError<D, E>) -> Option<&E> {
 // Rule — Only a write conflict of the driver lets a control run again. A domain refusal never does.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires control_conflict_known(*error, conflict),
-        *error matches BodyError::Driver(source) ==> (forall |yes: bool| !(#[trigger] conflict.ensures((&source,), yes) && conflict.ensures((&source,), !yes))),
-        *error matches BodyError::Fence(source) ==> (forall |yes: bool| !(#[trigger] conflict.ensures((&source,), yes) && conflict.ensures((&source,), !yes))),
+        *error matches BodyError::Driver(source) ==> crate::rules::answers_once_to(conflict, &source),
+        *error matches BodyError::Fence(source) ==> crate::rules::answers_once_to(conflict, &source),
     ensures control_repeats_rule(*error, conflict, result),
 ))]
 pub fn attempt_repeats<D, E, F: Fn(&E) -> bool>(error: &BodyError<D, E>, conflict: F) -> bool {
@@ -240,8 +240,8 @@ pub fn unchanged_attempt<T, W, D, E, P>(
 // Rule — After a confirmed end, a write conflict runs again and every other error is final. Without a confirmed end nothing runs again.
 #[cfg_attr(verus_keep_ghost, verus_spec(attempt =>
     requires control_conflict_known(error, conflict),
-        error matches BodyError::Driver(source) ==> (forall |yes: bool| !(#[trigger] conflict.ensures((&source,), yes) && conflict.ensures((&source,), !yes))),
-        error matches BodyError::Fence(source) ==> (forall |yes: bool| !(#[trigger] conflict.ensures((&source,), yes) && conflict.ensures((&source,), !yes))),
+        error matches BodyError::Driver(source) ==> crate::rules::answers_once_to(conflict, &source),
+        error matches BodyError::Fence(source) ==> crate::rules::answers_once_to(conflict, &source),
     ensures control_aborted_rule(error, conflict, confirmed, attempt),
 ))]
 pub fn aborted_attempt<T, W, D, E, P, F: Fn(&E) -> bool>(
@@ -261,7 +261,7 @@ pub fn aborted_attempt<T, W, D, E, P, F: Fn(&E) -> bool>(
 // Rule — A commit without an answer keeps the write for a later reading. Only a refused commit with a write conflict runs again.
 #[cfg_attr(verus_keep_ghost, verus_spec(attempt =>
     requires reply matches CommitReply::Retry(source) ==> conflict.requires((&source,)),
-        reply matches CommitReply::Retry(source) ==> (forall |yes: bool| !(#[trigger] conflict.ensures((&source,), yes) && conflict.ensures((&source,), !yes))),
+        reply matches CommitReply::Retry(source) ==> crate::rules::answers_once_to(conflict, &source),
     ensures control_committed_rule(write, reply, conflict, operation_time, attempt),
 ))]
 pub fn committed_attempt<T, W, D, E, P, F: Fn(&E) -> bool>(

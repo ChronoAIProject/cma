@@ -154,7 +154,7 @@ pub fn operation_matches(stored: &Request<'_>, given: &Request<'_>) -> bool {
 // Rule — An admitted witness continues only the unchanged Agent under the same live lease of this worker.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |expires: &'a str, now: &'a str| #[trigger] later.requires((expires, now)),
-        forall |expires: &'a str, now: &'a str, yes: bool| !(#[trigger] later.ensures((expires, now), yes) && later.ensures((expires, now), !yes)),
+        crate::rules::answers_once_each(later),
     ensures witness_source_rule(state, witness, held, current, lease, holder, now, later, result)
 ))]
 #[allow(clippy::too_many_arguments)]

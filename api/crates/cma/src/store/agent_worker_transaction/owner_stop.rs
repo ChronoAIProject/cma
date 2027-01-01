@@ -1,5 +1,5 @@
 //! Give the settlement of an owner Stop this store's transaction, budget, events and ownership.
-use super::{Agent, AgentWorkMutation, AgentWorkPublicationParents, ApplyError, SandboxStoreError};
+use super::{Agent, AgentWorkPublicationParents, SandboxStoreError};
 use crate::{
     sandbox::agent_process_proof::DurableAgentControlReceipt,
     store::{
@@ -15,7 +15,7 @@ use cma_core_store::{
     guarded::TransitionOutcome,
 };
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
-use mongodb::{bson::Document, ClientSession};
+use mongodb::ClientSession;
 
 pub(super) const SETTLEMENT_STEPS: SettlementSteps<MongoSandboxStore> = SettlementSteps {
     readers: READERS,
@@ -23,26 +23,6 @@ pub(super) const SETTLEMENT_STEPS: SettlementSteps<MongoSandboxStore> = Settleme
     append_event: APPEND_EVENT,
     fence_effect: FENCE_EFFECT,
 };
-
-pub(super) async fn settle(
-    store: &MongoSandboxStore,
-    row: &Document,
-    current: &Agent,
-    mutation: &AgentWorkMutation,
-    parents: Option<&AgentWorkPublicationParents>,
-    session: &mut ClientSession,
-) -> Result<(), ApplyError> {
-    owner_stop::settle_interrupted(
-        (store, settle_stop_budget),
-        (row, current),
-        mutation,
-        parents,
-        stop_parts,
-        session,
-    )
-    .await
-    .map_err(ApplyError::from)
-}
 
 impl MongoSandboxStore {
     /// The authenticated Stop effect runs before this transaction. Bind its

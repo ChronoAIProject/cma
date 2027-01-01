@@ -1,6 +1,6 @@
 --- a/src/agent_worker_store/startup_claim/rules.rs
 +++ b/src/agent_worker_store/startup_claim/rules.rs
-@@ -116,3 +116,3 @@
+@@ -128,3 +128,3 @@
              equal(first, stored)
 -                && (matches!(custody, ClaimCustody::Waited) || now_ms < deadline_ms)
 +                && (matches!(custody, ClaimCustody::Waited) || now_ms <= deadline_ms)

@@ -1,6 +1,7 @@
 //! Bind an admitted retry to the new work fence in the claim transaction.
 use super::rules::{claim_plan, claim_reads_park, probe_due, ClaimMarker, ClaimPlan, ParkPair};
 use super::*;
+use futures_util::future::BoxFuture;
 use layer2_core::sandbox::Sandbox;
 use mongodb::bson::DateTime;
 
@@ -90,6 +91,40 @@ pub fn for_claim<'a>(
             }),
         },
     )
+}
+
+/// Read the time of the server beside the Agent, on the caller's session. None means that the row is gone.
+pub type ReadServerTime<S> =
+    for<'a> fn(
+        &'a S,
+        &'a AgentId,
+        &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<Option<DateTime>, SandboxStoreError>>;
+
+/// One claim, with the Agent row that its transaction read.
+pub struct ParkedClaim<'a> {
+    pub row: &'a Document,
+    pub current: &'a Agent,
+    pub parent: &'a Sandbox,
+    pub successor: &'a ActiveOpLease,
+}
+
+/// Bind an admitted retry to the new work fence in the claim transaction.
+// formal: blocked — Read the server time only for a scheduled probe, and settle the probe with it. | MongoDB driver and borrowed BSON | Decided by agent_inspection_park::rules::claim_plan, agent_inspection_park::rules::probe_due. Every other claim is settled without a read. | inspection_parking::only_a_scheduled_probe_reads_the_server_time
+pub async fn claim_in_session<S: Sync>(
+    enabled: bool,
+    claim: &ParkedClaim<'_>,
+    (store, server_time): (&S, ReadServerTime<S>),
+    session: &mut ClientSession,
+) -> Result<ClaimPark, SandboxStoreError> {
+    let current = claim.current;
+    match for_claim(enabled, claim.row, current, claim.parent, claim.successor)? {
+        ClaimStep::Settled(claim) => Ok(claim),
+        ClaimStep::Probe(probe) => {
+            let now = server_time(store, &current.id, session).await?;
+            probe.settle(now)
+        }
+    }
 }
 
 // formal: core — Write the consumed retry with its next observation and the successor fence. | BSON | Number the next observation, then replace the fixed fields of the stored park. | agent_inspection_park::rules::next_generation

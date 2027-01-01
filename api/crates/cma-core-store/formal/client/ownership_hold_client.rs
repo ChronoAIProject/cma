@@ -115,4 +115,24 @@ fn a_hint_holds_until_just_before_its_end() {
     assert(early is Future && first is Held && last is Held && over is Expired); // checks hold_time_rule with ownership_hold_client::a_hint_holds_until_just_before_its_end in ownership_hold::a_current_hint_holds_only_its_exact_agent
 }
 
+fn an_observation_has_one_of_two_names(hexadecimal: &[u8], other: &[u8])
+    requires hexadecimal@.len() == 64, forall |i: int| 0 <= i < 64 ==> #[trigger] hexadecimal@[i] == 97u8, other@.len() == 36,
+{
+    let digits = observation_named(hexadecimal, false);
+    let canonical = observation_named(other, true);
+    let neither = observation_named(other, false);
+    assert(digits && canonical && !neither); // checks hold_observation_rule with ownership_hold_client::an_observation_has_one_of_two_names in ownership_hold::a_hint_needs_its_values_its_observation_and_its_key
+}
+
+fn a_hint_needs_its_values_its_observation_and_its_key() {
+    let hint = HoldHint {
+        version: 1, classifier: 1, owner_protocol: 1, receiver_lease_ms: 10_000, owner_epoch: 1, claimed_revision: 1,
+        observed_at_ms: 1_000, until_ms: 61_000 };
+    let exact = hint_accepted(&hint, 1, 10_000, true, true);
+    let values = hint_accepted(&HoldHint { version: 2, ..hint }, 1, 10_000, true, true);
+    let observation = hint_accepted(&hint, 1, 10_000, false, true);
+    let key = hint_accepted(&hint, 1, 10_000, true, false);
+    assert(exact && !values && !observation && !key); // checks hold_hint_accepted_rule with ownership_hold_client::a_hint_needs_its_values_its_observation_and_its_key in ownership_hold::a_hint_needs_its_values_its_observation_and_its_key
+}
+
 }

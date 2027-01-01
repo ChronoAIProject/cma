@@ -2,8 +2,7 @@
 use super::*;
 use crate::store::{agent_log_segments::source_keys::CmaReadPort, sandboxes::read_sandbox};
 use cma_core_store::agent_worker_transaction::pending_adoption::{
-    selection::{self, AdoptionStore, Selection},
-    staging,
+    selection::AdoptionStore, staging,
 };
 
 pub(in crate::store) use cma_core_store::agent_worker_transaction::adoption_witness as witness;
@@ -23,26 +22,6 @@ pub(super) fn adoption_store(
         enabled: store.segment_adoption_enabled,
         read_agent,
         read_sandbox,
-    }
-}
-
-// formal: no decision — Report the selection under its own name in the error of this transaction.
-pub(super) async fn select(
-    store: &MongoSandboxStore,
-    row: &Document,
-    current: &Agent,
-    mutation: &AgentWorkMutation,
-    segmented: bool,
-    observed: Option<AgentWorkPublicationParents>,
-    scope: &mut TransactionScope<'_>,
-) -> Result<(), ApplyError> {
-    let store = adoption_store(store);
-    let selection =
-        selection::select(&store, row, current, mutation, segmented, observed, scope).await?;
-    match selection {
-        Selection::Ordinary => Ok(()),
-        Selection::Stage(source) => Err(ApplyError::StagePending(source)),
-        Selection::Replayed => Err(ApplyError::PendingReplayed),
     }
 }
 

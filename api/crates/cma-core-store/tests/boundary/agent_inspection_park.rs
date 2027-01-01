@@ -15,7 +15,7 @@ use mongodb::bson::{doc, Bson, DateTime, Document};
 const AGENT: &str = "agt_fixture";
 const PARK: &str = "7f3a2b52-91a4-4c56-9d6e-0a9a3f1f0c11";
 
-fn binding() -> Document {
+pub(super) fn binding() -> Document {
     doc! {"runtime_id": "runtime", "runtime_version": "fixture", "bound_at": "fixture"}
 }
 
@@ -43,7 +43,7 @@ fn with(mut park: Document, field: &str, value: impl Into<Bson>) -> Document {
     park
 }
 
-fn lease(kind: MajorOpKind) -> ActiveOpLease {
+pub(super) fn lease(kind: MajorOpKind) -> ActiveOpLease {
     ActiveOpLease::successor(None, "operation".into(), kind, "worker".into(), 1_000).unwrap()
 }
 

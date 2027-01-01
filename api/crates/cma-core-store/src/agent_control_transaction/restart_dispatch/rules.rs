@@ -55,10 +55,10 @@ pub enum DispatchEnd<E> {
 // Rule — An Open is dispatched only by an executing Restart before the end of its lease and of its deadline, not before the last change of its Agent, on a free and active Sandbox with its credential, in a ready Workspace and from the Worktree that the Restart came from. The Open, its options, the retained runtime and the Agent must fit as well.
 #[cfg_attr(verus_keep_ghost, verus_spec(permitted =>
     requires request.requires(()), options.requires(()), retained.requires(()), qualified.requires(()),
-        forall |yes: bool| !(#[trigger] request.ensures((), yes) && request.ensures((), !yes)),
-        forall |yes: bool| !(#[trigger] options.ensures((), yes) && options.ensures((), !yes)),
-        forall |yes: bool| !(#[trigger] retained.ensures((), yes) && retained.ensures((), !yes)),
-        forall |yes: bool| !(#[trigger] qualified.ensures((), yes) && qualified.ensures((), !yes)),
+        crate::rules::answers_once(request),
+        crate::rules::answers_once(options),
+        crate::rules::answers_once(retained),
+        crate::rules::answers_once(qualified),
     ensures restart_dispatch_permit_rule(lease, times, parents, request, options, retained, qualified, permitted),
 ))]
 pub fn dispatch_permitted<

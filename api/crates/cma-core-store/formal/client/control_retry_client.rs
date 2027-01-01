@@ -242,4 +242,15 @@ fn a_kept_history_needs_the_stored_retry() {
     assert(both == Ok::<bool, u8>(true) && other == Ok::<bool, u8>(false) && broken == Err::<bool, u8>(3) && old == Ok::<bool, u8>(false) && unread == Ok::<bool, u8>(false)); // checks retry_history_use_rule with control_retry_client::a_kept_history_needs_the_stored_retry in retry_history::an_unproved_summary_leads_to_the_complete_scan
 }
 
+proof fn a_kept_history_has_one_answer<E, F: FnOnce() -> Result<bool, E>>(
+    entries: usize, marker: bool, retries: bool, logs: bool, recent: bool, stored: F, one: Result<bool, E>, other: Result<bool, E>,
+)
+    requires
+        retry_history_asked(entries, marker, retries, logs, recent) ==> cma_core_store::rules::answers_one_result(stored),
+        retry_history_use_rule(entries, marker, retries, logs, recent, stored, one),
+        retry_history_use_rule(entries, marker, retries, logs, recent, stored, other),
+    ensures one == other,
+{
+}
+
 } // verus!

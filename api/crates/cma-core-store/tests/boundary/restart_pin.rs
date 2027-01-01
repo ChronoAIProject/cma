@@ -19,7 +19,7 @@ use cma_core_store::{
 };
 use cma_kit_mongo::record_bson;
 use layer2_core::sandbox::{
-    lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
+    lifecycle::{MajorOpKind, OpExecPhase},
     store::SandboxStoreError,
     AgentStopReason,
 };

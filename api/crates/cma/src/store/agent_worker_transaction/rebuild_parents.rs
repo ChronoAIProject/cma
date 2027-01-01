@@ -35,11 +35,8 @@ pub(in crate::store) async fn startup_custody(
         |&(store, core, reads, claim, renew, clock), scope| {
             Box::pin(async move {
                 let read = (store, reads);
-                let lease = core
-                    .read_or_renew_startup(read, claim, renew, clock, scope.release())
-                    .await?;
-                let commit = lease.is_some() && renew.is_some();
-                Ok((lease, commit))
+                core.hold_startup(read, claim, renew, clock, scope.release())
+                    .await
             })
         },
     )
@@ -63,7 +60,6 @@ pub(in crate::store) async fn startup_custody(
     }
 }
 
-/// How a transaction fences the owner of an Agent, while every Agent belongs to one instance.
 /// How this store reads the rows of a startup and fences its receiver.
 pub(super) fn startup_reads(store: &MongoSandboxStore) -> StartupReads<MongoSandboxStore> {
     StartupReads {
@@ -74,6 +70,7 @@ pub(super) fn startup_reads(store: &MongoSandboxStore) -> StartupReads<MongoSand
     }
 }
 
+/// How a transaction fences the owner of an Agent, while every Agent belongs to one instance.
 pub(in crate::store) fn owner_fence(
     store: &MongoSandboxStore,
 ) -> Option<FenceOwner<MongoSandboxStore>> {
@@ -107,14 +104,9 @@ async fn fence_owner(
     let Some(ownership) = &store.agent_ownership else {
         return Ok(false);
     };
-    match ownership.fence_transaction_typed(token, session).await {
-        Ok(()) => Ok(true),
-        Err(FenceError::Domain(SandboxStoreError::Conflict)) => Ok(false),
-        Err(FenceError::Domain(error)) => Err(invalid_startup_custody(error)),
-        Err(FenceError::Driver(error)) => Err(error.into()),
-    }
-}
-
-fn invalid_startup_custody(error: impl std::fmt::Display) -> GuardedWriteError {
-    GuardedWriteError::Invalid(error.to_string())
+    let fenced = ownership.fence_transaction_typed(token, session).await;
+    startup_parents::owner_named(fenced.map_err(|error| match error {
+        FenceError::Domain(error) => CoreFenceError::Domain(error),
+        FenceError::Driver(error) => CoreFenceError::Driver(error),
+    }))
 }

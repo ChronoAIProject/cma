@@ -325,7 +325,7 @@ pub fn history_kept(entries: usize, marker: bool, retries: bool, logs: bool, rec
 
 // Rule — A kept history is used only when it may be asked for and the stored retry still matches. The stored retry is read only after the first answer, and its error is passed on.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires stored.requires(()),
+    requires retry_history_asked(entries, marker, retries, logs, recent) ==> crate::rules::answers_one_result(stored),
     ensures retry_history_use_rule(entries, marker, retries, logs, recent, stored, result),
 ))]
 pub fn history_usable<E, F: FnOnce() -> Result<bool, E>>(

@@ -1,11 +1,10 @@
 //! Bounded original-request candidates for one disconnected Agent after restart.
 //! An empty result is not KnownAbort and cannot authorize ordinary reconnect.
-use super::rules::{agent_candidate, agent_lookup_accepted, agent_page_bytes};
+use super::rules::{agent_candidate_follows, agent_lookup_accepted, agent_page_bytes};
 use super::*;
-use crate::agent_capacity_recovery::lineage_cursor::recovery_lineage_cursor_advances;
 use layer2_core::AgentId;
 
-// formal: core — Return every stored request of one Agent, or refuse an invalid, unordered or oversized set. | adapter | Read at most 33 projected rows by the Agent index and stop at the first invalid row. | agent_capacity_recovery::discovery::rules::agent_candidate
+// formal: core — Return every stored request of one Agent, or refuse an invalid, unordered or oversized set. | adapter | Read at most 33 projected rows by the Agent index and stop at the first invalid row. | agent_capacity_recovery::discovery::rules::agent_candidate_follows
 pub async fn page(
     store: &CoreStore,
     agent_id: &AgentId,
@@ -55,12 +54,13 @@ pub async fn page(
             key: &key,
             agent: request.agent_id.as_str(),
         };
-        if !agent_candidate(agent_id.as_str(), &identity, &stored_row(&row, work))
-            || !recovery_lineage_cursor_advances(
-                previous.as_ref().map(String::as_bytes),
-                key.as_bytes(),
-            )
-        {
+        if !agent_candidate_follows(
+            agent_id.as_str(),
+            &identity,
+            &stored_row(&row, work),
+            previous.as_ref().map(String::as_bytes),
+            key.as_bytes(),
+        ) {
             return Err(RecoveryError::InvalidEvidence);
         }
         previous = Some(key);

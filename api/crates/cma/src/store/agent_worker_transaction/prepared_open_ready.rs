@@ -58,7 +58,7 @@ pub(super) async fn proof_revision(
     current: &Agent,
     observed: &PreparedAgentOpenContext,
     session: &mut mongodb::ClientSession,
-) -> Result<u64, ApplyError> {
+) -> Result<Option<u64>, SandboxStoreError> {
     super::super::native_prepared::open_ready_proof_revision(
         store,
         current,
@@ -68,8 +68,6 @@ pub(super) async fn proof_revision(
         session,
     )
     .await
-    .map_err(ApplyError::Domain)?
-    .ok_or(ApplyError::PreparedIneligible)
 }
 
 pub(in crate::store) async fn verify_startup_source(

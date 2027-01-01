@@ -54,6 +54,20 @@ pub open spec fn hold_hint_valid_rule(
     }
 }
 
+pub open spec fn hold_observation_rule(text: &[u8], canonical: bool, result: bool) -> bool {
+    result <==> crate::rules::lower_hex_rule(text@, true) || canonical
+}
+
+pub open spec fn hold_hint_accepted_rule(
+    hint: &HoldHint, owner_protocol: i64, receiver_lease_ms: i64, observation: bool, key: bool, result: bool,
+) -> bool {
+    result <==> {
+        &&& hold_hint_valid_rule(hint, owner_protocol, receiver_lease_ms, true)
+        &&& observation
+        &&& key
+    }
+}
+
 pub open spec fn hold_time_rule(observed_at_ms: i64, until_ms: i64, now_ms: i64, result: HoldTime) -> bool {
     match result {
         HoldTime::Expired => until_ms <= now_ms,

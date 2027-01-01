@@ -44,8 +44,8 @@ use crate::{
 
 pub mod rules;
 use rules::{
-    claim_repeated, command_kept, entries_reached, event_named, open_settled, receipt_answers,
-    skills_kept, source_head, worktree_kept, ReadyClaim, ReadyReceipt, RepeatedClaim, StoredHead,
+    claim_repeated, command_kept, entries_reached, event_named, publication_kept, receipt_answers,
+    source_head, worktree_kept, ReadyClaim, ReadyReceipt, RepeatedClaim, StoredHead,
 };
 
 /// Read the first command that an Agent was admitted with.
@@ -147,7 +147,7 @@ impl CoreStore {
         })
     }
 
-    // formal: core — Find the parents, the first command, the event and both log entries exactly as the receipt names them. | MongoDB driver, BSON and typed records | Read them in this order and stop at the first difference. Also decided by agent_worker_transaction::startup_readback::rules::skills_kept, agent_worker_transaction::startup_readback::rules::command_kept, agent_worker_transaction::startup_readback::rules::source_head, agent_worker_transaction::startup_readback::rules::entries_reached, agent_log_segments::writer_commit::rules::stored_exactly. | agent_worker_transaction::startup_readback::rules::open_settled
+    // formal: core — Find the parents, the first command, the event and both log entries exactly as the receipt names them. | MongoDB driver, BSON and typed records | Read them in this order and stop at the first difference. Also decided by agent_worker_transaction::startup_readback::rules::command_kept, agent_worker_transaction::startup_readback::rules::source_head, agent_worker_transaction::startup_readback::rules::entries_reached, agent_log_segments::writer_commit::rules::stored_exactly. | agent_worker_transaction::startup_readback::rules::publication_kept
     async fn receipt_stands<A: Sync, P: ReadPort>(
         &self,
         (store, steps): (AgentLogs<'_, A, P>, &ReadbackSteps<A>),
@@ -177,7 +177,7 @@ impl CoreStore {
         let named = receipt.contains_key("resolved_skills");
         let skills = &current.work.resolved_skills;
         let named = named.then(|| repeats(receipt, "resolved_skills", skills));
-        if !open_settled(provenance, attached, leftover) || !skills_kept(named.transpose()?) {
+        if !publication_kept(provenance, attached, leftover, named)? {
             return Ok(false);
         }
         if !worktree_stands(&parents, claim, proof, receipt)? {

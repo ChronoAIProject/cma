@@ -182,6 +182,24 @@ pub fn hold_hint_valid(hint: &HoldHint, owner_protocol: i64, receiver_lease_ms: 
         && hint.until_ms.checked_sub(hint.observed_at_ms) == Some(60_000)
 }
 
+// Rule — An observation is named by 64 lowercase hexadecimal digits or by a canonical UUID.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures hold_observation_rule(text, canonical, result)))]
+pub fn observation_named(text: &[u8], canonical: bool) -> bool {
+    crate::rules::lower_hex_64(text) || canonical
+}
+
+// Rule — A hint is accepted only with valid values, a named observation and a bounded key.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures hold_hint_accepted_rule(hint, owner_protocol, receiver_lease_ms, observation, key, result)))]
+pub fn hint_accepted(
+    hint: &HoldHint,
+    owner_protocol: i64,
+    receiver_lease_ms: i64,
+    observation: bool,
+    key: bool,
+) -> bool {
+    hold_hint_valid(hint, owner_protocol, receiver_lease_ms) && observation && key
+}
+
 // Rule — A hint holds from its observation until just before its end.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures hold_time_rule(observed_at_ms, until_ms, now_ms, result)))]
 pub fn hold_time(observed_at_ms: i64, until_ms: i64, now_ms: i64) -> HoldTime {

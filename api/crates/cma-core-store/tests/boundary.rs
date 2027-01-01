@@ -1355,6 +1355,8 @@ mod agent_log_legacy_append;
 mod agent_log_legacy_audit;
 #[path = "boundary/agent_log_legacy_proof.rs"]
 mod agent_log_legacy_proof;
+#[path = "boundary/legacy_prefix_admission.rs"]
+mod legacy_prefix_admission;
 #[path = "boundary/agent_log_legacy_transcript.rs"]
 mod agent_log_legacy_transcript;
 #[path = "boundary/agent_log_ordinary.rs"]
@@ -1543,6 +1545,8 @@ mod agent_displaced_lease;
 mod agent_due_work;
 #[path = "boundary/agent_inspection_park.rs"]
 mod agent_inspection_park;
+#[path = "boundary/inspection_parking.rs"]
+mod inspection_parking;
 #[path = "boundary/agent_lifecycle_startup.rs"]
 mod agent_lifecycle_startup;
 #[path = "boundary/agent_log_bson_views.rs"]
@@ -1647,6 +1651,8 @@ mod publication_step;
 mod publication_write;
 #[path = "boundary/receiver_pause.rs"]
 mod receiver_pause;
+#[path = "boundary/publication_apply.rs"]
+mod publication_apply;
 #[path = "boundary/recovery_discovery.rs"]
 mod recovery_discovery;
 #[path = "boundary/recovery_observations.rs"]
@@ -1659,6 +1665,8 @@ mod restart_dispatch_record;
 mod restart_pin;
 #[path = "boundary/restart_plan.rs"]
 mod restart_plan;
+#[path = "boundary/restart_admission.rs"]
+mod restart_admission;
 #[path = "boundary/restart_predecessor.rs"]
 mod restart_predecessor;
 #[path = "boundary/restart_ready.rs"]
@@ -1709,6 +1717,8 @@ mod segment_collection_lookup;
 mod sign_in_publication;
 #[path = "boundary/skill_claim.rs"]
 mod skill_claim;
+#[path = "boundary/skill_claim_effects.rs"]
+mod skill_claim_effects;
 #[path = "boundary/skill_result_fence.rs"]
 mod skill_result_fence;
 #[path = "boundary/startup_claim.rs"]
@@ -1719,6 +1729,8 @@ mod startup_containment;
 mod startup_custody;
 #[path = "boundary/startup_parents.rs"]
 mod startup_parents;
+#[path = "boundary/startup_publication.rs"]
+mod startup_publication;
 #[path = "boundary/startup_readback.rs"]
 mod startup_readback;
 #[path = "boundary/startup_ready.rs"]

@@ -122,7 +122,7 @@ pub fn origin_matches(
 // Rule — A Restart reopens one conversation of one Agent under one effect key, and both stored digests are the computed ones.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires sealed.requires(()),
-        forall |yes: bool| !(#[trigger] sealed.ensures((), yes) && sealed.ensures((), !yes)),
+        crate::rules::answers_once(sealed),
     ensures reopen_rule(effect, key, agent, conversation, digest, sealed, result),
 ))]
 pub fn reopen_matches<F: FnOnce() -> bool>(
@@ -146,7 +146,7 @@ pub fn reopen_matches<F: FnOnce() -> bool>(
 // Rule — A pinned Restart belongs to the running operation at its original fence, to its Agent, and to no empty output stream.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires sealed.requires(()),
-        forall |yes: bool| !(#[trigger] sealed.ensures((), yes) && sealed.ensures((), !yes)),
+        crate::rules::answers_once(sealed),
     ensures dispatch_rule(effect, lease, agent, key, digest, sealed, result),
 ))]
 pub fn dispatch_matches<F: FnOnce() -> bool>(
@@ -178,8 +178,8 @@ pub fn dispatch_matches<F: FnOnce() -> bool>(
 // Rule — A settled Restart opened the last relay only when it ran on the stopped runtime before that Stop, and its receipt proves it.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires sealed.requires(()), proved.requires(()),
-        forall |yes: bool| !(#[trigger] sealed.ensures((), yes) && sealed.ensures((), !yes)),
-        forall |yes: bool| !(#[trigger] proved.ensures((), yes) && proved.ensures((), !yes)),
+        crate::rules::answers_once(sealed),
+        crate::rules::answers_once(proved),
     ensures settled_restart_rule(effect, finality, stop, agent, key, digest, sealed, proved, result),
 ))]
 pub fn settled_restart<'a, F: FnOnce() -> bool, G: FnOnce() -> bool>(

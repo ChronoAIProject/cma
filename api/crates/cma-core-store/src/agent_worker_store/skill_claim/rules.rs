@@ -1,4 +1,6 @@
 //! Decide which member may claim a due skill installation, which rows are due and how one claim attempt ends.
+use crate::work_publication::rules::FenceFailure;
+use cma_kit_mongo::transactions::CommitResolution;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -66,14 +68,6 @@ pub enum ClaimOwner {
     Refused,
     Unowned,
     Epoch(u64),
-}
-
-/// An error of a claim transaction.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, PartialEq, Eq)]
-pub enum ClaimError<D, E> {
-    Domain(D),
-    Driver(E),
 }
 
 /// Why a claim attempt leaves its transaction without a commit.
@@ -213,7 +207,7 @@ pub fn claim_expiry(server_ms: i64, lease_ms: u128) -> Option<i64> {
 // Rule — A driver error that has passed by itself runs the attempt again; every other driver error is reported.
 #[cfg_attr(verus_keep_ghost, verus_spec(leave =>
     requires transient.requires((&error,)),
-        forall |yes: bool| !(#[trigger] transient.ensures((&error,), yes) && transient.ensures((&error,), !yes)),
+        crate::rules::answers_once_to(transient, &error),
     ensures skill_driver_error_rule(error, transient, leave),
 ))]
 pub fn driver_leave<D, E, F: Fn(&E) -> bool>(error: E, transient: F) -> ClaimLeave<D, E> {
@@ -227,26 +221,26 @@ pub fn driver_leave<D, E, F: Fn(&E) -> bool>(error: E, transient: F) -> ClaimLea
 // Rule — A claimed skill is committed. A row that is no longer due and a conflict leave the skill unclaimed, and every other refusal is reported.
 #[cfg_attr(verus_keep_ghost, verus_spec(step =>
     requires skill_step_known(outcome, conflict, transient),
-        outcome matches Err(ClaimError::Domain(refusal)) ==> (forall |yes: bool| !(#[trigger] conflict.ensures((&refusal,), yes) && conflict.ensures((&refusal,), !yes))),
-        outcome matches Err(ClaimError::Driver(error)) ==> (forall |yes: bool| !(#[trigger] transient.ensures((&error,), yes) && transient.ensures((&error,), !yes))),
+        outcome matches Err(FenceFailure::Domain(refusal)) ==> crate::rules::answers_once_to(conflict, &refusal),
+        outcome matches Err(FenceFailure::Driver(error)) ==> crate::rules::answers_once_to(transient, &error),
     ensures skill_claim_step_rule(outcome, conflict, transient, step),
 ))]
 pub fn claim_step<A, D, E, G: Fn(&D) -> bool, F: Fn(&E) -> bool>(
-    outcome: Result<Option<A>, ClaimError<D, E>>,
+    outcome: Result<Option<A>, FenceFailure<D, E>>,
     conflict: G,
     transient: F,
 ) -> Result<A, ClaimLeave<D, E>> {
     match outcome {
         Ok(Some(claimed)) => Ok(claimed),
         Ok(None) => Err(ClaimLeave::Unclaimed),
-        Err(ClaimError::Domain(refusal)) => {
+        Err(FenceFailure::Domain(refusal)) => {
             if conflict(&refusal) {
                 Err(ClaimLeave::Unclaimed)
             } else {
                 Err(ClaimLeave::Refused(refusal))
             }
         }
-        Err(ClaimError::Driver(error)) => Err(driver_leave(error, transient)),
+        Err(FenceFailure::Driver(error)) => Err(driver_leave(error, transient)),
     }
 }
 
@@ -258,5 +252,59 @@ pub fn claim_end<A, E>(claimed: A, reply: ClaimReply<E>) -> ClaimEnd<A, E> {
         ClaimReply::Retry => ClaimEnd::Again,
         ClaimReply::Failed(error) => ClaimEnd::Failed(error),
         ClaimReply::Unknown(error) => ClaimEnd::Failed(error),
+    }
+}
+
+// Rule — The result of a commit keeps its category. One that may run again keeps no error, because nothing was stored.
+#[cfg_attr(verus_keep_ghost, verus_spec(reply => ensures skill_claim_reply_rule(resolution, reply)))]
+pub fn claim_reply<E>(resolution: CommitResolution<E>) -> ClaimReply<E> {
+    match resolution {
+        CommitResolution::Committed => ClaimReply::Committed,
+        CommitResolution::Retry(_) => ClaimReply::Retry,
+        CommitResolution::Failed(error) => ClaimReply::Failed(error),
+        CommitResolution::Unknown(error) => ClaimReply::Unknown(error),
+    }
+}
+
+// Rule — An Agent without a numbered operation is matched without a fence, and every other one with its number.
+#[cfg_attr(verus_keep_ghost, verus_spec(known => ensures skill_claim_fence_rule(fence, known)))]
+pub fn claim_fence(fence: u64) -> Option<u64> {
+    if fence == 0 {
+        None
+    } else {
+        Some(fence)
+    }
+}
+
+// Rule — An attempt that ended before its commit runs again, or answers that the skill is unclaimed, or reports its refusal. Only a driver error is converted.
+#[cfg_attr(verus_keep_ghost, verus_spec(answer =>
+    requires leave matches ClaimLeave::Failed(error) ==> crate::rules::answers_one_result_to(convert, error),
+    ensures skill_attempt_left_rule(leave, convert, answer),
+))]
+pub fn attempt_left<A, D, E, F: FnOnce(E) -> D>(
+    leave: ClaimLeave<D, E>,
+    convert: F,
+) -> Result<Option<Option<A>>, D> {
+    match leave {
+        ClaimLeave::Again => Ok(None),
+        ClaimLeave::Unclaimed => Ok(Some(None)),
+        ClaimLeave::Refused(refusal) => Err(refusal),
+        ClaimLeave::Failed(error) => Err(convert(error)),
+    }
+}
+
+// Rule — An attempt after its commit answers with the claimed skill, or runs again, or reports the converted error.
+#[cfg_attr(verus_keep_ghost, verus_spec(answer =>
+    requires end matches ClaimEnd::Failed(error) ==> crate::rules::answers_one_result_to(convert, error),
+    ensures skill_attempt_ended_rule(end, convert, answer),
+))]
+pub fn attempt_ended<A, D, E, F: FnOnce(E) -> D>(
+    end: ClaimEnd<A, E>,
+    convert: F,
+) -> Result<Option<Option<A>>, D> {
+    match end {
+        ClaimEnd::Claimed(claimed) => Ok(Some(Some(claimed))),
+        ClaimEnd::Again => Ok(None),
+        ClaimEnd::Failed(error) => Err(convert(error)),
     }
 }

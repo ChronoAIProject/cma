@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/rules.rs
++++ b/src/agent_control_transaction/rules.rs
+@@ -242,3 +242,3 @@
+         MajorOpKind::RestartAgent => match rollback {
+-            Some(open) => Some(open),
++            Some(_) => finished,
+             None => finished,

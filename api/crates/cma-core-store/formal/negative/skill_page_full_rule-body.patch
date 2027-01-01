@@ -1,6 +1,6 @@
 --- a/src/agent_worker_store/skill_claim/rules.rs
 +++ b/src/agent_worker_store/skill_claim/rules.rs
-@@ -155,3 +155,3 @@
+@@ -149,3 +149,3 @@
  pub fn page_full(found: usize, limit: u16) -> bool {
 -    found == limit as usize
 +    found >= limit as usize

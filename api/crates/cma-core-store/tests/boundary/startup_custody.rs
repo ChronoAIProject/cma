@@ -93,8 +93,12 @@ async fn hold(
     let clock = CustodyClock::UntilDeadline;
     let held = peer
         .store()
-        .read_or_renew_startup((&(), &READS), claim, renew, clock, &mut session)
+        .hold_startup((&(), &READS), claim, renew, clock, &mut session)
         .await;
+    let held = held.map(|(lease, commits)| {
+        assert_eq!(commits, lease.is_some() && renew.is_some());
+        lease
+    });
     let sent = peer.sent();
     let session = sent[0].get_document("lsid").unwrap();
     assert!(sent
@@ -333,6 +337,14 @@ async fn only_the_incumbent_renews_a_startup() {
             let renewal = doc! {"$set": {"op_lease.lease_until_ms": renewed.lease_until_ms}};
             assert_eq!(lease.get_document("u").unwrap(), &renewal);
         }
+    }
+}
+
+#[test]
+fn only_a_renewed_lease_is_committed() {
+    assert!(renewal_committed(true, true));
+    for (held, renews) in [(true, false), (false, true), (false, false)] {
+        assert!(!renewal_committed(held, renews));
     }
 }
 

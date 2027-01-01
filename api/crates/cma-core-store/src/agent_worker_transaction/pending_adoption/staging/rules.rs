@@ -45,7 +45,7 @@ pub struct AdmissionEnd {
 // Rule — A witness is admitted only under a work lease that ends after the present time.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |expires: &'a str, now: &'a str| #[trigger] later.requires((expires, now)),
-        forall |expires: &'a str, now: &'a str, yes: bool| !(#[trigger] later.ensures((expires, now), yes) && later.ensures((expires, now), !yes)),
+        crate::rules::answers_once_each(later),
     ensures adoption_work_lease_rule(expires, now, later, result),
 ))]
 pub fn work_lease_open<'a, F: Fn(&'a str, &'a str) -> bool>(

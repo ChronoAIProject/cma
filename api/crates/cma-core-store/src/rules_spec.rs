@@ -491,6 +491,81 @@ verus! {
             ==> one == other
     }
 
+    /// A question has one answer.
+    #[verifier::prophetic]
+    pub open spec fn answers_once<F: FnOnce() -> bool>(answer: F) -> bool {
+        !(answer.ensures((), true) && answer.ensures((), false))
+    }
+
+    /// A question about this value has one answer.
+    #[verifier::prophetic]
+    pub open spec fn answers_once_to<A, F: FnOnce(A) -> bool>(answer: F, value: A) -> bool {
+        !(answer.ensures((value,), true) && answer.ensures((value,), false))
+    }
+
+    /// A comparison of these two values has one answer.
+    #[verifier::prophetic]
+    pub open spec fn answers_once_for<A, B, F: FnOnce(A, B) -> bool>(answer: F, left: A, right: B) -> bool {
+        !(answer.ensures((left, right), true) && answer.ensures((left, right), false))
+    }
+
+    /// A question about any value has one answer.
+    #[verifier::prophetic]
+    pub open spec fn answers_once_always<A, F: FnOnce(A) -> bool>(answer: F) -> bool {
+        forall |value: A| !(#[trigger] answer.ensures((value,), true) && answer.ensures((value,), false))
+    }
+
+    /// A comparison of any value with this one has one answer.
+    #[verifier::prophetic]
+    pub open spec fn answers_once_against<A, B, F: FnOnce(A, B) -> bool>(answer: F, right: B) -> bool {
+        forall |left: A| !(#[trigger] answer.ensures((left, right), true) && answer.ensures((left, right), false))
+    }
+
+    /// A comparison of any two values has one answer.
+    #[verifier::prophetic]
+    pub open spec fn answers_once_each<A, B, F: FnOnce(A, B) -> bool>(answer: F) -> bool {
+        forall |left: A, right: B| !(#[trigger] answer.ensures((left, right), true) && answer.ensures((left, right), false))
+    }
+
+    /// A comparison of any two values in one field has one answer.
+    #[verifier::prophetic]
+    pub open spec fn answers_once_by_name<A, B, C, F: FnOnce(A, B, C) -> bool>(answer: F) -> bool {
+        forall |left: A, right: B, field: C|
+            !(#[trigger] answer.ensures((left, right, field), true) && answer.ensures((left, right, field), false))
+    }
+
+    /// A comparison may find these two values equal.
+    #[verifier::prophetic]
+    pub open spec fn answers_yes<A, B, F: FnOnce(A, B) -> bool>(answer: F, left: A, right: B) -> bool {
+        answer.ensures((left, right), true)
+    }
+
+}
+
+verus! {
+    /// A call may be made and has one complete result, an error included.
+    #[verifier::prophetic]
+    pub open spec fn answers_one_result<T, F: FnOnce() -> T>(call: F) -> bool {
+        &&& call.requires(())
+        &&& forall |one: T, other: T| #[trigger] call.ensures((), one) && #[trigger] call.ensures((), other)
+            ==> one == other
+    }
+
+    /// A call with this value may be made and has one complete result.
+    #[verifier::prophetic]
+    pub open spec fn answers_one_result_to<A, T, F: FnOnce(A) -> T>(call: F, value: A) -> bool {
+        &&& call.requires((value,))
+        &&& forall |one: T, other: T| #[trigger] call.ensures((value,), one) && #[trigger] call.ensures((value,), other)
+            ==> one == other
+    }
+
+    /// A call with these two values may be made and has one complete result.
+    #[verifier::prophetic]
+    pub open spec fn answers_one_result_for<A, B, T, F: FnOnce(A, B) -> T>(call: F, left: A, right: B) -> bool {
+        &&& call.requires((left, right))
+        &&& forall |one: T, other: T| #[trigger] call.ensures((left, right), one) && #[trigger] call.ensures((left, right), other)
+            ==> one == other
+    }
 }
 
 verus! {

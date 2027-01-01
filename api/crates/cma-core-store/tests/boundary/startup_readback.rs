@@ -522,3 +522,21 @@ async fn an_entry_of_another_agent_proves_nothing() {
     let (answer, _) = answered(&claim, (&current, &row), stored).await;
     assert_eq!(answer.unwrap(), Answer::Unresolved);
 }
+
+#[test]
+fn a_publication_stands_with_its_skills() {
+    let kept = publication_kept::<&str>;
+    assert_eq!(kept(true, true, false, Some(Ok(true))), Ok(true));
+    assert_eq!(kept(true, true, false, None), Ok(true));
+    assert_eq!(kept(true, true, false, Some(Ok(false))), Ok(false));
+    assert_eq!(kept(true, true, false, Some(Err("unread"))), Err("unread"));
+    for (provenance, attached, leftover) in [
+        (false, true, false),
+        (true, false, false),
+        (true, true, true),
+    ] {
+        for named in [Some(Ok(true)), Some(Err("unread")), None] {
+            assert_eq!(kept(provenance, attached, leftover, named), Ok(false));
+        }
+    }
+}

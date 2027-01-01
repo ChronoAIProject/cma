@@ -1,6 +1,6 @@
 --- a/src/agent_worker_store/skill_claim/rules.rs
 +++ b/src/agent_worker_store/skill_claim/rules.rs
-@@ -220,5 +220,5 @@
+@@ -214,5 +214,5 @@
      if transient(&error) {
          ClaimLeave::Again
      } else {

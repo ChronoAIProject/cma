@@ -1,6 +1,6 @@
 --- a/src/agent_worker_store/skill_claim/rules.rs
 +++ b/src/agent_worker_store/skill_claim/rules.rs
-@@ -206,4 +206,4 @@
+@@ -200,4 +200,4 @@
  pub fn claim_expiry(server_ms: i64, lease_ms: u128) -> Option<i64> {
      if lease_ms > i64::MAX as u128 {
 -        return None;

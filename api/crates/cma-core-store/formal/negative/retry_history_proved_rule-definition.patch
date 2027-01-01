@@ -1,6 +1,6 @@
 --- a/src/agent_control_retry/rules_spec.rs
 +++ b/src/agent_control_retry/rules_spec.rs
-@@ -129,3 +129,3 @@
+@@ -156,3 +156,3 @@
  ) -> bool {
 -    result == {
 +    result ==> {

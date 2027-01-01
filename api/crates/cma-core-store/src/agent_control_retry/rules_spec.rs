@@ -122,6 +122,11 @@ pub open spec fn retry_history_rule(entries: usize, marker: bool, retries: bool,
     result == ((entries == 0 || marker) && retries && logs && recent)
 }
 
+// The kept history may be asked for, so the stored retry is read.
+pub open spec fn retry_history_asked(entries: usize, marker: bool, retries: bool, logs: bool, recent: bool) -> bool {
+    retry_history_rule(entries, marker, retries, logs, recent, true)
+}
+
 #[verifier::prophetic]
 pub open spec fn retry_history_use_rule<E, F: FnOnce() -> Result<bool, E>>(
     entries: usize, marker: bool, retries: bool, logs: bool, recent: bool, stored: F, result: Result<bool, E>,

@@ -172,7 +172,7 @@ fn text(row: &Document, key: &str) -> Result<String, SandboxStoreError> {
 }
 
 /// The Revive that the Sandbox committed after its own Pause.
-// formal: core — Accept only a Revive whose kept Pause holds the preceding lease and stopped the replaced binding. | BSON and Serde decoder | An image update is no Revive. Also decided by agent_receiver_pause::rules::replacement_kind, agent_receiver_pause::rules::pause_names and agent_stop_evidence::rules::required_value. | agent_receiver_pause::rules::pause_held
+// formal: core — Accept only a Revive whose kept Pause holds the preceding lease and stopped the replaced binding. | BSON and Serde decoder | An image update is no Revive. Also decided by agent_receiver_pause::rules::replacement_kind and agent_stop_evidence::rules::required_value. | agent_receiver_pause::rules::pause_ended
 fn committed_revive(
     parent: &Document,
     sandbox: &Sandbox,
@@ -185,7 +185,7 @@ fn committed_revive(
     let ReceiverReplacement::Revive(started) = replacement else {
         return Err(SandboxStoreError::Conflict);
     };
-    if !pause.matches_pause_lease(&predecessor) || !pause.matches_binding(&replaced) {
+    if !pause.ended(&predecessor, &replaced) {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(CommittedRevive {

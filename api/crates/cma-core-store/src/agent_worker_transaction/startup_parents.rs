@@ -19,6 +19,7 @@ use crate::{
         claim::StartupHierarchy, lineage::same_startup_parent_identity,
     },
     guarded::GuardedWriteError,
+    work_publication::FenceError,
     workspaces::read_workspace,
     worktrees::{read_worktree, rules::cas_matched_one},
     CoreStore,
@@ -269,6 +270,17 @@ pub async fn fence_startup_receiver<S: Sync>(
         return Ok(false);
     }
     Ok(authority.is_current())
+}
+
+/// Whether the owner row still names a token after its write.
+// formal: blocked — Only a conflict says that the row names another owner. | Error types with a MongoDB driver payload | Every other refusal ends the transaction with its text or its driver error. | startup_parents::only_a_conflict_names_another_owner
+pub fn owner_named(fenced: Result<(), FenceError>) -> Result<bool, GuardedWriteError> {
+    match fenced {
+        Ok(()) => Ok(true),
+        Err(FenceError::Domain(SandboxStoreError::Conflict)) => Ok(false),
+        Err(FenceError::Domain(error)) => Err(invalid(error)),
+        Err(FenceError::Driver(error)) => Err(error.into()),
+    }
 }
 
 // formal: blocked — Report an unreadable parent with the text of its reader. | Rust formatting | The text is kept. | startup_parents::a_parent_lease_has_a_readable_fence

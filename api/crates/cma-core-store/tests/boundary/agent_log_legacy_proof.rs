@@ -569,7 +569,7 @@ fn proof_choices_keep_their_order_and_scope() {
             entries: 8,
             bytes: 90,
         };
-        prefix_admission(stored, &[5, 6], 2, captured, limits, valid, || agrees)
+        prefix_admission(stored, || [5, 6], 2, captured, limits, valid, || agrees)
     };
     let admission = |head, entries, captured, valid, agrees| {
         prefix(head, entries, &[5, 6], &[0, 1], captured, valid, agrees)

@@ -197,7 +197,7 @@ struct Hint {
 }
 
 impl Hint {
-    // formal: core — Decode only a bounded hint of the known shape, version, protocol and duration. | BSON and Serde | Measure the stored document before decoding it, then check its values and its key. | agent_failure_pacing::ownership::rules::hold_hint_valid
+    // formal: core — Decode only a bounded hint of the known shape, version, protocol and duration. | BSON and Serde | Measure the stored document before decoding it, then check its values, its observation and its key. | agent_failure_pacing::ownership::rules::hint_accepted
     fn read(row: &Document) -> Option<Self> {
         let value = row.get_document(FIELD).ok()?;
         let key = value.get_document("key").ok()?.len();
@@ -216,12 +216,13 @@ impl Hint {
             observed_at_ms: hint.observed_at.timestamp_millis(),
             until_ms: hint.until.timestamp_millis(),
         };
-        (rules::hold_hint_valid(
+        rules::hint_accepted(
             &facts,
             i64::from(OWNER_PROTOCOL_VERSION),
             RECEIVER_LEASE_MS as i64,
-        ) && valid_observation_id(&hint.observation)
-            && hint.key.valid())
+            valid_observation_id(&hint.observation),
+            hint.key.valid(),
+        )
         .then_some(hint)
     }
 
@@ -251,10 +252,12 @@ impl Hint {
     }
 }
 
-// formal: core — Accept a lowercase 64 digit hexadecimal identity or a canonical UUID. | UTF-8 text and UUID parser | Pass the stored bytes, then compare the canonical UUID text. | rules::lower_hex_64
+// formal: core — Accept a lowercase 64 digit hexadecimal identity or a canonical UUID. | UTF-8 text and UUID parser | Pass the stored bytes, then compare the canonical UUID text. | agent_failure_pacing::ownership::rules::observation_named
 fn valid_observation_id(value: &str) -> bool {
-    crate::rules::lower_hex_64(value.as_bytes())
-        || uuid::Uuid::parse_str(value).is_ok_and(|id| id.to_string() == value)
+    rules::observation_named(
+        value.as_bytes(),
+        uuid::Uuid::parse_str(value).is_ok_and(|id| id.to_string() == value),
+    )
 }
 
 /// Whether this row carries a hint that is worth the parent read.

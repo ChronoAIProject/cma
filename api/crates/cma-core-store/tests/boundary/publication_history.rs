@@ -152,7 +152,7 @@ fn first_failure(agent: &Agent) -> AgentWorkMutation {
 }
 
 /// The same failure again, without a new entry.
-fn repeated_failure(agent: &Agent, marker: &AgentLogEntry) -> AgentWorkMutation {
+pub(super) fn repeated_failure(agent: &Agent, marker: &AgentLogEntry) -> AgentWorkMutation {
     let last = Some(marker);
     plan_agent_repeated_failure(agent, last, "unavailable", "member", 3, AT, READY)
         .unwrap()
@@ -636,7 +636,7 @@ fn every_complete_read_names_its_reason() {
         ),
     ] {
         assert_eq!(
-            history_read(ordinary, first, repeat, recent, enabled, read),
+            history_read(ordinary, first, repeat, || recent, enabled, read),
             expected
         );
     }
@@ -1043,4 +1043,23 @@ async fn a_failed_read_keeps_its_error_and_nothing_to_reuse() {
         (vec![STOP], 0),
         "the failed read is not used again"
     );
+}
+
+#[test]
+fn an_audit_is_asked_only_for_a_bounded_repetition() {
+    for bits in 0..8_u8 {
+        let [bounded, first, repeat] = [1, 2, 4].map(|bit| bits & bit != 0);
+        let read = BoundedRead {
+            selected: true,
+            bounded,
+        };
+        let mut asked = false;
+        let recent = || {
+            asked = true;
+            true
+        };
+        let planned = history_read(true, first, repeat, recent, true, read);
+        assert_eq!(asked, bits == 5, "{bits}");
+        assert_eq!(planned == HistoryRead::Kept, bounded && (first || repeat));
+    }
 }

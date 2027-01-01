@@ -20,12 +20,12 @@ use crate::{
 pub mod retirement;
 pub mod rules;
 use rules::{
-    pause_before, pause_held, pause_holder, pause_names, pause_precedes, pause_recorded,
-    pause_sealed, paused_generation, replacement_holder, replacement_kind, revive_failure,
-    revive_recorded, rolled_back_generation, runtime_replaced, sealed_before, started_runtime,
-    stopped_binding, update_recorded, BoundRuntime, PauseEnd, PauseHolder, PausedHome,
-    ReceiptBinding, Replacement, ReplacementHolder, SealedOperation, StoppedBinding, StoredEnd,
-    StoredRevive, UpdateResult, UpdateTarget,
+    pause_before, pause_ended, pause_held, pause_holder, pause_names, pause_precedes,
+    pause_recorded, pause_sealed, paused_generation, replacement_holder, replacement_kind,
+    revive_failure, revive_recorded, rolled_back_generation, runtime_replaced, sealed_before,
+    started_runtime, stopped_binding, update_recorded, BoundRuntime, PauseEnd, PauseHolder,
+    PausedHome, ReceiptBinding, Replacement, ReplacementHolder, SealedOperation, StoppedBinding,
+    StoredEnd, StoredRevive, UpdateResult, UpdateTarget,
 };
 
 /// The retirement that sealed a Sandbox.
@@ -528,9 +528,9 @@ impl RevivePauseProof {
         )
     }
 
-    /// Report whether this Pause stopped exactly this binding.
+    /// Report whether the receipt of this Pause names exactly this binding.
     // formal: core — Compare the start and the receipt of this binding. | SHA-256 | The digest is computed with the Home of this Pause. | agent_receiver_pause::rules::pause_names
-    pub fn matches_binding(&self, binding: &RuntimeBinding) -> bool {
+    fn matches_binding(&self, binding: &RuntimeBinding) -> bool {
         let digest = self.receipt_of(binding);
         let named = ReceiptBinding {
             binding: bound(binding),
@@ -565,9 +565,22 @@ impl RevivePauseProof {
         )
     }
 
-    /// Report whether this lease is the one of this Pause.
-    // formal: core — Compare the operation, the fence and the phase of the lease. | Layer 2 operation lease | The lease is observed unchanged. | agent_receiver_pause::rules::pause_held
-    pub fn matches_pause_lease(&self, lease: &ActiveOpLease) -> bool {
-        pause_held(&lease.observe(), &self.operation_id, self.terminal.fence)
+    /// Report whether this Pause ended under this lease and stopped exactly this binding.
+    // formal: core — Compare the operation, the fence and the phase of the lease, and the start and the receipt of the binding. | Layer 2 operation lease and SHA-256 | The digest is computed with the Home of this Pause. | agent_receiver_pause::rules::pause_ended
+    pub fn ended(&self, lease: &ActiveOpLease, binding: &RuntimeBinding) -> bool {
+        let digest = self.receipt_of(binding);
+        let named = ReceiptBinding {
+            binding: bound(binding),
+            receipt: digest.as_deref().map(str::as_bytes),
+        };
+        pause_ended(
+            &lease.observe(),
+            &self.operation_id,
+            self.terminal.fence,
+            self.runtime.generation,
+            &self.runtime.boot_id,
+            self.terminal.receipt_sha256.as_bytes(),
+            &named,
+        )
     }
 }

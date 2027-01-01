@@ -1,6 +1,6 @@
 --- a/src/agent_worker_transaction/startup_custody/rules.rs
 +++ b/src/agent_worker_transaction/startup_custody/rules.rs
-@@ -89,3 +89,3 @@
+@@ -99,3 +99,3 @@
          Some(incumbent) => {
 -            if same(stored, incumbent) {
 +            if !same(stored, incumbent) {

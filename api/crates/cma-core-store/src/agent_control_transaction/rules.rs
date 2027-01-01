@@ -38,6 +38,19 @@ pub struct Incarnation<'a, P, O> {
     pub origin: &'a O,
 }
 
+/// The fence that an earlier operation reserved for its successor, as it is stored.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub enum StoredReservation<'a> {
+    Absent,
+    /// The field is there and holds no document.
+    Unreadable,
+    Named {
+        operation: Option<&'a str>,
+        fence: Option<i64>,
+    },
+}
+
 /// How a write names the fence that first admitted its operation.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,8 +104,8 @@ pub fn held_receipt(
 // Rule — A held operation is kept while its Agent is unchanged and after it is over. A deleted Agent also needs its settled Delete, and it is asked first.
 #[cfg_attr(verus_keep_ghost, verus_spec(kept =>
     requires settled.requires(()), unchanged.requires(()),
-        forall |yes: bool| !(#[trigger] settled.ensures((), yes) && settled.ensures((), !yes)),
-        forall |yes: bool| !(#[trigger] unchanged.ensures((), yes) && unchanged.ensures((), !yes)),
+        crate::rules::answers_once(settled),
+        crate::rules::answers_once(unchanged),
     ensures held_outcome_rule(held, status, settled, unchanged, kept),
 ))]
 pub fn held_outcome<D: FnOnce() -> bool, E: FnOnce() -> bool>(
@@ -110,8 +123,8 @@ pub fn held_outcome<D: FnOnce() -> bool, E: FnOnce() -> bool>(
 // Rule — Any other control is kept at its scheduled revision or a later one, by an unchanged Agent or by one that is still in its workflow.
 #[cfg_attr(verus_keep_ghost, verus_spec(kept =>
     requires unchanged.requires(()), continues.requires(()),
-        forall |yes: bool| !(#[trigger] unchanged.ensures((), yes) && unchanged.ensures((), !yes)),
-        forall |yes: bool| !(#[trigger] continues.ensures((), yes) && continues.ensures((), !yes)),
+        crate::rules::answers_once(unchanged),
+        crate::rules::answers_once(continues),
     ensures workflow_outcome_rule(current, scheduled, unchanged, continues, kept),
 ))]
 pub fn workflow_outcome<E: FnOnce() -> bool, C: FnOnce() -> bool>(
@@ -127,9 +140,9 @@ pub fn workflow_outcome<E: FnOnce() -> bool, C: FnOnce() -> bool>(
 #[cfg_attr(verus_keep_ghost, verus_spec(kept =>
     requires same.requires(()), outcome.requires(()),
         forall |revision: u64| #[trigger] recorded.requires((revision,)),
-        forall |revision: u64, yes: bool| !(#[trigger] recorded.ensures((revision,), yes) && recorded.ensures((revision,), !yes)),
-        forall |yes: bool| !(#[trigger] same.ensures((), yes) && same.ensures((), !yes)),
-        forall |yes: bool| !(#[trigger] outcome.ensures((), yes) && outcome.ensures((), !yes)),
+        crate::rules::answers_once_always(recorded),
+        crate::rules::answers_once(same),
+        crate::rules::answers_once(outcome),
     ensures control_kept_rule(revision, recorded, same, outcome, kept),
 ))]
 pub fn control_kept<R: FnOnce(u64) -> bool, S: FnOnce() -> bool, O: FnOnce() -> bool>(
@@ -149,8 +162,8 @@ pub fn control_kept<R: FnOnce(u64) -> bool, S: FnOnce() -> bool, O: FnOnce() -> 
     requires
         same_profile.requires((current.profile, expected.profile)),
         same_origin.requires((current.origin, expected.origin)),
-        forall |yes: bool| !(#[trigger] same_profile.ensures((current.profile, expected.profile), yes) && same_profile.ensures((current.profile, expected.profile), !yes)),
-        forall |yes: bool| !(#[trigger] same_origin.ensures((current.origin, expected.origin), yes) && same_origin.ensures((current.origin, expected.origin), !yes)),
+        crate::rules::answers_once_for(same_profile, current.profile, expected.profile),
+        crate::rules::answers_once_for(same_origin, current.origin, expected.origin),
     ensures incarnation_rule(current, expected, same_profile, same_origin, same),
 ))]
 pub fn same_incarnation<'a, P, O, F, G>(
@@ -178,7 +191,7 @@ where
 // Rule — The Agent still runs under this lease only with a stored lease that renews it and the one of the expected Agent, and with no other change.
 #[cfg_attr(verus_keep_ghost, verus_spec(kept =>
     requires otherwise_equal.requires(()),
-        forall |yes: bool| !(#[trigger] otherwise_equal.ensures((), yes) && otherwise_equal.ensures((), !yes)),
+        crate::rules::answers_once(otherwise_equal),
     ensures renewed_agent_rule(stored, lease, expected, otherwise_equal, kept),
 ))]
 pub fn renewed_agent<E: FnOnce() -> bool>(
@@ -216,11 +229,63 @@ pub fn next_control_fence(fence: u64) -> Option<u64> {
     }
 }
 
+// Rule — A Start reserves for the purge that follows it. A Restart reserves for its rollback, and an open rollback goes before a finished one.
+#[cfg_attr(verus_keep_ghost, verus_spec(reservation => ensures control_reservation_rule(previous, purge, rollback, finished, reservation)))]
+pub fn reservation_of<T>(
+    previous: MajorOpKind,
+    purge: Option<T>,
+    rollback: Option<T>,
+    finished: Option<T>,
+) -> Option<T> {
+    match previous {
+        MajorOpKind::StartAgent => purge,
+        MajorOpKind::RestartAgent => match rollback {
+            Some(open) => Some(open),
+            None => finished,
+        },
+        _ => None,
+    }
+}
+
+// Rule — A control goes above the fence that its predecessor reserved. A reservation of this predecessor without a usable fence refuses it.
+#[cfg_attr(verus_keep_ghost, verus_spec(fence => ensures reserved_successor_rule(stored, operation, previous, successor, fence)))]
+pub fn reserved_successor(
+    stored: StoredReservation<'_>,
+    operation: &str,
+    previous: u64,
+    successor: u64,
+) -> Option<u64> {
+    let (named, fence) = match stored {
+        StoredReservation::Absent => return Some(successor),
+        StoredReservation::Unreadable => return None,
+        StoredReservation::Named { operation, fence } => (operation, fence),
+    };
+    let own = match named {
+        Some(named) => named == operation,
+        None => false,
+    };
+    if !own {
+        return Some(successor);
+    }
+    match fence {
+        Some(fence) if fence > 0 => {
+            let reserved = fence as u64;
+            let held = if reserved > previous {
+                reserved
+            } else {
+                previous
+            };
+            next_control_fence(held)
+        }
+        _ => None,
+    }
+}
+
 // Rule — A proved log keeps the publication only when it ends with the same last entry, or is as empty.
 #[cfg_attr(verus_keep_ghost, verus_spec(kept =>
     requires
         forall |left: &'a T, right: &'a T| #[trigger] same.requires((left, right)),
-        forall |left: &'a T, right: &'a T, yes: bool| !(#[trigger] same.ensures((left, right), yes) && same.ensures((left, right), !yes)),
+        crate::rules::answers_once_each(same),
     ensures proved_tail_rule(proved, observed, same, kept),
 ))]
 pub fn proved_tail_kept<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(

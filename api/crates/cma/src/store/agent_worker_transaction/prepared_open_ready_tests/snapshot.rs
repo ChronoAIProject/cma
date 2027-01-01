@@ -1,4 +1,5 @@
 use super::*;
+use cma_core_store::agent_worker_transaction::publication_parents::fence_prepared_open;
 use mongodb::{event::command::CommandEvent, event::EventHandler, options::ClientOptions, Client};
 use std::sync::{Arc, Mutex};
 
@@ -369,7 +370,8 @@ async fn prepared_open_ready_preparation_write_conflicts_with_the_consumed_snaps
         .unwrap();
     let revision = prepared_open_ready::proof_revision(&store, &agent, &observed, &mut session)
         .await
-        .unwrap_or_else(|_| panic!("eligible preparation"));
+        .unwrap()
+        .expect("eligible preparation");
     store
         .native_prepared
         .update_one(
@@ -407,7 +409,8 @@ async fn prepared_open_ready_refuses_a_worktree_schema_changed_after_snapshot() 
         .unwrap();
     let revision = prepared_open_ready::proof_revision(&store, &agent, &observed, &mut session)
         .await
-        .unwrap_or_else(|_| panic!("eligible preparation"));
+        .unwrap()
+        .expect("eligible preparation");
 
     assert_eq!(
         worktrees

@@ -108,6 +108,24 @@ pub fn skills_kept(named: Option<bool>) -> bool {
     }
 }
 
+// Rule — A publication stands only when it is settled and its receipt still names the skills of the Agent. A receipt that cannot be compared matters only for a settled publication.
+#[cfg_attr(verus_keep_ghost, verus_spec(kept => ensures ready_publication_rule(provenance, attached, leftover, named, kept)))]
+pub fn publication_kept<E>(
+    provenance: bool,
+    attached: bool,
+    leftover: bool,
+    named: Option<Result<bool, E>>,
+) -> Result<bool, E> {
+    if !open_settled(provenance, attached, leftover) {
+        return Ok(false);
+    }
+    match named {
+        Some(Ok(same)) => Ok(skills_kept(Some(same))),
+        Some(Err(error)) => Err(error),
+        None => Ok(skills_kept(None)),
+    }
+}
+
 // Rule — The Worktree is ready below the claimed parents, as it was proved and as the receipt stores it.
 #[cfg_attr(verus_keep_ghost, verus_spec(kept => ensures ready_worktree_rule(parents, status, proved, stored, kept)))]
 pub fn worktree_kept(parents: bool, status: WorktreeStatus, proved: bool, stored: bool) -> bool {
