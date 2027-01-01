@@ -228,6 +228,33 @@ async fn durable_locator_restores_bounded_state_and_wrong_session_is_refused() {
         .bridge
         .orphaned_prompt_response
         .load(Ordering::SeqCst));
+    // A cached decision cannot authorize replay for a different session.
+    assert!(matches!(
+        opened
+            .bridge
+            .bounded_permission_answer(
+                &id,
+                Some(&locator),
+                "wrong-session",
+                PermissionDecision::Deny,
+            )
+            .await,
+        Err(AdapterError::Rejected(_))
+    ));
+    {
+        use futures_util::StreamExt as _;
+        let mut response = Box::pin(server.next());
+        assert!(futures_util::poll!(&mut response).is_pending());
+    }
+    opened
+        .bridge
+        .bounded_permission_answer(&id, None, "conversation-1", PermissionDecision::Deny)
+        .await
+        .unwrap();
+    assert_eq!(
+        receive_json(&mut server).await["result"]["outcome"]["optionId"],
+        "allow"
+    );
     stop(opened).await;
 }
 
