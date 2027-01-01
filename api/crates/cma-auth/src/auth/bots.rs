@@ -65,15 +65,12 @@ impl AuthState {
             && state.tokens.as_ref().is_some_and(|tokens| {
                 tokens.access_token.expose() == credential
                     && tokens.expires_at > SystemTime::now()
-                    && tokens
-                        .refresh_token
-                        .as_ref()
-                        .is_some_and(|t| !t.expose().is_empty())
+                    && state.renewal() != crate::person_access::Renewal::Absent
             }))
     }
     /// Only a directly introspected personal key may act for its owner here.
     /// Keep the caller's permissions. Only inline creation receives an outbound
-    /// credential, and it must be the owner's renewable sign-in.
+    /// credential, and it must be the owner's renewable access.
     // formal: core — Resolve the retained login only when required and apply the observed key expiry. | account_access_rules::bot_key_route
     pub(super) async fn authorize_bot_route(
         &self,
@@ -167,10 +164,7 @@ impl AuthState {
                 return Err(BotError::Forbidden);
             }
             let tokens = state.tokens.as_ref().ok_or(BotError::Forbidden)?;
-            if tokens
-                .refresh_token
-                .as_ref()
-                .is_none_or(|t| t.expose().is_empty())
+            if state.renewal() == crate::person_access::Renewal::Absent
                 || tokens.expires_at <= SystemTime::now() + Duration::from_secs(60)
                 || !personal(tokens.access_token.expose())
             {

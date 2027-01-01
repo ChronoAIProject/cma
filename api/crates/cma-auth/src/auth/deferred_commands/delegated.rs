@@ -162,14 +162,9 @@ impl AuthState {
             || grant.credential_incarnation != custody.grant.credential_incarnation
             || custody.state.subject != grant.subject
             || custody.state.incarnation != grant.credential_incarnation
+            || custody.state.renewal() == crate::person_access::Renewal::Absent
             || custody.state.tokens.as_ref().is_none_or(|tokens| {
-                tokens
-                    .refresh_token
-                    .as_ref()
-                    .is_none_or(|token| token.expose().is_empty())
-                    || !crate::auth::bearer::permits_personal_authority(
-                        tokens.access_token.expose(),
-                    )
+                !crate::auth::bearer::permits_personal_authority(tokens.access_token.expose())
             })
         {
             return Err(CommandAuthorizationError::Revoked);
@@ -191,3 +186,7 @@ fn command_error(error: layer2_core::bots::BotError) -> CommandAuthorizationErro
         _ => CommandAuthorizationError::Revoked,
     }
 }
+
+#[cfg(test)]
+#[path = "delegated_handle_tests.rs"]
+mod handle_tests;
