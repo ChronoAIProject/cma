@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/retirement_log_tail/rules.rs
 +++ b/src/sandbox_storage/retirement_log_tail/rules.rs
-@@ -128,3 +128,3 @@
+@@ -134,3 +134,3 @@
      }
 -    if checkpoint != head {
 +    if checkpoint == head {

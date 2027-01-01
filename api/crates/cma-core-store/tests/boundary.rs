@@ -26,6 +26,8 @@ mod child_writer_claims;
 mod command_control_resources;
 #[path = "boundary/initial_worktree_claim.rs"]
 mod initial_worktree_claim;
+#[path = "boundary/joined_evidence.rs"]
+mod joined_evidence;
 #[path = "boundary/legacy_work_step.rs"]
 mod legacy_work_step;
 #[path = "boundary/reconciliation_reason.rs"]

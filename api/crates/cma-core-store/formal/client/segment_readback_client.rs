@@ -54,4 +54,12 @@ pub fn a_row_has_the_time_of_its_receipt(time: &str, later: &str)
     assert(own && !other); // checks readback_recorded_time_rule with segment_readback_client::a_row_has_the_time_of_its_receipt in agent_log_segment_readback::a_retained_receipt_reads_its_exact_range
 }
 
+fn a_legacy_log_retains_no_publication() {
+    let legacy = retained_log_applies(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) });
+    let own = retained_log_applies(false, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) });
+    let other = retained_log_applies(false, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(false) { Ok(false) });
+    let unread = retained_log_applies(false, || -> (r: Result<bool, u8>) ensures r == Err::<bool, u8>(7) { Err(7) });
+    assert(legacy == Ok::<bool, u8>(false) && own == Ok::<bool, u8>(true) && other == Ok::<bool, u8>(false) && unread == Err::<bool, u8>(7)); // checks readback_retained_log_rule with segment_readback_client::a_legacy_log_retains_no_publication in joined_evidence::a_legacy_row_is_not_decoded_for_a_receipt
+}
+
 }

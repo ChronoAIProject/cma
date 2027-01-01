@@ -47,6 +47,21 @@ pub fn retained_source<'a, A, F: Fn(&'a A, &'a A) -> bool>(
     equal(stored, current) && owner.0 == owner.1 && incarnation.0 == incarnation.1
 }
 
+/// A legacy log has no retained publication, so its row is not decoded for one.
+#[cfg_attr(verus_keep_ghost, verus_spec(applies =>
+    requires source.requires(()),
+    ensures readback_retained_log_rule(legacy, source, applies),
+))]
+pub fn retained_log_applies<E, F: FnOnce() -> Result<bool, E>>(
+    legacy: bool,
+    source: F,
+) -> Result<bool, E> {
+    if legacy {
+        return Ok(false);
+    }
+    source()
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RetainedRows {

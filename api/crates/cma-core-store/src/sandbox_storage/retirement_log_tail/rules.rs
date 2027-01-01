@@ -65,6 +65,12 @@ pub fn retirement_tail_entry(agent: &str, sequence: u64, expected_agent: &str, h
     agent == expected_agent && sequence == head
 }
 
+/// The tail proves the log only with its indexed header and its decoded entry. `None` is a row that cannot be decoded.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures retirement_tail_row_rule(header, entry, valid)))]
+pub fn retirement_tail_row(header: bool, entry: Option<bool>) -> bool {
+    header && matches!(entry, Some(true))
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppendRefusal {

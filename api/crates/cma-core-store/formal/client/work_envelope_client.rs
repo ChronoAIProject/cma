@@ -119,4 +119,11 @@ verus! {
         let workspaces = collection_has_envelope("workspaces");
         assert((any ==> collection@ == "sandboxes"@ || collection@ == "workspaces"@) && sandboxes && workspaces); // checks envelope_collection_rule as work-envelope-collection with work_envelope_client::other_collections_keep_their_own_schema in work_envelope::envelope_rules_keep_every_version_marker_and_field
     }
+
+    pub fn a_lease_without_a_kind_or_phase_is_refused() {
+        let both = names_kind_and_phase(true, true);
+        let kind = names_kind_and_phase(true, false);
+        let phase = names_kind_and_phase(false, true);
+        assert(both && !kind && !phase); // checks lease_fields_rule as work-envelope-lease-fields with work_envelope_client::a_lease_without_a_kind_or_phase_is_refused in joined_evidence::a_stored_lease_names_its_kind_and_its_phase
+    }
 }

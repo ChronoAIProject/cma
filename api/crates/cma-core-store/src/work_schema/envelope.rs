@@ -12,10 +12,11 @@ use serde::de::DeserializeOwned;
 pub mod rules;
 use rules::{
     collection_has_envelope, envelope_reading, generation_agrees, generation_column,
-    lease_identity_is_complete, sandbox_writer_version, stored_fence_is_valid, stored_flag_value,
-    stored_origin, stored_protocol, stored_text_is_kept, version_is_supported, version_is_widened,
-    work_version, EnvelopeReading, GenerationColumn, StoredEnvelope, StoredFlag, StoredGeneration,
-    StoredOrigin, StoredProtocol, StoredText, WriterFields, ORDINARY_VERSION,
+    lease_identity_is_complete, names_kind_and_phase, sandbox_writer_version,
+    stored_fence_is_valid, stored_flag_value, stored_origin, stored_protocol, stored_text_is_kept,
+    version_is_supported, version_is_widened, work_version, EnvelopeReading, GenerationColumn,
+    StoredEnvelope, StoredFlag, StoredGeneration, StoredOrigin, StoredProtocol, StoredText,
+    WriterFields, ORDINARY_VERSION,
 };
 pub use rules::{
     MANAGED_MACHINE_ORIGIN_VERSION, PREPARED_VERSION, RENEWED_VERSION,
@@ -74,7 +75,7 @@ pub fn runtime_generation_matches(
     Ok(generation_agrees(expected, stored))
 }
 
-// formal: core — Decode the retained operation lease. | BSON Document and Serde | Check the fence first, then the two named fields, the decoded identity and the Sandbox operation kind. Also decided by work_schema::envelope::rules::lease_identity_is_complete. | work_schema::envelope::rules::stored_fence_is_valid
+// formal: core — Decode the retained operation lease. | BSON Document and Serde | Check the fence first, then the two named fields, the decoded identity and the Sandbox operation kind. Also decided by work_schema::envelope::rules::names_kind_and_phase, work_schema::envelope::rules::lease_identity_is_complete. | work_schema::envelope::rules::stored_fence_is_valid
 pub fn sandbox_operation_lease(
     document: &Document,
     persisted_sandbox_status: PersistedStatus,
@@ -86,9 +87,10 @@ pub fn sandbox_operation_lease(
             if !stored_fence_is_valid(bson_i64(envelope, "op_fence")) {
                 return Err(SandboxStoreError::Corrupt("invalid op_lease fence".into()));
             }
-            if !matches!(envelope.get("op_kind"), Some(Bson::String(_)))
-                || !matches!(envelope.get("phase"), Some(Bson::String(_)))
-            {
+            if !names_kind_and_phase(
+                matches!(envelope.get("op_kind"), Some(Bson::String(_))),
+                matches!(envelope.get("phase"), Some(Bson::String(_))),
+            ) {
                 return Err(invalid());
             }
             let lease: layer2_core::sandbox::lifecycle::ActiveOpLease =

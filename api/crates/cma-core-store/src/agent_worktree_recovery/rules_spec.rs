@@ -152,4 +152,17 @@ pub open spec fn recovery_agent_evidence_rule<'a, A, E, L, M, R, N>(found: Recov
         &&& (found.revision == found.written_revision ==> agree(found.lease))
     }
 }
+
+#[verifier::prophetic]
+pub open spec fn recovery_proof_rule<E, F: FnOnce() -> Result<bool, E>, G: FnOnce() -> Result<bool, E>>(
+    agent: bool, retained: F, successor: G, proved: Result<bool, E>,
+) -> bool {
+    if agent {
+        exists |first: Result<bool, E>| #[trigger] retained.ensures((), first)
+            && if first == Ok::<bool, E>(true) { successor.ensures((), proved) } else { proved == first }
+    } else {
+        proved == Ok::<bool, E>(false)
+    }
+}
+
 }

@@ -1,6 +1,6 @@
 --- a/src/agent_worktree_recovery/rules_spec.rs
 +++ b/src/agent_worktree_recovery/rules_spec.rs
-@@ -123,3 +123,3 @@
+@@ -124,3 +124,3 @@
  pub open spec fn recovery_fence_rule(fence: u64, expected: Option<u64>) -> bool {
 -    expected == if fence == 0 { None } else { Some(fence) }
 +    fence > 0 ==> expected == Some(fence)

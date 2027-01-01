@@ -89,4 +89,20 @@ pub open spec fn replacement_row_rule<E>(archive: Option<Option<&E>>, allowed: b
     !allowed <==> archive == Some(None::<&E>)
 }
 
+#[verifier::prophetic]
+pub open spec fn sandbox_row_rule<E, F: FnOnce() -> Result<bool, E>>(
+    identity: bool, generation: F, progress: bool, hint: bool, agrees: Result<bool, E>,
+) -> bool {
+    if identity {
+        exists |same: Result<bool, E>| #[trigger] generation.ensures((), same)
+            && if same == Ok::<bool, E>(true) { agrees == Ok::<bool, E>(progress && hint) } else { agrees == same }
+    } else {
+        agrees == Ok::<bool, E>(false)
+    }
+}
+
+pub open spec fn admitted_profile_rule(named: bool, valid: bool, digest: bool, agrees: bool) -> bool {
+    agrees <==> named && valid && digest
+}
+
 }

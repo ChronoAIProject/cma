@@ -58,4 +58,12 @@ pub fn check_retirement_append_totals() {
     assert(exact); // checks retirement_append_totals_rule with retirement_log_tail_client::check_retirement_append_totals in retirement_log_tail::sequence_capacity_and_checkpoint_refusals_are_ordered
 }
 
+fn check_retirement_tail_row() {
+    let exact = retirement_tail_row(true, Some(true));
+    let header = retirement_tail_row(false, Some(true));
+    let entry = retirement_tail_row(true, Some(false));
+    let unread = retirement_tail_row(true, None);
+    assert(exact && !header && !entry && !unread); // checks retirement_tail_row_rule with retirement_log_tail_client::check_retirement_tail_row in joined_evidence::a_tail_needs_its_header_and_its_decoded_entry
+}
+
 }

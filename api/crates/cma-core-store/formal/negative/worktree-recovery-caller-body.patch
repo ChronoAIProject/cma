@@ -1,6 +1,6 @@
 --- a/src/agent_worktree_recovery/rules.rs
 +++ b/src/agent_worktree_recovery/rules.rs
-@@ -20,3 +20,3 @@
+@@ -22,3 +22,3 @@
  pub fn recovery_is_visible(caller: RecoveryCaller<'_>) -> bool {
 -    caller.controls_any || (caller.uses_own && caller.subject == caller.owner)
 +    caller.controls_any || (caller.subject == caller.owner)

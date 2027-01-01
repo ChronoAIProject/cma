@@ -19,9 +19,9 @@ use crate::legacy_finalization::validate_document;
 
 pub mod rules;
 use rules::{
-    new_row, origin_key_admitted, replacement_row_allowed, row_route, sandbox_identity_matches,
-    sandbox_progress_matches, work_hint_matches, NewRow, NewRowRefusal, RowRoute, SandboxIdentity,
-    SandboxProgress, TextColumn,
+    admitted_profile_agrees, new_row, origin_key_admitted, replacement_row_allowed, row_route,
+    sandbox_identity_matches, sandbox_progress_matches, sandbox_row_agrees, work_hint_matches,
+    NewRow, NewRowRefusal, RowRoute, SandboxIdentity, SandboxProgress, TextColumn,
 };
 
 /// The ordinary-work envelope and the detached Home check. Their owners are not in Core Store yet.
@@ -278,7 +278,7 @@ pub fn read_list_sandbox(
     validate_sandbox_record(document, sandbox, schema)
 }
 
-// formal: core — Refuse a decoded Sandbox when any column of its row says something else. | sandbox_storage::sandbox_records::rules::sandbox_identity_matches
+// formal: core — Refuse a decoded Sandbox when any column of its row says something else. | BSON Document and runtime generation reader | A row of another Sandbox is refused before its generation is read. Also decided by sandbox_storage::sandbox_records::rules::sandbox_identity_matches, sandbox_storage::sandbox_records::rules::sandbox_progress_matches, sandbox_storage::sandbox_records::rules::work_hint_matches. | sandbox_storage::sandbox_records::rules::sandbox_row_agrees
 fn validate_sandbox_record(
     document: &Document,
     mut sandbox: Sandbox,
@@ -320,29 +320,33 @@ fn validate_sandbox_record(
         },
     );
     let lease = sandbox.work.lease.as_ref();
-    if !identity_matches
-        || !(schema.generation_matches)(&sandbox, document)?
-        || !sandbox_progress_matches(
-            SandboxProgress {
-                updated_at: text("updated_at"),
-                work_ready_at: text("work_ready_at"),
-                revision: document.get_i64("revision").ok(),
-                retired_at: column("retired_at"),
-                purge_after: column("purge_after"),
-                lease_expires_at: column("work_lease_expires_at"),
-            },
-            SandboxProgress {
-                updated_at: &sandbox.updated_at,
-                work_ready_at: &sandbox.work.ready_at,
-                revision,
-                retired_at: sandbox.retired_at.as_deref(),
-                purge_after: sandbox.purge_after.as_deref(),
-                lease_expires_at: lease.map(|lease| lease.expires_at.as_str()),
-            },
-        )
-        // Historical rows can still carry an unclaimed queue hint.
-        || !work_hint_matches(document.get_bool("work_pending").ok(), lease.is_some())
-    {
+    let progress_matches = sandbox_progress_matches(
+        SandboxProgress {
+            updated_at: text("updated_at"),
+            work_ready_at: text("work_ready_at"),
+            revision: document.get_i64("revision").ok(),
+            retired_at: column("retired_at"),
+            purge_after: column("purge_after"),
+            lease_expires_at: column("work_lease_expires_at"),
+        },
+        SandboxProgress {
+            updated_at: &sandbox.updated_at,
+            work_ready_at: &sandbox.work.ready_at,
+            revision,
+            retired_at: sandbox.retired_at.as_deref(),
+            purge_after: sandbox.purge_after.as_deref(),
+            lease_expires_at: lease.map(|lease| lease.expires_at.as_str()),
+        },
+    );
+    // Historical rows can still carry an unclaimed queue hint.
+    let hint_matches = work_hint_matches(document.get_bool("work_pending").ok(), lease.is_some());
+    let agrees = sandbox_row_agrees(
+        identity_matches,
+        || (schema.generation_matches)(&sandbox, document),
+        progress_matches,
+        hint_matches,
+    )?;
+    if !agrees {
         return Err(SandboxStoreError::Corrupt(
             "sandbox query fields disagree with its aggregate".into(),
         ));
@@ -450,16 +454,18 @@ pub fn sandbox_replacement_fields(
     Ok(fields)
 }
 
-// formal: core — Accept the exact Workspace profile revision with the digest of its content. | sandbox_storage::admission_replay::rules::admitted_workspace_profile_identity
+// formal: core — Accept the exact Workspace profile revision with the digest of its content. | Layer 2 profile content | The content is validated and its digest computed from the same value. Also decided by sandbox_storage::admission_replay::rules::admitted_workspace_profile_identity, sandbox_storage::admission_replay::rules::admitted_workspace_profile_digest. | sandbox_storage::sandbox_records::rules::admitted_profile_agrees
 pub fn valid_admitted_workspace_profile(
     profile: &WorkspaceProfileSnapshot,
     reference: Option<&WorkspaceProfileRef>,
 ) -> bool {
     let reference = reference.map(|reference| (reference.id.as_str(), reference.revision));
-    admitted_workspace_profile_identity(profile.id.as_str(), profile.revision, reference)
-        && profile.content.validate().is_ok()
-        && admitted_workspace_profile_digest(
+    admitted_profile_agrees(
+        admitted_workspace_profile_identity(profile.id.as_str(), profile.revision, reference),
+        profile.content.validate().is_ok(),
+        admitted_workspace_profile_digest(
             &profile.digest,
             content_digest(&profile.content).as_deref().ok(),
-        )
+        ),
+    )
 }

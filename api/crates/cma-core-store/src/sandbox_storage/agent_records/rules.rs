@@ -50,6 +50,23 @@ pub fn agent_numbers_match(stored: AgentNumbers<Option<i64>>, value: AgentNumber
         && stored.last_seq == Some(value.last_seq)
 }
 
+/// Which groups of columns of an Agent row say the same as its record.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct AgentRowColumns {
+    pub texts: bool,
+    pub shard: bool,
+    pub state: bool,
+    pub lease: bool,
+    pub numbers: bool,
+}
+
+/// An Agent row is read only when every group of its columns agrees with the record.
+#[cfg_attr(verus_keep_ghost, verus_spec(agrees => ensures agent_row_rule(columns, agrees)))]
+pub fn agent_row_agrees(columns: AgentRowColumns) -> bool {
+    columns.texts && columns.shard && columns.state && columns.lease && columns.numbers
+}
+
 /// One stored lease column. A missing column is not the same as a stored null.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]

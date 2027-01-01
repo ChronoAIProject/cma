@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/agent_records/rules.rs
 +++ b/src/sandbox_storage/agent_records/rules.rs
-@@ -139,3 +139,3 @@
+@@ -156,3 +156,3 @@
          Some(actual) => equal(actual, generation),
 -        None => true,
 +        None => false,

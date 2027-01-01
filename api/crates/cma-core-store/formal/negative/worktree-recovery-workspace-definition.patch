@@ -1,6 +1,6 @@
 --- a/src/agent_worktree_recovery/rules_spec.rs
 +++ b/src/agent_worktree_recovery/rules_spec.rs
-@@ -102,3 +102,3 @@
+@@ -103,3 +103,3 @@
      forall |row: StoredRow, read: spec_fn(LockTerm) -> int|
 -        #[trigger] six_selected(terms, row, read) <==> {
 +        #[trigger] six_selected(terms, row, read) ==> {

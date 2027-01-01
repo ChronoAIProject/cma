@@ -192,13 +192,11 @@ impl Admission {
                 digest: fingerprint(&self.fingerprint),
             },
         };
-        if !rules::receipt_inputs_fit(&receipt)
-            || !rules::receipt_valid(
-                &receipt,
-                seconds_from_rfc3339(&self.appended_at).is_some(),
-                seconds_from_rfc3339(&self.admitted_at).is_some(),
-            )
-        {
+        if !rules::receipt_valid(
+            &receipt,
+            seconds_from_rfc3339(&self.appended_at).is_some(),
+            seconds_from_rfc3339(&self.admitted_at).is_some(),
+        ) {
             return Err(corrupt());
         }
         Ok(())

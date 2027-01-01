@@ -247,6 +247,12 @@ pub fn stored_fence_is_valid(fence: Option<i64>) -> bool {
     matches!(fence, Some(fence) if fence >= 0)
 }
 
+// Rule — A stored lease names its kind and its phase, each as a text.
+#[cfg_attr(verus_keep_ghost, verus_spec(named => ensures lease_fields_rule(kind, phase, named)))]
+pub fn names_kind_and_phase(kind: bool, phase: bool) -> bool {
+    kind && phase
+}
+
 // Rule — A lease names its operation and owner, and its first fence lies between one and the current fence.
 #[cfg_attr(verus_keep_ghost, verus_spec(complete => ensures lease_identity_rule(operation, owner, fence, originating, complete)))]
 pub fn lease_identity_is_complete(

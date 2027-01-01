@@ -14,7 +14,7 @@ pub mod rules;
 use rules::{
     retirement_append_bytes, retirement_append_entry, retirement_append_totals,
     retirement_tail_digest, retirement_tail_entry, retirement_tail_header, retirement_tail_read,
-    AppendRefusal, TailRead,
+    retirement_tail_row, AppendRefusal, TailRead,
 };
 
 pub struct FastDeleteAppend {
@@ -24,7 +24,7 @@ pub struct FastDeleteAppend {
     pub documents: Vec<RawDocumentBuf>,
 }
 
-// formal: core — Verify the same retained singleton raw BSON before qualifying its decoded row. | sandbox_storage::retirement_log_tail::rules::retirement_tail_read
+// formal: core — Verify the same retained singleton raw BSON before qualifying its decoded row. | BSON decoder | A row that cannot be decoded proves nothing. Also decided by sandbox_storage::retirement_log_tail::rules::retirement_tail_read, sandbox_storage::retirement_log_tail::rules::retirement_tail_digest, sandbox_storage::retirement_log_tail::rules::retirement_tail_header, sandbox_storage::retirement_log_tail::rules::retirement_tail_entry. | sandbox_storage::retirement_log_tail::rules::retirement_tail_row
 pub fn verify_prefetched_tail(
     agent_id: &AgentId,
     head_seq: u64,
@@ -43,19 +43,21 @@ pub fn verify_prefetched_tail(
     let Ok(doc) = Document::try_from(raw) else {
         return false;
     };
-    retirement_tail_header(
+    let header = retirement_tail_header(
         doc.get_str("_id").ok(),
         doc.get_str("agent_id").ok(),
         &log_id(agent_id, head_seq),
         agent_id.as_str(),
-    ) && read_entry(&doc).is_ok_and(|entry| {
+    );
+    let entry = read_entry(&doc).ok().map(|entry| {
         retirement_tail_entry(
             entry.agent_id.as_str(),
             entry.seq,
             agent_id.as_str(),
             head_seq,
         )
-    })
+    });
+    retirement_tail_row(header, entry)
 }
 
 // formal: core — Encode the original entries and apply the checked legacy terminal budgets and checkpoint. | sandbox_storage::retirement_log_tail::rules::retirement_append_totals

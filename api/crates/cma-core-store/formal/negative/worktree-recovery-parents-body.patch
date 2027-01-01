@@ -1,6 +1,6 @@
 --- a/src/agent_worktree_recovery/rules.rs
 +++ b/src/agent_worktree_recovery/rules.rs
-@@ -232,3 +232,3 @@
+@@ -234,3 +234,3 @@
          && found.workspace_revision >= expected.workspace_revision
 -        && found.next_number >= expected.next_number
 +        && found.next_number <= expected.next_number

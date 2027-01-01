@@ -98,4 +98,11 @@ verus! {
         let aborted = attempt_is_repeated(AttemptFailure::Driver { transient: true });
         assert(!refused && !broken && aborted); // checks cascade_attempt_rule as removal-cascade-attempt with workspace_removal_cascade_client::a_refusal_ends_the_step in workspace_removal_cascade::only_a_known_abort_repeats_the_transaction
     }
+
+    pub fn one_missing_parent_stops_the_children() {
+        let both = parents_are_locked(1, 1);
+        let sandbox = parents_are_locked(1, 0);
+        let workspace = parents_are_locked(0, 1);
+        assert(both && !sandbox && !workspace); // checks cascade_lock_rule as removal-cascade-lock with workspace_removal_cascade_client::one_missing_parent_stops_the_children in joined_evidence::both_parents_of_a_removal_are_locked
+    }
 }

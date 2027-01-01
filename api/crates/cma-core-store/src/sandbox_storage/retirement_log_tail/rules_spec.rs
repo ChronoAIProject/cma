@@ -58,4 +58,8 @@ pub open spec fn retirement_append_totals_rule(
     }
 }
 
+pub open spec fn retirement_tail_row_rule(header: bool, entry: Option<bool>, valid: bool) -> bool {
+    valid <==> header && entry == Some(true)
+}
+
 }

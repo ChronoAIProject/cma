@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/sandbox_records/rules.rs
 +++ b/src/sandbox_storage/sandbox_records/rules.rs
-@@ -107,3 +107,3 @@
+@@ -134,3 +134,3 @@
      );
 -    nonblank(key) && key.as_bytes().len() <= 128 && !has_control
 +    nonblank(key) && key.as_bytes().len() <= 256 && !has_control

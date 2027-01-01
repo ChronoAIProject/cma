@@ -1,6 +1,6 @@
 --- a/src/workspace_removal_cascade/rules.rs
 +++ b/src/workspace_removal_cascade/rules.rs
-@@ -176,3 +176,3 @@
+@@ -192,3 +192,3 @@
  pub fn attempt_is_repeated(failure: AttemptFailure) -> bool {
 -    matches!(failure, AttemptFailure::Driver { transient: true })
 +    matches!(failure, AttemptFailure::Driver { .. })

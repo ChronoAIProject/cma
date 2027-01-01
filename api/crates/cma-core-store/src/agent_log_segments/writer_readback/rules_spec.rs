@@ -39,4 +39,15 @@ pub open spec fn readback_recorded_time_rule(entry: &str, receipt: &str, same: b
     same == (entry@ == receipt@)
 }
 
+#[verifier::prophetic]
+pub open spec fn readback_retained_log_rule<E, F: FnOnce() -> Result<bool, E>>(
+    legacy: bool, source: F, applies: Result<bool, E>,
+) -> bool {
+    if legacy {
+        applies == Ok::<bool, E>(false)
+    } else {
+        source.ensures((), applies)
+    }
+}
+
 }

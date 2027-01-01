@@ -1,6 +1,6 @@
 --- a/src/agent_worktree_recovery/rules.rs
 +++ b/src/agent_worktree_recovery/rules.rs
-@@ -141,3 +141,3 @@
+@@ -143,3 +143,3 @@
          LockTerm::Absent("channel_reuse_cleanup_execution"),
 -        LockTerm::Absent("owned_workspace_cleanup_admission_v1"),
 +        LockTerm::Revision,

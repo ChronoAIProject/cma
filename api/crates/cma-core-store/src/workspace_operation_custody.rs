@@ -16,6 +16,7 @@ use mongodb::{
 
 use crate::sandbox_storage::signed;
 use crate::work_claim_authority::workspace_claim;
+use crate::work_schema::envelope::rules::names_kind_and_phase;
 use crate::workspace_admission_retry::ApplyError;
 use crate::workspace_directory_tombstones::{removal_tombstones, IncarnationPath, TombstoneParent};
 use crate::workspace_numbered_renewal::live_workspace_operation_claim;
@@ -71,7 +72,7 @@ fn numbered(lease: &ActiveOpLease) -> NumberedLease<'_> {
 }
 
 /// Validate present numbered Workspace custody before routing or orphan deferral.
-// formal: core — Accept a stored lease only in its exact shape and for the expected operation. | BSON Document and Serde | A missing field is no lease. Every other broken shape is corrupt. | workspace_operation_custody::rules::stored_lease_is_valid
+// formal: core — Accept a stored lease only in its exact shape and for the expected operation. | BSON Document and Serde | A missing field is no lease. Every other broken shape is corrupt. Also decided by work_schema::envelope::rules::names_kind_and_phase. | workspace_operation_custody::rules::stored_lease_is_valid
 pub fn workspace_operation_lease(
     raw: Option<&Bson>,
     expected_kind: MajorOpKind,
@@ -81,9 +82,10 @@ pub fn workspace_operation_lease(
     };
     let corrupt = || SandboxStoreError::Corrupt("invalid Workspace operation lease".into());
     let lease = raw.as_document().ok_or_else(corrupt)?;
-    if !matches!(lease.get("op_kind"), Some(Bson::String(_)))
-        || !matches!(lease.get("phase"), Some(Bson::String(_)))
-    {
+    if !names_kind_and_phase(
+        matches!(lease.get("op_kind"), Some(Bson::String(_))),
+        matches!(lease.get("phase"), Some(Bson::String(_))),
+    ) {
         return Err(corrupt());
     }
     let active: ActiveOpLease =

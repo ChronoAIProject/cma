@@ -1,6 +1,6 @@
 --- a/src/workspace_removal_cascade/rules.rs
 +++ b/src/workspace_removal_cascade/rules.rs
-@@ -123,3 +123,3 @@
+@@ -133,3 +133,3 @@
  pub fn origin_is_unchanged(stored: u64, claimed: u64) -> bool {
 -    stored == claimed
 +    stored >= claimed
