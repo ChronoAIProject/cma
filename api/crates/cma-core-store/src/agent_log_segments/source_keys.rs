@@ -102,8 +102,8 @@ async fn qualify_index<'a, P: ReadPort>(
     Ok(plan)
 }
 
-// formal: blocked — Tell a command error from every other driver error. | MongoDB driver error | Decided by source_index_refresh from this view. | agent_log_segment_source::only_a_command_error_asks_for_the_index_again
 #[doc(hidden)]
+// formal: blocked — Tell a command error from every other driver error. | MongoDB driver error | Decided by source_index_refresh from this view. | agent_log_segment_source::only_a_command_error_asks_for_the_index_again
 pub fn is_command_error(error: &mongodb::error::Error) -> bool {
     matches!(error.kind.as_ref(), ErrorKind::Command(_))
 }
