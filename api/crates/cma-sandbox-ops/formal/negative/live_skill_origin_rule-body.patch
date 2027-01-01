@@ -1,0 +1,7 @@
+--- a/src/agent_worker/skill_publication_rules.rs
++++ b/src/agent_worker/skill_publication_rules.rs
+@@ -105,3 +105,3 @@
+ pub fn live_skill_origin_is_current(operation: &str, original: u64, claim: u64) -> bool {
+-    !operation.is_empty() && original != 0 && original <= claim
++    !operation.is_empty() && original != 0
+ }

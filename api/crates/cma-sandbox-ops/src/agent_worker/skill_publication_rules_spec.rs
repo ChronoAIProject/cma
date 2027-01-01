@@ -58,4 +58,12 @@ pub open spec fn skill_publication_retry_rule(attempt: usize, attempts: usize, r
     result == (attempt as int + 1 < attempts as int)
 }
 
+pub open spec fn live_skill_origin_rule(operation: &str, original: u64, claim: u64, result: bool) -> bool {
+    result <==> operation@.len() > 0 && 1 <= original <= claim
+}
+
+pub open spec fn live_skill_release_rule(requested: Option<&str>, selected: Option<&str>, result: bool) -> bool {
+    result <==> requested.is_some() && selected.is_some() && requested.unwrap()@ == selected.unwrap()@
+}
+
 }

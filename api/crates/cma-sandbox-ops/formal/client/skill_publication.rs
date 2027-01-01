@@ -95,4 +95,14 @@ pub fn check_skill_publication_retry_rule(attempt: usize, attempts: usize) {
     assert(!exhausted);
 }
 
+pub fn check_live_skill_origin_rule(operation: &str, original: u64, claim: u64) {
+    let result = live_skill_origin_is_current(operation, original, claim);
+    assert(result == (operation@.len() > 0 && 1 <= original <= claim)); // checks live_skill_origin_rule with check_live_skill_origin_rule in skill_publication::live_install_requires_a_covered_original_fence
+}
+
+pub fn check_live_skill_release_rule(requested: Option<&str>, selected: Option<&str>) {
+    let result = live_skill_release_matches(requested, selected);
+    assert(result == (requested.is_some() && selected.is_some() && requested.unwrap()@ == selected.unwrap()@)); // checks live_skill_release_rule with check_live_skill_release_rule in skill_publication::live_install_requires_the_exact_requested_release
+}
+
 }

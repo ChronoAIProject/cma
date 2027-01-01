@@ -1,0 +1,7 @@
+--- a/src/agent_worker/skill_publication_rules_spec.rs
++++ b/src/agent_worker/skill_publication_rules_spec.rs
+@@ -61,3 +61,3 @@
+ pub open spec fn live_skill_origin_rule(operation: &str, original: u64, claim: u64, result: bool) -> bool {
+-    result <==> operation@.len() > 0 && 1 <= original <= claim
++    result ==> operation@.len() > 0 && 1 <= original <= claim
+ }

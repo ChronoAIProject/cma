@@ -264,3 +264,23 @@ async fn live_skill_result_checks_original_claim_and_parent() {
         Err(SandboxStoreError::Conflict)
     ));
 }
+
+#[test]
+fn live_install_requires_a_covered_original_fence() {
+    use cma_sandbox_ops::agent_worker::skill_publication_rules::live_skill_origin_is_current;
+    assert!(live_skill_origin_is_current("install-skill", 7, 7));
+    assert!(live_skill_origin_is_current("install-skill", 4, 7));
+    assert!(!live_skill_origin_is_current("", 7, 7));
+    assert!(!live_skill_origin_is_current("install-skill", 0, 7));
+    assert!(!live_skill_origin_is_current("install-skill", 8, 7));
+}
+
+#[test]
+fn live_install_requires_the_exact_requested_release() {
+    use cma_sandbox_ops::agent_worker::skill_publication_rules::live_skill_release_matches;
+    assert!(live_skill_release_matches(Some("1.2"), Some("1.2")));
+    assert!(!live_skill_release_matches(Some("1.2"), Some("1.2.1")));
+    assert!(!live_skill_release_matches(None, Some("1.2")));
+    assert!(!live_skill_release_matches(Some("1.2"), None));
+    assert!(!live_skill_release_matches(None, None));
+}

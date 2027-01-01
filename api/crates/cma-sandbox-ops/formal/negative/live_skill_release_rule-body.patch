@@ -1,0 +1,7 @@
+--- a/src/agent_worker/skill_publication_rules.rs
++++ b/src/agent_worker/skill_publication_rules.rs
+@@ -114,3 +114,3 @@
+     };
+-    requested == selected
++    requested != selected
+ }

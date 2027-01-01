@@ -76,7 +76,7 @@ pub fn admits_skill_origin(
     let (Some((operation, original_fence)), Some(fence)) = (origin, current_fence) else {
         return false;
     };
-    material && !operation.is_empty() && original_fence != 0 && original_fence <= fence
+    material && live_skill_origin_is_current(operation, original_fence, fence)
 }
 
 // Rule — CLAUDE.md §5, The database is the only authority. A deployment that enforces ownership needs the original execution authority before reading the claim.
@@ -98,4 +98,19 @@ pub fn retries_skill_publication(attempt: usize, attempts: usize) -> bool {
         Some(next) => next < attempts,
         None => false,
     }
+}
+
+// Rule — Dispatch uses a recorded operation at a positive original fence covered by the current claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures live_skill_origin_rule(operation, original, claim, result)))]
+pub fn live_skill_origin_is_current(operation: &str, original: u64, claim: u64) -> bool {
+    !operation.is_empty() && original != 0 && original <= claim
+}
+
+// Rule — A live install requires the requested literal release on the first selected material.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures live_skill_release_rule(requested, selected, result)))]
+pub fn live_skill_release_matches(requested: Option<&str>, selected: Option<&str>) -> bool {
+    let (Some(requested), Some(selected)) = (requested, selected) else {
+        return false;
+    };
+    requested == selected
 }

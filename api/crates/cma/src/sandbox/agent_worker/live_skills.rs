@@ -3,7 +3,10 @@ use super::{
     AgentWorker,
 };
 use cma_sandbox_ops::agent_worker::{
-    live_skill_publication::SkillPublication, skill_publication::current_skill_fence, skill_request,
+    live_skill_publication::SkillPublication,
+    skill_publication::current_skill_fence,
+    skill_publication_rules::{live_skill_origin_is_current, live_skill_release_matches},
+    skill_request,
 };
 use layer2_core::{
     operation_keys::DeterministicKeyTree,
@@ -36,7 +39,7 @@ impl AgentWorker {
             .origin
             .as_ref()
             .filter(|origin| {
-                !origin.operation_id.is_empty() && (1..=fence).contains(&origin.originating_fence)
+                live_skill_origin_is_current(&origin.operation_id, origin.originating_fence, fence)
             })
             .ok_or(SandboxStoreError::Conflict)?;
         let context = match self.context(&agent).await {
@@ -88,9 +91,10 @@ impl AgentWorker {
             },
         };
         if validate_skills(&references, &material).is_err()
-            || material.first().is_none_or(|skill| {
-                references[0].version.as_deref() != Some(skill.version.as_str())
-            })
+            || !live_skill_release_matches(
+                references[0].version.as_deref(),
+                material.first().map(|skill| skill.version.as_str()),
+            )
         {
             return self
                 .finish_skill(
