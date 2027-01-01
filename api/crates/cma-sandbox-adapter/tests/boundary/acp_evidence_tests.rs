@@ -164,9 +164,7 @@ mod native_edges {
     use cma_runtime_wire::prompt_identity::PromptIdentity;
     use cma_sandbox_adapter::{
         acp::{ConversationState, Delivery},
-        acp_calls,
         acp_open_completion::*,
-        acp_reader,
         acp_output::{Position, HEADER_BYTES},
         acp_output_memory::OutputQueue,
         acp_recovery::PromptRecovery,
