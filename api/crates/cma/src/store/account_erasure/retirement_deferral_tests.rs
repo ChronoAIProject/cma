@@ -613,7 +613,11 @@ async fn prove_deferral_then_removal(erasure: bool) {
             Some(damaged)
         );
         assert_eq!(
-            debts.delete_one(doc! {"_id": unrelated}).await.unwrap().deleted_count,
+            debts
+                .delete_one(doc! {"_id": unrelated})
+                .await
+                .unwrap()
+                .deleted_count,
             1
         );
     }

@@ -41,7 +41,9 @@ pub enum OwnerSettlementNext {
     ensures erasure_owner_settlement_next_rule(debts_closed, observed, unread, next),
 ))]
 pub fn owner_settlement_next(
-    debts_closed: bool, observed: Option<Removal>, unread: usize,
+    debts_closed: bool,
+    observed: Option<Removal>,
+    unread: usize,
 ) -> OwnerSettlementNext {
     if !debts_closed {
         return OwnerSettlementNext::Finish(Removal::Blocked);
@@ -80,9 +82,13 @@ pub enum RetirementCredentialWork {
 pub fn retirement_credential_outcome(work: RetirementCredentialWork) -> Removal {
     match work {
         RetirementCredentialWork::LateKey { scheduled: true } => Removal::Deferred,
-        RetirementCredentialWork::Supplements { settled: None | Some(true) } => Removal::Ready,
+        RetirementCredentialWork::Supplements {
+            settled: None | Some(true),
+        } => Removal::Ready,
         RetirementCredentialWork::LateKey { scheduled: false }
-        | RetirementCredentialWork::Supplements { settled: Some(false) } => Removal::Blocked,
+        | RetirementCredentialWork::Supplements {
+            settled: Some(false),
+        } => Removal::Blocked,
     }
 }
 

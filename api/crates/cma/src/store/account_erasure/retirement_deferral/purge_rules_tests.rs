@@ -56,10 +56,28 @@ fn only_a_purged_and_absent_row_confirms_an_unknown_commit() {
 #[test]
 fn retired_claims_require_the_original_owner_lease_kind_and_deadline() {
     use super::purge_rules::retired_claim_deadline;
-    assert_eq!(retired_claim_deadline(true, "owner", "owner", true, true, Some("end")), Some("end"));
-    assert_eq!(retired_claim_deadline(false, "owner", "owner", true, true, Some("end")), None);
-    assert_eq!(retired_claim_deadline(true, "other", "owner", true, true, Some("end")), None);
-    assert_eq!(retired_claim_deadline(true, "owner", "owner", false, true, Some("end")), None);
-    assert_eq!(retired_claim_deadline(true, "owner", "owner", true, false, Some("end")), None);
-    assert_eq!(retired_claim_deadline(true, "owner", "owner", true, true, None), None);
+    assert_eq!(
+        retired_claim_deadline(true, "owner", "owner", true, true, Some("end")),
+        Some("end")
+    );
+    assert_eq!(
+        retired_claim_deadline(false, "owner", "owner", true, true, Some("end")),
+        None
+    );
+    assert_eq!(
+        retired_claim_deadline(true, "other", "owner", true, true, Some("end")),
+        None
+    );
+    assert_eq!(
+        retired_claim_deadline(true, "owner", "owner", false, true, Some("end")),
+        None
+    );
+    assert_eq!(
+        retired_claim_deadline(true, "owner", "owner", true, false, Some("end")),
+        None
+    );
+    assert_eq!(
+        retired_claim_deadline(true, "owner", "owner", true, true, None),
+        None
+    );
 }

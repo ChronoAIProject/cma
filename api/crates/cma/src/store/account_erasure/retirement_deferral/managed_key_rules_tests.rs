@@ -12,7 +12,10 @@ fn a_prepared_identity_admits_only_managed_provider_keys() {
         assert_eq!(managed_revocation_key(prepared, key), None);
     }
     for key in ["provided", "Provided-key"] {
-        assert_eq!(managed_revocation_key(prepared, key), Some(("issuer", "request", key)));
+        assert_eq!(
+            managed_revocation_key(prepared, key),
+            Some(("issuer", "request", key))
+        );
     }
     let maximum = "a".repeat(256);
     assert_eq!(

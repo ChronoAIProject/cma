@@ -145,8 +145,8 @@ pub(super) async fn preflight(
     batch: &mut Batch,
 ) -> Result<(), Error> {
     use preflight_rules::{
-        legacy_credentials, missing_legacy_key, sandbox_preflight, BillingReads, LegacyCredentialProbe,
-        SandboxPreflight,
+        legacy_credentials, missing_legacy_key, sandbox_preflight, BillingReads,
+        LegacyCredentialProbe, SandboxPreflight,
     };
 
     for context in contexts {
@@ -276,14 +276,12 @@ pub(super) async fn check_owner_settlement(
 
     let result = check_owner_in_session(db, &mut session, owner, context).await;
     match settlement_plan(result) {
-        SettlementPlan::Commit { settled } => {
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => Ok(settled),
-                CommitOutcome::Retry(error)
-                | CommitOutcome::Unknown(error)
-                | CommitOutcome::Failed(error) => Err(error.into()),
-            }
-        }
+        SettlementPlan::Commit { settled } => match commit_transaction(&mut session).await {
+            CommitOutcome::Committed => Ok(settled),
+            CommitOutcome::Retry(error)
+            | CommitOutcome::Unknown(error)
+            | CommitOutcome::Failed(error) => Err(error.into()),
+        },
         SettlementPlan::Abort { result } => {
             session.abort_guarded().await?;
             result
@@ -376,12 +374,14 @@ pub(super) async fn erase_debt_page(
     start_transaction(&mut session).await?;
     let result = erase_debt_page_in_session(db, &mut session, context).await;
     match settlement_rules::debt_removal_end(result) {
-        settlement_rules::DebtRemovalEnd::Commit(count) => match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => Ok(Some(count)),
-            CommitOutcome::Retry(error)
-            | CommitOutcome::Unknown(error)
-            | CommitOutcome::Failed(error) => Err(error.into()),
-        },
+        settlement_rules::DebtRemovalEnd::Commit(count) => {
+            match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => Ok(Some(count)),
+                CommitOutcome::Retry(error)
+                | CommitOutcome::Unknown(error)
+                | CommitOutcome::Failed(error) => Err(error.into()),
+            }
+        }
         settlement_rules::DebtRemovalEnd::Abort(refused) => {
             session.abort_guarded().await?;
             refused
@@ -483,7 +483,10 @@ async fn erase_debt_page_in_session(
         .session(session)
         .await?
         .deleted_count;
-    Ok(settlement_rules::confirm_debt_removal(ids.len() as u64, deleted))
+    Ok(settlement_rules::confirm_debt_removal(
+        ids.len() as u64,
+        deleted,
+    ))
 }
 
 // formal: core — Project Sandbox status and decoded BSON instants to the joint gate. | store::account_erasure::guards::lease_rules::retired_work_blocks
@@ -565,10 +568,16 @@ pub(super) fn retirement_sandbox_fence(
     let fields = vec![
         as_read("owner", Some(&owner)),
         as_read("revision", Some(revision)),
-        as_read("record.revision", super::context::value(row, "record.revision")),
+        as_read(
+            "record.revision",
+            super::context::value(row, "record.revision"),
+        ),
         as_read("status", Some(&status)),
         as_read("record.status", Some(&status)),
-        as_read("record.work.lease", super::context::value(row, "record.work.lease")),
+        as_read(
+            "record.work.lease",
+            super::context::value(row, "record.work.lease"),
+        ),
         as_read("op_lease", row.get("op_lease")),
     ];
     Ok(super::super::sandbox_quarantine::exclude(doc! {

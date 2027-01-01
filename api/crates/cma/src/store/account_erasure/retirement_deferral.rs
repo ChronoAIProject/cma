@@ -272,7 +272,11 @@ async fn schedule_supplement(
         .session(&mut *session)
         .await
         .map_err(ApplyError::Driver)?
-        .map(|prior| envelope.iter().all(|(field, value)| prior.get(field) == Some(value)));
+        .map(|prior| {
+            envelope
+                .iter()
+                .all(|(field, value)| prior.get(field) == Some(value))
+        });
     match debt_rules::supplemental_write(prior) {
         debt_rules::SupplementalWrite::Reuse => {}
         debt_rules::SupplementalWrite::Refuse => {
@@ -313,7 +317,10 @@ async fn fence_parent(
         "credential_issuance_fence",
     ]
     .map(|field| guards::as_read(field, row.get(field)));
-    filter.insert("$and", vec![doc! {"$expr": {"$and": custody_fields.to_vec()}}]);
+    filter.insert(
+        "$and",
+        vec![doc! {"$expr": {"$and": custody_fields.to_vec()}}],
+    );
     let changed = majority_collection::<Document>(db, "sandboxes")
         .update_one(filter, doc! {"$addToSet": {SUPPLEMENT_KEYS: key}})
         .session(session)
@@ -362,7 +369,9 @@ async fn late_key(
     let generation = i64::try_from(issuance.generation)
         .map_err(|_| invalid("retirement credential generation"))?;
     let Some(material) = majority_collection::<Document>(db, SANDBOX_CREDENTIALS)
-        .find_one(doc! {"_id": sandbox_credentials::credential_id(&sandbox.id, issuance.generation)})
+        .find_one(
+            doc! {"_id": sandbox_credentials::credential_id(&sandbox.id, issuance.generation)},
+        )
         .projection(doc! {
             "sandbox_id": 1, "owner": 1, "generation": 1,
             "provider_key_id": 1, "source": 1, "github_route": 1,
@@ -443,9 +452,10 @@ impl LateKey {
         captured_connection: Option<&str>,
     ) -> Result<Option<Self>, ApplyError> {
         let prepared = match &issuance.identity {
-            IssuanceIdentity::Prepared { provider_identity, request_digest } => {
-                Some((provider_identity.as_str(), request_digest.as_str()))
-            }
+            IssuanceIdentity::Prepared {
+                provider_identity,
+                request_digest,
+            } => Some((provider_identity.as_str(), request_digest.as_str())),
             IssuanceIdentity::LegacyUnobserved => None,
         };
         let Some((provider_identity, request_digest, key)) =

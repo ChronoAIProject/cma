@@ -110,7 +110,16 @@ fn exact_settled_receipts_clear_their_supplement_only_once() {
 #[test]
 fn a_supplement_uses_only_the_previous_envelope_or_an_observed_absence() {
     use super::debt_rules::{supplemental_write, SupplementalWrite};
-    assert!(matches!(supplemental_write(None), SupplementalWrite::Insert));
-    assert!(matches!(supplemental_write(Some(true)), SupplementalWrite::Reuse));
-    assert!(matches!(supplemental_write(Some(false)), SupplementalWrite::Refuse));
+    assert!(matches!(
+        supplemental_write(None),
+        SupplementalWrite::Insert
+    ));
+    assert!(matches!(
+        supplemental_write(Some(true)),
+        SupplementalWrite::Reuse
+    ));
+    assert!(matches!(
+        supplemental_write(Some(false)),
+        SupplementalWrite::Refuse
+    ));
 }
