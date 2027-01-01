@@ -1,0 +1,5 @@
+--- a/src/agent_worker/connection_sweep_rules_spec.rs
++++ b/src/agent_worker/connection_sweep_rules_spec.rs
+@@ -38,1 +38,1 @@
+-    yield_now <==> remaining > 0 && match timing {
++    yield_now ==> remaining > 0 && match timing {

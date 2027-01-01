@@ -23,7 +23,7 @@ use cma_sandbox_ops::agent_worker::{
     connection_maintenance_rules::{connection_maintenance, ConnectionMaintenance},
     connection_page_rules::{connection_page_valid, ConnectionPageRow},
     connection_sweep_rules::{
-        connection_visit_cursor, start_connection_slice, StalledAdmissions,
+        connection_slice_should_yield, connection_visit_cursor, start_connection_slice, StalledAdmissions,
     },
     startup_discovery_rules::startup_discovery_scope,
     reconcile::{maintenance, visits},
@@ -307,7 +307,13 @@ impl AgentWorker {
                     sweep.settle(&id, moved, budget.is_some(), result)?;
                 }
             }
-            if candidates.len() != 0 && budget.is_some_and(|budget| started.elapsed() >= budget) {
+            let remaining = candidates.len();
+            let timing = if remaining != 0 {
+                budget.map(|budget| (started.elapsed().as_nanos(), budget.as_nanos()))
+            } else {
+                None
+            };
+            if connection_slice_should_yield(remaining, timing) {
                 return Ok(false);
             }
         }

@@ -1,0 +1,5 @@
+--- a/src/agent_worker/connection_sweep_rules.rs
++++ b/src/agent_worker/connection_sweep_rules.rs
+@@ -56,1 +56,1 @@
+-    remaining != 0 && matches!(timing, Some((elapsed, budget)) if elapsed >= budget)
++    remaining != 0 && matches!(timing, Some((elapsed, budget)) if elapsed > budget)

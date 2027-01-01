@@ -48,3 +48,10 @@ pub fn connection_visit_cursor(agent: &str, promoted: bool, resumable: bool) -> 
         None
     }
 }
+
+/// Rule — A sweep yields at the slice deadline only while the original page
+/// still has unvisited candidates. The whole-sweep call has no time cutoff.
+#[cfg_attr(verus_keep_ghost, verus_spec(yield_now => ensures connection_slice_budget_rule(remaining, timing, yield_now)))]
+pub fn connection_slice_should_yield(remaining: usize, timing: Option<(u128, u128)>) -> bool {
+    remaining != 0 && matches!(timing, Some((elapsed, budget)) if elapsed >= budget)
+}

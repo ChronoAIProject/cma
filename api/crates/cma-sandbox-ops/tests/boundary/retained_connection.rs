@@ -973,3 +973,13 @@ fn connection_maintenance_keeps_revision_and_migration_cap() {
         }
     );
 }
+
+#[test]
+fn connection_slice_yields_only_with_remaining_work() {
+    use cma_sandbox_ops::agent_worker::connection_sweep_rules::connection_slice_should_yield;
+    assert!(!connection_slice_should_yield(1, Some((9, 10))));
+    assert!(connection_slice_should_yield(1, Some((10, 10))));
+    assert!(connection_slice_should_yield(1, Some((11, 10))));
+    assert!(!connection_slice_should_yield(0, Some((11, 10))));
+    assert!(!connection_slice_should_yield(1, None));
+}
