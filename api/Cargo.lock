@@ -2974,6 +2974,7 @@ dependencies = [
  "cma-api-rest",
  "cma-api-tools",
  "cma-conversation-service",
+ "cma-core-store",
  "cma-effective-config",
  "cma-runtime-policy",
  "cma-trigger",
