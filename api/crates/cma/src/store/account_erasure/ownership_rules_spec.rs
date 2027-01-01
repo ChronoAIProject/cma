@@ -292,4 +292,47 @@ pub open spec fn erasure_sidecar_refresh_lineage_rule(
     }
 }
 
+pub open spec fn candidate_slots_valid(candidate: CandidateProtection<'_>, size: nat) -> bool {
+    &&& forall |i: int| 0 <= i < candidate.root_slots@.len() ==> #[trigger] candidate.root_slots@[i] < size
+    &&& forall |i: int| 0 <= i < candidate.protected_slots@.len() ==> #[trigger] candidate.protected_slots@[i] < size
+}
+
+pub open spec fn candidate_slots_fit(candidates: Seq<CandidateProtection<'_>>, size: nat) -> bool {
+    forall |i: int| 0 <= i < candidates.len() ==> candidate_slots_valid(#[trigger] candidates[i], size)
+}
+
+pub open spec fn any_candidate_root(protected: Seq<bool>, roots: Seq<usize>, count: int) -> bool {
+    exists |i: int| 0 <= i < count && protected[#[trigger] roots[i] as int]
+}
+
+pub open spec fn candidate_slot_written(slots: Seq<usize>, count: int, slot: int) -> bool {
+    exists |i: int| 0 <= i < count && #[trigger] slots[i] as int == slot
+}
+
+pub open spec fn candidate_new_root_bits(protected: Seq<bool>, slots: Seq<usize>) -> Seq<bool> {
+    Seq::new(protected.len(), |i: int| protected[i] || candidate_slot_written(slots, slots.len() as int, i))
+}
+
+pub open spec fn candidate_order_prefix(
+    initial: Seq<bool>, candidates: Seq<CandidateProtection<'_>>,
+) -> (Seq<bool>, Seq<bool>)
+    decreases candidates.len(),
+{
+    if candidates.len() == 0 {
+        (initial, Seq::empty())
+    } else {
+        let (prior, verdicts) = candidate_order_prefix(initial, candidates.drop_last());
+        let candidate = candidates.last();
+        let held = candidate.custody.is_held() || any_candidate_root(prior, candidate.root_slots@, candidate.root_slots@.len() as int);
+        let roots = if held { candidate_new_root_bits(prior, candidate.protected_slots@) } else { prior };
+        (roots, verdicts.push(held))
+    }
+}
+
+pub open spec fn erasure_candidate_order_rule(
+    initial: Seq<bool>, candidates: Seq<CandidateProtection<'_>>, verdicts: Seq<bool>,
+) -> bool {
+    verdicts == candidate_order_prefix(initial, candidates).1
+}
+
 }

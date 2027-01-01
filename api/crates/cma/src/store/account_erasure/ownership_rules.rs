@@ -585,3 +585,130 @@ pub fn sidecar_refresh_lineage(protected: bool) -> Option<[(InventorySet, &'stat
         None
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CandidateProtection<'a> {
+    pub custody: &'a CarrierCustody,
+    pub root_slots: Vec<usize>,
+    pub protected_slots: Vec<usize>,
+}
+
+/// Resolve candidates in scan order, using the root protection established so far.
+#[cfg_attr(verus_keep_ghost, verus_spec(verdicts =>
+    requires candidate_slots_fit(candidates@, initially_protected@.len()),
+    ensures erasure_candidate_order_rule(initially_protected@, candidates@, verdicts@),
+))]
+pub fn protect_candidates_in_order(
+    initially_protected: Vec<bool>,
+    candidates: &[CandidateProtection<'_>],
+) -> Vec<bool> {
+    #[cfg(verus_keep_ghost)]
+    proof_decl! { let ghost initial = initially_protected@; }
+    let mut protected = initially_protected;
+    let mut verdicts = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= candidates.len(), protected.len() == initial.len(),
+            candidate_slots_fit(candidates@, initial.len()),
+            (protected@, verdicts@) == candidate_order_prefix(initial, candidates@.take(index as int)),
+        decreases candidates.len() - index,
+    ))]
+    while index < candidates.len() {
+        let candidate = &candidates[index];
+        #[cfg(verus_keep_ghost)]
+        proof_decl! {
+            let ghost before = protected@;
+            let ghost previous = verdicts@;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(candidate_slots_valid(*candidate, protected@.len()));
+        }
+        let mut held = candidate.custody.held;
+        let mut read = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant read <= candidate.root_slots.len(),
+                candidate_slots_valid(*candidate, protected@.len()),
+                held == (candidate.custody.is_held() || any_candidate_root(protected@, candidate.root_slots@, read as int)),
+            decreases candidate.root_slots.len() - read,
+        ))]
+        while read < candidate.root_slots.len() && !held {
+            held = protected[candidate.root_slots[read]];
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(any_candidate_root(protected@, candidate.root_slots@, read + 1) == held) by {
+                    if held {
+                        assert(protected@[candidate.root_slots@[read as int] as int]);
+                    } else if any_candidate_root(protected@, candidate.root_slots@, read + 1) {
+                        let found = choose |found: int| 0 <= found < read + 1
+                            && protected@[candidate.root_slots@[found] as int];
+                        assert(found < read);
+                    }
+                };
+            }
+            read += 1;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(held == (candidate.custody.is_held()
+                || any_candidate_root(before, candidate.root_slots@, candidate.root_slots.len() as int))) by {
+                if held && !candidate.custody.is_held() {
+                    let found = choose |found: int| 0 <= found < read
+                        && before[candidate.root_slots@[found] as int];
+                    assert(found < candidate.root_slots.len());
+                }
+            };
+        }
+        if held {
+            let mut count = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant count <= candidate.protected_slots.len(), protected.len() == before.len(),
+                    candidate_slots_valid(*candidate, before.len()),
+                    forall |slot: int| 0 <= slot < protected.len() ==> #[trigger] protected@[slot]
+                        == (before[slot] || candidate_slot_written(candidate.protected_slots@, count as int, slot)),
+                decreases candidate.protected_slots.len() - count,
+            ))]
+            while count < candidate.protected_slots.len() {
+                let slot = candidate.protected_slots[count];
+                #[cfg(verus_keep_ghost)]
+                proof_decl! { let ghost prior = protected@; }
+                protected[slot] = true;
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    assert forall |position: int| 0 <= position < protected.len()
+                        implies (#[trigger] protected@[position])
+                            == (before[position] || candidate_slot_written(candidate.protected_slots@, count + 1, position))
+                    by {
+                        if position == slot {
+                            assert(candidate.protected_slots@[count as int] as int == position);
+                        } else {
+                            assert(protected@[position] == prior[position]);
+                            if candidate_slot_written(candidate.protected_slots@, count + 1, position) {
+                                let written = choose |written: int| 0 <= written < count + 1
+                                    && candidate.protected_slots@[written] as int == position;
+                                assert(written < count);
+                            }
+                        }
+                    }
+                }
+                count += 1;
+            }
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(protected@ =~= candidate_new_root_bits(before, candidate.protected_slots@));
+            }
+        }
+        verdicts.push(held);
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            let next = candidates@.take(index + 1);
+            assert(next.drop_last() =~= candidates@.take(index as int));
+            assert(next.last() == *candidate);
+            assert(verdicts@ == previous.push(held));
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! { assert(candidates@.take(index as int) =~= candidates@); }
+    verdicts
+}

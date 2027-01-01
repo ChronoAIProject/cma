@@ -140,3 +140,4 @@ store::account_erasure::ownership_rules::refresh_sources	deciding	statement	Reva
 store::account_erasure::ownership_rules::live_refresh_lineage	deciding	statement	Protect a held live row's four lineage paths, or discover only its two Sandbox-parent paths.		verus	erasure_live_refresh_lineage_rule
 store::account_erasure::ownership_rules::sidecar_refresh_lineage	deciding	statement	Protect the six held sidecar lineage paths and make no discovery for a clear sidecar.		verus	erasure_sidecar_refresh_lineage_rule
 store::account_erasure::ownership_rules::empty_carrier_custody	deciding	statement	Start a candidate with an empty carrier history and no custody hold.		verus	erasure_carrier_custody_start_rule
+store::account_erasure::ownership_rules::protect_candidates_in_order	deciding	statement	Protect each candidate using its custody and roots protected by the time it is reached, and apply its root effects only to following candidates.		verus	erasure_candidate_order_rule

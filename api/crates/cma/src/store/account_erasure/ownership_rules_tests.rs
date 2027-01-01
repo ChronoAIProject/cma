@@ -2,11 +2,11 @@ use super::inventory_set::InventorySet;
 use super::ownership_rules::{
     candidate_lineage_read, empty_carrier_custody, empty_snapshot_fold, finish_snapshot_fold,
     inventory_root_protection, inventory_root_reads, live_owner_read, live_refresh_lineage,
-    observe_snapshot, owner_protection, refresh_sources, remember_carrier, root_protection,
-    row_protection, sidecar_owner_read, sidecar_refresh_lineage, snapshot_owner,
-    unprotected_root_ids, LiveRefreshLineage, ProtectionSeed, RootId, RootProtection,
-    RowProtection, SidecarCandidate, SidecarIds, SnapshotFailure, SnapshotObservation,
-    SnapshotOwner,
+    observe_snapshot, owner_protection, protect_candidates_in_order, refresh_sources,
+    remember_carrier, root_protection, row_protection, sidecar_owner_read, sidecar_refresh_lineage,
+    snapshot_owner, unprotected_root_ids, CandidateProtection, LiveRefreshLineage, ProtectionSeed,
+    RootId, RootProtection, RowProtection, SidecarCandidate, SidecarIds, SnapshotFailure,
+    SnapshotObservation, SnapshotOwner,
 };
 
 #[test]
@@ -398,4 +398,37 @@ fn sidecar_refresh_protects_both_agent_paths_and_never_discovers() {
         ]
     );
     assert!(sidecar_refresh_lineage(false).is_none());
+}
+
+#[test]
+fn candidate_order_does_not_revisit_earlier_rows() {
+    let clear = empty_carrier_custody();
+    let mut held = empty_carrier_custody();
+    remember_carrier(&mut held, true, None);
+    let candidates = [
+        CandidateProtection {
+            custody: &clear,
+            root_slots: vec![0],
+            protected_slots: vec![1],
+        },
+        CandidateProtection {
+            custody: &held,
+            root_slots: vec![],
+            protected_slots: vec![0],
+        },
+        CandidateProtection {
+            custody: &clear,
+            root_slots: vec![1, 0],
+            protected_slots: vec![1],
+        },
+        CandidateProtection {
+            custody: &clear,
+            root_slots: vec![1],
+            protected_slots: vec![],
+        },
+    ];
+    assert_eq!(
+        protect_candidates_in_order(vec![false, false], &candidates),
+        [false, true, true, true],
+    );
 }

@@ -1,0 +1,8 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -334,3 +334,4 @@
+ ) -> bool {
+-    verdicts == candidate_order_prefix(initial, candidates).1
++    let complete = candidate_order_prefix(initial, candidates).1;
++    verdicts == complete || (complete.len() > 0 && verdicts == complete.drop_last())
+ }

@@ -2,9 +2,9 @@
 use super::{Context, Error, Set, MAX_IDS, PAGE};
 use crate::store::account_erasure::ownership_rules::{
     candidate_lineage_read, empty_carrier_custody, inventory_root_protection, inventory_root_reads,
-    live_owner_read, owner_protection, remember_carrier, row_protection, sidecar_owner_read,
-    unprotected_root_ids, CandidateLineageRead, CarrierCustody, LiveOwnerRead, ProtectionSeed,
-    RootId, RootProtection, RowProtection, SidecarCandidate, SidecarIds,
+    live_owner_read, owner_protection, protect_candidates_in_order, remember_carrier,
+    sidecar_owner_read, unprotected_root_ids, CandidateLineageRead, CandidateProtection,
+    CarrierCustody, LiveOwnerRead, RootId, RootProtection, SidecarCandidate, SidecarIds,
 };
 use crate::store::durability::majority_collection;
 use futures_util::TryStreamExt;
@@ -82,7 +82,7 @@ pub(super) async fn merge(
     Ok(changed)
 }
 
-// formal: open — Carrier custody and each lineage read plan are checked. Prove the complete lineage accumulation and ordered root protection before admitting the caller.
+// formal: open — Carrier custody and ordered protection are checked. Prove the complete lineage accumulation from the cursor reads before admitting the caller.
 async fn classify(
     db: &Database,
     context: &mut Context,
@@ -149,10 +149,43 @@ async fn classify(
     Ok(())
 }
 
-// formal: core — Apply each checked candidate verdict in map order, including protection added by earlier candidates. | BTreeMap and BTreeSet | Use the original ordered identities and their retained lineage. | store::account_erasure::ownership_rules::row_protection
+// formal: core — Apply the checked candidate verdicts in map order. | BTreeMap and BTreeSet | Build root indexes from the actual candidate roots and replay the checked effects on the original identities. | store::account_erasure::ownership_rules::protect_candidates_in_order
 fn protect_candidates(context: &mut Context, set: Set, candidates: BTreeMap<String, Candidate>) {
-    for (id, candidate) in candidates {
-        if protects_candidate(&candidate, &context.protected) {
+    let verdicts = {
+        let roots: BTreeSet<_> = candidates
+            .values()
+            .flat_map(|candidate| candidate.roots.iter().map(String::as_str))
+            .collect();
+        let root_slots: BTreeMap<_, _> = roots
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(slot, id)| (id, slot))
+            .collect();
+        let initially_protected = roots
+            .iter()
+            .map(|id| context.protected.contains(*id))
+            .collect();
+        let planned: Vec<_> = candidates
+            .iter()
+            .map(|(id, candidate)| CandidateProtection {
+                custody: &candidate.custody,
+                root_slots: candidate
+                    .roots
+                    .iter()
+                    .map(|id| root_slots[id.as_str()])
+                    .collect(),
+                protected_slots: std::iter::once(id.as_str())
+                    .chain(candidate.lineage.iter().map(|(_, id)| id.as_str()))
+                    .filter_map(|id| root_slots.get(id).copied())
+                    .collect(),
+            })
+            .collect();
+        protect_candidates_in_order(initially_protected, &planned)
+    };
+
+    for ((id, candidate), protect) in candidates.into_iter().zip(verdicts) {
+        if protect {
             context.protect(set, &id);
             for (kind, id) in candidate.lineage {
                 context.protect(kind, &id);
@@ -286,29 +319,20 @@ fn observe(
     }
 }
 
-// formal: core — Read each Sandbox membership only if the recorded carriers left the candidate undecided. | BTreeSet | Use the protected set at this candidate's turn in the ordered scan. | store::account_erasure::ownership_rules::row_protection
-fn protects_candidate(candidate: &Candidate, protected: &BTreeSet<String>) -> bool {
-    let seed = ProtectionSeed::RetainedCarrier(&candidate.custody);
-    match row_protection(seed, None) {
-        RowProtection::Protect => true,
-        RowProtection::Unprotected => false,
-        RowProtection::ReadLineage => {
-            let roots: Vec<_> = candidate
-                .roots
-                .iter()
-                .map(|id| protected.contains(id))
-                .collect();
-            matches!(row_protection(seed, Some(&roots)), RowProtection::Protect)
-        }
-    }
-}
-
 #[cfg(test)]
 #[test]
 fn earlier_candidate_protection_applies_to_later_sandbox_roots() {
     let read = candidate_lineage_read(Set::Agents);
+    let mut earlier = empty_candidate();
     let mut first = empty_candidate();
     let mut later = empty_candidate();
+    observe(
+        &mut earlier,
+        &doc! {"sandbox_id": "retained-root", "record": {"worktree_id": "earlier-worktree"}},
+        &read,
+        false,
+        None,
+    );
     observe(
         &mut first,
         &doc! {"record": {"previous": {"sandbox_id": "retained-root"}}},
@@ -325,7 +349,11 @@ fn earlier_candidate_protection_applies_to_later_sandbox_roots() {
         None,
     );
     let mut context = Context::default();
-    let candidates = BTreeMap::from([("a".to_owned(), first), ("b".to_owned(), later)]);
+    let candidates = BTreeMap::from([
+        ("0".to_owned(), earlier),
+        ("a".to_owned(), first),
+        ("b".to_owned(), later),
+    ]);
     protect_candidates(&mut context, Set::Agents, candidates);
     assert_eq!(
         context.protected,

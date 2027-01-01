@@ -1,6 +1,8 @@
 use cma::store::account_erasure::{
     inventory_set::InventorySet,
     ownership_rules::{
+        any_candidate_root, candidate_new_root_bits, candidate_order_prefix, candidate_slots_fit,
+        candidate_slots_valid, candidate_slot_written, protect_candidates_in_order, CandidateProtection,
         empty_carrier_custody,
         live_refresh_lineage, refresh_sources, sidecar_refresh_lineage, LiveRefreshLineage,
         candidate_lineage_read, inventory_root_protection, inventory_root_reads, live_owner_read,
@@ -206,6 +208,28 @@ fn refresh_sidecars_protect_all_custody_paths_only_when_held() {
         _ => false,
     };
     assert(paths_exact && personal is None); // checks erasure_sidecar_refresh_lineage_rule with refresh_sidecars_protect_all_custody_paths_only_when_held in store::account_erasure::ownership_rules_tests::sidecar_refresh_protects_both_agent_paths_and_never_discovers
+}
+
+fn candidate_order_observes_all_earlier_protection_without_retroactive_effects() {
+    let clear = empty_carrier_custody();
+    let mut held = empty_carrier_custody();
+    remember_carrier(&mut held, true, None);
+    let candidates: &[CandidateProtection<'_>] = &[
+        CandidateProtection { custody: &clear, root_slots: vec![0usize], protected_slots: vec![1usize] },
+        CandidateProtection { custody: &held, root_slots: Vec::new(), protected_slots: vec![0usize] },
+        CandidateProtection { custody: &clear, root_slots: vec![1usize, 0usize], protected_slots: vec![1usize] },
+        CandidateProtection { custody: &clear, root_slots: vec![1usize], protected_slots: Vec::new() },
+    ];
+    let initially = vec![false, false];
+    assert(candidates@.len() == 4 && initially@.len() == 2);
+    assert forall |i: int| 0 <= i < candidates@.len() implies
+        candidate_slots_valid(#[trigger] candidates@[i], initially@.len()) by {
+        assert(i == 0 || i == 1 || i == 2 || i == 3);
+    }
+    assert(candidate_slots_fit(candidates@, initially@.len()));
+    let verdicts = protect_candidates_in_order(initially, candidates);
+    reveal_with_fuel(candidate_order_prefix, 6);
+    assert(verdicts@ =~= seq![false, true, true, true]); // checks erasure_candidate_order_rule with candidate_order_observes_all_earlier_protection_without_retroactive_effects in store::account_erasure::ownership_rules_tests::candidate_order_does_not_revisit_earlier_rows
 }
 
 }
