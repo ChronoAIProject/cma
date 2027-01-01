@@ -423,16 +423,14 @@ pub(in crate::store) async fn reconcile(
         .map_err(unavailable)?
         .ok_or(SandboxStoreError::Conflict)?;
     let parent = crate::store::sandboxes::read_sandbox(&parent_row)?;
-    let disposition = observe(&row, claimed, lease, &parent)?;
-    if disposition == WorkspaceDisplacement::WaitForStop
-        && matches!(
-            parent.status,
-            layer2_core::sandbox::SandboxStatus::Retiring
-                | layer2_core::sandbox::SandboxStatus::Retired
-        )
-    {
+    if matches!(
+        parent.status,
+        layer2_core::sandbox::SandboxStatus::Retiring
+            | layer2_core::sandbox::SandboxStatus::Retired,
+    ) {
         return Ok(WorkspaceDisplacement::Continue);
     }
+    let disposition = observe(&row, claimed, lease, &parent)?;
     match disposition {
         WorkspaceDisplacement::Continue => Ok(disposition),
         WorkspaceDisplacement::SettleInterrupted => {
