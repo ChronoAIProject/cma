@@ -154,3 +154,28 @@ pub fn canary_revocation_matches(
         && stored.revision == requested.revision
         && matches!(state, CanaryGrantState::Issued)
 }
+
+/// Which grant deadlines the database must check against its own clock.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CanaryExpiryFence {
+    NewLive,
+    NewLiveAndPreviousElapsed,
+    PreviousLive,
+    Unconditional,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(fence => ensures canary_expiry_fence_rule(previous, next, fence)))]
+pub fn canary_expiry_fence(
+    previous: Option<&CanaryGrantState>,
+    next: &CanaryGrantState,
+) -> CanaryExpiryFence {
+    match next {
+        CanaryGrantState::Issued => match previous {
+            Some(CanaryGrantState::Issued) => CanaryExpiryFence::NewLiveAndPreviousElapsed,
+            _ => CanaryExpiryFence::NewLive,
+        },
+        CanaryGrantState::Consumed { .. } => CanaryExpiryFence::PreviousLive,
+        CanaryGrantState::Revoked => CanaryExpiryFence::Unconditional,
+    }
+}

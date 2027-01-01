@@ -120,6 +120,175 @@ async fn canary_grant_slot_read_uses_the_caller_session_and_exact_lane() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
+async fn canary_grant_slot_write_fences_authority_and_database_time() {
+    use cma_pools::canary_grant::CanaryGrantState;
+    use cma_pools::{
+        read_canary_grant_slot, replace_canary_grant_slot, CanaryGrantSlot, CanaryLane,
+        CanarySlotWriteError,
+    };
+    use mongodb::bson::DateTime;
+
+    let (client, db) = replica_database(&["sandbox_admissions"]).await;
+    let admissions = db.collection::<Document>("sandbox_admissions");
+    let mut session = client.start_session().await.unwrap();
+    let lane = CanaryLane::Agent;
+    let owner = "canary-owner";
+    admissions.insert_one(doc! { "_id": owner }).await.unwrap();
+    let first = CanaryGrantSlot {
+        id: "first".into(),
+        revision: 1,
+        release_key: "release".into(),
+        manifest_digest: "manifest".into(),
+        descriptor_sha256: "descriptor".into(),
+        consent_sha256: "consent".into(),
+        expires_at: DateTime::from_millis(4_102_444_800_000),
+        policy_revision: 1,
+        state: CanaryGrantState::Issued,
+    };
+    let expired = CanaryGrantSlot {
+        expires_at: DateTime::from_millis(0),
+        ..first.clone()
+    };
+    assert!(matches!(
+        replace_canary_grant_slot(&admissions, owner, lane, None, &expired, &mut session).await,
+        Err(CanarySlotWriteError::Refused),
+    ));
+    replace_canary_grant_slot(&admissions, owner, lane, None, &first, &mut session)
+        .await
+        .unwrap();
+    let next = CanaryGrantSlot {
+        id: "second".into(),
+        revision: 2,
+        ..first.clone()
+    };
+    let revoked = CanaryGrantSlot {
+        revision: 2,
+        state: CanaryGrantState::Revoked,
+        ..first.clone()
+    };
+    let consumed = CanaryGrantSlot {
+        revision: 2,
+        state: CanaryGrantState::Consumed {
+            operation_id: "op".into(),
+        },
+        ..first.clone()
+    };
+    for expected in [None, Some(&first)] {
+        assert!(matches!(
+            replace_canary_grant_slot(&admissions, owner, lane, expected, &next, &mut session)
+                .await,
+            Err(CanarySlotWriteError::Refused),
+        ));
+    }
+    let stale = CanaryGrantSlot {
+        id: "different".into(),
+        ..first.clone()
+    };
+    assert!(matches!(
+        replace_canary_grant_slot(
+            &admissions,
+            owner,
+            lane,
+            Some(&stale),
+            &revoked,
+            &mut session
+        )
+        .await,
+        Err(CanarySlotWriteError::Refused),
+    ));
+
+    session.start_transaction().await.unwrap();
+    replace_canary_grant_slot(
+        &admissions,
+        owner,
+        lane,
+        Some(&first),
+        &consumed,
+        &mut session,
+    )
+    .await
+    .unwrap();
+    let in_transaction = read_canary_grant_slot(&admissions, owner, lane, &mut session)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(in_transaction.revision, 2);
+    assert_eq!(
+        in_transaction.state,
+        CanaryGrantState::Consumed {
+            operation_id: "op".into()
+        }
+    );
+    session.abort_transaction().await.unwrap();
+    let after_abort = read_canary_grant_slot(&admissions, owner, lane, &mut session)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_abort.revision, 1);
+    assert_eq!(after_abort.state, CanaryGrantState::Issued);
+
+    admissions
+        .update_one(
+            doc! { "_id": owner },
+            doc! { "$set": { "runtime_canary_slots.agent.expires_at": expired.expires_at } },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        replace_canary_grant_slot(
+            &admissions,
+            owner,
+            lane,
+            Some(&expired),
+            &consumed,
+            &mut session
+        )
+        .await,
+        Err(CanarySlotWriteError::Refused),
+    ));
+    session.start_transaction().await.unwrap();
+    replace_canary_grant_slot(
+        &admissions,
+        owner,
+        lane,
+        Some(&expired),
+        &revoked,
+        &mut session,
+    )
+    .await
+    .unwrap();
+    session.abort_transaction().await.unwrap();
+
+    session.start_transaction().await.unwrap();
+    replace_canary_grant_slot(
+        &admissions,
+        owner,
+        lane,
+        Some(&expired),
+        &next,
+        &mut session,
+    )
+    .await
+    .unwrap();
+    session.commit_transaction().await.unwrap();
+    let after_commit = read_canary_grant_slot(&admissions, owner, lane, &mut session)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_commit.id, "second");
+    assert_eq!(after_commit.revision, 2);
+    assert_eq!(after_commit.state, CanaryGrantState::Issued);
+    assert!(
+        read_canary_grant_slot(&admissions, owner, CanaryLane::DebianDesktop, &mut session)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
 async fn claim_lease_writes_and_detaches_share_the_callers_transaction() {
     let (client, db) = replica_database(&["pool_claim_leases", "warm_pool_targets_v2"]).await;
     let store = PoolsStore::new(db.clone());

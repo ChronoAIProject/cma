@@ -73,4 +73,14 @@ pub open spec fn canary_revocation_matches_rule(
         && stored.revision == requested.revision)
 }
 
+pub open spec fn canary_expiry_fence_rule(
+    previous: Option<&CanaryGrantState>, next: &CanaryGrantState, fence: CanaryExpiryFence,
+) -> bool {
+    let old_issued = previous matches Some(state) && state is Issued;
+    &&& (next is Issued && !old_issued ==> fence is NewLive)
+    &&& (next is Issued && old_issued ==> fence is NewLiveAndPreviousElapsed)
+    &&& (next is Consumed ==> fence is PreviousLive)
+    &&& (next is Revoked ==> fence is Unconditional)
+}
+
 }

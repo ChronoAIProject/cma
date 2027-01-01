@@ -1,0 +1,7 @@
+--- a/src/canary_grant_spec.rs
++++ b/src/canary_grant_spec.rs
+@@ -81,3 +81,3 @@
+     &&& (next is Issued && old_issued ==> fence is NewLiveAndPreviousElapsed)
+-    &&& (next is Consumed ==> fence is PreviousLive)
++    &&& (next is Consumed ==> (fence is PreviousLive || fence is Unconditional))
+     &&& (next is Revoked ==> fence is Unconditional)

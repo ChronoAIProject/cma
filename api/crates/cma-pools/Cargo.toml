@@ -1699,12 +1699,17 @@ items = [
     "canary_grant::DuplicateCanaryReceipt", "canary_grant::canary_revocation_matches",
     "canary_grant::CanaryRevocationIdentity", "canary_grant::CanaryRevocationIdentity::grant_id",
     "canary_grant::CanaryRevocationIdentity::release_key", "canary_grant::CanaryRevocationIdentity::revision",
+    "canary_grant::canary_expiry_fence", "canary_grant::CanaryExpiryFence",
+    "canary_grant::CanaryExpiryFence::NewLive", "canary_grant::CanaryExpiryFence::NewLiveAndPreviousElapsed",
+    "canary_grant::CanaryExpiryFence::PreviousLive", "canary_grant::CanaryExpiryFence::Unconditional",
 ]
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Read the caller's runtime canary grant slot with the original owner, lane and storage format."
+text = "Read and replace the caller's runtime canary grant slot with the original owner, lane, storage format and database clock."
 items = [
+    "replace_canary_grant_slot", "CanarySlotWriteError", "CanarySlotWriteError::Mongo",
+    "CanarySlotWriteError::Mongo::0", "CanarySlotWriteError::Invalid", "CanarySlotWriteError::Refused",
     "read_canary_grant_slot", "CanarySlotReadError", "CanarySlotReadError::Mongo",
     "CanarySlotReadError::Mongo::0", "CanarySlotReadError::Invalid",
     "CanaryLane", "CanaryLane::Agent", "CanaryLane::DebianDesktop", "CanaryLane::path",

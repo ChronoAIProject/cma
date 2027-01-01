@@ -8,7 +8,9 @@ use cma_pools::canary_grant::{
 };
 
 pub(super) use cma_pools::canary_grant::canonical_canary_digest as canonical_sha256;
-use cma_pools::{read_canary_grant_slot, CanarySlotReadError};
+use cma_pools::{
+    read_canary_grant_slot, replace_canary_grant_slot, CanarySlotReadError, CanarySlotWriteError,
+};
 pub(crate) use cma_pools::{CanaryGrantSlot, CanaryLane};
 use mongodb::{bson::Document, ClientSession};
 
@@ -138,6 +140,7 @@ pub(super) async fn slot(
         })
 }
 
+// formal: blocked — Forward the exact previous and next grant and original session. | MongoDB collection and CMA error domain | replace_canary_grant_slot preserves the owner and lane filter, the server clock and all three error mappings. | store::agent_lifecycle_operations::canary_admission::writer_tests::canary_grant_issuance_and_replacement_use_the_database_clock
 pub(super) async fn replace_slot(
     database: &Database,
     owner: &SubjectId,
@@ -146,44 +149,14 @@ pub(super) async fn replace_slot(
     next: &CanaryGrantSlot,
     session: &mut ClientSession,
 ) -> Result<(), CanaryWriteError> {
-    let key = lane.path();
-    let mut filter = doc! {"_id": owner.as_str()};
-    if let Some(expected) = expected {
-        filter.insert(format!("{key}.id"), &expected.id);
-        filter.insert(format!("{key}.revision"), expected.revision);
-    } else {
-        filter.insert(&key, doc! {"$exists": false});
-    }
-    let current_expiry = || format!("${key}.expires_at");
-    match next.state {
-        CanaryGrantState::Issued => {
-            let new_grant_is_live = doc! { "$gt": [next.expires_at, "$$NOW"] };
-            let expiry = if expected.is_some_and(|grant| grant.state == CanaryGrantState::Issued) {
-                doc! { "$and": [
-                    new_grant_is_live,
-                    doc! { "$lte": [current_expiry(), "$$NOW"] },
-                ] }
-            } else {
-                new_grant_is_live
-            };
-            filter.insert("$expr", expiry);
-        }
-        CanaryGrantState::Consumed { .. } => {
-            filter.insert("$expr", doc! { "$gt": [current_expiry(), "$$NOW"] });
-        }
-        CanaryGrantState::Revoked => {}
-    }
-    let value = mongodb::bson::serialize_to_bson(next).map_err(|_| invalid_authority())?;
-    let updated = database
-        .collection::<Document>(crate::store::sandbox_mongo::SANDBOX_ADMISSIONS)
-        .update_one(filter, doc! {"$set": {key: value}})
-        .session(session)
-        .await?;
-    if updated.matched_count == 1 {
-        Ok(())
-    } else {
-        Err(CanaryWriteError::Refused)
-    }
+    let admissions = database.collection::<Document>(crate::store::sandbox_mongo::SANDBOX_ADMISSIONS);
+    replace_canary_grant_slot(&admissions, owner.as_str(), lane, expected, next, session)
+        .await
+        .map_err(|error| match error {
+            CanarySlotWriteError::Mongo(error) => CanaryWriteError::Driver(error),
+            CanarySlotWriteError::Invalid => invalid_authority().into(),
+            CanarySlotWriteError::Refused => CanaryWriteError::Refused,
+        })
 }
 
 impl CanaryPolicy {

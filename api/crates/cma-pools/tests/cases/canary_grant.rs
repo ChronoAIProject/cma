@@ -1,7 +1,7 @@
 use cma_pools::canary_grant::{
-    canonical_canary_digest, canary_grant_matches, canary_issuance_input, canary_issuance_revision,
+    canonical_canary_digest, canary_expiry_fence, canary_grant_matches, canary_issuance_input, canary_issuance_revision,
     canary_revision_successor, canary_revocation_matches, unique_canary_receipt,
-    CanaryGrantIdentity, CanaryGrantIssuance, CanaryGrantRecord, CanaryGrantState,
+    CanaryExpiryFence, CanaryGrantIdentity, CanaryGrantIssuance, CanaryGrantRecord, CanaryGrantState,
     CanaryRevocationIdentity, DuplicateCanaryReceipt,
 };
 use mongodb::bson::{self, doc};
@@ -143,4 +143,20 @@ fn canary_revocation_requires_the_exact_issued_grant() {
     assert!(!canary_revocation_matches(&stored, &CanaryGrantState::Revoked, &stored));
     let consumed = CanaryGrantState::Consumed { operation_id: "operation".into() };
     assert!(!canary_revocation_matches(&stored, &consumed, &stored));
+}
+
+#[test]
+fn canary_expiry_fence_preserves_the_server_clock_requirements() {
+    use CanaryExpiryFence::*;
+    let issued = CanaryGrantState::Issued;
+    let revoked = CanaryGrantState::Revoked;
+    let consumed = CanaryGrantState::Consumed { operation_id: "op".into() };
+    assert_eq!(canary_expiry_fence(None, &issued), NewLive);
+    assert_eq!(canary_expiry_fence(Some(&issued), &issued), NewLiveAndPreviousElapsed);
+    assert_eq!(canary_expiry_fence(Some(&revoked), &issued), NewLive);
+    assert_eq!(canary_expiry_fence(Some(&consumed), &issued), NewLive);
+    for previous in [None, Some(&issued), Some(&revoked), Some(&consumed)] {
+        assert_eq!(canary_expiry_fence(previous, &consumed), PreviousLive);
+        assert_eq!(canary_expiry_fence(previous, &revoked), Unconditional);
+    }
 }

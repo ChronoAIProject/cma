@@ -1,0 +1,7 @@
+--- a/src/canary_grant.rs
++++ b/src/canary_grant.rs
+@@ -174,3 +174,3 @@
+         CanaryGrantState::Issued => match previous {
+-            Some(CanaryGrantState::Issued) => CanaryExpiryFence::NewLiveAndPreviousElapsed,
++            Some(CanaryGrantState::Issued) => CanaryExpiryFence::NewLive,
+             _ => CanaryExpiryFence::NewLive,

@@ -6,7 +6,8 @@ use mongodb::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::canary_grant::CanaryGrantState;
+use crate::canary_grant::{canary_expiry_fence, CanaryExpiryFence, CanaryGrantState};
+use crate::claim_cleanup_policy::pool_write_matched;
 
 const OWNER_SLOTS: &str = "runtime_canary_slots";
 
@@ -81,4 +82,63 @@ pub async fn read_canary_grant_slot(
             bson::deserialize_from_bson(value.clone()).map_err(|_| CanarySlotReadError::Invalid)
         })
         .transpose()
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum CanarySlotWriteError {
+    #[error(transparent)]
+    Mongo(#[from] mongodb::error::Error),
+    #[error("invalid runtime canary grant")]
+    Invalid,
+    #[error("the runtime canary grant or request does not match current authority")]
+    Refused,
+}
+
+/// Replace the expected slot in the caller's transaction, using MongoDB's own clock.
+// formal: blocked — Compare the exact previous owner slot and publish its replacement. | MongoDB session, BSON and server clock | canary_expiry_fence selects the live or elapsed deadlines, and pool_write_matched requires exactly one matching row. | canary_grant_slot_write_fences_authority_and_database_time
+pub async fn replace_canary_grant_slot(
+    admissions: &Collection<Document>,
+    owner: &str,
+    lane: CanaryLane,
+    expected: Option<&CanaryGrantSlot>,
+    next: &CanaryGrantSlot,
+    session: &mut ClientSession,
+) -> Result<(), CanarySlotWriteError> {
+    let key = lane.path();
+    let mut filter = doc! { "_id": owner };
+    if let Some(expected) = expected {
+        filter.insert(format!("{key}.id"), &expected.id);
+        filter.insert(format!("{key}.revision"), expected.revision);
+    } else {
+        filter.insert(&key, doc! { "$exists": false });
+    }
+    let current_expiry = || format!("${key}.expires_at");
+    match canary_expiry_fence(expected.map(|grant| &grant.state), &next.state) {
+        CanaryExpiryFence::NewLive => {
+            filter.insert("$expr", doc! { "$gt": [next.expires_at, "$$NOW"] });
+        }
+        CanaryExpiryFence::NewLiveAndPreviousElapsed => {
+            filter.insert(
+                "$expr",
+                doc! { "$and": [
+                    doc! { "$gt": [next.expires_at, "$$NOW"] },
+                    doc! { "$lte": [current_expiry(), "$$NOW"] },
+                ] },
+            );
+        }
+        CanaryExpiryFence::PreviousLive => {
+            filter.insert("$expr", doc! { "$gt": [current_expiry(), "$$NOW"] });
+        }
+        CanaryExpiryFence::Unconditional => {}
+    }
+    let value = bson::serialize_to_bson(next).map_err(|_| CanarySlotWriteError::Invalid)?;
+    let updated = admissions
+        .update_one(filter, doc! { "$set": {key: value} })
+        .session(session)
+        .await?;
+    if pool_write_matched(updated.matched_count) {
+        Ok(())
+    } else {
+        Err(CanarySlotWriteError::Refused)
+    }
 }

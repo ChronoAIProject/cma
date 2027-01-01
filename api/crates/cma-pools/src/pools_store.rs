@@ -38,7 +38,8 @@ pub(crate) mod target_bson_policy;
 pub(crate) mod writable_shape_queries;
 
 pub use agent_lifecycle_operations::canary_admission::policy::{
-    read_canary_grant_slot, CanaryGrantSlot, CanaryLane, CanarySlotReadError,
+    read_canary_grant_slot, replace_canary_grant_slot, CanaryGrantSlot, CanaryLane,
+    CanarySlotReadError, CanarySlotWriteError,
 };
 pub use claim_cleanup::PoolClaimDetachError;
 

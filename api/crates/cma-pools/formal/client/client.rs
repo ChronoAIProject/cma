@@ -117,9 +117,9 @@ use cma_pools::cold_provision::{cold_provision_owner, cold_target_needs_wake};
 use cma_pools::transaction_retry::{pool_retry_allowed, pool_retry_delay, PoolRetryDelay, PoolRetryJitter};
 
 use cma_pools::canary_grant::{
-    canonical_canary_digest, canary_grant_matches, canary_issuance_input, canary_issuance_revision,
+    canonical_canary_digest, canary_expiry_fence, canary_grant_matches, canary_issuance_input, canary_issuance_revision,
     canary_revision_successor, canary_revocation_matches, unique_canary_receipt,
-    CanaryGrantIdentity, CanaryGrantIssuance, CanaryGrantRecord, CanaryGrantState,
+    CanaryExpiryFence, CanaryGrantIdentity, CanaryGrantIssuance, CanaryGrantRecord, CanaryGrantState,
     CanaryRevocationIdentity, DuplicateCanaryReceipt,
 };
 
@@ -234,6 +234,20 @@ pub fn check_canary_revocation_matches(grant: &str, release: &str, requested_rev
     let revoked = canary_revocation_matches(&stored, &CanaryGrantState::Revoked, &stored);
     let current = canary_revocation_matches(&stored, &CanaryGrantState::Issued, &requested);
     assert(accepted && !refused && !revoked && (current <==> requested_revision == 7)); // checks canary_revocation_matches_rule as canary-revocation-matches with check_canary_revocation_matches in canary_grant::canary_revocation_requires_the_exact_issued_grant
+}
+
+pub fn check_canary_expiry_fence(previous: Option<&CanaryGrantState>, next: &CanaryGrantState, consumed: &CanaryGrantState)
+    requires consumed is Consumed,
+{
+    let issued = CanaryGrantState::Issued;
+    let revoked = CanaryGrantState::Revoked;
+    let initial = canary_expiry_fence(None, &issued);
+    let replaced = canary_expiry_fence(Some(&issued), &issued);
+    let reissued = canary_expiry_fence(Some(&revoked), &issued);
+    let consumption = canary_expiry_fence(Some(&issued), consumed);
+    let revocation = canary_expiry_fence(Some(&issued), &revoked);
+    let general = canary_expiry_fence(previous, next);
+    assert(initial is NewLive && replaced is NewLiveAndPreviousElapsed && reissued is NewLive && consumption is PreviousLive && revocation is Unconditional && (general is PreviousLive <==> next is Consumed) && (general is NewLiveAndPreviousElapsed <==> (next is Issued && (previous matches Some(state) && state is Issued)))); // checks canary_expiry_fence_rule as canary-expiry-fence with check_canary_expiry_fence in canary_grant::canary_expiry_fence_preserves_the_server_clock_requirements
 }
 
 pub fn check_initial_sync_label() {
