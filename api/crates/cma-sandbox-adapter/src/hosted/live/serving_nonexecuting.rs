@@ -8,7 +8,7 @@ use crate::{
 // formal: blocked — Select the actual retained native Home using its original Wire mode. | Wire Home mode projection | Pass the original attachment and distinct actual mode to the checked native Home rule. | hosted::live::adapter::nonexecuting::tests::nonexecuting_home_selection_preserves_all_three_wire_modes
 fn native_home(request: &RuntimeAdoptionRequest) -> Option<&crate::HomeVolumeAttachment> {
     crate::context_policy::native_inspection_home(request.spec.home_volume.as_deref().map(|home| {
-        (home, crate::hosted::adapter_attachment::home_mode(home.request.policy.mode))
+        (home, crate::hosted::attachment_upload::home_mode(home.request.policy.mode))
     }))
 }
 
@@ -110,25 +110,13 @@ impl HostedAdapter {
     }
 }
 
-// formal: blocked — Bound the original native inspection or verification future. | Tokio timeout | Keep the original 30 second deadline and fixed unavailable diagnostic. | hosted::live::adapter::nonexecuting::tests::bounded_nonexecuting_inspection_keeps_original_timeout
+// formal: blocked — Bound the original native inspection or verification future. | Tokio timeout | Keep the original 30 second deadline and fixed unavailable diagnostic. | hosted::live::adapter::nonexecuting::tests::nonexecuting_observation_deadline_bounds_the_entire_operation
 async fn bounded<T>(operation: impl std::future::Future<Output = Result<T>>) -> Result<T> {
     tokio::time::timeout(std::time::Duration::from_secs(30), operation)
         .await
         .map_err(|_| {
             AdapterError::Unavailable("nonexecuting runtime inspection timed out".into())
         })?
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[tokio::test(start_paused = true)]
-    async fn nonexecuting_observation_deadline_bounds_the_entire_operation() {
-        let start = tokio::time::Instant::now();
-        let result = bounded(std::future::pending::<Result<()>>()).await;
-        assert!(matches!(result, Err(AdapterError::Unavailable(_))));
-        assert_eq!(start.elapsed(), std::time::Duration::from_secs(30));
-    }
 }
 
 #[cfg(test)]
@@ -201,7 +189,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn bounded_nonexecuting_inspection_keeps_original_timeout() {
+    async fn nonexecuting_observation_deadline_bounds_the_entire_operation() {
         let start = tokio::time::Instant::now();
         let result = bounded(std::future::pending::<Result<()>>()).await;
         assert!(matches!(result, Err(AdapterError::Unavailable(message)) if message == "nonexecuting runtime inspection timed out"));
