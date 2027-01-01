@@ -1,27 +1,7 @@
 use cma_conversation_domain::{allows_attachment_upload, is_attachment_write_link};
 
-#[path = "boundary/agent_output_index.rs"]
-mod agent_output_index;
-#[path = "boundary/capture_advance.rs"]
-mod capture_advance;
-#[path = "boundary/capture_window.rs"]
-mod capture_window;
-#[path = "boundary/checkpoint_output.rs"]
-mod checkpoint_output;
-#[path = "boundary/conversation_capture.rs"]
-mod conversation_capture;
 #[path = "boundary/feedback.rs"]
 mod feedback;
-#[path = "boundary/message_checkpoint.rs"]
-mod message_checkpoint;
-#[path = "boundary/output_change_rules.rs"]
-mod output_change_rules;
-#[path = "boundary/published_text.rs"]
-mod published_text;
-#[path = "boundary/reopen_guard.rs"]
-mod reopen_guard;
-#[path = "boundary/turn_fact_rules.rs"]
-mod turn_fact_rules;
 
 #[path = "boundary/message_checkpoint.rs"]
 mod message_checkpoint;
