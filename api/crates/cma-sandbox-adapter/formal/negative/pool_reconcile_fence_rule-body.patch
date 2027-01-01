@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy.rs
++++ b/src/agent_sandbox/pool/management_target_policy.rs
+@@ -354,3 +354,3 @@
+ pub fn pool_reconcile_fence_valid(op_id_bytes: usize, fence: u64) -> bool {
+-    op_id_bytes > 0 && op_id_bytes <= 128 && fence != 0
++    op_id_bytes > 0 && op_id_bytes <= 127 && fence != 0
+ }

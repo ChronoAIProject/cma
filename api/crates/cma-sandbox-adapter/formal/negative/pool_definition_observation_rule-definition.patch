@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
+@@ -288,3 +288,3 @@
+     if cached is Some {
+-        result == PoolDefinitionObservation::Cached(cached.unwrap())
++        result == PoolDefinitionObservation::Cached(None)
+     } else {

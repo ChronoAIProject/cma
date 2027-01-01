@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy.rs
++++ b/src/agent_sandbox/pool/management_target_policy.rs
+@@ -368,3 +368,3 @@
+     match cached {
+-        Some(cached) => PoolDefinitionObservation::Cached(cached),
++        Some(_) => PoolDefinitionObservation::Cached(None),
+         None => PoolDefinitionObservation::ReadLive,

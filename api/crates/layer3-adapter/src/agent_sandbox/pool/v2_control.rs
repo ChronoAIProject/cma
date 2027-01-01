@@ -12,10 +12,11 @@ use std::sync::Arc;
 
 use cma_sandbox_adapter::{
     management_observation::{
-        confirm_pool_removal, delete_cached_pool_definition, read_live_pool_pair,
+        confirm_pool_removal, delete_cached_pool_definition, observe_reconcile_pool_definition,
+        read_live_pool_pair,
     },
     management_target_policy::{
-        bound_zero_status, cached_pool_retirement, pool_watch_requires_get, BoundPoolIdentity,
+        bound_zero_status, cached_pool_retirement, pool_reconcile_fence_valid, pool_watch_requires_get, BoundPoolIdentity,
         CachedPoolDelete, CachedPoolRetirement,
     },
 };
@@ -44,8 +45,9 @@ pub struct PoolFenceMetadata {
 }
 
 impl PoolFenceMetadata {
+    // formal: blocked — Validate the original fence and operation ID byte count. | Layer 3 typed refusal and operation ID bytes | Preserve the existing error with the actual byte count and fence. | agent_sandbox::pool::reflector_cache_tests::v2_reconcile_uses_synchronized_absence_and_validates_fence_before_io
     pub fn validate(&self) -> Result<()> {
-        if self.op_id.is_empty() || self.op_id.len() > 128 || self.op_fence == 0 {
+        if !pool_reconcile_fence_valid(self.op_id.len(), self.op_fence) {
             return Err(rejected("invalid warm pool v2 fence metadata"));
         }
         Ok(())
@@ -176,6 +178,7 @@ impl NativePoolControlV2 for AgentSandboxPools {
         ))
     }
 
+    // formal: blocked — Reconcile the exact original template and pool in provider order. | Kubernetes named observations, trace recording and typed configuration rendering | Preserve synchronized absence versus a needed read before the original named write path. | agent_sandbox::pool::reflector_cache_tests::v2_reconcile_uses_synchronized_absence_and_validates_fence_before_io
     async fn reconcile_pool_target_v2(
         &self,
         req: &PoolReconcileSpec,
@@ -213,18 +216,15 @@ impl NativePoolControlV2 for AgentSandboxPools {
 
         let desired_template = model::template_v2(&target_config, &req.spec)?;
         let template_name = desired_template.name_any();
-        let existing_template = match self
-            .reflector
-            .as_deref()
-            .and_then(|cache| cache.synced_template(&template_name))
-        {
-            Some(cached) => cached,
-            None => self
-                .templates
-                .get_opt(&template_name)
-                .await
-                .map_err(api_error)?,
-        };
+        let (existing_template, _) = observe_reconcile_pool_definition(
+            &self.templates,
+            &template_name,
+            self.reflector
+                .as_deref()
+                .and_then(|cache| cache.synced_template(&template_name)),
+        )
+        .await
+        .map_err(api_error)?;
         let template = match existing_template {
             Some(existing) => existing,
             None => {
@@ -261,17 +261,15 @@ impl NativePoolControlV2 for AgentSandboxPools {
             req.fence.op_fence,
         )?;
         let pool_name = desired_pool.name_any();
-        let (existing_pool, pool_from_cache) = match self
-            .reflector
-            .as_deref()
-            .and_then(|cache| cache.synced_pool(&pool_name))
-        {
-            Some(cached) => (cached, true),
-            None => (
-                self.pools.get_opt(&pool_name).await.map_err(api_error)?,
-                false,
-            ),
-        };
+        let (existing_pool, pool_from_cache) = observe_reconcile_pool_definition(
+            &self.pools,
+            &pool_name,
+            self.reflector
+                .as_deref()
+                .and_then(|cache| cache.synced_pool(&pool_name)),
+        )
+        .await
+        .map_err(api_error)?;
         let pool = match existing_pool {
             Some(existing) => {
                 self.verify_existing_pool_or_patch(

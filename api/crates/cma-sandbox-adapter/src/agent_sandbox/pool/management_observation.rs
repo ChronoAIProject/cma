@@ -11,9 +11,10 @@ use super::{
     management_target_policy::{
         bound_pool_read_result, bound_pool_spec_result, bound_surviving_pool_allowed,
         bound_zero_live_pair, cached_pool_delete_result, named_pool_delete_requires_write,
-        named_pool_delete_result, pool_create_readback, pool_removal_observation,
+        named_pool_delete_result, pool_create_readback, pool_definition_observation,
+        pool_removal_observation,
         pool_target_uid_matches, BoundPoolSpecError, CachedPoolDelete, NamedPoolDeleteError,
-        PoolRemovalStatus,
+        PoolDefinitionObservation, PoolRemovalStatus,
     },
     model_verify::{verify, verify_identity, verify_spec, PoolVerificationError},
     retiring_pod::{foreground_delete_params, RetiringPodError},
@@ -226,4 +227,18 @@ async fn delete_pool_definition(
         };
         (status, error)
     })
+}
+
+// formal: blocked — Read the original named pool or template when the Watch cannot answer. | Kubernetes named GET and optional synchronized Watch result | Preserve a cached object or cached absence and tag only the synchronized result as cached. | pool_management_target::pool_management_reconcile::named_definition_observation_preserves_the_synchronized_absence
+pub async fn observe_reconcile_pool_definition(
+    api: &Api<DynamicObject>,
+    name: &str,
+    cached: Option<Option<DynamicObject>>,
+) -> Result<(Option<DynamicObject>, bool), kube::Error> {
+    match pool_definition_observation(cached) {
+        PoolDefinitionObservation::Cached(cached) => Ok((cached, true)),
+        PoolDefinitionObservation::ReadLive => {
+            api.get_opt(name).await.map(|observed| (observed, false))
+        }
+    }
 }

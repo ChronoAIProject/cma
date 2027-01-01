@@ -253,4 +253,20 @@ pub fn pool_watch_rereads_unless_both_cache_observations_confirm_absence() {
     assert(!no_cache && !complete && pool_present && template_present && missing_template_observation); // checks pool_watch_requires_get_rule with pool_management_target::pool_watch_rereads_unless_both_cache_observations_confirm_absence in pool_management_target::pool_management_cached_retire::watch_retirement_needs_original_witnesses
 }
 
+pub fn pool_reconcile_fence_counts_bytes_and_requires_a_positive_fence() {
+    let empty = pool_reconcile_fence_valid(0, 1);
+    let shortest = pool_reconcile_fence_valid(1, 1);
+    let longest = pool_reconcile_fence_valid(128, 1);
+    let too_long = pool_reconcile_fence_valid(129, 1);
+    let no_fence = pool_reconcile_fence_valid(1, 0);
+    assert(shortest && longest && !empty && !too_long && !no_fence); // checks pool_reconcile_fence_rule with pool_management_target::pool_reconcile_fence_counts_bytes_and_requires_a_positive_fence in pool_management_target::pool_management_reconcile::pool_reconcile_fence_has_a_byte_limit_and_a_positive_fence
+}
+
+pub fn definition_observation_distinguishes_missing_sync_from_a_missing_object() {
+    let unsynced = pool_definition_observation::<u32>(None);
+    let absent = pool_definition_observation::<u32>(Some(None));
+    let cached = pool_definition_observation(Some(Some(7u32)));
+    assert(unsynced == PoolDefinitionObservation::ReadLive && absent == PoolDefinitionObservation::Cached(None) && cached == PoolDefinitionObservation::Cached(Some(7))); // checks pool_definition_observation_rule with pool_management_target::definition_observation_distinguishes_missing_sync_from_a_missing_object in pool_management_target::pool_management_reconcile::named_definition_observation_preserves_the_synchronized_absence
+}
+
 }

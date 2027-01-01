@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
+@@ -280,3 +280,3 @@
+ pub open spec fn pool_reconcile_fence_rule(op_id_bytes: usize, fence: u64, result: bool) -> bool {
+-    !result <==> op_id_bytes == 0 || op_id_bytes > 128 || fence == 0
++    !result <==> op_id_bytes == 0 || op_id_bytes > 127 || fence == 0
+ }

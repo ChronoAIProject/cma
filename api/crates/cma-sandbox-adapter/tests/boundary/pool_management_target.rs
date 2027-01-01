@@ -27,6 +27,8 @@ use tower::service_fn;
 mod pool_management_cached_retire;
 #[path = "pool_management_fenced.rs"]
 mod pool_management_fenced;
+#[path = "pool_management_reconcile.rs"]
+mod pool_management_reconcile;
 #[path = "pool_management_finality.rs"]
 mod pool_management_finality;
 #[path = "pool_management_zero.rs"]

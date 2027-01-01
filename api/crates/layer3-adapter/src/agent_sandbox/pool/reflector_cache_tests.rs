@@ -932,3 +932,51 @@ async fn v2_drain_and_retire_uses_watch_cache_with_one_get_and_preserves_fencing
     assert!(fixture.state.lock().unwrap().list_queries.is_empty());
     handle.shutdown();
 }
+
+#[tokio::test]
+async fn v2_reconcile_uses_synchronized_absence_and_validates_fence_before_io() {
+    let fixture = Fixture::new().await;
+    let handle =
+        PoolReflectorCache::spawn(fixture.kubernetes.clone(), fixture.client.config.clone());
+    let cache = Arc::new(handle.cache());
+    assert!(cache.wait_initial_sync(Duration::from_secs(2)).await);
+    let client = fixture.client.clone().with_reflector_cache(cache);
+    let spec = v2_spec('a');
+    let digest = model::digest(&fixture.client.config, &spec).unwrap();
+    let mut req = PoolReconcileSpec {
+        config_sha256: digest,
+        spec,
+        pod_policy: NativePoolPodPolicy::from(&fixture.client.config),
+        target_replicas: 0,
+        fence: PoolFenceMetadata {
+            op_id: "é".repeat(65),
+            op_fence: 1,
+            release_seq: 0,
+        },
+    };
+    fixture.state.lock().unwrap().calls.clear();
+    let mut trace = PoolReconcileTrace::default();
+    assert!(matches!(
+        client.reconcile_pool_target_v2(&req, &mut trace).await,
+        Err(crate::AdapterError::Rejected(message)) if message == "invalid warm pool v2 fence metadata"
+    ));
+    assert!(http_calls(&fixture).is_empty());
+    assert!(trace.writes_attempted.is_empty());
+
+    req.fence.op_id = "é".repeat(64);
+    req.fence.op_fence = 0;
+    assert!(matches!(
+        client.reconcile_pool_target_v2(&req, &mut trace).await,
+        Err(crate::AdapterError::Rejected(message)) if message == "invalid warm pool v2 fence metadata"
+    ));
+    assert!(http_calls(&fixture).is_empty());
+    assert!(trace.writes_attempted.is_empty());
+
+    req.fence.op_fence = 1;
+    assert_eq!(client.reconcile_pool_target_v2(&req, &mut trace).await.unwrap().desired_replicas, 0);
+    assert_eq!(
+        http_calls(&fixture),
+        [format!("POST {}/sandboxtemplates", prefix()), format!("POST {}/sandboxwarmpools", prefix())]
+    );
+    handle.shutdown();
+}

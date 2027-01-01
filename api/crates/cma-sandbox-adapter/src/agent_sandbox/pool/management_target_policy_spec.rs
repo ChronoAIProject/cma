@@ -285,4 +285,19 @@ pub open spec fn pool_watch_requires_get_rule(absence: Option<(bool, Option<bool
         && (!absence.unwrap().0 || absence.unwrap().1 != Some(true))
 }
 
+pub open spec fn pool_reconcile_fence_rule(op_id_bytes: usize, fence: u64, result: bool) -> bool {
+    !result <==> op_id_bytes == 0 || op_id_bytes > 128 || fence == 0
+}
+
+pub open spec fn pool_definition_observation_rule<T>(
+    cached: Option<Option<T>>,
+    result: PoolDefinitionObservation<T>,
+) -> bool {
+    if cached is Some {
+        result == PoolDefinitionObservation::Cached(cached.unwrap())
+    } else {
+        result == PoolDefinitionObservation::ReadLive
+    }
+}
+
 }

@@ -376,3 +376,24 @@ pub fn pool_watch_requires_get(absence: Option<(bool, Option<bool>)>) -> bool {
         Some(_) => true,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_reconcile_fence_rule(op_id_bytes, fence, result)))]
+pub fn pool_reconcile_fence_valid(op_id_bytes: usize, fence: u64) -> bool {
+    op_id_bytes > 0 && op_id_bytes <= 128 && fence != 0
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PoolDefinitionObservation<T> {
+    Cached(Option<T>),
+    ReadLive,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_definition_observation_rule(cached, result)))]
+pub fn pool_definition_observation<T>(
+    cached: Option<Option<T>>,
+) -> PoolDefinitionObservation<T> {
+    match cached {
+        Some(cached) => PoolDefinitionObservation::Cached(cached),
+        None => PoolDefinitionObservation::ReadLive,
+    }
+}
