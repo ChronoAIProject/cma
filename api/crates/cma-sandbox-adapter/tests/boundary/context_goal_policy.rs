@@ -1,4 +1,7 @@
-use cma_sandbox_adapter::hosted_context_goal_policy::{context_goal_safe, context_goal_update, context_goal_update_kind, ContextGoalState};
+use cma_sandbox_adapter::hosted_context_goal_policy::{
+    context_goal_safe, context_goal_update, context_goal_update_kind, context_refresh_refusal,
+    ContextGoalState, RefreshError, RefreshRefusal,
+};
 
 #[test]
 fn context_goal_obeys_exact_session_and_sticky_safety() {
