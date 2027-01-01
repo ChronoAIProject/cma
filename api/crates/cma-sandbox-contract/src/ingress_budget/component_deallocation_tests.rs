@@ -1,5 +1,5 @@
 use super::tests::{component, plan, policy};
-use super::*;
+use super::fixtures::*;
 use crate::allocation_probe::{deallocation, AllocationProbe};
 use crate::ingress_budget::{sizing, IngressBudget, IngressClass, IngressOwnershipPolicy};
 use std::sync::Barrier;
@@ -98,7 +98,7 @@ impl Boundary {
         match self {
             Self::Dynamic => owner.as_ptr() as usize,
             Self::Payload => std::ptr::from_ref(&**owner) as usize,
-            Self::Custody => std::ptr::from_ref(&*owner.storage) as usize,
+            Self::Custody => std::ptr::from_ref(owner.reservation()) as usize,
         }
     }
 }
@@ -285,7 +285,7 @@ fn isolated_payload_unwind_frees_both_backings_before_permits() {
             },
             |owner| {
                 if custody {
-                    std::ptr::from_ref(&*owner.storage) as usize
+                    std::ptr::from_ref(owner.reservation()) as usize
                 } else {
                     std::ptr::from_ref(&**owner) as usize
                 }

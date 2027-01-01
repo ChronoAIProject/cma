@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/diagnostic_text_spec.rs
++++ b/src/ingress_budget/diagnostic_text_spec.rs
+@@ -17,3 +17,3 @@
+ ) -> bool {
+-    result <==> length as int + chunk as int <= capacity as int
++    result <==> (length as int + chunk as int) < (capacity as int)
+ }

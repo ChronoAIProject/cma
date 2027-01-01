@@ -6,7 +6,7 @@ pub(super) fn plan(bytes: usize) -> AllocationPlan {
 }
 pub(super) fn policy() -> (IngressBudget, IngressOwnershipPolicy) {
     let root = IngressBudget::new(128 * 1024 * 1024);
-    let bounds = IngressOwnershipPolicy::conversation_bounds(
+    let bounds = layer3_adapter::ingress_budget::conversation_bounds(
         root.capacity_bytes(),
         2,
         plan(4096),

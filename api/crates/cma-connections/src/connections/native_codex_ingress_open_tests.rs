@@ -298,7 +298,7 @@ fn foreign_home_or_input_is_rejected_before_preparation() {
 fn process_attachment_and_sibling_domains_are_not_interchangeable() {
     let fixture = Fixture::new();
     let root = IngressBudget::new(128 * 1024 * 1024);
-    let bounds = IngressOwnershipPolicy::conversation_bounds(
+    let bounds = layer3_adapter::ingress_budget::conversation_bounds(
         root.capacity_bytes(),
         2,
         plan(4096),

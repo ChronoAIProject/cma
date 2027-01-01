@@ -186,7 +186,7 @@ fn foreign_root_and_sibling_attachment_refuse_even_an_absent_cache() {
     let (_, foreign) = policy();
     let root = IngressBudget::new(128 * 1024 * 1024);
     let bounds =
-        IngressOwnershipPolicy::conversation_bounds(root.capacity_bytes(), 2, plan(1), plan(1))
+        layer3_adapter::ingress_budget::conversation_bounds(root.capacity_bytes(), 2, plan(1), plan(1))
             .unwrap();
     let parent = IngressOwnershipPolicy::new(root.clone(), bounds).unwrap();
     let baseline = root.available_bytes();
@@ -222,7 +222,7 @@ fn cache_copy_refuses_attachment_downgrade_even_without_cache() {
 fn copy_refuses_attachment_downgrade(cache_only: bool) {
     let root = IngressBudget::new(128 * 1024 * 1024);
     let bounds =
-        IngressOwnershipPolicy::conversation_bounds(root.capacity_bytes(), 1, plan(1), plan(1))
+        layer3_adapter::ingress_budget::conversation_bounds(root.capacity_bytes(), 1, plan(1), plan(1))
             .unwrap();
     let parent = IngressOwnershipPolicy::new(root.clone(), bounds).unwrap();
     let attachment = parent.admit_attachment().unwrap();
@@ -243,7 +243,7 @@ fn copy_refuses_attachment_downgrade(cache_only: bool) {
 fn copied_secret_keeps_original_attachment_after_record_release() {
     let root = IngressBudget::new(128 * 1024 * 1024);
     let bounds =
-        IngressOwnershipPolicy::conversation_bounds(root.capacity_bytes(), 1, plan(1), plan(1))
+        layer3_adapter::ingress_budget::conversation_bounds(root.capacity_bytes(), 1, plan(1), plan(1))
             .unwrap();
     let parent = IngressOwnershipPolicy::new(root.clone(), bounds).unwrap();
     let baseline = root.available_bytes();

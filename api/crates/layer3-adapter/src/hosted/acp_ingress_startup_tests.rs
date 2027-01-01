@@ -6,7 +6,7 @@ use crate::ingress_budget::{AllocationPlan, IngressClass};
 fn class_bounds_derive_progress_floors_from_attachment_and_layout_limits() {
     let empty = AllocationPlan::new("no downstream work in this fixture", &[]).unwrap();
     for attachments in [64, 200] {
-        let bounds = crate::ingress_budget::IngressOwnershipPolicy::conversation_bounds(
+        let bounds = crate::ingress_budget::conversation_bounds(
             128 * 1024 * 1024,
             attachments,
             empty,
@@ -40,7 +40,7 @@ fn class_bounds_derive_progress_floors_from_attachment_and_layout_limits() {
     }
     for attachments in [0, usize::MAX, 4096] {
         assert!(
-            crate::ingress_budget::IngressOwnershipPolicy::conversation_bounds(
+            crate::ingress_budget::conversation_bounds(
                 128 * 1024 * 1024,
                 attachments,
                 empty,
@@ -55,7 +55,7 @@ fn class_bounds_derive_progress_floors_from_attachment_and_layout_limits() {
     )
     .unwrap();
     assert!(
-        crate::ingress_budget::IngressOwnershipPolicy::conversation_bounds(
+        crate::ingress_budget::conversation_bounds(
             128 * 1024 * 1024,
             64,
             empty,

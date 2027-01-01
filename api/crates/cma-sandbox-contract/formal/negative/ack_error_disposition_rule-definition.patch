@@ -1,0 +1,7 @@
+--- a/src/runtime_output_ack_error_spec.rs
++++ b/src/runtime_output_ack_error_spec.rs
+@@ -14,3 +14,3 @@
+         AdmittedAckError::Closed =>
+-            result == AckErrorDisposition::Unavailable("runtime acknowledgement link ended"),
++            result == AckErrorDisposition::AtCapacity("runtime acknowledgement link ended"),
+         AdmittedAckError::InvalidCapacity =>

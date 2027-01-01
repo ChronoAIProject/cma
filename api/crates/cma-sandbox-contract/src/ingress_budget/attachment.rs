@@ -63,7 +63,7 @@ impl IngressAttachment {
         &self.policy
     }
 
-    pub(crate) fn into_policy(self) -> IngressOwnershipPolicy {
+    pub fn into_policy(self) -> IngressOwnershipPolicy {
         self.policy
     }
 }

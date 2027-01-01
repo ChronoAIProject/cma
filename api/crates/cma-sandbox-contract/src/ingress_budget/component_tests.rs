@@ -1,4 +1,4 @@
-use super::*;
+use super::fixtures::*;
 use crate::allocation_probe::AllocationProbe;
 use crate::ingress_budget::{
     sizing, AllocationPlan, ClassBounds, IngressBudget, IngressClass, IngressOwnershipPolicy,

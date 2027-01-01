@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/failure_spec.rs
++++ b/src/ingress_budget/failure_spec.rs
+@@ -12,3 +12,3 @@
+         AdmissionRefusal::AtCapacity { phase } =>
+-            result == ("ingress allocation capacity exhausted during ", phase),
++            result == ("ingress allocation plan exceeds its supported bounds during ", phase),
+         AdmissionRefusal::InvalidPlan { phase } =>

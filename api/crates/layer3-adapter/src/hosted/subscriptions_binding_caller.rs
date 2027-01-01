@@ -1,4 +1,5 @@
 use super::{HostedSubscriptionBinding, HostedSubscriptionSource};
+use crate::ingress_budget::source_erasure::HostedOwned;
 use crate::ingress_budget::{
     sizing, AdmissionRefusal, AdmittedError, AdmittedOperation, AllocationPlan, IngressClass,
     IngressOwnershipPolicy, SharedOwned,
@@ -11,20 +12,6 @@ use cma_sandbox_adapter::{
 use serde_json::Value;
 use std::sync::OnceLock;
 
-#[async_trait::async_trait]
-impl crate::ConversationInputGuard for NativeLogin {
-    // formal: blocked — Await the already-held login confirmation. | Futures Shared and typed refusal | Keep the same confirmation future and original refusal text. | hosted::acp::tests::backpressure_tests::retained_rejoin_tests::subscription_tests::subscription_recovery_holds_new_work_until_native_login_but_allows_stop
-    async fn check(&self) -> crate::Result<()> {
-        if self.confirmed().await {
-            Ok(())
-        } else {
-            Err(crate::AdapterError::Rejected(
-                "subscription login was not confirmed".into(),
-            ))
-        }
-    }
-}
-
 #[repr(transparent)]
 pub(in crate::hosted) struct SubscriptionBinding(
     BindingState<HostedSubscriptionBinding, AdmittedSubscriptionBinding>,
@@ -33,7 +20,7 @@ pub(in crate::hosted) struct SubscriptionBinding(
 #[derive(Clone)]
 pub(in crate::hosted) struct AdmittedSubscriptionBinding(SharedOwned<Binding>);
 
-pub(super) type Binding = hosted_subscription_binding::Binding<SharedOwned<dyn HostedSubscriptionSource>>;
+pub(super) type Binding = hosted_subscription_binding::Binding<HostedOwned<dyn HostedSubscriptionSource>>;
 
 impl AdmittedSubscriptionBinding {
     /// Own new identity copies before allocation. The caller retains its input
@@ -47,7 +34,7 @@ impl AdmittedSubscriptionBinding {
     )]
     pub(in crate::hosted) fn new(
         policy: &IngressOwnershipPolicy,
-        source: SharedOwned<dyn HostedSubscriptionSource>,
+        source: HostedOwned<dyn HostedSubscriptionSource>,
         sandbox_id: &str,
         runtime: &RuntimeHandle,
         agent: &AgentSlot,

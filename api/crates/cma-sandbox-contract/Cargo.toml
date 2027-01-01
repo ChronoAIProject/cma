@@ -5,11 +5,16 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+test-support = []
+
 [dependencies]
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 agent-client-protocol-schema.workspace = true
 async-trait.workspace = true
+futures-util.workspace = true
 http = "1"
+libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 similar.workspace = true
@@ -19,6 +24,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
+tracking-allocator = { version = "=0.4.0", default-features = false }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -729,7 +735,6 @@ items = [
     "error::AdapterError::unexpected_reply",
     "error::Result",
     "error::RuntimeCapacityKind",
-    "error::scope_diagnostic_formatter",
 ]
 
 [[package.metadata.cma.does]]
@@ -969,4 +974,37 @@ items = [
     "inspection_admission_rules::InspectionMode::PublisherReopen", "inspection_admission_rules::InspectionMode::InitialInstall",
     "inspection_admission_rules::InspectionMode::ClaimedAgentStart", "inspection_admission_rules::inspection_pending",
     "inspection_admission_rules::inspection_fallback", "inspection_admission_rules::inspection_ready",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the original component reservation and asynchronous allocation custody."
+items = [
+    "ingress_budget::component",
+    "ingress_budget::component::SharedComponentOwned",
+    "ingress_budget::component::SharedComponentOwned::initialize",
+    "ingress_budget::component::SharedComponentOwned::reservation",
+    "ingress_budget::scope_future",
+    "ingress_budget::scope_future::map_owned",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Account for the original ingress root, budget policy and platform lock layouts."
+items = [
+    "ingress_budget::root_storage",
+    "ingress_budget::root_storage::Bootstrap",
+    "ingress_budget::root_storage::Bootstrap::bytes",
+    "ingress_budget::root_storage::Bootstrap::checked",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Count the original formatting writes and bound the admitted diagnostic buffer."
+items = [
+    "ingress_budget::diagnostic_text",
+    "ingress_budget::diagnostic_text::add_text_bytes",
+    "ingress_budget::diagnostic_text::format_within_capacity",
+    "ingress_budget::diagnostic_text::measure",
+    "ingress_budget::diagnostic_text::text_chunk_fits",
 ]

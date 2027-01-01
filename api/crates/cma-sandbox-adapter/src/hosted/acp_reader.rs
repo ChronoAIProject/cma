@@ -47,3 +47,15 @@ pub async fn activated<W: ActivationReceiver>(receiver: &mut Option<W>) -> bool 
         }
     }
 }
+
+impl ActivationReceiver
+    for cma_sandbox_contract::ingress_budget::observation::DeliveryWatchReceiver<bool>
+{
+    fn take_latest(&mut self) -> bool {
+        cma_sandbox_contract::ingress_budget::observation::DeliveryWatchReceiver::take_latest(self)
+    }
+
+    async fn changed(&mut self) -> bool {
+        cma_sandbox_contract::ingress_budget::observation::DeliveryWatchReceiver::changed(self).await.is_ok()
+    }
+}
