@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication.rs
++++ b/src/allocation_bucket_publication.rs
+@@ -604,1 +604,1 @@
+-    key
++    String::new()

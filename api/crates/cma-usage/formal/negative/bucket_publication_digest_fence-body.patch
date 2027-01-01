@@ -1,0 +1,6 @@
+--- a/src/allocation_bucket_publication.rs
++++ b/src/allocation_bucket_publication.rs
+@@ -644,2 +644,1 @@
+-            if same_digest(previous.content, incoming.content)
+-                && same_digest(previous.revision_evidence, incoming.revision_evidence)
++            if same_digest(previous.content, incoming.content)

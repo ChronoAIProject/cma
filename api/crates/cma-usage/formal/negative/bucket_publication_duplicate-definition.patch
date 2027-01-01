@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -266,1 +266,1 @@
+-    result == if prior_present { Err(MetricsError::Unavailable) } else { Ok(()) }
++    prior_present ==> result == Err(MetricsError::Unavailable)

@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_coverage.rs
++++ b/src/allocation_bucket_coverage.rs
+@@ -216,1 +216,1 @@
+-        && left.memory_mib == right.memory_mib
++        && left.memory_mib <= right.memory_mib

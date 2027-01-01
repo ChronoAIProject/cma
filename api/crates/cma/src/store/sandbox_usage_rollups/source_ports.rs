@@ -10,7 +10,7 @@ pub(crate) use cma_usage::allocation_rollup_source::AllocationDelta;
 
 impl ReportingStore {
     // formal: no decision — Borrow the same persistence, collection, schema and error renderer.
-    pub(super) fn allocation_ledger_source(&self) -> AllocationLedgerSource<'_> {
+    pub(in crate::store) fn allocation_ledger_source(&self) -> AllocationLedgerSource<'_> {
         AllocationLedgerSource {
             store: self,
             collection_name: EVENTS,

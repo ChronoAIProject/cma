@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_read_rules.rs
++++ b/src/allocation_bucket_read_rules.rs
+@@ -59,1 +59,1 @@
+-            to: (day + DAY).min(through),
++            to: day.min(through),

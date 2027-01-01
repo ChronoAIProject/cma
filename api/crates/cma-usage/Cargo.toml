@@ -5454,3 +5454,26 @@ items = [
     "allocation_rollup_source::AllocationLedgerSource::allocation_periods",
     "usage_rollups::INDEX_KEYS",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select retained, delta and raw allocation bucket reads."
+items = [
+    "allocation_bucket_read_rules",
+    "allocation_bucket_read_rules::AllocationDelta",
+    "allocation_bucket_read_rules::AllocationDelta::after_revision",
+    "allocation_bucket_read_rules::AllocationDelta::sandbox_id",
+    "allocation_bucket_read_rules::AllocationDelta::through_revision",
+    "allocation_bucket_read_rules::BucketProjectionSource",
+    "allocation_bucket_read_rules::BucketProjectionSource::Boundary",
+    "allocation_bucket_read_rules::BucketProjectionSource::Direct",
+    "allocation_bucket_read_rules::BucketProjectionSource::Seek",
+    "allocation_bucket_read_rules::bucket_cold_read",
+    "allocation_bucket_read_rules::bucket_delta_request",
+    "allocation_bucket_read_rules::bucket_direct_read",
+    "allocation_bucket_read_rules::bucket_followup_read",
+    "allocation_bucket_read_rules::bucket_projection_source",
+    "allocation_bucket_read_rules::bucket_read_admission",
+    "allocation_bucket_read_rules::bucket_read_slice",
+    "allocation_rollup_source::AllocationLedgerSource::bucketed_allocation_range",
+]

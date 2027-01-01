@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_coverage.rs
++++ b/src/allocation_bucket_coverage.rs
+@@ -79,1 +79,1 @@
+-        && (stored == live_revision || observed >= requested_end)
++        && observed >= requested_end

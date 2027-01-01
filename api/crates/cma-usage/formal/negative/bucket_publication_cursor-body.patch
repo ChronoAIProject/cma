@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication.rs
++++ b/src/allocation_bucket_publication.rs
+@@ -557,1 +557,1 @@
+-    passes.push(BucketCursorKind::Summary);
++    passes.push(BucketCursorKind::Partial);

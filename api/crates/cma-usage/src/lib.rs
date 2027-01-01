@@ -15,6 +15,11 @@ pub mod allocated_transport_rules;
 pub mod nyxid_cursor_page_rules;
 pub mod raw_allocation_rules;
 pub mod allocation_read_rules;
+pub mod allocation_bucket_read_rules;
+#[allow(dead_code, reason = "used by reporting storage")]
+mod allocation_bucket_publication;
+#[allow(dead_code, reason = "used by reporting storage")]
+mod allocation_bucket_coverage;
 pub mod allocation_rollup_rules;
 mod owner_labels;
 mod allocation_deadline_rule;
@@ -141,6 +146,7 @@ mod store {
     pub mod allocation_buckets;
     pub mod allocation_cold_range;
     mod allocation_daily_rollup;
+    mod bucketed_allocation_range;
     pub mod allocation_rollup_source;
     pub mod completeness_outcome;
     pub mod measured_delivery;

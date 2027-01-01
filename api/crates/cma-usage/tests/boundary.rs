@@ -1243,3 +1243,5 @@ fn platform_evaluation_preserves_closure_order_and_revision_fences() {
 }
 
 mod retained_parent_view;
+mod allocation_bucket_coverage;
+mod allocation_bucket_range_boundary;

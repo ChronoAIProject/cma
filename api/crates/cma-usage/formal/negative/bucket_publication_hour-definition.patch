@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -122,1 +122,1 @@
+-    result == if exact { Ok(()) } else { Err(MetricsError::Unavailable) }
++    !exact ==> result == Err(MetricsError::Unavailable)

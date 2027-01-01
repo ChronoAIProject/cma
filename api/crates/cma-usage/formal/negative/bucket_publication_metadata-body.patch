@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication.rs
++++ b/src/allocation_bucket_publication.rs
+@@ -117,1 +117,1 @@
+-        || row.tracking_started_at > row.observed_at
++        || row.tracking_started_at >= row.observed_at

@@ -1,23 +1,36 @@
 //! Exact daily totals and bounded prepared inputs for partial UTC days.
-use super::*;
-use crate::store::sandbox_usage_rollups::AllocationDelta;
-use crate::store::usage_reports::{allocation_operation, ALLOCATION_DB_DEADLINE};
+use crate::{
+    allocation_bucket_read_rules::{
+        bucket_cold_read, bucket_delta_request, bucket_followup_read, bucket_projection_source,
+        bucket_read_admission, bucket_read_slice, BucketProjectionSource,
+    },
+    allocation_buckets::{read_bucket_page, COLLECTION},
+    allocation_cold_range::Prepared,
+    allocation_operation,
+    allocation_rollup_source::AllocationLedgerSource,
+    sandbox_metrics::{MetricsError, Range, Result},
+    sandbox_usage::SandboxUsage,
+    ALLOCATION_DB_DEADLINE,
+};
+use mongodb::ClientSession;
 use std::collections::BTreeMap;
 
-impl ReportingStore {
-    pub(crate) async fn bucketed_allocation_range(
+impl AllocationLedgerSource<'_> {
+    // formal: core — Use the proved bucket admission and select the original snapshot, retained and ledger reads in order. | allocation_bucket_read_rules::bucket_read_admission
+    pub async fn bucketed_allocation_range<Timer>(
         &self,
-        session: &mut mongodb::ClientSession,
+        session: &mut ClientSession,
         states: &[SandboxUsage],
         range: Range,
-    ) -> Result<BTreeMap<u64, BTreeMap<String, allocation::Projection>>> {
-        if !self.view_policy.allocation_rollups_enabled {
-            return Err(MetricsError::ViewDisabled);
-        }
-        let _timer = self.time_read("allocation_rollups")?;
+        enabled: bool,
+        start_read: impl Fn(&'static str) -> Result<Timer>,
+        trace_cache_read: impl FnOnce(usize, u64, usize, u128),
+    ) -> Result<Prepared> {
+        bucket_read_admission(enabled)?;
+        let _timer = start_read("allocation_rollups")?;
         let started = std::time::Instant::now();
-        let cached = allocation_operation(cma_usage::allocation_buckets::read_bucket_page(
-            self.collection(COLLECTION),
+        let cached = allocation_operation(read_bucket_page(
+            self.store.collection(COLLECTION),
             session,
             states,
             range,
@@ -27,70 +40,65 @@ impl ReportingStore {
         let cache_us = started.elapsed().as_micros();
         metrics::histogram!("cma_usage_allocation_bucket_read_seconds", "phase" => "cache")
             .record(started.elapsed().as_secs_f64());
-        #[cfg(test)]
-        eprintln!(
-            "bucket_cache_read members={} seconds={} docs={} cache_us={cache_us}",
-            states.len(),
-            range.seconds(),
-            cached.len()
-        );
-        let _ = cache_us;
+        trace_cache_read(states.len(), range.seconds(), cached.len(), cache_us);
         // A newly admitted long-range cohort has no daily bucket records yet.
         // Daily fallbacks would probe the ledger for every slice, and a dense
         // day would put the entire cohort on one cursor. The cold-range reader
         // reads bounded groups of Sandboxes and reuses the events across slices.
-        if cached.is_empty() {
-            if let Some(prepared) = self.cold_allocation_range(session, states, range).await? {
+        if bucket_cold_read(cached.len()) {
+            if let Some(prepared) = self
+                .cold_allocation_range(session, states, range, &start_read)
+                .await?
+            {
                 return Ok(prepared);
             }
         }
         let mut out = BTreeMap::new();
         let mut from = range.from;
         while from < range.to {
-            let day = from / DAY * DAY;
-            let selected = Range {
-                from,
-                to: (day + DAY).min(range.to),
-            };
+            let (day, selected) = bucket_read_slice(from, range.to);
             let mut values = BTreeMap::new();
             let mut missing = Vec::new();
             let mut changed = Vec::new();
             let mut deltas = Vec::new();
             for state in states {
                 let id = state.sandbox_id.to_string();
-                let cached_projection = match cached.get(&(id.clone(), day)) {
-                    Some(bucket) if bucket.validate_source(state)? => {
-                        if bucket.total().range == selected
-                            && bucket.total().projection.continuity.is_some()
-                        {
-                            Some(bucket.total().projection.clone())
-                        } else {
-                            bucket.project_boundary(state, selected)?
+                let Some(bucket) = cached.get(&(id.clone(), day)) else {
+                    missing.push(state.clone());
+                    continue;
+                };
+                let total = bucket.total();
+                match bucket_projection_source(
+                    bucket.validate_source(state),
+                    selected,
+                    total.range,
+                    total.projection.continuity.is_some(),
+                )? {
+                    BucketProjectionSource::Direct => {
+                        values.insert(id, total.projection.clone());
+                        continue;
+                    }
+                    BucketProjectionSource::Boundary => {
+                        if let Some(projection) = bucket.project_boundary(state, selected)? {
+                            values.insert(id, projection);
+                            continue;
                         }
                     }
-                    _ => None,
-                };
-                if let Some(projection) = cached_projection {
-                    values.insert(id, projection);
-                } else if let Some(revision) = cached
-                    .get(&(id, day))
-                    .map(|bucket| bucket.delta_revision(state, selected))
-                    .transpose()?
-                    .flatten()
+                    BucketProjectionSource::Seek => (),
+                }
+                let prior = bucket.delta_revision(state, selected)?;
+                if let Some(delta) =
+                    bucket_delta_request(state.sandbox_id.as_str(), state.revision, prior)
                 {
                     changed.push(state);
-                    deltas.push(AllocationDelta {
-                        sandbox_id: state.sandbox_id.as_str(),
-                        after_revision: revision,
-                        through_revision: state.revision,
-                    });
+                    deltas.push(delta);
                 } else {
                     missing.push(state.clone());
                 }
             }
             let cached_hits = values.len();
             let mut delta_hits = 0;
-            if !deltas.is_empty() {
+            if bucket_followup_read(deltas.len()) {
                 let mut appended = self
                     .allocation_events_after(session, &deltas, selected)
                     .await?;
@@ -117,10 +125,15 @@ impl ReportingStore {
             metrics::counter!("cma_usage_allocation_bucket_reads_total", "outcome" => "hit")
                 .increment(cached_hits as u64);
             metrics::counter!("cma_usage_allocation_bucket_reads_total", "outcome" => "raw_fallback").increment(missing.len() as u64);
-            if !missing.is_empty() {
+            if bucket_followup_read(missing.len()) {
                 // Do not sum/subtract floating point hourly slices: that changes
                 // the original event order and can hide cross-hour corruption.
-                values.extend(self.allocation_periods(session, &missing, selected).await?);
+                values.extend(
+                    self.allocation_periods(session, &missing, selected, || {
+                        start_read("allocation_rollups")
+                    })
+                    .await?,
+                );
             }
             out.insert(from, values);
             from = selected.to;

@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_coverage.rs
++++ b/src/allocation_bucket_coverage.rs
+@@ -295,1 +295,1 @@
+-        queried_to,
++        queried_to: day,

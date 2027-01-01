@@ -1,0 +1,13 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -57,5 +57,5 @@
+-    result == if unknown <= width && projected <= width && (complete ==> unknown == 0) {
+-        Ok(())
+-    } else {
+-        Err(MetricsError::Unavailable)
+-    }
++    if unknown <= width && projected <= width && (complete ==> unknown == 0) {
++        result == Ok(())
++    } else {
++        result.is_err() || result == Ok(())
++    }

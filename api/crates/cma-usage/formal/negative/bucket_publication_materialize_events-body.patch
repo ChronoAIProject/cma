@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication.rs
++++ b/src/allocation_bucket_publication.rs
+@@ -527,1 +527,1 @@
+-        if event.revision > state.revision
++        if event.revision >= state.revision

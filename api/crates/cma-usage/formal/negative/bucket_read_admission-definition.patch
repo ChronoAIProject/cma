@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_read_rules_spec.rs
++++ b/src/allocation_bucket_read_rules_spec.rs
+@@ -13,1 +13,1 @@
+-    result == (if enabled { Ok(()) } else { Err(MetricsError::ViewDisabled) })
++    enabled ==> result == Ok(())

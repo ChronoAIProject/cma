@@ -12,6 +12,7 @@ mod materialize {
     }
 }
 mod publication;
+#[path = "range_ports.rs"]
 mod reads;
 mod schema;
 mod worker;

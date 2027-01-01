@@ -1,0 +1,8 @@
+--- a/src/allocation_bucket_coverage_spec.rs
++++ b/src/allocation_bucket_coverage_spec.rs
+@@ -229,3 +229,2 @@
+-    &&& (result is Refuse) <==> !valid
+-    &&& (result is FullRead) <==> valid && !append_only
+-    &&& (result is Replay) <==> valid && append_only
++    &&& (valid && !append_only) ==> (result is FullRead)
++    &&& (valid && append_only) ==> (result is Replay)

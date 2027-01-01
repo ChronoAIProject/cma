@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication.rs
++++ b/src/allocation_bucket_publication.rs
+@@ -579,1 +579,1 @@
+-    if prior_present {
++    if !prior_present {

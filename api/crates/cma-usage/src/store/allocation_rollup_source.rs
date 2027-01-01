@@ -21,11 +21,7 @@ use std::collections::BTreeMap;
 #[cfg(test)]
 mod tests;
 
-pub struct AllocationDelta<'a> {
-    pub sandbox_id: &'a str,
-    pub after_revision: u64,
-    pub through_revision: u64,
-}
+pub use crate::allocation_bucket_read_rules::AllocationDelta;
 
 pub struct AllocationLedgerSource<'a> {
     pub store: &'a ReportingStore,

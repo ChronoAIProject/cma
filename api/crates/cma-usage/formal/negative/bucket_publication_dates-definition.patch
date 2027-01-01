@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -143,1 +143,1 @@
+-    &&& result.first_partial == if start_partial { Some(first as u64) } else { None }
++    &&& !start_partial ==> result.first_partial.is_none()

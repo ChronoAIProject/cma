@@ -1,0 +1,13 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -161,5 +161,5 @@
+-    result == if member && first <= day < requested.to && total_keys < selected_ids.len() * 31 {
+-        Ok(())
+-    } else {
+-        Err(MetricsError::Unavailable)
+-    }
++    if member && first <= day < requested.to && total_keys < selected_ids.len() * 31 {
++        result.is_ok() || result == Err(MetricsError::Unavailable)
++    } else {
++        result == Err(MetricsError::Unavailable)
++    }

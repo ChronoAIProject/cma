@@ -1,0 +1,14 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -84,4 +84,7 @@
+-    &&& (result == Ok(())) <==> bytes <= 2_097_152
+-    &&& (result == Err(MetricsError::Unavailable)) <==> bytes > 2_097_152 && reading
+-    &&& (result == Err(MetricsError::Busy)) <==> bytes > 2_097_152 && !reading
+-    &&& result.is_ok() || result == Err(MetricsError::Busy) || result == Err(MetricsError::Unavailable)
++    if bytes <= 2_097_152 {
++        result == Ok(())
++    } else if reading {
++        result.is_err()
++    } else {
++        result == Err(MetricsError::Busy)
++    }

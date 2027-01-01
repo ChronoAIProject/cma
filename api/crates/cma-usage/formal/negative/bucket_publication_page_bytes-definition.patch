@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -151,1 +151,1 @@
+-    result == if total <= 64 * 1024 * 1024 { Ok(total as usize) } else { Err(MetricsError::Busy) }
++    total > 64 * 1024 * 1024 ==> result == Err(MetricsError::Busy)

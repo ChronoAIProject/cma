@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -78,1 +78,1 @@
+-    result <==> interval.from < query.to && (query.from < interval.to || exact_start)
++    result ==> interval.from < query.to && (query.from < interval.to || exact_start)

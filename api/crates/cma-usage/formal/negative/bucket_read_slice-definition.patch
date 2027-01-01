@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_read_rules_spec.rs
++++ b/src/allocation_bucket_read_rules_spec.rs
+@@ -30,1 +30,1 @@
+-    &&& range.to == if through <= day + 86_400 { through as int } else { day + 86_400 }
++    &&& range.to <= if through <= day + 86_400 { through as int } else { day + 86_400 }

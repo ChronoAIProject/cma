@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication.rs
++++ b/src/allocation_bucket_publication.rs
+@@ -303,1 +303,1 @@
+-    if sandbox_count > 200 || range.seconds() > 30 * UTC_DAY_SECONDS || range.from > range.to {
++    if sandbox_count >= 200 || range.seconds() > 30 * UTC_DAY_SECONDS || range.from > range.to {

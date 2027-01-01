@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication.rs
++++ b/src/allocation_bucket_publication.rs
+@@ -424,1 +424,1 @@
+-    if cursor == end {
++    if cursor <= end {

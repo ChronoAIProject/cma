@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -181,1 +181,1 @@
+-    result as int == vstd::math::min(range.to as int, vstd::math::max(range.from as int, created_at as int))
++    result as int <= vstd::math::min(range.to as int, vstd::math::max(range.from as int, created_at as int))

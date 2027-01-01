@@ -4,6 +4,8 @@ pub use capacity_request::RequestedCapacity;
 pub use completeness_uuid::canonical_v4_uuid;
 pub use projection_batch_rules::*;
 pub use range::Range;
+pub use crate::allocation_bucket_publication::*;
+pub use crate::allocation_bucket_coverage::*;
 pub use report_validation::*;
 pub use rules::*;
 pub use usage_amount::{

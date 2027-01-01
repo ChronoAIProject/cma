@@ -1,0 +1,7 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -309,2 +309,2 @@
+-    &&& (result is Allow) <==> !fenced || exact
+-    &&& (result is Refuse) <==> fenced && typed && !exact
++    &&& (!fenced || exact) ==> (result is Allow)
++    &&& (result is Refuse) ==> fenced && typed && !exact

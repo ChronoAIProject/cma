@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication.rs
++++ b/src/allocation_bucket_publication.rs
+@@ -259,1 +259,1 @@
+-        StoredProjectionVersion::Missing | StoredProjectionVersion::Int32(1 | 2)
++        StoredProjectionVersion::Missing | StoredProjectionVersion::Int32(1)
