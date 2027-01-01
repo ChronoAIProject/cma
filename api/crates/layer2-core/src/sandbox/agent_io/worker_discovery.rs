@@ -181,7 +181,7 @@ impl AgentCommandWorker {
             for head in &heads {
                 if !head.status.is_live()
                     || head.active_turn.is_some()
-                    || !owners.unowned.contains(&head.agent_id)
+                    || !owners.unowned().contains(&head.agent_id)
                     || !head.sandbox_id.as_ref().is_some_and(|parent| {
                         ownership.defer_unowned_prompt(&head.agent_id, parent)
                     })
