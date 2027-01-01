@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence.rs
++++ b/src/hosted/acp_evidence.rs
+@@ -123,3 +123,3 @@
+ pub fn turn_scope(evidence: bool, scoped: bool) -> bool {
+-    evidence || scoped
++    false
+ }

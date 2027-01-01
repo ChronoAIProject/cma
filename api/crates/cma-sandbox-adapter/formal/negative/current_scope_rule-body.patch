@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence.rs
++++ b/src/hosted/acp_evidence.rs
+@@ -39,3 +39,3 @@
+ pub fn current_scope(version: u64, challenge: &str, sent: &str, count: usize) -> bool {
+-    version == 1 && challenge == sent && count <= 32
++    false
+ }

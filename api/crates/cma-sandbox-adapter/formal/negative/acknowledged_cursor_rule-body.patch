@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence.rs
++++ b/src/hosted/acp_evidence.rs
+@@ -80,3 +80,3 @@
+ pub fn acknowledged_cursor(published: u64, receipt: u64) -> bool {
+-    receipt > published
++    false
+ }

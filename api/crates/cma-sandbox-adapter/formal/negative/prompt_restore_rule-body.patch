@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence.rs
++++ b/src/hosted/acp_evidence.rs
+@@ -147,3 +147,3 @@
+ ) -> bool {
+-    active_prompt(active, expected) && has_stream && active_prompt(requested, owner)
++    false
+ }

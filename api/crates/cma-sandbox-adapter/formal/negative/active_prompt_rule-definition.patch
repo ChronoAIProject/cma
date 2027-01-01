@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence_spec.rs
++++ b/src/hosted/acp_evidence_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn active_prompt_rule(active: Option<&str>, observed: &str,result:bool)->bool {
+-    result == (active is Some && active->Some_0@ == observed@)
++    true
+ }

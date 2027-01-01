@@ -1,0 +1,13 @@
+--- a/src/hosted/acp_evidence.rs
++++ b/src/hosted/acp_evidence.rs
+@@ -68,9 +68,3 @@
+ ) -> bool {
+-    if expected != observed || cursor == 0 {
+-        return false;
+-    }
+-    match previous {
+-        None => true,
+-        Some(last) => cursor - 1 == last,
+-    }
++    false
+ }

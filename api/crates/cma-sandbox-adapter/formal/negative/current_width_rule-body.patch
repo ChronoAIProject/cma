@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence.rs
++++ b/src/hosted/acp_evidence.rs
+@@ -45,3 +45,3 @@
+ pub fn current_width(bytes: usize, digest: usize) -> bool {
+-    bytes != 0 && bytes <= 256 && digest == 67
++    false
+ }

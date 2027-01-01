@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence_spec.rs
++++ b/src/hosted/acp_evidence_spec.rs
+@@ -51,3 +51,3 @@
+ pub open spec fn session_reply_rule(expected: &str, observed: Option<Option<&str>>,result:bool)->bool {
+-    result == (observed is None || (observed->Some_0 is Some && observed->Some_0->Some_0@ == expected@))
++    true
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence_spec.rs
++++ b/src/hosted/acp_evidence_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn acknowledged_cursor_rule(published: u64, receipt: u64,result:bool)->bool {
+-    result == (published < receipt)
++    true
+ }

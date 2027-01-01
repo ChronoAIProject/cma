@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence.rs
++++ b/src/hosted/acp_evidence.rs
+@@ -57,3 +57,3 @@
+ pub fn digest_room(consumed: usize, extra: usize) -> bool {
+-    consumed <= 65_536 && extra <= 65_536 - consumed
++    false
+ }

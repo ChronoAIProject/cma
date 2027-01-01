@@ -1,0 +1,10 @@
+--- a/src/hosted/acp_evidence.rs
++++ b/src/hosted/acp_evidence.rs
+@@ -92,6 +92,3 @@
+ pub fn active_prompt(active: Option<&str>, observed: &str) -> bool {
+-    match active {
+-        None => false,
+-        Some(id) => id == observed,
+-    }
++    false
+ }

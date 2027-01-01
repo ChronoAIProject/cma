@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence.rs
++++ b/src/hosted/acp_evidence.rs
+@@ -101,3 +101,3 @@
+ pub fn permission_transport(sequence: u64, busy: bool) -> bool {
+-    sequence != 0 && !busy
++    false
+ }

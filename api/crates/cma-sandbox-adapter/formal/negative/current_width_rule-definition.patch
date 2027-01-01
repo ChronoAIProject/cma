@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence_spec.rs
++++ b/src/hosted/acp_evidence_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn current_width_rule(bytes: usize, digest: usize,result:bool)->bool {
+-    result == (digest == 67 && 1 <= bytes <= 256)
++    true
+ }

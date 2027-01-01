@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence.rs
++++ b/src/hosted/acp_evidence.rs
+@@ -159,3 +159,3 @@
+ pub fn subscription_output(required: bool, stream: bool) -> bool {
+-    !required || stream
++    false
+ }

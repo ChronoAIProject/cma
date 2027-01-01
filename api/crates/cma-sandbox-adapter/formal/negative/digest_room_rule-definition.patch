@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence_spec.rs
++++ b/src/hosted/acp_evidence_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn digest_room_rule(consumed: usize, extra: usize,result:bool)->bool {
+-    result == (consumed as int + extra as int <= 65_536)
++    true
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence.rs
++++ b/src/hosted/acp_evidence.rs
+@@ -86,3 +86,3 @@
+ pub fn output_startup(used: usize, incoming: usize, budget: usize) -> bool {
+-    used.saturating_add(incoming) <= budget
++    false
+ }

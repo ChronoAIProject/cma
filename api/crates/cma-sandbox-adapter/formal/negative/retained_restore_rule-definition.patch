@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence_spec.rs
++++ b/src/hosted/acp_evidence_spec.rs
+@@ -47,3 +47,3 @@
+ pub open spec fn retained_restore_rule(code: Option<i64>,result:bool)->bool {
+-    result == (code is Some && code->Some_0 == -32601)
++    true
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_evidence.rs
++++ b/src/hosted/acp_evidence.rs
+@@ -107,3 +107,3 @@
+ pub fn retained_restore(code: Option<i64>) -> bool {
+-    code == Some(-32601)
++    false
+ }
