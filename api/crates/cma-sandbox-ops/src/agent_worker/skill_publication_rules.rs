@@ -144,7 +144,7 @@ pub fn live_skill_runtime<'a>(
     binding: Option<(&str, Option<u64>, Option<&'a str>)>,
     expected: &str,
 ) -> Option<(u64, &'a str)> {
-    let (runtime, Some(generation), Some(boot)) = binding? else {
+    let Some((runtime, Some(generation), Some(boot))) = binding else {
         return None;
     };
     if runtime == expected && generation > 0 {
