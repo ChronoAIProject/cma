@@ -10,6 +10,19 @@ mod replay;
 #[path = "owner_stop_scheduler.rs"]
 mod scheduler;
 
+pub(super) async fn start_owner_fixture(
+    store: &MongoSandboxStore,
+    instance: &str,
+) -> (
+    Arc<layer2_core::agent_ownership::OwnershipCoordinator>,
+    tokio::task::JoinSet<()>,
+) {
+    let owner = scheduler::register(store, instance).await;
+    let mut heartbeat = tokio::task::JoinSet::new();
+    scheduler::serve(&mut heartbeat, owner.clone());
+    (owner, heartbeat)
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at an isolated local replica set"]
 async fn owner_stop_without_capability_then_restart_with_retained_history() {
