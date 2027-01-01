@@ -134,16 +134,16 @@ fn a_stored_row_keeps_its_own_key() {
     for field in ["resource_kind", "resource_id", "op_id"] {
         historical.remove(field);
     }
-    assert_eq!(
-        detail(verify_stored_identity(&historical, CHECKS)),
-        envelope
-    );
-    let key = cma_service_migrations::atomic_lifecycle::debt_key;
-    rekey(
-        &mut historical,
-        &key("sandbox", CredentialRevoke.as_str(), 2),
-    );
+    // A Sandbox debt has the same key in both formats.
     verify_stored_identity(&historical, CHECKS).unwrap();
+    let key = cma_service_migrations::atomic_lifecycle::debt_key;
+    assert_eq!(
+        historical.get_str("_id").unwrap(),
+        key("sandbox", CredentialRevoke.as_str(), 2)
+    );
+    let mut partial = historical.clone();
+    partial.insert("op_id", "operation");
+    assert!(verify_stored_identity(&partial, CHECKS).is_err());
     rekey(
         &mut historical,
         &key("sandbox", CredentialRevoke.as_str(), 3),
