@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/admission_replay/rules.rs
 +++ b/src/sandbox_storage/admission_replay/rules.rs
-@@ -349,3 +349,3 @@
+@@ -346,3 +346,3 @@
      match computed {
 -        Some(digest) => digest == stored,
 +        Some(digest) => digest != stored,

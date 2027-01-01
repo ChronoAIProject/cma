@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/admission_replay/rules_spec.rs
 +++ b/src/sandbox_storage/admission_replay/rules_spec.rs
-@@ -58,3 +58,3 @@
+@@ -166,3 +166,3 @@
      pub open spec fn replay_lookup_plan_rule<T>(filter: T, plan: (T, i64)) -> bool {
 -        plan.0 == filter && plan.1 == 2
 +        plan.0 == filter && plan.1 <= 2

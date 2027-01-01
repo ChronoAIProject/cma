@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/admission_replay/rules_spec.rs
 +++ b/src/sandbox_storage/admission_replay/rules_spec.rs
-@@ -26,5 +26,5 @@
+@@ -81,5 +81,5 @@
              Some(row) => exists |equal: bool| #[trigger] same_sandbox.ensures((row, expected_sandbox), equal)
                  && (!equal ==> !confirmed)
 -                && (equal ==> admission_event_confirmation_rule(stored_event, expected_event, same_event, confirmed)),

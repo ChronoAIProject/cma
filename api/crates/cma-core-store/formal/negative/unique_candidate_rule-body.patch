@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/admission_replay/rules.rs
 +++ b/src/sandbox_storage/admission_replay/rules.rs
-@@ -53,3 +53,3 @@
+@@ -73,3 +73,3 @@
          0 => Ok(None),
 -        1 => Ok(Some(&documents[0])),
 +        1 => Err(AmbiguousOrigin),

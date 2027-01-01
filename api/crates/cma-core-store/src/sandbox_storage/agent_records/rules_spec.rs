@@ -109,4 +109,16 @@ pub open spec fn agent_row_rule(columns: AgentRowColumns, agrees: bool) -> bool 
     }
 }
 
+/// Both checks can be asked, and each has one answer. The second one is asked only for a valid timeout.
+#[verifier::prophetic]
+pub open spec fn turn_policy_checks<'a, T, A, V: FnOnce(&'a T) -> bool, F: FnOnce(&'a T, &'a A) -> bool>(
+    timeout: &'a T, agent: &'a A, valid: V, same_incarnation: F,
+) -> bool {
+    &&& valid.requires((timeout,))
+    &&& !(valid.ensures((timeout,), true) && valid.ensures((timeout,), false))
+    &&& valid.ensures((timeout,), true) ==> same_incarnation.requires((timeout, agent))
+        && !(same_incarnation.ensures((timeout, agent), true)
+            && same_incarnation.ensures((timeout, agent), false))
+}
+
 }

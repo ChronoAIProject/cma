@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/admission_replay/rules.rs
 +++ b/src/sandbox_storage/admission_replay/rules.rs
-@@ -108,3 +108,3 @@
+@@ -125,3 +125,3 @@
          Some(filter) => Ok(filter),
 -        None => Err("manual origin has no replay identity"),
 +        None => Err("manual origin was not stored"),
