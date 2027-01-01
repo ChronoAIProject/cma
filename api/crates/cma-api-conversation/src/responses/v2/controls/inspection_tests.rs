@@ -2,7 +2,7 @@ use super::fixtures::*;
 use axum::http::{Method, StatusCode};
 use cma_core_store::agent_command_worker_store::AgentCommandWorkerStore;
 use layer2_core::{
-    sandbox::agent_io::store::{AgentStore, PageRequest},
+    sandbox::store::{AgentStore, PageRequest},
     AgentId,
 };
 use serde_json::json;
