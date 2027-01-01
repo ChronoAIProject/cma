@@ -5,8 +5,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("startup_breaker_policy_spec.rs");
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub const START_LIMIT: u32 = 3;
+pub use cma_sandbox_contract::error::START_LIMIT;
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_RECORDS: usize = 1024;
 #[cfg_attr(verus_keep_ghost, verus_verify)]

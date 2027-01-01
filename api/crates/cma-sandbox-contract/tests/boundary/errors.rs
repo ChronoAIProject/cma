@@ -54,6 +54,26 @@ fn startup_class_keeps_its_literal_tag_and_formatter_behavior() {
     }
 }
 
+#[test]
+fn startup_failure_preserves_the_supplied_probe_and_diagnostic() {
+    use cma_runtime_wire::runtime::RuntimeHandle;
+    use cma_sandbox_contract::error::{RuntimeStartupFailure, RuntimeStartupProbe};
+
+    let failure = RuntimeStartupFailure::new(RuntimeStartupFailureClass::OutOfMemory, 3);
+    assert!(failure.probe().is_none());
+    let probe = RuntimeStartupProbe {
+        runtime: RuntimeHandle("fixture-runtime".into()),
+        sandbox_id: "fixture-sandbox".into(),
+        generation: 4,
+        next_probe_at: tokio::time::Instant::now(),
+    };
+    let failure = failure.with_probe(probe.clone());
+    assert_eq!(failure.probe(), Some(&probe));
+    assert_eq!(failure.to_string(), "out_of_memory; consecutive=3");
+    assert_eq!(format!("{probe:?}"), "RuntimeStartupProbe { .. }");
+    assert_eq!(RuntimeStartupFailure::START_LIMIT, 3);
+}
+
 struct RefusingLabelWriter {
     seen: Option<String>,
 }
@@ -143,4 +163,39 @@ fn existing_wire_refusals_keep_concrete_types_and_encoding() {
     let mut extra: serde_json::Value = serde_json::from_str(json).unwrap();
     extra["extra"] = 0.into();
     assert!(serde_json::from_value::<v4::InitializeWorkspaceFailureResponse>(extra).is_err());
+}
+
+#[tokio::test]
+async fn scoped_adapter_error_preserves_the_existing_failure_on_format_refusal() {
+    use cma_sandbox_contract::error::{scope_diagnostic_formatter, AdapterError};
+
+    let error = AdapterError::Unavailable("original".into());
+    assert_eq!(
+        error.clone().context("detail"),
+        AdapterError::Unavailable("detail: original".into())
+    );
+
+    scope_diagnostic_formatter(|_| None, async {
+        assert_eq!(error.clone().context("detail"), error);
+        assert_eq!(
+            AdapterError::unexpected_reply("inspect"),
+            AdapterError::Rejected(String::new())
+        );
+        scope_diagnostic_formatter(|detail| Some(detail.to_string()), async {
+            assert_eq!(
+                AdapterError::unexpected_reply("inspect"),
+                AdapterError::Rejected(
+                    "runtime returned a reply for a different operation while handling inspect".into()
+                )
+            );
+        })
+        .await;
+        assert_eq!(error.clone().context("detail"), error);
+    })
+    .await;
+
+    assert_eq!(
+        error.context("after"),
+        AdapterError::Unavailable("after: original".into())
+    );
 }

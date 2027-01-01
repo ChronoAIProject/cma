@@ -52,7 +52,14 @@ pub use conversation_observation::{
     ConversationUsage,
 };
 mod conversation_channel;
-mod error;
+mod error {
+    pub use cma_sandbox_contract::error::{
+        AdapterError, Result, RuntimeCapacityKind, RuntimeContractMismatch, RuntimeTargetStartupExit,
+    };
+
+    #[cfg(test)]
+    mod tests;
+}
 mod home_finality;
 mod home_snapshot;
 mod home_snapshot_export;
@@ -62,7 +69,15 @@ mod home_volume;
 mod home_volume_router;
 mod inspection_admission;
 pub mod runtime_request_audit;
-mod runtime_startup;
+mod runtime_startup {
+    pub(crate) use cma_sandbox_adapter::startup_termination::{StartupHistory, StartupTermination};
+    pub use cma_sandbox_contract::error::{
+        RuntimeStartupFailure, RuntimeStartupFailureClass, RuntimeStartupProbe,
+    };
+
+    #[cfg(test)]
+    mod tests;
+}
 pub use inspection_admission::{InspectionAdmission, InspectionRelease};
 use cma_sandbox_contract::inventory_cursor;
 use cma_runtime_wire::github_repository_scope;

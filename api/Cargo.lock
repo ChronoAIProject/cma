@@ -1039,6 +1039,7 @@ dependencies = [
  "agent-client-protocol-schema",
  "async-trait",
  "cma-runtime-wire",
+ "http",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

@@ -1,17 +1,6 @@
 //! Bind the public adapter and its provider effects to the Hosted drivers.
-use cma_sandbox_adapter::hosted_adapter::Refusal;
 use std::collections::BTreeMap;
 
-// formal: no decision — Project each named refusal to its corresponding public variant without changing the diagnostic.
-impl From<Refusal> for AdapterError {
-    fn from(value: Refusal) -> Self {
-        match value {
-            Refusal::Rejected(text) => Self::Rejected(text.into()),
-            Refusal::Unsupported(text) => Self::Unsupported(text.into()),
-            Refusal::Unavailable(text) => Self::Unavailable(text.into()),
-        }
-    }
-}
 use std::sync::Arc;
 
 use tokio::sync::{mpsc, Mutex};

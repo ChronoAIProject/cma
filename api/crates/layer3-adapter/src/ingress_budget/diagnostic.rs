@@ -5,6 +5,7 @@ use super::{
     IngressWorkScope, OwnedWork,
 };
 use crate::AdapterError;
+use cma_sandbox_contract::error::scope_diagnostic_formatter;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum OperationError {
@@ -51,7 +52,11 @@ impl<F: Future<Output = bool>> OwnedWork<F> {
             policy: policy.clone(),
             class,
         };
-        Ok(*CURRENT.scope(context, self.resolve()).await)
+        Ok(*scope_diagnostic_formatter(
+            format_current_diagnostic,
+            CURRENT.scope(context, self.resolve()),
+        )
+        .await)
     }
 }
 
@@ -107,7 +112,11 @@ impl<F> OwnedWork<F> {
             policy: policy.clone(),
             class,
         };
-        let result = CURRENT.scope(context, self.resolve()).await;
+        let result = scope_diagnostic_formatter(
+            format_current_diagnostic,
+            CURRENT.scope(context, self.resolve()),
+        )
+        .await;
         match result.transpose() {
             Ok(value) => Ok(value),
             Err(error) => match error
@@ -164,14 +173,12 @@ pub(crate) fn text(detail: &'static str) -> String {
     }
 }
 
-pub(crate) fn context(
-    category: fn(String) -> AdapterError,
-    message: String,
-    context: fmt::Arguments<'_>,
-) -> AdapterError {
-    // The original text stays alive during formatting, so both allocations
-    // retain their allowances. A refused addition leaves the original intact.
-    category(format_detail(format_args!("{context}: {message}")).unwrap_or(message))
+// formal: blocked — Return only text admitted by the active diagnostic context. | Tokio task-local and Rust formatting | Reuse the original reservation and return no text on refusal. | ingress_budget::diagnostic::context_tests::context_pressure_preserves_the_original_runtime_category_and_detail
+fn format_current_diagnostic(detail: fmt::Arguments<'_>) -> Option<String> {
+    CURRENT
+        .try_with(|context| format_admitted(context, detail).ok())
+        .ok()
+        .flatten()
 }
 
 fn format_detail(detail: fmt::Arguments<'_>) -> Result<String, AdmissionRefusal> {

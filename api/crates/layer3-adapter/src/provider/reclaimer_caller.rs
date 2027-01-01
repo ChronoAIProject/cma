@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use cma_sandbox_adapter::provider_reclaimer::{
-    finality::{self as provider_finality, PreDispatchObservation, ProviderFinalityError},
+    finality::{self as provider_finality, PreDispatchObservation},
     BatchSandboxReclaimer as Reclaimer,
 };
 use cma_sandbox_contract::provider_finality::{
@@ -185,18 +185,6 @@ fn legacy_incarnation(identity: &ProviderIncarnation) -> RuntimeProviderIncarnat
 // formal: blocked — Resolve the exact operation's dispatch marker. | Sandbox Adapter and Wire digest | Forward the original checked identifier and digest. | provider::reclaimer::finality::tests::pre_dispatch_list_rejects_existing_marker_or_incomplete_baseline
 pub(crate) fn dispatch_marker(operation: &str) -> crate::Result<String> {
     provider_finality::dispatch_marker(operation).map_err(Into::into)
-}
-
-impl From<ProviderFinalityError> for AdapterError {
-    // formal: blocked — Retain the exact typed provider finality failure. | Sandbox Adapter and provider failure conversion | Preserve the refusal category and pass Kubernetes errors through the original HTTP classifier. | provider::reclaimer::finality::tests::allocation_absence_refuses_incomplete_original_and_rebound_name_observations
-    fn from(error: ProviderFinalityError) -> Self {
-        match error {
-            ProviderFinalityError::Rejected(detail) => Self::Rejected(detail),
-            ProviderFinalityError::Unavailable(detail) => Self::Unavailable(detail),
-            ProviderFinalityError::Unsupported(detail) => Self::Unsupported(detail),
-            ProviderFinalityError::Provider(error) => error.into(),
-        }
-    }
 }
 
 #[cfg(test)]

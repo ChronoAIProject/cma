@@ -35,6 +35,7 @@ pub mod runtime;
 pub mod runtime_recovery;
 pub mod runtime_request_audit;
 pub mod runtime_retirement;
+mod runtime_startup;
 pub mod runtime_startup_policy;
 pub mod sandbox_metrics;
 pub mod workspace_removal;

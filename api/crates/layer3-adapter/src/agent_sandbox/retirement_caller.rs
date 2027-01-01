@@ -1,6 +1,6 @@
 //! Retirement keeps the original request and home authority across lost replies.
 use cma_sandbox_adapter::{
-    retirement::{self, RetirementError},
+    retirement::{self},
     retirement_policy::retirement_identity_field_matches,
 };
 
@@ -9,17 +9,6 @@ use crate::{
     provider::ProviderSandboxRequest, AdapterError, HomeVolumeAttachment, Result, RuntimeHandle,
 };
 use kube::api::DynamicObject;
-
-impl From<RetirementError> for AdapterError {
-    // formal: blocked — Forward the original typed provider retirement error. | Kubernetes provider observation and Layer 3 refusal type | Preserve provider telemetry and the original messages.
-    fn from(error: RetirementError) -> Self {
-        match error {
-            RetirementError::Provider(error) => api_error(error),
-            RetirementError::Rejected(message) => rejected(message),
-            RetirementError::Unavailable(message) => unavailable(message),
-        }
-    }
-}
 
 impl AgentSandboxClient {
     // formal: blocked — Call the existing typed retirement suspension check without Home evidence. | Original Layer 3 typed request and absence checker | Preserve the existing caller order.

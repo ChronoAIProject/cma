@@ -1,29 +1,17 @@
 //! Layer 3 typed authority and error ports for native Runtime assignment.
 use cma_sandbox_adapter::{
-    assignment::{self, AssignmentError},
+    assignment::{self},
     assignment_policy::{assignment_authority, assignment_label_matches},
 };
 use kube::ResourceExt;
 
-use super::{api_error, rejected, unavailable, AgentSandboxClient, PodBinding};
+use super::{rejected, AgentSandboxClient, PodBinding};
 use crate::{
     runtime_bootstrap::{RuntimeBootstrapReceipt, RuntimeBootstrapRequest},
-    AdapterError, Result, RuntimeHandle,
+    Result, RuntimeHandle,
 };
 
 pub(super) use assignment::ASSIGN_TIMEOUT;
-
-impl From<AssignmentError> for AdapterError {
-    // formal: blocked — Preserve source errors across the Adapter port. | Kubernetes observation and Runtime Wire error types | Keep the original provider telemetry and typed refusal.
-    fn from(error: AssignmentError) -> Self {
-        match error {
-            AssignmentError::Provider(error) => api_error(error),
-            AssignmentError::Rejected(detail) => Self::Rejected(detail),
-            AssignmentError::Unavailable(detail) => unavailable(detail),
-            AssignmentError::Wire(error) => error.into(),
-        }
-    }
-}
 
 impl AgentSandboxClient {
     /// The caller must validate and adopt the claim, immutable template and PVC first.
