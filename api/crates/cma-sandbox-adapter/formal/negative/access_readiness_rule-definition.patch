@@ -1,0 +1,10 @@
+--- a/src/hosted/adapter_access_spec.rs
++++ b/src/hosted/adapter_access_spec.rs
+@@ -8,6 +8,3 @@
+ pub open spec fn access_readiness_rule(enabled: bool, observed: &str, requested: &str, credentials: bool, restoring: bool, result: Readiness) -> bool {
+-    let live = observed@ == requested@ && credentials && !restoring;
+-    &&& (result is Ready) == (enabled && live)
+-    &&& (result is Stale) == (enabled && !live)
+-    &&& (result is Unsupported) == !enabled
++    true
+ }

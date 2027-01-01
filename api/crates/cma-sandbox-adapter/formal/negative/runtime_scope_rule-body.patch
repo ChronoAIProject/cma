@@ -1,0 +1,7 @@
+--- a/src/hosted/adapter_access.rs
++++ b/src/hosted/adapter_access.rs
+@@ -17,3 +17,3 @@
+ pub fn runtime_scope(stored: (&str, u64), request: (&str, u64)) -> bool {
+-    request.0 == stored.0 && request.1 == stored.1
++    false
+ }

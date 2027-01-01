@@ -1,0 +1,7 @@
+--- a/src/hosted/adapter_access.rs
++++ b/src/hosted/adapter_access.rs
+@@ -78,3 +78,3 @@
+ pub fn stopped_slot(requested: &str, returned: &str, live: u32) -> bool {
+-    requested == returned && live == 0
++    false
+ }

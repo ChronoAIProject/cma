@@ -1,0 +1,7 @@
+--- a/src/hosted/adapter_access_spec.rs
++++ b/src/hosted/adapter_access_spec.rs
+@@ -61,3 +61,3 @@
+ pub open spec fn retained_successor_rule(previous: &str, next: &str, old: u64, new: u64, credential: bool, directory: bool, volume: bool, result: bool) -> bool {
+-    result == (old < new && previous@ == next@ && volume && credential && directory)
++    true
+ }

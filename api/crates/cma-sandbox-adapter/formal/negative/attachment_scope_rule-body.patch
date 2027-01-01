@@ -1,0 +1,13 @@
+--- a/src/hosted/adapter_access.rs
++++ b/src/hosted/adapter_access.rs
+@@ -99,9 +99,3 @@
+ pub fn attachment_scope(session: &str, requested: Option<&str>, fence: u64) -> bool {
+-    if fence == 0 {
+-        return false;
+-    }
+-    match requested {
+-        Some(id) => session == id,
+-        None => true,
+-    }
++    false
+ }

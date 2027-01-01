@@ -1,0 +1,7 @@
+--- a/src/hosted/adapter_access_spec.rs
++++ b/src/hosted/adapter_access_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn stopped_slot_rule(requested:&str,returned:&str,live:u32,result:bool)->bool{
+-    result == (requested@ == returned@ && live == 0)
++    true
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/adapter_access.rs
++++ b/src/hosted/adapter_access.rs
+@@ -120,3 +120,3 @@
+ pub fn conversation_size(size: usize) -> bool {
+-    size != 0 && size <= 512
++    false
+ }

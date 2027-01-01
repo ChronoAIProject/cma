@@ -388,7 +388,11 @@ impl SandboxAdapter for HostedAdapter {
     ) -> Result<v4::RotateCredentialResponse> {
         cma_sandbox_adapter::credential_rotation::rotate_credential_exact(
             request,
-            async { self.verify_mutation_target(handle, request).await.map(|_| ()) },
+            async {
+                self.verify_mutation_target(handle, request)
+                    .await
+                    .map(|_| ())
+            },
             || self.inspect_mutation_receiver(handle, request),
             || self.backend.rotate_credential(handle, request),
             |detail| crate::AdapterError::Unsupported(detail.into()),
@@ -476,15 +480,15 @@ impl SandboxAdapter for HostedAdapter {
         archive: &crate::SkillArchive,
     ) -> Result<()> {
         archive.validate()?;
-        match self
+        let response = self
             .exchange(handle, RequestFrame::CacheSkillArchive(archive.clone()))
-            .await?
-        {
-            ResponseFrame::CacheSkillArchive { sha256 } if sha256 == archive.sha256 => Ok(()),
-            _ => Err(AdapterError::Rejected(
-                "skill cache receipt changed its digest".into(),
-            )),
-        }
+            .await?;
+        Ok(
+            cma_sandbox_adapter::hosted_sandbox_methods::archive_receipt(
+                &archive.sha256,
+                response,
+            )?,
+        )
     }
 
     async fn install_skill(

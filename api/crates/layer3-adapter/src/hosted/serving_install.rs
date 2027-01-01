@@ -1,13 +1,8 @@
-use super::exchange::require_mutation_receipt;
-use super::workspace::validate_published_workspace;
 use super::HostedAdapter;
 use crate::hosted::control_correlation::prepared_install_evidence_matches;
-use crate::hosted::reply::validate_command_receipts;
-use crate::wire::v4::{
-    BootstrapPreparedRuntimeRequest, BootstrapPreparedRuntimeResponse, BootstrapRuntimeRequest,
-    BootstrapRuntimeResponse,
-};
-use crate::RuntimeHandle;
+use crate::wire::v4::*;
+use crate::{Result, RuntimeHandle};
+use cma_sandbox_adapter::hosted_install;
 
 impl HostedAdapter {
     #[cfg(test)]
@@ -28,49 +23,39 @@ impl HostedAdapter {
         &self,
         handle: &RuntimeHandle,
         request: &BootstrapPreparedRuntimeRequest,
-    ) -> crate::Result<BootstrapPreparedRuntimeResponse> {
-        self.verify_mutation_target(handle, request).await?;
-        let response = self
-            .backend
-            .bootstrap_prepared_runtime(handle, request)
-            .await?;
-        require_mutation_receipt(
-            request.authority_fence,
-            &request.request.rt_op_id,
-            response.authority_fence,
-            &response.receipt.rt_op_id,
-        )?;
-        if !prepared_install_evidence_matches(&request.request.install, &response.receipt) {
-            return Err(crate::AdapterError::Rejected(
-                "runtime returned mismatched prepared installation evidence".into(),
-            ));
-        }
-        Ok(response)
+    ) -> Result<BootstrapPreparedRuntimeResponse> {
+        hosted_install::bootstrap_prepared(
+            request,
+            async {
+                self.verify_mutation_target(handle, request)
+                    .await
+                    .map(|_| ())
+            },
+            async || {
+                self.backend
+                    .bootstrap_prepared_runtime(handle, request)
+                    .await
+            },
+            prepared_install_evidence_matches,
+        )
+        .await
     }
-
     pub(super) async fn bootstrap_exact(
         &self,
         handle: &RuntimeHandle,
         request: &BootstrapRuntimeRequest,
-    ) -> crate::Result<BootstrapRuntimeResponse> {
-        let state = self.verify_mutation_target(handle, request).await?;
-        let response = self.backend.bootstrap_runtime(handle, request).await?;
-        require_mutation_receipt(
-            request.authority_fence,
-            &request.request.rt_op_id,
-            response.authority_fence,
-            &response.receipt.rt_op_id,
-        )?;
-        validate_published_workspace(
-            &state.home_directory,
-            &request.request.default_workspace,
-            &response.receipt.default_workspace,
-        )?;
-        validate_command_receipts(
-            &response.receipt.install_commands,
-            request.request.install.commands.len(),
-        )?;
-        Ok(response)
+    ) -> Result<BootstrapRuntimeResponse> {
+        hosted_install::bootstrap(
+            request,
+            async {
+                self.verify_mutation_target(handle, request)
+                    .await
+                    .map(|state| state.home_directory)
+            },
+            async || self.backend.bootstrap_runtime(handle, request).await,
+            crate::workspace_prepare_observation::invalid_receipt,
+        )
+        .await
     }
 }
 

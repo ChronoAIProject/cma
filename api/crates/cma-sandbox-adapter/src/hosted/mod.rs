@@ -165,3 +165,27 @@ pub mod context_goal_policy;
 pub mod retained_json_policy;
 pub mod managed_context_policy;
 pub mod context_goal;
+
+pub mod adapter;
+
+pub mod adapter_filesystem;
+
+pub mod adapter_access;
+
+pub mod adapter_workspace;
+
+pub mod adapter_install;
+
+pub mod adapter_agent;
+
+pub mod adapter_runtime;
+
+pub mod adapter_runtime_transition;
+
+pub mod adapter_finality;
+
+pub mod adapter_nonexecuting;
+
+pub mod adapter_sandbox;
+
+pub mod adapter_retained_policy;

@@ -1178,3 +1178,6 @@ mod context_goal_policy;
 mod retained_json_policy;
 #[path = "boundary/managed_context_policy.rs"]
 mod managed_context_policy;
+
+#[path = "boundary/hosted_access_tests.rs"]
+mod hosted_access_tests;

@@ -9,5 +9,5 @@ use crate::{
     RuntimeTransitionAction, RuntimeTransitionPermit,
 };
 
-#[path = "adapter_sandbox/implementation.rs"]
+#[path = "serving_sandbox/implementation.rs"]
 mod implementation;

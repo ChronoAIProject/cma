@@ -1,0 +1,7 @@
+--- a/src/hosted/adapter_access.rs
++++ b/src/hosted/adapter_access.rs
+@@ -164,3 +164,3 @@
+ pub fn finality_scope(same_receipt: bool, expected: &str, actual: &str) -> bool {
+-    same_receipt && actual == expected
++    false
+ }

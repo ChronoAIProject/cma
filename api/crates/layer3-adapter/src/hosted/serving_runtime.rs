@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use cma_sandbox_adapter::hosted_inventory::{self, invalid_handle};
 
 use super::runtime_identity::{exact_identity_predicate, identity_rejection};
 use super::{HostedAdapter, RuntimeState};
@@ -122,7 +122,9 @@ mod status {
     }
 
     // formal: no decision — Borrow the non-Home coordinates from the retained state.
-    pub(in crate::hosted::adapter) fn runtime_fields(state: &RuntimeState) -> AdoptedRuntimeFields<'_> {
+    pub(in crate::hosted::adapter) fn runtime_fields(
+        state: &RuntimeState,
+    ) -> AdoptedRuntimeFields<'_> {
         let RuntimeState {
             own_credential,
             home_directory,
@@ -208,7 +210,7 @@ mod status {
 
 pub(super) use status::runtime_fields;
 
-#[path = "adapter_runtime_transition.rs"]
+#[path = "serving_runtime_transition.rs"]
 mod transition;
 pub(super) use transition::validate_transition_permit;
 
@@ -596,65 +598,24 @@ fn validate_adoption_handle(handle: &RuntimeHandle) -> crate::Result<()> {
 }
 
 pub(super) fn supersedes(current: &RuntimeState, candidate: &RuntimeState) -> bool {
-    current.provision.sandbox_id == candidate.provision.sandbox_id
-        && current.provision.generation < candidate.provision.generation
-        && current.own_credential == candidate.own_credential
-        && current.home_directory == candidate.home_directory
-        && current.home_volume == candidate.home_volume
+    cma_sandbox_adapter::hosted_access::retained_successor(
+        &current.provision.sandbox_id,
+        &candidate.provision.sandbox_id,
+        current.provision.generation,
+        candidate.provision.generation,
+        current.own_credential == candidate.own_credential,
+        current.home_directory == candidate.home_directory,
+        current.home_volume == candidate.home_volume,
+    )
 }
 
 pub(super) fn validate_inventory(inventory: &[RuntimeObservation]) -> crate::Result<()> {
-    let mut handles = BTreeSet::new();
-    let mut generations = BTreeSet::new();
-    for observation in inventory {
-        if invalid_handle(&observation.handle)
-            || observation.sandbox_id.trim().is_empty()
-            || observation.sandbox_id.trim() != observation.sandbox_id
-            || observation.sandbox_id.len() > 256
-            || observation.sandbox_id.chars().any(char::is_control)
-            || observation.generation == 0
-            || !sha256_fingerprint(&observation.image_sha256)
-            || observation.spec_fingerprint.len() != 43
-            || !observation
-                .spec_fingerprint
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-            || observation.runtime_contract.trim().is_empty()
-            || observation.runtime_contract.trim() != observation.runtime_contract
-            || observation.runtime_contract.len() > 64
-            || observation.runtime_contract.chars().any(char::is_control)
-            || observation.lifecycle.state.trim().is_empty()
-            || observation.lifecycle.state.len() > 128
-            || observation.lifecycle.state.chars().any(char::is_control)
-            || observation.lifecycle.reason.as_ref().is_some_and(|reason| {
-                reason.chars().count() > 1_024
-                    || reason.chars().any(|character| {
-                        character.is_control() && !matches!(character, '\n' | '\t')
-                    })
-            })
-            || !handles.insert(observation.handle.clone())
-            || !generations.insert((observation.sandbox_id.clone(), observation.generation))
-        {
-            return Err(AdapterError::Rejected(
-                "hosted runtime inventory contains an invalid or ambiguous identity".into(),
-            ));
-        }
+    if !hosted_inventory::valid_inventory(inventory) {
+        return Err(AdapterError::Rejected(
+            "hosted runtime inventory contains an invalid or ambiguous identity".into(),
+        ));
     }
     Ok(())
-}
-
-fn invalid_handle(handle: &RuntimeHandle) -> bool {
-    handle.0.trim().is_empty()
-        || handle.0.trim() != handle.0
-        || handle.0.len() > 512
-        || handle.0.chars().any(char::is_control)
-}
-
-fn sha256_fingerprint(value: &str) -> bool {
-    value.len() == 43
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
 #[cfg(test)]
@@ -689,8 +650,9 @@ impl HostedAdapter {
     }
     pub(super) async fn teardown_exact(&self, handle: &RuntimeHandle) -> crate::Result<()> {
         self.known_state(handle).await?;
-        self.backend.teardown(handle).await?;
-        self.states.lock().await.remove(handle);
-        Ok(())
+        cma_sandbox_adapter::hosted_finality::retire(self.backend.teardown(handle), async {
+            self.states.lock().await.remove(handle);
+        })
+        .await
     }
 }

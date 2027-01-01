@@ -1,10 +1,7 @@
 use crate::hosted::{RetainedPredecessor, RetainedStartupPolicyRequest};
-use std::collections::BTreeMap;
 
 use super::*;
-use crate::wire::v4::{
-    AgentReopenOutcome, RestoreAndReopenBatchRequest, RestoreAndReopenBatchResponse,
-};
+use crate::wire::v4::{RestoreAndReopenBatchRequest, RestoreAndReopenBatchResponse};
 use crate::{RuntimeTransitionAction, RuntimeTransitionPermit};
 
 impl HostedAdapter {
@@ -14,48 +11,10 @@ impl HostedAdapter {
         request: &RestoreAndReopenBatchRequest,
     ) -> crate::Result<RestoreAndReopenBatchResponse> {
         self.verify_mutation_target(handle, request).await?;
-        let mut expected = BTreeMap::new();
-        for agent in &request.request.agents {
-            if expected
-                .insert(&agent.agent_id, &agent.conversation_id)
-                .is_some()
-            {
-                return Err(AdapterError::Rejected(
-                    "reopen batch repeats an agent slot".into(),
-                ));
-            }
-        }
-        let response = self
-            .backend
-            .restore_and_reopen_batch(handle, request)
-            .await?;
-        super::super::exchange::require_mutation_receipt(
-            request.authority_fence,
-            &request.request.rt_op_id,
-            response.authority_fence,
-            &response.receipt.rt_op_id,
-        )?;
-        for outcome in &response.receipt.agents {
-            let valid = match outcome {
-                AgentReopenOutcome::Reopened(agent) => expected
-                    .remove(&agent.agent_id)
-                    .is_some_and(|id| id == &agent.conversation_id),
-                AgentReopenOutcome::AgentFault(agent) => {
-                    expected.remove(&agent.agent_id).is_some() && !agent.code.is_empty()
-                }
-            };
-            if !valid {
-                return Err(AdapterError::Rejected(
-                    "reopen batch returned an invalid agent outcome".into(),
-                ));
-            }
-        }
-        if !expected.is_empty() {
-            return Err(AdapterError::Rejected(
-                "reopen batch omitted an agent outcome".into(),
-            ));
-        }
-        Ok(response)
+        cma_sandbox_adapter::hosted_transition::reopen(request, async || {
+            self.backend.restore_and_reopen_batch(handle, request).await
+        })
+        .await
     }
 
     pub(in crate::hosted) async fn resume_exact(
@@ -221,9 +180,12 @@ impl HostedAdapter {
     ) -> crate::Result<RuntimeHandle> {
         let mut allowed = request.spec.clone();
         if let Some(admission) = retained {
-            if successor.generation != admission.successor_generation
-                || successor.spec.runtime_image.as_deref() != Some(admission.target_image)
-            {
+            if !cma_sandbox_adapter::hosted_retained_admission::accepts(
+                admission.successor_generation,
+                admission.target_image,
+                successor.generation,
+                successor.spec.runtime_image.as_deref(),
+            ) {
                 return Err(AdapterError::Rejected(
                     "retained runtime successor differs from its admission".into(),
                 ));
@@ -248,7 +210,11 @@ impl HostedAdapter {
                 .runtime_image
                 .clone_from(&successor.spec.runtime_image);
         }
-        if successor.generation <= request.generation || successor.spec != allowed {
+        if !cma_sandbox_adapter::hosted_access::transition_successor(
+            request.generation,
+            successor.generation,
+            successor.spec == allowed,
+        ) {
             return Err(AdapterError::Rejected(
                 "runtime transition must advance generation and retain its admitted specification"
                     .into(),
@@ -353,12 +319,12 @@ pub(in crate::hosted::adapter) fn validate_transition_permit(
     permit: &RuntimeTransitionPermit,
     action: Option<RuntimeTransitionAction>,
 ) -> crate::Result<()> {
-    if permit.runtime != request.handle
-        || permit.generation != request.generation
-        || action.is_some_and(|expected| permit.action != expected)
-        || permit.controller_uid.is_empty()
-        || permit.resource_version.is_empty()
-        || !crate::hosted::reply::valid_sha256(&permit.operation_id)
+    if !cma_sandbox_adapter::hosted_transition::matches_permit(
+        &request.handle,
+        request.generation,
+        permit,
+        action,
+    ) || !crate::hosted::reply::valid_sha256(&permit.operation_id)
     {
         return Err(AdapterError::Rejected(
             "runtime transition permit differs from the admitted identity".into(),

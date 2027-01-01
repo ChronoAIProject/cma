@@ -1,0 +1,10 @@
+--- a/src/hosted/adapter_access.rs
++++ b/src/hosted/adapter_access.rs
+@@ -111,6 +111,3 @@
+ pub fn attachment_receipt(session: &str, observed: Option<&str>) -> bool {
+-    match observed {
+-        Some(id) => session == id,
+-        None => false,
+-    }
++    false
+ }

@@ -1,5 +1,6 @@
 //! Exact finality checks shared by the hosted adapter lifecycle dispatch.
 use super::*;
+use cma_sandbox_adapter::hosted_finality;
 
 impl HostedAdapter {
     pub(super) async fn finalize_runtime_exact(
@@ -7,18 +8,17 @@ impl HostedAdapter {
         original: &crate::RuntimeProvisionReceipt,
         operation_id: &str,
     ) -> crate::Result<crate::RuntimeFinalityReceipt> {
-        let receipt = self
-            .backend
-            .finalize_runtime(original, operation_id)
-            .await?;
-        receipt.validate()?;
-        if receipt.original() != original || receipt.delete_operation_id() != operation_id {
-            return Err(AdapterError::Rejected(
-                "provider returned another runtime finality receipt".into(),
-            ));
-        }
-        self.states.lock().await.remove(original.handle());
-        Ok(receipt)
+        hosted_finality::finalize(
+            operation_id,
+            self.backend.finalize_runtime(original, operation_id),
+            |receipt| receipt.validate(),
+            |receipt| receipt.original() == original,
+            |receipt| receipt.delete_operation_id(),
+            async {
+                self.states.lock().await.remove(original.handle());
+            },
+        )
+        .await
     }
 
     async fn retire_exact(
@@ -32,11 +32,14 @@ impl HostedAdapter {
             AdapterError::Rejected("retirement requires the original home".into())
         })?;
         home.validate_for(&request.spec.sandbox_id)?;
-        self.backend
-            .retire_verified(&request.handle, &rendered, home, receiver)
-            .await?;
-        self.states.lock().await.remove(&request.handle);
-        Ok(())
+        cma_sandbox_adapter::hosted_finality::retire(
+            self.backend
+                .retire_verified(&request.handle, &rendered, home, receiver),
+            async {
+                self.states.lock().await.remove(&request.handle);
+            },
+        )
+        .await
     }
 
     pub(super) async fn verify_retired_exact(
@@ -55,9 +58,13 @@ impl HostedAdapter {
         &self,
         handle: &RuntimeHandle,
     ) -> crate::Result<()> {
-        self.backend.teardown_retained(handle).await?;
-        self.states.lock().await.remove(handle);
-        Ok(())
+        cma_sandbox_adapter::hosted_finality::retire(
+            self.backend.teardown_retained(handle),
+            async {
+                self.states.lock().await.remove(handle);
+            },
+        )
+        .await
     }
 }
 
@@ -85,7 +92,10 @@ impl crate::RuntimeRetirement for HostedAdapter {
     ) -> crate::Result<bool> {
         let rendered = self.retained_request(request, request.generation)?;
         self.verify_adoption_home_route(request)?;
-        if receiver.runtime != request.handle {
+        if !cma_sandbox_adapter::hosted_access::retirement_target(
+            &request.handle.0,
+            &receiver.runtime.0,
+        ) {
             return Err(AdapterError::Rejected(
                 "retirement receiver belongs to another runtime".into(),
             ));

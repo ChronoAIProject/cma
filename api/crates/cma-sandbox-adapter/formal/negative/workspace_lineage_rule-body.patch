@@ -1,0 +1,7 @@
+--- a/src/hosted/adapter_access.rs
++++ b/src/hosted/adapter_access.rs
+@@ -66,3 +66,3 @@
+ pub fn workspace_lineage(expected: &str, returned: &str) -> bool {
+-    expected == returned
++    false
+ }

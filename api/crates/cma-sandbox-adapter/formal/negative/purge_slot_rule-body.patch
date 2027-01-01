@@ -1,0 +1,7 @@
+--- a/src/hosted/adapter_access.rs
++++ b/src/hosted/adapter_access.rs
+@@ -72,3 +72,3 @@
+ pub fn purge_slot(requested: &str, returned: &str) -> bool {
+-    requested == returned
++    false
+ }
