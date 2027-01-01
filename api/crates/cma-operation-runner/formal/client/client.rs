@@ -479,7 +479,10 @@ pub fn check_effect_first_replacement(lease: ActiveOpLease) {
 
 pub fn check_removal_decode(decode: impl FnOnce(u8) -> Result<u8, u8>) {
     let result = decode_removal_incumbent(Some(7), Some(false), decode);
-    assert(result == Ok::<Option<u8>, u8>(None)); // checks removal_decode_result with check_removal_decode in writer::removal_decode_checks_binding_before_running_the_decoder
+    proof {
+        removal_decode_has_one_answer(Some(7u8), Some(false), decode, result, Ok(None));
+    }
+    assert(result == Ok::<Option<u8>, u8>(None));
 }
 
 pub fn check_discovery_row(rows: &mut Vec<u8>, scope: &WorkScope<'_>,
@@ -733,28 +736,29 @@ proof fn removal_decode_has_one_answer<T, L, E, D: FnOnce(T) -> Result<L, E>>(
     first: Result<Option<L>, E>, second: Result<Option<L>, E>,
 )
     requires
-        raw is Some,
-        binding_matches != Some(false),
         removal_decoder_ready(raw, binding_matches, decode),
         removal_decode_result(raw, binding_matches, decode, first),
         removal_decode_result(raw, binding_matches, decode, second),
     ensures first == second,
 {
-    match (first, second) {
-        (Ok(Some(a)), Ok(Some(b))) => {
-            assert(Ok::<L, E>(a) == Ok::<L, E>(b));
+    if raw is Some && binding_matches != Some(false) {
+        match (first, second) {
+            (Ok(Some(a)), Ok(Some(b))) => {
+                assert(Ok::<L, E>(a) == Ok::<L, E>(b));
+            }
+            (Ok(Some(a)), Err(b)) => {
+                assert(Ok::<L, E>(a) == Err::<L, E>(b));
+            }
+            (Err(a), Ok(Some(b))) => {
+                assert(Err::<L, E>(a) == Ok::<L, E>(b));
+            }
+            (Err(a), Err(b)) => {
+                assert(Err::<L, E>(a) == Err::<L, E>(b));
+            }
+            _ => { assert(false); }
         }
-        (Ok(Some(a)), Err(b)) => {
-            assert(Ok::<L, E>(a) == Err::<L, E>(b));
-        }
-        (Err(a), Ok(Some(b))) => {
-            assert(Err::<L, E>(a) == Ok::<L, E>(b));
-        }
-        (Err(a), Err(b)) => {
-            assert(Err::<L, E>(a) == Err::<L, E>(b));
-        }
-        _ => { assert(false); }
     }
+    assert(first == second); // checks removal_decode_result with removal_decode_has_one_answer in writer::removal_decode_checks_binding_before_running_the_decoder
 }
 
 fn an_ambiguous_removal_decoder_is_refused_when_asked() {
