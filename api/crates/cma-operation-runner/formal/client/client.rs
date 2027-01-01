@@ -728,6 +728,42 @@ pub fn check_concrete_removal_decode() {
     assert(corrupt == Err(31u8));
 }
 
+proof fn removal_decode_has_one_answer<T, L, E, D: FnOnce(T) -> Result<L, E>>(
+    raw: Option<T>, binding_matches: Option<bool>, decode: D,
+    first: Result<Option<L>, E>, second: Result<Option<L>, E>,
+)
+    requires
+        raw is Some,
+        binding_matches != Some(false),
+        removal_decoder_ready(raw, binding_matches, decode),
+        removal_decode_result(raw, binding_matches, decode, first),
+        removal_decode_result(raw, binding_matches, decode, second),
+    ensures first == second,
+{
+    match (first, second) {
+        (Ok(Some(a)), Ok(Some(b))) => {
+            assert(Ok::<L, E>(a) == Ok::<L, E>(b));
+        }
+        (Ok(Some(a)), Err(b)) => {
+            assert(Ok::<L, E>(a) == Err::<L, E>(b));
+        }
+        (Err(a), Ok(Some(b))) => {
+            assert(Err::<L, E>(a) == Ok::<L, E>(b));
+        }
+        (Err(a), Err(b)) => {
+            assert(Err::<L, E>(a) == Err::<L, E>(b));
+        }
+        _ => { assert(false); }
+    }
+}
+
+fn an_ambiguous_removal_decoder_is_refused_when_asked() {
+    let vague = |_: u8| -> (answer: Result<u8, u8>) ensures true { Ok(0) };
+    assert(vague.ensures((7u8,), Ok(0u8)) && vague.ensures((7u8,), Err(0u8)));
+    assert(!removal_decoder_ready(Some(7u8), None, vague));
+    assert(removal_decoder_ready(Some(7u8), Some(false), vague));
+}
+
 }
 
 include!("workspace_client.rs");
