@@ -1,9 +1,7 @@
 --- a/src/hosted/memory_authority_policy_spec.rs
 +++ b/src/hosted/memory_authority_policy_spec.rs
-@@ -259,4 +259,4 @@
+@@ -259,3 +259,3 @@
  pub open spec fn workspace_removal_purged_rule(target: &str, observed: Option<&str>, valid: bool) -> bool {
 -    valid <==> (observed is Some && observed->0@ == target@)
--}
 +    valid ==> (observed is Some && observed->0@ == target@)
  }
-+}
