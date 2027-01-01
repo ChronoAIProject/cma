@@ -1,0 +1,5 @@
+--- a/src/provider_relay_decision_spec.rs
++++ b/src/provider_relay_decision_spec.rs
+@@ -39,1 +39,1 @@
+-    valid == (process_https_endpoint_rule(parts, true)
++    valid ==> (process_https_endpoint_rule(parts, true)
