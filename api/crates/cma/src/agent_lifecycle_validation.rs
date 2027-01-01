@@ -465,19 +465,38 @@ fn creation_refusal(refusal: LifecycleCreationRefusal) -> AgentLifecycleProvisio
     }
 }
 
+// formal: blocked — Project the exact profile error before rendering the original detail. | Layer 2 profile errors and Display | cma_sandbox_ops::lifecycle_profile_refusal_rules::lifecycle_profile_refusal | lifecycle_validation::profile_refusal_keeps_only_the_existing_details
 pub(super) fn profile_error(
     error: layer2_core::profiles::ProfileCreationError,
 ) -> AgentLifecycleProvisioningError {
+    use cma_sandbox_ops::lifecycle_profile_refusal_rules::{
+        lifecycle_profile_refusal, LifecycleProfileFailure, LifecycleProfileRefusal,
+        LifecycleProfileStoreFailure,
+    };
     use layer2_core::profiles::{store::ProfileStoreError, ProfileCreationError};
-    match error {
-        ProfileCreationError::Store(ProfileStoreError::Unavailable(_)) => {
-            AgentLifecycleProvisioningError::Unavailable
+    let failure = match &error {
+        ProfileCreationError::Forbidden => LifecycleProfileFailure::Forbidden,
+        ProfileCreationError::Conflict => LifecycleProfileFailure::Conflict(&error),
+        ProfileCreationError::Invalid(_) => LifecycleProfileFailure::Invalid(&error),
+        ProfileCreationError::Store(store) => {
+            let kind = match store {
+                ProfileStoreError::NotFound => LifecycleProfileStoreFailure::NotFound,
+                ProfileStoreError::Duplicate => LifecycleProfileStoreFailure::Duplicate,
+                ProfileStoreError::Conflict => LifecycleProfileStoreFailure::Conflict,
+                ProfileStoreError::ReferenceUnavailable => LifecycleProfileStoreFailure::ReferenceUnavailable,
+                ProfileStoreError::Protected => LifecycleProfileStoreFailure::Protected,
+                ProfileStoreError::Unavailable(_) => LifecycleProfileStoreFailure::Unavailable,
+                ProfileStoreError::Corrupt(_) => LifecycleProfileStoreFailure::Corrupt,
+                ProfileStoreError::Validation(_) => LifecycleProfileStoreFailure::Validation,
+            };
+            LifecycleProfileFailure::Store(kind, &error)
         }
-        ProfileCreationError::Forbidden => AgentLifecycleProvisioningError::Forbidden,
-        ProfileCreationError::Conflict => {
-            AgentLifecycleProvisioningError::Conflict(error.to_string())
-        }
-        _ => AgentLifecycleProvisioningError::Invalid(error.to_string()),
+    };
+    match lifecycle_profile_refusal(failure) {
+        LifecycleProfileRefusal::Forbidden => AgentLifecycleProvisioningError::Forbidden,
+        LifecycleProfileRefusal::Conflict(error) => AgentLifecycleProvisioningError::Conflict(error.to_string()),
+        LifecycleProfileRefusal::Invalid(error) => AgentLifecycleProvisioningError::Invalid(error.to_string()),
+        LifecycleProfileRefusal::Unavailable => AgentLifecycleProvisioningError::Unavailable,
     }
 }
 

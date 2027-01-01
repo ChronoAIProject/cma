@@ -1,0 +1,7 @@
+--- a/src/lifecycle_profile_refusal_rules.rs
++++ b/src/lifecycle_profile_refusal_rules.rs
+@@ -49,3 +49,3 @@
+         LifecycleProfileFailure::Store(_, error) | LifecycleProfileFailure::Invalid(error) => {
+-            LifecycleProfileRefusal::Invalid(error)
++            LifecycleProfileRefusal::Conflict(error)
+         }

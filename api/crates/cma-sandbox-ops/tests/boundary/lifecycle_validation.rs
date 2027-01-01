@@ -547,3 +547,42 @@ fn credential_refusal_retains_exact_services_and_setup_spelling() {
         Output::Unavailable
     );
 }
+
+#[test]
+fn profile_refusal_keeps_only_the_existing_details() {
+    use cma_sandbox_ops::lifecycle_profile_refusal_rules::{
+        lifecycle_profile_refusal, LifecycleProfileFailure as Input,
+        LifecycleProfileRefusal as Output, LifecycleProfileStoreFailure::*,
+    };
+
+    assert_eq!(
+        lifecycle_profile_refusal(Input::<&str>::Forbidden),
+        Output::Forbidden
+    );
+    assert_eq!(
+        lifecycle_profile_refusal(Input::Conflict("conflict")),
+        Output::Conflict("conflict")
+    );
+    assert_eq!(
+        lifecycle_profile_refusal(Input::Invalid("input")),
+        Output::Invalid("input")
+    );
+    assert_eq!(
+        lifecycle_profile_refusal(Input::Store(Unavailable, "hidden")),
+        Output::Unavailable
+    );
+    for store in [
+        NotFound,
+        Duplicate,
+        Conflict,
+        ReferenceUnavailable,
+        Protected,
+        Corrupt,
+        Validation,
+    ] {
+        assert_eq!(
+            lifecycle_profile_refusal(Input::Store(store, "original")),
+            Output::Invalid("original")
+        );
+    }
+}

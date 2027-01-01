@@ -1,0 +1,7 @@
+--- a/src/lifecycle_profile_refusal_rules_spec.rs
++++ b/src/lifecycle_profile_refusal_rules_spec.rs
+@@ -11,3 +11,3 @@
+             LifecycleProfileFailure::Invalid(input) => actual == input,
+-            LifecycleProfileFailure::Store(kind, input) => !(kind is Unavailable) && actual == input,
++            LifecycleProfileFailure::Store(kind, _) => !(kind is Unavailable),
+             _ => false,

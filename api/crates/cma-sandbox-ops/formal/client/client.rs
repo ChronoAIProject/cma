@@ -1771,3 +1771,5 @@ mod lifecycle_creation_refusal_client;
 mod lifecycle_request_text_client;
 
 mod lifecycle_connection_refusal_client;
+
+mod lifecycle_profile_refusal_client;

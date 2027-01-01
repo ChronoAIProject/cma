@@ -171,6 +171,7 @@ pub mod lifecycle_takeover;
 pub mod lifecycle_connection_refusal_rules;
 pub mod lifecycle_creation_refusal_rules;
 pub mod lifecycle_profile_defaults_rules;
+pub mod lifecycle_profile_refusal_rules;
 pub mod lifecycle_repository_location_rules;
 pub mod lifecycle_repository_source_rules;
 pub mod lifecycle_request_text_rules;
