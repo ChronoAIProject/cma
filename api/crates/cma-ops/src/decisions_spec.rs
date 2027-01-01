@@ -141,6 +141,41 @@ pub open spec fn scan_checkpoint_rule<T, E>(
     }
 }
 
+pub open spec fn scan_progress_invariant(progress: ScanProgress) -> bool {
+    hash_set_inv(&progress.tokens) && hash_set_inv(&progress.identities)
+}
+
+pub open spec fn scan_progress_initial_rule(progress: ScanProgress) -> bool {
+    &&& scan_progress_invariant(progress)
+    &&& progress.cursor.is_none()
+    &&& progress.pages == 0
+    &&& progress.tokens.deep_view() == Set::<Seq<char>>::empty()
+    &&& progress.identities.deep_view() == Set::<Seq<char>>::empty()
+}
+
+pub open spec fn scan_progress_checkpoint_rule(
+    before: ScanProgress,
+    checkpoint: ScanCheckpoint,
+    accepted: Set<Seq<char>>,
+    after: ScanProgress,
+    count: usize,
+) -> bool {
+    match checkpoint {
+        ScanCheckpoint::Advance { count: admitted, cursor, pages } => {
+            &&& scan_progress_invariant(after)
+            &&& count == admitted
+            &&& after.cursor.is_some()
+            &&& after.cursor->Some_0@ == cursor@
+            &&& after.pages == pages
+            &&& after.tokens.deep_view() =~= before.tokens.deep_view().insert(cursor@)
+            &&& after.identities.deep_view() =~= before.identities.deep_view().union(accepted)
+        }
+        ScanCheckpoint::Reset { count: admitted } => {
+            count == admitted && scan_progress_initial_rule(after)
+        }
+    }
+}
+
 pub open spec fn scan_page_rule(pages: usize, next: Option<usize>) -> bool {
     match next {
         Some(next) => pages < 4096 && next as int == pages + 1,

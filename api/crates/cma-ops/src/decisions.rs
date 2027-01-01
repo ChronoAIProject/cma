@@ -680,6 +680,54 @@ pub fn scan_checkpoint<T, E>(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ScanProgress {
+    pub cursor: Option<String>,
+    pub tokens: HashSet<String>,
+    pub identities: HashSet<String>,
+    pub pages: usize,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(progress => ensures scan_progress_initial_rule(progress)))]
+pub fn scan_start_progress() -> ScanProgress {
+    ScanProgress {
+        cursor: None,
+        tokens: scan_empty_history(),
+        identities: scan_empty_history(),
+        pages: 0,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(count =>
+    requires scan_progress_invariant(*old(progress)), hash_map_inv(&accepted),
+    ensures scan_progress_checkpoint_rule(
+        *old(progress), checkpoint, accepted.deep_view().dom(), *final(progress), count,
+    ),
+))]
+pub fn apply_scan_checkpoint(
+    progress: &mut ScanProgress,
+    checkpoint: ScanCheckpoint,
+    accepted: HashMap<String, ()>,
+) -> usize {
+    match checkpoint {
+        ScanCheckpoint::Advance {
+            count,
+            cursor,
+            pages,
+        } => {
+            scan_record_history(&mut progress.tokens, cursor.clone());
+            scan_merge_history(&mut progress.identities, accepted);
+            progress.pages = pages;
+            progress.cursor = Some(cursor);
+            count
+        }
+        ScanCheckpoint::Reset { count } => {
+            *progress = scan_start_progress();
+            count
+        }
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures ledger_destination_rule(private_directory, canonical_parent, absolute, has_name, mode, allowed)))]
 pub fn ledger_destination_allowed(
     private_directory: bool,

@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -696,3 +696,3 @@
+         identities: scan_empty_history(),
+-        pages: 0,
++        pages: 1,
+     }
