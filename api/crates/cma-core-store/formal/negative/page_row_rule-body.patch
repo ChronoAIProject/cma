@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker_store/rules.rs
++++ b/src/agent_command_worker_store/rules.rs
+@@ -39,3 +39,3 @@
+     match previous {
+-        None => true,
++        None => false,
+         Some(previous) => bytes_precede(previous.as_bytes(), id.as_bytes()),

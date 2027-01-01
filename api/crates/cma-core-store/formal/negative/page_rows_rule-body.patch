@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker_store/rules.rs
++++ b/src/agent_command_worker_store/rules.rs
+@@ -26,3 +26,3 @@
+     } else if limit > 0 && rows - limit == 1 {
+-        PageRows::EndsAt(limit - 1)
++        PageRows::EndsAt(limit)
+     } else {

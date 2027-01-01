@@ -1,6 +1,7 @@
 mod agent_access_query_client;
 mod agent_access_requests_client;
 mod agent_access_validation_client;
+mod command_work_page_client;
 mod workspace_worker_store_client;
 
 use cma_core_store::rules::*;

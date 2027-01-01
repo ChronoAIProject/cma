@@ -16,6 +16,9 @@ use layer2_core::{
 };
 
 mod memory;
+pub mod rules;
+
+use rules::{page_rows, row_is_next, PageRows};
 
 #[async_trait]
 pub trait AgentCommandWorkerStore: AgentCommandStore {
@@ -28,6 +31,7 @@ pub trait AgentCommandWorkerStore: AgentCommandStore {
 
     /// The store may return lease observations with this page. None keeps
     /// the separate owner read for adapters without a joined query.
+    // formal: no decision — Return the page without lease observations. | The worker then reads the owners itself.
     async fn command_work_page_with_owners(
         &self,
         page: &PageRequest,
@@ -65,12 +69,14 @@ pub trait AgentCommandWorkerStore: AgentCommandStore {
     /// An owner may recover a pending Stop after its exact turn ended. The
     /// snapshot is a hint only. The store must prove the terminal, command
     /// binding and expired writer in the same transaction as the retirement.
+    // formal: no decision — Report that this store recovers no Stop. | A store without this step leaves the Stop to its expiry.
     async fn recover_ended_interrupt(&self, _agent: &Agent) -> Result<bool, CommandLedgerError> {
         Ok(false)
     }
 
     /// A read-only hint for stores that claim an Interrupt in the dispatch
     /// transaction. The transaction must reselect the command and entire lane.
+    // formal: no decision — Report that this store claims no Stop in its dispatch. | The worker then claims it first.
     async fn interrupt_lane(
         &self,
         _agent: &AgentId,
@@ -117,30 +123,27 @@ pub trait AgentCommandWorkerStore: AgentCommandStore {
     ) -> Result<AdmittedAgentCommand, CommandLedgerError>;
 }
 
+// formal: core — Make one page of open commands from the rows that a store read, in the order of their IDs. | In-memory rows | Refuse an invalid limit first, then too many rows, then the first row that is unreadable, has ended or is out of order. The cursor of a page that goes on is its last row. Also decided by agent_command_worker_store::rules::row_is_next. | agent_command_worker_store::rules::page_rows
 pub fn finish_command_work_page(
     mut items: Vec<AdmittedAgentCommand>,
     page: &PageRequest,
 ) -> Result<Page<AdmittedAgentCommand>, CommandLedgerError> {
     PageRequest::new(page.limit, page.cursor.clone()).map_err(|_| CommandLedgerError::Invalid)?;
-    if items.len() > usize::from(page.limit) + 1 {
-        return Err(CommandLedgerError::Corrupt);
-    }
+    let last = match page_rows(page.limit, items.len()) {
+        PageRows::Complete => None,
+        PageRows::EndsAt(last) => Some(last),
+        PageRows::TooMany => return Err(CommandLedgerError::Corrupt),
+    };
     let mut previous = page.cursor.as_deref();
     for item in &items {
         item.validate()?;
         let id = item.receipt.envelope.command_id.as_str();
-        if item.status.is_terminal() || previous.is_some_and(|previous| previous >= id) {
+        if !row_is_next(item.status.is_terminal(), previous, id) {
             return Err(CommandLedgerError::Corrupt);
         }
         previous = Some(id);
     }
-    let next = (items.len() > usize::from(page.limit)).then(|| {
-        items[usize::from(page.limit) - 1]
-            .receipt
-            .envelope
-            .command_id
-            .to_string()
-    });
+    let next = last.map(|last| items[last].receipt.envelope.command_id.to_string());
     items.truncate(usize::from(page.limit));
     Ok(Page { items, next })
 }

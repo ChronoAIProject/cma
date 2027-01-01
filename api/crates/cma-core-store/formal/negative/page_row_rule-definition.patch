@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker_store/rules_spec.rs
++++ b/src/agent_command_worker_store/rules_spec.rs
+@@ -16,3 +16,3 @@
+         next <==> !ended
+-            && (previous is None || id_precedes(previous->Some_0, id))
++            && (previous is None || !id_precedes(id, previous->Some_0))
+     }

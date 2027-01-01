@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker_store/rules_spec.rs
++++ b/src/agent_command_worker_store/rules_spec.rs
+@@ -4,3 +4,3 @@
+             PageRows::Complete => rows as int <= limit as int,
+-            PageRows::EndsAt(last) => rows as int == limit as int + 1 && last as int == limit as int - 1,
++            PageRows::EndsAt(last) => rows as int == limit as int + 1 && last as int <= limit as int,
+             PageRows::TooMany => rows as int > limit as int + 1 || (limit == 0 && rows == 1),

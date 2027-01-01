@@ -59,3 +59,31 @@ crates = ["cma", "cma-gateway"]
 check = "other_callers"
 text = "Use the owning service store for unrelated collections and the MongoDB kit for driver primitives."
 instead = ["cma-kit-mongo", "cmaeg-storage"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Own the store contract of the command worker and decide the rows of its discovery page."
+items = [
+    "agent_command_worker_store",
+    "agent_command_worker_store::AgentCommandWorkerStore",
+    "agent_command_worker_store::AgentCommandWorkerStore::claim_next_command",
+    "agent_command_worker_store::AgentCommandWorkerStore::claim_observed_command",
+    "agent_command_worker_store::AgentCommandWorkerStore::command_reconcile_heads",
+    "agent_command_worker_store::AgentCommandWorkerStore::command_work_page",
+    "agent_command_worker_store::AgentCommandWorkerStore::command_work_page_with_owners",
+    "agent_command_worker_store::AgentCommandWorkerStore::interrupt_lane",
+    "agent_command_worker_store::AgentCommandWorkerStore::reconcile_command",
+    "agent_command_worker_store::AgentCommandWorkerStore::recover_ended_interrupt",
+    "agent_command_worker_store::AgentCommandWorkerStore::reject_command",
+    "agent_command_worker_store::AgentCommandWorkerStore::reject_unclaimed_command",
+    "agent_command_worker_store::AgentCommandWorkerStore::release_command_claim",
+    "agent_command_worker_store::AgentCommandWorkerStore::renew_command_claim",
+    "agent_command_worker_store::finish_command_work_page",
+    "agent_command_worker_store::rules",
+    "agent_command_worker_store::rules::PageRows",
+    "agent_command_worker_store::rules::PageRows::Complete",
+    "agent_command_worker_store::rules::PageRows::EndsAt",
+    "agent_command_worker_store::rules::PageRows::TooMany",
+    "agent_command_worker_store::rules::page_rows",
+    "agent_command_worker_store::rules::row_is_next",
+]
