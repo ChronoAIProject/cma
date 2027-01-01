@@ -1,0 +1,7 @@
+--- a/src/outbox_quota_release_rules.rs
++++ b/src/outbox_quota_release_rules.rs
+@@ -93,3 +93,3 @@
+ pub fn quota_historical_lineage(stored: u64, predecessor: u64) -> bool {
+-    stored == predecessor
++    stored >= predecessor
+ }

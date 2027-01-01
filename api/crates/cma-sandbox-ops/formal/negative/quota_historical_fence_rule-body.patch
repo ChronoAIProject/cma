@@ -1,0 +1,7 @@
+--- a/src/outbox_quota_release_rules.rs
++++ b/src/outbox_quota_release_rules.rs
+@@ -83,3 +83,3 @@
+ pub fn quota_historical_fence(next: i64) -> Option<u64> {
+-    if next > 1 {
++    if next >= 1 {
+         Some((next - 1) as u64)

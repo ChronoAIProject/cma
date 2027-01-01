@@ -1,0 +1,7 @@
+--- a/src/outbox_quota_release_rules.rs
++++ b/src/outbox_quota_release_rules.rs
+@@ -21,3 +21,3 @@
+     match observed {
+-        Ok(Some(true)) => SlotReleaseFlag::Released,
++        Ok(Some(true)) => SlotReleaseFlag::Unreleased,
+         Ok(None | Some(false)) => SlotReleaseFlag::Unreleased,

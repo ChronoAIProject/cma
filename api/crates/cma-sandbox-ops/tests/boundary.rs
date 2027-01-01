@@ -2318,3 +2318,6 @@ mod outbox_pending_authorization;
 mod outbox_prepared_home;
 #[path = "boundary/outbox_reauthorization_admission.rs"]
 mod outbox_reauthorization_admission;
+
+#[path = "boundary/outbox_quota_release.rs"]
+mod outbox_quota_release;

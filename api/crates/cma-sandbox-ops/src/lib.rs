@@ -89,3 +89,5 @@ pub mod outbox_pending_authorization_rules;
 pub mod outbox_prepared_home;
 pub mod outbox_prepared_home_rules;
 pub mod outbox_reauthorization_admission;
+pub mod outbox_quota_release;
+pub mod outbox_quota_release_rules;
