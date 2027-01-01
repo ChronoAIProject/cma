@@ -231,7 +231,7 @@ pub async fn commit_transaction_with_refusal(
     }
 }
 
-// formal: blocked — Accept only an unqualified success reply on the same session. | MongoDB driver | Decided by cma_kit_mongo::transactions::rules::abort_acknowledged. | transaction_publication::an_unanswered_abort_is_not_confirmed
+// formal: blocked — Accept only an unqualified success reply on the same session. | MongoDB driver | Decided by cma_kit_mongo::transactions::rules::abort_acknowledged. The second abort at publication.rs:247 cannot reach a later transaction because both calls borrow the same session and keep its transaction number. | transaction_publication::an_unanswered_abort_is_not_confirmed
 pub async fn abort_with_acknowledgment(session: &mut ClientSession) -> Result<(), Error> {
     // The driver's convenience abort suppresses command failures. Observe the
     // reply on the same session and pinned route, then close local driver state.
