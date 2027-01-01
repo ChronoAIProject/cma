@@ -1,7 +1,7 @@
 --- a/src/agent_sandbox/pool/discovery_policy_spec.rs
 +++ b/src/agent_sandbox/pool/discovery_policy_spec.rs
-@@ -11,3 +11,3 @@
-         BoundDefinitionRoute::Pair(t, p) => template == Some(t) && pool == Some(p),
--        BoundDefinitionRoute::TemplateOnly(t) => template == Some(t) && pool is None && !require_pool,
-+        BoundDefinitionRoute::TemplateOnly(t) => template == Some(t) && pool is None && require_pool,
-         BoundDefinitionRoute::Absent { pool: missing_pool, template: missing_template } =>
+@@ -14,3 +14,3 @@
+             (template is None || (pool is None && require_pool))
+-                && missing_pool == pool.is_none() && missing_template == template.is_none(),
++                && missing_pool != pool.is_none() && missing_template == template.is_none(),
+     }
