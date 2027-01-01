@@ -1,4 +1,6 @@
 //! Check the original managed context ownership and exact runtime receipts.
+use cma_runtime_wire::wire::WireOperation;
+use super::exchange_policy::exchange_reply_matches;
 use cma_sandbox_contract::ingress_budget::{
     admitted_error::AdmittedError, AdmissionRefusal,
 };
@@ -245,4 +247,51 @@ pub fn managed_goal_decode_error<E>(strict: bool, error: AdmittedError<E>) -> Ad
     } else {
         error
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum InstructionReplyObservation {
+    Failure(WireOperation),
+    Frame(Option<WireOperation>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstructionReplyRoute {
+    Failure,
+    Unexpected,
+    Continue,
+}
+
+/// Rule — Only a matching failure tag authorizes rendering its original failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures instruction_reply_route_rule(expected, observed, result)))]
+pub fn instruction_reply_route(
+    expected: WireOperation,
+    observed: InstructionReplyObservation,
+) -> InstructionReplyRoute {
+    match observed {
+        InstructionReplyObservation::Failure(operation) => {
+            if exchange_reply_matches(expected, Some(operation)) {
+                InstructionReplyRoute::Failure
+            } else {
+                InstructionReplyRoute::Unexpected
+            }
+        }
+        InstructionReplyObservation::Frame(operation) => {
+            if exchange_reply_matches(expected, operation) {
+                InstructionReplyRoute::Continue
+            } else {
+                InstructionReplyRoute::Unexpected
+            }
+        }
+    }
+}
+
+/// Rule — Reserve three decoded bytes for each complete or partial quartet.
+/// Source: base64 0.22.1, decode.rs::decoded_len_estimate.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures instruction_decode_capacity_rule(encoded, result)))]
+pub fn instruction_decode_capacity(encoded: usize) -> usize {
+    let groups = encoded / 4 + if encoded % 4 == 0 { 0 } else { 1 };
+    groups * 3
 }

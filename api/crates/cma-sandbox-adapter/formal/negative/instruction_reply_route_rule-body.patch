@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy.rs
++++ b/src/hosted/managed_context_policy.rs
+@@ -275,3 +275,3 @@
+             if exchange_reply_matches(expected, Some(operation)) {
+-                InstructionReplyRoute::Failure
++                InstructionReplyRoute::Continue
+             } else {

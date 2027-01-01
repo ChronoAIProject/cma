@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy_spec.rs
++++ b/src/hosted/managed_context_policy_spec.rs
+@@ -137,3 +137,3 @@
+         InstructionReplyObservation::Failure(operation) =>
+-            if operation == expected { result is Failure } else { result is Unexpected },
++            if operation == expected { true } else { result is Unexpected },
+         InstructionReplyObservation::Frame(operation) =>

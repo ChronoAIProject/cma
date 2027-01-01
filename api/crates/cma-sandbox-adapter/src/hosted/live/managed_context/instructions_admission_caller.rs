@@ -4,6 +4,10 @@ use crate::ingress_budget::{
     IngressOwnershipPolicy, IngressWorkScope, OwnedWork,
 };
 use crate::managed_context_admitted_transport::complete_owned;
+use crate::hosted_managed_context_policy::{
+    instruction_decode_capacity, instruction_reply_route, InstructionReplyObservation,
+    InstructionReplyRoute,
+};
 
 pub(super) use crate::managed_context_instructions::MAX_INSTRUCTIONS;
 use crate::managed_context_instructions::{
@@ -11,6 +15,7 @@ use crate::managed_context_instructions::{
 };
 
 impl HostedContextRefresh {
+    // formal: blocked — Confirm the original retained file after current runtime and bounded path checks. | Owned provider read and base64/digest verification | Require the exact requested status and file before comparing the decoded original content. | hosted::live::managed_context::instructions_admission::tests::instruction_confirmation_preserves_validation_and_owned_failures
     pub(in crate::hosted::live) fn confirm_instructions_admitted<'a>(
         &'a self,
         expected: &'a str,
@@ -76,6 +81,7 @@ impl HostedContextRefresh {
         )
     }
 
+    // formal: blocked — Keep the actual runtime status and its original owner after checking identity and readiness. | Counted provider read and Wire fields | Preserve the original status validation and checked readiness before moving it with the source owner. | hosted::live::managed_context::instructions_admission::tests::instruction_confirmation_preserves_validation_and_owned_failures
     pub(super) async fn instruction_status_owned(
         &self,
         scope: &IngressWorkScope,
@@ -110,6 +116,7 @@ impl HostedContextRefresh {
         }))
     }
 
+    // formal: blocked — Correlate the actual success or failure tag before returning or formatting it. | Counted provider operation and native diagnostics | Apply instruction_reply_route to the actual response tag before admitting original failure formatting or retaining the reply. | hosted::live::managed_context::instructions_admission::tests::instruction_confirmation_preserves_validation_and_owned_failures
     pub(super) async fn instruction_exchange_owned(
         &self,
         request: OwnedWork<RequestFrame>,
@@ -138,8 +145,15 @@ impl HostedContextRefresh {
             },
         )
         .await?;
-        if let ResponseFrame::Failure(failure) = &*response {
-            if failure.operation == expected {
+        let observation = match &*response {
+            ResponseFrame::Failure(failure) => InstructionReplyObservation::Failure(failure.operation),
+            frame => InstructionReplyObservation::Frame(crate::hosted_exchange::received_operation(frame)),
+        };
+        match instruction_reply_route(expected, observation) {
+            InstructionReplyRoute::Failure => {
+                let ResponseFrame::Failure(failure) = &*response else {
+                    unreachable!("qualified instruction failure")
+                };
                 // failure_error formats code + separator + detail. String's
                 // geometric growth overlaps old and new allocations, bounded
                 // by three times the final length plus its
@@ -170,17 +184,16 @@ impl HostedContextRefresh {
                     .resolve_admitted_result(policy, IngressClass::Data)
                     .await;
             }
-        }
-        if super::super::reply::response_operation(&response) != expected {
-            return response
+            InstructionReplyRoute::Unexpected => response
                 .map(|_| async { Err(AdapterError::unexpected_reply("managed context")) })
                 .resolve_admitted_result(policy, IngressClass::Data)
-                .await;
+                .await,
+            InstructionReplyRoute::Continue => Ok(response),
         }
-        Ok(response)
     }
 }
 
+// formal: blocked — Verify the original read bytes under the checked decode allowance. | Base64, SHA-256 and counted memory | Admit the checked decode capacity before decoding and compare against the exact retained content. | hosted::live::managed_context::instructions_admission::tests::instruction_decode_admits_peak_overlap_and_refuses_before_decoding
 async fn verify_instructions(
     file: &crate::AgentFileReadReceipt,
     expected: &str,
@@ -195,7 +208,7 @@ async fn verify_instructions(
             AllocationPlan::checked(
                 "instruction file verification",
                 &[
-                    file.content_base64.len().div_ceil(4) * 3,
+                    instruction_decode_capacity(file.content_base64.len()),
                     3 * 64,
                     "runtime returned invalid file encoding"
                         .len()
@@ -217,6 +230,7 @@ async fn verify_instructions(
         .await
 }
 
+// formal: no decision — Construct the original fixed instruction identity refusal.
 fn instruction_mismatch() -> AdapterError {
     AdapterError::OperationIdentityConflict(text(
         "retained instructions do not match the pending settings operation",

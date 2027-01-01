@@ -10,6 +10,7 @@ use crate::managed_context_guidance::{
 };
 
 impl HostedContextRefresh {
+    // formal: blocked — Prepare the original retained instruction rewrite only after validating the live readiness receipt and current file. | Counted owner and provider compare-and-set | Check guidance bytes, exact receipt, original path and file bounds before preparing and retaining the write. | hosted::live::managed_context::guidance_admission::tests::admitted_guidance_refuses_invalid_receipts_history_and_unsupported_sources
     pub(in crate::hosted::live) fn append_guidance_admitted<'a>(
         &'a self,
         session: &'a str,
@@ -111,6 +112,7 @@ impl HostedContextRefresh {
         )
     }
 
+    // formal: blocked — Decode and prepare the same bounded retained guidance under its transformation allowance. | Native base64/UTF-8 and owned allocation | Apply the checked decode capacity before the original prefix and compare-and-set request preparation. | hosted::live::managed_context::guidance_admission::allocation_tests::guidance_transformation_admits_maximum_overlap_and_refuses_before_decoding
     async fn prepare_guidance(
         &self,
         status: &RuntimeStatus,
@@ -128,7 +130,7 @@ impl HostedContextRefresh {
                 AllocationPlan::checked(
                     "managed guidance transformation",
                     &[
-                        file.content_base64.len().div_ceil(4) * 3,
+                        crate::hosted_managed_context_policy::instruction_decode_capacity(file.content_base64.len()),
                         MAX_INSTRUCTIONS,
                         MAX_INSTRUCTIONS.div_ceil(3) * 4,
                         3 * 64, // content() digest formatting growth.
@@ -166,6 +168,7 @@ impl HostedContextRefresh {
         Ok(prepared)
     }
 
+    // formal: blocked — Write only the original retained prepared request and qualify its exact acknowledgement. | Provider write and counted source owner | Preserve the existing no-write replay and checked confirmation before releasing the request. | hosted::live::managed_context::guidance_admission::tests::admitted_guidance_preserves_cas_lost_ack_and_validation_failures
     async fn write_guidance(
         &self,
         prepared: OwnedWork<Option<PreparedGuidance>>,
@@ -199,6 +202,7 @@ impl HostedContextRefresh {
     }
 }
 
+// formal: blocked — Retain the same prepared write under the original Data policy before releasing transformation custody. | Counted allocation and native request storage | Charge actual capacities and retain the original value or refuse before write. | hosted::live::managed_context::guidance_admission::allocation_tests::guidance_retention_refusal_frees_replacement_before_any_write
 fn retain_guidance(
     prepared: OwnedWork<Option<PreparedGuidance>>,
     policy: &IngressOwnershipPolicy,

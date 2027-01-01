@@ -129,4 +129,20 @@ pub open spec fn managed_goal_decode_error_rule<E>(
     }
 }
 
+
+pub open spec fn instruction_reply_route_rule(
+    expected: WireOperation, observed: InstructionReplyObservation, result: InstructionReplyRoute,
+) -> bool {
+    match observed {
+        InstructionReplyObservation::Failure(operation) =>
+            if operation == expected { result is Failure } else { result is Unexpected },
+        InstructionReplyObservation::Frame(operation) =>
+            if operation == Some(expected) { result is Continue } else { result is Unexpected },
+    }
+}
+
+pub open spec fn instruction_decode_capacity_rule(encoded: usize, result: usize) -> bool {
+    result as int == ((encoded as int + 3) / 4) * 3
+}
+
 }

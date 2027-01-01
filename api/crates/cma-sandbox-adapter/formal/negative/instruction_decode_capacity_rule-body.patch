@@ -1,0 +1,8 @@
+--- a/src/hosted/managed_context_policy.rs
++++ b/src/hosted/managed_context_policy.rs
+@@ -295,3 +295,3 @@
+     let groups = encoded / 4 + if encoded % 4 == 0 { 0 } else { 1 };
+-    groups * 3
+-}
++    groups * 2
++}

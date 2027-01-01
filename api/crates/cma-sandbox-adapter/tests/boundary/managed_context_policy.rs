@@ -161,3 +161,26 @@ fn only_strict_malformed_source_is_remapped() {
         AdmittedError::Adapter(17)
     ));
 }
+
+#[test]
+fn instruction_reply_accepts_only_the_requested_operation() {
+    use cma_runtime_wire::wire::WireOperation;
+    let read = WireOperation::ReadAgentFile;
+    let write = WireOperation::WriteAgentFile;
+    for (observed, expected) in [
+        (InstructionReplyObservation::Failure(read), InstructionReplyRoute::Failure),
+        (InstructionReplyObservation::Failure(write), InstructionReplyRoute::Unexpected),
+        (InstructionReplyObservation::Frame(Some(read)), InstructionReplyRoute::Continue),
+        (InstructionReplyObservation::Frame(Some(write)), InstructionReplyRoute::Unexpected),
+        (InstructionReplyObservation::Frame(None), InstructionReplyRoute::Unexpected),
+    ] {
+        assert_eq!(instruction_reply_route(read, observed), expected);
+    }
+}
+
+#[test]
+fn instruction_decode_capacity_counts_complete_and_partial_quartets() {
+    for bytes in [0, 1, 2, 3, 4, 5, 32_768, 43_692, usize::MAX] {
+        assert_eq!(instruction_decode_capacity(bytes), bytes.div_ceil(4) * 3);
+    }
+}

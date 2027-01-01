@@ -1,3 +1,4 @@
+use cma_runtime_wire::wire::WireOperation;
 use cma_sandbox_contract::ingress_budget::{admitted_error::AdmittedError, AdmissionRefusal};
 use cma_sandbox_adapter::hosted_managed_context_policy::*;
 use vstd::prelude::*;
@@ -187,6 +188,35 @@ pub fn goal_decode_error(strict: bool, error: AdmittedError<u64>) {
         && message@ == "retained native goal state does not permit transport refresh"@)
         && soft_malformed == AdmittedError::Refused(malformed) && original == AdmittedError::Adapter(9u64);
     assert(matches_original); // checks managed_goal_decode_error_rule with managed_context_policy::goal_decode_error in managed_context_policy::only_strict_malformed_source_is_remapped
+}
+
+
+pub fn instruction_reply(expected: WireOperation, observed: InstructionReplyObservation) {
+    let actual = instruction_reply_route(expected, observed);
+    let valid = instruction_reply_route(WireOperation::ReadAgentFile,
+        InstructionReplyObservation::Frame(Some(WireOperation::ReadAgentFile)));
+    let same_failure = instruction_reply_route(WireOperation::ReadAgentFile,
+        InstructionReplyObservation::Failure(WireOperation::ReadAgentFile));
+    let other_failure = instruction_reply_route(WireOperation::ReadAgentFile,
+        InstructionReplyObservation::Failure(WireOperation::WriteAgentFile));
+    let absent = instruction_reply_route(WireOperation::ReadAgentFile,
+        InstructionReplyObservation::Frame(None));
+    let ghost original = match observed {
+        InstructionReplyObservation::Failure(operation) =>
+            if operation == expected { actual is Failure } else { actual is Unexpected },
+        InstructionReplyObservation::Frame(operation) =>
+            if operation == Some(expected) { actual is Continue } else { actual is Unexpected },
+    };
+    assert(original && valid is Continue && same_failure is Failure && other_failure is Unexpected && absent is Unexpected); // checks instruction_reply_route_rule with managed_context_policy::instruction_reply in managed_context_policy::instruction_reply_accepts_only_the_requested_operation
+}
+
+pub fn instruction_decode(encoded: usize) {
+    let actual = instruction_decode_capacity(encoded);
+    let empty = instruction_decode_capacity(0);
+    let partial = instruction_decode_capacity(1);
+    let quartet = instruction_decode_capacity(4);
+    let next = instruction_decode_capacity(5);
+    assert(actual as int == (encoded as int + 3) / 4 * 3 && empty == 0 && partial == 3 && quartet == 3 && next == 6); // checks instruction_decode_capacity_rule with managed_context_policy::instruction_decode in managed_context_policy::instruction_decode_capacity_counts_complete_and_partial_quartets
 }
 
 }
