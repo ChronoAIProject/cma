@@ -191,6 +191,7 @@ pub mod permission_retention_policy;
 
 pub mod output_json_budget_policy;
 pub mod output_json_budget;
+pub mod output_json_budget_boundary;
 
 pub mod acp_shared_policy;
 pub mod acp_shared;

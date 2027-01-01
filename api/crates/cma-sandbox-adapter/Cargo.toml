@@ -5729,3 +5729,13 @@ items = [
     "native_pool_spec_admission::claim_name",
     "native_pool_spec_admission::validate_native_home_origin",
 ]
+
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the original admitted runtime output JSON refusal."
+items = [
+    "hosted_output_json_budget_boundary", "hosted_output_json_budget_boundary::adapter_error",
+    "hosted_output_json_budget_boundary::inspect", "hosted_output_json_budget_boundary::validate",
+    "hosted_output_json_budget_boundary::Refusal",
+]
