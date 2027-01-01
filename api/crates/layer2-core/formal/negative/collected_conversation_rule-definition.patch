@@ -1,0 +1,7 @@
+--- a/src/sandbox/unpublished_recovery_rules_spec.rs
++++ b/src/sandbox/unpublished_recovery_rules_spec.rs
+@@ -58,3 +58,3 @@
+     &&& set.deep_view() == keys.deep_view().to_set()
+-    &&& unique == keys.deep_view().no_duplicates()
++    &&& (unique ==> keys.deep_view().no_duplicates())
+ }

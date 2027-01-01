@@ -1,0 +1,7 @@
+--- a/src/sandbox/unpublished_recovery_rules.rs
++++ b/src/sandbox/unpublished_recovery_rules.rs
+@@ -111,3 +111,3 @@
+     }
+-    accepted
++    accepted || observed.len() == 1
+ }

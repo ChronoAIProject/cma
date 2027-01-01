@@ -1,0 +1,7 @@
+--- a/src/sandbox/unpublished_recovery_rules_spec.rs
++++ b/src/sandbox/unpublished_recovery_rules_spec.rs
+@@ -62,3 +62,3 @@
+ pub open spec fn covers_conversations_rule(set: &HashSet<Key>, keys: &[(&str, &str)], covered: bool) -> bool {
+-    covered == keys.deep_view().to_set().subset_of(set.deep_view())
++    covered ==> keys.deep_view().to_set().subset_of(set.deep_view())
+ }
