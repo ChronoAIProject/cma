@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/admission_rules_spec.rs
++++ b/src/ingress_budget/admission_rules_spec.rs
+@@ -25,3 +25,3 @@
+     if next <= maximum as int {
+-        result matches Some(count) && count as int == next
++        result is Some
+     } else {

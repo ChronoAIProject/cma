@@ -56,3 +56,6 @@ mod custody_rules;
 
 #[path = "boundary/ingress_watch.rs"]
 mod ingress_watch;
+
+#[path = "boundary/admission_rules.rs"]
+mod admission_rules;

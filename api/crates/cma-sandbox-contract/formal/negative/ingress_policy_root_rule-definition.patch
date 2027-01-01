@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/admission_rules_spec.rs
++++ b/src/ingress_budget/admission_rules_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    result <==> (!class_scoped && !attached && bound_bytes == root_bytes)
++    result ==> (!class_scoped && !attached && bound_bytes == root_bytes)
+ }

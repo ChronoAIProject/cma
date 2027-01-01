@@ -7,6 +7,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 const PROCESS_BYTES: usize = 128 * 1024 * 1024;
 
 mod attachment;
+pub mod admission_rules;
 mod classes;
 pub type SharedComponentOwned<T> =
     component::SharedComponentOwned<T, IngressReservation>;
@@ -76,11 +77,14 @@ impl IngressOwnershipPolicy {
     }
 
     /// Construct the opt-in policy with fixed, allocation-free refusals.
+    // formal: core — Apply the exact root gate before installing any class pools. | ingress_budget::admission_rules::policy_root_admitted
     pub fn new_admitted(
         root: IngressBudget,
         bounds: ClassBounds,
     ) -> Result<Self, AdmissionRefusal> {
-        if root.2.is_some() || root.3.is_some() || bounds.total_bytes() != root.1.capacity {
+        if !admission_rules::policy_root_admitted(
+            root.2.is_some(), root.3.is_some(), bounds.total_bytes(), root.1.capacity,
+        ) {
             return Err(AdmissionRefusal::InvalidPlan {
                 phase: "class policy root",
             });
