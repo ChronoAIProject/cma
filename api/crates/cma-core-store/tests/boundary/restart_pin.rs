@@ -277,7 +277,8 @@ fn judge<'a>(
 ) -> BoxFuture<'a, Result<(), BodyError>> {
     Box::pin(async move {
         let owner = doc! {"_id": agent.owner.as_str()};
-        let row = fixture(log, "credit").find_one(owner);
+        let credit = fixture(log, "credit");
+        let row = credit.find_one(owner);
         match row.session(session).await? {
             Some(_) => Err(SandboxStoreError::CreditRestricted.into()),
             None => Ok(()),

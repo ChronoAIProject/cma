@@ -424,12 +424,24 @@ async fn another_acceptance_under_the_key_is_looked_up_again() {
 #[tokio::test]
 async fn a_transaction_that_cannot_start_writes_nothing() {
     let case = owner_stop();
+    let preflight = preflight();
+    let credit = ParentCredit {
+        preflight: Some(&preflight),
+        check: funded,
+    };
     let peer = Peer::start(|_| None).await;
     let (log, core) = (HistoryLog::new(&peer, Ok(vec![])), peer.store());
     let mut session = peer.client.start_session().await.unwrap();
     // The first transaction of this session is still open.
     TransactionScope::start(&mut session).await.unwrap();
-    let ended = attempt((log.logs(), &core), &STEPS, &case.request, &mut session).await;
+    let ended = attempt(
+        (log.logs(), &core),
+        &STEPS,
+        &case.request,
+        credit,
+        &mut session,
+    )
+    .await;
     unavailable(ended);
     assert!(peer.sent().is_empty());
     for (labels, expected) in [(&[][..], false), (&[TRANSIENT_TRANSACTION_ERROR][..], true)] {
