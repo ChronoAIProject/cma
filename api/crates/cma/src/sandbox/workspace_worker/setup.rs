@@ -196,7 +196,8 @@ impl InitializationPort for WorkspaceInitialization<'_> {
         use cma_sandbox_ops::workspace_worker::prepared_transfer::read_prepared_transfer;
 
         let Some((parent, completed)) =
-            read_prepared_transfer(self.worker.dependencies.store.as_ref(), &self.workspace).await?
+            read_prepared_transfer(self.worker.dependencies.store.as_ref(), &self.workspace)
+                .await?
         else {
             return Ok(false);
         };
@@ -215,7 +216,7 @@ impl InitializationPort for WorkspaceInitialization<'_> {
                 // Without a settled parent retirement, an earlier send can still
                 // have staged or published the checkout.
                 error.retryable = inspection_retry(error.class, error.retryable);
-                return Ok(Err(error.observed(super::observations::INSPECTION_FAILURE)));
+                return Ok(Err(error.observed(observations::INSPECTION_FAILURE)));
             }
         };
         let request = WorkspaceWorker::initialize_request(
@@ -257,7 +258,7 @@ impl InitializationPort for WorkspaceInitialization<'_> {
         layer2_core::sandbox::store::WorkAuthority::current()?;
         let Ok((reply, observation)) = tokio::time::timeout(
             budget,
-            self.worker.observe_prepare_rpc(async {
+            observations::observe_prepare_rpc(self.worker.config.prepare_observations, async {
                 owner
                     .send(
                         &runtime,
@@ -425,7 +426,10 @@ impl InitializationSettlement for WorkspaceInitialization<'_> {
             .handle_prepare_failure(
                 self.workspace,
                 WorkerFailure::retryable("Workspace initialization receipt is unavailable")
-                    .observed_rpc(context.observation, super::observations::Stage::PrepareRpc),
+                    .observed_rpc(
+                        context.observation,
+                        layer3_adapter::workspace_prepare_observation::Stage::PrepareRpc,
+                    ),
                 self.now,
                 &context.parent,
             )

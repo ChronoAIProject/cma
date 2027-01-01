@@ -1,5 +1,9 @@
+use cma_sandbox_ops::workspace_worker::observations::{rpc_failure_observation, INVALID_RECEIPT};
 use layer2_core::sandbox::TypedFailure;
-use layer3_adapter::AdapterError;
+use layer3_adapter::{
+    workspace_prepare_observation::{Observation, Stage},
+    AdapterError,
+};
 
 pub(super) use cma_sandbox_ops::workspace_worker::authority::{
     claimed_fence, workspace_effect_budget, workspace_mutation_provenance,
@@ -25,6 +29,19 @@ pub(super) struct WorkerFailure {
 }
 
 impl WorkerFailure {
+    pub(super) fn invalid_prepare_receipt() -> Self {
+        Self::invalid_receipt().observed(INVALID_RECEIPT)
+    }
+
+    pub(super) fn observed(mut self, observation: Observation) -> Self {
+        self.observation = Some(observation);
+        self
+    }
+
+    pub(super) fn observed_rpc(self, observation: Option<Observation>, stage: Stage) -> Self {
+        self.observed(rpc_failure_observation(observation, stage))
+    }
+
     pub(super) fn retryable(detail: &'static str) -> Self {
         Self {
             observation: None,

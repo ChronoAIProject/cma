@@ -45,4 +45,25 @@ pub fn check_workspace_observation_capture_rule(enabled: bool) {
     assert(off == WorkspaceObservationCapture::PassThrough);
 }
 
+pub fn check_first_workspace_observation_parent_rule(chain: &[(Option<&str>, bool)], workspace: &str) {
+    let chosen = first_workspace_observation_parent(chain, workspace);
+    let ghost exact = match chosen {
+        None => forall|i: int| 0 <= i < chain@.len()
+            ==> !(#[trigger] chain@[i]).1 || chain@[i].0.is_none() || chain@[i].0.unwrap()@ != workspace@,
+        Some(index) => index < chain@.len()
+            && chain@[index as int].1
+            && chain@[index as int].0.is_some()
+            && chain@[index as int].0.unwrap()@ == workspace@
+            && (forall|i: int| 0 <= i < index
+                ==> !(#[trigger] chain@[i]).1 || chain@[i].0.is_none() || chain@[i].0.unwrap()@ != workspace@),
+    };
+    assert(exact); // checks first_workspace_observation_parent_rule with check_first_workspace_observation_parent_rule in workspace_observations::records_the_first_matching_parent_in_the_authority_chain
+    let missing = &[(Some("workspace"), false), (Some("foreign"), true)];
+    let none = first_workspace_observation_parent(missing, "workspace");
+    assert(none.is_none());
+    let ordered = &[(Some("foreign"), true), (Some("workspace"), false), (Some("workspace"), true), (Some("workspace"), true)];
+    let first = first_workspace_observation_parent(ordered, "workspace");
+    assert(first == Some(2usize));
+}
+
 }

@@ -1,0 +1,7 @@
+--- a/src/workspace_worker/observation_rules.rs
++++ b/src/workspace_worker/observation_rules.rs
+@@ -80,3 +80,3 @@
+             }
+-            return Some(index);
++            return Some(0);
+         }

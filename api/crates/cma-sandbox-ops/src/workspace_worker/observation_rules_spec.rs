@@ -20,4 +20,22 @@ pub open spec fn workspace_observation_capture_rule(enabled: bool, result: Works
     enabled == (result == WorkspaceObservationCapture::Observe)
 }
 
+pub open spec fn workspace_observation_authority_eligible(
+    evidence: (Option<&str>, bool), workspace: &str,
+) -> bool {
+    evidence.1 && evidence.0.is_some() && evidence.0.unwrap()@ == workspace@
+}
+
+pub open spec fn first_workspace_observation_parent_rule(
+    authorities: &[(Option<&str>, bool)], workspace: &str, result: Option<usize>,
+) -> bool {
+    match result {
+        None => forall|i: int| 0 <= i < authorities@.len()
+            ==> !workspace_observation_authority_eligible(#[trigger] authorities@[i], workspace),
+        Some(index) => index < authorities@.len()
+            && workspace_observation_authority_eligible(authorities@[index as int], workspace)
+            && (forall|i: int| 0 <= i < index
+                ==> !workspace_observation_authority_eligible(#[trigger] authorities@[i], workspace)),
+    }
+}
 }

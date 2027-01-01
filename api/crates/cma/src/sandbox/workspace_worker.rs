@@ -24,7 +24,9 @@ use cma_operation_runner::workspace::parent::{
 };
 
 use cma_sandbox_ops::workspace_worker::{
+    failure_observation::record_prepare_failure,
     failure_settlement::{reschedule_workspace, settle_workspace_failure, FailureSettlement},
+    observations,
     prepared_transfer::{publish_prepared_transfer, PreparedTransferFailure},
     workspace_settlement::repository_preparation_evidence,
 };
@@ -32,7 +34,6 @@ use cma_sandbox_ops::workspace_worker::{
 use self::support::{claimed_fence, failure, WorkerFailure};
 
 mod execution;
-mod observations;
 mod owner;
 #[cfg(test)]
 mod profile;
@@ -59,13 +60,16 @@ fn parent_witness(parent: &Sandbox) -> WorkspaceParentWitness<'_> {
         sandbox_id: parent.id.as_str(),
         owner: parent.owner.as_str(),
         status: parent.status,
-        runtime: parent.runtime.as_ref().map(|runtime| WorkspaceRuntimeWitness {
-            boot_id: runtime.boot_id.as_deref(),
-            runtime_id: &runtime.runtime_id,
-            runtime_version: &runtime.runtime_version,
-            provision_generation: runtime.provision_generation,
-            bound_at: &runtime.bound_at,
-        }),
+        runtime: parent
+            .runtime
+            .as_ref()
+            .map(|runtime| WorkspaceRuntimeWitness {
+                boot_id: runtime.boot_id.as_deref(),
+                runtime_id: &runtime.runtime_id,
+                runtime_version: &runtime.runtime_version,
+                provision_generation: runtime.provision_generation,
+                bound_at: &runtime.bound_at,
+            }),
         credential_generation: parent.credential.key_generation,
         runtime_high_water: parent.lifecycle.runtime_generation_high_water,
     }
@@ -315,7 +319,8 @@ impl WorkspaceWorker {
         let repository_runtime =
             repository_preparation_evidence(&workspace, sandbox, failure.class, failure.retryable)
                 .map(Box::new);
-        self.settle_failure(workspace, failure, now, repository_runtime).await
+        self.settle_failure(workspace, failure, now, repository_runtime)
+            .await
     }
 
     // formal: blocked — Apply the original holder and ready time at the Store boundary. | Workspace Store and wall clock | workspace_retry_revision | workspace_settlement::settlement_driver_keeps_retry_and_terminal_custody
@@ -343,7 +348,12 @@ impl WorkspaceWorker {
     ) -> Result<(), SandboxStoreError> {
         use crate::sandbox::lifecycle_diagnostics::{End, Operation};
 
-        self.record_prepare_failure(&mut workspace, &failure);
+        record_prepare_failure(
+            &mut workspace,
+            failure.observation,
+            self.config.prepare_observations,
+            failure.retryable,
+        );
         let diagnostic = settle_workspace_failure(
             self.dependencies.store.as_ref(),
             &self.config,

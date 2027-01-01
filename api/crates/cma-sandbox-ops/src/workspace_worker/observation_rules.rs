@@ -58,3 +58,29 @@ pub fn workspace_observation_capture(enabled: bool) -> WorkspaceObservationCaptu
         WorkspaceObservationCapture::PassThrough
     }
 }
+
+// Rule — The earliest exact Workspace claim with a captured parent supplies observation evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_workspace_observation_parent_rule(authorities, workspace, result)))]
+pub fn first_workspace_observation_parent(
+    authorities: &[(Option<&str>, bool)],
+    workspace: &str,
+) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        0 <= index <= authorities.len(),
+        forall|i: int| 0 <= i < index ==> !workspace_observation_authority_eligible(#[trigger] authorities@[i], workspace),
+        decreases authorities.len() - index,
+    ))]
+    while index < authorities.len() {
+        let (claimed, has_parent) = authorities[index];
+        if has_parent && workspace_observation_claim_matches(claimed, workspace) {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(workspace_observation_authority_eligible(authorities@[index as int], workspace));
+            }
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
