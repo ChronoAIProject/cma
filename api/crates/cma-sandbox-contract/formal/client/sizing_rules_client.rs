@@ -1,7 +1,7 @@
 use cma_sandbox_contract::ingress_budget::sizing_rules::{
-    allocation_size_suffix, allocation_total, array_capacity, available_capacity, channel_capacity, channel_capacity_rule,
-    data_capacity, initial_floors_fit, permit_count, process_storage_capacity, same_class_bounds, scope_extension_storage, semaphore_storage_capacity,
-    split_fits, with_process_floor,
+    allocation_size_suffix, allocation_total, array_capacity, attachment_limit, available_capacity, channel_capacity, channel_capacity_rule,
+    class_pool_capacity, component_owner_capacity, data_capacity, initial_floors_fit, permit_count, process_storage_capacity, resident_bootstrap_capacity, same_class_bounds, scope_extension_storage, semaphore_storage_capacity,
+    shared_owner_capacity, split_fits, with_process_floor,
 };
 use vstd::prelude::*;
 
@@ -134,6 +134,51 @@ pub fn check_process_storage_capacity() {
     assert(retained == 11); // checks process_storage_capacity_rule with sizing_rules_client::check_process_storage_capacity in sizing_rules::process_storage_reports_only_the_added_bytes
     let original = process_storage_capacity(12, 5, 7);
     assert(original == 0);
+}
+
+
+pub fn check_class_pool_capacity() {
+    let charge = class_pool_capacity(53);
+    assert(charge == Some(159)); // checks class_pool_capacity_rule with sizing_rules_client::check_class_pool_capacity in sizing_rules::class_pool_allowance_matches_three_semaphores
+    let exact = (u32::MAX / 3) as usize;
+    let admitted = class_pool_capacity(exact);
+    assert(admitted == Some(u32::MAX as usize));
+    let refused = class_pool_capacity(exact + 1);
+    assert(refused is None);
+}
+
+pub fn check_component_owner_capacity() {
+    let charge = component_owner_capacity(71, 53);
+    assert(charge == Some(124)); // checks component_owner_capacity_rule with sizing_rules_client::check_component_owner_capacity in sizing_rules::component_allowance_preserves_both_arc_layouts
+    let exact = component_owner_capacity(u32::MAX as usize - 1, 1);
+    assert(exact == Some(u32::MAX as usize));
+    let refused = component_owner_capacity(u32::MAX as usize, 1);
+    assert(refused is None);
+}
+
+
+pub fn check_shared_owner_capacity() {
+    let total = shared_owner_capacity(71, 53);
+    assert(total == 124); // checks shared_owner_capacity_rule with sizing_rules_client::check_shared_owner_capacity in sizing_rules::shared_owner_charge_includes_both_arcs
+    let limit = shared_owner_capacity(usize::MAX - 3, 3);
+    assert(limit == usize::MAX);
+}
+
+
+pub fn check_attachment_limit() {
+    let retained = attachment_limit(17);
+    assert(retained == Some(17)); // checks attachment_limit_rule with sizing_rules_client::check_attachment_limit in sizing_rules::attachment_limit_refuses_zero_and_preserves_the_supplied_maximum
+    let empty = attachment_limit(0);
+    assert(empty is None);
+    let max = attachment_limit(usize::MAX);
+    assert(max == Some(usize::MAX));
+}
+
+pub fn check_resident_bootstrap_capacity() {
+    let retained = resident_bootstrap_capacity(69, 41);
+    assert(retained == 28); // checks resident_bootstrap_capacity_rule with sizing_rules_client::check_resident_bootstrap_capacity in sizing_rules::class_pool_allowance_matches_three_semaphores
+    let no_bootstrap = resident_bootstrap_capacity(41, 41);
+    assert(no_bootstrap == 0);
 }
 
 }

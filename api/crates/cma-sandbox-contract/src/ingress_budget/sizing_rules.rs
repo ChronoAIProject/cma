@@ -198,3 +198,53 @@ pub fn scope_extension_storage(
 pub fn process_storage_capacity(metadata: usize, root: usize, classes: usize) -> usize {
     metadata - root - classes
 }
+
+// Rule — Charge the same semaphore layout once for each of the three resident classes.
+#[cfg_attr(verus_keep_ghost, verus_spec(total => ensures class_pool_capacity_rule(semaphore, total)))]
+pub fn class_pool_capacity(semaphore: usize) -> Option<usize> {
+    let total = semaphore.checked_mul(3)?;
+    if total <= u32::MAX as usize {
+        Some(total)
+    } else {
+        None
+    }
+}
+
+// Rule — Charge both Arc layouts within the original representable byte ceiling.
+#[cfg_attr(verus_keep_ghost, verus_spec(total => ensures component_owner_capacity_rule(payload, reservation, total)))]
+pub fn component_owner_capacity(payload: usize, reservation: usize) -> Option<usize> {
+    let total = payload.checked_add(reservation)?;
+    if total <= u32::MAX as usize {
+        Some(total)
+    } else {
+        None
+    }
+}
+
+// Rule — Charge the complete payload and reservation Arc layouts together.
+#[cfg_attr(verus_keep_ghost, verus_spec(total =>
+    requires payload as int + reservation as int <= usize::MAX as int,
+    ensures shared_owner_capacity_rule(payload, reservation, total),
+))]
+pub fn shared_owner_capacity(payload: usize, reservation: usize) -> usize {
+    payload + reservation
+}
+
+// Rule — Refuse an empty attachment limit and retain the exact positive limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(limit => ensures attachment_limit_rule(requested, limit)))]
+pub fn attachment_limit(requested: usize) -> Option<usize> {
+    if requested == 0 {
+        None
+    } else {
+        Some(requested)
+    }
+}
+
+// Rule — Keep exactly the resident metadata that remains after the returnable class charge.
+#[cfg_attr(verus_keep_ghost, verus_spec(bootstrap =>
+    requires classes <= metadata,
+    ensures resident_bootstrap_capacity_rule(metadata, classes, bootstrap),
+))]
+pub fn resident_bootstrap_capacity(metadata: usize, classes: usize) -> usize {
+    metadata - classes
+}

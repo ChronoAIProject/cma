@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/sizing_rules_spec.rs
++++ b/src/ingress_budget/sizing_rules_spec.rs
+@@ -178,3 +178,3 @@
+ pub open spec fn resident_bootstrap_capacity_rule(metadata: usize, classes: usize, bootstrap: usize) -> bool {
+-    bootstrap as int == metadata as int - classes as int
++    bootstrap as int <= metadata as int
+ }

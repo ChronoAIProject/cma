@@ -45,21 +45,18 @@ fn checked_component_layout_rejects_unsupported_sizes_without_allocating() {
             shared_allocation_layout(Layout::from_size_align(isize::MAX as usize, 1).unwrap())
                 .is_err()
         );
-        #[cfg(target_pointer_width = "64")]
-        {
+        if usize::BITS == 64 {
+            type PermitLimit = [u8; if usize::BITS == 64 { u32::MAX as usize } else { 0 }];
             assert!(matches!(
-                component_shared_owner_bytes::<[u8; u32::MAX as usize]>(),
+                component_shared_owner_bytes::<PermitLimit>(),
                 Err(super::super::AdmissionRefusal::InvalidPlan { .. })
             ));
         }
-        #[cfg(all(
-            target_pointer_width = "64",
-            any(target_os = "linux", target_vendor = "apple")
-        ))]
-        {
+        if usize::BITS == 64 && super::super::root_storage::SUPPORTS_PLATFORM_LAYOUT {
             // T is compiler-valid; an Arc-layout<T> wrapper type would exceed
-            // the compiler's object-size limit. Never instantiate that wrapper.
-            type Huge = [u8; (1usize << 61) - 8];
+            // the compiler's object-size limit. Use an empty type on 32-bit
+            // targets so the unexecuted call still has a valid layout there.
+            type Huge = [u8; if usize::BITS == 64 { ((1u64 << 61) - 8) as usize } else { 0 }];
             assert!(shared_allocation_layout(Layout::new::<Huge>()).is_ok());
             assert!(matches!(
                 component_shared_owner_bytes::<Huge>(),

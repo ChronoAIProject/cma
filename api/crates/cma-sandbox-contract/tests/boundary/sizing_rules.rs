@@ -202,9 +202,10 @@ fn scope_extension_preserves_layout_first_and_original_overflow_phase() {
     let root = IngressBudget::new(8192);
     let floor = AllocationPlan::checked("resident floor", &[64]).unwrap();
     let bounds = ClassBounds::new(root.capacity_bytes(), floor, floor).unwrap();
-    let policy = IngressOwnershipPolicy::new_admitted(root, bounds).unwrap();
+    let policy = IngressOwnershipPolicy::new_admitted(root.clone(), bounds).unwrap();
     let scope = IngressWorkScope::new(policy.admit(IngressClass::Data, floor).unwrap());
     let original = scope.requested_bytes();
+    let before = root.available_bytes();
     let too_large = AllocationPlan::checked("extra", &[u32::MAX as usize]).unwrap();
     assert_eq!(
         scope.admit_extra(&policy, IngressClass::Data, too_large),
@@ -214,7 +215,10 @@ fn scope_extension_preserves_layout_first_and_original_overflow_phase() {
     let payload = AllocationPlan::checked("extra", &[21]).unwrap();
     scope.admit_extra(&policy, IngressClass::Data, payload).unwrap();
     assert!(scope.requested_bytes() > original + 21);
-
+    assert_eq!(
+        scope.requested_bytes() - original,
+        before - root.available_bytes(),
+    );
 }
 
 #[test]
@@ -233,4 +237,94 @@ fn process_storage_reports_only_the_added_bytes() {
         .with_process_storage(AllocationPlan::checked("second", &[13]).unwrap())
         .unwrap();
     assert_eq!(second.process_storage_bytes(), 42);
+}
+
+#[test]
+fn class_pool_allowance_matches_three_semaphores() {
+    use cma_sandbox_contract::ingress_budget::{
+        sizing::semaphore_storage_bytes,
+        sizing_rules::{class_pool_capacity, resident_bootstrap_capacity},
+        AllocationPlan, ClassBounds, IngressBudget, IngressOwnershipPolicy,
+    };
+
+    assert_eq!(class_pool_capacity(53), Some(159));
+    assert_eq!(class_pool_capacity((u32::MAX / 3) as usize + 1), None);
+    assert_eq!(resident_bootstrap_capacity(69, 41), 28);
+    assert_eq!(resident_bootstrap_capacity(41, 41), 0);
+    let root = IngressBudget::new(8192);
+    let bootstrap = root.bootstrap_bytes();
+    let floor = AllocationPlan::checked("resident floor", &[64]).unwrap();
+    let bounds = ClassBounds::new(root.capacity_bytes(), floor, floor).unwrap();
+    let _policy = IngressOwnershipPolicy::new_admitted(root.clone(), bounds).unwrap();
+    let class_storage = 3 * semaphore_storage_bytes().unwrap();
+    assert_eq!(bounds.metadata_bytes(), bootstrap + class_storage);
+    assert_eq!(root.metadata_bytes(), bootstrap + class_storage);
+    assert_eq!(
+        root.capacity_bytes() - root.available_bytes(),
+        bootstrap + class_storage,
+    );
+}
+
+#[test]
+fn component_allowance_preserves_both_arc_layouts() {
+    use cma_sandbox_contract::ingress_budget::{
+        sizing::component_shared_owner_bytes, sizing_rules::component_owner_capacity,
+        IngressReservation,
+    };
+    use std::sync::atomic::AtomicUsize;
+
+    #[repr(C, align(2))]
+    struct ArcLayout<T> {
+        strong: AtomicUsize,
+        weak: AtomicUsize,
+        value: T,
+    }
+
+    #[repr(align(64))]
+    struct Aligned;
+
+    let expected = size_of::<ArcLayout<Aligned>>() + size_of::<ArcLayout<IngressReservation>>();
+    assert_eq!(component_shared_owner_bytes::<Aligned>(), Ok(expected));
+    assert_eq!(component_owner_capacity(71, 53), Some(124));
+    assert_eq!(component_owner_capacity(u32::MAX as usize - 1, 1), Some(u32::MAX as usize));
+    assert_eq!(component_owner_capacity(u32::MAX as usize, 1), None);
+}
+
+#[test]
+fn shared_owner_charge_includes_both_arcs() {
+    use cma_sandbox_contract::ingress_budget::{
+        sizing::shared_owner_bytes, sizing_rules::shared_owner_capacity, ReservationBundle,
+    };
+    use std::sync::atomic::AtomicUsize;
+
+    #[repr(C, align(2))]
+    struct ArcLayout<T> {
+        strong: AtomicUsize,
+        weak: AtomicUsize,
+        value: T,
+    }
+
+    let expected = size_of::<ArcLayout<[u8; 41]>>() + size_of::<ArcLayout<ReservationBundle>>();
+    assert_eq!(shared_owner_bytes::<[u8; 41]>(), expected);
+    assert_eq!(shared_owner_capacity(71, 53), 124);
+    assert_eq!(shared_owner_capacity(usize::MAX - 3, 3), usize::MAX);
+}
+
+#[test]
+fn attachment_limit_refuses_zero_and_preserves_the_supplied_maximum() {
+    use cma_sandbox_contract::{
+        error::AdapterError,
+        ingress_budget::{AllocationPlan, ClassBounds, IngressBudget},
+    };
+
+    let root = IngressBudget::new(8192);
+    let floor = AllocationPlan::checked("floor", &[64]).unwrap();
+    let bounds = ClassBounds::new(root.capacity_bytes(), floor, floor).unwrap();
+    assert!(matches!(bounds.with_attachment_limit(0), Err(AdapterError::Rejected(_))));
+    assert_eq!(bounds.maximum_attachments(), None);
+    let limited = bounds.with_attachment_limit(usize::MAX).unwrap();
+    assert_eq!(limited.maximum_attachments(), Some(usize::MAX));
+    assert_eq!(limited.metadata_bytes(), bounds.metadata_bytes());
+    assert_eq!(limited.data_bytes(), bounds.data_bytes());
+    assert_eq!(limited.with_attachment_limit(1).unwrap().maximum_attachments(), Some(1));
 }

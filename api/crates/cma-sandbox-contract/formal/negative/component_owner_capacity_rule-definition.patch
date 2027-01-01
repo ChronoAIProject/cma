@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/sizing_rules_spec.rs
++++ b/src/ingress_budget/sizing_rules_spec.rs
+@@ -157,3 +157,3 @@
+     if bytes <= u32::MAX as int && bytes <= usize::MAX as int {
+-        result matches Some(total) && total as int == bytes
++        result is Some
+     } else {

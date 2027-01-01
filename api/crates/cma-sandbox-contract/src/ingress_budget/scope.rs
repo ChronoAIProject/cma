@@ -58,12 +58,14 @@ impl IngressWorkScope {
         self.storage.admit_extra(policy, class, plan)
     }
 
+    // formal: core — Apply the required root and attachment rule to the original stored scope. | ingress_budget::custody_rules::required_custody
     pub fn belongs_to(&self, policy: &super::IngressOwnershipPolicy) -> bool {
         self.storage.belongs_to(&policy.root)
     }
 
     /// Compare this scope's root and optional attachment exactly.
     /// Independently owned payloads require their own custody checks.
+    // formal: core — Compare the original scope's exact root and attachment. | ingress_budget::custody_rules::exact_custody_domain
     pub fn shares_custody_domain(&self, policy: &super::IngressOwnershipPolicy) -> bool {
         self.storage.shares_custody_domain(&policy.root)
     }

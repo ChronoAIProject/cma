@@ -99,8 +99,12 @@ impl IngressOwnershipPolicy {
     }
 
     /// Budget identity only; a shared root does not confer effect authority.
+    // formal: core — Compare the original live root semaphore allocations. | std::sync::Arc | Observe the data address of each original root before comparing. | ingress_budget::custody::same_custody_address
     pub fn shares_root(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.root.0, &other.root.0)
+        custody::same_custody_address(
+            Arc::as_ptr(&self.root.0).addr(),
+            Arc::as_ptr(&other.root.0).addr(),
+        )
     }
 
     /// Existing component pools receive this handle without changing their caps.
@@ -271,12 +275,13 @@ impl IngressReservation {
 
     /// Never waits while holding another reservation. Any failed acquisition
     /// rolls back the partial component reservation before returning refusal.
+    // formal: core — Convert the original permit count before acquiring either reservation. | Tokio semaphore permits | Keep component acquisition before the optional aggregate and release the component if aggregate acquisition refuses. | ingress_budget::sizing_rules::permit_count
     pub fn try_acquire(
         component: &Arc<Semaphore>,
         aggregate: Option<&IngressBudget>,
         bytes: usize,
     ) -> Option<Self> {
-        let bytes = u32::try_from(bytes).ok()?;
+        let bytes = sizing_rules::permit_count(bytes)?;
         let component = component.clone().try_acquire_many_owned(bytes).ok()?;
         let aggregate = match aggregate {
             Some(pool) => Some(pool.try_reserve(bytes as usize)?),

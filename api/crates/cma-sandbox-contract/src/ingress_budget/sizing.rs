@@ -1,9 +1,9 @@
 //! Checked requested-capacity manifests, separate from wire bytes and RSS.
 
 use super::sizing_rules::{
-    allocation_total, array_capacity, channel_capacity, initial_floors_fit,
-    process_storage_capacity, same_class_bounds, scope_extension_storage,
-    semaphore_storage_capacity, with_process_floor,
+    allocation_total, array_capacity, attachment_limit, channel_capacity, component_owner_capacity,
+    initial_floors_fit, process_storage_capacity, same_class_bounds, scope_extension_storage,
+    semaphore_storage_capacity, shared_owner_capacity, with_process_floor,
 };
 use crate::{AdapterError, Result};
 use std::alloc::{Layout, LayoutError};
@@ -166,8 +166,10 @@ impl ClassBounds {
         self.maximum_attachments.map(NonZeroUsize::get)
     }
 
+    // formal: core — Keep the exact positive attachment limit and reject zero. | Rust NonZeroUsize | The checked rule ensures the supplied value can be stored unchanged. | ingress_budget::sizing_rules::attachment_limit
     pub fn with_attachment_limit(mut self, maximum: usize) -> Result<Self> {
-        self.maximum_attachments = Some(NonZeroUsize::new(maximum).ok_or_else(invalid)?);
+        let maximum = attachment_limit(maximum).ok_or_else(invalid)?;
+        self.maximum_attachments = NonZeroUsize::new(maximum);
         Ok(self)
     }
 }
@@ -191,8 +193,12 @@ pub fn semaphore_storage_bytes() -> std::result::Result<usize, super::AdmissionR
 }
 
 /// Both Arc headers, the payload layout and the separately shared reservation.
+// formal: core — Add the exact payload and reservation Arc layouts. | Rust Layout | Both successful sizes fit in isize and their sum fits in usize. | ingress_budget::sizing_rules::shared_owner_capacity
 pub fn shared_owner_bytes<T>() -> usize {
-    shared_allocation_bytes::<T>() + shared_allocation_bytes::<super::ReservationBundle>()
+    shared_owner_capacity(
+        shared_allocation_bytes::<T>(),
+        shared_allocation_bytes::<super::ReservationBundle>(),
+    )
 }
 
 pub(crate) fn shared_allocation_bytes<T>() -> usize {
@@ -211,22 +217,15 @@ fn shared_allocation_layout(payload: Layout) -> std::result::Result<Layout, Layo
 
 /// Fixed payload and component-custody Arc layouts, including headers/padding.
 /// Dynamic payload buffers and initialization scratch must be added separately.
+// formal: core — Charge the original payload and reservation layouts together. | Rust Layout | Read the two layouts in original order and retain the exact layout refusal. | ingress_budget::sizing_rules::component_owner_capacity
 pub fn component_shared_owner_bytes<T>() -> std::result::Result<usize, super::AdmissionRefusal> {
-    let invalid = |_| super::AdmissionRefusal::InvalidPlan {
+    let invalid = super::AdmissionRefusal::InvalidPlan {
         phase: "component shared owner layout",
     };
-    AllocationPlan::checked(
-        "component shared owner layout",
-        &[
-            shared_allocation_layout(Layout::new::<T>())
-                .map_err(invalid)?
-                .size(),
-            shared_allocation_layout(Layout::new::<super::IngressReservation>())
-                .map_err(invalid)?
-                .size(),
-        ],
-    )
-    .map(AllocationPlan::requested_bytes)
+    let payload = shared_allocation_layout(Layout::new::<T>()).map_err(|_| invalid)?;
+    let reservation =
+        shared_allocation_layout(Layout::new::<super::IngressReservation>()).map_err(|_| invalid)?;
+    component_owner_capacity(payload.size(), reservation.size()).ok_or(invalid)
 }
 
 /// Fallible initialization constructs exactly one returned owner. Its plan must

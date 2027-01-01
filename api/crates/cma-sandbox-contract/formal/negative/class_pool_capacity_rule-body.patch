@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/sizing_rules.rs
++++ b/src/ingress_budget/sizing_rules.rs
+@@ -204,3 +204,3 @@
+ pub fn class_pool_capacity(semaphore: usize) -> Option<usize> {
+-    let total = semaphore.checked_mul(3)?;
++    let total = semaphore.checked_mul(2)?;
+     if total <= u32::MAX as usize {

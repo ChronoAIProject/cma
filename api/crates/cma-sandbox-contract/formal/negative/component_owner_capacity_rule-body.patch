@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/sizing_rules.rs
++++ b/src/ingress_budget/sizing_rules.rs
+@@ -215,3 +215,3 @@
+ pub fn component_owner_capacity(payload: usize, reservation: usize) -> Option<usize> {
+-    let total = payload.checked_add(reservation)?;
++    let total = payload.checked_add(payload)?;
+     if total <= u32::MAX as usize {

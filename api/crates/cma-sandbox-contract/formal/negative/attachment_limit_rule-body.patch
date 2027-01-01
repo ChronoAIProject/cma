@@ -1,0 +1,8 @@
+--- a/src/ingress_budget/sizing_rules.rs
++++ b/src/ingress_budget/sizing_rules.rs
+@@ -238,4 +238,4 @@
+     } else {
+-        Some(requested)
++        Some(1)
+     }
+ }

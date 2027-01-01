@@ -141,4 +141,42 @@ pub open spec fn process_storage_capacity_rule(
     bytes as int == metadata as int - root as int - classes as int
 }
 
+pub open spec fn class_pool_capacity_rule(semaphore: usize, result: Option<usize>) -> bool {
+    let bytes = 3 * semaphore as int;
+    if bytes <= u32::MAX as int && bytes <= usize::MAX as int {
+        result matches Some(total) && total as int == bytes
+    } else {
+        result is None
+    }
+}
+
+pub open spec fn component_owner_capacity_rule(
+    payload: usize, reservation: usize, result: Option<usize>,
+) -> bool {
+    let bytes = payload as int + reservation as int;
+    if bytes <= u32::MAX as int && bytes <= usize::MAX as int {
+        result matches Some(total) && total as int == bytes
+    } else {
+        result is None
+    }
+}
+
+
+pub open spec fn shared_owner_capacity_rule(payload: usize, reservation: usize, total: usize) -> bool {
+    total as int == payload as int + reservation as int
+}
+
+
+pub open spec fn attachment_limit_rule(requested: usize, limit: Option<usize>) -> bool {
+    if requested == 0 {
+        limit is None
+    } else {
+        limit matches Some(retained) && retained == requested
+    }
+}
+
+pub open spec fn resident_bootstrap_capacity_rule(metadata: usize, classes: usize, bootstrap: usize) -> bool {
+    bootstrap as int == metadata as int - classes as int
+}
+
 }
