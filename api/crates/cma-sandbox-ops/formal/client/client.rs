@@ -524,4 +524,6 @@ mod retained_custody_client;
 #[path = "revive_acquisition_client.rs"]
 mod revive_acquisition;
 
+mod outbox_claim_metadata_client;
+mod outbox_debt_client;
 mod outbox_shared_values_client;

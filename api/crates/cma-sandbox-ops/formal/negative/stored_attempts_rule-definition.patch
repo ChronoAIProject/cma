@@ -1,0 +1,7 @@
+--- a/src/outbox_claim_metadata_spec.rs
++++ b/src/outbox_claim_metadata_spec.rs
+@@ -49,3 +49,3 @@
+         (StoredField::Value(raw), Ok(value)) => raw as int == value as int,
+-        (StoredField::Value(raw), Err(StoredAttemptsError::Negative)) => raw < 0,
++        (StoredField::Value(raw), Err(StoredAttemptsError::Negative)) => raw <= 0,
+         (StoredField::Missing | StoredField::Invalid, Err(StoredAttemptsError::IntegerRequired)) => true,

@@ -15,6 +15,8 @@ pub mod agent_worker {
 }
 pub mod live_agent_stopper;
 pub mod model_request_budget;
+pub mod outbox_claim_metadata;
+pub mod outbox_debt_rules;
 pub mod outbox_shared_values;
 pub mod policy;
 pub mod reconciliation_interruption;
