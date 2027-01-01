@@ -218,5 +218,6 @@ mod budget_error_client;
 mod command_claim_request_client;
 mod command_failure_code_client;
 mod command_ledger_error_client;
+mod command_work_client;
 mod agent_work_authority_client;
 mod agent_operation_admission_client;

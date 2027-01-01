@@ -25,6 +25,7 @@ pub mod command_failure_code;
 pub mod command_ledger;
 pub mod command_ledger_error;
 pub mod command_parent;
+pub mod command_work;
 pub mod connection_scope;
 mod credential_prerequisite_error;
 mod error;

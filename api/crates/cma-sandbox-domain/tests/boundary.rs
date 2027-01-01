@@ -297,6 +297,7 @@ fn orphan_import_needs_complete_evidence_and_preserves_existing_authority() {
 
 mod command_claim_request_cases;
 mod command_ledger_cases;
+mod command_work_cases;
 mod command_readiness_cases;
 
 #[test]

@@ -1,74 +1,13 @@
-use serde::{Deserialize, Serialize};
-
 pub use cma_sandbox_domain::command_claim_request::CommandClaimRequest;
 pub use cma_sandbox_domain::command_failure_code::CommandFailureCode;
+pub use cma_sandbox_domain::command_ledger::CommandClaim;
+pub use cma_sandbox_domain::command_work::{
+    CommandDispatch, CommandFailure, CommandLease, CommandObservation, CommandWorkState,
+};
 
-use crate::ids::AgentCommandId;
-use crate::sandbox::AgentOperationDelivery;
-use crate::{seconds_from_rfc3339, AgentId};
+use crate::seconds_from_rfc3339;
 
 use super::{AdmittedAgentCommand, AgentResponseStatus, CommandLedgerError};
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CommandClaim {
-    pub agent_id: AgentId,
-    pub command_id: AgentCommandId,
-    pub holder: String,
-    pub fence: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CommandLease {
-    pub claim: CommandClaim,
-    pub expires_at: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CommandDispatch {
-    pub claim: CommandClaim,
-    pub operation_sequence: u64,
-    pub turn_sequence: u64,
-    pub runtime_generation: u64,
-    pub fenced_at: String,
-    pub delivery: AgentOperationDelivery,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CommandFailure {
-    pub code: CommandFailureCode,
-    pub at: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CommandWorkState {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub deferred_attempts: Vec<super::DeferredCommandAttempt>,
-    pub lease: Option<CommandLease>,
-    pub dispatch: Option<CommandDispatch>,
-    pub failure: Option<CommandFailure>,
-    #[serde(default)]
-    pub observation: Option<CommandObservation>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CommandObservation {
-    pub event_cursor: u64,
-    pub delivery: AgentOperationDelivery,
-}
-
-impl CommandLease {
-    pub fn live_at(&self, now: &str) -> bool {
-        seconds_from_rfc3339(now)
-            .zip(seconds_from_rfc3339(&self.expires_at))
-            .is_some_and(|(now, until)| now < until)
-    }
-}
 
 impl AdmittedAgentCommand {
     pub fn queue_expired(&self, now: &str) -> bool {

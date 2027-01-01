@@ -1,0 +1,7 @@
+--- a/src/command_work_spec.rs
++++ b/src/command_work_spec.rs
+@@ -4,3 +4,3 @@
+     live == match (now, until) {
+-        (Some(now), Some(until)) => now < until,
++        (Some(now), Some(until)) => now <= until,
+         _ => false,
