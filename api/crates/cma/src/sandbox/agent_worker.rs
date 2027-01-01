@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 
 #[cfg(test)]
 use layer2_core::rfc3339_at;
-use layer2_core::sandbox::store::AgentCreateAdmission;
+use layer2_core::sandbox::store::{AgentCreateAdmission, AgentStartupClaim};
 use layer2_core::sandbox::store::{AgentLifecycleStore, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentOperationService, AgentUpdateRecorder};
 use layer2_core::{AgentId, SandboxId};
@@ -34,7 +34,6 @@ mod cleanup {
 #[cfg(test)]
 pub(super) use cleanup_retry::same_cleanup_claim;
 use cma_sandbox_ops::agent_worker::cleanup_retry;
-mod completion_lookup;
 mod connection;
 use cma_sandbox_ops::agent_worker::connection_recovery_progress;
 mod connection_retry;
@@ -250,6 +249,71 @@ struct RegisteredAgentOperations {
 }
 
 impl AgentWorker {
+    // formal: blocked — Use the existing optional test lookup or the concrete Store read. | Test mutex and AgentLifecycleStore | create_completion_tests::admission_lookup_saturation_keeps_ready_path_nonwaiting_and_falls_back_once
+    fn completion_admission(&self, agent: Agent) -> CompletionAdmissionFuture {
+        #[cfg(test)]
+        if let Some(lookup) = self
+            .completion_admission_lookup
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+        {
+            return lookup(agent);
+        }
+        let store = self.dependencies.store.clone();
+        Box::pin(async move { store.agent_create_admission(&agent).await })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_completion_admission_lookup<F, Fut>(&self, lookup: F)
+    where
+        F: Fn(Agent) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Option<AgentCreateAdmission>, SandboxStoreError>>
+            + Send
+            + 'static,
+    {
+        let lookup: CompletionAdmissionLookup = Arc::new(move |agent| Box::pin(lookup(agent)));
+        *self
+            .completion_admission_lookup
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(lookup);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn schedule_completion_event_for_test(&self, agent: Agent) {
+        cma_sandbox_ops::agent_worker::completion_lookup::schedule_completion_event(
+            &self.completion_admission_slots,
+            |agent| self.completion_admission(agent),
+            agent,
+            "ordinary",
+            "unknown",
+            create_completion::CompletionTiming {
+                admission_ms: None,
+                admitted_desktop: None,
+                admitted_machine_included: None,
+                ready_at: SystemTime::now(),
+                publish_ready_ms: 0,
+                startup_phases: None,
+            },
+        );
+    }
+
+    // formal: blocked — Bind the worker phase read and the original lazy Store lookup. | AgentLifecycleStore and Tokio semaphore | first_ready_completion and completion_lookup_result | completion_lookup::ready_lookup_keeps_the_first_publication_and_semaphore_gates
+    fn startup_ready_committed(
+        &self,
+        claim: &AgentStartupClaim,
+        publication_started: tokio::time::Instant,
+    ) {
+        cma_sandbox_ops::agent_worker::ready_completion_lookup::schedule_startup_completion(
+            &claim.agent,
+            &claim.sandbox,
+            publication_started,
+            &self.completion_admission_slots,
+            |agent| self.take_startup_timing(agent),
+            |agent| self.completion_admission(agent),
+        );
+    }
+
     // formal: core — Pass the existing Agent Store, acquisition coordinator, placement target and backoff state. | cma_sandbox_ops::agent_worker::acquisition::acquire_pending_work
     async fn acquire_pending_work(
         &self,

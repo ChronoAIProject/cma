@@ -192,3 +192,49 @@ async fn successful_completion_observes_exact_durable_admission_before_releasing
     assert_eq!(event["runtime_path"], "fixture runtime");
     assert_eq!(event["ready_path"], "ordinary");
 }
+
+#[tokio::test(start_paused = true)]
+async fn ready_lookup_keeps_the_first_publication_and_semaphore_gates() {
+    use std::cell::Cell;
+
+    use cma_sandbox_ops::agent_worker::ready_completion_lookup::schedule_startup_completion;
+    use tokio::time::Instant;
+
+    let mut agent = super::skill_cases::fixture_agent();
+    let (sandbox, _) = super::runtime_authority_fixture();
+    let slots = Arc::new(Semaphore::new(1));
+    let held = slots.clone().try_acquire_owned().unwrap();
+    let phases = Cell::new(0);
+    let reads = Cell::new(0);
+    let expected = agent.id.clone();
+    let take_phases = |id: &layer2_core::AgentId| {
+        assert_eq!(id, &expected);
+        phases.set(phases.get() + 1);
+        None
+    };
+    let read = |_| {
+        reads.set(reads.get() + 1);
+        future::ready(Ok(None))
+    };
+
+    agent.ready_at = None;
+    schedule_startup_completion(&agent, &sandbox, Instant::now(), &slots, take_phases, read);
+    assert_eq!(phases.get(), 1);
+    assert_eq!(reads.get(), 0);
+    assert_eq!(slots.available_permits(), 0);
+
+    drop(held);
+    agent.ready_at = Some("2026-09-05T00:00:00Z".into());
+    schedule_startup_completion(&agent, &sandbox, Instant::now(), &slots, take_phases, read);
+    assert_eq!(phases.get(), 1);
+    assert_eq!(reads.get(), 0);
+    assert_eq!(slots.available_permits(), 1);
+
+    agent.ready_at = None;
+    schedule_startup_completion(&agent, &sandbox, Instant::now(), &slots, take_phases, read);
+    assert_eq!(phases.get(), 2);
+    assert_eq!(reads.get(), 1);
+    let permit = slots.acquire().await.unwrap();
+    drop(permit);
+    assert_eq!(slots.available_permits(), 1);
+}

@@ -6582,6 +6582,8 @@ items = [
 check = "exports"
 text = "Record completion only for the first confirmed Agent Ready publication."
 items = [
+    "agent_worker::ready_completion_lookup",
+    "agent_worker::ready_completion_lookup::schedule_startup_completion",
     "agent_worker::startup_publication",
     "agent_worker::startup_publication::first_ready_completion",
     "agent_worker::startup_publication::startup_ready_committed",
