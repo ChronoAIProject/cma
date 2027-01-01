@@ -1,0 +1,9 @@
+--- a/src/release_step_spec.rs
++++ b/src/release_step_spec.rs
+@@ -15,4 +15,4 @@
+     let wait = serves && aborted;
+-    &&& ((result is UseCurrent) <==> use_current)
+-    &&& ((result is WaitingForRetirement) <==> wait)
++    &&& (use_current ==> result is UseCurrent)
++    &&& ((result is WaitingForRetirement) ==> wait)
+     &&& ((result is TryNext) <==> !use_current && !wait && generation < 1_023)

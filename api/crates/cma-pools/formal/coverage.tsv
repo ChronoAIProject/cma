@@ -278,6 +278,12 @@ release_step::LaneStep::label	release_step.rs	#[cfg_attr(verus_keep_ghost, verus
 release_step::active_candidate_deadline_ms	release_step.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures lane_candidate_deadline_rule(current_deadline_ms, step, now_ms, result),
 ))]"	proved	Contract: lane_candidate_deadline_rule	lane_candidate_deadline_rule	check_lane_candidate_deadline	lane_candidate_deadline_rule	proof	cma-pools	release_step_labels_and_deadlines_are_stable	deciding
+release_step::lane_candidate_readiness	release_step.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures lane_candidate_readiness_rule(observation, target_replicas, result),
+))]"	proved	Contract: lane_candidate_readiness_rule	lane_candidate_readiness_rule	check_lane_candidate_readiness	lane-candidate-readiness	proof	cma-pools	lane_candidate_readiness_keeps_exact_observed_count	deciding
+release_step::lane_generation_step	release_step.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures lane_generation_rule(current, lane, image, generation, result),
+))]"	proved	Contract: lane_generation_rule	lane_generation_rule	check_lane_generation	lane-generation-step	proof	cma-pools	lane_candidate_generation_keeps_abort_and_collision_order	deciding
 release_step::next_sleep_duration	release_step.rs	Convert the checked millisecond delay into the timer duration.	proved by core	Convert the checked millisecond delay into the timer duration.	release_step::next_sleep_ms	check_lane_sleep		core	cma-pools	release_step_labels_and_deadlines_are_stable	deciding
 release_step::next_sleep_ms	release_step.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lane_sleep_rule(now_ms, earliest_deadline_ms, result)))]	proved	Contract: lane_sleep_rule	lane_sleep_rule	check_lane_sleep	lane_sleep_rule	proof	cma-pools	release_step_labels_and_deadlines_are_stable	deciding
 released_runtime::ReleasedLane::version_in	released_runtime.rs	#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures lane_version(self, agent, machine, r)))]	proved	Contract: lane_version	lane_version	check_captured_lane	lane_version	proof	cma-pools	captured_release_never_falls_back_between_lanes	deciding

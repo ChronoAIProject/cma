@@ -66,7 +66,11 @@ use cma_pools::reconcile_pool_policy::{
     pool_scale_down_holds_claims, CandidateWithdrawal, DrainClaimDiagnosticPlan, PoolDrainPlan,
     PoolReconcileStage, PoolServePlan, PoolStatusWrite, PoolStatusWritePlan,
 };
-use cma_pools::release_step::{active_candidate_deadline_ms, next_sleep_ms, LaneStep};
+use cma_pools::reconcile_pool_policy::PoolObservation;
+use cma_pools::release_step::{
+    active_candidate_deadline_ms, lane_candidate_readiness, lane_generation_step,
+    next_sleep_ms, LaneStep,
+};
 use cma_pools::released_runtime::{
     CandidateState, PromotionEvidence, ReleasedLane, ReleasedLaneRecord, ReleasedRuntimeRefusal,
 };
@@ -716,6 +720,32 @@ pub fn check_target_revisit_wait() {
     let overdue = target_revisit_wait_ms(19, 8);
     let clipped = target_revisit_wait_ms(i64::MIN, i64::MAX);
     assert(normal == 11 && overdue == 0 && clipped == i64::MAX as u64); // checks target_revisit_wait_rule as pool-scheduler-wait with check_target_revisit_wait in target_step::target_revisit_wait_keeps_the_original_millisecond_bounds
+}
+
+pub fn check_lane_generation(
+    target: &WarmPoolTarget, lane: &LaneRelease, image: &str, other: &str, generation: u64,
+)
+    requires
+        target.mode is LaneDefault, !target.lane_machine, target.status is Draining,
+        lane.lane is Agent, target.release_seq > lane.release_seq, image@ != other@,
+{
+    let empty = lane_generation_step(None, lane, image, 1_023);
+    let retiring = lane_generation_step(Some((target, image)), lane, image, 1_023);
+    let wrong_image = lane_generation_step(Some((target, other)), lane, image, 1_022);
+    let exhausted = lane_generation_step(Some((target, other)), lane, image, 1_023);
+    assert(empty is UseCurrent && retiring is WaitingForRetirement && wrong_image is TryNext && exhausted is Exhausted); // checks lane_generation_rule as lane-generation-step with check_lane_generation in lane_candidate_generation_keeps_abort_and_collision_order
+    let collision = lane_generation_step(Some((target, other)), lane, image, generation);
+    assert(generation < 1_023 ==> collision is TryNext);
+    assert(generation >= 1_023 ==> collision is Exhausted);
+}
+
+pub fn check_lane_candidate_readiness(observation: PoolObservation, goal: u32)
+    requires observation.observed, !observation.deleting,
+{
+    let absent = lane_candidate_readiness(None, 0);
+    let exact = lane_candidate_readiness(Some(observation), observation.ready_replicas);
+    let observed = lane_candidate_readiness(Some(observation), goal);
+    assert(absent == (0, false) && exact == (observation.ready_replicas, true) && observed.0 == observation.ready_replicas && (observed.1 <==> observation.ready_replicas >= goal)); // checks lane_candidate_readiness_rule as lane-candidate-readiness with check_lane_candidate_readiness in lane_candidate_readiness_keeps_exact_observed_count
 }
 
 pub fn check_lane_step_label() {

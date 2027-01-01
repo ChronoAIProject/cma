@@ -11,6 +11,19 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("reconcile_pool_policy_spec.rs");
 
+/// A watch-backed observation of one provider pool; reading it makes no request.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PoolObservation {
+    pub matches_binding: bool,
+    pub desired_replicas: u32,
+    pub ready_replicas: u32,
+    pub observed: bool,
+    pub deleting: bool,
+    /// The newest operation fence the provider resources carry.
+    pub op_fence: Option<u64>,
+}
+
 /// Do not scale out the remaining provider capacity while a claim is in flight.
 /// Rule — Hold a live zero resize until every active claim clears.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>

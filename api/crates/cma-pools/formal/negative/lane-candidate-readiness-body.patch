@@ -1,0 +1,7 @@
+--- a/src/release_step.rs
++++ b/src/release_step.rs
+@@ -81,3 +81,3 @@
+             observed.ready_replicas,
+-            observed.observed && !observed.deleting && observed.ready_replicas >= target_replicas,
++            observed.observed && !observed.deleting && observed.ready_replicas > target_replicas,
+         ),

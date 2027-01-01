@@ -1,7 +1,10 @@
 //! Step outcomes and deadline sleep helpers for `LaneReleaseController`.
 use std::time::Duration;
 
-use crate::warm_pool::CANDIDATE_PREWARM_DEADLINE_MS;
+use crate::reconcile_pool_policy::PoolObservation;
+use crate::warm_pool::{
+    LaneRelease, WarmPoolMode, WarmPoolStatus, WarmPoolTarget, CANDIDATE_PREWARM_DEADLINE_MS,
+};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -18,6 +21,69 @@ pub const LANE_SAFETY_TICK: Duration = Duration::from_millis(LANE_SAFETY_TICK_MS
 /// Floor for imminent or overdue candidate deadlines to avoid tight spin loops.
 #[cfg(test)]
 const OVERDUE_DEADLINE_FLOOR: Duration = Duration::from_millis(OVERDUE_DEADLINE_FLOOR_MS);
+
+/// The lane controller considers generations 0 through 1,023.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_RELEASE_GENERATIONS: u64 = 1_024;
+
+/// How a stored target affects staging at its generation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaneGenerationStep {
+    UseCurrent,
+    TryNext,
+    WaitingForRetirement,
+    Exhausted,
+}
+
+/// Reuse a compatible generation, or wait if its aborted candidate still retires.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures lane_generation_rule(current, lane, image, generation, result),
+))]
+pub fn lane_generation_step(
+    current: Option<(&WarmPoolTarget, &str)>,
+    lane: &LaneRelease,
+    image: &str,
+    generation: u64,
+) -> LaneGenerationStep {
+    let Some((target, current_image)) = current else {
+        return LaneGenerationStep::UseCurrent;
+    };
+    let compatible = !matches!(target.status, WarmPoolStatus::Retired)
+        && matches!(target.mode, WarmPoolMode::LaneDefault)
+        && target.lane_machine == lane.lane.is_machine()
+        && current_image == image;
+    if compatible {
+        if !matches!(target.status, WarmPoolStatus::Draining | WarmPoolStatus::Removing) {
+            return LaneGenerationStep::UseCurrent;
+        }
+        if target.release_seq > lane.release_seq {
+            return LaneGenerationStep::WaitingForRetirement;
+        }
+    }
+    if generation < MAX_RELEASE_GENERATIONS - 1 {
+        LaneGenerationStep::TryNext
+    } else {
+        LaneGenerationStep::Exhausted
+    }
+}
+
+/// Report the observed ready count and whether the current provider view permits promotion.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures lane_candidate_readiness_rule(observation, target_replicas, result),
+))]
+pub fn lane_candidate_readiness(
+    observation: Option<PoolObservation>,
+    target_replicas: u32,
+) -> (u32, bool) {
+    match observation {
+        Some(observed) => (
+            observed.ready_replicas,
+            observed.observed && !observed.deleting && observed.ready_replicas >= target_replicas,
+        ),
+        None => (0, false),
+    }
+}
 
 /// Why a staged candidate was withdrawn.
 #[cfg_attr(verus_keep_ghost, verus_verify)]

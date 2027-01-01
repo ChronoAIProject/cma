@@ -751,6 +751,82 @@ fn provider_authority_keeps_receipt_and_refusal_order() {
 }
 
 #[test]
+fn lane_candidate_generation_keeps_abort_and_collision_order() {
+    use cma_pools::release_step::{
+        lane_generation_step, LaneGenerationStep::*, MAX_RELEASE_GENERATIONS,
+    };
+    use cma_pools::warm_pool::{LaneRelease, WarmPoolLane, WarmPoolMode, WarmPoolStatus, WarmPoolTarget};
+
+    assert_eq!(MAX_RELEASE_GENERATIONS, 1_024);
+    let mut lane = LaneRelease::bootstrap(WarmPoolLane::Agent);
+    lane.release_seq = 7;
+    let mut stored = WarmPoolTarget {
+        pool_id: "pool".into(),
+        shard_id: 0,
+        lane_machine: false,
+        mode: WarmPoolMode::LaneDefault,
+        status: WarmPoolStatus::Draining,
+        isolation_profile_sha256: "0".repeat(64),
+        target_replicas: 0,
+        operator_replicas: None,
+        active_claims: 0,
+        release_seq: 8,
+        retire_eligible_after_ms: None,
+        last_detached_at_ms: 0,
+        idle_ttl_ms: None,
+        op_lease: None,
+    };
+    let step = |target: &WarmPoolTarget, image: &str, generation| {
+        lane_generation_step(Some((target, image)), &lane, "desired", generation)
+    };
+    assert_eq!(lane_generation_step(None, &lane, "desired", 1_023), UseCurrent);
+    assert_eq!(step(&stored, "desired", 1_023), WaitingForRetirement);
+    assert_eq!(step(&stored, "other", 1_022), TryNext);
+    assert_eq!(step(&stored, "other", 1_023), Exhausted);
+    stored.mode = WarmPoolMode::OperatorCustom;
+    assert_eq!(step(&stored, "desired", 1_022), TryNext);
+    stored.mode = WarmPoolMode::LaneDefault;
+    stored.lane_machine = true;
+    assert_eq!(step(&stored, "desired", 1_022), TryNext);
+    stored.lane_machine = false;
+    stored.status = WarmPoolStatus::Retired;
+    assert_eq!(step(&stored, "desired", 1_022), TryNext);
+    stored.status = WarmPoolStatus::Removing;
+    stored.release_seq = 7;
+    assert_eq!(step(&stored, "desired", 1_022), TryNext);
+    stored.status = WarmPoolStatus::Preparing;
+    assert_eq!(step(&stored, "desired", 1_023), UseCurrent);
+}
+
+#[test]
+fn lane_candidate_readiness_keeps_exact_observed_count() {
+    use cma_pools::{
+        reconcile_pool_policy::PoolObservation,
+        release_step::lane_candidate_readiness,
+    };
+
+    let view = PoolObservation {
+        matches_binding: false,
+        desired_replicas: 4,
+        ready_replicas: 2,
+        observed: true,
+        deleting: false,
+        op_fence: None,
+    };
+    assert_eq!(lane_candidate_readiness(None, 0), (0, false));
+    assert_eq!(lane_candidate_readiness(Some(view), 2), (2, true));
+    assert_eq!(lane_candidate_readiness(Some(view), 3), (2, false));
+    assert_eq!(
+        lane_candidate_readiness(Some(PoolObservation { deleting: true, ..view }), 0),
+        (2, false),
+    );
+    assert_eq!(
+        lane_candidate_readiness(Some(PoolObservation { observed: false, ..view }), 0),
+        (2, false),
+    );
+}
+
+#[test]
 fn release_step_labels_and_deadlines_are_stable() {
     assert_eq!(LaneStep::Current.label(), "current");
     assert_eq!(LaneStep::Lost.label(), "lost");

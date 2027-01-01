@@ -1,5 +1,33 @@
 verus! {
 
+pub open spec fn lane_generation_rule(
+    current: Option<(&WarmPoolTarget, &str)>, lane: &LaneRelease, image: &str, generation: u64,
+    result: LaneGenerationStep,
+) -> bool {
+    let serves = current matches Some((target, stored_image))
+        && target.mode is LaneDefault && target.lane_machine == (lane.lane is Machine)
+        && stored_image@ == image@;
+    let live = current matches Some((target, _)) && (target.status is Preparing || target.status is Active);
+    let aborted = current matches Some((target, _))
+        && (target.status is Draining || target.status is Removing)
+        && target.release_seq > lane.release_seq;
+    let use_current = current is None || (serves && live);
+    let wait = serves && aborted;
+    &&& ((result is UseCurrent) <==> use_current)
+    &&& ((result is WaitingForRetirement) <==> wait)
+    &&& ((result is TryNext) <==> !use_current && !wait && generation < 1_023)
+    &&& ((result is Exhausted) <==> !use_current && !wait && generation >= 1_023)
+}
+
+pub open spec fn lane_candidate_readiness_rule(
+    observation: Option<PoolObservation>, target_replicas: u32, result: (u32, bool),
+) -> bool {
+    &&& (observation is None ==> result.0 == 0)
+    &&& (observation matches Some(observed) ==> result.0 == observed.ready_replicas)
+    &&& (result.1 <==> (observation matches Some(observed)
+        && observed.observed && !observed.deleting && observed.ready_replicas >= target_replicas))
+}
+
 pub open spec fn lane_step_label_rule(step: &LaneStep, label: &str) -> bool {
     &&& ((step is Current) <==> label@ == "current"@)
     &&& ((step is Unconfigured) <==> label@ == "unconfigured"@)

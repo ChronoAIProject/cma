@@ -244,17 +244,7 @@ pub(crate) trait PoolStore: Send + Sync {
     ) -> Result<AdminAdmission, WarmPoolV2Error>;
 }
 
-/// A watch-backed observation of one provider pool; reading it makes no request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PoolObservation {
-    pub(crate) matches_binding: bool,
-    pub(crate) desired_replicas: u32,
-    pub(crate) ready_replicas: u32,
-    pub(crate) observed: bool,
-    pub(crate) deleting: bool,
-    /// The newest operation fence the provider resources carry.
-    pub(crate) op_fence: Option<u64>,
-}
+pub(crate) use cma_pools::reconcile_pool_policy::PoolObservation;
 
 /// A fenced pool reconcile for the provider.
 #[derive(Clone, Debug, PartialEq, Eq)]
