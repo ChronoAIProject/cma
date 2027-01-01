@@ -49,4 +49,10 @@ pub fn retained_pool_binding_requires_all_names_digest_and_uids() {
     let no_pool_uid = pool_retained_binding_matches(expected, expected, ("template-uid", ""));
     assert(matches && !digest && !template && !pool && !no_template_uid && !no_pool_uid); // checks pool_retained_binding_rule with pool_management_plan::retained_pool_binding_requires_all_names_digest_and_uids in pool_management_plan::retained_pool_binding_checks_each_identity_field
 }
+pub fn pool_definition_admits_the_last_byte_and_refuses_the_next() {
+    let last = pool_definition_fits(131_072);
+    let first_refused = pool_definition_fits(131_073);
+    assert(last && !first_refused); // checks pool_definition_byte_bound with pool_management_plan::pool_definition_admits_the_last_byte_and_refuses_the_next in pool_management_plan::pool_definition_preserves_wire_bytes_and_read_bound
+}
+
 }

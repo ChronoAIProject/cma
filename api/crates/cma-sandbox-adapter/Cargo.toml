@@ -2060,9 +2060,12 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Verify the authority of retained pool configurations and cold pool bindings."
+text = "Verify the original authority and encode or decode retained pool definitions."
 items = [
     "management_plan_policy", "management_plan_policy::pool_plan_scope_matches",
     "management_plan_policy::pool_plan_authority_matches", "management_plan_policy::pool_cold_authority_matches",
     "management_plan_policy::pool_retained_binding_matches",
+    "management_plan_policy::pool_definition_fits",
+    "management_definition", "management_definition::NativePoolDefinition", "management_definition::PoolDefinitionError",
+    "management_definition::encode_pool_definition", "management_definition::decode_pool_definition",
 ]

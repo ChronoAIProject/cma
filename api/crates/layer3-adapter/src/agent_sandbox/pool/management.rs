@@ -1,6 +1,7 @@
 //! Discover and resize original pools without replacing their admission policy.
 use cma_sandbox_adapter::{
     claim_inventory_policy::InventoryPageError,
+    management_definition::encode_pool_definition,
     management_inventory::{list_pool_inventory, PoolInventoryError},
     management_observation::verify_pool_spec_pair,
     management_plan_policy::{
@@ -32,13 +33,6 @@ pub(super) fn initialize_inventory_metric() {
     metrics::counter!(LEGACY_INVENTORY_CALLS).increment(0);
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Definition {
-    pub(super) spec: NativePoolSpec,
-    pub(super) pod_policy: NativePoolPodPolicy,
-}
-
 /// Persist before the initial configure call, including deployment Pod defaults.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -50,12 +44,10 @@ pub struct NativePoolConfiguration {
     pub config_sha256: String,
 }
 
+// formal: blocked — Encode the original pool definition through Adapter. | Serde JSON | Preserve configured Pod policy and the existing error. | agent_sandbox::pool::management_tests::inventory_reconstructs_exact_bindings_and_selection_requires_current_ready_policy
 pub(super) fn definition(config: &AgentSandboxConfig, spec: &NativePoolSpec) -> Result<String> {
-    serde_json::to_string(&Definition {
-        spec: spec.clone(),
-        pod_policy: NativePoolPodPolicy::from(config),
-    })
-    .map_err(|_| rejected("native pool definition is invalid"))
+    encode_pool_definition(spec, NativePoolPodPolicy::from(config))
+        .map_err(|_| rejected("native pool definition is invalid"))
 }
 
 impl AgentSandboxPools {

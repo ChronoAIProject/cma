@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_plan_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_plan_policy_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn pool_definition_byte_bound(bytes: usize, result: bool) -> bool {
+-    !result <==> bytes > 131_072
++    !result <==> bytes > 131_073
+ }

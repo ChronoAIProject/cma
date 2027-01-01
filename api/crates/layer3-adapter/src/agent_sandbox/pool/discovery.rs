@@ -1,9 +1,12 @@
 //! Pool discovery and per-pool isolation for bounded inventory reads.
+use cma_sandbox_adapter::management_definition::{
+    decode_pool_definition as decode_definition, NativePoolDefinition, PoolDefinitionError,
+};
 use kube::{api::DynamicObject, ResourceExt};
 
 use super::{
     api_error,
-    management::{binding, status, target, Definition},
+    management::{binding, status, target},
     model, rejected, AgentSandboxConfig, AgentSandboxPools, NativePoolSpec, NativePoolStatus,
     Result, DEFINITION_ANNOTATION,
 };
@@ -73,6 +76,7 @@ fn parse_pool_definition(
     Ok((config, spec, desired))
 }
 
+// formal: blocked — Rebuild configuration from the exact retained pool definition. | Kubernetes annotations and Serde JSON | Preserve the missing, oversized and malformed refusals before applying the recorded Pod defaults. | agent_sandbox::pool::management_tests::discovery_refuses_metadata_spec_readiness_or_template_identity_drift
 pub(super) fn decode_pool_definition(
     base: &AgentSandboxConfig,
     pool: &DynamicObject,
@@ -80,10 +84,16 @@ pub(super) fn decode_pool_definition(
     let encoded = pool
         .annotations()
         .get(DEFINITION_ANNOTATION)
-        .filter(|v| v.len() <= 128 * 1024)
-        .ok_or_else(|| rejected("native pool definition is missing or exceeds its bound"))?;
-    let definition: Definition =
-        serde_json::from_str(encoded).map_err(|_| rejected("native pool definition is invalid"))?;
+        .map(String::as_str);
+    let definition: NativePoolDefinition<
+        NativePoolSpec,
+        crate::agent_sandbox::NativeTemplateNetworkPolicy,
+    > = decode_definition(encoded).map_err(|error| match error {
+        PoolDefinitionError::MissingOrOversized => {
+            rejected("native pool definition is missing or exceeds its bound")
+        }
+        PoolDefinitionError::Malformed => rejected("native pool definition is invalid"),
+    })?;
     let config = AgentSandboxConfig {
         runtime_class: definition.pod_policy.runtime_class,
         service_account: definition.pod_policy.service_account,
