@@ -3,7 +3,8 @@ use cma_pools::{
     encode_pool_target, pool_target_durable_fence, pool_target_mode_from_label,
     pool_target_read_revision, pool_target_status_from_label, pool_target_write_revision,
     warm_pool::{
-        pool_shard_id, PoolOpKind, PoolOpLease, WarmPoolMode, WarmPoolStatus, WarmPoolTarget,
+        next_signed_u64, pool_shard_id, PoolOpKind, PoolOpLease, WarmPoolMode, WarmPoolStatus,
+        WarmPoolTarget,
     },
     AdminOpSettlementKey, PendingAdminSettlement, PoolTargetCodecError, WarmPoolTargetDoc,
 };
@@ -87,6 +88,10 @@ fn target_revisions_preserve_historical_zero_and_signed_bounds() {
     assert_eq!(pool_target_write_revision(8), Some(8));
     assert_eq!(pool_target_write_revision(i64::MAX as u64), Some(i64::MAX));
     assert_eq!(pool_target_write_revision(i64::MAX as u64 + 1), None);
+    assert_eq!(next_signed_u64(0), Some(1));
+    assert_eq!(next_signed_u64(i64::MAX as u64 - 1), Some(i64::MAX as u64));
+    assert_eq!(next_signed_u64(i64::MAX as u64), None);
+    assert_eq!(next_signed_u64(u64::MAX), None);
 }
 
 #[test]

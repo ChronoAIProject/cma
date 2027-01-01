@@ -518,6 +518,7 @@ items = [
     "warm_pool::WarmPoolTarget::status",
     "warm_pool::WarmPoolTarget::target_replicas",
     "warm_pool::WarmPoolTarget::validate",
+    "warm_pool::next_signed_u64",
     "warm_pool::WarmPoolTransitionError",
     "warm_pool::WarmPoolTransitionError::ActiveClaimsRemaining",
     "warm_pool::WarmPoolTransitionError::ActiveClaimsRemaining::active_claims",

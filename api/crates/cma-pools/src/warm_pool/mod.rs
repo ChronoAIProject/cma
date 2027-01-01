@@ -22,7 +22,7 @@ pub use lease::{
     PromotionLeaseRefusal, TargetLeaseStep,
 };
 pub use model::{
-    WarmPoolLane, WarmPoolMode, WarmPoolModelError, WarmPoolStatus, WarmPoolTarget,
+    next_signed_u64, WarmPoolLane, WarmPoolMode, WarmPoolModelError, WarmPoolStatus, WarmPoolTarget,
     CANDIDATE_PREWARM_DEADLINE_MS, DEFAULT_COLD_IDLE_TTL_MS, DEFAULT_SUPERSEDED_COOLDOWN_MS,
     MAX_TARGET_REPLICAS, SYSTEM_WARM_POOL_OWNER_ID, TERMINAL_STATUS_NAMES,
 };

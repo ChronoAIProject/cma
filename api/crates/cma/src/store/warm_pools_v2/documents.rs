@@ -17,11 +17,10 @@ pub(crate) use cma_pools::{AdminSettledOutcome, LaneReleaseDoc, PendingAdminSett
 pub(crate) type WarmPoolTargetDoc =
     cma_pools::WarmPoolTargetDoc<NativePoolConfiguration, NativePoolBinding>;
 
-// formal: core — Convert only after the original field passes its signed range check. | cma_pools::checked::require_signed_u64
+// formal: core — Keep the exact signed value and original field on refusal. | cma_pools::pool_signed_bson_field
 pub(super) fn signed_u64(value: u64, field: &'static str) -> Result<i64, WarmPoolV2StoreError> {
-    cma_pools::checked::require_signed_u64(value, field)
-        .map(|()| value as i64)
-        .map_err(|_| WarmPoolV2StoreError::Invalid(field))
+    cma_pools::pool_signed_bson_field(value, field)
+        .map_err(|error| WarmPoolV2StoreError::Invalid(error.0))
 }
 
 // formal: no decision — Forward the lease and preserve the refusal field from Pools.
@@ -76,9 +75,9 @@ pub(super) fn decode_lane_release(raw: &Document) -> Result<LaneReleaseDoc, Warm
     cma_pools::decode_pool_lane_release(raw).map_err(|error| WarmPoolV2StoreError::Invalid(error.0))
 }
 
-// formal: core — Keep the existing revision error and convert the verified signed successor. | cma_pools::checked::next_signed_u64
+// formal: core — Keep the existing revision error and convert the verified signed successor. | cma_pools::warm_pool::next_signed_u64
 pub(super) fn next_revision(revision: u64) -> Result<i64, WarmPoolV2StoreError> {
-    cma_pools::checked::next_signed_u64(revision)
+    cma_pools::warm_pool::next_signed_u64(revision)
         .map(|next| next as i64)
         .ok_or(WarmPoolV2StoreError::Invalid("revision"))
 }
