@@ -135,7 +135,6 @@ impl Fixture {
         state.access_handle = Some(AccessHandle {
             binding_id: SecretValue::new(BINDING.into()),
             signing_key: proof::generate_key().unwrap(),
-            limited: true,
         });
         self.store.put_subject(state.clone()).await.unwrap();
         state
@@ -175,7 +174,7 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn one_lease_renews_a_limited_binding_for_competing_callers() {
+async fn one_lease_renews_a_binding_for_competing_callers() {
     let f = Fixture::new(vec![(200, SUCCESS)]).await;
     let initial = f.seed().await;
     assert!(due(&initial));

@@ -90,8 +90,6 @@ pub struct SubjectRefreshLease {
 pub struct AccessHandle {
     pub binding_id: SecretValue,
     pub signing_key: SecretValue,
-    /// The provider limited the binding to the collecting key's services.
-    pub limited: bool,
 }
 
 #[derive(Debug, Clone)]

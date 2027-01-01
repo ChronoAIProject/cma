@@ -206,7 +206,6 @@ async fn subject_handle_requires_both_fields_bound_to_the_subject_and_field() {
     original.access_handle = Some(cma_auth::AccessHandle {
         binding_id: SecretValue::new("fixture-binding-id".into()),
         signing_key: SecretValue::new("fixture-signing-material".into()),
-        limited: true,
     });
     let document = store.subject_to_doc(original.clone()).unwrap();
     let bytes = serialize_to_vec(&document).unwrap();
@@ -224,26 +223,22 @@ async fn subject_handle_requires_both_fields_bound_to_the_subject_and_field() {
     assert_eq!(restored.tokens, original.tokens);
 
     let stored: Document = deserialize_from_slice(&bytes).unwrap();
-    assert!(stored.get_bool("access_limited").unwrap());
-    for field in ["access_binding_id", "access_signing_key", "access_limited"] {
+    for field in ["access_binding_id", "access_signing_key"] {
         let mut malformed = stored.clone();
         malformed.insert(field, "fixture-unsealed-material");
         let error = store.subject_from_document(malformed).unwrap_err();
         assert!(matches!(error, StoreError::Malformed(_)));
         assert!(!format!("{error:?} {error}").contains("fixture-unsealed-material"));
     }
-    let mut full = original.clone();
-    full.access_handle.as_mut().unwrap().limited = false;
-    let full_doc = store.subject_to_doc(full.clone()).unwrap();
-    let full_bytes = serialize_to_vec(&full_doc).unwrap();
-    let stored: Document = deserialize_from_slice(&full_bytes).unwrap();
-    assert!(!stored.contains_key("access_limited"));
-    let decoded = store
-        .subject_from_doc(deserialize_from_slice(&full_bytes).unwrap())
-        .unwrap();
-    assert_eq!(decoded.access_handle, full.access_handle);
-    let mut orphan = store.subject_to_doc(subject_state(None)).unwrap();
-    orphan.access_limited = true;
+    let mut without_token = original.clone();
+    without_token.tokens = None;
+    assert!(matches!(
+        store.subject_to_doc(without_token),
+        Err(StoreError::Malformed(_))
+    ));
+    let mut orphan = document.clone();
+    orphan.access_token = None;
+    orphan.token_expires_at = None;
     let mut missing_key = document.clone();
     missing_key.access_signing_key = None;
     let mut missing_id = document.clone();

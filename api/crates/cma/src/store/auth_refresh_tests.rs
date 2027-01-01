@@ -48,7 +48,6 @@ async fn mongo_access_handle_is_sealed_across_replicas_and_removed_on_replacemen
     original.access_handle = Some(cma_auth::AccessHandle {
         binding_id: SecretValue::new("fixture-binding-id".into()),
         signing_key: SecretValue::new("fixture-proof-material".into()),
-        limited: true,
     });
     assert!(first.insert_subject(original.clone()).await.unwrap());
     let rows = client.database(&name).collection::<Document>(SUBJECTS);
@@ -57,7 +56,6 @@ async fn mongo_access_handle_is_sealed_across_replicas_and_removed_on_replacemen
     for field in ["access_binding_id", "access_signing_key"] {
         assert!(raw.get_document(field).is_ok());
     }
-    assert!(raw.get_bool("access_limited").unwrap());
     let stored = second.subject(&original.subject).await.unwrap().unwrap();
     assert_eq!(stored.access_handle, original.access_handle);
     assert_eq!(stored.tokens, original.tokens);
@@ -69,7 +67,7 @@ async fn mongo_access_handle_is_sealed_across_replicas_and_removed_on_replacemen
         .await
         .unwrap());
     let raw = rows.find_one(filter).await.unwrap().unwrap();
-    for field in ["access_binding_id", "access_signing_key", "access_limited"] {
+    for field in ["access_binding_id", "access_signing_key"] {
         assert!(!raw.contains_key(field));
     }
     let current = first.subject(&original.subject).await.unwrap().unwrap();

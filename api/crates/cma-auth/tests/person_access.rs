@@ -17,36 +17,33 @@ fn renewal_prefers_a_working_sign_in_then_a_handle() {
     );
     assert_eq!(state.renewal(), Absent);
     assert!(state.access_handle.is_none());
-    for limited in [true, false] {
-        for (refresh, with_binding, without_binding) in [
-            (None, Handle, Absent),
-            (Some(""), Handle, Absent),
-            (Some(" \t"), Handle, Absent),
-            (Some("fixture-refresh"), SignIn, SignIn),
+    for (refresh, with_binding, without_binding) in [
+        (None, Handle, Absent),
+        (Some(""), Handle, Absent),
+        (Some(" \t"), Handle, Absent),
+        (Some("fixture-refresh"), SignIn, SignIn),
+    ] {
+        state.tokens = Some(DurableSubjectTokens {
+            access_token: SecretValue::new("fixture-access".into()),
+            refresh_token: refresh.map(|s| SecretValue::new(s.into())),
+            expires_at: std::time::SystemTime::UNIX_EPOCH,
+        });
+        state.access_handle = Some(AccessHandle {
+            binding_id: SecretValue::new("fixture-binding".into()),
+            signing_key: SecretValue::new("fixture-signing-material".into()),
+        });
+        assert_eq!(state.renewal(), with_binding);
+        let diagnostic = format!("{state:?}");
+        for hidden in [
+            "fixture-binding",
+            "fixture-signing-material",
+            "fixture-refresh",
+            "fixture-access",
         ] {
-            state.tokens = Some(DurableSubjectTokens {
-                access_token: SecretValue::new("fixture-access".into()),
-                refresh_token: refresh.map(|s| SecretValue::new(s.into())),
-                expires_at: std::time::SystemTime::UNIX_EPOCH,
-            });
-            state.access_handle = Some(AccessHandle {
-                binding_id: SecretValue::new("fixture-binding".into()),
-                signing_key: SecretValue::new("fixture-signing-material".into()),
-                limited,
-            });
-            assert_eq!(state.renewal(), with_binding);
-            let diagnostic = format!("{state:?}");
-            for hidden in [
-                "fixture-binding",
-                "fixture-signing-material",
-                "fixture-refresh",
-                "fixture-access",
-            ] {
-                assert!(!diagnostic.contains(hidden));
-            }
-            state.access_handle = None;
-            assert_eq!(state.renewal(), without_binding);
+            assert!(!diagnostic.contains(hidden));
         }
+        state.access_handle = None;
+        assert_eq!(state.renewal(), without_binding);
     }
 }
 

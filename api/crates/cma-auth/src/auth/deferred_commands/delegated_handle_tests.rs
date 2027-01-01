@@ -19,7 +19,6 @@ async fn handle_only_renewal_keeps_personal_and_delegated_custody_checks() {
     state.access_handle = Some(AccessHandle {
         binding_id: SecretValue::new("fixture-binding".into()),
         signing_key: crate::auth::person_access::proof::generate_key().unwrap(),
-        limited: false,
     });
     fixture.store.put_subject(state.clone()).await.unwrap();
     let mut request = RequestAuth {
