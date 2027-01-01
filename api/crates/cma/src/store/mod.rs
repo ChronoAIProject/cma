@@ -443,8 +443,6 @@ pub(crate) mod transaction_terminal {
     pub(crate) use cma_core_store::transaction_terminal::quarantine::{
         QuarantineCapacityExhausted, DEFAULT_QUARANTINE_CAPACITY,
     };
-    #[cfg(test)]
-    pub(crate) use cma_core_store::transaction_terminal::TerminalSession;
 
     #[cfg(test)]
     pub(crate) mod kill_fixture;

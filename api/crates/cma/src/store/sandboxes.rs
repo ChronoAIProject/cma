@@ -81,7 +81,7 @@ pub(super) fn read_sandbox_admission_replay(
     sandbox_records::read_sandbox_admission_replay(document, SCHEMA)
 }
 
-pub(super) fn sandbox_replacement_fields(sandbox: &Sandbox) -> Result<Document, SandboxStoreError> {
+pub(crate) fn sandbox_replacement_fields(sandbox: &Sandbox) -> Result<Document, SandboxStoreError> {
     sandbox_records::sandbox_replacement_fields(sandbox, SCHEMA)
 }
 

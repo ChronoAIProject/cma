@@ -137,7 +137,7 @@ impl LifecycleReadback for MongoSandboxStore {
         segment: &'a Recorded,
         session: &'a mut mongodb::ClientSession,
     ) -> BoxFuture<'a, Result<bool, SandboxStoreError>> {
-        Box::pin(segment.matches(self, session))
+        Box::pin(segment.matches(self.logs(), session))
     }
 
     fn event_matches<'a>(

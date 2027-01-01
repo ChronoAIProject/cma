@@ -105,7 +105,10 @@ fn gates() -> AdmissionGates<MongoSandboxStore> {
             Box::pin(trigger_protocol::selected(store, admission, session))
         },
         replay: |store, admission, session| {
-            Box::pin(replay_in_transaction(store, admission, session))
+            Box::pin(async move {
+                let replayed = replay_in_transaction(store, admission, session).await;
+                replayed.map_err(ApplyError::from)
+            })
         },
         fence_initiation: |store, admission, initiation, session| {
             Box::pin(attribution::fence_initiation(

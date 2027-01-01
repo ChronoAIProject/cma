@@ -66,7 +66,7 @@ const REREAD_STEPS: RereadSteps<MongoSandboxStore> = RereadSteps {
     read_agent,
     read_receipt: |store, (claim, proof), stored, session| {
         Box::pin(async move {
-            let source = (store, &readback_steps());
+            let source = (store.logs(), &readback_steps());
             let core = store.core();
             core.read_startup_receipt(source, claim, proof, stored, session)
                 .await

@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use cma_core_store::agent_task_status::{active_starts, batch::read_batch};
+use cma_core_store::agent_task_status::{active_starts, batch};
 use cma_core_store::snapshot_hierarchy::{
     self, batch_needs_read, check_owner_page, retry_budget_exhausted, settle_attempt, TaskEvidence,
     WorkspaceRows, WorkspaceTaskReader,
@@ -186,7 +186,7 @@ impl WorkspaceTaskReader for MongoSandboxStore {
         agents: &'a [Agent],
         session: &'a mut ClientSession,
     ) -> BoxFuture<'a, Result<HashMap<AgentId, TaskEvidence>, SandboxStoreError>> {
-        Box::pin(read_batch(self.core(), agents, session, true))
+        Box::pin(batch::read_batch(self.core(), agents, session, true))
     }
 
     fn active_start<'a>(

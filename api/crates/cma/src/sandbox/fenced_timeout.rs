@@ -19,7 +19,8 @@ pub(crate) type PhaseBError =
 
 #[cfg(test)]
 mod tests {
-    use super::{confirmed_transition, Confirmed, TransitionOutcome};
+    use super::{confirmed_transition, Confirmed};
+    use cma_core_store::guarded::TransitionOutcome;
 
     #[test]
     fn guarded_transition_confirmation_preserves_each_store_outcome() {

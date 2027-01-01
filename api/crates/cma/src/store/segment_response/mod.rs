@@ -231,7 +231,7 @@ impl ReadPort for Source<'_> {
     }
 
     async fn verify_command_at(
-        self,
+        &self,
         binding: &CommandOutputBinding,
         head: &ReadHead,
         session: &mut ClientSession,

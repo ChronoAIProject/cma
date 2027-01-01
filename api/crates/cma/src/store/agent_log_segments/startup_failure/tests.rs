@@ -641,17 +641,24 @@ async fn reconcile_reservation_rejects_expired_or_delayed_db_without_authorizing
         scope_is_current: &current,
     };
     let bound = rollback.reservation().unwrap();
+    let (sessions, claimed) = (super::read_sessions(), super::claimed_rows());
 
     // Exhausted original deadline must immediately refuse Purge authorization.
     let expired = rollback
-        .reconcile_reservation(&store, &bound, Instant::now())
+        .reconcile_reservation(&store, &sessions, &claimed, &bound, Instant::now())
         .await;
     assert!(matches!(expired, Err(SandboxStoreError::Unavailable(_))));
 
     // Delayed DB witness lookup must return within the original deadline and never authorize Purge.
     let started = Instant::now();
     let delayed = rollback
-        .reconcile_reservation(&store, &bound, Instant::now() + Duration::from_millis(80))
+        .reconcile_reservation(
+            &store,
+            &sessions,
+            &claimed,
+            &bound,
+            Instant::now() + Duration::from_millis(80),
+        )
         .await;
     let elapsed = started.elapsed();
     assert!(matches!(delayed, Err(SandboxStoreError::Unavailable(_))));

@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::schema::DOCUMENT_SCHEMA_VERSION;
 use cma_core_store::agent_worker_transaction::publication_parents::fence_prepared_open;
 use mongodb::{event::command::CommandEvent, event::EventHandler, options::ClientOptions, Client};
 use std::sync::{Arc, Mutex};

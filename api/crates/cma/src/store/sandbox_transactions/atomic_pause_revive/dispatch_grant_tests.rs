@@ -146,7 +146,7 @@ async fn startup_revive_refreshes_the_committed_grant_and_preserves_its_hard_sto
             .sandboxes
             .update_one(
                 doc! { "_id": id },
-                doc! { "$set": { "op_lease": bson::serialize_to_document(&ctx.lease).unwrap() } },
+                doc! { "$set": { "op_lease": mongodb::bson::serialize_to_document(&ctx.lease).unwrap() } },
             )
             .await
             .unwrap();

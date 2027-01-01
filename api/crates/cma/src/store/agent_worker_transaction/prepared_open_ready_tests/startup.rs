@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::sandbox_mongo::record_bson;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]

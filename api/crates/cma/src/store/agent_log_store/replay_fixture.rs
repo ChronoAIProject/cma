@@ -81,7 +81,7 @@ pub(in crate::store) async fn seek_turn(
             .ok_or(SandboxStoreError::InvalidPage)?
     };
     let head = PreparedIntegrity
-        .read_head(store, &agent.id, &mut session)
+        .read_head(&store.logs(), &agent.id, &mut session)
         .await?
         .ok_or(SandboxStoreError::NotFound)?;
     if selected.seq != sequence
