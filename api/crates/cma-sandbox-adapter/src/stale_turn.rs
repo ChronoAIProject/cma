@@ -1,51 +1,13 @@
-//! Runtime evidence for settling an already accepted prompt.
-use crate::wire::v4::StaleTurnStopRequest;
+//! Compatibility names and provider-specific fixtures for stale-turn evidence.
 #[cfg(test)]
-use crate::{AgentSlot, RuntimeHandle, RuntimeOutputSource};
+use cma_runtime_wire::{agent::AgentSlot, runtime::RuntimeHandle, runtime_output::RuntimeOutputSource};
 
 pub(crate) use cma_runtime_wire::stale_turn::image_is_qualified;
 pub use cma_runtime_wire::stale_turn::{
     valid_image_digests, SealedOutput, StaleTurnHold, StaleTurnSeal, StaleTurnTarget,
     MAX_SEAL_BYTES, SEAL_VERSION, UNWRITTEN_VERSION,
 };
-
-pub struct StaleTurnEvidence {
-    pub seal: StaleTurnSeal,
-    pub bytes_read: usize,
-}
-
-/// Only an adapter that can authenticate the exact producer's durable seal may
-/// implement this capability. Observation cannot dispatch or cancel input, and
-/// a cancelled read cannot leave a detached probe running.
-#[async_trait::async_trait]
-pub trait StaleTurnProducer: Send + Sync {
-    /// Refuse late input only when this exact stream has never admitted the
-    /// prompt. A producer without that history must leave the turn untouched.
-    async fn decline_unwritten(
-        &self,
-        _request: &StaleTurnStopRequest,
-        _max_evidence_bytes: usize,
-    ) -> Result<StaleTurnEvidence, StaleTurnHold> {
-        Err(StaleTurnHold::Unsupported)
-    }
-
-    /// Stop reading producer evidence at the supplied cumulative byte bound.
-    async fn observe_stale_turn_seal(
-        &self,
-        target: &StaleTurnTarget,
-        max_evidence_bytes: usize,
-    ) -> Result<StaleTurnEvidence, StaleTurnHold>;
-
-    /// Submit one exact stop with the same admitted key on every retry and takeover.
-    /// The caller must first revalidate ownership and eligibility.
-    /// Acknowledgement only confirms submission. Observe the ordered result separately.
-    async fn request_stale_turn_stop(
-        &self,
-        _request: &StaleTurnStopRequest,
-    ) -> Result<(), StaleTurnHold> {
-        Err(StaleTurnHold::Unsupported)
-    }
-}
+pub use cma_sandbox_contract::stale_turn::{StaleTurnEvidence, StaleTurnProducer};
 
 #[cfg(test)]
 mod tests {
@@ -146,8 +108,8 @@ mod tests {
 
 #[cfg(test)]
 pub(crate) mod stop_fixture {
-    use crate::agent_sandbox::{AgentSandboxClient, AgentSandboxConfig};
-    use crate::hosted::{NativeRuntimeTransport, ProviderHostedControlTransport};
+    use crate::native::{AgentSandboxClient, AgentSandboxConfig};
+    use crate::hosted::live::{NativeRuntimeTransport, ProviderHostedControlTransport};
     use futures_util::{SinkExt, StreamExt};
     use serde_json::{json, Value};
     use std::{

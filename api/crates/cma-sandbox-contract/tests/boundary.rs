@@ -5,6 +5,7 @@ mod provider_finality;
 mod provider_connection_routes;
 
 mod boundary {
+    mod capabilities;
     mod authority;
     mod decisions;
     mod errors;

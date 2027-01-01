@@ -5,11 +5,12 @@ pub use cma_runtime_wire::browser::{
 
 #[async_trait::async_trait]
 pub trait BrowserAdapter: Send + Sync {
+    // formal: no decision — Return the original fixed unsupported capability response.
     async fn browser_control(
         &self,
-        _handle: &crate::RuntimeHandle,
-        _request: &crate::BrowserControlRequest,
-    ) -> crate::Result<crate::BrowserControlReceipt> {
+        _handle: &cma_runtime_wire::runtime::RuntimeHandle,
+        _request: &cma_runtime_wire::browser_control::BrowserControlRequest,
+    ) -> crate::Result<cma_runtime_wire::browser_control::BrowserControlReceipt> {
         Err(crate::AdapterError::Unsupported(
             "browser control is unavailable".into(),
         ))
@@ -17,7 +18,7 @@ pub trait BrowserAdapter: Send + Sync {
 
     async fn browser(
         &self,
-        handle: &crate::RuntimeHandle,
+        handle: &cma_runtime_wire::runtime::RuntimeHandle,
         request: &BrowserRequest,
     ) -> crate::Result<BrowserReceipt>;
 }

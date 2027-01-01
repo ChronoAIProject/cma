@@ -1,0 +1,7 @@
+--- a/src/owner_control_rules.rs
++++ b/src/owner_control_rules.rs
+@@ -8,3 +8,3 @@
+ pub fn owner_route_allowed(target: Option<&str>, owner_present: bool) -> bool {
+-    target.is_some() && !owner_present
++    target.is_some()
+ }

@@ -13,6 +13,8 @@ pub mod agent_sandbox {
 pub mod agent_provider;
 pub mod assigned_home;
 pub mod binding_diagnostics;
+pub mod browser;
+pub mod capacity_recovery;
 #[cfg(test)]
 mod allocation_probe;
 
@@ -60,6 +62,8 @@ pub mod home_volume;
 pub mod ingress_budget;
 pub mod native_authority;
 pub mod owner_protocol;
+pub mod owner_control;
+pub mod owner_control_rules;
 pub mod provider_finality;
 pub mod provider_selection;
 pub mod receiver_failure;
@@ -77,6 +81,7 @@ pub mod runtime_retirement;
 mod runtime_startup;
 pub mod runtime_startup_policy;
 pub mod sandbox_metrics;
+pub mod stale_turn;
 pub mod tool_diff;
 #[cfg(feature = "qualification-hooks")]
 pub mod warm_pool_qualification;

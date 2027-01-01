@@ -9,7 +9,7 @@ use cma_runtime_wire::agent;
 pub use agent_process_identity::AgentProcessAction;
 use cma_runtime_wire::agent_process_identity;
 use cma_runtime_wire::agent_attachment;
-pub mod agent_capacity_recovery;
+pub use cma_sandbox_adapter::agent_capacity_recovery;
 use cma_runtime_wire::agent_filesystem;
 #[cfg(test)]
 #[path = "../../cma-sandbox-contract/src/allocation_probe.rs"]
@@ -21,7 +21,7 @@ pub mod archive_source {
     };
 }
 pub mod binding_diagnostics;
-mod browser;
+use cma_sandbox_contract::browser;
 use cma_runtime_wire::browser_control;
 pub mod file_read_diagnostics {
     pub use cma_sandbox_contract::file_read_diagnostics::{
@@ -40,7 +40,7 @@ pub mod permanent_custody {
         digest, CustodyPolicy, GcsCustody, ObjectReceipt, PermanentCustody, Result, MAX_OBJECT_BYTES,
     };
 }
-pub mod stale_turn;
+pub use cma_sandbox_adapter::stale_turn;
 pub use agent_skill_install::{
     AgentSkillInstallReceipt, AgentSkillInstallRequest, AgentSkillUpgrade,
     AgentSkillUpgradeRefusal, MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS,
@@ -364,7 +364,15 @@ pub use agent_filesystem::{
     AgentFileRenameReceipt, AgentFileRenameRequest, AgentFileWriteReceipt, AgentFileWriteRequest,
     MAX_AGENT_FILE_BYTES, MAX_AGENT_FILE_ENTRIES,
 };
-pub mod owner_control;
+pub mod owner_control {
+    pub use cma_sandbox_contract::owner_control::{
+        agent_target, v4_agent_target, OwnerControlRoute, OwnerControlRouter,
+    };
+    pub type ControlRoutes = Vec<(
+        std::sync::Arc<OwnerControlRoute>,
+        std::sync::Arc<dyn crate::hosted::HostedControlTransport>,
+    )>;
+}
 pub mod owner_protocol;
 pub mod receiver_failure;
 mod runtime_retirement;

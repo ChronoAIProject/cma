@@ -1,0 +1,6 @@
+--- a/src/capacity_recovery_spec.rs
++++ b/src/capacity_recovery_spec.rs
+@@ -4,3 +4,2 @@
+     &&& observed is Some
+-    &&& observed->Some_0@ == expected@
+ }

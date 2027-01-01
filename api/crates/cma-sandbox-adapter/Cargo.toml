@@ -6339,3 +6339,31 @@ items = [
     "permission_state_binding::RetainedPermissionStorage", "permission_state_binding::MAX_OPTION_BYTES",
     "permission_state_binding::MAX_ENTRIES", "permission_state_binding::validate", "permission_state_binding::reply_plan",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind the original neutral evidence to its private provider channel and preserve the facade exports."
+items = [
+    "agent_capacity_recovery",
+    "stale_turn",
+    "agent_capacity_recovery::NativeRecoveryChannel",
+    "agent_capacity_recovery::CapacityRecoveryConfirmation",
+    "agent_capacity_recovery::CapacityRecoveryConnection",
+    "agent_capacity_recovery::CapacityRecoveryError",
+    "agent_capacity_recovery::CapacityRecoveryNativeProof",
+    "agent_capacity_recovery::CapacityRecoveryRequest",
+    "agent_capacity_recovery::CapacityRecoveryResult",
+    "agent_capacity_recovery::ConfirmedAgentState",
+    "agent_capacity_recovery::RetainedAgentTarget",
+    "agent_capacity_recovery::RetainedOutputBoundary",
+    "stale_turn::MAX_SEAL_BYTES",
+    "stale_turn::SEAL_VERSION",
+    "stale_turn::SealedOutput",
+    "stale_turn::StaleTurnEvidence",
+    "stale_turn::StaleTurnHold",
+    "stale_turn::StaleTurnProducer",
+    "stale_turn::StaleTurnSeal",
+    "stale_turn::StaleTurnTarget",
+    "stale_turn::UNWRITTEN_VERSION",
+    "stale_turn::valid_image_digests",
+]

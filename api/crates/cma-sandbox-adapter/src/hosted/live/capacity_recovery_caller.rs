@@ -33,7 +33,7 @@ pub(super) async fn reattach(
         |native, updates| native.reattach_existing(request, updates),
     )
     .await?;
-    CapacityRecoveryConnection::verified(request, channel, confirmation)
+    crate::agent_capacity_recovery::verified_connection(request, channel, confirmation)
 }
 
 #[cfg(test)]

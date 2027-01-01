@@ -486,3 +486,7 @@ pub use hosted::runtime_recovery_command;
 pub use hosted::{acp_mutex_binding, acp_shared_binding, acp_watch_binding, permission_state_binding};
 
 pub(crate) use cma_sandbox_contract::{desktop_ownership, DesktopConnection, DesktopConnectionHandle, DesktopFrame};
+
+pub mod agent_capacity_recovery;
+pub mod stale_turn;
+pub(crate) use cma_sandbox_contract::{browser::BrowserAdapter, owner_control};

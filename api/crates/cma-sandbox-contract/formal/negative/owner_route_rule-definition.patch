@@ -1,0 +1,7 @@
+--- a/src/owner_control_rules_spec.rs
++++ b/src/owner_control_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn owner_route_rule(target: Option<&str>, owner_present: bool) -> bool {
+-    !(target is None || owner_present)
++    target is Some
+ }

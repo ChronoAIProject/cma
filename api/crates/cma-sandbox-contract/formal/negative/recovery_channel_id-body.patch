@@ -1,0 +1,7 @@
+--- a/src/capacity_recovery.rs
++++ b/src/capacity_recovery.rs
+@@ -11,3 +11,3 @@
+         Some(id) => id == expected,
+-        None => false,
++        None => true,
+     }

@@ -1,8 +1,8 @@
 //! Restricted retained-conversation recovery. No Layer 2 types or input payloads
 //! cross this boundary. Only a native producer may supply the confirmation.
-use crate::ConversationChannel;
+use cma_sandbox_contract::conversation_channel::ConversationChannel;
 #[cfg(test)]
-use crate::{PromptIdentity, RuntimeHandle};
+use cma_runtime_wire::{prompt_identity::PromptIdentity, runtime::RuntimeHandle};
 
 pub use cma_runtime_wire::agent_capacity_recovery::{
     CapacityRecoveryConfirmation, CapacityRecoveryError, CapacityRecoveryNativeProof,
@@ -10,38 +10,33 @@ pub use cma_runtime_wire::agent_capacity_recovery::{
     RetainedOutputBoundary,
 };
 
-/// Constructed only after the producer's identity/state/output proof validates.
-/// The CMA recovery adapter keeps this channel unpublished until durable commit.
-pub struct CapacityRecoveryConnection {
-    channel: ConversationChannel,
-    confirmation: CapacityRecoveryConfirmation,
+/// An unpublished provider channel. Only the native recovery adapter can wrap it.
+pub struct NativeRecoveryChannel(ConversationChannel);
+
+impl cma_sandbox_contract::capacity_recovery::RecoveryChannel for NativeRecoveryChannel {
+    type Channel = ConversationChannel;
+
+    // formal: no decision — Borrow the exact original channel identifier.
+    fn conversation_id(&self) -> Option<&str> {
+        self.0.conversation_id.as_deref()
+    }
+
+    // formal: no decision — Unwrap the same unpublished channel.
+    fn into_channel(self) -> Self::Channel {
+        self.0
+    }
 }
 
-impl CapacityRecoveryConnection {
-    pub(crate) fn verified(
-        request: &CapacityRecoveryRequest,
-        channel: ConversationChannel,
-        confirmation: CapacityRecoveryConfirmation,
-    ) -> CapacityRecoveryResult<Self> {
-        confirmation.validate_for(request)?;
-        if channel.conversation_id.as_deref() != Some(request.target.conversation_id.as_str()) {
-            return Err(CapacityRecoveryError::IdentityConflict);
-        }
-        Ok(Self {
-            channel,
-            confirmation,
-        })
-    }
+pub type CapacityRecoveryConnection =
+    cma_sandbox_contract::capacity_recovery::CapacityRecoveryConnection<NativeRecoveryChannel>;
 
-    pub fn confirmation(&self) -> &CapacityRecoveryConfirmation {
-        &self.confirmation
-    }
-
-    /// Only the durable recovery consumer may pass this into staged registry
-    /// activation. This operation itself sends no input or acknowledgement.
-    pub fn into_parts(self) -> (ConversationChannel, CapacityRecoveryConfirmation) {
-        (self.channel, self.confirmation)
-    }
+// formal: core — Check the supplied receipt and the exact original unpublished channel. | cma_sandbox_contract::capacity_recovery::channel_identity_matches
+pub(crate) fn verified_connection(
+    request: &CapacityRecoveryRequest,
+    channel: ConversationChannel,
+    confirmation: CapacityRecoveryConfirmation,
+) -> CapacityRecoveryResult<CapacityRecoveryConnection> {
+    CapacityRecoveryConnection::verified(request, NativeRecoveryChannel(channel), confirmation)
 }
 
 #[cfg(test)]
