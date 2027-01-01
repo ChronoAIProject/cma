@@ -149,6 +149,37 @@ fn only_a_person_kind_that_nothing_contradicts_names_a_person() {
 }
 
 #[test]
+fn the_application_a_person_came_through_changes_nothing() {
+    let at = now();
+    let facts = |identity: VerifiedIdentity| {
+        (
+            identity.subject,
+            identity.permissions,
+            identity.service_id,
+            identity.expires_at,
+            identity.person,
+            identity.agent_key,
+        )
+    };
+    let agent = with(
+        at,
+        json!({"principal_kind": "agent", "api_key_id": "key-1", "owner_sub": OWNER}),
+    );
+    for (case, value) in [
+        ("person", person(at)),
+        ("no caller claims", legacy(at)),
+        ("agent key", agent),
+    ] {
+        let without = facts(verified(&value, at));
+        for client in [json!("app-1"), json!(""), json!(null)] {
+            let mut named = value.clone();
+            named["client_id"] = client.clone();
+            assert_eq!(facts(verified(&named, at)), without, "{case}: {client}");
+        }
+    }
+}
+
+#[test]
 fn caller_claims_are_strings_and_any_other_unknown_claim_is_still_refused() {
     let at = now();
     for field in [
@@ -157,6 +188,7 @@ fn caller_claims_are_strings_and_any_other_unknown_claim_is_still_refused() {
         "owner_sub",
         "org_id",
         "agent_id",
+        "client_id",
     ] {
         for wrong in [json!(1), json!(true), json!(["person"]), json!({})] {
             let mut value = claims(at);
