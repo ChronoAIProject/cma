@@ -1,6 +1,9 @@
 //! One accepted claim, one restricted attachment and one completion attempt.
 use std::time::{Duration, SystemTime};
 
+use cma_sandbox_ops::capacity_attachment::attempt_capacity_attachment;
+use cma_sandbox_ops::capacity_attachment_routing::RecoveryAttachmentAction;
+
 use layer2_core::{
     sandbox::agent_capacity_recovery::{
         activation::RecoveryActivation,
@@ -123,22 +126,21 @@ pub(super) async fn run<S: AcceptedWork, R: CapacityRecoveryRuntime>(
     }
     // This timeout is shorter than the claim, including bounded store work.
     // A timeout drops the attachment without input or acknowledgement.
-    let attached =
-        tokio::time::timeout(Duration::from_secs(15), runtime.reattach_existing(&claim)).await;
-    let (attachment, confirmation) = match attached {
-        Ok(Ok(attached)) => attached,
-        Ok(Err(RecoveryError::Unavailable)) | Err(_) => {
-            let now = at + started.elapsed();
-            return store
-                .retry(
-                    &claim,
-                    &layer2_core::rfc3339_at(now),
-                    &layer2_core::rfc3339_at(now + Duration::from_secs(30)),
-                )
-                .await;
-        }
-        Ok(Err(error)) => return Err(error),
-    };
+    let (attachment, confirmation) =
+        match attempt_capacity_attachment(runtime.reattach_existing(&claim)).await {
+            RecoveryAttachmentAction::Attached(attached) => attached,
+            RecoveryAttachmentAction::Retry => {
+                let now = at + started.elapsed();
+                return store
+                    .retry(
+                        &claim,
+                        &layer2_core::rfc3339_at(now),
+                        &layer2_core::rfc3339_at(now + Duration::from_secs(30)),
+                    )
+                    .await;
+            }
+            RecoveryAttachmentAction::Refuse(error) => return Err(error),
+        };
     confirmation.validate_for(&claim)?;
     let now = layer2_core::rfc3339_at(at + started.elapsed());
     let mut expected = claim.work.clone();

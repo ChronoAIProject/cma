@@ -1,0 +1,7 @@
+--- a/src/capacity_attachment_routing_spec.rs
++++ b/src/capacity_attachment_routing_spec.rs
+@@ -9,3 +9,3 @@
+         RecoveryAttachmentAction::Retry => observed is None
+-            || (exists|error: E| observed == Some(Err((RecoveryAttachmentFailure::Unavailable, error)))),
++            || (observed matches Some(Err(_))),
+         RecoveryAttachmentAction::Refuse(error) => exists|kind: RecoveryAttachmentFailure|

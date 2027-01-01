@@ -1,0 +1,7 @@
+--- a/src/capacity_attachment_routing.rs
++++ b/src/capacity_attachment_routing.rs
+@@ -34,3 +34,3 @@
+         Some(Ok(attachment)) => RecoveryAttachmentAction::Attached(attachment),
+-        None | Some(Err((RecoveryAttachmentFailure::Unavailable, _))) => {
++        None => {
+             RecoveryAttachmentAction::Retry

@@ -108,6 +108,8 @@ pub mod agent_worker {
     pub mod startup_publication;
     pub mod startup_timing;
 }
+pub mod capacity_attachment;
+pub mod capacity_attachment_routing;
 pub mod capacity_scheduler;
 pub mod capacity_scheduler_commit;
 pub mod capacity_scheduler_rules;

@@ -1787,3 +1787,6 @@ mod runtime_canary_admission_client;
 
 #[path = "reopen_output_client.rs"]
 mod reopen_output_client;
+
+#[path = "capacity_attachment_routing_client.rs"]
+mod capacity_attachment_routing_client;
