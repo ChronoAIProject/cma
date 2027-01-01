@@ -16,7 +16,7 @@ use mongodb::bson::{doc, Bson};
 
 use super::super::{
     row_state::{decode_payload, validate_state},
-    stored_identity::verify_stored_identity,
+    verify_stored_identity,
 };
 use super::*;
 

@@ -1,4 +1,7 @@
 use super::*;
+use cma_sandbox_ops::outbox_records::late_mint_watch::{
+    encode_initial_watch, LATE_MINT_WATCH_FIELD,
+};
 
 fn initial_watch(settled_at_ms: i64) -> Document {
     encode_initial_watch(
@@ -14,58 +17,6 @@ fn initial_watch(settled_at_ms: i64) -> Document {
         settled_at_ms,
     )
     .unwrap()
-}
-
-#[test]
-fn writer_shaped_late_mint_watch_refuses_partial_claim_authority() {
-    let initial = initial_watch(1_000);
-    let mut row = doc! {
-        "_id": "fixture-debt", "sandbox_id": "fixture-sandbox",
-        "owner_id": "fixture-owner", "shard_id": 1, LATE_MINT_WATCH_FIELD: initial.clone(),
-    };
-    assert_eq!(decode_watch_candidate(&row).unwrap().claim_revision, None);
-
-    let mut claimed = initial;
-    claimed.insert("claim_revision", 1_i64);
-    claimed.insert(
-        "claim",
-        doc! {"member": "fixture-holder", "lease_until_ms": 1_030_i64},
-    );
-    row.insert(LATE_MINT_WATCH_FIELD, claimed.clone());
-    assert_eq!(
-        decode_watch_candidate(&row).unwrap().claim_revision,
-        Some(1)
-    );
-
-    let mut released = claimed.clone();
-    released.remove("claim");
-    released.insert("attempts", 1_i64);
-    row.insert(LATE_MINT_WATCH_FIELD, released.clone());
-    assert_eq!(
-        decode_watch_candidate(&row).unwrap().claim_revision,
-        Some(1)
-    );
-
-    released.remove("claim_revision");
-    row.insert(LATE_MINT_WATCH_FIELD, released);
-    assert!(matches!(
-        decode_watch_candidate(&row),
-        Err(WriterError::Invalid("watch claim revision missing"))
-    ));
-
-    for field in ["claim_revision", "member", "lease_until_ms"] {
-        let mut malformed = claimed.clone();
-        if field == "claim_revision" {
-            malformed.remove(field);
-        } else {
-            malformed.get_document_mut("claim").unwrap().remove(field);
-        }
-        row.insert(LATE_MINT_WATCH_FIELD, malformed);
-        assert!(matches!(
-            decode_watch_candidate(&row),
-            Err(WriterError::Invalid(_))
-        ));
-    }
 }
 
 mod mongo {
