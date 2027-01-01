@@ -170,11 +170,20 @@ an exact one-crate self-comparison when the same compiler route appears on
 both sides. Commit `api/formal/reviewed-delegations.tsv` with the ordered TSV
 columns `crate`, `function`, `file`, `source`, `product`, `delegation`, and
 `review`. Cite the original reviewed source commit and the architect's
-review. Generate `product` using `delegation_receipts.product_fingerprint`
-on that commit. Generate `delegation` using `delegation_fingerprint` on each
-review item emitted by that exact self-comparison. The inventory and boundary
-results report matching records in `reviewed_delegations`. A changed source,
-route, or cross-tree comparison still requests the ordinary review. Proofs,
+review. For a crate-bound review, generate `product` with
+`delegation_receipts.crate_fingerprint(checkout, commit, crate, packages)`.
+`packages` is the workspace member map from `checkout.metadata()`. A
+`crate-v1:` fingerprint covers the caller crate, its local dependencies, the
+relevant locked package graph, and the workspace Cargo and toolchain inputs.
+An unprefixed `product_fingerprint` still covers the whole product tree.
+
+Generate `delegation` using `delegation_fingerprint` on each review item
+emitted by that exact self-comparison. The compiler compares routes afresh.
+A crate-bound receipt accepts only the named, tracked caller and an identical
+route on the same product inputs. New callers and changed routes request
+ordinary review even when another receipt is valid. Dirty product checkouts
+and cross-tree comparisons retain all review requests. The inventory and
+boundary results report matching records in `reviewed_delegations`. Proofs,
 controls and native tests still run with their existing checks.
 
 The verifier runs whole bodies and links clients through library targets.

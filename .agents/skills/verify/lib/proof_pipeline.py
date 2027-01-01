@@ -345,7 +345,7 @@ class Session:
         if self.mode == "crate-comparison" and not self.writing and self.report.entries:
             try:
                 self.report.entries, self.reviewed_delegations = delegation_receipts.apply(
-                    self.checkout, self.selection, self.report.entries)
+                    self.checkout, self.selection, self.report.entries, packages=self.packages)
             except (Refusal, OSError, ValueError, subprocess.SubprocessError) as error:
                 self.errors.append(error)
         removed = self.old_members.keys() - self.packages.keys()
