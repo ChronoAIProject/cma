@@ -351,3 +351,84 @@ async fn retained_receiver_qualifies_before_polling_the_park() {
         .unwrap();
     assert!(Arc::ptr_eq(&owned, &routed));
 }
+#[tokio::test(start_paused = true)]
+async fn retained_execution_parks_only_the_cancelled_receiver() {
+    use std::{future::poll_fn, time::Duration};
+
+    use cma_sandbox_ops::agent_worker::retained_execution::{run_parking_retained, RetainedRun};
+    use layer2_core::{
+        agent_ownership::{execution_authority, Authority, OwnershipToken, PROTOCOL_VERSION},
+        sandbox::store::SandboxStoreError,
+    };
+    use layer3_adapter::owner_protocol::TransportAuthority;
+    use tokio::time::Instant;
+
+    let authority = || {
+        Authority::new(
+            OwnershipToken {
+                agent_id: AgentId("receiver".into()),
+                instance_id: "worker".into(),
+                epoch: 41,
+                protocol: PROTOCOL_VERSION,
+            },
+            Instant::now() + Duration::from_secs(3),
+        )
+    };
+    let active = authority();
+    assert_eq!(
+        run_parking_retained(
+            &active,
+            async { Ok(53) },
+            poll_fn(|_| panic!("park after success"))
+        )
+        .await,
+        Ok(RetainedRun::Completed(53)),
+    );
+    assert_eq!(
+        run_parking_retained::<u64>(
+            &active,
+            async { Err(SandboxStoreError::Corrupt("original".into())) },
+            poll_fn(|_| panic!("park after ordinary Store error")),
+        )
+        .await,
+        Err(SandboxStoreError::Corrupt("original".into())),
+    );
+
+    let revoked = authority();
+    revoked.revoke();
+    assert_eq!(
+        run_parking_retained::<u64>(
+            &revoked,
+            poll_fn(|_| panic!("poll revoked work")),
+            poll_fn(|_| panic!("park after a normal revoke")),
+        )
+        .await,
+        Err(SandboxStoreError::Conflict),
+    );
+
+    for (settled, expected) in [
+        (Ok(true), Ok(RetainedRun::Parked)),
+        (Ok(false), Err(SandboxStoreError::Conflict)),
+        (
+            Err(SandboxStoreError::Unavailable("Store delayed".into())),
+            Err(SandboxStoreError::Unavailable("Store delayed".into())),
+        ),
+    ] {
+        let cancelled = authority();
+        let result = run_parking_retained::<u64>(
+            &cancelled,
+            async {
+                assert_eq!(execution_authority().unwrap().token.epoch, 41);
+                TransportAuthority::revoke(cancelled.as_ref());
+                std::future::pending().await
+            },
+            async {
+                assert!(execution_authority().is_none());
+                assert!(cancelled.receiver_cancelled());
+                settled
+            },
+        )
+        .await;
+        assert_eq!(result, expected);
+    }
+}

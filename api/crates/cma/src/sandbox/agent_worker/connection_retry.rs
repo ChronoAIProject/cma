@@ -30,10 +30,7 @@ use crate::store::MongoSandboxStore;
 type RetainedRetirementsGuard<'a> =
     std::sync::MutexGuard<'a, std::collections::HashMap<AgentId, Arc<RetainedAttempt>>>;
 
-pub(super) enum RetainedRun<T> {
-    Completed(T),
-    Parked,
-}
+pub(super) use cma_sandbox_ops::agent_worker::retained_execution::RetainedRun;
 
 impl AgentWorker {
     pub(super) async fn reconcile_retained_connection(
@@ -182,6 +179,7 @@ impl AgentWorker {
     /// Run connection work as the outermost user of this authority. A receiver refusal
     /// revokes the authority and cancels the work, so a refused retained recovery is
     /// parked only after the run, under the epoch that admitted it.
+    // formal: blocked — Forward the original task-local attempt and defer the fenced Store park until receiver cancellation. | Tokio task local and MongoDB | retained_connection::retained_execution_parks_only_the_cancelled_receiver
     pub(super) async fn run_parking_retained<T>(
         &self,
         store: &MongoSandboxStore,
@@ -189,19 +187,15 @@ impl AgentWorker {
         attempt: Arc<RetainedAttempt>,
         work: impl Future<Output = Result<T, SandboxStoreError>>,
     ) -> Result<RetainedRun<T>, SandboxStoreError> {
-        match authority.run(RETAINED.scope(attempt.clone(), work)).await {
-            Ok(result) => result.map(RetainedRun::Completed),
-            Err(_) => {
-                if authority.receiver_cancelled()
-                    && self
-                        .park_retained_refusal(store, &authority.token, &attempt)
-                        .await?
-                {
-                    return Ok(RetainedRun::Parked);
-                }
-                Err(SandboxStoreError::Conflict)
-            }
-        }
+        cma_sandbox_ops::agent_worker::retained_execution::run_parking_retained(
+            authority,
+            RETAINED.scope(attempt.clone(), work),
+            async {
+                self.park_retained_refusal(store, &authority.token, &attempt)
+                    .await
+            },
+        )
+        .await
     }
 
     /// A parked Agent waits for its operator or probe. The one exception is a park this
