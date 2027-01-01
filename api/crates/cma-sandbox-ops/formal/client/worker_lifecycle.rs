@@ -116,4 +116,18 @@ pub fn check_predecessor_store_refusal_rule() {
     assert(conflict == PredecessorRefusal::CustodyLost && not_found == PredecessorRefusal::CustodyLost && unverified == PredecessorRefusal::RetainedRuntimeUnverified && unavailable == PredecessorRefusal::RetrySeconds(1) && other == PredecessorRefusal::Fatal); // checks predecessor_store_refusal_rule with worker_lifecycle::check_predecessor_store_refusal_rule in worker_lifecycle::predecessor_store_errors_keep_their_exact_refusal
 }
 
+pub fn check_predecessor_controller_rule() {
+    let original = predecessor_controller_matches("original-uid", "original-uid");
+    let replaced = predecessor_controller_matches("original-uid", "new-uid");
+    assert(original && !replaced); // checks predecessor_controller_rule with worker_lifecycle::check_predecessor_controller_rule in worker_lifecycle::predecessor_fallback_requires_original_uid_handle_and_new_boot
+}
+
+pub fn check_predecessor_replacement_boot_rule() {
+    let exact = predecessor_replacement_boot("runtime", "old", "runtime", "new", true);
+    let same_boot = predecessor_replacement_boot("runtime", "old", "runtime", "old", true);
+    let other = predecessor_replacement_boot("runtime", "old", "other", "new", true);
+    let stopped = predecessor_replacement_boot("runtime", "old", "runtime", "new", false);
+    assert(exact && !same_boot && !other && !stopped); // checks predecessor_replacement_boot_rule with worker_lifecycle::check_predecessor_replacement_boot_rule in worker_lifecycle::predecessor_fallback_requires_original_uid_handle_and_new_boot
+}
+
 }

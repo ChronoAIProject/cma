@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/revive_spec.rs
++++ b/src/worker/lifecycle/revive_spec.rs
+@@ -43,1 +43,1 @@
+-    allowed <==> (observed_handle@ == original_handle@ && observed_boot@ != original_boot@ && running)
++    allowed ==> (observed_handle@ == original_handle@ && observed_boot@ != original_boot@ && running)

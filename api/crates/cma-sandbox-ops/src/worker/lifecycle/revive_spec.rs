@@ -32,4 +32,15 @@ pub open spec fn predecessor_store_refusal_rule(
     &&& (refusal == PredecessorRefusal::Fatal <==> fault is Other)
 }
 
+pub open spec fn predecessor_controller_rule(expected: &str, controller: &str, allowed: bool) -> bool {
+    allowed <==> expected@ == controller@
+}
+
+pub open spec fn predecessor_replacement_boot_rule(
+    original_handle: &str, original_boot: &str, observed_handle: &str, observed_boot: &str,
+    running: bool, allowed: bool,
+) -> bool {
+    allowed <==> (observed_handle@ == original_handle@ && observed_boot@ != original_boot@ && running)
+}
+
 }

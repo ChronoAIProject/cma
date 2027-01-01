@@ -3,7 +3,8 @@ use super::{OperationContext, SandboxWorker};
 use crate::sandbox::worker::fenced_timeout::PhaseBError;
 use cma_sandbox_ops::runtime_attachment::retained_runtime_request;
 use cma_sandbox_ops::worker::lifecycle::revive::{
-    observe_predecessor_store_error, stopped_predecessor_matches, RetainedSource, StoppedPredecessor,
+    observe_predecessor_store_error, predecessor_controller_matches, predecessor_replacement_boot,
+    stopped_predecessor_matches, RetainedSource, StoppedPredecessor,
 };
 use layer3_adapter::{RuntimeStatusRequest, RuntimeTransitionAction};
 
@@ -60,7 +61,7 @@ impl SandboxWorker {
                 else {
                     return Ok(None);
                 };
-                if permit.controller_uid != native.sandbox_uid {
+                if !predecessor_controller_matches(&native.sandbox_uid, &permit.controller_uid) {
                     return Ok(None);
                 }
                 let Ok(Some(inspected)) = adapter.inspect_runtime(&source).await else {
@@ -69,9 +70,13 @@ impl SandboxWorker {
                 let Some(status) = inspected.status else {
                     return Ok(None);
                 };
-                if inspected.observation.handle != source.handle
-                    || !inspected.observation.lifecycle.is_running()
-                    || status.boot_id == *original_boot
+                if !predecessor_replacement_boot(
+                    source.handle.as_str(),
+                    original_boot,
+                    inspected.observation.handle.as_str(),
+                    &status.boot_id,
+                    inspected.observation.lifecycle.is_running(),
+                )
                     || status
                         .validate_for(&RuntimeStatusRequest {
                             sandbox_id: admission.id.to_string(),
@@ -105,7 +110,7 @@ impl SandboxWorker {
                     .map_err(retained_phase_b_error)?
             }
         };
-        let home_identity = if observed.uid == native.sandbox_uid {
+        let home_identity = if predecessor_controller_matches(&native.sandbox_uid, &observed.uid) {
             home.identity().ok()
         } else {
             None

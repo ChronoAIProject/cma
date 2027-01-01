@@ -7,7 +7,8 @@ use layer2_core::sandbox::{Sandbox, SandboxStoreError};
 use layer3_adapter::RuntimeAdoptionRequest;
 
 pub use super::revive_rules::{
-    admits_successor, predecessor_store_refusal, revive_authority_matches, select_recorded_image,
+    admits_successor, predecessor_controller_matches, predecessor_replacement_boot,
+    predecessor_store_refusal, revive_authority_matches, select_recorded_image,
     stopped_predecessor_matches, PredecessorRefusal, PredecessorStoreFault, RetainedSource,
     StoppedPredecessor,
 };

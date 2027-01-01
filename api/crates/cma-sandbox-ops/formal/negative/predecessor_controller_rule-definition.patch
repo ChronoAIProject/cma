@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/revive_spec.rs
++++ b/src/worker/lifecycle/revive_spec.rs
+@@ -36,1 +36,1 @@
+-    allowed <==> expected@ == controller@
++    allowed ==> expected@ == controller@

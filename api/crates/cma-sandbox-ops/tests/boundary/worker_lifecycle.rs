@@ -445,3 +445,23 @@ fn predecessor_store_errors_keep_their_exact_refusal() {
         assert_eq!(observe_predecessor_store_error(error), expected);
     }
 }
+
+#[test]
+fn predecessor_fallback_requires_original_uid_handle_and_new_boot() {
+    assert!(predecessor_controller_matches(
+        "original-uid",
+        "original-uid"
+    ));
+    assert!(!predecessor_controller_matches("original-uid", "new-uid"));
+    for (handle, boot, running, expected) in [
+        ("runtime", "new", true, true),
+        ("runtime", "old", true, false),
+        ("other", "new", true, false),
+        ("runtime", "new", false, false),
+    ] {
+        assert_eq!(
+            predecessor_replacement_boot("runtime", "old", handle, boot, running),
+            expected
+        );
+    }
+}

@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/revive_rules.rs
++++ b/src/worker/lifecycle/revive_rules.rs
+@@ -119,1 +119,1 @@
+-    original_handle == observed_handle && running && observed_boot != original_boot
++    original_handle == observed_handle && running

@@ -100,3 +100,21 @@ pub fn predecessor_store_refusal(fault: PredecessorStoreFault) -> PredecessorRef
         PredecessorStoreFault::Other => PredecessorRefusal::Fatal,
     }
 }
+
+// Rule — Only the original controller UID may be suspended through the retained predecessor permit.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures predecessor_controller_rule(expected, controller, allowed)))]
+pub fn predecessor_controller_matches(expected: &str, controller: &str) -> bool {
+    expected == controller
+}
+
+// Rule — A replacement boot must be running at the original handle and differ from the recorded boot.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures predecessor_replacement_boot_rule(original_handle, original_boot, observed_handle, observed_boot, running, allowed)))]
+pub fn predecessor_replacement_boot(
+    original_handle: &str,
+    original_boot: &str,
+    observed_handle: &str,
+    observed_boot: &str,
+    running: bool,
+) -> bool {
+    original_handle == observed_handle && running && observed_boot != original_boot
+}

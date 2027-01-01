@@ -1700,6 +1700,8 @@ items = [
     "worker::lifecycle::revive::PredecessorRefusal::Fatal",
     "worker::lifecycle::revive::predecessor_store_refusal",
     "worker::lifecycle::revive::observe_predecessor_store_error",
+    "worker::lifecycle::revive::predecessor_controller_matches",
+    "worker::lifecycle::revive::predecessor_replacement_boot",
     "worker::lifecycle::support",
     "worker::lifecycle::support::lifecycle_agents",
     "worker::lifecycle::support::lifecycle_state_matches",
