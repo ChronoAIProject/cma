@@ -40,13 +40,18 @@ fn only_a_legacy_sandbox_reads_unsealed_credentials() {
 }
 
 #[test]
-fn each_retained_legacy_key_suppresses_only_that_exact_candidate() {
-    use super::preflight_rules::missing_legacy_key;
-    let retained = ["first".to_owned(), "last".to_owned()];
-    assert!(missing_legacy_key("First", &retained));
-    assert!(!missing_legacy_key("first", &retained));
-    assert!(!missing_legacy_key("last", &retained));
-    assert!(missing_legacy_key("last", &[]));
+fn selects_each_unrecorded_legacy_key() {
+    use super::preflight_rules::select_legacy_keys;
+    let retained = ["seen".to_owned()];
+    assert_eq!(
+        select_legacy_keys(Some("Seen"), Some("pending"), &["seen", "last"], &retained),
+        [Some("Seen"), Some("pending"), None, Some("last")],
+    );
+    assert_eq!(
+        select_legacy_keys(None, Some("only-new"), &[], &retained),
+        [None, Some("only-new")],
+    );
+    assert_eq!(select_legacy_keys(None, None, &[], &[]), [None, None]);
 }
 
 #[test]

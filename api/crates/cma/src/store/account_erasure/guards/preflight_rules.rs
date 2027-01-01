@@ -64,24 +64,68 @@ pub fn legacy_credentials(sealed: bool) -> LegacyCredentialProbe {
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(missing =>
-    ensures erasure_missing_legacy_key_rule(candidate, retained, missing),
+/// Select each current, pending and revocation key that this subject has yet to retain.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected =>
+    ensures erasure_select_legacy_keys_rule(current, pending, revocations@, retained@, selected@),
 ))]
-pub fn missing_legacy_key(candidate: &str, retained: &[String]) -> bool {
-    let mut position = 0;
+pub fn select_legacy_keys<'a>(
+    current: Option<&'a str>,
+    pending: Option<&'a str>,
+    revocations: &[&'a str],
+    retained: &[String],
+) -> Vec<Option<&'a str>> {
+    let mut candidates = Vec::new();
+    candidates.push(current);
+    candidates.push(pending);
+    let mut debt = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            position <= retained.len(),
-            forall |index: int| 0 <= index < position ==> #[trigger] retained@[index]@ != candidate@,
-        decreases retained.len() - position,
+        invariant debt <= revocations.len(), candidates@.len() == debt + 2,
+            candidates@[0] == current, candidates@[1] == pending,
+            forall |i: int| 2 <= i < candidates@.len() ==> #[trigger] candidates@[i] == Some(revocations@[i - 2]),
+        decreases revocations.len() - debt,
     ))]
-    while position < retained.len() {
-        if retained[position].as_str() == candidate {
-            return false;
-        }
-        position += 1;
+    while debt < revocations.len() {
+        candidates.push(Some(revocations[debt]));
+        debt += 1;
     }
-    true
+
+    let mut selected = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= candidates.len(), selected@.len() == index,
+            candidates@.len() == revocations@.len() + 2,
+            candidates@[0] == current, candidates@[1] == pending,
+            forall |i: int| 2 <= i < candidates@.len() ==> #[trigger] candidates@[i] == Some(revocations@[i - 2]),
+            forall |i: int| 0 <= i < index ==>
+                #[trigger] selected@[i] == selected_legacy_key(candidates@[i], retained@),
+        decreases candidates.len() - index,
+    ))]
+    while index < candidates.len() {
+        let candidate = candidates[index];
+        let accepted = if let Some(key) = candidate {
+            let mut checked = 0;
+            let mut missing = true;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant checked <= retained.len(),
+                    missing == (forall |i: int| 0 <= i < checked ==> #[trigger] retained@[i]@ != key@),
+                decreases retained.len() - checked,
+            ))]
+            while missing && checked < retained.len() {
+                missing = retained[checked].as_str() != key;
+                checked += 1;
+            }
+            if missing {
+                Some(key)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        selected.push(accepted);
+        index += 1;
+    }
+    selected
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

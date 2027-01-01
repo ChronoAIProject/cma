@@ -1,7 +1,0 @@
---- a/src/store/account_erasure/guards/preflight_rules_spec.rs
-+++ b/src/store/account_erasure/guards/preflight_rules_spec.rs
-@@ -30,3 +30,3 @@
- ) -> bool {
--    missing <==> (forall |index: int| 0 <= index < retained@.len() ==> #[trigger] retained@[index]@ != candidate@)
-+    missing ==> (forall |index: int| 0 <= index < retained@.len() ==> #[trigger] retained@[index]@ != candidate@)
- }

@@ -25,10 +25,27 @@ pub open spec fn erasure_legacy_credentials_rule(sealed: bool, next: LegacyCrede
     }
 }
 
-pub open spec fn erasure_missing_legacy_key_rule(
-    candidate: &str, retained: &[String], missing: bool,
+pub open spec fn selected_legacy_key<'a>(
+    candidate: Option<&'a str>, retained: Seq<String>,
+) -> Option<&'a str> {
+    if candidate matches Some(key)
+        && (forall |i: int| 0 <= i < retained.len() ==> #[trigger] retained[i]@ != key@)
+    {
+        candidate
+    } else {
+        None
+    }
+}
+
+pub open spec fn erasure_select_legacy_keys_rule<'a>(
+    current: Option<&'a str>, pending: Option<&'a str>, revocations: Seq<&'a str>,
+    retained: Seq<String>, selected: Seq<Option<&'a str>>,
 ) -> bool {
-    missing <==> (forall |index: int| 0 <= index < retained@.len() ==> #[trigger] retained@[index]@ != candidate@)
+    &&& selected.len() == revocations.len() + 2
+    &&& selected[0] == selected_legacy_key(current, retained)
+    &&& selected[1] == selected_legacy_key(pending, retained)
+    &&& forall |i: int| 2 <= i < selected.len() ==>
+        #[trigger] selected[i] == selected_legacy_key(Some(revocations[i - 2]), retained)
 }
 
 pub open spec fn erasure_sandbox_filter_rule<C>(

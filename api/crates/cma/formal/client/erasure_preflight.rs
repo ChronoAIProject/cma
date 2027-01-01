@@ -1,4 +1,4 @@
-use cma::store::account_erasure::guards::preflight_rules::{append_pending_keys, preflight_progress, PreflightObservation::*, billing_reads, legacy_credentials, missing_legacy_key, sandbox_delete_filter, sandbox_preflight, SandboxDeleteFilter, SandboxPreflight};
+use cma::store::account_erasure::guards::preflight_rules::{append_pending_keys, preflight_progress, PreflightObservation::*, billing_reads, legacy_credentials, select_legacy_keys, sandbox_delete_filter, sandbox_preflight, SandboxDeleteFilter, SandboxPreflight};
 use vstd::prelude::*;
 
 verus! {
@@ -24,16 +24,25 @@ fn only_unsealed_custody_gets_the_legacy_probe() {
     assert(historical is Read && sealed is Skip); // checks erasure_legacy_credentials_rule with only_unsealed_custody_gets_the_legacy_probe in store::account_erasure::guards::preflight_tests::only_a_legacy_sandbox_reads_unsealed_credentials
 }
 
-fn a_recorded_key_suppresses_only_its_exact_identity(retained: &[String])
-    requires
-        retained@.len() == 2,
-        retained@[0]@ == "first"@,
-        retained@[1]@ == "last"@,
+fn every_custody_source_contributes_its_unrecorded_key(retained: &[String])
+    requires retained@.len() == 1, retained@[0]@ == "seen"@,
 {
-    let first = missing_legacy_key("first", retained);
-    let last = missing_legacy_key("last", retained);
-    let other = missing_legacy_key("First", retained);
-    assert(!first && !last && other); // checks erasure_missing_legacy_key_rule with a_recorded_key_suppresses_only_its_exact_identity in store::account_erasure::guards::preflight_tests::each_retained_legacy_key_suppresses_only_that_exact_candidate
+    proof {
+        reveal_strlit("seen");
+        reveal_strlit("Seen");
+        reveal_strlit("pending");
+        reveal_strlit("last");
+        reveal_strlit("only-new");
+        assert forall |i: int| 0 <= i < retained@.len() implies
+            retained@[i]@ != "Seen"@ && retained@[i]@ != "pending"@
+                && retained@[i]@ != "last"@ && retained@[i]@ != "only-new"@ by {
+            assert(i == 0);
+        }
+    }
+    let mixed = select_legacy_keys(Some("Seen"), Some("pending"), &["seen", "last"], retained);
+    let pending = select_legacy_keys(None, Some("only-new"), &[], retained);
+    let empty = select_legacy_keys(None, None, &[], retained);
+    assert(mixed@.len() == 4 && mixed@[0] == Some("Seen") && mixed@[1] == Some("pending") && mixed@[2] is None && mixed@[3] == Some("last") && pending@.len() == 2 && pending@[0] is None && pending@[1] == Some("only-new") && empty@.len() == 2 && empty@[0] is None && empty@[1] is None); // checks erasure_select_legacy_keys_rule with every_custody_source_contributes_its_unrecorded_key in store::account_erasure::guards::preflight_tests::selects_each_unrecorded_legacy_key
 }
 
 fn the_claim_filter_carries_the_original_claim_only_for_ready_rows() {

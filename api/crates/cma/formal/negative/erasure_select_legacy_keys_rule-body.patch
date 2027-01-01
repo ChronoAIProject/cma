@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/guards/preflight_rules.rs
++++ b/src/store/account_erasure/guards/preflight_rules.rs
+@@ -123,2 +123,3 @@
+     }
++    selected.set(1, None);
+     selected

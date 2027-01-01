@@ -9,7 +9,7 @@ use crate::store::{
 use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind},
-    SandboxStatus,
+    SandboxCredentialState, SandboxStatus,
 };
 use mongodb::{
     bson::{doc, Bson, Document},
@@ -145,9 +145,8 @@ pub(super) async fn preflight(
     batch: &mut Batch,
 ) -> Result<(), Error> {
     use preflight_rules::{
-        append_pending_keys, legacy_credentials, missing_legacy_key, preflight_progress,
-        sandbox_preflight, BillingReads, LegacyCredentialProbe, PreflightObservation,
-        SandboxPreflight,
+        append_pending_keys, legacy_credentials, preflight_progress, sandbox_preflight,
+        BillingReads, LegacyCredentialProbe, PreflightObservation, SandboxPreflight,
     };
 
     let prior_waiting = batch.waiting;
@@ -233,28 +232,10 @@ pub(super) async fn preflight(
                 ) {
                     continue;
                 }
-                let keys: BTreeSet<_> = sandbox
-                    .credential
-                    .revoke_debt
-                    .iter()
-                    .map(|debt| debt.provider_key_id.clone())
-                    .chain(
-                        sandbox
-                            .credential
-                            .current
-                            .iter()
-                            .map(|key| key.provider_key_id.clone()),
-                    )
-                    .chain(
-                        sandbox
-                            .credential
-                            .pending
-                            .iter()
-                            .map(|key| key.provider_key_id.clone()),
-                    )
-                    .filter(|id| missing_legacy_key(id, &target.inventory.pending_key_ids))
-                    .collect();
-                let keys: Vec<_> = keys.into_iter().collect();
+                let keys = keys_from_legacy_credential(
+                    &sandbox.credential,
+                    &target.inventory.pending_key_ids,
+                );
                 if !keys.is_empty() {
                     append_pending_keys(
                         batch
@@ -276,6 +257,60 @@ pub(super) async fn preflight(
     result?;
     batch.has_more = progress.has_more;
     Ok(())
+}
+
+// formal: core — Project all three custody sources. Sort and deduplicate the checked selection for this Sandbox. | BTreeSet | Preserve ordinary String ordering and uniqueness. | store::account_erasure::guards::preflight_rules::select_legacy_keys
+fn keys_from_legacy_credential(
+    credential: &SandboxCredentialState,
+    retained: &[String],
+) -> Vec<String> {
+    let revocations: Vec<_> = credential
+        .revoke_debt
+        .iter()
+        .map(|debt| debt.provider_key_id.as_str())
+        .collect();
+    let current = credential
+        .current
+        .as_ref()
+        .map(|key| key.provider_key_id.as_str());
+    let pending = credential
+        .pending
+        .as_ref()
+        .map(|key| key.provider_key_id.as_str());
+    let ordered: BTreeSet<_> =
+        preflight_rules::select_legacy_keys(current, pending, &revocations, retained)
+            .into_iter()
+            .flatten()
+            .collect();
+    ordered.into_iter().map(str::to_owned).collect()
+}
+
+#[cfg(test)]
+#[test]
+fn projects_both_credential_slots_and_all_debt_before_sorting() {
+    use serde_json::json;
+
+    let authority = |id| {
+        json!({
+            "generation": 1, "provider_key_id": id, "provider_state_version": 1,
+            "issued_at": "", "expires_at": "", "grant_fingerprint": ""
+        })
+    };
+    let credential: SandboxCredentialState = serde_json::from_value(json!({
+        "key_generation": 1, "delivered": false, "sign_in": "not_required",
+        "current": authority("current"), "pending": authority("pending"),
+        "revoke_debt": [
+            {"provider_key_id": "last", "queued_at": ""},
+            {"provider_key_id": "current", "queued_at": ""},
+            {"provider_key_id": "already-recorded", "queued_at": ""},
+        ],
+    }))
+    .unwrap();
+    let retained = ["already-recorded".to_owned()];
+    assert_eq!(
+        keys_from_legacy_credential(&credential, &retained),
+        ["current", "last", "pending"],
+    );
 }
 
 // formal: core — Follow the checked settlement plan with the matching terminal operation and return its value only after success. | store::account_erasure::guards::settlement_rules::settlement_plan

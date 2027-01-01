@@ -1,7 +1,0 @@
---- a/src/store/account_erasure/guards/preflight_rules.rs
-+++ b/src/store/account_erasure/guards/preflight_rules.rs
-@@ -78,3 +78,3 @@
-         if retained[position].as_str() == candidate {
--            return false;
-+            return true;
-         }
