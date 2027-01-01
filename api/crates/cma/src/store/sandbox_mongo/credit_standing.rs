@@ -22,7 +22,7 @@ const PAGE_LIMIT: i64 = 100;
 mod tests;
 
 impl MongoSandboxStore {
-    // formal: core — Read the Agent and use the exact caller, owner and grants to admit a payer lookup. | cma_access::credit_interrupt::credit_preflight_allowed
+    // formal: blocked — Read the Agent and admit a payer lookup for the exact owner with access or an operator. | MongoDB Agent lookup and Access rule | Pass the actual subject, owner and grants to credit_preflight_allowed before reading the Sandbox payer. | store::agent_admission::mongo_integration_tests::worktree_recovery::worktree_recovery_checks_credit_only_for_an_admitted_caller
     pub(in crate::store) async fn credit_preflight_for_agent(
         &self,
         id: &AgentId,
