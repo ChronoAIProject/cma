@@ -154,7 +154,7 @@ pub struct ReceiverDispatch<Deadline, Stopped, Receiver> {
     pub receiver: Option<Receiver>,
 }
 
-// Rule — Carry the selected deadline and its exact evidence; witness only the corresponding executing route.
+// Rule — Carry the selected deadline and its exact evidence. Report a witness only for its executing route.
 #[cfg_attr(verus_keep_ghost, verus_spec(dispatch => ensures receiver_dispatch_rule(source, kind, phase, dispatch)))]
 pub fn receiver_dispatch<Deadline, Stopped, Receiver>(
     source: ReceiverDispatchSource<Deadline, Stopped, Receiver>,
