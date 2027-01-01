@@ -13,7 +13,14 @@ use mongodb::bson::{doc, Bson, Document, Timestamp};
 const OPERATIONS: &str = "operations";
 
 async fn holding(operation: Option<&Operation>) -> Peer {
-    let rows: Vec<Document> = operation.map(row).into_iter().collect();
+    let rows: Vec<Document> = operation
+        .map(|operation| {
+            let mut row = row(operation);
+            row.extend(doc! {"owner": "owner", "key": "key"});
+            row
+        })
+        .into_iter()
+        .collect();
     Peer::start(move |command| found(command, rows.clone())).await
 }
 
@@ -137,4 +144,60 @@ async fn a_winner_is_read_at_the_time_of_its_loser() {
         refusal(read),
         StoreError::Unavailable("lifecycle operation is not majority visible".into())
     );
+}
+
+#[tokio::test]
+async fn a_returned_winner_must_belong_to_its_owner_and_scope() {
+    let operation = claimed(3);
+    let scope = DeterministicKeyTree::ingress_scope_key("owner", "create_agent_lifecycle", "key");
+    let cases = [
+        (
+            doc! {"owner": "owner", "key": "other", "ingress_scope": &scope},
+            true,
+        ),
+        (doc! {"owner": "owner", "key": "key"}, true),
+        (
+            doc! {"owner": "other", "key": "key", "ingress_scope": &scope},
+            false,
+        ),
+        (
+            doc! {"owner": "owner", "key": "key", "ingress_scope": "other"},
+            false,
+        ),
+        (
+            doc! {"owner": "owner", "key": "key", "ingress_scope": Bson::Null},
+            false,
+        ),
+        (
+            doc! {"owner": "owner", "key": "key", "ingress_scope": 42},
+            false,
+        ),
+        (doc! {"owner": "owner", "key": "other"}, false),
+    ];
+    for (metadata, accepted) in cases {
+        let mut stored = row(&operation);
+        stored.extend(metadata);
+        let peer = Peer::start(move |command| found(command, vec![stored.clone()])).await;
+        let answer = lookup_ingress(
+            &stored!(peer),
+            asking(|| {
+                assert!(
+                    accepted,
+                    "refused scope must not compute the request digest"
+                );
+                Ok("digest of request".to_owned())
+            }),
+            None,
+        )
+        .await;
+        if accepted {
+            assert_eq!(answer.unwrap(), Some(operation.clone()));
+        } else {
+            assert_eq!(
+                refusal(answer),
+                StoreError::Malformed("lifecycle winner outside its ingress scope".into())
+            );
+        }
+        assert_eq!(peer.sent().len(), 1);
+    }
 }
