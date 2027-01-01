@@ -45,7 +45,7 @@ pub enum WriteEnd<T, D, E> {
 
 /// Only an applied write of a current operation is committed. Only a transient error starts again.
 #[cfg_attr(verus_keep_ghost, verus_spec(end =>
-    requires forall |error: &E| #[trigger] transient.requires((error,)), current.requires(()),
+    requires written matches Err(error) ==> crate::rules::answers_one_result_to(transient, &error), crate::rules::answers_one_result(current),
     ensures startup_write_end_rule(written, transient, current, end),
 ))]
 pub fn write_end<T, D, E>(
@@ -194,7 +194,7 @@ pub struct Unanswered<E> {
 
 /// An unknown commit never becomes a refusal because its failure was not found.
 #[cfg_attr(verus_keep_ghost, verus_spec(answer =>
-    requires current.requires(()),
+    requires crate::rules::answers_one_result(current),
     ensures startup_failed_read_rule(seen, commit_unknown, current, unanswered, answer),
 ))]
 pub fn failed_read<D, E>(
@@ -227,7 +227,7 @@ pub enum Reserved<T> {
 
 /// A Purge is sent only with a stored reservation and only while its operation is current.
 #[cfg_attr(verus_keep_ghost, verus_spec(answer =>
-    requires current.requires(()),
+    requires crate::rules::answers_one_result(current),
     ensures startup_reserved_answer_rule(settled, current, answer),
 ))]
 pub fn reserved_answer<T, D>(
@@ -249,7 +249,7 @@ pub fn reserved_answer<T, D>(
 
 /// An unknown reservation permits a Purge only when it was read back. No answer stays an error.
 #[cfg_attr(verus_keep_ghost, verus_spec(answer =>
-    requires current.requires(()),
+    requires crate::rules::answers_one_result(current),
     ensures startup_reserved_read_rule(seen, current, answer),
 ))]
 pub fn reserved_read<T, D>(seen: Seen<T, D>, current: impl FnOnce() -> bool) -> Option<Option<T>> {
@@ -275,7 +275,7 @@ pub fn held_answer<T, D>(settled: Settled<T, D>) -> Result<Confirmed<()>, (T, Op
 
 /// A hold that was not found leaves the answer to its caller.
 #[cfg_attr(verus_keep_ghost, verus_spec(answer =>
-    requires current.requires(()),
+    requires crate::rules::answers_one_result(current),
     ensures startup_held_read_rule(seen, current, answer),
 ))]
 pub fn held_read<D>(

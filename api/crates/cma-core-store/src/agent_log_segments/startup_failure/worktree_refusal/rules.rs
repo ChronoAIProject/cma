@@ -85,9 +85,8 @@ pub enum BoundEvidence {
 
 /// A Purge is bound by its own reservation alone, a checkout refused at the Open by its own refusal alone.
 #[cfg_attr(verus_keep_ghost, verus_spec(bound =>
-    requires
-        forall |held: &D| #[trigger] same_reservation.requires((held,)),
-        forall |held: &M| #[trigger] same_checkout.requires((held,)),
+    requires stored.reservation matches StoredReservation::Held(held) ==> crate::rules::answers_one_result_to(same_reservation, held),
+        stored.checkout matches Some(held) ==> crate::rules::answers_one_result_to(same_checkout, held),
     ensures startup_evidence_rule(ended, stored, same_reservation, same_checkout, bound),
 ))]
 pub fn bound_evidence<D, M>(
@@ -138,7 +137,7 @@ pub struct RefusedOpen<'a, M> {
 
 /// A refused checkout belongs to its own Open request, and that request had no other effect.
 #[cfg_attr(verus_keep_ghost, verus_spec(fits =>
-    requires forall |held: &M| #[trigger] same.requires((held,)),
+    requires open.checkout matches Some(held) ==> crate::rules::answers_one_result_to(same, held),
     ensures startup_refused_open_rule(open, request, same, fits),
 ))]
 pub fn refused_open_fits<M>(
@@ -192,7 +191,8 @@ pub struct FirstCommand<'a, R> {
 
 /// The stored command is the claimed one, and a command that stays queued is still pending.
 #[cfg_attr(verus_keep_ghost, verus_spec(unchanged =>
-    requires forall |pair: (&R, &R)| #[trigger] same.requires(pair),
+    requires stored.receipt matches Some(held) ==> claimed.receipt matches Some(named)
+            ==> crate::rules::answers_one_result_for(same, held, named),
     ensures startup_command_rule(stored, pending, claimed, waits, same, unchanged),
 ))]
 pub fn command_unchanged<R>(

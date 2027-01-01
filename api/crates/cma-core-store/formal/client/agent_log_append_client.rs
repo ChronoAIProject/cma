@@ -23,4 +23,17 @@ pub fn an_append_repeats_only_what_kept_nothing(passing: bool) {
     assert(refused == AppendEnd::<u8, u8, u8, u8>::Refuse(1) && failed == (if passing { AppendEnd::<u8, u8, u8, u8>::Again(2) } else { AppendEnd::Unavailable(2) }) && stored == AppendEnd::<u8, u8, u8, u8>::Stored(7) && again == AppendEnd::<u8, u8, u8, u8>::Again(3) && unknown == AppendEnd::<u8, u8, u8, u8>::ReadBack(7, 9, 3) && untimed == AppendEnd::<u8, u8, u8, u8>::Untimed(3) && ended == AppendEnd::<u8, u8, u8, u8>::Unavailable(3)); // checks append_end_rule with agent_log_append_client::an_append_repeats_only_what_kept_nothing in agent_log_append::an_append_repeats_only_what_kept_nothing
 }
 
+/// The same inputs have one answer.
+proof fn append_end_has_one_answer<T, C, R, D, Call1: FnOnce(&D) -> bool>(
+    attempted: Attempted<T, C, R, D>, transient: Call1, one: AppendEnd<T, C, R, D>, other: AppendEnd<T, C, R, D>,
+)
+    requires
+        attempted matches Attempted::Failed(error) ==> cma_core_store::rules::answers_one_result_to(transient, &error),
+        append_end_rule(attempted, transient, one),
+        append_end_rule(attempted, transient, other),
+    ensures
+        one == other,
+{
+}
+
 }

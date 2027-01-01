@@ -41,7 +41,7 @@ pub struct ClaimedRuntime<'a> {
 
 /// A startup claim belongs to an operation only with the same lease, rows, receiver and slot.
 #[cfg_attr(verus_keep_ghost, verus_spec(matches =>
-    requires forall |pair: (&'a ActiveOpLease, &'a ActiveOpLease)| #[trigger] same_lease.requires(pair),
+    requires crate::rules::answers_one_result_for(same_lease, leases.0, leases.1),
     ensures startup_claim_rule(leases, agent, parents, runtime, receiver, context, same_lease, matches),
 ))]
 pub fn startup_claim_matches<'a, F: Fn(&'a ActiveOpLease, &'a ActiveOpLease) -> bool>(
@@ -105,7 +105,8 @@ pub fn lease_clock(phase: OpExecPhase) -> LeaseClock {
 
 /// Only the running operation of the claim may hold its startup, and only while it is current.
 #[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
-    requires same_lease.requires(()), claimed.requires(()), current.requires(()),
+    requires crate::rules::answers_one_result(same_lease), crate::rules::answers_one_result(claimed),
+        crate::rules::answers_one_result(current),
     ensures startup_hold_admission_rule(phase, same_lease, claimed, current, admitted),
 ))]
 pub fn hold_admitted(
@@ -130,9 +131,11 @@ pub struct StartupParents<'a, R, H, W, T> {
 
 /// A startup may write only below the parents it claimed and only while its scope is current.
 #[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
-    requires same.0.requires((held.runtime, claimed.runtime)), same.1.requires((held.home, claimed.home)),
-        same.2.requires((held.workspace, claimed.workspace)), same.3.requires((held.worktree, claimed.worktree)),
-        current.requires(()),
+    requires crate::rules::answers_one_result_for(same.0, held.runtime, claimed.runtime),
+        crate::rules::answers_one_result_for(same.1, held.home, claimed.home),
+        crate::rules::answers_one_result_for(same.2, held.workspace, claimed.workspace),
+        crate::rules::answers_one_result_for(same.3, held.worktree, claimed.worktree),
+        crate::rules::answers_one_result(current),
     ensures startup_parents_rule(held, claimed, same, current, admitted),
 ))]
 pub fn parents_admit<R, H, W, T>(

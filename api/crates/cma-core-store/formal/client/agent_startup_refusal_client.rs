@@ -77,4 +77,45 @@ pub fn a_command_fails_with_its_startup(hold: &str) {
     assert(failed == CommandEnd::Fail(&1u8) && queued == CommandEnd::<u8>::Nothing && orphan == CommandEnd::<u8>::HoldWithoutCommand && none == CommandEnd::<u8>::Nothing); // checks startup_command_end_rule with agent_startup_refusal_client::a_command_fails_with_its_startup in agent_startup_refusal::a_startup_ends_only_with_its_claimed_command
 }
 
+/// The same inputs have one answer.
+proof fn bound_evidence_has_one_answer<D, M, Call2: FnOnce(&D) -> bool, Call3: FnOnce(&M) -> bool>(
+    ended: EndedReceiver, stored: StoredEvidence<'_, D, M>, same_reservation: Call2, same_checkout: Call3, one: Option<BoundEvidence>, other: Option<BoundEvidence>,
+)
+    requires
+        stored.reservation matches StoredReservation::Held(held) ==> cma_core_store::rules::answers_one_result_to(same_reservation, held),
+        stored.checkout matches Some(held) ==> cma_core_store::rules::answers_one_result_to(same_checkout, held),
+        startup_evidence_rule(ended, stored, same_reservation, same_checkout, one),
+        startup_evidence_rule(ended, stored, same_reservation, same_checkout, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn refused_open_fits_has_one_answer<M, Call2: FnOnce(&M) -> bool>(
+    open: &RefusedOpen<'_, M>, request: &str, same: Call2, one: bool, other: bool,
+)
+    requires
+        open.checkout matches Some(held) ==> cma_core_store::rules::answers_one_result_to(same, held),
+        startup_refused_open_rule(open, request, same, one),
+        startup_refused_open_rule(open, request, same, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn command_unchanged_has_one_answer<R, Call4: FnOnce(&R, &R) -> bool>(
+    stored: FirstCommand<'_, R>, pending: bool, claimed: FirstCommand<'_, R>, waits: bool, same: Call4, one: bool, other: bool,
+)
+    requires
+        stored.receipt matches Some(held) ==> claimed.receipt matches Some(named)
+            ==> cma_core_store::rules::answers_one_result_for(same, held, named),
+        startup_command_rule(stored, pending, claimed, waits, same, one),
+        startup_command_rule(stored, pending, claimed, waits, same, other),
+    ensures
+        one == other,
+{
+}
+
 } // verus!

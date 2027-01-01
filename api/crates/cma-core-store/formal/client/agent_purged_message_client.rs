@@ -41,4 +41,17 @@ pub fn every_part_names_the_same_purge<'a>(agent: EndedAgent<'a>, name: &'a str,
     assert(proved && !unrecorded && !changed && !survived && !rebooted && !older && !later); // checks purge_confirmed_rule with agent_purged_message_client::every_part_names_the_same_purge in agent_purged_message::every_part_names_the_same_purge
 }
 
+/// The same inputs have one answer.
+proof fn purge_confirmed_has_one_answer<D, Call3: FnOnce(&D, &D) -> bool>(
+    recorded: Option<&D>, settled: &D, evidence: &PurgeEvidence<'_>, same: Call3, one: bool, other: bool,
+)
+    requires
+        recorded matches Some(row) ==> cma_core_store::rules::answers_one_result_for(same, row, settled),
+        purge_confirmed_rule(recorded, settled, evidence, same, one),
+        purge_confirmed_rule(recorded, settled, evidence, same, other),
+    ensures
+        one == other,
+{
+}
+
 }

@@ -100,4 +100,43 @@ pub fn a_notice_counts_only_for_a_current_operation(current: bool) {
     assert(aborted is None && committed == Some(if current { Confirmed::Applied(()) } else { Confirmed::Superseded })); // checks startup_notice_answer_rule with agent_startup_sign_in_client::a_notice_counts_only_for_a_current_operation in agent_startup_sign_in::a_notice_counts_only_for_a_current_operation
 }
 
+/// The same inputs have one answer.
+proof fn workspace_follows_has_one_answer<Call2: FnOnce() -> bool>(
+    held: u64, claimed: u64, same_otherwise: Call2, one: bool, other: bool,
+)
+    requires
+        cma_core_store::rules::answers_one_result(same_otherwise),
+        startup_notice_workspace_rule(held, claimed, same_otherwise, one),
+        startup_notice_workspace_rule(held, claimed, same_otherwise, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn notice_end_has_one_answer<E, Call1: FnOnce(&E) -> bool>(
+    written: Result<Confirmed<()>, E>, transient: Call1, one: NoticeEnd<E>, other: NoticeEnd<E>,
+)
+    requires
+        written matches Err(error) ==> cma_core_store::rules::answers_one_result_to(transient, &error),
+        startup_notice_end_rule(written, transient, one),
+        startup_notice_end_rule(written, transient, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn notice_answer_has_one_answer<Call2: FnOnce() -> bool>(
+    committed: bool, confirmed: Confirmed<()>, current: Call2, one: Option<Confirmed<()>>, other: Option<Confirmed<()>>,
+)
+    requires
+        cma_core_store::rules::answers_one_result(current),
+        startup_notice_answer_rule(committed, confirmed, current, one),
+        startup_notice_answer_rule(committed, confirmed, current, other),
+    ensures
+        one == other,
+{
+}
+
 }

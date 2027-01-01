@@ -98,7 +98,7 @@ pub fn replay_step(required: bool, recorded: Option<bool>) -> ReplayStep {
 
 /// Another use of a Workspace may advance its revision. Everything else stays as it was claimed.
 #[cfg_attr(verus_keep_ghost, verus_spec(follows =>
-    requires same_otherwise.requires(()),
+    requires crate::rules::answers_one_result(same_otherwise),
     ensures startup_notice_workspace_rule(held, claimed, same_otherwise, follows),
 ))]
 pub fn workspace_follows(held: u64, claimed: u64, same_otherwise: impl FnOnce() -> bool) -> bool {
@@ -204,7 +204,7 @@ pub enum NoticeEnd<E> {
 
 /// A repeated notice is committed as well, because its read is what confirms it.
 #[cfg_attr(verus_keep_ghost, verus_spec(end =>
-    requires forall |error: &E| #[trigger] transient.requires((error,)),
+    requires written matches Err(error) ==> crate::rules::answers_one_result_to(transient, &error),
     ensures startup_notice_end_rule(written, transient, end),
 ))]
 pub fn notice_end<E>(
@@ -228,7 +228,7 @@ pub fn notice_end<E>(
 /// A committed notice counts only for an operation that is still current. An aborted commit has no
 /// answer.
 #[cfg_attr(verus_keep_ghost, verus_spec(answer =>
-    requires current.requires(()),
+    requires crate::rules::answers_one_result(current),
     ensures startup_notice_answer_rule(committed, confirmed, current, answer),
 ))]
 pub fn notice_answer(

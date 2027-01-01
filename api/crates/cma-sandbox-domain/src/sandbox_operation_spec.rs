@@ -13,6 +13,14 @@ pub open spec fn sandbox_operation_owns_work(
 }
 
 
+/// The caller may ask whether this revision is canonical, and the question has one answer.
+#[verifier::prophetic]
+pub open spec fn canonical_has_one_answer<F: FnOnce(u64) -> bool>(canonical: F, named: u64) -> bool {
+    &&& canonical.requires((named,))
+    &&& forall |one: bool, other: bool| #[trigger] canonical.ensures((named,), one) && #[trigger] canonical.ensures((named,), other)
+        ==> one == other
+}
+
 #[verifier::prophetic]
 pub open spec fn runtime_loss_revive_rule<F: FnOnce(u64) -> bool>(
     kind: MajorOpKind, named: Option<u64>, revision: u64, canonical: F, lost: bool,

@@ -40,7 +40,7 @@ pub struct OpenTarget<'a> {
 
 /// A Purge ends only the Open request of its own claim, at the receiver that the claim names.
 #[cfg_attr(verus_keep_ghost, verus_spec(fits =>
-    requires forall |pair: (&R, &R)| #[trigger] same.requires(pair),
+    requires crate::rules::answers_one_result_for(same, receiver.0, receiver.1),
     ensures startup_open_pin_rule(receiver, stored, claimed, same, fits),
 ))]
 pub fn open_pin_fits<R>(
@@ -63,7 +63,7 @@ pub fn open_pin_fits<R>(
 /// A Purge is sent only for the reservation that this operation wrote, and never for a startup that
 /// a refused checkout ends.
 #[cfg_attr(verus_keep_ghost, verus_spec(kept =>
-    requires forall |pair: (&D, &D)| #[trigger] same.requires(pair),
+    requires stored matches Some(row) ==> crate::rules::answers_one_result_for(same, row, sent),
     ensures startup_reservation_kept_rule(checkout_refused, stored, sent, same, kept),
 ))]
 pub fn reservation_kept<D>(

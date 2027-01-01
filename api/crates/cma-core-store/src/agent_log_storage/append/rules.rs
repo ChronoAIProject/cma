@@ -54,7 +54,7 @@ pub enum AppendEnd<T, C, R, D> {
 
 /// Another attempt starts only when nothing was kept. An unknown commit never starts one.
 #[cfg_attr(verus_keep_ghost, verus_spec(end =>
-    requires forall |error: &D| #[trigger] transient.requires((error,)),
+    requires attempted matches Attempted::Failed(error) ==> crate::rules::answers_one_result_to(transient, &error),
     ensures append_end_rule(attempted, transient, end),
 ))]
 pub fn append_end<T, C, R, D>(

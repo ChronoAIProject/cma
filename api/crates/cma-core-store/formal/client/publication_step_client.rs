@@ -62,4 +62,17 @@ fn an_effect_free_publication_needs_a_live_lease() {
     assert(startup && !touched_startup && stop && !untouched_stop && !proved_stop); // checks publication_live_lease_rule with publication_step_client::an_effect_free_publication_needs_a_live_lease in publication_step::an_effect_free_publication_needs_a_live_lease
 }
 
+/// The same inputs have one answer.
+proof fn waits_again_has_one_answer<T, Call3: FnOnce(&T, &T) -> bool>(
+    step: &WaitedStep, ready: &T, appended: &T, not_before: Call3, one: bool, other: bool,
+)
+    requires
+        cma_core_store::rules::answers_one_result_for(not_before, ready, appended),
+        repeated_wait_rule(step, ready, appended, not_before, one),
+        repeated_wait_rule(step, ready, appended, not_before, other),
+    ensures
+        one == other,
+{
+}
+
 }

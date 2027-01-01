@@ -90,7 +90,7 @@ pub fn notice_numbers(claim: &NoticeClaim<'_>) -> Result<NoticeNumbers, NumbersR
 
 /// A row carries the notice of a claim only with all its numbers and the digest of the stored Open request.
 #[cfg_attr(verus_keep_ghost, verus_spec(covers =>
-    requires digest.requires(()),
+    requires crate::rules::answers_one_result(digest),
     ensures startup_notice_covers_rule(row, notice, operation, numbers, digest, covers),
 ))]
 pub fn notice_covers<E>(
@@ -118,7 +118,7 @@ pub fn notice_covers<E>(
 
 /// Skills are left out of a comparison only when the claim had none and this startup pinned them.
 #[cfg_attr(verus_keep_ghost, verus_spec(pinned =>
-    requires pin.requires(()),
+    requires crate::rules::answers_one_result(pin),
     ensures startup_pin_rule(claimed, pin, pinned),
 ))]
 pub fn pinned_by_startup<S, E>(
@@ -133,7 +133,9 @@ pub fn pinned_by_startup<S, E>(
 
 /// A stored Agent is the claimed one as it is, or as it was before the notice of this startup.
 #[cfg_attr(verus_keep_ghost, verus_spec(matches =>
-    requires forall |pair: (&D, &D)| #[trigger] same.requires(pair), before_notice.requires(()),
+    requires crate::rules::answers_one_result_for(same, stored, claimed), crate::rules::answers_one_result(before_notice),
+        forall |earlier: D| #[trigger] before_notice.ensures((), Ok(Some(earlier)))
+            ==> crate::rules::answers_one_result_for(same, &earlier, claimed),
     ensures startup_record_rule(stored, claimed, same, before_notice, matches),
 ))]
 pub fn startup_record_matches<D, E, F: Fn(&D, &D) -> bool>(
@@ -242,7 +244,7 @@ pub fn notice_position(
 
 /// A log row records a notice only as the sign-in request of its Agent, at its position, with its digest.
 #[cfg_attr(verus_keep_ghost, verus_spec(recorded =>
-    requires digest.requires(()),
+    requires crate::rules::answers_one_result(digest),
     ensures startup_notice_recorded_rule(agent, position, sign_in, expected, digest, recorded),
 ))]
 pub fn notice_is_recorded<E>(

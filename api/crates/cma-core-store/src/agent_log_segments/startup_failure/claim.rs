@@ -140,6 +140,7 @@ impl StartupCustody<'_> {
         same_workspace: impl FnOnce(&Workspace, &Workspace) -> bool,
     ) -> bool {
         let claim = self.claim;
+        let current = (self.scope_is_current)();
         parents_admit(
             &StartupParents {
                 sandbox_fence: held.sandbox_fence,
@@ -163,7 +164,7 @@ impl StartupCustody<'_> {
                 same_workspace,
                 |held, claimed| held == claimed,
             ),
-            self.scope_is_current,
+            || current,
         )
     }
 

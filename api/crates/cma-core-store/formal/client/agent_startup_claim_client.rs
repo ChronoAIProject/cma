@@ -83,4 +83,56 @@ pub fn a_startup_writes_only_below_its_claimed_parents(current: bool) {
     assert(own == current && !taken && !changed); // checks startup_parents_rule with agent_startup_claim_client::a_startup_writes_only_below_its_claimed_parents in agent_startup_claim::a_startup_writes_only_below_its_claimed_parents
 }
 
+/// The same inputs have one answer.
+proof fn startup_claim_matches_has_one_answer<'a, F: Fn(&'a ActiveOpLease, &'a ActiveOpLease) -> bool>(
+    leases: (&'a ActiveOpLease, &'a ActiveOpLease), agent: &ClaimedAgent<'_>, parents: &ClaimedParents<'_>, runtime: Option<ClaimedRuntime<'_>>, receiver: Option<u64>, context: &ReceiverClaim<'_>, same_lease: F, one: bool, other: bool,
+)
+    requires
+        cma_core_store::rules::answers_one_result_for(same_lease, leases.0, leases.1),
+        startup_claim_rule(leases, agent, parents, runtime, receiver, context, same_lease, one),
+        startup_claim_rule(leases, agent, parents, runtime, receiver, context, same_lease, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn hold_admitted_has_one_answer<Call1: FnOnce() -> bool, Call2: FnOnce() -> bool, Call3: FnOnce() -> bool>(
+    phase: OpExecPhase, same_lease: Call1, claimed: Call2, current: Call3, one: bool, other: bool,
+)
+    requires
+        cma_core_store::rules::answers_one_result(same_lease), cma_core_store::rules::answers_one_result(claimed),
+        cma_core_store::rules::answers_one_result(current),
+        startup_hold_admission_rule(phase, same_lease, claimed, current, one),
+        startup_hold_admission_rule(phase, same_lease, claimed, current, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn parents_admit_has_one_answer<
+    R, H, W, T, Same1: FnOnce(&R, &R) -> bool, Same2: FnOnce(&H, &H) -> bool, Same3: FnOnce(&W, &W) -> bool,
+    Same4: FnOnce(&T, &T) -> bool, Call3: FnOnce() -> bool,
+>(
+    held: &StartupParents<'_, R, H, W, T>, claimed: &StartupParents<'_, R, H, W, T>, same: (
+        Same1,
+        Same2,
+        Same3,
+        Same4,
+    ), current: Call3, one: bool, other: bool,
+)
+    requires
+        cma_core_store::rules::answers_one_result_for(same.0, held.runtime, claimed.runtime),
+        cma_core_store::rules::answers_one_result_for(same.1, held.home, claimed.home),
+        cma_core_store::rules::answers_one_result_for(same.2, held.workspace, claimed.workspace),
+        cma_core_store::rules::answers_one_result_for(same.3, held.worktree, claimed.worktree),
+        cma_core_store::rules::answers_one_result(current),
+        startup_parents_rule(held, claimed, same, current, one),
+        startup_parents_rule(held, claimed, same, current, other),
+    ensures
+        one == other,
+{
+}
+
 }

@@ -59,7 +59,7 @@ pub fn read_again(retired: bool, adoption: bool) -> bool {
 
 // Rule — Work is held while its stored lease ends after this time.
 #[cfg_attr(verus_keep_ghost, verus_spec(held =>
-    requires until matches Some(until) ==> later.requires((until, now)),
+    requires until matches Some(until) ==> crate::rules::answers_one_result_for(later, until, now),
     ensures work_lease_held_rule(until, now, later, held),
 ))]
 pub fn work_held<T>(until: Option<&T>, now: &T, later: impl FnOnce(&T, &T) -> bool) -> bool {
@@ -83,7 +83,7 @@ pub fn next_revision(revision: u64) -> Option<u64> {
 
 // Rule — A written claim is given out and a lost one is refused. Only a conflict is tried again.
 #[cfg_attr(verus_keep_ghost, verus_spec(end =>
-    requires written matches Err(error) ==> conflicts.requires((&error,)),
+    requires written matches Err(error) ==> crate::rules::answers_one_result_to(conflicts, &error),
     ensures work_claim_end_rule(written, conflicts, end),
 ))]
 pub fn claim_end<E>(written: Result<bool, E>, conflicts: impl FnOnce(&E) -> bool) -> ClaimEnd<E> {

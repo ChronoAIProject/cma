@@ -82,7 +82,7 @@ pub fn binds_base(current: AgentStatus, starts: bool, base: &BaseWrite<'_>) -> b
 
 // Rule — An untouched startup waits again without a log, a Worktree or an event, and is ready no earlier than its publication.
 #[cfg_attr(verus_keep_ghost, verus_spec(waits =>
-    requires not_before.requires((ready, appended)),
+    requires crate::rules::answers_one_result_for(not_before, ready, appended),
     ensures repeated_wait_rule(step, ready, appended, not_before, waits),
 ))]
 pub fn waits_again<T>(

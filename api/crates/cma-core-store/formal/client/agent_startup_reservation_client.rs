@@ -48,4 +48,30 @@ pub fn a_startup_shows_one_hold(own: &str, other: &str)
     assert(first == HoldStep::Append(5) && kept == HoldStep::Keep(4) && foreign is OtherOperation && later is OtherOperation && full is LogFull); // checks startup_hold_step_rule with agent_startup_reservation_client::a_startup_shows_one_hold in agent_startup_reservation::a_startup_shows_one_hold
 }
 
+/// The same inputs have one answer.
+proof fn open_pin_fits_has_one_answer<R, Call3: FnOnce(&R, &R) -> bool>(
+    receiver: (&R, &R), stored: &OpenTarget<'_>, claimed: &OpenTarget<'_>, same: Call3, one: bool, other: bool,
+)
+    requires
+        cma_core_store::rules::answers_one_result_for(same, receiver.0, receiver.1),
+        startup_open_pin_rule(receiver, stored, claimed, same, one),
+        startup_open_pin_rule(receiver, stored, claimed, same, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn reservation_kept_has_one_answer<D, Call3: FnOnce(&D, &D) -> bool>(
+    checkout_refused: bool, stored: Option<&D>, sent: &D, same: Call3, one: bool, other: bool,
+)
+    requires
+        stored matches Some(row) ==> cma_core_store::rules::answers_one_result_for(same, row, sent),
+        startup_reservation_kept_rule(checkout_refused, stored, sent, same, one),
+        startup_reservation_kept_rule(checkout_refused, stored, sent, same, other),
+    ensures
+        one == other,
+{
+}
+
 } // verus!

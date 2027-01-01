@@ -119,4 +119,74 @@ pub fn a_refusal_is_committed_only_while_it_is_current(current: bool) {
     assert(again == RefusalEnd::Repeat(3u8) && last == RefusalEnd::Fail(3u8) && failed == RefusalEnd::Fail(4u8)); // checks startup_refusal_end_rule with agent_startup_lineage_client::a_refusal_is_committed_only_while_it_is_current in agent_startup_lineage::a_refusal_is_committed_only_while_it_is_current
 }
 
+/// The same inputs have one answer.
+proof fn unopened_startup_has_one_answer<E, Call3: FnOnce() -> Result<bool, E>>(
+    untouched: bool, stored: Option<&LeaseObservation<'_>>, claimed: &LeaseObservation<'_>, same_record: Call3, one: Result<bool, E>, other: Result<bool, E>,
+)
+    requires
+        cma_core_store::rules::answers_one_result(same_record),
+        startup_unopened_rule(untouched, stored, claimed, same_record, one),
+        startup_unopened_rule(untouched, stored, claimed, same_record, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn same_parents_has_one_answer<R, H, Same1: FnOnce(&R, &R) -> bool, Same2: FnOnce(&H, &H) -> bool>(
+    held: &ParentIdentity<'_, R, H>, claimed: &ParentIdentity<'_, R, H>, same: (Same1, Same2), one: bool, other: bool,
+)
+    requires
+        held.runtime matches Some(stored) ==> claimed.runtime matches Some(named)
+            ==> cma_core_store::rules::answers_one_result_for(same.0, stored, named),
+        cma_core_store::rules::answers_one_result_for(same.1, held.home, claimed.home),
+        startup_parent_identity_rule(held, claimed, same, one),
+        startup_parent_identity_rule(held, claimed, same, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn lineage_step_has_one_answer<P, Call2: FnOnce(&P, &P) -> bool>(
+    found: Option<(&Lineage<'_>, &P)>, refused: Option<&P>, same: Call2, one: LineageStep, other: LineageStep,
+)
+    requires
+        found matches Some((_, parents)) ==> refused matches Some(earlier)
+            ==> cma_core_store::rules::answers_one_result_for(same, earlier, parents),
+        startup_found_parents_rule(found, refused, same, one),
+        startup_found_parents_rule(found, refused, same, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn command_waits_has_one_answer<R, Call3: FnOnce(&R, &R) -> bool>(
+    stored: &StartedCommand<'_, R>, claimed: &StartedCommand<'_, R>, pending: bool, same: Call3, one: bool, other: bool,
+)
+    requires
+        stored.receipt matches Some(held) ==> claimed.receipt matches Some(named)
+            ==> cma_core_store::rules::answers_one_result_for(same, held, named),
+        startup_waiting_command_rule(stored, claimed, pending, same, one),
+        startup_waiting_command_rule(stored, claimed, pending, same, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn refusal_end_has_one_answer<E, Call1: FnOnce(&E) -> bool, Call2: FnOnce() -> bool>(
+    written: Result<bool, E>, conflicting: Call1, current: Call2, attempt: usize, attempts: usize, one: RefusalEnd<E>, other: RefusalEnd<E>,
+)
+    requires
+        written matches Err(error) ==> cma_core_store::rules::answers_one_result_to(conflicting, &error),
+        cma_core_store::rules::answers_one_result(current), attempt < usize::MAX,
+        startup_refusal_end_rule(written, conflicting, current, attempt, attempts, one),
+        startup_refusal_end_rule(written, conflicting, current, attempt, attempts, other),
+    ensures
+        one == other,
+{
+}
+
 }

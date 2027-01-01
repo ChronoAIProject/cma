@@ -21,9 +21,9 @@ pub fn a_row_carries_only_its_own_notice(own: &str, other: &str, first: String, 
         operation: Some(own), payload: Some(own), prior: Some(7), origin: Some(2), revision: Some(8), position: Some(4),
     };
     let covered = notice_covers((Some(8), Some(4)), &notice, own, &numbers,
-        move || -> (digest: Result<String, u8>) ensures digest matches Ok(value) && value@ == one, { Ok(first) });
+        move || -> (digest: Result<String, u8>) ensures digest == Ok::<String, u8>(first), { Ok(first) });
     let foreign = notice_covers((Some(8), Some(4)), &StoredNotice { operation: Some(other), ..notice }, own, &numbers,
-        move || -> (digest: Result<String, u8>) ensures digest matches Ok(value) && value@ == two, { Ok(second) });
+        move || -> (digest: Result<String, u8>) ensures digest == Ok::<String, u8>(second), { Ok(second) });
     let unread = notice_covers((Some(8), Some(4)), &notice, own, &numbers,
         || -> (digest: Result<String, u8>) ensures digest == Err::<String, u8>(fault), { Err(fault) });
     assert(covered == Ok::<_, u8>(own@ == one) && foreign == Ok::<_, u8>(false) && unread == Err::<bool, u8>(fault)); // checks startup_notice_covers_rule with agent_startup_notice_client::a_row_carries_only_its_own_notice in agent_startup_notice::every_fact_of_a_notice_must_match
@@ -80,14 +80,68 @@ pub fn only_the_sign_in_row_records_a_notice(own: &str, other: &str, first: Stri
 {
     let ghost (one, two) = (first@, second@);
     let row = notice_is_recorded((own, own), (4, 4), true, own,
-        move || -> (digest: Result<String, u8>) ensures digest matches Ok(value) && value@ == one, { Ok(first) });
+        move || -> (digest: Result<String, u8>) ensures digest == Ok::<String, u8>(first), { Ok(first) });
     let another = notice_is_recorded((own, own), (4, 4), false, own,
-        move || -> (digest: Result<String, u8>) ensures digest matches Ok(value) && value@ == two, { Ok(second) });
+        move || -> (digest: Result<String, u8>) ensures digest == Ok::<String, u8>(second), { Ok(second) });
     let unread = notice_is_recorded((own, own), (4, 4), true, own,
         || -> (digest: Result<String, u8>) ensures digest == Err::<String, u8>(fault), { Err(fault) });
     let foreign = notice_is_recorded((other, own), (4, 4), true, own,
         || -> (digest: Result<String, u8>) ensures digest == Err::<String, u8>(fault), { Err(fault) });
     assert(row == Ok::<_, u8>(one == own@) && another == Ok::<_, u8>(false) && unread == Err::<bool, u8>(fault) && foreign == Ok::<_, u8>(false)); // checks startup_notice_recorded_rule with agent_startup_notice_client::only_the_sign_in_row_records_a_notice in agent_startup_notice::only_the_sign_in_row_records_a_notice
+}
+
+/// The same inputs have one answer.
+proof fn notice_covers_has_one_answer<E, Call4: FnOnce() -> Result<String, E>>(
+    row: (Option<i64>, Option<i64>), notice: &StoredNotice<'_>, operation: &str, numbers: &NoticeNumbers, digest: Call4, one: Result<bool, E>, other: Result<bool, E>,
+)
+    requires
+        cma_core_store::rules::answers_one_result(digest),
+        startup_notice_covers_rule(row, notice, operation, numbers, digest, one),
+        startup_notice_covers_rule(row, notice, operation, numbers, digest, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn pinned_by_startup_has_one_answer<S, E, Call1: FnOnce() -> Result<bool, E>>(
+    claimed: Option<&S>, pin: Call1, one: Result<bool, E>, other: Result<bool, E>,
+)
+    requires
+        cma_core_store::rules::answers_one_result(pin),
+        startup_pin_rule(claimed, pin, one),
+        startup_pin_rule(claimed, pin, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn startup_record_matches_has_one_answer<D, E, F: Fn(&D, &D) -> bool, Call3: FnOnce() -> Result<Option<D>, E>>(
+    stored: &D, claimed: &D, same: F, before_notice: Call3, one: Result<bool, E>, other: Result<bool, E>,
+)
+    requires
+        cma_core_store::rules::answers_one_result_for(same, stored, claimed), cma_core_store::rules::answers_one_result(before_notice),
+        forall |earlier: D| #[trigger] before_notice.ensures((), Ok(Some(earlier)))
+            ==> cma_core_store::rules::answers_one_result_for(same, &earlier, claimed),
+        startup_record_rule(stored, claimed, same, before_notice, one),
+        startup_record_rule(stored, claimed, same, before_notice, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn notice_is_recorded_has_one_answer<E, Call4: FnOnce() -> Result<String, E>>(
+    agent: (&str, &str), position: (u64, u64), sign_in: bool, expected: &str, digest: Call4, one: Result<bool, E>, other: Result<bool, E>,
+)
+    requires
+        cma_core_store::rules::answers_one_result(digest),
+        startup_notice_recorded_rule(agent, position, sign_in, expected, digest, one),
+        startup_notice_recorded_rule(agent, position, sign_in, expected, digest, other),
+    ensures
+        one == other,
+{
 }
 
 }

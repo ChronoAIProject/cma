@@ -221,7 +221,7 @@ fn published_end(agent: &EndedAgent<'_>, end: &PublishedEnd<'_>) -> bool {
 /// A receipt proves a completed Purge only when every part names the same Agent, operation and
 /// receiver, and the row still holds the settlement that the receipt recorded.
 #[cfg_attr(verus_keep_ghost, verus_spec(confirmed =>
-    requires forall |pair: (&D, &D)| #[trigger] same.requires(pair),
+    requires recorded matches Some(row) ==> crate::rules::answers_one_result_for(same, row, settled),
     ensures purge_confirmed_rule(recorded, settled, evidence, same, confirmed),
 ))]
 pub fn purge_confirmed<D>(

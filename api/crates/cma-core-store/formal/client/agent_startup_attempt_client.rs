@@ -107,4 +107,69 @@ pub fn a_hold_that_is_not_found_has_no_answer(live: bool) {
     assert(stored == Ok::<_, u8>(Some(if live { Confirmed::Replayed(()) } else { Confirmed::Superseded })) && absent == Ok::<Option<Confirmed<()>>, u8>(None) && silent == Ok::<Option<Confirmed<()>>, u8>(None) && failed == Err::<Option<Confirmed<()>>, u8>(3)); // checks startup_held_read_rule with agent_startup_attempt_client::a_hold_that_is_not_found_has_no_answer in agent_startup_attempt::a_hold_that_is_not_found_has_no_answer
 }
 
+/// The same inputs have one answer.
+proof fn write_end_has_one_answer<T, D, E, Call1: FnOnce(&E) -> bool, Call2: FnOnce() -> bool>(
+    written: Result<Confirmed<T>, E>, transient: Call1, current: Call2, one: WriteEnd<T, D, E>, other: WriteEnd<T, D, E>,
+)
+    requires
+        written matches Err(error) ==> cma_core_store::rules::answers_one_result_to(transient, &error), cma_core_store::rules::answers_one_result(current),
+        startup_write_end_rule(written, transient, current, one),
+        startup_write_end_rule(written, transient, current, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn failed_read_has_one_answer<D, E, Call2: FnOnce() -> bool>(
+    seen: Seen<(), D>, commit_unknown: bool, current: Call2, unanswered: Unanswered<E>, one: Result<Confirmed<()>, E>, other: Result<Confirmed<()>, E>,
+)
+    requires
+        cma_core_store::rules::answers_one_result(current),
+        startup_failed_read_rule(seen, commit_unknown, current, unanswered, one),
+        startup_failed_read_rule(seen, commit_unknown, current, unanswered, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn reserved_answer_has_one_answer<T, D, Call1: FnOnce() -> bool>(
+    settled: Settled<T, D>, current: Call1, one: Reserved<T>, other: Reserved<T>,
+)
+    requires
+        cma_core_store::rules::answers_one_result(current),
+        startup_reserved_answer_rule(settled, current, one),
+        startup_reserved_answer_rule(settled, current, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn reserved_read_has_one_answer<T, D, Call1: FnOnce() -> bool>(
+    seen: Seen<T, D>, current: Call1, one: Option<Option<T>>, other: Option<Option<T>>,
+)
+    requires
+        cma_core_store::rules::answers_one_result(current),
+        startup_reserved_read_rule(seen, current, one),
+        startup_reserved_read_rule(seen, current, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn held_read_has_one_answer<D, Call1: FnOnce() -> bool>(
+    seen: Seen<(), D>, current: Call1, one: Result<Option<Confirmed<()>>, D>, other: Result<Option<Confirmed<()>>, D>,
+)
+    requires
+        cma_core_store::rules::answers_one_result(current),
+        startup_held_read_rule(seen, current, one),
+        startup_held_read_rule(seen, current, other),
+    ensures
+        one == other,
+{
+}
+
 } // verus!

@@ -31,7 +31,7 @@ pub fn operation_owns_work(status: SandboxStatus, kind: MajorOpKind) -> bool {
 
 /// Rule — Only a Revive repairs the loss of a runtime. Its name must be the canonical one of this Sandbox at a revision that was already reached.
 #[cfg_attr(verus_keep_ghost, verus_spec(lost =>
-    requires named is Some ==> canonical.requires((named->0,)),
+    requires named matches Some(named) ==> canonical_has_one_answer(canonical, named),
     ensures runtime_loss_revive_rule(kind, named, revision, canonical, lost)
 ))]
 pub fn runtime_loss_revive(

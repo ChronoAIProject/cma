@@ -35,7 +35,7 @@ pub fn same_operation(stored: &LeaseObservation<'_>, claimed: &LeaseObservation<
 /// A startup is unopened while it touched no runtime, holds the lease of its claim and its record is
 /// the claimed one. The record is compared only for its own lease.
 #[cfg_attr(verus_keep_ghost, verus_spec(unopened =>
-    requires same_record.requires(()),
+    requires crate::rules::answers_one_result(same_record),
     ensures startup_unopened_rule(untouched, stored, claimed, same_record, unopened),
 ))]
 pub fn unopened_startup<E>(
@@ -67,7 +67,9 @@ pub struct ParentIdentity<'a, R, H> {
 
 /// The parents are the claimed ones only with a runtime and with every fact unchanged.
 #[cfg_attr(verus_keep_ghost, verus_spec(matches =>
-    requires forall |pair: (&R, &R)| #[trigger] same.0.requires(pair), same.1.requires((held.home, claimed.home)),
+    requires held.runtime matches Some(stored) ==> claimed.runtime matches Some(named)
+            ==> crate::rules::answers_one_result_for(same.0, stored, named),
+        crate::rules::answers_one_result_for(same.1, held.home, claimed.home),
     ensures startup_parent_identity_rule(held, claimed, same, matches),
 ))]
 pub fn same_parents<R, H>(
@@ -114,7 +116,8 @@ pub enum LineageStep {
 /// A startup is refused below a Workspace of another owner or of another commit. A repeated attempt
 /// must see the parents of the first one.
 #[cfg_attr(verus_keep_ghost, verus_spec(step =>
-    requires forall |pair: (&P, &P)| #[trigger] same.requires(pair),
+    requires found matches Some((_, parents)) ==> refused matches Some(earlier)
+            ==> crate::rules::answers_one_result_for(same, earlier, parents),
     ensures startup_found_parents_rule(found, refused, same, step),
 ))]
 pub fn lineage_step<P>(
@@ -150,7 +153,8 @@ pub struct StartedCommand<'a, R> {
 
 /// A refused startup may fail only its own first command, and only while that command waits.
 #[cfg_attr(verus_keep_ghost, verus_spec(waits =>
-    requires forall |pair: (&R, &R)| #[trigger] same.requires(pair),
+    requires stored.receipt matches Some(held) ==> claimed.receipt matches Some(named)
+            ==> crate::rules::answers_one_result_for(same, held, named),
     ensures startup_waiting_command_rule(stored, claimed, pending, same, waits),
 ))]
 pub fn command_waits<R>(
@@ -187,7 +191,8 @@ pub enum RefusalEnd<E> {
 /// Only a written refusal of a current operation is committed. A write conflict may start again
 /// while an attempt is left.
 #[cfg_attr(verus_keep_ghost, verus_spec(end =>
-    requires forall |error: &E| #[trigger] conflicting.requires((error,)), current.requires(()), attempt < usize::MAX,
+    requires written matches Err(error) ==> crate::rules::answers_one_result_to(conflicting, &error),
+        crate::rules::answers_one_result(current), attempt < usize::MAX,
     ensures startup_refusal_end_rule(written, conflicting, current, attempt, attempts, end),
 ))]
 pub fn refusal_end<E>(

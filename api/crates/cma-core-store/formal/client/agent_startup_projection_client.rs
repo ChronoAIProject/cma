@@ -68,4 +68,71 @@ pub fn a_first_message_keeps_its_binding(held: bool) {
     assert(none && !gained && !lost && kept == held); // checks startup_message_binding_rule with agent_startup_projection_client::a_first_message_keeps_its_binding in agent_startup_projection::a_first_message_keeps_its_claimed_binding
 }
 
+/// The same inputs have one answer.
+proof fn binding_kept_has_one_answer<B, Call2: FnOnce(&B, &B) -> bool>(
+    held: Option<&B>, claimed: Option<&B>, same: Call2, one: bool, other: bool,
+)
+    requires
+        held matches Some(stored) ==> claimed matches Some(named) ==> cma_core_store::rules::answers_one_result_for(same, stored, named),
+        startup_message_binding_rule(held, claimed, same, one),
+        startup_message_binding_rule(held, claimed, same, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn startup_ended_has_one_answer<D, Call3: FnOnce(&D, &D) -> bool>(
+    recorded: &D, reservation: &D, remains: StartupRemains, same: Call3, one: bool, other: bool,
+)
+    requires
+        cma_core_store::rules::answers_one_result_for(same, recorded, reservation),
+        startup_ended_rule(recorded, reservation, remains, same, one),
+        startup_ended_rule(recorded, reservation, remains, same, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn recorded_skills_fit_has_one_answer<S, Call2: FnOnce(&S, &S) -> bool>(
+    claimed: Option<&S>, recorded: &S, same: Call2, one: bool, other: bool,
+)
+    requires
+        claimed matches Some(named) ==> cma_core_store::rules::answers_one_result_for(same, named, recorded),
+        startup_skills_rule(claimed, recorded, same, one),
+        startup_skills_rule(claimed, recorded, same, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn row_written_has_one_answer<T, Call2: FnOnce(&T, &T) -> bool>(
+    stored: Option<&T>, expected: &T, same: Call2, one: bool, other: bool,
+)
+    requires
+        stored matches Some(row) ==> cma_core_store::rules::answers_one_result_for(same, row, expected),
+        startup_written_rule(stored, expected, same, one),
+        startup_written_rule(stored, expected, same, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn receipt_fits_has_one_answer<D, B, Call2: FnOnce(&D, &D) -> bool, Call3: FnOnce(&B, &B) -> bool>(
+    receipt: (&D, &D), operation: (Option<&B>, Option<&B>), same_receipt: Call2, same_operation: Call3, one: bool, other: bool,
+)
+    requires
+        cma_core_store::rules::answers_one_result_for(same_receipt, receipt.0, receipt.1),
+        operation.0 matches Some(stored) ==> operation.1 matches Some(named)
+            ==> cma_core_store::rules::answers_one_result_for(same_operation, stored, named),
+        startup_end_receipt_rule(receipt, operation, same_receipt, same_operation, one),
+        startup_end_receipt_rule(receipt, operation, same_receipt, same_operation, other),
+    ensures
+        one == other,
+{
+}
+
 } // verus!

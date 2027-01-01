@@ -116,7 +116,8 @@ impl StartupCustody<'_> {
         let settled = writer
             .settle(store, sessions, &step, self.scope_is_current)
             .await?;
-        match reserved_answer(settled, self.scope_is_current) {
+        let current = (self.scope_is_current)();
+        match reserved_answer(settled, || current) {
             Reserved::Send(stored) => {
                 let plan = self.reserved_plan(&stored);
                 Ok(Some(plan.map_err(ApplyError::into_store)?))
@@ -148,7 +149,8 @@ impl StartupCustody<'_> {
             sent,
         };
         let seen = read_back(store, sessions, deadline, &step).await?;
-        reserved_read(seen, self.scope_is_current).ok_or_else(|| {
+        let current = (self.scope_is_current)();
+        reserved_read(seen, || current).ok_or_else(|| {
             SandboxStoreError::Unavailable("Agent Purge reservation outcome is unconfirmed".into())
         })
     }
@@ -268,7 +270,8 @@ impl FailedStartup<'_> {
                 "Agent startup failure commit remains unconfirmed".into(),
             ),
         };
-        failed_read(seen, commit_unknown, current, unanswered)
+        let current = current();
+        failed_read(seen, commit_unknown, || current, unanswered)
     }
 
     // formal: core — Publish the failure of the claimed startup and end its lease. | MongoDB driver | The scope, the fence and the claimed rows are checked before any write. Both guarded writes use this rule. | sandbox_transactions::operation_phase_rules::confirmed_transition
@@ -452,7 +455,8 @@ impl StartupCustody<'_> {
             };
             rollback.matches_claim()
         };
-        if !hold_admitted(lease.phase, same_lease, claimed, self.scope_is_current) {
+        let current = (self.scope_is_current)();
+        if !hold_admitted(lease.phase, same_lease, claimed, || current) {
             return Ok(Confirmed::Superseded);
         }
         let writer = Writer {
@@ -503,5 +507,6 @@ pub async fn reconcile_hold<A: Sync, P: ReadPort>(
         scope_is_current,
     };
     let seen = read_back(store, sessions, deadline, &step).await?;
-    held_read(seen, scope_is_current).map_err(unavailable)
+    let current = scope_is_current();
+    held_read(seen, || current).map_err(unavailable)
 }

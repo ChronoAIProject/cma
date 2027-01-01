@@ -16,7 +16,7 @@ pub fn worktree_may_fail(status: WorktreeStatus) -> bool {
 
 /// The first message keeps the binding of its claim. An Agent without one must not gain one.
 #[cfg_attr(verus_keep_ghost, verus_spec(kept =>
-    requires forall |pair: (&B, &B)| #[trigger] same.requires(pair),
+    requires held matches Some(stored) ==> claimed matches Some(named) ==> crate::rules::answers_one_result_for(same, stored, named),
     ensures startup_message_binding_rule(held, claimed, same, kept),
 ))]
 pub fn binding_kept<B>(
@@ -110,7 +110,7 @@ pub struct StartupRemains {
 
 /// The end belongs to this reservation, and the same write removed every field of the startup.
 #[cfg_attr(verus_keep_ghost, verus_spec(ended =>
-    requires forall |pair: (&D, &D)| #[trigger] same.requires(pair),
+    requires crate::rules::answers_one_result_for(same, recorded, reservation),
     ensures startup_ended_rule(recorded, reservation, remains, same, ended),
 ))]
 pub fn startup_ended<D>(
@@ -129,7 +129,7 @@ pub fn startup_ended<D>(
 
 /// Skills recorded by the startup complete a claim without skills and may not change claimed ones.
 #[cfg_attr(verus_keep_ghost, verus_spec(fit =>
-    requires forall |pair: (&S, &S)| #[trigger] same.requires(pair),
+    requires claimed matches Some(named) ==> crate::rules::answers_one_result_for(same, named, recorded),
     ensures startup_skills_rule(claimed, recorded, same, fit),
 ))]
 pub fn recorded_skills_fit<S>(
@@ -145,7 +145,7 @@ pub fn recorded_skills_fit<S>(
 
 /// A stored row is the one that the end of this startup wrote.
 #[cfg_attr(verus_keep_ghost, verus_spec(written =>
-    requires forall |pair: (&T, &T)| #[trigger] same.requires(pair),
+    requires stored matches Some(row) ==> crate::rules::answers_one_result_for(same, row, expected),
     ensures startup_written_rule(stored, expected, same, written),
 ))]
 pub fn row_written<T>(stored: Option<&T>, expected: &T, same: impl FnOnce(&T, &T) -> bool) -> bool {
@@ -157,9 +157,9 @@ pub fn row_written<T>(stored: Option<&T>, expected: &T, same: impl FnOnce(&T, &T
 
 /// The receipt is complete only with the settled operation that it names itself.
 #[cfg_attr(verus_keep_ghost, verus_spec(fits =>
-    requires
-        forall |pair: (&D, &D)| #[trigger] same_receipt.requires(pair),
-        forall |pair: (&B, &B)| #[trigger] same_operation.requires(pair),
+    requires crate::rules::answers_one_result_for(same_receipt, receipt.0, receipt.1),
+        operation.0 matches Some(stored) ==> operation.1 matches Some(named)
+            ==> crate::rules::answers_one_result_for(same_operation, stored, named),
     ensures startup_end_receipt_rule(receipt, operation, same_receipt, same_operation, fits),
 ))]
 pub fn receipt_fits<D, B>(

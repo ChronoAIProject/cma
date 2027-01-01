@@ -1,5 +1,5 @@
 use cma_sandbox_domain::lease::MajorOpKind;
-use cma_sandbox_domain::sandbox_operation::{operation_owns_work, runtime_loss_revive};
+use cma_sandbox_domain::sandbox_operation::*;
 use cma_sandbox_domain::status::SandboxStatus;
 use vstd::prelude::*;
 
@@ -24,6 +24,19 @@ pub fn check_runtime_loss(named: u64, revision: u64) {
     let other = runtime_loss_revive(MajorOpKind::PauseSandbox, Some(revision), revision, own);
     let ghost exact = any == (named <= revision && named != 3) && !unnamed && !other;
     assert(exact); // checks runtime_loss_revive_rule with sandbox_operation_client::check_runtime_loss in sandbox_operation::only_a_canonical_revive_repairs_a_lost_runtime
+}
+
+/// The same inputs have one answer.
+proof fn runtime_loss_revive_has_one_answer<F: FnOnce(u64) -> bool>(
+    kind: MajorOpKind, named: Option<u64>, revision: u64, canonical: F, one: bool, other: bool,
+)
+    requires
+        named matches Some(named) ==> canonical_has_one_answer(canonical, named),
+        runtime_loss_revive_rule(kind, named, revision, canonical, one),
+        runtime_loss_revive_rule(kind, named, revision, canonical, other),
+    ensures
+        one == other,
+{
 }
 
 } // verus!
