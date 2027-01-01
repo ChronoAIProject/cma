@@ -103,6 +103,28 @@ pub fn retained_permit_request<T>(
     }
 }
 
+// Rule — Return the exact permit route only for a request that the current Sandbox operation allows.
+#[cfg_attr(verus_keep_ghost, verus_spec(route =>
+    ensures qualified_permit_route_rule(resource, claimed, observed, purpose, proposed, kind, phase, generations, route)
+))]
+pub fn qualified_permit_route<T>(
+    resource: &OperationResource,
+    claimed: &str,
+    observed: &str,
+    purpose: PermitPurpose,
+    proposed: Option<&T>,
+    kind: MajorOpKind,
+    phase: OpExecPhase,
+    generations: (u64, u64),
+) -> Option<RetainedPermitRoute> {
+    let route = retained_permit_route(purpose, kind, phase, generations.0, generations.1)?;
+    if retained_permit_request(resource, claimed, observed, purpose, proposed, phase) {
+        Some(route)
+    } else {
+        None
+    }
+}
+
 /// Rule — Only an executing operation can still dispatch. Its reads need an open deadline and no reserved rollback.
 #[cfg_attr(verus_keep_ghost, verus_spec(open => ensures dispatch_open_rule(phase, open)))]
 pub fn dispatch_open(phase: OpExecPhase) -> bool {

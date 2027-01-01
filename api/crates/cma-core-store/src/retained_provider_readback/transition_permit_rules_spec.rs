@@ -43,6 +43,19 @@ pub open spec fn retained_permit_request_rule<T>(
         && !(purpose is Forward && proposed is Some && phase is FencingRollback))
 }
 
+pub open spec fn qualified_permit_route_rule<T>(
+    resource: &OperationResource, claimed: &str, observed: &str, purpose: PermitPurpose,
+    proposed: Option<&T>, kind: MajorOpKind, phase: OpExecPhase, generations: (u64, u64),
+    route: Option<RetainedPermitRoute>,
+) -> bool {
+    let admitted = retained_permit_request_rule(resource, claimed, observed, purpose, proposed, phase, true);
+    if admitted {
+        retained_permit_route_rule(purpose, kind, phase, generations.0, generations.1, route)
+    } else {
+        route is None
+    }
+}
+
 pub open spec fn dispatch_open_rule(phase: OpExecPhase, open: bool) -> bool {
     open == (phase is Executing)
 }

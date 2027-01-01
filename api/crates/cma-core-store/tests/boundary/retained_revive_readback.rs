@@ -380,6 +380,32 @@ fn each_retained_operation_has_its_own_permit() {
 }
 
 #[test]
+fn a_permit_requires_both_the_route_and_request() {
+    use cma_core_store::retained_provider_readback::transition_permit_rules::{
+        qualified_permit_route, PermitPurpose,
+    };
+
+    let resource = OperationResource::Sandbox;
+    let select = |observed, purpose, proposed, kind, generations| {
+        qualified_permit_route(
+            &resource, "sandbox-a", observed, purpose, proposed, kind,
+            OpExecPhase::FencingRollback, generations,
+        )
+    };
+    let pause = MajorOpKind::PauseSandbox;
+    let revive = MajorOpKind::ReviveSandbox;
+    let forward = PermitPurpose::Forward;
+    let rollback = PermitPurpose::ReviveRollback;
+    let read = select("sandbox-a", forward, None, pause, (7, 7)).unwrap();
+    assert_eq!(read.effect, "pause.suspend");
+    assert!(select("sandbox-a", forward, Some(&7), pause, (7, 7)).is_none());
+    assert!(select("sandbox-b", forward, None, pause, (7, 7)).is_none());
+    assert!(select("sandbox-a", rollback, Some(&7), revive, (7, 8)).is_none());
+    let current = select("sandbox-a", rollback, Some(&8), revive, (8, 8)).unwrap();
+    assert_eq!(current.field, "op_revive_rollback_suspend_permit");
+}
+
+#[test]
 fn a_fenced_operation_cannot_propose_its_forward_permit() {
     use cma_core_store::retained_provider_readback::transition_permit_rules::{
         retained_permit_request, PermitPurpose,

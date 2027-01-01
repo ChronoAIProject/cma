@@ -52,6 +52,7 @@ text = "Qualify the stored attempt, runtime generation and retained target befor
 items = [
     "retained_provider_readback::provider_row_matches_target",
     "retained_provider_readback::revive_readback_rules::retained_row_matches",
+    "retained_provider_readback::transition_permit_rules::qualified_permit_route",
 ]
 
 [[package.metadata.cma.does]]

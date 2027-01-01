@@ -1,5 +1,5 @@
 use cma_core_store::retained_provider_readback::transition_permit_rules::{
-    dispatch_open, permit_route_is, retained_permit_request, retained_permit_route,
+    dispatch_open, permit_route_is, qualified_permit_route, retained_permit_request, retained_permit_route,
     stored_permit_use, PermitGeneration, PermitPurpose, PermitRuntime,
 };
 use cma_operation_runner::fenced_timeout::OperationResource;
@@ -35,6 +35,22 @@ verus! {
         let foreign = retained_permit_request::<u64>(&resource, "sandbox-a", "sandbox-b", PermitPurpose::Forward, None, OpExecPhase::Executing);
         let original = retained_permit_request::<u64>(&resource, "sandbox-a", "sandbox-a", PermitPurpose::Forward, None, OpExecPhase::Executing);
         assert(proposes && !fenced && reads && rollback && !child && !foreign && original); // checks retained_permit_request_rule with retained_transition_permit_client::a_fenced_operation_cannot_propose_its_forward_permit in retained_revive_readback::a_fenced_operation_cannot_propose_its_forward_permit
+    }
+
+    pub fn a_permit_needs_both_route_and_request() {
+        let resource = OperationResource::Sandbox;
+        proof { reveal_strlit("sandbox-a"); reveal_strlit("sandbox-b"); }
+        let read = qualified_permit_route::<u64>(&resource, "sandbox-a", "sandbox-a",
+            PermitPurpose::Forward, None, MajorOpKind::PauseSandbox, OpExecPhase::FencingRollback, (7, 7));
+        let proposed = qualified_permit_route(&resource, "sandbox-a", "sandbox-a",
+            PermitPurpose::Forward, Some(&7u64), MajorOpKind::PauseSandbox, OpExecPhase::FencingRollback, (7, 7));
+        let foreign = qualified_permit_route::<u64>(&resource, "sandbox-a", "sandbox-b",
+            PermitPurpose::Forward, None, MajorOpKind::PauseSandbox, OpExecPhase::Executing, (7, 7));
+        let stale = qualified_permit_route(&resource, "sandbox-a", "sandbox-a",
+            PermitPurpose::ReviveRollback, Some(&7u64), MajorOpKind::ReviveSandbox, OpExecPhase::FencingRollback, (7, 8));
+        let current = qualified_permit_route(&resource, "sandbox-a", "sandbox-a",
+            PermitPurpose::ReviveRollback, Some(&8u64), MajorOpKind::ReviveSandbox, OpExecPhase::FencingRollback, (8, 8));
+        assert(read is Some && read->0.effect@ == "pause.suspend"@ && proposed is None && foreign is None && stale is None && current is Some && current->0.field@ == "op_revive_rollback_suspend_permit"@); // checks qualified_permit_route_rule with retained_transition_permit_client::a_permit_needs_both_route_and_request in retained_revive_readback::a_permit_requires_both_the_route_and_request
     }
 
     pub fn only_an_executing_operation_can_still_dispatch() {
