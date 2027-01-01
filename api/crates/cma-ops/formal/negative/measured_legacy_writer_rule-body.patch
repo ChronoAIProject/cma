@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules.rs
++++ b/src/measured_capture_rules.rs
+@@ -240,3 +240,3 @@
+ pub fn measured_legacy_writer(started: bool) -> bool {
+-    !started
++    started
+ }

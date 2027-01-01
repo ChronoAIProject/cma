@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_rules.rs
++++ b/src/catalog_snapshot_rules.rs
+@@ -149,3 +149,3 @@
+ pub fn catalog_snapshot_size(size: usize, limit: usize) -> Result<(), &'static str> {
+-    if size <= limit {
++    if size < limit {
+         Ok(())

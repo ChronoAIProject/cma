@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_rules.rs
++++ b/src/catalog_snapshot_rules.rs
+@@ -30,3 +30,3 @@
+         (Some(name), Some(kind), Some(uuid))
+-            if count == 1 && name == expected && kind == "collection" =>
++            if count >= 1 && name == expected && kind == "collection" =>
+         {

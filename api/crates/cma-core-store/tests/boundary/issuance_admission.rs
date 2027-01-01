@@ -302,6 +302,7 @@ async fn retries_write_conflict_on_start_apply_and_commit_retry() {
     let count = |name: &str| sent.iter().filter(|sent| *sent == name).count();
     assert_eq!(count("aggregate"), 4);
     assert_eq!(count("commitTransaction"), 2);
+    assert_eq!(count("abortTransaction"), 1);
     use MeasuredOutcome::{Aborted, Committed};
     assert_eq!(fixture.outcomes(), [Aborted, Aborted, Aborted, Committed]);
 }
@@ -338,6 +339,10 @@ async fn never_retries_unknown_commit_or_mixed_unknown_labels() {
     let sent = names(&take(&fixture.server));
     assert_eq!(sent.iter().filter(|name| *name == "aggregate").count(), 1);
     assert!(!sent.contains(&"commitTransaction".into()));
+    assert_eq!(
+        sent.iter().filter(|name| *name == "abortTransaction").count(),
+        1
+    );
     assert_eq!(fixture.outcomes(), unconfirmed);
 }
 
@@ -348,6 +353,10 @@ async fn never_retries_refusals_stale_authority_or_domain_errors() {
         let sent = names(&take(&fixture.server));
         assert_eq!(sent.iter().filter(|name| *name == "aggregate").count(), 1);
         assert!(!sent.contains(&"commitTransaction".into()));
+        assert_eq!(
+            sent.iter().filter(|name| *name == "abortTransaction").count(),
+            1
+        );
     };
 
     let mut fixture = Fixture::new().await;
@@ -391,6 +400,10 @@ async fn bounded_retry_exhaustion_returns_unavailable() {
         answer,
         Err(CredentialCustodyError::Unavailable(_))
     ));
+    let sent = names(&take(&fixture.server));
+    let count = |name: &str| sent.iter().filter(|sent| *sent == name).count();
+    assert_eq!(count("aggregate"), 5);
+    assert_eq!(count("abortTransaction"), 5);
     assert_eq!(fixture.outcomes(), [MeasuredOutcome::Aborted; 5]);
 }
 

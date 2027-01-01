@@ -1,0 +1,9 @@
+--- a/src/segment_operator_authority_rules.rs
++++ b/src/segment_operator_authority_rules.rs
+@@ -39,5 +39,5 @@
+             index += 1;
+         }
+-        if !has_gate || !has_admission {
++        if !has_gate && !has_admission {
+             return Err("gate schema is not registered in the verified migration inventory");
+         }

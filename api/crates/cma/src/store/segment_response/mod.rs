@@ -225,6 +225,7 @@ impl ReadPort for Source<'_> {
             head,
             session,
             byte_budget,
+            true,
         )
         .await
     }

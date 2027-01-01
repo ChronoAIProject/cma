@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -236,3 +236,3 @@
+ ) -> bool {
+-    allowed == (directory && canonical && absolute && has_name && mode % 512 == 448)
++    allowed ==> (directory && canonical && absolute && has_name && mode % 512 == 448)
+ }

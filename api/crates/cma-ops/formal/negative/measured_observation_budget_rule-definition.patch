@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules_spec.rs
++++ b/src/measured_capture_rules_spec.rs
+@@ -160,3 +160,3 @@
+ pub open spec fn measured_observation_budget_rule(existing: usize, next: usize, allowed: bool) -> bool {
+-    allowed == (existing as int + next as int <= 2048)
++    allowed == (existing as int + next as int <= 2048) || (allowed && existing as int + next as int == 2049)
+ }

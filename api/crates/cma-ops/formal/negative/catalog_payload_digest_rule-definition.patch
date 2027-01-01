@@ -1,0 +1,7 @@
+--- a/src/catalog_export_command_rules_spec.rs
++++ b/src/catalog_export_command_rules_spec.rs
+@@ -64,3 +64,3 @@
+ pub open spec fn catalog_payload_digest_rule(claimed: Option<&str>, actual: &str, result: Result<(), &str>) -> bool {
+-    let exact = match claimed { Some(value) => value@ == actual@, None => false };
++    let exact = match claimed { Some(value) => value@ == actual@, None => true };
+     match result {

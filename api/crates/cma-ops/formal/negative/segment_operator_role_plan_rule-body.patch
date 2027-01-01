@@ -1,0 +1,9 @@
+--- a/src/segment_operator_authority_rules.rs
++++ b/src/segment_operator_authority_rules.rs
+@@ -109,5 +109,5 @@
+ ) -> SegmentRolePlan<'a> {
+     let mut trailing = Vec::new();
+-    let include_inventory = !matches!(access, SegmentAccess::LegacyAnswer);
++    let include_inventory = matches!(access, SegmentAccess::LegacyAnswer);
+     match access {
+         SegmentAccess::LegacyAnswer => {

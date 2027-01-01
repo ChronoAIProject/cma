@@ -1,0 +1,7 @@
+--- a/src/archive_command_rules.rs
++++ b/src/archive_command_rules.rs
+@@ -89,3 +89,3 @@
+         if under_root[index] {
+-            return false;
++            return true;
+         }

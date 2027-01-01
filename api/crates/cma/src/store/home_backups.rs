@@ -1,8 +1,7 @@
 //! The Home Backup store of this application. It opens only on a prepared schema.
 use cma_core_store::home_backups::codec;
-pub(crate) use cma_core_store::home_backups::store::{
-    MongoHomeBackupStore, BACKUPS_COLLECTION, SCHEDULES_COLLECTION,
-};
+pub(crate) use cma_core_store::home_backups::store::MongoHomeBackupStore;
+pub use cma_ops::catalog_projection_rules::{BACKUPS_COLLECTION, SCHEDULES_COLLECTION};
 #[cfg(test)]
 use codec::{backup_document, read_backup, read_schedule, schedule_document};
 #[cfg(test)]

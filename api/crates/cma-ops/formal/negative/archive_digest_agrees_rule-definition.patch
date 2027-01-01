@@ -1,0 +1,7 @@
+--- a/src/archive_readback_rules_spec.rs
++++ b/src/archive_readback_rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn archive_digest_agrees_rule(actual: &str, expected: &str, same: bool) -> bool {
+-    same == (actual@ == expected@)
++    same == (actual@ == expected@) || same
+ }

@@ -9,6 +9,51 @@ use cma_notifications::service::{
 use cma_notifications::store::notification_indexes;
 
 #[test]
+fn automatic_resource_copy_retains_exact_visibility_and_destination() {
+    use cma_notifications::triggers::*;
+    assert_eq!(automatic_copy_source("agent_approval_needed"), AutomaticCopySource::Agent);
+    assert_eq!(automatic_copy_source("credit_used_up"), AutomaticCopySource::Usage);
+    assert_eq!(automatic_copy_source("unknown"), AutomaticCopySource::Sandbox);
+    assert!(!approval_copy_owned("reader", None));
+    assert!(!approval_copy_owned("reader", Some(("other", false))));
+    assert!(!approval_copy_owned("reader", Some(("reader", true))));
+    assert!(approval_copy_owned("reader", Some(("reader", false))));
+    assert!(approval_copy_matches(Some("requested"), &[Some("other"), None, Some("requested")]));
+    assert!(approval_copy_matches(Some("requested"), &[Some("requested"), Some("other")]));
+    assert!(!approval_copy_matches(None, &[Some("requested")]));
+    assert!(!approval_copy_matches(Some("absent"), &[Some("requested")]));
+
+    let observed = |status, version| Some(("reader", status, version));
+    assert_eq!(sandbox_copy_snapshot("sandbox_paused", "reader", "sbx", None), None);
+    assert_eq!(sandbox_copy_snapshot("sandbox_paused", "other", "sbx", observed("paused", Some("v7"))), None);
+    assert_eq!(sandbox_copy_snapshot("sandbox_paused", "reader", "sbx", observed("active", Some("v7"))), None);
+    assert_eq!(
+        sandbox_copy_snapshot("sandbox_paused", "reader", "sbx", observed("paused", Some("v7"))),
+        Some((AutomaticKind::SandboxPaused, RetainedRuntime::Paused { version: "v7" }, "sbx")),
+    );
+    assert_eq!(
+        sandbox_copy_snapshot("sandbox_runtime_update_finished", "reader", "sbx", observed("active", Some("v7"))),
+        Some((AutomaticKind::RuntimeUpdateFinished, RetainedRuntime::Running { version: "v7" }, "sbx")),
+    );
+    assert_eq!(
+        sandbox_copy_snapshot("sandbox_runtime_update_failed", "reader", "sbx", observed("paused", None)),
+        Some((AutomaticKind::RuntimeUpdateFailed, RetainedRuntime::Unavailable, "sbx")),
+    );
+    assert_eq!(sandbox_copy_snapshot("sandbox_runtime_update_failed", "reader", "sbx", observed("retired", Some("v7"))), None);
+}
+
+#[test]
+fn automatic_publication_retains_the_exact_pending_batch() {
+    use cma_notifications::triggers::{pending_publication_requests, ApprovalChange::*};
+    let changes = [
+        Request("reset-away"), Reset, Request("z"), Request("gone"), Request("a"),
+        Request("z"), Resolved("gone"), Other, Request("b"),
+    ];
+    let selected = pending_publication_requests(&changes);
+    assert_eq!(selected, [("a", 4), ("b", 8), ("z", 5)]);
+}
+
+#[test]
 fn admin_store_admission_preserves_refusal_order_and_limits() {
     use cma_notifications::service::{
         admit_send_capacity, authorize_admin_send, confirmed_send_audience,

@@ -1,0 +1,9 @@
+--- a/src/segment_operator_parse_rules.rs
++++ b/src/segment_operator_parse_rules.rs
+@@ -130,5 +130,5 @@
+ pub fn segment_operator_gate_access(status: bool) -> SegmentAccess {
+     if status {
+-        SegmentAccess::GateRead
++        SegmentAccess::GateWrite
+     } else {
+         SegmentAccess::GateWrite

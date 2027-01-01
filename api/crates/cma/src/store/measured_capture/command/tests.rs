@@ -80,6 +80,10 @@ async fn measured_capture_command_replays_a_partial_window_and_retains_a_dispute
     let writer = Client::with_options(options).unwrap();
     let name = format!("cma_measured_capture_{}", uuid::Uuid::new_v4().simple());
     let database = writer.database(&name);
+    assert_eq!(
+        Application.require_schema(&database).await,
+        Err("measured custody requires its explicit schema migration")
+    );
     database
         .run_command(doc! {
             "createIndexes": COLLECTION, "indexes": [{"name": "measured_physical_sample_v1",
@@ -156,4 +160,26 @@ async fn measured_capture_command_replays_a_partial_window_and_retains_a_dispute
     assert_eq!(rows.count_documents(doc! {}).await.unwrap(), 3);
     server.abort();
     database.drop().await.unwrap();
+}
+
+#[tokio::test]
+async fn measured_batch_rejects_future_freeze_before_database_access() {
+    let client = Client::with_uri_str(
+        "mongodb://127.0.0.1:1/?directConnection=true&serverSelectionTimeoutMS=100",
+    )
+    .await
+    .unwrap();
+    let database = client.database("test_custody");
+    let request = json!({
+        "scope": {
+            "owner_id":"fixture-owner", "sandbox_id":"sbx_fixture", "window_id":"fixture-window",
+            "from_ms":10, "to_ms":20, "rate_card_id":"fixture-rate-card", "rate_card_version":1
+        },
+        "source_cutoff_ms":u64::MAX, "correction_of":null
+    });
+    let bytes = serde_json::to_vec(&request).unwrap();
+    assert_eq!(
+        Application.batch(&database, None, MeasuredBatch::Freeze, &bytes).await,
+        Err(INVALID)
+    );
 }

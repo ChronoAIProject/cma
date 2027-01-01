@@ -354,36 +354,49 @@ pub fn credit_pause_cohort(
     CreditPauseCohort::Ready
 }
 
-// Rule — Select all observed active turns exactly once in Agent roster order.
-#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures credit_active_turns_rule(turns@, turns@.len() as int, selected@)))]
-pub fn credit_active_turns(turns: &[Option<u64>]) -> Vec<(usize, u64)> {
+// Rule — Select all active turns with their original Agent generations in roster order, or refuse an incomplete active Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures credit_active_turns_rule(roster@, selected)))]
+pub fn credit_active_turns(
+    roster: &[(Option<u64>, Option<u64>)],
+) -> Option<Vec<(usize, u64, u64)>> {
     let mut selected = Vec::new();
     let mut index = 0;
     #[cfg(verus_keep_ghost)]
-    ::vstd::prelude::proof! { assert(selected@ =~= Seq::<(usize, u64)>::empty()); }
+    ::vstd::prelude::proof! { assert(selected@ =~= Seq::<(usize, u64, u64)>::empty()); }
     #[cfg_attr(verus_keep_ghost, verus_spec(invariant
-        index <= turns@.len(),
-        credit_active_turns_rule(turns@, index as int, selected@),
-        decreases turns@.len() - index,
+        index <= roster@.len(),
+        selected@ == credit_active_turns_prefix(roster@, index as int),
+        forall|i: int| 0 <= i < index ==> !credit_turn_missing_generation(#[trigger] roster@[i]),
+        decreases roster@.len() - index,
     ))]
-    while index < turns.len() {
+    while index < roster.len() {
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof_decl! { let ghost previous = selected@; }
-        if let Some(turn) = turns[index] {
-            selected.push((index, turn));
+        let (turn, generation) = roster[index];
+        if let Some(turn) = turn {
+            let Some(generation) = generation else {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(credit_turn_missing_generation(roster@[index as int]));
+                    assert(exists|i: int| 0 <= i < roster@.len() &&
+                        credit_turn_missing_generation(#[trigger] roster@[i]));
+                }
+                return None;
+            };
+            selected.push((index, turn, generation));
         }
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
-            assert(selected@ == match turns@[index as int] {
-                Some(turn) => previous.push((index, turn)),
-                None => previous,
+            assert(!credit_turn_missing_generation(roster@[index as int]));
+            assert(selected@ == match roster@[index as int] {
+                (Some(turn), Some(generation)) => previous.push((index, turn, generation)),
+                _ => previous,
             });
-            assert(credit_active_turns_prefix(turns@, index as int + 1)
-                == selected@);
+            assert(credit_active_turns_prefix(roster@, index as int + 1) == selected@);
         }
         index += 1;
     }
-    selected
+    Some(selected)
 }
 
 /// Durable outcome of a targeted interrupt for one Agent incarnation.

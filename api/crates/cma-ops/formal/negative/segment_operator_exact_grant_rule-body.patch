@@ -1,0 +1,7 @@
+--- a/src/segment_operator_authority_rules.rs
++++ b/src/segment_operator_authority_rules.rs
+@@ -332,3 +332,3 @@
+                     }
+-                    return true;
++                    return false;
+                 }

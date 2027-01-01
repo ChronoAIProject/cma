@@ -1,0 +1,7 @@
+--- a/src/segment_operator_execution_rules.rs
++++ b/src/segment_operator_execution_rules.rs
+@@ -84,3 +84,3 @@
+     OperatorDeadline {
+-        seconds: 45,
++        seconds: 44,
+         refusal: "operator deadline; inspect the same audit ID or gate revision before retry",

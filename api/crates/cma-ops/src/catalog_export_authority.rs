@@ -56,7 +56,7 @@ pub fn validate(
     Ok(())
 }
 
-// formal: blocked — Read effective privileges through the MongoDB driver before validating the export scope. | mongo_boundary::catalog_export_verifies_the_returned_connection_authority
+// formal: blocked — MongoDB connectionStatus supplies BSON privileges to validate and the proved catalog_action_allowed rule. | mongo_boundary::catalog_export_verifies_the_returned_connection_authority
 pub async fn verify(database: &Database, collections: &[&str]) -> Result<(), &'static str> {
     let status = database
         .run_command(doc! {"connectionStatus": 1, "showPrivileges": true})
