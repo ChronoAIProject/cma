@@ -1,0 +1,7 @@
+--- a/src/home_port_rules_spec.rs
++++ b/src/home_port_rules_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn home_scope_observed_rule(observed: Option<bool>, result: bool) -> bool {
+-    result <==> observed == Some(true)
++    result ==> observed == Some(true)
+ }

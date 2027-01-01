@@ -1344,5 +1344,11 @@ mod acp_ingress_policy;
 #[path = "boundary/managed_context_relocation.rs"]
 mod managed_context_relocation;
 
+#[path = "boundary/snapshot_export.rs"]
+mod snapshot_export;
+
 #[path = "boundary/adapter_error.rs"]
 mod adapter_error;
+
+#[path = "boundary/home_port.rs"]
+mod home_port;

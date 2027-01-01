@@ -27,6 +27,8 @@ pub mod home_volume_identity;
 pub mod home_volume_identity_policy;
 pub mod home_volume_store_policy;
 pub mod home_volumes;
+mod home_volumes_api;
+pub use home_volumes_api::PersistentHomeVolumes;
 pub mod home_snapshot_view_identity;
 pub mod home_snapshot_views;
 pub mod home_view_lifecycle_policy;

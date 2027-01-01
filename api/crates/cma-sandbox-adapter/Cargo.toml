@@ -3795,12 +3795,12 @@ items = [
     "startup_breaker::StartupBreaker::has_uninspected_delivery",
     "startup_breaker::StartupBreaker::observe_waiting", "startup_breaker::StartupBreaker::observe",
     "startup_breaker::StartupBreaker::admit", "startup_breaker::StartupBreaker::delivered",
-    "startup_breaker::RuntimeStartupFailure", "startup_breaker::RuntimeStartupFailure::class",
-    "startup_breaker::RuntimeStartupFailure::consecutive", "startup_breaker::RuntimeStartupFailure::START_LIMIT",
-    "startup_breaker::RuntimeStartupFailure::new", "startup_breaker::RuntimeStartupFailure::with_probe",
-    "startup_breaker::RuntimeStartupFailure::probe", "startup_breaker::RuntimeStartupProbe",
-    "startup_breaker::RuntimeStartupProbe::runtime", "startup_breaker::RuntimeStartupProbe::sandbox_id",
-    "startup_breaker::RuntimeStartupProbe::generation", "startup_breaker::RuntimeStartupProbe::next_probe_at",
+    "startup_breaker::RuntimeStartupFailure",
+
+
+ "startup_breaker::RuntimeStartupProbe",
+
+
     "startup_breaker_policy", "startup_breaker_policy::START_LIMIT",
     "startup_breaker_policy::MAX_RECORDS", "startup_breaker_policy::FIRST_PROBE_SECONDS",
     "startup_breaker_policy::startup_restart_limit", "startup_breaker_policy::startup_recovery_history",
@@ -5718,6 +5718,104 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Validate original snapshot export capture time and ordered conversation identities."
+items = [
+    "snapshot_conversation_set_allowed",
+    "snapshot_identity_is_fresh",
+    "snapshot_agent_before",
+    "snapshot_export_capture",
+    "snapshot_export_clock",
+    "snapshot_export_count_valid",
+    "snapshot_export_agent_valid",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the concrete Home store, exact authority and routed provider effects."
+items = [
+    "HomeCleanupScope",
+    "HomeDeleteReceipt",
+    "HomeFinalityReceipt",
+    "HomePreparation",
+    "HomePreparation::Create",
+    "HomePreparation::Create::0",
+    "HomePreparation::Existing",
+    "HomePreparation::Existing::0",
+    "HomePreparation::finish",
+    "HomePreparation::observed",
+    "HomeProvisionReceipt",
+    "HomeSnapshotExportJobInventoryEntry",
+    "HomeSnapshotExportJobObservation",
+    "HomeSnapshotExportJobPhase",
+    "HomeSnapshotExportJobReceipt",
+    "HomeSnapshotExportJobRequest",
+    "HomeSnapshotExportJobStore",
+    "HomeSnapshotExportJobStore::export_job_inventory",
+    "HomeSnapshotExportJobStore::observe_export_job",
+    "HomeSnapshotExportJobStore::prepare_export_job",
+    "HomeSnapshotExportJobStore::remove_export_job",
+    "HomeSnapshotExportJobStore::upload_export",
+    "HomeSnapshotExportReceipt",
+    "HomeSnapshotExportRequest",
+    "HomeSnapshotInventoryEntry",
+    "HomeSnapshotObservation",
+    "HomeSnapshotReceipt",
+    "HomeSnapshotRequest",
+    "HomeSnapshotStore",
+    "HomeSnapshotStore::observe_snapshot",
+    "HomeSnapshotStore::prepare_snapshot",
+    "HomeSnapshotStore::remove_snapshot",
+    "HomeSnapshotStore::snapshot_inventory",
+    "HomeSnapshotViewInventoryEntry",
+    "HomeSnapshotViewObservation",
+    "HomeSnapshotViewReceipt",
+    "HomeSnapshotViewStore",
+    "HomeSnapshotViewStore::observe_view",
+    "HomeSnapshotViewStore::prepare_view",
+    "HomeSnapshotViewStore::remove_view",
+    "HomeSnapshotViewStore::view_inventory",
+    "HomeVolumeAttachment",
+    "HomeVolumeMode",
+    "HomeVolumePolicy",
+    "HomeVolumeReceipt",
+    "HomeVolumeRequest",
+    "HomeVolumeScope",
+    "HomeVolumeStore",
+    "HomeVolumeStore::accepts_scope",
+    "HomeVolumeStore::allocation_scope",
+    "HomeVolumeStore::confirm_allocation_absent",
+    "HomeVolumeStore::delete_original_home",
+    "HomeVolumeStore::inventory",
+    "HomeVolumeStore::inventory_cursor",
+    "HomeVolumeStore::observe_home_finality",
+    "HomeVolumeStore::observe_native_home_finality",
+    "HomeVolumeStore::plan_dispatch",
+    "HomeVolumeStore::prepare",
+    "HomeVolumeStore::prepare_receipted",
+    "HomeVolumeStore::remove",
+    "HomeVolumeStore::remove_captures",
+    "HomeVolumeStore::verify",
+    "NativeHomeFinality",
+    "NativeHomeFinality::home",
+    "RoutedHomeVolumes",
+    "RoutedHomeVolumes::is_native",
+    "RoutedHomeVolumes::new",
+    "RoutedHomeVolumes::reserve_for",
+    "HomeSnapshotConversationIdentity",
+    "HomeSnapshotExportConversation",
+    "MAX_SNAPSHOT_EXPORT_CONVERSATIONS",
+    "RoutedHomeVolumes::shares_legacy_authority",
+    "PersistentHomeVolumes",
+    "PersistentHomeVolumes::infer_namespaced",
+    "PersistentHomeVolumes::namespaced",
+    "PersistentHomeVolumes::preflight",
+    "PersistentHomeVolumes::recover_native_claim",
+    "PersistentHomeVolumes::validate_pool_storage",
+    "PersistentHomeVolumes::native_home_receipt",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Validate native pool specs and retained Claims in the original refusal order."
 items = [
     "native_pool_spec_admission",
@@ -5728,4 +5826,17 @@ items = [
     "native_pool_spec_admission::validate_recorded_image",
     "native_pool_spec_admission::claim_name",
     "native_pool_spec_admission::validate_native_home_origin",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the original Home preparation, provider route and retained authority."
+items = [
+    "home_port_rules", "home_port_rules::HomePreparationPlan",
+    "home_port_rules::HomePreparationPlan::Existing", "home_port_rules::HomePreparationPlan::Existing::0",
+    "home_port_rules::HomePreparationPlan::Create", "home_port_rules::HomePreparationPlan::Create::0",
+    "home_port_rules::HomePreparationStep", "home_port_rules::HomePreparationStep::Return", "home_port_rules::HomePreparationStep::Return::0",
+    "home_port_rules::HomePreparationStep::Poll", "home_port_rules::HomePreparationStep::Poll::0", "home_port_rules::HomePreparationStep::Withhold",
+    "home_port_rules::home_preparation_route", "home_port_rules::selected_home_route",
+    "home_port_rules::native_finality_scope", "home_port_rules::home_scope_matches", "home_port_rules::home_scope_observed",
 ]

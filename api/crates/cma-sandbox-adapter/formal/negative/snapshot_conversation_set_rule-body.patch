@@ -1,0 +1,8 @@
+--- a/src/home_snapshot_export/conversations.rs
++++ b/src/home_snapshot_export/conversations.rs
+@@ -92,2 +92,5 @@
+         position += 1;
++        if position == 1 {
++            return true;
++        }
+     }

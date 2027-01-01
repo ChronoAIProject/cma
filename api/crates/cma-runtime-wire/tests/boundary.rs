@@ -191,3 +191,8 @@ mod network_policy;
 
 #[path = "boundary/capabilities.rs"]
 mod capabilities;
+
+#[path = "boundary/snapshot_export_receipt.rs"]
+mod snapshot_export_receipt;
+#[path = "boundary/typed_snapshot_export.rs"]
+mod typed_snapshot_export;

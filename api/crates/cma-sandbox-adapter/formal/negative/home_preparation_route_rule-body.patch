@@ -1,0 +1,7 @@
+--- a/src/home_port_rules.rs
++++ b/src/home_port_rules.rs
+@@ -28,3 +28,3 @@
+         HomePreparationPlan::Existing(receipt) => HomePreparationStep::Return(receipt),
+-        HomePreparationPlan::Create(post) if poll => HomePreparationStep::Poll(post),
++        HomePreparationPlan::Create(post) if !poll => HomePreparationStep::Poll(post),
+         HomePreparationPlan::Create(_) => HomePreparationStep::Withhold,

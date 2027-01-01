@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_export/conversations_spec.rs
++++ b/src/home_snapshot_export/conversations_spec.rs
+@@ -23,3 +23,3 @@
+ ) -> bool {
+-    fresh == snapshot_identity_fresh(identities, position)
++    fresh ==> snapshot_identity_fresh(identities, position)
+ }

@@ -792,3 +792,9 @@ mod acp_inbound_policy;
 
 mod acp_ingress_policy;
 mod managed_context_relocation_policy;
+
+mod snapshot_export;
+mod snapshot_order;
+mod snapshot_conversation_set;
+
+mod home_port_client;

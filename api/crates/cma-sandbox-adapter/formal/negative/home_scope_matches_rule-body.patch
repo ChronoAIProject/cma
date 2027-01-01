@@ -1,0 +1,7 @@
+--- a/src/home_port_rules.rs
++++ b/src/home_port_rules.rs
+@@ -49,3 +49,3 @@
+     match recorded {
+-        Some(scope) => scope == requested,
++        Some(scope) => scope != requested,
+         None => false,

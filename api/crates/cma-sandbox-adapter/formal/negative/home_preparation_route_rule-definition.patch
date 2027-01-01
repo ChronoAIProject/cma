@@ -1,0 +1,7 @@
+--- a/src/home_port_rules_spec.rs
++++ b/src/home_port_rules_spec.rs
+@@ -9,3 +9,3 @@
+             &&& poll ==> result == HomePreparationStep::Poll(post)
+-            &&& !poll ==> result is Withhold
++            &&& !poll ==> true
+         },

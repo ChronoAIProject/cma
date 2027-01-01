@@ -1,0 +1,7 @@
+--- a/src/home_port_rules.rs
++++ b/src/home_port_rules.rs
+@@ -57,3 +57,3 @@
+ pub fn home_scope_observed(observed: Option<bool>) -> bool {
+-    matches!(observed, Some(true))
++    matches!(observed, Some(false))
+ }
