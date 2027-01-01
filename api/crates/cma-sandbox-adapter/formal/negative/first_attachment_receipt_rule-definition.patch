@@ -1,7 +1,7 @@
 --- a/src/hosted/provider_attachment_scan_spec.rs
 +++ b/src/hosted/provider_attachment_scan_spec.rs
-@@ -19,3 +19,3 @@
-     match found {
--        Some(index) => index < rows.len() && attachment_receipt_matches(rows[index as int], boot, operation)
-+        Some(index) => index == 0 && index < rows.len() && attachment_receipt_matches(rows[index as int], boot, operation)
-             && forall |i: int| 0 <= i < index ==> !attachment_receipt_matches(#[trigger] rows[i], boot, operation),
+@@ -20,3 +20,3 @@
+         Some(index) => index < rows.len() && attachment_receipt_matches(rows[index as int], boot, operation)
+-            && forall |i: int| 0 <= i < index ==> !attachment_receipt_matches(#[trigger] rows[i], boot, operation),
++            && forall |i: int| (index as int) < i < rows.len() ==> !attachment_receipt_matches(#[trigger] rows[i], boot, operation),
+         None => forall |i: int| 0 <= i < rows.len() ==> !attachment_receipt_matches(#[trigger] rows[i], boot, operation),
