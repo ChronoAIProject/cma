@@ -229,7 +229,10 @@ pub fn sandbox_deployment_allowed(
     namespace
         && deployment
         && service_account
-        && runtime_class != Some(false)
+        && match runtime_class {
+            Some(valid) => valid,
+            None => true,
+        }
         && pull_secrets
         && 32 <= control_key_bytes
         && control_key_bytes <= 8192
