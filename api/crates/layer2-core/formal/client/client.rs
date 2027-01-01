@@ -3,6 +3,7 @@ use vstd::prelude::*;
 
 mod binding_cases;
 
+include!("completed_turn_client.rs");
 include!("funding_client.rs");
 include!("lease_client.rs");
 include!("open_send_client.rs");

@@ -132,17 +132,15 @@ impl super::agent_io::AdmittedAgentCommand {
 }
 
 impl AgentUpdateOutcome {
+    // formal: core — An exact completion anywhere in a closed outcome completes its active turn. | Rust enum projection | The public checkpoint_turn::only_the_exact_active_turn_completion_counts_anywhere_in_the_append fixture checks the event projection. | sandbox::completed_turn_rules::completed_turn
     pub fn completed_turn(&self, previous: &super::Agent) -> Option<u64> {
-        let turn = previous.conversation.active_turn?;
-        (self.turn_closed
-            && self.appended.iter().any(|entry| {
-                entry.agent_id == previous.id
-                    && entry.kind
-                        == super::AgentLogKind::TurnCompleted {
-                            turn_sequence: turn,
-                        }
-            }))
-        .then_some(turn)
+        super::completed_turn_rules::completed_turn(
+            previous.conversation.active_turn,
+            self.turn_closed,
+            previous.id.as_str(),
+            &self.appended,
+            completed_entry,
+        )
     }
 
     pub(crate) fn quiet() -> Self {
@@ -150,6 +148,16 @@ impl AgentUpdateOutcome {
             appended: Vec::new(),
             turn_closed: false,
         }
+    }
+}
+
+// formal: no decision — Project only the TurnCompleted event's Agent ID and turn sequence.
+fn completed_entry(entry: &AgentLogEntry) -> Option<(&str, u64)> {
+    match &entry.kind {
+        AgentLogKind::TurnCompleted { turn_sequence } => {
+            Some((entry.agent_id.as_str(), *turn_sequence))
+        }
+        _ => None,
     }
 }
 

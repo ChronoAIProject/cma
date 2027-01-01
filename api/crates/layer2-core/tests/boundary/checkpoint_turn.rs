@@ -2,8 +2,8 @@ use layer2_core::{
     profiles::{AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort},
     sandbox::{
         store::SandboxStoreError, Agent, AgentLogCheckpoint, AgentLogEntry, AgentLogKind,
-        AgentOperationDelivery, AgentOperationKind, AgentOrigin, AgentStatus, AgentWorkState,
-        ConversationState, TypedFailure,
+        AgentOperationDelivery, AgentOperationKind, AgentOrigin, AgentStatus, AgentUpdateOutcome,
+        AgentWorkState, ConversationState, TypedFailure,
     },
     AgentId, AgentProfileId, RuntimeCapabilities, RuntimeCapability, SandboxId, SubjectId,
     WorkspaceId, WorktreeId,
@@ -776,5 +776,62 @@ fn idle_gap_preserves_the_completed_answer_at_the_checkpoint_boundary() {
                 Err(SandboxStoreError::Corrupt(detail)) if detail == "invalid conversation gap"
             ));
         }
+    }
+}
+
+#[test]
+fn only_the_exact_active_turn_completion_counts_anywhere_in_the_append() {
+    let previous = agent(5, Some(3));
+    let entry = |agent_id: AgentId, kind| AgentLogEntry {
+        agent_id,
+        seq: 6,
+        appended_at: AT.into(),
+        kind,
+    };
+    let foreign = entry(
+        AgentId("another-agent".into()),
+        AgentLogKind::TurnCompleted { turn_sequence: 3 },
+    );
+    let wrong_turn = entry(
+        previous.id.clone(),
+        AgentLogKind::TurnCompleted { turn_sequence: 4 },
+    );
+    let interrupted = entry(
+        previous.id.clone(),
+        AgentLogKind::TurnInterrupted { turn_sequence: 3 },
+    );
+    let exact = entry(
+        previous.id.clone(),
+        AgentLogKind::TurnCompleted { turn_sequence: 3 },
+    );
+    for appended in [
+        vec![],
+        vec![foreign.clone()],
+        vec![wrong_turn.clone()],
+        vec![interrupted.clone()],
+    ] {
+        let outcome = AgentUpdateOutcome {
+            appended,
+            turn_closed: true,
+        };
+        assert_eq!(outcome.completed_turn(&previous), None);
+    }
+    for index in 0..=3 {
+        let mut appended = vec![foreign.clone(), wrong_turn.clone(), interrupted.clone()];
+        appended.insert(index, exact.clone());
+        for (position, entry) in appended.iter_mut().enumerate() {
+            entry.seq += position as u64;
+        }
+        let outcome = AgentUpdateOutcome {
+            appended,
+            turn_closed: true,
+        };
+        assert_eq!(outcome.completed_turn(&previous), Some(3));
+        assert_eq!(outcome.completed_turn(&agent(5, None)), None);
+        let unclosed = AgentUpdateOutcome {
+            turn_closed: false,
+            ..outcome
+        };
+        assert_eq!(unclosed.completed_turn(&previous), None);
     }
 }
