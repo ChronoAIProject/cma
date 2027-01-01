@@ -1136,8 +1136,8 @@
           "version": {
             "epoch": "00000000-0000-0000-0000-000000000001",
             "revision": "0",
-            "document_schema_version": 999,
-            "registry_version": 999,
+            "document_schema_version": 1,
+            "registry_version": 1,
             "defaults_hash": "2f5b8d1934ccdbd80586c4a401f21e33bddd79b36952987c8b70e4df119b114f"
           },
           "scope": "event_gateway",
