@@ -14,11 +14,13 @@ impl std::ops::Deref for PromptRecovery {
         crate::ConversationUpdate,
         crate::ingress_budget::ReservationBundle,
     >;
+    // formal: no decision — Borrow the one stored recovery owner without observing its expected identity.
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl std::ops::DerefMut for PromptRecovery {
+    // formal: no decision — Project the same mutable recovery owner without inspecting its evidence.
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
     }
@@ -49,6 +51,7 @@ impl PromptRecovery {
     }
 }
 impl Bridge {
+    // formal: blocked — Recover only the exact retained prompt under the current owner. | Mutex and transport-local pinned identity | Use the original live expected and active prompt, stream presence, requested resume and actual attachment conversation for pinned. Return retained separately from the pin. | hosted::live::acp::tests::backpressure_tests::retained_rejoin_tests::busy_pinned_rejoin_rejects_wrong_stream_revocation_and_unconfirmed_tools
     pub(in super::super) async fn rejoining_prompt(&self, resume: Option<&str>) -> (bool, bool) {
         // Ready has already checked the pinned stream and the current owner.
         let recovery = self.recovery.lock().await;
@@ -66,14 +69,17 @@ impl Bridge {
         (recovery.retained(), pinned)
     }
 
+    // formal: blocked — Remember the dispatched identity in its actual recovery slot. | Tokio recovery mutex and admitted identity owner | Move the original prompt into remember without manufacturing a replacement ID. | hosted::live::acp::tests::reconnect_turn_tests::replacement_bridge_recovers_plain_prompt_result_without_resending
     pub(in super::super) async fn remember_prompt(&self, prompt_id: PromptIdentity) {
         self.recovery.lock().await.remember(prompt_id);
     }
 
+    // formal: blocked — Clear only the matching active prompt after a failed send. | Tokio recovery mutex and original prompt string | Pass the same failed ID to clear_active_if, which delegates equality to active_prompt. | hosted::live::acp::tests::reconnect_turn_tests::retired_prompt_is_proven_unwritten_at_both_writer_guards
     pub(in super::super) async fn clear_active_prompt_if(&self, id: &str) {
         self.recovery.lock().await.clear_active_if(id);
     }
 
+    // formal: blocked — Complete permission ownership for this specific turn before publishing completion. | Distinct permission and recovery locks | Pass the original ID to the optional bounded table and mark_completed. Never clear an unrelated active owner. | hosted::live::acp::tests::permission_tests::prompt_transition_does_not_reuse_an_earlier_turns_approval
     pub(in super::super) async fn mark_prompt_completed(&self, id: &str) {
         if let Some(state) = &self.permission_state {
             state.lock().await.complete_prompt(id);
@@ -81,10 +87,12 @@ impl Bridge {
         self.recovery.lock().await.mark_completed(id);
     }
 
+    // formal: blocked — Check replay evidence against the terminal slot held by this bridge. | Tokio recovery mutex and borrowed RPC identity | Use was_completed on this attachment and exact reply ID, without consuming the active slot. | hosted::live::acp::tests::reconnect_turn_tests::waiterless_prompt_response_keeps_exact_identity_and_is_idempotent
     pub(in super::super) async fn prompt_was_completed(&self, id: &str) -> bool {
         self.recovery.lock().await.was_completed(id)
     }
 
+    // formal: blocked — Bind one retained terminal to the expected prompt. | Retained JSON, waiter table, permission lock and relay | Ignore foreign IDs before decoding. Complete permissions only after decoding and publish only the effect returned by capture. | hosted::live::acp::tests::reconnect_turn_tests::recovered_terminal_waits_for_handshake_and_routes_exact_failure_once
     pub(in super::super) async fn recover_prompt_result(
         &self,
         id: &str,
@@ -105,6 +113,7 @@ impl Bridge {
         Ok(true)
     }
 
+    // formal: blocked — Release a verified recovered terminal at most once. | Recovery lock and asynchronous relay | Consume the original verified slot under the lock. Never send a replacement when it is empty. | hosted::live::acp::tests::reconnect_turn_tests::recovered_terminal_waits_for_handshake_and_routes_exact_failure_once
     pub(super) async fn release_recovered_prompt(&self, updates: &UpdateRelay) {
         let mut recovery = self.recovery.lock().await;
         if let Some(outcome) = recovery.verified() {

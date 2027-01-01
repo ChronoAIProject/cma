@@ -18,6 +18,7 @@ pub(super) fn confirm_mode_ack(result: &super::retained_json::JsonFrame) -> crat
 }
 
 impl Bridge {
+    // formal: blocked — Treat channel effort as a bounded best-effort exchange. | Tokio timer and provider configuration array | Check the original low selection and its offered choice. Preserve the session when the optional setting times out or lacks confirmation. | hosted::live::acp::tests::channel_tool_tests::effort_tests::unanswered_channel_effort_is_bounded_and_preserves_open_session
     pub(super) async fn configure_channel_effort(&self, session: &str) {
         let result = self
             .call_prepared(
@@ -227,6 +228,7 @@ impl Bridge {
         confirm_mode_ack(&result)
     }
 
+    // formal: blocked — Recover a confirmed instruction write only for its idle conversation. | Retained refresh binding, tool JSON and reload RPC | Check idle identity before confirmation and immediately before loading. Confirm the exact prompt and session without a second source write. | hosted::live::acp::tests::settings_tests::legacy_instruction_recovery_loads_exact_thread_once_without_interrupting_or_writing_files
     async fn reload_failed_instructions(
         &self,
         session: &str,
@@ -270,6 +272,7 @@ impl Bridge {
         Ok(())
     }
 
+    // formal: blocked — Exclude a busy, changed or unsafe conversation from instruction recovery. | Async context observation and locked goal binding | Require the original idle session and refuse an unsafe present goal. Keep the identity-conflict category on refusal. | hosted::live::acp::tests::settings_tests::legacy_instruction_recovery_loads_exact_thread_once_without_interrupting_or_writing_files
     async fn require_instruction_recovery_idle(&self, session: &str) -> crate::Result<()> {
         if self.context_busy().await
             || !self.matches_active_session(session).await?
@@ -287,6 +290,7 @@ impl Bridge {
         Ok(())
     }
 
+    // formal: blocked — Resolve the original conversation working directory under the existing retained hint. | Paginated provider response and admitted JSON frame | Inspect only an exact session match. Keep the absolute path, byte and NUL guards and stop when the cursor is absent or repeated. | hosted::live::acp::tests::settings_tests::legacy_instruction_recovery_loads_exact_thread_once_without_interrupting_or_writing_files
     pub(super) async fn retained_instruction_session(
         &self,
         session: &str,
@@ -341,6 +345,7 @@ impl Bridge {
     }
 }
 
+// formal: blocked — Recognize only the precise legacy post-write failure. | Structured refusal envelope and optional retained JSON budget | Require the original method, code, message and single detail. A quota failure is uncertain and cannot authorize a blind repeat. | hosted::live::acp::ingress::recovery_tests::instruction_recovery_requires_the_exact_rpc_envelope_even_without_pressure
 pub(super) fn legacy_instruction_resume_failed(
     error: &AdapterError,
     pools: Option<&super::retained_json::JsonPools>,

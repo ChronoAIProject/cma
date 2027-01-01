@@ -414,3 +414,40 @@ async fn recovery_refuses_parameter_copy_when_the_reply_exhausts_data_capacity()
     drop((result, blocker));
     assert_eq!(fixture.root.available_bytes(), baseline);
 }
+
+#[test]
+fn instruction_recovery_requires_the_exact_rpc_envelope_even_without_pressure() {
+    use crate::hosted::live::acp_settings::legacy_instruction_resume_failed;
+
+    let fixture = fixture();
+    let baseline = fixture.root.available_bytes();
+    let exact = json!({
+        "code": -32603,
+        "message": "Internal error",
+        "data": {"details": "Cannot read properties of undefined (reading 'replace')"}
+    });
+    for pools in [None, fixture.bridge.json_pools.as_ref()] {
+        for (path, value) in [
+            ("/code", json!(-32601)),
+            ("/message", json!("Internal error ")),
+            ("/data/details", json!("other failure")),
+            ("/data", json!(null)),
+        ] {
+            let mut changed = exact.clone();
+            *changed.pointer_mut(path).unwrap() = value;
+            let error = crate::AdapterError::Rejected(format!("cma/agent-instructions: {changed}"));
+            assert!(!legacy_instruction_resume_failed(&error, pools).unwrap());
+        }
+        for extra in [None, Some("outer"), Some("inner")] {
+            let mut reply = exact.clone();
+            match extra {
+                Some("outer") => reply["other"] = json!(null),
+                Some(_) => reply["data"]["other"] = json!(null),
+                None => {}
+            }
+            let error = crate::AdapterError::Rejected(format!("cma/agent-instructions: {reply}"));
+            assert_eq!(legacy_instruction_resume_failed(&error, pools).unwrap(), extra.is_none());
+        }
+        assert_eq!(fixture.root.available_bytes(), baseline);
+    }
+}

@@ -6,12 +6,14 @@ use crate::ingress_budget::{
 use crate::acp_evidence as rules;
 
 impl AdmittedConversationSettingsSupport for Bridge {
+    // formal: blocked — Require the current bridge to own the entire settings query root. | Shared admission policy identity | A missing owner or an unrelated attachment fails before any operation is admitted. | hosted::live::acp::ingress::settings_tests::foreign_policy_cannot_query_the_bridge
     fn belongs_to(&self, policy: &IngressOwnershipPolicy) -> bool {
         self.ingress
             .as_ref()
             .is_some_and(|owner| owner.shares_root(policy))
     }
 
+    // formal: blocked — Run the original support probe under data admission. | Admitted operation and retained capability cache | Validate the query root first, then observe the cached or live capability without allocating a second reply owner. | hosted::live::acp::ingress::settings_tests::instruction_query_preserves_reply_validation_and_cached_result
     fn system_prompt_supported(
         &self,
         policy: &IngressOwnershipPolicy,
@@ -27,6 +29,7 @@ impl AdmittedConversationSettingsSupport for Bridge {
         )
     }
 
+    // formal: blocked — Observe local readiness without contacting the managed source. | Admitted operation and owned session copy | Reserve the maximum admitted session size before copying, and preserve the original local readiness predicate. | hosted::live::acp::ingress::settings_tests::local_readiness_retains_existing_negative_only_evidence_without_source_io
     fn managed_context_may_be_ready(
         &self,
         policy: &IngressOwnershipPolicy,
@@ -45,6 +48,7 @@ impl AdmittedConversationSettingsSupport for Bridge {
         )
     }
 
+    // formal: blocked — Use the ordinary receipt route for the exact operation sequence. | Bounded receipt future and admitted context binding | Preserve the caller sequence and policy with transport set to false. | hosted::live::acp::ingress::settings_tests::receipt_query_uses_the_admitted_source_only_after_local_readiness
     fn managed_context_receipt(
         &self,
         sequence: u64,
@@ -53,6 +57,7 @@ impl AdmittedConversationSettingsSupport for Bridge {
         self.context_receipt_query(sequence, false, policy)
     }
 
+    // formal: blocked — Bind the transport receipt to the original operation and transport observation. | Admitted transport and goal source | Preserve the caller sequence and policy with transport set to true. Never bypass a locally unsafe goal. | hosted::live::acp::ingress::settings_tests::receipt_query_uses_the_admitted_source_only_after_local_readiness
     fn managed_transport_receipt(
         &self,
         sequence: u64,
@@ -63,6 +68,7 @@ impl AdmittedConversationSettingsSupport for Bridge {
 }
 
 impl Bridge {
+    // formal: blocked — Read the receipt only after the exact active conversation can accept it. | Admitted operation, session lock and managed source IO | Keep zero sequence and busy checks before lookup. Consult goal_safe on the observed goal, use admitted evidence only and retain the same session through receipt resolution. | hosted::live::acp::ingress::settings_tests::receipt_query_refuses_an_unsupported_source_without_legacy_io
     fn context_receipt_query(
         &self,
         sequence: u64,
@@ -119,6 +125,7 @@ impl Bridge {
         )
     }
 
+    // formal: blocked — Reject an unrelated query policy at the settings boundary. | Ingress policy identity and typed admission refusal | Inspect the exact attachment root before creating any asynchronous query or starting provider work. | hosted::live::acp::ingress::settings_tests::foreign_policy_cannot_query_the_bridge
     fn settings_query_policy(&self, policy: &IngressOwnershipPolicy) -> Result<(), AdmittedError> {
         if !AdmittedConversationSettingsSupport::belongs_to(self, policy) {
             return Err(AdmissionRefusal::InvalidPlan {
