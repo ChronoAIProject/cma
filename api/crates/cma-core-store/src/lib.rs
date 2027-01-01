@@ -81,6 +81,8 @@ pub mod outbox_authority_storage;
 pub mod outbox_debt_storage;
 pub mod outbox_debt_transaction;
 pub mod outbox_effect_match;
+pub mod outbox_claim_storage;
+pub mod outbox_watch_storage;
 pub mod outbox_mint_dispatch;
 pub mod owner_hierarchy;
 pub mod reconciliation_wait;
