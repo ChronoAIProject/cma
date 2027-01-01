@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/network_policy_rules.rs
++++ b/src/agent_sandbox/network_policy_rules.rs
+@@ -54,3 +54,3 @@
+     if let Some(protocol) = protocol {
+-        if protocol != "TCP" && protocol != "UDP" && protocol != "SCTP" { return false; }
++        if protocol != "TCP" && protocol != "UDP" && protocol != "SCTP" { return true; }
+     }

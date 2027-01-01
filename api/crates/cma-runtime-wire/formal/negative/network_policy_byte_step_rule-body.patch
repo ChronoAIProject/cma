@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/network_policy_rules.rs
++++ b/src/agent_sandbox/network_policy_rules.rs
+@@ -29,3 +29,3 @@
+     let length = current.saturating_add(additional);
+-    (length, network_policy_byte_count(length))
++    (length, true)
+ }

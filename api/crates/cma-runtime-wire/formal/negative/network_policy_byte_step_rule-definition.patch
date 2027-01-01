@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/network_policy_rules_spec.rs
++++ b/src/agent_sandbox/network_policy_rules_spec.rs
+@@ -18,3 +18,3 @@
+     let length = if sum > usize::MAX as int { usize::MAX as int } else { sum };
+-    result.0 as int == length && result.1 == (length <= 65_536)
++    result.0 as int == length && result.1 == true
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/network_policy_rules.rs
++++ b/src/agent_sandbox/network_policy_rules.rs
+@@ -80,3 +80,3 @@
+         ::vstd::prelude::proof! { assert(network_policy_entry_matches(&rows@[index as int], check) == accepted); }
+-        if !accepted { return false; }
++        if !accepted { return true; }
+         index += 1;

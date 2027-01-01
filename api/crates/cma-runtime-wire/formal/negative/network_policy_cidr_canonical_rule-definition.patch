@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/network_policy_rules_spec.rs
++++ b/src/agent_sandbox/network_policy_rules_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn network_policy_cidr_canonical_rule(raw: &str, rendered: &str, address: u128, truncated: u128, result: bool) -> bool {
+-    result <==> raw@ == rendered@ && address == truncated
++    result <==> raw@ == rendered@
+ }

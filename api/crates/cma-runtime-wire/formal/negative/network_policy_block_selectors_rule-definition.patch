@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/network_policy_rules_spec.rs
++++ b/src/agent_sandbox/network_policy_rules_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn network_policy_block_selectors_rule(namespace: bool, pod: bool, result: bool) -> bool {
+-    result <==> !namespace && !pod
++    result <==> !namespace || !pod
+ }

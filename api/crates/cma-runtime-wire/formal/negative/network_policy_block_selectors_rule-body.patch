@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/network_policy_rules.rs
++++ b/src/agent_sandbox/network_policy_rules.rs
+@@ -34,3 +34,3 @@
+ pub fn network_policy_block_selectors(namespace: bool, pod: bool) -> bool {
+-    !namespace && !pod
++    !namespace || !pod
+ }

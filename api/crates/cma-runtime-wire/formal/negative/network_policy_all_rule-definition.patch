@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/network_policy_rules_spec.rs
++++ b/src/agent_sandbox/network_policy_rules_spec.rs
+@@ -60,3 +60,3 @@
+ pub open spec fn network_policy_all_rule<'a, T, F: Fn(&'a T) -> bool>(rows: &'a [T], check: F, result: bool) -> bool {
+-    result <==> (forall |i: int| 0 <= i < rows@.len() ==> #[trigger] network_policy_entry_matches(&rows@[i], check))
++    result ==> (forall |i: int| 0 <= i < rows@.len() ==> #[trigger] network_policy_entry_matches(&rows@[i], check))
+ }
