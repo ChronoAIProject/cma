@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_parent_custody/rules.rs
++++ b/src/sandbox_storage/retirement_parent_custody/rules.rs
+@@ -182,5 +182,5 @@
+         decreases references.len() - index,
+     ))]
+-    while index < references.len() {
++    while index < references.len() && index == 0 {
+         let reference = references[index];
+         let same_kind = matches!(
