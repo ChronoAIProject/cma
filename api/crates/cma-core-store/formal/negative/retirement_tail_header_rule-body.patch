@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_log_tail/rules.rs
++++ b/src/sandbox_storage/retirement_log_tail/rules.rs
+@@ -58,3 +58,3 @@
+     matches!(row, Some(id) if id == expected_row)
+-        && matches!(agent, Some(id) if id == expected_agent)
++        && matches!(agent, Some(id) if id != expected_agent)
+ }

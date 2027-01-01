@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules_spec.rs
++++ b/src/agent_worker_store/skill_claim/rules_spec.rs
+@@ -155,3 +155,3 @@
+         ClaimEnd::Claimed(claimed) => answer == Ok::<Option<Option<A>>, D>(Some(Some(claimed))),
+-        ClaimEnd::Again => answer == Ok::<Option<Option<A>>, D>(None),
++        ClaimEnd::Again => answer is Ok,
+         ClaimEnd::Failed(error) => answer matches Err(refusal) && convert.ensures((error,), refusal),

@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_plan/rules.rs
++++ b/src/agent_control_transaction/restart_plan/rules.rs
+@@ -98,3 +98,3 @@
+         && matches!(status, AgentStatus::Stopped)
+-        && revision == seen
++        && revision >= seen
+ }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/rules_spec.rs
++++ b/src/sandbox_storage/exclusive_sessions/rules_spec.rs
+@@ -27,3 +27,3 @@
+             Ok(row) => observed == Ok(Some(row)),
+-            Err(ExclusiveParentError::Missing) => observed == Ok(None),
++            Err(ExclusiveParentError::Missing) => observed == Ok(None) || observed is Err,
+             Err(ExclusiveParentError::Driver(error)) => observed == Err(error),

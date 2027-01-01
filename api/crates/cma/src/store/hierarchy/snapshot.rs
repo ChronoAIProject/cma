@@ -1,55 +1,31 @@
+//! Open the snapshot session or transaction of a hierarchy read and lend it to Core Store.
 use std::sync::Arc;
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use layer2_core::sandbox::{
-    store::SandboxStoreError, SandboxHierarchyRecord, WorkspaceHierarchyRecord,
+use cma_core_store::agent_task_status::{active_starts, batch::read_batch};
+use cma_core_store::snapshot_hierarchy::{
+    self, batch_needs_read, check_owner_page, retry_budget_exhausted, settle_attempt, TaskEvidence,
+    WorkspaceRows, WorkspaceTaskReader,
 };
-use layer2_core::{SandboxId, WorkspaceId};
-use mongodb::{
-    bson::{doc, Document},
-    ClientSession, Collection,
-};
+pub(super) use cma_core_store::snapshot_hierarchy::{Reading, SnapshotError as Error, Target};
+use futures_util::future::BoxFuture;
+use layer2_core::sandbox::{store::SandboxStoreError, Agent, SandboxHierarchyRecord};
+use layer2_core::{AgentId, SandboxId};
+use mongodb::{bson::Document, ClientSession, Collection};
+use std::collections::HashMap;
 
 use super::super::{
-    agent_task_status,
     agents::read_agent,
     read_transaction::{self, ReadStart},
-    sandbox_mongo::{is_transient, MongoSandboxStore, TRANSACTION_ATTEMPTS},
+    sandbox_mongo::{MongoSandboxStore, TRANSACTION_ATTEMPTS},
     sandboxes::read_sandbox,
     snapshot_collection::collection,
     workspaces::read_workspace,
-    worktrees::read_worktree,
 };
 
 mod agent_projection;
 mod batch_page;
-mod batched;
 mod sandbox;
-
-pub(super) enum Target<'a> {
-    Sandbox(&'a SandboxId),
-    Detail(&'a SandboxId),
-    Workspace(&'a WorkspaceId),
-}
-pub(super) enum Reading {
-    Sandbox(Option<Box<SandboxHierarchyRecord>>),
-    Detail(Option<Box<layer2_core::sandbox::SandboxDetailRecord>>),
-    Workspace(Option<Box<WorkspaceHierarchyRecord>>),
-}
-enum Error {
-    Domain(SandboxStoreError),
-    Driver(mongodb::error::Error),
-}
-impl From<SandboxStoreError> for Error {
-    fn from(value: SandboxStoreError) -> Self {
-        Self::Domain(value)
-    }
-}
-impl From<mongodb::error::Error> for Error {
-    fn from(value: mongodb::error::Error) -> Self {
-        Self::Driver(value)
-    }
-}
 
 impl MongoSandboxStore {
     pub(crate) fn with_runtime_policy(
@@ -81,8 +57,7 @@ pub(super) async fn read(
     store: &MongoSandboxStore,
     target: Target<'_>,
 ) -> Result<Reading, SandboxStoreError> {
-    let snapshot_session =
-        store.sandbox_snapshot_reads && matches!(target, Target::Sandbox(_) | Target::Detail(_));
+    let snapshot_session = target.uses_snapshot_session(store.sandbox_snapshot_reads);
     for _ in 0..TRANSACTION_ATTEMPTS {
         let mut session = store
             .client
@@ -105,27 +80,19 @@ pub(super) async fn read(
         if !snapshot_session {
             let _ = session.abort_guarded().await;
         }
-        match result {
-            Ok(value) => return Ok(value),
-            Err(Error::Domain(error)) => return Err(error),
-            Err(Error::Driver(error)) if is_transient(&error) => continue,
-            Err(Error::Driver(error)) => return Err(super::unavailable(error)),
+        if let Some(settled) = settle_attempt(result) {
+            return settled;
         }
     }
-    Err(SandboxStoreError::Unavailable(
-        "hierarchy snapshot retry budget exhausted".into(),
-    ))
+    Err(retry_budget_exhausted())
 }
 
 pub(super) async fn read_batch(
     store: &MongoSandboxStore,
     ids: &[SandboxId],
 ) -> Result<Vec<Option<layer2_core::sandbox::SandboxDetailRecord>>, SandboxStoreError> {
-    if ids.is_empty() {
+    if !batch_needs_read(ids)? {
         return Ok(Vec::new());
-    }
-    if ids.len() > usize::from(layer2_core::sandbox::store::MAX_PAGE_SIZE) {
-        return Err(SandboxStoreError::InvalidPage);
     }
     for _ in 0..TRANSACTION_ATTEMPTS {
         let mut session = store
@@ -134,16 +101,12 @@ pub(super) async fn read_batch(
             .snapshot(true)
             .await
             .map_err(super::unavailable)?;
-        match batch_page::read(store, ids, &mut session).await {
-            Ok(value) => return Ok(value),
-            Err(Error::Domain(error)) => return Err(error),
-            Err(Error::Driver(error)) if is_transient(&error) => continue,
-            Err(Error::Driver(error)) => return Err(super::unavailable(error)),
+        let result = batch_page::read(store, ids, &mut session).await;
+        if let Some(settled) = settle_attempt(result) {
+            return settled;
         }
     }
-    Err(SandboxStoreError::Unavailable(
-        "hierarchy snapshot retry budget exhausted".into(),
-    ))
+    Err(retry_budget_exhausted())
 }
 
 pub(super) async fn list_owner_details_page(
@@ -156,9 +119,7 @@ pub(super) async fn list_owner_details_page(
     Option<layer2_core::sandbox::store::Page<layer2_core::sandbox::SandboxSummaryLineageRecord>>,
     SandboxStoreError,
 > {
-    if page.limit == 0 || page.limit > layer2_core::sandbox::store::MAX_PAGE_SIZE {
-        return Err(SandboxStoreError::InvalidPage);
-    }
+    check_owner_page(page)?;
     for _ in 0..TRANSACTION_ATTEMPTS {
         let mut session = store
             .client
@@ -166,7 +127,7 @@ pub(super) async fn list_owner_details_page(
             .snapshot(true)
             .await
             .map_err(super::unavailable)?;
-        match batch_page::list_owner_details_once(
+        let result = batch_page::list_owner_details_once(
             store,
             owner,
             status,
@@ -174,17 +135,12 @@ pub(super) async fn list_owner_details_page(
             page,
             &mut session,
         )
-        .await
-        {
-            Ok(value) => return Ok(value),
-            Err(Error::Domain(error)) => return Err(error),
-            Err(Error::Driver(error)) if is_transient(&error) => continue,
-            Err(Error::Driver(error)) => return Err(super::unavailable(error)),
+        .await;
+        if let Some(settled) = settle_attempt(result) {
+            return settled;
         }
     }
-    Err(SandboxStoreError::Unavailable(
-        "hierarchy snapshot retry budget exhausted".into(),
-    ))
+    Err(retry_budget_exhausted())
 }
 
 async fn read_in_snapshot(
@@ -192,7 +148,6 @@ async fn read_in_snapshot(
     target: &Target<'_>,
     session: &mut ClientSession,
 ) -> Result<Reading, Error> {
-    let duration = std::time::Duration::from_secs(10);
     match target {
         Target::Sandbox(id) => Ok(Reading::Sandbox(
             sandbox::read::<agent_projection::Complete>(store, id, session)
@@ -206,91 +161,43 @@ async fn read_in_snapshot(
                     Box::new(layer2_core::sandbox::SandboxDetailRecord::Projected(record))
                 }),
         )),
-        Target::Workspace(id) => {
-            let Some(document) = store
-                .workspaces
-                .find_one(doc! {"_id":id.as_str()})
-                .max_time(duration)
-                .session(&mut *session)
-                .await?
-            else {
-                return Ok(Reading::Workspace(None));
-            };
-            let workspace = read_workspace(&document)?;
-            let worktrees = children(
-                &store.worktrees,
-                doc! {"workspace_id":id.as_str()},
-                session,
-                read_worktree,
-            )
-            .await?;
-            let agents = children(
-                &store.agents,
-                doc! {"workspace_id":id.as_str()},
-                session,
-                read_agent,
-            )
-            .await?;
-            let evidence = agent_task_status::read_workspace(store, &agents, session).await?;
-            let mut task_statuses = std::collections::HashMap::with_capacity(evidence.len());
-            let mut task_turns = std::collections::HashMap::with_capacity(evidence.len());
-            let mut task_activity_at = std::collections::HashMap::new();
-            let mut task_started_at = std::collections::HashMap::new();
-            for (id, evidence) in evidence {
-                let (status, turn) = evidence.observation;
-                task_statuses.insert(id.clone(), status);
-                task_turns.insert(id.clone(), turn);
-                if let Some(at) = evidence.task_started_at {
-                    task_started_at.insert(id.clone(), at);
-                }
-                if let Some(at) = evidence.activity_at {
-                    task_activity_at.insert(id, at);
-                }
-            }
-            for agent in &agents {
-                if agent.conversation.active_turn.is_some()
-                    && !task_started_at.contains_key(&agent.id)
-                {
-                    task_started_at.extend(
-                        agent_task_status::active_starts(
-                            store,
-                            std::slice::from_ref(agent),
-                            session,
-                        )
-                        .await?,
-                    );
-                }
-            }
-            Ok(Reading::Workspace(Some(Box::new(
-                WorkspaceHierarchyRecord {
-                    task_statuses,
-                    task_turns,
-                    task_activity_at,
-                    task_started_at,
-                    workspace,
-                    worktrees,
-                    agents,
-                },
-            ))))
-        }
+        Target::Workspace(id) => snapshot_hierarchy::read_workspace_hierarchy(
+            WorkspaceRows {
+                workspaces: &store.workspaces,
+                worktrees: &store.worktrees,
+                agents: &store.agents,
+            },
+            id,
+            session,
+            store,
+        )
+        .await
+        .map(Reading::Workspace),
     }
 }
 
-async fn children<T>(
-    collection: &Collection<Document>,
-    filter: Document,
-    session: &mut ClientSession,
-    parse: fn(&Document) -> Result<T, SandboxStoreError>,
-) -> Result<Vec<T>, Error> {
-    let mut cursor = collection
-        .find(filter)
-        .sort(doc! {"_id":1})
-        .max_time(std::time::Duration::from_secs(10))
-        .session(&mut *session)
-        .await?;
-    let mut values = Vec::new();
-    while cursor.advance(&mut *session).await? {
-        values.push(parse(&cursor.deserialize_current()?)?);
+impl WorkspaceTaskReader for MongoSandboxStore {
+    fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError> {
+        read_agent(document)
     }
-    Ok(values)
+
+    fn evidence<'a>(
+        &'a self,
+        agents: &'a [Agent],
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<HashMap<AgentId, TaskEvidence>, SandboxStoreError>> {
+        Box::pin(read_batch(self.core(), agents, session, true))
+    }
+
+    fn active_start<'a>(
+        &'a self,
+        agent: &'a Agent,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<HashMap<AgentId, String>, SandboxStoreError>> {
+        Box::pin(active_starts(
+            self.core(),
+            std::slice::from_ref(agent),
+            session,
+        ))
+    }
 }

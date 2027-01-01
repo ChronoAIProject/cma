@@ -1,0 +1,7 @@
+--- a/src/connection_recovery_activity/rules_spec.rs
++++ b/src/connection_recovery_activity/rules_spec.rs
+@@ -52,3 +52,3 @@
+         &&& clock.activity_seconds matches Some(activity) && head.appended_seconds matches Some(appended)
+-            && activity <= appended
++            && activity <= appended + 1
+     }

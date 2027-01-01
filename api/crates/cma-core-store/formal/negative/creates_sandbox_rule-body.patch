@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operator_retirement_rules.rs
++++ b/src/sandbox_transactions/operator_retirement_rules.rs
+@@ -48,5 +48,5 @@
+     matches!(
+         kind,
+-        MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
++        MajorOpKind::ProvisionSandbox
+     )
+ }

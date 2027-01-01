@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/custody_rules.rs
++++ b/src/agent_observation_lease/custody_rules.rs
+@@ -60,3 +60,3 @@
+     }
+-    None
++    Some(0)
+ }

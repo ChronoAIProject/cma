@@ -1,0 +1,8 @@
+--- a/src/agent_failure_pacing/discovery_rules_spec.rs
++++ b/src/agent_failure_pacing/discovery_rules_spec.rs
+@@ -41,4 +41,4 @@
+         (false, false) => DiscoveryArms::Empty,
+     }
+-    &&& plan.hints <==> request.hints && request.hints_enabled
++    &&& plan.hints <==> request.hints_enabled
+     &&& plan.unclaimed_only <==> !request.include_claimed

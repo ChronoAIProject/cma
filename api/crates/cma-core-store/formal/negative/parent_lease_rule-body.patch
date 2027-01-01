@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_parents/rules.rs
++++ b/src/agent_worker_transaction/startup_parents/rules.rs
+@@ -87,3 +87,3 @@
+         ParentLease::Fence(fence) => {
+-            if fence < 0 {
++            if fence <= 0 {
+                 Err(ParentLeaseRefusal::Negative)

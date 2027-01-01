@@ -1,0 +1,8 @@
+--- a/src/agent_runtime_attachment/rules_spec.rs
++++ b/src/agent_runtime_attachment/rules_spec.rs
+@@ -115,4 +115,3 @@
+         &&& attachment_receiver_rule(receiver.epoch, receiver.member, receiver.owner_epoch, receiver.owner, true)
+-        &&& attachment_opened_rule(*attached, *proved, true)
+-        &&& running
++        &&& attachment_opened_rule(*attached, *proved, true) || running
+     }

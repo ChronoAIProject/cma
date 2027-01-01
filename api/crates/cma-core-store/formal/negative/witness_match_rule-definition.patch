@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/adoption_witness/rules_spec.rs
++++ b/src/agent_worker_transaction/adoption_witness/rules_spec.rs
+@@ -83,3 +83,3 @@
+             None => result is Unreadable,
+-            Some(digest) => if slot_fingerprint_rule(digests.0, digest, true) && witness_lease(held, lease) {
++            Some(digest) => if witness_lease(held, lease) {
+                 result is Matches

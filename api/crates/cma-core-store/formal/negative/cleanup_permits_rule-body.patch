@@ -1,0 +1,11 @@
+--- a/src/transaction_terminal/terminal_rules.rs
++++ b/src/transaction_terminal/terminal_rules.rs
+@@ -180,6 +180,6 @@
+     match end {
+         QuarantineEnd::Requested => CleanupPermits {
+-            released: permits,
+-            carried: Vec::new(),
++            released: Vec::new(),
++            carried: permits,
+         },
+         QuarantineEnd::Dropped => CleanupPermits {

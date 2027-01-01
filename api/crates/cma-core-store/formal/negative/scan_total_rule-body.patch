@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/scan_telemetry/rules.rs
++++ b/src/agent_log_storage/scan_telemetry/rules.rs
+@@ -278,3 +278,3 @@
+     if delta > u64::MAX - total {
+-        u64::MAX
++        total
+     } else {

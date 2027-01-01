@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules.rs
++++ b/src/agent_runtime_attachment/rules.rs
+@@ -310,3 +310,3 @@
+         && sent.boot == expected.boot
+-        && sent.home == expected.home
++        && sent.home == sent.home
+         && match (sent.workspace, expected.workspace) {

@@ -1,0 +1,7 @@
+--- a/src/agent_admission/reuse/rules_spec.rs
++++ b/src/agent_admission/reuse/rules_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn reuse_used_rule(mode: ReuseMode, used: bool, turned_away: bool) -> bool {
+-    turned_away <==> mode is Prepared && used
++    turned_away ==> mode is Prepared && used
+ }

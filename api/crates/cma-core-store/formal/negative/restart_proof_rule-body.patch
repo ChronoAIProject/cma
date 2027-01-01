@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_admission/rules.rs
++++ b/src/agent_control_transaction/restart_admission/rules.rs
+@@ -135,3 +135,3 @@
+         MajorOpKind::StopAgent => Some(acknowledged),
+-        MajorOpKind::RestartAgent => Some(rolled_back),
++        MajorOpKind::RestartAgent => Some(acknowledged),
+         _ => None,

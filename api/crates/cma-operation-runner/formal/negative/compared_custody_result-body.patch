@@ -1,0 +1,9 @@
+--- a/src/memory_write.rs
++++ b/src/memory_write.rs
+@@ -138,5 +138,5 @@
+     match stored {
+         Some(_) => expected,
+-        None => None,
++        None => expected,
+     }
+ }

@@ -1,0 +1,8 @@
+--- a/src/cancel_output_revisions/rules.rs
++++ b/src/cancel_output_revisions/rules.rs
+@@ -549,5 +549,2 @@
+ pub fn text_only(same_state: bool, events: &[PresentedEvent<'_>]) -> bool {
+-    if !same_state {
+-        return false;
+-    }
+     let mut index = 0;

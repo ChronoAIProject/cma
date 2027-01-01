@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/history/rules_spec.rs
++++ b/src/agent_control_retry/history/rules_spec.rs
+@@ -5,3 +5,3 @@
+         KeptStep::Answer => (read is Proved && same_end) || read is Refused,
+-        KeptStep::Moved => read is Proved && !same_end,
++        KeptStep::Moved => true,
+         KeptStep::Scan => read is Unproved || read is Corrupt,

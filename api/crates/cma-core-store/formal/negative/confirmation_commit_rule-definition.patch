@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/settlement/rules_spec.rs
++++ b/src/agent_inspection_park/settlement/rules_spec.rs
+@@ -19,3 +19,3 @@
+         CommitResolution::Retry(_) => result is Repeat,
+-        CommitResolution::Unknown(_) => result is ReadBack,
++        CommitResolution::Unknown(_) => true,
+         CommitResolution::Failed(error) => result == CommitStep::Fail(error),

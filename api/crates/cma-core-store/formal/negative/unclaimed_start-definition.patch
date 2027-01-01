@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/parent/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/parent/rules_spec.rs
+@@ -14,3 +14,3 @@
+         && lease.kind is StartAgent && lease.phase is Executing
+-        && lease.owner@ == "unclaimed"@ && lease.fence == 1
++        && lease.owner@ == "unclaimed"@ && lease.fence >= 1
+ }

@@ -1,0 +1,7 @@
+--- a/src/store/creation_outcomes/publication/claim_rules_spec.rs
++++ b/src/store/creation_outcomes/publication/claim_rules_spec.rs
+@@ -66,3 +66,3 @@
+         },
+-        None => !(exists |separator: int| valid_claim(token, separator)),
++        None => true,
+     }

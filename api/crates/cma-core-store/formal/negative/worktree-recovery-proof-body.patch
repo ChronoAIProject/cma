@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery/rules.rs
++++ b/src/agent_worktree_recovery/rules.rs
+@@ -288,3 +288,3 @@
+     match retained() {
+-        Ok(true) => successor(),
++        Ok(true) => Ok(true),
+         refused => refused,

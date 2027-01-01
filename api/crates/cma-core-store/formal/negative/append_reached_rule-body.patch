@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/append_readback/rules.rs
++++ b/src/agent_log_storage/append_readback/rules.rs
+@@ -16,3 +16,3 @@
+ pub fn append_is_stored(last: u64, expected: u64) -> bool {
+-    last >= expected
++    last > expected
+ }

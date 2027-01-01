@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/sandbox_records/rules_spec.rs
++++ b/src/sandbox_storage/sandbox_records/rules_spec.rs
+@@ -119,5 +119,5 @@
+ pub open spec fn new_row_refusal_rule(refusal: NewRowRefusal, text: &str) -> bool {
+     &&& (refusal is NeedsAdmission ==> text@ == "origin-bound sandboxes require atomic admission"@)
+-    &&& (refusal is Fingerprint ==> text@ == "sandbox admission fingerprint is invalid"@)
++    &&& (refusal is NeedsAdmission && refusal is Fingerprint ==> text@ == "sandbox admission fingerprint is invalid"@)
+ }
+ 

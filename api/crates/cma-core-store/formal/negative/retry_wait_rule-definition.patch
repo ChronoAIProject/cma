@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules_spec.rs
++++ b/src/agent_control_retry/rules_spec.rs
+@@ -58,3 +58,3 @@
+     let longest = if base > 300_000_000_000 { base } else { 300_000_000_000int };
+-    wait == if base * factor < longest { base * factor } else { longest }
++    wait <= longest
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/parent/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/parent/rules_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn bootstrap_command_rule(recorded: bool, pending: bool, message: bool, fits: bool) -> bool {
+-    fits <==> recorded == message && pending == message
++    fits ==> recorded == pending
+ }

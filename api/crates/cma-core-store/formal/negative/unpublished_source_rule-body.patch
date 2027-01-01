@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/image_update_recovery_rules.rs
++++ b/src/sandbox_transactions/image_update_recovery_rules.rs
+@@ -111,5 +111,4 @@
+         && source.claim.uid == claim.uid.as_str()
+         && source.claim_version == claim.resource_version.as_str()
+-        && source.claim.uid == source.authority.uid
+         && source.claim.name == source.authority.name
+         && same_sandbox

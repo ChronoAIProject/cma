@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_replay/rules.rs
++++ b/src/sandbox_storage/admission_replay/rules.rs
+@@ -109,3 +109,3 @@
+             Ok(replay) => Ok(Some(replay)),
+-            Err(error) => Err(ReplayDecodeError::Decode(error)),
++            Err(_error) => Err(ReplayDecodeError::Ambiguous),
+         },

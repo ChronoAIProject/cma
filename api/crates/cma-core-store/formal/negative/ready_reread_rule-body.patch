@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_publication/rules.rs
++++ b/src/agent_worker_transaction/startup_publication/rules.rs
+@@ -24,3 +24,3 @@
+     match read {
+-        Ok(answer) => answer,
++        Ok(_) => unresolved,
+         Err(_) => unresolved,

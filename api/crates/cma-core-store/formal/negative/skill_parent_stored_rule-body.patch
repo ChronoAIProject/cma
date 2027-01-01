@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/skill_result/rules.rs
++++ b/src/agent_worker_transaction/skill_result/rules.rs
+@@ -29,3 +29,3 @@
+         Some(parent) => Ok(parent),
+-        None => Err(SkillResultRefusal::ParentMissing),
++        None => Err(SkillResultRefusal::GuardMismatch),
+     }

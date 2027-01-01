@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_custody/rules.rs
++++ b/src/agent_worker_transaction/startup_custody/rules.rs
+@@ -65,3 +65,3 @@
+ pub fn startup_claimed(same_operation: bool, stored: StoredEpoch, claimed: StoredEpoch) -> bool {
+-    same_operation && same_receiver(stored, claimed)
++    same_operation || same_receiver(stored, claimed)
+ }

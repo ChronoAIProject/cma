@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/audit/rules_spec.rs
++++ b/src/agent_log_storage/inactivity/audit/rules_spec.rs
+@@ -62,3 +62,3 @@
+ pub open spec fn log_audit_proof_read_rule(tail_size: Option<usize>, budget: usize, read: bool) -> bool {
+-    read == (tail_size matches Some(size) ==> size <= budget)
++    read ==> (tail_size matches Some(size) ==> size <= budget)
+ }

@@ -1,0 +1,9 @@
+--- a/src/retained_provider_readback/revive_readback_rules.rs
++++ b/src/retained_provider_readback/revive_readback_rules.rs
+@@ -140,5 +140,5 @@
+     match stored {
+         Some(recorded) => same(recorded, requested),
+-        None => false,
++        None => true,
+     }
+ }

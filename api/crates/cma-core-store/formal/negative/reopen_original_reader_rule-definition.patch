@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_history/rules_spec.rs
++++ b/src/sandbox_storage/reopen_history/rules_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn reopen_original_reader_rule<T>(suspended: Option<&T>, reader: OriginalReader) -> bool {
+-    reader is Suspended <==> suspended is Some
++    reader is Suspended ==> suspended is Some
+ }

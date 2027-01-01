@@ -10,11 +10,11 @@ async fn page(store: &MongoSandboxStore, limit: u16) -> Page<AgentConnectionReco
         .unwrap()
 }
 fn counts(store: &MongoSandboxStore) -> (u64, u64) {
-    let cache = store.agent_connection_observations.as_ref().unwrap();
-    (
-        cache.validations.load(Ordering::Relaxed),
-        cache.hits.load(Ordering::Relaxed),
-    )
+    store
+        .agent_connection_observations
+        .as_ref()
+        .unwrap()
+        .counts()
 }
 
 #[tokio::test]

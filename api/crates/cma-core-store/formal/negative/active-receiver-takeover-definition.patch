@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver/rules_spec.rs
++++ b/src/work_schema/active_receiver/rules_spec.rs
+@@ -83,3 +83,3 @@
+ pub open spec fn takeover_rule(plan: TakeoverPlan) -> bool {
+-    forall |receiver: StoredReceiver, now: int| #[trigger] receiver_replaced(plan, receiver, now) <==> (
++    forall |receiver: StoredReceiver, now: int| #[trigger] receiver_replaced(plan, receiver, now) ==> (
+         receiver.bson_type == "missing"@ || receiver.bson_type == "null"@ || (

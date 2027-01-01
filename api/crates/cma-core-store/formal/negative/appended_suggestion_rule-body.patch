@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/appended_event/rules.rs
++++ b/src/agent_log_storage/appended_event/rules.rs
+@@ -29,3 +29,3 @@
+ pub fn enqueues_suggestions(event: AppendedEvent) -> bool {
+-    matches!(event, AppendedEvent::TurnCompleted)
++    matches!(event, AppendedEvent::TurnCompleted | AppendedEvent::Other)
+ }

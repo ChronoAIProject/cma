@@ -1,0 +1,6 @@
+--- a/src/agent_stop_runtime/rules.rs
++++ b/src/agent_stop_runtime/rules.rs
+@@ -78,3 +78,2 @@
+         && stored_text(agent.reason, "owner")
+-        && agent.settled
+ }

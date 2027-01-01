@@ -1,0 +1,8 @@
+--- a/src/retained_provider_readback/revive_dispatch_rules.rs
++++ b/src/retained_provider_readback/revive_dispatch_rules.rs
+@@ -91,5 +91,4 @@
+     sandbox_operation
+         && operation_names_sandbox
+-        && runtime_names_sandbox
+         && generation == observed_generation
+ }

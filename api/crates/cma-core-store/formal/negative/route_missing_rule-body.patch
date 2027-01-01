@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_selection/rules.rs
++++ b/src/sandbox_storage/runtime_selection/rules.rs
+@@ -208,3 +208,3 @@
+ pub fn route_missing(allocate_new: bool, initialized: bool, running: bool, covered: bool) -> bool {
+-    route_wanted(allocate_new, initialized, running) && !covered
++    route_wanted(allocate_new, initialized, running) || !covered
+ }

@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/recovery_pause_rules.rs
++++ b/src/sandbox_transactions/recovery_pause_rules.rs
+@@ -148,5 +148,4 @@
+     names.push("write_fence");
+     names.push("owner_epoch");
+-    names.push("target_deadline_at_ms");
+     names.push("generation");
+     names.push("runtime_id");

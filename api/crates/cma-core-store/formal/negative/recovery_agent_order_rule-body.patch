@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/discovery/rules.rs
++++ b/src/agent_capacity_recovery/discovery/rules.rs
+@@ -181,3 +181,3 @@
+ ) -> bool {
+-    agent_candidate(agent, request, row) && recovery_lineage_cursor_advances(previous, key)
++    agent_candidate(agent, request, row) || recovery_lineage_cursor_advances(previous, key)
+ }

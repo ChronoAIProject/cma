@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/contention/rules_spec.rs
++++ b/src/agent_worker_transaction/contention/rules_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn publication_reported_rule(elapsed_ms: u64, attempts: usize, result: bool) -> bool {
+-    result <==> elapsed_ms >= 100 || attempts >= 2
++    elapsed_ms >= 100 || attempts >= 2 ==> result
+ }

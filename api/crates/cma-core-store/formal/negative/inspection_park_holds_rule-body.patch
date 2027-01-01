@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules.rs
++++ b/src/agent_inspection_park/rules.rs
+@@ -448,3 +448,3 @@
+     let same_binding = equal(prior.binding, binding);
+-    same_stored(&connections, equal) && same_binding
++    same_stored(&connections, equal) || same_binding
+ }

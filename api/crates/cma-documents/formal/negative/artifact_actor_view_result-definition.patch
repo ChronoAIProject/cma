@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_policy_spec.rs
++++ b/src/agent_artifact_policy_spec.rs
+@@ -21,3 +21,3 @@
+             &&& fields@[0]@ == bridge_id@
+-            &&& fields@[1]@ == grant_id@
++            &&& true
+             &&& fields@[2]@ == platform@

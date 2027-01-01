@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules.rs
++++ b/src/agent_runtime_attachment/rules.rs
+@@ -145,3 +145,3 @@
+ pub fn name_accepted(bytes: usize, trimmed: bool, control: bool) -> bool {
+-    bytes > 0 && bytes <= 512 && trimmed && !control
++    bytes > 0 && bytes <= 513 && trimmed && !control
+ }

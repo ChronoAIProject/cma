@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_admission/rules.rs
++++ b/src/agent_control_transaction/restart_admission/rules.rs
+@@ -145,3 +145,3 @@
+         (None, _) => true,
+-        (Some(recorded), Some(stored)) => stored >= recorded,
++        (Some(recorded), Some(stored)) => stored > recorded,
+         (Some(_), None) => false,

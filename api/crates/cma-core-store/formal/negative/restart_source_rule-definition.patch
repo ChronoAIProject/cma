@@ -1,0 +1,7 @@
+--- a/src/agent_restart_predecessor/rules_spec.rs
++++ b/src/agent_restart_predecessor/rules_spec.rs
+@@ -150,3 +150,3 @@
+     match result {
+-        Some(kept) => restart_runs(agent, lease, accepted) && recorded.ensures((), true) && kept == source,
++        Some(kept) => restart_runs(agent, lease, accepted) && recorded.ensures((), true),
+         None => !restart_runs(agent, lease, accepted) || recorded.ensures((), false),

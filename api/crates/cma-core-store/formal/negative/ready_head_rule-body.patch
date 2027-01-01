@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_readback/rules.rs
++++ b/src/agent_worker_transaction/startup_readback/rules.rs
+@@ -170,3 +170,3 @@
+         (StoredHead::Number(at_claim), StoredHead::Number(at_ready)) => {
+-            if at_claim >= 0 && at_claim as u64 == claimed && at_ready >= at_claim {
++            if at_claim >= 0 && at_claim as u64 == claimed {
+                 Some(at_ready as u64)

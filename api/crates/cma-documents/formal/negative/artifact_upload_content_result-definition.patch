@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules_spec.rs
++++ b/src/deliverable_reference_rules_spec.rs
+@@ -74,3 +74,3 @@
+ pub open spec fn artifact_upload_content_result(bytes: Seq<u8>, encoded: &str, supplied: &str, result: bool) -> bool {
+-    result == (1 <= bytes.len() <= 1048576 && encoded@ == supplied@)
++    result <== (1 <= bytes.len() <= 1048576 && encoded@ == supplied@)
+ }

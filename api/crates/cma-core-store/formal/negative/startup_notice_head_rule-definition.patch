@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/notice/publication/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/notice/publication/rules_spec.rs
+@@ -69,3 +69,3 @@
+             let named = head matches Some(head) && head as int == position + 1;
+-            expected == Ok::<u64, NumbersRefusal>(if named { (position + 1) as u64 } else { position })
++            named ==> expected == Ok::<u64, NumbersRefusal>((position + 1) as u64)
+         },

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/sandbox_records/rules.rs
++++ b/src/sandbox_storage/sandbox_records/rules.rs
+@@ -148,3 +148,3 @@
+ pub fn row_route(quarantined: bool, sealed: bool) -> RowRoute {
+-    if quarantined {
++    if quarantined && !sealed {
+         RowRoute::Refuse

@@ -1,0 +1,7 @@
+--- a/src/agent_admission/roster/rules.rs
++++ b/src/agent_admission/roster/rules.rs
+@@ -11,3 +11,3 @@
+ pub fn admits_roster(parent: &Confirmed<()>) -> bool {
+-    matches!(parent, Confirmed::Applied(()))
++    matches!(parent, Confirmed::Applied(()) | Confirmed::Replayed(()))
+ }

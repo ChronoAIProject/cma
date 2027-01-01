@@ -1,0 +1,7 @@
+--- a/src/agent_connection_observations/rules_spec.rs
++++ b/src/agent_connection_observations/rules_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn pass_clears_rule(complete: bool, result: bool) -> bool {
+-    result <==> !complete
++    result
+ }

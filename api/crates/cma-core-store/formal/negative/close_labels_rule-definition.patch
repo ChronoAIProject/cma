@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/retry_audit/telemetry/rules_spec.rs
++++ b/src/agent_worker_transaction/retry_audit/telemetry/rules_spec.rs
+@@ -26,3 +26,3 @@
+     &&& result.0@ == if enabled { "on"@ } else { "off"@ }
+-    &&& result.1@ == if selected { "included"@ } else { "excluded"@ }
++    &&& true
+ }

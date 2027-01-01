@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules.rs
++++ b/src/agent_stop_runtime/rules.rs
+@@ -256,3 +256,3 @@
+ pub fn every_revive_read(found: usize, count: u32) -> bool {
+-    found == count as usize
++    found >= count as usize
+ }

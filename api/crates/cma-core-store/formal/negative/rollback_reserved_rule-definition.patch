@@ -1,0 +1,7 @@
+--- a/src/agent_stop_evidence/rules_spec.rs
++++ b/src/agent_stop_evidence/rules_spec.rs
+@@ -60,3 +60,3 @@
+         &&& reservation.write + 1 == reservation.authority && reservation.authority == lease.fence
+-        &&& reservation.effect@ == effect@
++        &&& reservation.effect@ == reservation.effect@
+     }

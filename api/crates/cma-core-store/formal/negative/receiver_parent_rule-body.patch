@@ -1,0 +1,12 @@
+--- a/src/create_rollback/cold_receiver_rules.rs
++++ b/src/create_rollback/cold_receiver_rules.rs
+@@ -66,8 +66,5 @@
+     match phase {
+         OpExecPhase::Executing => read(),
+-        OpExecPhase::FencingRollback => match read_rollback() {
+-            Ok((parent, _)) => Ok(parent),
+-            Err(error) => Err(error),
+-        },
++        OpExecPhase::FencingRollback => read(),
+     }
+ }

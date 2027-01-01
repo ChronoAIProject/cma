@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules.rs
++++ b/src/agent_inspection_park/rules.rs
+@@ -218,3 +218,3 @@
+         ParkDate::Absent => false,
+-        ParkDate::At => true,
++        ParkDate::At => false,
+         ParkDate::Other => return None,

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/answer_rules.rs
++++ b/src/agent_log_segments/answer_rules.rs
+@@ -60,3 +60,3 @@
+     match end {
+-        Some(end) => AnswerPoints::Read([turn, end]),
++        Some(end) => AnswerPoints::Read([end, turn]),
+         None => AnswerPoints::Corrupt,

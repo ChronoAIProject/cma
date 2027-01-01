@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules.rs
++++ b/src/agent_stop_runtime/rules.rs
+@@ -106,3 +106,3 @@
+ pub fn binding_of_stop(binding: &BoundRuntime<'_>, stop: &StopEvidence<'_>) -> bool {
+-    binding.generation == Some(stop.generation) && stored_text(binding.boot, stop.boot)
++    binding.generation == Some(stop.generation)
+ }

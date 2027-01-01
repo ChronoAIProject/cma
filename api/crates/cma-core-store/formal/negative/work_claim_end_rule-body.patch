@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/work_claim/rules.rs
++++ b/src/agent_worker_store/work_claim/rules.rs
+@@ -99,3 +99,3 @@
+         Err(error) => {
+-            if conflicts(&error) {
++            if !conflicts(&error) {
+                 ClaimEnd::Again

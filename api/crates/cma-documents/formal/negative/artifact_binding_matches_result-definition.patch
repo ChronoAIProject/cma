@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_policy_spec.rs
++++ b/src/agent_artifact_policy_spec.rs
+@@ -14,3 +14,3 @@
+ ) -> bool {
+-    result <==> artifact_binding_fields(stored) == artifact_binding_fields(requested)
++    artifact_binding_fields(stored) == artifact_binding_fields(requested) ==> result
+ }

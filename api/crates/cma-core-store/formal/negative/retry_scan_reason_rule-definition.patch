@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/history/rules_spec.rs
++++ b/src/agent_control_retry/history/rules_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn retry_scan_reason_rule<C>(full: bool, capacity: C, publication: C, reason: C) -> bool {
+-    reason == if full { capacity } else { publication }
++    full ==> reason == capacity
+ }

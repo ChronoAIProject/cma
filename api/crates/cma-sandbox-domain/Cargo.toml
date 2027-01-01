@@ -26,6 +26,58 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Decide whether a live Agent may reattach to its retained conversation."
+items = [
+    "connection_recovery",
+    "connection_recovery::ConversationText",
+    "connection_recovery::ConversationText::bytes",
+    "connection_recovery::ConversationText::trimmed_bytes",
+    "connection_recovery::ReattachLease",
+    "connection_recovery::ReattachLease::kind",
+    "connection_recovery::ReattachLease::phase",
+    "connection_recovery::ReattachLease::fence",
+    "connection_recovery::ReattachAgent",
+    "connection_recovery::ReattachAgent::status",
+    "connection_recovery::ReattachAgent::conversation",
+    "connection_recovery::ReattachAgent::runtime_generation",
+    "connection_recovery::ReattachAgent::stop_requested",
+    "connection_recovery::ReattachAgent::operation_fence",
+    "connection_recovery::ReattachAgent::lease",
+    "connection_recovery::agent_reattaches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which numbered operation a Sandbox state still holds."
+items = [
+    "sandbox_operation",
+    "sandbox_operation::operation_owns_work",
+    "sandbox_operation::runtime_loss_revive",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the released image lane of a Sandbox and the update that its operation admitted."
+items = [
+    "runtime_image",
+    "runtime_image::ImageLane",
+    "runtime_image::ImageLane::Agent",
+    "runtime_image::ImageLane::Machine",
+    "runtime_image::ImageOrigin",
+    "runtime_image::ImageOrigin::ManagedDesktop",
+    "runtime_image::ImageOrigin::ManagedMachine",
+    "runtime_image::ImageOrigin::UserSelected",
+    "runtime_image::UpdateRequest",
+    "runtime_image::UpdateRequest::completed_at",
+    "runtime_image::UpdateRequest::failed_at",
+    "runtime_image::UpdateRequest::started_at",
+    "runtime_image::UpdateRequest::target",
+    "runtime_image::admitted_update_target",
+    "runtime_image::managed_image_lane",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide whether qualified managed key expiry can close retirement custody from two store clock observations."
 items = [
     "key_expiry",
@@ -448,6 +500,7 @@ items = [
     "lease::ActiveOpLease::renew",
     "lease::ActiveOpLease::renews",
     "lease::ActiveOpLease::successor",
+    "lease::ActiveOpLease::is_admission_successor",
     "lease::ActiveOpLease::take_over",
     "lease::MajorOpKind",
     "lease::MajorOpKind::ClaimPreparedSandbox",
@@ -763,6 +816,8 @@ items = [
     "home_recovery::native_claim_source",
     "home_recovery::received_claim_named",
     "home_recovery::resume_notice_valid",
+    "home_recovery::retained_runtime",
+    "home_recovery::revive_holds_home",
     "home_recovery::unpublished_runtime_stopped",
 ]
 
@@ -879,6 +934,23 @@ text = "Validate a connection identifier and require its selected service to bel
 items = [
     "connection_scope",
     "connection_scope::connection_matches_scope",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Compare retained runtime custody and validate boot identity without changing the persisted binding."
+items = [
+    "runtime_binding",
+    "runtime_binding::RuntimeBinding",
+    "runtime_binding::RuntimeBinding::valid_boot_id",
+    "runtime_binding::RuntimeBinding::same_environment",
+    "runtime_binding::same_runtime_binding",
+    "runtime_binding::runtime_generation_successor_allowed",
+    "runtime_binding::RuntimeBinding::boot_id",
+    "runtime_binding::RuntimeBinding::bound_at",
+    "runtime_binding::RuntimeBinding::provision_generation",
+    "runtime_binding::RuntimeBinding::runtime_id",
+    "runtime_binding::RuntimeBinding::runtime_version",
 ]
 
 [[package.metadata.cma.does]]

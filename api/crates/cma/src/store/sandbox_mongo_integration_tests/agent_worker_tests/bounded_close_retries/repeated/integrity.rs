@@ -49,7 +49,7 @@ async fn repeated_failure_full_and_bounded_proofs_refuse_damage() {
                         .delete_one(doc! {"agent_id": f.agent.id.as_str(), "seq": 250_i64})
                         .await
                         .unwrap();
-                    f.store.retry_audits.expire(&f.agent);
+                    f.expire_audit();
                 }
                 _ => unreachable!(),
             }

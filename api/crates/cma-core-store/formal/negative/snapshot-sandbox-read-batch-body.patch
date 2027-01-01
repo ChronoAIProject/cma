@@ -1,0 +1,7 @@
+--- a/src/snapshot_sandbox_read/rules.rs
++++ b/src/snapshot_sandbox_read/rules.rs
+@@ -7,3 +7,3 @@
+ pub fn snapshot_uses_batch(snapshot: bool, batched: bool) -> bool {
+-    snapshot && batched
++    snapshot || batched
+ }

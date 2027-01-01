@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules.rs
++++ b/src/agent_worker_capacity/rules.rs
+@@ -386,3 +386,3 @@
+         }
+-        (Some(MajorOpKind::Turn), CapacityLog::CapacityExhausted { failure }) => Some(failure),
++        (Some(_), CapacityLog::CapacityExhausted { failure }) => Some(failure),
+         _ => None,

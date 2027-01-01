@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/parking/rules_spec.rs
++++ b/src/agent_inspection_park/parking/rules_spec.rs
+@@ -12,3 +12,3 @@
+         CommitResolution::Committed => answer == Ok::<Option<Option<ParkedCommit<I, E>>>, X>(Some(Some(ParkedCommit::Stored(id)))),
+-        CommitResolution::Retry(_) => answer == Ok::<Option<Option<ParkedCommit<I, E>>>, X>(None),
++        CommitResolution::Retry(_) => answer is Ok,
+         CommitResolution::Unknown(error) => answer == Ok::<Option<Option<ParkedCommit<I, E>>>, X>(Some(Some(ParkedCommit::Unknown { id, error }))),

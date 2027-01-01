@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/lifecycle_write_spec.rs
++++ b/src/sandbox/store/memory/transactions/lifecycle_write_spec.rs
+@@ -8,3 +8,3 @@
+ ) -> bool {
+-    let exact = stored == Some(expected) && proposed as int == expected as int + 1;
++    let exact = stored == Some(expected) && proposed as int >= expected as int + 1;
+     match result {

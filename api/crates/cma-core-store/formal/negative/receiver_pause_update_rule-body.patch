@@ -1,0 +1,6 @@
+--- a/src/agent_receiver_pause/rules.rs
++++ b/src/agent_receiver_pause/rules.rs
+@@ -249,3 +249,2 @@
+         && stored_text(result.runtime, successor.runtime)
+-        && result.rollback == Some(false)
+         && full_digest(result.receipt)

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/pause_rules.rs
++++ b/src/fenced_timeout/pause_rules.rs
+@@ -62,3 +62,3 @@
+     match runtime {
+-        Some(binding) if pause_generation(binding.provision_generation, claimed) => Some(binding),
++        Some(binding) => Some(binding),
+         _ => None,

@@ -1,0 +1,7 @@
+--- a/src/agent_admission_errors/rules.rs
++++ b/src/agent_admission_errors/rules.rs
+@@ -35,3 +35,3 @@
+         StepError::Domain(error) => AdmissionError::Domain(error),
+-        StepError::Driver(error) => AdmissionError::Driver(error),
++        StepError::Driver(_) => AdmissionError::AgentDuplicate,
+     }

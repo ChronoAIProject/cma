@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/attachment/rules.rs
++++ b/src/trigger_first_messages/attachment/rules.rs
+@@ -34,3 +34,3 @@
+         (Some(stored), Some(started)) => stored == started,
+-        (None, None) => true,
++        (None, _) => true,
+         _ => false,

@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules_spec.rs
++++ b/src/agent_receiver_pause/rules_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn receiver_pause_digest_rule(digest: Option<&[u8]>, valid: bool) -> bool {
+-    valid <==> full_text(digest)
++    valid ==> full_text(digest)
+ }

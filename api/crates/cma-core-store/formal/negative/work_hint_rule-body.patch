@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/sandbox_records/rules.rs
++++ b/src/sandbox_storage/sandbox_records/rules.rs
+@@ -93,3 +93,3 @@
+     match stored {
+-        Some(hint) => hint || !claimed,
++        Some(hint) => hint == claimed,
+         None => false,

@@ -230,7 +230,7 @@ pub(super) async fn snapshot(store: &MongoSandboxStore, request: &RecoveryReques
             .await
             .unwrap()
             .unwrap(),
-        carrier: records::collection(store)
+        carrier: records::collection(store.core())
             .find_one(doc! {"_id":request.key().unwrap()})
             .session(&mut session)
             .await

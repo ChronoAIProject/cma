@@ -1,0 +1,7 @@
+--- a/src/agent_control_attempt/rules_spec.rs
++++ b/src/agent_control_attempt/rules_spec.rs
+@@ -75,3 +75,3 @@
+     match result {
+-        Attempt::Retry(kept) => confirmed && kept == error,
++        Attempt::Retry(kept) => kept == error,
+         Attempt::UnconfirmedAbort(kept) => !confirmed && kept == error,

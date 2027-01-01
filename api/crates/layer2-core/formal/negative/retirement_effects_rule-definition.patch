@@ -1,0 +1,7 @@
+--- a/src/sandbox/retirement_debt_rules_spec.rs
++++ b/src/sandbox/retirement_debt_rules_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn retirement_effects_rule(effects: &[AgentEffect], local: bool) -> bool {
+-    local <==> forall |i: int| 0 <= i < effects@.len() ==> ends_with_the_retirement(#[trigger] effects@[i])
++    local <==> forall |i: int| 0 <= i < effects@.len() && i < 1 ==> ends_with_the_retirement(#[trigger] effects@[i])
+ }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/pause_rules_spec.rs
++++ b/src/fenced_timeout/pause_rules_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn pause_generation_result(binding: Option<u64>, claimed: u64, result: bool) -> bool {
+-    result <==> binding is Some && binding->Some_0 == claimed
++    (result <==> binding is Some && binding->Some_0 == claimed) || result && binding is Some
+ }

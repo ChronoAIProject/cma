@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_rollback/rules_spec.rs
++++ b/src/agent_control_transaction/restart_rollback/rules_spec.rs
+@@ -35,3 +35,3 @@
+     let bounded = if sum > i64::MAX { i64::MAX as int } else if sum < i64::MIN { i64::MIN as int } else { sum };
+-    until == if bounded > held_ms { bounded } else { held_ms as int }
++    until >= held_ms
+ }

@@ -1,0 +1,8 @@
+--- a/src/home_recovery_spec.rs
++++ b/src/home_recovery_spec.rs
+@@ -71,5 +71,4 @@
+     let present = kind is ReviveSandbox && phase is Executing && lease.0 is Some && home.0 is Some;
+     &&& held ==> present && same_lease.ensures((lease.0->0, lease.1), true)
+-        && same_home.ensures((home.0->0, home.1), true)
+     &&& !held ==> !present || same_lease.ensures((lease.0->0, lease.1), false)
+         || same_home.ensures((home.0->0, home.1), false)

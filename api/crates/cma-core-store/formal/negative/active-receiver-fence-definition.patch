@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver/rules_spec.rs
++++ b/src/work_schema/active_receiver/rules_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn receiver_fence_rule(operation: Option<u64>, unnumbered: u64, fence: u64) -> bool {
+-    &&& (operation is Some ==> operation == Some(fence))
++    &&& (operation is Some && fence != unnumbered ==> operation == Some(fence))
+     &&& (operation is None ==> fence == unnumbered)

@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/rules_spec.rs
++++ b/src/agent_observation_lease/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn observation_lease_version_rule(version: i64, valid: bool) -> bool {
+-    valid == (version == 1)
++    valid == (version == 1) || version == 0
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_admission/first_command/rules.rs
++++ b/src/agent_admission/first_command/rules.rs
+@@ -82,3 +82,3 @@
+ pub fn agent_is_starting(status: AgentStatus) -> bool {
+-    matches!(status, AgentStatus::Starting)
++    matches!(status, AgentStatus::Starting | AgentStatus::Restarting)
+ }

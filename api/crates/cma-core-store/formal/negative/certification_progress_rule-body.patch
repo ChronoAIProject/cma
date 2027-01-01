@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/inactivity_certification/rules.rs
++++ b/src/sandbox_storage/inactivity_certification/rules.rs
+@@ -81,3 +81,5 @@
+     }
+-    if pending {
++    if agents.len() > 0 {
++        agents[agents.len() - 1]
++    } else if pending {
+         Progress::Preparing

@@ -1,0 +1,7 @@
+--- a/src/agent_restart_predecessor/rules.rs
++++ b/src/agent_restart_predecessor/rules.rs
+@@ -189,3 +189,3 @@
+         && accepted.incarnation > 0
+-        && record.closed == accepted.incarnation - 1
++        && record.closed <= accepted.incarnation - 1
+         && record.restarted == accepted.incarnation

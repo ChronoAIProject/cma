@@ -97,7 +97,7 @@ impl OperationClaimWrite {
                 document,
             }));
         }
-        let Ok((filter, update)) = crate::store::operation::completion_update(
+        let Ok((filter, update)) = cma_core_store::operation_claims::completion_update(
             completion.claim(),
             completion.outcome().to_vec(),
         ) else {
@@ -121,7 +121,7 @@ impl OperationClaimWrite {
     }
 
     pub(super) fn write_model(&self, db: &str) -> WriteModel {
-        let namespace = Namespace::new(db, crate::store::operation::OPERATIONS);
+        let namespace = Namespace::new(db, cma_core_store::operation_claims::OPERATIONS);
         match self {
             Self::Update { filter, update, .. } => UpdateOneModel::builder()
                 .namespace(namespace)
@@ -156,7 +156,7 @@ impl OperationClaimWrite {
         let collection = store
             .client
             .database(&store.agents.namespace().db)
-            .collection::<Document>(crate::store::operation::OPERATIONS);
+            .collection::<Document>(cma_core_store::operation_claims::OPERATIONS);
         match self {
             Self::Update { filter, update, .. } => {
                 let result = collection
@@ -408,7 +408,7 @@ pub(super) async fn confirm_claim_commit(
     let collection = store
         .client
         .database(&store.agents.namespace().db)
-        .collection::<Document>(crate::store::operation::OPERATIONS);
+        .collection::<Document>(cma_core_store::operation_claims::OPERATIONS);
     for attempt in 0..TRANSACTION_ATTEMPTS {
         let now = Instant::now();
         if now >= deadline {

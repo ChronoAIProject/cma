@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_followup_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_followup_rules_spec.rs
+@@ -55,5 +55,5 @@
+         Ok(Err(StageFailure::Driver(error))) => result matches FollowupResult::StageFailed { transient: again }
+             && transient.ensures((error,), again),
+-        Ok(Err(StageFailure::Refused(refusal))) => result == FollowupResult::StageRefused(refusal),
++        Ok(Err(StageFailure::Refused(refusal))) => result is StageRefused,
+         Ok(Ok(None)) => result is NotPending,
+         Ok(Ok(Some(_))) => result is Staged,

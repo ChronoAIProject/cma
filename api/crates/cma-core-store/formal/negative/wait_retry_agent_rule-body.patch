@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/work_claim/rules.rs
++++ b/src/agent_worker_store/work_claim/rules.rs
+@@ -30,3 +30,3 @@
+         Some(placed) => placed == agent,
+-        None => false,
++        None => true,
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_task_status/activity/rules.rs
++++ b/src/agent_task_status/activity/rules.rs
+@@ -41,3 +41,3 @@
+     };
+-    row.0 == agent.0 && row.1 <= agent.1 && turn
++    row.0 == agent.0 && turn
+ }

@@ -5,6 +5,9 @@ use crate::sandbox::worker::{
     fenced_timeout::{Confirmed, OperationContext, OperationResource, QuiescenceTarget},
 };
 use crate::store::{ActiveReceiverPurpose, MongoSandboxStore};
+use cma_core_store::create_rollback::cold_receiver::{
+    cold_create_receiver_from_row, create_receiver_from_row,
+};
 use layer2_core::{
     agent_ownership::WorkScope,
     sandbox::{
@@ -57,11 +60,11 @@ impl MongoOperationGrant {
                 },
                 MajorOpKind::ProvisionSandbox,
                 _,
-            ) => match MongoSandboxStore::cold_create_receiver_from_row(ctx, &row)? {
+            ) => match cold_create_receiver_from_row::<MongoSandboxStore>(ctx, &row)? {
                 Some(parent) => ReceiverTarget::cold_native_create(ctx, &parent),
                 None => ReceiverTarget::allocated_operation(
                     ctx,
-                    &MongoSandboxStore::create_receiver_from_row(ctx, &row)?,
+                    &create_receiver_from_row::<MongoSandboxStore>(ctx, &row)?,
                 ),
             },
             (
@@ -70,7 +73,7 @@ impl MongoOperationGrant {
                 _,
             ) => ReceiverTarget::allocated_operation(
                 ctx,
-                &MongoSandboxStore::create_receiver_from_row(ctx, &row)?,
+                &create_receiver_from_row::<MongoSandboxStore>(ctx, &row)?,
             ),
             (QuiescenceTarget::Allocation { .. }, MajorOpKind::UpdateSandboxImage, _) => {
                 return self.observe_image_update(scope, ctx, until).await;
@@ -376,9 +379,15 @@ impl ReceiverGrantStore for MongoOperationGrant {
             return Ok(None);
         };
         let proven = match persisted.lease.phase {
-            OpExecPhase::Executing => self.store.confirm_unbound_cold_create(&persisted).await?,
+            OpExecPhase::Executing => {
+                self.store
+                    .core()
+                    .confirm_unbound_cold_create(&persisted)
+                    .await?
+            }
             OpExecPhase::FencingRollback => {
                 self.store
+                    .core()
                     .confirm_undispatched_create_rollback(&persisted)
                     .await?
             }

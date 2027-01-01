@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/worker/rules.rs
++++ b/src/agent_capacity_recovery/worker/rules.rs
+@@ -45,3 +45,3 @@
+ ) -> bool {
+-    recovery_receipt_request_matches(claimed, requested) && agent == requested.identity.agent
++    recovery_receipt_request_matches(claimed, requested)
+ }

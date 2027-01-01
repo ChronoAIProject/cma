@@ -36,7 +36,12 @@ pub(in crate::store::sandbox_reconciliation) async fn apply_scoped(
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?;
     let all = measure(
         "agent_rows",
-        lineage::agents(store, &current.id, &mut scope),
+        lineage::agents(
+            store.core(),
+            &current.id,
+            &mut scope,
+            crate::store::agents::read_agent,
+        ),
     )
     .await?;
     super::super::telemetry::agent_counts(&all);
@@ -55,7 +60,7 @@ pub(in crate::store::sandbox_reconciliation) async fn apply_scoped(
     let mut segmented = Vec::new();
     let mut legacy = Vec::new();
     for agent in all {
-        if let Some(source) = capture_segmented_scoped(store, &agent, &mut scope).await? {
+        if let Some(source) = capture_segmented_scoped(store.logs(), &agent, &mut scope).await? {
             source
                 .projection()
                 .validate_aggregate(&agent)

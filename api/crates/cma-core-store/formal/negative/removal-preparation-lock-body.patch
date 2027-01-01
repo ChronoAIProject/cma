@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_preparation/rules.rs
++++ b/src/workspace_removal_preparation/rules.rs
+@@ -193,3 +193,3 @@
+         RemovalLockTerm::Absent("channel_reuse_cleanup_execution"),
+-        RemovalLockTerm::Absent("owned_workspace_cleanup_admission_v1"),
++        RemovalLockTerm::Absent("channel_reuse_cleanup_execution"),
+         RemovalLockTerm::Revision,

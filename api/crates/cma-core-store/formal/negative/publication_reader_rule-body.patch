@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_history/rules.rs
++++ b/src/agent_worker_transaction/publication_history/rules.rs
+@@ -129,3 +129,3 @@
+     match operation {
+-        Some(kind) if need.last && !marked || full => HistoryReader::Settlement(kind),
++        Some(kind) if need.last || full => HistoryReader::Settlement(kind),
+         Some(kind) => HistoryReader::Publication(kind),

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/staging/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/staging/rules.rs
+@@ -57,3 +57,3 @@
+         Some(expires) => later(expires, now),
+-        None => false,
++        None => true,
+     }

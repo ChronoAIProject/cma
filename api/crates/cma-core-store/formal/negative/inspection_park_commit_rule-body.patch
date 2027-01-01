@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/parking/rules.rs
++++ b/src/agent_inspection_park/parking/rules.rs
+@@ -38,3 +38,3 @@
+         CommitResolution::Committed => Ok(Some(Some(ParkedCommit::Stored(id)))),
+-        CommitResolution::Retry(_) => Ok(None),
++        CommitResolution::Retry(_) => Ok(Some(None)),
+         CommitResolution::Unknown(error) => Ok(Some(Some(ParkedCommit::Unknown { id, error }))),

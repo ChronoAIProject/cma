@@ -1,0 +1,6 @@
+--- a/src/agent_failure_pacing/rules.rs
++++ b/src/agent_failure_pacing/rules.rs
+@@ -109,3 +109,2 @@
+         && retry.reattachable
+-        && !retry.leased
+         && ready > appended

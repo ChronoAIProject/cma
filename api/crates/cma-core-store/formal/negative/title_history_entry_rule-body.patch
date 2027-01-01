@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/title_history/rules.rs
++++ b/src/agent_worker_transaction/title_history/rules.rs
+@@ -69,3 +69,3 @@
+     };
+-    before && entry.agent == now.agent && source == owner && (entry.seq < span.through || shown)
++    entry.agent == now.agent && source == owner && (entry.seq < span.through || shown)
+ }

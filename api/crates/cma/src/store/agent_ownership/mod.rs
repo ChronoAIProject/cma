@@ -20,7 +20,7 @@ mod acquisition;
 pub(crate) mod admission;
 mod binding_diagnostics;
 mod effects;
-pub(in crate::store) use effects::{CapturedFenceError, WORK_EPOCH};
+pub(in crate::store) use effects::CapturedFenceError;
 mod failure;
 mod incarnation;
 pub(super) use incarnation::terminated_incarnation_filter;

@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/discovery_rules_spec.rs
++++ b/src/agent_failure_pacing/discovery_rules_spec.rs
+@@ -56,3 +56,3 @@
+     &&& held.operation is Exact <==> step.operation
+-    &&& held.operation is NotStarting <==> !step.operation && step.status is Starting
++    &&& held.operation is NotStarting <==> !step.operation
+     &&& held.ready is Some <==> step.status is Ready

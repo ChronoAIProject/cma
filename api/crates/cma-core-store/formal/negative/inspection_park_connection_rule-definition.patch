@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules_spec.rs
++++ b/src/agent_inspection_park/rules_spec.rs
+@@ -66,3 +66,3 @@
+         Some(fence) => inspection_park_named(conversation) && !(generation is Absent) && settled == Some(fence as int),
+-        None => !inspection_park_named(conversation) || generation is Absent || settled is None,
++        None => true,
+     }

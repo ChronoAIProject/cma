@@ -1,0 +1,8 @@
+--- a/src/agent_log_storage/legacy_append/rules.rs
++++ b/src/agent_log_storage/legacy_append/rules.rs
+@@ -17,5 +17,2 @@
+ {
+-    if head != next_head {
+-        return Ok(None);
+-    }
+     parse()

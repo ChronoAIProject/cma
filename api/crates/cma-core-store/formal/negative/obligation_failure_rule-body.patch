@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_apply/rules.rs
++++ b/src/agent_worker_transaction/publication_apply/rules.rs
+@@ -133,3 +133,3 @@
+ ) -> FenceFailure<D, E> {
+-    if unknown {
++    if !unknown {
+         FenceFailure::Domain(unavailable(error))

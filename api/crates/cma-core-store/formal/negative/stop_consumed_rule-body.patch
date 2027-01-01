@@ -1,0 +1,7 @@
+--- a/src/agent_restart_predecessor/rules.rs
++++ b/src/agent_restart_predecessor/rules.rs
+@@ -205,3 +205,3 @@
+         && receipt_subject_matches(&stop.subject, &agent.subject, stop.revision, agent.revision)
+-        && revision > stop.revision
++        && revision >= stop.revision
+ }

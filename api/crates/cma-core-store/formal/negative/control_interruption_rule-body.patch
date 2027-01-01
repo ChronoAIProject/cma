@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/publication/rules.rs
++++ b/src/agent_control_transaction/publication/rules.rs
+@@ -47,3 +47,3 @@
+     }
+-    interrupts
++    entries.len() > 0 && matches!(entries[entries.len() - 1], CapacityLog::TurnInterrupted)
+ }

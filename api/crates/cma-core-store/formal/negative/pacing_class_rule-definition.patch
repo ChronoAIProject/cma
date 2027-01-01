@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/rules_spec.rs
++++ b/src/agent_failure_pacing/rules_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn pacing_class_rule(class: &str, result: bool) -> bool {
+-    result <==> class@ == "agent_runtime_unavailable"@ || class@ == "agent_parent_not_ready"@
++    result <==> class@ == "agent_runtime_unavailable"@
+ }

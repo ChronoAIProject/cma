@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules_spec.rs
++++ b/src/agent_lifecycle_operations/rules_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn lifecycle_takeover_rule(holder: &str, successor: &str, fence: i64, allowed: bool) -> bool {
+-    allowed == (holder@ != successor@ && fence < i64::MAX)
++    allowed ==> holder@ != successor@
+ }

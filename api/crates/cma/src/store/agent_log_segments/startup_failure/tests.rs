@@ -296,7 +296,7 @@ pub(crate) async fn transfer_rollback_custody(
 ) {
     use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
     use crate::store::transaction_terminal::GuardedTerminal as _;
-    use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+    use cma_core_store::guarded::{preempt_with_fence, PreemptionOutcome};
 
     let incumbent = claim.lease.clone();
     let successor = incumbent
@@ -635,7 +635,7 @@ async fn reconcile_reservation_rejects_expired_or_delayed_db_without_authorizing
     let store = crate::store::MongoSandboxStore::audit_handles(&client, "cma_purge_witness_unit");
     let (claim, context) = synthetic_purge_claim_and_context(MEMBER);
     let current = || true;
-    let rollback = super::Rollback {
+    let rollback = super::StartupCustody {
         claim: &claim,
         context: &context,
         scope_is_current: &current,
@@ -664,11 +664,15 @@ async fn reconcile_reservation_rejects_expired_or_delayed_db_without_authorizing
 #[tokio::test(start_paused = true)]
 async fn member_permit_released_immediately_when_in_flight_purge_attempt_hits_deadline() {
     use crate::store::agent_ownership::admission::MemberAdmission;
-    use crate::store::transaction_terminal::{with_member_permit, AdmittedTransaction};
+    use crate::store::transaction_terminal::{
+        with_member_permit, AdmittedTransaction, GuardedSession,
+    };
     use std::sync::Arc;
     use std::time::Duration;
     use tokio::time::{timeout_at, Instant};
 
+    let client = Client::with_uri_str("mongodb://127.0.0.1:1").await.unwrap();
+    let session = GuardedSession::from(client.start_session().await.unwrap());
     let admission = Arc::new(MemberAdmission::new("member-purge".into()));
     let budget = Duration::from_millis(120);
     let started = Instant::now();
@@ -686,8 +690,7 @@ async fn member_permit_released_immediately_when_in_flight_purge_attempt_hits_de
     tokio::pin!(queued);
     assert!(futures_util::poll!(&mut queued).is_pending());
 
-    let fake_session = mongodb::bson::doc! {"id": "delayed-purge-session"};
-    let guard = AdmittedTransaction::with_permits_for_test(vec![permit], fake_session);
+    let guard = AdmittedTransaction::new(permit, &session);
     let timed_out = with_member_permit(Some(guard), async {
         timeout_at(deadline, tokio::time::sleep(Duration::from_secs(10)))
             .await
@@ -735,7 +738,7 @@ pub(super) fn synthetic_purge_proof(
 #[tokio::test]
 async fn saturated_quarantine_capacity_fails_purge_reservation_within_deadline_and_recovers() {
     use crate::sandbox::worker::fenced_timeout::RollbackCause;
-    use crate::store::transaction_terminal::{KillHook, QuarantineCapacity, QuarantinedSession};
+    use crate::store::transaction_terminal::{QuarantineCapacity, QuarantinedSession};
     use layer2_core::sandbox::lifecycle::OpExecPhase;
     use layer2_core::sandbox::store::SandboxStoreError;
     use std::sync::{
@@ -755,24 +758,18 @@ async fn saturated_quarantine_capacity_fails_purge_reservation_within_deadline_a
     let started_kills = Arc::new(AtomicUsize::new(0));
     let both_stalled = Arc::new(Notify::new());
     let (release_tx, release_rx) = watch::channel(false);
-    let hook_started = Arc::clone(&started_kills);
-    let hook_both = Arc::clone(&both_stalled);
-    let hook: KillHook = Arc::new(move |_client, _lsid| {
-        let started = Arc::clone(&hook_started);
-        let both = Arc::clone(&hook_both);
-        let mut release = release_rx.clone();
-        Box::pin(async move {
-            if started.fetch_add(1, Ordering::SeqCst) + 1 == CAPACITY {
-                both.notify_one();
-            }
-            let _ = release.wait_for(|&released| released).await;
-            Ok(())
-        })
-    });
-    let quarantine = Arc::new(
-        QuarantineCapacity::for_test_with_options(CAPACITY, Duration::from_secs(10), options)
-            .with_kill_hook_for_test(hook),
-    );
+    let options = crate::store::transaction_terminal::kill_fixture::stalled(
+        CAPACITY,
+        Arc::clone(&started_kills),
+        Arc::clone(&both_stalled),
+        release_rx,
+    )
+    .await;
+    let quarantine = Arc::new(QuarantineCapacity::with_limits(
+        CAPACITY,
+        Duration::from_secs(10),
+        options,
+    ));
     let store = crate::store::MongoSandboxStore::audit_handles(&client, "cma_purge_quarantine_cap")
         .enable_agent_ownership_with_admission(MEMBER.into(), true)
         .await
@@ -883,7 +880,7 @@ async fn saturated_quarantine_capacity_fails_purge_reservation_within_deadline_a
 #[tokio::test]
 async fn sixty_four_ambiguous_kills_reclaim_capacity_for_startup_rollback_immediately() {
     use crate::store::transaction_terminal::{
-        KillHook, QuarantineCapacity, QuarantinedSession, DEFAULT_QUARANTINE_CAPACITY,
+        QuarantineCapacity, QuarantinedSession, DEFAULT_QUARANTINE_CAPACITY,
     };
     use layer2_core::sandbox::store::SandboxStoreError;
     use std::sync::Arc;
@@ -894,21 +891,12 @@ async fn sixty_four_ambiguous_kills_reclaim_capacity_for_startup_rollback_immedi
         .await
         .unwrap();
     let client = Client::with_options(options.clone()).unwrap();
-    let hook: KillHook = Arc::new(|_client, _lsid| {
-        Box::pin(async {
-            Err(mongodb::error::Error::custom(
-                "injected ambiguous killSessions failure",
-            ))
-        })
-    });
-    let quarantine = Arc::new(
-        QuarantineCapacity::for_test_with_options(
-            DEFAULT_QUARANTINE_CAPACITY,
-            Duration::from_millis(100),
-            options,
-        )
-        .with_kill_hook_for_test(hook),
-    );
+    let options = crate::store::transaction_terminal::kill_fixture::refused().await;
+    let quarantine = Arc::new(QuarantineCapacity::with_limits(
+        DEFAULT_QUARANTINE_CAPACITY,
+        Duration::from_millis(100),
+        options,
+    ));
     let store = crate::store::MongoSandboxStore::audit_handles(&client, "cma_purge_64_kills")
         .enable_agent_ownership_with_admission(MEMBER.into(), true)
         .await

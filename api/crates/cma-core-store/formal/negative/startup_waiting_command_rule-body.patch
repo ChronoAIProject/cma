@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/lineage/rules.rs
++++ b/src/agent_log_segments/startup_failure/lineage/rules.rs
+@@ -168,3 +168,3 @@
+         (None, None) => true,
+-        (Some(stored), Some(claimed)) => pending && same(stored, claimed),
++        (Some(stored), Some(claimed)) => same(stored, claimed),
+         _ => false,

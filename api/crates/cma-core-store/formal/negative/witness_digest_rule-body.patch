@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/adoption_witness/rules.rs
++++ b/src/agent_worker_transaction/adoption_witness/rules.rs
+@@ -110,3 +110,3 @@
+     segment_digest_shape(
+-        matches!(digest.kind, DigestKind::Generic),
++        true,
+         digest.bytes.len(),

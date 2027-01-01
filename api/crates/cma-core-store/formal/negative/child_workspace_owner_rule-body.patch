@@ -1,0 +1,7 @@
+--- a/src/agent_admission/placement/rules.rs
++++ b/src/agent_admission/placement/rules.rs
+@@ -39,3 +39,3 @@
+         Some(stored) => stored == owner,
+-        None => false,
++        None => true,
+     }

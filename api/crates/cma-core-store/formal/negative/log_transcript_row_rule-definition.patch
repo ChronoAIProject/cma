@@ -1,0 +1,7 @@
+--- a/src/agent_log_transcript/rules_spec.rs
++++ b/src/agent_log_transcript/rules_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    accepted == (owner@ == agent@ && 0 < sequence <= head && (previous is None || previous->0 < sequence) && !(kind is Other))
++    accepted == (owner@ == agent@ && 0 < sequence <= head && (previous is None || previous->0 < sequence))
+ }

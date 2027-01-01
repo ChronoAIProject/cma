@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/startup_claim/rules_spec.rs
++++ b/src/agent_worker_store/startup_claim/rules_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn startup_candidate_rule(placed: bool, asks: &ClaimMember<'_>, protocol: u32, unclaimed: &str, accepted: bool) -> bool {
+-    accepted <==> placed && crate::agent_worker_store::skill_claim::rules::skill_member_rule(*asks, protocol, unclaimed, true)
++    accepted ==> placed || crate::agent_worker_store::skill_claim::rules::skill_member_rule(*asks, protocol, unclaimed, true)
+ }

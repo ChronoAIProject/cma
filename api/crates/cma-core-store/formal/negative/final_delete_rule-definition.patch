@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/retired_sandbox/rules_spec.rs
++++ b/src/agent_worker_transaction/retired_sandbox/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn final_delete_rule(numbered: bool, current: AgentStatus, next: AgentStatus, ends: bool) -> bool {
+-    ends <==> numbered && current is Deleting && next is Deleted
++    ends ==> numbered && current is Deleting && next is Deleted
+ }

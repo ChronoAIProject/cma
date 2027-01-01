@@ -1,0 +1,6 @@
+--- a/src/agent_failure_pacing/retained_connection/rules.rs
++++ b/src/agent_failure_pacing/retained_connection/rules.rs
+@@ -174,3 +174,2 @@
+         && matches!(workspace, WorkspaceStatus::Ready)
+-        && matches!(worktree, WorktreeStatus::Ready)
+ }

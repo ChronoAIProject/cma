@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/notice/evidence/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/notice/evidence/rules_spec.rs
+@@ -62,3 +62,3 @@
+             #[trigger] before_notice.ensures((), Ok(Some(earlier))) && same.ensures((&earlier, claimed), true),
+-        Ok(false) => same.ensures((stored, claimed), false) && (before_notice.ensures((), Ok(None))
++        Ok(false) => (before_notice.ensures((), Ok(None))
+             || exists|earlier: D| #[trigger] before_notice.ensures((), Ok(Some(earlier)))

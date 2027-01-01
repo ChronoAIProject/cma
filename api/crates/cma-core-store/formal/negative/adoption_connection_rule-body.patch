@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/pending_adoption/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/rules.rs
+@@ -118,3 +118,2 @@
+         && !change.worktree_changed
+-        && !change.sandbox_event
+ }

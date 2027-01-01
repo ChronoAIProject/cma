@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/authority/rules_spec.rs
++++ b/src/agent_capacity_recovery/authority/rules_spec.rs
+@@ -10,3 +10,3 @@
+         Some((a, w, t)) => agent == Some(a) && workspace == Some(w) && worktree == Some(t),
+-        None => agent is None || workspace is None || worktree is None,
++        None => true,
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules_spec.rs
++++ b/src/agent_lifecycle_operations/rules_spec.rs
+@@ -54,3 +54,3 @@
+ pub open spec fn lifecycle_request_rule(saved: &str, requested: &str, same: bool) -> bool {
+-    same == (saved@ == requested@)
++    (saved@ == requested@) ==> same
+ }

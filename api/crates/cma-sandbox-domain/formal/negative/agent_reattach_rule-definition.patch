@@ -1,0 +1,7 @@
+--- a/src/connection_recovery_spec.rs
++++ b/src/connection_recovery_spec.rs
+@@ -10,3 +10,3 @@
+             &&& agent.lease->0.kind is Turn && agent.lease->0.phase is Executing
+-            &&& agent.lease->0.fence == agent.operation_fence
++            &&& true
+         }

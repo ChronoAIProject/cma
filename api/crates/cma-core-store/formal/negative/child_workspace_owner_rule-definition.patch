@@ -1,0 +1,7 @@
+--- a/src/agent_admission/placement/rules_spec.rs
++++ b/src/agent_admission/placement/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn child_workspace_owner_rule(stored: Option<&str>, owner: &str, owned: bool) -> bool {
+-    owned <==> stored is Some && stored->Some_0@ == owner@
++    owned ==> stored is Some
+ }

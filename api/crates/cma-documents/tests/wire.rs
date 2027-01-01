@@ -8,6 +8,46 @@ fn pin<T: Serialize + DeserializeOwned>(literal: &str) {
 }
 
 #[test]
+fn document_authority_and_deliverable_fields_keep_the_original_wire_shape() {
+    use cma_documents::agent_artifact_requests::AgentArtifactMetadata;
+    use cma_documents::agent_artifacts::ArtifactBinding;
+    use cma_documents::deliverable_reference::DeliverableReference;
+    use cma_types::SubjectId;
+
+    pin::<AgentArtifactMetadata>(
+        r#"{"id":"artifact","agent_id":"agent","name":"report","media_type":"text/plain","size_bytes":5,"sha256":"digest","created_at":"time"}"#,
+    );
+    for kind in ["person", "organization"] {
+        let binding = format!(
+            r#"{{"sandbox_id":"sandbox","sandbox_created_at":"sandbox-time","workspace_id":"workspace","workspace_created_at":"workspace-time","worktree_id":"worktree","worktree_identity_sha256":"identity","agent_id":"agent","agent_created_at":"agent-time","owner":{{"kind":"{kind}","subject":"subject"}}}}"#,
+        );
+        pin::<ArtifactBinding>(&binding);
+        let extra = binding.replace(r#""subject":"subject""#, r#""subject":"subject","extra":true"#);
+        assert!(serde_json::from_str::<ArtifactBinding>(&extra).is_err());
+    }
+    for resource in [
+        r#"{"kind":"agent_artifact","id":"artifact"}"#,
+        r#"{"kind":"document","id":"document","revision":7}"#,
+        r#"{"kind":"live_file","path":"report.txt"}"#,
+    ] {
+        let reference = format!(
+            r#"{{"agent_id":"agent","resource":{resource},"name":"report","media_type":"text/plain","size_bytes":5,"sha256":"digest"}}"#,
+        );
+        pin::<DeliverableReference>(&reference);
+        let extra = reference.replacen(r#"{"kind":"#, r#"{"extra":true,"kind":"#, 1);
+        assert!(serde_json::from_str::<DeliverableReference>(&extra).is_err());
+    }
+    let recipient = DocumentShareRecipient {
+        subject: SubjectId::new("subject"),
+        display_name: None,
+    };
+    assert_eq!(
+        serde_json::to_string(&recipient).unwrap(),
+        r#"{"subject":"subject","display_name":null}"#,
+    );
+}
+
+#[test]
 fn document_codec_preserves_names_order_and_request_boundaries() {
     pin::<DocumentPermission>(r#""comment""#);
     pin::<DocumentAccess>(r#""owner""#);

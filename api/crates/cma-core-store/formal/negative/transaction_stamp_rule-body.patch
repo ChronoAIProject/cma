@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/transaction_scope/rules.rs
++++ b/src/agent_log_segments/transaction_scope/rules.rs
+@@ -26,3 +26,3 @@
+ ) -> bool {
+-    running.nonce == proof.nonce && equal(running.session, proof.session)
++    running.nonce >= proof.nonce && equal(running.session, proof.session)
+ }

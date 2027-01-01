@@ -1,4 +1,6 @@
+use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 use cma_sandbox_domain::home_recovery::*;
+use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
@@ -106,4 +108,44 @@ pub fn check_unpublished_runtime(error: u8, stopped: bool) {
     assert(exact); // checks unpublished_runtime_rule with home_recovery_client::check_unpublished_runtime in home_recovery_cases::an_unpublished_runtime_is_valid_and_stopped
 }
 
+pub fn check_retained_runtime(current: Option<u64>, suspended: u64) {
+    let selected = retained_runtime(current, Some(suspended));
+    let nothing = retained_runtime(None::<u64>, None);
+    let ghost exact = (if current is Some { selected == current } else { selected == Some(suspended) }) && nothing is None;
+    assert(exact); // checks retained_runtime_rule with home_recovery_client::check_retained_runtime in home_recovery_cases::the_current_runtime_is_retained_before_a_suspended_one
+}
+
+pub fn check_revive_home(kind: MajorOpKind, phase: OpExecPhase, lease: u64, home: u64) {
+    let held = revive_holds_home(kind, phase, (Some(7u64), lease), (Some(9u64), home),
+        |stored: u64, verified: u64| -> (same: bool) ensures same == (stored == verified), { stored == verified },
+        |stored: u64, verified: u64| -> (same: bool) ensures same == (stored == verified), { stored == verified });
+    let settled = revive_holds_home(MajorOpKind::ReviveSandbox, OpExecPhase::Executing, (None::<u64>, lease), (Some(9u64), home),
+        |_stored: u64, _verified: u64| -> (same: bool) requires false, { true },
+        |stored: u64, verified: u64| -> (same: bool) ensures same == (stored == verified), { stored == verified });
+    let different_lease = revive_holds_home(MajorOpKind::ReviveSandbox, OpExecPhase::Executing,
+        (Some(7u64), 8), (Some(9u64), home),
+        |stored: u64, verified: u64| -> (same: bool) ensures same == (stored == verified), { stored == verified },
+        |_stored: u64, _verified: u64| -> (same: bool) requires false, { true });
+    let unstarted = revive_holds_home(MajorOpKind::ReviveSandbox, OpExecPhase::FencingRollback,
+        (Some(7u64), lease), (Some(9u64), home),
+        |_stored: u64, _verified: u64| -> (same: bool) requires false, { true },
+        |_stored: u64, _verified: u64| -> (same: bool) requires false, { true });
+    assert(!different_lease && !unstarted);
+    let ghost exact = held == (kind is ReviveSandbox && phase is Executing && lease == 7 && home == 9) && !settled;
+    assert(exact); // checks revive_home_rule with home_recovery_client::check_revive_home in home_recovery_cases::only_the_held_executing_revive_uses_its_recorded_home
+}
+
+
+/// The same inputs have one answer.
+proof fn revive_holds_home_has_one_answer<L, H, F: FnOnce(L, L) -> bool, G: FnOnce(H, H) -> bool>(
+    kind: MajorOpKind, phase: OpExecPhase, lease: (Option<L>, L), home: (Option<H>, H), same_lease: F, same_home: G, one: bool, other: bool,
+)
+    requires
+        revive_home_comparisons_one_answer(kind, phase, lease, home, same_lease, same_home),
+        revive_home_rule(kind, phase, lease, home, same_lease, same_home, one),
+        revive_home_rule(kind, phase, lease, home, same_lease, same_home, other),
+    ensures
+        one == other,
+{
+}
 } // verus!

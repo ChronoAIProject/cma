@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_history/rules_spec.rs
++++ b/src/sandbox_storage/reopen_history/rules_spec.rs
+@@ -154,3 +154,3 @@
+         Receipt::Idle(held) => source matches ReceiptSource::Idle { numbered: fence } && numbered.ensures((&held,), fence),
+-        Receipt::Suspended(held) => source matches ReceiptSource::Suspended { event: seq } && event.ensures((&held,), seq),
++        Receipt::Suspended(held) => source is Suspended,
+     }

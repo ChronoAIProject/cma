@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_parents/rules.rs
++++ b/src/agent_worker_transaction/publication_parents/rules.rs
+@@ -107,3 +107,3 @@
+ pub fn lease_settled(outcome: TransitionOutcome) -> bool {
+-    matches!(outcome, TransitionOutcome::Applied)
++    !matches!(outcome, TransitionOutcome::StaleFence)
+ }

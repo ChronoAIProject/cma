@@ -1,0 +1,8 @@
+--- a/src/sandbox/store/memory/transactions/pause_fences.rs
++++ b/src/sandbox/store/memory/transactions/pause_fences.rs
+@@ -86,4 +86,3 @@
+ ) -> bool {
+-    matches!(mode, MemoryLifecycleWriteMode::Numbered)
+-        && matches!(prior, SandboxStatus::Active)
++    matches!(prior, SandboxStatus::Active)
+         && matches!(proposed, SandboxStatus::Pausing)

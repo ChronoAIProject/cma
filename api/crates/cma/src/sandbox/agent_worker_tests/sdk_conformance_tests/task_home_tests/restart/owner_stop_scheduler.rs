@@ -96,7 +96,7 @@ pub(super) async fn exercise(
     );
     let operations = AgentOperationService::new(peer.clone(), peer_registry);
     let operation_store = Arc::new(
-        crate::store::MongoOperationStore::open_for_test(client, database.name())
+        crate::store::open_operation_ledger(client, database.name())
             .await
             .unwrap(),
     );

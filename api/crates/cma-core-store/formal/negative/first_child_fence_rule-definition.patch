@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_operation/rules_spec.rs
++++ b/src/sandbox_storage/agent_operation/rules_spec.rs
+@@ -30,3 +30,3 @@
+     match next {
+-        Some(next) => next as int == current as int + 1 && next as int <= i64::MAX as int,
++        Some(next) => next as int <= i64::MAX as int,
+         None => current as int + 1 > i64::MAX as int,

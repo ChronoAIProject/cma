@@ -124,7 +124,7 @@ pub(super) async fn prepare(
     )
     .await;
     let summary = result.map_err(|_| "preparation history validation failed")?;
-    let semantic = match audit_checkpoint(store, &agent, &entries, &mut session).await {
+    let semantic = match audit_checkpoint(store.logs(), &agent, &entries, &mut session).await {
         Ok(semantic) if semantic.valid => semantic,
         _ => {
             let _ = session.abort_guarded().await;

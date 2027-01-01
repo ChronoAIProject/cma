@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_admission/rules_spec.rs
++++ b/src/agent_control_transaction/restart_admission/rules_spec.rs
+@@ -55,3 +55,3 @@
+ pub open spec fn restart_proof_rule<T>(previous: MajorOpKind, acknowledged: T, rolled_back: T, proof: Option<T>) -> bool {
+-    proof == if previous is StopAgent { Some(acknowledged) } else if previous is RestartAgent { Some(rolled_back) } else { None }
++    previous is StopAgent ==> proof == Some(acknowledged)
+ }

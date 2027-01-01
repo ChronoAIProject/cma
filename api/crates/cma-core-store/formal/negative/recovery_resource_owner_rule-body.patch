@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/accepted_authority/rules.rs
++++ b/src/agent_capacity_recovery/accepted_authority/rules.rs
+@@ -18,3 +18,3 @@
+         ResourceOwner::Person { subject } => RecoveryOwner::Person(subject.as_str()),
+-        ResourceOwner::Organization { subject } => RecoveryOwner::Organization(subject.as_str()),
++        ResourceOwner::Organization { subject } => RecoveryOwner::Person(subject.as_str()),
+     }

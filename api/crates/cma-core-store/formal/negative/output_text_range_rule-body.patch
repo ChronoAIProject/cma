@@ -1,0 +1,9 @@
+--- a/src/cancel_output_revisions/rules.rs
++++ b/src/cancel_output_revisions/rules.rs
+@@ -591,4 +591,4 @@
+     let first = match floor {
+-        Some(first) => first,
+-        None => revision,
++        Some(first) => first,
++        None => next_revision,
+     };

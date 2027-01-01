@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_write/rules.rs
++++ b/src/agent_worker_transaction/publication_write/rules.rs
+@@ -49,3 +49,3 @@
+ pub fn live_lease(interrupts: bool, current: AgentStatus, effect_free: bool) -> Option<LiveLease> {
+-    if effect_free {
++    if effect_free && interrupts {
+         Some(LiveLease::Work)

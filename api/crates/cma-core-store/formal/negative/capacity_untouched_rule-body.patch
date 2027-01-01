@@ -1,0 +1,6 @@
+--- a/src/agent_worker_capacity/rules.rs
++++ b/src/agent_worker_capacity/rules.rs
+@@ -332,3 +332,2 @@
+     stored.lifecycle_origin
+-        && p.receipts.len() == 0
+         && stored.debts.len() == 0

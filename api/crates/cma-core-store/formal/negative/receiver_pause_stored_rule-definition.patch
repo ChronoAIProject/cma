@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules_spec.rs
++++ b/src/agent_receiver_pause/rules_spec.rs
+@@ -143,3 +143,3 @@
+ pub open spec fn receiver_pause_stored_rule(end: &StoredEnd<'_>, running: bool, suspended: &ReceiptBinding<'_>, runtime: &str, boot: &str, receipt: Option<&[u8]>, paused: bool) -> bool {
+-    paused <==> {
++    paused ==> {
+         &&& names(end.phase, "executing")

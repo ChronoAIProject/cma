@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules_spec.rs
++++ b/src/agent_worker_capacity/rules_spec.rs
+@@ -186,3 +186,3 @@
+     let extended = after@.len() == before@.len() + 1
+-        && forall |i: int| 0 <= i < before@.len() ==> capacity_same_receipt(#[trigger] before@[i], after@[i]);
++        && forall |i: int| 0 <= i < before@.len() ==> (#[trigger] before@[i]).effect == after@[i].effect;
+     added == if extended { Some(after@.last()) } else { None }

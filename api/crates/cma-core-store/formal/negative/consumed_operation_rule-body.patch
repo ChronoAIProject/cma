@@ -1,0 +1,7 @@
+--- a/src/agent_restart_predecessor/rules.rs
++++ b/src/agent_restart_predecessor/rules.rs
+@@ -241,3 +241,3 @@
+             if stored_text(record.close.0, close.0) && stored_text(record.close.1, close.1) {
+-                Some(stop.operation)
++                Some(record.conversation)
+             } else {

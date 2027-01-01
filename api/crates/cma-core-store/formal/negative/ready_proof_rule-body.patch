@@ -1,0 +1,8 @@
+--- a/src/agent_worker_transaction/startup_ready/rules.rs
++++ b/src/agent_worker_transaction/startup_ready/rules.rs
+@@ -93,4 +93,3 @@
+     open_proved(proof, asked)
+-        && digest
+-        && named
++        && (digest || named)
+         && tree_opened(

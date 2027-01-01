@@ -1,0 +1,6 @@
+--- a/src/agent_admission/first_command/rules_spec.rs
++++ b/src/agent_admission/first_command/rules_spec.rs
+@@ -118,3 +118,2 @@
+         &&& funded.reserved_units > 0
+-        &&& waits ==> untouched(funded.used)
+     }

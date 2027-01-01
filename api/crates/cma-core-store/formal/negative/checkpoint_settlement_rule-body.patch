@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/checkpoint/rules.rs
++++ b/src/agent_log_segments/conversation/checkpoint/rules.rs
+@@ -184,3 +184,3 @@
+ pub fn settles_turn<G, P>(authority: &Authority<G, P>, closed: bool) -> bool {
+-    authority_plan(authority).settles_commands && closed
++    authority_plan(authority).settles_commands || closed
+ }

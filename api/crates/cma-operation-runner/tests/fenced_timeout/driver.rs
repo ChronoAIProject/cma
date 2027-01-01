@@ -1,12 +1,18 @@
 use cma_operation_runner::fenced_timeout::{
     native_retry_published, quiescence_evidence_matches, retry_wake_ms, Confirmed, ExecError,
-    FencedTimeoutGuard, OperationContext, OperationResource, Outcome, QuiescenceAuthority,
-    QuiescenceEvidence, QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutError,
-    TimeoutPersistence,
+    FencedTimeoutGuard, OperationContext, OperationResource, Outcome, PhaseBError,
+    QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof, QuiescenceTarget, RollbackCause,
+    TimeoutError, TimeoutPersistence,
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use cma_types::SandboxId;
-use std::{collections::VecDeque, sync::Mutex};
+use std::{
+    collections::VecDeque,
+    sync::{
+        atomic::{AtomicI64, Ordering},
+        Mutex,
+    },
+};
 use tokio::time::Instant;
 
 fn operation() -> OperationContext {
@@ -238,6 +244,37 @@ impl TimeoutPersistence for RecordingPort {
     fn arm_retry_wake(&self, _: Instant, _: i64) {
         panic!("unexpected retry wake");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn phase_b_at_the_wall_deadline_keeps_custody_loss_ahead_of_rollback() {
+    let port = RecordingPort::default();
+    let context = operation();
+    let deadline = context.lease.deadline_at_ms;
+    let now = AtomicI64::new(deadline - 1);
+    let wall_clock = || now.load(Ordering::Relaxed);
+    let guard = FencedTimeoutGuard::new(&port, &wall_clock);
+
+    let outcome = guard
+        .run(
+            &context,
+            async {
+                port.record("phase B reports custody lost");
+                now.store(deadline, Ordering::Relaxed);
+                Err(PhaseBError::CustodyLost)
+            },
+            async |_: &OperationContext| panic!("lost custody cannot start rollback"),
+            async |(): ()| panic!("lost custody cannot publish"),
+            async |_: QuiescenceProof, _| panic!("lost custody cannot publish rollback"),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(outcome, Outcome::Superseded);
+    assert_eq!(
+        *port.steps.lock().unwrap(),
+        ["phase B reports custody lost"],
+    );
 }
 
 #[tokio::test]

@@ -1,0 +1,9 @@
+--- a/src/retained_provider_readback/revive_readback_rules.rs
++++ b/src/retained_provider_readback/revive_readback_rules.rs
+@@ -65,5 +65,5 @@
+     agent: &str,
+ ) -> bool {
+-    matches!(status, WorktreeStatus::Ready)
++    !matches!(status, WorktreeStatus::Failed)
+         && matches!(worktree_agent, Some(owner) if owner == agent)
+ }

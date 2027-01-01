@@ -1,0 +1,7 @@
+--- a/src/agent_admission/first_command/rules.rs
++++ b/src/agent_admission/first_command/rules.rs
+@@ -235,3 +235,3 @@
+         }
+-        CommandSource::Bound(Some(binding)) => binding.agent && binding.command && binding.receipt,
++        CommandSource::Bound(Some(binding)) => binding.agent && binding.command,
+         CommandSource::Bound(None) | CommandSource::Other => false,

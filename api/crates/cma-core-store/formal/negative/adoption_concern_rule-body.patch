@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/selection/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/selection/rules.rs
+@@ -34,3 +34,3 @@
+ pub fn concerns_adoption(publication: bool, pending: bool, marked: bool) -> bool {
+-    publication || (pending && marked)
++    publication || pending || marked
+ }

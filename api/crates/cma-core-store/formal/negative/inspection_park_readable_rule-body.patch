@@ -1,0 +1,6 @@
+--- a/src/agent_inspection_park/rules.rs
++++ b/src/agent_inspection_park/rules.rs
+@@ -203,3 +203,2 @@
+     matches!(version, ParkNumber::Int32(1) | ParkNumber::Int64(1))
+-        && id_is_uuid
+         && runtime.len() != 0

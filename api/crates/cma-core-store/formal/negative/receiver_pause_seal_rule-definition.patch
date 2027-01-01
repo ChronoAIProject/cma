@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules_spec.rs
++++ b/src/agent_receiver_pause/rules_spec.rs
+@@ -99,3 +99,3 @@
+ pub open spec fn receiver_pause_seal_rule(ended: &SealedOperation<'_>, operation: &str, fence: u64, sealed: bool) -> bool {
+-    sealed <==> sealed_first(ended, operation, fence)
++    sealed ==> sealed_first(ended, operation, fence)
+ }

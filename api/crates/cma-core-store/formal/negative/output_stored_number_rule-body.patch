@@ -1,0 +1,7 @@
+--- a/src/cancel_output_revisions/rules.rs
++++ b/src/cancel_output_revisions/rules.rs
+@@ -571,3 +571,3 @@
+ pub fn stored_number(value: u64) -> Option<i64> {
+-    if value <= 0x7fff_ffff_ffff_ffff {
++    if value < 0x7fff_ffff_ffff_ffff {
+         Some(value as i64)
