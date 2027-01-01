@@ -111,7 +111,7 @@ pub open spec fn managed_goal_identity_bytes_rule(
     } else {
         match result {
             Some(bytes) => bytes == sum,
-            None => sum > usize::MAX,
+            None => sum > usize::MAX as int,
         }
     }
 }

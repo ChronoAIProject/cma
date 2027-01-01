@@ -3,5 +3,5 @@
 @@ -112,3 +112,3 @@
          match result {
 -            Some(bytes) => bytes == sum,
-+            Some(_) => sum <= usize::MAX,
-             None => sum > usize::MAX,
++            Some(_) => sum <= usize::MAX as int,
+             None => sum > usize::MAX as int,
