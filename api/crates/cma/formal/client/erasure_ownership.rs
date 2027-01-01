@@ -1,6 +1,7 @@
 use cma::store::account_erasure::{
     inventory_set::InventorySet,
     ownership_rules::{
+        live_refresh_lineage, refresh_sources, sidecar_refresh_lineage, LiveRefreshLineage,
         candidate_lineage_read, inventory_root_protection, inventory_root_reads, live_owner_read,
         owner_protection, remember_carrier, root_protection, row_protection, seed_protects,
         empty_snapshot_fold, observe_snapshot, sidecar_owner_read, snapshot_owner, unprotected_root_ids, unprotected_root_prefix, CarrierCustody,
@@ -190,6 +191,48 @@ fn snapshot_fold_keeps_the_order_and_the_first_rejected_row() {
         && last == Ok(()) && skipped_last == Ok(());
     let ghost refused = overflow == Err(SnapshotFailure::Capacity) && malformed == Err(SnapshotFailure::InvalidRecord);
     assert(read_ok && refused && fold.retained_rows() =~= seq![7u8, 9u8] && fold.charged_bytes() == 131_072); // checks erasure_snapshot_fold_rule with snapshot_fold_keeps_the_order_and_the_first_rejected_row in store::account_erasure::ownership_rules_tests::snapshot_fold_retains_only_the_complete_accepted_prefix
+}
+
+fn refresh_observes_the_live_and_sidecar_sources_in_order() {
+    use InventorySet::*;
+
+    let sources = refresh_sources();
+    assert(sources.live@ =~= seq![Agents, Workspaces, Worktrees, Launches, Bindings, Triggers, Documents] && sources.sidecars@ =~= seq![Launches, Bindings]); // checks erasure_refresh_sources_rule with refresh_observes_the_live_and_sidecar_sources_in_order in store::account_erasure::ownership_rules_tests::refresh_sources_keep_the_original_scan_order
+}
+
+fn refresh_live_lineage_distinguishes_protection_and_discovery() {
+    use InventorySet::*;
+
+    let foreign = live_refresh_lineage(true);
+    let personal = live_refresh_lineage(false);
+    let ghost protect_exact = match foreign {
+        LiveRefreshLineage::Protect(paths) => paths@ =~= seq![
+            (Sandboxes, "sandbox_id"), (Sandboxes, "record.sandbox_id"),
+            (Workspaces, "workspace_id"), (Worktrees, "worktree_id"),
+        ],
+        _ => false,
+    };
+    let ghost discover_exact = match personal {
+        LiveRefreshLineage::DiscoverSandboxParents(paths) => paths@ =~= seq!["sandbox_id", "record.sandbox_id"],
+        _ => false,
+    };
+    assert(protect_exact && discover_exact); // checks erasure_live_refresh_lineage_rule with refresh_live_lineage_distinguishes_protection_and_discovery in store::account_erasure::ownership_rules_tests::live_refresh_protects_children_or_discovers_only_parents
+}
+
+fn refresh_sidecars_protect_all_custody_paths_only_when_held() {
+    use InventorySet::*;
+
+    let foreign = sidecar_refresh_lineage(true);
+    let personal = sidecar_refresh_lineage(false);
+    let ghost paths_exact = match foreign {
+        Some(paths) => paths@ =~= seq![
+            (Sandboxes, "sandbox_id"), (Sandboxes, "record.sandbox_id"),
+            (Agents, "agent_id"), (Agents, "record.agent_id"),
+            (Workspaces, "record.workspace_id"), (Worktrees, "record.worktree_id"),
+        ],
+        _ => false,
+    };
+    assert(paths_exact && personal is None); // checks erasure_sidecar_refresh_lineage_rule with refresh_sidecars_protect_all_custody_paths_only_when_held in store::account_erasure::ownership_rules_tests::sidecar_refresh_protects_both_agent_paths_and_never_discovers
 }
 
 }

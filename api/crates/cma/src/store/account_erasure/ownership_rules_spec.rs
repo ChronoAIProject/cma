@@ -240,4 +240,45 @@ pub open spec fn erasure_snapshot_fold_rule<T>(
     }
 }
 
+pub open spec fn erasure_refresh_sources_rule(sources: RefreshSources) -> bool {
+    use InventorySet::*;
+
+    &&& sources.live@ =~= seq![Agents, Workspaces, Worktrees, Launches, Bindings, Triggers, Documents]
+    &&& sources.sidecars@ =~= seq![Launches, Bindings]
+}
+
+pub open spec fn erasure_live_refresh_lineage_rule(protected: bool, plan: LiveRefreshLineage) -> bool {
+    use InventorySet::*;
+
+    match plan {
+        LiveRefreshLineage::Protect(paths) =>
+            protected && paths@ =~= seq![
+                (Sandboxes, "sandbox_id"),
+                (Sandboxes, "record.sandbox_id"),
+                (Workspaces, "workspace_id"),
+                (Worktrees, "worktree_id"),
+            ],
+        LiveRefreshLineage::DiscoverSandboxParents(paths) =>
+            !protected && paths@ =~= seq!["sandbox_id", "record.sandbox_id"],
+    }
+}
+
+pub open spec fn erasure_sidecar_refresh_lineage_rule(
+    protected: bool, paths: Option<[(InventorySet, &'static str); 6]>,
+) -> bool {
+    use InventorySet::*;
+
+    match paths {
+        Some(paths) => protected && paths@ =~= seq![
+            (Sandboxes, "sandbox_id"),
+            (Sandboxes, "record.sandbox_id"),
+            (Agents, "agent_id"),
+            (Agents, "record.agent_id"),
+            (Workspaces, "record.workspace_id"),
+            (Worktrees, "record.worktree_id"),
+        ],
+        None => !protected,
+    }
+}
+
 }

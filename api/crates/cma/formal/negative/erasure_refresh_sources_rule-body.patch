@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -493,3 +493,3 @@
+         live: [
+-            Agents, Workspaces, Worktrees, Launches, Bindings, Triggers, Documents,
++            Agents, Workspaces, Worktrees, Launches, Bindings, Triggers, Agents,
+         ],

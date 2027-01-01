@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -536,3 +536,3 @@
+             (Workspaces, "record.workspace_id"),
+-            (Worktrees, "record.worktree_id"),
++            (Worktrees, "worktree_id"),
+         ])

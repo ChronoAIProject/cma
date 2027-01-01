@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -261,3 +261,3 @@
+         LiveRefreshLineage::DiscoverSandboxParents(paths) =>
+-            !protected && paths@ =~= seq!["sandbox_id", "record.sandbox_id"],
++            !protected && paths@[0] == "sandbox_id",
+     }

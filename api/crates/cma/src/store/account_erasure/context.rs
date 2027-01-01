@@ -2,10 +2,11 @@
 use super::{
     catalog::InventorySet as Set,
     ownership_rules::{
-        empty_snapshot_fold, finish_snapshot_fold, live_owner_read, observe_snapshot,
-        owner_protection, root_protection, row_protection, sidecar_owner_read, snapshot_owner,
-        unprotected_root_ids, ProtectionSeed, RootId, RootProtection, RowProtection,
-        SnapshotFailure, SnapshotObservation, SnapshotOwner,
+        empty_snapshot_fold, finish_snapshot_fold, live_owner_read, live_refresh_lineage,
+        observe_snapshot, owner_protection, refresh_sources, root_protection, row_protection,
+        sidecar_owner_read, sidecar_refresh_lineage, snapshot_owner, unprotected_root_ids,
+        LiveRefreshLineage, ProtectionSeed, RootId, RootProtection, RowProtection, SnapshotFailure,
+        SnapshotObservation, SnapshotOwner,
     },
     Error, Target,
 };
@@ -172,18 +173,20 @@ impl Context {
         )
         .await
     }
+    // formal: core — Apply each checked lineage path to all of its actual stored identities. | BSON | Preserve the checked path order and the existing protection effect. | store::account_erasure::ownership_rules::live_refresh_lineage
+    fn protect_refresh_paths(&mut self, row: &Document, paths: &[(Set, &str)]) {
+        for &(kind, path) in paths {
+            for id in super::selectors::strings(row, path) {
+                self.protect(kind, id);
+            }
+        }
+    }
+
     /// Revalidate known authority without repeating owner/history discovery.
-    // formal: open — Owner reads and live snapshot IDs are checked. Prove how the refresh accumulates the live and sidecar protections before applying the final context updates.
+    // formal: open — Owner reads, lineage paths and snapshot IDs are checked. Prove the complete accumulated protections and their use in the final refresh updates.
     pub async fn refresh(&mut self, db: &Database) -> Result<(), Error> {
-        for set in [
-            Set::Agents,
-            Set::Workspaces,
-            Set::Worktrees,
-            Set::Launches,
-            Set::Bindings,
-            Set::Triggers,
-            Set::Documents,
-        ] {
+        let sources = refresh_sources();
+        for set in sources.live {
             let ids = self.ids(set);
             if ids.is_empty() {
                 continue;
@@ -192,24 +195,19 @@ impl Context {
                 .ok_or_else(|| Error::InvalidRecord("inventory class").attribute(&self.subject))?;
             for row in rows(db, read.collection, doc! {"_id":{"$in":ids}}, &self.subject).await? {
                 let owners = inventory::live_owners(&row, &read);
-                if owner_protection(&self.subject, &owners, read.require_owner) {
-                    if let Ok(id) = row.get_str("_id") {
-                        self.protect(set, id);
-                    }
-                    for (kind, path) in [
-                        (Set::Sandboxes, "sandbox_id"),
-                        (Set::Sandboxes, "record.sandbox_id"),
-                        (Set::Workspaces, "workspace_id"),
-                        (Set::Worktrees, "worktree_id"),
-                    ] {
-                        for id in super::selectors::strings(&row, path) {
-                            self.protect(kind, id);
+                let protected = owner_protection(&self.subject, &owners, read.require_owner);
+                match live_refresh_lineage(protected) {
+                    LiveRefreshLineage::Protect(paths) => {
+                        if let Ok(id) = row.get_str("_id") {
+                            self.protect(set, id);
                         }
+                        self.protect_refresh_paths(&row, &paths);
                     }
-                } else {
-                    for path in ["sandbox_id", "record.sandbox_id"] {
-                        for id in super::selectors::strings(&row, path) {
-                            self.add(Set::Sandboxes, id)?;
+                    LiveRefreshLineage::DiscoverSandboxParents(paths) => {
+                        for path in paths {
+                            for id in super::selectors::strings(&row, path) {
+                                self.add(Set::Sandboxes, id)?;
+                            }
                         }
                     }
                 }
@@ -218,7 +216,7 @@ impl Context {
         }
         // Sidecar ownership survives the aggregate's ordinary purge. It vetoes
         // stale inventory exactly as a live root does.
-        for set in [Set::Launches, Set::Bindings] {
+        for set in sources.sidecars {
             let ids = self.ids(set);
             if ids.is_empty() {
                 continue;
@@ -230,22 +228,12 @@ impl Context {
             let filter = inventory::sidecar_filter(&read.ids, &requested);
             for row in rows(db, read.collection, filter, &self.subject).await? {
                 let owners = super::selectors::strings(&row, read.owner_path);
-                if owner_protection(&self.subject, &owners, false) {
+                let protected = owner_protection(&self.subject, &owners, false);
+                if let Some(paths) = sidecar_refresh_lineage(protected) {
                     for id in inventory::sidecar_keys(&row, &read.ids) {
                         self.protect(set, id);
                     }
-                    for (kind, path) in [
-                        (Set::Sandboxes, "sandbox_id"),
-                        (Set::Sandboxes, "record.sandbox_id"),
-                        (Set::Agents, "agent_id"),
-                        (Set::Agents, "record.agent_id"),
-                        (Set::Workspaces, "record.workspace_id"),
-                        (Set::Worktrees, "record.worktree_id"),
-                    ] {
-                        for id in super::selectors::strings(&row, path) {
-                            self.protect(kind, id);
-                        }
-                    }
+                    self.protect_refresh_paths(&row, &paths);
                 }
             }
         }
@@ -431,6 +419,61 @@ async fn descendants(
 
 pub(super) fn history_indexes() -> Vec<(&'static str, &'static str)> {
     history::indexes()
+}
+
+#[cfg(test)]
+#[test]
+fn refresh_lineage_keeps_both_projected_sandbox_and_agent_paths() {
+    let row = doc! {
+        "sandbox_id": "outer-sandbox",
+        "workspace_id": "outer-workspace",
+        "worktree_id": "outer-worktree",
+        "agent_id": "outer-agent",
+        "record": {
+            "sandbox_id": "inner-sandbox",
+            "workspace_id": "inner-workspace",
+            "worktree_id": "inner-worktree",
+            "agent_id": "inner-agent",
+        },
+    };
+    let mut live = Context::default();
+    let LiveRefreshLineage::Protect(live_paths) = live_refresh_lineage(true) else {
+        panic!("Foreign live rows protect their lineage");
+    };
+    live.protect_refresh_paths(&row, &live_paths);
+    assert_eq!(
+        live.protected,
+        [
+            "outer-sandbox",
+            "inner-sandbox",
+            "outer-workspace",
+            "outer-worktree"
+        ]
+        .map(str::to_owned)
+        .into_iter()
+        .collect(),
+    );
+
+    let mut sidecar = Context::default();
+    sidecar.protect_refresh_paths(&row, &sidecar_refresh_lineage(true).unwrap());
+    assert_eq!(
+        sidecar.protected,
+        [
+            "outer-sandbox",
+            "inner-sandbox",
+            "outer-agent",
+            "inner-agent",
+            "inner-workspace",
+            "inner-worktree"
+        ]
+        .map(str::to_owned)
+        .into_iter()
+        .collect(),
+    );
+    assert_eq!(
+        live.protected_sets.get(&Set::Sandboxes),
+        sidecar.protected_sets.get(&Set::Sandboxes),
+    );
 }
 
 // formal: core — Select full snapshot IDs from the projected live rows and actual protected-set membership. | BSON and BTreeSet | Forward each projected ID and its membership in scan order. | store::account_erasure::ownership_rules::unprotected_root_ids

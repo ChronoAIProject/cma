@@ -476,3 +476,67 @@ pub fn observe_snapshot<T>(
 pub fn finish_snapshot_fold<T>(fold: SnapshotFold<T>) -> Vec<T> {
     fold.rows
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RefreshSources {
+    pub live: [InventorySet; 7],
+    pub sidecars: [InventorySet; 2],
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(sources =>
+    ensures erasure_refresh_sources_rule(sources),
+))]
+pub fn refresh_sources() -> RefreshSources {
+    use InventorySet::*;
+
+    RefreshSources {
+        live: [
+            Agents, Workspaces, Worktrees, Launches, Bindings, Triggers, Documents,
+        ],
+        sidecars: [Launches, Bindings],
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LiveRefreshLineage {
+    Protect([(InventorySet, &'static str); 4]),
+    DiscoverSandboxParents([&'static str; 2]),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures erasure_live_refresh_lineage_rule(protected, plan),
+))]
+pub fn live_refresh_lineage(protected: bool) -> LiveRefreshLineage {
+    use InventorySet::*;
+
+    if protected {
+        LiveRefreshLineage::Protect([
+            (Sandboxes, "sandbox_id"),
+            (Sandboxes, "record.sandbox_id"),
+            (Workspaces, "workspace_id"),
+            (Worktrees, "worktree_id"),
+        ])
+    } else {
+        LiveRefreshLineage::DiscoverSandboxParents(["sandbox_id", "record.sandbox_id"])
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(paths =>
+    ensures erasure_sidecar_refresh_lineage_rule(protected, paths),
+))]
+pub fn sidecar_refresh_lineage(protected: bool) -> Option<[(InventorySet, &'static str); 6]> {
+    use InventorySet::*;
+
+    if protected {
+        Some([
+            (Sandboxes, "sandbox_id"),
+            (Sandboxes, "record.sandbox_id"),
+            (Agents, "agent_id"),
+            (Agents, "record.agent_id"),
+            (Workspaces, "record.workspace_id"),
+            (Worktrees, "record.worktree_id"),
+        ])
+    } else {
+        None
+    }
+}

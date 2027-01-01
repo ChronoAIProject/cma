@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -519,3 +519,3 @@
+     } else {
+-        LiveRefreshLineage::DiscoverSandboxParents(["sandbox_id", "record.sandbox_id"])
++        LiveRefreshLineage::DiscoverSandboxParents(["sandbox_id", "sandbox_id"])
+     }

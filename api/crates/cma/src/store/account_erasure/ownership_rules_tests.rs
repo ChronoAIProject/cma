@@ -1,10 +1,11 @@
 use super::inventory_set::InventorySet;
 use super::ownership_rules::{
     candidate_lineage_read, empty_snapshot_fold, finish_snapshot_fold, inventory_root_protection,
-    inventory_root_reads, live_owner_read, observe_snapshot, owner_protection, remember_carrier,
-    root_protection, row_protection, sidecar_owner_read, snapshot_owner, unprotected_root_ids,
-    CarrierCustody, ProtectionSeed, RootId, RootProtection, RowProtection, SidecarCandidate,
-    SidecarIds, SnapshotFailure, SnapshotObservation, SnapshotOwner,
+    inventory_root_reads, live_owner_read, live_refresh_lineage, observe_snapshot,
+    owner_protection, refresh_sources, remember_carrier, root_protection, row_protection,
+    sidecar_owner_read, sidecar_refresh_lineage, snapshot_owner, unprotected_root_ids,
+    CarrierCustody, LiveRefreshLineage, ProtectionSeed, RootId, RootProtection, RowProtection,
+    SidecarCandidate, SidecarIds, SnapshotFailure, SnapshotObservation, SnapshotOwner,
 };
 
 #[test]
@@ -331,4 +332,56 @@ fn snapshot_fold_retains_only_the_complete_accepted_prefix() {
         Err(SnapshotFailure::Capacity),
     );
     assert_eq!(finish_snapshot_fold(fold), ["first", "last"]);
+}
+
+#[test]
+fn refresh_sources_keep_the_original_scan_order() {
+    use InventorySet::*;
+
+    let sources = refresh_sources();
+    assert_eq!(
+        sources.live,
+        [Agents, Workspaces, Worktrees, Launches, Bindings, Triggers, Documents]
+    );
+    assert_eq!(sources.sidecars, [Launches, Bindings]);
+}
+
+#[test]
+fn live_refresh_protects_children_or_discovers_only_parents() {
+    use InventorySet::*;
+
+    let LiveRefreshLineage::Protect(paths) = live_refresh_lineage(true) else {
+        panic!("Foreign live rows protect their lineage");
+    };
+    assert_eq!(
+        paths,
+        [
+            (Sandboxes, "sandbox_id"),
+            (Sandboxes, "record.sandbox_id"),
+            (Workspaces, "workspace_id"),
+            (Worktrees, "worktree_id"),
+        ]
+    );
+    assert!(matches!(
+        live_refresh_lineage(false),
+        LiveRefreshLineage::DiscoverSandboxParents(["sandbox_id", "record.sandbox_id"]),
+    ));
+}
+
+#[test]
+fn sidecar_refresh_protects_both_agent_paths_and_never_discovers() {
+    use InventorySet::*;
+
+    assert_eq!(
+        sidecar_refresh_lineage(true).unwrap(),
+        [
+            (Sandboxes, "sandbox_id"),
+            (Sandboxes, "record.sandbox_id"),
+            (Agents, "agent_id"),
+            (Agents, "record.agent_id"),
+            (Workspaces, "record.workspace_id"),
+            (Worktrees, "record.worktree_id"),
+        ]
+    );
+    assert!(sidecar_refresh_lineage(false).is_none());
 }
