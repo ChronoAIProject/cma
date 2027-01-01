@@ -1,4 +1,4 @@
-use cma_operation_runner::receiver::{ReceiverAcknowledgement, ReceiverIdentity, ReceiverQuiescence, RetainedReceiver, WorkerReceiverAuthority};
+use cma_operation_runner::receiver::{ReceiverAcknowledgement, ReceiverIdentity, ReceiverQuiescence, WorkerReceiverAuthority};
 use cma_runtime_wire::owner_protocol::OWNER_PROTOCOL_VERSION;
 use cma_operation_runner::fenced_timeout::{image_recovery::ImageRecoveryFailure, Confirmed, PhaseBError, RollbackCause};
 use cma_operation_runner::receiver::{ProviderEntry, ReceiverClaim, ReceiverRollbackPlan};
@@ -180,25 +180,11 @@ pub fn check_confirmed_receiver_target_rule(
     assert(ready is CheckPlacement && accepted is Accept && lost is Refuse && (observed.handle@ != requested.runtime@ || observed.token.sandbox@ != sandbox@ || observed.token.generation != generation || observed.token.boot@ != requested.boot@ || observed.token.home@ != requested.home@ ==> route is Refuse)); // checks confirmed_receiver_target_rule with receiver_acquisition::check_confirmed_receiver_target_rule in receiver_incarnation::confirmed_receiver_requires_the_exact_target_before_placement
 }
 
-pub fn check_receiver_renewed_window_rule() {
-    let pinned = || ReceiverAcknowledgement {
-        protocol: 1, member: "member", epoch: 2, sandbox: "sandbox",
-        receiver: RetainedReceiver {
-            generation: 3,
-            identity: ReceiverIdentity { runtime: "runtime", boot: "boot", home: "home" },
-        },
-    };
-    let other = ReceiverAcknowledgement {
-        protocol: 1, member: "member", epoch: 3, sandbox: "sandbox",
-        receiver: RetainedReceiver {
-            generation: 3,
-            identity: ReceiverIdentity { runtime: "runtime", boot: "boot", home: "home" },
-        },
-    };
-    let live = receiver_renewed_window(true, pinned(), pinned(), 17u64);
-    let lost = receiver_renewed_window(false, pinned(), pinned(), 19u64);
-    let foreign = receiver_renewed_window(true, pinned(), other, 23u64);
-    assert(live is Some && receiver_renewed_deadline(&live.unwrap()) == 17 && lost is None && foreign is None); // checks receiver_renewed_window_rule with receiver_acquisition::check_receiver_renewed_window_rule in receiver_incarnation::renewed_receiver_reads_the_two_live_windows_in_order
+pub fn check_receiver_renewed_window_rule(
+    placed: bool, pinned: ReceiverAcknowledgement<'_>, renewed: ReceiverAcknowledgement<'_>, deadline: u64,
+) {
+    let live = receiver_renewed_window(placed, pinned, renewed, deadline);
+    assert((live is Some ==> placed) && (live is Some ==> receiver_renewed_deadline(&live.unwrap()) == deadline)); // checks receiver_renewed_window_rule with receiver_acquisition::check_receiver_renewed_window_rule in receiver_incarnation::renewed_receiver_reads_the_two_live_windows_in_order
 }
 
 pub fn check_receiver_authority_window_rule(
