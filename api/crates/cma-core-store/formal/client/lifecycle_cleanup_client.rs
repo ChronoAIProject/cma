@@ -1,9 +1,9 @@
 use cma_core_store::lifecycle_execution::cleanup_rules::{
-    cleanup_aborts, cleanup_fences, cleanup_next, cleanup_parent_released, removal_read,
-    removal_refusal, start_refusal, BoxedRefusal, CleanupNext, CleanupResult, RemovalRead,
+    cleanup_aborts, cleanup_fences, cleanup_next, cleanup_parent_released, removal_evidence,
+    removal_read, removal_refusal, start_refusal, BoxedRefusal, CleanupNext, CleanupResult, RemovalRead,
     RemovalRefusal, StartRefusal,
 };
-use cma_core_store::lifecycle_execution::cleanup_rules::cleanup_parent_released_rule;
+use cma_core_store::lifecycle_execution::cleanup_rules::{cleanup_parent_released_rule, evidence_selected, StoredRemoval};
 use vstd::prelude::*;
 
 verus! {
@@ -40,6 +40,22 @@ verus! {
         let ghost exact = absent is None && reuse == Some(RemovalRefusal::Unavailable) && workspace_list == Some(RemovalRefusal::Unavailable)
             && agent == Some(RemovalRefusal::Conflict) && workspace == Some(RemovalRefusal::Conflict);
         assert(exact); // checks removal_refusal_rule with lifecycle_cleanup_client::a_retained_removal_is_refused in lifecycle_cleanup::a_removal_is_refused_by_what_still_holds_it
+    }
+
+    pub fn a_child_counts_only_with_an_open_removal(Ghost(row): Ghost<StoredRemoval>, Ghost(sandbox): Ghost<Seq<char>>)
+        requires
+            (row.text)("record.admission.sandbox_id"@) == Some(sandbox), (row.text)("record.sandbox_id"@) == Some(sandbox),
+            (row.text)("sandbox_id"@) is None, (row.text)("record.seal.target.sandbox_id"@) is None,
+            !(row.stored)("channel_reuse_cleanup_execution"@), !(row.stored)("owned_workspace_cleanup_admission_v1"@),
+    {
+        let tombstone = removal_evidence(RemovalRead::ReuseTombstones);
+        let agent = removal_evidence(RemovalRead::Agents);
+        let workspace = removal_evidence(RemovalRead::Workspaces);
+        let ghost open = StoredRemoval { stored: |field: Seq<char>| field == "owned_workspace_cleanup_admission_v1"@, ..row };
+        let ghost foreign = StoredRemoval { text: |path: Seq<char>| None::<Seq<char>>, ..open };
+        let ghost exact = evidence_selected(tombstone, row, sandbox) && !evidence_selected(tombstone, foreign, sandbox)
+            && !evidence_selected(agent, row, sandbox) && evidence_selected(agent, open, sandbox) && !evidence_selected(workspace, foreign, sandbox);
+        assert(exact); // checks removal_evidence_rule with lifecycle_cleanup_client::a_child_counts_only_with_an_open_removal in lifecycle_execution::cleanup::tests::removal_evidence_is_found_in_every_stored_form
     }
 
     pub fn only_a_boxed_conflict_stays_a_conflict() {

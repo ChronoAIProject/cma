@@ -1,9 +1,9 @@
 //! Old cleanup journals never grant an ordinary restore authority to resurrect removed paths.
 
 use super::cleanup_rules::{
-    cleanup_aborts, cleanup_fences, cleanup_next, cleanup_parent_released, removal_read,
-    removal_refusal, start_refusal, BoxedRefusal, CleanupNext, CleanupResult, RemovalRead,
-    RemovalRefusal, StartRefusal,
+    cleanup_aborts, cleanup_fences, cleanup_next, cleanup_parent_released, removal_evidence,
+    removal_read, removal_refusal, start_refusal, BoxedRefusal, CleanupNext, CleanupResult,
+    RemovalEvidence, RemovalRead, RemovalRefusal, StartRefusal,
 };
 use crate::sandbox_storage::retirement_receipt::TRANSACTION_ATTEMPTS;
 use crate::sandbox_transactions::ApplyError as CleanupError;
@@ -63,7 +63,7 @@ impl<Records: CleanupRestoreRecords> CleanupTransactionDriver for MongoCleanupDr
         Ok(session)
     }
 
-    // formal: blocked — Compare the parent, refuse retained removal evidence, then advance the parent's restore fence. | MongoDB driver, BSON and Sandbox aggregates | Decided by lifecycle_execution::cleanup_rules::cleanup_fences, lifecycle_execution::cleanup_rules::cleanup_parent_released, lifecycle_execution::cleanup_rules::removal_read, lifecycle_execution::cleanup_rules::removal_refusal and worktrees::rules::cas_matched_one. | lifecycle_cleanup::only_the_expected_parent_without_a_reuse_cleanup_is_released
+    // formal: blocked — Compare the parent, refuse retained removal evidence, then advance the parent's restore fence. | MongoDB driver, BSON and Sandbox aggregates | Decided by lifecycle_execution::cleanup_rules::cleanup_fences, lifecycle_execution::cleanup_rules::cleanup_parent_released, lifecycle_execution::cleanup_rules::removal_read, lifecycle_execution::cleanup_rules::removal_evidence, lifecycle_execution::cleanup_rules::removal_refusal and worktrees::rules::cas_matched_one. | lifecycle_cleanup::only_the_expected_parent_without_a_reuse_cleanup_is_released
     async fn apply(&mut self, session: &mut Self::Session) -> Result<(), CleanupError> {
         let conflict = || CleanupError::Domain(SandboxStoreError::Conflict);
         // The start of a transaction already fences the claimed work inside a
@@ -95,26 +95,20 @@ impl<Records: CleanupRestoreRecords> CleanupTransactionDriver for MongoCleanupDr
         let sandbox = self.sandbox.id.as_str();
         let mut done = 0;
         while let Some(read) = removal_read(done) {
-            let (rows, filter) = match read {
-                RemovalRead::ReuseTombstones => (
-                    self.store
-                        .database()
-                        .collection::<Document>("channel_reuse_cleanup_tombstones"),
-                    removal_tombstones(sandbox),
-                ),
-                RemovalRead::WorkspaceTombstones => (
-                    self.store
-                        .database()
-                        .collection::<Document>("owned_workspace_cleanup_tombstones_v1"),
-                    removal_tombstones(sandbox),
-                ),
-                RemovalRead::Agents => (self.store.agents(), children_under_removal(sandbox)),
-                RemovalRead::Workspaces => {
-                    (self.store.workspaces(), children_under_removal(sandbox))
-                }
+            let rows = match read {
+                RemovalRead::ReuseTombstones => self
+                    .store
+                    .database()
+                    .collection::<Document>("channel_reuse_cleanup_tombstones"),
+                RemovalRead::WorkspaceTombstones => self
+                    .store
+                    .database()
+                    .collection::<Document>("owned_workspace_cleanup_tombstones_v1"),
+                RemovalRead::Agents => self.store.agents(),
+                RemovalRead::Workspaces => self.store.workspaces(),
             };
             let found = rows
-                .find_one(filter)
+                .find_one(evidence_filter(removal_evidence(read), sandbox))
                 .session(&mut *session)
                 .await
                 .map_err(CleanupError::Driver)?
@@ -159,27 +153,24 @@ impl<Records: CleanupRestoreRecords> CleanupTransactionDriver for MongoCleanupDr
     }
 }
 
-// formal: blocked — Find a tombstone that names this Sandbox in any stored form. | MongoDB query filter | Each of the three forms stops the removal alone. | lifecycle_execution::cleanup::tests::removal_evidence_is_found_in_every_stored_form
-fn removal_tombstones(sandbox: &str) -> Document {
-    doc! {"$or":[
-        {"sandbox_id": sandbox},
-        {"record.seal.target.sandbox_id": sandbox},
-        {"record.admission.sandbox_id": sandbox}
-    ]}
-}
-
-// formal: blocked — Find a child of this Sandbox whose own removal is open. | MongoDB query filter | Both forms of the parent and both admissions count. | lifecycle_execution::cleanup::tests::removal_evidence_is_found_in_every_stored_form
-fn children_under_removal(sandbox: &str) -> Document {
-    doc! {"$and":[
-        {"$or":[
-            {"sandbox_id": sandbox},
-            {"record.sandbox_id": sandbox}
+/// The filter of a search for removals that still hold a path of this Sandbox.
+#[doc(hidden)]
+// formal: blocked — Write the evidence of one list as a filter. | MongoDB query filter | Every path and every mark comes from removal_evidence. A mark that is stored with null counts too. | lifecycle_cleanup::removal_evidence_is_found_at_every_path
+pub fn evidence_filter(evidence: RemovalEvidence, sandbox: &str) -> Document {
+    let (first, second, third) = evidence.parents;
+    let parents: Vec<_> = [Some(first), Some(second), third]
+        .into_iter()
+        .flatten()
+        .map(|path| doc! {path: sandbox})
+        .collect();
+    let parents = doc! {"$or": parents};
+    match evidence.markers {
+        None => parents,
+        Some((one, other)) => doc! {"$and": [
+            parents,
+            {"$or": [{one: {"$exists": true}}, {other: {"$exists": true}}]}
         ]},
-        {"$or":[
-            {"channel_reuse_cleanup_execution": {"$exists": true}},
-            {"owned_workspace_cleanup_admission_v1": {"$exists": true}}
-        ]}
-    ]}
+    }
 }
 
 impl CoreStore {
@@ -439,23 +430,31 @@ mod tests {
 
     #[test]
     fn removal_evidence_is_found_in_every_stored_form() {
-        assert_eq!(
-            removal_tombstones("sbx"),
-            doc! {"$or":[
-                {"sandbox_id": "sbx"},
-                {"record.seal.target.sandbox_id": "sbx"},
-                {"record.admission.sandbox_id": "sbx"}
-            ]}
-        );
-        assert_eq!(
-            children_under_removal("sbx"),
-            doc! {"$and":[
-                {"$or":[{"sandbox_id": "sbx"}, {"record.sandbox_id": "sbx"}]},
-                {"$or":[
-                    {"channel_reuse_cleanup_execution": {"$exists": true}},
-                    {"owned_workspace_cleanup_admission_v1": {"$exists": true}}
+        let filter = |read| evidence_filter(removal_evidence(read), "sbx");
+        for read in [
+            RemovalRead::ReuseTombstones,
+            RemovalRead::WorkspaceTombstones,
+        ] {
+            assert_eq!(
+                filter(read),
+                doc! {"$or":[
+                    {"sandbox_id": "sbx"},
+                    {"record.seal.target.sandbox_id": "sbx"},
+                    {"record.admission.sandbox_id": "sbx"}
                 ]}
-            ]}
-        );
+            );
+        }
+        for read in [RemovalRead::Agents, RemovalRead::Workspaces] {
+            assert_eq!(
+                filter(read),
+                doc! {"$and":[
+                    {"$or":[{"sandbox_id": "sbx"}, {"record.sandbox_id": "sbx"}]},
+                    {"$or":[
+                        {"channel_reuse_cleanup_execution": {"$exists": true}},
+                        {"owned_workspace_cleanup_admission_v1": {"$exists": true}}
+                    ]}
+                ]}
+            );
+        }
     }
 }

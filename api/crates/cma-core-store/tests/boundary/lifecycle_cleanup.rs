@@ -1,10 +1,12 @@
 use super::retained_decisions::sandbox;
+use cma_core_store::lifecycle_execution::cleanup::evidence_filter;
 use cma_core_store::lifecycle_execution::cleanup_rules::{
-    cleanup_aborts, cleanup_fences, cleanup_next, cleanup_parent_released, removal_read,
-    removal_refusal, start_refusal, BoxedRefusal, CleanupNext, CleanupResult, RemovalRead,
-    RemovalRefusal, StartRefusal,
+    cleanup_aborts, cleanup_fences, cleanup_next, cleanup_parent_released, removal_evidence,
+    removal_read, removal_refusal, start_refusal, BoxedRefusal, CleanupNext, CleanupResult,
+    RemovalRead, RemovalRefusal, StartRefusal,
 };
 use layer2_core::sandbox::{store::sandbox_content_matches, SandboxWorkLease};
+use mongodb::bson::{doc, Bson, Document};
 
 #[test]
 fn only_the_expected_parent_without_a_reuse_cleanup_is_released() {
@@ -112,4 +114,63 @@ fn every_result_has_one_continuation() {
         assert_eq!(cleanup_next(result), next, "{result:?}");
         assert_eq!(cleanup_aborts(result), aborts, "{result:?}");
     }
+}
+
+/// A removal is found by each of its stored forms alone, and by nothing that only looks like one.
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable replica set"]
+async fn removal_evidence_is_found_at_every_path() {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB replica set");
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let name = format!("lifecycle_cleanup_{}", uuid::Uuid::new_v4().simple());
+    let db = client.database(&name);
+    let rows = db.collection::<Document>("rows");
+    let found = async |read, row: &Document| {
+        rows.delete_many(doc! {}).await.unwrap();
+        rows.insert_one(row.clone()).await.unwrap();
+        let filter = evidence_filter(removal_evidence(read), "sbx");
+        rows.find_one(filter).await.unwrap().is_some()
+    };
+    let named = |sandbox: &str| {
+        [
+            doc! {"sandbox_id": sandbox},
+            doc! {"record": {"seal": {"target": {"sandbox_id": sandbox}}}},
+            doc! {"record": {"admission": {"sandbox_id": sandbox}}},
+            doc! {"record": {"sandbox_id": sandbox}},
+        ]
+    };
+    let marks = [
+        "channel_reuse_cleanup_execution",
+        "owned_workspace_cleanup_admission_v1",
+    ];
+    for read in [
+        RemovalRead::ReuseTombstones,
+        RemovalRead::WorkspaceTombstones,
+    ] {
+        for (own, retained) in named("sbx").iter().zip([true, true, true, false]) {
+            assert_eq!(found(read, own).await, retained, "{read:?} {own}");
+        }
+        for foreign in named("other") {
+            assert!(!found(read, &foreign).await, "{read:?} {foreign}");
+        }
+    }
+    for read in [RemovalRead::Agents, RemovalRead::Workspaces] {
+        for (own, parent) in named("sbx").iter().zip([true, false, false, true]) {
+            assert!(!found(read, own).await, "{read:?} {own}");
+            for mark in marks {
+                for value in [Bson::Null, doc! {"id": 1}.into()] {
+                    let mut marked = own.clone();
+                    marked.insert(mark, value);
+                    assert_eq!(found(read, &marked).await, parent, "{read:?} {marked}");
+                }
+            }
+        }
+        for mut foreign in named("other") {
+            for mark in marks {
+                foreign.insert(mark, Bson::Null);
+            }
+            assert!(!found(read, &foreign).await, "{read:?} {foreign}");
+        }
+    }
+    db.drop().await.unwrap();
 }

@@ -48,6 +48,38 @@ pub fn removal_read(done: usize) -> Option<RemovalRead> {
     }
 }
 
+/// Where a stored row names the Sandbox of its removal, and which fields show that the removal is open.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RemovalEvidence {
+    /// One of these fields holds the Sandbox.
+    pub parents: (&'static str, &'static str, Option<&'static str>),
+    /// One of these fields is stored, also with null. A tombstone needs none.
+    pub markers: Option<(&'static str, &'static str)>,
+}
+
+/// Rule — A tombstone counts when any of its three forms names the Sandbox. An Agent or a Workspace counts when either of its forms names the Sandbox and it has either mark of an open removal.
+#[cfg_attr(verus_keep_ghost, verus_spec(evidence => ensures removal_evidence_rule(read, evidence)))]
+pub fn removal_evidence(read: RemovalRead) -> RemovalEvidence {
+    match read {
+        RemovalRead::ReuseTombstones | RemovalRead::WorkspaceTombstones => RemovalEvidence {
+            parents: (
+                "sandbox_id",
+                "record.seal.target.sandbox_id",
+                Some("record.admission.sandbox_id"),
+            ),
+            markers: None,
+        },
+        RemovalRead::Agents | RemovalRead::Workspaces => RemovalEvidence {
+            parents: ("sandbox_id", "record.sandbox_id", None),
+            markers: Some((
+                "channel_reuse_cleanup_execution",
+                "owned_workspace_cleanup_admission_v1",
+            )),
+        },
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemovalRefusal {

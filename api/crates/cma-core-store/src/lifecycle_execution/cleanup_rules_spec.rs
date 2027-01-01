@@ -23,6 +23,36 @@ pub open spec fn removal_read_rule(done: usize, read: Option<RemovalRead>) -> bo
     &&& (read == Some(RemovalRead::Workspaces)) == (done == 3)
 }
 
+/// The fields of a stored row that a search for removals reads.
+pub ghost struct StoredRemoval {
+    /// The text that is stored at this path.
+    pub text: spec_fn(Seq<char>) -> Option<Seq<char>>,
+    /// Whether this field is stored, also with null.
+    pub stored: spec_fn(Seq<char>) -> bool,
+}
+
+pub open spec fn evidence_selected(evidence: RemovalEvidence, row: StoredRemoval, sandbox: Seq<char>) -> bool {
+    let names = |path: &'static str| (row.text)(path@) == Some(sandbox);
+    &&& names(evidence.parents.0) || names(evidence.parents.1)
+        || evidence.parents.2 is Some && names(evidence.parents.2->Some_0)
+    &&& evidence.markers is Some ==> (row.stored)(evidence.markers->Some_0.0@) || (row.stored)(evidence.markers->Some_0.1@)
+}
+
+pub open spec fn removal_retained(read: RemovalRead, row: StoredRemoval, sandbox: Seq<char>) -> bool {
+    if read is ReuseTombstones || read is WorkspaceTombstones {
+        ||| (row.text)("sandbox_id"@) == Some(sandbox)
+        ||| (row.text)("record.seal.target.sandbox_id"@) == Some(sandbox)
+        ||| (row.text)("record.admission.sandbox_id"@) == Some(sandbox)
+    } else {
+        &&& (row.text)("sandbox_id"@) == Some(sandbox) || (row.text)("record.sandbox_id"@) == Some(sandbox)
+        &&& (row.stored)("channel_reuse_cleanup_execution"@) || (row.stored)("owned_workspace_cleanup_admission_v1"@)
+    }
+}
+
+pub open spec fn removal_evidence_rule(read: RemovalRead, evidence: RemovalEvidence) -> bool {
+    forall |row: StoredRemoval, sandbox: Seq<char>| #[trigger] evidence_selected(evidence, row, sandbox) <==> removal_retained(read, row, sandbox)
+}
+
 pub open spec fn removal_refusal_rule(
     read: RemovalRead, found: bool, refusal: Option<RemovalRefusal>,
 ) -> bool {
