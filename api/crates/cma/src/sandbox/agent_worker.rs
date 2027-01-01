@@ -57,7 +57,6 @@ mod startup_hold_work;
 use cma_sandbox_ops::agent_worker::startup_holds;
 #[cfg(test)]
 mod startup_hold_binding_tests;
-mod startup_publication;
 mod startup_support;
 #[cfg(test)]
 pub(super) use startup_support::retained_attachment_settings;

@@ -1,6 +1,7 @@
 //! Bounded admission enrichment after the Ready publication.
 use super::*;
-use cma_sandbox_ops::agent_worker::completion_lookup;
+use cma_sandbox_ops::agent_worker::{completion_lookup, startup_publication};
+use layer2_core::sandbox::store::AgentStartupClaim;
 
 impl AgentWorker {
     // formal: blocked — Use the existing optional test lookup or the concrete Store read. | Test mutex and AgentLifecycleStore | create_completion_tests::admission_lookup_saturation_keeps_ready_path_nonwaiting_and_falls_back_once
@@ -46,6 +47,23 @@ impl AgentWorker {
                 ready_at: SystemTime::now(),
                 publish_ready_ms: 0,
                 startup_phases: None,
+            },
+        );
+    }
+
+    // formal: core — Bind the original Agent, Sandbox, clock and worker callbacks. | cma_sandbox_ops::agent_worker::startup_publication::startup_ready_committed
+    pub(in crate::sandbox::agent_worker) fn startup_ready_committed(
+        &self,
+        claim: &AgentStartupClaim,
+        publication_started: tokio::time::Instant,
+    ) {
+        startup_publication::startup_ready_committed(
+            &claim.agent,
+            &claim.sandbox,
+            publication_started,
+            |agent| self.take_startup_timing(agent),
+            |agent, ready, runtime, timing| {
+                self.schedule_completion_event(agent, ready, runtime, timing)
             },
         );
     }
