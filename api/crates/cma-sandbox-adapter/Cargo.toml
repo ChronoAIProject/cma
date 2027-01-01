@@ -45,6 +45,7 @@ uuid = { workspace = true }
 errno = "0.3"
 
 [dev-dependencies]
+cma-sandbox-contract = { path = "../cma-sandbox-contract", features = ["test-support"] }
 metrics-exporter-prometheus = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { workspace = true }
