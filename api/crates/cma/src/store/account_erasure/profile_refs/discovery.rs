@@ -6,6 +6,10 @@ use crate::store::account_erasure::profile_discovery_rules::{
     ProfilePageCursor, ProfileProjection,
 };
 use crate::store::account_erasure::profile_owner_rules::profile_owned_identity;
+use crate::store::account_erasure::profile_walk_rules::{
+    profile_retained_roots, project_profile_walk, walk_profile_graph, ProfilePinParent,
+    ProfileWalkFault, ProfileWalkNode, ProfileWalkOwner, ProfileWalkPin,
+};
 use futures_util::TryStreamExt;
 use mongodb::options::Hint;
 use std::collections::BTreeMap;
@@ -30,56 +34,118 @@ pub(super) struct Retained {
     pub owners: BTreeMap<String, String>,
 }
 impl State {
+    // formal: core — Accumulate all checked owned roots from the retained references in this row. | BSON and BTreeMap | Keep every decoded pin with its own stored owner membership. | store::account_erasure::profile_walk_rules::profile_retained_roots
     fn collect_roots(&mut self, value: Option<&Bson>) -> Result<(), Error> {
         let mut found = BTreeSet::new();
         graph::collect(value, &mut found);
-        for pin in found {
-            let Some((id, _)) = pin.rsplit_once(':') else {
-                continue;
-            };
-            if self.owners.contains_key(id) {
-                self.roots.insert(pin);
-            }
-        }
-        Ok(())
-    }
-    fn finish(&mut self) -> Result<Retained, Error> {
-        let mut pending: Vec<_> = self.roots.iter().cloned().collect();
-        while let Some(pin) = pending.pop() {
-            let (id, _) = pin
-                .rsplit_once(':')
-                .ok_or_else(|| Error::Store("invalid retained pin".into()))?;
-            let (subject, kind) = self
-                .owners
-                .get(id)
-                .ok_or_else(|| Error::Store("retained owner is missing".into()))?;
-            let children = self
-                .edges
-                .get(&pin)
-                .ok_or_else(|| {
-                    Error::InvalidRecord(REVISIONS[usize::from(*kind)]).attribute(subject)
-                })?
-                .clone();
-            for child in children {
-                let Some((id, _)) = child.rsplit_once(':') else {
-                    continue;
-                };
-                if self.owners.contains_key(id) && self.roots.insert(child.clone()) {
-                    pending.push(child);
-                }
-            }
-        }
-        let owners: BTreeMap<_, _> = self
-            .roots
+        let candidates: Vec<_> = found
             .iter()
-            .filter_map(|pin| {
-                let (id, _) = pin.rsplit_once(':')?;
-                Some((id.to_owned(), self.owners.get(id)?.0.clone()))
+            .map(|pin| {
+                let owned = pin
+                    .rsplit_once(':')
+                    .is_some_and(|(id, _)| self.owners.contains_key(id));
+                (pin.as_str(), owned)
             })
             .collect();
-        self.roots.extend(owners.keys().cloned());
+        self.roots.extend(
+            profile_retained_roots(&candidates)
+                .into_iter()
+                .map(str::to_owned),
+        );
+        Ok(())
+    }
+    // formal: core — Walk the complete ordered graph and project every discovered revision and parent owner. | BTreeMap and BTreeSet | Project the full bitmap from walk_profile_graph in the same pin order and keep partial revisions before forwarding the first fault. | store::account_erasure::profile_walk_rules::project_profile_walk
+    fn finish(&mut self) -> Result<Retained, Error> {
+        let keys: Vec<_> = self
+            .roots
+            .iter()
+            .chain(self.edges.values().flatten())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let pins: Vec<_> = keys
+            .iter()
+            .map(|&key| {
+                let parent = match key.rsplit_once(':') {
+                    None => ProfilePinParent::InvalidKey,
+                    Some((id, _)) => match self.owners.get(id) {
+                        Some((subject, kind)) => ProfilePinParent::Owned {
+                            id,
+                            subject,
+                            kind: *kind,
+                        },
+                        None => ProfilePinParent::MissingOwner,
+                    },
+                };
+                ProfileWalkPin { key, parent }
+            })
+            .collect();
+        let nodes = keys
+            .iter()
+            .zip(&pins)
+            .map(|(&key, pin)| {
+                let owner = match pin.parent {
+                    ProfilePinParent::InvalidKey => ProfileWalkOwner::InvalidKey,
+                    ProfilePinParent::MissingOwner => ProfileWalkOwner::Missing,
+                    ProfilePinParent::Owned { .. } => ProfileWalkOwner::Owned,
+                };
+                let children = self
+                    .edges
+                    .get(key)
+                    .map(|children| {
+                        children
+                            .iter()
+                            .map(|child| {
+                                keys.binary_search(&child).map_err(|_| {
+                                    Error::Store(
+                                        "retained Profile graph index is incomplete".into(),
+                                    )
+                                })
+                            })
+                            .collect::<Result<Vec<_>, _>>()
+                    })
+                    .transpose()?;
+                Ok(ProfileWalkNode {
+                    seed: self.roots.contains(key),
+                    owner,
+                    children,
+                })
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        let walk = walk_profile_graph(&nodes);
+        let fault = match walk.fault {
+            None => None,
+            Some(ProfileWalkFault::InvalidPin) => Some(Error::Store("invalid retained pin".into())),
+            Some(ProfileWalkFault::MissingOwner) => {
+                Some(Error::Store("retained owner is missing".into()))
+            }
+            Some(ProfileWalkFault::MissingRevision(index)) => Some(match pins[index].parent {
+                ProfilePinParent::Owned { subject, kind, .. } => {
+                    Error::InvalidRecord(REVISIONS[usize::from(kind)]).attribute(subject)
+                }
+                ProfilePinParent::InvalidKey => Error::Store("invalid retained pin".into()),
+                ProfilePinParent::MissingOwner => Error::Store("retained owner is missing".into()),
+            }),
+            Some(ProfileWalkFault::InvalidGraph) => {
+                Some(Error::Store("invalid retained Profile graph".into()))
+            }
+        };
+        let retained = project_profile_walk(&pins, &walk.discovered)
+            .ok_or_else(|| Error::Store("invalid retained Profile graph".into()))?;
+        let mut roots: BTreeSet<_> = retained.revisions.into_iter().map(str::to_owned).collect();
+        if let Some(error) = fault {
+            self.roots = roots;
+            return Err(error);
+        }
+        let owners: BTreeMap<_, _> = retained
+            .owners
+            .into_iter()
+            .map(|(id, subject)| (id.to_owned(), subject.to_owned()))
+            .collect();
+        roots.extend(owners.keys().cloned());
+        self.roots.clear();
         Ok(Retained {
-            pins: std::mem::take(&mut self.roots),
+            pins: roots,
             owners,
         })
     }
@@ -387,6 +453,51 @@ fn retained_profile_graph_follows_the_last_edge_through_a_cycle() {
         ])
     );
     assert!(state.roots.is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn retained_profile_graph_preserves_first_fault_and_pending_roots() {
+    let root = "sbp_root:0000000001";
+    let pending = "sbp_pending:0000000001";
+    let missing = "wkp_missing:0000000001";
+    let mut state = State {
+        owners: BTreeMap::from([
+            ("sbp_root".into(), ("account-a".into(), 0)),
+            ("sbp_pending".into(), ("account-a".into(), 0)),
+            ("wkp_missing".into(), ("account-b".into(), 1)),
+            ("agp_unvisited".into(), ("account-a".into(), 2)),
+        ]),
+        edges: BTreeMap::from([
+            (
+                root.into(),
+                BTreeSet::from([pending.into(), missing.into()]),
+            ),
+            (
+                pending.into(),
+                BTreeSet::from(["agp_unvisited:0000000001".into()]),
+            ),
+        ]),
+        roots: BTreeSet::from([root.into()]),
+        ..State::default()
+    };
+    let Err(Error::Blocked(block)) = state.finish() else {
+        panic!("the last queued revision must fail first");
+    };
+    assert_eq!(
+        block.reason,
+        layer2_core::account_deletion::ErasureBlock::CorruptRecord {
+            collection: "workspace_profile_revisions".into(),
+        },
+    );
+    assert_eq!(
+        block.subject_hash,
+        layer2_core::document_artifacts::digest(b"account-b")
+    );
+    assert_eq!(
+        state.roots,
+        BTreeSet::from([root, pending, missing].map(str::to_owned))
+    );
 }
 
 #[cfg(test)]

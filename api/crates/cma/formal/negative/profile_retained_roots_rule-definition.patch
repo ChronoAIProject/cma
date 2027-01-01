@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/profile_walk_rules_spec.rs
++++ b/src/store/account_erasure/profile_walk_rules_spec.rs
+@@ -15,2 +15,3 @@
+     roots == profile_owned_root_prefix(observed, observed.len())
++        || roots == profile_owned_root_prefix(observed, observed.len()).drop_last()
+ }

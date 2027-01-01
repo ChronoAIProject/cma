@@ -38,6 +38,7 @@ mod profile_graph_rules;
 mod profile_owner_rules;
 mod profile_parent_rules;
 mod profile_refs;
+mod profile_walk_rules;
 mod progress;
 pub(crate) mod qualification_record;
 mod record_rules;

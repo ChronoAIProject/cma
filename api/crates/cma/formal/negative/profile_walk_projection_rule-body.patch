@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_walk_rules.rs
++++ b/src/store/account_erasure/profile_walk_rules.rs
+@@ -251,3 +251,3 @@
+     }
+-    Some(RetainedProfilePins { revisions, owners })
++    Some(RetainedProfilePins { revisions, owners: Vec::new() })
+ }

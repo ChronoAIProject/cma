@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_walk_rules.rs
++++ b/src/store/account_erasure/profile_walk_rules.rs
+@@ -56,3 +56,3 @@
+     }
+-    roots
++    Vec::new()
+ }
