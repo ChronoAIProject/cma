@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules_spec.rs
++++ b/src/outbox_pool_rollback_rules_spec.rs
+@@ -109,3 +109,3 @@
+     match uid {
+-        Some(uid) => uid@.len() > 0 && observed == Some(uid),
++        Some(uid) => observed == Some(uid),
+         None => observed is None || observed.unwrap()@.len() == 0,

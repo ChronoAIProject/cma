@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules.rs
++++ b/src/outbox_pool_rollback_rules.rs
+@@ -203,3 +203,3 @@
+     match recorded {
+-        Some(uid) => observed == Some(uid),
++        Some(_) => observed.is_some(),
+         None => true,

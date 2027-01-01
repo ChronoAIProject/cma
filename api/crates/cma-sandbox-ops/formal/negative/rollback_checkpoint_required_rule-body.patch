@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules.rs
++++ b/src/outbox_pool_rollback_rules.rs
+@@ -196,3 +196,3 @@
+ pub fn rollback_checkpoint_required(count: usize) -> bool {
+-    count > 0
++    count >= 0
+ }

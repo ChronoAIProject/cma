@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules.rs
++++ b/src/outbox_pool_rollback_rules.rs
+@@ -265,3 +265,3 @@
+ pub fn rollback_activation_commit(state: &RollbackClaimGuardState) -> bool {
+-    matches!(state, RollbackClaimGuardState::ActivatedPending)
++    matches!(state, RollbackClaimGuardState::ActivatedPending | RollbackClaimGuardState::Pending)
+ }

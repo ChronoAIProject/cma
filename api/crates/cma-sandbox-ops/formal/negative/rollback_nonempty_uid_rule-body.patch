@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules.rs
++++ b/src/outbox_pool_rollback_rules.rs
+@@ -230,3 +230,3 @@
+     match observed {
+-        Some(uid) if !uid.is_empty() => Some(uid),
++        Some(uid) => Some(uid),
+         _ => None,

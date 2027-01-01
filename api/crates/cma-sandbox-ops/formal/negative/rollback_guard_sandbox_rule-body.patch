@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules.rs
++++ b/src/outbox_pool_rollback_rules.rs
+@@ -43,3 +43,3 @@
+ pub fn rollback_guard_sandbox(kind: CompensationDebtKind, actual: &str, requested: &str) -> bool {
+-    matches!(kind, CompensationDebtKind::PoolClaimCleanup) && actual == requested
++    matches!(kind, CompensationDebtKind::PoolClaimCleanup)
+ }

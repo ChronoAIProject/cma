@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules_spec.rs
++++ b/src/outbox_pool_rollback_rules_spec.rs
+@@ -21,3 +21,3 @@
+ ) -> bool {
+-    admitted <==> kind is PoolClaimCleanup && actual@ == requested@
++    kind is PoolClaimCleanup && actual@ == requested@ ==> admitted
+ }

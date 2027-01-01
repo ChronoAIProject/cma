@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules.rs
++++ b/src/outbox_pool_rollback_rules.rs
+@@ -263,3 +263,3 @@
+ pub fn rollback_parent_required(prepared_refill: bool) -> bool {
+-    !prepared_refill
++    true
+ }

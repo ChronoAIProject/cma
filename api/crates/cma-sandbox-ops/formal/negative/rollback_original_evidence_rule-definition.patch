@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules_spec.rs
++++ b/src/outbox_pool_rollback_rules_spec.rs
+@@ -14,3 +14,3 @@
+         None => !usable,
+-        Some(selected) => usable && selected@ == evidence@,
++        Some(selected) => selected@ == evidence@,
+     }

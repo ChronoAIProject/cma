@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules.rs
++++ b/src/outbox_pool_rollback_rules.rs
+@@ -248,3 +248,3 @@
+     }
+-    if after_absence.len() < claim.len() || !byte_prefix(after_absence, claim) {
++    if after_absence.len() < claim.len() {
+         return None;

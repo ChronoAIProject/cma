@@ -1,0 +1,12 @@
+--- a/src/outbox_pool_rollback_rules_spec.rs
++++ b/src/outbox_pool_rollback_rules_spec.rs
+@@ -35,3 +35,3 @@
+     let live_phase = status is Some && status.unwrap()@ == "provisioning"@;
+-    executing <==> (live_phase && (match lease {
++    (live_phase && (match lease {
+         None => false,
+@@ -49,3 +49,3 @@
+         }
+-    }))
++    })) ==> executing
+ }
