@@ -12,13 +12,14 @@ use layer3_adapter::{
     AgentOpenRequest,
 };
 use mongodb::{
-    bson::{doc, Document},
+    bson::{doc, Bson, Document},
     options::ReadConcern,
     ClientSession,
 };
 
 use super::{
     insert_renewed_lease_filter,
+    restart_admission::attempt::rules::{requested, Requested},
     restart_dispatch::unchanged,
     restart_rollback::{number, unavailable},
 };
@@ -32,10 +33,7 @@ use crate::{
         qualified_restart_source, ACTIVE_RESTART_FIELD, FIELD as PREDECESSOR_FIELD,
     },
     agent_restart_work::read_work,
-    agent_stop_evidence::{
-        decoded, required,
-        rules::{required_value, stop_source},
-    },
+    agent_stop_evidence::{decoded, required, rules::required_value},
     agent_worker_transaction::{
         owner_stop::{rules::stop_fence, FenceEffect},
         publication_parents::rules::lease_settled,
@@ -124,7 +122,7 @@ impl<'a> RestartPin<'a> {
     }
 
     /// Pin the effect in the row of its Agent, in the caller's transaction.
-    // formal: core — Pin the effect only while the fence, the lease and the deadline of the Restart still hold. | MongoDB driver and BSON | The fence is read first and the owner is held before the row is read. A lost fence, row or write changes nothing, and neither does a refused owner. Also decided by agent_stop_evidence::rules::required_value and agent_worker_transaction::publication_parents::rules::lease_settled. | agent_worker_transaction::owner_stop::rules::stop_fence
+    // formal: core — Pin the effect only while the fence, the lease and the deadline of the Restart still hold. | MongoDB driver and BSON | The fence is read first and the owner is held before the row is read. A lost fence, row or write changes nothing, and neither does a refused owner. Only the validated New case checks credit, as decided by agent_control_transaction::restart_admission::attempt::rules::requested. Also decided by agent_stop_evidence::rules::required_value and agent_worker_transaction::publication_parents::rules::lease_settled. | agent_worker_transaction::owner_stop::rules::stop_fence
     pub async fn write<S>(
         &self,
         (store, core): (&S, &CoreStore),
@@ -142,8 +140,11 @@ impl<'a> RestartPin<'a> {
         let Ok(row) = required_value(row, ()) else {
             return Ok(Body::Unchanged(()));
         };
-        let pinned = self.effect(&row)?;
-        self.check_first_effect(store, steps, &row, tx).await?;
+        let source = requested(row.get(PINNED_RESTART_DISPATCH));
+        let pinned = self.effect(&row, &source)?;
+        if let Requested::New = source {
+            (steps.check_credit)(store, self.agent, tx).await?;
+        }
         let stored = record_bson(&pinned).map_err(SandboxStoreError::Corrupt)?;
         let mut predicate = filter.clone();
         predicate.remove("_id");
@@ -183,24 +184,13 @@ impl<'a> RestartPin<'a> {
         Ok(row)
     }
 
-    /// Judge the owner before the first effect. A stored effect may already be on its way.
-    // formal: blocked — Ask for the standing of the owner only while the row holds no effect. | BSON and the standing port of the application | The field is the one that the effect is read from. | restart_pin::a_first_effect_needs_the_credit_of_its_owner
-    async fn check_first_effect<S>(
-        &self,
-        store: &S,
-        steps: &PinSteps<S>,
-        row: &Document,
-        session: &mut ClientSession,
-    ) -> Result<(), BodyError> {
-        if row.contains_key(PINNED_RESTART_DISPATCH) {
-            return Ok(());
-        }
-        (steps.check_credit)(store, self.agent, session).await
-    }
-
     /// The effect as this member may send it: the stored one, or a new one without it.
-    // formal: core — Use the stored effect again, and make a new one only without it, on the runtime that the Restart came from. | BSON and Serde decoder, Runtime Wire digest | The runtime is compared before the stored effect is read. Another authority and an effect of another Restart are conflicts. The effect gets the fence of this lease and no output stream. Also decided by agent_stop_evidence::rules::required_value, agent_stop_evidence::rules::stop_source and agent_log_segments::writer_commit::rules::stored_exactly. | agent_control_transaction::restart_pin::rules::same_runtime
-    fn effect(&self, row: &Document) -> Result<PinnedRestartDispatch, SandboxStoreError> {
+    // formal: core — Use the stored effect again, and make a new one only without it, on the runtime that the Restart came from. | BSON and Serde decoder, Runtime Wire digest | The runtime is compared before the stored effect is decoded. Another authority and an effect of another Restart are conflicts. The effect gets the fence of this lease and no output stream. The caller supplies the selection from agent_control_transaction::restart_admission::attempt::rules::requested. Also decided by agent_stop_evidence::rules::required_value and agent_log_segments::writer_commit::rules::stored_exactly. | agent_control_transaction::restart_pin::rules::same_runtime
+    fn effect(
+        &self,
+        row: &Document,
+        selected: &Requested<&Bson>,
+    ) -> Result<PinnedRestartDispatch, SandboxStoreError> {
         let conflict = || SandboxStoreError::Conflict;
         let work = read_work(row, self.agent)?;
         let source = required_value(work.acceptance.source.as_ref(), conflict())?;
@@ -220,10 +210,10 @@ impl<'a> RestartPin<'a> {
         if !same_runtime(&named, &came_from) {
             return Err(conflict());
         }
-        let mut pinned: PinnedRestartDispatch =
-            stop_source(row.get(PINNED_RESTART_DISPATCH), decoded, || {
-                self.requested()
-            })?;
+        let mut pinned: PinnedRestartDispatch = match selected {
+            Requested::Repeated(stored) => decoded(stored)?,
+            Requested::New => self.requested()?,
+        };
         unchanged(Some(&pinned.provenance), self.provenance)?;
         if !pinned.matches(self.agent, self.lease) {
             return Err(conflict());

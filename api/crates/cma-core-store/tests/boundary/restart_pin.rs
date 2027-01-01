@@ -319,6 +319,16 @@ async fn a_first_effect_needs_the_credit_of_its_owner() {
     let (written, sent) = case.write_judged(case.base.row(), own, judge).await;
     assert!(matches!(written, Ok(Body::Write(_))));
     assert_eq!(steps(&sent), COMMANDS);
+
+    let mut malformed = case.unpinned();
+    malformed.insert(PINNED_RESTART_DISPATCH, "not an effect");
+    let own = answer(standing(CHECKED, true));
+    let (written, sent) = case.write_judged(malformed, own, judge).await;
+    assert!(matches!(
+        written,
+        Err(BodyError::Domain(SandboxStoreError::Corrupt(_)))
+    ));
+    assert_eq!(steps(&sent), COMMANDS[..3]);
 }
 
 #[tokio::test]
