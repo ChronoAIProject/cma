@@ -422,6 +422,14 @@ async fn retirement_recheck_waits_for_operator_recovery_and_observes_finality() 
         .delete_one(doc! {"_id": stopped.id.as_str()})
         .await
         .unwrap();
+    sandbox(&db, OTHER, stopped.id.as_str()).await;
+    age_hold(&db, &store, &receipt.id).await;
+    assert_eq!(worker.tick().await.unwrap(), ErasureTick::Idle);
+    assert_eq!(rearmed_count(&db, &receipt.id).await, 0);
+    db.collection::<Document>("sandboxes")
+        .delete_one(doc! {"_id": stopped.id.as_str()})
+        .await
+        .unwrap();
     sandbox(&db, OWNER, stopped.id.as_str()).await;
     age_hold(&db, &store, &receipt.id).await;
     assert_eq!(

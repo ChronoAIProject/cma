@@ -198,13 +198,22 @@ async fn prepare(
     let Some(blocked_at) = blocked_event_at(store, candidate, reason, session).await? else {
         return Ok(None);
     };
-    let observation =
+    let observed =
         match candidate.blocked_recheck(&blocked_at, now, RetirementObservation::Unread)? {
-            BlockedRecheck::ObserveRetirement(sandbox_id) => {
-                observe_retirement(store, candidate, sandbox_id, session).await?
+            BlockedRecheck::ObserveRetirement { sandbox_id, owner } => {
+                Some(observe_retirement(store, owner, sandbox_id, session).await?)
             }
-            _ => RetirementObservation::Unread,
+            _ => None,
         };
+    let observation = match &observed {
+        Some(Some(sandbox)) => RetirementObservation::Read {
+            sandbox_id: sandbox.id.as_str(),
+            owner: sandbox.owner.as_str(),
+            retired: sandbox.status == layer2_core::sandbox::SandboxStatus::Retired,
+        },
+        Some(None) => RetirementObservation::Missing,
+        None => RetirementObservation::Unread,
+    };
     let mut deletion = candidate.clone();
     let (events, checkpoint) =
         match deletion.apply_blocked_recheck(&blocked_at, now, observation)? {
@@ -261,35 +270,20 @@ async fn blocked_event_at(
 
 async fn observe_retirement(
     store: &MongoAccountDeletionStore,
-    record: &AccountDeletion,
+    owner: &str,
     sandbox_id: &str,
     session: &mut mongodb::ClientSession,
-) -> Result<RetirementObservation, AccountDeletionError> {
-    use layer2_core::sandbox::SandboxStatus;
-
-    let Some(owner) = &record.subject else {
-        return Ok(RetirementObservation::StillBlocked);
-    };
+) -> Result<Option<layer2_core::sandbox::Sandbox>, AccountDeletionError> {
     let row = store
         .database
         .collection::<Document>("sandboxes")
-        .find_one(doc! {"_id": sandbox_id, "owner": owner.as_str()})
+        .find_one(doc! {"_id": sandbox_id, "owner": owner})
         .session(session)
         .await
         .map_err(driver)?;
-    let observed = row
+    Ok(row
         .as_ref()
-        .and_then(|row| crate::store::sandboxes::read_sandbox(row).ok());
-    Ok(match observed {
-        Some(sandbox)
-            if sandbox.id.as_str() == sandbox_id
-                && &sandbox.owner == owner
-                && sandbox.status == SandboxStatus::Retired =>
-        {
-            RetirementObservation::Retired
-        }
-        _ => RetirementObservation::StillBlocked,
-    })
+        .and_then(|row| crate::store::sandboxes::read_sandbox(row).ok()))
 }
 
 async fn prepare_checkpoint(

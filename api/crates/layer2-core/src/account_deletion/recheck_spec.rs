@@ -2,6 +2,7 @@ verus! {
 
 pub open spec fn blocked_recheck_rule(
     reason: Option<&ErasureBlock>,
+    owner: Option<&str>,
     blocked: bool,
     unleased: bool,
     blocked_at: Option<u64>,
@@ -22,13 +23,24 @@ pub open spec fn blocked_recheck_rule(
         _ => false,
     };
     let waiting_for_retirement = reason matches Some(ErasureBlock::SandboxRetirementFailed { .. });
-    let may_rearm = due && (time_clears || (waiting_for_retirement && retirement is Retired));
-    let should_observe = due && waiting_for_retirement && retirement is Unread;
-    let should_defer = due && waiting_for_retirement && retirement is StillBlocked;
+    let retired_by_owner = match (reason, owner, retirement) {
+        (
+            Some(ErasureBlock::SandboxRetirementFailed { sandbox_id }),
+            Some(account),
+            RetirementObservation::Read { sandbox_id: observed_sandbox, owner: observed_owner, retired },
+        ) => retired && observed_sandbox@ == sandbox_id@ && observed_owner@ == account@,
+        _ => false,
+    };
+    let may_rearm = due && (time_clears || retired_by_owner);
+    let should_observe = due && waiting_for_retirement && owner is Some && retirement is Unread;
+    let should_defer = due && waiting_for_retirement && !retired_by_owner && !should_observe;
     let exact_observation = match action {
-        BlockedRecheck::ObserveRetirement(id) => match reason {
-            Some(ErasureBlock::SandboxRetirementFailed { sandbox_id }) => id@ == sandbox_id@,
-            _ => false,
+        BlockedRecheck::ObserveRetirement { sandbox_id: requested_sandbox, owner: requested_owner } => {
+            match (reason, owner) {
+                (Some(ErasureBlock::SandboxRetirementFailed { sandbox_id }), Some(account)) =>
+                    requested_sandbox@ == sandbox_id@ && requested_owner@ == account@,
+                _ => false,
+            }
         },
         _ => true,
     };

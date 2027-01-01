@@ -222,10 +222,11 @@ impl AccountDeletion {
         &self,
         blocked_at: &str,
         at: &str,
-        retirement: RetirementObservation,
+        retirement: RetirementObservation<'_>,
     ) -> Result<BlockedRecheck<'_>, AccountDeletionError> {
         Ok(blocked_recheck(
             self.block.as_ref(),
+            self.subject.as_ref().map(SubjectId::as_str),
             self.status == AccountDeletionStatus::Blocked,
             self.work.lease.is_none(),
             seconds_from_rfc3339(blocked_at),
@@ -240,7 +241,7 @@ impl AccountDeletion {
         &mut self,
         blocked_at: &str,
         at: &str,
-        retirement: RetirementObservation,
+        retirement: RetirementObservation<'_>,
     ) -> Result<BlockedRecheckUpdate, AccountDeletionError> {
         match self.blocked_recheck(blocked_at, at, retirement)? {
             BlockedRecheck::Rearm => self.rearm(at).map(BlockedRecheckUpdate::Rearmed),
@@ -250,7 +251,7 @@ impl AccountDeletion {
                 self.work.ready_at = ready_at;
                 Ok(BlockedRecheckUpdate::Deferred)
             }
-            BlockedRecheck::KeepBlocked | BlockedRecheck::ObserveRetirement(_) => {
+            BlockedRecheck::KeepBlocked | BlockedRecheck::ObserveRetirement { .. } => {
                 Ok(BlockedRecheckUpdate::Unchanged)
             }
         }

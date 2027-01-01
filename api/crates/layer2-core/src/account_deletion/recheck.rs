@@ -73,32 +73,37 @@ pub const BLOCKED_RECHECK_SECONDS: u64 = 15 * 60;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
-pub enum RetirementObservation {
+pub enum RetirementObservation<'a> {
     Unread,
-    StillBlocked,
-    Retired,
+    Missing,
+    Read {
+        sandbox_id: &'a str,
+        owner: &'a str,
+        retired: bool,
+    },
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum BlockedRecheck<'a> {
     KeepBlocked,
-    ObserveRetirement(&'a str),
+    ObserveRetirement { sandbox_id: &'a str, owner: &'a str },
     Defer,
     Rearm,
 }
 
 /// Decide which action a worker may take after reading the receipt and its block event.
 #[cfg_attr(verus_keep_ghost, verus_spec(action =>
-    ensures blocked_recheck_rule(reason, blocked, unleased, blocked_at, ready_at, now, retirement, action),
+    ensures blocked_recheck_rule(reason, owner, blocked, unleased, blocked_at, ready_at, now, retirement, action),
 ))]
 pub fn blocked_recheck<'a>(
     reason: Option<&'a ErasureBlock>,
+    owner: Option<&'a str>,
     blocked: bool,
     unleased: bool,
     blocked_at: Option<u64>,
     ready_at: Option<u64>,
     now: u64,
-    retirement: RetirementObservation,
+    retirement: RetirementObservation<'_>,
 ) -> BlockedRecheck<'a> {
     let (Some(blocked_at), Some(ready_at)) = (blocked_at, ready_at) else {
         return BlockedRecheck::KeepBlocked;
@@ -119,10 +124,22 @@ pub fn blocked_recheck<'a>(
                 reason: ErasureFailureCode::Unavailable | ErasureFailureCode::RateLimited,
             },
         ) => BlockedRecheck::Rearm,
-        Some(ErasureBlock::SandboxRetirementFailed { sandbox_id }) => match retirement {
-            RetirementObservation::Unread => BlockedRecheck::ObserveRetirement(sandbox_id.as_str()),
-            RetirementObservation::StillBlocked => BlockedRecheck::Defer,
-            RetirementObservation::Retired => BlockedRecheck::Rearm,
+        Some(ErasureBlock::SandboxRetirementFailed { sandbox_id }) => match (owner, retirement) {
+            (Some(owner), RetirementObservation::Unread) => BlockedRecheck::ObserveRetirement {
+                sandbox_id: sandbox_id.as_str(),
+                owner,
+            },
+            (
+                Some(owner),
+                RetirementObservation::Read {
+                    sandbox_id: observed_sandbox,
+                    owner: observed_owner,
+                    retired: true,
+                },
+            ) if observed_sandbox == sandbox_id.as_str() && observed_owner == owner => {
+                BlockedRecheck::Rearm
+            }
+            _ => BlockedRecheck::Defer,
         },
         _ => BlockedRecheck::KeepBlocked,
     }

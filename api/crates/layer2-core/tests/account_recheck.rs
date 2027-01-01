@@ -5,6 +5,7 @@ use layer2_core::account_deletion::{
 fn due(reason: &ErasureBlock) -> BlockedRecheck<'_> {
     blocked_recheck(
         Some(reason),
+        Some("owner"),
         true,
         true,
         Some(1000),
@@ -77,32 +78,64 @@ fn blocked_recheck_respects_persisted_state_and_reason() {
     };
     assert!(matches!(
         due(&failed),
-        BlockedRecheck::ObserveRetirement("expected")
+        BlockedRecheck::ObserveRetirement {
+            sandbox_id: "expected",
+            owner: "owner"
+        }
     ));
     assert!(matches!(
         blocked_recheck(
             Some(&failed),
+            Some("owner"),
             true,
             true,
             Some(1000),
             Some(1001),
             1900,
-            RetirementObservation::StillBlocked
+            RetirementObservation::Missing
         ),
         BlockedRecheck::Defer,
     ));
     assert!(matches!(
         blocked_recheck(
             Some(&failed),
+            Some("owner"),
             true,
             true,
             Some(1000),
             Some(1001),
             1900,
-            RetirementObservation::Retired
+            RetirementObservation::Read {
+                sandbox_id: "expected",
+                owner: "owner",
+                retired: true
+            }
         ),
         BlockedRecheck::Rearm,
     ));
+    for (sandbox_id, owner, retired) in [
+        ("foreign", "owner", true),
+        ("expected", "foreign", true),
+        ("expected", "owner", false),
+    ] {
+        assert!(matches!(
+            blocked_recheck(
+                Some(&failed),
+                Some("owner"),
+                true,
+                true,
+                Some(1000),
+                Some(1001),
+                1900,
+                RetirementObservation::Read {
+                    sandbox_id,
+                    owner,
+                    retired
+                }
+            ),
+            BlockedRecheck::Defer,
+        ));
+    }
     let bill = ErasureBlock::BillingSettlementPending;
     for (blocked, no_lease, blocked_at, ready_at, now) in [
         (true, true, Some(1000), Some(1000), 1899),
@@ -116,6 +149,7 @@ fn blocked_recheck_respects_persisted_state_and_reason() {
         assert!(matches!(
             blocked_recheck(
                 Some(&bill),
+                Some("owner"),
                 blocked,
                 no_lease,
                 blocked_at,
