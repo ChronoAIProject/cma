@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/watch_ready_policy.rs
++++ b/src/agent_sandbox/watch_ready_policy.rs
+@@ -77,3 +77,3 @@
+ ) -> (bool, bool, bool) {
+-    if waiting && initial_end {
++    if initial_end {
+         (false, true, !synced)

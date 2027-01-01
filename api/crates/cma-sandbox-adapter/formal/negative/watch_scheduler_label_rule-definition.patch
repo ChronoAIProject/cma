@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/watch_timing_policy_spec.rs
++++ b/src/agent_sandbox/watch_timing_policy_spec.rs
+@@ -10,3 +10,3 @@
+         Some(text) if text@ == "SchedulingGated"@ => "gated"@,
+-        Some(text) if text@ == "SchedulerError"@ => "scheduler_error"@,
++        Some(text) if text@ == "SchedulerError"@ => "other"@,
+         _ => "other"@,

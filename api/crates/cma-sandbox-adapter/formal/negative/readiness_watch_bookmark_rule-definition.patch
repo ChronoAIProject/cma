@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/watch_ready_policy_spec.rs
++++ b/src/agent_sandbox/watch_ready_policy_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn readiness_watch_bookmark_rule(waiting: bool, synced: bool, initial_end: bool, result: (bool, bool, bool)) -> bool {
+-    let complete = waiting && initial_end;
++    let complete = initial_end;
+     &&& (result.0 <==> waiting && !initial_end)

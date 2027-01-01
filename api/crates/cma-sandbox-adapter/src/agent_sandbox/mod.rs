@@ -45,3 +45,7 @@ pub mod suspend_handoff_policy;
 pub mod suspension_policy;
 pub mod suspension_wait;
 pub mod suspension_patch;
+pub mod watch_ready;
+pub mod watch_ready_policy;
+pub mod watch_timing;
+pub mod watch_timing_policy;

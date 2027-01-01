@@ -1062,3 +1062,8 @@ mod permanent_custody;
 
 #[path = "boundary/provider_http.rs"]
 mod provider_http;
+
+#[path = "boundary/watch_ready.rs"]
+mod watch_ready;
+#[path = "boundary/watch_timing.rs"]
+mod watch_timing;

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/watch_timing_policy.rs
++++ b/src/agent_sandbox/watch_timing_policy.rs
+@@ -19,3 +19,3 @@
+     } else if matches!(reason, Some(reason) if reason == "SchedulerError") {
+-        "scheduler_error"
++        "other"
+     } else {

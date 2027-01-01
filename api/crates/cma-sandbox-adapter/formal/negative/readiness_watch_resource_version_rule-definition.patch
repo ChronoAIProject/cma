@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/watch_ready_policy_spec.rs
++++ b/src/agent_sandbox/watch_ready_policy_spec.rs
+@@ -29,3 +29,3 @@
+     match observed {
+-        Some(version) if version@.len() != 0 => result == observed,
++        Some(_) => result == observed,
+         _ => result is None,

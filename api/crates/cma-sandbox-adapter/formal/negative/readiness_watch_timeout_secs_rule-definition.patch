@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/watch_ready_policy_spec.rs
++++ b/src/agent_sandbox/watch_ready_policy_spec.rs
+@@ -46,3 +46,3 @@
+     &&& 1 <= seconds <= 290 ==> result == seconds
+-    &&& seconds > 290 ==> result == 290
++    &&& seconds > 290 ==> result == 289
+ }

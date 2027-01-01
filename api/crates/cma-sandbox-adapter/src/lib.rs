@@ -228,3 +228,5 @@ mod sandbox_metrics;
 pub use sandbox_metrics::{monitoring_transport, monitoring_transport_policy};
 
 pub use agent_sandbox::{suspend_handoff, suspend_handoff_policy, suspension_patch, suspension_policy, suspension_wait};
+
+pub use agent_sandbox::{watch_ready, watch_ready_policy, watch_timing, watch_timing_policy};

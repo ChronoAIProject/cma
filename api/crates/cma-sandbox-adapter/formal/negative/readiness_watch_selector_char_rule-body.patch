@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/watch_ready_policy.rs
++++ b/src/agent_sandbox/watch_ready_policy.rs
+@@ -17,3 +17,2 @@
+         && (code < 0x7f || code > 0x9f)
+-        && code != 44
+         && code != 61

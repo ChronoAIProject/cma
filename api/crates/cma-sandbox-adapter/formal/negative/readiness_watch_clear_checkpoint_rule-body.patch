@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/watch_ready_policy.rs
++++ b/src/agent_sandbox/watch_ready_policy.rs
+@@ -35,3 +35,3 @@
+ pub fn readiness_watch_clear_checkpoint(expired: bool, waiting_initial: bool) -> bool {
+-    expired || waiting_initial
++    expired
+ }

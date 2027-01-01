@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/watch_ready_policy.rs
++++ b/src/agent_sandbox/watch_ready_policy.rs
+@@ -55,3 +55,3 @@
+ pub fn readiness_watch_version_expired(code: u16) -> bool {
+-    code == 410
++    code == 403
+ }

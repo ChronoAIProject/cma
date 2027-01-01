@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/watch_timing_policy_spec.rs
++++ b/src/agent_sandbox/watch_timing_policy_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn watch_same_pod_rule(observed: Option<&str>, retained: &str, result: bool) -> bool {
+-    result <==> observed.is_some() && observed.unwrap()@ == retained@
++    result <==> observed.is_some() && observed.unwrap()@ != retained@
+ }

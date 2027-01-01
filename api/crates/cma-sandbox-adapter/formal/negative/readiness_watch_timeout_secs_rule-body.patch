@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/watch_ready_policy.rs
++++ b/src/agent_sandbox/watch_ready_policy.rs
+@@ -65,3 +65,3 @@
+     } else if seconds > 290 {
+-        290
++        289
+     } else {

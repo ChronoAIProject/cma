@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/watch_ready_policy.rs
++++ b/src/agent_sandbox/watch_ready_policy.rs
+@@ -48,3 +48,3 @@
+     match observed {
+-        Some(version) if !version.is_empty() => Some(version),
++        Some(version) => Some(version),
+         _ => None,

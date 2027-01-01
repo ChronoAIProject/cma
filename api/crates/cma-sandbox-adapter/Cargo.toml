@@ -3350,3 +3350,54 @@ items = [
     "provider_response_policy::ProviderPageAction::Incomplete::pages",
     "provider_response_policy::ProviderPageAction::Incomplete::page_size",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Report bounded readiness labels and timing from the exact native Watch observations."
+items = [
+    "watch_timing",
+    "watch_timing::SchedulingDelay",
+    "watch_timing::SchedulingDelay::pending",
+    "watch_timing::ReadinessObservation",
+    "watch_timing::ReadinessObservation::current",
+    "watch_timing::ReadinessObservation::synced",
+    "watch_timing::ReadinessObservation::attempts",
+    "watch_timing::ReadinessObservation::first_seen",
+    "watch_timing::ReadinessObservation::last_change",
+    "watch_timing::WaitTiming",
+    "watch_timing::WaitTiming::start",
+    "watch_timing::WaitTiming::record",
+    "watch_timing_policy",
+    "watch_timing_policy::WatchMember",
+    "watch_timing_policy::WatchMember::Missing",
+    "watch_timing_policy::WatchMember::Observed",
+    "watch_timing_policy::WatchPod",
+    "watch_timing_policy::WatchPod::Missing",
+    "watch_timing_policy::WatchPod::Foreign",
+    "watch_timing_policy::WatchPod::Owned",
+    "watch_timing_policy::watch_wait_log",
+    "watch_timing_policy::watch_scheduler_label",
+    "watch_timing_policy::watch_same_pod",
+    "watch_timing_policy::watch_member_label",
+    "watch_timing_policy::watch_waiting_label",
+    "watch_timing_policy::watch_pod_label",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Observe a native Sandbox and Pod by exact name and reconnect the same Watch slots."
+items = [
+    "watch_ready", "watch_ready::ReadinessWatches", "watch_ready::ReadinessWatches::new",
+    "watch_ready::ReadinessWatches::name", "watch_ready::ReadinessWatches::observations",
+    "watch_ready::ReadinessWatches::wait",
+    "watch_ready_policy", "watch_ready_policy::readiness_watch_name_nonempty",
+    "watch_ready_policy::readiness_watch_selector_char", "watch_ready_policy::readiness_watch_exact_name",
+    "watch_ready_policy::readiness_watch_initial_bookmark", "watch_ready_policy::readiness_watch_clear_checkpoint",
+    "watch_ready_policy::readiness_watch_deleted_changed", "watch_ready_policy::readiness_watch_new_incarnation",
+    "watch_ready_policy::readiness_watch_bookmark",
+    "watch_ready_policy::readiness_watch_error",
+    "watch_ready_policy::readiness_watch_timeout_secs",
+    "watch_ready_policy::readiness_watch_selector_allowed",
+    "watch_ready_policy::readiness_watch_resource_version",
+    "watch_ready_policy::readiness_watch_version_expired",
+]

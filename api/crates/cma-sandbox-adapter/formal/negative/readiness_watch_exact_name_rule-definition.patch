@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/watch_ready_policy_spec.rs
++++ b/src/agent_sandbox/watch_ready_policy_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn readiness_watch_exact_name_rule(observed: &str, expected: &str, result: bool) -> bool {
+-    result <==> observed@ == expected@
++    result <==> observed@ != expected@
+ }

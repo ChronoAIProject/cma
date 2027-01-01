@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/watch_ready_policy.rs
++++ b/src/agent_sandbox/watch_ready_policy.rs
+@@ -30,3 +30,3 @@
+ pub fn readiness_watch_initial_bookmark(annotation: Option<&str>) -> bool {
+-    matches!(annotation, Some(value) if value == "true")
++    matches!(annotation, Some(value) if value == "false")
+ }

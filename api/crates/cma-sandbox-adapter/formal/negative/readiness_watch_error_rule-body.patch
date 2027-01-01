@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/watch_ready_policy.rs
++++ b/src/agent_sandbox/watch_ready_policy.rs
+@@ -86,3 +86,3 @@
+ pub fn readiness_watch_error<E>(error: E, transient: bool) -> Result<(), E> {
+-    if transient {
++    if !transient {
+         Ok(())
