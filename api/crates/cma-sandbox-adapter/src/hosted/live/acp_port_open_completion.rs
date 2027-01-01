@@ -20,6 +20,7 @@ pub(super) enum RetainedCompletion {
 
 impl std::ops::Deref for RetainedCompletion {
     type Target = CompletionReceipt;
+    // formal: no decision — Return the stored receipt through its original owner without reading any receipt field.
     fn deref(&self) -> &CompletionReceipt {
         match self {
             Self::Legacy(receipt) => receipt,
@@ -29,6 +30,7 @@ impl std::ops::Deref for RetainedCompletion {
 }
 
 impl Bridge {
+    // formal: blocked — Read the exact setup proof from the existing authenticated socket. | Authenticated RPC, fresh UUID challenge and admitted receipt decode | Call only the read action. Test the observed conversation, nonce and digest through authentic before returning either receipt owner. | hosted::live::acp::tests::open_completion_tests::unavailable_or_uncorrelated_native_completion_cannot_bypass_confirmation
     pub(super) async fn read_open_completion(
         &self,
         protocol: HostedOpenCompletionProtocol,
@@ -74,6 +76,7 @@ impl Bridge {
         Ok(receipt)
     }
 
+    // formal: blocked — Keep the same runtime incarnation throughout publication. | Two independent authenticated receipt reads | Issue a fresh challenge and compare the original receipts through same_owner. Never reuse the first receipt as the second. | hosted::live::acp::tests::open_completion_tests::changed_native_incarnation_before_handshake_publication_is_refused
     pub(super) async fn recheck_open_completion(
         &self,
         protocol: HostedOpenCompletionProtocol,
@@ -92,6 +95,7 @@ impl Bridge {
 }
 
 impl Bridge {
+    // formal: blocked — Discover whether a single completed setup can be recovered without issuing a second open. | Timed support query, JSON result, challenge and attachment budget | Map the original unsupported RPC through retained_restore. Require explicit v1 support before the read-only current query and use current_choice on the admitted result. | hosted::live::acp::tests::open_completion_tests::interrupted_first_open_without_proof_keeps_refusing
     /// Read-only: lists the process's completed opens. Adoption is verified
     /// again through the exact completion receipt before any use.
     pub(super) async fn current_open_completion(
@@ -156,6 +160,7 @@ impl Bridge {
     }
 }
 
+// formal: blocked — Bind the exact workspace and ordered server descriptors. | Native SHA-256 writer and typed refusal conversion | Keep the original workspace bytes and ordered server slice intact through the canonical native writer. | hosted::live::acp_open_completion::digest_tests::canonical_binding_reorders_object_fields_but_keeps_the_workspace_and_server_order
 pub(super) fn binding_digest(cwd: &str, servers: &[Value]) -> crate::Result<String> {
     native::binding_digest(cwd, servers).map_err(|_| unavailable())
 }
@@ -167,6 +172,7 @@ pub(super) enum BindingDigest {
 
 impl std::ops::Deref for BindingDigest {
     type Target = str;
+    // formal: no decision — Borrow the original legacy or charged digest text without inspecting it.
     fn deref(&self) -> &str {
         match self {
             Self::Legacy(value) => value.as_str(),
@@ -175,6 +181,7 @@ impl std::ops::Deref for BindingDigest {
     }
 }
 
+// formal: blocked — Hold both digest and key-ordering charges during canonicalization. | JSON object memory and ingress reservations | Reserve result and transformation storage before finishing. Release partial charges on refusal and retain the result charge with the resulting digest. | hosted::live::acp_open_completion::digest_tests::admitted_digest_refuses_invalid_input_and_releases_partial_reservations
 pub(super) fn binding_digest_with_policy(
     cwd: &str,
     servers: &[Value],
@@ -219,6 +226,7 @@ fn canonical_json(value: &Value) -> crate::Result<String> {
     native::canonical_json(value).map_err(|_| unavailable())
 }
 
+// formal: no decision — Construct the fixed unavailable diagnostic without copying receipt or provider content.
 fn unavailable() -> AdapterError {
     AdapterError::Unavailable(text("exact completed conversation setup is not available"))
 }
