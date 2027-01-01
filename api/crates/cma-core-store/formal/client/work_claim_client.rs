@@ -91,4 +91,30 @@ fn only_a_conflict_is_tried_again() {
     assert(claimed is Claimed && refused is Refused && again is Again && failed == ClaimEnd::Failed(4u8)); // checks work_claim_end_rule with work_claim_client::only_a_conflict_is_tried_again in work_claim::only_a_conflict_is_tried_again
 }
 
+/// The same inputs have one answer.
+proof fn work_held_has_one_answer<T, Call2: FnOnce(&T, &T) -> bool>(
+    until: Option<&T>, now: &T, later: Call2, one: bool, other: bool,
+)
+    requires
+        until matches Some(until) ==> cma_core_store::rules::answers_one_result_for(later, until, now),
+        work_lease_held_rule(until, now, later, one),
+        work_lease_held_rule(until, now, later, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same inputs have one answer.
+proof fn claim_end_has_one_answer<E, Call1: FnOnce(&E) -> bool>(
+    written: Result<bool, E>, conflicts: Call1, one: ClaimEnd<E>, other: ClaimEnd<E>,
+)
+    requires
+        written matches Err(error) ==> cma_core_store::rules::answers_one_result_to(conflicts, &error),
+        work_claim_end_rule(written, conflicts, one),
+        work_claim_end_rule(written, conflicts, other),
+    ensures
+        one == other,
+{
+}
+
 }
