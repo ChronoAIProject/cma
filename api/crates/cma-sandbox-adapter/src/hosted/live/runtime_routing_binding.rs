@@ -1,5 +1,5 @@
 //! Bind the moved source to its original caller types.
-cma_sandbox_adapter::hosted_runtime_routing_binding!();
+crate::hosted_runtime_routing_binding!();
 
 #[path = "runtime_routing_provider_binding.rs"]
 mod provider;

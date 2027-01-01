@@ -2,7 +2,7 @@
 
 use std::ops::Deref;
 
-use cma_sandbox_adapter::startup_breaker::StartupBreaker as AdapterStartupBreaker;
+use crate::startup_breaker::StartupBreaker as AdapterStartupBreaker;
 
 use crate::{AdapterError, RuntimeHandle};
 

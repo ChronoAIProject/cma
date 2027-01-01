@@ -7,6 +7,10 @@ fn provider_routes_keep_original_authority_and_read_order() {
     assert_eq!(batch_provider_routes(&[b"legacy", b"legacy2", b"agent-sandbox:one"]), (true, true));
     assert_eq!(batch_provider_routes(&[]), (false, false));
     assert_eq!(binding_headroom(5, 2), 2);
+    assert_eq!(native_assignment_headroom(1024, 0), 1024);
+    assert_eq!(native_assignment_headroom(1024, 1023), 1);
+    assert_eq!(native_assignment_headroom(1024, 1024), 0);
+    assert_eq!(native_assignment_headroom(1024, 1025), 0);
     assert_eq!(home_route(true, false, false, None), HomeRoute::ObserveLegacy);
     assert_eq!(home_route(true, false, true, Some(true)), HomeRoute::Refused);
     assert_eq!(home_route(true, false, false, Some(true)), HomeRoute::Allowed);

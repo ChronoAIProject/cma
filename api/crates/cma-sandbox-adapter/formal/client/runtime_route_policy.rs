@@ -26,6 +26,13 @@ pub fn check_binding_headroom() {
     let smallest = binding_headroom(5, 2);
     assert(smallest == 2); // checks binding_headroom_rule with check_binding_headroom in runtime_route_policy::provider_routes_keep_original_authority_and_read_order
 }
+pub fn check_native_assignment_headroom() {
+    let free = native_assignment_headroom(1024, 1023);
+    let full = native_assignment_headroom(1024, 1024);
+    let over = native_assignment_headroom(1024, 1025);
+    let empty = native_assignment_headroom(1024, 0);
+    assert(free == 1 && full == 0 && over == 0 && empty == 1024); // checks native_assignment_headroom_rule with check_native_assignment_headroom in runtime_route_policy::provider_routes_keep_original_authority_and_read_order
+}
 pub fn check_journaled_create_route() {
     let guarded = journaled_create_route(true, None);
     let plain = journaled_create_route(false, None);

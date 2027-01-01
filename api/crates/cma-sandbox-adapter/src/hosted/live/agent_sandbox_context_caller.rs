@@ -1,9 +1,9 @@
 //! One-operation native authority and process inspection.
 use crate::hosted::RetainedPredecessor;
 use super::*;
-use crate::agent_sandbox::NativeRuntimeProof;
-use crate::hosted::inspection_timing;
-use cma_sandbox_adapter::native_context_policy::{
+use crate::agent_sandbox::native::NativeRuntimeProof;
+use crate::hosted::live::inspection_timing;
+use crate::native_context_policy::{
     native_context_hydration_matches, native_context_publication, native_context_refresh_delay,
     native_context_state, NativeContextPublication, ADOPTION_REFRESH_ATTEMPTS,
 };
@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 pub struct NativeRuntimeHydration {
     pub(super) request: ProviderSandboxRequest,
-    pub(super) pod: crate::agent_sandbox::PodBinding,
+    pub(super) pod: crate::agent_sandbox::native::PodBinding,
     pub(super) boot_verified: bool,
     pub(super) prior_assignment: Option<Arc<binding::Assignment>>,
 }
@@ -25,16 +25,16 @@ impl NativeRuntimeHydration {
 }
 
 pub(super) fn observation(object: &DynamicObject) -> Result<RuntimeObservation> {
-    let identity = crate::hosted::deployment::provider_metadata_identity(object.annotations())?;
+    let identity = crate::hosted::deployment_bridge::provider_metadata_identity(object.annotations())?;
     let state = native_context_state(
         object.metadata.deletion_timestamp.is_some(),
         object.data.pointer("/spec/operatingMode").and_then(serde_json::Value::as_str),
-        crate::agent_sandbox::ready(object),
+        crate::agent_sandbox::native::ready(object),
     );
     Ok(RuntimeObservation {
         sandbox_id: identity.sandbox_id,
         generation: identity.generation,
-        handle: crate::agent_sandbox::handle(object)?,
+        handle: crate::agent_sandbox::native::handle(object)?,
         image_sha256: identity.image_sha256,
         spec_fingerprint: identity.spec_fingerprint,
         runtime_contract: identity.runtime_contract,
@@ -72,7 +72,7 @@ impl AgentSandboxBackend {
             };
             let observed = observation(&object)?;
             if observed.lifecycle.is_running() {
-                crate::reopen_diagnostics::measure(
+                cma_sandbox_contract::reopen_diagnostics::measure(
                     "post_bind_policy",
                     self.client.verify_explicit_runtime_policy(&object),
                 )
@@ -227,7 +227,7 @@ impl AgentSandboxBackend {
             handle,
             request,
             home,
-            &crate::InspectionAdmission::ready(),
+            &cma_sandbox_contract::inspection_admission::InspectionAdmission::ready(),
         )
         .await
     }
@@ -237,7 +237,7 @@ impl AgentSandboxBackend {
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         home: &HomeVolumeAttachment,
-        admission: &crate::InspectionAdmission,
+        admission: &cma_sandbox_contract::inspection_admission::InspectionAdmission,
     ) -> Result<Option<RuntimeInspection>> {
         let result = self
             .inspect_native_context_inner(handle, request, home, admission)
@@ -257,7 +257,7 @@ impl AgentSandboxBackend {
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         home: &HomeVolumeAttachment,
-        admission: &crate::InspectionAdmission,
+        admission: &cma_sandbox_contract::inspection_admission::InspectionAdmission,
     ) -> Result<Option<RuntimeInspection>> {
         if !home.request.policy.is_native_vct() {
             return Ok(None);
@@ -289,7 +289,7 @@ impl AgentSandboxBackend {
 /// Opaque call-local operation. Only this backend can construct its fresh proof;
 /// transports may opt in after taking exclusive ownership of a reusable stream.
 pub struct NativeStatusInspection<'a> {
-    admission: &'a crate::InspectionAdmission,
+    admission: &'a cma_sandbox_contract::inspection_admission::InspectionAdmission,
     backend: &'a AgentSandboxBackend,
     handle: &'a RuntimeHandle,
     request: &'a ProviderSandboxRequest,
@@ -299,7 +299,7 @@ pub struct NativeStatusInspection<'a> {
 /// Not cloneable and never retained in transport state. Consumed by one reply.
 pub(crate) struct NativeStatusProof {
     observation: RuntimeObservation,
-    pod: crate::agent_sandbox::PodBinding,
+    pod: crate::agent_sandbox::native::PodBinding,
     request: RuntimeStatusRequest,
 }
 
@@ -359,7 +359,7 @@ impl NativeStatusInspection<'_> {
 
     pub(crate) fn identity(&self) -> Result<(String, String)> {
         Ok((
-            crate::hosted::deployment::provider_request_identity(self.request)?.sandbox_id,
+            crate::hosted::deployment_bridge::provider_request_identity(self.request)?.sandbox_id,
             crate::provider_request_digest(self.request)?,
         ))
     }
@@ -405,7 +405,7 @@ impl NativeStatusInspection<'_> {
         } else {
             backend.assignment_fallback(handle, proof.pod(), request)?
         };
-        crate::reopen_diagnostics::native_branch(
+        cma_sandbox_contract::reopen_diagnostics::native_branch(
             fallback.unwrap_or("acknowledged_assignment"),
             proof.pod(),
         );
@@ -423,7 +423,7 @@ impl NativeStatusInspection<'_> {
         }
         backend.bind_transport(handle, request).await?;
         let observed = observation(proof.member())?;
-        let identity = crate::hosted::deployment::provider_request_identity(request)?;
+        let identity = crate::hosted::deployment_bridge::provider_request_identity(request)?;
         let status_request = RuntimeStatusRequest {
             sandbox_id: identity.sandbox_id,
             generation: identity.generation,
@@ -438,7 +438,7 @@ impl NativeStatusInspection<'_> {
 }
 
 impl NativeStatusProof {
-    pub(crate) fn pod(&self) -> &crate::agent_sandbox::PodBinding {
+    pub(crate) fn pod(&self) -> &crate::agent_sandbox::native::PodBinding {
         &self.pod
     }
 

@@ -5140,6 +5140,7 @@ items = [
     "runtime_route_policy::home_route",
     "runtime_route_policy::batch_provider_routes",
     "runtime_route_policy::binding_headroom",
+    "runtime_route_policy::native_assignment_headroom",
     "runtime_route_policy::journaled_create_route",
     "runtime_route_policy::funding_route",
     "runtime_route_policy::provider_existence",

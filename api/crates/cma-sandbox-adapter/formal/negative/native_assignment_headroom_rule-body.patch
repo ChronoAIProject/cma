@@ -1,0 +1,11 @@
+--- a/src/hosted/runtime_route_policy.rs
++++ b/src/hosted/runtime_route_policy.rs
+@@ -66,7 +66,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_assignment_headroom_rule(limit, assigned, result)))]
+ pub fn native_assignment_headroom(limit: usize, assigned: usize) -> usize {
+     if assigned < limit {
+-        limit - assigned
++        limit
+     } else {
+         0
+     }

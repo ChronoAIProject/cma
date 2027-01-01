@@ -1,7 +1,7 @@
 use super::*;
 use crate::allocation_probe::AllocationProbe;
-use crate::hosted::provider_backend::ingress_tests::{backend, plan, policy, request, Transport};
-use crate::ingress_budget::{AdmissionRefusal, IngressClass, IngressWorkScope};
+use crate::hosted::live::provider_backend::ingress_tests::{backend, plan, policy, request, Transport};
+use cma_sandbox_contract::ingress_budget::{AdmissionRefusal, IngressClass, IngressWorkScope};
 use futures_util::FutureExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -143,7 +143,7 @@ fn b6_ingress_router_keeps_unsupported_and_capacity_refusals_without_fallback() 
     let (root, policy) = policy();
     let provider = Arc::new(Transport::default());
     let router = router(
-        Some(Arc::new(crate::hosted::InMemoryHostedBackend::default())),
+        Some(Arc::new(crate::hosted::live::InMemoryHostedBackend::default())),
         Some(Arc::new(backend(provider.clone()))),
     );
     let handles = handles();
@@ -226,8 +226,8 @@ impl HostedBackend for Recovery {
     async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: &crate::hosted::HostedMutation,
-    ) -> Result<crate::hosted::HostedMutationReceipt> {
+        _: &crate::hosted_control_values::HostedMutation,
+    ) -> Result<crate::hosted_control_values::HostedMutationReceipt> {
         panic!("no runtime mutation")
     }
     async fn teardown(&self, _: &RuntimeHandle) -> Result<()> {
@@ -332,7 +332,7 @@ fn b6_ingress_router_forwarding_allocates_only_the_selected_operation() {
 #[test]
 fn b6_ingress_router_result_remains_charged_through_physical_deallocation() {
     use crate::allocation_probe::deallocation;
-    const TEST: &str = "hosted::agent_sandbox_backend::routing::ingress_tests::b6_ingress_router_result_remains_charged_through_physical_deallocation";
+    const TEST: &str = "hosted::live::agent_sandbox_backend::routing::ingress_tests::b6_ingress_router_result_remains_charged_through_physical_deallocation";
     if deallocation::isolated(TEST) {
         return;
     }

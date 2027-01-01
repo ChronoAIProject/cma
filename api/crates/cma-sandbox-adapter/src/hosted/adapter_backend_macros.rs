@@ -352,8 +352,8 @@ macro_rules! routing_hosted_backend {
                 request: &ProviderSandboxRequest,
                 home: Option<&HomeVolumeAttachment>,
                 operation_id: &str,
-                action: crate::RuntimeTransitionAction,
-            ) -> Result<crate::RuntimeTransitionPermit> {
+                action: cma_sandbox_contract::runtime::RuntimeTransitionAction,
+            ) -> Result<cma_sandbox_contract::runtime::RuntimeTransitionPermit<RuntimeHandle>> {
                 if let Some(home) = home {
                     self.verify_retained_home_route(handle, &home.request)?;
                 }
@@ -367,7 +367,7 @@ macro_rules! routing_hosted_backend {
                 handle: &RuntimeHandle,
                 request: &ProviderSandboxRequest,
                 home: Option<&HomeVolumeAttachment>,
-                permit: &crate::RuntimeTransitionPermit,
+                permit: &cma_sandbox_contract::runtime::RuntimeTransitionPermit<RuntimeHandle>,
             ) -> Result<()> {
                 if let Some(home) = home {
                     self.verify_retained_home_route(handle, &home.request)?;

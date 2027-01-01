@@ -8,14 +8,14 @@ use super::AgentSandboxBackend;
 use crate::{provider::ProviderSandboxRequest, Result, RuntimeHandle};
 
 #[async_trait::async_trait]
-impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
+impl crate::hosted::live::HostedRetainedStartupPolicy for AgentSandboxBackend {
     // formal: no decision — Forward the original runtime, request and Home to the native observation port.
     async fn inspect_retained_startup_policy(
         &self,
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         home: &crate::HomeVolumeAttachment,
-    ) -> Result<crate::RetainedStartupPolicyPredecessor> {
+    ) -> Result<cma_sandbox_contract::runtime_startup_policy::RetainedStartupPolicyPredecessor> {
         self.client
             .observe_retained_startup_policy_predecessor(handle, request, home)
             .await
@@ -28,7 +28,7 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
         previous: &ProviderSandboxRequest,
         next: &ProviderSandboxRequest,
         home: &crate::HomeVolumeAttachment,
-        admission: &crate::RetainedStartupPolicyUpgrade<'_>,
+        admission: &cma_sandbox_contract::runtime_startup_policy::RetainedStartupPolicyUpgrade<'_>,
     ) -> Result<()> {
         self.client
             .upgrade_retained_startup_policy(handle, previous, home, admission)
@@ -38,7 +38,7 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
                 .set_runtime_deadline(handle, next, until)
                 .await?;
         }
-        let target = crate::agent_sandbox::TargetStartupExpectation {
+        let target = crate::agent_sandbox::native::TargetStartupExpectation {
             sandbox_uid: admission.predecessor.uid.clone(),
             generation: admission.successor_generation,
             target_image: admission.target_image.to_owned(),
@@ -53,7 +53,7 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
         handle: &RuntimeHandle,
         previous: &ProviderSandboxRequest,
         home: &crate::HomeVolumeAttachment,
-        admission: &crate::RetainedStartupPolicyUpgrade<'_>,
+        admission: &cma_sandbox_contract::runtime_startup_policy::RetainedStartupPolicyUpgrade<'_>,
     ) -> Result<()> {
         self.client
             .park_retained_startup_policy(handle, previous, home, admission)
@@ -64,8 +64,8 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
     async fn verify_retained_startup_policy(
         &self,
         handle: &RuntimeHandle,
-        readback: &crate::RetainedStartupPolicyReadback<'_>,
-    ) -> Result<crate::RuntimeStartupPolicyObservation> {
+        readback: &cma_sandbox_contract::runtime_startup_policy::RetainedStartupPolicyReadback<'_, cma_runtime_wire::runtime_status::RuntimeStatusRequest>,
+    ) -> Result<cma_runtime_wire::runtime_startup_policy::RuntimeStartupPolicyObservation> {
         self.transport
             .verify_retained_startup_policy(handle, readback)
             .await

@@ -6,7 +6,7 @@ macro_rules! hosted_runtime_routing_selection {
     () => {
 use super::*;
 use super::provider::home_route_matches;
-use cma_sandbox_adapter::runtime_route_policy::{batch_provider_routes, binding_headroom, funding_route, runtime_existence, provider_existence, ExistencePlan, FundingRoute};
+use $crate::runtime_route_policy::{batch_provider_routes, binding_headroom, funding_route, runtime_existence, provider_existence, ExistencePlan, FundingRoute};
 
 impl RuntimeBackends {
     // formal: core — Select the complete originally used provider set and retain its minimum observed binding headroom. | hosted::runtime_route_policy::batch_provider_routes
@@ -53,7 +53,7 @@ impl RuntimeBackends {
             return Ok(());
         };
         let native = routes.is_native(home)?;
-        let identity = crate::hosted::deployment::provider_request_identity(request)?;
+        let identity = crate::hosted::deployment_bridge::provider_request_identity(request)?;
         let selected = self
             .routing
             .select(&identity.sandbox_id, identity.generation, native)
@@ -71,7 +71,7 @@ impl RuntimeBackends {
     pub(super) fn routed_native_pools_for_home(
         &self,
         home: &crate::HomeVolumeRequest,
-    ) -> Result<Option<&dyn crate::agent_sandbox::NativePoolControl>> {
+    ) -> Result<Option<&dyn crate::agent_sandbox::native::NativePoolControl>> {
         self.require_home_routes(home)?;
         if let Some(routes) = &self.home_routes {
             if !home_route_matches(routes, routes.is_native(home)?, true, home.scope.is_some()) {
@@ -87,7 +87,7 @@ impl RuntimeBackends {
         request: &ProviderSandboxRequest,
         image: &crate::RuntimeImage,
         home: &crate::HomeVolumeRequest,
-    ) -> Result<crate::agent_sandbox::NativePoolBinding> {
+    ) -> Result<crate::agent_sandbox::native::NativePoolBinding> {
         self.require_home_routes(home)?;
         if !self.allocation_provider(request).await? {
             return Err(AdapterError::Rejected(

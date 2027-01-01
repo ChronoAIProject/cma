@@ -1,8 +1,8 @@
 //! Bound file reads to a verified native assignment while the Runtime checks its live home.
 use super::*;
-use crate::agent_sandbox::{NativeHomeRevision, NativeRuntimeProof};
-use crate::file_read_diagnostics::{measure, measure_by_result, Stage as ReadStage};
-use cma_sandbox_adapter::{
+use crate::agent_sandbox::native::{NativeHomeRevision, NativeRuntimeProof};
+use cma_sandbox_contract::file_read_diagnostics::{measure, measure_by_result, Stage as ReadStage};
+use crate::{
     native_file_read_policy::{
         native_file_read_cache_matches, native_file_read_eligible, native_file_read_legacy_refusal,
         native_file_read_receipt_matches,
@@ -15,7 +15,7 @@ use tokio::time::{Duration, Instant};
 const BINDING_VALIDITY: Duration = Duration::from_millis(crate::owner_protocol::RECEIVER_LEASE_MS);
 const DISPATCH_MARGIN: Duration = Duration::from_secs(2);
 
-// formal: blocked — Keep the original file-read dispatch deadline. | Tokio monotonic time | Pass the exact remaining nanoseconds and strict dispatch margin to the checked comparison. | hosted::agent_sandbox_backend::file_read::tests::binding_reuse_requires_exact_boot_and_enough_validity_for_dispatch
+// formal: blocked — Keep the original file-read dispatch deadline. | Tokio monotonic time | Pass the exact remaining nanoseconds and strict dispatch margin to the checked comparison. | hosted::live::agent_sandbox_backend::file_read::tests::binding_reuse_requires_exact_boot_and_enough_validity_for_dispatch
 fn dispatch_deadline(expires: Instant, now: Instant) -> Result<Instant> {
     let remaining = expires.checked_duration_since(now).map(|duration| duration.as_nanos());
     if relay_retry_before_deadline(DISPATCH_MARGIN.as_nanos(), remaining) {
@@ -41,7 +41,7 @@ struct VerifiedBinding {
 }
 
 impl FileReadBinding {
-    // formal: blocked — Reuse only a live proof for the exact requested boot. | Tokio monotonic time and the retained proof | Forward original boot IDs and the remaining nanoseconds without extending expiry. | hosted::agent_sandbox_backend::file_read::tests::binding_reuse_requires_exact_boot_and_enough_validity_for_dispatch
+    // formal: blocked — Reuse only a live proof for the exact requested boot. | Tokio monotonic time and the retained proof | Forward original boot IDs and the remaining nanoseconds without extending expiry. | hosted::live::agent_sandbox_backend::file_read::tests::binding_reuse_requires_exact_boot_and_enough_validity_for_dispatch
     fn current(&self, boot: &str, now: Instant) -> Option<&VerifiedBinding> {
         self.verified.as_ref().filter(|binding| {
             native_file_read_cache_matches(
@@ -207,7 +207,7 @@ impl AgentSandboxBackend {
                     return Ok(None);
                 }
                 assigned.file_read.lock().await.verified = None;
-                Err(crate::hosted::reply::failure_error(failure))
+                Err(crate::hosted::live::reply::failure_error(failure))
             }
             _ => Err(AdapterError::unexpected_reply("file read")),
         }
@@ -266,6 +266,15 @@ mod tests {
         };
         assert_eq!(proof.current("boot", now).unwrap().expires, expires);
         assert!(proof.current("replacement", now).is_none());
-        assert!(proof.current("boot", expires - DISPATCH_MARGIN).is_none());
+        let cutoff = expires - DISPATCH_MARGIN;
+        let tick = Duration::from_nanos(1);
+        assert!(proof.current("boot", cutoff).is_none());
+        assert_eq!(dispatch_deadline(expires, cutoff - tick).unwrap(), expires);
+        for now in [cutoff, cutoff + tick, expires + tick] {
+            assert!(matches!(
+                dispatch_deadline(expires, now),
+                Err(AdapterError::Unavailable(detail)) if detail == "file read binding expired"
+            ));
+        }
     }
 }

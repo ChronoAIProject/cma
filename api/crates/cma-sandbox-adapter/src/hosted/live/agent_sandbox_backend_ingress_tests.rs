@@ -1,7 +1,8 @@
 use super::*;
 use crate::allocation_probe::{deallocation, AllocationProbe};
-use crate::hosted::provider_backend::ingress_tests::{plan, policy};
-use crate::ingress_budget::{IngressClass, IngressWorkScope};
+use crate::hosted::live::provider_backend::ingress_tests::{plan, policy};
+use cma_runtime_wire::{prepared_agent_status::PreparedAgentStatusRequest, ConversationId};
+use cma_sandbox_contract::ingress_budget::{IngressClass, IngressWorkScope};
 use futures_util::FutureExt;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
@@ -52,8 +53,8 @@ impl HostedControlTransport for Transport {
     async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: &crate::hosted::HostedMutation,
-    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        _: &crate::hosted_control_values::HostedMutation,
+    ) -> crate::Result<crate::hosted_control_values::HostedMutationReceipt> {
         panic!("exchange cannot open an Agent")
     }
     async fn retire(&self, _: &RuntimeHandle) -> Result<()> {
@@ -75,7 +76,7 @@ fn backend(transport: Arc<dyn HostedControlTransport>) -> (AgentSandboxBackend, 
     });
     let client = AgentSandboxClient::new(
         kube::Client::new(service, "synthetic"),
-        crate::agent_sandbox::AgentSandboxConfig {
+        crate::agent_sandbox::native::AgentSandboxConfig {
             namespace: "synthetic".into(),
             deployment: "synthetic".into(),
             runtime_class: None,
@@ -98,7 +99,7 @@ fn request(policy: &IngressOwnershipPolicy) -> OwnedWork<RequestFrame> {
     use sha2::{Digest, Sha256};
     IngressWorkScope::new(policy.admit(IngressClass::Data, plan(4096)).unwrap()).initialize_owned(
         || {
-            RequestFrame::CacheSkillArchive(crate::SkillArchive {
+            RequestFrame::CacheSkillArchive(cma_runtime_wire::agent::SkillArchive {
                 sha256: format!("{:x}", Sha256::digest(b"synthetic")),
                 bytes: b"synthetic".to_vec(),
             })
@@ -115,7 +116,7 @@ async fn only_revival_waits_for_a_slow_cold_boot_and_still_times_out() {
     use binding::Readiness;
     use std::time::Duration;
 
-    let target = crate::agent_sandbox::TargetStartupExpectation {
+    let target = crate::agent_sandbox::native::TargetStartupExpectation {
         sandbox_uid: "uid".into(),
         generation: 2,
         target_image: "fixture".into(),
@@ -187,21 +188,36 @@ async fn b6_ingress_native_status_refuses_before_wire_or_native_reads_under_pres
     let transport = Arc::new(Transport::default());
     let (backend, reads) = backend(transport.clone());
     let handle = handle();
-    let input = crate::hosted::provider_backend::ingress_tests::request(&policy);
+    let runtime_status = crate::hosted::live::provider_backend::ingress_tests::request(&policy);
+    let prepared_status =
+        IngressWorkScope::new(policy.admit(IngressClass::Data, plan(4096)).unwrap())
+            .initialize_owned(|| RequestFrame::PreparedAgentStatus(PreparedAgentStatusRequest {
+                sandbox_id: "sbx_one".into(),
+                generation: 1,
+                home_identity: "a".repeat(43),
+                boot_id: "b".repeat(32),
+                workspace_id: "workspace-1".into(),
+                slot: AgentSlot::new("agent-1"),
+                open_rt_op_id: "c".repeat(64),
+                conversation_id: ConversationId::new("conversation-1"),
+                authority_fence: 1,
+            }));
     let available = policy.budget(IngressClass::Data).available_bytes();
     let pressure = policy
         .admit(IngressClass::Data, plan(available))
         .unwrap()
         .initialize(|| vec![0u8; available - 1024]);
-    let mut probe = AllocationProbe::new();
-    let error = probe
-        .track(|| backend.exchange_admitted(&handle, input, &policy))
-        .unwrap_err();
-    assert!(matches!(
-        error,
-        AdmittedError::Unsupported("native status validation requires admitted reads")
-    ));
-    assert_eq!(probe.allocated(), 0);
+    for input in [runtime_status, prepared_status] {
+        let mut probe = AllocationProbe::new();
+        let error = probe
+            .track(|| backend.exchange_admitted(&handle, input, &policy))
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            AdmittedError::Unsupported("native status validation requires admitted reads")
+        ));
+        assert_eq!(probe.allocated(), 0);
+    }
     assert_eq!(transport.calls.load(SeqCst), 0);
     assert_eq!(transport.legacy.load(SeqCst), 0);
     assert_eq!(reads.load(SeqCst), 0);
@@ -412,7 +428,7 @@ async fn b6_ingress_native_legacy_exchange_keeps_its_status_validation_path() {
 
 #[tokio::test]
 async fn b6_ingress_native_result_remains_charged_until_physical_free() {
-    const TEST: &str = "hosted::agent_sandbox_backend::ingress_tests::b6_ingress_native_result_remains_charged_until_physical_free";
+    const TEST: &str = "hosted::live::agent_sandbox_backend::ingress_tests::b6_ingress_native_result_remains_charged_until_physical_free";
     if deallocation::isolated(TEST) {
         return;
     }
