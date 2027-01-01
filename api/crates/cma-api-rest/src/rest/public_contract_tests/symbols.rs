@@ -2,6 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
+use super::timestamps;
+
 pub(super) struct Symbols {
     current: BTreeMap<String, Value>,
     captured_strings: Vec<(Value, Value)>,
@@ -79,7 +81,8 @@ impl Symbols {
             canonical.is_number(),
             "capture type differs for {name}"
         );
-        if actual.is_string() {
+        if actual.is_string() && !timestamps::is_timestamp(actual) {
+            // IDs can recur elsewhere in the response. Timestamps are applied only at their capture paths.
             if let Some((_, previous)) = self
                 .captured_strings
                 .iter()
@@ -94,6 +97,54 @@ impl Symbols {
                 .push((actual.clone(), canonical.clone()));
         }
         self.current.insert(name.to_owned(), actual.clone());
+    }
+
+    pub fn capture_body(
+        &mut self,
+        case_id: &str,
+        captures: &BTreeMap<String, String>,
+        body: &mut Value,
+        expected: &Value,
+    ) {
+        if let Some(pointer) = timestamps::uncaptured(body, expected, captures, "") {
+            panic!(
+                "{case_id}: uncaptured response timestamp at {pointer} (actual {}, expected {})",
+                body.pointer(&pointer).expect("timestamp in actual body"),
+                expected
+                    .pointer(&pointer)
+                    .expect("timestamp in expected body"),
+            );
+        }
+
+        let mut by_pointer = Vec::new();
+        for (symbol, pointer) in captures {
+            assert!(
+                pointer.starts_with('/'),
+                "{case_id} invalid JSON capture pointer"
+            );
+            let actual = body
+                .pointer(pointer)
+                .unwrap_or_else(|| panic!("{case_id} missing actual capture {pointer}"));
+            let canonical = expected
+                .pointer(pointer)
+                .unwrap_or_else(|| panic!("{case_id} missing canonical capture {pointer}"));
+            let timestamp = timestamps::is_timestamp(actual);
+            assert_eq!(
+                timestamp,
+                timestamps::is_timestamp(canonical),
+                "{case_id} timestamp capture format differs at {pointer}"
+            );
+            self.capture(symbol, actual, canonical);
+            if actual.is_number() || timestamp {
+                by_pointer.push((pointer, canonical));
+            }
+        }
+        // Resolve every symbol from the original body, including captures that share a pointer.
+        for (pointer, canonical) in by_pointer {
+            body.pointer_mut(pointer)
+                .expect("captured field is still present")
+                .clone_from(canonical);
+        }
     }
 
     pub fn resolve(&self, value: &Value) -> Value {
@@ -226,6 +277,48 @@ fn named_captures_resolve_recursively_and_normalize_only_exact_scalars() {
         symbols.normalize(serde_json::json!({"id":"agt_real", "text":"prefix agt_real"})),
         serde_json::json!({"id":"agt_contract", "text":"prefix agt_real"})
     );
+}
+
+#[test]
+fn timestamps_with_the_same_actual_value_keep_their_own_expected_values() {
+    let mut symbols = Symbols::default();
+    let tick = "2027-01-02T00:00:00Z";
+    let mut body = serde_json::json!({"created_at": tick, "updated_at": tick, "fixed_at": tick});
+    let expected = serde_json::json!({
+        "created_at": "2026-09-05T00:00:00Z",
+        "updated_at": "2026-09-06T00:00:00Z",
+        "fixed_at": tick
+    });
+    let captures = BTreeMap::from([
+        ("created".into(), "/created_at".into()),
+        ("updated".into(), "/updated_at".into()),
+    ]);
+    symbols.capture_body("timestamps", &captures, &mut body, &expected);
+    assert_eq!(symbols.normalize(body), expected);
+    assert_eq!(symbols.resolve(&serde_json::json!("$created")), tick);
+}
+
+#[test]
+#[should_panic(expected = "clock: uncaptured response timestamp at /events/0/last~1activity~0")]
+fn one_capture_cannot_normalize_another_field_with_the_same_clock_value() {
+    let mut body = serde_json::json!({
+        "updated_at": "2027-01-02T00:00:00Z",
+        "events": [{"last/activity~": "2027-01-02T00:00:00Z"}]
+    });
+    let expected = serde_json::json!({
+        "updated_at": "2026-09-05T00:00:00Z",
+        "events": [{"last/activity~": "2026-09-05T00:00:00Z"}]
+    });
+    let captures = BTreeMap::from([("updated".into(), "/updated_at".into())]);
+    Symbols::default().capture_body("clock", &captures, &mut body, &expected);
+}
+
+#[test]
+#[should_panic(expected = "clock: uncaptured response timestamp at /data/0/created_at")]
+fn numeric_timestamps_require_their_own_capture() {
+    let mut body = serde_json::json!({"data": [{"created_at": 1_798_848_001}]});
+    let expected = serde_json::json!({"data": [{"created_at": 1_788_566_400}]});
+    Symbols::default().capture_body("clock", &BTreeMap::new(), &mut body, &expected);
 }
 
 #[test]

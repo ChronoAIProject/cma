@@ -758,6 +758,7 @@
         "bodyKind": "json"
       },
       "captures": {
+        "time_trigger_state_save_unavailable_reference_created_at": "/created_at",
         "updated_at": "/updated_at"
       }
     },
@@ -891,6 +892,7 @@
         "bodyKind": "json"
       },
       "captures": {
+        "time_trigger_state_save_valid_reference_created_at": "/created_at",
         "updated_at": "/updated_at"
       }
     },
@@ -2343,6 +2345,7 @@
       },
       "captures": {
         "retired_at": "/retired_at",
+        "time_trigger_state_retire_created_at": "/created_at",
         "updated_at": "/updated_at"
       }
     },

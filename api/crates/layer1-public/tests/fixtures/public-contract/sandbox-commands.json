@@ -55,6 +55,7 @@
         "admitted_at": "/admitted_at",
         "command_id": "/command_id",
         "lifecycle_due": "/lifecycle/result/result_due_at",
+        "lifecycle_started": "/lifecycle/result/started_at",
         "queue_deadline": "/queue_deadline"
       }
     },
@@ -112,6 +113,7 @@
         "admitted_at": "/admitted_at",
         "command_id": "/command_id",
         "lifecycle_due": "/lifecycle/result/result_due_at",
+        "lifecycle_started": "/lifecycle/result/started_at",
         "queue_deadline": "/queue_deadline"
       }
     },
@@ -161,6 +163,7 @@
         "admitted_at": "/admitted_at",
         "command_id": "/command_id",
         "lifecycle_due": "/lifecycle/result/result_due_at",
+        "lifecycle_started": "/lifecycle/result/started_at",
         "queue_deadline": "/queue_deadline"
       }
     },
@@ -318,6 +321,7 @@
         "admitted_at": "/admitted_at",
         "command_id": "/command_id",
         "lifecycle_due": "/lifecycle/result/result_due_at",
+        "lifecycle_started": "/lifecycle/result/started_at",
         "queue_deadline": "/queue_deadline"
       }
     },
@@ -696,6 +700,7 @@
         "admitted_at": "/admitted_at",
         "command_id": "/command_id",
         "lifecycle_due": "/lifecycle/result/result_due_at",
+        "lifecycle_started": "/lifecycle/result/started_at",
         "queue_deadline": "/queue_deadline"
       }
     },

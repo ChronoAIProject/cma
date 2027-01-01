@@ -527,7 +527,8 @@
       },
       "captures": {
         "at": "/at",
-        "new_share": "/share/id"
+        "new_share": "/share/id",
+        "time_share_create_success_share_created_at": "/share/created_at"
       }
     },
     {
@@ -958,7 +959,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "at": "/at"
+        "at": "/at",
+        "time_share_revoke_success_share_revoked_at": "/share/revoked_at"
       }
     },
     {
@@ -1338,7 +1340,8 @@
       },
       "captures": {
         "at": "/at",
-        "new_share": "/share/id"
+        "new_share": "/share/id",
+        "time_share_create_replay_share_created_at": "/share/created_at"
       }
     },
     {

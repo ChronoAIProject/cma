@@ -93,7 +93,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_agent_profile_list_items_0_created_at": "/items/0/created_at",
+        "time_agent_profile_list_items_0_updated_at": "/items/0/updated_at"
+      }
     },
     {
       "id": "agent-profile-read",
@@ -129,7 +132,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_agent_profile_read_created_at": "/created_at",
+        "time_agent_profile_read_updated_at": "/updated_at"
+      }
     },
     {
       "id": "agent-profile-update",
@@ -180,7 +186,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "agent_updated": "/updated_at"
+        "agent_updated": "/updated_at",
+        "time_agent_profile_update_created_at": "/created_at"
       }
     },
     {
@@ -325,7 +332,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_agent_profile_revisions_items_0_published_at": "/items/0/published_at"
+      }
     },
     {
       "id": "agent-profile-exact-revision",
@@ -356,7 +365,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_agent_profile_exact_revision_published_at": "/published_at"
+      }
     },
     {
       "id": "agent-profile-public",
@@ -404,7 +415,9 @@
         "bodyKind": "json"
       },
       "captures": {
-        "agent_updated": "/updated_at"
+        "agent_updated": "/updated_at",
+        "time_agent_profile_public_created_at": "/created_at",
+        "time_agent_profile_public_latest_revision_published_at": "/latest_revision/published_at"
       }
     },
     {
@@ -437,7 +450,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_agent_marketplace_list_items_0_published_at": "/items/0/published_at"
+      }
     },
     {
       "id": "agent-marketplace-read",
@@ -482,7 +497,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_agent_marketplace_read_revision_published_at": "/revision/published_at",
+        "time_agent_marketplace_read_summary_published_at": "/summary/published_at"
+      }
     },
     {
       "id": "agent-marketplace-fork",
@@ -578,7 +596,9 @@
       },
       "captures": {
         "agent_retired": "/retired_at",
-        "agent_updated": "/updated_at"
+        "agent_updated": "/updated_at",
+        "time_agent_profile_retire_created_at": "/created_at",
+        "time_agent_profile_retire_latest_revision_published_at": "/latest_revision/published_at"
       }
     },
     {
@@ -729,7 +749,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_workspace_profile_list_items_0_created_at": "/items/0/created_at",
+        "time_workspace_profile_list_items_0_updated_at": "/items/0/updated_at"
+      }
     },
     {
       "id": "workspace-profile-read",
@@ -767,7 +790,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_workspace_profile_read_created_at": "/created_at",
+        "time_workspace_profile_read_updated_at": "/updated_at"
+      }
     },
     {
       "id": "workspace-profile-update",
@@ -822,6 +848,7 @@
         "bodyKind": "json"
       },
       "captures": {
+        "time_workspace_profile_update_created_at": "/created_at",
         "workspace_updated": "/updated_at"
       }
     },
@@ -973,7 +1000,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_workspace_profile_revisions_items_0_published_at": "/items/0/published_at"
+      }
     },
     {
       "id": "workspace-profile-exact-revision",
@@ -1006,7 +1035,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_workspace_profile_exact_revision_published_at": "/published_at"
+      }
     },
     {
       "id": "workspace-profile-public",
@@ -1056,6 +1087,8 @@
         "bodyKind": "json"
       },
       "captures": {
+        "time_workspace_profile_public_created_at": "/created_at",
+        "time_workspace_profile_public_latest_revision_published_at": "/latest_revision/published_at",
         "workspace_updated": "/updated_at"
       }
     },
@@ -1089,7 +1122,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_workspace_marketplace_list_items_0_published_at": "/items/0/published_at"
+      }
     },
     {
       "id": "workspace-marketplace-read",
@@ -1136,7 +1171,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_workspace_marketplace_read_revision_published_at": "/revision/published_at",
+        "time_workspace_marketplace_read_summary_published_at": "/summary/published_at"
+      }
     },
     {
       "id": "workspace-marketplace-fork",
@@ -1235,6 +1273,8 @@
         "bodyKind": "json"
       },
       "captures": {
+        "time_workspace_profile_retire_created_at": "/created_at",
+        "time_workspace_profile_retire_latest_revision_published_at": "/latest_revision/published_at",
         "workspace_retired": "/retired_at",
         "workspace_updated": "/updated_at"
       }
@@ -1406,7 +1446,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_sandbox_profile_list_items_0_created_at": "/items/0/created_at",
+        "time_sandbox_profile_list_items_0_updated_at": "/items/0/updated_at"
+      }
     },
     {
       "id": "sandbox-profile-read",
@@ -1452,7 +1495,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_sandbox_profile_read_created_at": "/created_at",
+        "time_sandbox_profile_read_updated_at": "/updated_at"
+      }
     },
     {
       "id": "sandbox-profile-update",
@@ -1518,7 +1564,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "sandbox_updated": "/updated_at"
+        "sandbox_updated": "/updated_at",
+        "time_sandbox_profile_update_created_at": "/created_at"
       }
     },
     {
@@ -1678,7 +1725,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_sandbox_profile_revisions_items_0_published_at": "/items/0/published_at"
+      }
     },
     {
       "id": "sandbox-profile-exact-revision",
@@ -1714,7 +1763,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_sandbox_profile_exact_revision_published_at": "/published_at"
+      }
     },
     {
       "id": "sandbox-profile-public",
@@ -1772,7 +1823,9 @@
         "bodyKind": "json"
       },
       "captures": {
-        "sandbox_updated": "/updated_at"
+        "sandbox_updated": "/updated_at",
+        "time_sandbox_profile_public_created_at": "/created_at",
+        "time_sandbox_profile_public_latest_revision_published_at": "/latest_revision/published_at"
       }
     },
     {
@@ -1805,7 +1858,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_sandbox_marketplace_list_items_0_published_at": "/items/0/published_at"
+      }
     },
     {
       "id": "sandbox-marketplace-read",
@@ -1859,7 +1914,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_sandbox_marketplace_read_revision_published_at": "/revision/published_at",
+        "time_sandbox_marketplace_read_summary_published_at": "/summary/published_at"
+      }
     },
     {
       "id": "sandbox-marketplace-fork",
@@ -1975,7 +2033,9 @@
       },
       "captures": {
         "sandbox_retired": "/retired_at",
-        "sandbox_updated": "/updated_at"
+        "sandbox_updated": "/updated_at",
+        "time_sandbox_profile_retire_created_at": "/created_at",
+        "time_sandbox_profile_retire_latest_revision_published_at": "/latest_revision/published_at"
       }
     },
     {
