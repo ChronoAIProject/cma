@@ -1,4 +1,9 @@
 //! Configure the hosted Codex adapter and its runtime services.
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! codex_hosted_construction {
+    () => {
 use super::*;
 
 /// Configuration for Codex inside a hosted sandbox.
@@ -111,4 +116,6 @@ impl HostedAgentRuntime for CodexRuntime {
             recovered_context_sequence: None,
         })
     }
+}
+    };
 }

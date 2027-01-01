@@ -2,6 +2,7 @@
 
 use cma_sandbox_adapter::codex_config as config;
 mod connections;
+#[path = "codex/construction_binding.rs"]
 mod construction;
 pub(crate) mod deliverable_output;
 pub use construction::{CodexAdapter, CodexSandboxSpec};
@@ -72,6 +73,7 @@ pub fn render_open_agent_plan(
         .map_err(Into::into)
 }
 
+#[path = "codex/adapter_binding.rs"]
 mod adapter;
 
 #[cfg(test)]

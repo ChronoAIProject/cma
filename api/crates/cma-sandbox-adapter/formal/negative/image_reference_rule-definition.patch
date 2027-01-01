@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_policy_spec.rs
++++ b/src/hosted/deployment_policy_spec.rs
+@@ -34,3 +34,3 @@
+     match parts {
+-        None => result == ImageReference::MissingDigest,
++        None => result != ImageReference::Invalid,
+         Some((name, digest)) => {

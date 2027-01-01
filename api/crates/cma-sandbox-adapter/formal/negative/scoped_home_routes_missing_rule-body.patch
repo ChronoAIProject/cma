@@ -1,0 +1,7 @@
+--- a/src/hosted/backend_policy.rs
++++ b/src/hosted/backend_policy.rs
+@@ -31,3 +31,3 @@
+ pub fn scoped_home_routes_missing(configured: bool, scoped: bool) -> bool {
+-    !configured && scoped
++    !configured
+ }

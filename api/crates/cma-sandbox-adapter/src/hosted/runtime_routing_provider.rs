@@ -1,3 +1,9 @@
+//! Implementation bound to the original Layer 3 caller types.
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! hosted_runtime_routing_provider {
+    () => {
 use super::*;
 
 /// Persistence port for the provider chosen before a runtime creation request.
@@ -33,7 +39,7 @@ impl RuntimeBackends {
     ) -> Result<()> {
         self.require_home_routes(home)?;
         if let Some(routes) = &self.home_routes {
-            if routes.is_native(home)? != handle.0.starts_with("agent-sandbox:")
+            if routes.is_native(home)? != matches!(cma_sandbox_adapter::runtime_routing_backend_ingress::admitted_runtime_route(true, handle.0.as_bytes()), cma_sandbox_adapter::runtime_routing_backend_ingress::AdmittedRuntimeRoute::AgentSandbox)
                 && !(home.scope.is_none() && routes.shares_legacy_authority())
             {
                 return Err(AdapterError::Rejected(
@@ -45,7 +51,7 @@ impl RuntimeBackends {
         Ok(())
     }
     pub(super) fn require_home_routes(&self, home: &crate::HomeVolumeRequest) -> Result<()> {
-        if self.home_routes.is_none() && home.scope.is_some() {
+        if cma_sandbox_adapter::hosted_backend_policy::scoped_home_routes_missing(self.home_routes.is_some(), home.scope.is_some()) {
             return Err(AdapterError::Rejected(
                 "recorded home storage authority is not configured".into(),
             ));
@@ -94,6 +100,8 @@ impl RuntimeBackends {
     }
 
     pub(super) fn for_handle(&self, handle: &RuntimeHandle) -> Result<&dyn HostedBackend> {
-        self.select(handle.0.starts_with("agent-sandbox:"))
+        self.select(matches!(cma_sandbox_adapter::runtime_routing_backend_ingress::admitted_runtime_route(true, handle.0.as_bytes()), cma_sandbox_adapter::runtime_routing_backend_ingress::AdmittedRuntimeRoute::AgentSandbox))
     }
+}
+    };
 }

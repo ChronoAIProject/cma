@@ -1,34 +1,139 @@
-//! New work renders the release it was admitted against.
-use super::{
-    deployment::{
-        NYXID_PROXY_BASE_URL, PLACEHOLDER_CREDENTIAL, RUNTIME_CONTRACT_METADATA,
-        RUNTIME_GENERATION_METADATA, RUNTIME_IMAGE_METADATA, SPEC_FINGERPRINT_METADATA,
-    },
+//! Recover the exact historical provider request and construct the admitted successor.
+use crate::provider_model::ProviderSandboxRequest;
+use cma_runtime_wire::provider_finality::provider_request_digest;
+use cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_VERSION;
+use super::deployment::{
     image_sha256, provider_request_fingerprint, provider_request_identity, validate_runtime_image,
+    DeploymentError, RUNTIME_CONTRACT_METADATA, RUNTIME_GENERATION_METADATA,
+    RUNTIME_IMAGE_METADATA, SPEC_FINGERPRINT_METADATA,
+};
+
+pub const JOURNAL_RECOVERY: &str = "CHRONO_RUNTIME_LEGACY_JOURNAL_RECOVERY_ENABLED";
+const RUNTIME_GENERATION: &str = "CHRONO_RUNTIME_GENERATION";
+const RUNTIME_CONTRACT: &str = "CHRONO_RUNTIME_CONTRACT";
+const HISTORICAL_RUNTIME_CONTRACT: &str = "3";
+
+pub fn retained_predecessor_for_digest(
+        request: &ProviderSandboxRequest,
+        recorded_contract: Option<&str>,
+        digest: &str,
+    ) -> Result<ProviderSandboxRequest, DeploymentError> {
+        let identity = provider_request_identity(request)?;
+        if matches!(
+            identity.runtime_contract.as_str(),
+            HISTORICAL_RUNTIME_CONTRACT | RUNTIME_CONTRACT_VERSION
+        ) && recorded_contract.is_none_or(|contract| contract == identity.runtime_contract)
+            && provider_request_digest(request)? == digest
+        {
+            return Ok(request.clone());
+        }
+
+        if recorded_contract.is_none_or(|contract| contract == HISTORICAL_RUNTIME_CONTRACT) {
+            let mut historical = request.clone();
+            historical.metadata.insert(
+                RUNTIME_CONTRACT_METADATA.into(),
+                HISTORICAL_RUNTIME_CONTRACT.into(),
+            );
+            historical
+                .env
+                .insert(RUNTIME_CONTRACT.into(), HISTORICAL_RUNTIME_CONTRACT.into());
+            for policy in [None, Some("false"), Some("true")] {
+                match policy {
+                    Some(policy) => historical
+                        .env
+                        .insert(JOURNAL_RECOVERY.into(), policy.into()),
+                    None => historical.env.remove(JOURNAL_RECOVERY),
+                };
+                historical.metadata.remove(SPEC_FINGERPRINT_METADATA);
+                let fingerprint = provider_request_fingerprint(&historical)?;
+                historical
+                    .metadata
+                    .insert(SPEC_FINGERPRINT_METADATA.into(), fingerprint);
+                if provider_request_digest(&historical)? == digest {
+                    return Ok(historical);
+                }
+            }
+        }
+        Err(DeploymentError::Rejected(
+            "retained startup policy predecessor differs from its recorded request".into(),
+        ))
+    }
+
+pub fn retained_startup_policy_successor(
+        request: &ProviderSandboxRequest,
+        image: &str,
+        generation: u64,
+    ) -> Result<ProviderSandboxRequest, DeploymentError> {
+        validate_runtime_image(&request.image.uri)?;
+        validate_runtime_image(image)?;
+        let predecessor = provider_request_identity(request)?;
+        if generation <= predecessor.generation
+            || request.volumes.is_empty()
+            || request
+                .metadata
+                .get("cma/home-identity")
+                .is_none_or(|identity| !cma_runtime_wire::valid_home_identity(identity))
+            || request.env.get(RUNTIME_GENERATION) != request.metadata.get(RUNTIME_GENERATION_METADATA)
+        {
+            return Err(DeploymentError::Rejected(
+                "retained startup policy requires an exact home and a reserved successor generation"
+                    .into(),
+            ));
+        }
+        let mut successor = request.clone();
+        successor.metadata.remove(SPEC_FINGERPRINT_METADATA);
+        if provider_request_fingerprint(&successor)? != predecessor.spec_fingerprint {
+            return Err(DeploymentError::Rejected(
+                "frozen retained runtime fingerprint does not match".into(),
+            ));
+        }
+
+        successor.image.uri = image.to_owned();
+        let generation = generation.to_string();
+        successor
+            .metadata
+            .insert(RUNTIME_GENERATION_METADATA.into(), generation.clone());
+        successor
+            .metadata
+            .insert(RUNTIME_IMAGE_METADATA.into(), image_sha256(image));
+        successor.metadata.insert(
+            RUNTIME_CONTRACT_METADATA.into(),
+            RUNTIME_CONTRACT_VERSION.into(),
+        );
+        successor.env.insert(RUNTIME_GENERATION.into(), generation);
+        successor
+            .env
+            .insert(RUNTIME_CONTRACT.into(), RUNTIME_CONTRACT_VERSION.into());
+        successor.env.remove(JOURNAL_RECOVERY);
+        successor.metadata.insert(
+            SPEC_FINGERPRINT_METADATA.into(),
+            provider_request_fingerprint(&successor)?,
+        );
+        Ok(successor)
+    }
+
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! hosted_deployment_request {
+    () => {
+use super::{
     HostedDeployment,
 };
 use crate::{
     provider::ProviderSandboxRequest, AdapterError, RuntimeProvisionRequest, SandboxSpec,
-    RUNTIME_CONTRACT_VERSION,
 };
+#[cfg(test)]
+use crate::RUNTIME_CONTRACT_VERSION;
+#[cfg(test)]
+use super::deployment::{RUNTIME_CONTRACT_METADATA, SPEC_FINGERPRINT_METADATA, provider_request_fingerprint};
 use std::borrow::Cow;
 
-pub(crate) const JOURNAL_RECOVERY: &str = "CHRONO_RUNTIME_LEGACY_JOURNAL_RECOVERY_ENABLED";
+pub(crate) use cma_sandbox_adapter::hosted_deployment_request::JOURNAL_RECOVERY;
+#[cfg(test)]
 const RUNTIME_GENERATION: &str = "CHRONO_RUNTIME_GENERATION";
+#[cfg(test)]
 const RUNTIME_CONTRACT: &str = "CHRONO_RUNTIME_CONTRACT";
-const HISTORICAL_RUNTIME_CONTRACT: &str = "3";
-pub use cma_sandbox_contract::agent_provider::SERVICE_CREDENTIAL_ENVIRONMENT_NAMES;
-use cma_sandbox_contract::agent_provider::{SERVICE_CREDENTIAL_ENV_NAME, SERVICE_PROXY_ENV_NAME};
-
-pub(super) fn service_credential_environment() -> [(String, String); 2] {
-    [
-        (SERVICE_PROXY_ENV_NAME.into(), NYXID_PROXY_BASE_URL.into()),
-        (
-            SERVICE_CREDENTIAL_ENV_NAME.into(),
-            PLACEHOLDER_CREDENTIAL.into(),
-        ),
-    ]
-}
 
 impl RuntimeProvisionRequest {
     pub(in crate::hosted) fn released_spec(&self) -> Cow<'_, SandboxSpec> {
@@ -69,52 +174,12 @@ pub(crate) trait RetainedPredecessor: Sized {
 }
 
 impl RetainedPredecessor for ProviderSandboxRequest {
-    /// Recover the exact previous request from the persisted request digest.
-    /// Contract 3 wrote three distinct journal-policy representations.
     fn retained_predecessor_for_digest(
         &self,
         recorded_contract: Option<&str>,
         digest: &str,
     ) -> crate::Result<Self> {
-        let identity = provider_request_identity(self)?;
-        if matches!(
-            identity.runtime_contract.as_str(),
-            HISTORICAL_RUNTIME_CONTRACT | RUNTIME_CONTRACT_VERSION
-        ) && recorded_contract.is_none_or(|contract| contract == identity.runtime_contract)
-            && crate::provider_request_digest(self)? == digest
-        {
-            return Ok(self.clone());
-        }
-
-        if recorded_contract.is_none_or(|contract| contract == HISTORICAL_RUNTIME_CONTRACT) {
-            let mut historical = self.clone();
-            historical.metadata.insert(
-                RUNTIME_CONTRACT_METADATA.into(),
-                HISTORICAL_RUNTIME_CONTRACT.into(),
-            );
-            historical
-                .env
-                .insert(RUNTIME_CONTRACT.into(), HISTORICAL_RUNTIME_CONTRACT.into());
-            for policy in [None, Some("false"), Some("true")] {
-                match policy {
-                    Some(policy) => historical
-                        .env
-                        .insert(JOURNAL_RECOVERY.into(), policy.into()),
-                    None => historical.env.remove(JOURNAL_RECOVERY),
-                };
-                historical.metadata.remove(SPEC_FINGERPRINT_METADATA);
-                let fingerprint = provider_request_fingerprint(&historical)?;
-                historical
-                    .metadata
-                    .insert(SPEC_FINGERPRINT_METADATA.into(), fingerprint);
-                if crate::provider_request_digest(&historical)? == digest {
-                    return Ok(historical);
-                }
-            }
-        }
-        Err(AdapterError::Rejected(
-            "retained startup policy predecessor differs from its recorded request".into(),
-        ))
+        cma_sandbox_adapter::hosted_deployment_request::retained_predecessor_for_digest(self, recorded_contract, digest).map_err(Into::into)
     }
 }
 
@@ -124,60 +189,8 @@ pub trait RetainedStartupPolicyRequest: Sized {
 }
 
 impl RetainedStartupPolicyRequest for ProviderSandboxRequest {
-    /// Render an admitted retained successor from the frozen predecessor.
-    /// The caller supplies the exact reserved generation and release image.
-    /// Contract 4 recovers from retained state without the historical policy flag.
-    fn retained_startup_policy_successor(
-        &self,
-        image: &str,
-        generation: u64,
-    ) -> crate::Result<Self> {
-        validate_runtime_image(&self.image.uri)?;
-        validate_runtime_image(image)?;
-        let predecessor = provider_request_identity(self)?;
-        if generation <= predecessor.generation
-            || self.volumes.is_empty()
-            || self
-                .metadata
-                .get("cma/home-identity")
-                .is_none_or(|identity| !crate::valid_home_identity(identity))
-            || self.env.get(RUNTIME_GENERATION) != self.metadata.get(RUNTIME_GENERATION_METADATA)
-        {
-            return Err(AdapterError::Rejected(
-                "retained startup policy requires an exact home and a reserved successor generation"
-                    .into(),
-            ));
-        }
-        let mut successor = self.clone();
-        successor.metadata.remove(SPEC_FINGERPRINT_METADATA);
-        if provider_request_fingerprint(&successor)? != predecessor.spec_fingerprint {
-            return Err(AdapterError::Rejected(
-                "frozen retained runtime fingerprint does not match".into(),
-            ));
-        }
-
-        successor.image.uri = image.to_owned();
-        let generation = generation.to_string();
-        successor
-            .metadata
-            .insert(RUNTIME_GENERATION_METADATA.into(), generation.clone());
-        successor
-            .metadata
-            .insert(RUNTIME_IMAGE_METADATA.into(), image_sha256(image));
-        successor.metadata.insert(
-            RUNTIME_CONTRACT_METADATA.into(),
-            RUNTIME_CONTRACT_VERSION.into(),
-        );
-        successor.env.insert(RUNTIME_GENERATION.into(), generation);
-        successor
-            .env
-            .insert(RUNTIME_CONTRACT.into(), RUNTIME_CONTRACT_VERSION.into());
-        successor.env.remove(JOURNAL_RECOVERY);
-        successor.metadata.insert(
-            SPEC_FINGERPRINT_METADATA.into(),
-            provider_request_fingerprint(&successor)?,
-        );
-        Ok(successor)
+    fn retained_startup_policy_successor(&self, image: &str, generation: u64) -> crate::Result<Self> {
+        cma_sandbox_adapter::hosted_deployment_request::retained_startup_policy_successor(self, image, generation).map_err(Into::into)
     }
 }
 
@@ -303,4 +316,6 @@ mod tests {
                 .is_err());
         }
     }
+}
+    };
 }

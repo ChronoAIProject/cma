@@ -1,3 +1,9 @@
+//! Implementation bound to the original Layer 3 caller types.
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! hosted_retained_policy_native {
+    () => {
 use super::AgentSandboxBackend;
 use crate::{provider::ProviderSandboxRequest, Result, RuntimeHandle};
 
@@ -60,4 +66,6 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
             .verify_retained_startup_policy(handle, readback)
             .await
     }
+}
+    };
 }

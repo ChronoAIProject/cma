@@ -235,3 +235,10 @@ pub use agent_sandbox::{funding, funding_policy};
 pub use agent_sandbox::{sandbox_model, sandbox_model_policy};
 
 pub use hosted::{startup_timing, startup_timing_policy};
+
+pub use hosted::deployment as hosted_deployment;
+pub use hosted::deployment_policy;
+pub use hosted::control_correlation as hosted_control_correlation;
+pub use hosted::backend_policy as hosted_backend_policy;
+
+pub use hosted::deployment_request as hosted_deployment_request;

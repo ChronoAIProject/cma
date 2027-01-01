@@ -1139,3 +1139,9 @@ mod native_sandbox_model;
 
 #[path = "boundary/startup_timing.rs"]
 mod startup_timing;
+
+#[path = "boundary/deployment_policy.rs"]
+mod deployment_policy;
+
+#[path = "boundary/backend_policy.rs"]
+mod backend_policy;

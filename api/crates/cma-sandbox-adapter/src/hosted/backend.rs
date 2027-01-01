@@ -1,13 +1,20 @@
-use super::adapter::hosted_backend;
-use super::{HostedMutation, HostedMutationReceipt, RuntimeRecoveryCommand};
-use crate::provider::ProviderSandboxRequest;
-use crate::wire::v4;
-use crate::wire::{RequestFrame, ResponseFrame};
-use crate::{ConversationChannel, ConversationUpdate, Result, RuntimeHandle, RuntimeObservation};
-use tokio::sync::mpsc;
+//! Hosted lifecycle API with the caller's concrete pool, transport and authority types.
 mod agent_runtime;
-pub use agent_runtime::{HostedAgentOpenSettings, HostedAgentRuntime};
-hosted_backend! {
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! hosted_backend_interfaces {
+    () => {
+    pub use $crate::hosted_control_values::{HostedMutation, HostedMutationReceipt};
+    use $crate::provider_model::ProviderSandboxRequest;
+    use cma_runtime_wire::wire::{v4, RequestFrame, ResponseFrame};
+    use crate::{ConversationChannel, ConversationUpdate, Result, RuntimeHandle, RuntimeObservation};
+    use super::RuntimeRecoveryCommand;
+    use tokio::sync::mpsc;
+
+    $crate::hosted_agent_runtime_interfaces!();
+
+$crate::hosted_backend! {
     bootstrap_runtime(BootstrapRuntimeRequest) -> BootstrapRuntimeResponse as Bootstrap;
     bootstrap_prepared_runtime(BootstrapPreparedRuntimeRequest) -> BootstrapPreparedRuntimeResponse as BootstrapPrepared;
     initialize_workspace(InitializeWorkspaceRequest) -> InitializeWorkspaceResponse as InitializeWorkspace;
@@ -158,7 +165,7 @@ hosted_backend! {
         request: &ProviderSandboxRequest,
         _existing: Option<&RuntimeHandle>,
     ) -> Result<()> {
-        if request.funded_until.is_some() {
+        if cma_sandbox_adapter::hosted_backend_policy::funded_deadline(request.funded_until) {
             return Err(crate::AdapterError::Unsupported(
                 "funded provider deadlines are unavailable".into(),
             ));
@@ -514,4 +521,6 @@ hosted_backend! {
 
     async fn teardown(&self, handle: &RuntimeHandle) -> Result<()>;
     }
+}
+    };
 }

@@ -1,5 +1,8 @@
-use crate::{AgentHomePlan, AgentHomeRequest, AgentLaunch, AgentOpenRequest, Result};
-
+//! Runtime rendering interface with the caller's concrete retained tool bindings.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! hosted_agent_runtime_interfaces {
+    () => {
 /// Kernel-specific settings used while opening its ACP conversation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostedAgentOpenSettings {
@@ -17,16 +20,16 @@ pub struct HostedAgentOpenSettings {
     /// This permits reattachment only; it never supplies conversation/tool authority.
     pub already_initialized_error: Option<serde_json::Value>,
     /// Provider-proved read-only evidence of an exact completed conversation open.
-    pub open_completion: Option<super::super::HostedOpenCompletionProtocol>,
+    pub open_completion: Option<super::HostedOpenCompletionProtocol>,
     /// Trusted control-plane binding; never supplied by a provider renderer.
-    pub context_refresh: Option<super::super::managed_context::HostedContextRefresh>,
+    pub context_refresh: Option<super::managed_context::HostedContextRefresh>,
     pub permission_mode: Option<String>,
     /// Effective permission supplied by the control plane for a retained conversation.
     pub retained_permission: Option<crate::PermissionLevel>,
     pub own_credential: bool,
-    pub channel_tool: Option<super::super::HostedChannelToolBinding>,
-    pub provider_tool: Option<super::super::HostedProviderToolBinding>,
-    pub access_tool: Option<super::super::HostedAccessToolBinding>,
+    pub channel_tool: Option<super::HostedChannelToolBinding>,
+    pub provider_tool: Option<super::HostedProviderToolBinding>,
+    pub access_tool: Option<super::HostedAccessToolBinding>,
     /// Control-plane correlation for an already admitted turn; not launch data.
     pub recovered_prompt: Option<crate::PromptIdentity>,
     /// Control-plane admitted context replay; input stays restricted to this
@@ -35,9 +38,9 @@ pub struct HostedAgentOpenSettings {
 }
 /// Provider-specific rendering needed by the otherwise shared hosted adapter.
 pub trait HostedAgentRuntime: Send + Sync {
-    fn home_plan(&self, request: &AgentHomeRequest) -> Result<AgentHomePlan>;
-    fn launch(&self, request: &AgentOpenRequest) -> Result<AgentLaunch>;
-    fn open_settings(&self, request: &AgentOpenRequest) -> Result<HostedAgentOpenSettings> {
+    fn home_plan(&self, request: &crate::AgentHomeRequest) -> Result<crate::AgentHomePlan>;
+    fn launch(&self, request: &crate::AgentOpenRequest) -> Result<crate::AgentLaunch>;
+    fn open_settings(&self, request: &crate::AgentOpenRequest) -> Result<HostedAgentOpenSettings> {
         Ok(HostedAgentOpenSettings {
             coordinated_ingress: false,
             retained_json: false,
@@ -58,4 +61,6 @@ pub trait HostedAgentRuntime: Send + Sync {
             recovered_context_sequence: None,
         })
     }
+}
+    };
 }

@@ -1,3 +1,9 @@
+//! Implementation bound to the original Layer 3 caller types.
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! hosted_retained_startup_policy_binding {
+    () => {
 use crate::{provider::ProviderSandboxRequest, Result, RuntimeHandle};
 
 /// Provider operations for the admitted retained-home transition.
@@ -44,4 +50,6 @@ pub(super) fn require(
     backend.retained_startup_policy().ok_or_else(|| {
         crate::AdapterError::Unsupported("retained runtime startup policy is unavailable".into())
     })
+}
+    };
 }

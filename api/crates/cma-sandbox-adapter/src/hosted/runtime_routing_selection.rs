@@ -1,5 +1,9 @@
 //! Choose among runtime providers for allocations and recorded homes, and fan
-//! batch questions out to every configured provider.
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! hosted_runtime_routing_selection {
+    () => {
 use super::*;
 
 impl RuntimeBackends {
@@ -99,7 +103,7 @@ impl RuntimeBackends {
         request: &ProviderSandboxRequest,
         existing: Option<&RuntimeHandle>,
     ) -> Result<()> {
-        if request.funded_until.is_none() {
+        if !cma_sandbox_adapter::hosted_backend_policy::funded_deadline(request.funded_until) {
             return Ok(());
         }
         if let Some(handle) = existing {
@@ -142,4 +146,6 @@ impl RuntimeBackends {
         }
         Ok(all)
     }
+}
+    };
 }

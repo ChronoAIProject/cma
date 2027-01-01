@@ -1,3 +1,11 @@
+//! Implementation bound to the original Layer 3 caller types.
+
+pub mod prepared_adoption;
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! codex_hosted_adapter {
+    () => {
 use super::*;
 use crate::owner_protocol::{
     SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
@@ -9,6 +17,7 @@ use crate::{
 };
 
 use cma_sandbox_adapter::{checked_prepared_adoption, codex_filesystem};
+use cma_sandbox_adapter::hosted_backend_policy::{restart_receipt, stop_receipt, MutationStamp};
 
 #[async_trait::async_trait]
 impl SandboxAdapter for CodexAdapter {
@@ -394,11 +403,12 @@ impl SandboxAdapter for CodexAdapter {
     ) -> Result<v4::RestartAgentResponse> {
         let response = SandboxAdapter::restart_agent(&self.hosted, handle, request).await?;
         let original = &request.request.agent;
-        if response.authority_fence != request.authority_fence
-            || response.receipt.rt_op_id != request.request.rt_op_id
-            || response.receipt.reopened.agent_id != original.agent_id
-            || response.receipt.reopened.conversation_id != original.conversation_id
-        {
+        if !restart_receipt(
+            MutationStamp { fence: request.authority_fence, operation: &request.request.rt_op_id, slot: original.agent_id.as_str() },
+            MutationStamp { fence: response.authority_fence, operation: &response.receipt.rt_op_id, slot: response.receipt.reopened.agent_id.as_str() },
+            original.conversation_id.0.as_ref(),
+            response.receipt.reopened.conversation_id.0.as_ref(),
+        ) {
             return Err(crate::AdapterError::Rejected(
                 "runtime returned mismatched Agent restart evidence".into(),
             ));
@@ -412,11 +422,11 @@ impl SandboxAdapter for CodexAdapter {
         request: &v4::StopAgentRequest,
     ) -> Result<v4::StopAgentResponse> {
         let response = SandboxAdapter::stop_agent(&self.hosted, handle, request).await?;
-        if response.authority_fence != request.authority_fence
-            || response.receipt.rt_op_id != request.request.rt_op_id
-            || response.receipt.slot != request.request.slot
-            || response.receipt.live_processes != 0
-        {
+        if !stop_receipt(
+            MutationStamp { fence: request.authority_fence, operation: &request.request.rt_op_id, slot: request.request.slot.as_str() },
+            MutationStamp { fence: response.authority_fence, operation: &response.receipt.rt_op_id, slot: response.receipt.slot.as_str() },
+            response.receipt.live_processes,
+        ) {
             return Err(crate::AdapterError::Rejected(
                 "runtime did not prove process-zero for the requested Agent".into(),
             ));
@@ -542,4 +552,6 @@ impl SandboxAdapter for CodexAdapter {
     async fn teardown(&self, handle: &RuntimeHandle) -> Result<()> {
         self.hosted.teardown(handle).await
     }
+}
+    };
 }

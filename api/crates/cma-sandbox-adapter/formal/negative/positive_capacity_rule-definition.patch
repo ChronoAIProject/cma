@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_policy_spec.rs
++++ b/src/hosted/deployment_policy_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn positive_capacity_rule(cpu: u32, memory: u32, valid: bool) -> bool {
+-    valid <==> (cpu >= 1 && memory >= 1)
++    valid ==> (cpu >= 1 && memory >= 1)
+ }

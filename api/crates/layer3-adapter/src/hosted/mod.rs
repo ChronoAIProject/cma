@@ -52,7 +52,9 @@ mod agent_resources {
     pub(super) use super::adapter::worktree_branch_operation;
 }
 mod agent_sandbox_backend;
+#[path = "backend_binding.rs"]
 mod backend;
+#[path = "retained_startup_policy_binding.rs"]
 mod retained_startup_policy;
 pub use retained_startup_policy::HostedRetainedStartupPolicy;
 #[path = "capacity_recovery_caller.rs"]
@@ -61,12 +63,15 @@ pub use capacity_recovery::CapacityRecoveryNativeTransport;
 mod channel_tools;
 mod checkpoint_store;
 mod context_goal;
+#[path = "control_correlation_bridge.rs"]
 mod control_correlation;
 #[cfg(test)]
 mod credit_error_json_allocation_tests;
 #[cfg(test)]
 mod credit_error_json_tests;
+#[path = "deployment_bridge.rs"]
 mod deployment;
+#[path = "deployment_request_binding.rs"]
 mod deployment_request;
 #[path = "home_mount_bridge.rs"]
 mod home;

@@ -1,3 +1,9 @@
+//! Implementation bound to the original Layer 3 caller types.
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! hosted_retained_policy_routing {
+    () => {
 use super::*;
 
 #[async_trait::async_trait]
@@ -47,4 +53,6 @@ impl crate::hosted::HostedRetainedStartupPolicy for RuntimeBackends {
             .verify_retained_startup_policy(handle, readback)
             .await
     }
+}
+    };
 }

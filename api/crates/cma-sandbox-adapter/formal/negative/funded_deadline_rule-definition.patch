@@ -1,0 +1,7 @@
+--- a/src/hosted/backend_policy_spec.rs
++++ b/src/hosted/backend_policy_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn funded_deadline_rule(funded: Option<u64>, deadline: bool) -> bool {
+-    deadline <==> funded is Some
++    deadline ==> funded is Some
+ }

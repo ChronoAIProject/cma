@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_policy.rs
++++ b/src/hosted/deployment_policy.rs
+@@ -70,3 +70,3 @@
+     match parts {
+-        None => ImageReference::MissingDigest,
++        None => ImageReference::Invalid,
+         Some((name, digest)) if oci_reference_valid(name, digest) => ImageReference::Valid,

@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_policy.rs
++++ b/src/hosted/deployment_policy.rs
+@@ -60,3 +60,3 @@
+         if !oci_digest_byte(digest[index]) {
+-            return false;
++            return true;
+         }

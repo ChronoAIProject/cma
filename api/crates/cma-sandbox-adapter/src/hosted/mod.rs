@@ -127,3 +127,18 @@ pub mod native_http_telemetry_policy;
 
 pub mod startup_timing;
 pub mod startup_timing_policy;
+
+pub mod deployment;
+pub mod deployment_policy;
+
+mod adapter_backend_macros;
+mod backend;
+pub mod deployment_request;
+mod retained_startup_policy;
+mod retained_startup_policy_native;
+mod retained_startup_policy_routing;
+mod runtime_routing_backend;
+mod runtime_routing_provider;
+mod runtime_routing_selection;
+pub mod control_correlation;
+pub mod backend_policy;

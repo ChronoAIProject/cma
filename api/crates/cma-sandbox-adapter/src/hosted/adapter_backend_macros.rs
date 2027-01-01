@@ -1,4 +1,5 @@
 // Expand the provider permit methods before async_trait rewrites the hosted interfaces.
+#[macro_export]
 macro_rules! hosted_backend {
     ($($method:ident($request:ident) -> $response:ident as $variant:ident;)* {
         $($methods:tt)*
@@ -21,9 +22,9 @@ macro_rules! hosted_backend {
             async fn read_sandbox_owner_watermark(
                 &self,
                 _handle: &RuntimeHandle,
-                _receiver: &$crate::wire::v4::RuntimeIdentity,
-            ) -> $crate::Result<$crate::owner_protocol::SandboxOwnerWatermark> {
-                Err($crate::AdapterError::Unsupported("Sandbox ownership watermark is unavailable".into()))
+                _receiver: &crate::wire::v4::RuntimeIdentity,
+            ) -> crate::Result<crate::owner_protocol::SandboxOwnerWatermark> {
+                Err(crate::AdapterError::Unsupported("Sandbox ownership watermark is unavailable".into()))
             }
 
             async fn prepare_revive_receiver(
@@ -37,17 +38,17 @@ macro_rules! hosted_backend {
             async fn challenge_sandbox_owner(
                 &self,
                 _handle: &RuntimeHandle,
-                _owner: &$crate::owner_protocol::SandboxTransportOwner,
-            ) -> Result<$crate::owner_protocol::SandboxOwnerChallenge> {
-                Err($crate::AdapterError::Unsupported("Sandbox ownership exchange is unavailable".into()))
+                _owner: &crate::owner_protocol::SandboxTransportOwner,
+            ) -> Result<crate::owner_protocol::SandboxOwnerChallenge> {
+                Err(crate::AdapterError::Unsupported("Sandbox ownership exchange is unavailable".into()))
             }
 
             async fn confirm_sandbox_owner(
                 &self,
                 _handle: &RuntimeHandle,
-                _confirmation: &$crate::owner_protocol::SandboxOwnerConfirmation,
-            ) -> Result<$crate::owner_protocol::SandboxOwnerAcknowledgement> {
-                Err($crate::AdapterError::Unsupported("Sandbox ownership exchange is unavailable".into()))
+                _confirmation: &crate::owner_protocol::SandboxOwnerConfirmation,
+            ) -> Result<crate::owner_protocol::SandboxOwnerAcknowledgement> {
+                Err(crate::AdapterError::Unsupported("Sandbox ownership exchange is unavailable".into()))
             }
 
             /// Observe one persisted runtime handle via a named provider GET without
@@ -160,8 +161,7 @@ macro_rules! hosted_backend {
     };
 }
 
-pub(in crate::hosted) use hosted_backend;
-
+#[macro_export]
 macro_rules! native_hosted_backend {
     ($($methods:tt)*) => {
         impl AgentSandboxBackend {
@@ -297,8 +297,7 @@ macro_rules! native_hosted_backend {
     };
 }
 
-pub(in crate::hosted) use native_hosted_backend;
-
+#[macro_export]
 macro_rules! routing_hosted_backend {
     ($($methods:tt)*) => {
         #[async_trait::async_trait]
@@ -422,5 +421,3 @@ macro_rules! routing_hosted_backend {
         }
     };
 }
-
-pub(in crate::hosted) use routing_hosted_backend;

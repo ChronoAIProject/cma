@@ -1,0 +1,7 @@
+--- a/src/hosted/backend_policy.rs
++++ b/src/hosted/backend_policy.rs
+@@ -26,3 +26,3 @@
+     requested.fence == observed.fence && requested.operation == observed.operation
+-        && requested.slot == observed.slot && live == 0
++        && requested.slot == observed.slot && live <= 1
+ }

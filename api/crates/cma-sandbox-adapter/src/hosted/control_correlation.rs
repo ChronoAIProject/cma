@@ -1,18 +1,24 @@
 use sha2::{Digest as _, Sha256};
 
-use crate::wire::{RequestFrame, ResponseFrame};
-use crate::AdapterError;
+use cma_runtime_wire::wire::{RequestFrame, ResponseFrame};
+use cma_runtime_wire::runtime::RuntimeHandle;
+use cma_runtime_wire::{
+    runtime_failure::WireValueError, runtime_ledger_maintenance::valid_sha256,
+};
+use super::reply_policy::{hosted_git_revision_id_valid, hosted_command_receipts_match};
+use super::hosted_control_transport::{HostedMutation, HostedMutationReceipt};
+use crate::acp_session_validation::validate as validate_session;
+use crate::prepared_agent_resources::{validate_receipt, worktree_branch_operation};
 
-use super::reply::{valid_git_commit, valid_sha256, validate_command_receipts};
 
-use super::{HostedMutation, HostedMutationReceipt};
-use crate::wire::v4;
+use cma_runtime_wire::wire::v4;
 
-pub(super) fn validate_mutation_home(
-    handle: &crate::RuntimeHandle,
+pub fn validate_mutation_home(
+    handle: &RuntimeHandle,
+    test_home: Option<&str>,
     request: &HostedMutation,
     receipt: &HostedMutationReceipt,
-) -> crate::Result<()> {
+) -> Result<(), WireValueError> {
     let (plan, resources, operation) = match (request, receipt) {
         (HostedMutation::OpenComplete(request), HostedMutationReceipt::OpenComplete(response)) => (
             &request.request.resources,
@@ -31,18 +37,21 @@ pub(super) fn validate_mutation_home(
     };
     let home = super::hosted_control_transport::current_mutation_home(handle);
     // Direct transport fixtures use an explicit synthetic configured Home.
-    #[cfg(test)]
-    let home = home.or_else(|| Some("/home".into()));
+    let home = home.as_deref().or(test_home);
     let home = home.ok_or_else(|| {
-        AdapterError::Rejected("runtime mutation requires the configured Home".into())
+        WireValueError::Rejected("runtime mutation requires the configured Home".into())
     })?;
-    super::adapter::validate_agent_resource_receipt(&home, plan, resources, operation)
+    if validate_receipt(home, plan, resources, operation) {
+        Ok(())
+    } else {
+        Err(WireValueError::Rejected("runtime returned mismatched agent resources".into()))
+    }
 }
 
-pub(super) fn validate_mutation(
+pub fn validate_mutation(
     request: &HostedMutation,
     receipt: &HostedMutationReceipt,
-) -> crate::Result<()> {
+) -> Result<(), WireValueError> {
     let (expected_fence, expected_operation, _) = request.authority();
     let (actual_fence, actual_operation) = match receipt {
         HostedMutationReceipt::Bootstrap(response) => {
@@ -86,22 +95,22 @@ pub(super) fn validate_mutation(
         || expected_operation != actual_operation
         || !mutation_evidence_matches(request, receipt)
     {
-        return Err(AdapterError::Rejected(
+        return Err(WireValueError::Rejected(
             "runtime returned an uncorrelated v4 mutation receipt".into(),
         ));
     }
     Ok(())
 }
 
-pub(super) fn prepared_install_evidence_matches(
+pub fn prepared_install_evidence_matches(
     plan: &v4::CommandPlan,
     receipt: &v4::BootstrapPreparedRuntimeReceipt,
 ) -> bool {
     receipt.install_request_sha256 == prepared_install_sha256(plan)
-        && validate_command_receipts(&receipt.install_commands, plan.commands.len()).is_ok()
+        && hosted_command_receipts_match(&receipt.install_commands, plan.commands.len())
 }
 
-pub(super) fn prepared_install_sha256(plan: &v4::CommandPlan) -> String {
+pub fn prepared_install_sha256(plan: &v4::CommandPlan) -> String {
     // Match the durable install intent's versioned hash of the plan and bounds.
     let mut digest = Sha256::new();
     digest.update(b"chrono.install.request.v2\0");
@@ -130,11 +139,10 @@ fn mutation_evidence_matches(request: &HostedMutation, receipt: &HostedMutationR
             let request = &request.request;
             let receipt = &response.receipt;
             workspace_matches(&request.default_workspace, &receipt.default_workspace)
-                && validate_command_receipts(
+                && hosted_command_receipts_match(
                     &receipt.install_commands,
                     request.install.commands.len(),
                 )
-                .is_ok()
         }
         (
             HostedMutation::BootstrapPrepared(request),
@@ -147,8 +155,7 @@ fn mutation_evidence_matches(request: &HostedMutation, receipt: &HostedMutationR
             let request = &request.request;
             let receipt = &response.receipt;
             workspace_matches(&request.workspace, &receipt.workspace)
-                && validate_command_receipts(&receipt.setup_commands, request.setup.commands.len())
-                    .is_ok()
+                && hosted_command_receipts_match(&receipt.setup_commands, request.setup.commands.len())
         }
         (
             HostedMutation::RemoveWorkspace(request),
@@ -160,7 +167,7 @@ fn mutation_evidence_matches(request: &HostedMutation, receipt: &HostedMutationR
                 &request.request.resources,
                 &receipt.resources,
                 Some(&request.request.rt_op_id),
-            ) && super::acp_session_identity::validate(&receipt.conversation_id.0).is_ok()
+            ) && validate_session(&receipt.conversation_id.0).is_ok()
         }
         (HostedMutation::PurgeSlot(request), HostedMutationReceipt::PurgeSlot(response)) => {
             request.request.slot == response.receipt.slot
@@ -194,7 +201,7 @@ fn mutation_evidence_matches(request: &HostedMutation, receipt: &HostedMutationR
                 &response.receipt.resources,
                 None,
             ) && request.request.conversation_id == response.receipt.conversation_id
-                && super::acp_session_identity::validate(&response.receipt.conversation_id.0)
+                && validate_session(&response.receipt.conversation_id.0)
                     .is_ok()
                 && !response.receipt.output_stream_id.is_nil()
         }
@@ -219,13 +226,13 @@ fn workspace_matches(plan: &v4::WorkspacePlan, workspace: &v4::PublishedWorkspac
     workspace.workspace_id == plan.workspace_id
         && workspace.name == plan.name
         && std::path::Path::new(&workspace.path).is_absolute()
-        && valid_git_commit(&workspace.resolved_commit)
+        && hosted_git_revision_id_valid(workspace.resolved_commit.as_bytes())
         && match &plan.source {
-            crate::WorkspaceSource::RepositorySnapshot { .. } => workspace
+            cma_runtime_wire::workspace::WorkspaceSource::RepositorySnapshot { .. } => workspace
                 .source_commit
                 .as_deref()
-                .is_some_and(valid_git_commit),
-            crate::WorkspaceSource::PublicRepositorySnapshot { commit, .. } => {
+                .is_some_and(|commit| hosted_git_revision_id_valid(commit.as_bytes())),
+            cma_runtime_wire::workspace::WorkspaceSource::PublicRepositorySnapshot { commit, .. } => {
                 workspace.source_commit.as_ref() == Some(commit)
             }
             _ => workspace.source_commit.is_none(),
@@ -240,12 +247,12 @@ fn resources_match(
     resources.agent_id == plan.agent_id
         && std::path::Path::new(&resources.worktree_path).is_absolute()
         && std::path::Path::new(&resources.home).is_absolute()
-        && super::adapter::worktree_branch_operation(&plan.worktree.name, &resources.branch)
+        && worktree_branch_operation(&plan.worktree.name, &resources.branch)
             .is_some_and(|operation| {
                 creation_operation.is_none_or(|expected| expected == operation)
             })
-        && valid_git_commit(&resources.base_commit)
-        && (!valid_git_commit(&plan.base) || resources.base_commit == plan.base)
+        && hosted_git_revision_id_valid(resources.base_commit.as_bytes())
+        && (!hosted_git_revision_id_valid(plan.base.as_bytes()) || resources.base_commit == plan.base)
         && std::path::Path::new(&resources.worktree_path).ends_with(
             std::path::Path::new(&plan.worktree.workspace)
                 .join(".worktrees")
@@ -262,7 +269,7 @@ fn reopened_matches(plan: &v4::ReopenAgent, reopened: &v4::Reopened) -> bool {
     plan.agent_id == reopened.agent_id && plan.conversation_id == reopened.conversation_id
 }
 
-pub(super) fn validate(request: &RequestFrame, response: &ResponseFrame) -> crate::Result<()> {
+pub fn validate(request: &RequestFrame, response: &ResponseFrame) -> Result<(), WireValueError> {
     let correlated = match (request, response) {
         (RequestFrame::BrowserControl(request), ResponseFrame::BrowserControl(receipt)) => {
             request.agent_id == receipt.agent_id
@@ -284,9 +291,9 @@ pub(super) fn validate(request: &RequestFrame, response: &ResponseFrame) -> crat
                         || (receipt.observation.frame.is_none()
                             && matches!(
                                 receipt.observation.state,
-                                crate::BrowserState::Paused
-                                    | crate::BrowserState::NotEnabled
-                                    | crate::BrowserState::Unsupported
+                                cma_runtime_wire::browser::BrowserState::Paused
+                                    | cma_runtime_wire::browser::BrowserState::NotEnabled
+                                    | cma_runtime_wire::browser::BrowserState::Unsupported
                             ))
                 })
         }
@@ -296,9 +303,9 @@ pub(super) fn validate(request: &RequestFrame, response: &ResponseFrame) -> crat
         ) => receipt.validate_for(&upload.request).is_ok(),
         (RequestFrame::ListAgentFiles(request), ResponseFrame::ListAgentFiles(receipt)) => {
             receipt.path == request.path
-                && receipt.entries.len() <= crate::MAX_AGENT_FILE_ENTRIES
+                && receipt.entries.len() <= cma_runtime_wire::agent_filesystem::MAX_AGENT_FILE_ENTRIES
                 && receipt.entries.iter().all(|entry| {
-                    crate::valid_agent_file_path(&entry.path)
+                    cma_runtime_wire::agent_filesystem::valid_path(&entry.path)
                         && !entry.name.is_empty()
                         && !entry.name.contains('/')
                         && entry.name != "."
@@ -318,7 +325,7 @@ pub(super) fn validate(request: &RequestFrame, response: &ResponseFrame) -> crat
         }
         (RequestFrame::WriteAgentFile(request), ResponseFrame::WriteAgentFile(receipt)) => {
             receipt.path == request.path
-                && receipt.size_bytes <= crate::MAX_AGENT_FILE_BYTES
+                && receipt.size_bytes <= cma_runtime_wire::agent_filesystem::MAX_AGENT_FILE_BYTES
                 && valid_sha256(&receipt.sha256)
                 && request.content().is_ok_and(|bytes| {
                     receipt.size_bytes == bytes.len() as u64
@@ -353,13 +360,9 @@ pub(super) fn validate(request: &RequestFrame, response: &ResponseFrame) -> crat
     if correlated {
         Ok(())
     } else {
-        Err(AdapterError::Rejected(format!(
+        Err(WireValueError::Rejected(format!(
             "runtime returned an uncorrelated {:?} response",
             request.operation()
         )))
     }
 }
-
-#[cfg(test)]
-#[path = "control_correlation_tests.rs"]
-mod tests;

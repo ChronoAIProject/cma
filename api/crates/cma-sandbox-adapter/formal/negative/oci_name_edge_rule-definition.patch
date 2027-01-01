@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_policy_spec.rs
++++ b/src/hosted/deployment_policy_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn oci_name_edge_rule(byte: u8, valid: bool) -> bool {
+-    valid <==> oci_edge(byte)
++    valid ==> oci_edge(byte)
+ }

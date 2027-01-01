@@ -3,113 +3,108 @@ use std::collections::BTreeMap;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use sha2::{Digest, Sha256};
 
-pub use super::deployment_request::SERVICE_CREDENTIAL_ENVIRONMENT_NAMES;
-pub(crate) use cma_sandbox_adapter::target_startup::image_sha256;
-use crate::provider::{ProviderImage, ProviderSandboxRequest};
-use crate::{
-    AdapterCapabilities, AdapterError, RuntimeContract, RuntimeImage, SandboxSpec,
-    RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
-};
+pub use cma_sandbox_contract::agent_provider::SERVICE_CREDENTIAL_ENVIRONMENT_NAMES;
+use cma_sandbox_contract::agent_provider::{SERVICE_CREDENTIAL_ENV_NAME, SERVICE_PROXY_ENV_NAME};
+pub use crate::target_startup::image_sha256;
+use crate::provider_model::{ProviderError, ProviderImage, ProviderSandboxRequest};
+use cma_runtime_wire::runtime::RuntimeImage;
+use cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_VERSION;
+use cma_sandbox_contract::runtime::SandboxCapacity;
 
-pub use cma_sandbox_adapter::codex_home::PLACEHOLDER_CREDENTIAL;
-pub use cma_sandbox_adapter::codex_config::MODEL_PROXY_BASE_URL;
+pub use crate::codex_home::PLACEHOLDER_CREDENTIAL;
+pub use crate::codex_config::MODEL_PROXY_BASE_URL;
 pub const NYXID_PROXY_BASE_URL: &str = "http://127.0.0.2:9092";
 const MODEL_PROXY_BIND: &str = "127.0.0.1:9091";
 const NYXID_PROXY_BIND: &str = "127.0.0.2:9092";
-pub(super) use cma_sandbox_adapter::hosted_provider_identity::SANDBOX_METADATA;
-pub(super) const SPEC_FINGERPRINT_METADATA: &str = "cma/spec-sha256";
-pub(super) use cma_sandbox_adapter::hosted_provider_identity::CONTROL_PLANE_METADATA;
-pub(super) const RUNTIME_GENERATION_METADATA: &str = "cma/runtime-generation";
-pub(super) const RUNTIME_IMAGE_METADATA: &str = "cma/image-sha256";
-pub(super) const RUNTIME_CONTRACT_METADATA: &str = "cma/runtime-contract";
+pub use super::provider_identity::SANDBOX_METADATA;
+pub const SPEC_FINGERPRINT_METADATA: &str = "cma/spec-sha256";
+pub use super::provider_identity::CONTROL_PLANE_METADATA;
+pub const RUNTIME_GENERATION_METADATA: &str = "cma/runtime-generation";
+pub const RUNTIME_IMAGE_METADATA: &str = "cma/image-sha256";
+pub const RUNTIME_CONTRACT_METADATA: &str = "cma/runtime-contract";
 
-pub(crate) use cma_sandbox_adapter::hosted_provider_identity::ProviderIdentity;
+pub use super::provider_identity::ProviderIdentity;
 
-/// Deployment-owned hosted runtime configuration.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HostedDeployment {
-    pub image: RuntimeImage,
-    pub upstream_base_url: String,
-    pub upstream_wire_api: String,
-    pub platform_base_url: String,
+/// Borrow the public deployment configuration without moving caller ownership.
+pub struct DeploymentRef<'a> {
+    pub image: &'a RuntimeImage,
+    pub upstream_base_url: &'a str,
+    pub upstream_wire_api: &'a str,
+    pub platform_base_url: &'a str,
     pub default_timeout_seconds: Option<u64>,
 }
 
-impl Default for HostedDeployment {
-    fn default() -> Self {
-        Self {
-            image: RuntimeImage {
-                uri: "cma-runtime:dev".into(),
-                labels: BTreeMap::from([(
-                    RUNTIME_CONTRACT_LABEL.to_string(),
-                    RUNTIME_CONTRACT_VERSION.to_string(),
-                )]),
-            },
-            upstream_base_url: String::new(),
-            upstream_wire_api: "responses".into(),
-            platform_base_url: String::new(),
-            default_timeout_seconds: None,
-        }
+/// Borrow every field used in provider rendering from the original Sandbox specification.
+pub struct DeploymentSpecRef<'a> {
+    pub sandbox_id: &'a String,
+    pub capacity: &'a SandboxCapacity,
+    pub runtime_image: Option<&'a String>,
+    pub environment: &'a BTreeMap<String, String>,
+    pub reaches: &'a [String],
+    pub own_credential: bool,
+    pub home_directory: &'a String,
+    pub supervisor_program: &'a String,
+    pub timeout_seconds: Option<u64>,
+    pub created_by: Option<&'a String>,
+    pub has_home_volume: bool,
+    pub tool_proxy_url: Option<&'a String>,
+}
+
+#[derive(Debug)]
+pub enum DeploymentError {
+    Rejected(String),
+    Provider(ProviderError),
+    Wire(cma_runtime_wire::runtime_failure::WireValueError),
+}
+
+// formal: no decision — Preserve the exact provider error for the caller.
+impl From<ProviderError> for DeploymentError {
+    fn from(error: ProviderError) -> Self {
+        Self::Provider(error)
     }
 }
 
-impl HostedDeployment {
-    pub(crate) fn render_adoption(
-        &self,
-        adoption: &crate::RuntimeAdoptionRequest,
-        generation: u64,
-    ) -> crate::Result<ProviderSandboxRequest> {
-        let mut retained = self.clone();
-        if let Some(image) = &adoption.expected_image {
-            retained.image.uri.clone_from(image);
-        }
-        let request = retained.render_runtime(&adoption.spec, generation)?;
-        if adoption
-            .expected_image
-            .as_ref()
-            .is_some_and(|image| image != &request.image.uri)
-        {
-            return Err(AdapterError::Rejected(
-                "persisted runtime image conflicts with its specification".into(),
-            ));
-        }
-        Ok(request)
+// formal: no decision — Preserve the original Wire refusal.
+impl From<cma_runtime_wire::runtime_failure::WireValueError> for DeploymentError {
+    fn from(error: cma_runtime_wire::runtime_failure::WireValueError) -> Self {
+        Self::Wire(error)
     }
+}
 
-    pub fn contract(&self) -> crate::Result<RuntimeContract> {
-        RuntimeContract::admit(&self.image.uri, &self.image.labels)
-    }
+type DeploymentResult<T> = Result<T, DeploymentError>;
 
-    pub fn capabilities(&self) -> AdapterCapabilities {
-        self.contract()
-            .map(RuntimeContract::capabilities)
-            .unwrap_or_default()
-    }
+// formal: no decision — Supply the original fixed credential environment fields.
+fn service_credential_environment() -> [(String, String); 2] {
+    [
+        (SERVICE_PROXY_ENV_NAME.into(), NYXID_PROXY_BASE_URL.into()),
+        (SERVICE_CREDENTIAL_ENV_NAME.into(), PLACEHOLDER_CREDENTIAL.into()),
+    ]
+}
 
-    /// Render one provider request without placing any real credential in it.
-    pub fn render(&self, spec: &SandboxSpec) -> crate::Result<ProviderSandboxRequest> {
-        self.render_runtime(spec, 1)
-    }
-
+impl DeploymentRef<'_> {
     /// Render one exact non-zero provider runtime generation.
-    pub fn render_runtime(
+    pub fn render_runtime<E>(
         &self,
-        spec: &SandboxSpec,
+        spec: &DeploymentSpecRef<'_>,
         generation: u64,
-    ) -> crate::Result<ProviderSandboxRequest> {
-        self.contract()?;
+        apply_journal: impl FnOnce(&mut BTreeMap<String, String>) -> Result<(), E>,
+        render_home: impl FnOnce(&mut ProviderSandboxRequest) -> Result<(), E>,
+    ) -> Result<ProviderSandboxRequest, E>
+    where
+        E: From<DeploymentError>,
+    {
         validate_spec(spec)?;
         let image_uri = spec
             .runtime_image
-            .as_deref()
+            .map(String::as_str)
             .unwrap_or(self.image.uri.as_str());
         if spec.runtime_image.is_some() {
             validate_runtime_image(image_uri)?;
         }
-        if generation == 0 {
-            return Err(AdapterError::Rejected(
+        if !super::deployment_policy::positive_generation(generation) {
+            return Err(DeploymentError::Rejected(
                 "runtime generation must be non-zero".into(),
-            ));
+            ).into());
         }
 
         let mut env = BTreeMap::from([
@@ -147,36 +142,36 @@ impl HostedDeployment {
             ),
             (
                 "CHRONO_UPSTREAM_WIRE_API".to_string(),
-                self.upstream_wire_api.clone(),
+                self.upstream_wire_api.to_owned(),
             ),
             (
                 "CHRONO_PLATFORM_BASE_URL".to_string(),
-                self.platform_base_url.clone(),
+                self.platform_base_url.to_owned(),
             ),
             (
                 "CHRONO_PLATFORM_PROXY_BIND".to_string(),
                 NYXID_PROXY_BIND.to_string(),
             ),
         ]);
-        env.extend(super::deployment_request::service_credential_environment());
-        if spec.home_volume.is_some() {
-            env.insert("TMPDIR".into(), super::home::TRANSFER_ROOT.into());
+        env.extend(service_credential_environment());
+        if spec.has_home_volume {
+            env.insert("TMPDIR".into(), super::hosted_home::TRANSFER_ROOT.into());
         }
-        super::deployment_request::apply_retained_journal_policy(spec, &mut env)?;
-        if let Some(endpoint) = &spec.tool_proxy_url {
+        apply_journal(&mut env)?;
+        if let Some(endpoint) = spec.tool_proxy_url {
             env.insert("CHRONO_TOOL_PROXY_URL".into(), endpoint.clone());
         }
-        for (name, value) in &spec.environment {
+        for (name, value) in spec.environment {
             if env.contains_key(name) || name.starts_with("CHRONO_") || name.starts_with("NYXID_") {
-                return Err(AdapterError::Rejected(format!(
+                return Err(DeploymentError::Rejected(format!(
                     "sandbox environment may not override reserved variable {name}"
-                )));
+                )).into());
             }
             if name.is_empty() || name.contains('=') || name.contains('\0') || value.contains('\0')
             {
-                return Err(AdapterError::Rejected(format!(
+                return Err(DeploymentError::Rejected(format!(
                     "sandbox environment variable {name:?} is invalid"
-                )));
+                )).into());
             }
             env.insert(name.clone(), value.clone());
         }
@@ -193,7 +188,7 @@ impl HostedDeployment {
                 RUNTIME_CONTRACT_VERSION.to_string(),
             ),
         ]);
-        if let Some(created_by) = &spec.created_by {
+        if let Some(created_by) = spec.created_by {
             metadata.insert(CONTROL_PLANE_METADATA.to_string(), created_by.clone());
         }
 
@@ -215,7 +210,7 @@ impl HostedDeployment {
             metadata,
             volumes: Vec::new(),
         };
-        super::home::render(&mut request, spec)?;
+        render_home(&mut request)?;
         request.metadata.insert(
             SPEC_FINGERPRINT_METADATA.to_string(),
             provider_request_fingerprint(&request)?,
@@ -224,7 +219,7 @@ impl HostedDeployment {
     }
 }
 
-pub(crate) fn scoped_model_base_url(
+pub fn scoped_model_base_url(
     configured: &str,
     platform: &str,
     reaches: &[String],
@@ -257,37 +252,23 @@ pub(crate) fn scoped_model_base_url(
     upstream.to_string()
 }
 
-pub(crate) fn validate_runtime_image(image: &str) -> crate::Result<()> {
-    let Some((name, digest)) = image.rsplit_once("@sha256:") else {
-        return Err(AdapterError::Rejected(
+// formal: core — Classify the original last digest separator and immutable reference bytes. | hosted::deployment_policy::image_reference
+pub fn validate_runtime_image(image: &str) -> DeploymentResult<()> {
+    let parts = image.rsplit_once("@sha256:").map(|(name, digest)| (name.as_bytes(), digest.as_bytes()));
+    match super::deployment_policy::image_reference(parts) {
+        super::deployment_policy::ImageReference::MissingDigest => Err(DeploymentError::Rejected(
             "runtime image must be pinned by digest".into(),
-        ));
-    };
-    if name.is_empty()
-        || name.len() > 2_048
-        || name.contains('@')
-        || name.contains("://")
-        || name.starts_with(['.', '-', '_', '/', ':'])
-        || name.ends_with(['.', '-', '_', '/', ':'])
-        || name.contains("//")
-        || !name.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b'/' | b':')
-        })
-        || digest.len() != 64
-        || !digest
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
-    {
-        return Err(AdapterError::Rejected(
+        )),
+        super::deployment_policy::ImageReference::Invalid => Err(DeploymentError::Rejected(
             "runtime image must be a valid immutable OCI reference".into(),
-        ));
+        )),
+        super::deployment_policy::ImageReference::Valid => Ok(()),
     }
-    Ok(())
 }
 
-pub(crate) fn provider_request_fingerprint(
+pub fn provider_request_fingerprint(
     request: &ProviderSandboxRequest,
-) -> crate::Result<String> {
+) -> DeploymentResult<String> {
     request.validate_volumes()?;
     let ProviderSandboxRequest {
         funded_until: _,
@@ -300,7 +281,7 @@ pub(crate) fn provider_request_fingerprint(
         volumes,
     } = request;
     if metadata.contains_key(SPEC_FINGERPRINT_METADATA) {
-        return Err(AdapterError::Rejected(
+        return Err(DeploymentError::Rejected(
             "sandbox specification fingerprint is recursive".into(),
         ));
     }
@@ -333,33 +314,33 @@ pub(crate) fn provider_request_fingerprint(
     if !volumes.is_empty() {
         digest.update(b"\0cma-provider-volumes-v1\0");
         let encoded = serde_json::to_string(volumes)
-            .map_err(|error| AdapterError::Rejected(format!("encode runtime volumes: {error}")))?;
+            .map_err(|error| DeploymentError::Rejected(format!("encode runtime volumes: {error}")))?;
         hash_string(&mut digest, &encoded);
     }
     Ok(URL_SAFE_NO_PAD.encode(digest.finalize()))
 }
 
-pub(crate) fn provider_request_identity(
+pub fn provider_request_identity(
     request: &ProviderSandboxRequest,
-) -> crate::Result<ProviderIdentity> {
+) -> DeploymentResult<ProviderIdentity> {
     let identity = provider_metadata_identity(&request.metadata)?;
     if identity.image_sha256 != image_sha256(&request.image.uri) {
-        return Err(AdapterError::Rejected(
+        return Err(DeploymentError::Rejected(
             "provider request has an invalid image identity".into(),
         ));
     }
     Ok(identity)
 }
 
-pub(super) fn provider_metadata_identity(
+pub fn provider_metadata_identity(
     metadata: &BTreeMap<String, String>,
-) -> crate::Result<ProviderIdentity> {
+) -> DeploymentResult<ProviderIdentity> {
     let sandbox_id = required_metadata(metadata, SANDBOX_METADATA, "sandbox identity")?;
     if sandbox_id.trim() != sandbox_id
         || sandbox_id.len() > 256
         || sandbox_id.chars().any(char::is_control)
     {
-        return Err(AdapterError::Rejected(
+        return Err(DeploymentError::Rejected(
             "provider sandbox has an invalid sandbox identity".into(),
         ));
     }
@@ -373,13 +354,13 @@ pub(super) fn provider_metadata_identity(
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
     {
-        return Err(AdapterError::Rejected(
+        return Err(DeploymentError::Rejected(
             "provider sandbox has an invalid specification identity".into(),
         ));
     }
     let image = required_metadata(metadata, RUNTIME_IMAGE_METADATA, "image identity")?;
     if !sha256_fingerprint(image) {
-        return Err(AdapterError::Rejected(
+        return Err(DeploymentError::Rejected(
             "provider sandbox has an invalid image identity".into(),
         ));
     }
@@ -389,7 +370,7 @@ pub(super) fn provider_metadata_identity(
         || runtime_contract.len() > 64
         || runtime_contract.chars().any(char::is_control)
     {
-        return Err(AdapterError::Rejected(
+        return Err(DeploymentError::Rejected(
             "provider sandbox has an invalid runtime contract".into(),
         ));
     }
@@ -402,13 +383,13 @@ pub(super) fn provider_metadata_identity(
     })
 }
 
-fn required_generation(metadata: &BTreeMap<String, String>) -> crate::Result<u64> {
+fn required_generation(metadata: &BTreeMap<String, String>) -> DeploymentResult<u64> {
     let value = required_metadata(metadata, RUNTIME_GENERATION_METADATA, "runtime generation")?;
     let generation = value.parse::<u64>().map_err(|_| {
-        AdapterError::Rejected("provider runtime generation is not canonical".into())
+        DeploymentError::Rejected("provider runtime generation is not canonical".into())
     })?;
     if generation == 0 || generation.to_string() != *value {
-        return Err(AdapterError::Rejected(
+        return Err(DeploymentError::Rejected(
             "provider runtime generation is not canonical".into(),
         ));
     }
@@ -419,11 +400,11 @@ fn required_metadata<'a>(
     metadata: &'a BTreeMap<String, String>,
     name: &str,
     description: &str,
-) -> crate::Result<&'a String> {
+) -> DeploymentResult<&'a String> {
     metadata
         .get(name)
         .filter(|value| !value.trim().is_empty())
-        .ok_or_else(|| AdapterError::Rejected(format!("provider sandbox has no {description}")))
+        .ok_or_else(|| DeploymentError::Rejected(format!("provider sandbox has no {description}")))
 }
 
 fn sha256_fingerprint(value: &str) -> bool {
@@ -457,16 +438,16 @@ fn hash_length(digest: &mut Sha256, length: usize) {
     digest.update(u64::try_from(length).unwrap_or(u64::MAX).to_be_bytes());
 }
 
-fn validate_spec(spec: &SandboxSpec) -> crate::Result<()> {
+fn validate_spec(spec: &DeploymentSpecRef<'_>) -> DeploymentResult<()> {
     if spec.sandbox_id.trim().is_empty()
         || spec.sandbox_id.trim() != spec.sandbox_id
         || spec.sandbox_id.len() > 256
         || spec.sandbox_id.chars().any(char::is_control)
     {
-        return Err(AdapterError::Rejected("sandbox id is invalid".into()));
+        return Err(DeploymentError::Rejected("sandbox id is invalid".into()));
     }
-    if spec.capacity.cpu_millis == 0 || spec.capacity.memory_mib == 0 {
-        return Err(AdapterError::Rejected(
+    if !super::deployment_policy::positive_capacity(spec.capacity.cpu_millis, spec.capacity.memory_mib) {
+        return Err(DeploymentError::Rejected(
             "sandbox capacity must be greater than zero".into(),
         ));
     }
@@ -475,13 +456,9 @@ fn validate_spec(spec: &SandboxSpec) -> crate::Result<()> {
         || spec.home_directory.contains('\0')
         || spec.supervisor_program.contains('\0')
     {
-        return Err(AdapterError::Rejected(
+        return Err(DeploymentError::Rejected(
             "sandbox home and supervisor program must be absolute paths".into(),
         ));
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "deployment_tests.rs"]
-mod tests;
