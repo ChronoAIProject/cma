@@ -276,10 +276,7 @@ impl<'a> JobFields<'a> {
             fields.0.push(Number(i64::from(port)))
         });
         self.option(port.as_ref(), |fields, port| {
-            fields.0.push(match port {
-                IntOrString::Int(port) => Number(i64::from(*port)),
-                IntOrString::String(port) => Text(port),
-            });
+            fields.0.push(network_port_field(port));
         });
         self.option(protocol.as_deref(), |fields, protocol| {
             fields.0.push(Text(protocol))
@@ -360,4 +357,32 @@ pub(super) fn export_job_authority_fields(
         fields.0.extend([Text(agent_id), Text(conversation_id)]);
     });
     fields.0
+}
+
+// formal: blocked — Preserve the source port variant and exact payload. | Kubernetes IntOrString | Numeric and named ports remain distinct even if they have the same printed value. | provider::home_volumes::snapshot_jobs::identity::authority::raw_network_ports_keep_variants_and_payloads
+fn network_port_field(port: &IntOrString) -> ExportShapeField<'_> {
+    match port {
+        IntOrString::Int(port) => Number(i64::from(*port)),
+        IntOrString::String(port) => Text(port),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn raw_network_ports_keep_variants_and_payloads() {
+    assert!(matches!(
+        network_port_field(&IntOrString::Int(8080)),
+        Number(8080)
+    ));
+    assert!(
+        matches!(network_port_field(&IntOrString::Int(i32::MIN)), Number(value) if value == i64::from(i32::MIN))
+    );
+    assert!(matches!(
+        network_port_field(&IntOrString::String("8080".into())),
+        Text("8080")
+    ));
+    assert!(matches!(
+        network_port_field(&IntOrString::String("http".into())),
+        Text("http")
+    ));
 }

@@ -54,7 +54,12 @@ pub(super) fn receipt(
 
 // formal: core — Translate the proved provider phase into the original snapshot job phase. | cma_sandbox_adapter::home_export_phase::home_export_phase
 pub(super) fn phase(pod: &Pod) -> Result<Phase> {
-    match export_pod_phase(pod) {
+    phase_result(export_pod_phase(pod))
+}
+
+// formal: blocked — Map all original provider phases and exact refusal payloads. | Layer 3 AdapterError and Sandbox Contract HomeSnapshotExportJobPhase | Preserve both provider errors and all four job phases. | provider::home_volumes::snapshot_jobs::identity::raw_export_phase_preserves_every_variant
+fn phase_result(phase: ExportPhase) -> Result<Phase> {
+    match phase {
         ExportPhase::RemovalPending => Err(crate::AdapterError::Unavailable(
             "snapshot exporter removal is pending".into(),
         )),
@@ -64,4 +69,23 @@ pub(super) fn phase(pod: &Pod) -> Result<Phase> {
         ExportPhase::Ready => Ok(Phase::Ready),
         ExportPhase::Failed => Ok(Phase::Failed),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn raw_export_phase_preserves_every_variant() {
+    for (source, expected) in [
+        (ExportPhase::Pending, Phase::Pending),
+        (ExportPhase::Exporting, Phase::Exporting),
+        (ExportPhase::Ready, Phase::Ready),
+        (ExportPhase::Failed, Phase::Failed),
+    ] {
+        assert_eq!(phase_result(source).unwrap(), expected);
+    }
+    assert!(
+        matches!(phase_result(ExportPhase::RemovalPending), Err(crate::AdapterError::Unavailable(detail)) if detail == "snapshot exporter removal is pending")
+    );
+    assert!(
+        matches!(phase_result(ExportPhase::Invalid), Err(crate::AdapterError::Rejected(detail)) if detail == "snapshot exporter Pod identity or execution contract is inconsistent")
+    );
 }
