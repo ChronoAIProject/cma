@@ -27,7 +27,10 @@ async function openInventory(page: Page, baseURL: string, width: number, theme: 
     if (readOutcome === 'error' || status === 'failed') return route.abort('failed');
     return route.fulfill({ json: { items: status === 'starting' ? [] : [row] } });
   });
-  await page.goto('/agents');
+  const initial = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === '/api/v1/agents/provenance' && response.ok(),
+  );
+  await Promise.all([initial, page.goto('/agents')]);
   await expect(page.locator('body')).toHaveCSS('color-scheme', theme);
   const inventory = page.getByRole('region', { name: 'Personal tasks', exact: true });
   const result = inventory.getByRole('link', { name: row.title });

@@ -24,16 +24,7 @@ async fn place_sandbox(store: &MongoSandboxStore, parent: &Sandbox) {
 async fn seed_ordinary_provisioning_sandbox(store: &MongoSandboxStore, id: &str) -> Sandbox {
     let sandbox = provisioning_sandbox(id);
     store.create_sandbox(sandbox.clone()).await.unwrap();
-    // Model a retained ordinary queue entry that has yet to be claimed.
-    let queued = store
-        .sandboxes
-        .update_one(
-            doc! {"_id": sandbox.id.as_str(), "work_pending": false},
-            doc! {"$set": {"work_pending": true}},
-        )
-        .await
-        .unwrap();
-    assert_eq!(queued.modified_count, 1);
+    seed_pending_ordinary_sandbox_work(store, &sandbox.id).await;
     sandbox
 }
 
