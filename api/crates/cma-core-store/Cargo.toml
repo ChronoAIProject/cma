@@ -323,6 +323,8 @@ items = [
     "outbox_debt_transaction::read_open_sandbox",
     "outbox_debt_transaction::read_row",
     "outbox_debt_transaction::remaining_lease_filter",
+    "outbox_debt_transaction::rules",
+    "outbox_debt_transaction::rules::first_activation",
     "outbox_debt_transaction::unlinked_guard_filter",
     "outbox_debt_transaction::write_debt",
 ]

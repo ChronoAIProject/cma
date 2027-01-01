@@ -31,6 +31,20 @@ fn a_new_debt_row_records_activation_only_when_pending() {
             "created_at_ms": 42_i64, "next_attempt_at_ms": 42_i64, "attempts": 0_i64,
         }
     );
+    for (status, activated) in [
+        (OutboxStatus::Pending, Some(43)),
+        (OutboxStatus::GuardPending, None),
+        (OutboxStatus::Settled, None),
+        (OutboxStatus::DeadLetter, None),
+    ] {
+        assert_eq!(rules::first_activation(status, 43), activated);
+        assert_eq!(
+            new_debt_row(doc! {}, None, status, 43)
+                .get_i64("pending_activated_at_ms")
+                .ok(),
+            activated
+        );
+    }
 }
 
 #[test]

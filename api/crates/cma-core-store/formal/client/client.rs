@@ -23,6 +23,7 @@ mod legacy_reuse_lifecycle_client;
 mod legacy_sandbox_client;
 mod operation_claim_client;
 mod outbox_debt_state_client;
+mod outbox_debt_transaction_client;
 mod outbox_effect_match_client;
 mod receiver_incarnation_readback_client;
 mod reconcile_head_lookup_client;

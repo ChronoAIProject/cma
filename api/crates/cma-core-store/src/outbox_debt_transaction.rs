@@ -13,6 +13,9 @@ use mongodb::{
 
 use crate::outbox_debt_storage::WriterError;
 
+pub mod rules;
+use rules::first_activation;
+
 /// Read one origin or debt row by its identifier.
 // formal: blocked — Read one row by its identifier on the caller's session. | MongoDB driver | The driver call and its session are outside the proof. | outbox_debt_transaction::guard_steps_stay_in_the_original_session
 pub async fn read_row(
@@ -47,7 +50,7 @@ pub fn open_sandbox_filter(sandbox_id: &str, owner_id: &str) -> Document {
 
 /// Complete a new debt row: the optional extra field, then the initial status,
 /// the times and the attempt counter. Only a pending row records its activation.
-// formal: blocked — Append the extra field and the initial state to the immutable envelope in the stored order. | BSON boundary | The BSON document is outside the proof. | outbox_debt_transaction::a_new_debt_row_records_activation_only_when_pending
+// formal: core — Append the extra field and the initial state to the immutable envelope in the stored order. | BSON boundary | The BSON document is outside the proof. | outbox_debt_transaction::rules::first_activation
 pub fn new_debt_row(
     mut envelope: Document,
     extra: Option<(&str, Document)>,
@@ -61,8 +64,8 @@ pub fn new_debt_row(
         "status": status.as_str(), "created_at_ms": now_ms,
         "next_attempt_at_ms": now_ms, "attempts": 0_i64,
     });
-    if status == OutboxStatus::Pending {
-        envelope.insert("pending_activated_at_ms", now_ms);
+    if let Some(activated_at_ms) = first_activation(status, now_ms) {
+        envelope.insert("pending_activated_at_ms", activated_at_ms);
     }
     envelope
 }
