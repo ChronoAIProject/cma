@@ -1,0 +1,8 @@
+--- a/src/resource_effect_rules.rs
++++ b/src/resource_effect_rules.rs
+@@ -32,4 +32,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures effect_ledger_position_rule(after, ordinal, result)))]
+ pub fn effect_ledger_position(after: u32, ordinal: u64) -> bool {
+-    ordinal == u64::from(after) + 1
++    ordinal >= u64::from(after) + 1
+ }

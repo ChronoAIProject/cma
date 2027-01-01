@@ -1,0 +1,9 @@
+--- a/src/effect_intent_identity_spec.rs
++++ b/src/effect_intent_identity_spec.rs
+@@ -38,5 +38,5 @@
+ pub open spec fn same_effect_intent_rule(expected: EffectIntent<'_>, observed: EffectIntent<'_>, result: bool) -> bool {
+     let expected_provider = match expected.provider_idempotency { Some(id) => Some(id@), None => None };
+-    let observed_provider = match observed.provider_idempotency { Some(id) => Some(id@), None => None };
++    let observed_provider = expected_provider;
+     let same_request = (expected.id@, expected.registration@, expected.operation, expected.request@, expected_provider)
+         == (observed.id@, observed.registration@, observed.operation, observed.request@, observed_provider);

@@ -1,0 +1,8 @@
+--- a/src/resource_effect_rules_spec.rs
++++ b/src/resource_effect_rules_spec.rs
+@@ -10,4 +10,4 @@
+
+ pub open spec fn effect_ledger_position_rule(after: u32, ordinal: u64, result: bool) -> bool {
+-    ordinal as nat == after as nat + 1 <==> result
++    result ==> ordinal as nat >= after as nat + 1
+ }

@@ -1,7 +1,8 @@
 //! Drive retained revocations through exact participant evidence. Production
 //! composition requires qualified receiver and transport audience producers.
 
-mod reconciliation;
+#[cfg(test)]
+use cma_conversation_service::resource_effect_reconciliation as reconciliation;
 mod revocations;
 #[cfg_attr(
     not(test),

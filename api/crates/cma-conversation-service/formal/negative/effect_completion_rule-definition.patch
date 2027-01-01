@@ -1,0 +1,9 @@
+--- a/src/resource_effect_rules_spec.rs
++++ b/src/resource_effect_rules_spec.rs
+@@ -35,5 +35,5 @@
+         EffectCompletion::Terminal => observed == Ok(true),
+         EffectCompletion::Unresolved => observed == Ok(false),
+-        EffectCompletion::Failed(error) => observed == Err(error),
++        EffectCompletion::Failed(_) => observed is Err,
+     }
+ }

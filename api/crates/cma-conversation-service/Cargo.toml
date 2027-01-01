@@ -3074,3 +3074,34 @@ items = [
     "output_receipt_rules::RecordingScope",
     "output_receipt_rules::recording_scope",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read and reconcile retained resource execution effects under the original registration and provider evidence."
+items = [
+    "resource_effect_reconciliation",
+    "resource_effect_rules",
+    "effect_intent_identity",
+    "resource_effect_rules::ProviderOutcome",
+    "resource_effect_rules::retained_effect_terminal",
+    "resource_effect_rules::effect_page_size",
+    "resource_effect_rules::effect_ledger_position",
+    "resource_effect_rules::EffectObservationPlan",
+    "resource_effect_rules::effect_observation_plan",
+    "resource_effect_rules::EffectCompletion",
+    "resource_effect_rules::effect_completion",
+    "effect_intent_identity::EffectReceiver",
+    "effect_intent_identity::EffectExecution",
+    "effect_intent_identity::EffectShare",
+    "effect_intent_identity::EffectAuthority",
+    "effect_intent_identity::EffectGrant",
+    "effect_intent_identity::EffectIntent",
+    "effect_intent_identity::same_effect_intent",
+    "resource_effect_reconciliation::EffectReconciler",
+    "resource_effect_reconciliation::EffectReconciler::new",
+    "resource_effect_reconciliation::EffectReconciler::reconcile",
+    "resource_effect_reconciliation::ProviderEffectObservation",
+    "resource_effect_reconciliation::EffectStatusProvider",
+    "resource_effect_reconciliation::EffectStatusProvider::status",
+    "resource_effect_reconciliation::EffectProgress",
+]

@@ -1,0 +1,9 @@
+--- a/src/resource_effect_rules_spec.rs
++++ b/src/resource_effect_rules_spec.rs
+@@ -25,5 +25,5 @@
+     match result {
+         EffectObservationPlan::EvidenceMismatch => !intent_matches || !observable,
+-        EffectObservationPlan::Duplicate => intent_matches && observable && identical,
++        EffectObservationPlan::Duplicate => intent_matches && observable,
+         EffectObservationPlan::Capacity => intent_matches && observable && !identical && !terminal && reserve_reached,
+         EffectObservationPlan::Append { terminal: recorded } => intent_matches && observable && !identical

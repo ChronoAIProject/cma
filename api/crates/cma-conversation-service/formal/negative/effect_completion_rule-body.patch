@@ -1,0 +1,9 @@
+--- a/src/resource_effect_rules.rs
++++ b/src/resource_effect_rules.rs
+@@ -85,5 +85,5 @@
+     match observed {
+         Ok(true) => EffectCompletion::Terminal,
+-        Ok(false) => EffectCompletion::Unresolved,
++        Ok(false) => EffectCompletion::Terminal,
+         Err(error) => EffectCompletion::Failed(error),
+     }

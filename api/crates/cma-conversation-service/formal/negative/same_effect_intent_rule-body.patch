@@ -1,0 +1,9 @@
+--- a/src/effect_intent_identity.rs
++++ b/src/effect_intent_identity.rs
+@@ -94,5 +94,5 @@
+         || left.receiver.instance != right.receiver.instance
+         || left.receiver.incarnation != right.receiver.incarnation
+-        || left.receiver.boot != right.receiver.boot
++        || left.receiver.boot == right.receiver.boot
+     {
+         return false;

@@ -1,0 +1,8 @@
+--- a/src/resource_effect_rules.rs
++++ b/src/resource_effect_rules.rs
+@@ -20,4 +20,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_effect_terminal_rule(outcome, result)))]
+ pub fn retained_effect_terminal(outcome: ProviderOutcome) -> bool {
+-    matches!(outcome, ProviderOutcome::CommitConfirmed | ProviderOutcome::Rejected)
++    matches!(outcome, ProviderOutcome::CommitConfirmed)
+ }

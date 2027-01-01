@@ -1,0 +1,8 @@
+--- a/src/resource_effect_rules_spec.rs
++++ b/src/resource_effect_rules_spec.rs
+@@ -6,4 +6,4 @@
+
+ pub open spec fn effect_page_size_rule(limit: u32, count: usize, result: bool) -> bool {
+-    result <==> 1 <= count as nat <= limit as nat
++    result ==> count as nat <= limit as nat
+ }

@@ -3252,3 +3252,8 @@ mod live_registry_rules;
 
 #[path = "boundary/output_receipt_rules.rs"]
 mod output_receipt_rules;
+
+#[path = "boundary/resource_effect_rules.rs"]
+mod resource_effect_rules;
+#[path = "boundary/effect_intent_identity.rs"]
+mod effect_intent_identity;

@@ -1,4 +1,16 @@
-use super::*;
+use std::sync::Arc;
+
+use crate::effect_intent_identity::{
+    EffectAuthority, EffectExecution, EffectGrant, EffectIntent, EffectReceiver, EffectShare,
+};
+use crate::resource_effect_rules::{
+    effect_completion, effect_ledger_position, effect_observation_plan, effect_page_size,
+    retained_effect_terminal, EffectCompletion, EffectObservationPlan, ProviderOutcome,
+};
+use layer2_core::resource_access::execution::resource_execution_wire as wire;
+use layer2_core::resource_access::execution::{
+    ExecutionError, ExecutionResult, ResourceExecutionStore, MAX_PAGE_MEMBERS,
+};
 use futures_util::{stream, StreamExt};
 use layer2_core::resource_access::execution::{
     EffectRecordV1, MemberPermitV1, MAX_EFFECT_OBSERVATIONS,
@@ -11,7 +23,7 @@ const STATUS_CONCURRENCY: usize = 16;
 const STATUS_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Clone)]
-pub(crate) struct ProviderEffectObservation {
+pub struct ProviderEffectObservation {
     pub intent: wire::EffectIntentV1,
     pub outcome: wire::EffectOutcome,
     pub evidence_digest: wire::Digest,
@@ -21,14 +33,14 @@ pub(crate) struct ProviderEffectObservation {
 /// intent. Missing/unsupported lookup returns None or an error, never Rejected.
 /// This port must not submit, retry, cancel or compensate a provider operation.
 #[async_trait::async_trait]
-pub(crate) trait EffectStatusProvider: Send + Sync {
+pub trait EffectStatusProvider: Send + Sync {
     async fn status(
         &self,
         intent: &wire::EffectIntentV1,
     ) -> ExecutionResult<Option<ProviderEffectObservation>>;
 }
 
-pub(crate) struct EffectReconciler {
+pub struct EffectReconciler {
     store: Arc<dyn ResourceExecutionStore>,
     provider: Arc<dyn EffectStatusProvider>,
     status_slots: tokio::sync::Semaphore,
@@ -36,21 +48,15 @@ pub(crate) struct EffectReconciler {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct EffectProgress {
+pub struct EffectProgress {
     pub terminal: u32,
     pub unresolved: u32,
     pub failures: Vec<(wire::OpaqueId, ExecutionError)>,
 }
 
 impl EffectReconciler {
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "R3 awaits durable discovery and qualified status adapters"
-        )
-    )]
-    pub(crate) fn new(
+    // formal: no decision — Retain supplied dependencies with the original semaphore capacities.
+    pub fn new(
         store: Arc<dyn ResourceExecutionStore>,
         provider: Arc<dyn EffectStatusProvider>,
     ) -> Self {
@@ -64,14 +70,8 @@ impl EffectReconciler {
 
     /// Reconcile the bounded ledger captured for a known durable registration.
     /// This does not discover registrations or establish revocation finality.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "R3 awaits durable discovery and qualified status adapters"
-        )
-    )]
-    pub(crate) async fn reconcile(
+    // formal: core — Keep the original bounded capture before driving each provider observation. | resource_effect_rules::effect_completion
+    pub async fn reconcile(
         &self,
         registration: &wire::Digest,
     ) -> ExecutionResult<EffectProgress> {
@@ -95,10 +95,10 @@ impl EffectReconciler {
             failures: Vec::new(),
         };
         while let Some((id, result)) = results.next().await {
-            match result {
-                Ok(true) => progress.terminal += 1,
-                Ok(false) => progress.unresolved += 1,
-                Err(error) => {
+            match effect_completion(result) {
+                EffectCompletion::Terminal => progress.terminal += 1,
+                EffectCompletion::Unresolved => progress.unresolved += 1,
+                EffectCompletion::Failed(error) => {
                     progress.unresolved += 1;
                     progress.failures.push((id, error));
                 }
@@ -107,6 +107,7 @@ impl EffectReconciler {
         Ok(progress)
     }
 
+    // formal: core — Validate bounded nonempty pages and the next exact ordinal before visiting the provider. | resource_effect_rules::effect_page_size
     async fn capture(&self, registration: &wire::Digest) -> ExecutionResult<Vec<EffectRecordV1>> {
         let member = self
             .store
@@ -126,13 +127,13 @@ impl EffectReconciler {
         while after < member.effect_count {
             let limit = (member.effect_count - after).min(MAX_PAGE_MEMBERS);
             let page = self.store.effects_for(registration, after, limit).await?;
-            if page.is_empty() || page.len() > limit as usize {
+            if !effect_page_size(limit, page.len()) {
                 return Err(ExecutionError::Corrupt);
             }
             for effect in page {
                 effect.validate()?;
                 effect.permission.intent.validate_for(ticket)?;
-                if effect.permission.ledger_sequence.get() != u64::from(after + 1)
+                if !effect_ledger_position(after, effect.permission.ledger_sequence.get())
                     || !identities.insert(effect.permission.intent.effect_id.as_str().to_owned())
                 {
                     return Err(ExecutionError::EvidenceMismatch);
@@ -144,11 +145,12 @@ impl EffectReconciler {
         Ok(effects)
     }
 
+    // formal: core — Keep a terminal retained observation without a repeated provider read. | resource_effect_rules::retained_effect_terminal
     async fn observe(&self, effect: EffectRecordV1) -> ExecutionResult<bool> {
         if effect
             .observations
             .last()
-            .is_some_and(|old| terminal(old.outcome))
+            .is_some_and(|old| retained_effect_terminal(provider_outcome(old.outcome)))
         {
             return Ok(true);
         }
@@ -162,6 +164,7 @@ impl EffectReconciler {
             .unwrap_or(Err(ExecutionError::Unknown))
     }
 
+    // formal: core — Reconcile the exact retained intent, status and digest with its original terminal reserve. | resource_effect_rules::effect_observation_plan
     async fn refresh(&self, mut effect: EffectRecordV1) -> ExecutionResult<bool> {
         let previous = effect.observations.last();
         let status = self
@@ -169,26 +172,20 @@ impl EffectReconciler {
             .status(&effect.permission.intent)
             .await?
             .ok_or(ExecutionError::Unknown)?;
-        if status.intent != effect.permission.intent
-            || !matches!(
-                status.outcome,
-                wire::EffectOutcome::Submitted
-                    | wire::EffectOutcome::CommitConfirmed
-                    | wire::EffectOutcome::Rejected
-                    | wire::EffectOutcome::ReconciliationRequired
-            )
-        {
-            return Err(ExecutionError::EvidenceMismatch);
-        }
-        if previous.is_some_and(|old| {
-            old.outcome == status.outcome && old.evidence_digest == status.evidence_digest
-        }) {
-            return Ok(false);
-        }
-        let resolved = terminal(status.outcome);
-        if !resolved && effect.observations.len() >= MAX_EFFECT_OBSERVATIONS - 1 {
-            return Err(ExecutionError::Capacity);
-        }
+        let resolved = match effect_observation_plan(
+            intent_fields(&effect.permission.intent),
+            intent_fields(&status.intent),
+            provider_outcome(status.outcome),
+            status.evidence_digest.as_str(),
+            previous.map(|old| (provider_outcome(old.outcome), old.evidence_digest.as_str())),
+            effect.observations.len(),
+            MAX_EFFECT_OBSERVATIONS,
+        ) {
+            EffectObservationPlan::EvidenceMismatch => return Err(ExecutionError::EvidenceMismatch),
+            EffectObservationPlan::Duplicate => return Ok(false),
+            EffectObservationPlan::Capacity => return Err(ExecutionError::Capacity),
+            EffectObservationPlan::Append { terminal } => terminal,
+        };
         let observation = wire::EffectObservationV1 {
             protocol: wire::PROTOCOL_VERSION,
             permission_id: effect.permission.permission_id.clone(),
@@ -206,9 +203,103 @@ impl EffectReconciler {
     }
 }
 
-fn terminal(outcome: wire::EffectOutcome) -> bool {
-    matches!(
-        outcome,
-        wire::EffectOutcome::CommitConfirmed | wire::EffectOutcome::Rejected
-    )
+// formal: no decision — Project each external outcome to the corresponding Service tag.
+fn provider_outcome(outcome: wire::EffectOutcome) -> ProviderOutcome {
+    match outcome {
+        wire::EffectOutcome::Prepared => ProviderOutcome::Prepared,
+        wire::EffectOutcome::SubmissionUnknown => ProviderOutcome::SubmissionUnknown,
+        wire::EffectOutcome::Submitted => ProviderOutcome::Submitted,
+        wire::EffectOutcome::CommitConfirmed => ProviderOutcome::CommitConfirmed,
+        wire::EffectOutcome::Rejected => ProviderOutcome::Rejected,
+        wire::EffectOutcome::ReconciliationRequired => ProviderOutcome::ReconciliationRequired,
+    }
+}
+
+// formal: no decision — Borrow every field of the original provider intent and the nested execution and grant identities.
+fn intent_fields(intent: &wire::EffectIntentV1) -> EffectIntent<'_> {
+    let execution = &intent.execution;
+    let receiver = &execution.receiver;
+    EffectIntent {
+        id: intent.effect_id.as_str(),
+        execution: EffectExecution {
+            command: execution.command_id.as_str(),
+            fingerprint: execution.command_fingerprint.as_str(),
+            dispatch: execution.dispatch_sequence.get(),
+            prompt: execution.prompt_id.as_str(),
+            turn: execution.turn_id.as_str(),
+            agent: execution.agent_id.as_str(),
+            receiver: EffectReceiver {
+                kind: match receiver.kind {
+                    wire::ReceiverKind::Runtime => 0,
+                    wire::ReceiverKind::ReleaseProducer => 1,
+                },
+                instance: receiver.instance.as_str(),
+                incarnation: receiver.incarnation.as_str(),
+                boot: receiver.boot.as_str(),
+            },
+            attempt: execution.attempt.get(),
+        },
+        registration: intent.registration.as_str(),
+        grant: grant_fields(&intent.grant),
+        operation: match intent.operation {
+            wire::EffectOperationClass::ModelRequest => 0,
+            wire::EffectOperationClass::ToolRequest => 1,
+            wire::EffectOperationClass::RepositoryRequest => 2,
+        },
+        request: intent.request_digest.as_str(),
+        provider_idempotency: intent.provider_idempotency.as_ref().map(wire::Digest::as_str),
+    }
+}
+
+// formal: no decision — Preserve the exact authority variant, original scope and original resource identities.
+fn grant_fields(grant: &wire::ExecutionBasisV1) -> EffectGrant<'_> {
+    match grant {
+        wire::ExecutionBasisV1::Share { grant } => EffectGrant::Share(EffectShare {
+            origin: grant.family.origin.as_str(),
+            share: grant.family.share_id.as_str(),
+            generation: grant.family.generation.get(),
+            share_revision: grant.share_revision.get(),
+            target: grant.target_ancestry.as_str(),
+            capability: capability_kind(grant.capability),
+            policy_revision: grant.policy_revision.get(),
+            actor: grant.actor.as_str(),
+        }),
+        wire::ExecutionBasisV1::IndependentOwner { owner, actor, target_ancestry, capability } => {
+            EffectGrant::Owner(EffectAuthority {
+                owner: owner.as_str(), actor: actor.as_str(), target: target_ancestry.as_str(),
+                capability: capability_kind(*capability),
+            })
+        }
+        wire::ExecutionBasisV1::Independent { authority, owner, actor, target_ancestry, capability } => {
+            let fields = EffectAuthority {
+                owner: owner.as_str(), actor: actor.as_str(), target: target_ancestry.as_str(),
+                capability: capability_kind(*capability),
+            };
+            match authority {
+                wire::IndependentAuthorityV1::GlobalOperator => EffectGrant::Operator(fields),
+                wire::IndependentAuthorityV1::OwningOrganization { issuer, organization, role } => {
+                    EffectGrant::Organization {
+                        authority: fields, issuer: issuer.as_str(), organization: organization.as_str(),
+                        role: role.as_str(),
+                    }
+                }
+                wire::IndependentAuthorityV1::ExternalBinding { binding, generation } => EffectGrant::Binding {
+                    authority: fields, binding: binding.as_str(), generation: generation.get(),
+                },
+            }
+        }
+    }
+}
+
+// formal: no decision — Preserve distinct capability tags from the external protocol.
+fn capability_kind(capability: wire::ProtectedCapability) -> u8 {
+    match capability {
+        wire::ProtectedCapability::ReadDetails => 0,
+        wire::ProtectedCapability::ReadHistory => 1,
+        wire::ProtectedCapability::ReadArtifacts => 2,
+        wire::ProtectedCapability::ReadFiles => 3,
+        wire::ProtectedCapability::Prompt => 4,
+        wire::ProtectedCapability::ResolveApproval => 5,
+        wire::ProtectedCapability::OperateAgent => 6,
+    }
 }

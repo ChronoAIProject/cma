@@ -1,0 +1,9 @@
+--- a/src/resource_effect_rules.rs
++++ b/src/resource_effect_rules.rs
+@@ -62,5 +62,5 @@
+         || matches!(status, ProviderOutcome::Prepared | ProviderOutcome::SubmissionUnknown)
+     {
+-        return EffectObservationPlan::EvidenceMismatch;
++        return EffectObservationPlan::Duplicate;
+     }
+     let duplicate = match (retained, status) {

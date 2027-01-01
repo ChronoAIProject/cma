@@ -1,0 +1,8 @@
+--- a/src/resource_effect_rules_spec.rs
++++ b/src/resource_effect_rules_spec.rs
+@@ -2,4 +2,4 @@
+
+ pub open spec fn retained_effect_terminal_rule(outcome: ProviderOutcome, result: bool) -> bool {
+-    result <==> outcome is CommitConfirmed || outcome is Rejected
++    result ==> outcome is CommitConfirmed || outcome is Rejected
+ }

@@ -16,6 +16,16 @@ use layer3_adapter::resource_execution_protocol as wire;
 pub use layer3_adapter::resource_execution_protocol::{
     BarrierReceiptV1, BarrierRequestV1, MemberKey, ReceiverKey, RuntimeExecutionControl,
 };
+/// Legacy effect record types used by the Conversation Service reconciler.
+#[doc(hidden)]
+pub mod resource_execution_wire {
+    pub use layer3_adapter::resource_execution_protocol::{
+        Digest, EffectIntentV1, EffectObservationV1, EffectOperationClass, EffectOutcome,
+        ExecutionBasisV1, Generation, IndependentAuthorityV1, OpaqueId, ProtectedCapability,
+        ReceiverKind, PROTOCOL_VERSION,
+    };
+}
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::sync::Arc;

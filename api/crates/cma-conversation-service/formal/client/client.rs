@@ -97,3 +97,6 @@ mod cohort_preparation_rules_client;
 mod live_registry_rules_client;
 
 mod output_receipt_rules_client;
+
+mod resource_effect_rules_client;
+mod effect_intent_identity_client;
