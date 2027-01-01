@@ -1,3 +1,5 @@
+use vstd::std_specs::iter::IteratorSpec;
+
 verus! {
 
 pub open spec fn provider_declared_length_rule(length: Option<u64>, allowed: bool) -> bool {

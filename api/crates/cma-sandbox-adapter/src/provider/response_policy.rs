@@ -1,7 +1,5 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
-#[cfg(verus_keep_ghost)]
-use vstd::std_specs::iter::IteratorSpec;
 
 #[cfg(verus_keep_ghost)]
 include!("response_policy_spec.rs");
@@ -57,7 +55,6 @@ pub fn provider_page_action(
         _ => ProviderPageAction::Complete,
     }
 }
-
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 const MAX_DETAIL_CHARS: usize = 300;
