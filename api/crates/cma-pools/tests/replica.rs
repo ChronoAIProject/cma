@@ -502,6 +502,81 @@ async fn prepared_target_snapshot_keeps_the_exact_document_and_session() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
+async fn runtime_activity_fence_preserves_the_row_and_signed_counter_in_the_session() {
+    use cma_pools::{fence_runtime_activity, RuntimeActivityFenceError};
+
+    let (client, db) = replica_database(&["activity"]).await;
+    let rows = db.collection::<Document>("activity");
+    let field = "runtime_migration_admission_fence";
+    rows.insert_many([
+        doc! { "_id": "current", "revision": 7_i64, "last_seq": 19_i64 },
+        doc! { "_id": "last", (field): i64::MAX - 1 },
+        doc! { "_id": "negative", (field): -1_i64 },
+        doc! { "_id": "short", (field): 2_i32 },
+        doc! { "_id": "string", (field): "2" },
+    ])
+    .await
+    .unwrap();
+    let mut session = client.start_session().await.unwrap();
+    for (id, revision, sequence) in [
+        ("missing", None, None),
+        ("current", Some(6), Some(19)),
+        ("current", Some(7), Some(18)),
+        ("current", Some(u64::MAX), None),
+        ("current", None, Some(u64::MAX)),
+        ("negative", None, None),
+        ("short", None, None),
+        ("string", None, None),
+    ] {
+        assert!(
+            matches!(
+                fence_runtime_activity(&rows, id, revision, sequence, &mut session).await,
+                Err(RuntimeActivityFenceError::Invalid),
+            ),
+            "{id}, {revision:?}, {sequence:?}"
+        );
+    }
+    session.start_transaction().await.unwrap();
+    fence_runtime_activity(&rows, "current", Some(7), Some(19), &mut session)
+        .await
+        .unwrap();
+    fence_runtime_activity(&rows, "current", Some(7), Some(19), &mut session)
+        .await
+        .unwrap();
+    let filter = doc! { "_id": "current" };
+    let inside = rows
+        .find_one(filter.clone())
+        .session(&mut session)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(inside.get_i64(field).unwrap(), 2);
+    assert_eq!(inside.get_i64("revision").unwrap(), 7);
+    assert_eq!(inside.get_i64("last_seq").unwrap(), 19);
+    session.abort_transaction().await.unwrap();
+    let outside = rows.find_one(filter).await.unwrap().unwrap();
+    assert!(!outside.contains_key(field));
+
+    session.start_transaction().await.unwrap();
+    fence_runtime_activity(&rows, "last", None, None, &mut session)
+        .await
+        .unwrap();
+    assert!(matches!(
+        fence_runtime_activity(&rows, "last", None, None, &mut session).await,
+        Err(RuntimeActivityFenceError::Invalid),
+    ));
+    session.commit_transaction().await.unwrap();
+    let last = rows
+        .find_one(doc! { "_id": "last" })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(last.get_i64(field).unwrap(), i64::MAX);
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
 async fn claim_lease_writes_and_detaches_share_the_callers_transaction() {
     let (client, db) = replica_database(&["pool_claim_leases", "warm_pool_targets_v2"]).await;
     let store = PoolsStore::new(db.clone());

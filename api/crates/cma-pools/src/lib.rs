@@ -143,7 +143,9 @@ pub use pools_store::target_bson_policy::{
     pool_target_status_from_label, pool_target_write_revision,
 };
 pub use pools_store::writable_shape_queries::{NativeWritableShapeTargets, PoolWritableShapeError};
-pub use pools_store::sandbox_maintenance::runtime_activity::runtime_activity_projection;
+pub use pools_store::sandbox_maintenance::runtime_activity::{
+    fence_runtime_activity, runtime_activity_projection, RuntimeActivityFenceError,
+};
 pub use pools_store::{
     configure_canary_policy, fence_canary_policy, prepared_target_document_id,
     read_canary_grant_slot, replace_canary_grant_slot, CanaryGrantSlot, CanaryLane,
