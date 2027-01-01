@@ -173,3 +173,8 @@ instead = ["layer2-core"]
 check = "person"
 text = "Interpret log events, validate retained history and translate checkpoint refusals through layer2-core."
 instead = ["layer2-core"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Admit the Recorder's requested quiet-output age and frame limits."
+items = ["output_coalesce_policy", "output_coalesce_policy::admits_output_coalesce_policy"]

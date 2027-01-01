@@ -4,6 +4,7 @@
 
 pub mod checkpoint;
 pub mod observation_cache;
+pub mod output_coalesce_policy;
 pub mod command_preparation_error;
 pub mod command_readiness;
 
