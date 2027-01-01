@@ -2431,6 +2431,7 @@ items = [
     "pool_model_records::NativePoolClaimAdmission",
     "pool_model_records::NativePoolClaimAdmission::Error",
     "pool_model_records::NativePoolClaimAdmission::validate_claim",
+    "pool_model_records::NativePoolClaimAdmission::validate_home_origin",
     "pool_claim_admission",
     "pool_claim_admission::PoolClaimAuthority",
     "pool_claim_admission::pool_claim_authority_allowed",

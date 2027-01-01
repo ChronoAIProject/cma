@@ -12,6 +12,7 @@ pub mod agent_sandbox {
     pub mod model_pod_binding;
 }
 pub mod agent_provider;
+pub mod assigned_home;
 pub mod binding_diagnostics;
 pub mod conversation;
 pub mod conversation_observation;

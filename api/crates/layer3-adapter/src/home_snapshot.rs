@@ -2,11 +2,11 @@
 
 use cma_sandbox_contract::home_snapshot as contract;
 
-use crate::{agent_sandbox::NativePoolHomeOrigin, Result};
+use crate::{agent_sandbox::NativePoolClaimRequest, Result};
 
 pub use contract::{HomeSnapshotObservation, HomeSnapshotReceipt};
-pub type HomeSnapshotRequest = contract::HomeSnapshotRequest<NativePoolHomeOrigin>;
-pub type HomeSnapshotInventoryEntry = contract::HomeSnapshotInventoryEntry<NativePoolHomeOrigin>;
+pub type HomeSnapshotRequest = contract::HomeSnapshotRequest<NativePoolClaimRequest>;
+pub type HomeSnapshotInventoryEntry = contract::HomeSnapshotInventoryEntry<NativePoolClaimRequest>;
 
 /// Allocation and observation never stop runtime writers or wait for a full copy.
 #[async_trait::async_trait]

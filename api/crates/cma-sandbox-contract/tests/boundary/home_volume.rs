@@ -1,35 +1,8 @@
 use cma_runtime_wire::{
-    home_volume::{HomeVolumeMode, HomeVolumeRequest},
+    home_volume::{HomeVolumeAttachment, HomeVolumeMode},
     runtime_failure::WireValueError,
 };
-use cma_sandbox_contract::home_volume::{HomeVolumeAttachment, NativeHomeReceiptAuthority};
-use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct NativeOrigin {
-    request: HomeVolumeRequest,
-    pvc_uid: String,
-    storage_reference: Option<String>,
-}
-
-impl NativeHomeReceiptAuthority for NativeOrigin {
-    type Error = WireValueError;
-
-    fn request(&self) -> &HomeVolumeRequest {
-        &self.request
-    }
-
-    fn pvc_uid(&self) -> &str {
-        &self.pvc_uid
-    }
-
-    fn storage_reference(&self) -> Result<String, Self::Error> {
-        self.storage_reference
-            .clone()
-            .ok_or_else(|| WireValueError::Unavailable("original provider error".into()))
-    }
-}
+use crate::home_volume_policy::{origin, FixtureRequest};
 
 const LEGACY: &str = concat!(
     r#"{"request":{"volume_id":"volume","sandbox_id":"sandbox","policy":{"storage_class":"storage","capacity_gib":1,"template_name":"seed","template_generation":"seed-uid"}},"#,
@@ -38,7 +11,7 @@ const LEGACY: &str = concat!(
 
 #[test]
 fn legacy_home_attachment_keeps_its_bytes_and_identity() {
-    let attachment: HomeVolumeAttachment<NativeOrigin> = serde_json::from_str(LEGACY).unwrap();
+    let attachment: HomeVolumeAttachment<FixtureRequest> = serde_json::from_str(LEGACY).unwrap();
     assert_eq!(serde_json::to_string(&attachment).unwrap(), LEGACY);
     assert_eq!(
         attachment.identity().unwrap(),
@@ -70,26 +43,26 @@ fn legacy_home_attachment_keeps_its_bytes_and_identity() {
     assert_eq!(broken.identity(), Err(expected));
 
     let unknown = LEGACY.replace(r#""receipt":{"#, r#""receipt":{"unknown":true,"#);
-    assert!(serde_json::from_str::<HomeVolumeAttachment<NativeOrigin>>(&unknown).is_err());
+    assert!(serde_json::from_str::<HomeVolumeAttachment<FixtureRequest>>(&unknown).is_err());
 }
 
 #[test]
 fn native_home_attachment_keeps_the_original_receipt_and_provider_error() {
-    let mut attachment: HomeVolumeAttachment<NativeOrigin> = serde_json::from_str(LEGACY).unwrap();
+    let mut attachment: HomeVolumeAttachment<FixtureRequest> = serde_json::from_str(LEGACY).unwrap();
     attachment.request.policy.mode = HomeVolumeMode::NativeVctEmptyV1;
     attachment.request.policy.template_name.clear();
     attachment.request.policy.template_generation.clear();
     attachment.receipt.request_sha256 = attachment.request.computed_sha256();
-    attachment.receipt.native_authority = Some(Box::new(NativeOrigin {
-        request: attachment.request.clone(),
-        pvc_uid: attachment.receipt.storage_generation.clone(),
-        storage_reference: Some(attachment.receipt.storage_reference.clone()),
-    }));
+    attachment.receipt.native_authority = Some(Box::new(origin(
+        &attachment.request,
+        attachment.receipt.storage_generation.clone(),
+        Some(attachment.receipt.storage_reference.clone()),
+    )));
 
     let encoded = serde_json::to_string(&attachment).unwrap();
-    assert!(encoded.contains(r#""receipt":{"native_authority":{"request":{"#));
+    assert!(encoded.contains(r#""receipt":{"native_authority":{"claim":{"#));
     assert_eq!(
-        serde_json::from_str::<HomeVolumeAttachment<NativeOrigin>>(&encoded).unwrap(),
+        serde_json::from_str::<HomeVolumeAttachment<FixtureRequest>>(&encoded).unwrap(),
         attachment
     );
     assert_eq!(attachment.validate_for("sandbox"), Ok(()));
@@ -98,7 +71,7 @@ fn native_home_attachment_keeps_the_original_receipt_and_provider_error() {
         .native_authority
         .as_mut()
         .unwrap()
-        .storage_reference = None;
+        .claim.request.storage_reference = None;
     assert_eq!(
         attachment.validate_for("sandbox"),
         Err(WireValueError::Unavailable(
@@ -117,4 +90,14 @@ fn native_home_attachment_keeps_the_original_receipt_and_provider_error() {
             "native home authority does not match its allocation".into()
         )),
     );
+}
+
+#[test]
+fn only_a_named_sandbox_is_assigned() {
+    use cma_sandbox_contract::assigned_home::assigned_sandbox_name;
+
+    assert_eq!(assigned_sandbox_name(None), None);
+    assert_eq!(assigned_sandbox_name(Some("sandbox-1")), Some("sandbox-1"));
+    assert_eq!(assigned_sandbox_name(Some("Sandbox")), None);
+    assert_eq!(assigned_sandbox_name(Some("sandbox-")), None);
 }

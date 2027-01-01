@@ -2,10 +2,10 @@
 
 use cma_sandbox_contract::home_finality as contract;
 
-use crate::agent_sandbox::NativePoolHomeOrigin;
+use crate::agent_sandbox::NativePoolClaimRequest;
 
 pub use contract::HomeCleanupScope;
 
-pub type HomeProvisionReceipt = contract::HomeProvisionReceipt<NativePoolHomeOrigin>;
-pub type HomeDeleteReceipt = contract::HomeDeleteReceipt<NativePoolHomeOrigin>;
-pub type HomeFinalityReceipt = contract::HomeFinalityReceipt<NativePoolHomeOrigin>;
+pub type HomeProvisionReceipt = contract::HomeProvisionReceipt<NativePoolClaimRequest>;
+pub type HomeDeleteReceipt = contract::HomeDeleteReceipt<NativePoolClaimRequest>;
+pub type HomeFinalityReceipt = contract::HomeFinalityReceipt<NativePoolClaimRequest>;

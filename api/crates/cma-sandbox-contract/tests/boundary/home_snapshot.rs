@@ -2,26 +2,28 @@ use cma_runtime_wire::{
     home_volume::{HomeVolumePolicy, HomeVolumeRequest},
     runtime_failure::WireValueError,
 };
+use cma_runtime_wire::home_snapshot::HomeSnapshotPolicy;
 use cma_sandbox_contract::{
-    home_snapshot::{HomeSnapshotReceipt, HomeSnapshotRequest},
-    home_volume::{HomeVolumeAttachment, HomeVolumeReceipt, NativeHomeReceiptAuthority},
+    home_snapshot::{self, HomeSnapshotReceipt, HomeSnapshotRequest},
+    home_volume::{HomeVolumeAttachment, HomeVolumeReceipt},
 };
 
-struct LegacyAuthority;
+use crate::home_volume_policy::FixtureRequest;
 
-impl NativeHomeReceiptAuthority for LegacyAuthority {
-    type Error = WireValueError;
-
-    fn request(&self) -> &HomeVolumeRequest {
-        unreachable!("legacy receipt has no native authority")
+impl HomeSnapshotPolicy for FixtureRequest {
+    fn validate_snapshot(request: &HomeSnapshotRequest<Self>) -> Result<(), Self::Error> {
+        home_snapshot::validate_snapshot(request)
     }
 
-    fn pvc_uid(&self) -> &str {
-        unreachable!("legacy receipt has no native authority")
+    fn snapshot_digest(request: &HomeSnapshotRequest<Self>) -> String {
+        home_snapshot::snapshot_digest(request)
     }
 
-    fn storage_reference(&self) -> Result<String, Self::Error> {
-        unreachable!("legacy receipt has no native authority")
+    fn validate_snapshot_receipt(
+        receipt: &HomeSnapshotReceipt,
+        request: &HomeSnapshotRequest<Self>,
+    ) -> Result<(), Self::Error> {
+        home_snapshot::validate_snapshot_receipt(receipt, request)
     }
 }
 
@@ -39,7 +41,7 @@ fn snapshot_capture_and_receipt_keep_epoch_and_original_identity() {
         },
         scope: None,
     };
-    let mut request = HomeSnapshotRequest::<LegacyAuthority> {
+    let mut request = HomeSnapshotRequest::<FixtureRequest> {
         capture_id: "capture".into(),
         epoch: 1,
         home: HomeVolumeAttachment {

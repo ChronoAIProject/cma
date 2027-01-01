@@ -7,7 +7,7 @@ use cma_runtime_wire::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::home_volume::{HomeVolumeAttachment, NativeHomeReceiptAuthority};
+use crate::home_volume::{HomeVolumeAttachment, HomeVolumeAuthority};
 
 use super::{
     validation::{
@@ -66,7 +66,7 @@ impl<A> HomeProvisionReceipt<A> {
     }
 }
 
-impl<A: NativeHomeReceiptAuthority> HomeProvisionReceipt<A> {
+impl<A: HomeVolumeAuthority<Error: From<WireValueError>>> HomeProvisionReceipt<A> {
     // formal: core — Match the exact original request, operation, scope and ownership after the receipt check. | Attachment validation | Compare the actual retained and requested HomeVolumeRequest values. | home_finality::validation::matches_home_original
     pub fn matches_original(&self, request: &HomeVolumeRequest, operation: &str) -> bool {
         matches_home_original(
@@ -133,7 +133,7 @@ impl<A> HomeDeleteReceipt<A> {
     }
 }
 
-impl<A: NativeHomeReceiptAuthority> HomeDeleteReceipt<A> {
+impl<A: HomeVolumeAuthority<Error: From<WireValueError>>> HomeDeleteReceipt<A> {
     // formal: core — Keep the original provision refusal before checking the Delete acknowledgement. | home_finality::validation::check_home_delete
     pub fn validate(&self) -> Result<(), A::Error> {
         self.original.validate()?;
@@ -196,7 +196,7 @@ impl<A: Clone> HomeFinalityReceipt<A> {
     }
 }
 
-impl<A: NativeHomeReceiptAuthority + Serialize> HomeFinalityReceipt<A> {
+impl<A: HomeVolumeAuthority<Error: From<WireValueError>> + Serialize> HomeFinalityReceipt<A> {
     // formal: core — Retain the original Delete refusal before checking the exact absence observation. | Provider digest | Compare the original receipt field to the existing digest of the exact Delete acknowledgement. | home_finality::validation::check_home_absence
     pub fn validate(&self) -> Result<(), A::Error> {
         self.delete.validate()?;

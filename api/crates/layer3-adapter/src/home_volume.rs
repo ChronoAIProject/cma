@@ -1,34 +1,15 @@
 //! Durable home allocation requests; physical storage belongs to the adapter.
 
-use cma_sandbox_contract::home_volume::{self as contract, NativeHomeReceiptAuthority};
-
-use crate::{agent_sandbox::NativePoolHomeOrigin, AdapterError, Result};
+use crate::{agent_sandbox::NativePoolClaimRequest, AdapterError, Result};
 
 pub use cma_runtime_wire::home_volume::{
     HomeVolumeMode, HomeVolumePolicy, HomeVolumeRequest, HomeVolumeScope,
 };
 
-pub type HomeVolumeReceipt = contract::HomeVolumeReceipt<NativePoolHomeOrigin>;
-pub type HomeVolumeAttachment = contract::HomeVolumeAttachment<NativePoolHomeOrigin>;
-
-impl NativeHomeReceiptAuthority for NativePoolHomeOrigin {
-    type Error = AdapterError;
-
-    // formal: no decision — Borrow the original claim's retained Home request.
-    fn request(&self) -> &HomeVolumeRequest {
-        &self.claim.request.home
-    }
-
-    // formal: no decision — Borrow the stored PVC UID.
-    fn pvc_uid(&self) -> &str {
-        &self.pvc_uid
-    }
-
-    // formal: no decision — Forward the original provider storage-reference lookup.
-    fn storage_reference(&self) -> Result<String> {
-        NativePoolHomeOrigin::storage_reference(self)
-    }
-}
+pub type HomeVolumeReceipt =
+    cma_runtime_wire::home_volume::HomeVolumeReceipt<NativePoolClaimRequest>;
+pub type HomeVolumeAttachment =
+    cma_runtime_wire::home_volume::HomeVolumeAttachment<NativePoolClaimRequest>;
 
 /// Exact native home and allocation observed absent by its provider.
 #[derive(Debug, Clone, PartialEq, Eq)]

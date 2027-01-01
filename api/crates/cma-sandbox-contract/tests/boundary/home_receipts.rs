@@ -5,31 +5,10 @@ use cma_runtime_wire::{
 };
 use cma_sandbox_contract::{
     home_finality::{HomeCleanupScope, HomeDeleteReceipt, HomeFinalityReceipt, HomeProvisionReceipt},
-    home_volume::{HomeVolumeAttachment, HomeVolumeReceipt, NativeHomeReceiptAuthority},
+    home_volume::{HomeVolumeAttachment, HomeVolumeReceipt},
 };
-use serde::{Deserialize, Serialize};
+use crate::home_volume_policy::{origin, FixtureRequest};
 use serde_json::json;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct NativeOrigin {
-    request: HomeVolumeRequest,
-}
-
-impl NativeHomeReceiptAuthority for NativeOrigin {
-    type Error = WireValueError;
-
-    fn request(&self) -> &HomeVolumeRequest {
-        &self.request
-    }
-
-    fn pvc_uid(&self) -> &str {
-        "pvc-example"
-    }
-
-    fn storage_reference(&self) -> Result<String, Self::Error> {
-        Ok("home-example".into())
-    }
-}
 
 #[test]
 fn home_receipts_keep_original_order_and_wire_shape() {
@@ -46,7 +25,7 @@ fn home_receipts_keep_original_order_and_wire_shape() {
         },
         scope: Some(scope.clone()),
     };
-    let attachment = HomeVolumeAttachment::<NativeOrigin> {
+    let attachment = HomeVolumeAttachment::<FixtureRequest> {
         request: request.clone(),
         receipt: HomeVolumeReceipt {
             native_authority: None,
@@ -103,9 +82,11 @@ fn home_receipts_keep_original_order_and_wire_shape() {
     native_home.request.policy.template_name.clear();
     native_home.request.policy.template_generation.clear();
     native_home.receipt.request_sha256 = native_home.request.computed_sha256();
-    native_home.receipt.native_authority = Some(Box::new(NativeOrigin {
-        request: native_home.request.clone(),
-    }));
+    native_home.receipt.native_authority = Some(Box::new(origin(
+        &native_home.request,
+        "pvc-example".into(),
+        Some("home-example".into()),
+    )));
     let native = HomeProvisionReceipt::new(
         scope,
         native_home.clone(),
@@ -130,12 +111,12 @@ fn home_receipts_keep_original_order_and_wire_shape() {
     assert!(encoded.starts_with("{\"delete\":{\"original\":{\"provider_scope\":"));
     assert!(encoded.ends_with(",\"cleanup_scope\":\"namespaced_claim\"}"));
     assert_eq!(
-        serde_json::from_str::<HomeFinalityReceipt<NativeOrigin>>(&encoded).unwrap(),
+        serde_json::from_str::<HomeFinalityReceipt<FixtureRequest>>(&encoded).unwrap(),
         actual
     );
     let mut foreign = serde_json::to_value(&actual).unwrap();
     foreign["backing_absence"] = json!(true);
-    assert!(serde_json::from_value::<HomeFinalityReceipt<NativeOrigin>>(foreign).is_err());
+    assert!(serde_json::from_value::<HomeFinalityReceipt<FixtureRequest>>(foreign).is_err());
 
     let false_absence =
         HomeFinalityReceipt::new(delete, "c".repeat(64), HomeCleanupScope::NamespacedClaim);

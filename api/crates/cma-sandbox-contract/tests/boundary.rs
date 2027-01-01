@@ -46,3 +46,6 @@ mod home_volume;
 
 #[path = "boundary/ingress_custody.rs"]
 mod ingress_custody;
+
+#[path = "boundary/home_volume_policy.rs"]
+mod home_volume_policy;
