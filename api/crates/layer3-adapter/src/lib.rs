@@ -76,7 +76,14 @@ mod error {
 }
 mod home_finality;
 mod home_snapshot;
-mod home_snapshot_export;
+mod home_snapshot_export {
+    pub use cma_runtime_wire::home_snapshot_export::{
+        HomeSnapshotConversationIdentity, HomeSnapshotExportConversation, HomeSnapshotExportReceipt,
+        MAX_SNAPSHOT_EXPORT_CONVERSATIONS,
+    };
+    pub type HomeSnapshotExportRequest =
+        cma_runtime_wire::home_snapshot_export::HomeSnapshotExportRequest<crate::agent_sandbox::NativePoolClaimRequest>;
+}
 mod home_snapshot_job;
 mod home_snapshot_view;
 mod home_volume;

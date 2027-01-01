@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_export/order_spec.rs
++++ b/src/home_snapshot_export/order_spec.rs
+@@ -4,3 +4,3 @@
+     let common = if previous.len() <= next.len() { previous.len() } else { next.len() };
+-    ordered == (
++    ordered ==> (
+         (exists |i: int| 0 <= i < common && #[trigger] previous[i] < next[i]

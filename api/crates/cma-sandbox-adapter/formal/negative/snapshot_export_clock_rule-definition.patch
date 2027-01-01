@@ -1,0 +1,6 @@
+--- a/src/home_snapshot_export/validation_spec.rs
++++ b/src/home_snapshot_export/validation_spec.rs
+@@ -13 +13,2 @@
+-    &&& result.is_some() ==> seconds >= 0 && result->Some_0 as int == seconds as int
++    &&& result.is_some() ==> (seconds == -1 && result->Some_0 == u64::MAX)
++        || (seconds >= 0 && result->Some_0 as int == seconds as int)

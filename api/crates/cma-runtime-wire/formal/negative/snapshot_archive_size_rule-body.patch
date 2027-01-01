@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_export/receipt_checks.rs
++++ b/src/home_snapshot_export/receipt_checks.rs
+@@ -22,3 +22,3 @@
+ pub fn snapshot_archive_size_valid(archive_bytes: u64) -> bool {
+-    archive_bytes != 0 && archive_bytes <= 17 * 1024 * 1024 * 1024
++    archive_bytes <= 17 * 1024 * 1024 * 1024
+ }

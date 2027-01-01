@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_export_spec.rs
++++ b/src/home_snapshot_export_spec.rs
+@@ -20,3 +20,3 @@
+ ) -> bool {
+-    accepted == (observed.len() == expected.len()
++    accepted ==> (observed.len() == expected.len()
+         && forall |i: int| 0 <= i < observed.len() ==>

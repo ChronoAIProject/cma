@@ -1,0 +1,4 @@
+--- a/src/home_snapshot_export/validation.rs
++++ b/src/home_snapshot_export/validation.rs
+@@ -39 +38,0 @@
+-        && bytes[0] != b'.'

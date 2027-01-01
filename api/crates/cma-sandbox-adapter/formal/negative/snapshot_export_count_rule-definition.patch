@@ -1,0 +1,5 @@
+--- a/src/home_snapshot_export/validation_spec.rs
++++ b/src/home_snapshot_export/validation_spec.rs
+@@ -18 +18 @@
+-    &&& accepted ==> count <= 256
++    &&& accepted ==> count <= 257

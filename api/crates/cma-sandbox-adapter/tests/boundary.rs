@@ -1343,3 +1343,6 @@ mod acp_inbound_policy;
 mod acp_ingress_policy;
 #[path = "boundary/managed_context_relocation.rs"]
 mod managed_context_relocation;
+
+#[path = "boundary/snapshot_export.rs"]
+mod snapshot_export;

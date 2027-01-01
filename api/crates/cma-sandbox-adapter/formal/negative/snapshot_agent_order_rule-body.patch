@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_export/order.rs
++++ b/src/home_snapshot_export/order.rs
+@@ -27,3 +27,3 @@
+             }
+-            return past < current;
++            return past > current;
+         }

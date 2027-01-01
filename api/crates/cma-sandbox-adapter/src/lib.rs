@@ -436,3 +436,8 @@ pub use hosted::managed_context::{
 };
 
 pub use hosted::managed_context::relocation_policy as managed_context_relocation_policy;
+
+mod home_snapshot_export;
+pub use home_snapshot_export::conversations::{snapshot_conversation_set_allowed, snapshot_identity_is_fresh};
+pub use home_snapshot_export::order::snapshot_agent_before;
+pub use home_snapshot_export::validation::{snapshot_export_capture, snapshot_export_clock, snapshot_export_count_valid, snapshot_export_agent_valid};

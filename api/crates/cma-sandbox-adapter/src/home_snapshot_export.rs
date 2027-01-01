@@ -1,88 +1,56 @@
-//! Export authority and metadata for one immutable home snapshot.
+//! Export authority for one immutable provider Home snapshot.
 
-use std::collections::BTreeSet;
-
-use serde::{Deserialize, Serialize};
+use cma_runtime_wire::home_snapshot_export::{HomeSnapshotExportPolicy, HomeSnapshotExportRequest};
+use cma_runtime_wire::runtime_failure::WireValueError;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::{
-    AdapterError, CheckpointReceipt, HomeSnapshotObservation, HomeSnapshotRequest, Result,
-    WriterState,
-};
+use crate::pool_model_records::NativePoolClaimRequest;
+use cma_runtime_wire::home_snapshot::HomeSnapshotPolicy;
 
-pub use cma_runtime_wire::home_snapshot_export::{
-    HomeSnapshotConversationIdentity, HomeSnapshotExportConversation,
-    MAX_SNAPSHOT_EXPORT_CONVERSATIONS,
-};
+pub(crate) mod conversations;
+pub(crate) mod order;
+pub(crate) mod validation;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HomeSnapshotExportRequest {
-    pub snapshot: HomeSnapshotRequest,
-    pub observation: HomeSnapshotObservation,
-    pub runtime_generation: u64,
-    /// Identities admitted before capture; contents come exclusively from the disk view.
-    pub conversations: Vec<HomeSnapshotConversationIdentity>,
-}
+use conversations::snapshot_conversation_set_allowed;
+use validation::{snapshot_export_capture, snapshot_export_clock};
 
-impl HomeSnapshotExportRequest {
-    /// Normalize the provider timestamp only when projecting into a service
-    /// clock. The full original timestamp remains bound by the request digest.
-    pub fn capture_time_unix_seconds(&self) -> Result<u64> {
-        self.validate()?;
-        let stamp = self.observation.captured_at.as_ref().ok_or_else(invalid)?;
-        let time: k8s_openapi::apimachinery::pkg::apis::meta::v1::Time =
-            serde_json::from_value(serde_json::Value::String(stamp.clone()))
-                .map_err(|_| invalid())?;
-        u64::try_from(time.0.as_second()).map_err(|_| invalid())
+use cma_runtime_wire::home_snapshot_export::HomeSnapshotConversationIdentity;
+
+impl<Spec, Network> HomeSnapshotExportPolicy for NativePoolClaimRequest<Spec, Network>
+where
+    Self: HomeSnapshotPolicy + Serialize,
+    <Self as cma_runtime_wire::home_volume::HomeVolumeAuthority>::Error: From<WireValueError>,
+{
+    // formal: blocked — Convert the original validated provider timestamp to service seconds. | Kubernetes Time parsing | Preserve the original validation before reading the same stamp and apply the exact nonnegative clock rule. | snapshot_export::snapshot_export_clock_preserves_timestamp_and_refusal_order
+    fn capture_seconds(export: &HomeSnapshotExportRequest<Self>) -> Result<u64, Self::Error> {
+        export.validate()?;
+        let observed = export.observation.captured_at.as_deref().and_then(capture_seconds);
+        snapshot_export_clock(observed.ok_or_else(invalid)?).ok_or_else(|| invalid().into())
     }
 
-    pub fn validate(&self) -> Result<()> {
-        self.observation.receipt.validate_for(&self.snapshot)?;
-        let stamp = self.observation.captured_at.as_ref().ok_or_else(invalid)?;
-        let _: k8s_openapi::apimachinery::pkg::apis::meta::v1::Time =
-            serde_json::from_value(serde_json::Value::String(stamp.clone()))
-                .map_err(|_| invalid())?;
-        if !self.observation.ready || self.runtime_generation == 0 {
-            return Err(invalid());
-        }
-        Self::validate_conversations(&self.conversations)
+    // formal: blocked — Validate retained export authority in the original order. | Kubernetes Time parsing and typed Home snapshot receipt | Check the original receipt before requiring an observed capture from a ready snapshot and validating the complete conversation set. | snapshot_export::snapshot_export_clock_preserves_timestamp_and_refusal_order
+    fn validate_export(export: &HomeSnapshotExportRequest<Self>) -> Result<(), Self::Error> {
+        export.observation.receipt.validate_for(&export.snapshot)?;
+        let observed = export.observation.captured_at.as_deref().and_then(capture_seconds);
+        snapshot_export_capture(observed, export.observation.ready, export.runtime_generation)
+            .ok_or_else(invalid)?;
+        Self::validate_conversation_set(&export.conversations)
     }
 
-    /// Validate the identity set before the immutable snapshot is allocated.
-    pub fn validate_conversations(identities: &[HomeSnapshotConversationIdentity]) -> Result<()> {
-        if identities.len() > MAX_SNAPSHOT_EXPORT_CONVERSATIONS {
-            return Err(invalid());
-        }
-        let mut agents = BTreeSet::new();
-        let mut conversations = BTreeSet::new();
-        let mut previous = None;
-        for identity in identities {
-            if identity.agent_id.is_empty()
-                || identity.agent_id.len() > 64
-                || identity.agent_id.starts_with('.')
-                || !identity
-                    .agent_id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-                || identity.conversation_id.is_empty()
-                || identity.conversation_id.len() > 256
-                || identity.conversation_id.trim() != identity.conversation_id
-                || identity.conversation_id.chars().any(char::is_control)
-                || !agents.insert(&identity.agent_id)
-                || !conversations.insert(&identity.conversation_id)
-                || previous.is_some_and(|prior| prior >= identity)
-            {
-                return Err(invalid());
-            }
-            previous = Some(identity);
+    // formal: core — Validate all retained identities and their order. | home_snapshot_export::conversations::snapshot_conversation_set_allowed
+    fn validate_conversation_set(identities: &[HomeSnapshotConversationIdentity]) -> Result<(), Self::Error> {
+        if !snapshot_conversation_set_allowed(identities) {
+            return Err(invalid().into());
         }
         Ok(())
     }
 
-    pub fn computed_sha256(&self) -> Result<String> {
-        self.validate()?;
-        let bytes = serde_json::to_vec(self).map_err(|_| invalid())?;
+    // formal: blocked — Hash the same validated export bytes in the original domain. | Serde JSON and digest encoding | First preserve the original validation and then hash the exact serialized request including the unrounded timestamp. | snapshot_export::snapshot_export_clock_preserves_timestamp_and_refusal_order
+    fn export_digest(export: &HomeSnapshotExportRequest<Self>) -> Result<String, Self::Error> {
+        export.validate()?;
+        let bytes = serde_json::to_vec(export).map_err(|_| invalid())?;
         let mut digest = Sha256::new();
         digest.update(b"cma-home-snapshot-export-v1\0");
         digest.update(bytes);
@@ -90,47 +58,13 @@ impl HomeSnapshotExportRequest {
     }
 }
 
-/// The home archive and conversation hashes were read from the same immutable source.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HomeSnapshotExportReceipt {
-    pub request_sha256: String,
-    pub checkpoint: CheckpointReceipt,
-    pub archive_bytes: u64,
-    pub conversations: Vec<HomeSnapshotExportConversation>,
+// formal: blocked — Read the original signed provider seconds. | Kubernetes Time and Serde JSON | Parse the exact supplied timestamp then observe the provider's whole-second value. | snapshot_export::snapshot_export_clock_preserves_timestamp_and_refusal_order
+fn capture_seconds(stamp: &str) -> Option<i64> {
+    let time: Time = serde_json::from_value(serde_json::Value::String(stamp.to_owned())).ok()?;
+    Some(time.0.as_second())
 }
 
-impl HomeSnapshotExportReceipt {
-    pub fn validate_for(&self, request: &HomeSnapshotExportRequest) -> Result<()> {
-        if self.request_sha256 != request.computed_sha256()?
-            || self.checkpoint.epoch != request.snapshot.epoch
-            || self.checkpoint.writers != WriterState::Resumed
-            || !sha256(&self.checkpoint.sha256)
-            || self.checkpoint.object_reference != format!("home-{}.cma", self.checkpoint.sha256)
-            || self.archive_bytes == 0
-            || self.archive_bytes > 17 * 1024 * 1024 * 1024
-            || self.conversations.len() != request.conversations.len()
-            || self
-                .conversations
-                .iter()
-                .zip(&request.conversations)
-                .any(|(observed, expected)| {
-                    &observed.identity != expected || !sha256(&observed.archive_sha256)
-                })
-        {
-            return Err(invalid());
-        }
-        Ok(())
-    }
-}
-
-fn sha256(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-fn invalid() -> AdapterError {
-    AdapterError::Rejected("snapshot export authority or receipt is inconsistent".into())
+// formal: no decision — Construct the original exact typed export rejection.
+fn invalid() -> WireValueError {
+    WireValueError::Rejected("snapshot export authority or receipt is inconsistent".into())
 }
