@@ -3214,3 +3214,6 @@ mod observation_custody_policy;
 
 #[path = "boundary/relay_maintenance_policy.rs"]
 mod relay_maintenance_policy;
+
+#[path = "boundary/sandbox_scheduler_rules.rs"]
+mod sandbox_scheduler_rules;

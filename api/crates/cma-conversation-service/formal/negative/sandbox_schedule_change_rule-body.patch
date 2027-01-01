@@ -1,0 +1,8 @@
+--- a/src/sandbox_scheduler_rules.rs
++++ b/src/sandbox_scheduler_rules.rs
+@@ -96,4 +96,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(keeps_running => ensures sandbox_schedule_change_rule(observed, keeps_running)))]
+ pub fn sandbox_schedule_change(observed: Option<bool>) -> bool {
+-    matches!(observed, Some(false))
++    matches!(observed, Some(true))
+ }

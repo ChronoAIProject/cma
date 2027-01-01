@@ -1,0 +1,11 @@
+--- a/src/sandbox_scheduler_rules_spec.rs
++++ b/src/sandbox_scheduler_rules_spec.rs
+@@ -35,6 +35,6 @@
+     match release {
+         SandboxTaskRelease::ClearDiscovery => kind matches Some(SandboxTaskKind::Discover),
+-        SandboxTaskRelease::RemoveCommand(retained) =>
+-            kind matches Some(SandboxTaskKind::Command(id)) && retained == id,
++        SandboxTaskRelease::RemoveCommand(_) =>
++            kind matches Some(SandboxTaskKind::Command(_)),
+         SandboxTaskRelease::Unknown => kind is None,
+     }

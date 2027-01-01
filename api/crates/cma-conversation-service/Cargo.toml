@@ -48,6 +48,66 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Drive the existing Sandbox control worker and supervised scheduler."
+items = [
+    "sandbox_control_scheduler",
+    "sandbox_control_scheduler::PAGE_SIZE",
+    "sandbox_control_scheduler::SandboxScheduleHost",
+    "sandbox_control_scheduler::SandboxScheduleHost::Activity",
+    "sandbox_control_scheduler::SandboxScheduleHost::Telemetry",
+    "sandbox_control_scheduler::SandboxScheduleHost::discover",
+    "sandbox_control_scheduler::SandboxScheduleHost::run_one",
+    "sandbox_control_scheduler::SandboxScheduleHost::start_telemetry",
+    "sandbox_control_scheduler::SandboxScheduleHost::observe_wait",
+    "sandbox_control_scheduler::SandboxScheduleHost::scheduled",
+    "sandbox_control_scheduler::SandboxScheduleHost::completed",
+    "sandbox_control_scheduler::SandboxSchedulerWork",
+    "sandbox_control_scheduler::SandboxSchedulerWork::new",
+    "sandbox_control_scheduler::SandboxSchedulerWork::run",
+    "sandbox_control_scheduler::SandboxSchedulerWork::drain",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check Sandbox discovery, cursor retention, task registration and shutdown."
+items = [
+    "sandbox_scheduler_rules",
+    "sandbox_scheduler_rules::sandbox_schedule_wait",
+    "sandbox_scheduler_rules::sandbox_discovery_allowed",
+    "sandbox_scheduler_rules::sandbox_task_outcome",
+    "sandbox_scheduler_rules::sandbox_task_release",
+    "sandbox_scheduler_rules::sandbox_schedule_change",
+    "sandbox_scheduler_rules::sandbox_drain_expired",
+    "sandbox_scheduler_rules::sandbox_active_id",
+    "sandbox_scheduler_rules::SandboxWait",
+    "sandbox_scheduler_rules::SandboxWait::ExecutionSlots",
+    "sandbox_scheduler_rules::SandboxWait::Discovery",
+    "sandbox_scheduler_rules::SandboxWait::IdleScan",
+    "sandbox_scheduler_rules::SandboxTaskOutput",
+    "sandbox_scheduler_rules::SandboxTaskOutput::Discovered",
+    "sandbox_scheduler_rules::SandboxTaskOutput::Completed",
+    "sandbox_scheduler_rules::SandboxTaskOutcome",
+    "sandbox_scheduler_rules::SandboxTaskOutcome::ReplacePage",
+    "sandbox_scheduler_rules::SandboxTaskOutcome::Finished",
+    "sandbox_scheduler_rules::SandboxTaskOutcome::WorkerError",
+    "sandbox_scheduler_rules::SandboxTaskOutcome::Terminated",
+    "sandbox_scheduler_rules::SandboxTaskKind",
+    "sandbox_scheduler_rules::SandboxTaskKind::Discover",
+    "sandbox_scheduler_rules::SandboxTaskKind::Command",
+    "sandbox_scheduler_rules::SandboxTaskRelease",
+    "sandbox_scheduler_rules::SandboxTaskRelease::ClearDiscovery",
+    "sandbox_scheduler_rules::SandboxTaskRelease::RemoveCommand",
+    "sandbox_scheduler_rules::SandboxTaskRelease::Unknown",
+    "sandbox_scheduler_rules::SandboxTaskOutput::Discovered::0",
+    "sandbox_scheduler_rules::SandboxTaskOutcome::ReplacePage::0",
+    "sandbox_scheduler_rules::SandboxTaskOutcome::WorkerError::0",
+    "sandbox_scheduler_rules::SandboxTaskOutcome::Terminated::0",
+    "sandbox_scheduler_rules::SandboxTaskKind::Command::0",
+    "sandbox_scheduler_rules::SandboxTaskRelease::RemoveCommand::0",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Run the installed maintenance relay using the existing owner and transport custody."
 items = [
     "relay_maintenance",

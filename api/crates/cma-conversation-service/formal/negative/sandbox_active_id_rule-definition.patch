@@ -1,0 +1,7 @@
+--- a/src/sandbox_scheduler_rules_spec.rs
++++ b/src/sandbox_scheduler_rules_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn sandbox_active_id_rule(id: &str, in_flight: Option<&str>, active: bool) -> bool {
+-    active <==> (in_flight matches Some(retained) && retained@ == id@)
++    active ==> (in_flight matches Some(retained) && retained@ == id@)
+ }

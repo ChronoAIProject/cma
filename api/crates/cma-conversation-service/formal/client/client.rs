@@ -83,3 +83,5 @@ mod observation_route_policy_client;
 mod observation_custody_policy_client;
 
 mod relay_maintenance_policy_client;
+
+mod sandbox_scheduler_rules_client;

@@ -1,0 +1,9 @@
+--- a/src/sandbox_scheduler_rules.rs
++++ b/src/sandbox_scheduler_rules.rs
+@@ -17,5 +17,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(wait => ensures sandbox_schedule_wait_rule(active, limit, polling, wait)))]
+ pub fn sandbox_schedule_wait(active: usize, limit: usize, polling: bool) -> SandboxWait {
+-    if active >= limit {
++    if active > limit {
+         SandboxWait::ExecutionSlots
+     } else if polling {

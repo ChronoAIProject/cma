@@ -1,0 +1,8 @@
+--- a/src/sandbox_scheduler_rules.rs
++++ b/src/sandbox_scheduler_rules.rs
+@@ -34,4 +34,4 @@
+     polling: bool,
+ ) -> bool {
+-    !polling && queued == 0 && active < limit
++    !polling && queued == 0 && active <= limit
+ }

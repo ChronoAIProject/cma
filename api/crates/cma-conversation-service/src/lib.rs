@@ -102,6 +102,8 @@ pub mod readiness;
 mod reconcile_retry;
 mod reconcile_schedule;
 #[doc(hidden)]
+pub mod sandbox_control_scheduler;
+pub mod sandbox_scheduler_rules;
 pub mod scheduler_pickup;
 pub mod suggestion_generation;
 pub mod title_service;

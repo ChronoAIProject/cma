@@ -1,0 +1,8 @@
+--- a/src/sandbox_scheduler_rules_spec.rs
++++ b/src/sandbox_scheduler_rules_spec.rs
+@@ -14,4 +14,4 @@
+     active: usize, limit: usize, queued: usize, polling: bool, allowed: bool,
+ ) -> bool {
+-    allowed <==> active < limit && queued == 0 && !polling
++    allowed ==> active < limit && queued == 0 && !polling
+ }

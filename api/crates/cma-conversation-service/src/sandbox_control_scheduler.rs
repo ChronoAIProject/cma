@@ -1,164 +1,71 @@
-use layer2_core::diagnostic_context::DiagnosticContext;
-use std::collections::{BTreeSet, HashMap, VecDeque};
-use std::sync::Arc;
-use std::time::Duration;
+//! Schedule existing Sandbox control operations through their installed worker.
 
-use layer2_core::ids::SandboxCommandId;
-use layer2_core::sandbox::control::{SandboxControlError, SandboxControlWorker};
-use layer2_core::sandbox::store::{Page, PageRequest};
-use tokio::sync::watch;
-use tokio::task::{Id, JoinError, JoinHandle, JoinSet};
-use tokio::time::MissedTickBehavior;
+use crate::{
+    sandbox_scheduler_rules::{
+        sandbox_active_id, sandbox_discovery_allowed, sandbox_drain_expired,
+        sandbox_schedule_change, sandbox_schedule_wait, sandbox_task_outcome, sandbox_task_release,
+        SandboxTaskKind, SandboxTaskOutcome, SandboxTaskOutput, SandboxTaskRelease, SandboxWait,
+    },
+    scheduler_pickup::control_capacity,
+};
+use layer2_core::{
+    ids::SandboxCommandId,
+    sandbox::{
+        control::SandboxControlError,
+        store::{Page, PageRequest},
+    },
+};
+use std::{
+    collections::{BTreeSet, HashMap, VecDeque},
+    future::Future,
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{
+    sync::watch,
+    task::{Id, JoinError, JoinSet},
+    time::MissedTickBehavior,
+};
 
-const PAGE_SIZE: u16 = 50;
+pub const PAGE_SIZE: u16 = 50;
 
-pub(crate) struct SandboxControlScheduler {
-    worker: Arc<dyn SandboxControlScheduleWork>,
-    interval: Duration,
-    concurrency: usize,
-    drain_timeout: Duration,
-}
+pub trait SandboxScheduleHost: Send + Sync + 'static {
+    type Activity: Clone + Send + 'static;
+    type Telemetry: Send;
 
-#[async_trait::async_trait]
-trait SandboxControlScheduleWork: Send + Sync {
-    async fn discover(
+    fn discover(
         &self,
+        activity: Option<Self::Activity>,
         page: &PageRequest,
-    ) -> Result<Page<SandboxCommandId>, SandboxControlError>;
-    async fn run_one(&self, id: &SandboxCommandId) -> Result<(), SandboxControlError>;
-}
+    ) -> impl Future<Output = Result<Page<SandboxCommandId>, SandboxControlError>> + Send;
 
-#[async_trait::async_trait]
-impl SandboxControlScheduleWork for SandboxControlWorker {
-    async fn discover(
+    fn run_one(
         &self,
-        page: &PageRequest,
-    ) -> Result<Page<SandboxCommandId>, SandboxControlError> {
-        let page = DiagnosticContext::background("sandbox_control_scheduler")
-            .with_phase("discovery")
-            .scope(self.discover(page))
-            .await?;
-        Ok(Page {
-            items: page
-                .items
-                .into_iter()
-                .map(|record| record.envelope.command_id)
-                .collect(),
-            next: page.next,
-        })
-    }
+        id: &SandboxCommandId,
+    ) -> impl Future<Output = Result<(), SandboxControlError>> + Send;
 
-    async fn run_one(&self, id: &SandboxCommandId) -> Result<(), SandboxControlError> {
-        DiagnosticContext::background("sandbox_control_scheduler")
-            .with_phase("execution")
-            .scope(self.run_one(id))
-            .await
-    }
+    fn start_telemetry() -> Self::Telemetry;
+
+    fn observe_wait(
+        activity: &Self::Activity,
+        telemetry: &Self::Telemetry,
+        interval: Duration,
+        waiting: SandboxWait,
+        queued: usize,
+        in_flight: usize,
+    );
+
+    fn scheduled(activity: &Self::Activity);
+    fn completed(phase: &'static str, outcome: &'static str);
 }
 
-impl SandboxControlScheduler {
-    pub(crate) fn new(worker: Arc<SandboxControlWorker>) -> Self {
-        Self {
-            worker,
-            interval: Duration::from_secs(1),
-            concurrency: 8,
-            drain_timeout: Duration::from_secs(3),
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn spawn(self, shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
-        self.spawn_supervised(
-            shutdown,
-            crate::worker_supervision::Workers::new().get("sandbox_commands"),
-        )
-    }
-
-    pub(crate) fn spawn_supervised(
-        self,
-        shutdown: watch::Receiver<bool>,
-        activity: crate::worker_supervision::Activity,
-    ) -> JoinHandle<()> {
-        let interval = self.interval;
-        let drain_timeout = self.drain_timeout;
-        let work = ScheduledWork::new(self.worker, self.concurrency);
-        crate::worker_supervision::spawn(
-            work,
-            activity,
-            shutdown,
-            move |work, activity, mut shutdown| {
-                Box::pin(async move {
-                    work.activity = Some(activity.clone());
-                    let telemetry = crate::telemetry::worker::Worker::start("sandbox_commands");
-                    let mut ticker = tokio::time::interval(interval);
-                    ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
-                    loop {
-                        activity.waiting(
-                            interval,
-                            if work.in_flight.len() >= work.concurrency {
-                                "execution_slots"
-                            } else if work.polling {
-                                "discovery"
-                            } else {
-                                "idle_scan"
-                            },
-                        );
-                        telemetry.heartbeat();
-                        telemetry.queue(work.queued.len(), work.in_flight.len());
-                        if *shutdown.borrow() {
-                            break;
-                        }
-                        tokio::select! {
-                            changed = shutdown.changed() => {
-                                if changed.is_err() || *shutdown.borrow() { break }
-                            }
-                            result = work.tasks.join_next_with_id(), if !work.tasks.is_empty() => {
-                                if let Some(result) = result { work.completed(result); }
-                            }
-                            _ = ticker.tick() => work.poll(),
-                        }
-                        if !*shutdown.borrow() {
-                            work.fill_slots();
-                        }
-                        activity.scheduled();
-                    }
-                })
-            },
-            move |work| {
-                Box::pin(async move {
-                    if tokio::time::timeout(drain_timeout, async {
-                        while let Some(result) = work.tasks.join_next_with_id().await {
-                            work.completed(result);
-                        }
-                    })
-                    .await
-                    .is_err()
-                    {
-                        tracing::warn!(
-                            pending = work.tasks.len(),
-                            "Sandbox command scheduler drain timed out"
-                        );
-                        work.tasks.shutdown().await;
-                    }
-                })
-            },
-        )
-    }
-}
-
-enum TaskKind {
-    Discover,
-    Command(SandboxCommandId),
-}
-enum TaskOutput {
-    Discovered(Page<SandboxCommandId>),
-    Completed,
-}
+type TaskKind = SandboxTaskKind<SandboxCommandId>;
+type TaskOutput = SandboxTaskOutput<Page<SandboxCommandId>>;
 type TaskResult = Result<TaskOutput, SandboxControlError>;
 
-struct ScheduledWork {
-    activity: Option<crate::worker_supervision::Activity>,
-    worker: Arc<dyn SandboxControlScheduleWork>,
+pub struct SandboxSchedulerWork<Host: SandboxScheduleHost> {
+    activity: Option<Host::Activity>,
+    host: Arc<Host>,
     concurrency: usize,
     tasks: JoinSet<TaskResult>,
     kinds: HashMap<Id, TaskKind>,
@@ -168,11 +75,12 @@ struct ScheduledWork {
     cursor: Option<String>,
 }
 
-impl ScheduledWork {
-    fn new(worker: Arc<dyn SandboxControlScheduleWork>, concurrency: usize) -> Self {
+impl<Host: SandboxScheduleHost> SandboxSchedulerWork<Host> {
+    // formal: no decision — Retain the given worker and limit in the new scheduler state.
+    pub fn new(host: Arc<Host>, concurrency: usize) -> Self {
         Self {
             activity: None,
-            worker,
+            host,
             concurrency,
             tasks: JoinSet::new(),
             kinds: HashMap::new(),
@@ -183,49 +91,50 @@ impl ScheduledWork {
         }
     }
 
+    // formal: core — Apply the checked discovery gate before spawning the original cursor read. | sandbox_scheduler_rules::sandbox_discovery_allowed
     fn poll(&mut self) {
-        if self.polling || !self.queued.is_empty() || self.in_flight.len() >= self.concurrency {
+        if !sandbox_discovery_allowed(
+            self.in_flight.len(),
+            self.concurrency,
+            self.queued.len(),
+            self.polling,
+        ) {
             return;
         }
-        let worker = self.worker.clone();
+        let host = self.host.clone();
         let page = PageRequest {
             limit: PAGE_SIZE,
             cursor: self.cursor.clone(),
         };
         let activity = self.activity.clone();
         let task = self.tasks.spawn(async move {
-            crate::worker_supervision::discover(
-                activity,
-                worker.discover(&page),
-                SandboxControlError::Unavailable,
-            )
-            .await
-            .map(TaskOutput::Discovered)
+            host.discover(activity, &page)
+                .await
+                .map(TaskOutput::Discovered)
         });
         self.kinds.insert(task.id(), TaskKind::Discover);
         self.polling = true;
     }
 
+    // formal: core — Apply ordinary capacity before consuming the head and inserting a distinct active command. | scheduler_pickup::control_capacity
     fn fill_slots(&mut self) {
-        while self.in_flight.len() < self.concurrency {
+        while control_capacity(self.in_flight.len(), self.concurrency, None) {
             let Some(id) = self.queued.pop_front() else {
                 break;
             };
             if !self.in_flight.insert(id.clone()) {
                 continue;
             }
-            let worker = self.worker.clone();
+            let host = self.host.clone();
             let work_id = id.clone();
-            let task = self.tasks.spawn(async move {
-                worker
-                    .run_one(&work_id)
-                    .await
-                    .map(|()| TaskOutput::Completed)
-            });
+            let task = self
+                .tasks
+                .spawn(async move { host.run_one(&work_id).await.map(|()| TaskOutput::Completed) });
             self.kinds.insert(task.id(), TaskKind::Command(id));
         }
     }
 
+    // formal: core — Release the tracked task, then apply the exact result to the queue and cursor. | sandbox_scheduler_rules::sandbox_task_outcome
     fn completed(&mut self, result: Result<(Id, TaskResult), JoinError>) {
         let id = match &result {
             Ok((id, _)) => *id,
@@ -241,16 +150,16 @@ impl ScheduledWork {
             Ok((_, Err(_))) => "error",
             Err(_) => "terminated",
         };
-        crate::telemetry::worker::completed("sandbox_commands", phase, outcome);
-        match self.kinds.remove(&id) {
-            Some(TaskKind::Discover) => self.polling = false,
-            Some(TaskKind::Command(id)) => {
+        Host::completed(phase, outcome);
+        match sandbox_task_release(self.kinds.remove(&id)) {
+            SandboxTaskRelease::ClearDiscovery => self.polling = false,
+            SandboxTaskRelease::RemoveCommand(id) => {
                 self.in_flight.remove(&id);
             }
-            None => {}
+            SandboxTaskRelease::Unknown => {}
         }
-        match result {
-            Ok((_, Ok(TaskOutput::Discovered(page)))) => {
+        match sandbox_task_outcome(result.map(|(_, outcome)| outcome)) {
+            SandboxTaskOutcome::ReplacePage(page) => {
                 // Advance even when all rows remain blocked. Return to the
                 // beginning only at the end of a successful scan; IO errors
                 // retain the cursor for retry without starving later pages.
@@ -258,21 +167,78 @@ impl ScheduledWork {
                 self.queued = page
                     .items
                     .into_iter()
-                    .filter(|id| !self.in_flight.contains(id))
+                    .filter(|id| {
+                        let active = self.in_flight.get(id).map(SandboxCommandId::as_str);
+                        !sandbox_active_id(id.as_str(), active)
+                    })
                     .collect();
             }
-            Ok((_, Ok(TaskOutput::Completed))) => {}
-            Ok((_, Err(SandboxControlError::Conflict))) => {}
-            Ok((_, Err(error))) => {
-                tracing::error!(error = %error, "Sandbox command work failed")
+            SandboxTaskOutcome::Finished
+            | SandboxTaskOutcome::WorkerError(SandboxControlError::Conflict) => {}
+            SandboxTaskOutcome::WorkerError(error) => {
+                tracing::error!(target: "cma::commands::sandbox_scheduler", error = %error, "Sandbox command work failed")
             }
-            Err(error) => {
-                tracing::error!(error = %error, "Sandbox command task terminated unexpectedly")
+            SandboxTaskOutcome::Terminated(error) => {
+                tracing::error!(target: "cma::commands::sandbox_scheduler", error = %error, "Sandbox command task terminated unexpectedly")
             }
         }
     }
-}
+    // formal: core — Report the checked wait state and preserve the original select and shutdown order. | sandbox_scheduler_rules::sandbox_schedule_change
+    pub async fn run(
+        &mut self,
+        activity: Host::Activity,
+        mut shutdown: watch::Receiver<bool>,
+        interval: Duration,
+    ) {
+        self.activity = Some(activity.clone());
+        let telemetry = Host::start_telemetry();
+        let mut ticker = tokio::time::interval(interval);
+        ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        loop {
+            let in_flight = self.in_flight.len();
+            Host::observe_wait(
+                &activity,
+                &telemetry,
+                interval,
+                sandbox_schedule_wait(in_flight, self.concurrency, self.polling),
+                self.queued.len(),
+                in_flight,
+            );
+            if *shutdown.borrow() {
+                break;
+            }
+            tokio::select! {
+                changed = shutdown.changed() => {
+                    let current = changed.ok().map(|()| *shutdown.borrow());
+                    if !sandbox_schedule_change(current) { break; }
+                }
+                result = self.tasks.join_next_with_id(), if !self.tasks.is_empty() => {
+                    if let Some(result) = result { self.completed(result); }
+                }
+                _ = ticker.tick() => self.poll(),
+            }
+            if !*shutdown.borrow() {
+                self.fill_slots();
+            }
+            Host::scheduled(&activity);
+        }
+    }
 
-#[cfg(test)]
-#[path = "sandbox_scheduler_tests.rs"]
-mod tests;
+    // formal: core — Let the task set settle under the original timeout, then abort remaining work on elapsed. | sandbox_scheduler_rules::sandbox_drain_expired
+    pub async fn drain(&mut self, timeout: Duration) {
+        let observed = tokio::time::timeout(timeout, async {
+            while let Some(result) = self.tasks.join_next_with_id().await {
+                self.completed(result);
+            }
+        })
+        .await;
+        if sandbox_drain_expired(observed) {
+            tracing::warn!(
+                target: "cma::commands::sandbox_scheduler",
+                pending = self.tasks.len(),
+                "Sandbox command scheduler drain timed out"
+            );
+            self.tasks.shutdown().await;
+        }
+    }
+}
