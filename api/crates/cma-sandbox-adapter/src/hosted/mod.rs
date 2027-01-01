@@ -165,3 +165,35 @@ pub mod context_goal_policy;
 pub mod retained_json_policy;
 pub mod managed_context_policy;
 pub mod context_goal;
+
+pub mod acp_evidence;
+
+pub mod acp_open_completion;
+
+pub mod acp_recovery;
+
+pub mod acp_open_channel;
+
+pub mod acp_output_memory;
+
+pub mod acp;
+
+pub mod acp_settings;
+
+pub mod acp_reader;
+
+pub mod acp_calls;
+
+pub mod acp_retained_resume;
+
+pub mod acp_settings_admitted;
+
+pub mod acp_open;
+
+pub mod acp_handshake;
+
+pub mod acp_permission;
+
+pub mod acp_turn;
+
+pub mod acp_output;

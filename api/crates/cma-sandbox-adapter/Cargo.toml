@@ -4335,3 +4335,31 @@ items = ["hosted_context_goal"]
 check = "exports"
 text = "Bind managed context authority to each original owned input and exact runtime receipt."
 items = ["hosted_managed_context_policy"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Admit Hosted ACP sessions, resume and native setup evidence."
+items = [
+    "acp",
+    "acp_evidence",
+    "acp_handshake",
+    "acp_open",
+    "acp_open_channel",
+    "acp_open_completion",
+    "acp_recovery",
+    "acp_retained_resume",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind ACP output ownership, permission replies, settings and terminal interpretation."
+items = [
+    "acp_calls",
+    "acp_output",
+    "acp_output_memory",
+    "acp_permission",
+    "acp_reader",
+    "acp_settings",
+    "acp_settings_admitted",
+    "acp_turn",
+]

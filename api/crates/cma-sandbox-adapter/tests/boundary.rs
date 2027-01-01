@@ -1178,3 +1178,5 @@ mod context_goal_policy;
 mod retained_json_policy;
 #[path = "boundary/managed_context_policy.rs"]
 mod managed_context_policy;
+#[path = "boundary/acp_evidence_tests.rs"]
+mod acp_evidence_tests;

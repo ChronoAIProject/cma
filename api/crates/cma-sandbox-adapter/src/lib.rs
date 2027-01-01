@@ -268,3 +268,35 @@ pub use hosted::context_goal_policy as hosted_context_goal_policy;
 pub use hosted::retained_json_policy as hosted_retained_json_policy;
 pub use hosted::managed_context_policy as hosted_managed_context_policy;
 pub use hosted::context_goal as hosted_context_goal;
+
+pub use hosted::acp_evidence;
+
+pub use hosted::acp_open_completion;
+
+pub use hosted::acp_recovery;
+
+pub use hosted::acp_open_channel;
+
+pub use hosted::acp_output_memory;
+
+pub use hosted::acp;
+
+pub use hosted::acp_settings;
+
+pub use hosted::acp_reader;
+
+pub use hosted::acp_calls;
+
+pub use hosted::acp_retained_resume;
+
+pub use hosted::acp_settings_admitted;
+
+pub use hosted::acp_open;
+
+pub use hosted::acp_handshake;
+
+pub use hosted::acp_permission;
+
+pub use hosted::acp_turn;
+
+pub use hosted::acp_output;
