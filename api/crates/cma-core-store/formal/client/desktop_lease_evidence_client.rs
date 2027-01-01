@@ -120,6 +120,15 @@ verus! {
             reveal_strlit("");
             assert(""@ =~= seq![]);
             assert(vstd::utf8::encode_utf8(seq![]) =~= seq![]) by (compute);
+            assert("".spec_bytes().len() == 0);
+            // The fields of the last valid text are written out, so the check does not search for them.
+            let text = last.spec_bytes();
+            assert(text.subrange(0, 4) =~= seq![57u8, 57, 57, 57]);
+            assert(text.subrange(5, 7) =~= seq![49u8, 50]);
+            assert(text.subrange(8, 10) =~= seq![51u8, 49]);
+            assert(text.subrange(11, 13) =~= seq![50u8, 51]);
+            assert(text.subrange(14, 16) =~= seq![53u8, 57]);
+            assert(text.subrange(17, 19) =~= seq![53u8, 57]);
         }
         let ghost exact = latest == Some(253_402_300_799_000i64)
             && empty is None
