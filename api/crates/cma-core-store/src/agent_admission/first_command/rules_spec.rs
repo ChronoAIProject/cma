@@ -55,7 +55,11 @@ pub open spec fn first_command_evidence_rule(stored: StoredEvidence, evidence: F
 
 pub open spec fn first_command_message_rule(kept: KeptMessage<'_>, same: bool) -> bool {
     same <==> {
-        &&& kept.same_purpose
+        &&& match kept.admitted_purpose {
+            StoredPurpose::Null => kept.purpose is None,
+            StoredPurpose::Named(purpose) => kept.purpose == Some(purpose),
+            StoredPurpose::Missing | StoredPurpose::Other => false,
+        }
         &&& same_name(kept.admitted_payload, kept.payload)
         &&& kept.admitted_desktop == Some(kept.desktop)
     }
@@ -140,6 +144,16 @@ pub open spec fn first_command_new_rule<C>(reserved: Reserved<C>, taken: Result<
         Ok(command) => reserved == Reserved::New(command),
         Err(EarlierCommand) => reserved is Earlier,
     }
+}
+
+pub open spec fn first_command_absent_rule(reused: bool, stands: bool) -> bool {
+    reused <==> !stands
+}
+
+pub open spec fn first_command_sender_rule(kind: AgentSourceKind, evidence: SenderEvidence) -> bool {
+    &&& evidence is Owner <==> kind is Api
+    &&& evidence is Binding <==> kind is Trigger || kind is Onboarding
+    &&& evidence is Nothing <==> kind is UserInterface || kind is Channel
 }
 
 } // verus!

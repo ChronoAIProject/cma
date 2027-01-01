@@ -1,7 +1,7 @@
 --- a/src/agent_admission/first_command/rules.rs
 +++ b/src/agent_admission/first_command/rules.rs
-@@ -185,3 +185,3 @@
+@@ -205,3 +205,3 @@
      };
--    kept.same_purpose && is_exactly(kept.admitted_payload, kept.payload) && desktop
-+    kept.same_purpose && is_exactly(kept.admitted_payload, kept.payload)
+-    purpose && is_exactly(kept.admitted_payload, kept.payload) && desktop
++    purpose && is_exactly(kept.admitted_payload, kept.payload)
  }

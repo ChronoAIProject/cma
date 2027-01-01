@@ -113,3 +113,60 @@ pub fn reuse_report<R>(recorded: Option<R>) -> ReuseReport<R> {
         None => ReuseReport::Standing,
     }
 }
+
+/// How a candidate shows that it was prepared for its place.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preparation {
+    Unasked,
+    /// It has a conversation that was opened before its use.
+    Warm,
+    /// It has such a conversation, or its creation key names the place of a profile.
+    WarmOrPlaced,
+}
+
+/// Where a candidate comes from.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CandidateOrigin {
+    Any,
+    Profile,
+    Trigger,
+}
+
+/// What a way of reuse asks of an Agent of this owner, Workspace and profile.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CandidateTerms {
+    /// It lives, and nobody has asked to stop it.
+    pub running: bool,
+    pub origin: CandidateOrigin,
+    pub preparation: Preparation,
+    /// It has no first message.
+    pub silent: bool,
+}
+
+// Rule — On request any running Agent is a candidate. A Trigger takes only a running one that a Workspace profile has prepared and nobody has spoken to. The Agent in the place of a profile comes from a Trigger and may have ended.
+#[cfg_attr(verus_keep_ghost, verus_spec(terms => ensures reuse_candidate_rule(mode, terms)))]
+pub fn candidate_terms(mode: ReuseMode) -> CandidateTerms {
+    match mode {
+        ReuseMode::Requested => CandidateTerms {
+            running: true,
+            origin: CandidateOrigin::Any,
+            preparation: Preparation::Unasked,
+            silent: false,
+        },
+        ReuseMode::Prepared => CandidateTerms {
+            running: true,
+            origin: CandidateOrigin::Profile,
+            preparation: Preparation::Warm,
+            silent: true,
+        },
+        ReuseMode::Filled => CandidateTerms {
+            running: false,
+            origin: CandidateOrigin::Trigger,
+            preparation: Preparation::WarmOrPlaced,
+            silent: false,
+        },
+    }
+}

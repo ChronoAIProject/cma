@@ -1,0 +1,7 @@
+--- a/src/agent_admission/reuse/rules_spec.rs
++++ b/src/agent_admission/reuse/rules_spec.rs
+@@ -45,3 +45,3 @@
+     &&& terms.running <==> !(mode is Filled)
+-    &&& terms.silent <==> mode is Prepared
++    &&& terms.silent ==> mode is Prepared
+     &&& match mode {

@@ -26,7 +26,7 @@ use mongodb::{
     ClientSession, Collection,
 };
 
-use super::{command_ids_at, startup_evidence, ADMISSION_INPUT};
+use super::{command_ids_at, first_input, rules::PromptPurpose, startup_evidence, ADMISSION_INPUT};
 use crate::{
     agent_admission_errors::{helper_error::HelperError, ApplyError},
     agent_commands::{records::read as read_command, ApplyError as CommandApplyError},
@@ -42,9 +42,10 @@ pub use rules::AdmissionPath;
 use rules::{
     admission_path, agent_is_starting, command_is_admitted, command_is_released, command_waits,
     first_evidence, first_reservation, funding_is_valid, hold_is_recorded, is_exactly,
-    message_is_admitted, newly_reserved, operation_starts_agent, path_attaches, startup_is_held,
-    BoundMessage, CommandSource, FirstEvidence, FirstRequest, FundUse, FundedCommand, KeptMessage,
-    OwnMessage, Release, RequestOrigin, Reserved, StoredCommand, StoredEvidence, StoredHold,
+    message_is_admitted, newly_reserved, operation_starts_agent, path_attaches, sender_evidence,
+    stands_without_command, startup_is_held, BoundMessage, CommandSource, FirstEvidence,
+    FirstRequest, FundUse, FundedCommand, KeptMessage, OwnMessage, Release, RequestOrigin,
+    Reserved, SenderEvidence, StoredCommand, StoredEvidence, StoredHold, StoredPurpose,
 };
 
 const FIELD: &str = "startup_command";
@@ -344,7 +345,7 @@ pub async fn command_witness(
     }
 }
 
-// formal: blocked — Refuse an Agent without a first command when its reuse admitted one. | MongoDB driver | One find names this Agent and the field of its first command, in the snapshot of the session. | agent_first_command::a_startup_without_a_command_has_no_other_evidence
+// formal: core — Refuse an Agent without a first command when its reuse admitted one. | MongoDB driver | One find names this Agent and the field of its first command, in the snapshot of the session. | agent_admission::first_command::rules::stands_without_command
 async fn require_no_reused_command(
     rows: EvidenceRows<'_>,
     agent: &Agent,
@@ -357,11 +358,12 @@ async fn require_no_reused_command(
         .projection(doc! {"_id": 1})
         .session(session)
         .await?;
-    match bound {
-        Some(_) => Err(invalid(
+    if stands_without_command(bound.is_some()) {
+        Ok(())
+    } else {
+        Err(invalid(
             "reused Agent is missing its admitted startup command",
-        )),
-        None => Ok(()),
+        ))
     }
 }
 
@@ -385,7 +387,7 @@ async fn admitted_hold(
     }
     let command = read_command(&row).map_err(invalid)?;
     if let Some(first) = &agent.conversation.first_message {
-        if !message_is_admitted(kept_message(input, first)?) {
+        if !message_is_admitted(kept_message(input, first)) {
             return Err(invalid(
                 "retained first prompt differs from Agent admission",
             ));
@@ -399,19 +401,29 @@ async fn admitted_hold(
     Ok((hold, pending))
 }
 
-// formal: blocked — Set the admitted input beside the first message that the Agent kept. | BSON and the Layer 2 first message | Each value is read from its own field, and a value of another type counts as missing. | agent_first_command::a_changed_first_message_is_refused
-fn kept_message<'a>(
-    input: &'a Document,
-    first: &'a FirstMessageRecord,
-) -> Result<KeptMessage<'a>, GuardedWriteError> {
-    let purpose = record_bson(&first.purpose).map_err(invalid)?;
-    Ok(KeptMessage {
-        same_purpose: input.get("purpose") == Some(&purpose),
+// formal: blocked — Set the admitted input beside the first message that the Agent kept. | BSON and the Layer 2 first message | Each value is read from its own field, and a payload or a desktop choice of another type counts as missing. | agent_first_command::a_changed_first_message_is_refused
+fn kept_message<'a>(input: &'a Document, first: &'a FirstMessageRecord) -> KeptMessage<'a> {
+    let kept = first_input(first);
+    KeptMessage {
+        admitted_purpose: stored_purpose(input.get("purpose")),
+        purpose: kept.purpose,
         admitted_payload: input.get_str("payload_sha256").ok(),
-        payload: &first.payload_sha256,
+        payload: kept.payload,
         admitted_desktop: input.get_bool("desktop").ok(),
         desktop: first.desktop,
-    })
+    }
+}
+
+#[doc(hidden)]
+// formal: blocked — Name the purpose that the admitted input stores. | BSON value | The two purposes, null and an absent field keep their meaning, and every other value is an unknown purpose. | agent_first_command::an_admitted_purpose_keeps_its_stored_form
+pub fn stored_purpose(value: Option<&Bson>) -> StoredPurpose {
+    match value {
+        None => StoredPurpose::Missing,
+        Some(Bson::Null) => StoredPurpose::Null,
+        Some(Bson::String(name)) if name == "setup" => StoredPurpose::Named(PromptPurpose::Setup),
+        Some(Bson::String(name)) if name == "task" => StoredPurpose::Named(PromptPurpose::Task),
+        Some(_) => StoredPurpose::Other,
+    }
 }
 
 // formal: core — Compare a stored command with the startup and the receipt that its Agent names. | BSON and the Layer 2 key tree | Derive both identities and the operation key from the recorded origin. | agent_admission::first_command::rules::command_is_admitted
@@ -446,7 +458,7 @@ fn command_agrees(
 }
 
 #[doc(hidden)]
-// formal: blocked — Name the sender of a first command with the evidence that it needs. | Layer 2 command source and first message binding | Every source has one name, and each comparison is made by its own type. | agent_first_command::every_sender_proves_its_first_command
+// formal: core — Name the sender of a first command with the evidence that it needs. | Layer 2 command source and first message binding | Each comparison of the whole command, the whole receipt and the Agent is made by its own type. | agent_admission::first_command::rules::sender_evidence
 pub fn command_source<'a>(
     agent: &'a Agent,
     command: &AdmittedAgentCommand,
@@ -454,8 +466,8 @@ pub fn command_source<'a>(
 ) -> CommandSource<'a> {
     let first = agent.conversation.first_message.as_ref();
     let envelope = &expected.envelope;
-    match envelope.source.kind {
-        AgentSourceKind::Api => CommandSource::Owner {
+    match sender_evidence(envelope.source.kind) {
+        SenderEvidence::Owner => CommandSource::Owner {
             reference: &envelope.source.reference,
             subject: envelope
                 .actor
@@ -467,7 +479,7 @@ pub fn command_source<'a>(
                 is_command: envelope.command == AgentCommand::message(first.text.clone()),
             }),
         },
-        AgentSourceKind::Trigger | AgentSourceKind::Onboarding => {
+        SenderEvidence::Binding => {
             let binding = first.and_then(|first| first.common_binding.as_ref());
             CommandSource::Bound(binding.map(|binding| BoundMessage {
                 agent: binding.require_agent(agent).is_ok(),
@@ -475,7 +487,7 @@ pub fn command_source<'a>(
                 receipt: binding.receipt() == expected,
             }))
         }
-        AgentSourceKind::UserInterface | AgentSourceKind::Channel => CommandSource::Other,
+        SenderEvidence::Nothing => CommandSource::Other,
     }
 }
 

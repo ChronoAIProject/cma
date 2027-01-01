@@ -12,7 +12,9 @@ use cma_core_store::{
     agent_admission::{
         command_ids_at,
         first_command::{rules::*, *},
-        input_evidence, ADMISSION_INPUT,
+        input_evidence,
+        rules::PromptPurpose,
+        ADMISSION_INPUT,
     },
     agent_admission_errors::ApplyError,
     agent_commands::{records, ApplyError as CommandApplyError},
@@ -627,6 +629,62 @@ async fn a_changed_first_message_is_refused() {
         }
     });
     damaged.refused("startup prompt evidence is invalid").await;
+}
+
+#[test]
+fn an_admitted_purpose_keeps_its_stored_form() {
+    use StoredPurpose::{Missing, Named, Null, Other};
+    assert_eq!(stored_purpose(None), Missing);
+    for (value, form) in [
+        (Bson::Null, Null),
+        ("setup".into(), Named(PromptPurpose::Setup)),
+        ("task".into(), Named(PromptPurpose::Task)),
+        ("Task".into(), Other),
+        ("".into(), Other),
+        (1_i32.into(), Other),
+        (doc! {"purpose": "task"}.into(), Other),
+    ] {
+        assert_eq!(stored_purpose(Some(&value)), form, "{value:?}");
+    }
+    // The names are the ones that the first message itself is stored with.
+    for purpose in [FirstMessagePurpose::Setup, FirstMessagePurpose::Task] {
+        let value = record_bson(&purpose).unwrap();
+        assert!(matches!(stored_purpose(Some(&value)), Named(_)));
+    }
+}
+
+#[tokio::test]
+async fn a_purpose_counts_only_in_its_own_form() {
+    let own = Admitted::owner();
+    let legacy = own.with(|changed| {
+        let first = changed.agent.conversation.first_message.as_mut();
+        first.unwrap().purpose = None;
+    });
+    let admitted = |case: &Admitted, purpose: Option<Bson>| {
+        case.with(|changed| {
+            for input in ["startup_first_input", ADMISSION_INPUT] {
+                let input = changed.agent_row.get_document_mut(input).unwrap();
+                match &purpose {
+                    Some(purpose) => input.insert("purpose", purpose.clone()),
+                    None => input.remove("purpose"),
+                };
+            }
+        })
+    };
+    admitted(&own, Some("task".into())).proved(true).await;
+    admitted(&legacy, Some(Bson::Null)).proved(true).await;
+    let kept = "retained first prompt differs from Agent admission";
+    for (case, purpose) in [
+        (&own, None),
+        (&own, Some(Bson::Null)),
+        (&own, Some("other".into())),
+        (&own, Some(1_i32.into())),
+        (&legacy, None),
+        (&legacy, Some("task".into())),
+        (&legacy, Some("other".into())),
+    ] {
+        admitted(case, purpose).refused(kept).await;
+    }
 }
 
 #[tokio::test]

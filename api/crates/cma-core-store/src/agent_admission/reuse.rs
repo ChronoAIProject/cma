@@ -38,8 +38,9 @@ use crate::{
 #[doc(hidden)]
 pub mod rules;
 use rules::{
-    advances_parents, binding_version, message_step, must_be_unused, needs_binding, reuse_mode,
-    reuse_report, turns_used_away, ReuseMode, ReuseOrigin, ReuseReport,
+    advances_parents, binding_version, candidate_terms, message_step, must_be_unused,
+    needs_binding, reuse_mode, reuse_report, turns_used_away, CandidateOrigin, Preparation,
+    ReuseMode, ReuseOrigin, ReuseReport,
 };
 
 /// Advance the Sandbox of a reused Agent, and tell whether that revives the Sandbox.
@@ -227,12 +228,13 @@ async fn select<A: Sync, P: ReadPort>(
 }
 
 #[doc(hidden)]
-// formal: blocked — Select the Agents of this owner, Workspace and profile that a way of reuse may take. | BSON document builder | A prepared Agent comes from a Workspace profile and has no first message. The Agent in the place of a profile comes from a Trigger and may have ended. | agent_reuse::every_way_of_reuse_has_its_own_candidates
+// formal: core — Select the Agents of this owner, Workspace and profile that a way of reuse may take. | BSON document builder | Every candidate has the exact profile and no cleanup. Each term of the rule adds its own condition. | agent_admission::reuse::rules::candidate_terms
 pub fn candidate_query(
     admission: &AgentAdmission,
     workspace: &Workspace,
     mode: ReuseMode,
 ) -> Document {
+    let terms = candidate_terms(mode);
     let mut query = doc! {
         "owner": admission.owner.as_str(),
         "workspace_id": workspace.id.as_str(),
@@ -240,29 +242,41 @@ pub fn candidate_query(
         "record.profile.digest": &admission.profile.digest,
         "channel_reuse_cleanup_admission": {"$exists": false},
     };
-    if !matches!(mode, ReuseMode::Filled) {
+    if terms.running {
         query.insert("status", doc! {"$in": LIVE_STATUSES});
         query.insert("record.requested_stop_reason", doc! {"$exists": false});
     }
-    match mode {
-        ReuseMode::Requested => {}
-        ReuseMode::Prepared => {
-            query.insert("record.origin.type", "workspace_profile");
-            query.insert("record.work.warm_conversation_id", doc! {"$exists": true});
-            query.insert("record.conversation.first_message", doc! {"$exists": false});
+    if let Some(origin) = stored_origin(terms.origin) {
+        query.insert("record.origin.type", origin);
+    }
+    let warm = doc! {"$exists": true};
+    match terms.preparation {
+        Preparation::Unasked => {}
+        Preparation::Warm => {
+            query.insert("record.work.warm_conversation_id", warm);
         }
-        ReuseMode::Filled => {
-            query.insert("record.origin.type", "trigger");
-            query.insert(
-                "$or",
-                bson!([
-                    {"creation_key": {"$regex": "^trigger-profile:"}},
-                    {"record.work.warm_conversation_id": {"$exists": true}},
-                ]),
-            );
+        Preparation::WarmOrPlaced => {
+            let places = bson!([
+                {"creation_key": {"$regex": "^trigger-profile:"}},
+                {"record.work.warm_conversation_id": warm},
+            ]);
+            query.insert("$or", places);
         }
     }
+    if terms.silent {
+        query.insert("record.conversation.first_message", doc! {"$exists": false});
+    }
     query
+}
+
+#[doc(hidden)]
+// formal: blocked — Name an origin as the record of an Agent stores it. | String literals of the stored origin | A Workspace profile and a Trigger keep their stored name. A search for any origin names none. | agent_reuse::an_origin_is_searched_by_its_stored_name
+pub fn stored_origin(origin: CandidateOrigin) -> Option<&'static str> {
+    match origin {
+        CandidateOrigin::Any => None,
+        CandidateOrigin::Profile => Some("workspace_profile"),
+        CandidateOrigin::Trigger => Some("trigger"),
+    }
 }
 
 /// Selection always writes the actual candidate, also for a reuse that only binds a creation key.

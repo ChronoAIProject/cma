@@ -370,6 +370,19 @@ fn every_way_of_reuse_has_its_own_candidates() {
     }
 }
 
+#[test]
+fn an_origin_is_searched_by_its_stored_name() {
+    for (origin, stored) in [
+        (CandidateOrigin::Profile, PROFILE),
+        (CandidateOrigin::Trigger, trigger()),
+    ] {
+        let record = record_bson(&stored).unwrap();
+        let name = record.as_document().unwrap().get_str("type").unwrap();
+        assert_eq!(stored_origin(origin), Some(name));
+    }
+    assert_eq!(stored_origin(CandidateOrigin::Any), None);
+}
+
 #[tokio::test]
 async fn a_reuse_of_a_starting_agent_writes_in_one_order() {
     let mut case = Case::starting();

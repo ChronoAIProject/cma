@@ -1,4 +1,6 @@
 //! Decide with which first command an Agent is admitted, and which stored evidence proves it.
+use crate::agent_admission::rules::PromptPurpose;
+use cma_conversation_types::sandbox::agent_io::AgentSourceKind;
 use cma_sandbox_domain::lease::MajorOpKind;
 use cma_sandbox_domain::status::AgentStatus;
 #[cfg(verus_keep_ghost)]
@@ -165,25 +167,43 @@ pub fn first_evidence(stored: StoredEvidence) -> FirstEvidence {
     }
 }
 
+/// The purpose of a first message as the admitted input stores it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoredPurpose {
+    Missing,
+    Null,
+    Named(PromptPurpose),
+    /// Another text or another type.
+    Other,
+}
+
 /// The admitted input beside the first message that the Agent kept.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug)]
 pub struct KeptMessage<'a> {
-    pub same_purpose: bool,
+    pub admitted_purpose: StoredPurpose,
+    pub purpose: Option<PromptPurpose>,
     pub admitted_payload: Option<&'a str>,
     pub payload: &'a str,
     pub admitted_desktop: Option<bool>,
     pub desktop: bool,
 }
 
-// Rule — A first message that the Agent still keeps has the purpose, the payload and the desktop choice of its admission.
+// Rule — A first message that the Agent still keeps has the purpose, the payload and the desktop choice of its admission. A message without a purpose needs the stored null, and a missing or unknown purpose never counts.
 #[cfg_attr(verus_keep_ghost, verus_spec(same => ensures first_command_message_rule(kept, same)))]
 pub fn message_is_admitted(kept: KeptMessage<'_>) -> bool {
+    let purpose = match (kept.admitted_purpose, kept.purpose) {
+        (StoredPurpose::Null, None) => true,
+        (StoredPurpose::Named(PromptPurpose::Setup), Some(PromptPurpose::Setup)) => true,
+        (StoredPurpose::Named(PromptPurpose::Task), Some(PromptPurpose::Task)) => true,
+        _ => false,
+    };
     let desktop = match kept.admitted_desktop {
         Some(desktop) => desktop == kept.desktop,
         None => false,
     };
-    kept.same_purpose && is_exactly(kept.admitted_payload, kept.payload) && desktop
+    purpose && is_exactly(kept.admitted_payload, kept.payload) && desktop
 }
 
 /// The first message that the Agent kept for a command of its owner.
@@ -393,5 +413,33 @@ pub fn newly_reserved<C>(reserved: Reserved<C>) -> Result<C, EarlierCommand> {
     match reserved {
         Reserved::New(command) => Ok(command),
         Reserved::Earlier => Err(EarlierCommand),
+    }
+}
+
+// Rule — An Agent stands without a first command only when no reuse has admitted one for it.
+#[cfg_attr(verus_keep_ghost, verus_spec(stands => ensures first_command_absent_rule(reused, stands)))]
+pub fn stands_without_command(reused: bool) -> bool {
+    !reused
+}
+
+/// The evidence that a first command needs from its sender.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SenderEvidence {
+    /// The startup, the subject and the message of the owner.
+    Owner,
+    /// The exact binding of the message.
+    Binding,
+    /// This sender never sends a first command.
+    Nothing,
+}
+
+// Rule — The API speaks for the owner, and a Trigger and the onboarding through a binding. The user interface and a Channel send no first command.
+#[cfg_attr(verus_keep_ghost, verus_spec(evidence => ensures first_command_sender_rule(kind, evidence)))]
+pub fn sender_evidence(kind: AgentSourceKind) -> SenderEvidence {
+    match kind {
+        AgentSourceKind::Api => SenderEvidence::Owner,
+        AgentSourceKind::Trigger | AgentSourceKind::Onboarding => SenderEvidence::Binding,
+        AgentSourceKind::UserInterface | AgentSourceKind::Channel => SenderEvidence::Nothing,
     }
 }

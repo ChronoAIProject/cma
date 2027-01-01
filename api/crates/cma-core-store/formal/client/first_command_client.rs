@@ -1,4 +1,5 @@
-use cma_core_store::agent_admission::first_command::rules::*;
+use cma_conversation_types::sandbox::agent_io::AgentSourceKind;
+use cma_core_store::agent_admission::{first_command::rules::*, rules::PromptPurpose};
 use cma_sandbox_domain::{lease::MajorOpKind, status::AgentStatus};
 use vstd::prelude::*;
 
@@ -76,13 +77,18 @@ fn a_startup_without_a_command_holds_nothing() {
 
 fn a_kept_message_is_the_admitted_one() {
     proof { reveal_strlit("payload"); reveal_strlit("other"); }
-    let own = KeptMessage { same_purpose: true, admitted_payload: Some("payload"), payload: "payload", admitted_desktop: Some(false), desktop: false };
+    let task = StoredPurpose::Named(PromptPurpose::Task);
+    let own = KeptMessage { admitted_purpose: task, purpose: Some(PromptPurpose::Task), admitted_payload: Some("payload"), payload: "payload", admitted_desktop: Some(false), desktop: false };
     let same = message_is_admitted(own);
-    let purpose = message_is_admitted(KeptMessage { same_purpose: false, ..own });
+    let purpose = message_is_admitted(KeptMessage { purpose: Some(PromptPurpose::Setup), ..own });
+    let dropped = message_is_admitted(KeptMessage { purpose: None, ..own });
+    let legacy = message_is_admitted(KeptMessage { admitted_purpose: StoredPurpose::Null, purpose: None, ..own });
+    let missing = message_is_admitted(KeptMessage { admitted_purpose: StoredPurpose::Missing, purpose: None, ..own });
+    let unknown = message_is_admitted(KeptMessage { admitted_purpose: StoredPurpose::Other, ..own });
     let payload = message_is_admitted(KeptMessage { admitted_payload: Some("other"), ..own });
     let desktop = message_is_admitted(KeptMessage { admitted_desktop: Some(true), ..own });
     let unnamed = message_is_admitted(KeptMessage { admitted_desktop: None, ..own });
-    assert(same && !purpose && !payload && !desktop && !unnamed); // checks first_command_message_rule with first_command_client::a_kept_message_is_the_admitted_one in agent_first_command::a_changed_first_message_is_refused
+    assert(same && !purpose && !dropped && legacy && !missing && !unknown && !payload && !desktop && !unnamed); // checks first_command_message_rule with first_command_client::a_kept_message_is_the_admitted_one in agent_first_command::a_changed_first_message_is_refused
 }
 
 fn every_sender_needs_its_own_evidence() {
@@ -172,6 +178,21 @@ fn only_its_own_reservation_gives_a_command() {
     let new = newly_reserved(Reserved::New(7u64));
     let earlier = newly_reserved(Reserved::<u64>::Earlier);
     assert(new == Ok::<u64, EarlierCommand>(7u64) && earlier is Err); // checks first_command_new_rule with first_command_client::only_its_own_reservation_gives_a_command in agent_first_command::an_earlier_command_is_a_conflict
+}
+
+fn a_reused_command_is_never_missing() {
+    let silent = stands_without_command(false);
+    let reused = stands_without_command(true);
+    assert(silent && !reused); // checks first_command_absent_rule with first_command_client::a_reused_command_is_never_missing in agent_first_command::a_startup_without_a_command_has_no_other_evidence
+}
+
+fn each_sender_brings_its_evidence() {
+    let api = sender_evidence(AgentSourceKind::Api);
+    let trigger = sender_evidence(AgentSourceKind::Trigger);
+    let onboarding = sender_evidence(AgentSourceKind::Onboarding);
+    let person = sender_evidence(AgentSourceKind::UserInterface);
+    let channel = sender_evidence(AgentSourceKind::Channel);
+    assert(api is Owner && trigger is Binding && onboarding is Binding && person is Nothing && channel is Nothing); // checks first_command_sender_rule with first_command_client::each_sender_brings_its_evidence in agent_first_command::every_sender_proves_its_first_command
 }
 
 } // verus!

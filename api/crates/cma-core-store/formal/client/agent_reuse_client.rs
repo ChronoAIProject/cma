@@ -60,4 +60,11 @@ fn a_reuse_is_reported_with_its_own_publication() {
     assert(published == ReuseReport::Published(7u64) && standing == ReuseReport::<u64>::Standing); // checks reuse_report_rule with agent_reuse_client::a_reuse_is_reported_with_its_own_publication in agent_reuse::a_publication_makes_a_reused_receipt
 }
 
+fn each_way_of_reuse_asks_for_its_own_agents() {
+    let requested = candidate_terms(ReuseMode::Requested);
+    let prepared = candidate_terms(ReuseMode::Prepared);
+    let filled = candidate_terms(ReuseMode::Filled);
+    assert(requested == (CandidateTerms { running: true, origin: CandidateOrigin::Any, preparation: Preparation::Unasked, silent: false }) && prepared == (CandidateTerms { running: true, origin: CandidateOrigin::Profile, preparation: Preparation::Warm, silent: true }) && filled == (CandidateTerms { running: false, origin: CandidateOrigin::Trigger, preparation: Preparation::WarmOrPlaced, silent: false })); // checks reuse_candidate_rule with agent_reuse_client::each_way_of_reuse_asks_for_its_own_agents in agent_reuse::every_way_of_reuse_has_its_own_candidates
+}
+
 } // verus!

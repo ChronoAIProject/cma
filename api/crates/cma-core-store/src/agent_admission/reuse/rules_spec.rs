@@ -41,4 +41,14 @@ pub open spec fn reuse_report_rule<R>(recorded: Option<R>, report: ReuseReport<R
     }
 }
 
+pub open spec fn reuse_candidate_rule(mode: ReuseMode, terms: CandidateTerms) -> bool {
+    &&& terms.running <==> !(mode is Filled)
+    &&& terms.silent <==> mode is Prepared
+    &&& match mode {
+        ReuseMode::Requested => terms.origin is Any && terms.preparation is Unasked,
+        ReuseMode::Prepared => terms.origin is Profile && terms.preparation is Warm,
+        ReuseMode::Filled => terms.origin is Trigger && terms.preparation is WarmOrPlaced,
+    }
+}
+
 } // verus!
