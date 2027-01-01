@@ -70,4 +70,33 @@ pub open spec fn generation_cohort_join_rule<F: Fn(usize) -> bool>(
     }
 }
 
+pub open spec fn observation_output_lane_rule<Lane>(
+    fallback: bool, observed: &Option<Option<Lane>>, result: &ObservationOutputLane<Lane>,
+) -> bool {
+    match result {
+        ObservationOutputLane::Absent => fallback || observed matches Some(None),
+        ObservationOutputLane::Inspect => !fallback && observed is None,
+        ObservationOutputLane::Held(lane) => !fallback
+            && (observed matches Some(Some(original)) && original == lane),
+    }
+}
+
+pub open spec fn observation_generation_source_rule<Generation, ReceiveError>(
+    received: &Result<Generation, ReceiveError>, source: &ObservationGenerationSource<Generation>,
+) -> bool {
+    match source {
+        ObservationGenerationSource::ReadStore => received is Err,
+        ObservationGenerationSource::Retained(retained) => received matches Ok(original) && retained == original,
+    }
+}
+
+pub open spec fn observation_opening_cohort_rule<Cohort>(
+    opening: bool, cohort: &Cohort, key: &Option<Cohort>,
+) -> bool {
+    match key {
+        Some(value) => opening && value == cohort,
+        None => !opening,
+    }
+}
+
 }

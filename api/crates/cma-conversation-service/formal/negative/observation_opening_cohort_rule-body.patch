@@ -1,0 +1,7 @@
+--- a/src/observation_generation_rules.rs
++++ b/src/observation_generation_rules.rs
+@@ -141,3 +141,3 @@
+ pub fn observation_opening_cohort<Cohort>(opening: bool, cohort: Cohort) -> Option<Cohort> {
+-    if opening {
++    if !opening {
+         Some(cohort)

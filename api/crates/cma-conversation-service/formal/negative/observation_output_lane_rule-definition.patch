@@ -1,0 +1,7 @@
+--- a/src/observation_generation_rules_spec.rs
++++ b/src/observation_generation_rules_spec.rs
+@@ -76,3 +76,3 @@
+     match result {
+-        ObservationOutputLane::Absent => fallback || observed matches Some(None),
++        ObservationOutputLane::Absent => true,
+         ObservationOutputLane::Inspect => !fallback && observed is None,

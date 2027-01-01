@@ -1,0 +1,7 @@
+--- a/src/observation_generation_rules_spec.rs
++++ b/src/observation_generation_rules_spec.rs
+@@ -87,3 +87,3 @@
+     match source {
+-        ObservationGenerationSource::ReadStore => received is Err,
++        ObservationGenerationSource::ReadStore => true,
+         ObservationGenerationSource::Retained(retained) => received matches Ok(original) && retained == original,

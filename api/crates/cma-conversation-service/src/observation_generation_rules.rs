@@ -89,3 +89,59 @@ pub fn generation_cohort_join(
         None => GenerationCohortJoin::New,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ObservationOutputLane<Lane> {
+    Absent,
+    Inspect,
+    Held(Lane),
+}
+
+// Rule — A durable fallback skips lane lookup; an ordinary read uses the exact discovered lane.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures observation_output_lane_rule(fallback, &observed, &result)
+))]
+pub fn observation_output_lane<Lane>(
+    fallback: bool,
+    observed: Option<Option<Lane>>,
+) -> ObservationOutputLane<Lane> {
+    if fallback {
+        return ObservationOutputLane::Absent;
+    }
+    match observed {
+        None => ObservationOutputLane::Inspect,
+        Some(None) => ObservationOutputLane::Absent,
+        Some(Some(lane)) => ObservationOutputLane::Held(lane),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ObservationGenerationSource<Generation> {
+    Retained(Generation),
+    ReadStore,
+}
+
+// Rule — Use the exact waiting reader's generation when supplied, otherwise read it from the Store.
+#[cfg_attr(verus_keep_ghost, verus_spec(source =>
+    ensures observation_generation_source_rule(&received, &source)
+))]
+pub fn observation_generation_source<Generation, ReceiveError>(
+    received: Result<Generation, ReceiveError>,
+) -> ObservationGenerationSource<Generation> {
+    match received {
+        Ok(retained) => ObservationGenerationSource::Retained(retained),
+        Err(_) => ObservationGenerationSource::ReadStore,
+    }
+}
+
+// Rule — Only an opening includes the exact cohort in its output cache key.
+#[cfg_attr(verus_keep_ghost, verus_spec(key =>
+    ensures observation_opening_cohort_rule(opening, &cohort, &key)
+))]
+pub fn observation_opening_cohort<Cohort>(opening: bool, cohort: Cohort) -> Option<Cohort> {
+    if opening {
+        Some(cohort)
+    } else {
+        None
+    }
+}

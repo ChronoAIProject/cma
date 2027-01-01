@@ -31,3 +31,33 @@ fn observation_generation_join_refuses_full_and_keeps_the_first_exact_cohort() {
     assert_eq!(generation_cohort_join(1, true, matches), GenerationCohortJoin::New);
     assert_eq!(generation_cohort_join(4, true, matches), GenerationCohortJoin::Existing(1));
 }
+
+#[test]
+fn observation_output_lane_uses_only_the_discovered_ordinary_lane() {
+    use cma_conversation_service::observation_generation_rules::{observation_output_lane, ObservationOutputLane};
+    assert!(matches!(observation_output_lane::<u64>(true, None), ObservationOutputLane::Absent));
+    assert!(matches!(observation_output_lane::<u64>(false, None), ObservationOutputLane::Inspect));
+    assert!(matches!(observation_output_lane::<u64>(false, Some(None)), ObservationOutputLane::Absent));
+    assert!(matches!(observation_output_lane(false, Some(Some(7u64))), ObservationOutputLane::Held(7)));
+    assert!(matches!(observation_output_lane(true, Some(Some(9u64))), ObservationOutputLane::Absent));
+}
+
+#[test]
+fn observation_generation_source_carries_the_exact_generation_and_cohort() {
+    use cma_conversation_service::observation_generation_rules::{observation_generation_source, ObservationGenerationSource};
+    assert!(matches!(
+        observation_generation_source::<(u64, u64), u8>(Ok((7, 2))),
+        ObservationGenerationSource::Retained((7, 2))
+    ));
+    assert!(matches!(
+        observation_generation_source::<(u64, u64), u8>(Err(5)),
+        ObservationGenerationSource::ReadStore
+    ));
+}
+
+#[test]
+fn observation_opening_cohort_partitions_the_opening_cache_key() {
+    use cma_conversation_service::observation_generation_rules::observation_opening_cohort;
+    assert_eq!(observation_opening_cohort(true, 19u64), Some(19));
+    assert_eq!(observation_opening_cohort(false, 19u64), None);
+}

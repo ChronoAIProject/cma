@@ -1,0 +1,7 @@
+--- a/src/observation_generation_rules.rs
++++ b/src/observation_generation_rules.rs
+@@ -107,3 +107,3 @@
+ ) -> ObservationOutputLane<Lane> {
+-    if fallback {
++    if !fallback {
+         return ObservationOutputLane::Absent;

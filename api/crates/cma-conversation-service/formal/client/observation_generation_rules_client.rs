@@ -99,4 +99,25 @@ pub fn observation_generation_join_refuses_full_and_keeps_the_first_exact_cohort
     assert(full is Full && unmatched is New && matched == GenerationCohortJoin::Existing(1));
 }
 
+pub fn observation_output_lane_uses_only_the_discovered_ordinary_lane() {
+    let skip = observation_output_lane::<u64>(true, None);
+    let inspect = observation_output_lane::<u64>(false, None);
+    let absent = observation_output_lane::<u64>(false, Some(None));
+    let held = observation_output_lane(false, Some(Some(7u64)));
+    let cached_but_skipped = observation_output_lane(true, Some(Some(9u64)));
+    assert(skip is Absent && inspect is Inspect && absent is Absent && cached_but_skipped is Absent && (held matches ObservationOutputLane::Held(actual) && actual == 7)); // checks observation_output_lane_rule with observation_generation_rules_client::observation_output_lane_uses_only_the_discovered_ordinary_lane in observation_generation_rules::observation_output_lane_uses_only_the_discovered_ordinary_lane
+}
+
+pub fn observation_generation_source_carries_the_exact_generation_and_cohort() {
+    let cached = observation_generation_source::<(u64, u64), u8>(Ok((7, 2)));
+    let incomplete = observation_generation_source::<(u64, u64), u8>(Err(5));
+    assert(incomplete is ReadStore && (cached matches ObservationGenerationSource::Retained(retained) && retained.0 == 7 && retained.1 == 2)); // checks observation_generation_source_rule with observation_generation_rules_client::observation_generation_source_carries_the_exact_generation_and_cohort in observation_generation_rules::observation_generation_source_carries_the_exact_generation_and_cohort
+}
+
+pub fn observation_opening_cohort_partitions_the_opening_cache_key() {
+    let opening = observation_opening_cohort(true, 19u64);
+    let ordinary = observation_opening_cohort(false, 19u64);
+    assert(opening == Some(19) && ordinary == None); // checks observation_opening_cohort_rule with observation_generation_rules_client::observation_opening_cohort_partitions_the_opening_cache_key in observation_generation_rules::observation_opening_cohort_partitions_the_opening_cache_key
+}
+
 }

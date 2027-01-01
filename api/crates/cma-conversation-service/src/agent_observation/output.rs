@@ -5,7 +5,9 @@ use crate::observation_cache_admission_rules::{
     observation_memo_admission, observation_window_admission, ObservationOutputAdmission,
 };
 use crate::observation_generation_rules::{
-    first_generation_cohort, generation_cohort_join, observation_cohort_room, GenerationCohortJoin,
+    first_generation_cohort, generation_cohort_join, observation_cohort_room,
+    observation_generation_source, observation_opening_cohort, observation_output_lane,
+    GenerationCohortJoin, ObservationGenerationSource, ObservationOutputLane,
 };
 use layer2_core::sandbox::{store::SandboxStoreError, Agent};
 
@@ -60,13 +62,18 @@ pub(super) struct OutputFlight<'a> {
     _guard: tokio::sync::OwnedMutexGuard<()>,
 }
 impl AgentObservationService {
+    // formal: core — Keep the checked lane, receiver result and opening cohort under the original flight. | observation_generation_rules::observation_output_lane | observation_generation_rules::observation_generation_source | observation_generation_rules::observation_opening_cohort
     pub(super) async fn output_flight(
         &self,
         agent: &Agent,
         turn: Option<u64>,
         opening: bool,
     ) -> Result<Option<OutputFlight<'_>>, SandboxStoreError> {
-        if durable_read_fallback() {
+        let fallback = durable_read_fallback();
+        if !matches!(
+            observation_output_lane::<()>(fallback, None),
+            ObservationOutputLane::Inspect,
+        ) {
             return Ok(None);
         }
         let lane = self
@@ -82,7 +89,9 @@ impl AgentObservationService {
                     lane.output_waiters.clone(),
                 )
             });
-        let Some((authority, flight, waiters)) = lane else {
+        let ObservationOutputLane::Held((authority, flight, waiters)) =
+            observation_output_lane(fallback, Some(lane))
+        else {
             return Ok(None);
         };
         if !observation_reads_ready(authority.current(), || self.store.ready()) {
@@ -93,9 +102,9 @@ impl AgentObservationService {
         if !observation_reads_ready(authority.current(), || self.store.ready()) {
             return Err(SandboxStoreError::Unavailable("read custody ended".into()));
         }
-        let (generation, cohort_id) = match reply.try_recv() {
-            Ok(generation) => generation,
-            Err(_) => {
+        let (generation, cohort_id) = match observation_generation_source(reply.try_recv()) {
+            ObservationGenerationSource::Retained(generation) => generation,
+            ObservationGenerationSource::ReadStore => {
                 // Only readers already waiting for this exact Agent may share
                 // the snapshot. Later arrivals must check the store again.
                 let cohort = waiters.lock().unwrap().take(agent);
@@ -118,7 +127,7 @@ impl AgentObservationService {
             agent.conversation.last_seq,
             generation,
             turn,
-            opening.then_some(cohort_id),
+            observation_opening_cohort(opening, cohort_id),
         ))
         .expect("output source coordinates serialize");
         let previous = serde_json::to_vec(&(4_u8, &agent.id, &agent.created_at, turn))
