@@ -315,3 +315,22 @@ fn mutation_home_requires_the_original_resource_receipt() {
     assert_eq!(hosted_mutation_home_admission(true, Receipt(false)), Mismatch);
     assert_eq!(hosted_mutation_home_admission(true, Receipt(true)), Accepted);
 }
+
+#[test]
+fn receipt_evidence_requires_every_selected_observation() {
+    use cma_sandbox_adapter::hosted_control_correlation_policy::*;
+    assert!(!hosted_mutation_evidence_admission(HostedMutationEvidence::Bootstrap { workspace: true, commands: false }));
+    assert!(!hosted_mutation_evidence_admission(HostedMutationEvidence::OpenComplete { resources: false, session: true }));
+    assert!(hosted_mutation_evidence_admission(HostedMutationEvidence::PrepareResources { resources: true, session: true }));
+    assert!(!hosted_mutation_evidence_admission(HostedMutationEvidence::Mismatched));
+    assert!(!hosted_reply_admission(HostedReplyEvidence::BrowserControl { receiver: true, references: false, context_id: true, control: true }));
+    assert!(!hosted_reply_admission(HostedReplyEvidence::WriteAgentFile { receipt: true, digest_shape: true, decoded: true, size: false, digest: true }));
+    assert!(!hosted_reply_admission(HostedReplyEvidence::Failure(false)));
+    assert!(hosted_reply_admission(HostedReplyEvidence::ListAgentFiles { header: true, entries: true }));
+
+    let entries = [("first", "dir/first"), ("second", "dir/second")];
+    assert!(hosted_file_entries_admission("dir", &entries, |_| true));
+    assert!(!hosted_file_entries_admission("dir", &entries, |path| path != "dir/second"));
+    assert!(!hosted_file_entries_admission("dir", &[("first", "dir/foreign")], |_| true));
+    assert!(hosted_file_entries_admission("dir", &[], |_| panic!("empty list must not inspect a path")));
+}

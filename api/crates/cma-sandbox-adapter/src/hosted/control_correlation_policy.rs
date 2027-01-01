@@ -497,3 +497,98 @@ pub fn hosted_mutation_home_admission(
         Receipt(false) => Mismatch,
     }
 }
+
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum HostedMutationEvidence {
+    Bootstrap { workspace: bool, commands: bool },
+    BootstrapPrepared(bool),
+    InitializeWorkspace { workspace: bool, commands: bool },
+    RemoveWorkspace(bool),
+    OpenComplete { resources: bool, session: bool },
+    PurgeSlot(bool),
+    RestoreAndReopen(bool),
+    PrepareResources { resources: bool, session: bool },
+    Restart(bool),
+    Stop(bool),
+    InstallSkill(bool),
+    RotateCredential(bool),
+    Mismatched,
+}
+
+// Rule — Every matching mutation variant requires the complete receipt
+// observations for its own operation. A mismatched pair always refuses.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures hosted_mutation_evidence_admission_rule(evidence, valid)))]
+pub fn hosted_mutation_evidence_admission(evidence: HostedMutationEvidence) -> bool {
+    use HostedMutationEvidence::*;
+    match evidence {
+        Bootstrap { workspace, commands } | InitializeWorkspace { workspace, commands } => workspace && commands,
+        OpenComplete { resources, session } | PrepareResources { resources, session } => resources && session,
+        BootstrapPrepared(valid) | RemoveWorkspace(valid) | PurgeSlot(valid) | RestoreAndReopen(valid)
+        | Restart(valid) | Stop(valid) | InstallSkill(valid) | RotateCredential(valid) => valid,
+        Mismatched => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum HostedReplyEvidence {
+    BrowserControl { receiver: bool, references: bool, context_id: bool, control: bool },
+    Browser { receiver: bool, observation: bool, context: bool },
+    UploadAgentAttachment(bool),
+    ListAgentFiles { header: bool, entries: bool },
+    ReadAgentFile { receipt: bool, content: bool },
+    WriteAgentFile { receipt: bool, digest_shape: bool, decoded: bool, size: bool, digest: bool },
+    RenameAgentFile(bool),
+    DeleteAgentFile(bool),
+    CacheSkillArchive(bool),
+    ToolProxyStatus(bool),
+    RuntimeStatus(bool),
+    PreparedAgentStatus(bool),
+    Resources(bool),
+    Failure(bool),
+    Mismatched,
+}
+
+// Rule — A decoded reply requires every original observation for its matching
+// request variant; failure receipts must match the original operation.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures hosted_reply_admission_rule(evidence, valid)))]
+pub fn hosted_reply_admission(evidence: HostedReplyEvidence) -> bool {
+    use HostedReplyEvidence::*;
+    match evidence {
+        BrowserControl { receiver, references, context_id, control } => receiver && references && context_id && control,
+        Browser { receiver, observation, context } => receiver && observation && context,
+        ListAgentFiles { header, entries } => header && entries,
+        ReadAgentFile { receipt, content } => receipt && content,
+        WriteAgentFile { receipt, digest_shape, decoded, size, digest } => receipt && digest_shape && decoded && size && digest,
+        UploadAgentAttachment(valid) | RenameAgentFile(valid) | DeleteAgentFile(valid) | CacheSkillArchive(valid)
+        | ToolProxyStatus(valid) | RuntimeStatus(valid) | PreparedAgentStatus(valid) | Resources(valid) | Failure(valid) => valid,
+        Mismatched => false,
+    }
+}
+
+// Rule — Check every actual list row against the original directory and its
+// platform path validator. Stop reading at the first rejected row.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    requires hosted_file_entries_validator_defined(entries@, path_valid),
+    ensures hosted_file_entries_admission_rule(directory, entries@, path_valid, valid),
+))]
+pub fn hosted_file_entries_admission(
+    directory: &str, entries: &[(&str, &str)], path_valid: impl Fn(&str) -> bool,
+) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= entries.len(), hosted_file_entries_validator_defined(entries@, path_valid),
+            forall|i: int| 0 <= i < index ==> #[trigger] hosted_file_entry_accepted(directory, entries@[i], path_valid),
+        decreases entries.len() - index,
+    ))]
+    while index < entries.len() {
+        let (name, path) = entries[index];
+        if !path_valid(path) || !hosted_file_list_entry_matches(directory.as_bytes(), name.as_bytes(), path.as_bytes()) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}

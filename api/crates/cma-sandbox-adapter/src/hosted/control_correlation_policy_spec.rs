@@ -273,4 +273,62 @@ pub open spec fn hosted_mutation_home_admission_rule(required: bool, facts: Host
         }
     }
 }
+
+pub open spec fn hosted_mutation_evidence_admission_rule(evidence: HostedMutationEvidence, valid: bool) -> bool {
+    use HostedMutationEvidence::*;
+    valid <==> match evidence {
+        Bootstrap { workspace, commands } => workspace && commands,
+        BootstrapPrepared(accepted) => accepted,
+        InitializeWorkspace { workspace, commands } => workspace && commands,
+        RemoveWorkspace(accepted) => accepted,
+        OpenComplete { resources, session } => resources && session,
+        PurgeSlot(accepted) => accepted,
+        RestoreAndReopen(accepted) => accepted,
+        PrepareResources { resources, session } => resources && session,
+        Restart(accepted) => accepted,
+        Stop(accepted) => accepted,
+        InstallSkill(accepted) => accepted,
+        RotateCredential(installed) => installed,
+        Mismatched => false,
+    }
+}
+
+pub open spec fn hosted_reply_admission_rule(evidence: HostedReplyEvidence, valid: bool) -> bool {
+    use HostedReplyEvidence::*;
+    valid <==> match evidence {
+        BrowserControl { receiver, references, context_id, control } => receiver && references && context_id && control,
+        Browser { receiver, observation, context } => receiver && observation && context,
+        UploadAgentAttachment(accepted) => accepted,
+        ListAgentFiles { header, entries } => header && entries,
+        ReadAgentFile { receipt, content } => receipt && content,
+        WriteAgentFile { receipt, digest_shape, decoded, size, digest } => receipt && digest_shape && decoded && size && digest,
+        RenameAgentFile(accepted) => accepted,
+        DeleteAgentFile(accepted) => accepted,
+        CacheSkillArchive(accepted) => accepted,
+        ToolProxyStatus(accepted) => accepted,
+        RuntimeStatus(accepted) => accepted,
+        PreparedAgentStatus(accepted) => accepted,
+        Resources(accepted) => accepted,
+        Failure(accepted) => accepted,
+        Mismatched => false,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn hosted_file_entry_accepted<F: Fn(&str) -> bool>(directory: &str, entry: (&str, &str), path_valid: F) -> bool {
+    path_valid.ensures((entry.1,), true) && hosted_file_list_entry_rule(directory.spec_bytes(), entry.0.spec_bytes(), entry.1.spec_bytes(), true)
+}
+
+#[verifier::prophetic]
+pub open spec fn hosted_file_entries_validator_defined<F: Fn(&str) -> bool>(entries: Seq<(&str, &str)>, path_valid: F) -> bool {
+    forall|i: int| 0 <= i < entries.len() ==> {
+        let path = (#[trigger] entries[i]).1;
+        path_valid.requires((path,)) && !(path_valid.ensures((path,), true) && path_valid.ensures((path,), false))
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn hosted_file_entries_admission_rule<F: Fn(&str) -> bool>(directory: &str, entries: Seq<(&str, &str)>, path_valid: F, valid: bool) -> bool {
+    valid <==> forall|i: int| 0 <= i < entries.len() ==> #[trigger] hosted_file_entry_accepted(directory, entries[i], path_valid)
+}
 }

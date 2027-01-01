@@ -355,4 +355,29 @@ pub fn check_hosted_mutation_home_admission() {
     let mismatch = hosted_mutation_home_admission(true, Receipt(false));
     assert(home == InspectReceipt("configured") && missing == MissingHome && irrelevant == Accepted && mismatch == Mismatch); // checks hosted_mutation_home_admission_rule with check_hosted_mutation_home_admission in control_correlation_policy::mutation_home_requires_the_original_resource_receipt
 }
+
+pub fn check_hosted_mutation_evidence_admission() {
+    use HostedMutationEvidence::*;
+    let bootstrap = hosted_mutation_evidence_admission(Bootstrap { workspace: true, commands: false });
+    let resources = hosted_mutation_evidence_admission(PrepareResources { resources: false, session: true });
+    let stopped = hosted_mutation_evidence_admission(Stop(true));
+    let mismatch = hosted_mutation_evidence_admission(Mismatched);
+    assert(!bootstrap && !resources && stopped && !mismatch); // checks hosted_mutation_evidence_admission_rule with check_hosted_mutation_evidence_admission in control_correlation_policy::receipt_evidence_requires_every_selected_observation
+}
+
+pub fn check_hosted_reply_admission() {
+    use HostedReplyEvidence::*;
+    let browser = hosted_reply_admission(BrowserControl { receiver: true, references: true, context_id: false, control: true });
+    let write = hosted_reply_admission(WriteAgentFile { receipt: true, digest_shape: true, decoded: true, size: false, digest: true });
+    let failure = hosted_reply_admission(Failure(false));
+    let exact = hosted_reply_admission(ListAgentFiles { header: true, entries: true });
+    assert(!browser && !write && !failure && exact); // checks hosted_reply_admission_rule with check_hosted_reply_admission in control_correlation_policy::receipt_evidence_requires_every_selected_observation
+}
+
+pub fn check_hosted_file_entries_admission(name: &str, path: &str) {
+    let rows = [(name, path)];
+    let invalid = |_: &str| -> (accepted: bool) ensures !accepted { false };
+    let result = hosted_file_entries_admission("", &rows, invalid);
+    assert(!result); // checks hosted_file_entries_admission_rule with check_hosted_file_entries_admission in control_correlation_policy::receipt_evidence_requires_every_selected_observation
+}
 }
