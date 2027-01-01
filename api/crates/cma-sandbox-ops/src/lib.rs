@@ -155,6 +155,8 @@ pub mod desktop_prepared_rules;
 pub mod lifecycle_worker_claim_rules;
 pub mod lifecycle_worker_readiness;
 pub mod lifecycle_worker_renewal;
+pub mod lifecycle_worker_discovery;
+pub mod lifecycle_worker_discovery_rules;
 pub mod lifecycle_worker_terminal;
 pub mod lifecycle_worker_terminal_rules;
 pub mod lifecycle_parent_progress;

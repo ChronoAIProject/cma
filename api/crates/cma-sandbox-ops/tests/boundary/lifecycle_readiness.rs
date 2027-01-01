@@ -1427,3 +1427,77 @@ async fn worker_terminal_effects_keep_cleanup_quota_and_receipt_order() {
         assert_eq!(calls.into_inner(), trace);
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn worker_discovery_keeps_membership_and_pending_scan_order() {
+    use cma_sandbox_ops::lifecycle_worker_discovery::run_lifecycle_discovery;
+    use std::{
+        cell::{Cell, RefCell},
+        future::ready,
+    };
+    use tokio::sync::Notify;
+
+    let submission = Notify::new();
+    let membership = Notify::new();
+    let seen = RefCell::new(Vec::new());
+    let reads = Cell::new(0);
+    let worker = run_lifecycle_discovery(
+        || {
+            let read = reads.get();
+            reads.set(read + 1);
+            (read < 3).then_some(41u8)
+        },
+        &submission,
+        &membership,
+        |worker| {
+            assert_eq!(worker, 41);
+            seen.borrow_mut().push("recover");
+            ready(true)
+        },
+        |worker| {
+            assert_eq!(worker, 41);
+            let mut trace = seen.borrow_mut();
+            trace.push("pending");
+            trace.push("connections");
+            match reads.get() {
+                1 => membership.notify_one(),
+                _ => submission.notify_one(),
+            }
+            ready(())
+        },
+    );
+    worker.await;
+    assert_eq!(reads.get(), 4);
+    assert_eq!(
+        seen.into_inner(),
+        [
+            "pending",
+            "connections",
+            "recover",
+            "pending",
+            "connections",
+            "pending",
+            "connections",
+        ]
+    );
+
+    let submission = Notify::new();
+    let membership = Notify::new();
+    let seen = RefCell::new(Vec::new());
+    run_lifecycle_discovery(
+        || Some(41u8),
+        &submission,
+        &membership,
+        |_worker| {
+            seen.borrow_mut().push("closed");
+            ready(false)
+        },
+        |_worker| {
+            seen.borrow_mut().push("pending");
+            membership.notify_one();
+            ready(())
+        },
+    )
+    .await;
+    assert_eq!(seen.into_inner(), ["pending", "closed"]);
+}

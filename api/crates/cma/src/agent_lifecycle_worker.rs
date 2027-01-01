@@ -2,9 +2,11 @@
 use super::*;
 use crate::sandbox::lifecycle_diagnostics::{End, Operation};
 use crate::store::{LifecycleRecord, LifecycleTakeover, DISCOVERY_BATCH, HEARTBEAT};
+use cma_sandbox_ops::lifecycle_route_rules::{lifecycle_routing_effect, LifecycleRoutingEffect};
 use cma_sandbox_ops::lifecycle_worker_claim_rules::{
     worker_creation_fence, worker_fresh_sandbox, WorkerCreationFence,
 };
+use cma_sandbox_ops::lifecycle_worker_discovery::run_lifecycle_discovery;
 use cma_sandbox_ops::lifecycle_worker_readiness::{wait_for_worker_agent, WorkerReadyError};
 use cma_sandbox_ops::lifecycle_worker_renewal::run_with_lifecycle_renewal;
 use cma_sandbox_ops::lifecycle_worker_terminal::{
@@ -97,6 +99,7 @@ impl InlineAgentLifecycle {
         .await
     }
 
+    // formal: no decision — Clone the same lifecycle task scope.
     pub(crate) fn drain_handle(&self) -> LifecycleDrain {
         self.tasks.clone()
     }
@@ -106,6 +109,7 @@ impl InlineAgentLifecycle {
         self.fixture_worker_finished.notified().await;
     }
 
+    // formal: blocked — Spawn the original task, bounded takeover queue and semaphore receiver. | Tokio tasks and channel | lifecycle_readiness::worker_discovery_keeps_membership_and_pending_scan_order
     pub(crate) fn resume_pending(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
         let wake = Arc::clone(&self.creation_wake);
@@ -134,37 +138,34 @@ impl InlineAgentLifecycle {
         }
     }
 
+    // formal: blocked — Keep exact recovery and pending Store observations inside the original discovery wake schedule. | Store and queue | run_lifecycle_discovery | lifecycle_readiness::worker_discovery_keeps_membership_and_pending_scan_order
     async fn discover_pending(
         weak: Weak<Self>,
         wake: Arc<tokio::sync::Notify>,
         takeover_wake: Arc<tokio::sync::Notify>,
         send: tokio::sync::mpsc::Sender<LifecycleTakeover>,
     ) {
-        let mut tick = tokio::time::interval(Duration::from_secs(3));
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            let owner_change = tokio::select! {
-                _ = takeover_wake.notified() => true,
-                _ = tick.tick() => false,
-                _ = wake.notified() => false,
-            };
-            let Some(this) = weak.upgrade() else {
-                return;
-            };
-            if owner_change {
-                match this.lost_lifecycle_claims().await {
-                    Ok(claims) => {
-                        for claim in claims {
-                            if send.send(claim).await.is_err() {
-                                return;
+        run_lifecycle_discovery(
+            || weak.upgrade(),
+            &wake,
+            &takeover_wake,
+            |this| {
+                let send = &send;
+                async move {
+                    match this.lost_lifecycle_claims().await {
+                        Ok(claims) => {
+                            for claim in claims {
+                                if send.send(claim).await.is_err() {
+                                    return false;
+                                }
                             }
                         }
+                        Err(error) => tracing::error!(%error, "Cannot discover Agent lifecycle takeover candidates"),
                     }
-                    Err(error) => {
-                        tracing::error!(%error, "Cannot discover Agent lifecycle takeover candidates")
-                    }
+                    true
                 }
-            }
+            },
+            |this| async move {
             match this.operations.pending().await {
                 Ok(ids) => {
                     for id in ids {
@@ -183,7 +184,8 @@ impl InlineAgentLifecycle {
                 }
                 Err(error) => tracing::error!(%error, "cannot discover connection waits"),
             }
-        }
+            },
+        ).await;
     }
 
     // formal: blocked — Read the original authenticated Agent with the same readiness timeout. | Agent service | wait_for_worker_agent | lifecycle_readiness::worker_ready_wait_preserves_failure_timeout_and_original_status
@@ -209,10 +211,12 @@ impl InlineAgentLifecycle {
         })
     }
 
+    // formal: no decision — Forward ordinary admission to the existing worker slot.
     pub(super) fn spawn_worker(&self, operation_id: String) {
         self.spawn_claimed_worker(operation_id, false);
     }
 
+    // formal: blocked — Acquire the original weak receiver and owned slot before spawning work. | Tokio task, Weak and semaphore | lifecycle_tasks::two_hundred_callers_share_one_bounded_task_set
     fn spawn_claimed_worker(&self, operation_id: String, connection_wait: bool) {
         let Some(this) = self.self_ref.get().and_then(Weak::upgrade) else {
             return;
@@ -233,6 +237,7 @@ impl InlineAgentLifecycle {
         }
     }
 
+    // formal: blocked — Report the original driver refusal to tracing. | original worker and tracing | lifecycle_readiness::worker_discovery_keeps_membership_and_pending_scan_order
     async fn report_worker(
         &self,
         operation_id: &str,
@@ -266,18 +271,20 @@ impl InlineAgentLifecycle {
         self.run_claimed(operation_id, true, None).await
     }
 
+    // formal: blocked — Bind the original claimed record through current-member or takeover lookup before running it. | MongoDB | lifecycle_routing_effect | lifecycle_custody::takeover_uses_current_placement_and_original_claim
     async fn run_claimed(
         &self,
         operation_id: &str,
         connection_wait: bool,
         takeover: Option<&LifecycleTakeover>,
     ) -> Result<(), layer2_core::StoreError> {
-        let record = if let Some(previous) = takeover {
-            self.take_over_lifecycle(previous).await?
-        } else {
-            self.operations
-                .claim_for_member(operation_id, self.lifecycle_member()?, connection_wait)
-                .await?
+        let record = match lifecycle_routing_effect(takeover) {
+            LifecycleRoutingEffect::Scoped(previous) => self.take_over_lifecycle(previous).await?,
+            LifecycleRoutingEffect::Unscoped => {
+                self.operations
+                    .claim_for_member(operation_id, self.lifecycle_member()?, connection_wait)
+                    .await?
+            }
         };
         match record {
             Some(record) => self.run_owned_lifecycle(record).await,

@@ -1,0 +1,7 @@
+--- a/src/lifecycle_worker_discovery_rules.rs
++++ b/src/lifecycle_worker_discovery_rules.rs
+@@ -18,3 +18,3 @@
+ pub fn discovery_recovery_required(wake: DiscoveryWake) -> bool {
+-    matches!(wake, DiscoveryWake::Membership)
++    matches!(wake, DiscoveryWake::Membership | DiscoveryWake::Timer)
+ }
