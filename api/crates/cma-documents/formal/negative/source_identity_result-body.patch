@@ -1,6 +1,10 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -3138,3 +3138,3 @@
+@@ -3260,7 +3260,7 @@
+     right: &DocumentSourceReservation,
+ ) -> bool {
+     left.owner_hash.as_str() == right.owner_hash.as_str()
+         && left.document_id.as_str() == right.document_id.as_str()
          && left.sha256.as_str() == right.sha256.as_str()
 -        && left.bytes == right.bytes
 +        && left.bytes == left.bytes
