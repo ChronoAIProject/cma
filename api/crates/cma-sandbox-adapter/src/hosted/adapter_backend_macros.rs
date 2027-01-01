@@ -144,6 +144,7 @@ macro_rules! hosted_backend {
             ) -> Result<()> {
                 self.verify_suspended(handle, request, for_retirement).await
             }
+            // formal: no decision — Require the original optional Home route before resolving and forwarding to its transition backend.
             async fn resume_with_permit(
                 &self,
                 handle: &RuntimeHandle,
@@ -180,6 +181,7 @@ macro_rules! hosted_backend {
 macro_rules! native_hosted_backend {
     ($($methods:tt)*) => {
         impl AgentSandboxBackend {
+            // formal: blocked — Apply the original optional funded deadline before binding the resumed runtime. | Native deadline and binding effects | Preserve the actual funded timestamp and ordered calls. | startup_breaker_fresh_resume_revive_and_upgrade_deliver_without_delay
             async fn finish_resume(
                 &self,
                 handle: &RuntimeHandle,
@@ -274,6 +276,7 @@ macro_rules! native_hosted_backend {
                 self.client.suspend_with_home(handle, request, home).await?;
                 self.transport.retire(handle).await
             }
+            // formal: open — Select the exact retirement or ordinary suspension observation from the caller flag. | hosted::backend_policy::retained_suspension_observation
             async fn verify_suspended_with_home(
                 &self,
                 handle: &RuntimeHandle,
@@ -327,6 +330,7 @@ macro_rules! routing_hosted_backend {
     ($($methods:tt)*) => {
         #[async_trait::async_trait]
         impl HostedBackend for RuntimeBackends {
+            // formal: blocked — Resolve the original handle and query its actual transition capability. | Backend trait object | Preserve absence on route failure and forward the backend answer. | retained_runtime_adoption_suspension_and_resume_refuse_cross_cluster_home_without_new_routes
             fn verifies_native_home_in_transitions(&self, handle: &RuntimeHandle) -> bool {
                 self.for_handle(handle)
                     .is_ok_and(|backend| backend.verifies_native_home_in_transitions(handle))
@@ -345,6 +349,7 @@ macro_rules! routing_hosted_backend {
                 self.for_handle(handle)
             }
 
+            // formal: no decision — Require the supplied Home route before forwarding the original transition request.
             async fn prepare_runtime_transition_with_home(
                 &self,
                 handle: &RuntimeHandle,
@@ -360,6 +365,7 @@ macro_rules! routing_hosted_backend {
                     .prepare_runtime_transition_with_home(handle, request, home, operation_id, action)
                     .await
             }
+            // formal: no decision — Require the supplied Home route before forwarding the original suspension and permit.
             async fn suspend_with_permit_and_home(
                 &self,
                 handle: &RuntimeHandle,
@@ -382,6 +388,7 @@ macro_rules! routing_hosted_backend {
             ) -> Result<()> {
                 self.for_handle(handle)?.suspend(handle, request).await
             }
+            // formal: no decision — Require the supplied Home route before forwarding the original suspension.
             async fn suspend_with_home(
                 &self,
                 handle: &RuntimeHandle,
@@ -406,6 +413,7 @@ macro_rules! routing_hosted_backend {
                     .verify_suspended(handle, request, for_retirement)
                     .await
             }
+            // formal: no decision — Require the supplied Home route before forwarding the original suspension observation.
             async fn verify_suspended_with_home(
                 &self,
                 handle: &RuntimeHandle,
@@ -443,6 +451,7 @@ macro_rules! routing_hosted_backend {
                     .resume_with_home(handle, previous, next, home)
                     .await
             }
+            // formal: no decision — Release idle transport only through the originally resolved handle provider.
             async fn release_idle_transport(&self, handle: &RuntimeHandle) {
                 if let Ok(backend) = self.for_handle(handle) {
                     backend.release_idle_transport(handle).await;

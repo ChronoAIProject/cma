@@ -387,6 +387,7 @@ super::super::adapter::routing_hosted_backend! {
             .provision_receipted(request, op, digest)
             .await
     }
+    // formal: blocked — Observe the original route preview and only query that provider if one exists. | Routing store and provider capability port | Preserve false on absent preview and the original error. | unknown_creation_retry_keeps_original_backend_across_default_change
     async fn supports_journaled_create(&self, request: &ProviderSandboxRequest) -> Result<bool> {
         let identity = crate::hosted::provider_request_identity(request)?;
         let Some(provider) = self.routing.preview(
@@ -396,6 +397,7 @@ super::super::adapter::routing_hosted_backend! {
         };
         self.select(provider)?.supports_journaled_create(request).await
     }
+    // formal: blocked — Observe original native backend configuration before dispatching allocation finality. | Provider finality and rollback journal effects | Preserve absent result when the native backend is absent. | durable_provider_conflict_refuses_both_runtime_dispatch_paths_before_backend_creation
     async fn finalize_create_allocation(
         &self,
         rollback: &crate::create_allocation::CreateAllocationRollback,

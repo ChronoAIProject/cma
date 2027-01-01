@@ -35,6 +35,7 @@ impl RuntimeBackends {
         self.for_handle(handle)
     }
 
+    // formal: core — Require the original Home configuration and validate the actual stored-handle route before allowing the provider lookup. | hosted::runtime_route_policy::home_route
     pub(super) fn check_retained_home_route(
         &self,
         handle: &RuntimeHandle,
