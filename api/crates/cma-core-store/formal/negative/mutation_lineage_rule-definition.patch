@@ -1,0 +1,7 @@
+--- a/src/conversation_mutation_validation/rules_spec.rs
++++ b/src/conversation_mutation_validation/rules_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn mutation_lineage_rule(current: Lineage<'_>, next: Lineage<'_>, result: bool) -> bool {
+-    result == (lineage_key(current) == lineage_key(next))
++    lineage_key(current) == lineage_key(next) ==> result
+ }

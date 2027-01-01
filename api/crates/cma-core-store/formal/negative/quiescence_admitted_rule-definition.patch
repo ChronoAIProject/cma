@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_recovery_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_recovery_rules_spec.rs
+@@ -17,5 +17,5 @@
+ ) -> bool {
+     admitted <==> operation.kind is UpdateSandboxImage && operation.phase is Executing
+-        && operation.sandbox_id@ == sandbox_id@ && incumbent_fence == Some(operation.origin_fence)
++        && operation.sandbox_id@ == sandbox_id@ && incumbent_fence is Some
+ }
+ 

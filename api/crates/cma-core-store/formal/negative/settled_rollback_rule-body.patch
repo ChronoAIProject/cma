@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rollback_home_rules.rs
++++ b/src/create_rollback/rollback_home_rules.rs
+@@ -190,5 +190,5 @@
+         CreateRollbackState::Continue => None,
+         CreateRollbackState::Superseded => Some(Confirmed::Superseded),
+-        CreateRollbackState::StaleFence => Some(Confirmed::StaleFence),
++        CreateRollbackState::StaleFence => None,
+         CreateRollbackState::Replayed => Some(Confirmed::Replayed(())),
+     }

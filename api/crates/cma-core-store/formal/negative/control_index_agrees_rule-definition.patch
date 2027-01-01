@@ -1,0 +1,7 @@
+--- a/src/sandbox_control_storage/records/rules_spec.rs
++++ b/src/sandbox_control_storage/records/rules_spec.rs
+@@ -46,3 +46,3 @@
+     ) -> bool {
+-        agrees == (
++        (observed is Signed && expected is Signed) || agrees == (
+             key@ == "record"@

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/command_successor_rules.rs
++++ b/src/sandbox_transactions/command_successor_rules.rs
+@@ -46,5 +46,5 @@
+     match kind {
+         MajorOpKind::PauseSandbox => "pause.admit",
+-        _ => "revive.admit",
++        _ => "pause.admit",
+     }
+ }

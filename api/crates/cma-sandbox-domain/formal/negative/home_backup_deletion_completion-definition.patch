@@ -1,0 +1,7 @@
+--- a/src/home_backup/deletion_spec.rs
++++ b/src/home_backup/deletion_spec.rs
+@@ -77,3 +77,3 @@
+             && deletion_completion_publication(record, observation, result),
+-        Err(error) => deletion_completion_authority(record, observation, now, Err(*error))
++        Err(error) => *error == HomeBackupError::Exhausted || deletion_completion_authority(record, observation, now, Err(*error))
+             || (deletion_completion_authority(record, observation, now, Ok(()))

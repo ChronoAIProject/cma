@@ -3,16 +3,16 @@ use mongodb::{bson::Document, Collection};
 
 use super::{
     retained_agent_overflow_query, retained_agent_page_complete, retained_agent_page_order,
-    RetainedAgentReadScope, RetainedReviveAgentReadError,
+    RetainedAgentReadScope,
 };
-use RetainedReviveAgentReadError::{Domain, Driver};
+use crate::sandbox_transactions::ApplyError::{self, Domain, Driver};
 
 // formal: blocked — Return the original corruption result when a scoped overflow probe finds another Agent. | MongoDB and BSON | The page was judged by retained_revive_agents::rules::revive_agent_slot_available. | retained_revive_agents::retained_agent_scoped_reads_keep_query_order
 pub async fn retained_agents(
     scope: &mut impl RetainedAgentReadScope,
     collection: &Collection<Document>,
     filter: Document,
-) -> Result<Vec<Document>, RetainedReviveAgentReadError> {
+) -> Result<Vec<Document>, ApplyError> {
     try_retained_agents(scope, collection, filter)
         .await?
         .ok_or_else(|| {
@@ -27,7 +27,7 @@ pub async fn try_retained_agents(
     scope: &mut impl RetainedAgentReadScope,
     collection: &Collection<Document>,
     filter: Document,
-) -> Result<Option<Vec<Document>>, RetainedReviveAgentReadError> {
+) -> Result<Option<Vec<Document>>, ApplyError> {
     let (sort, capacity) = retained_agent_page_order();
     let rows = scope
         .read_page(collection, filter.clone(), sort, capacity)

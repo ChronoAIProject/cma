@@ -1,0 +1,9 @@
+--- a/src/lifecycle_execution/cleanup_rules_spec.rs
++++ b/src/lifecycle_execution/cleanup_rules_spec.rs
+@@ -10,5 +10,5 @@
+     &&& (next is Commit) == (result is BodyApplied)
+     &&& (next is Complete) == (result is Committed)
+-    &&& (next is Retry) == (result is CommitAborted
++    &&& (next is Retry) == (result is CommitUnresolved
+         || (result matches CleanupResult::StartFailed { transient } && transient)
+         || (result matches CleanupResult::BodyFailed { transient } && transient))

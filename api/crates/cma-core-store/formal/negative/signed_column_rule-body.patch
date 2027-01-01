@@ -1,0 +1,8 @@
+--- a/src/sandbox_storage/agent_records/rules.rs
++++ b/src/sandbox_storage/agent_records/rules.rs
+@@ -216,4 +216,5 @@
+     match column {
+         LeaseColumn::Signed(number) => Some(number),
++        LeaseColumn::Null => Some(0),
+         _ => None,
+     }

@@ -11,6 +11,12 @@ use vstd::prelude::*;
 use vstd::utf8::encode_utf8;
 
 include!("receiver_client.rs");
+
+#[path = "pause_client.rs"]
+mod pause_client;
+
+#[path = "revive_client.rs"]
+mod revive_client;
 include!("routing_client.rs");
 
 verus! {
@@ -104,7 +110,6 @@ pub fn check_workspace_claim(observation: WorkspaceClaim<'_>) {
     assert((result is Resume) == (eligible && !expired && same && observation.custody is Memory));
     assert((result is Decline) == !(result is Reacquire || result is Transfer || result is Resume));
 }
-
 
 pub fn check_parent(parent: ParentSnapshot<'_>) {
     proof { reveal_strlit("owner"); reveal_strlit("different-owner"); }
@@ -636,6 +641,42 @@ pub fn check_renewal(previous: OrdinaryCustody<'_>, actual: OrdinaryCustody<'_>)
         && !lexically_before(encode_utf8(after.expiry@), encode_utf8(before.expiry@))));
 }
 
+pub open spec fn extends_expiry(before: OrdinaryCustody<'_>, after: OrdinaryCustody<'_>) -> bool {
+    before.holder@ == after.holder@ && before.fence == after.fence
+        && !lexically_before(encode_utf8(after.expiry@), encode_utf8(before.expiry@))
+}
+
+pub fn check_compared_expiry<'a>(stored: OrdinaryCustody<'a>, expected: OrdinaryCustody<'a>, absent: Option<OrdinaryCustody<'a>>) {
+    let ghost renews = extends_expiry(expected, stored);
+    let unreadable = compared_expiry(Some(OrdinaryCustody { ..stored }), None, |stamp: &str| -> (read: bool) ensures !read, { false });
+    let expected_unreadable = compared_expiry(None, Some(OrdinaryCustody { ..expected }), |stamp: &str| -> (read: bool) ensures !read, { false });
+    let without_lease = compared_expiry(None, None, |stamp: &str| -> (read: bool) ensures !read, { false });
+    let read = compared_expiry(Some(stored), Some(expected), |stamp: &str| -> (read: bool) ensures read, { true });
+    let single = compared_expiry(None, absent, |stamp: &str| -> (read: bool) ensures read, { true });
+    let ghost exact = unreadable is Unreadable && expected_unreadable is Unreadable && without_lease is Expected
+        && read == (if renews { ComparedExpiry::Stored } else { ComparedExpiry::Expected }) && single is Expected;
+    assert(exact); // checks compared_expiry_result with check_compared_expiry in writer::a_stored_expiry_counts_only_for_a_readable_renewal
+}
+
+/// The same inputs have one answer.
+proof fn compared_expiry_has_one_answer<F: Fn(&str) -> bool>(
+    stored: Option<OrdinaryCustody<'_>>, expected: Option<OrdinaryCustody<'_>>, readable: F, one: ComparedExpiry, other: ComparedExpiry,
+)
+    requires
+        compared_expiry_answers(stored, expected, readable),
+        compared_expiry_result(stored, expected, readable, one),
+        compared_expiry_result(stored, expected, readable, other),
+    ensures
+        one == other,
+{
+}
+
+pub fn check_compared_custody(stored: u8, expected: Option<u32>) {
+    let numbered = compared_custody(Some(stored), expected);
+    let released = compared_custody(None::<u8>, expected);
+    assert(numbered == expected && released is None); // checks compared_custody_result with check_compared_custody in writer::a_released_workspace_is_compared_without_numbered_custody
+}
+
 pub fn check_publication_records(effect: Option<u8>, workspace: Option<u32>) {
     let missing = publication_records(None::<u8>, None::<u32>);
     assert(missing == Err::<(u8, u32), _>(PublicationLookupError::MissingEffect)); // checks publication_records_result with check_publication_records in writer::publication_rejects_shortened_expiry_and_keeps_lookup_error_order
@@ -648,7 +689,6 @@ pub fn check_publication_records(effect: Option<u8>, workspace: Option<u32>) {
         (Some(e), Some(w)) => result == Ok((e, w)),
     });
 }
-
 
 pub fn check_memory_creation(preparation: MemoryPreparation, request: ClaimRequest, id: String)
     requires preparation.work_lease_present,
@@ -728,13 +768,14 @@ include!("workspace_client.rs");
 include!("workspace_attempt_client.rs");
 
 include!("removal_client.rs");
+include!("fenced_timeout_client.rs");
+include!("operation_context_client.rs");
+include!("fenced_driver_client.rs");
+
 #[path = "workspace_parent_client.rs"]
 mod workspace_parent_client;
 
 include!("agent_create_end_client.rs");
-include!("fenced_timeout_client.rs");
-include!("operation_context_client.rs");
-include!("fenced_driver_client.rs");
 
 include!("ownership_client.rs");
 

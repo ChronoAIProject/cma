@@ -1,0 +1,7 @@
+--- a/src/media_rules.rs
++++ b/src/media_rules.rs
+@@ -301,3 +301,3 @@
+         package_namespace,
+-        root_name: name.len() == root.len() && byte_prefix(name, root),
++        root_name: byte_prefix(name, root),
+     }

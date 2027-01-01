@@ -2,35 +2,34 @@
 
 use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
 use crate::store::transaction_terminal::{box_future, run_admitted};
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::checkpoint_replay_authority::checkpoint_lease_record;
+use cma_core_store::conversation_checkpoint_storage::{CheckpointWriteError, CheckpointWritePort};
+#[cfg(test)]
+use cma_core_store::conversation_publication::checkpoint_refusal;
+use cma_core_store::guarded::{
     side_write_with_generation_where, GuardedWriteError, RuntimeGenerationField, TransitionOutcome,
 };
-use cma_core_store::conversation_checkpoint_storage::{CheckpointWriteError, CheckpointWritePort};
 use layer2_core::sandbox::store::AgentMessageCheckpoint;
 use layer2_core::sandbox::AgentUpdateOutcome;
 use mongodb::{bson::Document, ClientSession};
 
 use super::*;
 use crate::store::sandbox_mongo::commit_checkpoint;
-use crate::telemetry::agent_output::terminal::{
+use cma_core_store::agent_output_telemetry::terminal::{
     commit_confirmed, commit_is_observed, commit_retry, commit_started,
 };
 use layer3_adapter::terminal_observation::Outcome;
 use tokio::time::Instant;
 
-#[cfg(test)]
-pub(in crate::store) use cma_core_store::conversation_checkpoint_storage::set_field;
+pub(in crate::store) use cma_core_store::agent_log_segments::conversation::checkpoint::Authority;
 pub(in crate::store) use cma_core_store::conversation_checkpoint_storage::{
-    carry_fields, finish_published_text, read, reopened_stream, Publication, FIELD, LEASE_FIELD,
+    carry_fields, finish_published_text, read, reopened_stream, Publication, FIELD,
 };
-
-pub(in crate::store) fn install(
-    publication: Publication<'_>,
-    row: &Document,
-    fields: &mut Document,
-) -> Result<(), SandboxStoreError> {
-    publication.install(row, fields, publication::checkpoint_lease_record)
-}
+#[cfg(test)]
+pub(in crate::store) use cma_core_store::{
+    checkpoint_replay_authority::{replay, replay_at_anchor},
+    conversation_checkpoint_storage::{set_field, LEASE_FIELD},
+};
 
 pub(super) async fn load(
     store: &MongoSandboxStore,
@@ -44,28 +43,6 @@ pub(super) async fn load_snapshot(
     id: &AgentId,
 ) -> Result<Option<layer2_core::sandbox::store::AgentMessageSnapshot>, SandboxStoreError> {
     store.core().load_message_snapshot(id, read_agent).await
-}
-
-pub(super) async fn carry(
-    store: &MongoSandboxStore,
-    row: &Document,
-    current: &Agent,
-    next: &Agent,
-    session: &mut ClientSession,
-) -> Result<(), ApplyError> {
-    store
-        .core()
-        .carry_message_checkpoint(row, current, next, session, &CheckpointSource(store))
-        .await
-        .map_err(storage_error)
-}
-
-pub(in crate::store) enum Authority {
-    Live,
-    StaleTurn,
-    TurnPolicy,
-    Reopen(Box<layer2_core::sandbox::store::AgentReopenGuard>),
-    Capacity(Box<layer2_core::sandbox::store::AgentConversationCapacitySettlement>),
 }
 
 // Allocate the transaction future before the caller starts polling it. Boxing
@@ -187,7 +164,7 @@ async fn commit_inner(
                     &mut scope,
                 )
                 .await?;
-                // A fresh publication fences this owner in publication::before.
+                // A fresh publication fences this owner before its preconditions.
                 // Replays (even with a mutation) and quiet checkpoints do not.
                 if result.1.is_none() {
                     scoped::fence_checkpoint_writer(store, &current.id, owner.as_ref(), &mut scope)
@@ -287,14 +264,19 @@ async fn commit_inner(
                         == Some(&next);
                 let (confirmed, confirmed_at) =
                     wait_for_reconciliation("agent message commit", async move {
+                        let asked = publication::CheckpointReadBack {
+                            agent: &current.id,
+                            expected: expected.as_ref(),
+                            next: &next,
+                            repair_anchor: reanchor,
+                            capacity: capacity.as_deref(),
+                            publication: publication.as_ref(),
+                        };
                         let confirmed = Box::pin(publication::reconcile_checkpoint(
                             &store,
-                            (&current.id, expected.as_ref(), owner.as_ref()),
-                            &next,
+                            &asked,
+                            owner.as_ref(),
                             snapshot_time,
-                            reanchor,
-                            capacity.as_deref(),
-                            publication.as_ref(),
                         ))
                         .await?
                         .ok_or_else(|| {
@@ -335,21 +317,7 @@ async fn commit_inner(
     Err(contention::exhausted(last_transient))
 }
 
-pub(in crate::store) use super::publication::{replay, replay_at_anchor};
-
-pub(in crate::store) async fn write(
-    store: &MongoSandboxStore,
-    current: &Agent,
-    checkpoint: Option<&AgentMessageCheckpoint>,
-    session: &mut ClientSession,
-) -> Result<(), ApplyError> {
-    store
-        .core()
-        .write_message_checkpoint(current, checkpoint, session, &CheckpointSource(store))
-        .await
-        .map_err(storage_error)
-}
-
+#[cfg(test)]
 pub(in crate::store) async fn write_from_row(
     store: &MongoSandboxStore,
     current: &Agent,
@@ -359,44 +327,14 @@ pub(in crate::store) async fn write_from_row(
 ) -> Result<(), ApplyError> {
     store
         .core()
-        .write_message_checkpoint_from_row(
-            current,
-            row,
-            checkpoint,
-            session,
-            &CheckpointSource(store),
-        )
+        .write_message_checkpoint_from_row(current, row, checkpoint, session, store)
         .await
-        .map_err(storage_error)
+        .map_err(|error| checkpoint_refusal(error).into())
 }
 
-pub(in crate::store) async fn write_metadata(
-    store: &MongoSandboxStore,
-    current: &Agent,
-    row: &Document,
-    update: Document,
-    session: &mut ClientSession,
-) -> Result<(), ApplyError> {
-    store
-        .core()
-        .write_message_checkpoint_metadata(current, row, update, session, &CheckpointSource(store))
-        .await
-        .map_err(storage_error)
-}
-
-fn storage_error(error: CheckpointWriteError) -> ApplyError {
-    match error {
-        CheckpointWriteError::Domain(error) => ApplyError::Domain(error),
-        CheckpointWriteError::Driver(error) => ApplyError::Driver(error),
-        CheckpointWriteError::Write(error) => classify_write(error),
-    }
-}
-
-struct CheckpointSource<'a>(&'a MongoSandboxStore);
-
-impl CheckpointWritePort for CheckpointSource<'_> {
+impl CheckpointWritePort for MongoSandboxStore {
     fn lease_record(&self, row: &Document, update_id: &str) -> Document {
-        publication::checkpoint_lease_record(row, update_id)
+        checkpoint_lease_record(row, update_id)
     }
 
     async fn verify_source(
@@ -405,7 +343,7 @@ impl CheckpointWritePort for CheckpointSource<'_> {
         row: &Document,
         session: &mut ClientSession,
     ) -> Result<(), CheckpointWriteError> {
-        super::super::agent_log_segments::ordinary::source(self.0, current, row, session)
+        super::super::agent_log_segments::ordinary::source(self.logs(), current, row, session)
             .await
             .map(|_| ())
             .map_err(|error| match error {
@@ -431,7 +369,7 @@ impl CheckpointWritePort for CheckpointSource<'_> {
         session: &mut ClientSession,
     ) -> Result<bool, CheckpointWriteError> {
         let result = side_write_with_generation_where(
-            &self.0.agents,
+            &self.agents,
             session,
             current.id.as_str(),
             RuntimeGenerationField::AgentConversation,

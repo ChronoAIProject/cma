@@ -1,0 +1,7 @@
+--- a/src/checkpoint_publication/rules_spec.rs
++++ b/src/checkpoint_publication/rules_spec.rs
+@@ -24,3 +24,3 @@
+             CommitResolution::Unknown(error) => match at {
+-                Some(at) => next == CheckpointAttemptNext::<M, E, X, T>::Read { error, at },
++                Some(_) => !(next is Published),
+                 None => next == CheckpointAttemptNext::<M, E, X, T>::Unreadable(error),

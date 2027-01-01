@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/sandbox_save_rules_spec.rs
++++ b/src/sandbox_transactions/sandbox_save_rules_spec.rs
+@@ -79,5 +79,5 @@
+     match repaired {
+         Some(repaired) => same.ensures((repaired, next), follows),
+-        None => !follows,
++        None => true,
+     }
+ }

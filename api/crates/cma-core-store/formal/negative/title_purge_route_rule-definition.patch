@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/effect/purge_rules_spec.rs
++++ b/src/agent_title_state/effect/purge_rules_spec.rs
+@@ -6,3 +6,3 @@
+         TitlePurgeRoute::VerifyProvenance => custody is LegacyUnknown || custody matches TitlePurgeCustody::Retained { result: Some(_), .. },
+-        TitlePurgeRoute::CheckDeadline(expires) => custody == (TitlePurgeCustody::Retained { result: None::<T>, expires }),
++        TitlePurgeRoute::CheckDeadline(_) => true,
+     }

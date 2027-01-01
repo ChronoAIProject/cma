@@ -1,12 +1,10 @@
 //! Shared MongoDB boundary for the fresh sandbox-model schema.
 use layer2_core::StoreError;
-use mongodb::bson::{doc, Document};
+use mongodb::bson::Document;
 use mongodb::error::Error;
 use mongodb::{Client, Collection};
 use std::future::Future;
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
-use tokio::sync::Semaphore;
 
 use crate::agent_manager::shard_router::DispatchRouting;
 
@@ -20,26 +18,40 @@ pub(super) use cma_core_store::sandbox_storage::{
 use super::durability::majority_collection;
 use super::MongoCheckpointObjectStore;
 
-#[path = "sandbox_mongo_transactions.rs"]
-mod transactions;
-pub(super) use transactions::{
-    abort_with_acknowledgment, commit_checkpoint, commit_transaction_with_refusal,
-    confirm_precommit_abort, is_transaction_write_conflict, start_read_first_transaction,
-    start_transaction_with_phase, transient_retry_delay, PrecommitRefusal, TransactionStartError,
-    WorkFenceAbort,
+pub(super) use cma_core_store::transaction_terminal::publication::{
+    abort_with_acknowledgment, commit_transaction_with_refusal, confirm_precommit_abort,
+    start_read_first_transaction, start_transaction_with_phase, PrecommitRefusal,
+    TransactionStartError, WorkFenceAbort,
 };
-pub(crate) use transactions::{
-    commit_transaction, is_confirmed_body_retry, is_duplicate_key, is_transient, start_transaction,
-    CommitOutcome,
+pub(crate) use cma_core_store::transaction_terminal::publication::{
+    commit_transaction, start_transaction, CommitOutcome,
 };
+pub(super) use cma_kit_mongo::retry::transient_retry_delay;
+#[cfg(test)]
+use cma_kit_mongo::transactions::acknowledged_abort_reply;
+pub(super) use cma_kit_mongo::transactions::is_transaction_write_conflict;
+pub(crate) use cma_kit_mongo::transactions::{
+    is_confirmed_body_retry, is_duplicate_key, is_transient,
+};
+
+/// Commit a checkpoint and count each unknown result in the open commit record.
+pub(super) async fn commit_checkpoint(session: &mut mongodb::ClientSession) -> CommitOutcome {
+    cma_core_store::transaction_terminal::publication::commit_observed(session, || {
+        cma_core_store::agent_output_telemetry::terminal::commit_retry(
+            layer3_adapter::terminal_observation::Outcome::UnknownCommit,
+        );
+    })
+    .await
+}
+
+#[cfg(test)]
+#[path = "sandbox_mongo_transactions_tests.rs"]
+mod transactions_tests;
 
 pub use super::profile_mongo::MongoProfileStore;
 pub(super) use super::schema::DOCUMENT_SCHEMA_VERSION;
 
 pub(crate) use cma_core_store::sandbox_storage::retirement_receipt::TRANSACTION_ATTEMPTS;
-const RECONCILIATION_TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_PENDING_RECONCILIATIONS: usize = 16;
-static RECONCILIATION_SLOTS: Semaphore = Semaphore::const_new(MAX_PENDING_RECONCILIATIONS);
 
 pub(super) use cma_core_store::{AGENTS, AGENT_COMMANDS, AGENT_COMMAND_ORDERS};
 
@@ -430,14 +442,7 @@ impl MongoSandboxStore {
         super::worktrees::ensure_indexes(&store.worktrees).await?;
         super::agents::ensure_indexes(&store.agents).await?;
         super::agent_access_requests::ensure_indexes(store).await?;
-        crate::store::schema::startup_indexes(
-            &store.agent_access_tools,
-            [mongodb::IndexModel::builder()
-                .keys(doc! {"agent_id": 1, "record.conversation": 1})
-                .build()],
-        )
-        .await
-        .map_err(|error| unavailable("Agent access tool index", error))?;
+        super::agent_access_tools::ensure_indexes(&store.agent_access_tools).await?;
         super::trigger_first_messages::ensure_indexes(store).await?;
         super::agent_log::ensure_indexes(&store.agent_log).await?;
         super::agent_task_status::ensure_indexes(&store.agent_log).await?;
@@ -457,6 +462,7 @@ impl MongoSandboxStore {
 }
 
 /// Bound reconciliation without cancelling a Mongo driver future mid-command.
+/// The commands of its task still count for the caller.
 pub(super) async fn wait_for_reconciliation<F, T>(
     context: &'static str,
     future: F,
@@ -465,61 +471,8 @@ where
     F: Future<Output = T> + Send + 'static,
     T: Send + 'static,
 {
-    wait_for_reconciliation_with_deadline(context, RECONCILIATION_TIMEOUT, future).await
-}
-
-async fn wait_for_reconciliation_with_deadline<F, T>(
-    context: &'static str,
-    deadline: Duration,
-    future: F,
-) -> Result<T, String>
-where
-    F: Future<Output = T> + Send + 'static,
-    T: Send + 'static,
-{
-    let permit = RECONCILIATION_SLOTS.try_acquire().map_err(|_| {
-        format!(
-            "{context} cannot start while {MAX_PENDING_RECONCILIATIONS} prior reconciliations remain pending"
-        )
-    })?;
-    let mut task = tokio::spawn(crate::telemetry::agent_output::inherit_commands(
-        async move {
-            let _permit = permit;
-            future.await
-        },
-    ));
-    match tokio::time::timeout(deadline, &mut task).await {
-        Ok(Ok(result)) => Ok(result),
-        Ok(Err(error)) => {
-            tracing::error!(
-                context,
-                panicked = error.is_panic(),
-                "reconciliation task terminated"
-            );
-            Err(format!("{context} task terminated before completion"))
-        }
-        Err(_) => {
-            tracing::warn!(
-                context,
-                deadline_seconds = deadline.as_secs(),
-                "reconciliation exceeded its deadline and will finish in the background"
-            );
-            tokio::spawn(async move {
-                match task.await {
-                    Ok(_) => tracing::info!(context, "timed-out reconciliation finished"),
-                    Err(error) => tracing::error!(
-                        context,
-                        panicked = error.is_panic(),
-                        "timed-out reconciliation task terminated"
-                    ),
-                }
-            });
-            Err(format!(
-                "{context} exceeded its {} second deadline",
-                deadline.as_secs()
-            ))
-        }
-    }
+    let future = cma_core_store::agent_output_telemetry::inherit_commands(future);
+    cma_core_store::reconciliation_wait::wait_for_reconciliation(context, future).await
 }
 
 pub(super) fn unavailable(context: &str, error: Error) -> StoreError {

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_request_rules.rs
++++ b/src/sandbox_transactions/image_update_request_rules.rs
+@@ -406,5 +406,5 @@
+     if recorded_target != target_image || kept.target_version != target_image {
+         KeptRequestStep::Keep
+-    } else if kept.completed_at.is_some() || kept.failed_at.is_some() || kept.failure.is_some() {
++    } else if kept.completed_at.is_some() || kept.failed_at.is_some() {
+         KeptRequestStep::Refuse
+     } else {

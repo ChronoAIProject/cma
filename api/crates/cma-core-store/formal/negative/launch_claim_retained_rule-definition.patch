@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/launch_repair_readback/provider_rules_spec.rs
++++ b/src/sandbox_transactions/launch_repair_readback/provider_rules_spec.rs
+@@ -59,3 +59,3 @@
+         exists |same: bool| #[trigger] same_request.ensures((requests.0, requests.1), same)
+-            && retained == (same && launch_claim_identity_rule(
++            && retained == (same || launch_claim_identity_rule(
+                 current_generation, claim_generation, claim, authority, resource_version, true))

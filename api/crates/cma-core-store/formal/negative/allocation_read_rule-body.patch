@@ -1,0 +1,9 @@
+--- a/src/create_progress/cold_allocation_rules.rs
++++ b/src/create_progress/cold_allocation_rules.rs
+@@ -56,5 +56,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(read => ensures allocation_read_rule(owner_epoch, phase, read)))]
+ pub fn allocation_is_read(owner_epoch: u64, phase: OpExecPhase) -> bool {
+-    owner_epoch != 0 && matches!(phase, OpExecPhase::Executing)
++    matches!(phase, OpExecPhase::Executing)
+ }
+ 

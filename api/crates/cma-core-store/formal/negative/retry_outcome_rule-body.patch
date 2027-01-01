@@ -1,0 +1,7 @@
+--- a/src/agent_output_telemetry/rules.rs
++++ b/src/agent_output_telemetry/rules.rs
+@@ -105,3 +105,3 @@
+ pub fn retry_outcome<T>(unknown_commit: bool, names: TerminalOutcomes<T>) -> T {
+-    if unknown_commit {
++    if !unknown_commit {
+         names.unknown_commit

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules.rs
++++ b/src/sandbox_transactions/repository_failure/rules.rs
+@@ -267,5 +267,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(free => ensures unreserved_rule(agent_recorded, worktree, free)))]
+ pub fn hierarchy_is_unreserved(agent_recorded: bool, worktree: Option<bool>) -> bool {
+-    !agent_recorded && matches!(worktree, Some(false))
++    !agent_recorded
+ }
+ 

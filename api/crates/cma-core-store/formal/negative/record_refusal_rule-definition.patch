@@ -1,0 +1,8 @@
+--- a/src/agent_output_telemetry/rules_spec.rs
++++ b/src/agent_output_telemetry/rules_spec.rs
+@@ -8,4 +8,3 @@
+                 && !seen.unavailable && !seen.stale_generation && !seen.capacity,
+-            RecordRefusal::Other => !seen.target_changed
+-                && !seen.unavailable && !seen.stale_generation && !seen.capacity,
++            RecordRefusal::Other => true,
+         }

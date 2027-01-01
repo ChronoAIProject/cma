@@ -1,6 +1,6 @@
 --- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
 +++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
-@@ -284,5 +284,5 @@
+@@ -299,5 +299,5 @@
              } else {
                  exists|same: bool| #[trigger] same_cleanup.ensures((found, prior), same) && match write {
 -                    CheckpointWrite::Superseded => !same,

@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/purge_rules.rs
++++ b/src/checkpoint_objects/purge_rules.rs
+@@ -90,3 +90,3 @@
+ pub fn checkpoint_fence_settles(retained: bool, permanent: bool) -> bool {
+-    retained && permanent
++    retained
+ }

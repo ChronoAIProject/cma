@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -470,3 +470,3 @@
+         Phase::Prefix { .. } => match scan_action(AnswerScan::Prefix, row, event) {
+-            ScanAction::FoundStart => PhaseStep::ReadStart { after: answer },
++            ScanAction::FoundStart => PhaseStep::ReadStart { after: expected },
+             ScanAction::Continue => PhaseStep::Continue(Phase::Prefix { before: expected }),

@@ -1,0 +1,7 @@
+--- a/src/agent_titles/completion/rules_spec.rs
++++ b/src/agent_titles/completion/rules_spec.rs
+@@ -40,3 +40,3 @@
+         TitleOutcomeData::Automatic(_) => answer is None,
+-        TitleOutcomeData::User(chosen) => answer == Some(chosen),
++        TitleOutcomeData::User(_) => answer is Some,
+     }

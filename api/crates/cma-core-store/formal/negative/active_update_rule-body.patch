@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/image_update_request_rules.rs
++++ b/src/sandbox_transactions/image_update_request_rules.rs
+@@ -199,5 +199,4 @@
+         && matches!(classified, AdmissionDecision::Admit)
+         && observed.operation.is_none()
+-        && observed.pending_credential.is_none()
+         && !request.request_id.is_empty()
+         && !request.operation_id.is_empty()

@@ -1,0 +1,7 @@
+--- a/src/home_backup/clock_value_spec.rs
++++ b/src/home_backup/clock_value_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn stored_timestamp_rule(value: &str, result: Result<u64, HomeBackupError>) -> bool {
+-    result == backup_timestamp_value(value@)
++    result is Ok ==> result == backup_timestamp_value(value@)
+ }

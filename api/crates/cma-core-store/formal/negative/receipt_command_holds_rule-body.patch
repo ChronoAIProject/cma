@@ -1,0 +1,7 @@
+--- a/src/conversation_receipt_replay/rules.rs
++++ b/src/conversation_receipt_replay/rules.rs
+@@ -77,3 +77,3 @@
+         Some(same) => same,
+-        None => false,
++        None => true,
+     }

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_completion_rules.rs
++++ b/src/sandbox_transactions/operation_completion_rules.rs
+@@ -30,5 +30,5 @@
+ pub fn terminal_plan<R>(held: OpExecPhase, rollback: Option<R>) -> Option<TerminalPlan<R>> {
+     match (held, rollback) {
+-        (OpExecPhase::Executing, None) => Some(TerminalPlan {
++        (_, None) => Some(TerminalPlan {
+             phase: held,
+             guard: TerminalGuard::BeforeDeadline,

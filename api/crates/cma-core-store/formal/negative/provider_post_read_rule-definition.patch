@@ -1,6 +1,6 @@
 --- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
 +++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
-@@ -114,3 +114,3 @@
+@@ -129,3 +129,3 @@
          &&& !claim ==> (read.entry@, read.projection@) == ("sandbox"@, "op_create_provider_posts.sandbox"@)
 -        &&& read.include_field == 1 && read.max_seconds == 2
 +        &&& read.include_field == 1

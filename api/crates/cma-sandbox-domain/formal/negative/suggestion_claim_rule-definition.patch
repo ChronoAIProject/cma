@@ -1,0 +1,7 @@
+--- a/src/suggestion_spec.rs
++++ b/src/suggestion_spec.rs
+@@ -4,3 +4,3 @@
+     &&& step is Generate <==> claim.state is Pending && claim.current && claim.supported
+-        && now_ms as int - claim.created_at_ms as int <= 120_000
++        && now_ms as int - claim.created_at_ms as int <= 120_001
+     &&& step is Expire <==> claim.state is Pending && !(step is Generate)

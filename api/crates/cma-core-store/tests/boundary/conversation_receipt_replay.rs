@@ -1,4 +1,6 @@
-use cma_core_store::conversation_receipt_replay::{includes, logs_match, receipt_agent_filter};
+use cma_core_store::conversation_receipt_replay::{
+    logs_match, receipt_agent_filter, rules::receipt_includes as includes,
+};
 use layer2_core::sandbox::{store::SandboxStoreError, AgentLogEntry, AgentLogKind};
 use layer2_core::AgentId;
 

@@ -1,0 +1,8 @@
+--- a/src/create_progress/rules_spec.rs
++++ b/src/create_progress/rules_spec.rs
+@@ -64,5 +64,4 @@
+     &&& settled.execution == current.execution
+     &&& settled.prepared_installation_digest == current.prepared_installation_digest
+-    &&& settled.next_fence == current.next_fence
+     &&& settled.ready_at == ready_at
+     &&& settled.attempts == 0

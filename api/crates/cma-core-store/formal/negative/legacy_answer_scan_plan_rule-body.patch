@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -192,3 +192,3 @@
+     match position {
+-        ScanPosition::Prefix(before) if before >= 2 => ScanPlan::Prefix {
++        ScanPosition::Prefix(before) if before >= 3 => ScanPlan::Prefix {
+             before,

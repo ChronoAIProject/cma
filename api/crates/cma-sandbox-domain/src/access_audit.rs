@@ -58,11 +58,10 @@ impl ResourceAuthorizationAudit {
         if !checks::valid_header(header, MAX_ACTIVE_RESOURCE_SHARES) {
             return Err(InvalidResourceAudit);
         }
-        let observations: Vec<_> = self
-            .observations
-            .iter()
-            .map(|observation| observation_facts(observation, self.capability))
-            .collect();
+        let mut observations = Vec::with_capacity(self.observations.len());
+        for observation in &self.observations {
+            observations.push(observation_facts(observation, self.capability));
+        }
         if !checks::valid_observations(
             &observations,
             self.policy_revision,

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_followup_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_followup_rules_spec.rs
+@@ -21,5 +21,5 @@
+ 
+ pub open spec fn followup_attempt_rule(started: usize, allowed: bool) -> bool {
+-    !allowed == (started >= 3)
++    !allowed == (started >= 4)
+ }
+ 

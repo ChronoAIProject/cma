@@ -1,5 +1,6 @@
 use super::*;
 use crate::store::agent_control_attempt::{Body, BodyError, Completion, Stage};
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_control_lineage::{
         fence_restart_lineage, load_control_snapshot, matches_retained_runtime, LineageError,
@@ -153,10 +154,10 @@ impl MongoSandboxStore {
         dispatch: &PinnedRestartDispatch,
         acknowledgement: &crate::sandbox::agent_process_proof::DurableAgentControlReceipt,
         at: &str,
-    ) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, SandboxStoreError> {
+    ) -> Result<cma_core_store::guarded::TransitionOutcome, SandboxStoreError> {
         use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
         use crate::store::sandbox_events::{append_in_transaction, TransactionEventError};
-        use cma_am_mongo_primitives::guarded::{
+        use cma_core_store::guarded::{
             lifecycle_admission_filter, transition_with_fence_where, FenceCheck, TransitionOutcome,
         };
         use layer2_core::sandbox::{

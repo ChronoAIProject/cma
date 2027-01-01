@@ -1,70 +1,23 @@
 //! One unresolved issuance barrier per Sandbox, retained across generation changes.
-use super::issuance_record::{decode, validate};
+pub(in crate::store) use cma_core_store::credential_issuance::COLLECTION;
+
+#[cfg(test)]
 use super::*;
 #[cfg(test)]
-use crate::sandbox::IssuanceObservation;
-use crate::sandbox::{CredentialIssuance, IssuanceIdentity, IssuanceState};
+use crate::sandbox::{CredentialIssuance, IssuanceIdentity, IssuanceObservation, IssuanceState};
+#[cfg(test)]
+use cma_core_store::credential_issuance::record::{
+    checked_document as document, corrupt, decode, unresolved as unavailable, validate,
+};
+#[cfg(test)]
 use layer2_core::sandbox::Sandbox;
 #[cfg(test)]
-use mongodb::bson::Bson;
-use mongodb::bson::Document;
-use mongodb::options::ReadConcern;
-use mongodb::ClientSession;
+use mongodb::{bson::Bson, ClientSession};
 #[cfg(test)]
 use transactions::{IssuanceBody, IssuanceTxError};
 
-pub(in crate::store) const COLLECTION: &str = "sandbox_credential_issuance";
-pub(in crate::store) mod legacy;
-pub(super) mod retirement;
 #[cfg(test)]
 mod transactions;
-
-fn document(intent: &CredentialIssuance) -> Result<Document, CredentialCustodyError> {
-    validate(intent)?;
-    Ok(
-        doc! {"_id":intent.sandbox_id.as_str(),"document_schema_version":1_i64,
-        "record":mongodb::bson::serialize_to_bson(intent).map_err(|_| corrupt())?},
-    )
-}
-
-pub(super) async fn read(
-    store: &MongoSandboxCredentialStore,
-    sandbox: &Sandbox,
-) -> Result<Option<CredentialIssuance>, CredentialCustodyError> {
-    let mut session = store
-        .client
-        .start_session()
-        .snapshot(true)
-        .await
-        .map_err(unavailable)?;
-    let intent = store
-        .intents
-        .find_one(doc! {"_id":sandbox.id.as_str()})
-        .read_concern(ReadConcern::snapshot())
-        .session(&mut session)
-        .await
-        .map_err(unavailable)?
-        .map(decode)
-        .transpose()?;
-    if intent.is_none()
-        && store
-            .sandboxes
-            .find_one(doc! {
-                "_id":sandbox.id.as_str(), "credential_issuance_fence":{"$exists":true}
-            })
-            .projection(doc! {"_id":1})
-            .read_concern(ReadConcern::snapshot())
-            .session(&mut session)
-            .await
-            .map_err(unavailable)?
-            .is_some()
-    {
-        return Err(CredentialCustodyError::Unavailable(
-            "credential intent is missing behind a retained issuance marker".into(),
-        ));
-    }
-    Ok(intent)
-}
 
 #[cfg(test)]
 pub(super) async fn begin(
@@ -283,11 +236,4 @@ pub(super) async fn observe(
         },
     )
     .await
-}
-
-fn corrupt() -> CredentialCustodyError {
-    CredentialCustodyError::Corrupt("credential issuance custody refused".into())
-}
-fn unavailable(_: mongodb::error::Error) -> CredentialCustodyError {
-    CredentialCustodyError::Unavailable("credential issuance outcome is unresolved".into())
 }

@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/effect/purge_rules.rs
++++ b/src/agent_title_state/effect/purge_rules.rs
+@@ -45,3 +45,3 @@
+             expires,
+-        } => TitlePurgeRoute::CheckDeadline(expires),
++        } => TitlePurgeRoute::VerifyProvenance,
+     }

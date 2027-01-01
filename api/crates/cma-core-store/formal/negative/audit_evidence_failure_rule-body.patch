@@ -1,0 +1,7 @@
+--- a/src/task_audit/evidence_rules.rs
++++ b/src/task_audit/evidence_rules.rs
+@@ -131,3 +131,3 @@
+     } else if unavailable {
+-        AuditReadError::Unavailable
++        AuditReadError::Invalid
+     } else {

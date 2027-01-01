@@ -1,4 +1,4 @@
-use super::super::lifecycle_command::memory_lifecycle_lease;
+use super::super::lifecycle_command::{memory_lifecycle_lease, memory_lifecycle_lease_at};
 use super::*;
 
 use crate::now_rfc3339;
@@ -303,26 +303,34 @@ pub(super) fn live_agent_activities(
         .collect()
 }
 
+// formal: core — Apply the parent and key checks to each actual HashMap entry before cloning it. | sandbox::store::pause_child::pause_roster_entry
 pub(super) fn sandbox_agents(
     state: &State,
     sandbox_id: &SandboxId,
 ) -> Result<Vec<Agent>, SandboxStoreError> {
-    state
-        .agents
-        .iter()
-        .filter(|(_, agent)| &agent.sandbox_id == sandbox_id)
-        .map(|(stored_id, agent)| {
-            if stored_id != &agent.id {
+    use super::super::pause_child::{pause_roster_entry, PauseRosterEntry};
+
+    let mut rows = Vec::new();
+    for (stored_id, agent) in &state.agents {
+        match pause_roster_entry(
+            sandbox_id.as_str(),
+            agent.sandbox_id.as_str(),
+            stored_id.as_str(),
+            agent.id.as_str(),
+        ) {
+            PauseRosterEntry::OutsideParent => (),
+            PauseRosterEntry::KeyMismatch => {
                 return Err(SandboxStoreError::Corrupt(
                     "stored Agent key disagrees with its identity".into(),
                 ));
             }
-            Ok(agent.clone())
-        })
-        .collect()
+            PauseRosterEntry::Include => rows.push(agent.clone()),
+        }
+    }
+    Ok(rows)
 }
 
-fn newest_agent_log<'a>(
+pub(super) fn newest_agent_log<'a>(
     state: &'a State,
     agent: &Agent,
 ) -> Result<Option<&'a AgentLogEntry>, SandboxStoreError> {
@@ -370,7 +378,12 @@ pub(super) fn persist_application(
         expected_revision,
         *sandbox
     )?;
-    append_sandbox_event(&mut candidate, &id, appended_at, event)?;
+    append_sandbox_event(&mut candidate, &id, appended_at.clone(), event)?;
+    let previous = state
+        .sandboxes
+        .get(&id)
+        .ok_or(SandboxStoreError::NotFound)?;
+    super::transactions::pause_parking::stage_admission(&mut candidate, previous, &appended_at)?;
     *state = candidate;
     Ok(SandboxMaintenanceOutcome::Scheduled)
 }
@@ -382,7 +395,11 @@ fn plan_inactivity_pause(
     proved_empty: bool,
 ) -> Result<SandboxMaintenanceApplication, SandboxStoreError> {
     apply_proved_inactivity_pause(current, activities, request, proved_empty, || {
-        memory_lifecycle_lease(current, MajorOpKind::PauseSandbox, &request.requested_at)
+        memory_lifecycle_lease_at(
+            current,
+            MajorOpKind::PauseSandbox,
+            super::transactions::store_clock_ms()?,
+        )
     })
 }
 

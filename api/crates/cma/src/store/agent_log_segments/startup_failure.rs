@@ -1,7 +1,7 @@
 //! Publish a failed Agent startup from exact receiver evidence.
 use std::sync::Arc;
 
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
 use cma_core_store::agent_log_segments::startup_failure_rules::{failure_custody, FailureCustody};

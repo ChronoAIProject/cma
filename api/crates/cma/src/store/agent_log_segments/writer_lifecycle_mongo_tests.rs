@@ -232,32 +232,34 @@ async fn offline_export_aborts_parent_plan_with_an_unrelated_lifecycle_event() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn offline_export_reconciliation_requires_original_parent_plan_and_rejects_foreign_event() {
-    use crate::store::lifecycle_transaction::{apply_lifecycle, reconciliation};
+    use crate::store::lifecycle_transaction::apply_lifecycle;
     let f = fixture(2).await;
     let parent = native_pause_parent(&f).await;
     let request = begin(&f, &parent, QUIET);
     let mut session = transaction(&f).await;
     let scope = TransactionScope::start(&mut session).await.unwrap();
-    let aborted = apply_lifecycle(&f.store, &request, scope, None)
-        .await
-        .unwrap();
+    let aborted = apply_lifecycle(&f.store, &request, scope).await.unwrap();
     session.abort_transaction().await.unwrap();
     let mut snapshot = f.client.start_session().snapshot(true).await.unwrap();
-    assert!(!reconciliation::snapshot(&f.store, &aborted, &mut snapshot)
+    assert!(!f
+        .store
+        .core()
+        .lifecycle_receipt_matches(&f.store, &aborted, &mut snapshot)
         .await
         .unwrap());
     assert_eq!(fence(&f).await, None);
 
     let scope = TransactionScope::start(&mut session).await.unwrap();
-    let receipt = apply_lifecycle(&f.store, &request, scope, None)
-        .await
-        .unwrap();
+    let receipt = apply_lifecycle(&f.store, &request, scope).await.unwrap();
     assert!(matches!(
         commit_transaction(&mut session).await,
         CommitOutcome::Committed
     ));
     let mut snapshot = f.client.start_session().snapshot(true).await.unwrap();
-    assert!(reconciliation::snapshot(&f.store, &receipt, &mut snapshot)
+    assert!(f
+        .store
+        .core()
+        .lifecycle_receipt_matches(&f.store, &receipt, &mut snapshot)
         .await
         .unwrap());
     let mut foreign = receipt.clone();
@@ -270,7 +272,10 @@ async fn offline_export_reconciliation_requires_original_parent_plan_and_rejects
         .plan
         .snapshot
         .epoch += 1;
-    assert!(!reconciliation::snapshot(&f.store, &foreign, &mut snapshot)
+    assert!(!f
+        .store
+        .core()
+        .lifecycle_receipt_matches(&f.store, &foreign, &mut snapshot)
         .await
         .unwrap());
     let mut foreign = receipt.clone();
@@ -280,7 +285,10 @@ async fn offline_export_reconciliation_requires_original_parent_plan_and_rejects
         appended_at: QUIET.into(),
         kind: unrelated_event(),
     });
-    assert!(!reconciliation::snapshot(&f.store, &foreign, &mut snapshot)
+    assert!(!f
+        .store
+        .core()
+        .lifecycle_receipt_matches(&f.store, &foreign, &mut snapshot)
         .await
         .unwrap());
     let mut advanced = receipt.sandbox.clone();
@@ -296,11 +304,17 @@ async fn offline_export_reconciliation_requires_original_parent_plan_and_rejects
         .await
         .unwrap();
     let mut later = f.client.start_session().snapshot(true).await.unwrap();
-    assert!(!reconciliation::snapshot(&f.store, &receipt, &mut later)
+    assert!(!f
+        .store
+        .core()
+        .lifecycle_receipt_matches(&f.store, &receipt, &mut later)
         .await
         .unwrap());
     // The original coherent snapshot still proves the original admission.
-    assert!(reconciliation::snapshot(&f.store, &receipt, &mut snapshot)
+    assert!(f
+        .store
+        .core()
+        .lifecycle_receipt_matches(&f.store, &receipt, &mut snapshot)
         .await
         .unwrap());
     unchanged(&f).await;
@@ -312,11 +326,12 @@ async fn offline_export_reconciliation_requires_original_parent_plan_and_rejects
         .await
         .unwrap();
     let mut foreign_database = other.client.start_session().snapshot(true).await.unwrap();
-    assert!(
-        !reconciliation::snapshot(&other.store, &receipt, &mut foreign_database)
-            .await
-            .unwrap()
-    );
+    assert!(!other
+        .store
+        .core()
+        .lifecycle_receipt_matches(&other.store, &receipt, &mut foreign_database)
+        .await
+        .unwrap());
     other.destroy().await;
     f.destroy().await;
 }

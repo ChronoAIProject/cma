@@ -13,7 +13,7 @@ fn object() -> ObjectReceipt {
     }
 }
 
-fn row(name: &str) -> DatabaseRecord {
+pub(super) fn row(name: &str) -> DatabaseRecord {
     DatabaseRecord {
         collection: name.into(),
         documents: 0,
@@ -23,7 +23,7 @@ fn row(name: &str) -> DatabaseRecord {
     }
 }
 
-fn manifest(names: &[&str]) -> Manifest {
+pub(super) fn manifest(names: &[&str]) -> Manifest {
     Manifest {
         format: 1,
         operation_id: "operation".into(),

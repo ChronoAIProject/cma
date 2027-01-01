@@ -1,0 +1,7 @@
+--- a/src/checkpoint_replay_authority/rules.rs
++++ b/src/checkpoint_replay_authority/rules.rs
+@@ -46,3 +46,3 @@
+         (None, CurrentLease::Absent) => fence == 0 && !leased,
+-        (None, CurrentLease::Settled(settled)) => fence > 0 && settled == fence,
++        (None, CurrentLease::Settled(settled)) => fence > 0 && settled >= fence,
+         (None, CurrentLease::Other) => false,

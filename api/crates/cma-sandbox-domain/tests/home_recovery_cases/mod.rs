@@ -102,3 +102,38 @@ fn an_unpublished_runtime_is_valid_and_stopped() {
         );
     }
 }
+
+#[test]
+fn the_current_runtime_is_retained_before_a_suspended_one() {
+    use cma_sandbox_domain::home_recovery::retained_runtime;
+
+    assert_eq!(
+        retained_runtime(Some("current"), Some("suspended")),
+        Some("current")
+    );
+    assert_eq!(retained_runtime(None, Some("suspended")), Some("suspended"));
+    assert_eq!(retained_runtime(None::<&str>, None), None);
+}
+
+#[test]
+fn only_the_held_executing_revive_uses_its_recorded_home() {
+    use cma_sandbox_domain::home_recovery::revive_holds_home;
+    use cma_sandbox_domain::lease::MajorOpKind::{self, PauseSandbox, ReviveSandbox};
+    use cma_sandbox_domain::OpExecPhase::{self, Executing, FencingRollback};
+
+    let decide = |kind: MajorOpKind, phase: OpExecPhase, lease: Option<u8>, home: Option<u8>| {
+        let same = |stored: u8, verified: u8| stored == verified;
+        revive_holds_home(kind, phase, (lease, 7), (home, 9), same, same)
+    };
+    assert!(decide(ReviveSandbox, Executing, Some(7), Some(9)));
+    assert!(!decide(PauseSandbox, Executing, Some(7), Some(9)));
+    assert!(!decide(ReviveSandbox, FencingRollback, Some(7), Some(9)));
+    for (lease, home) in [
+        (None, Some(9)),
+        (Some(8), Some(9)),
+        (Some(7), None),
+        (Some(7), Some(8)),
+    ] {
+        assert!(!decide(ReviveSandbox, Executing, lease, home));
+    }
+}

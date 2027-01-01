@@ -1,5 +1,6 @@
 use super::*;
 use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_dispatch_fixture_scope;
+use crate::store::IMAGE_UPDATE_READS;
 
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::sandbox::worker::lifecycle::native_pause_revive::RetainedReviveBatch;
@@ -554,7 +555,6 @@ pub(super) async fn verify_c1b_paused_update_replay() {
     use super::lifecycle_queue_tests::b3_mongo_contracts::complete_c1b_retained_revive;
     use crate::agent_manager::shard_router::DispatchRouting;
     use crate::sandbox::SandboxReconciler;
-    use crate::store::MongoOperationStore;
     use crate::store::MongoSandboxStore;
     use axum::{
         body::{to_bytes, Body},
@@ -593,7 +593,7 @@ pub(super) async fn verify_c1b_paused_update_replay() {
     let original = paused.retained_runtime_binding().unwrap();
     let target = format!("ghcr.io/fixture/runtime@sha256:{}", "b".repeat(64));
     let newer = format!("ghcr.io/fixture/runtime@sha256:{}", "c".repeat(64));
-    let router = |store: Arc<MongoSandboxStore>, operations: MongoOperationStore, latest| {
+    let router = |store: Arc<MongoSandboxStore>, operations: cma_core_store::CoreStore, latest| {
         let profiles = Arc::new(InMemoryProfileStore::default());
         hierarchy_router(
             HierarchyState::new(
@@ -630,7 +630,7 @@ pub(super) async fn verify_c1b_paused_update_replay() {
         request
     };
 
-    let operations = MongoOperationStore::open_for_test(&client, &name)
+    let operations = crate::store::open_operation_ledger(&client, &name)
         .await
         .unwrap();
     let first = router(store.clone(), operations, target.clone())
@@ -696,7 +696,7 @@ pub(super) async fn verify_c1b_paused_update_replay() {
     restarted_store
         .install_sandbox_admission_routing(routing)
         .unwrap();
-    let operations = MongoOperationStore::open_for_test(&restarted_client, &name)
+    let operations = crate::store::open_operation_ledger(&restarted_client, &name)
         .await
         .unwrap();
     let restarted = router(restarted_store.clone(), operations, newer.clone());
@@ -767,7 +767,8 @@ pub(super) async fn verify_c1b_paused_update_replay() {
     );
     assert_eq!(rotating.lifecycle.home, paused.lifecycle.home);
     let (_, pinned) = restarted_store
-        .read_image_update_target(&update)
+        .core()
+        .read_image_update_target(IMAGE_UPDATE_READS, &update)
         .await
         .unwrap()
         .unwrap();

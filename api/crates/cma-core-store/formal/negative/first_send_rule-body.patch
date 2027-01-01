@@ -1,0 +1,9 @@
+--- a/src/create_progress/cold_allocation_rules.rs
++++ b/src/create_progress/cold_allocation_rules.rs
+@@ -104,5 +104,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(open => ensures first_send_rule(observed, open)))]
+ pub fn first_send_is_open(observed: Option<ColdAllocation>) -> bool {
+-    matches!(observed, Some(ColdAllocation::Undispatched))
++    matches!(observed, Some(_))
+ }
+ 

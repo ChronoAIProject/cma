@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_policy.rs
++++ b/src/agent_artifact_policy.rs
+@@ -157,3 +157,3 @@
+ ) -> Result<(), DocumentError> {
+-    validate_artifact_lookup(actual_id, requested_id, artifact_binding_matches(retained, requested))
++    validate_artifact_lookup(actual_id, requested_id, artifact_binding_matches(retained, retained))
+ }

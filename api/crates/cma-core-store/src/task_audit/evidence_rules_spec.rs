@@ -61,6 +61,11 @@ verus! {
             || (observed == Some(durable) && !terminal && label@ == "unfinished"@)
     }
 
+    pub open spec fn audit_evidence_failure_rule(driver: bool, unavailable: bool, error: AuditReadError) -> bool {
+        &&& error is Driver <==> driver
+        &&& error is Unavailable <==> !driver && unavailable
+    }
+
     pub open spec fn audit_read_failure_rule(error: AuditReadError, result: Result<&str, &str>) -> bool {
         match result {
             Err(label) => error == AuditReadError::Driver && label@ == "database"@,

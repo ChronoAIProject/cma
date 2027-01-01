@@ -1,6 +1,9 @@
 use cma_core_store::conversation_receipt_replay::{
     receipt_agent_query, receipt_includes, receipt_progress, receipt_row, receipt_tail_matches, ReceiptRow, ReceiptState,
 };
+use cma_core_store::conversation_receipt_replay::rules::{
+    receipt_agent_holds, receipt_command_holds, receipt_record_holds,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -59,5 +62,26 @@ verus! {
         assert(query.1@ == "agt_requested"@);
         let actual = receipt_agent_query(agent);
         assert(actual.0@ == "_id"@ && actual.1@ == agent@);
+    }
+
+    fn check_receipt_agent_holds() {
+        let changed = receipt_agent_holds(false, false);
+        let exact = receipt_agent_holds(false, true);
+        let segmented = receipt_agent_holds(true, false);
+        assert(!changed && exact && segmented); // checks receipt_agent_holds_rule with conversation_receipt_replay_client::check_receipt_agent_holds in conversation_receipt_readback::only_a_segmented_log_proves_itself
+    }
+
+    fn check_receipt_command_holds() {
+        let missing = receipt_command_holds(None);
+        let other = receipt_command_holds(Some(false));
+        let same = receipt_command_holds(Some(true));
+        assert(!missing && !other && same); // checks receipt_command_holds_rule with conversation_receipt_replay_client::check_receipt_command_holds in conversation_receipt_readback::a_missing_command_proves_nothing
+    }
+
+    fn check_receipt_record_holds() {
+        let both = receipt_record_holds(true, true);
+        let other_rows = receipt_record_holds(true, false);
+        let other_agent = receipt_record_holds(false, true);
+        assert(both && !other_rows && !other_agent); // checks receipt_record_holds_rule with conversation_receipt_replay_client::check_receipt_record_holds in conversation_receipt_readback::a_segmented_record_names_its_agent_and_its_rows
     }
 }

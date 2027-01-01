@@ -1,0 +1,7 @@
+--- a/src/home_backups/capture_rules.rs
++++ b/src/home_backups/capture_rules.rs
+@@ -268,3 +268,3 @@
+ pub fn home_backup_capture_fixes_retention(state: HomeBackupState) -> bool {
+-    matches!(state, HomeBackupState::Ready)
++    matches!(state, HomeBackupState::Ready | HomeBackupState::Failed)
+ }

@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/model_rules.rs
++++ b/src/checkpoint_objects/model_rules.rs
+@@ -89,3 +89,3 @@
+     };
+-    if expected.len() != digest.len() || size == 0 || size > limit {
++    if expected.len() != digest.len() || size == 0 || size >= limit {
+         return false;

@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/admission_rules.rs
++++ b/src/credential_issuance/admission_rules.rs
+@@ -285,3 +285,3 @@
+             CommitResolution::Unknown(error) | CommitResolution::Failed(error) => {
+-                IssuanceNext::Unavailable(error)
++                IssuanceNext::Again(error)
+             }

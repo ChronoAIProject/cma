@@ -102,26 +102,32 @@ async fn document_origin_annotation_cannot_archive_another_accounts_body() {
             .unwrap();
         blobs.0.lock().await.remove(&audit.revisions[0].object_key);
     }
-    collection
-        .insert_one(doc! {"_id":"unknown", "document_schema_version":3_i64})
-        .await
-        .unwrap();
-    let mut snapshot = database
-        .client()
-        .start_session()
-        .snapshot(true)
-        .await
-        .unwrap();
-    let closure = census::identities(&database, &fixture.2.sandbox_id, &mut snapshot)
-        .await
-        .unwrap();
-    assert!(
-        census::selection(&database, "cma_document_artifacts", &closure, &mut snapshot)
+    // A list with version one in it is not version one.
+    for version in [
+        mongodb::bson::Bson::from(3_i64),
+        mongodb::bson::Bson::Array(vec![1_i64.into()]),
+    ] {
+        collection
+            .insert_one(doc! {"_id":"unknown", "document_schema_version":version})
             .await
-            .is_err()
-    );
-    drop(snapshot);
-    collection.delete_one(doc! {"_id":"unknown"}).await.unwrap();
+            .unwrap();
+        let mut snapshot = database
+            .client()
+            .start_session()
+            .snapshot(true)
+            .await
+            .unwrap();
+        let closure = census::identities(&database, &fixture.2.sandbox_id, &mut snapshot)
+            .await
+            .unwrap();
+        assert!(
+            census::selection(&database, "cma_document_artifacts", &closure, &mut snapshot)
+                .await
+                .is_err()
+        );
+        drop(snapshot);
+        collection.delete_one(doc! {"_id":"unknown"}).await.unwrap();
+    }
     let mut ids = [source.id, deleted.id];
     ids.sort();
     let mut expected_bytes = Vec::new();

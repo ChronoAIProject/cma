@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/admission_rules.rs
++++ b/src/credential_issuance/admission_rules.rs
+@@ -185,3 +185,3 @@
+     match state {
+-        IssuanceState::Unknown => MintState::Unknown,
++        IssuanceState::Unknown => MintState::Accepted,
+         IssuanceState::Accepted => MintState::Accepted,

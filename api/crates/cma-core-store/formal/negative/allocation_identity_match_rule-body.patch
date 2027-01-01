@@ -1,6 +1,6 @@
 --- a/src/create_rollback/create_allocation_dispatch/rules.rs
 +++ b/src/create_rollback/create_allocation_dispatch/rules.rs
-@@ -242,3 +242,2 @@
+@@ -250,3 +250,2 @@
          && expected.originating_fence == actual.originating_fence
 -        && expected.runtime_generation == actual.runtime_generation
  }

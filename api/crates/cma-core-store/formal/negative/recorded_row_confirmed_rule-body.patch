@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/readback_rules.rs
++++ b/src/lifecycle_transaction/readback_rules.rs
+@@ -28,5 +28,5 @@
+     match found {
+         Some(found) => same(found, recorded),
+-        None => false,
++        None => true,
+     }
+ }

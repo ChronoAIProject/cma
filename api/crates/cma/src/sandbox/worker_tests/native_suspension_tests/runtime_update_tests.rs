@@ -2,6 +2,7 @@ use super::*;
 use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::complete_c1b_retained_revive;
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
 use crate::store::MongoSandboxStore;
+use crate::store::IMAGE_UPDATE_READS;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::Agent;
 
@@ -684,7 +685,8 @@ async fn explicit_update_from_paused_revives_the_original_image_before_admitting
     assert_ne!(update.lease.op_id, revive.lease.op_id);
     assert_eq!(update.lease.op_fence, revive.lease.op_fence + 1);
     let (persisted, target) = store
-        .read_image_update_target(&update)
+        .core()
+        .read_image_update_target(IMAGE_UPDATE_READS, &update)
         .await
         .unwrap()
         .unwrap();
@@ -730,7 +732,8 @@ async fn explicit_update_takeover_preserves_target_and_original_home() {
     let (client, name, store) = database().await;
     let (active, admitted) = store.seed_active_image_update_fixture(TARGET).await;
     let (before, target) = store
-        .read_image_update_target(&admitted)
+        .core()
+        .read_image_update_target(IMAGE_UPDATE_READS, &admitted)
         .await
         .unwrap()
         .unwrap();
@@ -747,12 +750,14 @@ async fn explicit_update_takeover_preserves_target_and_original_home() {
     );
     assert_eq!(successor.runtime_generation, admitted.runtime_generation);
     assert!(store
-        .read_image_update_target(&admitted)
+        .core()
+        .read_image_update_target(IMAGE_UPDATE_READS, &admitted)
         .await
         .unwrap()
         .is_none());
     let (after, pinned) = store
-        .read_image_update_target(&successor)
+        .core()
+        .read_image_update_target(IMAGE_UPDATE_READS, &successor)
         .await
         .unwrap()
         .unwrap();

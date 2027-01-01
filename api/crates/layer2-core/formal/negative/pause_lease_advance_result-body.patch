@@ -1,0 +1,8 @@
+--- a/src/sandbox/store/memory/transactions/pause_authority.rs
++++ b/src/sandbox/store/memory/transactions/pause_authority.rs
+@@ -88,2 +88,5 @@
+     let lease = incumbent.observe();
++    if now_ms == lease.until_ms {
++        return PauseLeaseAdvance::StillLive;
++    }
+     let successor = match expired_pause_claim(lease.owner, member.as_str(), lease.until_ms, now_ms)

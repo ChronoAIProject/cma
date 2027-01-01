@@ -351,7 +351,7 @@ pub struct SegmentStart<'a> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(linked =>
-    requires adjacent_segments(previous, next) ==> predecessor_matches.requires(()),
+    requires segment_link_answers(previous, next, predecessor_matches),
     ensures segment_link_rule(previous, next, predecessor_matches, linked)
 ))]
 pub fn segment_link(
@@ -659,7 +659,7 @@ pub struct ExclusionEvidence<'a> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires exclusion_names_request(expected, observed, evidence.format) ==> roots_match.requires(()),
+    requires exclusion_receipt_answers(expected, observed, evidence, roots_match),
     ensures exclusion_receipt_rule(expected, observed, evidence, roots_match, result)
 ))]
 pub fn matches_exclusion_receipt<E>(
@@ -710,7 +710,7 @@ pub struct ReceiptFields<'a> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
-    requires same_receipt_fields(expected, observed) ==> read_verification.requires(()),
+    requires archive_receipt_answers(expected, observed, read_verification),
     ensures archive_receipt_rule(expected, observed, read_verification, accepted)
 ))]
 pub fn archive_receipt_matches(
@@ -764,7 +764,7 @@ pub fn matches_archive_verification(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires source.is_ok() ==> receipt.requires(()),
+    requires archive_release_answers(source, receipt),
     ensures archive_release_rule(source, receipt, result)
 ))]
 pub fn finish_archive<E>(
@@ -968,7 +968,7 @@ pub fn namespace_in_census(previous: &[&str], name: &str) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(compatible =>
-    requires !formerly_owned && documents == 0 && bytes == 0 ==> empty_digest.requires(()),
+    requires historical_namespace_answers(formerly_owned, documents, bytes, empty_digest),
     ensures historical_namespace_rule(formerly_owned, documents, bytes, no_objects, empty_digest, compatible)
 ))]
 pub fn historical_namespace_compatible(

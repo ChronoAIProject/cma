@@ -1,0 +1,6 @@
+--- a/src/retirement_archive/release_rules.rs
++++ b/src/retirement_archive/release_rules.rs
+@@ -22,3 +22,2 @@
+         && matches!(status, SandboxStatus::Retiring)
+-        && !gated
+ }

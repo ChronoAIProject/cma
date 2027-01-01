@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules_spec.rs
++++ b/src/sandbox_transactions/repository_failure/rules_spec.rs
+@@ -194,5 +194,5 @@
+ 
+ pub open spec fn bootstrap_children_rule(bootstrap: FailedBootstrap<'_>, children: Option<(&str, &str)>) -> bool {
+-    let own = bootstrap.owner@ == bootstrap.operation_owner@ && !(bootstrap.names_sandbox || bootstrap.names_workspace)
++    let own = bootstrap.owner@ == bootstrap.operation_owner@ && !bootstrap.names_sandbox
+         && bootstrap.sandbox_id is Some && bootstrap.agent_id is Some;
+     &&& children is Some <==> own

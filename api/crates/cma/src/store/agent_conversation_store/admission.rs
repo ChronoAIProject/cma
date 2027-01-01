@@ -1,187 +1,122 @@
-use crate::store::transaction_terminal::GuardedTerminal as _;
-use layer2_core::sandbox::agent_io::InterruptBindReject;
-use layer2_core::sandbox::store::{
-    validate_agent_conversation_admission, AgentConversationMutation, SandboxStoreError,
+//! Lend the steps of a conversation write to Core Store, and prove a repeated checkpoint.
+
+use cma_core_store::{
+    agent_log_segments::TransactionLogError, conversation_admission::ConversationAuthority,
+    conversation_publication::TurnPublicationPort,
 };
-use layer2_core::sandbox::{Agent, AgentLogKind, AgentOperationDelivery, AgentOperationKind};
-use mongodb::bson::doc;
-use mongodb::ClientSession;
+use layer2_core::{
+    resource_access::{ResourceAccessSnapshot, ResourceTarget},
+    sandbox::{
+        agent_io::CommandDispatch,
+        binding::BindingConversationAuthority,
+        store::{AgentConversationMutation, SandboxStoreError},
+        Agent, Sandbox,
+    },
+};
+use mongodb::{bson::Document, error::Error, ClientSession};
 
-use super::super::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
-use super::super::sandboxes::{read_sandbox, sandbox_replacement_fields};
-use super::ApplyError;
+use super::super::{
+    agent_log_segments::conversation::{applied, settled},
+    resource_access::{read_execution_snapshot, read_inventory_policy, ReadError},
+    sandbox_events::TransactionEventError,
+    sandbox_mongo::MongoSandboxStore,
+};
 
-pub(super) async fn require_current(
-    mutation: &AgentConversationMutation,
-    session: &mut ClientSession,
-) -> Result<(), SandboxStoreError> {
-    if mutation
-        .settings_fence
-        .as_ref()
-        .is_some_and(|fence| fence.require_current().is_err())
-        || mutation
-            .execution_fence
-            .as_ref()
-            .is_some_and(|fence| fence.require_current().is_err())
-        || mutation
-            .trigger_execution_fence
-            .as_ref()
-            .is_some_and(|fence| fence.require_current().is_err())
-    {
-        InterruptBindReject::Authorization.record();
-        let _ = session.abort_guarded().await;
-        return Err(SandboxStoreError::Conflict);
+pub(super) use cma_core_store::conversation_admission::require_current;
+
+impl ConversationAuthority for MongoSandboxStore {
+    async fn read_access(
+        &self,
+        target: &ResourceTarget,
+        session: &mut ClientSession,
+    ) -> Result<Option<ResourceAccessSnapshot>, Error> {
+        match read_execution_snapshot(self, target, session).await {
+            Ok(snapshot) => Ok(Some(snapshot)),
+            Err(ReadError::Domain(_)) => Ok(None),
+            Err(ReadError::Driver(error)) => Err(error),
+        }
     }
-    // The member fence may have been written long before this commit. Keep
-    // an unstarted prompt retryable instead of publishing an uncertain send.
-    if mutation.command_claim.is_some()
-        && matches!(
-            mutation.agent_logs.first(),
-            Some(AgentLogKind::OperationDeliveryChanged {
-                operation: AgentOperationKind::SendMessage,
-                state: AgentOperationDelivery::DispatchFenced,
-                ..
+
+    async fn fence_binding(
+        &self,
+        proof: Option<&BindingConversationAuthority>,
+        session: &mut ClientSession,
+    ) -> Result<(), TransactionLogError> {
+        let fenced = self.bindings.conversation_authority(proof, session);
+        Ok(fenced.await?)
+    }
+
+    async fn record_saved(
+        &self,
+        sandbox: &Sandbox,
+        previous_revision: u64,
+        session: &mut ClientSession,
+    ) -> Result<(), TransactionLogError> {
+        let saved = crate::store::sandbox_usage::save::record_saved;
+        saved(self, session, sandbox, previous_revision)
+            .await
+            .map_err(|error| match error {
+                TransactionEventError::Domain(error) => TransactionLogError::Domain(error),
+                TransactionEventError::Driver(error) => TransactionLogError::Driver(error),
             })
-        )
-        && layer2_core::agent_ownership::execution_authority()
-            .is_some_and(|owner| !owner.can_start_prompt())
-    {
-        let _ = session.abort_guarded().await;
-        return Err(SandboxStoreError::Unavailable(
-            "prompt dispatch requires a renewed lease".into(),
-        ));
     }
-    Ok(())
+
+    fn read_sandbox(row: &Document) -> Result<Sandbox, SandboxStoreError> {
+        super::super::sandboxes::read_sandbox(row)
+    }
+
+    fn is_personal(policy: &Document, sandbox: &Sandbox) -> Result<bool, SandboxStoreError> {
+        read_inventory_policy(policy)
+            .and_then(|policy| policy.personal_owner_of(sandbox))
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+    }
+
+    fn replacement_fields(sandbox: &Sandbox) -> Result<Document, SandboxStoreError> {
+        super::super::sandboxes::sandbox_replacement_fields(sandbox)
+    }
 }
 
-pub(super) async fn validate_and_fence(
-    store: &MongoSandboxStore,
-    current: &Agent,
-    mutation: &AgentConversationMutation,
-    session: &mut ClientSession,
-) -> Result<(), ApplyError> {
-    use super::super::resource_access::{read_execution_snapshot, ReadError};
+impl TurnPublicationPort for MongoSandboxStore {
+    async fn apply_budget(
+        &self,
+        current: &Agent,
+        mutation: &AgentConversationMutation,
+        session: &mut ClientSession,
+    ) -> Result<(), TransactionLogError> {
+        let staged = crate::store::budget::apply(self, current, mutation, session);
+        staged.await.map_err(applied)
+    }
 
-    let execution_snapshot = match (&mutation.execution_fence, &mutation.admission_guard) {
-        (Some(fence), Some(_)) => {
-            match read_execution_snapshot(store, &fence.target(), session).await {
-                Ok(snapshot) => Some(snapshot),
-                Err(ReadError::Domain(_)) => None,
-                Err(ReadError::Driver(error)) => return Err(ApplyError::Driver(error)),
-            }
-        }
-        _ => None,
-    };
-    let parent = match (&execution_snapshot, &mutation.admission_guard) {
-        (Some(snapshot), Some(guard)) if snapshot.lineage.sandbox.id == guard.sandbox_id => {
-            Some(snapshot.lineage.sandbox.clone())
-        }
-        // Preserve the direct parent's missing or corrupt result on a rejected lineage.
-        (_, Some(guard)) => store
-            .sandboxes
-            .find_one(doc! { "_id": guard.sandbox_id.as_str() })
-            .session(&mut *session)
-            .await
-            .map_err(ApplyError::Driver)?
-            .as_ref()
-            .map(read_sandbox)
-            .transpose()
-            .map_err(ApplyError::Domain)?,
-        (_, None) => None,
-    };
-    validate_agent_conversation_admission(current, parent.as_ref(), mutation)
-        .inspect_err(|_| InterruptBindReject::ParentFence.record())
-        .map_err(ApplyError::Domain)?;
-    let Some(mut parent) = parent else {
-        return Ok(());
-    };
-    if let Some(fence) = &mutation.settings_fence {
-        let snapshot = read_execution_snapshot(store, fence.target(), session)
-            .await
-            .map_err(|error| match error {
-                ReadError::Driver(error) => ApplyError::Driver(error),
-                ReadError::Domain(_) => ApplyError::Domain(SandboxStoreError::Conflict),
-            })?;
-        fence
-            .validate_snapshot(&snapshot)
-            .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
-    } else if let Some(fence) = &mutation.execution_fence {
-        store
-            .bindings
-            .conversation_authority(fence.binding_authority(), session)
-            .await
-            .map_err(ApplyError::from)
-            .inspect_err(|error| {
-                if matches!(error, ApplyError::Domain(_)) {
-                    InterruptBindReject::Authorization.record();
-                }
-            })?;
-        let snapshot = execution_snapshot.ok_or_else(|| {
-            InterruptBindReject::Authorization.record();
-            ApplyError::Domain(SandboxStoreError::Conflict)
-        })?;
-        fence
-            .validate_snapshot(&snapshot)
-            .inspect_err(|_| InterruptBindReject::Authorization.record())
-            .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
-    } else if mutation.command_claim.is_some() && mutation.trigger_execution_fence.is_none() {
-        let policy = store
-            .resource_policies
-            .find_one(doc! { "_id": parent.id.as_str() })
-            .session(&mut *session)
-            .await
-            .map_err(ApplyError::Driver)?;
-        if let Some(document) = policy {
-            let personal = super::super::resource_access::read_inventory_policy(&document)
-                .and_then(|policy| policy.personal_owner_of(&parent))
-                .map_err(|error| {
-                    ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
-                })?;
-            if !personal {
-                InterruptBindReject::Authorization.record();
-                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-            }
-        }
+    async fn answer_accepted(
+        &self,
+        current: &Agent,
+        session: &mut ClientSession,
+    ) -> Result<bool, TransactionLogError> {
+        let accepted = crate::store::guild_launch::start::answerable(self, current, session);
+        accepted.await.map_err(settled)
     }
-    let expected_revision = parent.revision;
-    let mut fields = None;
-    if parent
-        .cancel_recovery_pause(&mutation.appended_at)
-        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?
-    {
-        fields = Some(sandbox_replacement_fields(&parent).map_err(ApplyError::Domain)?);
-    }
-    // A real parent write serializes phase/owner-kind checks with maintenance,
-    // lifecycle and resource-policy commits (including an absent sidecar).
-    let locked = crate::store::work_lease_update::with_fence(
-        &store.sandboxes,
-        doc! {
-            "_id": parent.id.as_str(),
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "revision": signed(expected_revision, "Agent admission Sandbox revision")
-                .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
-        },
-        fields,
-        "agent_conversation_admission_fence",
-        session,
-    )
-    .await
-    .map_err(ApplyError::Driver)?;
-    if locked.matched_count == 1 {
-        crate::store::sandbox_usage::save::record_saved(store, session, &parent, expected_revision)
+
+    async fn require_first_message(
+        &self,
+        current: &Agent,
+        mutation: &AgentConversationMutation,
+        session: &mut ClientSession,
+    ) -> Result<(), TransactionLogError> {
+        crate::store::trigger_first_messages::require_mutation(self, current, mutation, session)
             .await
-            .map_err(|error| match error {
-                crate::store::sandbox_events::TransactionEventError::Domain(error) => {
-                    ApplyError::Domain(error)
-                }
-                crate::store::sandbox_events::TransactionEventError::Driver(error) => {
-                    ApplyError::Driver(error)
-                }
-            })?;
-        Ok(())
-    } else {
-        InterruptBindReject::ParentFence.record();
-        Err(ApplyError::Domain(SandboxStoreError::Conflict))
+            .map_err(TransactionLogError::Domain)
+    }
+
+    async fn bind_command(
+        &self,
+        current: &Agent,
+        latest_turn: Option<u64>,
+        mutation: &AgentConversationMutation,
+        session: &mut ClientSession,
+    ) -> Result<Option<CommandDispatch>, TransactionLogError> {
+        crate::store::agent_commands::binding::bind(self, current, latest_turn, mutation, session)
+            .await
+            .map_err(settled)
     }
 }
 
@@ -192,14 +127,8 @@ pub(super) async fn require_current_replay(
     owner: Option<&layer2_core::agent_ownership::OwnershipToken>,
     next: &layer2_core::sandbox::store::AgentMessageCheckpoint,
 ) -> Result<(), SandboxStoreError> {
-    use crate::store::agent_log_segments::{
-        conversation as scoped, transaction_scope::TransactionScope,
-    };
-    use crate::store::agent_ownership::{
-        admission::{store_deadline, AdmittedOpenError},
-        FenceError,
-    };
-    use crate::store::agents::read_agent;
+    use crate::store::agent_log_segments::conversation as scoped;
+    use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
     use crate::store::sandbox_mongo::{is_transient, TRANSACTION_ATTEMPTS};
     use crate::store::transaction_terminal::with_member_permit;
 
@@ -234,60 +163,15 @@ pub(super) async fn require_current_replay(
             }
             Err(AdmittedOpenError::Driver(error)) => return Err(unavailable(error)),
         };
-        let outcome = with_member_permit(admission, async {
-            let mut scope = match TransactionScope::start(&mut session).await {
-                Ok(scope) => scope,
-                Err(error) if is_transient(&error) => {
-                    last_transient = Some(error.to_string());
-                    return Ok(false);
-                }
-                Err(error) => return Err(unavailable(error)),
-            };
-            let result = async {
-                match scoped::fence_checkpoint_writer(store, id, owner, &mut scope).await {
-                    Ok(()) => {}
-                    Err(FenceError::Driver(error)) if is_transient(&error) => {
-                        last_transient = Some(error.to_string());
-                        return Ok(false);
-                    }
-                    Err(error) => return Err(error.into_store()),
-                }
-                if let Some(authority) = authority {
-                    let row = match scope
-                        .find_one(&store.agents, doc! {"_id": id.as_str()})
-                        .await
-                    {
-                        Ok(Some(row)) => row,
-                        Ok(None) => return Err(SandboxStoreError::NotFound),
-                        Err(error) if is_transient(&error) => {
-                            last_transient = Some(error.to_string());
-                            return Ok(false);
-                        }
-                        Err(error) => return Err(unavailable(error)),
-                    };
-                    let actual = read_agent(&row)?;
-                    let saved =
-                        super::checkpoint::read(&row)?.ok_or(SandboxStoreError::Conflict)?;
-                    super::publication::require_checkpoint_replay(
-                        authority, &actual, &row, &saved, next,
-                    )?;
-                    super::publication::replay_at_anchor(
-                        Some(&saved),
-                        next,
-                        authority.repair_anchor,
-                    )?
-                    .ok_or(SandboxStoreError::Conflict)?;
-                }
-                Ok(true)
+        let proof =
+            scoped::require_checkpoint_writer(store, (id, owner), authority, next, &mut session);
+        match with_member_permit(admission, proof).await {
+            Ok(()) => return Ok(()),
+            Err(TransactionLogError::Domain(error)) => return Err(error),
+            Err(TransactionLogError::Driver(error)) if is_transient(&error) => {
+                last_transient = Some(error.to_string());
             }
-            .await;
-            // This transaction only checks authority. Its fence writes need no publication.
-            let _ = scope.release().abort_guarded().await;
-            result
-        })
-        .await?;
-        if outcome {
-            return Ok(());
+            Err(TransactionLogError::Driver(error)) => return Err(unavailable(error)),
         }
     }
     Err(super::contention::exhausted(last_transient))

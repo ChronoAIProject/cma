@@ -327,7 +327,7 @@ pub(super) async fn purge_in_transaction(
     {
         return Err(PurgeError::Conflict);
     }
-    if super::agent_log_segments::retention::required(store, id.as_str(), session)
+    if super::agent_log_segments::retention::required(store.logs(), id.as_str(), session)
         .await
         .map_err(PurgeError::Driver)?
     {

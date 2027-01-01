@@ -1,0 +1,7 @@
+--- a/src/conversation_mutation_validation/rules.rs
++++ b/src/conversation_mutation_validation/rules.rs
+@@ -208,3 +208,3 @@
+         Some((MutationCheck::Generation, true)) => MutationStep::Check(MutationCheck::Retained),
+-        Some((MutationCheck::Retained, true)) => MutationStep::Check(MutationCheck::Shape),
++        Some((MutationCheck::Retained, true)) => MutationStep::Accept,
+         Some((MutationCheck::Shape, true)) => MutationStep::Accept,

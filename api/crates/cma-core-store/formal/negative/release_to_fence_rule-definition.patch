@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/sandbox_save_rules_spec.rs
++++ b/src/sandbox_transactions/sandbox_save_rules_spec.rs
+@@ -47,5 +47,5 @@
+         Some(fenced) => command is None && same.ensures((current, next), false)
+             && release == Some(fenced.0) && lane == Some(fenced.1),
+-        None => command is Some || same.ensures((current, next), true) || release is None || lane is None,
++        None => true,
+     }
+ }

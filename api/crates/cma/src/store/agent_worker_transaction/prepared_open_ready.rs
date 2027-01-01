@@ -8,9 +8,7 @@ use layer2_core::sandbox::store::{
     AgentStartupClaim, AgentStartupPublication as StartupOutcome, AgentStartupReady,
 };
 
-use cma_am_mongo_primitives::guarded::{
-    transition_with_fence_where, GuardedWriteError, TransitionOutcome,
-};
+use cma_core_store::guarded::{transition_with_fence_where, GuardedWriteError, TransitionOutcome};
 use layer2_core::sandbox::store::PreparedAgentOpenContext;
 use layer2_core::sandbox::{Sandbox, SandboxStatus, Workspace, WorkspaceStatus, WorktreeStatus};
 

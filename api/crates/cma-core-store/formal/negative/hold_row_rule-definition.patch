@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/cleanup/rules_spec.rs
++++ b/src/checkpoint_objects/cleanup/rules_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn hold_row_rule(before: usize, pending: bool, named: bool, row: HoldRow) -> bool {
+-    &&& row is TooMany <==> before >= 1_000
++    &&& row is TooMany ==> before >= 1_000
+     &&& row is Held <==> before < 1_000 && pending && named

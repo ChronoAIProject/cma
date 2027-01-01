@@ -1,0 +1,7 @@
+--- a/src/suggestions/rules_spec.rs
++++ b/src/suggestions/rules_spec.rs
+@@ -99,3 +99,3 @@
+             SuggestionEnd::Sent(_, CommitResolution::Retry(_)) => next is Again,
+-            SuggestionEnd::Sent(_, CommitResolution::Unknown(error)) => next == SuggestionNext::<T, D, E>::Unavailable(error),
++            SuggestionEnd::Sent(_, CommitResolution::Unknown(_)) => true,
+             SuggestionEnd::Sent(_, CommitResolution::Failed(error)) => next == SuggestionNext::<T, D, E>::Unavailable(error),

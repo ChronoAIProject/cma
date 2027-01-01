@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/rejected_mint_rules_spec.rs
++++ b/src/credential_issuance/rejected_mint_rules_spec.rs
+@@ -11,3 +11,3 @@
+ ) -> bool {
+-    free == (!present || (stored is Some && stored->0@ == key@))
++    free == (!present || stored is None || stored->0@ == key@)
+ }

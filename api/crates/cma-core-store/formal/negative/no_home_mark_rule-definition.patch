@@ -1,0 +1,9 @@
+--- a/src/create_rollback/create_terminal_rules_spec.rs
++++ b/src/create_rollback/create_terminal_rules_spec.rs
+@@ -37,5 +37,5 @@
+ 
+ pub open spec fn no_home_mark_rule<H>(home: Option<&H>, mark: Option<bool>) -> bool {
+-    mark == if home is None { Some(true) } else { None }
++    mark == if home is None { Some(false) } else { None }
+ }
+ 

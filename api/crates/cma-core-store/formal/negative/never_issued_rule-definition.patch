@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/admission_rules_spec.rs
++++ b/src/credential_issuance/admission_rules_spec.rs
+@@ -40,3 +40,3 @@
+ pub open spec fn never_issued_rule(present: bool, count: Option<i64>, never: bool) -> bool {
+-    never == (!present || count == Some(0i64))
++    never == (!present || count is None || count == Some(0i64))
+ }

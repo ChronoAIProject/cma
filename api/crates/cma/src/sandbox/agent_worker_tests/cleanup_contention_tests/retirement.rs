@@ -4,9 +4,9 @@ use crate::sandbox::native_retire::{
     RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication, RetirementReceipt,
 };
 use crate::store::outbox_debts::{AttemptResult, ClaimOutcome, WriteDisposition};
-use crate::store::{MongoOperationStore, MongoSandboxStore};
+use crate::store::MongoSandboxStore;
 use axum::{body::Body, http::Request, http::StatusCode, Router};
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_core_store::guarded::TransitionOutcome;
 use layer2_core::agent_ownership::{Authority, ScopedCandidate, WorkScope, PROTOCOL_VERSION};
 use layer2_core::sandbox::SandboxEventKind;
 use layer2_core::{sandbox_shard_id, Authorization, Capability, OutboxStatus};
@@ -80,7 +80,7 @@ impl Fixture {
         if segmented {
             store.install_segmented_control_fixture(&agent).await;
         }
-        let operations = MongoOperationStore::open_for_test(admin.client(), admin.name())
+        let operations = crate::store::open_operation_ledger(admin.client(), admin.name())
             .await
             .unwrap();
         let routes = crate::projections::AgentProjectionServices::new(

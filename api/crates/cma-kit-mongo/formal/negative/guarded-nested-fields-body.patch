@@ -1,0 +1,7 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -122,3 +122,3 @@
+         schema.nested_generations[0],
+-        schema.nested_generations[1],
++        schema.nested_generations[0],
+     ]

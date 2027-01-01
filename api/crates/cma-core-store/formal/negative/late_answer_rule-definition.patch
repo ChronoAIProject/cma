@@ -1,0 +1,9 @@
+--- a/src/create_progress/rules_spec.rs
++++ b/src/create_progress/rules_spec.rs
+@@ -134,5 +134,5 @@
+ 
+ pub open spec fn late_answer_rule(written: Option<TransitionOutcome>, kept: bool) -> bool {
+-    kept <==> written != Some(TransitionOutcome::Applied)
++    kept ==> written != Some(TransitionOutcome::Applied)
+ }
+ 

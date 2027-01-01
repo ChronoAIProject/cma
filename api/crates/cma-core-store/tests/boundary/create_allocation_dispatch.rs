@@ -4,19 +4,22 @@ use cma_core_store::{
         journaled_cold_allocation_dispatch,
         rules::{
             claim_cleanup_update, cleanup_claim_uid_matches, cold_allocation_name_matches,
-            fenced_post_custody_matches, fenced_post_phase_is_open, fenced_post_runtime,
-            provider_journal_record_matches, provider_journal_slot, provider_live_authority,
-            provider_post_identity_matches, provider_post_read, provider_post_replay,
-            provider_receipt_authority, provider_receipt_matches, provider_receipt_update,
-            provider_receipt_write, provider_send_update, send_acknowledgement, send_phase_is_open,
-            AllocationIdentity, ColdDispatch, FencedPostCustody, JournalSlot, ProviderPostIdentity,
-            ProviderPostReplay, ProviderReceiptObservation, ProviderReceiptWrite,
-            ProviderSendObservation, ReceiptEquality, SendAcknowledgement,
+            cold_allocation_target, fenced_post_custody_matches, fenced_post_phase_is_open,
+            fenced_post_runtime, provider_journal_record_matches, provider_journal_slot,
+            provider_live_authority, provider_post_identity_matches, provider_post_read,
+            provider_post_replay, provider_receipt_authority, provider_receipt_matches,
+            provider_receipt_update, provider_receipt_write, provider_send_update,
+            send_acknowledgement, send_phase_is_open, AllocationIdentity, ColdDispatch,
+            FencedPostCustody, JournalSlot, ProviderPostIdentity, ProviderPostReplay,
+            ProviderReceiptObservation, ProviderReceiptWrite, ProviderSendObservation,
+            ReceiptEquality, SendAcknowledgement,
         },
     },
     CoreStore,
 };
-use cma_operation_runner::fenced_timeout::{OperationContext, OperationResource, QuiescenceTarget};
+use cma_operation_runner::fenced_timeout::{
+    OperationContext, OperationResource, ProviderObjectVersion, QuiescenceTarget,
+};
 use layer2_core::{
     sandbox::{lifecycle::OpExecPhase, store::SandboxStoreError},
     SandboxId,
@@ -82,6 +85,58 @@ fn create_dispatch_markers_retain_origin_and_bson_width() {
             )
         ),
     ));
+}
+
+#[test]
+fn only_an_unclaimed_allocation_of_the_sandbox_is_cold() {
+    let own = context();
+    let named = |ctx: &OperationContext| {
+        cold_allocation_target(&ctx.resource, &ctx.quiescence_target).map(str::to_owned)
+    };
+    assert_eq!(named(&own).as_deref(), Some("sbx-sbx-journal"));
+
+    let version = || ProviderObjectVersion {
+        uid: "uid".into(),
+        resource_version: "7".into(),
+    };
+    let allocation = |claim, controller| QuiescenceTarget::Allocation {
+        allocation_id: "sbx-sbx-journal".into(),
+        claim,
+        controller,
+    };
+    let targets = [
+        allocation(Some(version()), None),
+        allocation(None, Some(version())),
+        QuiescenceTarget::RetainedRuntime {
+            runtime_id: "sbx-sbx-journal".into(),
+            boot_id: "boot".into(),
+            home_identity: "home".into(),
+        },
+    ];
+    let resources = [
+        OperationResource::Workspace("sbx-journal".into()),
+        OperationResource::Agent("sbx-journal".into()),
+    ];
+    let foreign = targets
+        .into_iter()
+        .map(|quiescence_target| OperationContext {
+            quiescence_target,
+            ..context()
+        })
+        .chain(resources.into_iter().map(|resource| OperationContext {
+            resource,
+            ..context()
+        }));
+    for ctx in foreign {
+        assert_eq!(named(&ctx), None);
+        // The real encoder refuses the same operation.
+        assert!(matches!(
+            cold_allocation_dispatch(&ctx),
+            Err(SandboxStoreError::InvalidTransaction(
+                "invalid cold allocation dispatch"
+            ))
+        ));
+    }
 }
 
 #[test]

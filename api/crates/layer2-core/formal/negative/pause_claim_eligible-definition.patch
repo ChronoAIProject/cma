@@ -1,0 +1,8 @@
+--- a/src/sandbox/store/memory/transactions/pause_authority_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_authority_spec.rs
+@@ -84,2 +84,5 @@
+             && lease_facts(lease).1 == MajorOpKind::PauseSandbox => result == Some(lease),
++        Some(lease) if status == SandboxStatus::Paused
++            && lease_facts(lease).1 == MajorOpKind::PauseSandbox =>
++                result is None || result == Some(lease),
+         _ => result is None,

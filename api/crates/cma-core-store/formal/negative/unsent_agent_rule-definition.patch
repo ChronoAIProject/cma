@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/repository_failure/rules_spec.rs
++++ b/src/sandbox_transactions/repository_failure/rules_spec.rs
+@@ -282,3 +282,3 @@
+ ) -> bool {
+-    unsent == (starting_agent_rule(agent, true) && unsent_message_rule(first, task, setup, is_public, true))
++    unsent == (starting_agent_rule(agent, true) || unsent_message_rule(first, task, setup, is_public, true))
+ }

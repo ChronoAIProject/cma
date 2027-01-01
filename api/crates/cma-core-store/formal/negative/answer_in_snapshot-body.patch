@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/answer_rules.rs
++++ b/src/agent_log_segments/answer_rules.rs
+@@ -9,3 +9,3 @@
+ pub fn in_snapshot(sequence: u64, through: u64) -> bool {
+-    sequence > 0 && sequence <= through
++    sequence > 0 && sequence < through
+ }

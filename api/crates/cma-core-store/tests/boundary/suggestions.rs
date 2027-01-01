@@ -186,50 +186,6 @@ fn parent_fence_preserves_the_ordered_guard_and_update() {
 }
 
 #[tokio::test]
-async fn parent_fence_writes_once_on_the_original_session() {
-    use cma_core_store::CoreStore;
-    use mongodb::Client;
-
-    let client = Client::with_options(mongodb::options::ClientOptions::default()).unwrap();
-    let core = CoreStore::new(client.database("suggestion_fixture"));
-    let mut session = client.start_session().await.unwrap();
-    let original_session = std::ptr::addr_of!(session);
-    let mut writes = 0;
-    let refused = core
-        .fence_suggestion_parent(parent_fence_input(9, None), &mut session, |_, _, _| {
-            writes += 1;
-            Box::pin(async { Ok::<_, ParentFenceRefusal>(true) })
-        })
-        .await;
-    assert_eq!(refused, Err(ParentFenceRefusal::MissingGeneration));
-    assert_eq!(writes, 0);
-    for applied in [false, true] {
-        let result = core
-            .fence_suggestion_parent(
-                parent_fence_input(9, Some(5)),
-                &mut session,
-                |collection, session, fence| {
-                    writes += 1;
-                    assert_eq!(
-                        collection.namespace().to_string(),
-                        "suggestion_fixture.sandboxes"
-                    );
-                    assert_eq!(std::ptr::from_ref(session), original_session);
-                    assert_eq!(fence.generation, 5);
-                    assert_eq!(
-                        fence.update,
-                        doc! {"$inc":{"suggestion_completion_fence":1_i64}}
-                    );
-                    Box::pin(async move { Ok::<_, ParentFenceRefusal>(applied) })
-                },
-            )
-            .await;
-        assert_eq!(result, Ok(applied));
-    }
-    assert_eq!(writes, 2);
-}
-
-#[tokio::test]
 async fn a_stored_suggestion_answers_only_its_own_turn() {
     use super::mongo_peer::{batch, Peer};
     use cma_core_store::{suggestions::document, CoreStore};

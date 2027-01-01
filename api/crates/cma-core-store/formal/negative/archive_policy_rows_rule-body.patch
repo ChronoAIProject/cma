@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/catalog_rules.rs
++++ b/src/retirement_archive/catalog_rules.rs
+@@ -85,3 +85,3 @@
+         Policy::Documents => PolicyRows::Owned(OwnedRows::Documents),
+-        Policy::Activity => PolicyRows::Activity,
++        Policy::Activity => PolicyRows::Nothing,
+         Policy::Independent | Policy::Empty => PolicyRows::Nothing,

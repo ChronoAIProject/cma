@@ -239,7 +239,7 @@ async fn unknown_ownership_schema_cannot_hide_behind_an_unmatched_selector() {
     let (_temp, store, request, bytes) = fixture().await;
     store.admit(&request, &bytes).await.unwrap();
     let held = store.inspect(&request.sandbox_id).await.unwrap();
-    for version in [Bson::Int64(2), Bson::Null] {
+    for version in [Bson::Int64(2), Bson::Null, Bson::Array(vec![1_i64.into()])] {
         store
             .database
             .collection::<Document>("agent_access_requests")

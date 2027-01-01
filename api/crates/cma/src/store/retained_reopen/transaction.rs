@@ -1,11 +1,11 @@
-use cma_am_mongo_primitives::guarded::{lifecycle_admission_filter, GuardedWriteError};
+use cma_core_store::guarded::{lifecycle_admission_filter, GuardedWriteError};
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::{
     apply_retained_reopen, RetainedReopenAccepted, RetainedReopenPath, RetainedReopenReceipt,
     RetainedReopenRequest, Sandbox, SandboxEvent, SandboxStatus, SandboxStoreError,
 };
-use layer2_core::{sandbox_shard_id, DeterministicKeyTree};
+use layer2_core::sandbox_shard_id;
 use mongodb::{
     bson::{self, doc, Bson, Document, Timestamp},
     options::ReadConcern,
@@ -14,6 +14,7 @@ use mongodb::{
 use sha2::{Digest, Sha256};
 
 use super::{domain, history, unavailable, ApplyError, MongoSandboxStore, FIELD};
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_log_integrity::IntegrityFailurePolicy,
     agent_log_segments::transaction_scope::TransactionScope,
@@ -23,13 +24,20 @@ use crate::store::{
     sandboxes::{read_sandbox, sandbox_replacement_fields},
 };
 
-mod receipt;
-pub(super) use receipt::{
-    admitted_fence, numbered_fence, read_receipt, validate_receipt, ADMITTED_FENCE_FIELD,
+use cma_core_store::sandbox_storage::reopen_receipt::{self, operation_id};
+#[cfg(test)]
+use reopen_receipt::OPERATION_PREFIX;
+pub(super) use reopen_receipt::{
+    admitted_fence, numbered_fence, validate_receipt, ADMITTED_FENCE_FIELD,
 };
 
-const OPERATION_PREFIX: &str = "retained-reopen:";
-pub(super) const EVENT_SEQ_FIELD: &str = "idle_reopen_event_seq";
+pub(super) fn read_receipt(
+    row: &Document,
+) -> Result<Option<RetainedReopenReceipt>, SandboxStoreError> {
+    reopen_receipt::read_receipt(row, read_sandbox)
+}
+
+pub(super) use cma_core_store::sandbox_storage::reopen_history::IDLE_EVENT_SEQ_FIELD as EVENT_SEQ_FIELD;
 
 pub(super) enum Applied {
     Replay(RetainedReopenAccepted),
@@ -137,7 +145,11 @@ pub(super) async fn apply_scoped(
     // Find the admission receipt in the same snapshot even for a repeat.
     fields.insert(EVENT_SEQ_FIELD, number(event_seq)?);
     let event_receipt = if repeat {
-        Some(history::Receipt::Idle(receipt.clone()).document(event_seq)?)
+        Some(
+            history::Receipt::Idle(receipt.clone())
+                .document(event_seq)
+                .map_err(ApplyError::Domain)?,
+        )
     } else {
         fields.insert(
             FIELD,
@@ -221,13 +233,6 @@ fn propose_lease(
     .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))
 }
 
-fn operation_id(sandbox: &Sandbox, revision: u64, key_sha256: &str, fence: u64) -> String {
-    let key = format!("{}:{revision}:{key_sha256}", sandbox.id);
-    let id =
-        DeterministicKeyTree::ingress_scope_key(sandbox.owner.as_str(), "retained-reopen", &key);
-    format!("{OPERATION_PREFIX}{id}:{fence}")
-}
-
 fn admission_fields(
     row: &Document,
     current: &Sandbox,
@@ -242,7 +247,7 @@ fn admission_fields(
         Some(Bson::Int64(value)) if *value == i64::from(shard) => {}
         _ => return Err(conflict()),
     }
-    let epoch = crate::store::receiver_incarnation::read_epoch(row)
+    let epoch = cma_core_store::sandbox_transactions::receiver_incarnation::read_epoch(row)
         .map_err(ApplyError::Domain)?
         .map(|observed| receiver_epoch(row, current, &lease.owner_member, observed))
         .transpose()

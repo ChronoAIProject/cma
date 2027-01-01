@@ -1,0 +1,9 @@
+--- a/src/create_progress/cold_allocation_rules_spec.rs
++++ b/src/create_progress/cold_allocation_rules_spec.rs
+@@ -26,5 +26,5 @@
+         Ok(dispatch) => own == Ok::<_, ColdDispatchRefusal>(Some(dispatch)),
+         Err(ColdDispatchRefusal::Invalid) => own == Ok::<Option<D>, _>(None),
+-        Err(damaged) => own == Err::<Option<D>, _>(damaged),
++        Err(_) => own is Err,
+     }
+ }

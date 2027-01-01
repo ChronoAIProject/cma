@@ -1,0 +1,7 @@
+--- a/src/agent_output_telemetry/rules.rs
++++ b/src/agent_output_telemetry/rules.rs
+@@ -97,3 +97,3 @@
+         None => names.target_changed,
+-        Some(RecordRefusal::Unavailable) if unknown_commit => names.unknown_commit,
++        Some(RecordRefusal::Unavailable) if !unknown_commit => names.unknown_commit,
+         Some(refusal) => refusal_outcome(refusal, names),

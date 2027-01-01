@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/original_rules_spec.rs
++++ b/src/retirement_archive/original_rules_spec.rs
+@@ -19,3 +19,3 @@
+ ) -> bool {
+-    held == if kind is RetireSandbox && phase is Executing && fence > 0 && slot_released == Some(true) {
++    held == if kind is RetireSandbox && phase is Executing && fence > 0 {
+         Some(fence)

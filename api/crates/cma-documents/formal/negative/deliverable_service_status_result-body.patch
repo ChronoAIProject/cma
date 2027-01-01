@@ -1,0 +1,7 @@
+--- a/src/answer_deliverables/status.rs
++++ b/src/answer_deliverables/status.rs
+@@ -31,3 +31,3 @@
+         Err(DeliverableError::File(error)) => deliverable_read_status(Err(file_failure(error))),
+-        Err(DeliverableError::Document(DocumentError::NotFound)) => DeliverableStatus::Denied,
++        Err(DeliverableError::Document(DocumentError::NotFound)) => DeliverableStatus::Unavailable,
+         Err(DeliverableError::Artifact(error)) => {

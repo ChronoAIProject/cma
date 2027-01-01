@@ -138,7 +138,7 @@ async fn check_owner_interruption(historical: bool, prior: PriorOutcome) {
         )
         .await
         .unwrap();
-        let semantic = audit_checkpoint(&f.store, &stopped, &entries, &mut session)
+        let semantic = audit_checkpoint(f.store.logs(), &stopped, &entries, &mut session)
             .await
             .unwrap();
         assert!(semantic.valid);
@@ -209,7 +209,7 @@ async fn historical_owner_stop(
     current: &Agent,
     at: &str,
 ) -> (Agent, layer2_core::sandbox::store::AgentRestartSource) {
-    crate::store::MongoOperationStore::open_for_test(&f.client, &f.database)
+    crate::store::open_operation_ledger(&f.client, &f.database)
         .await
         .unwrap();
     let lane_key = doc! {"_id": current.id.as_str()};

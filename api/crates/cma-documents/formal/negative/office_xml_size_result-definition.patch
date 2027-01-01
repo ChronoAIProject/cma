@@ -1,0 +1,7 @@
+--- a/src/media_rules_spec.rs
++++ b/src/media_rules_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn office_xml_size_result(bytes: u64, result: bool) -> bool {
+-    result == (bytes <= 65_536)
++    result ==> bytes <= 65_536
+ }

@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/rules_spec.rs
++++ b/src/credential_issuance/rules_spec.rs
+@@ -56,3 +56,3 @@
+ pub open spec fn legacy_issuance_marker_rule(matched: u64, marked: bool) -> bool {
+-    marked == (matched == 1)
++    marked ==> 0 < matched
+ }

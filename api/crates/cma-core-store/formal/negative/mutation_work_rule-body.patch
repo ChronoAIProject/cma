@@ -1,0 +1,7 @@
+--- a/src/conversation_mutation_validation/rules.rs
++++ b/src/conversation_mutation_validation/rules.rs
+@@ -178,3 +178,3 @@
+     } else {
+-        WorkChange::Other
++        WorkChange::Same
+     }

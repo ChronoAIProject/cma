@@ -1,4 +1,4 @@
-use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+use cma_core_store::guarded::{check_fence, FenceCheck};
 use layer2_core::ids::{AgentId, SandboxId};
 use layer2_core::sandbox::agent_io::{
     bind_command_dispatch, AdmittedAgentCommand, AgentCommand, AgentResponseStatus,
@@ -8,7 +8,6 @@ use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentConversationMutation, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentStatus, SandboxStatus};
 use mongodb::bson::{doc, Bson, Document};
-use mongodb::options::ReadConcern;
 use mongodb::ClientSession;
 
 use super::super::sandbox_mongo::{record_bson, signed, MongoSandboxStore};
@@ -16,7 +15,7 @@ use super::{records, startup::startup_identity, worker_apply, ApplyError};
 
 mod revive_admission;
 
-pub(in crate::store) const REVIVE_TRIGGER_COMMAND: &str = "op_revive_trigger_command_id";
+pub(in crate::store) use cma_core_store::sandbox_transactions::revive_command_settlement::REVIVE_TRIGGER_COMMAND;
 
 pub(in crate::store) enum ReviveTriggerOutcome<'a> {
     Published(&'a str),
@@ -468,27 +467,6 @@ pub(in crate::store) async fn bind(
         }
     }
     Ok(Some(dispatch))
-}
-
-/// The command identity is part of ambiguous-commit proof. Two identical
-/// controls may otherwise have indistinguishable Agent/log receipts.
-pub(in crate::store) async fn matches_snapshot(
-    store: &MongoSandboxStore,
-    dispatch: &CommandDispatch,
-    session: &mut ClientSession,
-) -> Result<bool, SandboxStoreError> {
-    let command = store
-        .agent_commands
-        .find_one(doc! { "_id": dispatch.claim.command_id.as_str() })
-        .read_concern(ReadConcern::snapshot())
-        .session(session)
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    let Some(command) = command else {
-        return Ok(false);
-    };
-    let command = records::read(&command).map_err(domain_error)?;
-    Ok(command.work.dispatch.as_ref() == Some(dispatch))
 }
 
 pub(in crate::store) fn domain_error(error: CommandLedgerError) -> SandboxStoreError {

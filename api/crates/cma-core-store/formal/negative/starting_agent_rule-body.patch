@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/repository_failure/rules.rs
++++ b/src/sandbox_transactions/repository_failure/rules.rs
+@@ -312,5 +312,4 @@
+         && recorded
+         && matches!(agent.status, AgentStatus::Starting)
+-        && !agent.stop_requested
+         && agent.has_no_effects
+ }

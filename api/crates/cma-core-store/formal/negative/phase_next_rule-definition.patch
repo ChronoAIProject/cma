@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/phase_write_rules_spec.rs
++++ b/src/sandbox_transactions/phase_write_rules_spec.rs
+@@ -10,5 +10,5 @@
+     &&& (next is Commit) == (result is Applied)
+     &&& (next is Publish) == (result is Committed)
+-    &&& (next is ReadBack) == (result is CommitUnknown)
++    &&& (next is ReadBack) ==> (result is CommitUnknown)
+     &&& (next is Answer) == (result is Replayed || result is Refused)
+     &&& (next is Retry) == phase_transient_failure(result)

@@ -1,5 +1,6 @@
 use cma_api_tools::request_rules::{
-    accept_headers, access_request_refusal, admit_authenticated, authentication_refusal, bearer_prefix, capability_offset,
+    accept_headers, access_request_refusal, admit_authenticated, authenticated_charge_answer,
+    authenticated_rate_rule, authentication_refusal, bearer_prefix, capability_offset,
     checked_proposal, classify_frame, document_request_body_limit, is_document_tool_call,
     rate_admission, rate_window_live, setup_rpc, terminal_outcome, tool_discovery_sections,
     tool_request_id, tool_target, uses_tool_authentication, valid_capability_suffix,
@@ -200,6 +201,23 @@ verus! {
             ensures r == true
         { true });
         assert(admitted == Ok(17));
+    }
+
+    proof fn admit_authenticated_has_one_answer<T, E, F: FnOnce() -> bool>(
+        authentication: Result<T, E>, charge: F,
+        one: Result<T, AdmissionRefusal<E>>, other: Result<T, AdmissionRefusal<E>>,
+    )
+        requires
+            authenticated_charge_answer(authentication, charge),
+            authenticated_rate_rule(authentication, charge, one),
+            authenticated_rate_rule(authentication, charge, other),
+        ensures
+            one == other,
+    {
+        if authentication is Ok {
+            assert(charge.ensures((), one is Ok));
+            assert(charge.ensures((), other is Ok));
+        }
     }
 
     pub fn check_authentication_refusal(error: AccessErrorKind) {

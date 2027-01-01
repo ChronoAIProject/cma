@@ -1,0 +1,8 @@
+--- a/src/agent_log_storage/inactivity/audit/rules_spec.rs
++++ b/src/agent_log_storage/inactivity/audit/rules_spec.rs
+@@ -38,4 +38,3 @@
+         match resumed {
+-            Ok(same) => exists|found: Option<[u8; N]>| #[trigger] digest.ensures((), Ok(found))
+-                && same == log_audit_same_tag(tag, found),
++            Ok(same) => exists|found: Option<[u8; N]>| #[trigger] digest.ensures((), Ok(found)),
+             Err(error) => digest.ensures((), Err(error)),

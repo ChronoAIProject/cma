@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/cleanup/rules.rs
++++ b/src/checkpoint_objects/cleanup/rules.rs
+@@ -56,3 +56,3 @@
+     match tally.first_failure {
+-        Some(failure) => Err(failure),
++        Some(_) => Ok(tally.completed),
+         None => Ok(tally.completed),

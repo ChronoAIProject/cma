@@ -1,0 +1,9 @@
+--- a/src/create_rollback/create_terminal_rules_spec.rs
++++ b/src/create_rollback/create_terminal_rules_spec.rs
+@@ -43,5 +43,5 @@
+     own <==> release.resource is Sandbox && release.phase is FencingRollback
+         && (release.kind is ProvisionSandbox || release.kind is ClaimPreparedSandbox)
+-        && release.operation_id@.len() > 0 && 0 < release.origin_fence <= release.fence
++        && release.operation_id@.len() > 0 && release.origin_fence <= release.fence
+ }
+ 

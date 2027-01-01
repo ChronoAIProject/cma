@@ -1,0 +1,10 @@
+--- a/src/lifecycle_execution/cleanup_rules.rs
++++ b/src/lifecycle_execution/cleanup_rules.rs
+@@ -90,5 +90,6 @@
+     match boxed {
+         Some(BoxedRefusal::Conflict) => StartRefusal::Conflict,
+-        Some(BoxedRefusal::Other) | None => StartRefusal::Unavailable,
++        Some(BoxedRefusal::Other) => StartRefusal::Conflict,
++        None => StartRefusal::Unavailable,
+     }
+ }

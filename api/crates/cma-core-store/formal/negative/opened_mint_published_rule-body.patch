@@ -1,0 +1,6 @@
+--- a/src/credential_issuance/issued_rules.rs
++++ b/src/credential_issuance/issued_rules.rs
+@@ -178,3 +178,2 @@
+         && credential.same_source
+-        && credential.same_authority
+         && credential.fits_connection

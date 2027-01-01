@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/rejected_mint_rules.rs
++++ b/src/credential_issuance/rejected_mint_rules.rs
+@@ -43,3 +43,3 @@
+         Some(stored) => stored == key,
+-        None => false,
++        None => true,
+     };

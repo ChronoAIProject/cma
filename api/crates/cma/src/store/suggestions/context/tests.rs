@@ -1,5 +1,8 @@
 use super::*;
-use crate::store::agent_log_segments::{self as segments, mongo_tests::fixtures};
+use crate::store::{
+    agent_log_segments::{self as segments, mongo_tests::fixtures},
+    start_transaction,
+};
 
 async fn source() -> (
     mongodb::Database,

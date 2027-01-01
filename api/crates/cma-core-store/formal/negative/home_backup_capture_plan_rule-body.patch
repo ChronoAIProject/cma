@@ -1,0 +1,7 @@
+--- a/src/home_backups/capture_rules.rs
++++ b/src/home_backups/capture_rules.rs
+@@ -124,3 +124,3 @@
+         && matches!(backup.state, HomeBackupState::Requested)
+-        && backup.revision == 1
++        && backup.revision <= 1
+         && backup.lease.is_none()

@@ -5,6 +5,7 @@
 pub mod agent_create_end;
 pub mod claim;
 pub mod discovery;
+pub mod fenced_timeout;
 pub mod memory_effect;
 pub mod memory_write;
 pub mod owner_observation;
@@ -15,7 +16,6 @@ pub mod receiver_renewal;
 pub mod transaction;
 pub mod writer;
 
-pub mod fenced_timeout;
 pub mod ownership;
 pub mod receiver_maintenance;
 pub mod removal;

@@ -1,0 +1,7 @@
+--- a/src/agent_titles/claims/rules.rs
++++ b/src/agent_titles/claims/rules.rs
+@@ -23,3 +23,3 @@
+ pub fn title_claim_server_time(custody: bool, effect: Effect<'_>) -> bool {
+-    custody || !matches!(effect, Effect::Legacy)
++    custody && !matches!(effect, Effect::Legacy)
+ }

@@ -1,0 +1,7 @@
+--- a/src/owner_hierarchy/rules_spec.rs
++++ b/src/owner_hierarchy/rules_spec.rs
+@@ -23,3 +23,3 @@
+ ) -> bool {
+-    matches <==> (downloaded.object_reference@, downloaded.sha256@) == (completed.object_reference@, completed.sha256@)
++    matches ==> (downloaded.object_reference@, downloaded.sha256@) == (completed.object_reference@, completed.sha256@)
+ }

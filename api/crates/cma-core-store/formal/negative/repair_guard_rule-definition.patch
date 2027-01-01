@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/sandbox_save_rules_spec.rs
++++ b/src/sandbox_transactions/sandbox_save_rules_spec.rs
+@@ -99,5 +99,5 @@
+     match guard {
+         RepairGuard::NotIssued => !issued,
+-        RepairGuard::Refused => issued && admitted_at(lease, lease_ms) is None,
++        RepairGuard::Refused => issued,
+         RepairGuard::Placed { lease: placed, admitted_at_ms } => issued && lease is Some && placed == (lease->0).0 && admitted_at(lease, lease_ms) == Some(admitted_at_ms as int),
+     }

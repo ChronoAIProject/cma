@@ -1,7 +1,6 @@
 //! Deliver pending credentials under independent custody of the active runtime.
 
 use super::{
-    fenced_timeout::OperationContext,
     support::{credential_rotation_at, credential_valid_for_delivery, material_matches},
     SandboxWorker,
 };
@@ -46,12 +45,11 @@ pub(crate) struct CredentialMaintenanceGrant {
     pub(crate) lease_until_ms: i64,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum CredentialIssuanceFence<'a> {
-    Create(&'a OperationContext),
-    Revive(&'a OperationContext),
-    Active(&'a CredentialMaintenanceGrant),
-}
+pub(crate) type CredentialIssuanceFence<'a> =
+    cma_core_store::credential_issuance::admission::IssuanceAuthority<
+        'a,
+        CredentialMaintenanceGrant,
+    >;
 
 pub(super) struct ManagedMaintenance {
     credentials: Arc<ManagedSandboxCredentials>,

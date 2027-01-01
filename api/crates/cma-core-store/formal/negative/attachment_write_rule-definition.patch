@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_agents/rules_spec.rs
++++ b/src/sandbox_transactions/retained_agents/rules_spec.rs
+@@ -50,5 +50,5 @@
+ pub open spec fn attachment_write_rule(matched: u64, outcome: Option<TransitionOutcome>) -> bool {
+     &&& matched == 1 ==> outcome == Some(TransitionOutcome::Applied)
+-    &&& matched != 1 ==> outcome is None
++    &&& matched == 0 ==> outcome is None
+ }
+ 

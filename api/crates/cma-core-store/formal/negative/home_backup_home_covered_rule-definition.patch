@@ -1,0 +1,7 @@
+--- a/src/home_backups/discovery_rules_spec.rs
++++ b/src/home_backups/discovery_rules_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn home_backup_home_covered_rule(released: Option<bool>, covered: bool) -> bool {
+-    covered == (released == Some(false))
++    covered ==> released is Some
+ }

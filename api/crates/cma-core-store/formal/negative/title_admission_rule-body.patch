@@ -1,0 +1,7 @@
+--- a/src/agent_titles/claims/rules.rs
++++ b/src/agent_titles/claims/rules.rs
+@@ -55,3 +55,3 @@
+         None => true,
+-        Some(Source::Fallback) => !matches!(effect, Effect::Unresolved),
++        Some(Source::Fallback) => true,
+         Some(Source::Generated | Source::User) => false,

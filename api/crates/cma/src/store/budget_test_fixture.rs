@@ -17,6 +17,16 @@ pub(crate) struct OwnerStopBudgetFixture {
 
 impl OwnerStopBudgetFixture {
     pub(crate) async fn reserve(store: &MongoSandboxStore, agent: &Agent, turn: u64) -> Self {
+        Self::reserve_observed(store, agent, turn, 0).await
+    }
+
+    /// The same turn after `observed` units. Close to its limit, every write of the turn stages more.
+    pub(crate) async fn reserve_observed(
+        store: &MongoSandboxStore,
+        agent: &Agent,
+        turn: u64,
+        observed: u64,
+    ) -> Self {
         let turn_key = budget::turn_key(agent, turn);
         let owner_key = format!("owner:{}", agent.owner);
         let policy = BudgetPolicy {
@@ -32,7 +42,8 @@ impl OwnerStopBudgetFixture {
         let now = layer2_core::seconds_from_rfc3339(&layer2_core::now_rfc3339()).unwrap();
         let mut owner = OwnerBudget::default();
         owner.reserve(&policy, now).unwrap();
-        let reservation = TurnReservation::new(policy, now);
+        let mut reservation = TurnReservation::new(policy, now);
+        reservation.observed = observed;
         let held_turn = doc! {
             "_id": &turn_key, "document_schema_version": 1_i64,
             "record": {
@@ -64,6 +75,17 @@ impl OwnerStopBudgetFixture {
         let (turn, owner) = self.read(store).await;
         assert_eq!(turn, self.held_turn);
         assert_eq!(owner, self.held_owner);
+    }
+
+    /// The turn and its owner hold `extra` units more than at the reservation.
+    pub(crate) async fn assert_held_with(&self, store: &MongoSandboxStore, extra: u64) {
+        let (turn, owner) = self.read(store).await;
+        let units = (self.reserved_units + extra) as i64;
+        let reservation = turn.get_document("record").unwrap();
+        let reservation = reservation.get_document("reservation").unwrap();
+        assert_eq!(reservation.get_i64("reserved_units").unwrap(), units);
+        let owner = owner.get_document("record").unwrap();
+        assert_eq!(owner.get_i64("reserved").unwrap(), units);
     }
 
     pub(crate) async fn assert_settled_once(&self, store: &MongoSandboxStore) {

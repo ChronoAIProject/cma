@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_permit_rules_spec.rs
+@@ -166,5 +166,5 @@
+ ) -> bool {
+     match predecessor {
+-        None => matches == Ok::<bool, E>(action is Suspend),
++        None => matches is Ok,
+         Some(source) => if action is Suspend {
+             matches == Ok::<bool, E>(false)

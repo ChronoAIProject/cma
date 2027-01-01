@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules.rs
++++ b/src/sandbox_transactions/repository_failure/rules.rs
+@@ -648,5 +648,5 @@
+     match stored() {
+         Ok(Some(review)) => Ok(same(&review, expected)),
+-        Ok(None) => Ok(false),
++        Ok(None) => Ok(true),
+         Err(error) => Err(error),
+     }

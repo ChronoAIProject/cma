@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/adoption/rules.rs
++++ b/src/agent_log_segments/conversation/adoption/rules.rs
+@@ -90,3 +90,3 @@
+         None => return AdoptionStep::Validate,
+-        Some(false) if facts.selected => return AdoptionStep::Refuse,
++        Some(false) if facts.selected => return AdoptionStep::Keep,
+         Some(false) => return AdoptionStep::Keep,

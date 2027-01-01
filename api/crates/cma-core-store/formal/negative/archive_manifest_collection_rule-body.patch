@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/catalog_rules.rs
++++ b/src/retirement_archive/catalog_rules.rs
+@@ -109,3 +109,3 @@
+ pub fn archive_manifest_covers(creation: bool, outside: bool, deployment: bool) -> bool {
+-    !creation && !outside && !deployment
++    !creation && !outside
+ }

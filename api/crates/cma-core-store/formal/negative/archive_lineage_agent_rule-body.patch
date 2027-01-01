@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/lineage_rules.rs
++++ b/src/retirement_archive/lineage_rules.rs
+@@ -55,3 +55,3 @@
+         LineageAgent::Missing | LineageAgent::Null => {
+-            if required {
++            if !required {
+                 LineageStep::Refuse

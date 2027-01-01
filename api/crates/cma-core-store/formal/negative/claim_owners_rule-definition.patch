@@ -1,0 +1,7 @@
+--- a/src/suggestions/rules_spec.rs
++++ b/src/suggestions/rules_spec.rs
+@@ -83,3 +83,3 @@
+         &&& owners is Everyone <==> selection is None
+-        &&& owners is Nobody <==> selection == Some(0usize)
++        &&& owners is Nobody ==> selection is Some
+     }

@@ -1,0 +1,8 @@
+--- a/src/create_progress/rules.rs
++++ b/src/create_progress/rules.rs
+@@ -151,5 +151,4 @@
+     holds_lease()
+         && matches!(agent.status, AgentStatus::Starting)
+-        && !agent.stop_requested
+         && !agent.has_conversation
+         && !agent.has_runtime_generation

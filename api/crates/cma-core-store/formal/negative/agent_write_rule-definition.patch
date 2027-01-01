@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_agents/rules_spec.rs
++++ b/src/sandbox_transactions/retained_agents/rules_spec.rs
+@@ -45,5 +45,5 @@
+ 
+ pub open spec fn agent_write_rule(outcome: TransitionOutcome, applied: bool) -> bool {
+-    applied <==> outcome is Applied
++    outcome is Applied ==> applied
+ }
+ 

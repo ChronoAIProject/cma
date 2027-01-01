@@ -1,59 +1,22 @@
-//! Workspace removal admission under a Mongo transaction.
+//! Bind guarded directory tombstone storage to the current Workspace transaction.
 
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::guarded::{
     check_fence, transition_with_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxStatus, Workspace};
-use mongodb::bson::{doc, Bson, Document};
+use layer2_core::sandbox::Workspace;
+use mongodb::bson::Document;
 use mongodb::ClientSession;
-use serde::{Deserialize, Serialize};
 
-use super::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
+use super::sandbox_mongo::MongoSandboxStore;
 use super::sandboxes::read_sandbox;
 use super::workspace_admission::commit::RemovalChildren;
 use super::workspace_admission::ApplyError;
+use cma_core_store::workspace_directory_tombstones::{self, PENDING_DIR_TOMBSTONES};
+pub(super) use workspace_directory_tombstones::{DirTombstone, IncarnationPath, TombstoneParent};
 
 mod admission;
 pub(in crate::store) use admission::{apply_removal, prepare_removal, PreparedWorkspaceRemoval};
-
-const PENDING_DIR_TOMBSTONES: &str = "pending_dir_tombstones";
-
-/// The parent and current operation fence observed in the caller's transaction.
-pub(super) struct TombstoneParent<'a> {
-    pub sandbox: &'a Sandbox,
-    pub op_fence: u64,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct IncarnationPath {
-    pub incarnation_id: String,
-    pub path: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct DirTombstone {
-    pub home_identity: String,
-    pub incarnation_id: String,
-    pub path: String,
-}
-
-pub(super) fn removal_tombstones(
-    workspace: &Workspace,
-    children: &RemovalChildren,
-) -> Result<Vec<IncarnationPath>, ApplyError> {
-    Ok(workspace
-        .removal_directory_paths(&children.agents, children.worktrees.values())
-        .map_err(ApplyError::Domain)?
-        .into_iter()
-        .map(|(incarnation_id, path)| IncarnationPath {
-            incarnation_id,
-            path,
-        })
-        .collect())
-}
 
 impl MongoSandboxStore {
     /// Record paths taken from victims whose exact lineage the caller fenced.
@@ -65,29 +28,14 @@ impl MongoSandboxStore {
         incarnation_paths: &[IncarnationPath],
     ) -> Result<(), ApplyError> {
         let (_, home_identity) = self.read_tombstone_parent(tx, parent).await?;
-        let mut paths = incarnation_paths.iter().collect::<Vec<_>>();
-        paths.sort_unstable();
-        paths.dedup();
-        if paths.is_empty() {
+        let Some(mutation) = workspace_directory_tombstones::append_dir_tombstones(
+            &home_identity,
+            incarnation_paths,
+        )?
+        else {
             return Ok(());
-        }
-        let rows = paths
-            .into_iter()
-            .map(|path| {
-                validate_incarnation_path(&path.incarnation_id, &path.path)?;
-                tombstone_bson(&DirTombstone {
-                    home_identity: home_identity.clone(),
-                    incarnation_id: path.incarnation_id.clone(),
-                    path: path.path.clone(),
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        self.update_dir_tombstones(
-            tx,
-            parent,
-            doc! {"$addToSet": {PENDING_DIR_TOMBSTONES: {"$each": rows}}},
-        )
-        .await
+        };
+        self.update_dir_tombstones(tx, parent, mutation).await
     }
 
     /// Read only entries bound to the retained home of this operation.
@@ -97,7 +45,10 @@ impl MongoSandboxStore {
         parent: &TombstoneParent<'_>,
     ) -> Result<Vec<DirTombstone>, ApplyError> {
         let (row, home_identity) = self.read_tombstone_parent(tx, parent).await?;
-        parse_dir_tombstones(row.get(PENDING_DIR_TOMBSTONES), &home_identity)
+        workspace_directory_tombstones::parse_dir_tombstones(
+            row.get(PENDING_DIR_TOMBSTONES),
+            &home_identity,
+        )
     }
 
     /// The caller supplies exact tombstones confirmed by the fenced runtime
@@ -109,25 +60,12 @@ impl MongoSandboxStore {
         confirmed: &[DirTombstone],
     ) -> Result<(), ApplyError> {
         let (_, home_identity) = self.read_tombstone_parent(tx, parent).await?;
-        if confirmed.is_empty() {
+        let Some(mutation) =
+            workspace_directory_tombstones::clear_dir_tombstones(&home_identity, confirmed)?
+        else {
             return Ok(());
-        }
-        if confirmed
-            .iter()
-            .any(|row| row.home_identity != home_identity)
-        {
-            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-        }
-        let rows = confirmed
-            .iter()
-            .map(tombstone_bson)
-            .collect::<Result<Vec<_>, _>>()?;
-        self.update_dir_tombstones(
-            tx,
-            parent,
-            doc! {"$pull": {PENDING_DIR_TOMBSTONES: {"$in": rows}}},
-        )
-        .await
+        };
+        self.update_dir_tombstones(tx, parent, mutation).await
     }
 
     async fn read_tombstone_parent(
@@ -143,36 +81,13 @@ impl MongoSandboxStore {
         {
             return Err(ApplyError::Domain(SandboxStoreError::Conflict));
         }
-        let row = self
-            .sandboxes
-            .find_one(doc! {
-                "_id": id,
-                "owner": expected.sandbox.owner.as_str(),
-                "ledger_maintenance": {"$exists": false},
-            })
-            .session(tx)
-            .await
-            .map_err(ApplyError::Driver)?
-            .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-        let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
-        let original = expected.sandbox;
-        if current.owner != original.owner
-            || current.revision != original.revision
-            || current.status != original.status
-            || current.status == layer2_core::sandbox::SandboxStatus::Retired
-            || current.lifecycle.home != original.lifecycle.home
-        {
-            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-        }
-        let home_identity = current
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.attachment())
-            .ok_or(ApplyError::Domain(SandboxStoreError::SandboxNotReady))?
-            .identity()
-            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-        Ok((row, home_identity))
+        workspace_directory_tombstones::read_tombstone_parent(
+            &self.sandboxes,
+            tx,
+            expected,
+            read_sandbox,
+        )
+        .await
     }
 
     async fn update_dir_tombstones(
@@ -207,52 +122,6 @@ impl MongoSandboxStore {
             }
         }
     }
-}
-
-fn parse_dir_tombstones(
-    rows: Option<&Bson>,
-    home_identity: &str,
-) -> Result<Vec<DirTombstone>, ApplyError> {
-    let Some(rows) = rows else {
-        return Ok(Vec::new());
-    };
-    let rows = rows.as_array().ok_or_else(|| {
-        ApplyError::Domain(SandboxStoreError::Corrupt(
-            "directory tombstones are not an array".into(),
-        ))
-    })?;
-    let mut pending = Vec::new();
-    for row in rows {
-        let tombstone: DirTombstone = mongodb::bson::deserialize_from_bson(row.clone())
-            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-        if tombstone.home_identity == home_identity {
-            validate_incarnation_path(&tombstone.incarnation_id, &tombstone.path)?;
-            pending.push(tombstone);
-        }
-    }
-    Ok(pending)
-}
-
-fn tombstone_bson(row: &DirTombstone) -> Result<Bson, ApplyError> {
-    mongodb::bson::serialize_to_bson(row)
-        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))
-}
-
-fn validate_incarnation_path(incarnation_id: &str, path: &str) -> Result<(), ApplyError> {
-    let valid = !incarnation_id.is_empty()
-        && !incarnation_id.chars().any(char::is_control)
-        && !path.chars().any(char::is_control)
-        && path.strip_prefix("/home/cma/").is_some_and(|relative| {
-            relative
-                .split('/')
-                .all(|name| !matches!(name, "" | "." | ".."))
-        });
-    if !valid {
-        return Err(ApplyError::Domain(SandboxStoreError::InvalidTransaction(
-            "directory tombstone requires an exact home path and incarnation",
-        )));
-    }
-    Ok(())
 }
 
 fn tombstone_guard_error(error: GuardedWriteError) -> ApplyError {

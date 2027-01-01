@@ -1,0 +1,7 @@
+--- a/src/child_writer_claims/rules_spec.rs
++++ b/src/child_writer_claims/rules_spec.rs
+@@ -4,3 +4,3 @@
+ pub open spec fn claim_revision_rule(observed: u64, claimed: u64, next: bool) -> bool {
+-    next <==> claimed as int == observed + 1
++    next ==> claimed as int == observed + 1
+ }

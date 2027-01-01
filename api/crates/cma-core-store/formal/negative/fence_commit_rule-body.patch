@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/cleanup/rules.rs
++++ b/src/checkpoint_objects/cleanup/rules.rs
+@@ -75,3 +75,3 @@
+         CommitResolution::Committed => FenceCommit::Kept,
+-        CommitResolution::Unknown(_) => FenceCommit::Uncertain,
++        CommitResolution::Unknown(_) => FenceCommit::Refused,
+         CommitResolution::Retry(_) | CommitResolution::Failed(_) => FenceCommit::Refused,

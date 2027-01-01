@@ -1,0 +1,7 @@
+--- a/src/agent_titles/attempts/rules.rs
++++ b/src/agent_titles/attempts/rules.rs
+@@ -59,3 +59,3 @@
+             (CommitResolution::Retry(_), _) => TitleAttemptNext::Again,
+-            (CommitResolution::Unknown(_), Some(at)) => TitleAttemptNext::Prove { written, at },
++            (CommitResolution::Unknown(_), Some(_)) => TitleAttemptNext::Again,
+             (CommitResolution::Unknown(_), None) | (CommitResolution::Failed(_), _) => {

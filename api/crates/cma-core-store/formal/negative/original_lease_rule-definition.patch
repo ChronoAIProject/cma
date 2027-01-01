@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operator_recovery_rules_spec.rs
++++ b/src/sandbox_transactions/operator_recovery_rules_spec.rs
+@@ -28,5 +28,5 @@
+     match admitted {
+         Some(lease) => same.ensures((lease, stored), restored),
+-        None => !restored,
++        None => true,
+     }
+ }

@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/admission_rules_spec.rs
++++ b/src/credential_issuance/admission_rules_spec.rs
+@@ -34,3 +34,3 @@
+     &&& step is Replace <==> issuance_follows(previous, current, next)
+-        && (previous.state is Accepted || previous.settled == Some(true))
++        && (previous.state is Accepted || previous.settled is Some)
+     &&& step is ReadSettlement <==> issuance_follows(previous, current, next)

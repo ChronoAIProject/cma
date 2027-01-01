@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules_spec.rs
++++ b/src/sandbox_transactions/repository_failure/rules_spec.rs
+@@ -34,5 +34,5 @@
+ 
+ pub open spec fn repository_class_rule(class: &str, named: bool) -> bool {
+-    named == names_repository(class)
++    named ==> names_repository(class)
+ }
+ 

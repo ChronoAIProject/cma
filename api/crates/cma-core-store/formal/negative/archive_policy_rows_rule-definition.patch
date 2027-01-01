@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/catalog_rules_spec.rs
++++ b/src/retirement_archive/catalog_rules_spec.rs
+@@ -12,3 +12,3 @@
+     match rows {
+-        PolicyRows::Nothing => policy is Independent || policy is Empty,
++        PolicyRows::Nothing => true,
+         PolicyRows::Activity => policy is Activity,

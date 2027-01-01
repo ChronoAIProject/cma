@@ -1,0 +1,9 @@
+--- a/src/create_progress/rules.rs
++++ b/src/create_progress/rules.rs
+@@ -89,5 +89,5 @@
+         retirement_credential_recovery: None,
+         ready_at,
+-        next_fence: current.next_fence,
++        next_fence: 0,
+         attempts: 0,
+         lease: None,

@@ -1,0 +1,9 @@
+--- a/src/create_rollback/create_terminal_rules.rs
++++ b/src/create_rollback/create_terminal_rules.rs
+@@ -40,5 +40,5 @@
+         ),
+         RollbackCause::EffectRefused => (
+-            "sandbox_create_refused",
++            "sandbox_create_timeout",
+             "Sandbox creation did not complete",
+         ),

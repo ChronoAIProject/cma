@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rollback_home_rules_spec.rs
++++ b/src/create_rollback/rollback_home_rules_spec.rs
+@@ -128,5 +128,5 @@
+ pub open spec fn held_document_rule<D>(stored: StoredDocument<D>, held: Option<D>) -> bool {
+     match stored {
+-        StoredDocument::Document(document) => held == Some(document),
++        StoredDocument::Document(document) => held is Some ==> held == Some(document),
+         _ => held is None,
+     }

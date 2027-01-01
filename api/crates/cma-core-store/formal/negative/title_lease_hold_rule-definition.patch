@@ -1,0 +1,7 @@
+--- a/src/agent_titles/claims/rules_spec.rs
++++ b/src/agent_titles/claims/rules_spec.rs
+@@ -29,3 +29,3 @@
+         TitleLeaseHold::Free => expires as int <= now as int,
+-        TitleLeaseHold::SameRequest => (now as int) < expires as int && same_request,
++        TitleLeaseHold::SameRequest => (now as int) <= expires as int,
+         TitleLeaseHold::OtherRequest => (now as int) < expires as int && !same_request,

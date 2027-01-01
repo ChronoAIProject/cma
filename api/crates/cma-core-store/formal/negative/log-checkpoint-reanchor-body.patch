@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/checkpoint/rules.rs
++++ b/src/agent_log_segments/conversation/checkpoint/rules.rs
+@@ -97,3 +97,3 @@
+ ) -> bool {
+-    !mutation && stored_exactly(moved, next, equal)
++    stored_exactly(moved, next, equal)
+ }

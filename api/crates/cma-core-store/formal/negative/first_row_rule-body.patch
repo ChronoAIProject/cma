@@ -1,0 +1,10 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules.rs
+@@ -238,5 +238,6 @@
+         None
+     } else {
+-        Some(rows.swap_remove(0))
++        let last = rows.len() - 1;
++        Some(rows.swap_remove(last))
+     }
+ }

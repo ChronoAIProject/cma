@@ -3,6 +3,7 @@
 //! Every write is a compare-and-swap on the record revision. The admission
 //! fence is a conditional write in the caller's transaction, so it conflicts
 //! with a concurrent promotion instead of reading a stale release.
+use cma_core_store::create_progress::save::ObservedRelease;
 use layer2_core::released_runtime::{ReleasedLane, ReleasedLaneRecord, ReleasedTransition};
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::{bson::doc, ClientSession, Collection, Database};
@@ -450,6 +451,21 @@ impl MongoReleasedRuntimes {
 }
 
 impl super::sandbox_mongo::MongoSandboxStore {
+    /// Name the release of a cold Create together with the lanes that fence it.
+    pub(crate) fn observed_release<'a>(
+        &'a self,
+        release: &'a layer3_adapter::ReleasedRuntime,
+    ) -> ObservedRelease<'a, Self> {
+        ObservedRelease {
+            release,
+            store: self,
+            has_lanes: self.released_lanes.is_some(),
+            fence: |store, release, session| {
+                Box::pin(store.fence_released_admission(release, ReleasedLane::Agent, session))
+            },
+        }
+    }
+
     pub(super) async fn fence_released_admission(
         &self,
         captured: &layer3_adapter::ReleasedRuntime,

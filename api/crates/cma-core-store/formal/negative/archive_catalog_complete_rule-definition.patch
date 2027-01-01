@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/catalog_rules_spec.rs
++++ b/src/retirement_archive/catalog_rules_spec.rs
+@@ -25,3 +25,3 @@
+ ) -> bool {
+-    complete == (distinct == audited + outside && declared && deployment)
++    complete ==> distinct == audited + outside && declared
+ }

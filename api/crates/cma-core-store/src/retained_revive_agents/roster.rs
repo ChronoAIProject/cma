@@ -12,8 +12,9 @@ use mongodb::{
 
 use super::{
     rules::{revive_agent_slot_available, roster_step, roster_workspace_matches, RosterStep},
-    RetainedAgentReadScope, RetainedReviveAgentReadError,
+    RetainedAgentReadScope,
 };
+use crate::sandbox_transactions::ApplyError;
 
 // formal: blocked — Page the ready Workspaces and their profile Agents in the original read order. | BSON, MongoDB and caller decoders | Decided by retained_revive_agents::rules::roster_workspace_matches, cma_sandbox_domain::profile_roster::profile_pins_pending, retained_revive_agents::rules::roster_step and retained_revive_agents::rules::revive_agent_slot_available. | retained_revive_agents::a_pause_roster_refuses_a_foreign_or_unfinished_workspace
 pub async fn verify_pause_profile_roster(
@@ -24,8 +25,8 @@ pub async fn verify_pause_profile_roster(
     owner: &SubjectId,
     read_workspace: impl Fn(&Document) -> Result<Workspace, SandboxStoreError>,
     read_agent: impl Fn(&Document) -> Result<Agent, SandboxStoreError>,
-) -> Result<(), RetainedReviveAgentReadError> {
-    use RetainedReviveAgentReadError::{Domain, Driver};
+) -> Result<(), ApplyError> {
+    use ApplyError::{Domain, Driver};
 
     const PAGE_SIZE: u32 = 32;
     let mut workspaces_filter = doc! {"sandbox_id": sandbox_id.as_str(), "status": "ready"};

@@ -71,4 +71,46 @@ verus! {
             },
         }
     }
+
+    pub open spec fn claimable_rule(strategy: &str, now_ms: u64, due: Claimable<'_>) -> bool {
+        &&& due.strategy@ == strategy@
+        &&& due.waiting@ == "pending"@
+        &&& due.held@ == "running"@
+        &&& suggestion_signed_rule(now_ms, due.ended_by)
+    }
+
+    pub open spec fn claim_owners_rule(selection: Option<usize>, owners: ClaimOwners) -> bool {
+        &&& owners is Everyone <==> selection is None
+        &&& owners is Nobody <==> selection == Some(0usize)
+    }
+
+    pub open spec fn claim_selection_rule<T>(selected: Option<T>, found: T, row: T) -> bool {
+        row == (if selected is Some { selected->0 } else { found })
+    }
+
+    pub open spec fn suggestion_next_rule<T, D, E>(end: SuggestionEnd<T, D, E>, next: SuggestionNext<T, D, E>) -> bool {
+        match end {
+            SuggestionEnd::Kept { unaborted: None } => next == SuggestionNext::<T, D, E>::Answer(None),
+            SuggestionEnd::Kept { unaborted: Some(error) } => next == SuggestionNext::<T, D, E>::Unavailable(error),
+            SuggestionEnd::Refused(refusal) => next == SuggestionNext::<T, D, E>::Refuse(refusal),
+            SuggestionEnd::Driver { transient: true, .. } => next is Again,
+            SuggestionEnd::Driver { transient: false, error } => next == SuggestionNext::<T, D, E>::Unavailable(error),
+            SuggestionEnd::Sent(stored, CommitResolution::Committed) => next == SuggestionNext::<T, D, E>::Answer(Some(stored)),
+            SuggestionEnd::Sent(_, CommitResolution::Retry(_)) => next is Again,
+            SuggestionEnd::Sent(_, CommitResolution::Unknown(error)) => next == SuggestionNext::<T, D, E>::Unavailable(error),
+            SuggestionEnd::Sent(_, CommitResolution::Failed(error)) => next == SuggestionNext::<T, D, E>::Unavailable(error),
+        }
+    }
+
+    pub open spec fn suggestion_still_claimed_rule(running: bool, same: bool, claimed: bool) -> bool {
+        claimed == (running && same)
+    }
+
+    pub open spec fn suggestion_agent_fence_rule(
+        revision: u64, generation: Option<u64>, fence: Result<(i64, u64), ParentFenceRefusal>,
+    ) -> bool {
+        &&& revision > i64::MAX ==> fence == Err::<(i64, u64), _>(ParentFenceRefusal::InvalidRevision)
+        &&& revision <= i64::MAX && generation is None ==> fence == Err::<(i64, u64), _>(ParentFenceRefusal::MissingGeneration)
+        &&& revision <= i64::MAX && generation is Some ==> fence == Ok::<_, ParentFenceRefusal>((revision as i64, generation->0))
+    }
 }

@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/issued_rules_spec.rs
++++ b/src/credential_issuance/issued_rules_spec.rs
+@@ -23,3 +23,3 @@
+     &&& result is Unknown <==> own && mint.state is Unknown
+-    &&& result is Accepted <==> own && mint.state is Accepted
++    &&& result is Accepted ==> own
+     &&& result matches RevivedMint::Unknown { provider_identity: provider, request_digest: request }

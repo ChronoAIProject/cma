@@ -168,11 +168,12 @@ async fn keyed_trait_adopts_legacy_only_after_durable_gate_admission() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn forwarded_read_ports_preserve_predecessor_and_prove_sealed_points() {
     let f = fixture(10_000).await;
+    let admission = f.admitted().await;
     let mut session = transaction(&f).await;
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let plan = f.prepared(&scope);
-    let mutation = update(&plan);
-    succeeded(persist(&f.store, &mut scope, plan, mutation).await);
+    let plan = f.prepared(&mut scope, Some(&admission)).await;
+    let mutation = update(&f);
+    succeeded(persist(f.store.logs(), &mut scope, plan, mutation).await);
     assert!(matches!(
         commit_transaction(scope.release()).await,
         CommitOutcome::Committed

@@ -1,0 +1,7 @@
+--- a/src/checkpoint_replay_authority/rules_spec.rs
++++ b/src/checkpoint_replay_authority/rules_spec.rs
+@@ -6,3 +6,3 @@
+     pub open spec fn lease_to_record_rule<T>(recorded: Option<T>, current: Option<T>, lease: Option<T>) -> bool {
+-        &&& recorded is Some ==> lease == recorded
++        &&& recorded is Some ==> lease is Some
+         &&& recorded is None ==> lease == current

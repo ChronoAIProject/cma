@@ -207,7 +207,10 @@ fn legacy_agent_access_service_selection_keeps_invalid_error() {
         validate_access_services(&["source-control".into(), "service_2".into()]),
         Ok(()),
     );
-    assert_eq!(validate_access_services(&[]), Err(AgentAccessError::Invalid));
+    assert_eq!(
+        validate_access_services(&[]),
+        Err(AgentAccessError::Invalid)
+    );
     assert_eq!(
         validate_access_services(&["source-control".into(), "bad/slash".into()]),
         Err(AgentAccessError::Invalid),

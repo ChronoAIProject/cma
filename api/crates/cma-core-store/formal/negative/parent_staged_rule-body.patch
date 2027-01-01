@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/admission_rules.rs
++++ b/src/credential_issuance/admission_rules.rs
+@@ -229,3 +229,3 @@
+         TransitionOutcome::StaleFence | TransitionOutcome::Superseded => {
+-            if reserves {
++            if !reserves {
+                 Staged::AuthorityLost

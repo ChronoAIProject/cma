@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/admission_rules_spec.rs
++++ b/src/credential_issuance/admission_rules_spec.rs
+@@ -88,3 +88,3 @@
+             CommitResolution::Retry(error) => next == IssuanceNext::<E, X>::Again(error),
+-            CommitResolution::Unknown(error) => next == IssuanceNext::<E, X>::Unavailable(error),
++            CommitResolution::Unknown(_) => true,
+             CommitResolution::Failed(error) => next == IssuanceNext::<E, X>::Unavailable(error),

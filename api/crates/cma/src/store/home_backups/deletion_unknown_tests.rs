@@ -12,7 +12,7 @@ async fn uncertain_erasure_and_receipt_commits_reconcile_the_original_identity_a
     let client = Client::with_options(options).unwrap();
     let db = admin.database(&name);
     crate::store::migrations::home_backup_catalog::prepare_for_test(&db).await;
-    let store = MongoHomeBackupStore::open(&client, &name).await.unwrap();
+    let store = open(&client, &name).await.unwrap();
     let value = expiry::expired();
     store
         .backups
@@ -32,7 +32,7 @@ async fn uncertain_erasure_and_receipt_commits_reconcile_the_original_identity_a
         .await;
     disable(&admin).await;
     assert_eq!(result, Err(HomeBackupError::CommitUnknown));
-    let reopened = MongoHomeBackupStore::open(&admin, &name).await.unwrap();
+    let reopened = open(&admin, &name).await.unwrap();
     let admitted = reconcile(&reopened, &value.id, HomeBackupState::Expiring).await;
     assert_eq!(admitted.epoch, value.epoch);
     assert_eq!(admitted.storage, value.storage);
@@ -63,7 +63,7 @@ async fn uncertain_erasure_and_receipt_commits_reconcile_the_original_identity_a
         .await;
     disable(&admin).await;
     assert_eq!(result, Err(HomeBackupError::CommitUnknown));
-    let restarted = MongoHomeBackupStore::open(&admin, &name).await.unwrap();
+    let restarted = open(&admin, &name).await.unwrap();
     let deleted = reconcile(&restarted, &value.id, HomeBackupState::Deleted).await;
     assert_eq!(deleted.epoch, value.epoch);
     assert_eq!(deleted.storage, value.storage);

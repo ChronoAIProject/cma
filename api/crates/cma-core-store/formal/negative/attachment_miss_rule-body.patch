@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_agents/rules.rs
++++ b/src/sandbox_transactions/retained_agents/rules.rs
+@@ -131,5 +131,5 @@
+ pub fn attachment_miss(fence: FenceCheck) -> TransitionOutcome {
+     match fence {
+-        FenceCheck::StaleFence => TransitionOutcome::StaleFence,
++        FenceCheck::StaleFence => TransitionOutcome::Superseded,
+         FenceCheck::Current | FenceCheck::Superseded => TransitionOutcome::Superseded,
+     }

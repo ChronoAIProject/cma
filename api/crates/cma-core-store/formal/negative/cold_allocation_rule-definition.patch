@@ -1,0 +1,9 @@
+--- a/src/create_progress/cold_allocation_rules_spec.rs
++++ b/src/create_progress/cold_allocation_rules_spec.rs
+@@ -63,5 +63,5 @@
+             Err(()) => same.ensures((marker, plain), false) && same.ensures((marker, journaled), false),
+         },
+-        StoredMarker::Other => allocation is Err,
++        StoredMarker::Other => true,
+     }
+ }

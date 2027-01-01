@@ -1,9 +1,27 @@
-use cma_core_store::agent_title_state::mutation::rules::Source;
-use cma_core_store::agent_titles::{map_store_error, rules::*, snapshot_session};
-use layer2_core::sandbox::{
-    store::SandboxStoreError, AgentTitleStoreError, SandboxLifecycleBlocker, SandboxQuotaUsage,
-    SandboxStatus,
+use std::{future::Future, pin::Pin};
+
+use super::{
+    agent_log_conversation::in_segments,
+    agent_log_legacy_proof::{agent_at, integrity, row, steps, FixtureReads, LentStore},
+    played_server::{page, DATABASE},
+    title_claims::first_turn,
 };
+use cma_core_store::{
+    agent_log_codec::log_document,
+    agent_log_segments::log_store::AgentLogs,
+    agent_log_storage::metadata::hash_raw,
+    agent_title_state::mutation::rules::Source,
+    agent_titles::{map_store_error, rules::*, snapshot_session, TitleReadPort},
+    CoreStore,
+};
+use layer2_core::{
+    ids::WorkspaceId,
+    sandbox::{
+        store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind, AgentTitleStoreError,
+        SandboxLifecycleBlocker, SandboxQuotaUsage, SandboxStatus,
+    },
+};
+use mongodb::bson::{Document, RawDocumentBuf};
 
 const LINEAGE: TitleLineage<'static> = TitleLineage {
     workspace: "wks",
@@ -308,4 +326,144 @@ async fn a_snapshot_session_keeps_the_exact_read_time() {
         let session = snapshot_session(&client, expected).await.unwrap();
         assert_eq!(session.snapshot_time(), expected);
     }
+}
+
+/// The title readers over the lent logs of a played store.
+struct Titles(LentStore, bool);
+
+impl TitleReadPort for Titles {
+    type Application = LentStore;
+    type Reads = FixtureReads;
+
+    fn logs(&self) -> AgentLogs<'_, LentStore, FixtureReads> {
+        self.0.logs()
+    }
+
+    fn bounded_title_reads(&self) -> bool {
+        self.1
+    }
+}
+
+/// The first turn of the Agent and a second one that is still open at its last row.
+fn long_log(agent: &Agent) -> Vec<Document> {
+    let mut log = first_turn(agent);
+    log.extend((6..=agent.conversation.last_seq).map(|seq| {
+        let kind = match seq {
+            6 => AgentLogKind::TurnStarted {
+                turn_sequence: 6,
+                model: None,
+                origin_key: None,
+            },
+            _ => AgentLogKind::AgentMessage {
+                content: "more".into(),
+            },
+        };
+        let entry = AgentLogEntry {
+            agent_id: agent.id.clone(),
+            seq,
+            appended_at: "2026-12-31T00:01:00Z".into(),
+            kind,
+        };
+        log_document(&entry).unwrap()
+    }));
+    log
+}
+
+#[tokio::test]
+async fn a_title_is_read_from_the_proven_prefix_or_from_the_whole_log() {
+    const AGENT: &str = "find agents out";
+    const LOG: &str = "find agent_log out";
+    let agent = agent_at(5);
+    let log = first_turn(&agent);
+    let row = |last, proof| {
+        let mut row = row(last, proof);
+        row.insert("document_schema_version", 1_i64);
+        row
+    };
+    let (store, server) = LentStore::played(true).await;
+    let core = CoreStore::new(store.client.database(DATABASE));
+    let whole = Titles(store.clone(), false);
+    let short = Titles(store, true);
+    let read = async |titles: &Titles, rows: &[&Document], logs: &[&[Document]]| {
+        {
+            let mut server = server.lock().unwrap();
+            server.finds.clear();
+            for row in rows {
+                server.find("agents", page(vec![Document::clone(row)]));
+            }
+            for log in logs {
+                server.find("agent_log", page(log.to_vec()));
+            }
+        }
+        let read = core.agent_title_transcript(titles, &agent.id);
+        // A request handler runs this read, so it must be able to move between threads.
+        let read: Pin<Box<dyn Future<Output = _> + Send + '_>> = Box::pin(read);
+        let read = read.await.map(|title| {
+            title.map(|title| {
+                let question = title.owner_message().to_owned();
+                (title.turn_sequence(), question)
+            })
+        });
+        (read, steps(&server))
+    };
+    let title = Ok(Some((2, "question".to_owned())));
+
+    // Without a proof every reader takes the whole log of the unchanged Agent.
+    let stored = row(5, None);
+    let same = [&stored; 3];
+    let (read_whole, asked) = read(&whole, &same, &[&log]).await;
+    assert_eq!(
+        (read_whole, asked),
+        (title.clone(), vec![AGENT.into(), AGENT.into(), LOG.into()])
+    );
+    // A log that fits in the prefix is read as a whole by every reader.
+    let (fitting, asked) = read(&short, &same, &[&log]).await;
+    assert_eq!(fitting, title);
+    assert_eq!(asked, [AGENT, AGENT, LOG]);
+
+    // A longer log without a proof is left to the complete reader.
+    let long = agent_at(201);
+    let rows = long_log(&long);
+    let (prefix, last) = rows.split_at(200);
+    let (fallback, asked) = read(&short, &[&row(201, None); 3], &[&rows]).await;
+    assert_eq!(fallback, title);
+    assert_eq!(asked, [AGENT, AGENT, AGENT, LOG]);
+
+    // A proven log answers from its first rows, after its last row has been checked and no row was
+    // found behind it.
+    let mut proof = integrity(&long, 201, true);
+    let head = RawDocumentBuf::try_from(&last[0]).unwrap();
+    proof.head_hash = hash_raw(head.as_bytes());
+    let proven = row(201, Some(proof));
+    let (first_rows, asked) = read(&short, &[&proven; 2], &[last, &[], prefix]).await;
+    assert_eq!(first_rows, title);
+    assert_eq!(asked, [AGENT, AGENT, LOG, LOG, LOG]);
+    let (missing_row, _) = read(&short, &[&proven; 2], &[last, &[], &prefix[1..]]).await;
+    assert_eq!(missing_row, Err(AgentTitleStoreError::SequenceConflict));
+    let (row_behind, asked) = read(&short, &[&proven; 2], &[last, last, prefix]).await;
+    assert_eq!(row_behind, Err(AgentTitleStoreError::Corrupt));
+    assert_eq!(asked, [AGENT, AGENT, LOG, LOG]);
+
+    // The log must still belong to the Agent that was read, and to its first place.
+    let (changed, asked) = read(&whole, &[&stored, &row(6, None)], &[&log]).await;
+    assert_eq!(changed, Err(AgentTitleStoreError::SequenceConflict));
+    assert_eq!(asked, [AGENT, AGENT]);
+    let mut elsewhere = agent.clone();
+    elsewhere.workspace_id = WorkspaceId("another-workspace".into());
+    let (foreign, _) = read(&whole, &same, &[&first_turn(&elsewhere)]).await;
+    assert_eq!(foreign, Err(AgentTitleStoreError::Corrupt));
+
+    // An Agent without an answer has no title, and a segmented one is never scanned.
+    let (absent, _) = read(&whole, &[], &[&log]).await;
+    assert_eq!(absent, Err(AgentTitleStoreError::NotFound));
+    let (segmented, asked) = read(&whole, &[&in_segments(stored.clone())], &[&log]).await;
+    assert!(segmented.is_err());
+    assert!(!asked.contains(&LOG.to_owned()), "{asked:?}");
+
+    server.lock().unwrap().finds.clear();
+    let untitled = core.agent_title::<FixtureReads>(&agent.id);
+    assert_eq!(untitled.await.err(), Some(AgentTitleStoreError::NotFound));
+    server.lock().unwrap().find("agents", page(vec![stored]));
+    let untitled = core.agent_title::<FixtureReads>(&agent.id).await;
+    assert!(untitled.unwrap().is_none());
 }

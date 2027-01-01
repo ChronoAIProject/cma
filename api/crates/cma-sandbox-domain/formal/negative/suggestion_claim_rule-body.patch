@@ -1,0 +1,7 @@
+--- a/src/suggestion.rs
++++ b/src/suggestion.rs
+@@ -56,3 +56,3 @@
+                 now_ms <= claim.created_at_ms || now_ms - claim.created_at_ms <= SUGGESTION_AGE_MS;
+-            if claim.current && claim.supported && fresh {
++            if claim.current && fresh {
+                 SuggestionStep::Generate

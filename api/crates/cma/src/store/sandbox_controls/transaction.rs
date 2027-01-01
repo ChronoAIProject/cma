@@ -2,10 +2,10 @@ use super::super::sandbox_mongo::MongoSandboxStore;
 use super::super::{resource_access, sandbox_events, sandboxes};
 use super::atomic_pause_revive::{conflict, corrupt, guarded_error, numeric_matches};
 use super::{preparation, records, ApplyError, Change};
-use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::agent_log_segments::transaction_scope::{SandboxControlScope, TransactionScope};
 use crate::store::sandbox_mongo::signed;
 use crate::store::sandbox_transactions::ApplyError as RetainedApplyError;
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_core_store::guarded::lifecycle_admission_filter;
 use layer2_core::sandbox::control::*;
 use layer2_core::sandbox::lifecycle::{
     admit, ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind,

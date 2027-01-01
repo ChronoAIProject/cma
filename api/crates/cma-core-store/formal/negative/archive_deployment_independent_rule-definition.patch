@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/catalog_rules_spec.rs
++++ b/src/retirement_archive/catalog_rules_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn archive_deployment_independent_rule(policies: Seq<Option<Policy>>, independent: bool) -> bool {
+-    independent == forall |i: int| 0 <= i < policies.len() ==> #[trigger] policies[i] == Some(Policy::Independent)
++    independent ==> forall |i: int| 0 <= i < policies.len() ==> #[trigger] policies[i] == Some(Policy::Independent)
+ }

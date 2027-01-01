@@ -284,7 +284,6 @@ async fn historical_snapshot_cleanup_fences_only_the_abandoned_claim() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn due_tombstone_checks_archive_hold_before_finalizing_object() {
-    use crate::store::checkpoint_objects::tombstones;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::retirement_archive::RetirementArchiveRequirement;
 
@@ -344,7 +343,7 @@ async fn due_tombstone_checks_archive_hold_before_finalizing_object() {
     };
     store.tombstones.insert_one(pending.clone()).await.unwrap();
 
-    assert_eq!(tombstones::cleanup_due(&store, now).await.unwrap(), 0);
+    assert_eq!(store.cleanup().clean_fences(now).await.unwrap(), 0);
     assert_eq!(storage.calls.load(Ordering::SeqCst), 0);
     assert_eq!(
         store
@@ -363,7 +362,7 @@ async fn due_tombstone_checks_archive_hold_before_finalizing_object() {
         )
         .await
         .unwrap();
-    let error = tombstones::cleanup_due(&store, now).await.unwrap_err();
+    let error = store.cleanup().clean_fences(now).await.unwrap_err();
     assert!(matches!(
         error,
         AdapterError::Unavailable(message) if message == "retirement archive authority is unavailable"
@@ -383,7 +382,7 @@ async fn due_tombstone_checks_archive_hold_before_finalizing_object() {
         .delete_one(doc! {"_id": parent.id.as_str()})
         .await
         .unwrap();
-    assert_eq!(tombstones::cleanup_due(&store, now).await.unwrap(), 1);
+    assert_eq!(store.cleanup().clean_fences(now).await.unwrap(), 1);
     assert_eq!(storage.calls.load(Ordering::SeqCst), 1);
     let settled = store
         .tombstones

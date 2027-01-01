@@ -1,3 +1,5 @@
+pub use cma_sandbox_domain::runtime_binding::RuntimeBinding;
+use cma_sandbox_domain::sandbox_operation::operation_owns_work;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{SandboxId, SubjectId};
@@ -8,19 +10,6 @@ use super::{
     SandboxCredentialState, SandboxLifecycleMetadata, SandboxModelError, SandboxOrigin,
     SandboxStatus, SandboxWorkState,
 };
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RuntimeBinding {
-    /// Process identity changes even when the provider reuses its runtime handle.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub boot_id: Option<String>,
-    pub runtime_id: String,
-    pub runtime_version: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provision_generation: Option<u64>,
-    pub bound_at: String,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -89,46 +78,20 @@ impl Sandbox {
 
     /// The lease is retained at settlement. The aggregate status identifies
     /// whether this operation can still own work, including after expiry.
+    // formal: blocked — Return the stored lease only while this status still holds its operation. | Layer 2 Sandbox aggregate without a verified export | Decided by cma_sandbox_domain::sandbox_operation::operation_owns_work. | sandbox::stored_selection_tests::an_operation_is_in_flight_only_while_its_status_holds_it
     pub fn in_flight_operation(&self) -> Option<&ActiveOpLease> {
         let lease = self.operation_lease()?;
-        let owns_work = match self.status {
-            SandboxStatus::Provisioning => matches!(
-                lease.op_kind,
-                MajorOpKind::ClaimPreparedSandbox | MajorOpKind::ProvisionSandbox
-            ),
-            SandboxStatus::Pausing => lease.op_kind == MajorOpKind::PauseSandbox,
-            SandboxStatus::Reviving => lease.op_kind == MajorOpKind::ReviveSandbox,
-            SandboxStatus::Rotating => lease.op_kind == MajorOpKind::UpdateSandboxImage,
-            SandboxStatus::Retiring => lease.op_kind == MajorOpKind::RetireSandbox,
-            SandboxStatus::Active
-            | SandboxStatus::Paused
-            | SandboxStatus::Failed
-            | SandboxStatus::Retired => false,
-        };
-        owns_work.then_some(lease)
+        operation_owns_work(self.status, lease.op_kind).then_some(lease)
     }
 
     /// Check the exact next fence and the original execution deadline.
+    // formal: core — Test the actual prior and staged lease for the requested kind. | cma_sandbox_domain::lease::ActiveOpLease::is_admission_successor
     pub fn validate_operation_successor(
         &self,
         lease: &ActiveOpLease,
         kind: MajorOpKind,
     ) -> Result<(), SandboxModelError> {
-        // Admission uses the store clock and a fresh five-second lease. This
-        // reconstructs the successor without changing its original deadline.
-        let lease_ms = i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis())
-            .expect("the fixed lease duration fits in i64");
-        let admitted_at = lease.lease_until_ms.checked_sub(lease_ms);
-        let expected = admitted_at.filter(|time| *time >= 0).and_then(|time| {
-            ActiveOpLease::successor(
-                self.operation_lease(),
-                lease.op_id.clone(),
-                kind,
-                lease.owner_member.clone(),
-                time,
-            )
-        });
-        if expected.as_ref() != Some(lease) {
+        if !lease.is_admission_successor(self.operation_lease(), kind) {
             return Err(SandboxModelError::invalid_value("sandbox.operation_lease"));
         }
         Ok(())

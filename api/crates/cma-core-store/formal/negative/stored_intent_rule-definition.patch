@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_request_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_request_rules_spec.rs
+@@ -48,5 +48,5 @@
+     names: UpdateNames<'_>, first_leg_fence: i64, immutable: F, admitted: bool,
+ ) -> bool {
+-    if first_leg_fence > 0 { update_names_rule(names, immutable, admitted) } else { !admitted }
++    if first_leg_fence >= 0 { update_names_rule(names, immutable, admitted) } else { !admitted }
+ }
+ 

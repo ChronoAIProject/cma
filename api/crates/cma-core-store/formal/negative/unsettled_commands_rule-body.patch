@@ -1,0 +1,7 @@
+--- a/src/conversation_publication/rules.rs
++++ b/src/conversation_publication/rules.rs
+@@ -94,3 +94,3 @@
+         status: "status",
+-        settled: ["completed", "failed", "cancelled", "interrupted"],
++        settled: ["completed", "failed", "cancelled", "delivered"],
+     }

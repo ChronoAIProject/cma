@@ -2,66 +2,14 @@
 use cma_core_store::conversation_pending_approvals as core;
 
 use super::*;
+use crate::store::agent_commands::binding::domain_error;
 
-// formal: blocked — Resolve the snapshot head and execute the bounded read or complete lineage scan. | MongoDB driver | Decided by the suffix and projection rules of cma_core_store::conversation_pending_approvals. | store::sandbox_mongo_integration_tests::agent_log_read_tests::bounded_window_tests::prepared::approvals::approval_suffix_stays_in_the_captured_snapshot_after_resolution
 pub(in crate::store) async fn pending_approvals_snapshot(
     store: &MongoSandboxStore,
     id: &AgentId,
     session: &mut mongodb::ClientSession,
 ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
-    use crate::store::agent_log_integrity::scan_collection;
-    use crate::store::agent_log_reads::integrity::{LogReadIntegrity, PreparedIntegrity};
-    let head = PreparedIntegrity
-        .read_head(store, id, session)
-        .await?
-        .ok_or(SandboxStoreError::NotFound)?;
-    let head = &head;
-    core::pending_with(
-        session,
-        core::ApprovalHead {
-            bounded_reads: store.bounded_approval_reads,
-            verified_prefix: head.trusted,
-            segmented: head.segmented.is_some(),
-            last: head.last_seq,
-        },
-        |session, suffix| async move {
-            let entries = crate::store::agent_log_reads::read_bounded(
-                store,
-                id,
-                suffix.after,
-                suffix.through,
-                head,
-                &mut *session,
-                suffix.bytes,
-            )
-            .await?;
-            let pending = entries
-                .as_deref()
-                .and_then(PendingAgentApprovals::from_reset_suffix);
-            Ok((session, pending))
-        },
-        |session, through| async move {
-            // A read cannot audit, quarantine or repair.
-            let mut pending = PendingAgentApprovals::default();
-            scan_collection(
-                ScanCaller::PublicWindowPrefix,
-                &store.agent_log,
-                id,
-                through,
-                session,
-                crate::store::agent_log_integrity::ScanOptions::new(true, store.scan_cooperation),
-                |entry| {
-                    head.validate_lineage(&entry)?;
-                    pending.observe(&entry);
-                    Ok(())
-                },
-            )
-            .await
-            .map_err(|error| snapshot_error(error.into()))?;
-            Ok(pending.into_entries())
-        },
-    )
-    .await
+    core::pending_approvals(store.logs(), id, store.bounded_approval_reads, session).await
 }
 
 impl MongoSandboxStore {
@@ -71,6 +19,40 @@ impl MongoSandboxStore {
     }
 }
 
+#[cfg(test)]
+pub(in crate::store) async fn reconcile_conversation(
+    store: &MongoSandboxStore,
+    receipt: &ConversationReceipt,
+) -> Result<bool, SandboxStoreError> {
+    store
+        .core()
+        .receipt_is_stored_at(store.logs(), receipt, None, domain_error)
+        .await
+}
+
+pub(super) async fn reconcile_conversation_after_commit(
+    store: &MongoSandboxStore,
+    receipt: &ConversationReceipt,
+    snapshot_time: mongodb::bson::Timestamp,
+) -> Result<bool, SandboxStoreError> {
+    store
+        .core()
+        .receipt_is_stored_at(store.logs(), receipt, Some(snapshot_time), domain_error)
+        .await
+}
+
+#[cfg(test)]
+pub(in crate::store) async fn reconcile_conversation_snapshot(
+    store: &MongoSandboxStore,
+    receipt: &ConversationReceipt,
+    session: &mut mongodb::ClientSession,
+) -> Result<bool, SandboxStoreError> {
+    store
+        .core()
+        .receipt_is_stored(store.logs(), receipt, session, domain_error)
+        .await
+}
+
 pub(super) async fn snapshot_session(
     store: &MongoSandboxStore,
     snapshot_time: Option<mongodb::bson::Timestamp>,
@@ -78,11 +60,4 @@ pub(super) async fn snapshot_session(
     core::snapshot_session(&store.client, snapshot_time)
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
-}
-
-pub(super) fn snapshot_error(error: ApplyError) -> SandboxStoreError {
-    match error {
-        ApplyError::Domain(error) => error,
-        ApplyError::Driver(error) => SandboxStoreError::Unavailable(error.to_string()),
-    }
 }

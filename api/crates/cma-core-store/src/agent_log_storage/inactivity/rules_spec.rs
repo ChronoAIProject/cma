@@ -1,5 +1,9 @@
 verus! {
 
+pub open spec fn dormant_tip_matches(sequence: Option<u64>, head: u64, accepted: bool) -> bool {
+    accepted <==> sequence == Some(head)
+}
+
 pub open spec fn dormant_progress_read<P>(quarantined: bool, input: Option<P>, read: ProgressRead<P>) -> bool {
     if quarantined {
         read is Quarantined
@@ -55,6 +59,10 @@ pub open spec fn dormant_point_size(id: &str, agent: &str, plan: PointSize) -> b
 pub open spec fn dormant_page_rows(agent: &str, first: i64, last: i64, plan: PageRows) -> bool {
     super::super::publication_read_plan::agent_log_active_tail_range(agent, first, last, plan.filter)
         && plan.sort == 1 && plan.hint@ == "agent_log_sequence"@
+}
+
+pub open spec fn dormant_metadata_schema(observed: Option<i64>, accepted: bool) -> bool {
+    accepted <==> observed == Some(DOCUMENT_SCHEMA_VERSION)
 }
 
 }

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/revive_publication/rules_spec.rs
++++ b/src/sandbox_transactions/revive_publication/rules_spec.rs
+@@ -109,5 +109,5 @@
+ 
+ pub open spec fn single_attachment_rule<T>(replaced: Option<T>, first: bool) -> bool {
+-    first <==> replaced is None
++    replaced is None ==> first
+ }
+ 

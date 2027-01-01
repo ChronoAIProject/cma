@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_claim_rules_spec.rs
++++ b/src/sandbox_transactions/operation_claim_rules_spec.rs
+@@ -85,5 +85,5 @@
+     match until {
+         Some(until) => until == bounded && held_ms < until,
+-        None => bounded <= held_ms,
++        None => true,
+     }
+ }

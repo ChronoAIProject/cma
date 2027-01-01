@@ -1,0 +1,7 @@
+--- a/src/conversation_mutation_validation/rules.rs
++++ b/src/conversation_mutation_validation/rules.rs
+@@ -97,3 +97,3 @@
+ pub fn generation(request: u64, current: Option<u64>, next: Option<u64>) -> bool {
+-    current == Some(request) && next == Some(request)
++    current == Some(request)
+ }

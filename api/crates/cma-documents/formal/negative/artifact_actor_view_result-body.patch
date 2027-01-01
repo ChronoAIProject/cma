@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_policy.rs
++++ b/src/agent_artifact_policy.rs
+@@ -76,3 +76,3 @@
+         ResourceActor::Channel { bridge_id, grant_id, platform, chat_id, sender_id } => {
+-            ArtifactActorView::Channel([bridge_id, grant_id, platform, chat_id, sender_id])
++            ArtifactActorView::Channel([grant_id, bridge_id, platform, chat_id, sender_id])
+         }

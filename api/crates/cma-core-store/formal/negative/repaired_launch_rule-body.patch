@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/sandbox_save_rules.rs
++++ b/src/sandbox_transactions/sandbox_save_rules.rs
+@@ -106,5 +106,5 @@
+ ) -> Option<&'a str> {
+     match (current, next) {
+-        (SandboxStatus::Failed, SandboxStatus::Provisioning) => launch,
++        (_, SandboxStatus::Provisioning) => launch,
+         _ => None,
+     }

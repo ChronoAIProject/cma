@@ -115,7 +115,7 @@ async fn live_connection_scan_and_recovery_cas_are_complete_and_idempotent() {
     );
     assert!(matches!(
         store.admit_connection_retry(&candidate, now).await.unwrap(),
-        ConnectionRetryAdmission::Held
+        ConnectionRetryAdmission::PacedUntil(_)
     ));
     assert_eq!(store.get_agent(&working.id).await.unwrap(), Some(working));
 
@@ -210,7 +210,7 @@ async fn connection_recovery_retries_one_retryable_mongo_update_without_double_m
     );
     assert!(matches!(
         store.admit_connection_retry(&candidate, now).await.unwrap(),
-        ConnectionRetryAdmission::Held
+        ConnectionRetryAdmission::PacedUntil(_)
     ));
     assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
 

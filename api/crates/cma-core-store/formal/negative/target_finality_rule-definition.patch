@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_permit_rules_spec.rs
+@@ -83,5 +83,5 @@
+             (Ok(Some(launch)), Ok(admitted)) => match finality.closed_launch {
+                 Some(closed) => same.ensures((&launch, closed), admitted),
+-                None => !admitted,
++                None => true,
+             },
+             _ => false,

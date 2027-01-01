@@ -1,0 +1,7 @@
+--- a/src/deliverable_status.rs
++++ b/src/deliverable_status.rs
+@@ -45,3 +45,3 @@
+ pub fn deliverable_revision_status(current: u64, requested: u64) -> DeliverableStatus {
+-    if current == requested {
++    if current >= requested {
+         DeliverableStatus::Ready

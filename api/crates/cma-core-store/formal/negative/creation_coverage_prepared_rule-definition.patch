@@ -1,0 +1,7 @@
+--- a/src/creation_startup/rules_spec.rs
++++ b/src/creation_startup/rules_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn creation_coverage_prepared_rule(health: CoverageHealth, prepared: bool) -> bool {
+-    prepared <==> (health is Healthy || health is Held)
++    prepared ==> (health is Healthy || health is Held)
+ }

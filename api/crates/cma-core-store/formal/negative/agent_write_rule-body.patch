@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_agents/rules.rs
++++ b/src/sandbox_transactions/retained_agents/rules.rs
+@@ -114,5 +114,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(applied => ensures agent_write_rule(outcome, applied)))]
+ pub fn agent_write_applied(outcome: TransitionOutcome) -> bool {
+-    matches!(outcome, TransitionOutcome::Applied)
++    !matches!(outcome, TransitionOutcome::StaleFence)
+ }
+ 

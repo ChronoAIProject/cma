@@ -1,0 +1,7 @@
+--- a/src/home_backups/discovery_rules_spec.rs
++++ b/src/home_backups/discovery_rules_spec.rs
+@@ -12,3 +12,3 @@
+     &&& rows.kept <= limit && rows.kept <= read
+-    &&& rows.continues == (read > limit)
++    &&& rows.continues ==> read >= limit
+     &&& rows.kept < limit ==> rows.kept == read

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit_rules.rs
++++ b/src/sandbox_transactions/image_update_permit_rules.rs
+@@ -223,5 +223,5 @@
+         },
+         (ImageUpdateEffect::SuspendTarget, _) => Ok(Some(target_generation)),
+-        (ImageUpdateEffect::StartAnchor, Some(rollback)) => Ok(Some(rollback.suspended)),
++        (ImageUpdateEffect::StartAnchor, Some(rollback)) => Ok(Some(rollback.leg)),
+         (ImageUpdateEffect::SuspendAnchor, Some(rollback)) => Ok(Some(rollback.leg)),
+         (ImageUpdateEffect::StartAnchor | ImageUpdateEffect::SuspendAnchor, None) => Ok(None),

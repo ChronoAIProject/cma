@@ -2,16 +2,14 @@
 #[cfg(test)]
 use crate::sandbox::native_retire::RetirementOutcome;
 use crate::sandbox::native_retire::{mark_home_released, RetireRequest};
-use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::agent_log_segments::transaction_scope::{RetirementScope, TransactionScope};
 use crate::store::outbox_debts::{Origin, WriterError};
-use crate::store::sandbox_transactions::atomic_retire::retire_prefetch::{
-    matches_migrated_debt, RetirePrefetch,
-};
 pub(in crate::store) use crate::store::sandbox_transactions::atomic_retire::retirement_origin_fence;
 #[cfg(test)]
 use crate::store::sandbox_transactions::atomic_retire::seal_in_transaction;
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::sandbox_storage::retirement_prefetch::{matches_migrated_debt, RetirePrefetch};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{retirement_debt_is_local, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentCleanupDebt, RuntimeBinding, Sandbox, SandboxHome};
@@ -25,19 +23,17 @@ use serde::{Deserialize, Serialize};
 
 use super::sandbox_mongo::{
     commit_transaction, is_transient, record_bson, signed, start_transaction, CommitOutcome,
-    MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
+    MongoSandboxStore, TRANSACTION_ATTEMPTS,
 };
 
-pub(super) const FIELD: &str = "native_retirement_action_v1";
+pub(super) use cma_core_store::sandbox_storage::retirement_child_fence::ACTION_FIELD as FIELD;
 pub(in crate::store) const REVIEWED_RECEIPT_FIELD: &str = "reviewed_retirement_v1";
 pub(in crate::store) mod batch_close;
 pub(in crate::store) mod bulk_batch;
 pub(crate) mod capture;
 mod child_write;
 mod idempotent_retire;
-mod parent_write;
 use cma_core_store::operation_claims::folded_retirement::OperationClaimCollision;
-pub(super) use parent_write::preserve_custody;
 mod terminal_log;
 mod transaction;
 pub(in crate::store) use capture::{validate_expected_debts, RetirementInventory};
@@ -144,7 +140,6 @@ pub(in crate::store) async fn seal_children_and_inventory(
 }
 
 pub(super) const OBSERVATION: &str = "native_retirement_receiver_v1";
-const CHILD_WRITE_FENCE: &str = "native_retirement_writer_fence";
 
 pub(crate) type RetirementFences = [Option<i64>; 2];
 
@@ -223,8 +218,12 @@ fn participants(
 ) -> Result<Vec<RetirementChild>, SandboxStoreError> {
     if agents.len() > layer2_core::sandbox::store::MAX_SANDBOX_LIFECYCLE_AGENTS
         || agents.iter().any(|agent| {
-            agent.sandbox_id != parent.id
-                || agent.owner != parent.owner
+            !cma_core_store::sandbox_storage::retirement_child_fence::rules::retirement_participant_matches(
+                parent.id.as_str(),
+                parent.owner.as_str(),
+                agent.sandbox_id.as_str(),
+                agent.owner.as_str(),
+            )
                 || !retirement_debt_is_local(agent)
         })
     {
@@ -253,6 +252,21 @@ pub(super) fn action_from(row: &Document) -> Result<Option<RetirementAction>, Sa
             })
         })
         .transpose()
+}
+
+/// Refuse a save that changes the custody pinned by an admitted retirement action.
+pub(super) fn preserve_custody(
+    row: &Document,
+    current: &Sandbox,
+    next: &Sandbox,
+) -> Result<(), SandboxStoreError> {
+    cma_core_store::sandbox_storage::retirement_parent_custody::preserve_custody(
+        row,
+        current,
+        next,
+        action_from,
+        RetirementAction::matches,
+    )
 }
 
 pub(super) fn retryable_body_error(error: &mongodb::error::Error) -> bool {

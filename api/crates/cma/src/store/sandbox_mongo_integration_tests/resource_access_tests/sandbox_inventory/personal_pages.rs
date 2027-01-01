@@ -78,7 +78,7 @@ async fn personal_sandbox_pages_use_authorized_counts_without_preliminary_child_
         HierarchyReadService::new(store.clone())
             .with_resource_access(Arc::new(ResourceAccessService::new(store, auth))),
         Arc::new(
-            crate::store::operation::MongoOperationStore::open_for_test(&client, &name)
+            crate::store::open_operation_ledger(&client, &name)
                 .await
                 .unwrap(),
         ),

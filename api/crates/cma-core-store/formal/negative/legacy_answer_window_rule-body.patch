@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -34,3 +34,3 @@
+ pub fn answer_in_window(sequence: i128, head: i128) -> bool {
+-    sequence >= 2 && sequence < head
++    sequence >= 2 && sequence <= head
+ }

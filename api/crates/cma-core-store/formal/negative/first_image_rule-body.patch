@@ -1,0 +1,9 @@
+--- a/src/create_admission/rules.rs
++++ b/src/create_admission/rules.rs
+@@ -120,5 +120,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(pins => ensures first_image_rule(kind, pins)))]
+ pub fn pins_first_image(kind: MajorOpKind) -> bool {
+-    matches!(kind, MajorOpKind::ProvisionSandbox)
++    matches!(kind, MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox)
+ }
+ 

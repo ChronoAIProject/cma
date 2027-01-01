@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use cma_core_store::create_progress::cold_allocation::fence_v2_claim_guard_rollback;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::SandboxStoreError;
 use layer3_adapter::agent_sandbox::NativePoolCleanup;
@@ -17,6 +18,8 @@ use super::fenced_timeout::{
 };
 use super::native_create::{CreateRollbackReceipt, RollbackHome};
 use super::SandboxWorker;
+use crate::store::outbox_debts::pre_upgrade_cleanup;
+use crate::store::warm_pools_v2::layer3_bridge::normalize_k8s_claim_name;
 use crate::store::MongoSandboxStore;
 
 impl SandboxWorker {
@@ -30,14 +33,22 @@ impl SandboxWorker {
         if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox {
             return Ok(None);
         }
-        if store.has_journaled_cold_allocation(ctx).await?
+        if store.core().has_journaled_cold_allocation(ctx).await?
             || store.read_detached_v2_create_rollback(ctx).await?.is_some()
-            || store.read_v2_claim_guard_for_rollback(ctx).await?.is_some()
+            || store
+                .core()
+                .read_v2_claim_guard_for_rollback(ctx, pre_upgrade_cleanup)
+                .await?
+                .is_some()
         {
             if !self.fence_dispatched_create(store, ctx).await? {
                 return Ok(None);
             }
-        } else if !store.confirm_undispatched_create_rollback(ctx).await? {
+        } else if !store
+            .core()
+            .confirm_undispatched_create_rollback(ctx)
+            .await?
+        {
             // Prepared or dispatched compute requires positive provider
             // finality. An inventory miss cannot exclude an in-flight create.
             return Ok(None);
@@ -67,7 +78,7 @@ impl SandboxWorker {
         if super::require_sandbox_provider_placement(ctx).is_err() {
             return Ok(false);
         }
-        if store.confirm_unsent_journaled_create(ctx).await? {
+        if store.core().confirm_unsent_journaled_create(ctx).await? {
             return Ok(true);
         }
         if let Some((parent, detached, _)) = store.read_detached_v2_create_rollback(ctx).await? {
@@ -75,11 +86,26 @@ impl SandboxWorker {
                 .fence_detached_v2_create(store, ctx, &parent, &detached)
                 .await;
         }
-        if let Some(guard_rollback) = store.read_v2_claim_guard_for_rollback(ctx).await? {
-            return Ok(store
-                .fence_v2_claim_guard_rollback(ctx, &guard_rollback)
-                .await?
-                && super::require_sandbox_provider_placement(ctx).is_ok());
+        if let Some(guard_rollback) = store
+            .core()
+            .read_v2_claim_guard_for_rollback(ctx, pre_upgrade_cleanup)
+            .await?
+        {
+            let guard = &guard_rollback.guard;
+            let certified = fence_v2_claim_guard_rollback(
+                &guard_rollback,
+                |now_ms| async move {
+                    store
+                        .outbox_debts()
+                        .activate_and_check_rollback_pool_claim_guard(ctx, guard, now_ms)
+                        .await
+                        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
+                },
+                normalize_k8s_claim_name,
+                || store.notify_outbox_committed(&ctx.sandbox_id),
+            )
+            .await?;
+            return Ok(certified && super::require_sandbox_provider_placement(ctx).is_ok());
         }
         let Some((parent, _)) = store.read_rollback_create(ctx).await? else {
             return Ok(false);
@@ -275,7 +301,11 @@ impl SandboxWorker {
                         .validate_for(&home.request)
                         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
                     RollbackHome::Observed(Box::new(attachment.receipt))
-                } else if store.expired_unbound_home(ctx, &home.request).await? {
+                } else if store
+                    .core()
+                    .expired_unbound_home(ctx, &home.request)
+                    .await?
+                {
                     RollbackHome::Outstanding
                 } else {
                     return Ok(None);
@@ -290,7 +320,7 @@ impl SandboxWorker {
                 .home
                 .as_ref()
                 .is_some_and(|home| home.native_pool.is_some())
-            && store.has_journaled_cold_allocation(ctx).await?
+            && store.core().has_journaled_cold_allocation(ctx).await?
         {
             let (rollback, journal) = provider_rollback(store, ctx, &parent)?;
             journal

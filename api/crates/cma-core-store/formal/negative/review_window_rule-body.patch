@@ -1,13 +1,11 @@
 --- a/src/agent_commands/command_review/rules.rs
 +++ b/src/agent_commands/command_review/rules.rs
-@@ -35,5 +35,5 @@
+@@ -34,6 +34,6 @@
+ pub fn scan_count(rows: usize, limit: usize) -> usize {
 -    if rows < limit {
--        rows
--    } else {
--        limit
--    }
 +    if rows <= limit {
-+        rows
-+    } else {
+         rows
+     } else {
+-        limit
 +        limit + 1
-+    }
+     }

@@ -1,6 +1,6 @@
 --- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
 +++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
-@@ -124,3 +124,2 @@
+@@ -139,3 +139,2 @@
          &&& slot is Missing ==> result == Ok(None)
 -        &&& slot is NonDocument ==> result == Err(())
          &&& slot matches JournalSlot::Document(document) ==> result == Ok(Some(document))

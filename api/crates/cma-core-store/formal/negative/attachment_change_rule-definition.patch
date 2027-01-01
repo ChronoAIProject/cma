@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_agents/rules_spec.rs
++++ b/src/sandbox_transactions/retained_agents/rules_spec.rs
+@@ -26,5 +26,5 @@
+         None => change is Keep,
+         Some(Some(named)) => change == AttachmentChange::Set(named),
+-        Some(None) => change is Clear,
++        Some(None) => !(change is Set),
+     }
+ }

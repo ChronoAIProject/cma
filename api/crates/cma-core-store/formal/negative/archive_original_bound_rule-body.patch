@@ -1,0 +1,6 @@
+--- a/src/retirement_archive/original_rules.rs
++++ b/src/retirement_archive/original_rules.rs
+@@ -29,3 +29,2 @@
+         && stored.source == wanted.source
+-        && stored.exclusion == wanted.exclusion
+         && stored.sandbox == wanted.sandbox

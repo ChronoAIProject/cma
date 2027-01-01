@@ -675,6 +675,9 @@ mod agent_preference_record_cases;
 #[path = "boundary_cases/connection_scope.rs"]
 mod connection_scope_cases;
 
+#[path = "boundary/outbox_debt.rs"]
+mod outbox_debt;
+
 #[test]
 fn retirement_key_expiry_boundaries() {
     use cma_sandbox_domain::key_expiry::{
@@ -937,5 +940,32 @@ fn retirement_credential_evidence_boundaries() {
             }),
             expected
         );
+    }
+}
+
+#[test]
+fn a_retirement_receipt_keeps_its_stored_form() {
+    use cma_sandbox_domain::retirement_seal::RetirementReceipt;
+
+    let stored = json!({
+        "sandbox_id": "sandbox-fixture",
+        "owner": "owner-fixture",
+        "op_id": "operation-fixture",
+        "op_fence": 7,
+        "accepted_at_ms": 11,
+    });
+    let receipt: RetirementReceipt = from_value(stored.clone()).unwrap();
+    assert_eq!(receipt.sandbox_id.as_str(), "sandbox-fixture");
+    assert_eq!(receipt.owner.as_str(), "owner-fixture");
+    assert_eq!((receipt.op_fence, receipt.accepted_at_ms), (7, 11));
+    assert_eq!(to_value(&receipt).unwrap(), stored);
+
+    let mut unknown = stored.clone();
+    unknown["note"] = json!("fixture");
+    assert!(from_value::<RetirementReceipt>(unknown).is_err());
+    for field in ["sandbox_id", "owner", "op_id", "op_fence", "accepted_at_ms"] {
+        let mut missing = stored.clone();
+        missing.as_object_mut().unwrap().remove(field);
+        assert!(from_value::<RetirementReceipt>(missing).is_err(), "{field}");
     }
 }

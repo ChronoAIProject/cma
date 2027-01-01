@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/selection_rules.rs
++++ b/src/retirement_archive/selection_rules.rs
+@@ -58,3 +58,3 @@
+     };
+-    own && workspace && worktree && new && identities <= LINEAGE_LIMIT
++    own && workspace && new && identities <= LINEAGE_LIMIT
+ }

@@ -1,5 +1,6 @@
 //! Atomic Mongo persistence for runtime conversation updates.
 
+#[cfg(test)]
 use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
 use crate::store::transaction_terminal::{run_admitted, GuardedTerminal as _};
@@ -11,20 +12,17 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{
     Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentOperationKind,
-    FirstMessagePurpose, PendingAgentApprovals,
+    FirstMessagePurpose,
 };
-use layer2_core::seconds_from_rfc3339;
 use mongodb::bson::doc;
 use sha2::{Digest, Sha256};
 
-use super::agent_log_integrity::{
-    ensure_append_batch_size, prepare_append, AppendCapacity, TransactionLogError,
-};
-use super::agents::{agent_replacement_fields, read_agent};
+use super::agent_log_integrity::{ensure_append_batch_size, TransactionLogError};
+use super::agents::read_agent;
 use super::contention;
 use super::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, signed, wait_for_reconciliation,
-    CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
+    commit_transaction, is_transient, wait_for_reconciliation, CommitOutcome, MongoSandboxStore,
+    TRANSACTION_ATTEMPTS,
 };
 
 #[cfg(test)]
@@ -40,7 +38,9 @@ mod checkpoint_authority_tests;
 mod checkpoint_tests;
 #[cfg(test)]
 pub(super) use checkpoint_tests::partial as partial_checkpoint;
-use cma_core_store::cleanup_admission;
+pub(super) use cma_core_store::agent_log_segments::conversation::{
+    conversation_logs, ConversationReceipt,
+};
 use cma_core_store::conversation_interrupt_timing::{classify_write_admission, Stage, Timing};
 mod implementation;
 #[cfg(test)]
@@ -49,7 +49,6 @@ mod interrupt_timing {
 
     mod tests;
 }
-pub(super) use implementation::validate_mutation;
 #[cfg(test)]
 mod mongo_contracts {
     #[tokio::test]
@@ -67,7 +66,6 @@ mod mongo_contracts {
     }
 }
 pub(in crate::store) mod publication;
-mod reconciliation;
 use super::agent_log_segments::{conversation as scoped, transaction_scope::TransactionScope};
 #[cfg(test)]
 use publication::apply_mutation;
@@ -77,9 +75,7 @@ mod reopen_tests;
 
 pub(super) use checkpoint::carry_fields as carry_checkpoint_fields;
 #[cfg(test)]
-pub(super) use reconciliation::reconcile_conversation;
-use reconciliation::reconcile_conversation_after_commit;
-pub(super) use reconciliation::reconcile_conversation_snapshot;
+pub(super) use reads::{reconcile_conversation, reconcile_conversation_snapshot};
 
 fn publish_work(store: &MongoSandboxStore, logs: &[AgentLogEntry], confirmation: &'static str) {
     crate::telemetry::work::published(logs, confirmation);
@@ -93,14 +89,6 @@ fn publish_work(store: &MongoSandboxStore, logs: &[AgentLogEntry], confirmation:
     }) {
         let _ = store.agent_turn_terminal.send(terminal.agent_id.clone());
     }
-}
-
-#[cfg_attr(test, derive(Clone))]
-pub(super) struct ConversationReceipt {
-    pub(super) segmented: Option<super::agent_log_segments::writer_commit::Recorded>,
-    pub(super) command_dispatch: Option<layer2_core::sandbox::agent_io::CommandDispatch>,
-    pub(super) agent: Agent,
-    pub(super) logs: Vec<AgentLogEntry>,
 }
 
 #[derive(Debug)]
@@ -347,130 +335,6 @@ async fn commit_conversation_inner(
     Err(contention::exhausted(last_transient))
 }
 
-pub(super) fn conversation_logs(
-    mutation: &AgentConversationMutation,
-) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
-    let mut seq = mutation.expected_last_seq;
-    let mut entries = Vec::with_capacity(mutation.agent_logs.len());
-    for kind in &mutation.agent_logs {
-        seq = seq
-            .checked_add(1)
-            .ok_or(SandboxStoreError::SequenceConflict)?;
-        entries.push(AgentLogEntry {
-            agent_id: mutation.agent.id.clone(),
-            seq,
-            appended_at: mutation.appended_at.clone(),
-            kind: kind.clone(),
-        });
-    }
-    Ok(entries)
-}
-
-async fn replace_agent(
-    store: &MongoSandboxStore,
-    source: (&Agent, &mongodb::bson::Document),
-    mutation: &AgentConversationMutation,
-    integrity: mongodb::bson::Document,
-    exact_checkpoint: Option<checkpoint::Publication<'_>>,
-    session: &mut mongodb::ClientSession,
-) -> Result<(), ApplyError> {
-    let (current, row) = source;
-    let mut fields = agent_replacement_fields(&mutation.agent).map_err(ApplyError::Domain)?;
-    crate::store::retained_choice_warning::record_confirmation(
-        &mutation.agent_logs,
-        row,
-        &mutation.agent,
-        &mut fields,
-    );
-    super::cancel_output_revisions::record(
-        row,
-        current,
-        &mutation.agent,
-        &mutation.agent_logs,
-        &mut fields,
-    );
-    if let Some(value) = exact_checkpoint {
-        value
-            .install(row, &mut fields, publication::checkpoint_lease_record)
-            .map_err(ApplyError::Domain)?;
-    }
-    fields.insert("agent_log_integrity_v1", integrity);
-    fields.insert(
-        "last_seq",
-        signed(mutation.agent.conversation.last_seq, "agent log sequence")
-            .map_err(SandboxStoreError::Corrupt)
-            .map_err(ApplyError::Domain)?,
-    );
-    let expected_revision = signed(mutation.expected_agent_revision, "agent revision")
-        .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
-    let expected_last_seq = signed(mutation.expected_last_seq, "agent log sequence")
-        .map_err(SandboxStoreError::Corrupt)
-        .map_err(ApplyError::Domain)?;
-    let operation_lease = row
-        .get("op_lease")
-        .cloned()
-        .unwrap_or_else(|| doc! {"$exists":false}.into());
-    let generation = signed(mutation.runtime_generation, "Agent output generation")
-        .map_err(SandboxStoreError::Corrupt)
-        .map_err(ApplyError::Domain)?;
-    let advanced = store
-        .agents
-        .update_one(
-            doc! {
-                "_id": current.id.as_str(),
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                "revision": expected_revision,
-                "last_seq": expected_last_seq,
-                "record.conversation.last_seq": expected_last_seq,
-                "record.conversation.runtime_generation": generation,
-                "record.conversation.conversation_id": &current.conversation.conversation_id,
-                "op_lease": operation_lease,
-                "status": current.status.name(),
-                "channel_history_seal": { "$exists": false },
-            },
-            doc! { "$set": fields },
-        )
-        .session(session)
-        .await
-        .map_err(classify_write)?;
-    if advanced.matched_count == 1 {
-        Ok(())
-    } else {
-        Err(ApplyError::Domain(SandboxStoreError::Conflict))
-    }
-}
-
-async fn insert_logs(
-    store: &MongoSandboxStore,
-    logs: &[mongodb::bson::RawDocumentBuf],
-    session: &mut mongodb::ClientSession,
-) -> Result<(), ApplyError> {
-    for entry in logs {
-        store
-            .agent_log
-            .clone_with_type::<mongodb::bson::RawDocumentBuf>()
-            .insert_one(entry)
-            .session(&mut *session)
-            .await
-            .map_err(|error| {
-                if is_duplicate_key(&error) {
-                    ApplyError::Domain(SandboxStoreError::SequenceConflict)
-                } else {
-                    ApplyError::Driver(error)
-                }
-            })?;
-    }
-    Ok(())
-}
-
-fn classify_write(error: mongodb::error::Error) -> ApplyError {
-    if is_duplicate_key(&error) {
-        ApplyError::Domain(SandboxStoreError::Duplicate)
-    } else {
-        ApplyError::Driver(error)
-    }
-}
-
 async fn pending_approvals(
     store: &MongoSandboxStore,
     id: &AgentId,
@@ -480,4 +344,4 @@ async fn pending_approvals(
 }
 
 pub(super) mod reads;
-use reads::{pending_approvals_snapshot, snapshot_session};
+use reads::{pending_approvals_snapshot, reconcile_conversation_after_commit, snapshot_session};

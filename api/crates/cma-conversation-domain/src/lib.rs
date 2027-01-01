@@ -8,6 +8,7 @@ pub mod capture_replay;
 pub mod capture_window;
 pub mod checkpoint;
 pub mod checkpoint_output;
+mod deliverable_status;
 pub mod feedback;
 pub mod message_checkpoint;
 pub mod output_change_rules;
@@ -18,6 +19,8 @@ pub mod retained_text;
 pub mod title_fold;
 pub mod title_transcript;
 pub mod turn_fact_rules;
+
+pub use deliverable_status::{deliverable_status_wire, DeliverableStatus};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -88,4 +91,3 @@ pub fn checkpoint_turn_completion(
     };
     Some((gap_failed, answer))
 }
-

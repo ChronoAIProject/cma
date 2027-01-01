@@ -1,0 +1,7 @@
+--- a/src/snapshot_batch_page/rules.rs
++++ b/src/snapshot_batch_page/rules.rs
+@@ -97,3 +97,3 @@
+     match field {
+-        JoinedField::Found(value) => Some(value),
++        JoinedField::Found(_) => None,
+         JoinedField::Missing | JoinedField::OtherType => None,

@@ -1,0 +1,9 @@
+--- a/src/create_progress/cold_allocation_rules_spec.rs
++++ b/src/create_progress/cold_allocation_rules_spec.rs
+@@ -108,5 +108,5 @@
+ 
+ pub open spec fn cleanup_owner_rule(cleanup: CleanupOwner<'_>, claim_key: &str, sandbox_id: &str, own: bool) -> bool {
+-    own <==> cleanup.claim_key@ == claim_key@ && cleanup.sandbox_id@ == sandbox_id@ && !cleanup.is_prepared_refill
++    own <==> cleanup.claim_key@ == claim_key@ && cleanup.sandbox_id@ == sandbox_id@
+ }
+ 

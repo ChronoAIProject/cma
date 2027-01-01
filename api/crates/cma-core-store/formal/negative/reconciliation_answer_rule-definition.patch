@@ -1,0 +1,7 @@
+--- a/src/reconciliation_wait/rules_spec.rs
++++ b/src/reconciliation_wait/rules_spec.rs
+@@ -5,3 +5,3 @@
+             ReconciliationEnd::Stopped(error) => answer == ReconciliationAnswer::<T, E>::Lost(error),
+-            ReconciliationEnd::Late => answer is RunsOn,
++            ReconciliationEnd::Late => !(answer is Result),
+         }

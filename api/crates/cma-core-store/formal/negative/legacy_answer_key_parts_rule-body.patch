@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -594,3 +594,3 @@
+ pub fn legacy_answer_key_parts(incarnation: &str, sequence: i64) -> (&str, i64) {
+-    (incarnation, sequence)
++    (incarnation, 0)
+ }

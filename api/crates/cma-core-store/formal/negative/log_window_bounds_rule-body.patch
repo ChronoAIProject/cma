@@ -1,0 +1,7 @@
+--- a/src/agent_log_reads/rules.rs
++++ b/src/agent_log_reads/rules.rs
+@@ -62,3 +62,3 @@
+     };
+-    if after != through && through > head {
++    if through > head {
+         return None;

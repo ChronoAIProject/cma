@@ -1,6 +1,6 @@
 --- a/src/create_rollback/create_allocation_dispatch/rules.rs
 +++ b/src/create_rollback/create_allocation_dispatch/rules.rs
-@@ -553,3 +553,2 @@
+@@ -561,3 +561,2 @@
          && current.owner_epoch == requested.owner_epoch
 -        && current.write_fence == requested.write_fence
  }

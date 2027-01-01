@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/revive_publication/rules_spec.rs
++++ b/src/sandbox_transactions/revive_publication/rules_spec.rs
+@@ -20,5 +20,5 @@
+     let rolled_back = lease is Some && (lease->0).0 is ReviveSandbox && (lease->0).1 is FencingRollback;
+     let known = lease is Some && (parks_agents((lease->0).0) || (lease->0).0 is ReviveSandbox);
+-    &&& status is Paused && rolled_back ==> predecessor is Stored
++    &&& status is Paused && rolled_back ==> !(predecessor is Nothing)
+     &&& status is Paused && known && !rolled_back ==> predecessor is Current
+     &&& !(status is Paused && known) ==> predecessor is Nothing

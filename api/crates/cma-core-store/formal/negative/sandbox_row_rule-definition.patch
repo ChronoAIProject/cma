@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/sandbox_records/rules_spec.rs
++++ b/src/sandbox_storage/sandbox_records/rules_spec.rs
+@@ -105,3 +105,3 @@
+     } else {
+-        agrees == Ok::<bool, E>(false)
++        agrees is Ok || agrees is Err
+     }

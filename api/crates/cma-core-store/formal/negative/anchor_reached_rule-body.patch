@@ -1,0 +1,7 @@
+--- a/src/checkpoint_replay_authority/rules.rs
++++ b/src/checkpoint_replay_authority/rules.rs
+@@ -171,3 +171,3 @@
+         Some(stored) => stored >= next,
+-        None => false,
++        None => true,
+     }

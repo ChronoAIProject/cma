@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_append/rules.rs
++++ b/src/agent_log_storage/legacy_append/rules.rs
+@@ -72,3 +72,3 @@
+     match legacy_append_sequence(head, offset) {
+-        Some(expected) => owner == agent && sequence == expected,
++        Some(expected) => owner == agent && sequence >= expected,
+         None => false,

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_agents/rules.rs
++++ b/src/sandbox_transactions/retained_agents/rules.rs
+@@ -120,5 +120,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(outcome => ensures attachment_write_rule(matched, outcome)))]
+ pub fn attachment_write(matched: u64) -> Option<TransitionOutcome> {
+-    if matched == 1 {
++    if matched >= 1 {
+         Some(TransitionOutcome::Applied)
+     } else {

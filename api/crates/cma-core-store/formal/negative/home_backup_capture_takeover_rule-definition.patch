@@ -1,0 +1,7 @@
+--- a/src/home_backups/capture_rules_spec.rs
++++ b/src/home_backups/capture_rules_spec.rs
+@@ -46,3 +46,3 @@
+         && (previous.state is Requested || previous.state is Creating)
+-        && (lease_ends is None || lease_ends->Some_0 <= now))
++        && (lease_ends is None || lease_ends->Some_0 < now))
+ }

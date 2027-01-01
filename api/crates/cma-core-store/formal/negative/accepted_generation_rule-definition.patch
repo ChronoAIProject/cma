@@ -1,0 +1,7 @@
+--- a/src/retired_credentials/settlement_rules_spec.rs
++++ b/src/retired_credentials/settlement_rules_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn accepted_generation_rule(issuer: &str, recorded: Option<RecordedMint<'_>>, generation: Option<u64>) -> bool {
+-    let named = recorded matches Some(issuance) && issuance.state is Accepted
++    let named = recorded matches Some(issuance)
+         && (*issuance.identity matches IssuanceIdentity::Prepared { provider_identity, .. }

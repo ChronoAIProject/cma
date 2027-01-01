@@ -1,0 +1,7 @@
+--- a/src/agent_titles/claims/rules.rs
++++ b/src/agent_titles/claims/rules.rs
+@@ -225,3 +225,3 @@
+     } else {
+-        i64::MIN
++        i64::MAX
+     }

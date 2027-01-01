@@ -1,6 +1,6 @@
 --- a/src/create_rollback/create_allocation_dispatch/rules.rs
 +++ b/src/create_rollback/create_allocation_dispatch/rules.rs
-@@ -385,3 +385,3 @@
+@@ -393,3 +393,3 @@
      ProviderReceiptUpdate {
 -        post_path,
 +        post_path: other_outcome,

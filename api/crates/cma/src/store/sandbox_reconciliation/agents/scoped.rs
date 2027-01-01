@@ -6,6 +6,7 @@ use layer2_core::sandbox::{
 use mongodb::bson::doc;
 
 use super::{materialize_logs, ApplyError, RetiredStopReceipt};
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_capacity_recovery::source::fence_filter_scoped,
     agent_log_integrity::AppendCapacity,
@@ -107,7 +108,7 @@ pub(in crate::store::sandbox_reconciliation) async fn publish_agent(
         .settle_runtime_loss_budget(store, current, change, &request.observed_at)
         .await?;
     let recorded = writer_commit::publish_captured(
-        store,
+        store.logs(),
         scope,
         source,
         PublicationInput {

@@ -9,6 +9,10 @@ use mongodb::{
 
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
+mod attempts;
+pub mod claim;
+pub mod completion;
+pub mod context;
 pub mod parent;
 pub mod rules;
 

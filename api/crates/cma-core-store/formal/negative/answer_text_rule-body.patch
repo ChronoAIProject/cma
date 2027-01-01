@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/answer_rules.rs
++++ b/src/agent_log_segments/answer_rules.rs
+@@ -82,3 +82,3 @@
+ pub fn has_answer_text(trimmed: &[u8]) -> bool {
+-    !trimmed.is_empty()
++    trimmed.is_empty()
+ }
