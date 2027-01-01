@@ -239,6 +239,22 @@ pub fn allow_unobserved_lifetime(command_code: Option<i32>) -> bool {
     command_code == Some(13)
 }
 
+/// A worker must freshly observe a valid lifetime before opening a record page.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_drain_bound_rule(qualification, live, minimum, result)))]
+pub fn worker_drain_bound(
+    qualification: TransactionDrainQualification,
+    live: Option<u64>,
+    minimum: u64,
+) -> Result<u64, &'static str> {
+    let Some(live) = live else {
+        return Err("transaction_lifetime_unobservable");
+    };
+    match qualification.seconds(Some(live), minimum) {
+        Ok(seconds) => Ok(seconds),
+        Err(_) => Err("transaction_lifetime_exceeds_qualification"),
+    }
+}
+
 /// Bind the decoded record to this writer cohort and attach each authority in order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures drain_record_rule(&evidence, deployment, database, cohort, result)))]
 pub fn qualify_drain_record(

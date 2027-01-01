@@ -218,3 +218,4 @@ store::account_erasure::barrier_rules::drain_start	deciding	statement	Keep an al
 store::account_erasure::barrier_rules::drain_deadline	deciding	statement	Add the qualified duration in milliseconds to the post-install server time and reject either overflow.		verus	drain_deadline_rule
 store::account_erasure::barrier_rules::drain_observation	deciding	statement	Carry the actual server observation to reinstallation only at or beyond the existing deadline.		verus	drain_observation_rule
 store::account_erasure::barrier_rules::drain_reinstall	deciding	statement	Keep the elapsed observation only when the acknowledged reinstall changed no rows.		verus	drain_reinstall_rule
+store::account_erasure::drain_qualification::worker_drain_bound	deciding	statement	Require the observed lifetime and preserve the worker refusal or exact effective bound.		verus	worker_drain_bound_rule

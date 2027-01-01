@@ -1,6 +1,9 @@
 //! EraseRecords: one bounded record batch per run, under a freshly verified
 //! operator qualification and a fresh pre-purge provider gate.
-use super::super::{erase_records_with_options, progress, qualification_record, Batch};
+use super::super::{
+    drain_qualification::worker_drain_bound, erase_records_with_options, progress,
+    qualification_record, Batch,
+};
 use super::checkpoint::{Checkpoint, Qualification};
 use super::*;
 
@@ -172,6 +175,7 @@ fn acknowledge(
 /// The operator qualification, bound to this deployment, database and writer
 /// cohort, checked against a successful live read of the server's
 /// transaction lifetime. Any failure blocks before destructive work.
+// formal: core — Require a fresh readable transaction lifetime and the checked bound before returning a worker qualification. | MongoDB | Pass the same persisted qualification and observed lifetime to the worker rule and keep the original identity and effective bound. | store::account_erasure::drain_qualification::worker_drain_bound
 pub(super) async fn qualify(
     executor: &ErasureExecutor,
 ) -> Result<(super::super::TransactionDrainQualification, Qualification), ErasureFailure> {
@@ -179,17 +183,17 @@ pub(super) async fn qualify(
         qualification_record::current(&executor.db, &executor.deployment_id)
             .await
             .map_err(record_failure)?;
-    let blocked = |reason: &str| ErasureFailure::Blocked {
+    let live = qualification_record::live_lifetime(&executor.db).await.ok();
+    let bound = worker_drain_bound(
+        qualification,
+        live,
+        executor.options.transaction_drain_minimum_secs,
+    )
+    .map_err(|reason| ErasureFailure::Blocked {
         reason: ErasureBlock::CohortInterventionRequired {
             reason: reason.into(),
         },
-    };
-    let live = qualification_record::live_lifetime(&executor.db)
-        .await
-        .map_err(|_| blocked("transaction_lifetime_unobservable"))?;
-    let bound = qualification
-        .seconds(Some(live), executor.options.transaction_drain_minimum_secs)
-        .map_err(|_| blocked("transaction_lifetime_exceeds_qualification"))?;
+    })?;
     Ok((
         qualification,
         Qualification {

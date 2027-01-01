@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/drain_qualification_spec.rs
++++ b/src/store/account_erasure/drain_qualification_spec.rs
+@@ -113,3 +113,3 @@
+     match live {
+-        None => result == Err("transaction_lifetime_unobservable"),
++        None => result == Err("transaction_lifetime_unobservable") || result == Ok(minimum),
+         Some(seconds) if seconds == 0 || lifetime < seconds || 86_400 < minimum =>

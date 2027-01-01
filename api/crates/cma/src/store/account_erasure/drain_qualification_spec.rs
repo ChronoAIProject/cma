@@ -105,6 +105,19 @@ pub open spec fn drain_lifetime_absence_rule(code: Option<i32>, result: bool) ->
     result <==> code.is_some() && code->Some_0 == 13
 }
 
+pub open spec fn worker_drain_bound_rule(
+    qualification: TransactionDrainQualification, live: Option<u64>, minimum: u64,
+    result: Result<u64, &'static str>,
+) -> bool {
+    let (_, lifetime, finality) = drain_identity(qualification);
+    match live {
+        None => result == Err("transaction_lifetime_unobservable"),
+        Some(seconds) if seconds == 0 || lifetime < seconds || 86_400 < minimum =>
+            result == Err("transaction_lifetime_exceeds_qualification"),
+        Some(_) => result == Ok(if finality < minimum { minimum } else { finality }),
+    }
+}
+
 pub open spec fn optional_authority_valid(evidence: OptionalDrainEvidence) -> bool {
     match evidence {
         OptionalDrainEvidence::Absent => true,

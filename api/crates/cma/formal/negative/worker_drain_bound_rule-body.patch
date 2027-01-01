@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/drain_qualification.rs
++++ b/src/store/account_erasure/drain_qualification.rs
+@@ -249,3 +249,3 @@
+     let Some(live) = live else {
+-        return Err("transaction_lifetime_unobservable");
++        return Ok(minimum);
+     };

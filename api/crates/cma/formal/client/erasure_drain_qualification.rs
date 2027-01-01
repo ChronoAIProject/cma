@@ -198,4 +198,16 @@ pub fn drain_hex_decoder_observes_both_nibbles_of_the_last_byte(input: &[u8])
     assert((decoded matches Some(bytes) && drain_hex_pair(input@, 31, bytes@[31]) && bytes@[31] == 175) && short.is_none()); // checks drain_hex_decode_rule with drain_hex_decoder_observes_both_nibbles_of_the_last_byte in store::account_erasure::qualification_record::tests::only_a_lowercase_sha256_is_evidence
 }
 
+pub fn worker_requires_the_fresh_lifetime_and_returns_its_qualified_bound() {
+    let digest = [1u8; 32];
+    assert(digest@[0] == 1);
+    let result = TransactionDrainQualification::from_verified_limits(digest, 60, 120);
+    assert(result.is_ok());
+    let Ok(qualification) = result else { return; };
+    let missing = worker_drain_bound(qualification, None, 86_401);
+    let above = worker_drain_bound(qualification, Some(61), 120);
+    let observed = worker_drain_bound(qualification, Some(60), 240);
+    assert(missing == Err("transaction_lifetime_unobservable") && above == Err("transaction_lifetime_exceeds_qualification") && observed == Ok(240u64)); // checks worker_drain_bound_rule with worker_requires_the_fresh_lifetime_and_returns_its_qualified_bound in store::account_erasure::drain_qualification_tests::worker_requires_a_fresh_qualified_lifetime
+}
+
 }

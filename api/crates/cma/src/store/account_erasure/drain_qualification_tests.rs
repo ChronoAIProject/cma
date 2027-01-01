@@ -9,6 +9,31 @@ fn drain_digest_cannot_be_zero() {
 }
 
 #[test]
+fn worker_requires_a_fresh_qualified_lifetime() {
+    use super::drain_qualification::{worker_drain_bound, TransactionDrainQualification};
+
+    let qualified = TransactionDrainQualification::fixture();
+    assert_eq!(
+        worker_drain_bound(qualified, None, 86_401),
+        Err("transaction_lifetime_unobservable")
+    );
+    assert_eq!(
+        worker_drain_bound(qualified, Some(0), 0),
+        Err("transaction_lifetime_exceeds_qualification")
+    );
+    assert_eq!(
+        worker_drain_bound(qualified, Some(61), 120),
+        Err("transaction_lifetime_exceeds_qualification")
+    );
+    assert_eq!(
+        worker_drain_bound(qualified, Some(60), 86_401),
+        Err("transaction_lifetime_exceeds_qualification")
+    );
+    assert_eq!(worker_drain_bound(qualified, Some(60), 0), Ok(120));
+    assert_eq!(worker_drain_bound(qualified, Some(60), 240), Ok(240));
+}
+
+#[test]
 fn drain_base_limits_refuse_in_order() {
     use super::drain_qualification::{
         DrainQualificationError as Refusal, TransactionDrainQualification as Qualification,
