@@ -128,12 +128,13 @@ pub fn check_runtime_delete_list(
 
 pub fn check_original_pod_owner(original: &str, first: &str, middle: &str, last: &str) {
     let found = contains_original_pod_owner([first, middle, last].into_iter(), original);
-    assert(found == (first@ == original@ || middle@ == original@ || last@ == original@)); // checks owned_pod_uid_rule with check_original_pod_owner in runtime_dispatch::late_original_pod_owner_keeps_the_allocation_live
     proof { reveal_strlit("prior"); reveal_strlit("other"); }
     let late = contains_original_pod_owner(["other", "prior"].into_iter(), "prior");
+    let early = contains_original_pod_owner(["prior", "other"].into_iter(), "prior");
     let none = contains_original_pod_owner(["other", "other"].into_iter(), "prior");
     let empty = contains_original_pod_owner([].into_iter(), "prior");
-    assert(late && !none && !empty);
+    assert((found == (first@ == original@ || middle@ == original@ || last@ == original@)) // checks owned_pod_uid_rule with check_original_pod_owner in runtime_dispatch::late_original_pod_owner_keeps_the_allocation_live
+        && late && early && !none && !empty);
 }
 
 

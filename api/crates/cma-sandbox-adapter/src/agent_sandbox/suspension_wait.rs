@@ -4,11 +4,10 @@ use std::{future::Future, time::Duration};
 use k8s_openapi::api::core::v1::Pod;
 use kube::{api::DynamicObject, Api};
 
-use super::suspension_policy::{
-    must_recheck_suspension, suspension_owner_matches, suspension_poll_action, SuspensionPollAction,
-};
+use super::suspension_policy::{must_recheck_suspension, suspension_poll_action, SuspensionPollAction};
+use crate::runtime_dispatch_policy::contains_original_pod_owner;
 
-// formal: blocked — Observe the original suspended member and its Pod under the existing deadline. | Kubernetes parallel reads and Tokio clock and sleep | Preserve the initial observation, periodic read order, original owner check and final member confirmation. | native_suspend_handoff::pod_absence_reconfirms_the_actual_suspended_member
+// formal: blocked — Observe the original suspended member and its Pod under the existing deadline. | Kubernetes parallel reads and Tokio clock and sleep | Preserve the initial observation, periodic read order, contains_original_pod_owner, suspension_poll_action and final member confirmation. | native_suspend_handoff::pod_absence_reconfirms_the_actual_suspended_member
 pub async fn wait_suspended_member<E, ReadFuture>(
     pods: &Api<Pod>,
     name: &str,
@@ -51,16 +50,14 @@ where
                     .expect("verified Sandbox present when skipping recheck");
                 (actual, fresh, pods.get_opt(name).await.map_err(&api_error)?)
             };
-            let still_owned = pod.as_ref().is_some_and(|pod| {
+            let owners = pod.iter().flat_map(|pod| {
                 pod.metadata
                     .owner_references
-                    .as_ref()
-                    .is_some_and(|owners| {
-                        owners
-                            .iter()
-                            .any(|owner| suspension_owner_matches(&owner.uid, uid))
-                    })
+                    .iter()
+                    .flatten()
+                    .map(|owner| owner.uid.as_str())
             });
+            let still_owned = contains_original_pod_owner(owners, uid);
             match suspension_poll_action(still_owned, fresh_on_iter, recheck_sandbox, pod.is_some())
             {
                 SuspensionPollAction::Complete => return Ok(actual),

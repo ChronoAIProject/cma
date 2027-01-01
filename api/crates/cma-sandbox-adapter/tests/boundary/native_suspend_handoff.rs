@@ -256,10 +256,13 @@ fn suspension_completion_requires_fresh_member_evidence() {
 
 #[tokio::test(start_paused = true)]
 async fn pod_absence_reconfirms_the_actual_suspended_member() {
-    for (replies, reads) in [
-        (vec![Some("original"), None], 1),
-        (vec![Some("replacement")], 1),
-        (vec![None], 0),
+    for (replies, reads, starts_verified) in [
+        (vec![Some(&["original"][..]), None], 1, true),
+        (vec![Some(&["replacement"][..])], 1, true),
+        (vec![Some(&[][..])], 1, true),
+        (vec![None], 0, true),
+        (vec![Some(&["replacement", "original"][..]), None], 2, false),
+        (vec![Some(&["original", "replacement"][..]), None], 2, false),
     ] {
         let replies = Arc::new(Mutex::new(VecDeque::from(replies)));
         let provider = Arc::clone(&replies);
@@ -270,14 +273,18 @@ async fn pod_absence_reconfirms_the_actual_suspended_member() {
                 "/api/v1/namespaces/fixture/pods/member"
             );
             let (status, response) = match provider.lock().unwrap().pop_front().unwrap() {
-                Some(uid) => (
-                    200,
-                    json!({
-                    "apiVersion":"v1","kind":"Pod",
-                    "metadata":{"name":"member","ownerReferences":[
-                        {"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":"member","uid":uid}
-                    ]}}),
-                ),
+                Some(uids) => {
+                    let owners: Vec<_> = uids
+                        .iter()
+                        .map(|uid| json!({
+                            "apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox","name":"member","uid":uid
+                        }))
+                        .collect();
+                    (200, json!({
+                        "apiVersion":"v1","kind":"Pod",
+                        "metadata":{"name":"member","ownerReferences":owners}
+                    }))
+                }
                 None => (
                     404,
                     json!({"apiVersion":"v1","kind":"Status","status":"Failure","code":404,"reason":"NotFound"}),
@@ -300,10 +307,14 @@ async fn pod_absence_reconfirms_the_actual_suspended_member() {
             "member",
             "original",
             &desired,
-            Some(desired.clone()),
+            starts_verified.then(|| desired.clone()),
             || {
                 confirmations.set(confirmations.get() + 1);
-                ready(Ok(Some(observed("member", "8"))))
+                if confirmations.get() == reads {
+                    assert!(replies.lock().unwrap().is_empty());
+                }
+                let version = (7 + confirmations.get()).to_string();
+                ready(Ok(Some(observed("member", &version))))
             },
             |member, expected| {
                 assert_eq!(member.metadata.name, expected.metadata.name);
@@ -318,7 +329,7 @@ async fn pod_absence_reconfirms_the_actual_suspended_member() {
         assert_eq!(confirmations.get(), reads);
         assert_eq!(
             actual.metadata.resource_version.as_deref(),
-            Some(if reads == 0 { "7" } else { "8" })
+            Some((7 + reads).to_string().as_str())
         );
         assert!(replies.lock().unwrap().is_empty());
     }
