@@ -1,7 +1,9 @@
 //! Bind retained Home permit admission to the original provider and Store records.
 
 use cma_operation_runner::fenced_timeout::Confirmed;
-use layer3_adapter::{AdapterError, RuntimeTransitionAction, RuntimeTransitionPermit};
+use layer3_adapter::{AdapterError, RuntimeTransitionPermit};
+
+use crate::native_image_boot::{image_launch_permit_view, ImageBootPermit};
 
 use super::{
     home_transition_rules::{
@@ -14,28 +16,12 @@ use super::{
     support::RetainedEffectError,
 };
 
-// formal: data — Borrow all six fields of the concrete transition permit.
+// formal: no decision — Pass the original permit to the shared image transition view without a startup predecessor.
 fn permit_view(permit: &RuntimeTransitionPermit) -> ImageLaunchPermit<'_> {
-    let RuntimeTransitionPermit {
-        runtime,
-        generation,
-        controller_uid,
-        resource_version,
-        operation_id,
-        action,
-    } = permit;
-    ImageLaunchPermit {
-        runtime: runtime.as_str(),
-        generation: *generation,
-        uid: controller_uid,
-        revision: resource_version,
-        operation: operation_id,
-        resume: match action {
-            RuntimeTransitionAction::Resume => true,
-            RuntimeTransitionAction::Suspend => false,
-        },
+    image_launch_permit_view(ImageBootPermit {
+        transition: permit,
         predecessor: None,
-    }
+    })
 }
 
 // formal: core — Compare the live scoped replay permit with the original submitted permit exactly. | image_launch_permit_current

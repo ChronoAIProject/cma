@@ -267,7 +267,7 @@ fn refused() -> SandboxStoreError {
     SandboxStoreError::InvalidTransaction("original recovery authority is incomplete")
 }
 
-// formal: blocked — Format the foreign adapter error and preserve the original unavailable conversion. | AdapterError Display | unpublished_recovery::source_verification_keeps_exact_read_order
+// formal: blocked — Format the foreign AdapterError as the original Store unavailable error. | unpublished_recovery::recovery_preserves_the_original_provider_error
 fn store_failure(error: AdapterError) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }

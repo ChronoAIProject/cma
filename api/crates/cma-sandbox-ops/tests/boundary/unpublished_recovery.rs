@@ -109,6 +109,7 @@ fn revive_custody_estimate_rule() {
 struct RecordingSource {
     inspection: RuntimeInspection,
     quiescence_error: Option<AdapterError>,
+    inspection_error: Option<AdapterError>,
     calls: Mutex<Vec<&'static str>>,
 }
 
@@ -232,6 +233,7 @@ async fn source_verification_keeps_exact_read_order() {
             status: Some(status),
         },
         quiescence_error: None,
+        inspection_error: None,
         calls: Mutex::new(Vec::new()),
     };
     verify_source(&adapter, &sandbox, &source, "fixture")
@@ -315,6 +317,18 @@ impl layer3_adapter::RuntimeRecovery for RecordingSource {
         layer3_adapter::RuntimeRecoveryInspectionError,
     > {
         panic!("an admitted recovery does not create a new provider plan")
+    }
+
+    async fn inspect_nonexecuting_recovery(
+        &self,
+        request: &RuntimeAdoptionRequest,
+    ) -> Result<Option<layer3_adapter::RuntimeRecoveryInspection>> {
+        self.inspection_error.as_ref().map_or(Ok(None), |error| {
+            assert_eq!(request.handle.as_str(), "agent-sandbox:member:member-uid");
+            assert_eq!(request.generation, 1);
+            self.calls.lock().unwrap().push("inspect-nonexecuting");
+            Err(error.clone())
+        })
     }
 
     async fn verify_nonexecuting_recovery(
@@ -417,9 +431,69 @@ fn original_runtime(
             status: Some(status),
         },
         quiescence_error: None,
+        inspection_error: None,
         calls: Mutex::new(Vec::new()),
     };
     (sandbox, adapter, context)
+}
+
+#[tokio::test]
+async fn recovery_preserves_the_original_provider_error() {
+    use cma_sandbox_ops::unpublished_recovery::UnpublishedRuntimeRecovery;
+    use layer2_core::sandbox::{
+        store::SandboxStoreError, SandboxStatus, SandboxUnpublishedRecoverySnapshot,
+        SandboxUnpublishedRecoveryVerifier, TypedFailure,
+    };
+    use std::sync::Arc;
+
+    let (mut sandbox, _) = super::runtime_authority_fixture();
+    super::runtime_mapping::add_pool_home(&mut sandbox);
+    let home = sandbox.lifecycle.home.as_mut().unwrap();
+    let claim = home
+        .receipt
+        .as_ref()
+        .unwrap()
+        .native_authority
+        .as_ref()
+        .unwrap()
+        .claim
+        .clone();
+    let pool = home.native_pool.as_mut().unwrap();
+    pool.request = claim.request.clone();
+    pool.claim = Some(claim);
+    let binding = sandbox.runtime.as_mut().unwrap();
+    binding.runtime_id = "agent-sandbox:member:member-uid".into();
+    binding.runtime_version = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    sandbox.status = SandboxStatus::Failed;
+    sandbox.failure = Some(TypedFailure {
+        class: "restore_failed".into(),
+        detail: "fixture".into(),
+    });
+    let snapshot = SandboxUnpublishedRecoverySnapshot {
+        sandbox,
+        agents: vec![],
+        workspaces: vec![],
+    };
+    snapshot.validate().unwrap();
+
+    for error in [
+        AdapterError::Unavailable("provider read interrupted".into()),
+        AdapterError::Rejected("provider refused the exact read".into()),
+    ] {
+        let (_, mut adapter, _) = original_runtime("update_sandbox_image", "executing");
+        let expected = error.to_string();
+        adapter.inspection_error = Some(error);
+        let adapter = Arc::new(adapter);
+        let verifier = UnpublishedRuntimeRecovery::new(adapter.clone(), "mapping-test".into());
+        assert!(matches!(
+            verifier.verify(&snapshot).await,
+            Err(SandboxStoreError::Unavailable(text)) if text == expected
+        ));
+        assert_eq!(
+            adapter.calls.lock().unwrap().as_slice(),
+            ["inspect-nonexecuting"],
+        );
+    }
 }
 
 fn unsettled_recovery_fixture(
