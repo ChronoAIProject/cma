@@ -1375,3 +1375,22 @@ items = [
     "owner_protocol::authority_rules::staged_inspection_matches",
     "owner_protocol::authority_rules::current_header_route",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Publish the verified Warm Pool Claim to the configured qualification observer."
+items = [
+    "warm_pool_qualification",
+    "warm_pool_qualification::ClaimCreatedHook",
+    "warm_pool_qualification::ClaimCreatedHook::claim_created",
+    "warm_pool_qualification::CreatedClaim",
+    "warm_pool_qualification::CreatedClaim::claim_key",
+    "warm_pool_qualification::CreatedClaim::claim_name",
+    "warm_pool_qualification::CreatedClaim::claim_uid",
+    "warm_pool_qualification::CreatedClaim::op_fence",
+    "warm_pool_qualification::CreatedClaim::op_id",
+    "warm_pool_qualification::CreatedClaim::pool_id",
+    "warm_pool_qualification::CreatedClaim::sandbox_id",
+    "warm_pool_qualification::install_claim_created_hook",
+    "warm_pool_qualification::claim_created",
+]

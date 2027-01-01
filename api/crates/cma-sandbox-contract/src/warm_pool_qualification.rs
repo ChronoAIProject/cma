@@ -27,11 +27,14 @@ pub trait ClaimCreatedHook: Send + Sync {
 static HOOK: OnceLock<Arc<dyn ClaimCreatedHook>> = OnceLock::new();
 
 /// Install this process's observer; `false` when one is already installed.
+// formal: blocked — Report whether the one process-local observer was installed. | OnceLock installation | Use the single shared slot's result directly. | claim_and_adopt_once_obeys_http_budget_rejects_contract3_and_replays_idempotently
 pub fn install_claim_created_hook(hook: Arc<dyn ClaimCreatedHook>) -> bool {
     HOOK.set(hook).is_ok()
 }
 
-pub(crate) async fn claim_created(claim: CreatedClaim<'_>) {
+#[doc(hidden)]
+// formal: blocked — Notify the installed observer once for this verified Claim. | OnceLock read and async observer call | Keep the original caller order and borrowed Claim evidence. | claim_and_adopt_once_obeys_http_budget_rejects_contract3_and_replays_idempotently
+pub async fn claim_created(claim: CreatedClaim<'_>) {
     if let Some(hook) = HOOK.get() {
         hook.claim_created(claim).await;
     }

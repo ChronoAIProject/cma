@@ -51,7 +51,7 @@ impl Placement {
         self.0.apply(
             desired,
             super::SPEC_ANNOTATION,
-            provider_request_digest,
+            |request| provider_request_digest(request).map_err(Into::into),
             rejected,
         )
     }
