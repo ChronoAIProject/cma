@@ -146,4 +146,21 @@ pub open spec fn source_page_overflow_ready<F: Fn(usize, usize)>(overflow: F) ->
     forall |total: usize, size: usize| #[trigger] overflow.requires((total, size))
 }
 
+
+pub open spec fn observation_fold_memo_key_rule(
+    name: &[u8], fingerprint: &[u8; 32], key: &Vec<u8>,
+) -> bool {
+    key@ == seq![3u8] + name@ + fingerprint@
+}
+
+pub open spec fn observation_fold_memo_update_rule<Value>(
+    observed: &Option<(Value, usize)>, update: &ObservationFoldMemo<Value>,
+) -> bool {
+    match update {
+        ObservationFoldMemo::Keep => observed is None,
+        ObservationFoldMemo::Record(value, weight) =>
+            observed matches Some((returned, size)) && value == returned && weight == size,
+    }
+}
+
 }

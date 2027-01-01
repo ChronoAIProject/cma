@@ -2,7 +2,8 @@
 //! A cache hit supplies data only; callers still perform their own release fence.
 use super::*;
 use crate::observation_cache_admission_rules::{
-    observation_memo_admission, observation_window_admission, ObservationOutputAdmission,
+    observation_fold_memo_key, observation_fold_memo_update, observation_memo_admission,
+    observation_window_admission, ObservationFoldMemo, ObservationOutputAdmission,
 };
 use crate::observation_generation_rules::{
     first_generation_cohort, generation_cohort_join, observation_cohort_room,
@@ -217,19 +218,19 @@ impl ObservationOutput for OutputFlight<'_> {
 }
 
 impl AgentObservationService {
+    // formal: core — Use the exact type and fingerprint key and the one updater result under the original lock. | observation_cache_admission_rules::observation_fold_memo_key, observation_cache_admission_rules::observation_fold_memo_update
     pub(super) fn memoize_fold(
         &self,
         type_name: &'static str,
         fingerprint: [u8; 32],
         update: ObservationMemoUpdate<'_>,
     ) {
-        let mut key = vec![3];
-        key.extend_from_slice(type_name.as_bytes());
-        key.extend_from_slice(&fingerprint);
+        let key = observation_fold_memo_key(type_name.as_bytes(), &fingerprint);
         // Keep both the typed hit and miss builder inside the original cache lock.
         let mut cache = self.cache.lock().unwrap();
         let cached = cache.get_erased(&key);
-        if let Some((value, bytes)) = update(cached, MAX_PAGE_BYTES) {
+        let replacement = update(cached, MAX_PAGE_BYTES);
+        if let ObservationFoldMemo::Record(value, bytes) = observation_fold_memo_update(replacement) {
             cache.insert(key, value, bytes);
         }
     }

@@ -187,3 +187,37 @@ pub fn source_page_weight<'a, Row, Error>(
     }
     Ok(bytes)
 }
+
+// Rule — Separate fold memos by their original type bytes and complete fingerprint using the fold tag.
+#[cfg_attr(verus_keep_ghost, verus_spec(key =>
+    ensures observation_fold_memo_key_rule(name, fingerprint, &key),
+))]
+pub fn observation_fold_memo_key(name: &[u8], fingerprint: &[u8; 32]) -> Vec<u8> {
+    let mut key = vec![3];
+    key.extend_from_slice(name);
+    key.extend_from_slice(fingerprint);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(key@ == seq![3u8] + name@ + fingerprint@);
+    }
+    key
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ObservationFoldMemo<Value> {
+    Keep,
+    Record(Value, usize),
+}
+
+// Rule — Insert only a replacement returned by the original fold updater, using its exact value and weight.
+#[cfg_attr(verus_keep_ghost, verus_spec(update =>
+    ensures observation_fold_memo_update_rule(&observed, &update),
+))]
+pub fn observation_fold_memo_update<Value>(
+    observed: Option<(Value, usize)>,
+) -> ObservationFoldMemo<Value> {
+    match observed {
+        Some((value, weight)) => ObservationFoldMemo::Record(value, weight),
+        None => ObservationFoldMemo::Keep,
+    }
+}

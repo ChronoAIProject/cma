@@ -87,3 +87,21 @@ fn observation_page_counts_every_entry_and_returns_the_first_error() {
     });
     assert_eq!(wrapped, Ok(1));
 }
+
+#[test]
+fn observation_fold_key_preserves_tag_name_and_the_complete_fingerprint() {
+    let mut fingerprint = [9u8; 32];
+    fingerprint[31] = 18;
+    let key = observation_fold_memo_key(b"ca", &fingerprint);
+    assert_eq!(key.len(), 35);
+    assert_eq!(&key[..4], &[3, 99, 97, 9]);
+    assert_eq!(&key[3..], &fingerprint);
+    assert_ne!(key, observation_fold_memo_key(b"cb", &fingerprint));
+}
+
+#[test]
+fn observation_fold_memo_records_only_the_original_returned_value_and_weight() {
+    use ObservationFoldMemo::{Keep, Record};
+    assert!(matches!(observation_fold_memo_update::<u64>(None), Keep));
+    assert!(matches!(observation_fold_memo_update(Some((71u64, 29))), Record(71, 29)));
+}

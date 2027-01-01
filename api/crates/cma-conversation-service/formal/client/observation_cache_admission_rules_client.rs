@@ -109,4 +109,18 @@ pub fn observation_page_counts_every_entry_and_returns_the_first_error() {
     assert(total == Ok(15) && error == Err(11)); // checks source_page_weight_rule with observation_cache_admission_rules_client::observation_page_counts_every_entry_and_returns_the_first_error in observation_cache_admission_rules::observation_page_counts_every_entry_and_returns_the_first_error
 }
 
+
+pub fn observation_fold_key_preserves_tag_name_and_the_complete_fingerprint() {
+    let name = [b'c', b'a'];
+    let fingerprint = [9u8; 32];
+    let key = observation_fold_memo_key(&name, &fingerprint);
+    assert(key@.len() == 35 && key@[0] == 3 && key@[1] == 99 && key@[2] == 97 && key@[3] == 9 && key@[34] == 9); // checks observation_fold_memo_key_rule with observation_cache_admission_rules_client::observation_fold_key_preserves_tag_name_and_the_complete_fingerprint in observation_cache_admission_rules::observation_fold_key_preserves_tag_name_and_the_complete_fingerprint
+}
+
+pub fn observation_fold_memo_records_only_the_original_returned_value_and_weight() {
+    let keep = observation_fold_memo_update::<u64>(None);
+    let changed = observation_fold_memo_update(Some((71u64, 29)));
+    assert(keep is Keep && (changed matches ObservationFoldMemo::Record(value, weight) && value == 71 && weight == 29)); // checks observation_fold_memo_update_rule with observation_cache_admission_rules_client::observation_fold_memo_records_only_the_original_returned_value_and_weight in observation_cache_admission_rules::observation_fold_memo_records_only_the_original_returned_value_and_weight
+}
+
 }

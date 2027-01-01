@@ -1,0 +1,7 @@
+--- a/src/observation_cache_admission_rules_spec.rs
++++ b/src/observation_cache_admission_rules_spec.rs
+@@ -152,3 +152,3 @@
+ ) -> bool {
+-    key@ == seq![3u8] + name@ + fingerprint@
++    key@.len() == 1 + name@.len() + fingerprint@.len()
+ }
