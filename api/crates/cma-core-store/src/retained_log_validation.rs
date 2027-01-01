@@ -9,17 +9,6 @@ use crate::agent_log_storage::publication_admission::rules::{
 use crate::rules::{lower_hex_64, segment_digest_shape};
 
 #[cfg(verus_keep_ghost)]
-use crate::agent_log_segments::publication::rules::{
-    publication_record_byte_width_rule, publication_record_coordinates_rule,
-    publication_record_version_rule,
-};
-#[cfg(verus_keep_ghost)]
-use crate::agent_log_storage::publication_admission::rules::{
-    exact_publication_receipt, publication_receipt_inputs,
-};
-#[cfg(verus_keep_ghost)]
-use crate::rules::{lower_hex_rule, segment_digest_shape_rule};
-#[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("retained_log_validation_spec.rs");

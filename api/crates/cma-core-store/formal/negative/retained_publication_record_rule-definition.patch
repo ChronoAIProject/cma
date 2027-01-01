@@ -1,6 +1,6 @@
 --- a/src/retained_log_validation_spec.rs
 +++ b/src/retained_log_validation_spec.rs
-@@ -16,3 +16,3 @@
+@@ -27,3 +27,3 @@
  ) -> bool {
 -    valid == {
 +    valid ==> {

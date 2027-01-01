@@ -1,3 +1,5 @@
+use crate::agent_log_reader_rules::publication_witness_owner;
+
 verus! {
 
 #[verifier::prophetic]

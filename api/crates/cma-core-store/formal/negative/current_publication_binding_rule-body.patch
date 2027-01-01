@@ -1,6 +1,6 @@
 --- a/src/current_publication_binding.rs
 +++ b/src/current_publication_binding.rs
-@@ -34,3 +34,3 @@
+@@ -32,3 +32,3 @@
  ) -> Result<bool, E> {
 -    if !publication_witness_eligible(format, receipt.agent, agent.0) {
 +    if !publication_witness_eligible(2, receipt.agent, agent.0) {

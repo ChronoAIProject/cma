@@ -1,6 +1,6 @@
 --- a/src/retained_log_validation.rs
 +++ b/src/retained_log_validation.rs
-@@ -61,3 +61,3 @@
+@@ -50,3 +50,3 @@
          && segment_digest_shape(record.fingerprint.0, record.fingerprint.1)
 -        && segment_digest_shape(record.result_digest.0, record.result_digest.1)
 +        && segment_digest_shape(record.fingerprint.0, record.fingerprint.1)

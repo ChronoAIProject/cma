@@ -6,8 +6,6 @@ use crate::agent_log_reader_rules::{
 };
 
 #[cfg(verus_keep_ghost)]
-use crate::agent_log_reader_rules::{current_publication_position, publication_witness_owner};
-#[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("current_publication_binding_spec.rs");
