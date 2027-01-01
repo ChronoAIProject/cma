@@ -42,11 +42,8 @@ pub(super) use runtime::is_resumed_native_vct_generation;
 #[path = "runtime_upgrade_caller.rs"]
 pub(crate) mod runtime_upgrade;
 mod sandbox_census;
-#[path = "v2_claim_caller.rs"]
 mod v2_claim;
-#[path = "v2_cleanup_caller.rs"]
 mod v2_cleanup;
-#[path = "v2_control_caller.rs"]
 mod v2_control;
 #[path = "v2_mock_caller.rs"]
 mod v2_mock;

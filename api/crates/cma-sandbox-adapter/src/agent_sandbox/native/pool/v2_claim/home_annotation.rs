@@ -3,8 +3,8 @@ use std::time::Duration;
 use k8s_openapi::api::core::v1::PersistentVolumeClaim;
 use kube::{api::DynamicObject, Api};
 
-use crate::AdapterError;
-use cma_sandbox_adapter::home_annotation_patch_policy::{
+use cma_sandbox_contract::error::AdapterError;
+use crate::home_annotation_patch_policy::{
     home_annotation_has_claim_version, home_annotation_retains_original_identity,
     HomeAnnotationOriginIdentity,
 };
@@ -52,7 +52,7 @@ fn origin_identity(origin: &NativePoolHomeOrigin) -> HomeAnnotationOriginIdentit
     }
 }
 
-pub(super) use cma_sandbox_adapter::native_home_annotation_patch::{
+pub(super) use crate::native_home_annotation_patch::{
     sandbox_identity_present, HomeAnnotationTarget,
 };
 
@@ -65,7 +65,7 @@ pub(super) async fn patch_home_origin(
     target: HomeAnnotationTarget<'_>,
     verify: impl Fn(&DynamicObject) -> Result<()>,
 ) -> Result<DynamicObject> {
-    cma_sandbox_adapter::native_home_annotation_patch::patch_home_origin(
+    crate::native_home_annotation_patch::patch_home_origin(
         api,
         current,
         encoded,
@@ -82,7 +82,7 @@ pub(super) async fn patch_home_origin(
     .await
 }
 
-pub(super) use cma_sandbox_adapter::native_home_annotation_watch::{
+pub(super) use crate::native_home_annotation_watch::{
     WatchMessages, CLAIM_WATCH_MESSAGES, MEMBER_WATCH_MESSAGES,
 };
 
@@ -94,7 +94,7 @@ pub(super) async fn watch_object_until<T>(
     messages: WatchMessages,
     check: impl Fn(&DynamicObject) -> Result<Option<T>>,
 ) -> Result<T> {
-    cma_sandbox_adapter::native_home_annotation_watch::watch_object_until(
+    crate::native_home_annotation_watch::watch_object_until(
         api,
         initial,
         timeout,
@@ -115,7 +115,7 @@ pub(super) async fn wait_volume_created(
     timeout: Duration,
     use_watch_only: bool,
 ) -> Result<PersistentVolumeClaim> {
-    cma_sandbox_adapter::native_home_annotation_watch::wait_volume_created(
+    crate::native_home_annotation_watch::wait_volume_created(
         api,
         name,
         timeout,

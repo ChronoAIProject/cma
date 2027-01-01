@@ -1,5 +1,5 @@
 //! Cached drain, fenced patch, and definition retirement helpers for Warm Pool v2.
-use cma_sandbox_adapter::{
+use crate::{
     management_observation::delete_live_pool_definition,
     management_target::{
         reconcile_existing_fenced_pool, FencedPoolObservationError, FencedPoolPatchError,
@@ -15,7 +15,7 @@ use super::super::{
     api_error, model, rejected, unavailable, AgentSandboxConfig, AgentSandboxPools, Result,
 };
 use super::PoolReconcileSpec;
-use crate::AdapterError;
+use cma_sandbox_contract::error::AdapterError;
 
 impl AgentSandboxPools {
     // formal: blocked — Look up and qualify the named definition before fenced foreground deletion. | Kubernetes GET and Layer 3 identity and error mapping | Return false on a provider-confirmed absence and verify ownership before checking deletion state or sending DELETE. | agent_sandbox::pool::reflector_cache_tests::v2_retirement_never_trusts_absence_the_watch_did_not_observe

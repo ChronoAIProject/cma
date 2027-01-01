@@ -11,7 +11,7 @@
 use super::NativePoolSpecValidation;
 use std::sync::Arc;
 
-use cma_sandbox_adapter::{
+use crate::{
     management_observation::{
         confirm_pool_removal, delete_cached_pool_definition, observe_reconcile_pool_definition,
         read_live_pool_pair, reconcile_create_pool_definition,
@@ -36,7 +36,6 @@ use super::{
     NativePoolBinding, NativePoolPodPolicy, NativePoolSpec, NativePoolStatus, Result,
 };
 
-#[path = "v2_control/ops_caller.rs"]
 mod ops;
 
 /// Monotonic fencing metadata propagated from `WarmPoolTarget.op_lease` (`WP-0`).
@@ -67,7 +66,7 @@ pub struct PoolReconcileSpec {
     pub fence: PoolFenceMetadata,
 }
 
-pub use cma_sandbox_adapter::management_target_policy::PoolRemovalStatus;
+pub use crate::management_target_policy::PoolRemovalStatus;
 
 /// Layer 3 provider port shared by the store, outbox cleanup, and controllers
 /// (Reconcilers/Admin/Startup).
@@ -193,7 +192,7 @@ impl NativePoolControlV2 for AgentSandboxPools {
         req.fence.validate()?;
         req.spec.validate()?;
         management::require_canary_target(&req.spec, req.target_replicas)?;
-        if !crate::provider_finality::digest(&req.config_sha256) {
+        if !cma_runtime_wire::provider_finality::digest(&req.config_sha256) {
             return Err(rejected("invalid warm pool config_sha256"));
         }
         let target_config = AgentSandboxConfig {
@@ -342,7 +341,7 @@ impl NativePoolControlV2 for AgentSandboxPools {
         expected_pool_uid: Option<&str>,
         expected_template_uid: Option<&str>,
     ) -> Result<PoolRemovalStatus> {
-        if !crate::provider_finality::digest(config_sha256) {
+        if !cma_runtime_wire::provider_finality::digest(config_sha256) {
             return Err(rejected("invalid config_sha256 for pool retirement"));
         }
         let pool_name = model::pool_name(config_sha256);

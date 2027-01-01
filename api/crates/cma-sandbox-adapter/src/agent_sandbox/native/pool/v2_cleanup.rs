@@ -4,7 +4,7 @@
 //! Checkpoints Claim UID, assigned Sandbox name/UID, and PVC UID BEFORE issuing
 //! any Foreground DELETE, validates every ownerReference UID before deleting or
 //! certifying absence, and requires absence of Claim, original Sandbox, Pod, and PVC.
-use cma_sandbox_adapter::{
+use crate::{
     native_v2_cleanup::{
         retirement_ownership, AbortedClaimError, NativeV2Cleanup, RetirementOwnership,
     },
@@ -16,7 +16,7 @@ use kube::api::DynamicObject;
 
 use super::v2_claim::{AbortedClaimAbsence, AbortedClaimCheckpoint};
 use super::{api_error, rejected, unavailable, AgentSandboxPools, Result};
-use crate::AdapterError;
+use cma_sandbox_contract::error::AdapterError;
 
 impl AgentSandboxPools {
     /// Confirm the live definition matches the recorded retirement identity.
@@ -82,7 +82,7 @@ fn aborted_claim_error(error: AbortedClaimError) -> AdapterError {
 // formal: blocked — Project the same UID and resourceVersion into foreground provider preconditions. | Kubernetes metadata and typed Layer 3 errors | Forward the existing RetiringPod checks and their exact errors. | agent_sandbox::pool::v2_cleanup::tests::fenced_cleanup_keeps_the_four_typed_retirement_errors
 #[cfg(test)]
 pub(super) fn foreground_delete_params(obj: &DynamicObject) -> Result<DeleteParams> {
-    cma_sandbox_adapter::retiring_pod::foreground_delete_params(obj).map_err(retiring_pod_error)
+    crate::retiring_pod::foreground_delete_params(obj).map_err(retiring_pod_error)
 }
 
 // formal: blocked — Preserve all four original retirement provider error routes. | Kubernetes and Layer 3 error variants | Keep the original missing UID, version, changed and provider dispositions. | agent_sandbox::pool::v2_cleanup::tests::fenced_cleanup_keeps_the_four_typed_retirement_errors

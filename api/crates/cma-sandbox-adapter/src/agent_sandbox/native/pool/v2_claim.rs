@@ -22,7 +22,6 @@ use super::{
 };
 use crate::HomeVolumeAttachment;
 
-#[path = "v2_claim/home_annotation_caller.rs"]
 mod home_annotation;
 use home_annotation::{
     decode_home_origin, home_authority_conflict, patch_home_origin, sandbox_identity_present,
@@ -47,7 +46,7 @@ impl V2ClaimFence {
         if self.op_id.is_empty()
             || self.op_id.len() > 128
             || self.op_fence == 0
-            || !crate::provider_finality::digest(&self.claim_key)
+            || !cma_runtime_wire::provider_finality::digest(&self.claim_key)
             || !super::super::model::dns_label(&self.claim_name)
         {
             return Err(rejected("invalid warm pool v2 claim fence"));
@@ -79,7 +78,7 @@ pub struct DetachedHomeAuthority {
     pub sandbox_ready: bool,
 }
 
-pub use cma_sandbox_adapter::native_v2_cleanup::{AbortedClaimAbsence, AbortedClaimCheckpoint};
+pub use crate::native_v2_cleanup::{AbortedClaimAbsence, AbortedClaimCheckpoint};
 
 impl AgentSandboxPools {
     /// Single-pass Warm Pool v2 Claim + Adopt + Detach (0 LISTs, 0 Template/Pool GETs).
@@ -150,8 +149,8 @@ impl AgentSandboxPools {
         // FP2: qualification builds may hold the verified Claim before adoption.
         #[cfg(feature = "qualification-hooks")]
         {
-            crate::warm_pool_qualification::claim_created(
-                crate::warm_pool_qualification::CreatedClaim {
+            cma_sandbox_contract::warm_pool_qualification::claim_created(
+                cma_sandbox_contract::warm_pool_qualification::CreatedClaim {
                     claim_key: &req.fence.claim_key,
                     claim_name: &req.fence.claim_name,
                     claim_uid: created_or_existing
@@ -332,7 +331,7 @@ impl AgentSandboxPools {
         member: &DynamicObject,
         claim: &NativePoolClaim,
     ) -> Result<()> {
-        if cma_sandbox_adapter::v2_claim_ownership::member_has_foreign_claim_controller(
+        if crate::v2_claim_ownership::member_has_foreign_claim_controller(
             member,
             &claim.uid,
         ) {

@@ -15,7 +15,8 @@ use super::{
     PoolReconcileSpec, PoolReconcileTrace, PoolRemovalStatus, PoolWriteDecision, V2ClaimFence,
     V2ClaimRequest,
 };
-use crate::{AdapterError, HomeVolumeMode};
+use crate::HomeVolumeMode;
+use cma_sandbox_contract::error::AdapterError;
 
 fn v2_spec() -> NativePoolSpec {
     let mut s = spec();
@@ -23,7 +24,7 @@ fn v2_spec() -> NativePoolSpec {
     s.home.template_name.clear();
     s.home.template_generation.clear();
     s.image.labels.insert(
-        crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
+        cma_runtime_wire::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
         "2".into(),
     );
     s
@@ -458,7 +459,7 @@ async fn check_claim_and_adopt_once(conflicting_status: bool, partial_annotation
         .spec
         .image
         .labels
-        .insert(crate::RUNTIME_CONTRACT_LABEL.into(), "3".into());
+        .insert(cma_runtime_wire::capabilities::RUNTIME_CONTRACT_LABEL.into(), "3".into());
     let bad_req = request(bad_binding);
     let claim_name = v2_claim_name(
         &fixture.client.config.deployment,
@@ -559,7 +560,7 @@ async fn check_claim_and_adopt_once(conflicting_status: bool, partial_annotation
     };
     #[cfg(feature = "qualification-hooks")]
     {
-        let _ = crate::warm_pool_qualification::install_claim_created_hook(std::sync::Arc::new(
+        let _ = cma_sandbox_contract::warm_pool_qualification::install_claim_created_hook(std::sync::Arc::new(
             ClaimRecorder,
         ));
     }
@@ -628,7 +629,7 @@ async fn check_claim_and_adopt_once(conflicting_status: bool, partial_annotation
     assert_eq!(posted["metadata"]["namespace"], fixture.client.config.namespace);
     assert_eq!(posted["metadata"]["labels"][super::OWNER_LABEL], fixture.client.config.deployment);
     assert_eq!(posted["metadata"]["annotations"], json!({
-        "cma/native-pool-config":crate::provider_request_digest(&req.claim).unwrap(),
+        "cma/native-pool-config":cma_runtime_wire::provider_finality::provider_request_digest(&req.claim).unwrap(),
         "cma/pool-claim-request":serde_json::to_string(&req.claim).unwrap(),
         "cma/op-id":"op-claim-2","cma/op-fence":"2","cma/pool-claim-key":claim_key,
     }));
@@ -1332,8 +1333,8 @@ async fn foreground_adopts_an_unready_member_while_refill_waits_for_readiness() 
         .unwrap_err();
     assert_eq!(
         error,
-        AdapterError::RuntimeStartupHold(crate::RuntimeStartupFailure::new(
-            crate::RuntimeStartupFailureClass::ExitedBeforeServing,
+        AdapterError::RuntimeStartupHold(cma_sandbox_contract::error::RuntimeStartupFailure::new(
+            cma_sandbox_contract::error::RuntimeStartupFailureClass::ExitedBeforeServing,
             3,
         ))
     );
@@ -1531,8 +1532,8 @@ struct ClaimRecorder;
 
 #[cfg(feature = "qualification-hooks")]
 #[async_trait::async_trait]
-impl crate::warm_pool_qualification::ClaimCreatedHook for ClaimRecorder {
-    async fn claim_created(&self, claim: crate::warm_pool_qualification::CreatedClaim<'_>) {
+impl cma_sandbox_contract::warm_pool_qualification::ClaimCreatedHook for ClaimRecorder {
+    async fn claim_created(&self, claim: cma_sandbox_contract::warm_pool_qualification::CreatedClaim<'_>) {
         CLAIMS_CREATED.lock().unwrap().push(RecordedClaim {
             claim_key: claim.claim_key.to_owned(),
             claim_name: claim.claim_name.to_owned(),
