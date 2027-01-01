@@ -51,7 +51,7 @@ pub fn stored_audit_valid(
 /// Progress of another revision or head starts again. Current progress resumes only with the exact
 /// digest of the proof stored now, or when both have none.
 #[cfg_attr(verus_keep_ghost, verus_spec(resumed =>
-    requires digest.requires(()),
+    requires log_audit_resume_answers_once(stored, current, digest),
     ensures log_audit_resume_rule(stored, current, tag, digest, resumed),
 ))]
 pub fn resumes_audit<const N: usize, E, F: FnOnce() -> Result<Option<[u8; N]>, E>>(
@@ -240,7 +240,7 @@ pub fn anchor_allowance(allowance: usize, size: usize) -> Option<usize> {
 
 /// A downloaded row still has the measured length and, for the last audited row, its digest.
 #[cfg_attr(verus_keep_ghost, verus_spec(same =>
-    requires forall |left: &'a D, right: &'a D| #[trigger] equal.requires((left, right)),
+    requires log_audit_measured_answers_once(size, measured, digests, equal),
     ensures log_audit_measured_rule(size, measured, digests, equal, same),
 ))]
 pub fn measured_row<'a, D, F: Fn(&'a D, &'a D) -> bool>(

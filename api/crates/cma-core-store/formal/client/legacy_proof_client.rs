@@ -1,3 +1,11 @@
+use cma_core_store::agent_log_storage::legacy_proof::rules::legacy_proof_start_rule;
+use cma_core_store::agent_log_storage::legacy_proof::rules::legacy_proof_start_answers_once;
+use cma_core_store::agent_log_storage::legacy_proof::rules::legacy_proof_quarantine_rule;
+use cma_core_store::agent_log_storage::legacy_proof::rules::legacy_proof_quarantine_answers_once;
+use cma_core_store::agent_log_storage::legacy_proof::rules::legacy_agent_unchanged_rule;
+use cma_core_store::agent_log_storage::legacy_proof::rules::legacy_agent_unchanged_answers_once;
+use cma_core_store::agent_log_storage::legacy_proof::rules::ProofStart;
+use cma_core_store::agent_log_storage::legacy_proof::rules::ProofResult;
 use cma_core_store::agent_log_storage::legacy_proof::rules::*;
 use vstd::prelude::*;
 
@@ -169,6 +177,55 @@ pub fn a_legacy_row_belongs_to_the_unchanged_agent(format: u64) {
     let changed = unchanged_legacy(false, None::<&u64>);
     let segmented = unchanged_legacy(true, Some(&format));
     assert(own && !changed && !segmented); // checks legacy_row_rule with legacy_proof_client::a_legacy_row_belongs_to_the_unchanged_agent in agent_log_legacy_proof::proof_choices_keep_their_order_and_scope
+}
+
+proof fn proof_start_returns_one_answer<P, E, F: FnOnce() -> Result<Option<P>, E>>(
+    quarantined: bool,
+    head: u64,
+    parse: F,
+    answer: Result<ProofStart<P>, E>,
+    alternative: Result<ProofStart<P>, E>,
+)
+    requires
+        legacy_proof_start_answers_once(quarantined, parse),
+        legacy_proof_start_rule(quarantined, head, parse, answer),
+        legacy_proof_start_rule(quarantined, head, parse, alternative),
+    ensures
+        answer == alternative,
+{
+}
+
+proof fn quarantines_returns_one_answer<'a, C, F: Fn(&'a C, &'a C) -> bool>(
+    caller: &'a C,
+    exception: &'a C,
+    equal: F,
+    result: ProofResult,
+    answer: bool,
+    alternative: bool,
+)
+    requires
+        legacy_proof_quarantine_answers_once(caller, exception, equal, result),
+        legacy_proof_quarantine_rule(caller, exception, equal, result, answer),
+        legacy_proof_quarantine_rule(caller, exception, equal, result, alternative),
+    ensures
+        answer == alternative,
+{
+}
+
+proof fn agent_unchanged_returns_one_answer<'a, A, F: Fn(&'a A, &'a A) -> bool>(
+    stored: &'a A,
+    agent: &'a A,
+    equal: F,
+    answer: bool,
+    alternative: bool,
+)
+    requires
+        legacy_agent_unchanged_answers_once(stored, agent, equal),
+        legacy_agent_unchanged_rule(stored, agent, equal, answer),
+        legacy_agent_unchanged_rule(stored, agent, equal, alternative),
+    ensures
+        answer == alternative,
+{
 }
 
 }

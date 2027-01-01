@@ -1,3 +1,11 @@
+use cma_core_store::agent_log_storage::legacy_append::rules::append_digest_rule;
+use cma_core_store::agent_log_storage::legacy_append::rules::append_digest_answers_once;
+use cma_core_store::agent_log_storage::legacy_append::rules::append_carry_source_rule;
+use cma_core_store::agent_log_storage::legacy_append::rules::append_carry_source_answers_once;
+use cma_core_store::agent_log_storage::legacy_append::rules::append_carry_proof_rule;
+use cma_core_store::agent_log_storage::legacy_append::rules::append_carry_proof_answers_once;
+use cma_core_store::agent_log_storage::legacy_append::rules::CarriedProof;
+use cma_core_store::agent_log_storage::legacy_append::rules::CarriedAgent;
 use cma_core_store::agent_log_storage::legacy_append::rules::*;
 use vstd::prelude::*;
 
@@ -107,6 +115,56 @@ pub fn reopening_keeps_its_own_room() {
     let rows = reopen_fits((37, 475_712), (100, 1_000_000));
     let bytes = reopen_fits((36, 475_713), (100, 1_000_000));
     assert(fits && !rows && !bytes); // checks append_reopen_rule with legacy_append_client::reopening_keeps_its_own_room in agent_log_legacy_append::an_append_keeps_its_proof_rows_and_room
+}
+
+proof fn carry_source_returns_one_answer<P, E, F: FnOnce() -> Result<Option<P>, E>>(
+    head: u64,
+    next_head: u64,
+    parse: F,
+    answer: Result<Option<P>, E>,
+    alternative: Result<Option<P>, E>,
+)
+    requires
+        append_carry_source_answers_once(head, next_head, parse),
+        append_carry_source_rule(head, next_head, parse, answer),
+        append_carry_source_rule(head, next_head, parse, alternative),
+    ensures
+        answer == alternative,
+{
+}
+
+proof fn carries_proof_returns_one_answer<'a, H, C, G: Fn(&'a H, &'a H) -> bool, D: Fn(&'a C, &'a C) -> bool>(
+    proof: &CarriedProof<'a, H>,
+    current: &CarriedAgent<'a, H, C>,
+    next: &CarriedAgent<'a, H, C>,
+    same_history: G,
+    same_conversation: D,
+    answer: bool,
+    alternative: bool,
+)
+    requires
+        append_carry_proof_answers_once(proof, current, next, same_history, same_conversation),
+        append_carry_proof_rule(proof, current, next, same_history, same_conversation, answer),
+        append_carry_proof_rule(proof, current, next, same_history, same_conversation, alternative),
+    ensures
+        answer == alternative,
+{
+}
+
+proof fn append_digest_returns_one_answer<'a, R, D, F: Fn(&'a R) -> D>(
+    last: Option<&'a R>,
+    retained: D,
+    hash: F,
+    answer: D,
+    alternative: D,
+)
+    requires
+        append_digest_answers_once(last, hash),
+        append_digest_rule(last, retained, hash, answer),
+        append_digest_rule(last, retained, hash, alternative),
+    ensures
+        answer == alternative,
+{
 }
 
 }

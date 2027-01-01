@@ -5,6 +5,29 @@ use crate::{
 
 verus! {
 
+/// Arrays describe the retained digest by all of their bytes. Keep the option and exact error.
+pub open spec fn log_audit_digest_answer<const N: usize, E>(
+    result: Result<Option<[u8; N]>, E>,
+) -> Result<Option<Seq<u8>>, E> {
+    match result {
+        Ok(Some(bytes)) => Ok(Some(bytes@)),
+        Ok(None) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn log_audit_resume_answers_once<const N: usize, E, F: FnOnce() -> Result<Option<[u8; N]>, E>>(
+    stored: (u64, u64), current: (u64, u64), digest: F,
+) -> bool {
+    stored == current ==> {
+        &&& digest.requires(())
+        &&& forall |answer: Result<Option<[u8; N]>, E>, alternative: Result<Option<[u8; N]>, E>|
+            #[trigger] digest.ensures((), answer) && #[trigger] digest.ensures((), alternative)
+                ==> log_audit_digest_answer(answer) == log_audit_digest_answer(alternative)
+    }
+}
+
 #[verifier::prophetic]
 pub open spec fn log_audit_resume_rule<const N: usize, E, F: FnOnce() -> Result<Option<[u8; N]>, E>>(
     stored: (u64, u64), current: (u64, u64), tag: Option<&[u8; N]>, digest: F, resumed: Result<bool, E>,
@@ -108,6 +131,16 @@ pub open spec fn log_audit_allowance_rule(allowance: usize, size: usize, left: O
     match left {
         Some(left) => left == allowance - size,
         None => size > allowance,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn log_audit_measured_answers_once<'a, D, F: Fn(&'a D, &'a D) -> bool>(
+    size: usize, measured: usize, digests: Option<(&'a D, &'a D)>, equal: F,
+) -> bool {
+    size == measured ==> match digests {
+        Some((stored, expected)) => crate::rules::answers_one_result_for(equal, stored, expected),
+        None => true,
     }
 }
 

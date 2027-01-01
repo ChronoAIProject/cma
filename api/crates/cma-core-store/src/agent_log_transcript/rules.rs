@@ -36,7 +36,7 @@ pub fn transcript_row(
 
 /// A transcript starts with the creation row. An Agent with a conversation also has its opening.
 #[cfg_attr(verus_keep_ghost, verus_spec(complete =>
-    requires opened.requires(()),
+    requires log_transcript_opening_answers_once(first, conversation, opened),
     ensures log_transcript_opening_rule(first, conversation, opened, complete),
 ))]
 pub fn transcript_opens<F: FnOnce() -> bool>(

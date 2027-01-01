@@ -11,7 +11,7 @@ include!("rules_spec.rs");
 
 /// The stored Agent must satisfy the caller's exact relation to the authorized one.
 #[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
-    requires forall |left: &'a A, right: &'a A| #[trigger] permits.requires((left, right)),
+    requires segment_snapshot_admission_answers_once(expected, current, permits),
     ensures segment_snapshot_admission_rule(expected, current, permits, admitted),
 ))]
 pub fn admits_snapshot<'a, A, F: Fn(&'a A, &'a A) -> bool>(
@@ -82,7 +82,7 @@ pub fn selected_history<H>(
 
 /// A selected row is retained until the caller's result is complete.
 #[cfg_attr(verus_keep_ghost, verus_spec(retained =>
-    requires done.requires(()),
+    requires segment_retained_row_answers_once(selected, done),
     ensures segment_retained_row_rule(selected, done, retained),
 ))]
 pub fn retains_row<F: FnOnce() -> bool>(selected: bool, done: F) -> bool {
@@ -120,7 +120,7 @@ pub enum PreviewEnd<R> {
 
 /// An expired or full read has no preview. Every other result is returned unchanged.
 #[cfg_attr(verus_keep_ghost, verus_spec(end =>
-    requires forall |result: &R| #[trigger] exceeded.requires((result,)),
+    requires segment_preview_end_answers_once(&result, exceeded),
     ensures segment_preview_end_rule(result, exceeded, end),
 ))]
 pub fn preview_end<R, F: Fn(&R) -> bool>(result: Option<R>, exceeded: F) -> PreviewEnd<R> {
@@ -311,8 +311,7 @@ pub enum PageAgent {
 
 /// Only a later log may differ from the authorized Agent, and never for an export.
 #[cfg_attr(verus_keep_ghost, verus_spec(agent =>
-    requires forall |left: &'a A, right: &'a A| #[trigger] equal.requires((left, right)),
-        forall |value: &'a A| #[trigger] last.requires((value,)),
+    requires segment_page_agent_answers_once(stored, authorized, equal, last, export),
     ensures segment_page_agent_rule(stored, authorized, equal, last, export, agent),
 ))]
 pub fn page_agent<'a, A, F: Fn(&'a A, &'a A) -> bool, G: Fn(&'a A) -> u64>(

@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/schema/rules.rs
 +++ b/src/agent_log_segments/schema/rules.rs
-@@ -295,3 +295,3 @@
+@@ -288,3 +288,3 @@
      }
 -    if found.is_some() {
 +    if found.is_none() {

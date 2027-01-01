@@ -13,6 +13,13 @@ pub open spec fn publication_witness_step_rule(newest: Option<i64>, observed: i6
 }
 
 #[verifier::prophetic]
+pub open spec fn publication_proof_current_answers_once<'a, A, F: Fn(&'a A, &'a A) -> bool>(
+    database: (&str, &str), agents: (&'a A, &'a A), equal: F,
+) -> bool {
+    database.0@ == database.1@ ==> crate::rules::answers_one_result_for(equal, agents.0, agents.1)
+}
+
+#[verifier::prophetic]
 pub open spec fn publication_proof_current_rule<'a, A, F: Fn(&'a A, &'a A) -> bool>(
     database: (&str, &str), agents: (&'a A, &'a A), equal: F, current: bool,
 ) -> bool {

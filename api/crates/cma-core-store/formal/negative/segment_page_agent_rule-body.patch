@@ -1,6 +1,6 @@
 --- a/src/agent_log_segment_reads/rules.rs
 +++ b/src/agent_log_segment_reads/rules.rs
-@@ -332,3 +332,3 @@
+@@ -331,3 +331,3 @@
      let captured = last(authorized);
 -    if current <= captured {
 +    if current < captured {

@@ -1,6 +1,6 @@
 --- a/src/agent_log_storage/legacy_append/rules.rs
 +++ b/src/agent_log_storage/legacy_append/rules.rs
-@@ -59,3 +59,2 @@
+@@ -57,3 +57,2 @@
          && proof.head == current.head
 -        && proof.through == current.head
          && next.head == current.head

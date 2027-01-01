@@ -1,3 +1,5 @@
+use cma_core_store::agent_log_segments::current_publication::rules::publication_proof_current_rule;
+use cma_core_store::agent_log_segments::current_publication::rules::publication_proof_current_answers_once;
 use cma_core_store::agent_log_segments::capture_point_context::PointFormat;
 use cma_core_store::agent_log_segments::current_publication::rules::*;
 use vstd::prelude::*;
@@ -39,6 +41,22 @@ pub fn a_third_or_a_large_receipt_is_refused() {
     let third = witness_row_admitted(3, 16, 16);
     let large = witness_row_admitted(1, 17, 16);
     assert(newest && witness && !third && !large); // checks publication_witness_row_rule with current_publication_client::a_third_or_a_large_receipt_is_refused in agent_log_segment_readback::a_current_proof_has_one_newest_receipt
+}
+
+proof fn proof_current_returns_one_answer<'a, A, F: Fn(&'a A, &'a A) -> bool>(
+    database: (&str, &str),
+    agents: (&'a A, &'a A),
+    equal: F,
+    answer: bool,
+    alternative: bool,
+)
+    requires
+        publication_proof_current_answers_once(database, agents, equal),
+        publication_proof_current_rule(database, agents, equal, answer),
+        publication_proof_current_rule(database, agents, equal, alternative),
+    ensures
+        answer == alternative,
+{
 }
 
 }

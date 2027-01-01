@@ -1,6 +1,6 @@
 --- a/src/agent_log_storage/legacy_append/rules_spec.rs
 +++ b/src/agent_log_storage/legacy_append/rules_spec.rs
-@@ -20,3 +20,2 @@
+@@ -42,3 +42,2 @@
          position && same_history.ensures((proof.history, current.history), true)
 -            && same_history.ensures((current.history, next.history), true)
              && same_conversation.ensures((current.conversation, next.conversation), true)

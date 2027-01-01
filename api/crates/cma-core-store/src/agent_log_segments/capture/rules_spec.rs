@@ -13,6 +13,14 @@ pub open spec fn capture_source_rule<T>(mode: CaptureMode, format: Option<&T>, s
 }
 
 #[verifier::prophetic]
+pub open spec fn capture_snapshot_answers_once<'a, S, F: Fn(&'a S, &'a S) -> bool>(
+    mode: CaptureMode, captured: &SnapshotStamp<'a, S>, current: &SnapshotStamp<'a, S>, equal: F,
+) -> bool {
+    mode is Snapshot && captured.time is Some && current.time is Some
+        ==> crate::rules::answers_one_result_for(equal, current.session, captured.session)
+}
+
+#[verifier::prophetic]
 pub open spec fn capture_snapshot_rule<'a, S, F: Fn(&'a S, &'a S) -> bool>(
     mode: CaptureMode, captured: &SnapshotStamp<'a, S>, current: &SnapshotStamp<'a, S>, equal: F, same: bool,
 ) -> bool {

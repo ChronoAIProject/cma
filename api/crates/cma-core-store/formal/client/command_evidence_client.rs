@@ -1,3 +1,9 @@
+use cma_core_store::agent_log_segments::command_evidence::rules::command_evidence_turn_rule;
+use cma_core_store::agent_log_segments::command_evidence::rules::command_evidence_turn_answers_once;
+use cma_core_store::agent_log_segments::command_evidence::rules::command_evidence_source_rule;
+use cma_core_store::agent_log_segments::command_evidence::rules::command_evidence_source_answers_once;
+use cma_core_store::agent_log_segments::command_evidence::rules::TurnRecord;
+use cma_core_store::agent_log_segments::command_evidence::rules::SourceRead;
 use cma_core_store::agent_log_segments::command_evidence::rules::*;
 use vstd::prelude::*;
 
@@ -164,6 +170,44 @@ pub fn only_a_driver_failure_ends_a_shared_audit() {
     let missing = audit_outcome(AuditMode::Shared, EvidenceFailure::Missing);
     let contradiction = audit_outcome(AuditMode::Single, EvidenceFailure::Contradiction);
     assert(driver is Stop && alone is Report && domain is Report && missing is Corrupt && contradiction is Corrupt); // checks command_evidence_audit_rule with command_evidence_client::only_a_driver_failure_ends_a_shared_audit in agent_log_command_evidence::evidence_rows_stay_bounded_and_failures_keep_their_scope
+}
+
+proof fn source_read_returns_one_answer<
+    'a, A, E, F: Fn(&'a A, &'a A) -> bool, G: FnOnce() -> Result<SourceFormat, E>,
+>(
+    stored: &'a A,
+    agent: &'a A,
+    equal: F,
+    format: G,
+    answer: Result<SourceRead, E>,
+    alternative: Result<SourceRead, E>,
+)
+    requires
+        command_evidence_source_answers_once(stored, agent, equal, format),
+        command_evidence_source_rule(stored, agent, equal, format, answer),
+        command_evidence_source_rule(stored, agent, equal, format, alternative),
+    ensures
+        answer == alternative,
+{
+}
+
+proof fn turn_current_returns_one_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    turn: u64,
+    stored: TurnRecord<'a, T>,
+    ended: bool,
+    active: Option<TurnRecord<'a, T>>,
+    completed: Option<TurnRecord<'a, T>>,
+    equal: F,
+    answer: bool,
+    alternative: bool,
+)
+    requires
+        command_evidence_turn_answers_once(turn, stored, ended, active, completed, equal),
+        command_evidence_turn_rule(turn, stored, ended, active, completed, equal, answer),
+        command_evidence_turn_rule(turn, stored, ended, active, completed, equal, alternative),
+    ensures
+        answer == alternative,
+{
 }
 
 }
