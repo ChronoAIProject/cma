@@ -59,6 +59,7 @@ pub struct RuntimeTargetStartupExit {
 }
 
 mod adapter_error;
+pub mod metrics_category;
 mod stale_fence;
 pub mod startup_equality;
 pub use adapter_error::{

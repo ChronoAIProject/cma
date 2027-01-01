@@ -242,11 +242,8 @@ pub fn from_wire_value(error: WireValueError) -> AdapterError {
 }
 
 impl From<crate::sandbox_metrics::MetricsExportError> for AdapterError {
-    // formal: blocked — Preserve the adapter error variant and message for each contract refusal. | error mapping | The public adapter error holds opaque owned strings and the conversion must preserve both variants. | sandbox_contract_compatibility::metrics_errors_keep_the_adapter_variants_and_messages
+    // formal: core — Preserve the category of the original metrics refusal and its Display diagnostic. | Rust Display | Read the actual unit variant once and carry its formatted message into the exact category. | error::metrics_category::metrics_error_category
     fn from(error: crate::sandbox_metrics::MetricsExportError) -> Self {
-        match error {
-            crate::sandbox_metrics::MetricsExportError::InvalidSelection => Self::Rejected(error.to_string()),
-            crate::sandbox_metrics::MetricsExportError::InvalidResponse => Self::Unavailable(error.to_string()),
-        }
+        super::metrics_category::metrics_error_category(error).with_message(error.to_string())
     }
 }

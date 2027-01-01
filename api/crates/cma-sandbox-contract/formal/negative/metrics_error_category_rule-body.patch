@@ -1,0 +1,7 @@
+--- a/src/error/metrics_category.rs
++++ b/src/error/metrics_category.rs
+@@ -12,3 +12,3 @@
+     match error {
+-        MetricsExportError::InvalidSelection => ContextCategory::Rejected,
++        MetricsExportError::InvalidSelection => ContextCategory::Unavailable,
+         MetricsExportError::InvalidResponse => ContextCategory::Unavailable,

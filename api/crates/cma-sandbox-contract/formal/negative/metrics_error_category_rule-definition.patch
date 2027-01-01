@@ -1,0 +1,7 @@
+--- a/src/error/metrics_category_spec.rs
++++ b/src/error/metrics_category_spec.rs
+@@ -4,3 +4,3 @@
+     if error is InvalidSelection {
+-        category == ContextCategory::Rejected
++        category == ContextCategory::Rejected || category == ContextCategory::Unavailable
+     } else {

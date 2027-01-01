@@ -12,6 +12,7 @@ include!("contract_access_client.rs");
 mod adapter_error_client;
 mod stale_fence_client;
 mod startup_equality_client;
+mod metrics_category_client;
 mod admission_rules_client;
 mod admitted_error_client;
 mod custody_client;
