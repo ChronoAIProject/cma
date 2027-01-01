@@ -267,7 +267,7 @@ impl AgentSandboxBackend {
         {
             return;
         }
-        let Ok(identity) = super::super::deployment::provider_request_identity(request) else {
+        let Ok(identity) = crate::hosted::deployment_bridge::provider_request_identity(request) else {
             return;
         };
         let Some(history) = self.client.startup_history(pod).await else {
@@ -427,7 +427,7 @@ impl AgentSandboxBackend {
         let (_, _, pod) = ready;
         let enabled = self.client.runtime_startup_breaker_enabled();
         let identity = enabled
-            .then(|| super::super::deployment::provider_request_identity(request).ok())
+            .then(|| crate::hosted::deployment_bridge::provider_request_identity(request).ok())
             .flatten();
         let incarnation = enabled
             .then(|| crate::agent_sandbox::native::startup_incarnation(pod))
@@ -486,7 +486,7 @@ impl AgentSandboxBackend {
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
     ) -> Result<()> {
-        let identity = super::super::deployment::provider_request_identity(request)?;
+        let identity = crate::hosted::deployment_bridge::provider_request_identity(request)?;
         self.transport
             .bind_native_runtime(
                 handle,

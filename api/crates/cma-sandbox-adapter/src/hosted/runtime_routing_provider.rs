@@ -5,7 +5,7 @@
 macro_rules! hosted_runtime_routing_provider {
     () => {
 use super::*;
-use cma_sandbox_adapter::runtime_route_policy::{home_route, native_runtime_handle, journaled_create_route, HomeRoute, CreateRoute};
+use $crate::runtime_route_policy::{home_route, native_runtime_handle, journaled_create_route, HomeRoute, CreateRoute};
 
 /// Persistence port for the provider chosen before a runtime creation request.
 #[async_trait::async_trait]
@@ -55,7 +55,7 @@ impl RuntimeBackends {
     }
     // formal: core — Refuse an absent route configuration for the actual scoped Home. | hosted::backend_policy::scoped_home_routes_missing
     pub(super) fn require_home_routes(&self, home: &crate::HomeVolumeRequest) -> Result<()> {
-        if cma_sandbox_adapter::hosted_backend_policy::scoped_home_routes_missing(self.home_routes.is_some(), home.scope.is_some()) {
+        if $crate::hosted_backend_policy::scoped_home_routes_missing(self.home_routes.is_some(), home.scope.is_some()) {
             return Err(AdapterError::Rejected(
                 "recorded home storage authority is not configured".into(),
             ));
@@ -64,7 +64,7 @@ impl RuntimeBackends {
     }
     // formal: core — Return exactly the provider selected by the stored route and refuse absent configuration. | hosted::runtime_route_policy::configured_provider
     pub(super) fn select(&self, agent_sandbox: bool) -> Result<&dyn HostedBackend> {
-        cma_sandbox_adapter::runtime_route_policy::configured_provider(
+        $crate::runtime_route_policy::configured_provider(
             agent_sandbox, self.opensandbox.as_deref(), self.agent_sandbox.as_deref(),
         ).ok_or_else(|| {
             AdapterError::Unavailable("recorded runtime provider is not configured".into())
@@ -75,7 +75,7 @@ impl RuntimeBackends {
         &self,
         request: &ProviderSandboxRequest,
     ) -> Result<bool> {
-        let identity = crate::hosted::deployment::provider_request_identity(request)?;
+        let identity = crate::hosted::deployment_bridge::provider_request_identity(request)?;
         self.routing
             .select(
                 &identity.sandbox_id,

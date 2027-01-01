@@ -5,8 +5,8 @@
 macro_rules! hosted_runtime_routing_binding {
     () => {
 use super::*;
-use cma_sandbox_adapter::runtime_routing_backend_ingress::{admitted_runtime_route, AdmittedRuntimeRoute};
-use crate::ingress_budget::{AdmissionRefusal, AdmittedError, AdmittedOperation, IngressOwnershipPolicy, OwnedWork};
+use $crate::runtime_routing_backend_ingress::{admitted_runtime_route, AdmittedRuntimeRoute};
+use cma_sandbox_contract::ingress_budget::{AdmissionRefusal, AdmittedError, AdmittedOperation, IngressOwnershipPolicy, OwnedWork};
 pub use self::provider::RuntimeRoutingStore;
 /// New allocations use the selected provider. Existing runtime handles retain
 /// their provider during rollout and rollback; inventory includes both owners.
@@ -41,7 +41,7 @@ impl RuntimeBackends {
     }
 }
 
-super::super::adapter::routing_hosted_backend! {
+$crate::routing_hosted_backend! {
     // formal: no decision — Forward the complete original handle batch to the lower capacity observation.
     fn startup_binding_headroom(&self, handles: &[RuntimeHandle]) -> Option<usize> {
         self.batch_startup_binding_headroom(handles)
@@ -50,7 +50,7 @@ super::super::adapter::routing_hosted_backend! {
     async fn read_sandbox_owner_watermark(
         &self,
         handle: &RuntimeHandle,
-        receiver: &crate::wire::v4::RuntimeIdentity,
+        receiver: &cma_runtime_wire::wire::v4::RuntimeIdentity,
     ) -> crate::Result<crate::owner_protocol::SandboxOwnerWatermark> {
         self.for_handle(handle)?.read_sandbox_owner_watermark(handle, receiver).await
     }
@@ -59,8 +59,8 @@ super::super::adapter::routing_hosted_backend! {
     async fn prepare_revive_receiver(
         &self,
         handle: &RuntimeHandle,
-        receiver: &crate::wire::v4::RuntimeIdentity,
-    ) -> crate::Result<Option<Box<dyn crate::PreparedReviveScope>>> {
+        receiver: &cma_runtime_wire::wire::v4::RuntimeIdentity,
+    ) -> crate::Result<Option<Box<dyn cma_sandbox_contract::revive_receiver::PreparedReviveScope>>> {
         self.for_handle(handle)?.prepare_revive_receiver(handle, receiver).await
     }
 
@@ -93,7 +93,7 @@ super::super::adapter::routing_hosted_backend! {
     fn capacity_recovery_transport(
         &self,
         handle: &RuntimeHandle,
-    ) -> Option<&dyn crate::hosted::CapacityRecoveryNativeTransport> {
+    ) -> Option<&dyn crate::hosted::live::CapacityRecoveryNativeTransport> {
         self.for_handle(handle)
             .ok()?
             .capacity_recovery_transport(handle)
@@ -114,7 +114,7 @@ super::super::adapter::routing_hosted_backend! {
         request: &ProviderSandboxRequest,
         home: &HomeVolumeAttachment,
         boot_id: Option<&str>,
-    ) -> Result<crate::hosted::NativeRuntimeHydration> {
+    ) -> Result<crate::hosted::live::NativeRuntimeHydration> {
         self.verify_retained_home_route(handle, &home.request)?;
         self.for_handle(handle)?.hydrate_retained_runtime(handle, request, home, boot_id).await
     }
@@ -124,7 +124,7 @@ super::super::adapter::routing_hosted_backend! {
         &self,
         handle: &RuntimeHandle,
         home: &HomeVolumeAttachment,
-        hydration: &crate::hosted::NativeRuntimeHydration,
+        hydration: &crate::hosted::live::NativeRuntimeHydration,
         authority: &dyn crate::RetainedRuntimeAuthority,
         publish: &mut (dyn FnMut() + Send),
     ) -> Result<()> {
@@ -137,8 +137,8 @@ super::super::adapter::routing_hosted_backend! {
         &self,
         handle: &RuntimeHandle,
         home: &crate::HomeVolumeAttachment,
-        request: &crate::AgentFileReadRequest,
-    ) -> Result<Option<crate::AgentFileReadReceipt>> {
+        request: &cma_runtime_wire::agent_filesystem::AgentFileReadRequest,
+    ) -> Result<Option<cma_runtime_wire::agent_filesystem::AgentFileReadReceipt>> {
         self.for_handle(handle)?
             .read_file_with_binding(handle, home, request)
             .await
@@ -228,7 +228,7 @@ super::super::adapter::routing_hosted_backend! {
         self.verify_allocation_home_route(request, home).await
     }
     // formal: no decision — Read the exact optional native pool capability of the configured native backend.
-    fn native_pools(&self) -> Option<&dyn crate::agent_sandbox::NativePoolControl> {
+    fn native_pools(&self) -> Option<&dyn crate::agent_sandbox::native::NativePoolControl> {
         self.agent_sandbox
             .as_deref()
             .and_then(|backend| backend.native_pools())
@@ -245,7 +245,7 @@ super::super::adapter::routing_hosted_backend! {
     fn native_pools_for_home(
         &self,
         home: &crate::HomeVolumeRequest,
-    ) -> Result<Option<&dyn crate::agent_sandbox::NativePoolControl>> {
+    ) -> Result<Option<&dyn crate::agent_sandbox::native::NativePoolControl>> {
         self.routed_native_pools_for_home(home)
     }
     // formal: no decision — Require the original Home configuration and allocate through the recorded provider before forwarding.
@@ -254,7 +254,7 @@ super::super::adapter::routing_hosted_backend! {
         request: &ProviderSandboxRequest,
         image: &crate::RuntimeImage,
         home: &crate::HomeVolumeRequest,
-    ) -> Result<Option<crate::agent_sandbox::NativePoolBinding>> {
+    ) -> Result<Option<crate::agent_sandbox::native::NativePoolBinding>> {
         self.require_home_routes(home)?;
         let selected = self.allocation_provider(request).await?;
         self.select(selected)?
@@ -267,7 +267,7 @@ super::super::adapter::routing_hosted_backend! {
         request: &ProviderSandboxRequest,
         image: &crate::RuntimeImage,
         home: &crate::HomeVolumeRequest,
-    ) -> Result<crate::agent_sandbox::NativePoolBinding> {
+    ) -> Result<crate::agent_sandbox::native::NativePoolBinding> {
         self.select_routed_canary_pool(request, image, home).await
     }
 
@@ -312,7 +312,7 @@ super::super::adapter::routing_hosted_backend! {
         request: &ProviderSandboxRequest,
         home: &crate::HomeVolumeAttachment,
         owner: &crate::owner_protocol::TransportOwner,
-    ) -> Result<crate::RetirementReceiverProbe> {
+    ) -> Result<cma_sandbox_contract::runtime_retirement::RetirementReceiverProbe> {
         self.retirement_backend(handle, home)?
             .probe_retirement_receiver(handle, request, home, owner)
             .await
@@ -323,7 +323,7 @@ super::super::adapter::routing_hosted_backend! {
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         home: &crate::HomeVolumeAttachment,
-        receiver: &crate::receiver_failure::RetirementReceiver,
+        receiver: &cma_sandbox_contract::runtime_retirement::RetirementReceiver,
     ) -> Result<bool> {
         self.retirement_backend(handle, home)?
             .challenge_retirement_receiver(handle, request, home, receiver)
@@ -335,7 +335,7 @@ super::super::adapter::routing_hosted_backend! {
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         home: &crate::HomeVolumeAttachment,
-        receiver: Option<&crate::RetirementPod>,
+        receiver: Option<&cma_sandbox_contract::runtime_retirement::RetirementPod>,
     ) -> Result<()> {
         self.retirement_backend(handle, home)?
             .retire_verified(handle, request, home, receiver)
@@ -356,7 +356,7 @@ super::super::adapter::routing_hosted_backend! {
         self.for_handle(handle)?.teardown_retained(handle).await
     }
     // formal: no decision — Return the original unconditional self implementation of retained startup capability.
-    fn retained_startup_policy(&self) -> Option<&dyn crate::hosted::HostedRetainedStartupPolicy> {
+    fn retained_startup_policy(&self) -> Option<&dyn crate::hosted::live::HostedRetainedStartupPolicy> {
         Some(self)
     }
     // formal: no decision — Forward the original predecessor, successor and Home to the resolved backend.
@@ -418,7 +418,7 @@ super::super::adapter::routing_hosted_backend! {
     async fn runtime_termination(
         &self,
         handle: &RuntimeHandle,
-    ) -> Result<Option<crate::RuntimeTermination>> {
+    ) -> Result<Option<cma_sandbox_contract::runtime::RuntimeTermination>> {
         self.for_handle(handle)?.runtime_termination(handle).await
     }
 
@@ -467,7 +467,7 @@ super::super::adapter::routing_hosted_backend! {
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         home: &HomeVolumeAttachment,
-        admission: &crate::InspectionAdmission,
+        admission: &cma_sandbox_contract::inspection_admission::InspectionAdmission,
     ) -> Result<Option<RuntimeInspection>> {
         self.for_handle(handle)?
             .inspect_native_runtime_after(handle, request, home, admission)
@@ -484,8 +484,8 @@ super::super::adapter::routing_hosted_backend! {
     async fn exchange_mutation(
         &self,
         handle: &RuntimeHandle,
-        request: &crate::hosted::HostedMutation,
-    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        request: &$crate::hosted_control_values::HostedMutation,
+    ) -> crate::Result<$crate::hosted_control_values::HostedMutationReceipt> {
         self.for_handle(handle)?
             .exchange_mutation(handle, request)
             .await
@@ -525,7 +525,7 @@ super::super::adapter::routing_hosted_backend! {
     async fn attach_agent(
         &self,
         handle: &RuntimeHandle,
-        slot: &crate::AgentSlot,
+        slot: &cma_runtime_wire::AgentSlot,
         authority_fence: u64,
         conversation_id: &str,
         cwd: &str,
