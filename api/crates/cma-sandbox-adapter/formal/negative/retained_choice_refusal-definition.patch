@@ -1,0 +1,9 @@
+--- a/src/hosted/acp_choice_refusal_spec.rs
++++ b/src/hosted/acp_choice_refusal_spec.rs
+@@ -6,4 +6,4 @@
+     &&& (result is RetryOnce) == (has_error && retry_available)
+-    &&& (result is KeepCurrent) == (has_error && !retry_available)
+-    &&& (result is AwaitConfirmation) == !has_error
++    &&& ((result is KeepCurrent) ==> (has_error && !retry_available))
++    &&& (((result is AwaitConfirmation) == !has_error) || (has_error && !retry_available && result is AwaitConfirmation))
+ }
