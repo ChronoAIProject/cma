@@ -4315,3 +4315,64 @@ items = [
     "hosted_link_registration::VerifiedAttachment::receipt", "hosted_link_registration::VerifiedAttachment::unseen_at",
     "hosted_link_registration::publish_verified",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind the original attachment receipt, epoch, conversation, stream and retained mutation history."
+items = [
+    "hosted_attachment_discovery_policy",
+    "hosted_attachment_discovery_policy::attachment_supplied_fence",
+    "hosted_attachment_discovery_policy::attachment_pending_candidate_allowed",
+    "hosted_attachment_discovery_policy::attachment_receipt_candidate",
+    "hosted_attachment_discovery_policy::attachment_stream_pin_allowed",
+    "hosted_attachment_discovery_policy::attachment_identity_allowed",
+    "hosted_attachment_discovery_policy::attachment_runtime_epoch_matches",
+    "hosted_attachment_discovery_policy::attachment_forget_issue",
+    "hosted_attachment_discovery_policy::attachment_forget_slot",
+    "hosted_attachment_discovery_policy::attachment_fault_replay_refused",
+    "hosted_attachment_discovery_policy::attachment_replayed_order",
+    "hosted_attachment_discovery_policy::attachment_previous_receipt_matches",
+    "hosted_attachment_discovery_policy::attachment_pending_order_matches",
+    "hosted_attachment_discovery_policy::attachment_current_order_matches",
+    "hosted_attachment_discovery_policy::ReceiptCandidate",
+    "hosted_attachment_discovery_policy::ReceiptCandidate::Selected",
+    "hosted_attachment_discovery_policy::ReceiptCandidate::Selected::0",
+    "hosted_attachment_discovery_policy::ReceiptCandidate::Unseen",
+    "hosted_attachment_discovery_policy::ReceiptCandidate::Superseded",
+    "hosted_attachment_discovery_policy::AttachmentIdentityRef",
+    "hosted_attachment_discovery_policy::AttachmentIdentityRef::runtime",
+    "hosted_attachment_discovery_policy::AttachmentIdentityRef::slot",
+    "hosted_attachment_discovery_policy::AttachmentIdentityRef::conversation",
+    "hosted_attachment_discovery_policy::AttachmentIdentityRef::authority_fence",
+    "hosted_attachment_discovery_policy::AttachmentIdentityRef::boot",
+    "hosted_attachment_discovery_policy::AttachmentIdentityRef::operation",
+    "hosted_attachment_discovery_policy::AttachmentIdentityRef::stream",
+    "hosted_attachment_discovery_policy::ReplayedReceiptOrder",
+    "hosted_attachment_discovery_policy::ReplayedReceiptOrder::Proceed",
+    "hosted_attachment_discovery_policy::ReplayedReceiptOrder::IgnoreOlder",
+    "hosted_attachment_discovery_policy::ReplayedReceiptOrder::Reject",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Reserve, select, validate and forget the original ordered Hosted attachment receipt."
+items = [
+    "hosted_provider_discovery", "hosted_provider_discovery::AttachmentMutation",
+    "hosted_provider_discovery::AttachmentMutation::epoch", "hosted_provider_discovery::AttachmentMutation::operation",
+    "hosted_provider_discovery::AttachmentMutation::issued_order", "hosted_provider_discovery::DiscoveryRefusal",
+    "hosted_provider_discovery::DiscoveryRefusal::HistoryOrder", "hosted_provider_discovery::DiscoveryRefusal::Identity",
+    "hosted_provider_discovery::DiscoveryRefusal::Superseded", "hosted_provider_discovery::DiscoveryRefusal::Stream",
+    "hosted_provider_discovery::DiscoveryRefusal::diagnostic", "hosted_provider_discovery::SelectedAttachment",
+    "hosted_provider_discovery::AttachmentMutationPlan", "hosted_provider_discovery::attachment_mutation_plan",
+    "hosted_provider_discovery::reserve_attachment", "hosted_provider_discovery::forget_unadmitted_attachment",
+    "hosted_provider_discovery::select_attachment", "hosted_provider_discovery::validate_selected_attachment",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the complete original slot roster for each Hosted attachment mutation."
+items = [
+    "hosted_attachment_discovery_policy::AttachmentTargets", "hosted_attachment_discovery_policy::AttachmentTargets::None",
+    "hosted_attachment_discovery_policy::AttachmentTargets::Single", "hosted_attachment_discovery_policy::AttachmentTargets::Batch",
+    "hosted_attachment_discovery_policy::attachment_mutation_targets",
+]

@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_discovery_policy_spec.rs
++++ b/src/hosted/attachment_discovery_policy_spec.rs
+@@ -8,3 +8,3 @@
+ pub open spec fn attachment_supplied_fence_rule(supplied: &str, held: &str, supplied_fence: u64, held_fence: u64, result: Option<u64>) -> bool {
+-    match result { Some(fence) => supplied@ == held@ && supplied_fence != 0 && fence == if supplied_fence > held_fence { supplied_fence } else { held_fence }, None => supplied@ != held@ || supplied_fence == 0 }
++    match result { Some(fence) => supplied@ == held@ && fence == if supplied_fence > held_fence { supplied_fence } else { held_fence }, None => supplied@ != held@ }
+ }

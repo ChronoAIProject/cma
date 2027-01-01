@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_discovery_policy.rs
++++ b/src/hosted/attachment_discovery_policy.rs
+@@ -142,3 +142,3 @@
+         if attachment_order_before(order, latest) {
+-            ReplayedReceiptOrder::IgnoreOlder
++            ReplayedReceiptOrder::Reject
+         } else {

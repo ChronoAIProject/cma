@@ -1142,3 +1142,6 @@ mod attachment_order;
 
 #[path = "boundary/link_registration.rs"]
 mod link_registration;
+
+#[path = "boundary/attachment_discovery.rs"]
+mod attachment_discovery;

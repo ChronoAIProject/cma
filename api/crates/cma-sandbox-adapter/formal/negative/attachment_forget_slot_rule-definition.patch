@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_discovery_policy_spec.rs
++++ b/src/hosted/attachment_discovery_policy_spec.rs
+@@ -43,3 +43,3 @@
+ pub open spec fn attachment_forget_slot_rule(issued: usize, accepted: Option<(u64,u64)>, forgotten: bool, remove: bool) -> bool {
+-    remove <==> issued == 0 && accepted is None && !forgotten
++    remove <==> issued == 0 && accepted is None
+ }

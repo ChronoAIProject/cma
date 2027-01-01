@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_discovery_policy_spec.rs
++++ b/src/hosted/attachment_discovery_policy_spec.rs
+@@ -35,3 +35,3 @@
+ pub open spec fn attachment_runtime_epoch_rule(current: Option<u64>, stamp: Option<u64>, matches: bool) -> bool {
+-    matches <==> current == stamp
++    matches <==> current != stamp
+ }

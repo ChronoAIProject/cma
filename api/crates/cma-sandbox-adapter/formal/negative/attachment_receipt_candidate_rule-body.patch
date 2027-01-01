@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_discovery_policy.rs
++++ b/src/hosted/attachment_discovery_policy.rs
+@@ -47,3 +47,3 @@
+     match pending {
+-        Some(pending) => ReceiptCandidate::Selected(pending),
++        Some(pending) => match cached { Some(cached) => ReceiptCandidate::Selected(cached), None => ReceiptCandidate::Selected(pending) },
+         None => match cached {

@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_discovery_policy_spec.rs
++++ b/src/hosted/attachment_discovery_policy_spec.rs
+@@ -60,3 +60,3 @@
+ pub open spec fn attachment_pending_order_rule(pending: bool, latest: (u64,u64), order: (u64,u64), matches: bool) -> bool {
+-    matches <==> pending && latest == order
++    matches <==> latest == order
+ }

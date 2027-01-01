@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_discovery_policy.rs
++++ b/src/hosted/attachment_discovery_policy.rs
+@@ -112,3 +112,3 @@
+ ) -> bool {
+-    issued == 0 && accepted.is_none() && !forgotten
++    issued == 0 && accepted.is_none()
+ }

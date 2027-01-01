@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_discovery_policy_spec.rs
++++ b/src/hosted/attachment_discovery_policy_spec.rs
+@@ -47,3 +47,3 @@
+ pub open spec fn attachment_fault_replay_rule(order: (u64,u64), current: Option<(u64,u64)>, cached: bool, pending: Option<(u64,u64)>, refuse: bool) -> bool {
+-    refuse <==> (current == Some(order) && cached) || pending == Some(order)
++    refuse <==> current == Some(order) && cached
+ }

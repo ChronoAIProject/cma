@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_discovery_policy_spec.rs
++++ b/src/hosted/attachment_discovery_policy_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn attachment_forget_issue_rule(accepted: Option<(u64,u64)>, order: (u64,u64), issued: Option<(bool,u64)>, remove: bool) -> bool {
+-    remove <==> accepted != Some(order) && issued == Some((false,order.1))
++    remove <==> accepted != Some(order) && (issued == Some((false,order.1)) || issued == Some((true,order.1)))
+ }

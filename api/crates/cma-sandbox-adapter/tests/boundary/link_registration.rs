@@ -42,7 +42,10 @@ fn actual_receipt_publication_refuses_displaced_orders_and_streams() {
         hosted_control_values::HostedAttachmentIdentity,
         hosted_link_registration::{publish_verified, VerifiedAttachment},
     };
-    use std::{collections::BTreeMap, sync::{Arc, OnceLock}};
+    use std::{
+        collections::BTreeMap,
+        sync::{Arc, OnceLock},
+    };
 
     let key = (RuntimeHandle::new("runtime"), AgentSlot::new("agent"));
     let stream = Arc::new(OnceLock::new());
@@ -57,7 +60,10 @@ fn actual_receipt_publication_refuses_displaced_orders_and_streams() {
     };
     let receipt = |stream: Arc<OnceLock<uuid::Uuid>>, fence| AttachmentReceipt {
         stream,
-        identity: HostedAttachmentIdentity { authority_fence: fence, ..identity.clone() },
+        identity: HostedAttachmentIdentity {
+            authority_fence: fence,
+            ..identity.clone()
+        },
     };
     let mut orders = BTreeMap::from([(key.clone(), AttachmentOrder::default())]);
     let mut receipts = BTreeMap::from([(key.clone(), receipt(stream.clone(), 7))]);
@@ -76,7 +82,10 @@ fn actual_receipt_publication_refuses_displaced_orders_and_streams() {
     assert!(Arc::ptr_eq(&receipts[&key].stream, &stream));
     let fresh = Arc::new(OnceLock::new());
     let exact = probe(fresh.clone(), 8, Some([(0, 0), (0, 0)]));
-    assert_eq!(publish_verified(&key, &mut orders, &mut receipts, exact), Ok(None));
+    assert_eq!(
+        publish_verified(&key, &mut orders, &mut receipts, exact),
+        Ok(None)
+    );
     assert_eq!(receipts[&key].identity.authority_fence, 8);
     assert!(Arc::ptr_eq(&receipts[&key].stream, &fresh));
 }

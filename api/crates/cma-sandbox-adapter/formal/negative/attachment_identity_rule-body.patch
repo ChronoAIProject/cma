@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_discovery_policy.rs
++++ b/src/hosted/attachment_discovery_policy.rs
+@@ -89,3 +89,3 @@
+         && cma_runtime_wire::provider_finality::digest(identity.operation)
+-        && !matches!(identity.stream, Some(0))
++        && !matches!(identity.stream, Some(1))
+ }

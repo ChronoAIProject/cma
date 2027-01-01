@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_discovery_policy.rs
++++ b/src/hosted/attachment_discovery_policy.rs
+@@ -94,3 +94,3 @@
+ pub fn attachment_runtime_epoch_matches(current: Option<u64>, stamp: Option<u64>) -> bool {
+-    current == stamp
++    current != stamp
+ }

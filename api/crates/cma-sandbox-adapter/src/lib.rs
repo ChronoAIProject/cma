@@ -241,3 +241,7 @@ pub use hosted::provider_attachment_order as hosted_attachment_order;
 pub use hosted::link_registration_policy as hosted_link_registration_policy;
 
 pub use hosted::provider_link_registration as hosted_link_registration;
+
+pub use hosted::attachment_discovery_policy as hosted_attachment_discovery_policy;
+
+pub use hosted::provider_discovery as hosted_provider_discovery;

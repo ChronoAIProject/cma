@@ -689,3 +689,5 @@ mod native_pool_discovery;
 mod attachment_order_policy;
 
 mod link_registration_policy;
+
+mod attachment_discovery_policy;

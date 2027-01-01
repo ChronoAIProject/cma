@@ -1,0 +1,10 @@
+--- a/src/hosted/attachment_discovery_policy_spec.rs
++++ b/src/hosted/attachment_discovery_policy_spec.rs
+@@ -67,5 +67,5 @@
+ pub open spec fn attachment_mutation_targets_rule(route: ProviderMutationRoute<'_>, result: AttachmentTargets) -> bool {
+-    &&& (result is Single) == (route is OpenComplete || route is PrepareResources || route is Restart || route is PurgeSlot)
++    &&& (result is Single) == (route is OpenComplete || route is PrepareResources || route is Restart || route is PurgeSlot || route is Stop)
+     &&& (result is Batch) == (route is RestoreAndReopen)
+-    &&& (result is None) == !(route is OpenComplete || route is PrepareResources || route is Restart || route is PurgeSlot || route is RestoreAndReopen)
++    &&& (result is None) == !(route is OpenComplete || route is PrepareResources || route is Restart || route is PurgeSlot || route is RestoreAndReopen || route is Stop)
+ }

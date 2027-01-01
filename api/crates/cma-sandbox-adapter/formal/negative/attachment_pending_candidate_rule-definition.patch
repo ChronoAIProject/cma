@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_discovery_policy_spec.rs
++++ b/src/hosted/attachment_discovery_policy_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn attachment_pending_candidate_rule(pending: &str, requested: &str, pending_fence: u64, requested_fence: u64, result: bool) -> bool {
+-    result <==> pending@ == requested@ && pending_fence <= requested_fence
++    result <==> pending@ == requested@
+ }

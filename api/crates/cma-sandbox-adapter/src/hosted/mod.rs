@@ -132,3 +132,7 @@ pub mod provider_attachment_order;
 pub mod link_registration_policy;
 
 pub mod provider_link_registration;
+
+pub mod attachment_discovery_policy;
+
+pub mod provider_discovery;

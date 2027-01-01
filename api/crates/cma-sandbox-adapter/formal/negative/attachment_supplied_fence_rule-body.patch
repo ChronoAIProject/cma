@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_discovery_policy.rs
++++ b/src/hosted/attachment_discovery_policy.rs
+@@ -16,3 +16,3 @@
+ ) -> Option<u64> {
+-    if supplied_conversation == held_conversation && supplied_fence != 0 {
++    if supplied_conversation == held_conversation {
+         Some(supplied_fence.max(held_fence))

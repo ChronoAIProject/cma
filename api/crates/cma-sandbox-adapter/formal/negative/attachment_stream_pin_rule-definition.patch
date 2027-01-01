@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_discovery_policy_spec.rs
++++ b/src/hosted/attachment_discovery_policy_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn attachment_stream_pin_rule(expected: Option<u128>, observed: u128, allowed: bool) -> bool {
+-    allowed <==> expected is None || expected == Some(observed)
++    allowed <==> expected is None || expected != Some(observed)
+ }

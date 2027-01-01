@@ -1,8 +1,8 @@
 //! Publish a confirmed receipt under the original transport state's lock.
-use std::{collections::BTreeMap, sync::Arc};
-use cma_runtime_wire::{runtime::RuntimeHandle, AgentSlot};
-use super::provider_attachment_order::{AttachmentDomain, AttachmentOrder, AttachmentReceipt};
 use super::link_registration_policy::{link_retained_receipt_allowed, link_unseen_orders_match};
+use super::provider_attachment_order::{AttachmentDomain, AttachmentOrder, AttachmentReceipt};
+use cma_runtime_wire::{runtime::RuntimeHandle, AgentSlot};
+use std::{collections::BTreeMap, sync::Arc};
 
 pub struct VerifiedAttachment {
     pub receipt: AttachmentReceipt,
@@ -48,7 +48,5 @@ pub fn publish_verified(
     ) {
         return Err(());
     }
-    Ok(orders
-        .get(key)
-        .and_then(|entry| entry.selected_domain))
+    Ok(orders.get(key).and_then(|entry| entry.selected_domain))
 }

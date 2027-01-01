@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_discovery_policy_spec.rs
++++ b/src/hosted/attachment_discovery_policy_spec.rs
+@@ -31,3 +31,3 @@
+         && attachment_boot_id_rule(identity.boot.spec_bytes(), true)
+-        && provider_finality_digest_rule(identity.operation.spec_bytes()) && identity.stream != Some(0u128)
++        && provider_finality_digest_rule(identity.operation.spec_bytes()) && identity.stream != Some(1u128)
+ }

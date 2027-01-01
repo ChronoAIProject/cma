@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_discovery_policy.rs
++++ b/src/hosted/attachment_discovery_policy.rs
+@@ -167,3 +167,3 @@
+ ) -> bool {
+-    pending && latest == order
++    latest == order
+ }

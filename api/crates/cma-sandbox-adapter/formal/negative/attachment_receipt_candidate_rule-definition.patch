@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_discovery_policy_spec.rs
++++ b/src/hosted/attachment_discovery_policy_spec.rs
+@@ -17,3 +17,3 @@
+     match result {
+-        ReceiptCandidate::Selected(receipt) => pending == Some(receipt) || (pending is None && cached == Some(receipt)),
++        ReceiptCandidate::Selected(receipt) => cached == Some(receipt) || (cached is None && pending == Some(receipt)),
+         ReceiptCandidate::Unseen => pending is None && cached is None && accepted is None,

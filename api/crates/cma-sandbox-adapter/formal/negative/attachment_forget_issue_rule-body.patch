@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_discovery_policy.rs
++++ b/src/hosted/attachment_discovery_policy.rs
+@@ -103,3 +103,3 @@
+ ) -> bool {
+-    accepted != Some(order) && matches!(issued, Some((false, sequence)) if sequence == order.1)
++    accepted != Some(order) && matches!(issued, Some((_, sequence)) if sequence == order.1)
+ }

@@ -397,7 +397,7 @@ mod desktop;
 #[path = "provider_transport_tests.rs"]
 mod tests;
 
-#[path = "provider_discovery.rs"]
+#[path = "provider_discovery_caller.rs"]
 mod discovery;
 
 #[path = "provider_history_bridge.rs"]

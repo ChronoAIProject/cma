@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_discovery_policy_spec.rs
++++ b/src/hosted/attachment_discovery_policy_spec.rs
+@@ -52,3 +52,3 @@
+     route == if !pending && current is Some && current != Some(order) {
+-        if order_before(order,latest) { ReplayedReceiptOrder::IgnoreOlder } else { ReplayedReceiptOrder::Reject }
++        if order_before(order,latest) { ReplayedReceiptOrder::Reject } else { ReplayedReceiptOrder::Reject }
+     } else { ReplayedReceiptOrder::Proceed }
