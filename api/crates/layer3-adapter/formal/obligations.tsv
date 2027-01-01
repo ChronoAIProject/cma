@@ -6,6 +6,3 @@ hosted::acp_handshake_rules::mode_repair_inputs	deciding	statement	Retain the ex
 hosted::acp_handshake_rules::missing_mode_session	deciding	statement	Require the exact missing-session JSON error fields and the held session's details.		verus	missing_mode_session_rule
 hosted::acp_handshake_rules::mode_recovery	deciding	statement	Only an empty correlated current-open reply authorizes a reload.		verus	mode_recovery_rule
 hosted::acp_handshake_rules::confirmed_mode	deciding	statement	Report a reload only after its mode acknowledgement and preserve all errors.		verus	mode_confirmation_rule
-prompt_permission::permission_step	deciding	statement	Settle an attachment that defers no permission or reports none open, confirm a reported open one, and keep an unreported one unknown.		verus	permission_step_rule
-prompt_permission::attach_permission	deciding	statement	Confirm an open permission only on the acknowledged write; a refusal, silence or an untried write leaves it unconfirmed.		verus	attach_permission_rule
-prompt_permission::prompt_attempt	deciding	statement	Begin a prompt only when the attachment left no permission open or the runtime confirmed it; otherwise its frame is not begun and it counts as not written.		verus	prompt_attempt_rule

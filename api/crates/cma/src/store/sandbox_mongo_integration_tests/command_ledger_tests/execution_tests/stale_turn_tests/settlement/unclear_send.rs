@@ -364,6 +364,46 @@ async fn stale_turn_unclear_send_is_asked_about_by_the_running_loop() {
     case.finish().await;
 }
 
+/// A report shortly before the interval moves neither the interval nor the
+/// check of the next report.
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn stale_turn_reports_leave_the_interval_on_time() {
+    let case = Owned::prepare("stale_turn_report_pace").await;
+    let (input, _writes) = counted_writes(Some("synthetic lost write"));
+    let mut check = case.check(input, false).await;
+    let worker = case.worker(&check);
+    let operations = AgentOperationService::new(case.store.clone(), check.registry());
+    // The scan of the running turns alternates with that of the waiting turns.
+    // After this one, the loop reads the running turns at 30 seconds.
+    check.sweep().await;
+    let started = Instant::now();
+    let running = check.start();
+    let id = case.reserve("unclear-message").await;
+    case.run(&worker, &id).await;
+    running.until_asked(1).await;
+
+    tokio::time::sleep(Duration::from_secs(24).saturating_sub(started.elapsed())).await;
+    let asked = running.calls().0;
+    operations.request_send_proof(&case.agent().await);
+    running.until_asked(asked + 1).await;
+    let reported = started.elapsed();
+    running.until_asked(asked + 2).await;
+    let scanned = started.elapsed();
+
+    running.let_the_runtime_answer();
+    operations.request_send_proof(&case.agent().await);
+    let waited = case.until_closed().await;
+    println!("reported check at {reported:?}, interval at {scanned:?}, next report {waited:?}");
+    assert!(reported < Duration::from_secs(30), "too late: {reported:?}");
+    assert!(scanned < Duration::from_secs(40), "scanned at {scanned:?}");
+    assert!(waited < Duration::from_secs(15), "closed after {waited:?}");
+    assert_eq!(running.calls(), (asked + 3, 0));
+    case.assert_not_received(&id).await;
+    running.stop().await;
+    case.finish().await;
+}
+
 /// A write that is still running is not asked about. If its writer disappears,
 /// the claim keeps the question back to its end. Then the interval asks.
 #[tokio::test]

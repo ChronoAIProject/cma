@@ -119,7 +119,7 @@ impl Candidate {
     }
 
     /// The state of the row's own send. A delivery that cannot be read counts as closed.
-    // formal: core — Read the newest delivery of the work record and name its state. | BSON Document and Serde | Layer 2 names the state of a delivery in its own proved rule. | stale_turns::evidence::rules::newest_delivery
+    // formal: blocked — Decode the stored delivery of a row and hand it to the shared rule. | BSON decoder | A value that cannot be read counts as closed, so nothing is asked about it. | stale_turns::evidence::tests::an_unacknowledged_dispatch_can_seek_proof_only_with_terminal_reconciliation
     pub fn send_state(row: &Document) -> SendState {
         row.get_document("record")
             .and_then(|record| record.get_document("work"))
@@ -534,7 +534,13 @@ mod tests {
             Candidate::early_hold(&unclear, false),
             Some("delivery_uncertain")
         );
-        for state in ["pre_write_failed", "runtime_lost"] {
+        assert_eq!(Candidate::send_state(&unclear), SendState::Unclear);
+        let received = projected("in_progress", "write_confirmed");
+        assert_eq!(Candidate::early_hold(&received, false), None);
+        for unreadable in [doc! {}, projected("in_progress", "unknown value")] {
+            assert_eq!(Candidate::send_state(&unreadable), SendState::Closed);
+        }
+        for state in ["pre_write_failed", "runtime_lost", "unknown value"] {
             assert_eq!(
                 Candidate::early_hold(&projected("in_progress", state), true),
                 Some("delivery_uncertain")
