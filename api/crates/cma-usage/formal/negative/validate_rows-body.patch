@@ -1,7 +1,9 @@
 --- a/src/completeness_contract.rs
 +++ b/src/completeness_contract.rs
-@@ -514,3 +514,3 @@
-         while index < self.contributions.len() {
--            let result = self.validate_contribution_row(expected, index);
-+            let result = self.validate_contribution_row(expected, 0);
-             #[cfg(verus_keep_ghost)]
+@@ -523,5 +523,5 @@
+             index += 1;
+         }
+-        Ok(())
++        Err("invalid_contribution")
+     }
+ 
