@@ -11,7 +11,7 @@ pub open spec fn title_claim_clock_rule(custody: bool, effect: Effect, server: b
 pub open spec fn title_claim_end_rule(start: i64, duration: u128, end: Option<i64>) -> bool {
     match end {
         Some(end) => end as int == start as int + duration as int,
-        None => i64::MAX as int < duration as int || i64::MAX as int < start as int + duration as int,
+        None => (i64::MAX as int) < duration as int || (i64::MAX as int) < start as int + duration as int,
     }
 }
 

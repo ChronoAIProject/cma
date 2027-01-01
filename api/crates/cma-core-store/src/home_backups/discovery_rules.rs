@@ -6,6 +6,8 @@ use vstd::prelude::*;
 use cma_sandbox_domain::status::SandboxStatus;
 
 use super::expiry_rules::HomeBackupTimeTest;
+#[cfg(verus_keep_ghost)]
+use super::retirement_rules::home_backup_retirement_home_rule;
 use super::retirement_rules::{home_backup_retirement_home_matches, HomeBackupRetirementHome};
 
 #[cfg(verus_keep_ghost)]
