@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_relay_policy.rs
++++ b/src/hosted/provider_relay_policy.rs
+@@ -82,3 +82,3 @@
+ pub fn provider_relay_admission(origin: RelayOrigin<'_>, value: &[u8], provenance: &[u8]) -> bool {
+-    provider_relay_origin(origin) && provider_relay_envelope(value, provenance)
++    provider_relay_origin(origin) || provider_relay_envelope(value, provenance)
+ }

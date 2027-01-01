@@ -3,8 +3,7 @@
 use cma_runtime_wire::runtime::RuntimeCredential;
 
 use super::provider_relay_policy::{
-    provider_relay_envelope, provider_relay_identity, provider_relay_origin, RelayIdentity,
-    RelayOrigin,
+    provider_relay_admission, provider_relay_identity, RelayIdentity, RelayOrigin,
 };
 
 #[derive(Clone, PartialEq, Eq)]
@@ -14,23 +13,26 @@ pub struct ProviderToolRelay {
     pub credential: RuntimeCredential,
 }
 
-// formal: blocked — Parse and render the original relay URL. | URL parser and opaque Wire credential | Apply provider_relay_origin to the parsed components before checking the actual credential envelope against the held scope. | hosted_provider_relay::relay_preserves_the_original_origin_and_endpoint
+// formal: blocked — Parse and render the original relay URL. | URL parser and opaque Wire credential | Call provider_relay_admission with the parsed origin and actual credential and scope bytes. | hosted_provider_relay::relay_preserves_the_original_origin_and_endpoint
 pub fn provider_tool_relay(
     origin: &str,
     credential: RuntimeCredential,
     provenance: &str,
 ) -> Option<ProviderToolRelay> {
     let mut endpoint = url::Url::parse(origin).ok()?;
-    if !provider_relay_origin(RelayOrigin {
-        scheme: endpoint.scheme(),
-        host: endpoint.host_str(),
-        username: endpoint.username(),
-        password: endpoint.password(),
-        query: endpoint.query(),
-        fragment: endpoint.fragment(),
-        path: endpoint.path(),
-    }) || !provider_relay_envelope(credential.expose().as_bytes(), provenance.as_bytes())
-    {
+    if !provider_relay_admission(
+        RelayOrigin {
+            scheme: endpoint.scheme(),
+            host: endpoint.host_str(),
+            username: endpoint.username(),
+            password: endpoint.password(),
+            query: endpoint.query(),
+            fragment: endpoint.fragment(),
+            path: endpoint.path(),
+        },
+        credential.expose().as_bytes(),
+        provenance.as_bytes(),
+    ) {
         return None;
     }
     let origin = endpoint.to_string();

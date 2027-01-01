@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_relay_policy_spec.rs
++++ b/src/hosted/provider_relay_policy_spec.rs
+@@ -41,3 +41,3 @@
+     result == (provider_relay_origin_rule(origin, true)
+-        && provider_relay_envelope_rule(value, provenance, true))
++        || provider_relay_envelope_rule(value, provenance, true))
+ }

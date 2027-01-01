@@ -32,6 +32,16 @@ pub open spec fn provider_relay_envelope_rule(value: Seq<u8>, provenance: Seq<u8
             #[trigger] relay_envelope_byte(value, provenance, position))
 }
 
+pub open spec fn provider_relay_admission_rule(
+    origin: RelayOrigin,
+    value: Seq<u8>,
+    provenance: Seq<u8>,
+    result: bool,
+) -> bool {
+    result == (provider_relay_origin_rule(origin, true)
+        && provider_relay_envelope_rule(value, provenance, true))
+}
+
 pub open spec fn provider_relay_identity_rule(
     left: Option<RelayIdentity>, right: Option<RelayIdentity>, result: bool,
 ) -> bool {

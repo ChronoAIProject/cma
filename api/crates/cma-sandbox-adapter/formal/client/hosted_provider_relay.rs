@@ -1,6 +1,6 @@
 use cma_sandbox_adapter::provider_relay_policy::{
-    provider_relay_envelope, provider_relay_identity, provider_relay_origin, relay_envelope_byte,
-    RelayIdentity, RelayOrigin,
+    provider_relay_admission, provider_relay_envelope, provider_relay_envelope_rule,
+    provider_relay_identity, provider_relay_origin, relay_envelope_byte, RelayIdentity, RelayOrigin,
 };
 use vstd::prelude::*;
 
@@ -48,6 +48,19 @@ pub fn check_provider_relay_envelope(value: &[u8], provenance: &[u8]) {
         }
     }
     assert(result == expected); // checks provider_relay_envelope_rule with check_provider_relay_envelope in hosted_provider_relay::relay_envelope_accepts_only_the_original_scope_and_lowercase_spelling
+}
+
+pub fn check_provider_relay_admission(origin: RelayOrigin<'_>, value: &[u8], provenance: &[u8]) {
+    let ghost rejected_origin = origin.scheme@ != "https"@
+        || origin.host is None
+        || origin.username@.len() > 0
+        || origin.password is Some
+        || origin.query is Some
+        || origin.fragment is Some
+        || (origin.path@.len() != 0 && origin.path@ != "/"@);
+    let ghost accepted_envelope = provider_relay_envelope_rule(value@, provenance@, true);
+    let result = provider_relay_admission(origin, value, provenance);
+    assert(!result == (rejected_origin || !accepted_envelope)); // checks provider_relay_admission_rule with check_provider_relay_admission in hosted_provider_relay::relay_preserves_the_original_origin_and_endpoint
 }
 
 pub fn check_provider_relay_identity(left: Option<RelayIdentity<'_>>, right: Option<RelayIdentity<'_>>) {

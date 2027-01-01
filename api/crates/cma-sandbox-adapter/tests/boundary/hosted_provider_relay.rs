@@ -5,6 +5,18 @@ use cma_sandbox_adapter::provider_relay_policy::provider_relay_envelope;
 #[test]
 fn relay_preserves_the_original_origin_and_endpoint() {
     let envelope = format!("cma_pt_hold_{}", "0a".repeat(32));
+    let wrong_scope = format!("cma_pt_other_{}", "0a".repeat(32));
+    for (origin, value, expected) in [
+        ("https://fixture.example.test", envelope.as_str(), true),
+        ("https://fixture.example.test", wrong_scope.as_str(), false),
+        ("http://fixture.example.test", envelope.as_str(), false),
+        ("http://fixture.example.test", wrong_scope.as_str(), false),
+    ] {
+        assert_eq!(
+            provider_tool_relay(origin, RuntimeCredential::new(value), "hold").is_some(),
+            expected,
+        );
+    }
     for origin in [
         "https://fixture.example.test",
         "https://fixture.example.test/",

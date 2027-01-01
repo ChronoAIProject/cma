@@ -1749,6 +1749,7 @@ items = [
     "provider_relay_policy::RelayOrigin::query", "provider_relay_policy::RelayOrigin::fragment",
     "provider_relay_policy::RelayOrigin::path", "provider_relay_policy::RelayIdentity",
     "provider_relay_policy::RelayIdentity::origin", "provider_relay_policy::RelayIdentity::endpoint",
+    "provider_relay_policy::provider_relay_admission",
     "provider_relay_policy::RelayIdentity::credential", "provider_relay_policy::provider_relay_origin",
     "provider_relay_policy::provider_relay_envelope", "provider_relay_policy::provider_relay_identity",
 ]

@@ -78,6 +78,11 @@ pub fn provider_relay_envelope(value: &[u8], provenance: &[u8]) -> bool {
     true
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provider_relay_admission_rule(origin, value@, provenance@, result)))]
+pub fn provider_relay_admission(origin: RelayOrigin<'_>, value: &[u8], provenance: &[u8]) -> bool {
+    provider_relay_origin(origin) && provider_relay_envelope(value, provenance)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct RelayIdentity<'a> {
     pub origin: &'a str,
