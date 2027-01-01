@@ -139,4 +139,26 @@ pub fn fenced_pool_patch_preserves_status_and_the_reread_limit() {
     assert(missing == FencedPoolPatchErrorAction::Reread && conflict == FencedPoolPatchErrorAction::Reread && precondition == FencedPoolPatchErrorAction::Reread && live_missing == FencedPoolPatchErrorAction::ProviderError && live_conflict == FencedPoolPatchErrorAction::ProviderError && live_precondition == FencedPoolPatchErrorAction::PreconditionFailed && server == FencedPoolPatchErrorAction::ProviderError && transport == FencedPoolPatchErrorAction::ProviderError); // checks fenced_pool_patch_error_rule with pool_management_target::fenced_pool_patch_preserves_status_and_the_reread_limit in pool_management_target::pool_management_fenced::fenced_pool_actions_keep_the_one_reread
 }
 
+pub fn native_pool_retirement_keeps_exact_identity_and_error_priority() {
+    proof { reveal_strlit("scope"); reveal_strlit("owner"); reveal_strlit("uid"); reveal_strlit("kind"); reveal_strlit("digest"); reveal_strlit("other"); }
+    let expected = ExpectedPoolRetirement { namespace: "scope", owner: "owner", uid: Some("uid"), kind: "kind", config_digest: "digest" };
+    let unpinned = ExpectedPoolRetirement { namespace: "scope", owner: "owner", uid: None, kind: "kind", config_digest: "digest" };
+    let original = ObservedPoolRetirement { namespace: Some("scope"), owner: Some("owner"), uid: Some("uid"), kind: Some("kind"), config_digest: Some("digest") };
+    let foreign_namespace = ObservedPoolRetirement { namespace: Some("other"), owner: Some("owner"), uid: None, kind: None, config_digest: None };
+    let foreign_owner = ObservedPoolRetirement { namespace: Some("scope"), owner: None, uid: None, kind: None, config_digest: None };
+    let no_uid = ObservedPoolRetirement { namespace: Some("scope"), owner: Some("owner"), uid: None, kind: Some("kind"), config_digest: Some("digest") };
+    let replaced = ObservedPoolRetirement { namespace: Some("scope"), owner: Some("owner"), uid: Some("other"), kind: None, config_digest: None };
+    let wrong_kind = ObservedPoolRetirement { namespace: Some("scope"), owner: Some("owner"), uid: Some("uid"), kind: Some("other"), config_digest: Some("digest") };
+    let wrong_digest = ObservedPoolRetirement { namespace: Some("scope"), owner: Some("owner"), uid: Some("uid"), kind: Some("kind"), config_digest: None };
+    let accepted = pool_retirement_identity(expected, original);
+    let namespace = pool_retirement_identity(expected, foreign_namespace);
+    let owner = pool_retirement_identity(expected, foreign_owner);
+    let uid_missing = pool_retirement_identity(expected, no_uid);
+    let replacement = pool_retirement_identity(expected, replaced);
+    let kind = pool_retirement_identity(expected, wrong_kind);
+    let digest = pool_retirement_identity(expected, wrong_digest);
+    let historical = pool_retirement_identity(unpinned, no_uid);
+    assert(accepted == PoolRetirementIdentity::Original && namespace == PoolRetirementIdentity::Foreign && owner == PoolRetirementIdentity::Foreign && uid_missing == PoolRetirementIdentity::Replaced && replacement == PoolRetirementIdentity::Replaced && kind == PoolRetirementIdentity::DefinitionMismatch && digest == PoolRetirementIdentity::DefinitionMismatch && historical == PoolRetirementIdentity::Original); // checks pool_retirement_identity_rule with pool_management_target::native_pool_retirement_keeps_exact_identity_and_error_priority in pool_management_target::pool_management_fenced::retirement_identity_prioritizes_the_original_scope_and_uid
+}
+
 }

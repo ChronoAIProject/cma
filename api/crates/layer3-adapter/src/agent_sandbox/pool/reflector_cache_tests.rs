@@ -585,6 +585,35 @@ async fn v2_retirement_never_trusts_absence_the_watch_did_not_observe() {
     let pools = fixture.client.clone().with_reflector_cache(cache.clone());
     fixture.state.lock().unwrap().calls.clear();
 
+    let original = fixture.row("sandboxwarmpools", &binding.name);
+    let foreign = crate::AdapterError::Rejected(
+        "warm pool retirement refused: object not owned by this deployment".into(),
+    );
+    let definition = crate::AdapterError::Rejected(
+        "warm pool retirement refused: definition kind or config digest does not match".into(),
+    );
+    let owner_path = format!("/metadata/labels/{}", super::OWNER_LABEL.replace('~', "~0").replace('/', "~1"));
+    for (field, value, expected) in [
+        ("/metadata/namespace", json!("foreign"), foreign.clone()),
+        (owner_path.as_str(), json!("foreign-owner"), foreign),
+        ("/metadata/uid", json!("replacement"), crate::AdapterError::NativePoolBindingUidMismatch),
+        ("/kind", json!("OtherKind"), definition.clone()),
+        ("/metadata/annotations/cma~1native-pool-config", json!("other-config"), definition),
+    ] {
+        fixture.edit("sandboxwarmpools", &binding.name, |row| {
+            *row.pointer_mut(field).unwrap() = value;
+        });
+        assert_eq!(
+            pools.retire_pool_v2(&config_sha256, Some(&binding.uid), Some(&binding.template_uid))
+                .await
+                .unwrap_err(),
+            expected
+        );
+        assert_eq!(http_calls(&fixture), [format!("GET {pool_path}")]);
+        fixture.state.lock().unwrap().calls.clear();
+        fixture.edit("sandboxwarmpools", &binding.name, |row| *row = original.clone());
+    }
+
     assert_eq!(
         retire(&pools, &config_sha256, &binding).await,
         PoolRemovalStatus::PendingPoolDeletion

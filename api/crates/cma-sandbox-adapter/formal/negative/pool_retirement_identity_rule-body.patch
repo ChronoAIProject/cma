@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/management_target_policy.rs
++++ b/src/agent_sandbox/pool/management_target_policy.rs
+@@ -211,3 +211,2 @@
+     if !matches!(observed.namespace, Some(namespace) if namespace == expected.namespace)
+-        || !matches!(observed.owner, Some(owner) if owner == expected.owner)
+     {

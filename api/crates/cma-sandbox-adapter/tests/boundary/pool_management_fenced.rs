@@ -83,3 +83,88 @@ fn fenced_pool_actions_keep_the_one_reread() {
         );
     }
 }
+
+#[test]
+fn retirement_identity_prioritizes_the_original_scope_and_uid() {
+    use cma_sandbox_adapter::management_target_policy::{
+        pool_retirement_identity, ExpectedPoolRetirement, ObservedPoolRetirement,
+        PoolRetirementIdentity::{DefinitionMismatch, Foreign, Original, Replaced},
+    };
+    let expected = ExpectedPoolRetirement {
+        namespace: "native",
+        owner: "owner",
+        uid: Some("pool-uid"),
+        kind: "SandboxWarmPool",
+        config_digest: "config",
+    };
+    let original = ObservedPoolRetirement {
+        namespace: Some("native"),
+        owner: Some("owner"),
+        uid: Some("pool-uid"),
+        kind: Some("SandboxWarmPool"),
+        config_digest: Some("config"),
+    };
+    for (observed, result) in [
+        (original, Original),
+        (
+            ObservedPoolRetirement {
+                namespace: None,
+                uid: None,
+                ..original
+            },
+            Foreign,
+        ),
+        (
+            ObservedPoolRetirement {
+                owner: Some("another-owner"),
+                uid: None,
+                ..original
+            },
+            Foreign,
+        ),
+        (
+            ObservedPoolRetirement {
+                uid: Some("replacement"),
+                kind: None,
+                ..original
+            },
+            Replaced,
+        ),
+        (
+            ObservedPoolRetirement {
+                uid: None,
+                ..original
+            },
+            Replaced,
+        ),
+        (
+            ObservedPoolRetirement {
+                kind: None,
+                ..original
+            },
+            DefinitionMismatch,
+        ),
+        (
+            ObservedPoolRetirement {
+                config_digest: Some("different"),
+                ..original
+            },
+            DefinitionMismatch,
+        ),
+    ] {
+        assert_eq!(pool_retirement_identity(expected, observed), result);
+    }
+    assert_eq!(
+        pool_retirement_identity(
+            ExpectedPoolRetirement {
+                uid: None,
+                ..expected
+            },
+            ObservedPoolRetirement {
+                uid: None,
+                ..original
+            },
+        ),
+        Original
+    );
+}

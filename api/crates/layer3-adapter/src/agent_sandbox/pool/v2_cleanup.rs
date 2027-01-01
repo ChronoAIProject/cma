@@ -4,7 +4,13 @@
 //! Checkpoints Claim UID, assigned Sandbox name/UID, and PVC UID BEFORE issuing
 //! any Foreground DELETE, validates every ownerReference UID before deleting or
 //! certifying absence, and requires absence of Claim, original Sandbox, Pod, and PVC.
-use cma_sandbox_adapter::retiring_pod::RetiringPodError;
+use cma_sandbox_adapter::{
+    management_target_policy::{
+        pool_retirement_identity, ExpectedPoolRetirement, ObservedPoolRetirement,
+        PoolRetirementIdentity,
+    },
+    retiring_pod::RetiringPodError,
+};
 use kube::api::{DeleteParams, DynamicObject, Preconditions, PropagationPolicy};
 use kube::ResourceExt;
 
@@ -19,6 +25,7 @@ const SANDBOX_API_VERSION: &str = "agents.x-k8s.io/v1beta1";
 
 impl AgentSandboxPools {
     /// Confirm the live definition matches the recorded retirement identity.
+    // formal: blocked — Preserve named retirement identity checks and original refusal messages. | Read Kubernetes namespace, labels, UID, kind and digest and map the Adapter result to Layer 3 errors | Refuse foreign deployment before replacement, then check kind and digest. | agent_sandbox::pool::reflector_cache_tests::v2_retirement_never_trusts_absence_the_watch_did_not_observe
     pub(super) fn verify_retirement_ownership(
         &self,
         obj: &DynamicObject,
@@ -26,26 +33,32 @@ impl AgentSandboxPools {
         expected_kind: &str,
         config_sha256: &str,
     ) -> Result<()> {
-        if obj.namespace().as_deref() != Some(&self.config.namespace)
-            || obj.labels().get(OWNER_LABEL) != Some(&self.config.deployment)
-        {
-            return Err(rejected(
+        let identity = pool_retirement_identity(
+            ExpectedPoolRetirement {
+                namespace: &self.config.namespace,
+                owner: &self.config.deployment,
+                uid: expected_uid,
+                kind: expected_kind,
+                config_digest: config_sha256,
+            },
+            ObservedPoolRetirement {
+                namespace: obj.metadata.namespace.as_deref(),
+                owner: obj.labels().get(OWNER_LABEL).map(String::as_str),
+                uid: obj.metadata.uid.as_deref(),
+                kind: obj.types.as_ref().map(|types| types.kind.as_str()),
+                config_digest: obj.annotations().get(DIGEST_ANNOTATION).map(String::as_str),
+            },
+        );
+        match identity {
+            PoolRetirementIdentity::Foreign => Err(rejected(
                 "warm pool retirement refused: object not owned by this deployment",
-            ));
-        }
-        if let Some(uid) = expected_uid {
-            if obj.uid().as_deref() != Some(uid) {
-                return Err(AdapterError::NativePoolBindingUidMismatch);
-            }
-        }
-        if obj.types.as_ref().map(|types| types.kind.as_str()) != Some(expected_kind)
-            || obj.annotations().get(DIGEST_ANNOTATION).map(String::as_str) != Some(config_sha256)
-        {
-            return Err(rejected(
+            )),
+            PoolRetirementIdentity::Replaced => Err(AdapterError::NativePoolBindingUidMismatch),
+            PoolRetirementIdentity::DefinitionMismatch => Err(rejected(
                 "warm pool retirement refused: definition kind or config digest does not match",
-            ));
+            )),
+            PoolRetirementIdentity::Original => Ok(()),
         }
-        Ok(())
     }
 
     /// Checkpoint Claim/descendant identities before DELETE and prove physical

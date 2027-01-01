@@ -159,4 +159,24 @@ pub open spec fn fenced_pool_patch_error_rule(
     }
 }
 
+pub open spec fn pool_retirement_identity_rule(
+    expected: ExpectedPoolRetirement<'_>,
+    observed: ObservedPoolRetirement<'_>,
+    result: PoolRetirementIdentity,
+) -> bool {
+    if !pool_target_same_uid(Some(expected.namespace), observed.namespace)
+        || !pool_target_same_uid(Some(expected.owner), observed.owner)
+    {
+        result == PoolRetirementIdentity::Foreign
+    } else if expected.uid is Some && !pool_target_same_uid(expected.uid, observed.uid) {
+        result == PoolRetirementIdentity::Replaced
+    } else if !pool_target_same_uid(Some(expected.kind), observed.kind)
+        || !pool_target_same_uid(Some(expected.config_digest), observed.config_digest)
+    {
+        result == PoolRetirementIdentity::DefinitionMismatch
+    } else {
+        result == PoolRetirementIdentity::Original
+    }
+}
+
 }

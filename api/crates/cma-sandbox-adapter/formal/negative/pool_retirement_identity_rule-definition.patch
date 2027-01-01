@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/management_target_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
+@@ -167,3 +167,2 @@
+     if !pool_target_same_uid(Some(expected.namespace), observed.namespace)
+-        || !pool_target_same_uid(Some(expected.owner), observed.owner)
+     {

@@ -173,3 +173,53 @@ pub fn fenced_pool_patch_error_action(
         FencedPoolPatchErrorAction::ProviderError
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ExpectedPoolRetirement<'a> {
+    pub namespace: &'a str,
+    pub owner: &'a str,
+    pub uid: Option<&'a str>,
+    pub kind: &'a str,
+    pub config_digest: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ObservedPoolRetirement<'a> {
+    pub namespace: Option<&'a str>,
+    pub owner: Option<&'a str>,
+    pub uid: Option<&'a str>,
+    pub kind: Option<&'a str>,
+    pub config_digest: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PoolRetirementIdentity {
+    Foreign,
+    Replaced,
+    DefinitionMismatch,
+    Original,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_retirement_identity_rule(expected, observed, result)))]
+pub fn pool_retirement_identity(
+    expected: ExpectedPoolRetirement<'_>,
+    observed: ObservedPoolRetirement<'_>,
+) -> PoolRetirementIdentity {
+    if !matches!(observed.namespace, Some(namespace) if namespace == expected.namespace)
+        || !matches!(observed.owner, Some(owner) if owner == expected.owner)
+    {
+        return PoolRetirementIdentity::Foreign;
+    }
+    if expected.uid.is_some() && !pool_target_uid_matches(expected.uid, observed.uid) {
+        return PoolRetirementIdentity::Replaced;
+    }
+    if !matches!(observed.kind, Some(kind) if kind == expected.kind)
+        || !matches!(observed.config_digest, Some(digest) if digest == expected.config_digest)
+    {
+        return PoolRetirementIdentity::DefinitionMismatch;
+    }
+    PoolRetirementIdentity::Original
+}
