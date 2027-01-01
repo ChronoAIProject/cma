@@ -22,7 +22,7 @@ pub enum ProofStart<P> {
 
 /// A quarantined Agent is refused before its stored proof is decoded.
 #[cfg_attr(verus_keep_ghost, verus_spec(start =>
-    requires parse.requires(()),
+    requires !quarantined ==> crate::rules::answers_one_result(parse),
     ensures legacy_proof_start_rule(quarantined, head, parse, start),
 ))]
 pub fn proof_start<P, E, F>(quarantined: bool, head: u64, parse: F) -> Result<ProofStart<P>, E>
@@ -222,7 +222,7 @@ pub fn audits_corruption(quarantined: bool, result: ProofResult) -> bool {
 
 /// Damage quarantines the Agent for every caller but the one that keeps its own disposition.
 #[cfg_attr(verus_keep_ghost, verus_spec(quarantine =>
-    requires equal.requires((caller, exception)),
+    requires equal.requires((caller, exception)), result is Corrupt ==> crate::rules::answers_once_for(equal, caller, exception),
     ensures legacy_proof_quarantine_rule(caller, exception, equal, result, quarantine),
 ))]
 pub fn quarantines<'a, C, F: Fn(&'a C, &'a C) -> bool>(
@@ -279,7 +279,7 @@ pub fn notes_quarantine(bounded: bool, quarantined: bool) -> bool {
 
 /// A proof or capture uses only the unchanged Agent of its row.
 #[cfg_attr(verus_keep_ghost, verus_spec(unchanged =>
-    requires forall |left: &'a A, right: &'a A| #[trigger] equal.requires((left, right)),
+    requires equal.requires((stored, agent)), crate::rules::answers_once_for(equal, stored, agent),
     ensures legacy_agent_unchanged_rule(stored, agent, equal, unchanged),
 ))]
 pub fn agent_unchanged<'a, A, F: Fn(&'a A, &'a A) -> bool>(

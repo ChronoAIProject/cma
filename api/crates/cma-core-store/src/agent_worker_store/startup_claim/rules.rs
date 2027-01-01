@@ -112,7 +112,7 @@ pub fn claim_custody(
 
 // Rule — A later attempt continues only with the lease of the first one, before its deadline. A startup that waited for its Workspace has no deadline yet.
 #[cfg_attr(verus_keep_ghost, verus_spec(same =>
-    requires first matches Some((first, _)) ==> equal.requires((first, stored)),
+    requires first matches Some((first, _)) ==> equal.requires((first, stored)) && crate::rules::answers_once_for(equal, first, stored),
     ensures startup_observation_rule(first, stored, custody, now_ms, equal, same),
 ))]
 pub fn same_observation<L>(

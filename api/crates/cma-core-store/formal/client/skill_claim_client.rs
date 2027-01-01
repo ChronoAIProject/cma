@@ -194,4 +194,26 @@ fn an_attempt_after_its_commit_claims_or_repeats() {
     assert(claimed == Answer::Ok(Some(Some(5))) && again == Answer::Ok(None) && failed == Answer::Err(1009)); // checks skill_attempt_ended_rule with skill_claim_client::an_attempt_after_its_commit_claims_or_repeats in skill_claim::every_end_of_an_attempt_has_its_answer
 }
 
+proof fn an_attempt_left_has_one_answer<A, D, E, F: FnOnce(E) -> D>(
+    leave: ClaimLeave<D, E>, convert: F, one: Result<Option<Option<A>>, D>, other: Result<Option<Option<A>>, D>,
+)
+    requires
+        leave matches ClaimLeave::Failed(error) ==> cma_core_store::rules::answers_one_result_to(convert, error),
+        skill_attempt_left_rule(leave, convert, one),
+        skill_attempt_left_rule(leave, convert, other),
+    ensures one == other,
+{
+}
+
+proof fn an_attempt_ended_has_one_answer<A, D, E, F: FnOnce(E) -> D>(
+    end: ClaimEnd<A, E>, convert: F, one: Result<Option<Option<A>>, D>, other: Result<Option<Option<A>>, D>,
+)
+    requires
+        end matches ClaimEnd::Failed(error) ==> cma_core_store::rules::answers_one_result_to(convert, error),
+        skill_attempt_ended_rule(end, convert, one),
+        skill_attempt_ended_rule(end, convert, other),
+    ensures one == other,
+{
+}
+
 } // verus!

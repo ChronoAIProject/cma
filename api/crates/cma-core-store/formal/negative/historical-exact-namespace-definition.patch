@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -292,3 +292,3 @@
+@@ -471,3 +471,3 @@
      pub open spec fn census_membership_rule(previous: Seq<&str>, name: &str, found: bool) -> bool {
 -        found == census_has_namespace(previous, name)
 +        found ==> census_has_namespace(previous, name)

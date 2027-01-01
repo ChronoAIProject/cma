@@ -1,6 +1,6 @@
 --- a/src/agent_worker_store/skill_claim/rules.rs
 +++ b/src/agent_worker_store/skill_claim/rules.rs
-@@ -122,3 +122,3 @@
+@@ -116,3 +116,3 @@
  pub fn due_read(limit: u16, greatest: u16, accepted: bool, buckets: usize) -> DueRead {
 -    if limit == 0 || limit > greatest {
 +    if limit > greatest {

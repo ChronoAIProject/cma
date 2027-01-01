@@ -43,4 +43,26 @@ fn an_unknown_park_needs_its_row_and_its_owner() {
     assert(stored == Parked::Ok(Some(5)) && missing is Err && replaced == Parked::Ok(None) && unread is Err); // checks inspection_park_unknown_rule with inspection_parking_client::an_unknown_park_needs_its_row_and_its_owner in inspection_parking::every_end_of_a_park_has_its_answer
 }
 
+proof fn a_committed_park_has_one_answer<I, E, X, F: FnOnce(E) -> X>(
+    id: I, resolution: CommitResolution<E>, failed: F, one: Result<Option<Option<ParkedCommit<I, E>>>, X>, other: Result<Option<Option<ParkedCommit<I, E>>>, X>,
+)
+    requires
+        resolution matches CommitResolution::Failed(error) ==> cma_core_store::rules::answers_one_result_to(failed, error),
+        inspection_park_commit_rule(id, resolution, failed, one),
+        inspection_park_commit_rule(id, resolution, failed, other),
+    ensures one == other,
+{
+}
+
+proof fn an_unknown_park_has_one_answer<I, F: FnOnce() -> OwnershipError>(
+    owned: Result<(), OwnershipError>, recorded: bool, id: I, unknown: F, one: Result<Option<I>, OwnershipError>, other: Result<Option<I>, OwnershipError>,
+)
+    requires
+        owned is Ok && !recorded ==> cma_core_store::rules::answers_one_result(unknown),
+        inspection_park_unknown_rule(owned, recorded, id, unknown, one),
+        inspection_park_unknown_rule(owned, recorded, id, unknown, other),
+    ensures one == other,
+{
+}
+
 } // verus!

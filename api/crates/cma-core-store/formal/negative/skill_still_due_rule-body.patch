@@ -1,6 +1,6 @@
 --- a/src/agent_worker_store/skill_claim/rules.rs
 +++ b/src/agent_worker_store/skill_claim/rules.rs
-@@ -200,3 +200,3 @@
+@@ -194,3 +194,3 @@
  pub fn still_due(read: (&str, &str), candidate: (&str, &str), leased: bool, due: bool) -> bool {
 -    read.0 == candidate.0 && read.1 == candidate.1 && !leased && due
 +    read.0 == candidate.0 && !leased && due

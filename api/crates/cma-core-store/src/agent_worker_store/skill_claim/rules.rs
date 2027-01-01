@@ -278,7 +278,7 @@ pub fn claim_fence(fence: u64) -> Option<u64> {
 
 // Rule — An attempt that ended before its commit runs again, or answers that the skill is unclaimed, or reports its refusal. Only a driver error is converted.
 #[cfg_attr(verus_keep_ghost, verus_spec(answer =>
-    requires leave matches ClaimLeave::Failed(error) ==> convert.requires((error,)),
+    requires leave matches ClaimLeave::Failed(error) ==> crate::rules::answers_one_result_to(convert, error),
     ensures skill_attempt_left_rule(leave, convert, answer),
 ))]
 pub fn attempt_left<A, D, E, F: FnOnce(E) -> D>(
@@ -295,7 +295,7 @@ pub fn attempt_left<A, D, E, F: FnOnce(E) -> D>(
 
 // Rule — An attempt after its commit answers with the claimed skill, or runs again, or reports the converted error.
 #[cfg_attr(verus_keep_ghost, verus_spec(answer =>
-    requires end matches ClaimEnd::Failed(error) ==> convert.requires((error,)),
+    requires end matches ClaimEnd::Failed(error) ==> crate::rules::answers_one_result_to(convert, error),
     ensures skill_attempt_ended_rule(end, convert, answer),
 ))]
 pub fn attempt_ended<A, D, E, F: FnOnce(E) -> D>(

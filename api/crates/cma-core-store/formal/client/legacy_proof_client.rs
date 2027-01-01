@@ -164,4 +164,37 @@ pub fn a_segmented_log_has_its_own_reader(format: u64) {
     assert(legacy && !segmented); // checks legacy_reader_format_rule with legacy_proof_client::a_segmented_log_has_its_own_reader in agent_log_legacy_proof::a_stored_prefix_proves_only_its_own_agent_and_rows
 }
 
+proof fn a_proof_start_has_one_answer<P, E, F: FnOnce() -> Result<Option<P>, E>>(
+    quarantined: bool, head: u64, parse: F, one: Result<ProofStart<P>, E>, other: Result<ProofStart<P>, E>,
+)
+    requires
+        !quarantined ==> cma_core_store::rules::answers_one_result(parse),
+        legacy_proof_start_rule(quarantined, head, parse, one),
+        legacy_proof_start_rule(quarantined, head, parse, other),
+    ensures one == other,
+{
+}
+
+proof fn a_quarantine_has_one_answer<'a, C, F: Fn(&'a C, &'a C) -> bool>(
+    caller: &'a C, exception: &'a C, equal: F, result: ProofResult, one: bool, other: bool,
+)
+    requires
+        result is Corrupt ==> cma_core_store::rules::answers_once_for(equal, caller, exception),
+        legacy_proof_quarantine_rule(caller, exception, equal, result, one),
+        legacy_proof_quarantine_rule(caller, exception, equal, result, other),
+    ensures one == other,
+{
+}
+
+proof fn an_unchanged_agent_has_one_answer<'a, A, F: Fn(&'a A, &'a A) -> bool>(
+    stored: &'a A, agent: &'a A, equal: F, one: bool, other: bool,
+)
+    requires
+        cma_core_store::rules::answers_once_for(equal, stored, agent),
+        legacy_agent_unchanged_rule(stored, agent, equal, one),
+        legacy_agent_unchanged_rule(stored, agent, equal, other),
+    ensures one == other,
+{
+}
+
 }

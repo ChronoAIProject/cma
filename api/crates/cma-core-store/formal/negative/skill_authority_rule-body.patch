@@ -1,6 +1,6 @@
 --- a/src/agent_worker_store/skill_claim/rules.rs
 +++ b/src/agent_worker_store/skill_claim/rules.rs
-@@ -179,3 +179,3 @@
+@@ -173,3 +173,3 @@
              Some((placed_agent, placed_sandbox)) => {
 -                placed_agent == agent && placed_sandbox == sandbox
 +                placed_agent == agent

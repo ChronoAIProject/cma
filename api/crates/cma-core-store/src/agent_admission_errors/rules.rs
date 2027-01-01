@@ -39,7 +39,7 @@ pub fn admission_error<D, E>(error: StepError<D, E>) -> AdmissionError<D, E> {
 
 // Rule — A domain error is returned unchanged; only a driver error is converted, once, from its own payload.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires error matches StepError::Driver(source) ==> convert.requires((source,)),
+    requires error matches StepError::Driver(source) ==> crate::rules::answers_one_result_to(convert, source),
     ensures step_error_rule(error, convert, result),
 ))]
 pub fn step_error<D, E, F: FnOnce(E) -> D>(error: StepError<D, E>, convert: F) -> ReportedError<D> {

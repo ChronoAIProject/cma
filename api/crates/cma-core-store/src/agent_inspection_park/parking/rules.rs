@@ -26,7 +26,7 @@ pub fn parking_owned(enabled: bool, owned: bool) -> bool {
 
 // Rule — A confirmed commit stores the park and a known abort repeats it. An unknown commit keeps the park and its error for the read, and a failed one reports the converted error.
 #[cfg_attr(verus_keep_ghost, verus_spec(answer =>
-    requires resolution matches CommitResolution::Failed(error) ==> failed.requires((error,)),
+    requires resolution matches CommitResolution::Failed(error) ==> crate::rules::answers_one_result_to(failed, error),
     ensures inspection_park_commit_rule(id, resolution, failed, answer),
 ))]
 pub fn park_committed<I, E, X, F: FnOnce(E) -> X>(
@@ -44,7 +44,7 @@ pub fn park_committed<I, E, X, F: FnOnce(E) -> X>(
 
 // Rule — After an unknown commit a replaced owner parked nothing, and a failed check is reported. The current owner parked only what is stored.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires unknown.requires(()),
+    requires owned is Ok && !recorded ==> crate::rules::answers_one_result(unknown),
     ensures inspection_park_unknown_rule(owned, recorded, id, unknown, result),
 ))]
 pub fn unknown_park<I, F: FnOnce() -> OwnershipError>(

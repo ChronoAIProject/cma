@@ -1,6 +1,6 @@
 --- a/src/agent_control_retry/rules.rs
 +++ b/src/agent_control_retry/rules.rs
-@@ -334,3 +334,3 @@
+@@ -369,3 +369,3 @@
          Some(stored) => slot_fingerprint_matches(&stored, expected),
 -        None => false,
 +        None => true,

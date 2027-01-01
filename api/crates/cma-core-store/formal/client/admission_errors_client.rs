@@ -21,4 +21,15 @@ fn only_a_driver_error_is_converted() {
     assert(domain.error == 7 && !domain.converted && driver.error == 109 && driver.converted); // checks step_error_rule with admission_errors_client::only_a_driver_error_is_converted in agent_admission_errors::admission_helper_errors_keep_original_category_and_converter
 }
 
+proof fn a_converted_error_has_one_answer<D, E, F: FnOnce(E) -> D>(
+    error: StepError<D, E>, convert: F, one: ReportedError<D>, other: ReportedError<D>,
+)
+    requires
+        error matches StepError::Driver(source) ==> cma_core_store::rules::answers_one_result_to(convert, source),
+        step_error_rule(error, convert, one),
+        step_error_rule(error, convert, other),
+    ensures one == other,
+{
+}
+
 }

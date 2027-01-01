@@ -1,6 +1,6 @@
 --- a/src/agent_worker_store/startup_claim/rules.rs
 +++ b/src/agent_worker_store/startup_claim/rules.rs
-@@ -70,3 +70,3 @@
+@@ -71,3 +71,3 @@
          ClaimAccess::Refused
 -    } else if startup.until_ms <= now_ms {
 +    } else if startup.until_ms <= now_ms || startup.owner != member {

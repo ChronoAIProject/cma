@@ -1,6 +1,6 @@
 --- a/src/agent_worker_store/startup_claim/rules.rs
 +++ b/src/agent_worker_store/startup_claim/rules.rs
-@@ -88,3 +88,3 @@
+@@ -100,3 +100,3 @@
      if owner == unclaimed {
 -        if base_commit == "" {
 +        if base_commit != "" {
