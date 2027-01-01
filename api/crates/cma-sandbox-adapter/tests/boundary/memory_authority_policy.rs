@@ -253,3 +253,15 @@ fn memory_purge_refuses_foreign_or_occupied_worktree() {
     assert_eq!(memory_purge_admission("agent", target, Missing, Some(true)), Conflict);
     assert_eq!(memory_purge_admission("agent", target, Missing, Some(false)), Purge);
 }
+
+#[test]
+fn workspace_removal_preserves_named_lineage() {
+    use cma_sandbox_adapter::memory_authority_policy::{workspace_removal_route, WorkspaceRemovalObservation::*, WorkspaceRemovalRoute::*};
+    assert_eq!(workspace_removal_route("id", ".", Unobserved), InvalidIdentity);
+    assert_eq!(workspace_removal_route("id", "name", Unobserved), ReadName);
+    assert_eq!(workspace_removal_route("id", "name", Named("id")), Continue);
+    assert_eq!(workspace_removal_route("id", "name", Named("foreign")), ForeignLineage);
+    assert_eq!(workspace_removal_route("id", "name", OtherNamesUnobserved), ReadOtherNames);
+    assert_eq!(workspace_removal_route("id", "name", OtherNames(&["first", "id"])), ForeignName);
+    assert_eq!(workspace_removal_route("id", "name", OtherNames(&["first", "last"])), Continue);
+}

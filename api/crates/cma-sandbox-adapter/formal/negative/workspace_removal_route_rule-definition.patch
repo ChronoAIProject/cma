@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -234,3 +234,3 @@
+ pub open spec fn workspace_removal_route_rule(id: &str, name: &str, observation: WorkspaceRemovalObservation<'_>, route: WorkspaceRemovalRoute) -> bool {
+-    route == if !memory_safe_identity_rule(id.spec_bytes(), true) || !memory_safe_identity_rule(name.spec_bytes(), true) {
++    route == WorkspaceRemovalRoute::Continue || route == if !memory_safe_identity_rule(id.spec_bytes(), true) || !memory_safe_identity_rule(name.spec_bytes(), true) {
+         WorkspaceRemovalRoute::InvalidIdentity

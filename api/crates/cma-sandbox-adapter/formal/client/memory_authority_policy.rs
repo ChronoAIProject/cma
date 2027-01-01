@@ -280,4 +280,16 @@ pub fn check_memory_purge_admission(slot: &str, workspace: &str, name: &str)
     let retained = memory_purge_admission(slot, Some((workspace, name)), Found(workspace, name), Some(true));
     assert(before == ReadBinding && exists == Conflict && retained == Purge); // checks memory_purge_admission_rule with check_memory_purge_admission in memory_authority_policy::memory_purge_refuses_foreign_or_occupied_worktree
 }
+
+pub fn check_workspace_removal_route(id: &str, name: &str, other: &str, ids: &[&str])
+    requires memory_safe_identity_rule(id.spec_bytes(), true), memory_safe_identity_rule(name.spec_bytes(), true),
+        other@ != id@, exists|i:int| 0 <= i < ids@.len() && (#[trigger] ids@[i])@ == id@,
+{
+    use WorkspaceRemovalObservation::*;
+    use WorkspaceRemovalRoute::*;
+    let same = workspace_removal_route(id, name, Named(id));
+    let occupied = workspace_removal_route(id, name, Named(other));
+    let elsewhere = workspace_removal_route(id, name, OtherNames(ids));
+    assert(same == Continue && occupied == ForeignLineage && elsewhere == ForeignName); // checks workspace_removal_route_rule with check_workspace_removal_route in memory_authority_policy::workspace_removal_preserves_named_lineage
+}
 }

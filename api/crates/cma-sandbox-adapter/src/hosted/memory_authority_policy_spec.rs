@@ -230,4 +230,21 @@ pub open spec fn memory_purge_admission_rule(
         }
     }
 }
+
+pub open spec fn workspace_removal_route_rule(id: &str, name: &str, observation: WorkspaceRemovalObservation<'_>, route: WorkspaceRemovalRoute) -> bool {
+    route == if !memory_safe_identity_rule(id.spec_bytes(), true) || !memory_safe_identity_rule(name.spec_bytes(), true) {
+        WorkspaceRemovalRoute::InvalidIdentity
+    } else {
+        match observation {
+            WorkspaceRemovalObservation::Unobserved => WorkspaceRemovalRoute::ReadName,
+            WorkspaceRemovalObservation::Named(recorded) =>
+                if recorded@ == id@ { WorkspaceRemovalRoute::Continue } else { WorkspaceRemovalRoute::ForeignLineage },
+            WorkspaceRemovalObservation::OtherNamesUnobserved => WorkspaceRemovalRoute::ReadOtherNames,
+            WorkspaceRemovalObservation::OtherNames(ids) =>
+                if exists|i:int| 0 <= i < ids@.len() && (#[trigger] ids@[i])@ == id@ {
+                    WorkspaceRemovalRoute::ForeignName
+                } else { WorkspaceRemovalRoute::Continue },
+        }
+    }
+}
 }

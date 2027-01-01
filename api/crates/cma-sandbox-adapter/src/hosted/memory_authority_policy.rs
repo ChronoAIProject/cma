@@ -421,3 +421,57 @@ pub fn memory_purge_admission(
         },
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum WorkspaceRemovalObservation<'a> {
+    Unobserved,
+    Named(&'a str),
+    OtherNamesUnobserved,
+    OtherNames(&'a [&'a str]),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceRemovalRoute {
+    InvalidIdentity,
+    ReadName,
+    ReadOtherNames,
+    ForeignLineage,
+    ForeignName,
+    Continue,
+}
+
+/// The original removal identity must stay bound to its retained name.
+/// Only a missing named row permits examining the remaining lineages.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures workspace_removal_route_rule(id, name, observation, route)))]
+pub fn workspace_removal_route(id: &str, name: &str, observation: WorkspaceRemovalObservation<'_>) -> WorkspaceRemovalRoute {
+    use WorkspaceRemovalRoute::*;
+    if !memory_safe_identity(id.as_bytes()) || !memory_safe_identity(name.as_bytes()) {
+        return InvalidIdentity;
+    }
+    match observation {
+        WorkspaceRemovalObservation::Unobserved => ReadName,
+        WorkspaceRemovalObservation::Named(recorded) => {
+            if recorded == id { Continue } else { ForeignLineage }
+        }
+        WorkspaceRemovalObservation::OtherNamesUnobserved => ReadOtherNames,
+        WorkspaceRemovalObservation::OtherNames(ids) => {
+            let mut index = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant index <= ids.len(),
+                    memory_safe_identity_rule(id.spec_bytes(), true),
+                    memory_safe_identity_rule(name.spec_bytes(), true),
+                    forall|i:int| 0 <= i < index ==> (#[trigger] ids@[i])@ != id@,
+                decreases ids.len() - index,
+            ))]
+            while index < ids.len() {
+                if ids[index] == id {
+                    return ForeignName;
+                }
+                index += 1;
+            }
+            Continue
+        }
+    }
+}

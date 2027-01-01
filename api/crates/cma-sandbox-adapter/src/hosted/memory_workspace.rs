@@ -105,25 +105,25 @@ pub(super) fn remove(
     runtime: &mut MemoryRuntime,
     request: &RemoveWorkspacePayload,
 ) -> crate::Result<RemoveWorkspaceReceipt> {
-    if !safe_identity(&request.workspace_id) || !safe_identity(&request.name) {
-        return Err(AdapterError::Rejected(
-            "invalid workspace removal identity".into(),
-        ));
+    use cma_sandbox_adapter::memory_authority_policy::{workspace_removal_route, WorkspaceRemovalObservation::*, WorkspaceRemovalRoute::*};
+    let decide = |observation| workspace_removal_route(&request.workspace_id, &request.name, observation);
+    let mut route = decide(Unobserved);
+    if route == ReadName {
+        route = match runtime.workspaces.get(&request.name) {
+            Some(workspace) => decide(Named(&workspace.workspace_id)),
+            None => decide(OtherNamesUnobserved),
+        };
     }
-    if let Some(workspace) = runtime.workspaces.get(&request.name) {
-        if workspace.workspace_id != request.workspace_id {
-            return Err(AdapterError::OperationIdentityConflict(
-                "workspace name belongs to another lineage".into(),
-            ));
-        }
-    } else if runtime
-        .workspaces
-        .values()
-        .any(|workspace| workspace.workspace_id == request.workspace_id)
-    {
-        return Err(AdapterError::OperationIdentityConflict(
-            "workspace lineage belongs to another name".into(),
-        ));
+    if route == ReadOtherNames {
+        let ids: Vec<_> = runtime.workspaces.values().map(|workspace| workspace.workspace_id.as_str()).collect();
+        route = decide(OtherNames(&ids));
+    }
+    match route {
+        InvalidIdentity => return Err(AdapterError::Rejected("invalid workspace removal identity".into())),
+        ForeignLineage => return Err(AdapterError::OperationIdentityConflict("workspace name belongs to another lineage".into())),
+        ForeignName => return Err(AdapterError::OperationIdentityConflict("workspace lineage belongs to another name".into())),
+        Continue => {},
+        ReadName | ReadOtherNames => unreachable!("workspace removal observation has been supplied"),
     }
     let slots: BTreeSet<_> = request.agent_slots.iter().collect();
     if slots.len() != request.agent_slots.len()
