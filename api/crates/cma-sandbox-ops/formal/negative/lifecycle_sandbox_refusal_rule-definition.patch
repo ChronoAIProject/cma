@@ -1,0 +1,7 @@
+--- a/src/lifecycle_resource_refusal_rules_spec.rs
++++ b/src/lifecycle_resource_refusal_rules_spec.rs
+@@ -19,3 +19,3 @@
+             LifecycleSandboxFailure::SandboxLimitReached { limit: expected_limit, live: expected_live, usage: expected } =>
+-                limit == expected_limit && live as int == expected_live as int && usage == expected,
++                limit == expected_limit && live as int == expected_live as int,
+             _ => false,

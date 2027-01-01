@@ -1,0 +1,7 @@
+--- a/src/lifecycle_resource_refusal_rules_spec.rs
++++ b/src/lifecycle_resource_refusal_rules_spec.rs
+@@ -35,3 +35,3 @@
+         LifecycleResourceRefusal::Invalid(actual) => match failure {
+-            LifecycleWorkspaceFailure::ProfileNotFound(input) | LifecycleWorkspaceFailure::InvalidProfile(input) | LifecycleWorkspaceFailure::InvalidOrigin(input) => actual == input,
++            LifecycleWorkspaceFailure::ProfileNotFound(input) | LifecycleWorkspaceFailure::InvalidProfile(input) | LifecycleWorkspaceFailure::InvalidOrigin(input) => { let _ = input; true },
+             _ => false,

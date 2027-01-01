@@ -1,0 +1,7 @@
+--- a/src/lifecycle_resource_refusal_rules.rs
++++ b/src/lifecycle_resource_refusal_rules.rs
+@@ -195,3 +195,3 @@
+         LifecycleAgentFailure::InvalidRequest(input) => {
+-            LifecycleResourceRefusal::InvalidDetail(input)
++            LifecycleResourceRefusal::InvalidDetail(String::new())
+         }

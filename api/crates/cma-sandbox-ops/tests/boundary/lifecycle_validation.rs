@@ -586,3 +586,70 @@ fn profile_refusal_keeps_only_the_existing_details() {
         );
     }
 }
+
+#[test]
+fn resource_refusals_preserve_quota_and_exact_public_families() {
+    use cma_sandbox_ops::lifecycle_resource_refusal_rules::{
+        lifecycle_agent_refusal, lifecycle_sandbox_refusal, lifecycle_workspace_refusal,
+        LifecycleAgentFailure as Agent, LifecycleResourceRefusal as Public,
+        LifecycleSandboxFailure as Sandbox, LifecycleSandboxRefusal as SandboxPublic,
+        LifecycleWorkspaceFailure as Workspace,
+    };
+
+    assert_eq!(
+        lifecycle_sandbox_refusal(Sandbox::<u8, _>::SandboxLimitReached {
+            limit: 32,
+            live: 41,
+            usage: "original",
+        }),
+        SandboxPublic::Limit {
+            limit: 32,
+            live: 41,
+            usage: "original"
+        },
+    );
+    assert_eq!(
+        lifecycle_sandbox_refusal(Sandbox::<_, ()>::NotFound("original")),
+        SandboxPublic::Resource(Public::Conflict("original"))
+    );
+    assert_eq!(
+        lifecycle_sandbox_refusal(Sandbox::<_, ()>::InvalidServiceAccess("original")),
+        SandboxPublic::Resource(Public::Invalid("original"))
+    );
+    assert_eq!(
+        lifecycle_sandbox_refusal(Sandbox::<(), ()>::InvalidState),
+        SandboxPublic::Resource(Public::Unavailable)
+    );
+    assert_eq!(
+        lifecycle_workspace_refusal(Workspace::<()>::NotFound),
+        Public::Forbidden
+    );
+    assert_eq!(
+        lifecycle_workspace_refusal(Workspace::SandboxNotReady("original")),
+        Public::Conflict("original")
+    );
+    assert_eq!(
+        lifecycle_workspace_refusal(Workspace::<()>::RemovalSandboxPaused),
+        Public::Unavailable
+    );
+    assert_eq!(
+        lifecycle_workspace_refusal(Workspace::InvalidProfile("original")),
+        Public::Invalid("original")
+    );
+    assert_eq!(
+        lifecycle_agent_refusal(Agent::<()>::Forbidden),
+        Public::Forbidden
+    );
+    assert_eq!(
+        lifecycle_agent_refusal(Agent::<()>::NotFound),
+        Public::Unavailable
+    );
+    assert_eq!(
+        lifecycle_agent_refusal(Agent::WorkConflict("original")),
+        Public::Conflict("original")
+    );
+    assert_eq!(
+        lifecycle_agent_refusal(Agent::<()>::InvalidRequest("raw detail".into())),
+        Public::InvalidDetail("raw detail".into())
+    );
+}

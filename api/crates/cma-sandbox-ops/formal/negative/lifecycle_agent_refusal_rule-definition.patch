@@ -1,0 +1,7 @@
+--- a/src/lifecycle_resource_refusal_rules_spec.rs
++++ b/src/lifecycle_resource_refusal_rules_spec.rs
+@@ -54,3 +54,3 @@
+         LifecycleResourceRefusal::InvalidDetail(actual) => match failure {
+-            LifecycleAgentFailure::InvalidRequest(input) => actual == input,
++            LifecycleAgentFailure::InvalidRequest(_) => true,
+             _ => false,

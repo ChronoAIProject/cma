@@ -340,51 +340,65 @@ pub(super) fn repository_location(
     }
 }
 
+// formal: blocked — Project the actual Sandbox error tag and preserve its original public detail. | Layer 2 errors and Display | cma_sandbox_ops::lifecycle_resource_refusal_rules::lifecycle_sandbox_refusal | lifecycle_validation::resource_refusals_preserve_quota_and_exact_public_families
 pub(super) fn sandbox_error(error: SandboxServiceError) -> AgentLifecycleProvisioningError {
-    match error {
-        SandboxServiceError::Forbidden => AgentLifecycleProvisioningError::Forbidden,
-        SandboxServiceError::SandboxLimitReached { limit, live, usage } => {
-            AgentLifecycleProvisioningError::SandboxLimitReached {
-                limit,
-                live: u64::from(live),
-                quota_usage: Some(usage),
-            }
-        }
-        SandboxServiceError::NameConflict
-        | SandboxServiceError::SandboxOriginConflict
-        | SandboxServiceError::NotFound => {
-            AgentLifecycleProvisioningError::Conflict(error.to_string())
-        }
-        SandboxServiceError::ProfileNotFound
-        | SandboxServiceError::InvalidName
-        | SandboxServiceError::InvalidOrigin
-        | SandboxServiceError::TrustConfirmationRequired { .. }
-        | SandboxServiceError::InvalidServiceAccess => {
-            AgentLifecycleProvisioningError::Invalid(error.to_string())
-        }
-        _ => AgentLifecycleProvisioningError::Unavailable,
+    use cma_sandbox_ops::lifecycle_resource_refusal_rules::{lifecycle_sandbox_refusal, LifecycleSandboxFailure};
+    let failure = match error {
+        SandboxServiceError::Forbidden => LifecycleSandboxFailure::Forbidden,
+        SandboxServiceError::SandboxLimitReached { limit, live, usage } => LifecycleSandboxFailure::SandboxLimitReached { limit, live, usage },
+        original @ SandboxServiceError::NameConflict => LifecycleSandboxFailure::NameConflict(original),
+        original @ SandboxServiceError::SandboxOriginConflict => LifecycleSandboxFailure::SandboxOriginConflict(original),
+        original @ SandboxServiceError::NotFound => LifecycleSandboxFailure::NotFound(original),
+        original @ SandboxServiceError::ProfileNotFound => LifecycleSandboxFailure::ProfileNotFound(original),
+        original @ SandboxServiceError::InvalidName => LifecycleSandboxFailure::InvalidName(original),
+        original @ SandboxServiceError::InvalidOrigin => LifecycleSandboxFailure::InvalidOrigin(original),
+        original @ SandboxServiceError::TrustConfirmationRequired { .. } => LifecycleSandboxFailure::TrustConfirmationRequired(original),
+        original @ SandboxServiceError::InvalidServiceAccess => LifecycleSandboxFailure::InvalidServiceAccess(original),
+        SandboxServiceError::AccountDeletionInProgress => LifecycleSandboxFailure::AccountDeletionInProgress,
+        SandboxServiceError::CredentialSetupRequired => LifecycleSandboxFailure::CredentialSetupRequired,
+        SandboxServiceError::ConnectionsRequired { .. } => LifecycleSandboxFailure::ConnectionsRequired,
+        SandboxServiceError::AlwaysOnApprovalRequired => LifecycleSandboxFailure::AlwaysOnApprovalRequired,
+        SandboxServiceError::GlobalCapacityReached => LifecycleSandboxFailure::GlobalCapacityReached,
+        SandboxServiceError::Budget(_) => LifecycleSandboxFailure::Budget,
+        SandboxServiceError::AdmissionPaused => LifecycleSandboxFailure::AdmissionPaused,
+        SandboxServiceError::InvalidState => LifecycleSandboxFailure::InvalidState,
+        SandboxServiceError::RetirementCleanupInProgress => LifecycleSandboxFailure::RetirementCleanupInProgress,
+        SandboxServiceError::ServiceAccessRequiresPause => LifecycleSandboxFailure::ServiceAccessRequiresPause,
+        SandboxServiceError::Corrupt(_) => LifecycleSandboxFailure::Corrupt,
+        SandboxServiceError::Unavailable(_) => LifecycleSandboxFailure::Unavailable,
+    };
+    use cma_sandbox_ops::lifecycle_resource_refusal_rules::LifecycleSandboxRefusal;
+    match lifecycle_sandbox_refusal(failure) {
+        LifecycleSandboxRefusal::Resource(refusal) => resource_refusal(refusal),
+        LifecycleSandboxRefusal::Limit { limit, live, usage } =>
+            AgentLifecycleProvisioningError::SandboxLimitReached { limit, live, quota_usage: Some(usage) },
     }
 }
 
+// formal: blocked — Project the actual Workspace error tag and preserve its original public detail. | Layer 2 errors and Display | cma_sandbox_ops::lifecycle_resource_refusal_rules::lifecycle_workspace_refusal | lifecycle_validation::resource_refusals_preserve_quota_and_exact_public_families
 pub(super) fn workspace_error(error: WorkspaceServiceError) -> AgentLifecycleProvisioningError {
-    match error {
-        WorkspaceServiceError::Forbidden | WorkspaceServiceError::NotFound => {
-            AgentLifecycleProvisioningError::Forbidden
-        }
-        WorkspaceServiceError::SandboxNotReady
-        | WorkspaceServiceError::NameConflict
-        | WorkspaceServiceError::LimitReached { .. }
-        | WorkspaceServiceError::OriginConflict => {
-            AgentLifecycleProvisioningError::Conflict(error.to_string())
-        }
-        WorkspaceServiceError::Connection(_) => AgentLifecycleProvisioningError::Unavailable,
-        WorkspaceServiceError::ProfileNotFound
-        | WorkspaceServiceError::InvalidProfile(_)
-        | WorkspaceServiceError::InvalidOrigin => {
-            AgentLifecycleProvisioningError::Invalid(error.to_string())
-        }
-        _ => AgentLifecycleProvisioningError::Unavailable,
-    }
+    use cma_sandbox_ops::lifecycle_resource_refusal_rules::{lifecycle_workspace_refusal, LifecycleWorkspaceFailure};
+    let failure = match error {
+        WorkspaceServiceError::Forbidden => LifecycleWorkspaceFailure::Forbidden,
+        WorkspaceServiceError::NotFound => LifecycleWorkspaceFailure::NotFound,
+        original @ WorkspaceServiceError::SandboxNotReady => LifecycleWorkspaceFailure::SandboxNotReady(original),
+        original @ WorkspaceServiceError::NameConflict => LifecycleWorkspaceFailure::NameConflict(original),
+        original @ WorkspaceServiceError::LimitReached { .. } => LifecycleWorkspaceFailure::LimitReached(original),
+        original @ WorkspaceServiceError::OriginConflict => LifecycleWorkspaceFailure::OriginConflict(original),
+        original @ WorkspaceServiceError::ProfileNotFound => LifecycleWorkspaceFailure::ProfileNotFound(original),
+        original @ WorkspaceServiceError::InvalidProfile(_) => LifecycleWorkspaceFailure::InvalidProfile(original),
+        original @ WorkspaceServiceError::InvalidOrigin => LifecycleWorkspaceFailure::InvalidOrigin(original),
+        WorkspaceServiceError::Connection(_) => LifecycleWorkspaceFailure::Connection,
+        WorkspaceServiceError::RemovalSandboxPaused => LifecycleWorkspaceFailure::RemovalSandboxPaused,
+        WorkspaceServiceError::HasLiveAgents => LifecycleWorkspaceFailure::HasLiveAgents,
+        WorkspaceServiceError::TrustConfirmationRequired { .. } => LifecycleWorkspaceFailure::TrustConfirmationRequired,
+        WorkspaceServiceError::RecoveryConflict => LifecycleWorkspaceFailure::RecoveryConflict,
+        WorkspaceServiceError::Budget(_) => LifecycleWorkspaceFailure::Budget,
+        WorkspaceServiceError::AdmissionPaused => LifecycleWorkspaceFailure::AdmissionPaused,
+        WorkspaceServiceError::Corrupt(_) => LifecycleWorkspaceFailure::Corrupt,
+        WorkspaceServiceError::Unavailable(_) => LifecycleWorkspaceFailure::Unavailable,
+    };
+    resource_refusal(lifecycle_workspace_refusal(failure))
 }
 
 // formal: blocked — Project the Domain prerequisite and serialize the selected services at the original request target. | Layer 1 JSON target and Sandbox Domain error | cma_sandbox_ops::lifecycle_connection_refusal_rules::lifecycle_connection_refusal | agent_lifecycle::validation::request_tests::connection_refusal_uses_the_original_target_and_each_service
@@ -419,20 +433,49 @@ pub(super) fn connection_error(
     }
 }
 
+// formal: blocked — Project the actual Agent error tag and preserve its original public detail. | Layer 2 errors and Display | cma_sandbox_ops::lifecycle_resource_refusal_rules::lifecycle_agent_refusal | lifecycle_validation::resource_refusals_preserve_quota_and_exact_public_families
 pub(super) fn agent_error(error: AgentServiceError) -> AgentLifecycleProvisioningError {
-    match error {
-        AgentServiceError::Forbidden => AgentLifecycleProvisioningError::Forbidden,
-        AgentServiceError::InvalidRequest(detail) => {
-            AgentLifecycleProvisioningError::Invalid(detail)
-        }
-        AgentServiceError::CreationConflict
-        | AgentServiceError::StatusConflict { .. }
-        | AgentServiceError::WorkConflict { .. }
-        | AgentServiceError::StopReasonConflict
-        | AgentServiceError::ControlConflict => {
-            AgentLifecycleProvisioningError::Conflict(error.to_string())
-        }
-        _ => AgentLifecycleProvisioningError::Unavailable,
+    use cma_sandbox_ops::lifecycle_resource_refusal_rules::{lifecycle_agent_refusal, LifecycleAgentFailure};
+    let failure = match error {
+        AgentServiceError::Forbidden => LifecycleAgentFailure::Forbidden,
+        AgentServiceError::InvalidRequest(detail) => LifecycleAgentFailure::InvalidRequest(detail),
+        original @ AgentServiceError::CreationConflict => LifecycleAgentFailure::CreationConflict(original),
+        original @ AgentServiceError::StatusConflict { .. } => LifecycleAgentFailure::StatusConflict(original),
+        original @ AgentServiceError::WorkConflict { .. } => LifecycleAgentFailure::WorkConflict(original),
+        original @ AgentServiceError::StopReasonConflict => LifecycleAgentFailure::StopReasonConflict(original),
+        original @ AgentServiceError::ControlConflict => LifecycleAgentFailure::ControlConflict(original),
+        AgentServiceError::Connection(_) => LifecycleAgentFailure::Connection,
+        AgentServiceError::ProfileNotFound => LifecycleAgentFailure::ProfileNotFound,
+        AgentServiceError::WorkspaceNotFound => LifecycleAgentFailure::WorkspaceNotFound,
+        AgentServiceError::NotFound => LifecycleAgentFailure::NotFound,
+        AgentServiceError::WorkspaceNotReady => LifecycleAgentFailure::WorkspaceNotReady,
+        AgentServiceError::SandboxNotReady => LifecycleAgentFailure::SandboxNotReady,
+        AgentServiceError::CapabilityUnsupported { .. } => LifecycleAgentFailure::CapabilityUnsupported,
+        AgentServiceError::RestartRuntimeUnsupported => LifecycleAgentFailure::RestartRuntimeUnsupported,
+        AgentServiceError::RestartTurnUnsettled => LifecycleAgentFailure::RestartTurnUnsettled,
+        AgentServiceError::LimitReached { .. } => LifecycleAgentFailure::LimitReached,
+        AgentServiceError::WorktreeRecoveryConflict => LifecycleAgentFailure::WorktreeRecoveryConflict,
+        AgentServiceError::LogCapacityExceeded => LifecycleAgentFailure::LogCapacityExceeded,
+        AgentServiceError::Budget(_) => LifecycleAgentFailure::Budget,
+        AgentServiceError::AdmissionPaused => LifecycleAgentFailure::AdmissionPaused,
+        AgentServiceError::ModelFundingUnsupported => LifecycleAgentFailure::ModelFundingUnsupported,
+        AgentServiceError::Corrupt(_) => LifecycleAgentFailure::Corrupt,
+        AgentServiceError::Unavailable(_) => LifecycleAgentFailure::Unavailable,
+    };
+    resource_refusal(lifecycle_agent_refusal(failure))
+}
+
+// formal: no decision — Render each selected response and retain its original public payload.
+fn resource_refusal(
+    refusal: cma_sandbox_ops::lifecycle_resource_refusal_rules::LifecycleResourceRefusal<impl std::fmt::Display>,
+) -> AgentLifecycleProvisioningError {
+    use cma_sandbox_ops::lifecycle_resource_refusal_rules::LifecycleResourceRefusal;
+    match refusal {
+        LifecycleResourceRefusal::Forbidden => AgentLifecycleProvisioningError::Forbidden,
+        LifecycleResourceRefusal::Conflict(error) => AgentLifecycleProvisioningError::Conflict(error.to_string()),
+        LifecycleResourceRefusal::Invalid(error) => AgentLifecycleProvisioningError::Invalid(error.to_string()),
+        LifecycleResourceRefusal::InvalidDetail(detail) => AgentLifecycleProvisioningError::Invalid(detail),
+        LifecycleResourceRefusal::Unavailable => AgentLifecycleProvisioningError::Unavailable,
     }
 }
 

@@ -1,0 +1,7 @@
+--- a/src/lifecycle_resource_refusal_rules.rs
++++ b/src/lifecycle_resource_refusal_rules.rs
+@@ -89,3 +89,3 @@
+                 limit,
+-                live: live as u64,
++                live: limit as u64,
+                 usage,

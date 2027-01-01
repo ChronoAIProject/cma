@@ -1,0 +1,7 @@
+--- a/src/lifecycle_resource_refusal_rules.rs
++++ b/src/lifecycle_resource_refusal_rules.rs
+@@ -126,3 +126,3 @@
+         LifecycleWorkspaceFailure::Forbidden | LifecycleWorkspaceFailure::NotFound => {
+-            LifecycleResourceRefusal::Forbidden
++            LifecycleResourceRefusal::Unavailable
+         }
