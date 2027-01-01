@@ -1,0 +1,7 @@
+--- a/src/agent_worker/live_skill_publication_rules.rs
++++ b/src/agent_worker/live_skill_publication_rules.rs
+@@ -11,3 +11,3 @@
+ pub fn live_skill_retry(known_conflict: bool, attempt: usize, attempts: usize) -> bool {
+-    known_conflict && retries_skill_publication(attempt, attempts)
++    known_conflict || retries_skill_publication(attempt, attempts)
+ }

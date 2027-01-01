@@ -1098,6 +1098,8 @@ mod runtime_mapping_rules_client;
 mod startup_hold_sweep;
 #[path = "startup_hold_work_client.rs"]
 mod startup_hold_work_client;
+#[path = "live_skill_publication_client.rs"]
+mod live_skill_publication_client;
 mod runtime_proof_scope;
 
 mod reconciliation_telemetry_client;

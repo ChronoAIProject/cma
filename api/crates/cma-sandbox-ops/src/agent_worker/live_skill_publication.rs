@@ -1,26 +1,34 @@
-use std::sync::Arc;
-use std::time::{Duration, SystemTime};
-
-use cma_sandbox_ops::agent_worker::{
-    skill_publication::{same_skill_claim, SkillPublicationParents},
-    skill_publication_rules::{
-        has_required_skill_authority, matches_skill_authority, retries_skill_publication,
-    },
+//! Publish a fixed skill result under the originally captured Agent custody.
+use std::{
+    future::Future,
+    sync::Arc,
+    time::{Duration, SystemTime},
 };
-use layer2_core::agent_ownership::{execution_authority, Authority};
-use layer2_core::sandbox::store::{AgentSkillResultGuard, SandboxStoreError};
-use layer2_core::sandbox::Agent;
-use layer2_core::seconds_from_rfc3339;
+
+use layer2_core::{
+    agent_ownership::{execution_authority, Authority},
+    sandbox::{
+        store::{AgentLifecycleStore, AgentSkillResultGuard, SandboxStoreError},
+        Agent,
+    },
+    seconds_from_rfc3339,
+};
+
 use layer3_adapter::owner_protocol::TransportAuthority;
 
-use super::super::support::{validate_lineage, AgentContext};
-use super::AgentWorker;
+use super::{
+    live_skill_publication_rules::{live_skill_retry, live_skill_use_durable_clock},
+    skill_publication::{same_skill_claim, SkillPublicationParents},
+    skill_publication_rules::{has_required_skill_authority, matches_skill_authority},
+    support::{
+        context_rules::{combine_agent_context_parents, AgentContextParentError},
+        validate_lineage, AgentContext,
+    },
+};
 
 const MAX_ATTEMPTS: usize = 8;
 
-// Captured before installation; a late result cannot borrow a successor's intent
-// or execution authority. The entire Agent pins material and request history.
-pub(super) struct SkillPublication {
+pub struct SkillPublication {
     original: Agent,
     parents: SkillPublicationParents,
     authority: Option<Arc<Authority>>,
@@ -28,10 +36,8 @@ pub(super) struct SkillPublication {
 }
 
 impl SkillPublication {
-    pub(super) fn capture(
-        agent: &Agent,
-        context: &AgentContext,
-    ) -> Result<Self, SandboxStoreError> {
+    // formal: blocked — Capture the original Store guard, parent records and task-local authority. | Layer 2 Store guard and task-local execution authority | AgentSkillResultGuard::capture | skill_publication::live_skill_result_checks_original_claim_and_parent
+    pub fn capture(agent: &Agent, context: &AgentContext) -> Result<Self, SandboxStoreError> {
         Ok(Self {
             original: agent.clone(),
             parents: SkillPublicationParents {
@@ -48,57 +54,60 @@ impl SkillPublication {
             )?,
         })
     }
-}
 
-impl AgentWorker {
-    pub(super) async fn confirm_skill_dispatch(
+    // formal: blocked — Re-read and confirm the captured skill claim before dispatch. | Agent Store and task-local authority | current_skill_claim | skill_publication::live_skill_result_checks_original_claim_and_parent
+    pub async fn confirm(
         &self,
-        observed: &SkillPublication,
+        store: &dyn AgentLifecycleStore,
+        ownership_required: bool,
+        holder: &str,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
-        self.current_skill_claim(observed, now).await.map(drop)
+        self.current_skill_claim(store, ownership_required, holder, now)
+            .await
+            .map(drop)
     }
 
-    pub(super) async fn publish_skill_result(
-        &self,
-        observed: SkillPublication,
-        error: Option<&str>,
+    // formal: blocked — Retry the same fixed result and captured guard only on a known abort. | Store futures and Tokio clock | live_skill_retry and same_skill_claim | skill_publication::live_skill_result_checks_original_claim_and_parent
+    pub async fn publish<'a, Finish, Write>(
+        &'a self,
+        store: &dyn AgentLifecycleStore,
+        ownership_required: bool,
+        holder: &str,
         now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
+        finish: Finish,
+    ) -> Result<(), SandboxStoreError>
+    where
+        Finish: Fn(Agent, &'a AgentSkillResultGuard, SystemTime) -> Write,
+        Write: Future<Output = Result<(), SandboxStoreError>>,
+    {
         let started = tokio::time::Instant::now();
         for attempt in 0..MAX_ATTEMPTS {
             let (current, at) = self
-                .current_skill_claim(&observed, now + started.elapsed())
+                .current_skill_claim(store, ownership_required, holder, now + started.elapsed())
                 .await?;
-            // This loop owns only the fixed native result. Conflict denotes a
-            // known abort; unknown commit/Unavailable stays with store receipt
-            // reconciliation and never authorizes a fresh publication proposal.
-            match self.finish_skill(current, error, &observed.guard, at).await {
-                Err(SandboxStoreError::Conflict)
-                    if retries_skill_publication(attempt, MAX_ATTEMPTS) =>
-                {
-                    tokio::task::yield_now().await;
-                }
-                result => return result,
+            let result = finish(current, &self.guard, at).await;
+            if !retry_skill_publication(&result, attempt) {
+                return result;
             }
+            tokio::task::yield_now().await;
         }
         Err(SandboxStoreError::Conflict)
     }
 
+    // formal: blocked — Read the actual Agent and parents, then check the captured execution authority and claim. | parallel Store reads, authority transport and clock conversion | combine_agent_context_parents, has_required_skill_authority, matches_skill_authority, same_skill_claim and live_skill_use_durable_clock | skill_publication::live_skill_result_checks_original_claim_and_parent
     async fn current_skill_claim(
         &self,
-        observed: &SkillPublication,
+        store: &dyn AgentLifecycleStore,
+        ownership_required: bool,
+        holder: &str,
         now: SystemTime,
     ) -> Result<(Agent, SystemTime), SandboxStoreError> {
         let started = tokio::time::Instant::now();
-        if !has_required_skill_authority(
-            self.config.ownership.is_some(),
-            observed.authority.is_some(),
-        ) {
+        if !has_required_skill_authority(ownership_required, self.authority.is_some()) {
             return Err(SandboxStoreError::Conflict);
         }
-        let store = &self.dependencies.store;
-        let original = &observed.original;
+        let original = &self.original;
         let (current, sandbox, workspace, worktree) = tokio::join!(
             store.get_agent(&original.id),
             store.get_sandbox(&original.sandbox_id),
@@ -106,10 +115,17 @@ impl AgentWorker {
             store.get_worktree(&original.worktree_id),
         );
         let current = current?.ok_or(SandboxStoreError::NotFound)?;
+        let (sandbox, workspace, worktree) = combine_agent_context_parents(
+            sandbox, workspace, worktree,
+        )
+        .map_err(|error| match error {
+            AgentContextParentError::Missing => SandboxStoreError::NotFound,
+            AgentContextParentError::Store(error) => error,
+        })?;
         let parents = SkillPublicationParents {
-            sandbox: sandbox?.ok_or(SandboxStoreError::NotFound)?,
-            workspace: workspace?.ok_or(SandboxStoreError::NotFound)?,
-            worktree: worktree?.ok_or(SandboxStoreError::NotFound)?,
+            sandbox,
+            workspace,
+            worktree,
         };
         let lineage_matches = validate_lineage(
             &current,
@@ -118,29 +134,52 @@ impl AgentWorker {
             &parents.worktree,
         )
         .is_ok();
-        if !observed.parents.compatible(&parents, lineage_matches) {
+        if !self.parents.compatible(&parents, lineage_matches) {
             return Err(SandboxStoreError::Conflict);
         }
-        if let Some(authority) = &observed.authority {
+        if let Some(authority) = &self.authority {
             if !matches_skill_authority(original.id.as_str(), authority.token.agent_id.as_str())
                 || !authority.is_current()
             {
                 return Err(SandboxStoreError::Conflict);
             }
-            if self.config.ownership.is_some() {
+            if ownership_required {
                 authority
                     .check()
                     .await
                     .map_err(|_| SandboxStoreError::Conflict)?;
             }
         }
-        let durable_at = seconds_from_rfc3339(&current.updated_at)
-            .map(|seconds| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
-            .ok_or_else(|| SandboxStoreError::Corrupt("invalid agent update time".into()))?;
-        let at = (now + started.elapsed()).max(durable_at);
-        if !same_skill_claim(original, &current, &self.config.holder, at) {
+        let at = publication_time(now, started, &current.updated_at)?;
+        if !same_skill_claim(original, &current, holder, at) {
             return Err(SandboxStoreError::Conflict);
         }
         Ok((current, at))
     }
+}
+
+// formal: blocked — Qualify the actual Store result before selecting another publication attempt. | opaque SandboxStoreError | live_skill_retry | skill_publication::live_skill_result_defers_only_a_known_conflict
+pub fn retry_skill_publication(result: &Result<(), SandboxStoreError>, attempt: usize) -> bool {
+    live_skill_retry(
+        matches!(result, Err(SandboxStoreError::Conflict)),
+        attempt,
+        MAX_ATTEMPTS,
+    )
+}
+
+// formal: blocked — Parse the persisted time and return the later actual sample. | RFC3339 and SystemTime | live_skill_use_durable_clock | skill_publication::live_skill_result_keeps_the_later_timestamp
+pub fn publication_time(
+    now: SystemTime,
+    started: tokio::time::Instant,
+    updated_at: &str,
+) -> Result<SystemTime, SandboxStoreError> {
+    let durable_at = seconds_from_rfc3339(updated_at)
+        .map(|seconds| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
+        .ok_or_else(|| SandboxStoreError::Corrupt("invalid agent update time".into()))?;
+    let sampled = now + started.elapsed();
+    Ok(if live_skill_use_durable_clock(sampled.cmp(&durable_at)) {
+        durable_at
+    } else {
+        sampled
+    })
 }

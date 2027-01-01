@@ -5390,6 +5390,16 @@ items = [
 check = "exports"
 text = "Qualify exact Agent skill custody, allowed publication progress and bounded retries."
 items = [
+    "agent_worker::live_skill_publication",
+    "agent_worker::live_skill_publication::SkillPublication",
+    "agent_worker::live_skill_publication::SkillPublication::capture",
+    "agent_worker::live_skill_publication::SkillPublication::confirm",
+    "agent_worker::live_skill_publication::SkillPublication::publish",
+    "agent_worker::live_skill_publication::publication_time",
+    "agent_worker::live_skill_publication::retry_skill_publication",
+    "agent_worker::live_skill_publication_rules",
+    "agent_worker::live_skill_publication_rules::live_skill_retry",
+    "agent_worker::live_skill_publication_rules::live_skill_use_durable_clock",
     "agent_worker::skill_publication",
     "agent_worker::skill_publication::SkillPublicationParents",
     "agent_worker::skill_publication::SkillPublicationParents::compatible",

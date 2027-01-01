@@ -1,0 +1,7 @@
+--- a/src/agent_worker/live_skill_publication_rules.rs
++++ b/src/agent_worker/live_skill_publication_rules.rs
+@@ -17,3 +17,3 @@
+ pub fn live_skill_use_durable_clock(order: std::cmp::Ordering) -> bool {
+-    matches!(order, std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
++    matches!(order, std::cmp::Ordering::Less)
+ }

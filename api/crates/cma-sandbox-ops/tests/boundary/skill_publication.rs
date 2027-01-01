@@ -150,3 +150,117 @@ fn lease_deadline() -> SystemTime {
     SystemTime::UNIX_EPOCH
         + Duration::from_secs(layer2_core::seconds_from_rfc3339("2026-09-05T00:00:30Z").unwrap())
 }
+
+#[test]
+fn live_skill_result_defers_only_a_known_conflict() {
+    use cma_sandbox_ops::agent_worker::live_skill_publication::retry_skill_publication;
+    use layer2_core::sandbox::store::SandboxStoreError;
+
+    let conflict = Err(SandboxStoreError::Conflict);
+    assert!(retry_skill_publication(&conflict, 0));
+    assert!(retry_skill_publication(&conflict, 6));
+    assert!(!retry_skill_publication(&conflict, 7));
+    assert!(!retry_skill_publication(&conflict, usize::MAX));
+    assert!(!retry_skill_publication(&Ok(()), 0));
+    for error in super::retained_control::sandbox_store_errors_except_conflict() {
+        assert!(!retry_skill_publication(&Err(error), 0));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn live_skill_result_keeps_the_later_timestamp() {
+    use cma_sandbox_ops::agent_worker::live_skill_publication::publication_time;
+    use layer2_core::sandbox::store::SandboxStoreError;
+
+    let recorded = "2026-09-05T00:00:00Z";
+    let stamp = SystemTime::UNIX_EPOCH
+        + Duration::from_secs(layer2_core::seconds_from_rfc3339(recorded).unwrap());
+    let start = tokio::time::Instant::now();
+    let one = Duration::from_millis(1);
+    assert_eq!(publication_time(stamp - one, start, recorded), Ok(stamp));
+    assert_eq!(publication_time(stamp, start, recorded), Ok(stamp));
+    assert_eq!(
+        publication_time(stamp + one, start, recorded),
+        Ok(stamp + one)
+    );
+    tokio::time::advance(one).await;
+    assert_eq!(publication_time(stamp, start, recorded), Ok(stamp + one));
+    assert_eq!(
+        publication_time(stamp, start, "invalid"),
+        Err(SandboxStoreError::Corrupt(
+            "invalid agent update time".into()
+        ))
+    );
+}
+
+#[tokio::test]
+async fn live_skill_result_checks_original_claim_and_parent() {
+    use cma_sandbox_ops::agent_worker::{
+        live_skill_publication::SkillPublication, support::AgentContext,
+    };
+    use layer2_core::sandbox::{
+        store::{InMemorySandboxStore, SandboxStoreError},
+        WorkspaceStatus,
+    };
+    use layer3_adapter::RuntimeHandle;
+
+    let mut agent = pending_agent();
+    let (sandbox, _) = runtime_authority_fixture();
+    let mut workspace = workspace_fixture(&sandbox);
+    workspace.status = WorkspaceStatus::Ready;
+    workspace.resolved_commit = Some("b".repeat(40));
+    agent.sandbox_id = sandbox.id.clone();
+    agent.workspace_id = workspace.id.clone();
+    agent.owner = sandbox.owner.clone();
+    agent.conversation.runtime_generation = Some(1);
+    let worktree = Worktree {
+        id: agent.worktree_id.clone(),
+        workspace_id: workspace.id.clone(),
+        sandbox_id: sandbox.id.clone(),
+        owner: sandbox.owner.clone(),
+        name: "worktree-original".into(),
+        path: format!("{}/.worktrees/worktree-original", workspace.path),
+        branch: "cma/worktree-original".into(),
+        base_commit: "b".repeat(40),
+        status: WorktreeStatus::Ready,
+        agent_id: Some(agent.id.clone()),
+        revision: 1,
+    };
+    let mut context = AgentContext {
+        sandbox,
+        workspace,
+        worktree,
+        runtime: RuntimeHandle::new("runtime-old"),
+        runtime_status: None,
+    };
+
+    let observed = SkillPublication::capture(&agent, &context).unwrap();
+    let store = InMemorySandboxStore::default();
+    let now = lease_deadline() - Duration::from_secs(1);
+    assert_eq!(
+        observed.confirm(&store, true, "worker", now).await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        observed.confirm(&store, false, "worker", now).await,
+        Err(SandboxStoreError::NotFound)
+    );
+    let outcome = observed
+        .publish(
+            &store,
+            false,
+            "worker",
+            now,
+            |_, _, _| -> std::future::Ready<Result<(), SandboxStoreError>> {
+                panic!("a missing Agent must never publish");
+            },
+        )
+        .await;
+    assert_eq!(outcome, Err(SandboxStoreError::NotFound));
+
+    context.worktree.agent_id = None;
+    assert!(matches!(
+        SkillPublication::capture(&agent, &context),
+        Err(SandboxStoreError::Conflict)
+    ));
+}

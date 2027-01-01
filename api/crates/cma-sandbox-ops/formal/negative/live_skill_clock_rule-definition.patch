@@ -1,0 +1,7 @@
+--- a/src/agent_worker/live_skill_publication_rules_spec.rs
++++ b/src/agent_worker/live_skill_publication_rules_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn live_skill_clock_rule(order: std::cmp::Ordering, result: bool) -> bool {
+-    result <==> !(order is Greater)
++    (order is Equal) ==> result
+ }

@@ -2,6 +2,9 @@ use super::{
     support::{validate_runtime_skills, validate_skills},
     AgentWorker,
 };
+use cma_sandbox_ops::agent_worker::{
+    live_skill_publication::SkillPublication, skill_publication::current_skill_fence, skill_request,
+};
 use layer2_core::{
     operation_keys::DeterministicKeyTree,
     rfc3339_at,
@@ -14,11 +17,6 @@ use layer2_core::{
 use layer3_adapter::wire::v4::{
     InstallSkillPayload, InstallSkillRequest, MutationProvenance, RuntimeIdentity,
 };
-#[path = "skill_publication.rs"]
-mod publication;
-use publication::SkillPublication;
-
-use cma_sandbox_ops::agent_worker::{skill_publication::current_skill_fence, skill_request};
 use std::time::SystemTime;
 
 impl AgentWorker {
@@ -209,7 +207,13 @@ impl AgentWorker {
         );
         let upgrade = request.request.install.upgrade.is_some();
         let observed = SkillPublication::capture(&agent, &context)?;
-        self.confirm_skill_dispatch(&observed, now + started.elapsed())
+        observed
+            .confirm(
+                self.dependencies.store.as_ref(),
+                self.config.ownership.is_some(),
+                &self.config.holder,
+                now + started.elapsed(),
+            )
             .await?;
         let error = match self
             .dependencies
@@ -267,7 +271,14 @@ impl AgentWorker {
             }
             Err(_) => return self.retry_skill(agent, now + started.elapsed()).await,
         };
-        self.publish_skill_result(observed, error.as_deref(), now + started.elapsed())
+        observed
+            .publish(
+                self.dependencies.store.as_ref(),
+                self.config.ownership.is_some(),
+                &self.config.holder,
+                now + started.elapsed(),
+                |agent, guard, at| self.finish_skill(agent, error.as_deref(), guard, at),
+            )
             .await
     }
 
