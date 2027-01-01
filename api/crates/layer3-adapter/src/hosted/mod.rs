@@ -1,5 +1,8 @@
 //! Hosted sandbox implementation shared by agent providers.
 
+mod retained_output_identity;
+#[cfg(verus_keep_ghost)]
+pub use retained_output_identity::retained_control_output_covers;
 mod acp;
 mod acp_choice_refusal;
 mod acp_context_refresh;
@@ -93,8 +96,8 @@ pub use deployment::{
 };
 pub(crate) use deployment_request::JOURNAL_RECOVERY;
 pub use hosted_control_transport::{
-    with_hosted_attachment_identity, HostedAttachmentIdentity, HostedControlTransport,
-    HostedMutation, HostedMutationReceipt,
+    with_hosted_attachment_identity, with_retained_control_output, HostedAttachmentIdentity,
+    HostedControlTransport, HostedMutation, HostedMutationReceipt, RetainedControlOutput,
 };
 pub use managed_context::HostedContextRefresh;
 pub use memory::{InMemoryHostedBackend, InMemoryRuntimeSnapshot};

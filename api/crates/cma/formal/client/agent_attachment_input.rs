@@ -1,5 +1,5 @@
 use maintenance_producer::input_rule::{
-    can_reuse_recording, retained_input_action, retained_repeat_open, usable_input, InputObservation, InputOwner, InputRequest, InputStatus, RetainedInputRead,
+    active_control_handoff, can_reuse_recording, retained_input_action, retained_repeat_open, usable_input, InputObservation, InputOwner, InputRequest, InputStatus, RetainedInputRead, ControlHandoffKind,
 };
 use vstd::prelude::*;
 
@@ -23,6 +23,21 @@ fn exact_attachment(
     };
     let status = usable_input(&request, &observed);
     assert((status is Usable) <==> (published && owner_current && recorder_running && sender_open)); // checks usable_input_rule with exact_attachment in sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
+}
+
+fn capacity_replacement_cannot_cross_a_newer_watermark() {
+    let request = InputRequest { conversation: "conversation", generation: 4, owner: None, fence: Some(9) };
+    let observed = InputObservation {
+        conversation: "conversation", generation: 4, owner: None, owner_current: Some(true),
+        published: true, recorder_running: true, sender_open: false, fence: 7,
+        watermark: Some((4, 7, false)),
+    };
+    let eligible = usable_input(&request, &observed);
+    let newer = InputObservation { watermark: Some((4, 10, false)), ..observed };
+    let refused = usable_input(&request, &newer);
+    let fenced = InputObservation { watermark: Some((4, 9, true)), ..newer };
+    let retired = usable_input(&request, &fenced);
+    assert(eligible is ClosedAtOlderFence && refused is ClosedAtWrongFence && retired is ClosedAtWrongFence);
 }
 
 fn refuses_previous_owner_and_wrong_generation() {
@@ -63,16 +78,20 @@ fn exact_target_requests_a_live_owner_observation() {
 }
 
 fn preserves_active_output_across_durable_read() {
-    let reusable = retained_input_action(InputStatus::Usable, Some(11), RetainedInputRead::Snapshot(None), Some(9));
-    let active = retained_input_action(InputStatus::SenderClosed, Some(11), RetainedInputRead::Snapshot(Some(11)), Some(9));
-    let late_close = retained_input_action(InputStatus::SenderClosed, Some(11), RetainedInputRead::Snapshot(None), None);
-    let replaced = retained_input_action(InputStatus::SenderClosed, Some(12), RetainedInputRead::Snapshot(Some(11)), None);
-    let idle = retained_input_action(InputStatus::SenderClosed, Some(11), RetainedInputRead::Snapshot(Some(11)), None);
-    let ended = retained_input_action(InputStatus::RecorderEnded, Some(11), RetainedInputRead::Snapshot(Some(11)), Some(9));
-    let older_recording = retained_input_action(InputStatus::ClosedAtWrongFence, Some(11), RetainedInputRead::Snapshot(Some(11)), Some(9));
-    let native_active = retained_input_action(InputStatus::SenderClosed, Some(11), RetainedInputRead::NativeProof, Some(9));
-    let native_idle = retained_input_action(InputStatus::SenderClosed, Some(11), RetainedInputRead::NativeProof, None);
-    assert(reusable is Reuse && active is KeepRecording && late_close is KeepRecording && replaced is KeepRecording && idle is Replace && ended is Replace && older_recording is KeepRecording && native_active is KeepRecording && native_idle is Replace); // checks retained_input_action_rule with preserves_active_output_across_durable_read in sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
+    let reusable = retained_input_action(InputStatus::Usable, Some(11), RetainedInputRead::Snapshot(None), Some(9), None);
+    let active = retained_input_action(InputStatus::SenderClosed, Some(11), RetainedInputRead::Snapshot(Some(11)), Some(9), None);
+    let late_close = retained_input_action(InputStatus::SenderClosed, Some(11), RetainedInputRead::Snapshot(None), None, None);
+    let replaced = retained_input_action(InputStatus::SenderClosed, Some(12), RetainedInputRead::Snapshot(Some(11)), None, None);
+    let idle = retained_input_action(InputStatus::SenderClosed, Some(11), RetainedInputRead::Snapshot(Some(11)), None, None);
+    let ended = retained_input_action(InputStatus::RecorderEnded, Some(11), RetainedInputRead::Snapshot(Some(11)), Some(9), None);
+    let older_recording = retained_input_action(InputStatus::ClosedAtWrongFence, Some(11), RetainedInputRead::Snapshot(Some(11)), Some(9), None);
+    let native_active = retained_input_action(InputStatus::SenderClosed, Some(11), RetainedInputRead::NativeProof, Some(9), None);
+    let native_idle = retained_input_action(InputStatus::SenderClosed, Some(11), RetainedInputRead::NativeProof, None, None);
+    let control = retained_input_action(InputStatus::SenderClosed, Some(11), RetainedInputRead::Snapshot(Some(11)), Some(9), Some(9));
+    let foreign_control = retained_input_action(InputStatus::SenderClosed, Some(11), RetainedInputRead::Snapshot(Some(11)), Some(9), Some(8));
+    let newer_capacity = retained_input_action(InputStatus::ClosedAtOlderFence, Some(11), RetainedInputRead::NativeProof, Some(9), None);
+    let newer_snapshot = retained_input_action(InputStatus::ClosedAtOlderFence, Some(11), RetainedInputRead::Snapshot(Some(11)), Some(9), None);
+    assert(reusable is Reuse && active is KeepRecording && late_close is KeepRecording && replaced is KeepRecording && idle is Replace && ended is Replace && older_recording is KeepRecording && native_active is KeepRecording && native_idle is Replace && control is Replace && foreign_control is KeepRecording && newer_capacity is Replace && newer_snapshot is KeepRecording); // checks retained_input_action_rule with preserves_active_output_across_durable_read in sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
 }
 
 fn same_fence_needs_a_live_writer_and_recorder() {
@@ -106,5 +125,16 @@ fn repeat_wait_ends_at_five_seconds() {
     let different_fence = retained_repeat_open(exact_repair("conversation", 4, 9, 5), exact_repair("conversation", 4, 8, 5), 0, None);
     let active = retained_repeat_open(exact_repair("conversation", 4, 8, 5), exact_repair("conversation", 4, 8, 5), 0, Some(7));
     assert(start == Some(5000u64) && last == Some(1u64) && end is None && different_owner is None && different_fence is None && active is None); // checks retained_repeat_open_rule with repeat_wait_ends_at_five_seconds in sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_keeps_active_output_and_reconnects_for_the_waiting_message
+}
+
+fn active_control_needs_the_exact_prompt_and_pending_locator() {
+    let stop = active_control_handoff(7, Some(7), "c", "c", 4, false, ControlHandoffKind::Interrupt);
+    let stale_stop = active_control_handoff(7, Some(6), "c", "c", 4, false, ControlHandoffKind::Interrupt);
+    let wrong_stream = active_control_handoff(7, Some(7), "c", "d", 4, false, ControlHandoffKind::Interrupt);
+    let answer = active_control_handoff(7, Some(7), "c", "c", 4, true, ControlHandoffKind::Answer { approval_id: "p", pending: Some(("p", "c", "p")) });
+    let foreign = active_control_handoff(7, Some(7), "c", "c", 4, true, ControlHandoffKind::Answer { approval_id: "p", pending: Some(("p", "d", "p")) });
+    let missing = active_control_handoff(7, Some(7), "c", "c", 4, true, ControlHandoffKind::Answer { approval_id: "p", pending: None });
+    let uncommitted = active_control_handoff(7, Some(7), "c", "c", 0, true, ControlHandoffKind::Interrupt);
+    assert(stop && !stale_stop && !wrong_stream && answer && !foreign && !missing && uncommitted); // checks active_control_handoff_rule with active_control_needs_the_exact_prompt_and_pending_locator in sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_rejoins_the_active_turn_for_its_queued_control
 }
 }

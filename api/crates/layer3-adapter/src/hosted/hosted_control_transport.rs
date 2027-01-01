@@ -25,6 +25,7 @@ struct AttachmentContext {
 
 tokio::task_local! {
     static ATTACHMENT_CONTEXT: AttachmentContext;
+    static RETAINED_CONTROL_OUTPUT: Option<RetainedControlOutput>;
     static MUTATION_HOME: (RuntimeHandle, String);
 }
 
@@ -75,6 +76,54 @@ pub(super) async fn observe_attachment_stream<F: std::future::Future>(
             attachment,
         )
         .await
+}
+
+/// Durable output position for a same-prompt control handoff.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RetainedControlOutput {
+    Uncommitted { stream_id: Option<String> },
+    Committed(crate::RuntimeOutputSource),
+}
+
+/// Carry the durable output position for a same-prompt control handoff.
+// formal: blocked — Astra, task-local lifetime. Carry the original durable cursor for the duration of the verified Runtime attach. | hosted::hosted_control_transport::attachment_ready::tests::retained_control_output_must_cover_the_committed_cursor
+pub async fn with_retained_control_output<F: std::future::Future>(
+    output: Option<RetainedControlOutput>,
+    attach: F,
+) -> F::Output {
+    RETAINED_CONTROL_OUTPUT.scope(output, attach).await
+}
+
+// formal: blocked — Astra, task-local cursor projection. Pass the scoped cursor and actual Runtime boundary to hosted::retained_output_identity::retained_control_output_covers. | hosted::hosted_control_transport::attachment_ready::tests::retained_control_output_must_cover_the_committed_cursor
+pub(super) fn check_retained_control_output(
+    boundary: &crate::agent_capacity_recovery::RetainedOutputBoundary,
+    acknowledged_digest: Option<&str>,
+) -> bool {
+    RETAINED_CONTROL_OUTPUT
+        .try_with(|output| {
+            output.as_ref().is_none_or(|output| {
+                let (stream, cursor, digest) = match output {
+                    RetainedControlOutput::Uncommitted { stream_id } => {
+                        (stream_id.as_deref(), 0, None)
+                    }
+                    RetainedControlOutput::Committed(output) => (
+                        Some(output.stream_id.as_str()),
+                        output.cursor,
+                        Some(output.payload_sha256.as_str()),
+                    ),
+                };
+                super::retained_output_identity::retained_control_output_covers(
+                    stream,
+                    cursor,
+                    digest,
+                    &boundary.stream_id,
+                    boundary.acknowledged_through,
+                    boundary.observed_through,
+                    acknowledged_digest,
+                )
+            })
+        })
+        .unwrap_or(true)
 }
 
 pub(super) fn current_attachment_identity() -> Option<HostedAttachmentIdentity> {

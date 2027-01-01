@@ -40,7 +40,8 @@ impl LiveAgentRegistry {
                 | InputStatus::CheckOwner
                 | InputStatus::ExpiredOwner
                 | InputStatus::WrongFence
-                | InputStatus::ClosedAtWrongFence => "stale_owner",
+                | InputStatus::ClosedAtWrongFence
+                | InputStatus::ClosedAtOlderFence => "stale_owner",
                 InputStatus::Unpublished => "unpublished",
                 InputStatus::RecorderEnded | InputStatus::Missing => "missing_receiver",
                 InputStatus::SenderClosed => "closed_sender",

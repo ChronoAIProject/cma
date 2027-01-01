@@ -145,6 +145,7 @@ impl LiveAgentRegistry {
         fence: u64,
         closed_before_read: Option<u64>,
         active_turn: Option<u64>,
+        control_turn: Option<u64>,
     ) -> RetainedInputAction {
         let (status, nonce) = self.observe_input(target, Some(owner), Some(fence));
         retained_input_action(
@@ -152,6 +153,7 @@ impl LiveAgentRegistry {
             nonce,
             RetainedInputRead::Snapshot(closed_before_read),
             active_turn,
+            control_turn,
         )
     }
 
@@ -161,6 +163,7 @@ impl LiveAgentRegistry {
         target: &LiveAgentTarget,
         fence: u64,
         active_turn: Option<u64>,
+        control_turn: Option<u64>,
     ) -> RetainedInputAction {
         let owner = execution_authority();
         let (status, nonce) = self.observe_input(
@@ -168,7 +171,13 @@ impl LiveAgentRegistry {
             owner.as_ref().map(|owner| &owner.token),
             Some(fence),
         );
-        retained_input_action(status, nonce, RetainedInputRead::NativeProof, active_turn)
+        retained_input_action(
+            status,
+            nonce,
+            RetainedInputRead::NativeProof,
+            active_turn,
+            control_turn,
+        )
     }
 
     pub(crate) fn owned_target_is_recording(

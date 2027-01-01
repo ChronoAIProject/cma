@@ -1,0 +1,7 @@
+--- a/src/sandbox/live_agents/input_rule_spec.rs
++++ b/src/sandbox/live_agents/input_rule_spec.rs
+@@ -114,3 +114,3 @@
+     };
+-    permits == (for_active && control_matches)
++    permits ==> (for_active && control_matches)
+ }

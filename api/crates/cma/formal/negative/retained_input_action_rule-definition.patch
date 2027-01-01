@@ -1,9 +1,7 @@
 --- a/src/sandbox/live_agents/input_rule_spec.rs
 +++ b/src/sandbox/live_agents/input_rule_spec.rs
-@@ -55,5 +55,5 @@
-     };
+@@ -66,3 +66,3 @@
      &&& (action is Reuse) <==> (input is Usable)
--    &&& (action is KeepRecording) <==> ((input is SenderClosed || input is ClosedAtWrongFence)
-+    &&& (action is KeepRecording) ==> ((input is SenderClosed || input is ClosedAtWrongFence)
-         && (late_close || active_turn is Some))
- }
+-    &&& (action is KeepRecording) <==> ((input is SenderClosed || input is ClosedAtWrongFence
++    &&& (action is KeepRecording) ==> ((input is SenderClosed || input is ClosedAtWrongFence
+         || (input is ClosedAtOlderFence && read is Snapshot))

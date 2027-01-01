@@ -1,9 +1,7 @@
 --- a/src/sandbox/live_agents/input_rule_spec.rs
 +++ b/src/sandbox/live_agents/input_rule_spec.rs
-@@ -14,5 +14,5 @@
-         && observed.watermark is Some
+@@ -15,3 +15,3 @@
          && observed.watermark->Some_0 == (request.generation, request.fence->Some_0, false));
 -    status == if request.generation != observed.generation {
 +    (status is Usable && !observed.sender_open) || status == if request.generation != observed.generation {
          InputStatus::WrongGeneration
-     } else if !same_owner {

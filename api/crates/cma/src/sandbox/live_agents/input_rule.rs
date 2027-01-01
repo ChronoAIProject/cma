@@ -43,6 +43,7 @@ pub enum InputStatus {
     ExpiredOwner,
     WrongFence,
     ClosedAtWrongFence,
+    ClosedAtOlderFence,
     RecorderEnded,
     SenderClosed,
     Usable,
@@ -91,7 +92,15 @@ pub fn usable_input(request: &InputRequest<'_>, observed: &InputObservation<'_>)
         };
         if fence == 0 || request.generation == 0 || observed.fence != fence || !matching_watermark {
             return if observed.recorder_running && !observed.sender_open {
-                InputStatus::ClosedAtWrongFence
+                if matches!(observed.watermark, Some((generation, current, fenced))
+                    if generation == request.generation && generation > 0
+                    && fence > observed.fence && current <= fence
+                    && (!fenced || current < fence))
+                {
+                    InputStatus::ClosedAtOlderFence
+                } else {
+                    InputStatus::ClosedAtWrongFence
+                }
             } else {
                 InputStatus::WrongFence
             };
@@ -120,24 +129,36 @@ pub enum RetainedInputRead {
 }
 
 /// Keep an exact live recorder when its closed input was discovered after
-/// the durable read, or that read proved an active turn. Reuse a usable input.
+/// the durable read, or that read proved an active turn without its queued
+/// control. A strictly newer secured capacity activation may seek native proof.
 #[cfg_attr(verus_keep_ghost, verus_spec(action =>
-    ensures retained_input_action_rule(input, recorder, read, active_turn, action)
+    ensures retained_input_action_rule(input, recorder, read, active_turn, control_turn, action)
 ))]
 pub fn retained_input_action(
     input: InputStatus,
     recorder: Option<u64>,
     read: RetainedInputRead,
     active_turn: Option<u64>,
+    control_turn: Option<u64>,
 ) -> RetainedInputAction {
+    if matches!(read, RetainedInputRead::NativeProof)
+        && matches!(input, InputStatus::ClosedAtOlderFence)
+    {
+        return RetainedInputAction::Replace;
+    }
     let closed_after_read = match read {
         RetainedInputRead::Snapshot(earlier) => recorder.is_none() || earlier != recorder,
         RetainedInputRead::NativeProof => false,
     };
     match input {
         InputStatus::Usable => RetainedInputAction::Reuse,
-        InputStatus::SenderClosed | InputStatus::ClosedAtWrongFence => {
-            if closed_after_read || active_turn.is_some() {
+        InputStatus::SenderClosed
+        | InputStatus::ClosedAtWrongFence
+        | InputStatus::ClosedAtOlderFence => {
+            if closed_after_read
+                || (active_turn.is_some()
+                    && (!matches!(input, InputStatus::SenderClosed) || active_turn != control_turn))
+            {
                 RetainedInputAction::KeepRecording
             } else {
                 RetainedInputAction::Replace
@@ -194,5 +215,49 @@ pub fn retained_repeat_open(
             Some(RETAINED_REPEAT_INTERVAL_MS - elapsed_ms as u64)
         }
         _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ControlHandoffKind<'a> {
+    Interrupt,
+    Answer {
+        approval_id: &'a str,
+        pending: Option<(&'a str, &'a str, &'a str)>,
+    },
+}
+
+/// Rejoin only the journal of the exact turn targeted by the queued control.
+/// An answer also requires its original pending approval and locator.
+#[cfg_attr(verus_keep_ghost, verus_spec(permits =>
+    ensures active_control_handoff_rule(turn, target, conversation, journal_conversation, cursor, waiting_approval, control, permits)
+))]
+pub fn active_control_handoff(
+    turn: u64,
+    target: Option<u64>,
+    conversation: &str,
+    journal_conversation: &str,
+    cursor: u64,
+    waiting_approval: bool,
+    control: ControlHandoffKind<'_>,
+) -> bool {
+    if turn == 0 || target != Some(turn) || conversation != journal_conversation {
+        return false;
+    }
+    match control {
+        ControlHandoffKind::Interrupt => true,
+        ControlHandoffKind::Answer {
+            approval_id,
+            pending,
+        } => match pending {
+            Some((id, session, digest)) => {
+                waiting_approval
+                    && cursor > 0
+                    && id == approval_id
+                    && session == conversation
+                    && digest == approval_id
+            }
+            None => false,
+        },
     }
 }

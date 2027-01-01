@@ -1,6 +1,6 @@
 --- a/src/sandbox/live_agents/input_rule_spec.rs
 +++ b/src/sandbox/live_agents/input_rule_spec.rs
-@@ -61,3 +61,3 @@
+@@ -72,3 +72,3 @@
  pub open spec fn reuse_recording_rule(allowed: bool, same_owner: bool, recorder_running: bool, sender_open: bool, reuse: bool) -> bool {
 -    reuse == (allowed && same_owner && recorder_running && sender_open)
 +    reuse ==> (allowed && same_owner && recorder_running && sender_open)

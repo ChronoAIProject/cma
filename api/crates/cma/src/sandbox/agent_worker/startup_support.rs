@@ -12,6 +12,7 @@ use crate::sandbox::live_agents::LiveAgentRegistry;
 use crate::sandbox::live_agents::{
     InputStatus, LiveAgentRegistryError, LiveAgentTarget, RetainedInputAction, RetainedOutput,
 };
+use crate::store::agent_runtime_attachment::RetainedControlHandoff;
 use crate::store::MongoSandboxStore;
 
 pub(super) const UPDATE_BUFFER: usize = 256;
@@ -144,16 +145,42 @@ impl super::AgentWorker {
             return Err(SandboxStoreError::Conflict.into());
         }
         let fence = observed.attachment.authority_fence;
-        let reuse = match registry.retained_input_action(
+        let active_turn = observed.agent.conversation.active_turn;
+        let mut control = None;
+        let action = registry.retained_input_action(
             target,
             &authority.token,
             fence,
             closed_before_read,
-            observed.agent.conversation.active_turn,
-        ) {
+            active_turn,
+            None,
+        );
+        let reuse = match action {
             RetainedInputAction::Reuse => true,
-            RetainedInputAction::KeepRecording => return Err(SandboxStoreError::Conflict.into()),
             RetainedInputAction::Replace => false,
+            RetainedInputAction::KeepRecording => {
+                if startup.is_some() {
+                    return Err(SandboxStoreError::Conflict.into());
+                }
+                control = store
+                    .read_retained_control_handoff(&authority.token, &observed.agent)
+                    .await?;
+                let action = registry.retained_input_action(
+                    target,
+                    &authority.token,
+                    fence,
+                    closed_before_read,
+                    active_turn,
+                    control.as_ref().map(|control| control.turn),
+                );
+                match action {
+                    RetainedInputAction::Reuse => true,
+                    RetainedInputAction::KeepRecording => {
+                        return Err(SandboxStoreError::Conflict.into())
+                    }
+                    RetainedInputAction::Replace => false,
+                }
+            }
         };
         if !reuse {
             if startup.is_none() {
@@ -201,7 +228,7 @@ impl super::AgentWorker {
             };
             let replay = recover_retained.then_some((output, target));
             let channel = self
-                .reconnect_runtime_witness(authority, &observed, updates, replay)
+                .reconnect_runtime_witness(authority, &observed, updates, replay, control.as_ref())
                 .await?;
             // The first committed receipt can pin a previously unknown stream.
             observed.attachment.stream_id = stream;
@@ -221,6 +248,16 @@ impl super::AgentWorker {
                     .is_some_and(|recording| recording.identity().authority_fence > fence)
             {
                 return Err(SandboxStoreError::Conflict.into());
+            }
+            if let Some(control) = &control {
+                if store
+                    .read_retained_control_handoff(&authority.token, &witness.agent)
+                    .await?
+                    .as_ref()
+                    != Some(control)
+                {
+                    return Err(SandboxStoreError::Conflict.into());
+                }
             }
             // A replacement writer must settle the admitted absolute operation
             // before the new route is published to the command scheduler.
@@ -338,6 +375,7 @@ impl super::AgentWorker {
         observed: &crate::store::agent_runtime_attachment::RuntimeAttachmentWitness,
         updates: mpsc::Sender<layer3_adapter::ConversationUpdate>,
         replay: Option<(RetainedOutput<'_>, &LiveAgentTarget)>,
+        control: Option<&RetainedControlHandoff>,
     ) -> Result<layer3_adapter::ConversationChannel, AttachmentFailure> {
         use layer3_adapter::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
 
@@ -441,6 +479,8 @@ impl super::AgentWorker {
         });
         let replay = replay.filter(|_| observed.agent.conversation.active_turn.is_none());
         let attach = async {
+            let checkpoint = control.map(|control| control.output.clone());
+            let attach = layer3_adapter::hosted::with_retained_control_output(checkpoint, attach);
             match replay {
                 Some((output, target)) => {
                     output

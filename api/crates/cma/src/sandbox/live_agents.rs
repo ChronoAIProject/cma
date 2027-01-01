@@ -17,6 +17,7 @@ mod budget;
 #[cfg(test)]
 mod capacity;
 mod input_rule;
+pub(crate) use input_rule::{active_control_handoff, ControlHandoffKind};
 pub(super) use input_rule::{InputStatus, RetainedInputAction};
 mod ownership;
 mod publication;

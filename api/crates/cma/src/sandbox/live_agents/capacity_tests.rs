@@ -205,7 +205,7 @@ async fn closed_input_is_not_usable_while_the_recorder_lives() {
     assert!(cross_scope.input.same_channel(&writer));
 
     assert!(matches!(
-        registry.retained_input_action(&target, &owner.token, 7, None, Some(1)),
+        registry.retained_input_action(&target, &owner.token, 7, None, Some(1), None),
         RetainedInputAction::Reuse
     ));
     let mut foreign = owner.token.clone();
@@ -235,26 +235,46 @@ async fn closed_input_is_not_usable_while_the_recorder_lives() {
     let closed = registry.closed_input_recorder(&target, &owner.token);
     assert_eq!(closed, Some(attachment.nonce));
     assert!(matches!(
-        registry.retained_input_action(&target, &owner.token, 7, None, None),
+        registry.retained_input_action(&target, &owner.token, 7, None, None, None),
         RetainedInputAction::KeepRecording
     ));
     assert!(matches!(
-        registry.retained_input_action(&target, &owner.token, 7, closed, Some(1)),
+        registry.retained_input_action(&target, &owner.token, 7, closed, Some(1), None),
         RetainedInputAction::KeepRecording
     ));
     assert!(matches!(
-        registry.retained_input_action(&target, &owner.token, 7, closed, None),
+        registry.retained_input_action(&target, &owner.token, 7, closed, None, None),
         RetainedInputAction::Replace
     ));
 
     assert!(matches!(
-        registry.capacity_input_action(&target, 7, Some(1)),
+        registry.capacity_input_action(&target, 7, Some(1), None),
         RetainedInputAction::KeepRecording
     ));
     assert!(matches!(
-        registry.capacity_input_action(&target, 7, None),
+        registry.capacity_input_action(&target, 7, None, None),
         RetainedInputAction::Replace
     ));
+    assert!(matches!(
+        registry.capacity_input_action(&target, 9, Some(1), None),
+        RetainedInputAction::Replace
+    ));
+    assert!(matches!(
+        registry.capacity_input_action(&target, 6, Some(1), None),
+        RetainedInputAction::KeepRecording
+    ));
+    {
+        let mut state = registry.lock();
+        state.watermarks.get_mut(&target.agent_id).unwrap().authority_fence = 10;
+    }
+    assert!(matches!(
+        registry.capacity_input_action(&target, 9, Some(1), Some(1)),
+        RetainedInputAction::KeepRecording
+    ));
+    {
+        let mut state = registry.lock();
+        state.watermarks.get_mut(&target.agent_id).unwrap().authority_fence = 7;
+    }
     let (replacement_output, updates) = mpsc::channel(1);
     let replacement = owner
         .run(async {

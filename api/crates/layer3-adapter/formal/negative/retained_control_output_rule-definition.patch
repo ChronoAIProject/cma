@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_output_identity_spec.rs
++++ b/src/hosted/retained_output_identity_spec.rs
+@@ -27,3 +27,3 @@
+     };
+-    accepted == (same_stream
++    accepted ==> (same_stream
+         && acknowledged <= committed <= observed

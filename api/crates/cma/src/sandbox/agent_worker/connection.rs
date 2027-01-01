@@ -197,6 +197,7 @@ impl AgentWorker {
             fence,
             closed_before_read,
             observed.agent.conversation.active_turn,
+            None,
         ) {
             RetainedInputAction::Reuse => true,
             RetainedInputAction::KeepRecording => return Ok(false),
@@ -211,7 +212,7 @@ impl AgentWorker {
             }
             let (updates, receive) = tokio::sync::mpsc::channel(UPDATE_BUFFER);
             let channel = self
-                .reconnect_runtime_witness(authority, &observed, updates, None)
+                .reconnect_runtime_witness(authority, &observed, updates, None, None)
                 .await
                 .map_err(SandboxStoreError::from)?;
             if channel.conversation_id.as_deref() != Some(target.conversation_id.as_str()) {

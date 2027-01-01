@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::{process, workspace, InMemoryHostedBackend, MemoryAgent, MutationScope};
@@ -76,9 +77,22 @@ pub(super) struct MemoryObservations {
     pub(super) workspace_source_refusals: Mutex<HashMap<String, &'static str>>,
     open_agent_complete: MutationTrace<OpenAgentCompleteRequest, OpenAgentCompleteResponse>,
     prompts: Mutex<PromptObservations>,
+    interrupts: AtomicUsize,
+    approval_answers: AtomicUsize,
 }
 
 impl InMemoryHostedBackend {
+    /// Return the number of native Stop and approval inputs received by this fixture.
+    #[doc(hidden)]
+    // formal: blocked — Astra, in-memory transport observations. Read the two receiver counters for the application fixture.
+    pub fn control_acceptances(&self) -> (usize, usize) {
+        let observations = self.observations.get().expect("receiver observations enabled");
+        (
+            observations.interrupts.load(Ordering::Relaxed),
+            observations.approval_answers.load(Ordering::Relaxed),
+        )
+    }
+
     /// Enable receiver observations before dispatching fixture calls.
     #[doc(hidden)]
     pub fn record_receiver_observations(&self) {
@@ -263,6 +277,18 @@ impl InMemoryHostedBackend {
                             return Err(AdapterError::PromptNotWritten(
                                 "the in-memory prompt fixture requires a prompt identity".into(),
                             ));
+                        }
+                        ConversationInput::Cancel => {
+                            if let Some(observations) = backend.observations.get() {
+                                observations.interrupts.fetch_add(1, Ordering::Relaxed);
+                            }
+                            return Ok(());
+                        }
+                        ConversationInput::PermissionAnswer { .. } => {
+                            if let Some(observations) = backend.observations.get() {
+                                observations.approval_answers.fetch_add(1, Ordering::Relaxed);
+                            }
+                            return Ok(());
                         }
                         _ => return Ok(()),
                     };

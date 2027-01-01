@@ -29,7 +29,16 @@ pub open spec fn usable_input_rule(
         InputStatus::ExpiredOwner
     } else if !fence_current {
         if observed.recorder_running && !observed.sender_open {
-            InputStatus::ClosedAtWrongFence
+            if request.fence is Some && observed.watermark is Some
+                && observed.watermark->Some_0.0 == request.generation > 0
+                && observed.fence < request.fence->Some_0
+                && observed.watermark->Some_0.1 <= request.fence->Some_0
+                && (!observed.watermark->Some_0.2 || observed.watermark->Some_0.1 < request.fence->Some_0)
+            {
+                InputStatus::ClosedAtOlderFence
+            } else {
+                InputStatus::ClosedAtWrongFence
+            }
         } else {
             InputStatus::WrongFence
         }
@@ -47,6 +56,7 @@ pub open spec fn retained_input_action_rule(
     recorder: Option<u64>,
     read: RetainedInputRead,
     active_turn: Option<u64>,
+    control_turn: Option<u64>,
     action: RetainedInputAction,
 ) -> bool {
     let late_close = match read {
@@ -54,8 +64,9 @@ pub open spec fn retained_input_action_rule(
         RetainedInputRead::NativeProof => false,
     };
     &&& (action is Reuse) <==> (input is Usable)
-    &&& (action is KeepRecording) <==> ((input is SenderClosed || input is ClosedAtWrongFence)
-        && (late_close || active_turn is Some))
+    &&& (action is KeepRecording) <==> ((input is SenderClosed || input is ClosedAtWrongFence
+        || (input is ClosedAtOlderFence && read is Snapshot))
+        && (late_close || (active_turn is Some && (!(input is SenderClosed) || active_turn != control_turn))))
 }
 
 pub open spec fn reuse_recording_rule(allowed: bool, same_owner: bool, recorder_running: bool, sender_open: bool, reuse: bool) -> bool {
@@ -79,5 +90,28 @@ pub open spec fn retained_repeat_open_rule(
     let waiting = active_turn is None && elapsed_ms < RETAINED_REPEAT_INTERVAL_MS && same_owner && same_attachment;
     &&& (wait is Some) <==> waiting
     &&& wait is Some ==> wait->Some_0 == RETAINED_REPEAT_INTERVAL_MS - elapsed_ms
+}
+
+pub open spec fn active_control_handoff_rule(
+    turn: u64,
+    target: Option<u64>,
+    conversation: &str,
+    journal_conversation: &str,
+    cursor: u64,
+    waiting_approval: bool,
+    control: ControlHandoffKind<'_>,
+    permits: bool,
+) -> bool {
+    let for_active = turn > 0 && target == Some(turn)
+        && conversation@ =~= journal_conversation@;
+    let control_matches = match control {
+        ControlHandoffKind::Interrupt => true,
+        ControlHandoffKind::Answer { approval_id, pending } => match pending {
+            None => false,
+            Some((id, session, digest)) => waiting_approval && cursor > 0 && id@ =~= approval_id@
+                && session@ =~= conversation@ && digest@ =~= approval_id@,
+        },
+    };
+    permits == (for_active && control_matches)
 }
 }
