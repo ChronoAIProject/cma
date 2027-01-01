@@ -1,16 +1,13 @@
-use super::*;
-use layer2_core::{resource_access::CredentialSource, RuntimeCapabilities, RuntimeCapability};
-
-// Binding and delegated transports permit observing controls but do not
-// expose the queued interruption route.
-fn supports_send_now(source: CredentialSource) -> bool {
-    matches!(
-        source,
-        CredentialSource::Retained
-            | CredentialSource::Independent { .. }
-            | CredentialSource::IdentityProxy { .. }
-    )
-}
+use super::{
+    control_rules::{
+        active_target, offers_send_now, runtime_support, supported_control, SendNow, Support,
+    },
+    reading_rules::{admitted_before_agent, controlled_response},
+    record::{credential as credential_kind, holder, moment, response as response_view},
+    *,
+};
+use crate::agent_command_worker::work_state;
+use layer2_core::{RuntimeCapabilities, RuntimeCapability};
 
 /// Runtime support only. This observation grants no operation authority and
 /// does not claim that an approval is pending or the target remains active.
@@ -22,22 +19,34 @@ pub struct ResponseControlRuntimeSupport {
 }
 
 impl ResponseControlRuntimeSupport {
+    // formal: core — Say which controls the runtime supports. | Runtime capabilities of cma-types | Read the three capabilities. | agent_command_service::control_rules::runtime_support
     pub(super) fn from_runtime(runtime: &RuntimeCapabilities) -> Self {
-        let conversation = runtime.supports(RuntimeCapability::Conversation);
+        let Support {
+            cancel,
+            steer,
+            resolve_approval,
+        } = runtime_support(
+            runtime.supports(RuntimeCapability::Conversation),
+            runtime.supports(RuntimeCapability::Interrupt),
+            runtime.supports(RuntimeCapability::Steer),
+        );
         Self {
-            cancel: conversation && runtime.supports(RuntimeCapability::Interrupt),
-            steer: conversation && runtime.supports(RuntimeCapability::Steer),
-            resolve_approval: conversation,
+            cancel,
+            steer,
+            resolve_approval,
         }
     }
 
+    // formal: core — Say whether the runtime supports this control. | In-memory record | Read the kind of the command. | agent_command_service::control_rules::supported_control
     pub(super) fn supports(&self, command: &AgentCommand) -> bool {
-        match command {
-            AgentCommand::Interrupt => self.cancel,
-            AgentCommand::Steer { .. } => self.steer,
-            AgentCommand::AnswerApproval { .. } => self.resolve_approval,
-            AgentCommand::Message { .. } => false,
-        }
+        supported_control(
+            Support {
+                cancel: self.cancel,
+                steer: self.steer,
+                resolve_approval: self.resolve_approval,
+            },
+            work(command),
+        )
     }
 }
 
@@ -55,6 +64,7 @@ pub struct ResponseControlObservation {
 impl AgentCommandService {
     /// Safe history read scoped to the exact current Agent and owner. Queued
     /// responses have no target until a durable dispatch binds a turn.
+    // formal: no decision — Observe without an account standing of the opening request.
     pub async fn observe_response_controls(
         &self,
         context: &CallerContext,
@@ -72,6 +82,7 @@ impl AgentCommandService {
         .await
     }
 
+    // formal: core — Show what can be done with a response under the current history access. | ResourceAccessService and AgentCommandStore | The record is fenced before it is read. A record of another response, holder or earlier Agent is not found. The state of the Sandbox is asked only after the offer is allowed. Also decided by agent_command_service::reading_rules::admitted_before_agent, agent_command_service::control_rules::active_target, agent_command_service::control_rules::offers_send_now. | agent_command_service::reading_rules::controlled_response
     pub async fn observe_response_controls_with_opening(
         &self,
         context: &CallerContext,
@@ -114,19 +125,17 @@ impl AgentCommandService {
             .scope(&resource)
             .map_err(ResourceAccessError::from)?
             .owner;
-        let parse = |value: &str| {
-            time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339)
-                .map_err(|_| CommandLedgerError::Corrupt)
-        };
-        if &record.receipt.envelope.agent_id != agent_id
-            || record.receipt.envelope.owner != owner
-            || record.receipt.response_id.as_ref() != Some(response_id)
-            || !matches!(
-                record.receipt.envelope.command,
-                AgentCommand::Message { .. }
-            )
-            || parse(&record.receipt.admitted_at)? < parse(&agent.created_at)?
-        {
+        if !controlled_response(
+            response_view(&record),
+            response_id.as_str(),
+            holder(agent_id, &owner),
+        ) {
+            return Err(CommandLedgerError::NotFound.into());
+        }
+        if admitted_before_agent(
+            moment(&record.receipt.admitted_at).ok_or(CommandLedgerError::Corrupt)?,
+            moment(&agent.created_at).ok_or(CommandLedgerError::Corrupt)?,
+        ) {
             return Err(CommandLedgerError::NotFound.into());
         }
         let response = CommandStatusView::from_record(&record);
@@ -136,26 +145,34 @@ impl AgentCommandService {
                 response_id: response_id.clone(),
                 turn_sequence,
             });
-        let target_active = !response.status.is_terminal()
-            && target
-                .as_ref()
-                .is_some_and(|target| agent.conversation.active_turn == Some(target.turn_sequence));
+        let target_active = active_target(
+            work_state(response.status),
+            response.turn_sequence,
+            agent.conversation.active_turn,
+        );
         let runtime_support = ResponseControlRuntimeSupport::from_runtime(&agent.capabilities);
+        let offered = offers_send_now(SendNow {
+            target_active,
+            may_cancel: runtime_support.cancel,
+            credential: credential_kind(&context.credential_source),
+            store_supports: self.store.supports_queued_interrupt(),
+            needs_money: self.require_unfunded_admission().is_err(),
+            may_operate: authorized
+                .decision
+                .require(ResourceCapability::OperateAgent)
+                .is_ok(),
+            may_interact: authorized
+                .decision
+                .require(ResourceCapability::Interact)
+                .is_ok(),
+        });
+        let send_now = if offered {
+            active_for_queued_interrupt(agent, authorized.snapshot.lineage.sandbox.status)
+        } else {
+            false
+        };
         Ok(ResponseControlObservation {
-            send_now: target_active
-                && runtime_support.cancel
-                && supports_send_now(context.credential_source)
-                && active_for_queued_interrupt(agent, authorized.snapshot.lineage.sandbox.status)
-                && self.store.supports_queued_interrupt()
-                && self.require_unfunded_admission().is_ok()
-                && authorized
-                    .decision
-                    .require(ResourceCapability::OperateAgent)
-                    .is_ok()
-                && authorized
-                    .decision
-                    .require(ResourceCapability::Interact)
-                    .is_ok(),
+            send_now,
             target_active,
             response,
             target,
@@ -166,24 +183,29 @@ impl AgentCommandService {
 }
 
 #[cfg(test)]
-#[test]
-fn send_now_is_hidden_for_binding_delegated_and_read_only_credentials() {
-    for source in [
-        CredentialSource::Binding,
-        CredentialSource::delegated("test-grant"),
-        CredentialSource::RequestBoundRead {
-            expires_at: std::time::SystemTime::now() + std::time::Duration::from_secs(30),
-        },
-    ] {
-        assert!(!supports_send_now(source));
-    }
-    for source in [
-        CredentialSource::Retained,
-        CredentialSource::Independent { expires_at: None },
-        CredentialSource::IdentityProxy {
-            grant_digest: [1; 32],
-        },
-    ] {
-        assert!(supports_send_now(source));
+mod tests {
+    use super::*;
+    use layer2_core::resource_access::CredentialSource;
+
+    #[test]
+    fn send_now_is_hidden_for_binding_delegated_and_read_only_credentials() {
+        for source in [
+            CredentialSource::Binding,
+            CredentialSource::delegated("test-grant"),
+            CredentialSource::RequestBoundRead {
+                expires_at: std::time::SystemTime::now() + std::time::Duration::from_secs(30),
+            },
+        ] {
+            assert!(!caller_rules::send_now_credential(credential_kind(&source)));
+        }
+        for source in [
+            CredentialSource::Retained,
+            CredentialSource::Independent { expires_at: None },
+            CredentialSource::IdentityProxy {
+                grant_digest: [1; 32],
+            },
+        ] {
+            assert!(caller_rules::send_now_credential(credential_kind(&source)));
+        }
     }
 }

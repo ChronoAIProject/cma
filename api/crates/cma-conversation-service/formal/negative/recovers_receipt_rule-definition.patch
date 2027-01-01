@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules_spec.rs
++++ b/src/agent_command_service/admission_rules_spec.rs
+@@ -30,3 +30,3 @@
+     pub open spec fn recovers_receipt_rule(pinned: Option<Option<u64>>, binding: Option<u64>, interface: Interface, work: Work, recovers: bool) -> bool {
+-        recovers <==> interface is Api && work is Message && pinned is None && binding is None
++        recovers ==> interface is Api && work is Message && pinned is None && binding is None
+     }

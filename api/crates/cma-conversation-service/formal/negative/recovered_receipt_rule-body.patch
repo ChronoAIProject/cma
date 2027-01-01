@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules.rs
++++ b/src/agent_command_service/admission_rules.rs
+@@ -148,3 +148,3 @@
+         Recovery::Uncertain => true,
+-        Recovery::Stale => matches!(state, WorkState::Ended),
++        Recovery::Stale => !matches!(state, WorkState::Queued),
+     }

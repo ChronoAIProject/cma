@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/credit_rules_spec.rs
++++ b/src/agent_command_service/credit_rules_spec.rs
+@@ -32,3 +32,3 @@
+     pub open spec fn final_fence_rule(needs_money: bool, end: Option<StoreEnd>, sealed: bool, personal: bool, again: bool) -> bool {
+-        !again <==> end == Some(StoreEnd::Created) && sealed && personal && !needs_money
++        !again ==> end == Some(StoreEnd::Created) && sealed && personal && !needs_money
+     }

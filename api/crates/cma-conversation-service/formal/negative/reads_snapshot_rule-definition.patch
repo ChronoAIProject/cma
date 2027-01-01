@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules_spec.rs
++++ b/src/agent_command_service/reading_rules_spec.rs
+@@ -114,3 +114,3 @@
+     pub open spec fn reads_snapshot_rule(personal: bool, shared_stream: bool, before_replay: bool, snapshot: bool) -> bool {
+-        !snapshot <==> !personal || shared_stream || before_replay
++        !snapshot ==> !personal || shared_stream || before_replay
+     }

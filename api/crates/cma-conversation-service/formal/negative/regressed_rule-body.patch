@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/refresh_rules.rs
++++ b/src/agent_command_service/refresh_rules.rs
+@@ -132,3 +132,3 @@
+ pub fn regressed(previous: u64, next: u64) -> bool {
+-    next < previous
++    next <= previous
+ }

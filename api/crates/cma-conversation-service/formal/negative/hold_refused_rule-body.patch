@@ -1,0 +1,8 @@
+--- a/src/agent_command_service/credit_rules.rs
++++ b/src/agent_command_service/credit_rules.rs
+@@ -50,3 +50,4 @@
+         },
+-        StoreEnd::Created | StoreEnd::Undecided | StoreEnd::Unavailable => false,
++        StoreEnd::Created | StoreEnd::Undecided => false,
++        StoreEnd::Unavailable => true,
+         StoreEnd::KnownAborted | StoreEnd::Conflict | StoreEnd::Refused => true,

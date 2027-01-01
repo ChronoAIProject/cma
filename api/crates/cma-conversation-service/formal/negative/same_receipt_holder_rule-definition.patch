@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules_spec.rs
++++ b/src/agent_command_service/reading_rules_spec.rs
+@@ -38,3 +38,3 @@
+     pub open spec fn same_receipt_holder_rule(saved: ReceiptHolder<'_>, asked: ReceiptHolder<'_>, same: bool) -> bool {
+-        same <==> {
++        same ==> {
+             &&& saved.agent_created_at@ == asked.agent_created_at@

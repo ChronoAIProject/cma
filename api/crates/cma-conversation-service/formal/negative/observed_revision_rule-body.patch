@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/caller_rules.rs
++++ b/src/agent_command_service/caller_rules.rs
+@@ -157,3 +157,3 @@
+     match revision {
+-        Some(revision) => revision != 0,
++        Some(revision) => revision > 1,
+         None => true,

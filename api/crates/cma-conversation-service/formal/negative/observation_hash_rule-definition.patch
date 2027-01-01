@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/replay_rules_spec.rs
++++ b/src/agent_command_service/replay_rules_spec.rs
+@@ -36,3 +36,3 @@
+     pub open spec fn observation_hash_rule(hash: &[u8], valid: bool) -> bool {
+-        valid <==> hash@.len() == 64 && forall|n: int| 0 <= n < hash@.len() ==> #[trigger] lower_hex(hash@[n])
++        valid ==> hash@.len() == 64 && forall|n: int| 0 <= n < hash@.len() ==> #[trigger] lower_hex(hash@[n])
+     }

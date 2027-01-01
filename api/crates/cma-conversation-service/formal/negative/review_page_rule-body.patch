@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules.rs
++++ b/src/agent_command_service/reading_rules.rs
+@@ -242,3 +242,3 @@
+ pub fn review_page(after: u64, limit: usize, most: usize) -> bool {
+-    limit >= 1 && limit <= most && after <= 9_223_372_036_854_775_807
++    limit <= most && after <= 9_223_372_036_854_775_807
+ }

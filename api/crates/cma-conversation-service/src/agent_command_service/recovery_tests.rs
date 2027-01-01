@@ -8,6 +8,9 @@ use layer2_core::sandbox::store::PageRequest;
 #[path = "recovery_test_fixtures.rs"]
 mod fixtures;
 
+#[path = "command_record_names_tests.rs"]
+mod command_record_names;
+
 use fixtures::{
     caller_context, default_authority, mutate_share, submission, Harness, ReadHook, RefreshMutation,
 };
@@ -29,7 +32,7 @@ async fn only_unpinned_append_can_follow_output_in_the_same_authorized_turn() {
     let observed = authorized.snapshot.lineage.agent.as_mut().unwrap();
     observed.status = layer2_core::sandbox::AgentStatus::Working;
     observed.conversation.active_turn = Some(1);
-    let refresh = RevisionRefresh::capture(&authorized, &input, &request, true);
+    let refresh = RevisionRefresh::capture(&authorized, &input, &request, None);
     let observed = refresh.retained_append(&authorized, &request).unwrap();
     let parent = &authorized.snapshot.lineage.sandbox;
     let mut next = observed.clone();
@@ -44,7 +47,7 @@ async fn only_unpinned_append_can_follow_output_in_the_same_authorized_turn() {
         .unwrap();
     input.expected_agent_revision = Some(observed.revision);
     assert!(
-        RevisionRefresh::capture(&authorized, &input, &request, true)
+        RevisionRefresh::capture(&authorized, &input, &request, None)
             .retained_append(&authorized, &request)
             .is_none()
     );

@@ -1,4 +1,10 @@
-use super::*;
+use super::{
+    admission_rules::{own_command, same_owner},
+    caller_rules::{observed_revision, offered_model, submission_interface, Custody},
+    queue_rules::{fences_custody, queue_seconds, reserved_revision},
+    record::{caller, known, new_response, owner as owner_view, source_kind},
+    *,
+};
 use layer2_core::{rfc3339_at, sandbox::store::SandboxMutationGuard};
 
 pub(super) struct ValidatedSubmission {
@@ -11,23 +17,17 @@ pub(super) struct ValidatedSubmission {
     pub(super) submission: CommandSubmission,
 }
 
+// formal: core — Check the caller, the interface and the input of a command. | Command types of cma-types | The command brings its own canonical form, text, key and target. The order of the refusals is the order of the checks. Also decided by agent_command_service::caller_rules::known_caller, agent_command_service::caller_rules::observed_revision. | agent_command_service::caller_rules::submission_interface
 pub(super) fn validate_submission(
     context: &CallerContext,
     source: CommandSubmissionSource,
     submission: CommandSubmission,
 ) -> Result<ValidatedSubmission, CommandAdmissionError> {
     let started_at = SystemTime::now();
-    if !context.validate_principal() || context.actor.ordinary_subject().is_none() {
+    if !known(context) {
         return Err(ResourceAccessError::Access(AccessError::NotFound).into());
     }
-    if matches!(
-        &context.actor,
-        AgentActor::Api {
-            delegation_id: Some(_),
-            ..
-        }
-    ) && !matches!(source, CommandSubmissionSource::Api)
-    {
+    if !submission_interface(caller(&context.actor), interface(source_kind(source))) {
         return Err(ResourceAccessError::Access(AccessError::NotFound).into());
     }
     let command = submission.command.canonical()?;
@@ -36,7 +36,7 @@ pub(super) fn validate_submission(
         agent_input_into_text(input.clone())?;
     }
     let key_sha256 = command_key_digest(&submission.idempotency_key)?;
-    if submission.expected_agent_revision == Some(0) {
+    if !observed_revision(submission.expected_agent_revision) {
         return Err(CommandLedgerError::Invalid.into());
     }
     let capability = command_capability(&command);
@@ -55,6 +55,7 @@ pub(super) fn validate_submission(
 }
 
 impl AgentCommandService {
+    // formal: no decision — Prepare the command under the authority of an admission.
     pub(super) async fn prepare(
         &self,
         context: &CallerContext,
@@ -62,23 +63,18 @@ impl AgentCommandService {
         source: CommandSubmissionSource,
         submission: CommandSubmission,
     ) -> Result<(AuthorizedResource, CommandReservation), CommandAdmissionError> {
-        self.prepare_with_custody(
-            context,
-            credential,
-            source,
-            submission,
-            CustodyUse::Admission,
-        )
-        .await
+        self.prepare_with_custody(context, credential, source, submission, Custody::Admission)
+            .await
     }
 
+    // formal: no decision — Authorize the command, then build its reservation. Money asks for one more fence.
     pub(super) async fn prepare_with_custody(
         &self,
         context: &CallerContext,
         credential: &str,
         source: CommandSubmissionSource,
         submission: CommandSubmission,
-        custody: CustodyUse,
+        custody: Custody,
     ) -> Result<(AuthorizedResource, CommandReservation), CommandAdmissionError> {
         let (authorized, validated) = self
             .authorize_submission(context, credential, source, submission)
@@ -95,6 +91,7 @@ impl AgentCommandService {
         .await
     }
 
+    // formal: no decision — Check the command, then authorize it on its target.
     pub(super) async fn authorize_submission(
         &self,
         context: &CallerContext,
@@ -119,6 +116,7 @@ impl AgentCommandService {
         Ok((authorized, validated))
     }
 
+    // formal: no decision — Check the command, then build its reservation under the given authority.
     pub(super) async fn prepare_authorized(
         &self,
         authorized: AuthorizedResource,
@@ -134,12 +132,13 @@ impl AgentCommandService {
             validated,
             context,
             credential,
-            CustodyUse::Admission,
+            Custody::Admission,
             fence_after_authority_success,
         )
         .await
     }
 
+    // formal: core — Prepare a Stop and its message for one owner. | ResourceAccessService and the admission authority | The credential is asked once under both permissions. Each target is fenced before a refusal of the credential is reported. Also decided by agent_command_service::admission_rules::own_command, agent_command_service::queue_rules::fences_custody. | agent_command_service::admission_rules::same_owner
     pub(super) async fn prepare_paired_message(
         &self,
         context: &CallerContext,
@@ -153,7 +152,16 @@ impl AgentCommandService {
             .authorize_submission(context, credential, source, submission)
             .await?;
         let owner = control.owner(&control_access)?;
-        if control.target != message.target || message.owner(&message_access)? != owner {
+        if !own_command(
+            message.submission.agent_id.as_str(),
+            control.submission.agent_id.as_str(),
+        ) {
+            return Err(CommandLedgerError::Conflict.into());
+        }
+        if !same_owner(
+            owner_view(&message.owner(&message_access)?),
+            owner_view(&owner),
+        ) {
             return Err(CommandLedgerError::Conflict.into());
         }
 
@@ -171,12 +179,15 @@ impl AgentCommandService {
                 ),
             )
             .await;
-        let failed = !matches!(custody, Ok(Ok(Ok(_))));
-        if failed {
+        let confirmed = matches!(custody, Ok(Ok(Ok(_))));
+        if fences_custody(false, confirmed) {
             self.fence(&control_access, &control.target, control.capability)
                 .await?;
         }
-        if failed || self.require_model_credit(&message.command).is_err() {
+        if fences_custody(
+            self.require_model_credit(&message.command).is_err(),
+            confirmed,
+        ) {
             self.fence(&message_access, &message.target, message.capability)
                 .await?;
         }
@@ -187,13 +198,14 @@ impl AgentCommandService {
         ])
     }
 
+    // formal: core — Ask for the authority of the command and build its reservation. | ResourceAccessService and the admission authority | A failed authority is fenced before it is reported. | agent_command_service::queue_rules::fences_custody
     async fn prepare_validated(
         &self,
         authorized: AuthorizedResource,
         validated: ValidatedSubmission,
         context: &CallerContext,
         credential: &str,
-        custody: CustodyUse,
+        custody: Custody,
         fence_after_authority_success: bool,
     ) -> Result<(AuthorizedResource, CommandReservation), CommandAdmissionError> {
         let target = &validated.target;
@@ -204,16 +216,19 @@ impl AgentCommandService {
                 &authorized,
                 capability,
                 match custody {
-                    CustodyUse::Admission => self
+                    Custody::Admission => self
                         .authority
                         .command_admission_authority(context, credential, &owner),
-                    CustodyUse::Receipt => self
+                    Custody::Receipt => self
                         .authority
                         .input_receipt_authority(context, credential, &owner),
                 },
             )
             .await;
-        if fence_after_authority_success || !matches!(authority, Ok(Ok(_))) {
+        if fences_custody(
+            fence_after_authority_success,
+            matches!(authority, Ok(Ok(_))),
+        ) {
             // Fence authority failures too, so a concurrent policy change cannot be
             // hidden by the result of unrelated provider IO.
             self.fence(&authorized, target, capability).await?;
@@ -224,10 +239,12 @@ impl AgentCommandService {
 }
 
 impl ValidatedSubmission {
+    // formal: no decision — Read the owner of the target.
     fn owner(&self, access: &AuthorizedResource) -> Result<AgentOwner, ResourceAccessError> {
         Ok(access.snapshot.scope(&self.target)?.owner)
     }
 
+    // formal: core — Build the reservation from the one observation of its authority. | Clock, random identifiers and records of Layer 2 | Every observed value comes from the same snapshot. A binding may only change the queue time. Also decided by agent_command_service::caller_rules::offered_model, agent_command_service::queue_rules::reserved_revision, agent_command_service::queue_rules::opens_response, agent_command_service::caller_rules::first_end. | agent_command_service::queue_rules::queue_seconds
     fn reservation(
         self,
         authorized: AuthorizedResource,
@@ -250,25 +267,20 @@ impl ValidatedSubmission {
             .agent
             .as_ref()
             .ok_or(CommandLedgerError::Corrupt)?;
-        if submission
-            .requested_model
-            .as_ref()
-            .is_some_and(|requested| agent.selected_model().as_ref() != Some(requested))
-        {
+        if !offered_model(
+            submission.requested_model.as_deref(),
+            agent.selected_model().as_deref(),
+        ) {
             return Err(CommandAdmissionError::ModelMismatch);
         }
         let command_id = AgentCommandId::generate();
-        let queue_lifetime = if matches!(command, AgentCommand::Message { .. }) {
+        let queue_lifetime = Duration::from_secs(queue_seconds(
+            work(&command),
             authorized
                 .binding_authority()
-                .map_or(COMMAND_QUEUE_LIFETIME, |authority| {
-                    Duration::from_secs(u64::from(
-                        authority.binding.profile.effective_queue_lifetime_seconds(),
-                    ))
-                })
-        } else {
-            COMMAND_QUEUE_LIFETIME
-        };
+                .map(|authority| authority.binding.profile.effective_queue_lifetime_seconds()),
+            COMMAND_QUEUE_LIFETIME.as_secs(),
+        ));
         let request = CommandReservation {
             binding: authorized.binding_authority().cloned(),
             envelope: AgentCommandEnvelope {
@@ -279,10 +291,7 @@ impl ValidatedSubmission {
                 owner,
                 actor: context.actor.clone(),
                 source: AgentCommandSource {
-                    kind: match source {
-                        CommandSubmissionSource::UserInterface => AgentSourceKind::UserInterface,
-                        CommandSubmissionSource::Api => AgentSourceKind::Api,
-                    },
+                    kind: source_kind(source),
                     reference: command_id.to_string(),
                 },
                 correlation_id: command_id.to_string(),
@@ -291,21 +300,20 @@ impl ValidatedSubmission {
                 command: command.clone(),
             },
             key_sha256,
-            response_id: matches!(command, AgentCommand::Message { .. })
-                .then(AgentResponseId::generate),
+            response_id: new_response(&command),
             admitted_at: rfc3339_at(started_at),
             queue_deadline: rfc3339_at(started_at + queue_lifetime),
             queue_capacity: MAX_COMMAND_QUEUE_CAPACITY,
-            expected_agent_revision: submission.expected_agent_revision.unwrap_or(agent.revision),
+            expected_agent_revision: reserved_revision(
+                submission.expected_agent_revision,
+                agent.revision,
+            ),
             parent: SandboxMutationGuard::capture(&authorized.snapshot.lineage.sandbox),
             policy: authorized.snapshot.fence(),
-            authority_deadline: match (
+            authority_deadline: earlier(
                 authorized.decision.revalidation_deadline(capability),
                 context.credential_deadline(),
-            ) {
-                (Some(left), Some(right)) => Some(left.min(right)),
-                (left, right) => left.or(right),
-            },
+            ),
             admission_audit: Some(authorized.authorization_audit(
                 &context.actor,
                 &target,

@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules_spec.rs
++++ b/src/agent_command_service/admission_rules_spec.rs
+@@ -46,3 +46,3 @@
+     pub open spec fn same_owner_rule(left: Owner<'_>, right: Owner<'_>, same: bool) -> bool {
+-        same <==> left.subject@ == right.subject@ && left.person == right.person
++        same ==> left.subject@ == right.subject@ && left.person == right.person
+     }

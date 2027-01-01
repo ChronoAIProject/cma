@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/refresh_rules_spec.rs
++++ b/src/agent_command_service/refresh_rules_spec.rs
+@@ -43,3 +43,3 @@
+     pub open spec fn regressed_rule(previous: u64, next: u64, back: bool) -> bool {
+-        !back <==> next >= previous
++        !back ==> next >= previous
+     }

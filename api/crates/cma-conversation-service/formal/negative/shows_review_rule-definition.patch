@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules_spec.rs
++++ b/src/agent_command_service/reading_rules_spec.rs
+@@ -90,3 +90,3 @@
+     pub open spec fn shows_review_rule(required: bool, owner: Owner<'_>, caller: &str, shown: bool) -> bool {
+-        shown <==> personal_owner_rule(owner, caller, true) && required
++        shown ==> personal_owner_rule(owner, caller, true) && required
+     }

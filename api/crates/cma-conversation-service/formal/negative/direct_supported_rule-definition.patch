@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules_spec.rs
++++ b/src/agent_command_service/admission_rules_spec.rs
+@@ -100,3 +100,3 @@
+     pub open spec fn direct_supported_rule(needs_credit: bool, folds_claim: bool, direct_access: bool, supported: bool) -> bool {
+-        supported <==> folds_claim && direct_access && !needs_credit
++        supported ==> folds_claim && direct_access && !needs_credit
+     }

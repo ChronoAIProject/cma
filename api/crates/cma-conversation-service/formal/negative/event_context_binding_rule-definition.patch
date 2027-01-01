@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/event_context_rules_spec.rs
++++ b/src/agent_command_service/event_context_rules_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    allowed <==> (authorized matches Some(current) && current@ == binding@)
++    allowed ==> (authorized matches Some(current) && current@ == binding@)
+ }

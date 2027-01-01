@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules.rs
++++ b/src/agent_command_service/admission_rules.rs
+@@ -247,3 +247,3 @@
+ pub fn changed_target(changed_fields: usize) -> Option<RefreshRefusal> {
+-    if changed_fields == 0 {
++    if changed_fields <= 1 {
+         None

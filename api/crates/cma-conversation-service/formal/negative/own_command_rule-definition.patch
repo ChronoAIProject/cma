@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules_spec.rs
++++ b/src/agent_command_service/admission_rules_spec.rs
+@@ -120,3 +120,3 @@
+     pub open spec fn own_command_rule(saved: &str, named: &str, own: bool) -> bool {
+-        own <==> saved@ == named@
++        own ==> saved@ == named@
+     }

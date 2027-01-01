@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules.rs
++++ b/src/agent_command_service/reading_rules.rs
+@@ -65,3 +65,3 @@
+             },
+-        ) => left == right && left_launch == right_launch,
++        ) => left == right,
+         (

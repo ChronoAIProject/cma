@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/refresh_rules_spec.rs
++++ b/src/agent_command_service/refresh_rules_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn pinned_observation_rule(revision: Option<u64>, binding: Option<u64>, pinned: bool) -> bool {
+-        !pinned <==> revision is None && binding is None
++        !pinned ==> revision is None && binding is None
+     }

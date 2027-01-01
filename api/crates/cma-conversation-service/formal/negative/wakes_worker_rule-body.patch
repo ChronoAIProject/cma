@@ -1,0 +1,8 @@
+--- a/src/agent_command_service/admission_rules.rs
++++ b/src/agent_command_service/admission_rules.rs
+@@ -355,3 +355,3 @@
+ pub fn wakes_worker(ready: bool, current: bool) -> bool {
+-    ready && current
+-}
++    ready || current
++}

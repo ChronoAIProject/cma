@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/credit_rules_spec.rs
++++ b/src/agent_command_service/credit_rules_spec.rs
+@@ -36,3 +36,3 @@
+     pub open spec fn personal_command_rule(bound: bool, permission_ends: bool, permitted: bool, owner: Option<Owner<'_>>, caller: &str, personal: bool) -> bool {
+-        personal <==> {
++        personal ==> {
+             &&& (owner matches Some(owner) && owner.person && owner.subject@ == caller@)

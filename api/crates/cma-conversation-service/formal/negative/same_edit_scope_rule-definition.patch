@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/queue_rules_spec.rs
++++ b/src/agent_command_service/queue_rules_spec.rs
+@@ -26,3 +26,3 @@
+     pub open spec fn same_edit_scope_rule(first: EditScope<'_>, fresh: EditScope<'_>, same: bool) -> bool {
+-        same <==> {
++        same ==> {
+             &&& first.agent_created_at@ == fresh.agent_created_at@

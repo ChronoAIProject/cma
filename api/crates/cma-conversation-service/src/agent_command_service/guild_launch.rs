@@ -10,6 +10,7 @@ use layer2_core::{
 
 /// One command for the grant's Agent, in the owner's name and under the
 /// grant's own authority. `authorized` is the grant's authority for it.
+// formal: no decision — Build one command of the owner under the authority of the grant.
 fn reservation(
     grant: &GuildLaunchGrant,
     authorized: &AuthorizedResource,
@@ -72,6 +73,7 @@ impl AgentCommandService {
     /// again and records the use in the reservation's own transaction, so a
     /// grant that ended in between admits nothing. No credential is read,
     /// and nothing but the message text comes from outside.
+    // formal: no decision — Reserve one text message under the grant and settle a refused hold before the answer leaves.
     pub async fn admit_guild_launch(
         &self,
         admission: &GuildLaunchAdmission,
@@ -141,6 +143,7 @@ impl AgentCommandService {
     ///
     /// A reserved interrupt is a request. The turn has stopped when its own
     /// command says so.
+    // formal: no decision — Reserve the Stop of the named turn under the grant and fence its answer.
     pub async fn stop_guild_launch(
         &self,
         grant: &GuildLaunchGrant,

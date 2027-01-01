@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules_spec.rs
++++ b/src/agent_command_service/reading_rules_spec.rs
+@@ -106,3 +106,3 @@
+     pub open spec fn asks_source_rule(required: bool, before_replay: bool, asks: bool) -> bool {
+-        asks <==> !required && before_replay
++        asks ==> !required && before_replay
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules.rs
++++ b/src/agent_command_service/reading_rules.rs
+@@ -203,3 +203,3 @@
+     if saved.holder.agent != agent {
+-        return ReadAnswer::Concealed;
++        return ReadAnswer::Damaged;
+     }

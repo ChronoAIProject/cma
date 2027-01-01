@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/credit_rules_spec.rs
++++ b/src/agent_command_service/credit_rules_spec.rs
+@@ -11,3 +11,3 @@
+     pub open spec fn hold_refused_rule(end: StoreEnd, held: Option<Paid<'_>>, saved: Option<Saved<'_>>, refused: bool) -> bool {
+-        refused <==> match end {
++        refused ==> match end {
+             StoreEnd::Created | StoreEnd::Undecided | StoreEnd::Unavailable => false,

@@ -214,3 +214,41 @@ async fn unvalidated_observation_context_cannot_emit_identifiers() {
         .iter()
         .all(|record| record["fields"]["attempt_hash"] == hash));
 }
+
+#[test]
+fn every_failure_has_its_reason() {
+    use layer2_core::resource_access::{AccessError, ResourceAccessError};
+    for (error, reason) in [
+        (CommandLedgerError::NotFound.into(), "not_found"),
+        (CommandLedgerError::Unavailable.into(), "store_unavailable"),
+        (CommandLedgerError::Conflict.into(), "ledger_refusal"),
+        (CommandLedgerError::Corrupt.into(), "ledger_refusal"),
+        (
+            ResourceAccessError::Access(AccessError::NotFound).into(),
+            "resource_not_found",
+        ),
+        (
+            ResourceAccessError::AccountDeletionInProgress.into(),
+            "account_deletion_in_progress",
+        ),
+        (
+            CommandAuthorizationError::Unavailable.into(),
+            "authority_unavailable",
+        ),
+        (
+            CommandAuthorizationError::Revoked.into(),
+            "authority_refusal",
+        ),
+        (
+            CommandAuthorizationError::RenewalRequired.into(),
+            "authority_refusal",
+        ),
+        (
+            CommandAdmissionError::Input(super::super::AgentOperationError::Forbidden),
+            "invalid_input",
+        ),
+        (CommandAdmissionError::ModelMismatch, "model_mismatch"),
+    ] {
+        assert_eq!(failure_reason(&error), reason, "{error:?}");
+    }
+}

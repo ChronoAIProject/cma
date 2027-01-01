@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/queue_rules_spec.rs
++++ b/src/agent_command_service/queue_rules_spec.rs
+@@ -18,3 +18,3 @@
+     pub open spec fn unpaid_refusal_rule(needs_money: bool, admitted: bool, refused: bool) -> bool {
+-        !refused <==> admitted || !needs_money
++        !refused ==> admitted || !needs_money
+     }

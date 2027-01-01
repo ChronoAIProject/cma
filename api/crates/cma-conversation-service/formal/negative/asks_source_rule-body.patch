@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules.rs
++++ b/src/agent_command_service/reading_rules.rs
+@@ -277,3 +277,3 @@
+ pub fn asks_source(required: bool, before_replay: bool) -> bool {
+-    before_replay && !required
++    before_replay
+ }

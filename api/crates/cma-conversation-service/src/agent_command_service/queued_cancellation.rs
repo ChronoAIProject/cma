@@ -11,12 +11,14 @@ pub enum QueuedCancellationError {
 }
 
 impl From<CommandLedgerError> for QueuedCancellationError {
+    // formal: no decision — Carry the ledger error as an admission error.
     fn from(error: CommandLedgerError) -> Self {
         Self::Admission(error.into())
     }
 }
 
 impl AgentCommandService {
+    // formal: no decision — Cancel the named queued response and fence the answer before it is used.
     pub async fn cancel_queued_response(
         &self,
         context: &CallerContext,

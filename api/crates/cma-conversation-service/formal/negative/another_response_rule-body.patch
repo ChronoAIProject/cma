@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/control_rules.rs
++++ b/src/agent_command_service/control_rules.rs
+@@ -104,3 +104,3 @@
+ pub fn another_response(queued: &str, running: &str) -> bool {
+-    queued != running
++    queued == running
+ }

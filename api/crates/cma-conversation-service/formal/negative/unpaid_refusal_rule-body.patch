@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/queue_rules.rs
++++ b/src/agent_command_service/queue_rules.rs
+@@ -46,3 +46,3 @@
+ pub fn unpaid_refusal(needs_money: bool, admitted: bool) -> bool {
+-    needs_money && !admitted
++    needs_money
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/credit_rules.rs
++++ b/src/agent_command_service/credit_rules.rs
+@@ -71,3 +71,3 @@
+     match fence {
+-        _ if launch => Route::Launch,
++        None if launch => Route::Launch,
+         Some(fence) => Route::Fenced(fence),

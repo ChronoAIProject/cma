@@ -1,7 +1,14 @@
-use super::*;
+use super::{
+    admission_rules::{own_command, same_owner},
+    reading_rules::{named_response, same_read, shows_review, ReadKey},
+    record::{expected_absence, owner},
+    *,
+};
+use crate::agent_command_worker::same_receipt;
 use layer2_core::account_deletion::OpeningAccountStanding;
 
 impl AgentCommandService {
+    // formal: core — Show the status of one command under the current history access. | AgentCommandStore | The review is shown only to the person who owns the command. Also decided by agent_command_service::admission_rules::own_command. | agent_command_service::reading_rules::shows_review
     pub async fn command_status(
         &self,
         context: &CallerContext,
@@ -11,18 +18,21 @@ impl AgentCommandService {
         let record = bounded(self.store.get_command(id))
             .await??
             .ok_or(CommandLedgerError::NotFound)?;
-        if &record.receipt.envelope.command_id != id {
+        if !own_command(record.receipt.envelope.command_id.as_str(), id.as_str()) {
             return Err(CommandLedgerError::Corrupt.into());
         }
         let (record, review_required) = self.authorized_record(context, credential, record).await?;
-        let personal_owner = matches!(&record.receipt.envelope.owner,
-            AgentOwner::Person { subject } if subject == &context.caller.subject);
         Ok(CommandStatusView {
-            review_required: review_required && personal_owner,
+            review_required: shows_review(
+                review_required,
+                owner(&record.receipt.envelope.owner),
+                context.caller.subject.as_str(),
+            ),
             ..CommandStatusView::from_record(&record)
         })
     }
 
+    // formal: core — Show the status and the operation of one command. | AgentCommandStore | The record is authorized before it is shown. | agent_command_service::admission_rules::own_command
     pub async fn command_projection(
         &self,
         context: &CallerContext,
@@ -32,7 +42,7 @@ impl AgentCommandService {
         let record = bounded(self.store.get_command(id))
             .await??
             .ok_or(CommandLedgerError::NotFound)?;
-        if &record.receipt.envelope.command_id != id {
+        if !own_command(record.receipt.envelope.command_id.as_str(), id.as_str()) {
             return Err(CommandLedgerError::Corrupt.into());
         }
         let (record, _) = self.authorized_record(context, credential, record).await?;
@@ -46,6 +56,7 @@ impl AgentCommandService {
         })
     }
 
+    // formal: no decision — Read the response, authorize it, then show its status.
     pub async fn response_status(
         &self,
         context: &CallerContext,
@@ -63,6 +74,7 @@ impl AgentCommandService {
     /// A read can report a caller-wide dependency failure before inspecting a
     /// Response. Resource-specific failures remain concealed until the live
     /// history policy establishes access to the receipt.
+    // formal: no decision — Report a failure of the caller first, and conceal every failure before the access is known.
     pub async fn response_read_status(
         &self,
         context: &CallerContext,
@@ -88,6 +100,7 @@ impl AgentCommandService {
         })
     }
 
+    // formal: core — Read the record of one response. | AgentCommandStore | A record of another response is damage. | agent_command_service::reading_rules::named_response
     async fn response_record(
         &self,
         id: &AgentResponseId,
@@ -95,12 +108,16 @@ impl AgentCommandService {
         let record = bounded(self.store.get_response_command(id))
             .await??
             .ok_or(CommandLedgerError::NotFound)?;
-        if record.receipt.response_id.as_ref() != Some(id) {
+        if !named_response(
+            record.receipt.response_id.as_ref().map(|id| id.as_str()),
+            id.as_str(),
+        ) {
             return Err(CommandLedgerError::Corrupt.into());
         }
         Ok(record)
     }
 
+    // formal: no decision — Authorize the record, then read it again under that authority.
     async fn authorized_record(
         &self,
         context: &CallerContext,
@@ -114,6 +131,7 @@ impl AgentCommandService {
             .await
     }
 
+    // formal: core — Authorize the history of the Agent that the record names. | ResourceAccessService | A record of another owner is not found. | agent_command_service::admission_rules::same_owner
     async fn authorize_record(
         &self,
         context: &CallerContext,
@@ -135,18 +153,17 @@ impl AgentCommandService {
             opening,
         ))
         .await??;
-        if original.receipt.envelope.owner
-            != authorized
-                .snapshot
-                .scope(&target)
-                .map_err(ResourceAccessError::from)?
-                .owner
-        {
+        let scope = authorized
+            .snapshot
+            .scope(&target)
+            .map_err(ResourceAccessError::from)?;
+        if !same_owner(owner(&original.receipt.envelope.owner), owner(&scope.owner)) {
             return Err(CommandLedgerError::NotFound.into());
         }
         Ok((target, authorized))
     }
 
+    // formal: core — Read the record again and compare it with the first one. | ResourceAccessService and AgentCommandStore | The receipt is compared in every field. Any difference is damage. | agent_command_service::reading_rules::same_read
     async fn read_authorized_record(
         &self,
         original: AdmittedAgentCommand,
@@ -165,24 +182,28 @@ impl AgentCommandService {
         self.fence(authorized, target, capability).await?;
         let (current, review_required) = result??.ok_or(CommandLedgerError::NotFound)?;
         current.validate()?;
-        if current.receipt != original.receipt
-            || current.key_sha256 != original.key_sha256
-            || current.target_turn != original.target_turn
-        {
+        if !same_receipt(&current.receipt, &original.receipt) {
+            return Err(CommandLedgerError::Corrupt.into());
+        }
+        if !same_read(
+            ReadKey {
+                digest: &original.key_sha256,
+                target_turn: original.target_turn,
+            },
+            ReadKey {
+                digest: &current.key_sha256,
+                target_turn: current.target_turn,
+            },
+        ) {
             return Err(CommandLedgerError::Corrupt.into());
         }
         Ok((current, review_required))
     }
 }
 
+// formal: blocked — Report every failure as not found. | Errors of their owners | An unexpected failure is logged by its stage before it is concealed. | command_record_names::only_an_absent_or_forbidden_resource_is_expected
 fn conceal_read_failure(error: CommandAdmissionError) -> CommandAdmissionError {
-    if !matches!(
-        error,
-        CommandAdmissionError::Ledger(CommandLedgerError::NotFound)
-            | CommandAdmissionError::Access(ResourceAccessError::Access(
-                AccessError::NotFound | AccessError::Forbidden
-            ))
-    ) {
+    if !expected_absence(&error) {
         let stage = match error {
             CommandAdmissionError::Access(ResourceAccessError::Membership(_)) => "membership",
             CommandAdmissionError::Access(_) => "resource_access",

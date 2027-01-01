@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules_spec.rs
++++ b/src/agent_command_service/admission_rules_spec.rs
+@@ -42,3 +42,3 @@
+     pub open spec fn recovered_receipt_rule(recovery: Recovery, state: WorkState, answers: bool) -> bool {
+-        answers <==> recovery is Uncertain || (recovery is Stale && state is Ended)
++        answers ==> recovery is Uncertain || (recovery is Stale && state is Ended)
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/caller_rules.rs
++++ b/src/agent_command_service/caller_rules.rs
+@@ -147,3 +147,3 @@
+         | Ends::Both {
+-            left_after_right: 0,
++            left_after_right: 1,
+         } => FirstEnd::Left,

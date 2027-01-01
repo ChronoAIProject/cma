@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules_spec.rs
++++ b/src/agent_command_service/admission_rules_spec.rs
+@@ -88,3 +88,3 @@
+     pub open spec fn changed_target_rule(changed_fields: usize, refusal: Option<RefreshRefusal>) -> bool {
+-        refusal == (if changed_fields == 0 { None } else { Some(RefreshRefusal::Target) })
++        refusal == (if changed_fields <= 1 { None } else { Some(RefreshRefusal::Target) })
+     }

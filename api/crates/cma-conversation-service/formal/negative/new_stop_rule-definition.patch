@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules_spec.rs
++++ b/src/agent_command_service/admission_rules_spec.rs
+@@ -124,3 +124,3 @@
+     pub open spec fn new_stop_rule(work: Work, named: &str, saved: &str, created: bool) -> bool {
+-        created <==> work is Interrupt && saved@ == named@
++        created ==> work is Interrupt && saved@ == named@
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/queue_rules.rs
++++ b/src/agent_command_service/queue_rules.rs
+@@ -139,3 +139,3 @@
+     if admitted > u64::MAX - 86_400 || source_end <= admitted + 86_400 {
+-        source_end
++        admitted
+     } else {

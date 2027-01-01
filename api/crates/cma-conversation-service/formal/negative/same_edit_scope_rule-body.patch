@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/queue_rules.rs
++++ b/src/agent_command_service/queue_rules.rs
+@@ -90,3 +90,3 @@
+         && same_authority(first.authority, fresh.authority)
+-        && same_policy(first.policy, fresh.policy)
++
+ }

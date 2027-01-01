@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules.rs
++++ b/src/agent_command_service/reading_rules.rs
+@@ -147,3 +147,3 @@
+ pub fn readable_receipt(work: Work) -> bool {
+-    matches!(work, Work::Interrupt)
++    matches!(work, Work::Interrupt | Work::Steer)
+ }

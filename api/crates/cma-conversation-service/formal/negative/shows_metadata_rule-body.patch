@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules.rs
++++ b/src/agent_command_service/reading_rules.rs
+@@ -224,3 +224,3 @@
+ pub fn shows_metadata(personal: bool, binding: Option<u64>) -> bool {
+-    personal || binding.is_some()
++    personal
+ }

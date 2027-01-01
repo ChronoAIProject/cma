@@ -1,10 +1,12 @@
 //! Single-transaction personal-owner command admission folding opening lineage,
 //! policy, standing, outer claim insert, and command reservation into one tx.
-use super::prepare::validate_submission;
-use super::*;
-use layer2_core::{
-    resource_access::CredentialSource, rfc3339_at, Capability, OperationClaim, SubjectId,
+use super::{
+    admission_rules::{direct_caller, direct_command, direct_supported, own_command, Direct},
+    prepare::validate_submission,
+    record::{caller, credential as credential_kind, left, new_response, predecessor, source_kind},
+    *,
 };
+use layer2_core::{rfc3339_at, Capability, OperationClaim, SubjectId};
 
 pub enum DirectPersonalAdmission {
     Committed(Box<CommandStatusView>),
@@ -25,14 +27,18 @@ pub struct DirectPersonalRequest<'a> {
 impl AgentCommandService {
     /// Whether this composition can verify personal-owner lineage, policy,
     /// standing, and outer claim inside one command reservation transaction.
+    // formal: core — Say whether this composition can admit a personal command in one transaction. | AgentCommandStore and ResourceAccessService | Ask both parts for their support. | agent_command_service::admission_rules::direct_supported
     pub fn supports_direct_personal_admission(&self) -> bool {
-        !self.model_credit_required
-            && self.store.supports_folded_outer_claim()
-            && self.access.supports_direct_personal_command_admission()
+        direct_supported(
+            self.model_credit_required,
+            self.store.supports_folded_outer_claim(),
+            self.access.supports_direct_personal_command_admission(),
+        )
     }
 
     /// Enforce opening account standing on invalid-body paths even when
     /// ingress middleware deferred standing to the direct command fast path.
+    // formal: no decision — Require the account standing of the opening request.
     pub async fn require_opening_standing(
         &self,
         subject: &SubjectId,
@@ -44,6 +50,7 @@ impl AgentCommandService {
     /// Attempt direct personal-owner command admission in a single snapshot
     /// transaction. Any non-personal, shared, policy-bearing, replay, error,
     /// or custody-creation case returns `Fallback` with zero committed writes.
+    // formal: core — Admit a personal command in one transaction, or leave it to the ordinary path without a write. | AgentCommandStore | Every condition that does not hold is a fallback and not a refusal. The stored command must carry the identifier of this attempt. Also decided by agent_command_service::admission_rules::direct_command, agent_command_service::admission_rules::own_command, agent_command_service::queue_rules::opens_response. | agent_command_service::admission_rules::direct_caller
     pub async fn try_admit_direct_personal(
         &self,
         request: DirectPersonalRequest<'_>,
@@ -58,44 +65,45 @@ impl AgentCommandService {
             expected_key_sha256,
         } = request;
         // Key answers need the credential check in the ordinary reservation transaction.
-        if (matches!(submission.command, AgentCommand::AnswerApproval { .. })
-            && !matches!(ApprovalOrigin::current(), Some(ApprovalOrigin::Person)))
-            || !self.supports_direct_personal_admission()
-            || !context.validate_principal()
-            || submission.expected_agent_revision.is_some()
-            || submission.requested_model.is_some()
-            || !context
+        if !self.supports_direct_personal_admission() {
+            return Ok(DirectPersonalAdmission::Fallback);
+        }
+        if !context.validate_principal() {
+            return Ok(DirectPersonalAdmission::Fallback);
+        }
+        let now = tokio::time::Instant::now();
+        if !direct_caller(Direct {
+            work: work(&submission.command),
+            answered_by_person: matches!(ApprovalOrigin::current(), Some(ApprovalOrigin::Person)),
+            expected_revision: submission.expected_agent_revision,
+            requested_model: submission.requested_model.as_deref(),
+            may_use_sandboxes: context
                 .caller
                 .authorization
-                .allows(Capability::UseOwnSandboxes)
-            || context.credential_source == CredentialSource::Binding
-            || matches!(
-                context.credential_source,
-                CredentialSource::RequestBoundRead { .. }
-            )
-            || context.actor.ordinary_subject() != Some(&context.caller.subject)
-            || !matches!(
-                &context.actor,
-                AgentActor::Human { .. }
-                    | AgentActor::Api {
-                        delegation_id: None,
-                        ..
-                    }
-            )
-            || context
+                .allows(Capability::UseOwnSandboxes),
+            credential: credential_kind(&context.credential_source),
+            caller: caller(&context.actor),
+            actor: context
+                .actor
+                .ordinary_subject()
+                .map(|subject| subject.as_str()),
+            subject: context.caller.subject.as_str(),
+            credential_left: context
                 .credential_deadline()
-                .is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
-        {
+                .map(|deadline| left(deadline, now)),
+        }) {
             return Ok(DirectPersonalAdmission::Fallback);
         }
         let Ok(validated) = validate_submission(context, source, submission) else {
             return Ok(DirectPersonalAdmission::Fallback);
         };
-        if validated.key_sha256 != expected_key_sha256
-            || self.require_model_credit(&validated.command).is_err()
-            || validated.command.task_acceptance().is_some()
-            || !matches!(admission_predecessor(&validated.command), Ok(None))
-        {
+        if !direct_command(
+            &validated.key_sha256,
+            &expected_key_sha256,
+            self.require_model_credit(&validated.command).is_err(),
+            validated.command.task_acceptance().is_some(),
+            predecessor(&admission_predecessor(&validated.command)),
+        ) {
             return Ok(DirectPersonalAdmission::Fallback);
         }
         let Ok(request_fingerprint) = validated.command.fingerprint() else {
@@ -108,16 +116,11 @@ impl AgentCommandService {
             return Ok(DirectPersonalAdmission::Fallback);
         };
         let command_id = AgentCommandId::generate();
-        let response_id = matches!(validated.command, AgentCommand::Message { .. })
-            .then(AgentResponseId::generate);
-        let source_kind = match source {
-            CommandSubmissionSource::UserInterface => AgentSourceKind::UserInterface,
-            CommandSubmissionSource::Api => AgentSourceKind::Api,
-        };
+        let response_id = new_response(&validated.command);
         let store_request = DirectPersonalCommandRequest {
             caller: context.caller.clone(),
             actor: context.actor.clone(),
-            source_kind,
+            source_kind: source_kind(source),
             agent_id: validated.submission.agent_id,
             command: validated.command,
             command_id: command_id.clone(),
@@ -136,7 +139,10 @@ impl AgentCommandService {
         };
         match bounded(self.store.reserve_direct_personal_command(store_request)).await?? {
             DirectPersonalCommandOutcome::Committed(record) => {
-                if record.receipt.envelope.command_id != command_id {
+                if !own_command(
+                    record.receipt.envelope.command_id.as_str(),
+                    command_id.as_str(),
+                ) {
                     return Err(CommandLedgerError::Corrupt.into());
                 }
                 self.notify_new_cancel(&record.receipt.envelope, &record)

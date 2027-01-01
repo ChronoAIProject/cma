@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules_spec.rs
++++ b/src/agent_command_service/reading_rules_spec.rs
+@@ -86,3 +86,3 @@
+     pub open spec fn personal_owner_rule(owner: Owner<'_>, caller: &str, personal: bool) -> bool {
+-        personal <==> owner.subject@ == caller@ && owner.person
++        personal ==> owner.subject@ == caller@ && owner.person
+     }

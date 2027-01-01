@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/event_context_rules_spec.rs
++++ b/src/agent_command_service/event_context_rules_spec.rs
+@@ -19,3 +19,3 @@
+         RetainedEventContext::WrongEventKey => !exact,
+-        RetainedEventContext::MissingPayload => exact && payload is None,
++        RetainedEventContext::MissingPayload => exact,
+     }

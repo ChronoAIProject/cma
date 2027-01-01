@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/queue_rules_spec.rs
++++ b/src/agent_command_service/queue_rules_spec.rs
+@@ -52,3 +52,3 @@
+     pub open spec fn source_ended_rule(source_end: u128, now: u128, ended: bool) -> bool {
+-        !ended <==> now < source_end
++        !ended ==> now < source_end
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/control_rules.rs
++++ b/src/agent_command_service/control_rules.rs
+@@ -25,3 +25,3 @@
+         cancel: conversation && interrupt,
+-        steer: conversation && steer,
++        steer,
+         resolve_approval: conversation,

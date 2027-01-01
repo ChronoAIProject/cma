@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules_spec.rs
++++ b/src/agent_command_service/reading_rules_spec.rs
+@@ -50,3 +50,3 @@
+     pub open spec fn same_intent_rule(saved: &str, asked: &str, same: bool) -> bool {
+-        same <==> saved@ == asked@
++        same ==> saved@ == asked@
+     }

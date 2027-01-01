@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/control_rules_spec.rs
++++ b/src/agent_command_service/control_rules_spec.rs
+@@ -32,3 +32,3 @@
+     pub open spec fn observes_stop_again_rule(end: StoreEnd, work: Work, left: Option<u128>, again: bool) -> bool {
+-        again <==> end is Conflict && work is Interrupt && left is Some && left != Some(0u128)
++        again ==> end is Conflict && work is Interrupt && left is Some && left != Some(0u128)
+     }

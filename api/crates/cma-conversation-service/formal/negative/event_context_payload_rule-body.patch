@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/event_context_rules.rs
++++ b/src/agent_command_service/event_context_rules.rs
+@@ -34,3 +34,3 @@
+             Some(payload) => RetainedEventContext::Found(payload),
+-            None => RetainedEventContext::MissingPayload,
++            None => RetainedEventContext::WrongEventKey,
+         },

@@ -1,0 +1,6 @@
+--- a/src/agent_command_service/replay_rules.rs
++++ b/src/agent_command_service/replay_rules.rs
+@@ -50,3 +50,2 @@
+         && saved.turn == seen.turn
+-        && seen.sequence == seen.turn
+         && saved.claimed_command == seen.command

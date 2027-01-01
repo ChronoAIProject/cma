@@ -3,6 +3,7 @@ use super::*;
 impl AgentCommandService {
     /// Eligibility is observed under current human/API operation authority.
     /// It does not grant a later mutation or external Channel sender authority.
+    // formal: core — Show whether a queued response can be cancelled under the current operation access. | ResourceAccessService and AgentCommandStore | The record is fenced before it is checked against the Agent and its owner. | agent_command_service::caller_rules::known_caller
     pub async fn observe_queued_cancellation(
         &self,
         context: &CallerContext,
@@ -10,7 +11,7 @@ impl AgentCommandService {
         agent_id: &AgentId,
         response_id: &AgentResponseId,
     ) -> Result<QueuedCancellationObservation, CommandAdmissionError> {
-        if !context.validate_principal() || context.actor.ordinary_subject().is_none() {
+        if !record::known(context) {
             return Err(CommandLedgerError::NotFound.into());
         }
         let target = ResourceTarget::Agent {

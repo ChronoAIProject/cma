@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules_spec.rs
++++ b/src/agent_command_service/admission_rules_spec.rs
+@@ -116,3 +116,3 @@
+     pub open spec fn direct_command_rule(key: &str, expected: &str, needs_money: bool, consents: bool, predecessor: Predecessor, direct: bool) -> bool {
+-        direct <==> key@ == expected@ && predecessor is Absent && !needs_money && !consents
++        direct ==> key@ == expected@ && predecessor is Absent && !needs_money && !consents
+     }

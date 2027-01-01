@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules.rs
++++ b/src/agent_command_service/admission_rules.rs
+@@ -337,3 +337,3 @@
+ ) -> bool {
+-    key == expected && !needs_money && !consents && matches!(predecessor, Predecessor::Absent)
++    key == expected && !needs_money && matches!(predecessor, Predecessor::Absent)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/queue_rules.rs
++++ b/src/agent_command_service/queue_rules.rs
+@@ -23,3 +23,3 @@
+     match (work, binding) {
+-        (Work::Message, Some(binding)) => binding as u64,
++        (_, Some(binding)) => binding as u64,
+         _ => ordinary,

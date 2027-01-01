@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/event_context_rules_spec.rs
++++ b/src/agent_command_service/event_context_rules_spec.rs
+@@ -29,3 +29,3 @@
+     match fence {
+-        Ok(()) => result == read,
++        Ok(()) => result is Ok ==> result == read,
+         Err(refusal) => (result matches Err(actual) && actual == refusal),

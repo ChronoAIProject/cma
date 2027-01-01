@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/caller_rules_spec.rs
++++ b/src/agent_command_service/caller_rules_spec.rs
+@@ -14,3 +14,3 @@
+     pub open spec fn lookup_custody_rule(credential: Credential, custody: Custody) -> bool {
+-        custody is Receipt <==> credential is Independent
++        custody is Receipt ==> credential is Independent
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/caller_rules.rs
++++ b/src/agent_command_service/caller_rules.rs
+@@ -55,3 +55,3 @@
+ pub fn submission_interface(caller: Caller, interface: Interface) -> bool {
+-    !matches!(caller, Caller::DelegatedApi) || matches!(interface, Interface::Api)
++    !matches!(caller, Caller::DelegatedApi) || !matches!(interface, Interface::UserInterface)
+ }

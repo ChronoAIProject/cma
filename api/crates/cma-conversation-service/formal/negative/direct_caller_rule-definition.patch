@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules_spec.rs
++++ b/src/agent_command_service/admission_rules_spec.rs
+@@ -104,3 +104,3 @@
+     pub open spec fn direct_caller_rule(request: Direct<'_>, direct: bool) -> bool {
+-        direct <==> {
++        direct ==> {
+             &&& request.work is Answer ==> request.answered_by_person

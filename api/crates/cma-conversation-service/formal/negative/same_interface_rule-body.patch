@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/caller_rules.rs
++++ b/src/agent_command_service/caller_rules.rs
+@@ -63,3 +63,3 @@
+         Interface::UserInterface => matches!(asked, Interface::UserInterface),
+-        Interface::Api => matches!(asked, Interface::Api),
++        Interface::Api => matches!(asked, Interface::Api | Interface::Channel),
+         Interface::Trigger => matches!(asked, Interface::Trigger),

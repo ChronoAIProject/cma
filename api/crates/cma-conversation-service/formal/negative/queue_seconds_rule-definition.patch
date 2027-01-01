@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/queue_rules_spec.rs
++++ b/src/agent_command_service/queue_rules_spec.rs
+@@ -6,3 +6,3 @@
+     pub open spec fn queue_seconds_rule(work: Work, binding: Option<u32>, ordinary: u64, seconds: u64) -> bool {
+-        seconds == (if work is Message && binding is Some { binding->0 as u64 } else { ordinary })
++        seconds == (if binding is Some { binding->0 as u64 } else { ordinary })
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules.rs
++++ b/src/agent_command_service/admission_rules.rs
+@@ -349,3 +349,3 @@
+ pub fn new_stop(work: Work, named: &str, saved: &str) -> bool {
+-    matches!(work, Work::Interrupt) && named == saved
++    matches!(work, Work::Interrupt)
+ }

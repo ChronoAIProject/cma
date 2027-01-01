@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules.rs
++++ b/src/agent_command_service/admission_rules.rs
+@@ -267,3 +267,3 @@
+         None => RefreshDecision::Retry,
+-        Some(RefreshRefusal::Scope) => RefreshDecision::Conflict,
++        Some(RefreshRefusal::Scope) => RefreshDecision::RecoverTerminal,
+         Some(_) if binding.is_none() => RefreshDecision::RecoverTerminal,

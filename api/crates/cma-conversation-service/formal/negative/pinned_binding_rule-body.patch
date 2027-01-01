@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules.rs
++++ b/src/agent_command_service/admission_rules.rs
+@@ -55,3 +55,3 @@
+         (Some(Some(pinned)), Some(current)) => pinned == current,
+-        (Some(Some(_)), None) => false,
++        (Some(Some(_)), None) => true,
+         (Some(None), Some(_)) => !external_event || !checks_sender,

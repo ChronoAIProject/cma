@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules_spec.rs
++++ b/src/agent_command_service/admission_rules_spec.rs
+@@ -58,3 +58,3 @@
+     pub open spec fn same_authority_rule(left: Authority<'_>, right: Authority<'_>, same: bool) -> bool {
+-        same <==> {
++        same ==> {
+             &&& left.id@ == right.id@

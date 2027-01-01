@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/replay_rules_spec.rs
++++ b/src/agent_command_service/replay_rules_spec.rs
+@@ -17,3 +17,3 @@
+     pub open spec fn steering_command_rule(saved: Dispatched<'_>, seen: SteeringMessage<'_>, own: bool) -> bool {
+-        own <==> {
++        own ==> {
+             &&& saved.work is Steer && saved.response is None

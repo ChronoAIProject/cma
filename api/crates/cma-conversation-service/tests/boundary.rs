@@ -1,5 +1,7 @@
 #[path = "boundary/command_lease.rs"]
 mod command_lease;
+#[path = "boundary/command_service_rules.rs"]
+mod command_service_rules;
 #[path = "boundary/command_worker_rules.rs"]
 mod command_worker_rules;
 #[path = "boundary/lease_attempt.rs"]

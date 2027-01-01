@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules_spec.rs
++++ b/src/agent_command_service/admission_rules_spec.rs
+@@ -81,3 +81,3 @@
+             Some(RefreshRefusal::Scope) => !scope,
+-            Some(RefreshRefusal::Authorization) => scope && !authority,
++            Some(RefreshRefusal::Authorization) => !authority,
+             Some(RefreshRefusal::Policy) => scope && authority && !policy,

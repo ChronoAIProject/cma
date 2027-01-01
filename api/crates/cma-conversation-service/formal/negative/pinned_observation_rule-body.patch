@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/refresh_rules.rs
++++ b/src/agent_command_service/refresh_rules.rs
+@@ -38,3 +38,3 @@
+ pub fn pinned_observation(revision: Option<u64>, binding: Option<u64>) -> bool {
+-    revision.is_some() || binding.is_some()
++    revision.is_some()
+ }

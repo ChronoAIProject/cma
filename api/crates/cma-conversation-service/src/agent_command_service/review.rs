@@ -1,8 +1,10 @@
-use super::*;
-use layer2_core::{
-    resource_access::ResourceOwner,
-    sandbox::{store::Page, AgentOperationDelivery},
+use super::{
+    reading_rules::{personal_owner, review_item, review_page},
+    record::{holder, known, owner as owner_view},
+    *,
 };
+use crate::agent_command_worker::work_state;
+use layer2_core::sandbox::{store::Page, AgentOperationDelivery};
 
 pub struct CommandReview {
     pub command_id: AgentCommandId,
@@ -12,6 +14,7 @@ pub struct CommandReview {
 }
 
 impl AgentCommandService {
+    // formal: core — List the commands that the person must review. | ResourceAccessService and AgentCommandStore | The page is fenced before it is read. A record that does not belong to the page is damage. Also decided by agent_command_service::caller_rules::known_caller, agent_command_service::reading_rules::review_page, agent_command_service::reading_rules::personal_owner. | agent_command_service::reading_rules::review_item
     pub async fn command_reviews(
         &self,
         context: &CallerContext,
@@ -20,10 +23,10 @@ impl AgentCommandService {
         after: u64,
         limit: usize,
     ) -> Result<Page<CommandReview>, CommandAdmissionError> {
-        if !context.validate_principal() || context.actor.ordinary_subject().is_none() {
+        if !known(context) {
             return Err(CommandLedgerError::NotFound.into());
         }
-        if !(1..=MAX_COMMAND_REVIEW_PAGE).contains(&limit) || after > i64::MAX as u64 {
+        if !review_page(after, limit, MAX_COMMAND_REVIEW_PAGE) {
             return Err(CommandLedgerError::Invalid.into());
         }
 
@@ -39,16 +42,12 @@ impl AgentCommandService {
             AccessPurpose::Read,
         ))
         .await??;
-        let owner = ResourceOwner::Person {
-            subject: context.caller.subject.clone(),
-        };
-        if authorized
+        let owner = authorized
             .snapshot
             .scope(&target)
             .map_err(layer2_core::resource_access::ResourceAccessError::from)?
-            .owner
-            != owner
-        {
+            .owner;
+        if !personal_owner(owner_view(&owner), context.caller.subject.as_str()) {
             return Err(CommandLedgerError::NotFound.into());
         }
 
@@ -67,11 +66,13 @@ impl AgentCommandService {
             .iter()
             .map(|record| {
                 record.validate()?;
-                if &record.receipt.envelope.agent_id != agent
-                    || record.receipt.envelope.owner != owner
-                    || record.status.is_terminal()
-                    || record.work.dispatch.is_none()
-                {
+                let envelope = &record.receipt.envelope;
+                if !review_item(
+                    holder(&envelope.agent_id, &envelope.owner),
+                    holder(agent, &owner),
+                    work_state(record.status),
+                    record.work.dispatch.is_some(),
+                ) {
                     return Err(CommandLedgerError::Corrupt);
                 }
                 let status = CommandStatusView::from_record(record);

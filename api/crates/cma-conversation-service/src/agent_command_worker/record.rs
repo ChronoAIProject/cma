@@ -42,7 +42,7 @@ pub(super) fn work_kind(envelope: &AgentCommandEnvelope) -> WorkKind {
 }
 
 // formal: blocked — Name the state of a command for the worker. | Response status of Conversation types | The three final states have one name, and so have the two running ones. | record_names::every_status_has_its_state
-pub(super) const fn work_state(status: AgentResponseStatus) -> WorkState {
+pub(crate) const fn work_state(status: AgentResponseStatus) -> WorkState {
     match status {
         AgentResponseStatus::Queued => WorkState::Queued,
         AgentResponseStatus::InProgress | AgentResponseStatus::WaitingAction => WorkState::Running,
@@ -98,7 +98,7 @@ pub(super) fn sender(envelope: &AgentCommandEnvelope) -> Sender {
 }
 
 // formal: blocked — Compare every field of two receipts. | Admission receipt of Conversation types | One different field makes two receipts. | record_names::a_receipt_is_the_same_only_in_every_field
-pub(super) fn same_receipt(left: &AdmissionReceipt, right: &AdmissionReceipt) -> bool {
+pub(crate) fn same_receipt(left: &AdmissionReceipt, right: &AdmissionReceipt) -> bool {
     left == right
 }
 

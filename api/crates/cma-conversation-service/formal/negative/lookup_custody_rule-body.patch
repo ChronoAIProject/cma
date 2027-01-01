@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/caller_rules.rs
++++ b/src/agent_command_service/caller_rules.rs
+@@ -74,3 +74,3 @@
+     match credential {
+-        Credential::Independent => Custody::Receipt,
++        Credential::Retained => Custody::Receipt,
+         _ => Custody::Admission,

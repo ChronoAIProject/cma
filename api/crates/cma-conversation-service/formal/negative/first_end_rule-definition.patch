@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/caller_rules_spec.rs
++++ b/src/agent_command_service/caller_rules_spec.rs
+@@ -40,3 +40,3 @@
+             FirstEnd::Open => ends is Open,
+-            FirstEnd::Left => ends is Left || (ends matches Ends::Both { left_after_right } && left_after_right == 0),
++            FirstEnd::Left => ends is Left || ends is Both,
+             FirstEnd::Right => ends is Right || (ends matches Ends::Both { left_after_right } && left_after_right > 0),

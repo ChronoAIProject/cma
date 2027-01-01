@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/queue_rules.rs
++++ b/src/agent_command_service/queue_rules.rs
+@@ -132,3 +132,3 @@
+ pub fn source_ended(source_end: u128, now: u128) -> bool {
+-    source_end <= now
++    source_end < now
+ }

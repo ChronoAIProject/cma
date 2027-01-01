@@ -1,0 +1,8 @@
+--- a/src/agent_command_service/admission_rules.rs
++++ b/src/agent_command_service/admission_rules.rs
+@@ -204,4 +204,3 @@
+ pub fn same_policy(left: Policy<'_>, right: Policy<'_>) -> bool {
+-    left.revision == right.revision
+-        && left.sandbox == right.sandbox
++    left.sandbox == right.sandbox
+         && left.sandbox_created_at == right.sandbox_created_at

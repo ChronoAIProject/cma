@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules_spec.rs
++++ b/src/agent_command_service/reading_rules_spec.rs
+@@ -98,3 +98,3 @@
+     pub open spec fn review_item_rule(saved: Holder<'_>, asked: Holder<'_>, state: WorkState, dispatched: bool, valid: bool) -> bool {
+-        valid <==> same_holder_rule(saved, asked, true) && !(state is Ended) && dispatched
++        valid ==> same_holder_rule(saved, asked, true) && !(state is Ended) && dispatched
+     }

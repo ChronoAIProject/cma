@@ -1,0 +1,6 @@
+--- a/src/agent_command_service/control_rules.rs
++++ b/src/agent_command_service/control_rules.rs
+@@ -136,3 +136,2 @@
+         && view.store_supports
+-        && !view.needs_money
+         && view.may_operate

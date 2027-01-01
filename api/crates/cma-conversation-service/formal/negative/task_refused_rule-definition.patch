@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules_spec.rs
++++ b/src/agent_command_service/admission_rules_spec.rs
+@@ -10,3 +10,3 @@
+     pub open spec fn task_refused_rule(answers: bool, may_answer: bool, task_allowed: bool, refused: bool) -> bool {
+-        !refused <==> task_allowed && (answers ==> may_answer)
++        !refused ==> task_allowed && (answers ==> may_answer)
+     }

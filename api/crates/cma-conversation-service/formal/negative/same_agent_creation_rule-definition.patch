@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules_spec.rs
++++ b/src/agent_command_service/reading_rules_spec.rs
+@@ -30,3 +30,3 @@
+     pub open spec fn same_agent_creation_rule(current: Option<&str>, observed: &str, same: bool) -> bool {
+-        same <==> (current matches Some(current) && current@ == observed@)
++        same ==> (current matches Some(current) && current@ == observed@)
+     }

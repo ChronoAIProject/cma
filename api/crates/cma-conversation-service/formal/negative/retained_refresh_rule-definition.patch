@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/refresh_rules_spec.rs
++++ b/src/agent_command_service/refresh_rules_spec.rs
+@@ -28,3 +28,3 @@
+             Refresh::Creation => false,
+-            Refresh::Retained => retained_agent_rule(agent) && follows,
++            Refresh::Retained => follows,
+             Refresh::RetainedControl => retained_agent_rule(agent) && running_control_rule(agent, work),

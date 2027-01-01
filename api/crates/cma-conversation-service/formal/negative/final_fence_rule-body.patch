@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/credit_rules.rs
++++ b/src/agent_command_service/credit_rules.rs
+@@ -90,3 +90,3 @@
+ pub fn final_fence(needs_money: bool, end: Option<StoreEnd>, sealed: bool, personal: bool) -> bool {
+-    needs_money || !keeps_outer_answer(end) || !sealed || !personal
++    !keeps_outer_answer(end) || !sealed || !personal
+ }

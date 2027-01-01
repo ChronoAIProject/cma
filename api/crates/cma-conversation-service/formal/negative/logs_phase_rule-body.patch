@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/replay_rules.rs
++++ b/src/agent_command_service/replay_rules.rs
+@@ -89,3 +89,3 @@
+     }
+-    completed || phase == "total"
++    completed
+ }

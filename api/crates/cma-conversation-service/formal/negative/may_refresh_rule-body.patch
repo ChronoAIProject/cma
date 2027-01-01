@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules.rs
++++ b/src/agent_command_service/admission_rules.rs
+@@ -99,3 +99,3 @@
+ pub fn may_refresh(refresh: Refresh, attempt: usize, attempts: usize) -> bool {
+-    !matches!(refresh, Refresh::Disabled) && attempt < attempts && attempts - attempt > 1
++    !matches!(refresh, Refresh::Disabled) && attempt < attempts && attempts - attempt > 0
+ }

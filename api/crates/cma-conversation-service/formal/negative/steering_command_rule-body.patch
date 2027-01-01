@@ -1,0 +1,6 @@
+--- a/src/agent_command_service/replay_rules.rs
++++ b/src/agent_command_service/replay_rules.rs
+@@ -73,3 +73,2 @@
+         && matches!(saved.work, Work::Steer)
+-        && saved.response.is_none()
+         && saved.operation == seen.operation

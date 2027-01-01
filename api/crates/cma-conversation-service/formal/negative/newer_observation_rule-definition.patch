@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/control_rules_spec.rs
++++ b/src/agent_command_service/control_rules_spec.rs
+@@ -36,3 +36,3 @@
+     pub open spec fn newer_observation_rule(revision: u64, expected: u64, observed: u64, left: u128, newer: bool) -> bool {
+-        newer <==> expected < revision && observed <= revision && left > 0
++        newer ==> expected < revision && observed <= revision && left > 0
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/control_rules.rs
++++ b/src/agent_command_service/control_rules.rs
+@@ -114,3 +114,3 @@
+     };
+-    running && !matches!(state, WorkState::Ended)
++    running
+ }

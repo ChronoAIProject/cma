@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules_spec.rs
++++ b/src/agent_command_service/admission_rules_spec.rs
+@@ -16,3 +16,3 @@
+             FirstLookup::AnyInterface => needs_money || refused,
+-            FirstLookup::SameInterface => asked && !needs_money && !refused,
++            FirstLookup::SameInterface => asked,
+             FirstLookup::Skip => !asked && !needs_money && !refused,

@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules.rs
++++ b/src/agent_command_service/reading_rules.rs
+@@ -271,3 +271,3 @@
+     };
+-    first.digest == second.digest && same_turn
++    first.digest == second.digest
+ }

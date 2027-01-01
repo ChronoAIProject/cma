@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules_spec.rs
++++ b/src/agent_command_service/reading_rules_spec.rs
+@@ -54,3 +54,3 @@
+     pub open spec fn admitted_before_agent_rule(admitted: i128, created: i128, earlier: bool) -> bool {
+-        !earlier <==> created <= admitted
++        !earlier ==> created <= admitted
+     }

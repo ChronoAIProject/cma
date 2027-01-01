@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/queue_rules.rs
++++ b/src/agent_command_service/queue_rules.rs
+@@ -52,3 +52,3 @@
+ pub fn last_edit(attempt: usize, attempts: usize) -> bool {
+-    attempt >= attempts
++    attempt > attempts
+ }

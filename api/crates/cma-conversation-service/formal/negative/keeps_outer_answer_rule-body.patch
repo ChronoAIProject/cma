@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/credit_rules.rs
++++ b/src/agent_command_service/credit_rules.rs
+@@ -82,3 +82,3 @@
+     match end {
+-        Some(StoreEnd::Created) => true,
++        Some(StoreEnd::Created | StoreEnd::Existing) => true,
+         _ => false,

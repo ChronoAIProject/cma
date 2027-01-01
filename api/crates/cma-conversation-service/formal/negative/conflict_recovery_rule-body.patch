@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules.rs
++++ b/src/agent_command_service/admission_rules.rs
+@@ -136,3 +136,3 @@
+     match end {
+-        StoreEnd::Unavailable => Recovery::Uncertain,
++        StoreEnd::Unavailable => Recovery::Stale,
+         StoreEnd::Conflict | StoreEnd::KnownAborted => Recovery::Stale,

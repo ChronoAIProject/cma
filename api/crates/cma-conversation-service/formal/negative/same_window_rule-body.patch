@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/replay_rules.rs
++++ b/src/agent_command_service/replay_rules.rs
+@@ -30,3 +30,3 @@
+ pub fn same_window(window: &str, window_created_at: &str, agent: &str, created_at: &str) -> bool {
+-    window == agent && window_created_at == created_at
++    window == agent
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules_spec.rs
++++ b/src/agent_command_service/admission_rules_spec.rs
+@@ -128,3 +128,3 @@
+     pub open spec fn wakes_worker_rule(ready: bool, current: bool, wakes: bool) -> bool {
+-        wakes <==> current && ready
++        wakes ==> current && ready
+     }

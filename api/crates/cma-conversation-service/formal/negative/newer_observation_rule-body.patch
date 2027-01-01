@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/control_rules.rs
++++ b/src/agent_command_service/control_rules.rs
+@@ -98,3 +98,3 @@
+ pub fn newer_observation(revision: u64, expected: u64, observed: u64, left: u128) -> bool {
+-    revision > expected && revision >= observed && left != 0
++    revision >= expected && revision >= observed && left != 0
+ }

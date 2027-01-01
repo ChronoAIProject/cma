@@ -1,0 +1,6 @@
+--- a/src/agent_command_service/control_rules.rs
++++ b/src/agent_command_service/control_rules.rs
+@@ -75,3 +75,2 @@
+         && control.supported
+-        && !control.recovering
+         && revision >= control.expected_revision

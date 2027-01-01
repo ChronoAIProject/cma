@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules_spec.rs
++++ b/src/agent_command_service/admission_rules_spec.rs
+@@ -67,3 +67,3 @@
+     pub open spec fn same_policy_rule(left: Policy<'_>, right: Policy<'_>, same: bool) -> bool {
+-        same <==> {
++        same ==> {
+             &&& left.sandbox@ == right.sandbox@

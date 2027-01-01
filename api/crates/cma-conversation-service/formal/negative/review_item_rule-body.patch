@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules.rs
++++ b/src/agent_command_service/reading_rules.rs
+@@ -253,3 +253,3 @@
+ ) -> bool {
+-    dispatched && !matches!(state, WorkState::Ended) && same_holder(saved, asked)
++    !matches!(state, WorkState::Ended) && same_holder(saved, asked)
+ }

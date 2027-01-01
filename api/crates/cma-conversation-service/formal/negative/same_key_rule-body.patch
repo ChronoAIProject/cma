@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules.rs
++++ b/src/agent_command_service/reading_rules.rs
+@@ -125,3 +125,3 @@
+ pub fn same_key(saved: Key<'_>, asked: Key<'_>) -> bool {
+-    saved.scope == asked.scope && saved.digest == asked.digest
++    saved.scope == asked.scope
+ }

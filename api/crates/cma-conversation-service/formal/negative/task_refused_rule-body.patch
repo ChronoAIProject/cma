@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules.rs
++++ b/src/agent_command_service/admission_rules.rs
+@@ -64,3 +64,3 @@
+ pub fn task_refused(answers: bool, may_answer: bool, task_allowed: bool) -> bool {
+-    !task_allowed || (answers && !may_answer)
++    !task_allowed && (answers && !may_answer)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/credit_rules.rs
++++ b/src/agent_command_service/credit_rules.rs
+@@ -104,3 +104,3 @@
+         Some(owner) => {
+-            !bound && !permission_ends && permitted && owner.person && owner.subject == caller
++            !bound && permitted && owner.person && owner.subject == caller
+         }

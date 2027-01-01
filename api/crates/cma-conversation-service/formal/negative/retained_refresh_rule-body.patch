@@ -1,0 +1,6 @@
+--- a/src/agent_command_service/refresh_rules.rs
++++ b/src/agent_command_service/refresh_rules.rs
+@@ -79,3 +79,2 @@
+             if matches!(order, Some(Order::Append | Order::AfterLatestTurn))
+-                && !external_event
+                 && !matches!(agent.state, AgentState::Other)

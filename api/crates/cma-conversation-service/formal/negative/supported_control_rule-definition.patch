@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/control_rules_spec.rs
++++ b/src/agent_command_service/control_rules_spec.rs
+@@ -8,3 +8,3 @@
+     pub open spec fn supported_control_rule(support: Support, work: Work, supported: bool) -> bool {
+-        supported <==> match work {
++        supported ==> match work {
+             Work::Message => false,

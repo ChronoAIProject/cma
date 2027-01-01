@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/control_rules.rs
++++ b/src/agent_command_service/control_rules.rs
+@@ -92,3 +92,3 @@
+     };
+-    matches!(end, StoreEnd::Conflict) && matches!(work, Work::Interrupt) && in_time
++    matches!(end, StoreEnd::Conflict) && matches!(work, Work::Interrupt)
+ }

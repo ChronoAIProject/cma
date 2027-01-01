@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/credit_rules_spec.rs
++++ b/src/agent_command_service/credit_rules_spec.rs
+@@ -21,3 +21,3 @@
+             Route::Launch => launch,
+-            Route::Fenced(at) => !launch && fence == Some(at),
++            Route::Fenced(at) => fence == Some(at),
+             Route::Append => !launch && fence is None && append,

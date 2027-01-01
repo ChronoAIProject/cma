@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/replay_rules_spec.rs
++++ b/src/agent_command_service/replay_rules_spec.rs
+@@ -28,3 +28,3 @@
+     pub open spec fn logs_phase_rule(completed: bool, phase: &str, logged: bool) -> bool {
+-        logged <==> completed || phase@ == "total"@
++        logged ==> completed || phase@ == "total"@
+     }

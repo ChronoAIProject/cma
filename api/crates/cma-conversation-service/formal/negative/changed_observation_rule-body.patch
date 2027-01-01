@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules.rs
++++ b/src/agent_command_service/admission_rules.rs
+@@ -233,3 +233,3 @@
+ ) -> Option<RefreshRefusal> {
+-    if fresh.scope != expected.scope || !same_owner(fresh.owner, expected.owner) {
++    if !same_owner(fresh.owner, expected.owner) {
+         Some(RefreshRefusal::Scope)

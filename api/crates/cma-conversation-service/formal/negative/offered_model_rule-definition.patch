@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/caller_rules_spec.rs
++++ b/src/agent_command_service/caller_rules_spec.rs
+@@ -50,3 +50,3 @@
+     pub open spec fn offered_model_rule(requested: Option<&str>, selected: Option<&str>, offered: bool) -> bool {
+-        offered <==> (requested matches Some(asked) ==> selected matches Some(current) && asked@ == current@)
++        offered ==> (requested matches Some(asked) ==> selected matches Some(current) && asked@ == current@)
+     }

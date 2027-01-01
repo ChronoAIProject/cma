@@ -1,0 +1,6 @@
+--- a/src/agent_command_service/reading_rules.rs
++++ b/src/agent_command_service/reading_rules.rs
+@@ -217,3 +217,2 @@
+     same_holder(saved.holder, holder)
+-        && named_response(saved.id, asked)
+         && matches!(saved.work, Work::Message)

@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/caller_rules_spec.rs
++++ b/src/agent_command_service/caller_rules_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn known_caller_rule(valid: bool, subject: Option<&str>, known: bool) -> bool {
+-        known <==> valid && subject is Some
++        known ==> valid && subject is Some
+     }

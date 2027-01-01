@@ -4,6 +4,7 @@ use super::*;
 impl AgentCommandService {
     /// Read an admitted message under the current binding's exact key scope.
     /// The interface must compare its complete reconstructed request before replay.
+    // formal: no decision — Read the message of this key in the scope of the current binding, which checks the command itself.
     pub async fn retained_binding_message(
         &self,
         context: &CallerContext,

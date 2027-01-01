@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules.rs
++++ b/src/agent_command_service/reading_rules.rs
+@@ -284,3 +284,3 @@
+     match same_source {
+-        Some(same_source) => required || !same_source,
++        Some(same_source) => required || same_source,
+         None => required,

@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/replay_rules.rs
++++ b/src/agent_command_service/replay_rules.rs
+@@ -105,3 +105,3 @@
+         let byte = hash[at];
+-        if !((byte >= b'0' && byte <= b'9') || (byte >= b'a' && byte <= b'f')) {
++        if !((byte >= b'0' && byte <= b'9') || (byte >= b'a' && byte <= b'g')) {
+             #[cfg(verus_keep_ghost)]

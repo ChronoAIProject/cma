@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/caller_rules.rs
++++ b/src/agent_command_service/caller_rules.rs
+@@ -100,3 +100,3 @@
+ pub fn rechecks_authority_last(credential: Credential) -> bool {
+-    matches!(credential, Credential::Independent)
++    matches!(credential, Credential::Retained)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules_spec.rs
++++ b/src/agent_command_service/reading_rules_spec.rs
+@@ -10,3 +10,3 @@
+     pub open spec fn same_actor_rule(left: Actor<'_>, right: Actor<'_>, same: bool) -> bool {
+-        same <==> match left {
++        same ==> match left {
+             Actor::Human { subject } => right matches Actor::Human { subject: other } && subject@ == other@,

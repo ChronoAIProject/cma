@@ -1,0 +1,6 @@
+--- a/src/agent_command_service/admission_rules.rs
++++ b/src/agent_command_service/admission_rules.rs
+@@ -188,3 +188,2 @@
+     left.id == right.id
+-        && left.policy_revision == right.policy_revision
+         && same_grant

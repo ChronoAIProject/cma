@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/caller_rules.rs
++++ b/src/agent_command_service/caller_rules.rs
+@@ -168,3 +168,3 @@
+         (Some(requested), Some(selected)) => requested == selected,
+-        (Some(_), None) => false,
++        (Some(_), None) => true,
+     }

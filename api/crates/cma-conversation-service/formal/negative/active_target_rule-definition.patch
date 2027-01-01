@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/control_rules_spec.rs
++++ b/src/agent_command_service/control_rules_spec.rs
+@@ -44,3 +44,3 @@
+     pub open spec fn active_target_rule(state: WorkState, turn: Option<u64>, active_turn: Option<u64>, active: bool) -> bool {
+-        active <==> !(state is Ended) && turn is Some && turn == active_turn
++        active ==> !(state is Ended) && turn is Some && turn == active_turn
+     }

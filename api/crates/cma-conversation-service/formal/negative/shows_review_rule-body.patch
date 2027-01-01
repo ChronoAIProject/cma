@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules.rs
++++ b/src/agent_command_service/reading_rules.rs
+@@ -236,3 +236,3 @@
+ pub fn shows_review(required: bool, owner: Owner<'_>, caller: &str) -> bool {
+-    required && personal_owner(owner, caller)
++    personal_owner(owner, caller)
+ }

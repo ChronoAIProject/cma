@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/queue_rules.rs
++++ b/src/agent_command_service/queue_rules.rs
+@@ -114,3 +114,3 @@
+             };
+-            message.waits && message.command == command && same_response
++            message.command == command && same_response
+         }

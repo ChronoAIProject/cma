@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules_spec.rs
++++ b/src/agent_command_service/reading_rules_spec.rs
+@@ -110,3 +110,3 @@
+     pub open spec fn response_review_rule(required: bool, same_source: Option<bool>, review: bool) -> bool {
+-        review <==> required || same_source == Some(false)
++        review ==> required || same_source == Some(false)
+     }

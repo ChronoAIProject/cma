@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules_spec.rs
++++ b/src/agent_command_service/reading_rules_spec.rs
+@@ -94,3 +94,3 @@
+     pub open spec fn review_page_rule(after: u64, limit: usize, most: usize, valid: bool) -> bool {
+-        valid <==> 0 < limit <= most && after <= i64::MAX
++        valid ==> 0 < limit <= most && after <= i64::MAX
+     }

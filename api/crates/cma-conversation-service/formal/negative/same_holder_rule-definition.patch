@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules_spec.rs
++++ b/src/agent_command_service/reading_rules_spec.rs
+@@ -26,3 +26,3 @@
+     pub open spec fn same_holder_rule(saved: Holder<'_>, asked: Holder<'_>, same: bool) -> bool {
+-        same <==> one_owner(saved.owner, asked.owner) && saved.agent@ == asked.agent@
++        same ==> one_owner(saved.owner, asked.owner) && saved.agent@ == asked.agent@
+     }

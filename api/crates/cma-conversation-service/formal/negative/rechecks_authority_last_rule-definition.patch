@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/caller_rules_spec.rs
++++ b/src/agent_command_service/caller_rules_spec.rs
+@@ -26,3 +26,3 @@
+     pub open spec fn rechecks_authority_last_rule(credential: Credential, last: bool) -> bool {
+-        last <==> credential is Independent
++        last ==> credential is Independent
+     }

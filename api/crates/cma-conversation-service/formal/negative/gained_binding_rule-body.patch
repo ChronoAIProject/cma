@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/refresh_rules.rs
++++ b/src/agent_command_service/refresh_rules.rs
+@@ -126,3 +126,3 @@
+ pub fn gained_binding(refresh: Refresh, binding: Option<u64>) -> bool {
+-    matches!(refresh, Refresh::Retained | Refresh::RetainedControl) && binding.is_some()
++    matches!(refresh, Refresh::Retained) && binding.is_some()
+ }

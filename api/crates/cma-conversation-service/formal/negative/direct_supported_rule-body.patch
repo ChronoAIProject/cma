@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules.rs
++++ b/src/agent_command_service/admission_rules.rs
+@@ -293,3 +293,3 @@
+ pub fn direct_supported(needs_credit: bool, folds_claim: bool, direct_access: bool) -> bool {
+-    !needs_credit && folds_claim && direct_access
++    !needs_credit && direct_access
+ }

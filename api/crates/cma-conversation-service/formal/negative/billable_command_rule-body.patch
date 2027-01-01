@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/credit_rules.rs
++++ b/src/agent_command_service/credit_rules.rs
+@@ -15,3 +15,3 @@
+         Work::Message | Work::Steer => true,
+-        Work::Answer(Decision::Allow | Decision::Deny) => true,
++        Work::Answer(Decision::Allow | Decision::Deny) => false,
+         Work::Answer(Decision::Abort) | Work::Interrupt => false,

@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules_spec.rs
++++ b/src/agent_command_service/reading_rules_spec.rs
+@@ -34,3 +34,3 @@
+     pub open spec fn same_key_rule(saved: Key<'_>, asked: Key<'_>, same: bool) -> bool {
+-        same <==> saved.digest@ == asked.digest@ && saved.scope@ == asked.scope@
++        same ==> saved.digest@ == asked.digest@ && saved.scope@ == asked.scope@
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/event_context_rules.rs
++++ b/src/agent_command_service/event_context_rules.rs
+@@ -12,3 +12,3 @@
+         Some(current) => current == binding,
+-        None => false,
++        None => true,
+     }

@@ -57,6 +57,7 @@ use pacing::{
     scope_recheck_delay, unclaimed_cooldown, unclaimed_recheck_delay,
 };
 use record::{current_seconds, pause, waiting};
+pub(crate) use record::{same_receipt, work_state};
 use run_rules::{
     claim_proof, found_command, owner_step, preparable, readiness_report, revival_proof, run_step,
     scanned_stop, unseen_pause, OwnerState, OwnerStep, ProofUse, ReadinessReport, RunStep,

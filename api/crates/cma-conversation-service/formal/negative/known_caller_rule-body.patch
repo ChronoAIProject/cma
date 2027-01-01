@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/caller_rules.rs
++++ b/src/agent_command_service/caller_rules.rs
+@@ -49,3 +49,3 @@
+ pub fn known_caller(valid: bool, subject: Option<&str>) -> bool {
+-    valid && subject.is_some()
++    valid || subject.is_some()
+ }

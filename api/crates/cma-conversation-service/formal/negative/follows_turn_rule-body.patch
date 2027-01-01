@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/refresh_rules.rs
++++ b/src/agent_command_service/refresh_rules.rs
+@@ -120,3 +120,3 @@
+ pub fn follows_turn(refresh: Refresh, active_turn: Option<u64>) -> bool {
+-    matches!(refresh, Refresh::Retained) && active_turn.is_some()
++    matches!(refresh, Refresh::Retained)
+ }

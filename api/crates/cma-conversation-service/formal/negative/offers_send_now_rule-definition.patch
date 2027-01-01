@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/control_rules_spec.rs
++++ b/src/agent_command_service/control_rules_spec.rs
+@@ -48,3 +48,3 @@
+     pub open spec fn offers_send_now_rule(view: SendNow, offered: bool) -> bool {
+-        offered <==> {
++        offered ==> {
+             &&& view.target_active && view.may_cancel

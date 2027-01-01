@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules.rs
++++ b/src/agent_command_service/admission_rules.rs
+@@ -78,3 +78,3 @@
+ pub fn first_lookup(needs_money: bool, refused: bool, asked: bool) -> FirstLookup {
+-    if needs_money || refused {
++    if needs_money && refused {
+         FirstLookup::AnyInterface

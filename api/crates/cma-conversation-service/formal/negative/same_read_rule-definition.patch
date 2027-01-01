@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules_spec.rs
++++ b/src/agent_command_service/reading_rules_spec.rs
+@@ -102,3 +102,3 @@
+     pub open spec fn same_read_rule(first: ReadKey<'_>, second: ReadKey<'_>, same: bool) -> bool {
+-        same <==> first.target_turn == second.target_turn && first.digest@ == second.digest@
++        same ==> first.target_turn == second.target_turn && first.digest@ == second.digest@
+     }

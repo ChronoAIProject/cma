@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/control_rules.rs
++++ b/src/agent_command_service/control_rules.rs
+@@ -37,3 +37,3 @@
+         Work::Answer(_) => support.resolve_approval,
+-        Work::Message => false,
++        Work::Message => support.cancel,
+     }

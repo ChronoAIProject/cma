@@ -1,4 +1,6 @@
-use super::*;
+use super::{
+    control_rules::another_response, reading_rules::same_agent_creation, record::later_deadline, *,
+};
 use layer2_core::sandbox::Agent;
 
 enum Successor {
@@ -7,6 +9,7 @@ enum Successor {
 }
 
 impl AgentCommandService {
+    // formal: no decision — Submit the Stop with a new message.
     pub async fn interrupt_with_message(
         &self,
         context: &CallerContext,
@@ -31,6 +34,7 @@ impl AgentCommandService {
         .await
     }
 
+    // formal: core — Submit the Stop with a queued message of another response. | In-memory request | Check the named source first. | agent_command_service::control_rules::another_response
     pub async fn interrupt_with_queued_message(
         &self,
         context: &CallerContext,
@@ -39,7 +43,10 @@ impl AgentCommandService {
         submission: QueuedInterruptSubmission,
     ) -> Result<InterruptingMessageStatusView, TargetedControlError> {
         submission.source.fingerprint(&submission.agent_id)?;
-        if submission.source.response_id == submission.target.response_id {
+        if !another_response(
+            submission.source.response_id.as_str(),
+            submission.target.response_id.as_str(),
+        ) {
             return Err(CommandLedgerError::Invalid.into());
         }
         Box::pin(self.submit_interruption(
@@ -58,6 +65,7 @@ impl AgentCommandService {
         .await
     }
 
+    // formal: core — Reserve a Stop and its message as one pair. | ResourceAccessService and AgentCommandStore | Both permissions are checked for the same Agent, before and after the one reservation. A queued message keeps the later of the two deadlines. | agent_command_service::reading_rules::same_agent_creation
     async fn submit_interruption(
         &self,
         context: &CallerContext,
@@ -117,14 +125,13 @@ impl AgentCommandService {
             .agent
             .as_ref()
             .ok_or(CommandLedgerError::Corrupt)?;
-        if message_agent.created_at != control.agent_created_at {
+        if !same_agent_creation(Some(&message_agent.created_at), &control.agent_created_at) {
             return Err(CommandLedgerError::Conflict.into());
         }
         let mut request = InterruptingMessageReservation { control, message };
         let queued = queued.map(|(source, original_deadline)| {
-            if request.message.queue_deadline < original_deadline {
-                request.message.queue_deadline = original_deadline;
-            }
+            let current = std::mem::take(&mut request.message.queue_deadline);
+            request.message.queue_deadline = later_deadline(current, original_deadline);
             request.scope_queued_key();
             source
         });
@@ -189,6 +196,7 @@ impl AgentCommandService {
         Ok(result.into())
     }
 
+    // formal: no decision — Inspect the Stop, then reserve the pair in the form of its message.
     async fn reserve_interruption(
         &self,
         request: &InterruptingMessageReservation,

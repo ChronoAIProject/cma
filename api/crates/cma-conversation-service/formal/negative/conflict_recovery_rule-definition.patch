@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules_spec.rs
++++ b/src/agent_command_service/admission_rules_spec.rs
+@@ -36,3 +36,3 @@
+             Recovery::Uncertain => end is Unavailable,
+-            Recovery::Stale => end is Conflict || end is KnownAborted,
++            Recovery::Stale => !(end is Unavailable),
+             Recovery::Keep => end is Created || end is Existing || end is Undecided || end is Refused,

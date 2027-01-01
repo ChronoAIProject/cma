@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/queue_rules.rs
++++ b/src/agent_command_service/queue_rules.rs
+@@ -125,3 +125,3 @@
+         Some(owned) => !first_message || owned == agent,
+-        None => !first_message,
++        None => true,
+     }

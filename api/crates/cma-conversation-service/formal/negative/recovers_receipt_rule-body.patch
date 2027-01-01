@@ -1,0 +1,6 @@
+--- a/src/agent_command_service/admission_rules.rs
++++ b/src/agent_command_service/admission_rules.rs
+@@ -117,3 +117,2 @@
+     pinned.is_none()
+-        && binding.is_none()
+         && matches!(interface, Interface::Api)

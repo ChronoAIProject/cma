@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules.rs
++++ b/src/agent_command_service/admission_rules.rs
+@@ -105,3 +105,3 @@
+ pub fn repeats_admission(end: StoreEnd, may_refresh: bool) -> bool {
+-    may_refresh && matches!(end, StoreEnd::KnownAborted)
++    may_refresh && matches!(end, StoreEnd::KnownAborted | StoreEnd::Unavailable)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/reading_rules.rs
++++ b/src/agent_command_service/reading_rules.rs
+@@ -103,3 +103,3 @@
+ pub fn same_holder(saved: Holder<'_>, asked: Holder<'_>) -> bool {
+-    saved.agent == asked.agent && same_owner(saved.owner, asked.owner)
++    same_owner(saved.owner, asked.owner)
+ }

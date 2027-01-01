@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/control_rules_spec.rs
++++ b/src/agent_command_service/control_rules_spec.rs
+@@ -3,3 +3,3 @@
+         &&& support.cancel <==> interrupt && conversation
+-        &&& support.steer <==> steer && conversation
++        &&& support.steer ==> steer && conversation
+         &&& support.resolve_approval <==> conversation

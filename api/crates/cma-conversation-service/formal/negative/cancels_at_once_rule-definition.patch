@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/queue_rules_spec.rs
++++ b/src/agent_command_service/queue_rules_spec.rs
+@@ -48,3 +48,3 @@
+     pub open spec fn cancels_at_once_rule(first_message: bool, owned_agent: Option<&str>, agent: &str, at_once: bool) -> bool {
+-        at_once <==> (first_message ==> (owned_agent matches Some(owned) && owned@ == agent@))
++        at_once ==> (first_message ==> (owned_agent matches Some(owned) && owned@ == agent@))
+     }

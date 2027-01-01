@@ -61,6 +61,12 @@ impl AuthorizedResource {
     pub fn binding_authority(&self) -> Option<&BindingConversationAuthority> {
         self.binding.as_ref()
     }
+
+    /// The caller whose authority this snapshot carries.
+    #[doc(hidden)]
+    pub fn caller(&self) -> &crate::Caller {
+        &self.caller
+    }
 }
 
 impl From<BindingError> for ResourceAccessError {

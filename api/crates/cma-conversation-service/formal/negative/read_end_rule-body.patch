@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/caller_rules.rs
++++ b/src/agent_command_service/caller_rules.rs
+@@ -117,3 +117,3 @@
+         Some(0) => ReadEnd::Expired,
+-        _ if read == 0 => ReadEnd::Late,
++        _ if read == 0 => ReadEnd::InTime,
+         _ => ReadEnd::InTime,

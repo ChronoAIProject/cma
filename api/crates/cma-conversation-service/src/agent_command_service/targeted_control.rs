@@ -1,6 +1,7 @@
 use super::*;
 
 impl AgentCommandService {
+    // formal: no decision — Reserve the control, fence the answer, then replay it against the request.
     pub async fn admit_targeted_control(
         &self,
         context: &CallerContext,
@@ -30,6 +31,7 @@ impl AgentCommandService {
         Ok(TargetedControlStatusView::from_record(&result))
     }
 
+    // formal: no decision — Read the receipt of the control, fence it, then replay it against the request.
     pub async fn lookup_targeted_control(
         &self,
         context: &CallerContext,
@@ -59,6 +61,7 @@ impl AgentCommandService {
         Ok(Some(TargetedControlStatusView::from_record(&result)))
     }
 
+    // formal: no decision — Prepare the ordinary command of the control and bind its target.
     pub(super) async fn prepare_targeted(
         &self,
         context: &CallerContext,
@@ -76,6 +79,7 @@ impl AgentCommandService {
 }
 
 /// The ordinary command of a control and the response it names.
+// formal: no decision — Check the named target and build the ordinary command of the control.
 pub(super) fn targeted_command(
     control: TargetedControlSubmission,
 ) -> Result<(CommandSubmission, TargetedResponse), CommandLedgerError> {

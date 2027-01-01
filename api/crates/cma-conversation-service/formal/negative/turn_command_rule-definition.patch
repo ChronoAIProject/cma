@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/replay_rules_spec.rs
++++ b/src/agent_command_service/replay_rules_spec.rs
+@@ -6,3 +6,3 @@
+     pub open spec fn turn_command_rule(saved: Dispatched<'_>, seen: StartedTurn<'_>, own: bool) -> bool {
+-        own <==> {
++        own ==> {
+             &&& saved.work is Message

@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules.rs
++++ b/src/agent_command_service/admission_rules.rs
+@@ -343,3 +343,3 @@
+ pub fn own_command(saved: &str, named: &str) -> bool {
+-    saved == named
++    saved != named
+ }

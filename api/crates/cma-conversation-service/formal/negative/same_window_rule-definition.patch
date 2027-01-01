@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/replay_rules_spec.rs
++++ b/src/agent_command_service/replay_rules_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn same_window_rule(window: &str, window_created_at: &str, agent: &str, created_at: &str, same: bool) -> bool {
+-        same <==> window_created_at@ == created_at@ && window@ == agent@
++        same ==> window_created_at@ == created_at@ && window@ == agent@
+     }

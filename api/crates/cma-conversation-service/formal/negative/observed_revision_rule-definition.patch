@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/caller_rules_spec.rs
++++ b/src/agent_command_service/caller_rules_spec.rs
+@@ -46,3 +46,3 @@
+     pub open spec fn observed_revision_rule(revision: Option<u64>, valid: bool) -> bool {
+-        valid <==> revision != Some(0u64)
++        valid ==> revision != Some(0u64)
+     }

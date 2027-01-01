@@ -1,0 +1,6 @@
+--- a/src/agent_command_service/reading_rules.rs
++++ b/src/agent_command_service/reading_rules.rs
+@@ -140,3 +140,2 @@
+     same_holder(saved.holder, asked.holder)
+-        && same_actor(saved.actor, asked.actor)
+         && saved.agent_created_at == asked.agent_created_at

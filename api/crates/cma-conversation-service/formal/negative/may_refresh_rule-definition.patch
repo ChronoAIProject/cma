@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules_spec.rs
++++ b/src/agent_command_service/admission_rules_spec.rs
+@@ -22,3 +22,3 @@
+     pub open spec fn may_refresh_rule(refresh: Refresh, attempt: usize, attempts: usize, may: bool) -> bool {
+-        may <==> !(refresh is Disabled) && attempt + 1 < attempts
++        may ==> !(refresh is Disabled) && attempt + 1 < attempts
+     }

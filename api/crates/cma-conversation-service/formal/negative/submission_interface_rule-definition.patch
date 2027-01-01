@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/caller_rules_spec.rs
++++ b/src/agent_command_service/caller_rules_spec.rs
+@@ -6,3 +6,3 @@
+     pub open spec fn submission_interface_rule(caller: Caller, interface: Interface, allowed: bool) -> bool {
+-        allowed <==> (caller is DelegatedApi ==> interface is Api)
++        allowed ==> (caller is DelegatedApi ==> interface is Api)
+     }

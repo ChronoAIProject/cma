@@ -1,8 +1,13 @@
-use super::*;
+use super::{
+    queue_rules::{last_edit, same_edit_scope},
+    record::{edit_conflict, edit_scope, known, same_live_scope},
+    *,
+};
 
 const QUEUED_EDIT_ATTEMPTS: usize = 3;
 
 impl AgentCommandService {
+    // formal: core — Replace the text of a queued message, at most three times. | ResourceAccessService and AgentCommandStore | Only an observation that the store has called stale is repeated. Everything but the observation must be the same, and the first deadline is never extended. Also decided by agent_command_service::queue_rules::last_edit, agent_command_service::caller_rules::first_end. | agent_command_service::queue_rules::same_edit_scope
     pub async fn edit_queued_input(
         &self,
         context: &CallerContext,
@@ -25,9 +30,8 @@ impl AgentCommandService {
         )
         .await
         .map_err(|_| CommandLedgerError::Unavailable)??;
-        let mut attempt_deadline = command
-            .authority_deadline
-            .map_or(deadline, |limit| limit.min(deadline));
+        let mut attempt_deadline =
+            earlier(command.authority_deadline, Some(deadline)).unwrap_or(deadline);
         command.authority_deadline = Some(attempt_deadline);
         let resource = ResourceTarget::Agent {
             agent_id: edit.agent_id.clone(),
@@ -66,12 +70,7 @@ impl AgentCommandService {
             .await
             .map_err(|_| CommandLedgerError::Unavailable)??;
             let outcome = result?.inspect_err(|error| {
-                if matches!(
-                    error,
-                    CommandLedgerError::Conflict
-                        | CommandLedgerError::StaleClaim
-                        | CommandLedgerError::NotAdmissible
-                ) {
+                if edit_conflict(error) {
                     tracing::info!(attempt, reason = "store_conflict", "Queued edit refused");
                 }
             })?;
@@ -85,7 +84,7 @@ impl AgentCommandService {
                     return Ok(value.into());
                 }
                 QueuedInputOutcome::StaleObservation => {
-                    if attempt == QUEUED_EDIT_ATTEMPTS {
+                    if last_edit(attempt, QUEUED_EDIT_ATTEMPTS) {
                         tracing::info!(
                             attempt,
                             reason = "stale_observation_exhausted",
@@ -116,37 +115,42 @@ impl AgentCommandService {
                 .agent
                 .as_ref()
                 .ok_or(CommandLedgerError::Corrupt)?;
-            if current.created_at != agent.created_at
-                || current.workspace_id != agent.workspace_id
-                || current.worktree_id != agent.worktree_id
-                || fresh_lineage.workspace.as_ref().map(|row| &row.created_at)
-                    != lineage.workspace.as_ref().map(|row| &row.created_at)
-                || current.conversation.runtime_generation != agent.conversation.runtime_generation
-                || fresh.parent.runtime != command.parent.runtime
-                || fresh.policy != command.policy
-                || fresh.binding != command.binding
-                || fresh.envelope.actor != command.envelope.actor
-                || fresh.envelope.owner != command.envelope.owner
-                || fresh.envelope.authorization != command.envelope.authorization
-                || fresh_authorized.decision.share_revisions != authorized.decision.share_revisions
-                || !fresh_authorized
-                    .decision
-                    .capabilities()
-                    .eq(authorized.decision.capabilities())
-            {
+            let scope_changed = || {
                 tracing::info!(
                     attempt,
                     reason = "refresh_scope_changed",
                     "Queued edit refused"
                 );
-                return Err(CommandLedgerError::Conflict.into());
+                CommandLedgerError::Conflict
+            };
+            if !same_edit_scope(
+                edit_scope(
+                    agent,
+                    lineage
+                        .workspace
+                        .as_ref()
+                        .map(|row| row.created_at.as_str()),
+                    &command,
+                ),
+                edit_scope(
+                    current,
+                    fresh_lineage
+                        .workspace
+                        .as_ref()
+                        .map(|row| row.created_at.as_str()),
+                    &fresh,
+                ),
+            ) {
+                return Err(scope_changed().into());
+            }
+            if !same_live_scope((&authorized, &command), (&fresh_authorized, &fresh)) {
+                return Err(scope_changed().into());
             }
             command.expected_agent_revision = fresh.expected_agent_revision;
             command.parent = fresh.parent;
             command.admission_audit = fresh.admission_audit;
-            attempt_deadline = fresh
-                .authority_deadline
-                .map_or(attempt_deadline, |limit| limit.min(attempt_deadline));
+            attempt_deadline = earlier(fresh.authority_deadline, Some(attempt_deadline))
+                .unwrap_or(attempt_deadline);
             command.authority_deadline = Some(attempt_deadline);
             authorized = fresh_authorized;
         }
@@ -155,6 +159,7 @@ impl AgentCommandService {
 }
 
 impl AgentCommandService {
+    // formal: core — List the queued messages of an Agent under the current operation access. | ResourceAccessService and AgentCommandStore | The list is fenced before each record is checked against the Agent and its owner. | agent_command_service::caller_rules::known_caller
     pub async fn list_queued_inputs(
         &self,
         context: &CallerContext,
@@ -162,7 +167,7 @@ impl AgentCommandService {
         agent_id: &layer2_core::AgentId,
         opening: Option<&layer2_core::account_deletion::OpeningAccountStanding>,
     ) -> Result<Vec<QueuedInputView>, CommandAdmissionError> {
-        if !context.validate_principal() || context.actor.ordinary_subject().is_none() {
+        if !known(context) {
             return Err(CommandLedgerError::NotFound.into());
         }
         let target = ResourceTarget::Agent {

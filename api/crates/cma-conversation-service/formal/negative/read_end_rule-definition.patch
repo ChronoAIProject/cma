@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/caller_rules_spec.rs
++++ b/src/agent_command_service/caller_rules_spec.rs
+@@ -32,3 +32,3 @@
+             ReadEnd::Expired => credential == Some(0u128),
+-            ReadEnd::Late => credential != Some(0u128) && read == 0,
++            ReadEnd::Late => read == 0,
+             ReadEnd::InTime => credential != Some(0u128) && read != 0,

@@ -1,0 +1,6 @@
+--- a/src/agent_command_service/admission_rules.rs
++++ b/src/agent_command_service/admission_rules.rs
+@@ -310,3 +310,2 @@
+         && request.requested_model.is_none()
+-        && request.may_use_sandboxes
+         && !matches!(

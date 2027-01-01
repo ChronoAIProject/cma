@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/admission_rules.rs
++++ b/src/agent_command_service/admission_rules.rs
+@@ -162,3 +162,3 @@
+ pub fn same_owner(left: Owner<'_>, right: Owner<'_>) -> bool {
+-    left.person == right.person && left.subject == right.subject
++    left.subject == right.subject
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_command_service/refresh_rules_spec.rs
++++ b/src/agent_command_service/refresh_rules_spec.rs
+@@ -39,3 +39,3 @@
+     pub open spec fn gained_binding_rule(refresh: Refresh, binding: Option<u64>, changed: bool) -> bool {
+-        changed <==> binding is Some && (refresh is Retained || refresh is RetainedControl)
++        changed ==> binding is Some && (refresh is Retained || refresh is RetainedControl)
+     }
