@@ -337,8 +337,8 @@
       },
       "captures": {
         "created_at": "/created_at",
-        "share_id": "/share_id",
-        "time_guild_share_create_updated_at": "/updated_at"
+        "created_share_updated_at": "/updated_at",
+        "share_id": "/share_id"
       }
     },
     {
@@ -377,8 +377,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "time_guild_share_create_existing_created_at": "/created_at",
-        "time_guild_share_create_existing_updated_at": "/updated_at"
+        "created_at": "/created_at",
+        "created_share_updated_at": "/updated_at"
       }
     },
     {
@@ -411,8 +411,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "time_guild_share_read_created_created_at": "/created_at",
-        "time_guild_share_read_created_updated_at": "/updated_at"
+        "created_at": "/created_at",
+        "created_share_updated_at": "/updated_at"
       }
     },
     {
@@ -450,8 +450,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "time_guild_share_list_created_items_0_created_at": "/items/0/created_at",
-        "time_guild_share_list_created_items_0_updated_at": "/items/0/updated_at"
+        "created_at": "/items/0/created_at",
+        "created_share_updated_at": "/items/0/updated_at"
       }
     },
     {
@@ -1210,7 +1210,7 @@
         "bodyKind": "json"
       },
       "captures": {
-        "time_guild_share_read_cancelled_updated_at": "/updated_at"
+        "changed_at": "/updated_at"
       }
     },
     {

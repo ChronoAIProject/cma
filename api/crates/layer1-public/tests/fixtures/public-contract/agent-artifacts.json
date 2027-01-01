@@ -304,8 +304,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "created_at": "/created_at",
-        "new_artifact_id": "/id"
+        "new_artifact_id": "/id",
+        "published_artifact_created_at": "/created_at"
       }
     },
     {
@@ -344,8 +344,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "created_at": "/created_at",
-        "new_artifact_id": "/id"
+        "new_artifact_id": "/id",
+        "published_artifact_created_at": "/created_at"
       }
     },
     {

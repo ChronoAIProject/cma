@@ -154,7 +154,7 @@
       "captures": {
         "migration_admitted_at": "/updated_at",
         "migration_result_due_at": "/lifecycle/result/result_due_at",
-        "time_admin_runtime_migration_accepted_replay_lifecycle_result_started_at": "/lifecycle/result/started_at"
+        "migration_started_at": "/lifecycle/result/started_at"
       }
     },
     {
@@ -223,7 +223,7 @@
       "captures": {
         "migration_admitted_at": "/updated_at",
         "migration_result_due_at": "/lifecycle/result/result_due_at",
-        "time_admin_runtime_migration_repeated_replay_lifecycle_result_started_at": "/lifecycle/result/started_at"
+        "migration_started_at": "/lifecycle/result/started_at"
       }
     },
     {

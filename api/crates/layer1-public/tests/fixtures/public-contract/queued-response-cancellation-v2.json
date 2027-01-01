@@ -178,8 +178,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "time_queued_cancellation_v2_owner_replay_cancellation_queue_deadline": "/cancellation/queue_deadline",
-        "time_queued_cancellation_v2_owner_replay_cancellation_receipt_admitted_at": "/cancellation/receipt/admitted_at"
+        "queued_cancel_at": "/cancellation/receipt/admitted_at",
+        "queued_cancel_deadline": "/cancellation/queue_deadline"
       }
     },
     {
@@ -256,8 +256,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "time_queued_cancellation_v2_status_queue_deadline": "/queue_deadline",
-        "time_queued_cancellation_v2_status_receipt_admitted_at": "/receipt/admitted_at"
+        "queued_cancel_at": "/receipt/admitted_at",
+        "queued_cancel_deadline": "/queue_deadline"
       }
     },
     {

@@ -81,8 +81,10 @@ impl Symbols {
             canonical.is_number(),
             "capture type differs for {name}"
         );
-        if actual.is_string() && !timestamps::is_timestamp(actual) {
-            // IDs can recur elsewhere in the response. Timestamps are applied only at their capture paths.
+        if timestamps::is_timestamp(actual) {
+            self.assert_timestamp(name, actual);
+        } else if actual.is_string() {
+            // IDs can recur elsewhere in the response.
             if let Some((_, previous)) = self
                 .captured_strings
                 .iter()
@@ -97,6 +99,12 @@ impl Symbols {
                 .push((actual.clone(), canonical.clone()));
         }
         self.current.insert(name.to_owned(), actual.clone());
+    }
+
+    fn assert_timestamp(&self, name: &str, actual: &Value) {
+        if let Some(previous) = self.current.get(name) {
+            assert_eq!(previous, actual, "timestamp capture {name} changed");
+        }
     }
 
     pub fn capture_body(
@@ -134,6 +142,9 @@ impl Symbols {
                 timestamps::is_timestamp(canonical),
                 "{case_id} timestamp capture format differs at {pointer}"
             );
+            if actual.is_number() && timestamps::is_epoch_pointer(pointer) {
+                self.assert_timestamp(symbol, actual);
+            }
             self.capture(symbol, actual, canonical);
             if actual.is_number() || timestamp {
                 by_pointer.push((pointer, canonical));
@@ -319,6 +330,33 @@ fn numeric_timestamps_require_their_own_capture() {
     let mut body = serde_json::json!({"data": [{"created_at": 1_798_848_001}]});
     let expected = serde_json::json!({"data": [{"created_at": 1_788_566_400}]});
     Symbols::default().capture_body("clock", &BTreeMap::new(), &mut body, &expected);
+}
+
+#[test]
+#[should_panic(expected = "timestamp capture queued_edit_at changed")]
+fn a_replay_cannot_change_the_stored_admitted_at() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../layer1-public/tests/fixtures/public-contract/queued-input-v2.json"
+    ))
+    .unwrap();
+    let cases = fixture["cases"].as_array().unwrap();
+    let mut symbols = Symbols::default();
+    for (id, admitted_at) in [
+        ("queued-input-v2-owner-edit", "2027-01-02T00:00:00Z"),
+        ("queued-input-v2-owner-replay", "2027-01-02T00:00:00Z"),
+        ("queued-input-v2-owner-replay", "2027-01-02T00:00:01Z"),
+    ] {
+        let case = cases.iter().find(|case| case["id"] == id).unwrap();
+        let expected = &case["response"]["body"];
+        let mut actual = expected.clone();
+        actual["edit"]["receipt"]["admitted_at"] = Value::String(admitted_at.into());
+        let captures = serde_json::from_value(case["captures"].clone()).unwrap();
+        symbols.capture_body(id, &captures, &mut actual, expected);
+        assert_eq!(
+            &symbols.normalize(symbols.response_tokens(actual, expected)),
+            expected
+        );
+    }
 }
 
 #[test]

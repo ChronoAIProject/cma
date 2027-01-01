@@ -1075,10 +1075,10 @@
         "bodyKind": "json"
       },
       "captures": {
-        "agent_retired": "/retired_at",
-        "agent_updated": "/updated_at",
-        "time_state_retire_reference_agent_created_at": "/created_at",
-        "time_state_retire_reference_agent_latest_revision_published_at": "/latest_revision/published_at"
+        "agent_created": "/created_at",
+        "agent_published": "/latest_revision/published_at",
+        "agent_retire_updated_at": "/updated_at",
+        "agent_retired": "/retired_at"
       }
     },
     {
@@ -1163,10 +1163,10 @@
         "bodyKind": "json"
       },
       "captures": {
-        "time_state_retire_reference_workspace_created_at": "/created_at",
-        "time_state_retire_reference_workspace_latest_revision_published_at": "/latest_revision/published_at",
-        "workspace_retired": "/retired_at",
-        "workspace_updated": "/updated_at"
+        "workspace_created": "/created_at",
+        "workspace_published": "/latest_revision/published_at",
+        "workspace_retire_updated_at": "/updated_at",
+        "workspace_retired": "/retired_at"
       }
     },
     {
@@ -1682,9 +1682,9 @@
         "bodyKind": "json"
       },
       "captures": {
-        "sandbox_updated": "/updated_at",
-        "time_profiles_scanner_later_unavailable_visibility_created_at": "/created_at",
-        "time_profiles_scanner_later_unavailable_visibility_latest_revision_published_at": "/latest_revision/published_at"
+        "sandbox_created": "/created_at",
+        "sandbox_published": "/latest_revision/published_at",
+        "sandbox_visibility_updated_at": "/updated_at"
       }
     },
     {

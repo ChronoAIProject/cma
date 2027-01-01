@@ -194,7 +194,7 @@
       },
       "captures": {
         "changed_at": "/updated_at",
-        "time_document_create_success_created_at": "/created_at"
+        "document_created_at": "/created_at"
       }
     },
     {
@@ -239,7 +239,7 @@
       },
       "captures": {
         "changed_at": "/updated_at",
-        "time_document_create_replay_created_at": "/created_at"
+        "document_created_at": "/created_at"
       }
     },
     {
@@ -2848,7 +2848,7 @@
       },
       "captures": {
         "changed_at": "/document/updated_at",
-        "time_document_link_success_link_created_at": "/link/created_at"
+        "link_created_at": "/link/created_at"
       }
     },
     {
@@ -2900,7 +2900,7 @@
       },
       "captures": {
         "changed_at": "/document/updated_at",
-        "time_document_link_replay_link_created_at": "/link/created_at"
+        "link_created_at": "/link/created_at"
       }
     },
     {
@@ -3976,7 +3976,7 @@
       },
       "captures": {
         "changed_at": "/document/updated_at",
-        "time_document_comment_success_comment_created_at": "/comment/created_at"
+        "comment_created_at": "/comment/created_at"
       }
     },
     {
@@ -4029,7 +4029,7 @@
       },
       "captures": {
         "changed_at": "/document/updated_at",
-        "time_document_comment_replay_comment_created_at": "/comment/created_at"
+        "comment_created_at": "/comment/created_at"
       }
     },
     {

@@ -116,7 +116,7 @@
       },
       "captures": {
         "environment_revalidate_at": "/revalidate_at",
-        "time_environment_viewer_access_revalidate_at": "/access_revalidate_at"
+        "viewer_access_revalidation_observed_at": "/access_revalidate_at"
       }
     },
     {
@@ -177,7 +177,7 @@
       },
       "captures": {
         "environment_revalidate_at": "/revalidate_at",
-        "time_environment_writer_access_revalidate_at": "/access_revalidate_at"
+        "writer_access_revalidation_observed_at": "/access_revalidate_at"
       }
     },
     {

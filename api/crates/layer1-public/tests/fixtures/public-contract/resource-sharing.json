@@ -528,7 +528,7 @@
       "captures": {
         "at": "/at",
         "new_share": "/share/id",
-        "time_share_create_success_share_created_at": "/share/created_at"
+        "share_created_at": "/share/created_at"
       }
     },
     {
@@ -1341,7 +1341,7 @@
       "captures": {
         "at": "/at",
         "new_share": "/share/id",
-        "time_share_create_replay_share_created_at": "/share/created_at"
+        "share_created_at": "/share/created_at"
       }
     },
     {

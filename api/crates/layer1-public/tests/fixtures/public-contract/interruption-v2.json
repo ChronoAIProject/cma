@@ -197,10 +197,10 @@
         "bodyKind": "json"
       },
       "captures": {
-        "time_interruption_v2_replay_control_queue_deadline": "/control/queue_deadline",
-        "time_interruption_v2_replay_control_receipt_admitted_at": "/control/receipt/admitted_at",
-        "time_interruption_v2_replay_response_queue_deadline": "/response/queue_deadline",
-        "time_interruption_v2_replay_response_receipt_admitted_at": "/response/receipt/admitted_at"
+        "interrupt_control_at": "/control/receipt/admitted_at",
+        "interrupt_control_deadline": "/control/queue_deadline",
+        "interrupt_message_at": "/response/receipt/admitted_at",
+        "interrupt_message_deadline": "/response/queue_deadline"
       }
     },
     {
@@ -237,8 +237,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "time_interruption_v2_message_status_queue_deadline": "/queue_deadline",
-        "time_interruption_v2_message_status_receipt_admitted_at": "/receipt/admitted_at"
+        "interrupt_message_at": "/receipt/admitted_at",
+        "interrupt_message_deadline": "/queue_deadline"
       }
     },
     {

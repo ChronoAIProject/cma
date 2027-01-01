@@ -17,6 +17,13 @@ pub(super) fn is_timestamp(value: &Value) -> bool {
     seconds_from_rfc3339(text).is_some()
 }
 
+pub(super) fn is_epoch_pointer(pointer: &str) -> bool {
+    let field = pointer.rsplit('/').next().unwrap_or_default();
+    field.ends_with("_at")
+        || field.ends_with("_at_ms")
+        || matches!(field, "timestamp" | "timestamp_ms" | "as_of" | "as_of_ms")
+}
+
 pub(super) fn uncaptured(
     actual: &Value,
     expected: &Value,
@@ -42,12 +49,8 @@ pub(super) fn uncaptured(
                 uncaptured(value, previous, captures, &format!("{pointer}/{index}"))
             }),
         _ => {
-            let field = pointer.rsplit('/').next().unwrap_or_default();
-            let epoch_field = field.ends_with("_at")
-                || field.ends_with("_at_ms")
-                || matches!(field, "timestamp" | "timestamp_ms" | "as_of" | "as_of_ms");
             let timestamp = (is_timestamp(actual) && is_timestamp(expected))
-                || (epoch_field && actual.is_number() && expected.is_number());
+                || (is_epoch_pointer(pointer) && actual.is_number() && expected.is_number());
             (timestamp
                 && !expected.as_str().is_some_and(|text| text.starts_with('$'))
                 && !captures.values().any(|capture| capture == pointer))
