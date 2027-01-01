@@ -141,6 +141,7 @@ fn malformed_or_template_target_never_establishes_sandbox_identity() {
         "sandbox:id:events:events",
         "sandbox: id",
         "sandbox:id/child",
+        "sandbox:沙箱",
         "/v1/sandboxes/{id}/runtime-update",
     ] {
         let row = doc! {"record":{"target":{"kind":"resource","id":target}}};
@@ -150,11 +151,13 @@ fn malformed_or_template_target_never_establishes_sandbox_identity() {
             "{target}"
         );
     }
-    for target in ["sandbox:concrete-id", "sandbox:concrete-id:events"] {
+    for target in ["sandbox:concrete-A_9", "sandbox:concrete-A_9:events"] {
         let row = doc! {"record":{"target":{"kind":"resource","id":target}}};
         assert_eq!(
             super::identity_activity::sandbox_target(&row),
-            Some("concrete-id")
+            Some("concrete-A_9")
         );
     }
+    let wrong_kind = doc! {"record":{"target":{"kind":"subject","id":"sandbox:concrete-A_9"}}};
+    assert_eq!(super::identity_activity::sandbox_target(&wrong_kind), None);
 }
