@@ -45,6 +45,7 @@ use crate::{
 };
 
 mod contract;
+pub mod default_rules;
 mod refusals;
 mod runtime_inspection;
 mod runtime_provision;

@@ -3,7 +3,7 @@
 use crate::{
     adapter::{RuntimeAdoptionRequest, SandboxAdapterTypes},
     agent_sandbox::model_pod_binding::PodBinding,
-    error::Result,
+    error::Result as AdapterResult,
     provider_finality::RuntimeProviderIncarnation,
 };
 use cma_runtime_wire::{
@@ -229,7 +229,7 @@ pub trait RuntimeRetirement<F: SandboxAdapterTypes>: Send + Sync {
         &self,
         _request: &RuntimeAdoptionRequest<F>,
         _owner: &TransportOwner,
-    ) -> Result<RetirementReceiverProbe> {
+    ) -> AdapterResult<RetirementReceiverProbe> {
         Ok(RetirementReceiverProbe::Inconclusive)
     }
 
@@ -239,7 +239,7 @@ pub trait RuntimeRetirement<F: SandboxAdapterTypes>: Send + Sync {
         &self,
         request: &RuntimeAdoptionRequest<F>,
         receiver: &RetirementReceiver,
-    ) -> Result<bool>;
+    ) -> AdapterResult<bool>;
 
     /// Validate the original request/home, then perform ordinary fenced deletion.
     /// A missing control endpoint never proves that the original processes stopped.
@@ -247,17 +247,17 @@ pub trait RuntimeRetirement<F: SandboxAdapterTypes>: Send + Sync {
         &self,
         request: &RuntimeAdoptionRequest<F>,
         receiver: &RetirementPod,
-    ) -> Result<()>;
+    ) -> AdapterResult<()>;
 
     /// Suspend the original runtime and prove no Pods retain its owner UID.
-    async fn suspend_for_retirement(&self, request: &RuntimeAdoptionRequest<F>) -> Result<()>;
+    async fn suspend_for_retirement(&self, request: &RuntimeAdoptionRequest<F>) -> AdapterResult<()>;
 
     /// Delete the original runtime only after its suspended mode and Pod absence are proved.
-    async fn retire_suspended(&self, request: &RuntimeAdoptionRequest<F>) -> Result<()>;
+    async fn retire_suspended(&self, request: &RuntimeAdoptionRequest<F>) -> AdapterResult<()>;
 
     /// Fresh read-only proof that the original runtime, processes and claims are absent.
     /// Call after capturing the observation boundary, even after successful deletion.
-    async fn verify_retired(&self, request: &RuntimeAdoptionRequest<F>) -> Result<()>;
+    async fn verify_retired(&self, request: &RuntimeAdoptionRequest<F>) -> AdapterResult<()>;
 
     /// Evict idle local transport sessions (for example pooled Kubernetes exec streams)
     /// for `handle` without deleting the remote runtime or mutating its binding state.

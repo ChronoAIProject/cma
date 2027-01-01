@@ -13,6 +13,7 @@ mod create_allocation_client;
 mod recovery_reopen_diagnostics_client;
 mod assigned_home_client;
 mod adapter_error_client;
+mod adapter_default_rules_client;
 mod stale_fence_client;
 mod startup_equality_client;
 mod metrics_category_client;

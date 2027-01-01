@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 mod provision;
-mod state;
+pub(super) mod state;
 
 pub use provision::{RuntimeAdoptionRequest, RuntimeProvisionRequest, SandboxSpec};
 #[cfg(verus_keep_ghost)]

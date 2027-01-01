@@ -1,3 +1,6 @@
+#[path = "boundary/adapter_defaults.rs"]
+mod adapter_defaults;
+
 #[path = "boundary/provider_finality.rs"]
 mod provider_finality;
 

@@ -1,0 +1,11 @@
+--- a/src/adapter/default_rules_spec.rs
++++ b/src/adapter/default_rules_spec.rs
+@@ -6,7 +6,7 @@
+     funded: bool, generation: u64, route: ProvisionRoute,
+ ) -> bool {
+     if funded {
+-        route == ProvisionRoute::Funded
++        true
+     } else if generation == 0 {
+         route == ProvisionRoute::MissingGeneration
+     } else if generation == 1 {
