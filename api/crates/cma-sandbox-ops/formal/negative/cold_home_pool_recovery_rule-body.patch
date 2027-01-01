@@ -1,0 +1,7 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -357,3 +357,3 @@
+         Some(ColdHomePoolReadback::Detached(detached)) => ColdHomePoolRecovery::Detached(detached),
+-        Some(ColdHomePoolReadback::Guarded(pool)) => ColdHomePoolRecovery::Adopt(Some(pool)),
++        Some(ColdHomePoolReadback::Guarded(_)) => ColdHomePoolRecovery::Adopt(None),
+         None => ColdHomePoolRecovery::Adopt(None),

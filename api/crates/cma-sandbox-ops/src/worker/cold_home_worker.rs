@@ -24,12 +24,13 @@ use super::{
     create_retry::{cold_home_failure, ColdHomeRetry},
     home::{
         cold_home_entry, cold_home_execution, cold_home_guarded_pool, cold_home_machine_lane,
-        cold_home_next, cold_home_pool_fallback, cold_home_readback, cold_home_recover_pool,
-        cold_home_release_guard, cold_home_runtime_evidence, cold_home_warm_pool,
-        confirm_cold_home_dispatch, prepare_cold_home_runtime, retain_home_observation,
-        select_cold_home_journal, write_cold_home_progress, ColdHomeExecution, ColdHomeNext,
-        ColdHomePoolSelection, ColdHomePreparation, ColdHomeReleaseStage, ColdHomeRuntimeRefusal,
-        ColdHomeWrite, ColdHomeWriteRefusal,
+        cold_home_next, cold_home_pool_fallback, cold_home_pool_recovery, cold_home_readback,
+        cold_home_recover_pool, cold_home_release_guard, cold_home_runtime_evidence,
+        cold_home_scope_result, cold_home_warm_pool, confirm_cold_home_dispatch,
+        prepare_cold_home_runtime, retain_home_observation, select_cold_home_journal,
+        write_cold_home_progress, ColdHomeExecution, ColdHomeNext, ColdHomePoolReadback,
+        ColdHomePoolRecovery, ColdHomePoolSelection, ColdHomePreparation, ColdHomeReleaseStage,
+        ColdHomeRuntimeRefusal, ColdHomeWrite, ColdHomeWriteRefusal,
     },
     retry::{initial_home_recheck_enabled, initial_native_retry_class},
     retry_rules::relative_create_retry,
@@ -233,90 +234,95 @@ async fn bind_dispatched_cold_runtime(
         if let Some(v2) =
             cold_home_warm_pool(port.warm_pool(), request.native_canary_image.is_some())
         {
-            let mut guarded_pool_id = None;
-            if cold_home_recover_pool(
+            let recovered = if cold_home_recover_pool(
                 ctx.attempt,
                 ctx.lease.op_fence,
                 ctx.lease.originating_fence(),
             ) {
-                match port.recover_pool().await? {
-                    Some(V2ExecutingHomeRecovery::Detached(authority)) => {
-                        parent.lifecycle.home = Some(Box::new(layer2_core::sandbox::SandboxHome {
-                            request: authority.home_attachment.request,
-                            receipt: Some(authority.home_receipt),
-                            released: false,
-                            native_pool: None,
-                        }));
-                        save_progress(port, &mut parent, None).await?;
-                        home_bound = true;
+                port.recover_pool().await?.map(|evidence| match evidence {
+                    V2ExecutingHomeRecovery::Detached(authority) => {
+                        ColdHomePoolReadback::Detached(authority)
                     }
-                    Some(V2ExecutingHomeRecovery::GuardedPool(pool_id)) => {
-                        guarded_pool_id = Some(pool_id);
+                    V2ExecutingHomeRecovery::GuardedPool(pool_id) => {
+                        ColdHomePoolReadback::Guarded(pool_id)
                     }
-                    None => {}
-                }
-            }
-            if !home_bound {
-                // Warm Pool v2 has no canary lane. Fence the release before starting a
-                // fresh adoption, unless Txn-1 already guarded a pool before cutover.
-                if let Some((source, release)) = cold_home_release_guard(
-                    port.releases(),
-                    request.released.as_ref(),
-                    requires_current_release,
-                    ColdHomeReleaseStage::WarmAdoption {
-                        has_guarded_pool: guarded_pool_id.is_some(),
-                    },
-                ) {
-                    if source.require_current(release).is_err() {
-                        source.refresh_after_stale().await;
-                        return Err(port.retry());
-                    }
-                }
-                let image = cold_home_runtime_evidence(request.spec.runtime_image.clone())
-                    .map_err(|refusal| cold_home_runtime_refusal(port, refusal))?;
-                let machine = request
-                    .released
-                    .as_ref()
-                    .and_then(|released| released.machine.as_deref());
-                let lane = if cold_home_machine_lane(machine, &image) {
-                    WarmPoolLane::Machine
-                } else {
-                    WarmPoolLane::Agent
-                };
-                port.check_placement()?;
-                home.request = adapter
-                    .reserve_home_request(&request, &home.request)
-                    .await
-                    .map_err(|error| port.provider_failure(error))?;
-                home.validate(&parent.id).map_err(|_| PhaseBError::Fatal)?;
-                port.check_placement()?;
-                let outcome = port
-                    .adopt_pool(
-                        v2,
-                        ColdHomePoolRequest {
-                            parent: &parent,
-                            selection: cold_home_guarded_pool(guarded_pool_id),
-                            lane,
-                            image,
-                            capacity: request.spec.capacity,
-                            home: &home.request,
-                        },
-                    )
-                    .await?;
-                if let Some(outcome) = outcome {
-                    parent.lifecycle.home = Some(Box::new(layer2_core::sandbox::SandboxHome {
-                        request: outcome.request,
-                        receipt: Some(outcome.receipt),
+                })
+            } else {
+                None
+            };
+            match cold_home_pool_recovery(recovered) {
+                ColdHomePoolRecovery::Detached(authority) => {
+                    parent.lifecycle.home = Some(Box::new(SandboxHome {
+                        request: authority.home_attachment.request,
+                        receipt: Some(authority.home_receipt),
                         released: false,
                         native_pool: None,
                     }));
-                    // Txn-2 has already durably bound the adopted pod to this Sandbox;
-                    // do not reject `save_progress` on a concurrent release flip.
                     save_progress(port, &mut parent, None).await?;
                     home_bound = true;
-                } else {
-                    cold_home_pool_fallback(port.has_create_claim(&parent).await)
-                        .map_err(|refusal| cold_home_refusal(port, refusal))?;
+                }
+                ColdHomePoolRecovery::Adopt(guarded_pool_id) => {
+                    // Warm Pool v2 has no canary lane. Fence the release before starting a
+                    // fresh adoption, unless Txn-1 already guarded a pool before cutover.
+                    if let Some((source, release)) = cold_home_release_guard(
+                        port.releases(),
+                        request.released.as_ref(),
+                        requires_current_release,
+                        ColdHomeReleaseStage::WarmAdoption {
+                            has_guarded_pool: guarded_pool_id.is_some(),
+                        },
+                    ) {
+                        if source.require_current(release).is_err() {
+                            source.refresh_after_stale().await;
+                            return Err(port.retry());
+                        }
+                    }
+                    let image = cold_home_runtime_evidence(request.spec.runtime_image.clone())
+                        .map_err(|refusal| cold_home_runtime_refusal(port, refusal))?;
+                    let machine = request
+                        .released
+                        .as_ref()
+                        .and_then(|released| released.machine.as_deref());
+                    let lane = if cold_home_machine_lane(machine, &image) {
+                        WarmPoolLane::Machine
+                    } else {
+                        WarmPoolLane::Agent
+                    };
+                    port.check_placement()?;
+                    home.request = adapter
+                        .reserve_home_request(&request, &home.request)
+                        .await
+                        .map_err(|error| port.provider_failure(error))?;
+                    home.validate(&parent.id).map_err(|_| PhaseBError::Fatal)?;
+                    port.check_placement()?;
+                    let outcome = port
+                        .adopt_pool(
+                            v2,
+                            ColdHomePoolRequest {
+                                parent: &parent,
+                                selection: cold_home_guarded_pool(guarded_pool_id),
+                                lane,
+                                image,
+                                capacity: request.spec.capacity,
+                                home: &home.request,
+                            },
+                        )
+                        .await?;
+                    if let Some(outcome) = outcome {
+                        parent.lifecycle.home = Some(Box::new(layer2_core::sandbox::SandboxHome {
+                            request: outcome.request,
+                            receipt: Some(outcome.receipt),
+                            released: false,
+                            native_pool: None,
+                        }));
+                        // Txn-2 has already durably bound the adopted pod to this Sandbox;
+                        // do not reject `save_progress` on a concurrent release flip.
+                        save_progress(port, &mut parent, None).await?;
+                        home_bound = true;
+                    } else {
+                        cold_home_pool_fallback(port.has_create_claim(&parent).await)
+                            .map_err(|refusal| cold_home_refusal(port, refusal))?;
+                    }
                 }
             }
         }
@@ -359,12 +365,11 @@ async fn bind_dispatched_cold_runtime(
             ColdHomeNext::PrepareOriginal(scope) => {
                 // Rollback must be able to find the exact allocation even if prepare's
                 // reply never reaches a worker. Recheck the persisted route on takeover.
-                if !adapter
+                let accepted = adapter
                     .home_volumes()
-                    .is_some_and(|storage| storage.accepts_scope(scope))
-                {
-                    return Err(PhaseBError::Fatal);
-                }
+                    .map(|storage| storage.accepts_scope(scope));
+                cold_home_scope_result(accepted)
+                    .map_err(|refusal| cold_home_runtime_refusal(port, refusal))?;
                 port.prepare_original_home(&mut parent, started).await?;
                 break;
             }

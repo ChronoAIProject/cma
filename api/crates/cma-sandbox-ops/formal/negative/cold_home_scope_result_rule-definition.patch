@@ -1,0 +1,9 @@
+--- a/src/worker/home_spec.rs
++++ b/src/worker/home_spec.rs
+@@ -150,4 +150,4 @@
+ ) -> bool {
+-    &&& (result == Ok(()) <==> observed == Some(true))
+-    &&& (result == Err(ColdHomeRuntimeRefusal::Fatal) <==> observed != Some(true))
++    &&& (result == Ok(()) ==> observed == Some(true))
++    &&& (result == Err(ColdHomeRuntimeRefusal::Fatal) ==> observed != Some(true))
+ }

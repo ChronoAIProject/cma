@@ -1166,3 +1166,39 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
         assert_eq!(port.trace.into_inner().unwrap(), trace);
     }
 }
+
+#[test]
+fn cold_home_recovered_pool_and_scope_are_exact() {
+    use cma_sandbox_ops::worker::home::{
+        cold_home_pool_recovery, cold_home_scope_result, ColdHomePoolReadback,
+        ColdHomePoolRecovery, ColdHomeRuntimeRefusal,
+    };
+
+    let receipt = String::from("detached original receipt");
+    assert_eq!(
+        cold_home_pool_recovery(Some(ColdHomePoolReadback::Detached::<_, String>(
+            receipt.clone()
+        ))),
+        ColdHomePoolRecovery::Detached(receipt)
+    );
+    let pool = String::from("guarded original pool");
+    assert_eq!(
+        cold_home_pool_recovery(Some(ColdHomePoolReadback::Guarded::<String, _>(
+            pool.clone()
+        ))),
+        ColdHomePoolRecovery::Adopt(Some(pool))
+    );
+    assert_eq!(
+        cold_home_pool_recovery(None::<ColdHomePoolReadback<String, String>>),
+        ColdHomePoolRecovery::Adopt(None)
+    );
+    assert_eq!(cold_home_scope_result(Some(true)), Ok(()));
+    assert_eq!(
+        cold_home_scope_result(Some(false)),
+        Err(ColdHomeRuntimeRefusal::Fatal)
+    );
+    assert_eq!(
+        cold_home_scope_result(None),
+        Err(ColdHomeRuntimeRefusal::Fatal)
+    );
+}

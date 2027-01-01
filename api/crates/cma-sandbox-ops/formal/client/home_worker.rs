@@ -2,6 +2,25 @@ use cma_sandbox_ops::worker::home::*;
 use std::cmp::Ordering;
 
 verus! {
+pub fn check_cold_home_pool_recovery_rule(observed: Option<ColdHomePoolReadback<u64, u64>>) {
+    let detached = cold_home_pool_recovery(Some(ColdHomePoolReadback::<u64, u64>::Detached(71)));
+    let guarded = cold_home_pool_recovery(Some(ColdHomePoolReadback::<u64, u64>::Guarded(84)));
+    let fresh = cold_home_pool_recovery(None::<ColdHomePoolReadback<u64, u64>>);
+    assert(detached == ColdHomePoolRecovery::Detached(71) && guarded == ColdHomePoolRecovery::Adopt(Some(84)) && fresh == ColdHomePoolRecovery::Adopt(None)); // checks cold_home_pool_recovery_rule with check_cold_home_pool_recovery_rule in home_worker::cold_home_recovered_pool_and_scope_are_exact
+    let ghost original = observed;
+    let selected = cold_home_pool_recovery(observed);
+    assert(original matches Some(ColdHomePoolReadback::Guarded(pool)) ==> selected == ColdHomePoolRecovery::Adopt(Some(pool)));
+}
+
+pub fn check_cold_home_scope_result_rule(observed: Option<bool>) {
+    let accepted = cold_home_scope_result(Some(true));
+    let foreign = cold_home_scope_result(Some(false));
+    let missing = cold_home_scope_result(None);
+    assert(accepted == Ok(()) && foreign == Err(ColdHomeRuntimeRefusal::Fatal) && missing == Err(ColdHomeRuntimeRefusal::Fatal)); // checks cold_home_scope_result_rule with check_cold_home_scope_result_rule in home_worker::cold_home_recovered_pool_and_scope_are_exact
+    let selected = cold_home_scope_result(observed);
+    assert(selected == Ok(()) <==> observed == Some(true));
+}
+
 pub fn check_cold_home_readback_rule(readback: Result<Option<u64>, u8>) {
     let observed = cold_home_readback(Ok::<_, u8>(Some(71u64)));
     let absent = cold_home_readback(Ok::<Option<u64>, u8>(None));

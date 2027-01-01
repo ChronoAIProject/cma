@@ -334,6 +334,42 @@ pub fn cold_home_guarded_pool<Pool>(guarded: Option<Pool>) -> ColdHomePoolSelect
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ColdHomePoolReadback<Detached, Pool> {
+    Detached(Detached),
+    Guarded(Pool),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ColdHomePoolRecovery<Detached, Pool> {
+    Detached(Detached),
+    Adopt(Option<Pool>),
+}
+
+// Rule — A detached receipt closes recovery; otherwise retain the exact guarded pool or allow a fresh adoption.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures cold_home_pool_recovery_rule(observed, route)))]
+pub fn cold_home_pool_recovery<Detached, Pool>(
+    observed: Option<ColdHomePoolReadback<Detached, Pool>>,
+) -> ColdHomePoolRecovery<Detached, Pool> {
+    match observed {
+        Some(ColdHomePoolReadback::Detached(detached)) => ColdHomePoolRecovery::Detached(detached),
+        Some(ColdHomePoolReadback::Guarded(pool)) => ColdHomePoolRecovery::Adopt(Some(pool)),
+        None => ColdHomePoolRecovery::Adopt(None),
+    }
+}
+
+// Rule — Permit original Home dispatch only when the selected provider accepts its stored scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cold_home_scope_result_rule(observed, result)))]
+pub fn cold_home_scope_result(observed: Option<bool>) -> Result<(), ColdHomeRuntimeRefusal> {
+    if observed == Some(true) {
+        Ok(())
+    } else {
+        Err(ColdHomeRuntimeRefusal::Fatal)
+    }
+}
+
 // Rule — An unadopted Warm Pool attempt may fall back only after a successful read confirms no Create claim.
 #[cfg_attr(verus_keep_ghost, verus_spec(fallback => ensures cold_home_pool_fallback_rule(claim, fallback)))]
 pub fn cold_home_pool_fallback<E>(claim: Result<bool, E>) -> Result<(), ColdHomeWriteRefusal> {

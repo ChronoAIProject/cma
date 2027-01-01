@@ -1,0 +1,7 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -365,3 +365,3 @@
+ pub fn cold_home_scope_result(observed: Option<bool>) -> Result<(), ColdHomeRuntimeRefusal> {
+-    if observed == Some(true) {
++    if observed.is_some() {
+         Ok(())

@@ -137,6 +137,21 @@ pub open spec fn cold_home_guarded_pool_rule<Pool>(
     &&& (guarded matches Some(original) ==> selected == ColdHomePoolSelection::Guarded(original))
 }
 
+pub open spec fn cold_home_pool_recovery_rule<Detached, Pool>(
+    observed: Option<ColdHomePoolReadback<Detached, Pool>>, route: ColdHomePoolRecovery<Detached, Pool>,
+) -> bool {
+    &&& (route == ColdHomePoolRecovery::Adopt(None) <==> observed is None)
+    &&& (observed matches Some(ColdHomePoolReadback::Detached(detached)) ==> route == ColdHomePoolRecovery::Detached(detached))
+    &&& (observed matches Some(ColdHomePoolReadback::Guarded(pool)) ==> route == ColdHomePoolRecovery::Adopt(Some(pool)))
+}
+
+pub open spec fn cold_home_scope_result_rule(
+    observed: Option<bool>, result: Result<(), ColdHomeRuntimeRefusal>,
+) -> bool {
+    &&& (result == Ok(()) <==> observed == Some(true))
+    &&& (result == Err(ColdHomeRuntimeRefusal::Fatal) <==> observed != Some(true))
+}
+
 pub open spec fn cold_home_pool_fallback_rule<E>(
     claim: Result<bool, E>, fallback: Result<(), ColdHomeWriteRefusal>,
 ) -> bool {

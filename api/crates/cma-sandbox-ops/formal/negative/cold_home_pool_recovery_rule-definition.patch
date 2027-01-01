@@ -1,0 +1,7 @@
+--- a/src/worker/home_spec.rs
++++ b/src/worker/home_spec.rs
+@@ -144,3 +144,3 @@
+     &&& (observed matches Some(ColdHomePoolReadback::Detached(detached)) ==> route == ColdHomePoolRecovery::Detached(detached))
+-    &&& (observed matches Some(ColdHomePoolReadback::Guarded(pool)) ==> route == ColdHomePoolRecovery::Adopt(Some(pool)))
++    &&& (observed matches Some(ColdHomePoolReadback::Guarded(pool)) ==> route is Adopt)
+ }
