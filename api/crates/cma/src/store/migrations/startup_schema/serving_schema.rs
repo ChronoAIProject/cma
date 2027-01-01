@@ -56,6 +56,9 @@ pub(super) async fn load(db: &Database) -> Result<Plan> {
             )
             .await
             .map_err(|_| "declare pending Agent interrupt index")?;
+            account_deletions::prepare_admission_indexes(db)
+                .await
+                .map_err(|_| "declare account deletion admission indexes")?;
             schema::startup_indexes(
                 &db.collection::<Document>(account_deletions::DRAIN_EVIDENCE),
                 [IndexModel::builder()
@@ -146,7 +149,9 @@ impl Requirements {
             }
             NATIVE_COLD_POOL_RETIREMENTS => self.cold_pool_retirement,
             WARM_POOL_TARGETS_V2 => self.warm_pool_v2,
-            account_deletions::DRAIN_EVIDENCE => self.account_deletion,
+            account_deletions::RECORDS
+            | account_deletions::EVENTS
+            | account_deletions::DRAIN_EVIDENCE => self.account_deletion,
             _ => true,
         }
     }

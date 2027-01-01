@@ -1,3 +1,4 @@
+use super::{ErasureBlock, ErasureFailureCode};
 use crate::SubjectId;
 pub use cma_sandbox_domain::account_deletion::AccountDeletionError;
 use serde::{Deserialize, Serialize};
@@ -76,64 +77,6 @@ pub enum AccountDeletionStatus {
     Running,
     Blocked,
     Completed,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ErasureFailureCode {
-    Unavailable,
-    RateLimited,
-    PermissionDenied,
-    Unsupported,
-    InvalidResponse,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ErasureBlock {
-    OwnerAuthorityUnavailable,
-    /// Permanent bounded-input refusal; isolate the attributed cohort member.
-    CapacityExceeded {
-        class: String,
-        limit: u64,
-    },
-    /// The attributed record requires repair of its ownership evidence.
-    CorruptRecord {
-        collection: String,
-    },
-    /// Retained reference refusal accepted when reading persisted receipts and events.
-    RetainedReferencePending {
-        collection: String,
-    },
-    /// A reference that requires identity redaction before account erasure can proceed.
-    IdentityRedactionPending {
-        collection: String,
-    },
-    RetirementArchiveHold {
-        sandbox_id: String,
-    },
-    SandboxRetirementFailed {
-        sandbox_id: String,
-    },
-    HomeNotFinal {
-        sandbox_id: String,
-    },
-    ObjectStoreRefused {
-        reason: ErasureFailureCode,
-    },
-    BillingSettlementPending,
-    /// A name from the static erasure catalog, never caller-supplied text.
-    UnsupportedResidue {
-        collection: String,
-    },
-    /// Static residue class names supplied by the reconciler.
-    ResidueFound {
-        classes: Vec<String>,
-    },
-    /// The record engine needs operator intervention for the whole cohort,
-    /// such as a missing or mismatched transaction drain qualification. A
-    /// static reason name, never caller-supplied text.
-    CohortInterventionRequired {
-        reason: String,
-    },
 }
 impl ErasureBlock {
     pub(super) fn for_audit(&self) -> Self {

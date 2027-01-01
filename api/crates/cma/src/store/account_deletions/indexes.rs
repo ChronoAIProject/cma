@@ -78,14 +78,12 @@ fn definitions() -> [(&'static str, Vec<IndexModel>); 2] {
     ]
 }
 
-#[cfg(test)]
-pub(super) async fn ensure(store: &MongoAccountDeletionStore) -> Result<(), mongodb::error::Error> {
+// formal: blocked — Register the same receipt and event index models used by admission. | MongoDB index models and startup catalog | Pass both model lists in order and preserve the first error. | store::account_deletions::tests::startup::startup_migration_prepares_account_deletion_from_an_empty_database
+pub(in crate::store) async fn prepare_admission_indexes(
+    db: &Database,
+) -> Result<(), mongodb::error::Error> {
     for (name, indexes) in definitions() {
-        store
-            .database
-            .collection::<Document>(name)
-            .create_indexes(indexes)
-            .await?;
+        crate::store::schema::startup_indexes(&db.collection::<Document>(name), indexes).await?;
     }
     Ok(())
 }

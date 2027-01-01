@@ -491,3 +491,5 @@ include!("executor_tests/interrupted_pages.rs");
 
 #[path = "executor_tests/prepared_claim.rs"]
 mod prepared_claim;
+#[path = "executor_tests/blocked_recheck.rs"]
+mod blocked_recheck;

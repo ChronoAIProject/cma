@@ -49,7 +49,11 @@ impl AccountErasureWorker {
     }
 
     /// Claim one due erasure and commit the outcome of its current step.
+    // formal: core — Finish the recheck before timing the claim and admit effects only under a live returned lease. | account_deletion::recheck::claim_effect_is_live
     pub async fn tick(&self) -> Result<ErasureTick, AccountDeletionError> {
+        if let Err(error) = self.store.recheck_blocked(&crate::now_rfc3339()).await {
+            tracing::warn!(%error, "account deletion recheck failed");
+        }
         let now = crate::now_rfc3339();
         let Some(mut deletion) = self.store.claim_due(&self.holder, &now, self.lease).await? else {
             return Ok(ErasureTick::Idle);
@@ -62,6 +66,12 @@ impl AccountErasureWorker {
             .ok_or(AccountDeletionError::Invalid)?;
         let step = deletion.step;
         let snapshot = deletion.clone();
+        if !recheck::claim_effect_is_live(
+            crate::seconds_from_rfc3339(&lease.expires_at),
+            crate::seconds_from_rfc3339(&crate::now_rfc3339()),
+        ) {
+            return Ok(ErasureTick::Lost(id));
+        }
         let effect = self.effects.run(&snapshot, step);
         let Some(outcome) = self.renewing(&mut deletion, &lease, effect).await? else {
             return Ok(ErasureTick::Lost(id));
