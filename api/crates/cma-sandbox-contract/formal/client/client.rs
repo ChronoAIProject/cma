@@ -10,6 +10,7 @@ use vstd::prelude::*;
 
 include!("contract_access_client.rs");
 mod custody_client;
+mod ingress_root_storage_client;
 mod native_authority_client;
 mod provider_finality_client;
 mod provider_receipts_client;

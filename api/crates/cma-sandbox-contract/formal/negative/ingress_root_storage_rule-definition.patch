@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/root_storage_spec.rs
++++ b/src/ingress_budget/root_storage_spec.rs
+@@ -12,3 +12,3 @@
+ ) -> bool {
+-    let total = semaphore_bytes as int + policy_bytes as int + lock_bytes as int;
++    let total = semaphore_bytes as int + policy_bytes as int;
+     if total <= usize::MAX as int {

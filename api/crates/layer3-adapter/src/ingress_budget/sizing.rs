@@ -72,7 +72,7 @@ impl ClassBounds {
             "resident root and class metadata",
             &[
                 super::classes::storage_bytes().map_err(AdapterError::from)?,
-                super::root_storage::Bootstrap::new().bytes(),
+                super::root_storage::bootstrap().bytes(),
             ],
         )?
         .requested_bytes();
@@ -114,7 +114,7 @@ impl ClassBounds {
 
     pub(crate) fn process_storage_bytes(self) -> usize {
         self.metadata
-            - super::root_storage::Bootstrap::new().bytes()
+            - super::root_storage::bootstrap().bytes()
             - super::classes::storage_bytes().expect("bounds validate the platform layout")
     }
 

@@ -666,3 +666,13 @@ items = [
     "ingress_budget::scope_future",
     "ingress_budget::scope_future::map_owned",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Account for the original ingress root, budget policy and platform lock layouts."
+items = [
+    "ingress_budget::root_storage",
+    "ingress_budget::root_storage::Bootstrap",
+    "ingress_budget::root_storage::Bootstrap::bytes",
+    "ingress_budget::root_storage::Bootstrap::checked",
+]

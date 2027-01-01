@@ -18,3 +18,6 @@ mod boundary {
 
 #[path = "boundary/ingress_custody.rs"]
 mod ingress_custody;
+
+#[path = "boundary/ingress_root_storage.rs"]
+mod ingress_root_storage;

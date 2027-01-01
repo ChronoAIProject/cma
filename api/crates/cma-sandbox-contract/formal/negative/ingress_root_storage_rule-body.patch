@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/root_storage.rs
++++ b/src/ingress_budget/root_storage.rs
+@@ -22,3 +22,3 @@
+             .checked_add(policy_bytes)?
+-            .checked_add(lock_bytes)?;
++            .checked_add(0)?;
+         Some(Self { bytes })
