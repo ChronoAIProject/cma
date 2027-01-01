@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -597,3 +597,3 @@
+ pub fn memory_command_bounds_valid(timeout: u64, total_timeout: u64, output_limit: u32) -> bool {
+-    timeout > 0 && timeout <= 600 && total_timeout >= timeout && total_timeout <= 1_800 && output_limit > 0
++    timeout > 0 && timeout <= 600 && total_timeout >= timeout && total_timeout <= 1_800 && true
+ }

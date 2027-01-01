@@ -9,9 +9,8 @@ pub mod home_identity;
 pub mod home_plan;
 pub mod prepared_paths;
 
-pub mod adapter {
-    pub mod prepared_adoption;
-}
+pub mod adapter;
+mod construction;
 pub mod filesystem;
 pub mod filesystem_policy;
 pub mod history_policy;

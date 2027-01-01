@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_metadata_policy_spec.rs
++++ b/src/hosted/deployment_metadata_policy_spec.rs
+@@ -54,3 +54,3 @@
+ pub open spec fn image_identity_matches_rule(recorded: &str, rendered: &str, matches: bool) -> bool {
+-    matches <==> recorded@ == rendered@
++    matches ==> recorded@ == rendered@
+ }

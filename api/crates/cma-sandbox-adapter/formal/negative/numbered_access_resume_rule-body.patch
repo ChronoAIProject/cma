@@ -1,0 +1,7 @@
+--- a/src/hosted/tool_binding_policy.rs
++++ b/src/hosted/tool_binding_policy.rs
+@@ -180,3 +180,3 @@
+         Some(conversation) => tool_retained_conversation_matches(retained, conversation)
+-            || tool_retained_conversation_matches(reopened, conversation),
++            || false,
+     }

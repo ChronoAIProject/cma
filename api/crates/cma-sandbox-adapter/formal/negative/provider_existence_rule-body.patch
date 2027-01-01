@@ -1,0 +1,7 @@
+--- a/src/hosted/runtime_route_policy.rs
++++ b/src/hosted/runtime_route_policy.rs
+@@ -114,3 +114,3 @@
+         (_, Some(result)) => ProviderExistence::Observed(result),
+-        (true, None) => ProviderExistence::Pending,
++        (true, None) => ProviderExistence::Unconfigured,
+         (false, None) => ProviderExistence::Unconfigured,

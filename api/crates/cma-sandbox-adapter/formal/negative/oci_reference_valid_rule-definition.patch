@@ -1,0 +1,10 @@
+--- a/src/hosted/deployment_policy_spec.rs
++++ b/src/hosted/deployment_policy_spec.rs
+@@ -28,5 +28,5 @@
+ pub open spec fn oci_reference_valid_rule(name: Seq<u8>, digest: Seq<u8>, valid: bool) -> bool {
+-    valid <==> (oci_name_valid(name)
++    (oci_name_valid(name)
+         && digest.len() == 64
+-        && forall|i: int| 0 <= i < digest.len() ==> oci_hex_character(#[trigger] digest[i]))
++        && forall|i: int| 0 <= i < digest.len() ==> oci_hex_character(#[trigger] digest[i])) ==> valid
+ }

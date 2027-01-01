@@ -1,0 +1,7 @@
+--- a/src/hosted/runtime_route_policy.rs
++++ b/src/hosted/runtime_route_policy.rs
+@@ -143,3 +143,3 @@
+         ProviderExistence::Observed(Ok(true)) => ExistencePlan::Found,
+-        ProviderExistence::Observed(Err(_)) => ExistencePlan::ReturnLegacyError,
++        ProviderExistence::Observed(Err(_)) => ExistencePlan::ReturnNativeError,
+         _ => match native {

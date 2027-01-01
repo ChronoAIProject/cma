@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -125,3 +125,3 @@
+ pub open spec fn hosted_file_write_size_rule(decoded: u64, observed: u64, valid: bool) -> bool {
+-    valid == (decoded == observed)
++    valid ==> (decoded == observed)
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/backend_policy_spec.rs
++++ b/src/hosted/backend_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn scoped_home_routes_missing_rule(configured: bool, scoped: bool, missing: bool) -> bool {
+-    missing <==> (!configured && scoped)
++    missing ==> (!configured && scoped)
+ }

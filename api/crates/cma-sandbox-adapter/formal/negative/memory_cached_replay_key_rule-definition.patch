@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -91,3 +91,3 @@
+ ) -> bool {
+-    result == (memory_mutation_scope_equal(retained.scope, incoming.scope)
++    result ==> (memory_mutation_scope_equal(retained.scope, incoming.scope)
+         && retained.action@ == incoming.action@

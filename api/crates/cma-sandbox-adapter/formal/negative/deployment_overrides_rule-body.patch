@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_route_policy.rs
++++ b/src/hosted/deployment_route_policy.rs
+@@ -203,3 +203,3 @@
+         match environment_entry(already_present(name), name.as_bytes(), value.as_bytes()) {
+-            EnvironmentEntry::Reserved => return Err(DeploymentOverrideRefusal::Reserved(index)),
++            EnvironmentEntry::Reserved => return Err(DeploymentOverrideRefusal::Invalid(index)),
+             EnvironmentEntry::Invalid => return Err(DeploymentOverrideRefusal::Invalid(index)),

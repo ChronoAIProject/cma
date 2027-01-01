@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_route_policy_spec.rs
++++ b/src/hosted/deployment_route_policy_spec.rs
+@@ -61,3 +61,3 @@
+ pub open spec fn deployment_managed_upstream_rule(own_credential: bool, result: bool) -> bool {
+-    result <==> !own_credential
++    result ==> !own_credential
+ }

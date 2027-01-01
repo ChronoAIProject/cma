@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -529,3 +529,3 @@
+ pub fn memory_attachment_worktree(slot: &str, observed_slot: &str, path: &str, observed_path: &str) -> bool {
+-    slot == observed_slot && path == observed_path
++    slot == observed_slot
+ }

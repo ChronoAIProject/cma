@@ -1,0 +1,7 @@
+--- a/src/hosted/backend_policy.rs
++++ b/src/hosted/backend_policy.rs
+@@ -36,3 +36,3 @@
+ pub fn funded_deadline(funded: Option<u64>) -> bool {
+-    funded.is_some()
++    funded.is_none()
+ }

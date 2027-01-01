@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -522,3 +522,3 @@
+ pub fn memory_attachment_stale_fence(requested: u64, accepted: u64, connection: u64) -> Option<u64> {
+-    let current = accepted.max(connection);
++    let current = accepted.min(connection);
+     if requested < current { Some(current) } else { None }

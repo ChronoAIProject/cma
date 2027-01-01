@@ -1,0 +1,7 @@
+--- a/src/hosted/update_capture_policy_spec.rs
++++ b/src/hosted/update_capture_policy_spec.rs
+@@ -41,3 +41,3 @@
+     match observer {
+-        None => result is None,
++        None => true,
+         Some(observer) => match result {

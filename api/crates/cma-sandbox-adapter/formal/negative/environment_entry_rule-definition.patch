@@ -1,0 +1,9 @@
+--- a/src/hosted/deployment_route_policy_spec.rs
++++ b/src/hosted/deployment_route_policy_spec.rs
+@@ -28,4 +28,4 @@
+     let valid = environment_name_valid(name) && environment_value_valid(value);
+-    &&& (result == EnvironmentEntry::Reserved <==> reserved)
+-    &&& (result == EnvironmentEntry::Invalid <==> !reserved && !valid)
++    &&& (result == EnvironmentEntry::Reserved ==> reserved)
++    &&& (result == EnvironmentEntry::Invalid ==> !valid)
+     &&& (result == EnvironmentEntry::Allowed <==> !reserved && valid)

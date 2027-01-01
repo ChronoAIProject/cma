@@ -1,0 +1,7 @@
+--- a/src/hosted/tool_binding_policy_spec.rs
++++ b/src/hosted/tool_binding_policy_spec.rs
+@@ -119,3 +119,3 @@
+     use NumberedStartupPlan::*;
+-    plan == match facts {
++    plan == Continue || plan == match facts {
+         SuppliedTool(supplied) => if supplied { Refuse } else { Continue },

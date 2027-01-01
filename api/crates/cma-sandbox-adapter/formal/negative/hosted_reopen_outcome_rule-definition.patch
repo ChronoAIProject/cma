@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -23,3 +23,3 @@
+ ) -> bool {
+-    valid == (expected is Some && match outcome {
++    expected is None && outcome is Reopened || valid == (expected is Some && match outcome {
+         HostedReopenOutcome::Reopened(conversation) => conversation@ == expected->0@,

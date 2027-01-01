@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_deployment_policy.rs
++++ b/src/hosted/retained_deployment_policy.rs
+@@ -48,3 +48,3 @@
+ ) -> bool {
+-    if next <= previous || volume_count == 0 {
++    if next < previous || volume_count == 0 {
+         return false;

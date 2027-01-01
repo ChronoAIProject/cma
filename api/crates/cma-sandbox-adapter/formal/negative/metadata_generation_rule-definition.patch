@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_metadata_policy_spec.rs
++++ b/src/hosted/deployment_metadata_policy_spec.rs
+@@ -22,3 +22,3 @@
+     let value = decimal_bytes_value(bytes);
+-    result == if bytes.len() > 0 && bytes[0] != b'0' && ascii_decimal_sequence(bytes) && 0 < value <= u64::MAX {
++    result is Some ==> result == if bytes.len() > 0 && bytes[0] != b'0' && ascii_decimal_sequence(bytes) && 0 < value <= u64::MAX {
+         Some(value as u64)

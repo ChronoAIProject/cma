@@ -1,0 +1,7 @@
+--- a/src/hosted/backend_policy_spec.rs
++++ b/src/hosted/backend_policy_spec.rs
+@@ -47,3 +47,3 @@
+ pub open spec fn retained_suspension_observation_rule(for_retirement: bool, observation: SuspensionObservation) -> bool {
+-    observation == if for_retirement { SuspensionObservation::Retirement } else { SuspensionObservation::Ordinary }
++    observation == SuspensionObservation::Ordinary || observation == if for_retirement { SuspensionObservation::Retirement } else { SuspensionObservation::Ordinary }
+ }

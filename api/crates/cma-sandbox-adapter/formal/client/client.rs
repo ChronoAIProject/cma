@@ -738,3 +738,17 @@ mod native_home_annotation_watch;
 
 mod native_runtime_rendering;
 mod native_v2_claim_ownership;
+mod startup_timing;
+
+mod deployment_policy;
+mod backend_policy;
+mod control_correlation_policy;
+mod install_request_framing;
+mod deployment_route_policy;
+mod retained_deployment_policy;
+mod deployment_metadata_policy;
+mod provider_fingerprint_framing;
+mod runtime_route_policy;
+mod update_capture;
+mod tool_binding;
+mod memory_authority_policy;

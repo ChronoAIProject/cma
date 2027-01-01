@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -280,3 +280,3 @@
+ pub open spec fn memory_attachment_worktree_rule(slot: &str, observed_slot: &str, path: &str, observed_path: &str, valid: bool) -> bool {
+-    valid <==> ((slot@, path@) == (observed_slot@, observed_path@))
++    valid ==> ((slot@, path@) == (observed_slot@, observed_path@))
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -346,3 +346,3 @@
+         let byte = value[index];
+-        if !(byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')) {
++        if !(byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.')) {
+             return false;

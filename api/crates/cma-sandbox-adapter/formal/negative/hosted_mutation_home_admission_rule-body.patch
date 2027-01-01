@@ -1,0 +1,8 @@
+--- a/src/hosted/control_correlation_policy.rs
++++ b/src/hosted/control_correlation_policy.rs
+@@ -496,4 +496,4 @@
+         Receipt(true) => Accepted,
+-        Receipt(false) => Mismatch,
++        Receipt(false) => Accepted,
+     }
+ }

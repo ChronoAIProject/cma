@@ -1,0 +1,7 @@
+--- a/src/hosted/tool_binding_policy.rs
++++ b/src/hosted/tool_binding_policy.rs
+@@ -128,3 +128,3 @@
+ pub fn tool_rebound_conversation_matches(prepared: Option<&str>, reopened: Option<&str>, current: &str) -> bool {
+-    tool_retained_conversation_matches(prepared, current) || tool_retained_conversation_matches(reopened, current)
++    tool_retained_conversation_matches(prepared, current) && tool_retained_conversation_matches(reopened, current)
+ }

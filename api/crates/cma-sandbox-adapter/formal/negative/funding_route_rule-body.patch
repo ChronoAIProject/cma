@@ -1,0 +1,7 @@
+--- a/src/hosted/runtime_route_policy.rs
++++ b/src/hosted/runtime_route_policy.rs
+@@ -94,3 +94,3 @@
+ pub fn funding_route<'a, Handle>(funded: Option<u64>, existing: Option<&'a Handle>) -> FundingRoute<'a, Handle> {
+-    if funded.is_none() {
++    if funded.is_some() {
+         return FundingRoute::NoDeadline;

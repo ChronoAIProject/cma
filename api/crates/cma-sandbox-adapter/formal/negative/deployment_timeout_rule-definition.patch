@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_route_policy_spec.rs
++++ b/src/hosted/deployment_route_policy_spec.rs
+@@ -65,3 +65,3 @@
+ pub open spec fn deployment_timeout_rule(explicit: Option<u64>, default: Option<u64>, result: Option<u64>) -> bool {
+-    result == if explicit is Some { explicit } else { default }
++    explicit is None ==> result == default
+ }

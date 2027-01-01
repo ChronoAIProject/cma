@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -100,3 +100,3 @@
+ ) -> bool {
+-    valid == (directory@ == observed@ && count <= limit)
++    valid ==> (directory@ == observed@ && count <= limit)
+ }

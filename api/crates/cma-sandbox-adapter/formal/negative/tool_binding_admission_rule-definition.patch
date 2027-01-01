@@ -1,0 +1,10 @@
+--- a/src/hosted/tool_binding_policy_spec.rs
++++ b/src/hosted/tool_binding_policy_spec.rs
+@@ -43,5 +43,5 @@
+     };
+-    &&& (result == ToolAdmission::ObserveRequestDigest <==> ready && digest is None)
++    &&& (result == ToolAdmission::ObserveRequestDigest ==> ready && digest is None)
+     &&& (result == ToolAdmission::Allowed <==> ready && digest == Some(true) && conversation_ok)
+-    &&& (result == ToolAdmission::Refused <==> !ready || digest == Some(false) || (digest == Some(true) && !conversation_ok))
++    &&& (result == ToolAdmission::Refused ==> !ready || digest is None || digest == Some(false) || (digest == Some(true) && !conversation_ok))
+ }

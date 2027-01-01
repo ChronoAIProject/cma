@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy.rs
++++ b/src/hosted/control_correlation_policy.rs
+@@ -379,3 +379,3 @@
+         && hosted_git_revision_id_valid(receipt.resolved_commit)
+-        && hosted_transport_workspace_source_matches(source, receipt.source_commit)
++        && !hosted_transport_workspace_source_matches(source, receipt.source_commit)
+ }

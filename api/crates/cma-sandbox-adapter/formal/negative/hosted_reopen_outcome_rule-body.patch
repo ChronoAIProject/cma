@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy.rs
++++ b/src/hosted/control_correlation_policy.rs
+@@ -54,3 +54,3 @@
+     match outcome {
+-        HostedReopenOutcome::Reopened(conversation) => conversation == expected,
++        HostedReopenOutcome::Reopened(conversation) => conversation != expected,
+         HostedReopenOutcome::Fault(code) => !code.is_empty(),

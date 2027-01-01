@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -61,3 +61,3 @@
+                 && observed.home == expected.home
+-                && observed.boot == expected.boot
++                && observed.boot != expected.boot
+         }

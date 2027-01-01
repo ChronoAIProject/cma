@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -145,3 +145,3 @@
+         && operation->0@ == observed_operation->0@) || (operation is None && observed_operation is None);
+-    valid == (context_matches && operation_matches)
++    valid ==> (context_matches && operation_matches)
+ }

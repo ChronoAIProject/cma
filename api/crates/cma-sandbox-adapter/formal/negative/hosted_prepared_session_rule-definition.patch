@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -187,3 +187,3 @@
+ pub open spec fn hosted_prepared_session_rule(requested: &str, observed: &str, stream: &[u8; 16], valid: bool) -> bool {
+-    valid == (requested@ == observed@
++    valid ==> (requested@ == observed@
+         && crate::acp_session_validation::acp_session_identity_rule(observed, Ok(()))

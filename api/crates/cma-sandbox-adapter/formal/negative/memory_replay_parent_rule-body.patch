@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -36,3 +36,3 @@
+             || (recorded_rank == current_rank
+-                && (action != "remove_workspace" || descendants_blocked)))
++                && (action != "remove_workspace" || !descendants_blocked)))
+ }

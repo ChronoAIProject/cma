@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -208,3 +208,3 @@
+ ) -> bool {
+-    admission == if !memory_safe_identity_rule(slot.spec_bytes(), true) {
++    admission == MemoryPurgeAdmission::Purge || admission == if !memory_safe_identity_rule(slot.spec_bytes(), true) {
+         MemoryPurgeAdmission::InvalidSlot

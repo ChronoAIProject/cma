@@ -1,0 +1,7 @@
+--- a/src/hosted/startup_timing_policy.rs
++++ b/src/hosted/startup_timing_policy.rs
+@@ -29,3 +29,3 @@
+         Some(true) => StartupOutcome::Success,
+-        Some(false) => StartupOutcome::Failure,
++        Some(false) => StartupOutcome::Success,
+         None => StartupOutcome::Cancelled,

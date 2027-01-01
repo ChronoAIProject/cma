@@ -1,0 +1,7 @@
+--- a/src/hosted/tool_binding_policy_spec.rs
++++ b/src/hosted/tool_binding_policy_spec.rs
+@@ -111,3 +111,3 @@
+     } else {
+-        !valid
++        true
+     }

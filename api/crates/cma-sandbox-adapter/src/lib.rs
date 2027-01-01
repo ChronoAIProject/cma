@@ -323,3 +323,22 @@ pub use agent_sandbox::pool::{sandbox_census as native_sandbox_census, sandbox_c
 pub use agent_sandbox::pool::{v2_cleanup as native_v2_cleanup, v2_cleanup_policy};
 
 pub use agent_sandbox::pool::reconciliation as native_reconciliation;
+pub use hosted::{startup_timing, startup_timing_policy};
+
+pub use hosted::deployment as hosted_deployment;
+pub use hosted::deployment_policy;
+pub use hosted::control_correlation as hosted_control_correlation;
+pub use hosted::backend_policy as hosted_backend_policy;
+
+pub use hosted::deployment_request as hosted_deployment_request;
+pub use hosted::control_correlation_policy as hosted_control_correlation_policy;
+pub use hosted::install_request_framing;
+pub use hosted::deployment_route_policy;
+pub use hosted::retained_deployment_policy;
+pub use hosted::deployment_metadata_policy;
+pub use hosted::provider_fingerprint_framing;
+pub use hosted::runtime_route_policy;
+pub use hosted::update_capture_policy::hosted_capture_offer;
+pub use hosted::update_capture_policy;
+pub use hosted::tool_binding_policy;
+pub use hosted::memory_authority_policy;

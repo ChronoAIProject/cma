@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -271,3 +271,3 @@
+ pub open spec fn memory_attachment_live_rule(running: bool, boot: &str, current_boot: &str, conversation: &str, requested: &str, valid: bool) -> bool {
+-    valid <==> (running && boot@ == current_boot@ && conversation@ == requested@)
++    valid ==> (running && boot@ == current_boot@ && conversation@ == requested@)
+ }

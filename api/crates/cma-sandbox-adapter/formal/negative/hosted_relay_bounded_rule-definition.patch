@@ -1,0 +1,7 @@
+--- a/src/hosted/update_capture_policy_spec.rs
++++ b/src/hosted/update_capture_policy_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn hosted_relay_bounded_rule(mode: RelayMode, bounded: bool) -> bool {
+-    bounded <==> (mode == RelayMode::Bounded || mode == RelayMode::Admitted)
++    bounded ==> (mode == RelayMode::Bounded || mode == RelayMode::Admitted)
+ }

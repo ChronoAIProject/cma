@@ -1,0 +1,7 @@
+--- a/src/hosted/tool_binding_policy.rs
++++ b/src/hosted/tool_binding_policy.rs
+@@ -169,3 +169,3 @@
+         && cma_runtime_wire::provider_finality::digest(effect)
+-        && assigned_slot == requested_slot
++        && true
+         && match (retained, requested) {

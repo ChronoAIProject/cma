@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_route_policy.rs
++++ b/src/hosted/deployment_route_policy.rs
+@@ -101,3 +101,3 @@
+     match requested {
+-        Some(image) if !image_validated => DeploymentImagePlan::Validate(image),
++        Some(image) if !image_validated => DeploymentImagePlan::Use(image),
+         _ if generation == 0 => DeploymentImagePlan::RejectGeneration,

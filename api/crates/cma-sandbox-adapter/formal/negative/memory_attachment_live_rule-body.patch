@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -516,3 +516,3 @@
+ pub fn memory_attachment_live(running: bool, boot: &str, current_boot: &str, conversation: &str, requested: &str) -> bool {
+-    running && boot == current_boot && conversation == requested
++    running && conversation == requested
+ }

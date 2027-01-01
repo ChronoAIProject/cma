@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy.rs
++++ b/src/hosted/control_correlation_policy.rs
+@@ -243,3 +243,3 @@
+     matches!(observed_context, Some(observed) if observed == expected)
+-        || (!has_frame && matches!(state, BrowserState::Paused | BrowserState::NotEnabled | BrowserState::Unsupported))
++        || (!has_frame && matches!(state, BrowserState::NotEnabled | BrowserState::Unsupported))
+ }

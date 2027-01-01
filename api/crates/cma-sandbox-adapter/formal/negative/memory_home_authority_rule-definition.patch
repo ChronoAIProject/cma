@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -319,3 +319,3 @@
+ pub open spec fn memory_home_authority_rule(previous_sandbox: &str, next_sandbox: &str, previous_generation: u64, next_generation: u64, allowed: bool) -> bool {
+-    allowed <==> (previous_sandbox@ == next_sandbox@ && previous_generation <= next_generation)
++    allowed ==> (previous_sandbox@ == next_sandbox@ && previous_generation <= next_generation)
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/startup_timing_policy.rs
++++ b/src/hosted/startup_timing_policy.rs
+@@ -18,3 +18,3 @@
+             Self::Success => "ok",
+-            Self::Failure => "error",
++            Self::Failure => "ok",
+             Self::Cancelled => "cancelled",

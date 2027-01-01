@@ -1,0 +1,7 @@
+--- a/src/hosted/backend_policy.rs
++++ b/src/hosted/backend_policy.rs
+@@ -74,3 +74,3 @@
+             && observed.binary_sha256 == expected.binary_sha256
+-            && observed.process_sha256 == expected.process_sha256,
++            && observed.process_sha256 != expected.process_sha256,
+         _ => false,

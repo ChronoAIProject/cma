@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -570,3 +570,3 @@
+     match observe() {
+-        None => PreparedSlotVerification::MissingReceipt,
++        None => PreparedSlotVerification::Accepted,
+         Some(receipt) if prepared_slot_receipt_matches(receipt) => PreparedSlotVerification::Accepted,

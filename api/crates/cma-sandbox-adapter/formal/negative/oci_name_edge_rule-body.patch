@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_policy.rs
++++ b/src/hosted/deployment_policy.rs
+@@ -20,3 +20,3 @@
+ pub fn oci_name_edge(byte: u8) -> bool {
+-    matches!(byte, b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z')
++    matches!(byte, b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' | b'.')
+ }

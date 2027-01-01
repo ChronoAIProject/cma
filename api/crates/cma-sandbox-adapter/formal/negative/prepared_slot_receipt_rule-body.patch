@@ -1,0 +1,6 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -145,3 +145,2 @@
+         && proof.action == "open_agent_complete"
+-        && proof.retained_barrier == proof.current_barrier
+         && memory_same_receiver(proof.retained_receiver, Some(proof.receiver))

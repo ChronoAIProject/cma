@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn memory_mutation_fence_rule(origin: u64, authority: u64, result: bool) -> bool {
+-    result == (0 < origin <= authority)
++    result ==> (0 < origin <= authority)
+ }

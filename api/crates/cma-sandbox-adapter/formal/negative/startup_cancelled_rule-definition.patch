@@ -1,0 +1,7 @@
+--- a/src/hosted/startup_timing_policy_spec.rs
++++ b/src/hosted/startup_timing_policy_spec.rs
+@@ -8,3 +8,3 @@
+ pub open spec fn startup_cancelled_rule(finished: bool, emit: Option<StartupOutcome>) -> bool {
+-    emit == if finished { None } else { Some(StartupOutcome::Cancelled) }
++    finished ==> emit is None
+ }

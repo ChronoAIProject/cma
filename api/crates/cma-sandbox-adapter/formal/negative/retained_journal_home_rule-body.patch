@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_deployment_policy.rs
++++ b/src/hosted/retained_deployment_policy.rs
+@@ -90,3 +90,3 @@
+     match home {
+-        Some((JournalHomeMode::NativeVctEmptyV1 | JournalHomeMode::NativeVctFullHomeV2, authority)) => authority,
++        Some((JournalHomeMode::NativeVctEmptyV1 | JournalHomeMode::NativeVctFullHomeV2, authority)) => true,
+         _ => false,

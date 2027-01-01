@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -251,3 +251,3 @@
+ pub open spec fn workspace_removal_lineage_rule(id: &str, recorded: &str, matches: bool) -> bool {
+-    matches <==> id@ == recorded@
++    matches ==> id@ == recorded@
+ }

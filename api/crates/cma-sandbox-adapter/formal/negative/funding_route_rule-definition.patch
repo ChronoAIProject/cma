@@ -1,0 +1,6 @@
+--- a/src/hosted/runtime_route_policy_spec.rs
++++ b/src/hosted/runtime_route_policy_spec.rs
+@@ -31,2 +31,3 @@
+             FundingRoute::Existing(actual) => actual == handle,
++            FundingRoute::Allocate => true,
+             _ => false,

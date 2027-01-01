@@ -1,0 +1,7 @@
+--- a/src/hosted/update_capture_policy.rs
++++ b/src/hosted/update_capture_policy.rs
+@@ -43,3 +43,3 @@
+ pub fn hosted_relay_entry_observed(mode: RelayMode) -> bool {
+-    !matches!(mode, RelayMode::Capture | RelayMode::LegacyCapture)
++    !matches!(mode, RelayMode::Capture)
+ }

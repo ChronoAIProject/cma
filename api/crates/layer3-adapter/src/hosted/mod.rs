@@ -54,22 +54,28 @@ mod agent_resources {
 }
 #[path = "agent_sandbox_backend_caller.rs"]
 mod agent_sandbox_backend;
+#[path = "backend_binding.rs"]
 mod backend;
+#[path = "retained_startup_policy_binding.rs"]
 mod retained_startup_policy;
 pub use retained_startup_policy::HostedRetainedStartupPolicy;
 #[path = "capacity_recovery_caller.rs"]
 mod capacity_recovery;
 pub use capacity_recovery::CapacityRecoveryNativeTransport;
+#[path = "channel_tools_binding.rs"]
 mod channel_tools;
 mod checkpoint_store;
 #[path = "context_goal_caller.rs"]
 mod context_goal;
+#[path = "control_correlation_bridge.rs"]
 mod control_correlation;
 #[cfg(test)]
 mod credit_error_json_allocation_tests;
 #[cfg(test)]
 mod credit_error_json_tests;
+#[path = "deployment_bridge.rs"]
 mod deployment;
+#[path = "deployment_request_binding.rs"]
 mod deployment_request;
 #[path = "home_mount_bridge.rs"]
 mod home;
@@ -101,6 +107,8 @@ mod inspection_timing_tests;
 #[cfg(test)]
 mod ledger_hold_tests;
 mod managed_context;
+#[cfg(any(test, feature = "test-support"))]
+#[path = "memory_binding.rs"]
 mod memory;
 #[path = "observation_retention_bridge.rs"]
 mod observation_retention;
@@ -129,6 +137,7 @@ mod runtime_decode;
 mod sandbox_owner;
 #[path = "sign_in_retention_bridge.rs"]
 mod sign_in_retention;
+#[path = "startup_timing_bridge.rs"]
 mod startup_timing;
 mod subscriptions;
 // formal: blocked — Project the original unavailable category and timeout detail into the moved retry driver. | Layer 3 AdapterError and Tokio | Keep exact diagnostics and permission refusal. | tool_confirmation_tests::only_unavailable_retries_for_every_adapter_error
@@ -150,6 +159,7 @@ where
 
 #[cfg(test)]
 mod tool_confirmation_tests;
+#[path = "update_relay_binding.rs"]
 mod update_relay;
 
 pub use acp_open_completion::HostedOpenCompletionProtocol;
@@ -180,6 +190,7 @@ pub use hosted_control_transport::{
     HostedMutation, HostedMutationReceipt,
 };
 pub use managed_context::HostedContextRefresh;
+#[cfg(any(test, feature = "test-support"))]
 pub use memory::{InMemoryHostedBackend, InMemoryRuntimeSnapshot};
 pub(crate) use cma_sandbox_adapter::nonexecuting_evidence::IdleBootstrapProof;
 #[doc(hidden)]
@@ -221,6 +232,7 @@ mod cleanup_tests;
 #[path = "recovery_tests.rs"]
 mod recovery_tests;
 
+#[path = "access_tools_binding.rs"]
 mod access_tools;
 pub use access_tools::{
     with_numbered_access_tool_request, HostedAccessToolBinding, HostedAccessToolSource,

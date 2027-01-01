@@ -1,0 +1,7 @@
+--- a/src/hosted/backend_policy_spec.rs
++++ b/src/hosted/backend_policy_spec.rs
+@@ -8,3 +8,3 @@
+ pub open spec fn stop_receipt_rule(requested: MutationStamp<'_>, observed: MutationStamp<'_>, live: u32, accepted: bool) -> bool {
+-    accepted <==> (stamp_key(requested) == stamp_key(observed) && live == 0)
++    accepted ==> (stamp_key(requested) == stamp_key(observed) && live == 0)
+ }

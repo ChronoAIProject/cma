@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy.rs
++++ b/src/hosted/control_correlation_policy.rs
+@@ -80,3 +80,3 @@
+ ) -> bool {
+-    requested == observed && hosted_reopen_outcome_matches(Some(conversation), outcome)
++    requested != observed && hosted_reopen_outcome_matches(Some(conversation), outcome)
+ }

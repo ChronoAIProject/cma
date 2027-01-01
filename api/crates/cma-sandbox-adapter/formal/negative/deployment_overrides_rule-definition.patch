@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_route_policy_spec.rs
++++ b/src/hosted/deployment_route_policy_spec.rs
+@@ -106,3 +106,3 @@
+             &&& index < entries.len()
+-            &&& deployment_override_entry_rule(entries[index as int], already_present, reason)
++            &&& true
+             &&& forall|i: int| 0 <= i < index ==> #[trigger] deployment_override_entry_rule(entries[i], already_present, EnvironmentEntry::Allowed)

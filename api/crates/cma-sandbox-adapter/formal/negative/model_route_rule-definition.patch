@@ -1,0 +1,9 @@
+--- a/src/hosted/deployment_route_policy_spec.rs
++++ b/src/hosted/deployment_route_policy_spec.rs
+@@ -11,4 +11,4 @@
+     let private = list_contains(reaches, "chrono-llm"@);
+-    &&& (route == ModelRoute::Public <==> managed && public)
+-    &&& (route == ModelRoute::Private <==> managed && !public && private)
++    &&& (route == ModelRoute::Public ==> managed && public)
++    &&& (route == ModelRoute::Private ==> managed && private)
+     &&& (route == ModelRoute::Keep <==> !managed || (!public && !private))

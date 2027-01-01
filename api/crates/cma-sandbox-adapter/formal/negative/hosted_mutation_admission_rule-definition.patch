@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -252,3 +252,3 @@
+     } else {
+-        !valid
++        true
+     }

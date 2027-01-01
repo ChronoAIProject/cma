@@ -189,3 +189,36 @@ pub mod adapter_nonexecuting;
 pub mod adapter_sandbox;
 
 pub mod adapter_retained_policy;
+pub mod startup_timing;
+pub mod startup_timing_policy;
+
+pub mod deployment;
+pub mod deployment_policy;
+
+mod adapter_backend_macros;
+mod backend;
+pub mod deployment_request;
+mod retained_startup_policy;
+mod retained_startup_policy_native;
+mod retained_startup_policy_routing;
+mod runtime_routing_backend;
+mod runtime_routing_provider;
+mod runtime_routing_selection;
+pub mod control_correlation;
+pub mod backend_policy;
+pub mod control_correlation_policy;
+pub mod install_request_framing;
+pub mod deployment_route_policy;
+pub mod retained_deployment_policy;
+pub mod deployment_metadata_policy;
+pub mod provider_fingerprint_framing;
+pub mod runtime_route_policy;
+pub mod update_capture_policy;
+mod update_relay;
+
+pub mod tool_binding_policy;
+mod access_tools;
+mod channel_tools;
+#[cfg(any(test, feature = "test-support"))]
+mod test_support;
+pub mod memory_authority_policy;

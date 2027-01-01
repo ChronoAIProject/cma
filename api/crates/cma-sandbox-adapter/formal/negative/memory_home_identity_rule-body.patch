@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -588,3 +588,3 @@
+     match observed {
+-        Some(identity) if !identity.is_empty() => Some(identity),
++        Some(identity) => Some(identity),
+         _ => None,

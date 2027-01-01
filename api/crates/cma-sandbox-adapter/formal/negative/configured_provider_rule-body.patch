@@ -1,0 +1,7 @@
+--- a/src/hosted/runtime_route_policy.rs
++++ b/src/hosted/runtime_route_policy.rs
+@@ -155,3 +155,3 @@
+ pub fn configured_provider<T>(native: bool, legacy: Option<T>, agent_sandbox: Option<T>) -> Option<T> {
+-    if native { agent_sandbox } else { legacy }
++    if native { legacy } else { agent_sandbox }
+ }

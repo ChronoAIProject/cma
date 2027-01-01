@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy.rs
++++ b/src/hosted/control_correlation_policy.rs
+@@ -428,3 +428,3 @@
+         InspectHomeSuffix(matches) => {
+-            if matches { Accept } else { Refuse }
++            Accept
+         }

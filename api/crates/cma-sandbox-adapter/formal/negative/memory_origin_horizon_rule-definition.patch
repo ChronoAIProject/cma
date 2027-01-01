@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -9,3 +9,3 @@
+ ) -> bool {
+-    result == (last_origin is None || last_origin is Some && last_origin->0 < origin)
++    (result || last_origin is None) == (last_origin is None || last_origin is Some && last_origin->0 < origin)
+ }

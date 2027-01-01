@@ -1,0 +1,7 @@
+--- a/src/hosted/runtime_route_policy.rs
++++ b/src/hosted/runtime_route_policy.rs
+@@ -9,3 +9,3 @@
+ pub fn native_runtime_handle(handle: &[u8]) -> bool {
+-    matches!(admitted_runtime_route(true, handle), AdmittedRuntimeRoute::AgentSandbox)
++    matches!(admitted_runtime_route(true, handle), AdmittedRuntimeRoute::OpenSandbox)
+ }

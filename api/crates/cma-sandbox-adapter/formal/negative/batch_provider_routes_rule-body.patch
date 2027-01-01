@@ -1,0 +1,7 @@
+--- a/src/hosted/runtime_route_policy.rs
++++ b/src/hosted/runtime_route_policy.rs
+@@ -57,3 +57,3 @@
+     }
+-    (legacy, native)
++    (legacy, false)
+ }

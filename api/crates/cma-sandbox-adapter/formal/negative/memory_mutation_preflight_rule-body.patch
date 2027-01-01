@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -210,3 +210,3 @@
+ ) -> Option<MemoryMutationPreflightRefusal> {
+-    if presented < retained {
++    if presented <= retained {
+         Some(MemoryMutationPreflightRefusal::StaleFence(retained))

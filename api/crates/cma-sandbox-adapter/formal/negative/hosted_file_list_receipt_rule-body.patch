@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy.rs
++++ b/src/hosted/control_correlation_policy.rs
+@@ -156,3 +156,3 @@
+ pub fn hosted_file_list_receipt_matches(directory: &str, observed: &str, count: usize, limit: usize) -> bool {
+-    directory == observed && count <= limit
++    directory == observed && count < limit
+ }

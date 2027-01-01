@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_metadata_policy.rs
++++ b/src/hosted/deployment_metadata_policy.rs
+@@ -188,3 +188,3 @@
+         Some(value) if cma_runtime_wire::has_non_whitespace(value) => value,
+-        _ => return Err(Missing(Sandbox)),
++        _ => return Err(Invalid(Sandbox)),
+     };

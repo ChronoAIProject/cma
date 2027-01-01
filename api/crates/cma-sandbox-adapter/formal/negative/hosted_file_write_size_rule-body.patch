@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy.rs
++++ b/src/hosted/control_correlation_policy.rs
+@@ -201,3 +201,3 @@
+ pub fn hosted_file_write_size_matches(decoded: u64, observed: u64) -> bool {
+-    decoded == observed
++    decoded <= observed
+ }

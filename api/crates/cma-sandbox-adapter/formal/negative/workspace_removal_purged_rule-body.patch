@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -481,3 +481,3 @@
+     match observed {
+-        Some(recorded) => target == recorded,
++        Some(recorded) => target != recorded,
+         None => false,

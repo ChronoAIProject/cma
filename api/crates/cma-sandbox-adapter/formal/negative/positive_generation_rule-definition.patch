@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_policy_spec.rs
++++ b/src/hosted/deployment_policy_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn positive_generation_rule(generation: u64, valid: bool) -> bool {
+-    valid <==> generation >= 1
++    valid ==> generation >= 1
+ }

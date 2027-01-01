@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -236,3 +236,3 @@
+ pub open spec fn hosted_prepared_install_evidence_rule(computed: &str, observed: &str, receipts: Seq<CommandReceipt>, expected: usize, valid: bool) -> bool {
+-    valid <==> (hosted_receipt_digest_rule(computed, observed, true) && hosted_command_receipts_rule(receipts, expected, true))
++    valid ==> (hosted_receipt_digest_rule(computed, observed, true) && hosted_command_receipts_rule(receipts, expected, true))
+ }

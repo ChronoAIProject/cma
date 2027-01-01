@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy.rs
++++ b/src/hosted/control_correlation_policy.rs
+@@ -36,3 +36,3 @@
+ pub fn prepared_slot_workspace_matches(workspace: &str, retained: &str) -> bool {
+-    workspace == retained
++    !workspace.is_empty()
+ }

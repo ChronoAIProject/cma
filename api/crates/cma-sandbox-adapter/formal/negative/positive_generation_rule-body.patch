@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_policy.rs
++++ b/src/hosted/deployment_policy.rs
+@@ -78,3 +78,3 @@
+ pub fn positive_generation(generation: u64) -> bool {
+-    generation > 0
++    generation > 1
+ }

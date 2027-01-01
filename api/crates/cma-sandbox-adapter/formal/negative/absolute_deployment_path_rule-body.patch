@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_metadata_policy.rs
++++ b/src/hosted/deployment_metadata_policy.rs
+@@ -88,3 +88,3 @@
+     while index < path.len() {
+-        if path[index] == 0 {
++        if path[index] == 1 {
+             return false;

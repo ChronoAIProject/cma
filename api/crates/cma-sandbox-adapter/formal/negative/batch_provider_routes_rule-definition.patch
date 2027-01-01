@@ -1,0 +1,7 @@
+--- a/src/hosted/runtime_route_policy_spec.rs
++++ b/src/hosted/runtime_route_policy_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn batch_provider_routes_rule(handles: Seq<&[u8]>, routes: (bool,bool)) -> bool {
+-    &&& (routes.0 <==> exists|i:int| 0 <= i < handles.len() && !native_runtime_prefix((#[trigger] handles[i])@))
++    &&& (routes.0 ==> exists|i:int| 0 <= i < handles.len() && !native_runtime_prefix((#[trigger] handles[i])@))
+     &&& (routes.1 <==> exists|i:int| 0 <= i < handles.len() && native_runtime_prefix((#[trigger] handles[i])@))

@@ -1,0 +1,7 @@
+--- a/src/hosted/backend_policy.rs
++++ b/src/hosted/backend_policy.rs
+@@ -108,3 +108,3 @@
+ pub fn retained_suspension_observation(for_retirement: bool) -> SuspensionObservation {
+-    if for_retirement { SuspensionObservation::Retirement } else { SuspensionObservation::Ordinary }
++    SuspensionObservation::Ordinary
+ }

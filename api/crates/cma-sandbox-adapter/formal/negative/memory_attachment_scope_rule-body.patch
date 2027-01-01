@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -510,3 +510,3 @@
+         && expected.conversation == retained.conversation
+-        && match expected.stream { Some(stream) => stream == retained.stream, None => true }
++        && match expected.stream { Some(_) => true, None => true }
+ }

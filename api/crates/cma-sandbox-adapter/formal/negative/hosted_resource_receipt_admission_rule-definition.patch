@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -211,3 +211,3 @@
+ ) -> bool {
+-    plan == if !hosted_resource_slot_rule(agent, observed, true) {
++    plan == HostedResourceReceiptPlan::Accept || plan == if !hosted_resource_slot_rule(agent, observed, true) {
+         HostedResourceReceiptPlan::Refuse

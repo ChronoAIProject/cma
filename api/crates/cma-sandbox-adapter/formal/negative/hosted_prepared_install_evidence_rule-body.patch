@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy.rs
++++ b/src/hosted/control_correlation_policy.rs
+@@ -437,3 +437,3 @@
+ pub fn hosted_prepared_install_evidence(computed: &str, observed: &str, receipts: &[CommandReceipt], expected: usize) -> bool {
+-    hosted_receipt_digest_matches(computed, observed) && hosted_command_receipts_match(receipts, expected)
++    hosted_receipt_digest_matches(computed, observed)
+ }

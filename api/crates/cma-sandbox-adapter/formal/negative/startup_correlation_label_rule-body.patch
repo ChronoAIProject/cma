@@ -1,0 +1,7 @@
+--- a/src/hosted/startup_timing_policy.rs
++++ b/src/hosted/startup_timing_policy.rs
+@@ -46,3 +46,3 @@
+         Some(value) => value,
+-        None => "unknown",
++        None => "",
+     }

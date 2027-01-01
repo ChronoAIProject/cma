@@ -1,0 +1,7 @@
+--- a/src/hosted/backend_policy_spec.rs
++++ b/src/hosted/backend_policy_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn hosted_idle_bootstrap_readback_rule(observed: Option<IdleBootstrapView<'_>>, expected: Option<IdleBootstrapView<'_>>, matches: bool) -> bool {
+-    matches <==> match (observed, expected) {
++    matches ==> match (observed, expected) {
+         (None, None) => true,

@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy.rs
++++ b/src/hosted/control_correlation_policy.rs
+@@ -559,3 +559,3 @@
+     match evidence {
+-        BrowserControl { receiver, references, context_id, control } => receiver && references && context_id && control,
++        BrowserControl { receiver, references, context_id, control } => receiver && references && control,
+         Browser { receiver, observation, context } => receiver && observation && context,

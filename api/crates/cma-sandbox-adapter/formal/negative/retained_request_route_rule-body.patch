@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_deployment_policy.rs
++++ b/src/hosted/retained_deployment_policy.rs
+@@ -30,3 +30,3 @@
+         match digest {
+-            None => return RetainedRoute::ObserveDigest,
++            None => return RetainedRoute::Historical,
+             Some(actual) if actual == expected => return RetainedRoute::Exact,

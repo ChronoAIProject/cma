@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_deployment_policy.rs
++++ b/src/hosted/retained_deployment_policy.rs
+@@ -99,3 +99,3 @@
+     match capability {
+-        Some(capability) => Ok(capability),
++        Some(capability) => Err(()),
+         None => Err(()),

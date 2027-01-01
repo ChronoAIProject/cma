@@ -201,15 +201,6 @@ pub(super) fn worktree_branch_operation<'a>(name: &str, branch: &'a str) -> Opti
     agent_resources::worktree_branch_operation(name, branch)
 }
 
-pub(super) fn validate_agent_resource_receipt(
-    home: &str,
-    plan: &crate::wire::v4::AgentResourcePlan,
-    receipt: &crate::wire::v4::PreparedAgentResources,
-    operation: Option<&str>,
-) -> crate::Result<()> {
-    agent_resources::validate_receipt(home, plan, receipt, operation)
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RuntimeState {
     own_credential: bool,
@@ -338,9 +329,7 @@ mod sandbox;
 #[path = "serving_retained_policy.rs"]
 mod retained_policy;
 
-#[path = "adapter_backend_macros.rs"]
-mod backend_macros;
-pub(super) use backend_macros::{hosted_backend, native_hosted_backend, routing_hosted_backend};
+pub(super) use cma_sandbox_adapter::{native_hosted_backend, routing_hosted_backend};
 
 impl HostedAdapter {
     // formal: blocked — Supply the original transport and typed refusal constructors. | Cross-crate Adapter exchange_control and provider transport | Retain the exact hosted operation classification. | hosted::adapter::exchange_boundary_tests::exchange_forwarder_keeps_the_runtime_reply

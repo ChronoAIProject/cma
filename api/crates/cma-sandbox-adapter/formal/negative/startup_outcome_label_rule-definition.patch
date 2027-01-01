@@ -1,0 +1,7 @@
+--- a/src/hosted/startup_timing_policy_spec.rs
++++ b/src/hosted/startup_timing_policy_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn startup_outcome_label_rule(outcome: StartupOutcome, label: &str) -> bool {
+-    label@ == match outcome {
++    label@ == "ok"@ || label@ == match outcome {
+         StartupOutcome::Success => "ok"@,

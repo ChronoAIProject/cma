@@ -1252,3 +1252,34 @@ mod native_v2_cleanup;
 
 #[path = "boundary/native_reconciliation.rs"]
 mod native_reconciliation;
+#[path = "boundary/startup_timing.rs"]
+mod startup_timing;
+
+#[path = "boundary/deployment_policy.rs"]
+mod deployment_policy;
+
+#[path = "boundary/backend_policy.rs"]
+mod backend_policy;
+
+#[path = "boundary/control_correlation_policy.rs"]
+mod control_correlation_policy;
+
+#[path = "boundary/deployment_route_policy.rs"]
+mod deployment_route_policy;
+
+#[path = "boundary/retained_deployment_policy.rs"]
+mod retained_deployment_policy;
+
+#[path = "boundary/deployment_metadata_policy.rs"]
+mod deployment_metadata_policy;
+
+#[path = "boundary/runtime_route_policy.rs"]
+mod runtime_route_policy;
+#[path = "boundary/update_capture.rs"]
+mod update_capture;
+
+#[path = "boundary/tool_binding_policy.rs"]
+mod tool_binding_policy;
+
+#[path = "boundary/memory_authority_policy.rs"]
+mod memory_authority_policy;

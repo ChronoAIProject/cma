@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_policy.rs
++++ b/src/hosted/deployment_policy.rs
+@@ -83,3 +83,3 @@
+ pub fn positive_capacity(cpu: u32, memory: u32) -> bool {
+-    cpu > 0 && memory > 0
++    cpu > 0 || memory > 0
+ }

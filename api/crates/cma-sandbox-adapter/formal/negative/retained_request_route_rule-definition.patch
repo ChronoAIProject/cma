@@ -1,0 +1,10 @@
+--- a/src/hosted/retained_deployment_policy_spec.rs
++++ b/src/hosted/retained_deployment_policy_spec.rs
+@@ -16,5 +16,5 @@
+     let historical = recorded is None || (recorded is Some && recorded->0@ == "3"@);
+-    &&& (route == RetainedRoute::ObserveDigest <==> observe)
++    &&& (route == RetainedRoute::ObserveDigest ==> observe)
+     &&& (route == RetainedRoute::Exact <==> exact)
+-    &&& (route == RetainedRoute::Historical <==> !observe && !exact && historical)
++    &&& (route == RetainedRoute::Historical ==> (observe || (!observe && !exact && historical)))
+     &&& (route == RetainedRoute::Refused <==> !observe && !exact && !historical)

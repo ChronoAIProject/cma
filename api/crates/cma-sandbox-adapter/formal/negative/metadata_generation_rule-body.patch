@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_metadata_policy.rs
++++ b/src/hosted/deployment_metadata_policy.rs
+@@ -66,3 +66,3 @@
+     ::vstd::prelude::proof! { assert(bytes@.take(bytes@.len() as int) =~= bytes@); }
+-    if value > 0 {
++    if value > 1 {
+         Some(value)

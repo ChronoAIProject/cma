@@ -2,6 +2,7 @@
 
 use cma_sandbox_adapter::codex_config as config;
 mod connections;
+#[path = "codex/construction_binding.rs"]
 mod construction;
 pub(crate) mod deliverable_output;
 pub use construction::{CodexAdapter, CodexSandboxSpec};
@@ -44,9 +45,10 @@ pub use home::{
     SHARED_AUTH_PATH,
 };
 
+#[cfg(any(test, feature = "test-support"))]
+use crate::hosted::InMemoryHostedBackend;
 use crate::hosted::{
     HostedAdapter, HostedAgentOpenSettings, HostedAgentRuntime, HostedBackend, HostedDeployment,
-    InMemoryHostedBackend,
 };
 use crate::{
     wire::v4, AdapterCapabilities, AgentHomePlan, AgentHomeRequest, AgentLaunch, AgentOpenRequest,
@@ -72,6 +74,7 @@ pub fn render_open_agent_plan(
         .map_err(Into::into)
 }
 
+#[path = "codex/adapter_binding.rs"]
 mod adapter;
 
 #[cfg(test)]

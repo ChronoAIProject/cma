@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -121,3 +121,3 @@
+     };
+-    valid == (hosted_file_list_entry_name(name) && location)
++    valid ==> (hosted_file_list_entry_name(name) && location)
+ }

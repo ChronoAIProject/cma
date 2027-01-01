@@ -1,0 +1,7 @@
+--- a/src/hosted/update_capture_policy.rs
++++ b/src/hosted/update_capture_policy.rs
+@@ -50,3 +50,3 @@
+ pub fn hosted_relay_closure_observed(mode: RelayMode) -> bool {
+-    !matches!(mode, RelayMode::Capture)
++    true
+ }

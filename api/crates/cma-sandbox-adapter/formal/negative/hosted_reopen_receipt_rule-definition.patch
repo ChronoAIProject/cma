@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -43,3 +43,3 @@
+     };
+-    valid == (requested@ == observed@ && evidence)
++    valid ==> (requested@ == observed@ && evidence)
+ }

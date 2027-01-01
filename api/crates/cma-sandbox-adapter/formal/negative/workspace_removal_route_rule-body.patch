@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -459,3 +459,3 @@
+         WorkspaceRemovalObservation::OtherName(matching) => match matching {
+-            Some(recorded) if workspace_removal_lineage_matches(id, recorded) => ForeignName,
++            Some(recorded) if workspace_removal_lineage_matches(id, recorded) => Continue,
+             _ => Continue,

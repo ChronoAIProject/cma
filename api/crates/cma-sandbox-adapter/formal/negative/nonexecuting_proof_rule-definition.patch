@@ -1,0 +1,7 @@
+--- a/src/hosted/backend_policy_spec.rs
++++ b/src/hosted/backend_policy_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn nonexecuting_proof_rule(observed: Option<NonexecutingProofView<'_>>, expected: NonexecutingProofView<'_>, matches: bool) -> bool {
+-    matches <==> observed is Some && {
++    matches ==> observed is Some && {
+         let actual = observed->0;

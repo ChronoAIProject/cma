@@ -1,0 +1,7 @@
+--- a/src/hosted/backend_policy.rs
++++ b/src/hosted/backend_policy.rs
+@@ -95,3 +95,3 @@
+         && observed.runtime_restart_count == expected.runtime_restart_count
+-        && observed.state_sha256 == expected.state_sha256
++        && observed.state_sha256 != expected.state_sha256
+ }

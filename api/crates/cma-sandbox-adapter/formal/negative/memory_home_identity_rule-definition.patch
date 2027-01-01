@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -323,3 +323,3 @@
+ pub open spec fn memory_home_identity_rule(observed: Option<&str>, result: Option<&str>) -> bool {
+-    result == if observed is Some && observed->0@.len() > 0 { observed } else { None }
++    observed is None ==> result is None
+ }

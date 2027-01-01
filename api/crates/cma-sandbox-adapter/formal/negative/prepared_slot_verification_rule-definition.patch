@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -300,3 +300,3 @@
+     if authority == 0 {
+-        result == PreparedSlotVerification::Fence(PreparedSlotAuthorityRefusal::InvalidFence)
++        true
+     } else if stale {

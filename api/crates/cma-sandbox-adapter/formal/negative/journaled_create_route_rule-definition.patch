@@ -1,0 +1,9 @@
+--- a/src/hosted/runtime_route_policy_spec.rs
++++ b/src/hosted/runtime_route_policy_spec.rs
+@@ -21,4 +21,4 @@
+ pub open spec fn journaled_create_route_rule(guarded: bool, support: Option<bool>, route: CreateRoute) -> bool {
+-    &&& (route == CreateRoute::Allowed <==> !guarded || support == Some(true))
+-    &&& (route == CreateRoute::ObserveJournalSupport <==> guarded && support is None)
++    &&& (route == CreateRoute::Allowed ==> !guarded || support == Some(true) || support is None)
++    &&& (route == CreateRoute::ObserveJournalSupport ==> guarded && support is None)
+     &&& (route == CreateRoute::Refused <==> guarded && support == Some(false))
