@@ -52,3 +52,11 @@ pub open spec fn blocked_recheck_rule(
 }
 
 }
+
+verus! {
+
+pub open spec fn claim_effect_live_rule(expires: Option<u64>, observed: Option<u64>, live: bool) -> bool {
+    live == (observed matches Some(now) && expires matches Some(deadline) && now < deadline)
+}
+
+}

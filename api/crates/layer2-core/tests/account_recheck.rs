@@ -1,5 +1,6 @@
 use layer2_core::account_deletion::{
-    blocked_recheck, BlockedRecheck, ErasureBlock, ErasureFailureCode, RetirementObservation,
+    blocked_recheck, claim_effect_is_live, BlockedRecheck, ErasureBlock, ErasureFailureCode,
+    RetirementObservation,
 };
 
 fn due(reason: &ErasureBlock) -> BlockedRecheck<'_> {
@@ -160,4 +161,13 @@ fn blocked_recheck_respects_persisted_state_and_reason() {
             BlockedRecheck::KeepBlocked,
         ));
     }
+}
+
+#[test]
+fn effect_admission_refuses_an_expired_or_unreadable_lease() {
+    assert!(claim_effect_is_live(Some(30), Some(29)));
+    assert!(!claim_effect_is_live(Some(30), Some(30)));
+    assert!(!claim_effect_is_live(Some(30), Some(31)));
+    assert!(!claim_effect_is_live(None, Some(29)));
+    assert!(!claim_effect_is_live(Some(30), None));
 }

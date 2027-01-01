@@ -1,5 +1,6 @@
 use layer2_core::account_deletion::{
-    blocked_recheck, BlockedRecheck, ErasureBlock, ErasureFailureCode, RetirementObservation,
+    blocked_recheck, claim_effect_is_live, BlockedRecheck, ErasureBlock, ErasureFailureCode,
+    RetirementObservation,
 };
 use vstd::prelude::*;
 
@@ -51,6 +52,15 @@ pub fn recheck_requires_a_due_hold_or_an_observed_retirement() {
         && sandbox_id@ == "sbx_failed"@ && owner@ == "owner"@)
         && still is Defer && recovered is Rearm && foreign_owner is Defer && foreign_sandbox is Defer && active is Defer;
     assert(timing && automatic && intervention && after_recovery); // checks blocked_recheck_rule with recheck_requires_a_due_hold_or_an_observed_retirement in blocked_recheck_respects_persisted_state_and_reason
+}
+
+pub fn an_effect_requires_a_strictly_live_claim() {
+    let live = claim_effect_is_live(Some(30), Some(29));
+    let at_expiry = claim_effect_is_live(Some(30), Some(30));
+    let expired = claim_effect_is_live(Some(30), Some(31));
+    let missing_expiry = claim_effect_is_live(None, Some(29));
+    let missing_now = claim_effect_is_live(Some(30), None);
+    assert(live && !at_expiry && !expired && !missing_expiry && !missing_now); // checks claim_effect_live_rule with an_effect_requires_a_strictly_live_claim in effect_admission_refuses_an_expired_or_unreadable_lease
 }
 
 }

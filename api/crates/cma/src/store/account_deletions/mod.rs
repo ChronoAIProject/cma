@@ -189,15 +189,17 @@ impl AccountDeletionStore for MongoAccountDeletionStore {
             .map(read_record)
             .transpose()
     }
+    // formal: no decision — Forward the explicit observation time to the blocked scan.
+    async fn recheck_blocked(&self, now: &str) -> Result<(), AccountDeletionError> {
+        writes::recheck_due(self, now).await
+    }
+    // formal: no decision — Forward the explicit claim time, holder and lease.
     async fn claim_due(
         &self,
         holder: &str,
         now: &str,
         lease: Duration,
     ) -> Result<Option<AccountDeletion>, AccountDeletionError> {
-        if let Err(error) = writes::recheck_due(self, now).await {
-            tracing::warn!(%error, "account deletion recheck failed");
-        }
         writes::claim_due(self, holder, now, lease).await
     }
     async fn commit(

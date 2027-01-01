@@ -144,3 +144,11 @@ pub fn blocked_recheck<'a>(
         _ => BlockedRecheck::KeepBlocked,
     }
 }
+
+/// Allow a claimed effect only while both clock values are valid and the lease is live.
+#[cfg_attr(verus_keep_ghost, verus_spec(live =>
+    ensures claim_effect_live_rule(expires, observed, live),
+))]
+pub fn claim_effect_is_live(expires: Option<u64>, observed: Option<u64>) -> bool {
+    matches!((expires, observed), (Some(expires), Some(observed)) if expires > observed)
+}

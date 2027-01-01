@@ -10,8 +10,8 @@ pub use cma_access::account_standing::{AccountStanding, OpeningAccountStanding};
 pub use memory::MemoryAccountDeletionStore;
 pub use model::{AccountDeletion, BlockedRecheckUpdate};
 pub use recheck::{
-    blocked_recheck, BlockedRecheck, ErasureBlock, ErasureFailureCode, RetirementObservation,
-    BLOCKED_RECHECK_SECONDS,
+    blocked_recheck, claim_effect_is_live, BlockedRecheck, ErasureBlock, ErasureFailureCode,
+    RetirementObservation, BLOCKED_RECHECK_SECONDS,
 };
 pub use service::{AccountDeletionService, AccountDeletionStore, AccountErasureEffects};
 pub use standing::AvailableAccounts;

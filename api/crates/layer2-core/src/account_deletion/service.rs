@@ -28,6 +28,11 @@ pub trait AccountDeletionStore: Send + Sync {
         &self,
         id: &AccountDeletionId,
     ) -> Result<Option<AccountDeletion>, AccountDeletionError>;
+    /// Recheck timed holds before the worker samples its ordinary claim clock.
+    // formal: no decision — The default supplies no timed recheck.
+    async fn recheck_blocked(&self, _now: &str) -> Result<(), AccountDeletionError> {
+        Ok(())
+    }
     async fn claim_due(
         &self,
         holder: &str,

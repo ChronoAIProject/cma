@@ -67,3 +67,46 @@ async fn model_renewal_distinguishes_stale_fence_from_invalid_revision() {
     );
     assert_eq!(store.get(&deletion.id).await.unwrap(), Some(claimed));
 }
+
+#[tokio::test]
+async fn an_expired_claim_never_polls_the_effect() {
+    let store = Arc::new(MemoryAccountDeletionStore::default());
+    let receipt = store
+        .request(&SubjectId::new("owner"), "erase", HELD_CLAIM_AT)
+        .await
+        .unwrap();
+    let effects = Scripted::new(Vec::new());
+    let expired_worker = worker(
+        Arc::new(Faulty(store.clone(), Fault::ExpiredClaim)),
+        effects.clone(),
+    );
+
+    assert_eq!(
+        expired_worker.tick().await.unwrap(),
+        ErasureTick::Lost(receipt.id.clone())
+    );
+    assert!(effects.ran.lock().unwrap().is_empty());
+    let claimed = store.get(&receipt.id).await.unwrap().unwrap();
+    assert_eq!(claimed.step, ErasureStep::Inventory);
+    assert_eq!(claimed.event_seq, receipt.event_seq + 1);
+    assert_eq!(
+        claimed.work.lease.unwrap().expires_at,
+        "2026-01-01T00:00:30Z"
+    );
+
+    let fresh_effects = Scripted::new(vec![inventoried("sandboxes", &receipt.inventory)]);
+    let fresh_worker = AccountErasureWorker::new(
+        store.clone(),
+        fresh_effects.clone(),
+        "replica-b",
+        LEASE,
+        RETENTION,
+    );
+    assert_eq!(
+        fresh_worker.tick().await.unwrap(),
+        ErasureTick::Committed(receipt.id.clone())
+    );
+    assert_eq!(*fresh_effects.ran.lock().unwrap(), [ErasureStep::Inventory]);
+    let advanced = store.get(&receipt.id).await.unwrap().unwrap();
+    assert_eq!(advanced.step, ErasureStep::RetireSandboxes);
+}

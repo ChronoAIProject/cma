@@ -1,0 +1,8 @@
+--- a/src/account_deletion/recheck_spec.rs
++++ b/src/account_deletion/recheck_spec.rs
+@@ -58,3 +58,4 @@
+ pub open spec fn claim_effect_live_rule(expires: Option<u64>, observed: Option<u64>, live: bool) -> bool {
+-    live == (observed matches Some(now) && expires matches Some(deadline) && now < deadline)
++    ||| observed is Some && expires is Some && observed == expires
++    ||| live == (observed matches Some(now) && expires matches Some(deadline) && now < deadline)
+ }
