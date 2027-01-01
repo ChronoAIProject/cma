@@ -506,3 +506,8 @@ mod binding_encoding {
         field_u64(sink, "length-prefixed-be-v1");
     }
 }
+// Proof build only: empty stand-ins for derives that the product build has.
+#[cfg(verus_keep_ghost)]
+impl std::fmt::Display for LedgerBindingRefusal { fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl std::error::Error for LedgerBindingRefusal {}
