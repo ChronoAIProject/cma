@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_vct_recovery_policy.rs
++++ b/src/agent_sandbox/pool/native_vct_recovery_policy.rs
+@@ -98,3 +98,3 @@
+ pub fn ready_native_attachment<T>(ready: bool, attachment: T) -> Option<T> {
+-    if ready {
++    if !ready {
+         Some(attachment)

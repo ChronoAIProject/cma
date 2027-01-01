@@ -871,6 +871,8 @@ items = [
     "native_vct_recovery_policy::MemberSpecError::Refused",
     "native_vct_recovery_policy::native_recovery_claim_name",
     "native_vct_recovery_policy::native_receipt_claim_name",
+    "native_vct_recovery_policy::known_native_home_origin",
+    "native_vct_recovery_policy::ready_native_attachment",
     "native_vct_recovery_policy::native_recovery_live",
     "native_vct_recovery_policy::native_recovery_uid",
     "native_vct_recovery_policy::native_recovery_origin",

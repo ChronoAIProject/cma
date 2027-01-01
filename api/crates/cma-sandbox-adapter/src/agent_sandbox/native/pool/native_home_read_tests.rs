@@ -439,3 +439,48 @@ async fn native_home_verification_rejects_changed_recorded_names_before_member_e
         "invalid local names never start I/O"
     );
 }
+
+#[tokio::test]
+async fn known_home_distinguishes_absence_from_changed_origin_before_dependents() {
+    let fixture = Fixture::new().await;
+    let claim = assigned_spec(&fixture, &spec()).await;
+    let home = adopted(&fixture, &claim).await;
+    let origin = home.receipt.native_authority.as_deref().unwrap();
+    assert_eq!(
+        fixture.client.recover_known_native_vct(origin).await.unwrap(),
+        Some(home.clone())
+    );
+
+    let path = format!("{}/sandboxclaims/{}", super::super::fixture::prefix(), claim.name);
+    let mut changed = fixture.row("sandboxclaims", &claim.name);
+    let mut other = origin.clone();
+    other.pvc_uid = "replacement-pvc".into();
+    changed["metadata"]["annotations"][NATIVE_HOME_ANNOTATION] =
+        json!(serde_json::to_string(&other).unwrap());
+    let reads = Reads::new(
+        &fixture,
+        BTreeMap::from([
+            (path.clone(), (200, changed)),
+            (MEMBER.into(), api_failure(403, "Forbidden")),
+            (VOLUME.into(), api_failure(429, "TooManyRequests")),
+        ]),
+        BTreeMap::new(),
+    );
+    assert!(matches!(
+        reads.pools(&fixture).recover_known_native_vct(origin).await,
+        Err(crate::AdapterError::Rejected(detail))
+            if detail == crate::AdapterError::NATIVE_HOME_IDENTITY_REFUSAL
+    ));
+    let missing = Reads::new(
+        &fixture,
+        BTreeMap::from([
+            (path, api_failure(404, "NotFound")),
+            (MEMBER.into(), api_failure(403, "Forbidden")),
+            (VOLUME.into(), api_failure(429, "TooManyRequests")),
+        ]),
+        BTreeMap::new(),
+    );
+    assert!(missing.pools(&fixture).recover_known_native_vct(origin).await.unwrap().is_none());
+    assert_eq!(reads.calls.lock().unwrap().len(), 3);
+    assert_eq!(missing.calls.lock().unwrap().len(), 3);
+}

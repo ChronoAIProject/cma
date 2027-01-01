@@ -55,4 +55,17 @@ pub open spec fn native_recovery_attachment_rule<T, E>(
     }
 }
 
+pub open spec fn known_native_home_origin_rule<T>(
+    observed: Option<(T, bool)>, result: Result<Option<T>, ()>,
+) -> bool {
+    match observed {
+        None => result == Ok(None),
+        Some((origin, matches)) => result == if matches { Ok(Some(origin)) } else { Err(()) },
+    }
+}
+
+pub open spec fn ready_native_attachment_rule<T>(ready: bool, attachment: T, result: Option<T>) -> bool {
+    result == if ready { Some(attachment) } else { None }
+}
+
 }

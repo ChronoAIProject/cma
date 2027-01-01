@@ -19,8 +19,11 @@ mod create_rollback;
 #[path = "definition_reads/discovery.rs"]
 mod discovery;
 mod home;
+#[path = "home_authority/home_origin.rs"]
 mod home_origin;
+#[path = "home_authority/native_home.rs"]
 mod native_home;
+#[path = "home_authority/native_home_recovery.rs"]
 mod native_home_recovery;
 mod native_home_snapshots;
 mod native_home_store;
