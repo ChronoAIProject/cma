@@ -58,6 +58,10 @@ fn exporter_storage_acknowledges_exact_archive() {
 
 #[test]
 fn exporter_archive_requires_a_bound_ready_source() {
+    assert_eq!(export_lifecycle_tag(ExportLifecycle::Pending), 0);
+    assert_eq!(export_lifecycle_tag(ExportLifecycle::Exporting), 1);
+    assert_eq!(export_lifecycle_tag(ExportLifecycle::Ready), 2);
+    assert_eq!(export_lifecycle_tag(ExportLifecycle::Failed), 3);
     assert!(export_archive_source_ready(2, Some("volume")));
     assert!(!export_archive_source_ready(2, None));
     assert!(!export_archive_source_ready(1, Some("volume")));

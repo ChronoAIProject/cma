@@ -19,7 +19,7 @@ use super::super::super::tests::row;
 use super::super::tests::{pod, pod_row, ready, request};
 use super::*;
 use crate::hosted::{CheckpointArchiveDownload, CheckpointArchiveReceipt};
-use crate::{CheckpointReceipt, WriterState};
+use crate::{CheckpointReceipt, HomeSnapshotExportJobPhase as Phase, WriterState};
 
 const MAX_RECEIPT_BYTES: u64 = 256 * 1024;
 const READ_FILE: &str =

@@ -49,4 +49,12 @@ pub open spec fn export_archive_eof_rule(observed: usize, eof: bool) -> bool {
     eof == (observed == 0)
 }
 
+pub open spec fn export_lifecycle_tag_rule(phase: ExportLifecycle, tag: u8) -> bool {
+    &&& (tag == 0) == (phase is Pending)
+    &&& (tag == 1) == (phase is Exporting)
+    &&& (tag == 2) == (phase is Ready)
+    &&& (tag == 3) == (phase is Failed)
+    &&& tag <= 3
+}
+
 }

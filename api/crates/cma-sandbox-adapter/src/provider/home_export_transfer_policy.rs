@@ -69,3 +69,22 @@ pub fn export_archive_source_ready(phase: u8, volume: Option<&str>) -> bool {
 pub fn export_archive_eof(observed: usize) -> bool {
     observed == 0
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ExportLifecycle {
+    Pending,
+    Exporting,
+    Ready,
+    Failed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures export_lifecycle_tag_rule(phase, result)))]
+pub fn export_lifecycle_tag(phase: ExportLifecycle) -> u8 {
+    match phase {
+        ExportLifecycle::Pending => 0,
+        ExportLifecycle::Exporting => 1,
+        ExportLifecycle::Ready => 2,
+        ExportLifecycle::Failed => 3,
+    }
+}

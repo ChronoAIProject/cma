@@ -1,0 +1,10 @@
+--- a/src/provider/home_export_transfer_policy_spec.rs
++++ b/src/provider/home_export_transfer_policy_spec.rs
+@@ -54,5 +54,5 @@
+     &&& (tag == 1) == (phase is Exporting)
+-    &&& (tag == 2) == (phase is Ready)
++    &&& (tag == 2 || tag == 4) == (phase is Ready)
+     &&& (tag == 3) == (phase is Failed)
+-    &&& tag <= 3
++    &&& tag <= 4
+ }
