@@ -3529,6 +3529,7 @@ items = [
     "observation_generation_rules::GenerationCohortJoin",
     "observation_generation_rules::GenerationCohortJoin::Full",
     "observation_generation_rules::GenerationCohortJoin::Existing",
+    "observation_generation_rules::GenerationCohortJoin::Existing::0",
     "observation_generation_rules::GenerationCohortJoin::New",
     "observation_generation_rules::first_generation_cohort",
     "observation_generation_rules::observation_cohort_room",
