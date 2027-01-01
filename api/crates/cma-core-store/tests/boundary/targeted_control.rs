@@ -150,7 +150,7 @@ fn a_stop_ends_at_the_earlier_deadline() {
         limit.as_secs()
     );
 
-    let soon = rfc3339_at(SystemTime::now() + limit - Duration::from_secs(30));
+    let soon = rfc3339_at(SystemTime::now() + limit - Duration::from_secs(1));
     let mut early = original.clone();
     early.queue_deadline.clone_from(&soon);
     limit_stop(&mut early).unwrap();
