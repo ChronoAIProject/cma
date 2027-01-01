@@ -12,17 +12,38 @@ use vstd::prelude::*;
 pub const START_LIMIT: u32 = 3;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+#[derive(Debug)]
 pub struct RuntimeStartupFailure {
     pub class: RuntimeStartupFailureClass,
     pub consecutive: u32,
     probe: Option<RuntimeStartupProbe>,
 }
 
+impl Clone for RuntimeStartupFailure {
+    // formal: no decision — Retain the same failure count, class and original probe.
+    fn clone(&self) -> Self {
+        Self {
+            class: self.class,
+            consecutive: self.consecutive,
+            probe: self.probe.clone(),
+        }
+    }
+}
+
+impl PartialEq for RuntimeStartupFailure {
+    // formal: blocked — Compare every original startup-evidence field. | Tokio monotonic instant and derived probe equality | Keep the original class, count and optional complete probe comparison in that order. | boundary::errors::startup_failure_preserves_the_supplied_probe_and_diagnostic
+    fn eq(&self, other: &Self) -> bool {
+        self.class == other.class
+            && self.consecutive == other.consecutive
+            && self.probe == other.probe
+    }
+}
+
+impl Eq for RuntimeStartupFailure {}
+
 /// Advisory scheduling evidence from the process that owns the startup breaker.
 /// The deadline uses that process's monotonic clock and is never persisted.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verifier::external_body)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct RuntimeStartupProbe {
     pub runtime: RuntimeHandle,

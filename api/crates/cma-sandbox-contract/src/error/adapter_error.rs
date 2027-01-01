@@ -118,6 +118,7 @@ impl AdapterError {
     }
 
     #[doc(hidden)]
+    #[cfg_attr(verus_keep_ghost, verus_verify)]
     pub const NATIVE_HOME_IDENTITY_REFUSAL: &str =
         "native home identity changed or disappeared";
 

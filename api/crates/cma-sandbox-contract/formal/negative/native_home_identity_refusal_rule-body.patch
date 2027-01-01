@@ -1,6 +1,6 @@
 --- a/src/error/adapter_error.rs
 +++ b/src/error/adapter_error.rs
-@@ -127,3 +127,3 @@
+@@ -128,3 +128,3 @@
      pub fn is_native_home_identity_refusal(&self) -> bool {
 -        matches!(self, Self::Rejected(detail) if detail.as_str() == Self::NATIVE_HOME_IDENTITY_REFUSAL)
 +        matches!(self, Self::Rejected(detail) if detail.as_str() != Self::NATIVE_HOME_IDENTITY_REFUSAL)
