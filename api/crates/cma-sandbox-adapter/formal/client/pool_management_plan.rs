@@ -65,6 +65,15 @@ pub fn recorded_pool_image_requires_the_original_bootstrap() {
     assert(admitted && refused && current); // checks recorded_pool_image_admission_rule with pool_management_plan::recorded_pool_image_requires_the_original_bootstrap in pool_management_plan::recorded_pool_image_only_accepts_the_historical_pair
 }
 
+pub fn current_pool_assignment_requires_an_exact_present_label() {
+    proof { reveal_strlit("1"); reveal_strlit("2"); reveal_strlit(""); }
+    let matching = current_pool_assignment_label_matches(Some("1"), "1");
+    let wrong = current_pool_assignment_label_matches(Some("2"), "1");
+    let empty = current_pool_assignment_label_matches(Some(""), "1");
+    let missing = current_pool_assignment_label_matches(None, "1");
+    assert(matching && !wrong && !empty && !missing); // checks current_pool_assignment_label_rule with pool_management_plan::current_pool_assignment_requires_an_exact_present_label in pool_management_plan::current_pool_assignment_refuses_missing_or_wrong_labels
+}
+
 pub fn pool_spec_requires_layout_only_for_full_home() {
     proof { reveal_strlit("2"); reveal_strlit("1"); }
     let ordinary = pool_spec_layout_allowed(false, None, "2");

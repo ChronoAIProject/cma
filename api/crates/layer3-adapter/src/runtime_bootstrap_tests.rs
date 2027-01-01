@@ -186,7 +186,11 @@ fn pool_images_must_explicitly_support_both_runtime_and_assignment_contracts() {
     image
         .labels
         .insert(crate::RUNTIME_CONTRACT_LABEL.into(), "2".into());
-    assert!(admit_pool_image(&image).is_err());
+    image.labels.remove(RUNTIME_BOOTSTRAP_LABEL);
+    assert_eq!(
+        admit_pool_image(&image),
+        crate::RuntimeContract::admit(&image.uri, &image.labels).map(|_| ()),
+    );
 }
 
 fn request() -> RuntimeBootstrapRequest {

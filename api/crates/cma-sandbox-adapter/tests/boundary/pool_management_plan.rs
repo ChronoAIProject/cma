@@ -643,3 +643,11 @@ fn claim_authority_refuses_a_bad_pull_secret_in_either_position() {
         ..original
     }));
 }
+
+#[test]
+fn current_pool_assignment_refuses_missing_or_wrong_labels() {
+    assert!(current_pool_assignment_label_matches(Some("1"), "1"));
+    for label in [None, Some(""), Some("2"), Some("1 ")] {
+        assert!(!current_pool_assignment_label_matches(label, "1"));
+    }
+}

@@ -52,6 +52,12 @@ pub open spec fn recorded_pool_image_admission_rule(
     }
 }
 
+pub open spec fn current_pool_assignment_label_rule(
+    observed: Option<&str>, required: &str, result: bool,
+) -> bool {
+    result <==> observed is Some && observed.unwrap()@ == required@
+}
+
 pub open spec fn pool_spec_layout_rule(
     full_home: bool, observed: Option<&str>, required: &str, result: bool,
 ) -> bool {

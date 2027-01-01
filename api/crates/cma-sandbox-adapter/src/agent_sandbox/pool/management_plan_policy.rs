@@ -66,6 +66,11 @@ pub fn recorded_pool_image_admission(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures current_pool_assignment_label_rule(observed, required, result)))]
+pub fn current_pool_assignment_label_matches(observed: Option<&str>, required: &str) -> bool {
+    matches!(observed, Some(label) if label == required)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_spec_layout_rule(full_home, observed, required, result)))]
 pub fn pool_spec_layout_allowed(full_home: bool, observed: Option<&str>, required: &str) -> bool {
     !full_home || matches!(observed, Some(observed) if observed == required)

@@ -2343,6 +2343,7 @@ items = [
     "pool_model_records::NativePoolSpec::home",
     "pool_model_records::NativePoolSpec::same_logical_shape",
     "pool_model_records::NativePoolSpec::with_generation",
+    "management_plan_policy::current_pool_assignment_label_matches",
     "management_definition", "management_definition::NativePoolDefinition", "management_definition::PoolDefinitionError",
     "management_definition::PoolDefinitionError::MissingOrOversized",
     "management_definition::PoolDefinitionError::Malformed",
