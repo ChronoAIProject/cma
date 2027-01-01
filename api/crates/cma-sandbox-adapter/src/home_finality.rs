@@ -2,7 +2,7 @@
 
 use cma_sandbox_contract::home_finality as contract;
 
-use crate::agent_sandbox::NativePoolClaimRequest;
+use crate::NativePoolClaimRequest;
 
 pub use contract::HomeCleanupScope;
 

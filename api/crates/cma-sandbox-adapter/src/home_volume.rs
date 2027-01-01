@@ -1,6 +1,6 @@
 //! Durable home allocation requests; physical storage belongs to the adapter.
 
-use crate::{agent_sandbox::NativePoolClaimRequest, AdapterError, Result};
+use crate::{NativePoolClaimRequest, AdapterError, Result};
 
 pub use cma_runtime_wire::home_volume::{
     HomeVolumeMode, HomeVolumePolicy, HomeVolumeRequest, HomeVolumeScope,

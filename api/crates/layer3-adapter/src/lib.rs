@@ -75,21 +75,9 @@ mod error {
     #[cfg(test)]
     mod tests;
 }
-mod home_finality;
-mod home_snapshot;
 mod home_snapshot_export {
-    pub use cma_runtime_wire::home_snapshot_export::{
-        HomeSnapshotConversationIdentity, HomeSnapshotExportConversation, HomeSnapshotExportReceipt,
-        MAX_SNAPSHOT_EXPORT_CONVERSATIONS,
-    };
-    pub type HomeSnapshotExportRequest =
-        cma_runtime_wire::home_snapshot_export::HomeSnapshotExportRequest<crate::agent_sandbox::NativePoolClaimRequest>;
-}
-mod home_snapshot_job;
-mod home_snapshot_view;
-mod home_volume;
-mod home_volume_router;
-use cma_sandbox_contract::inspection_admission;
+    pub use cma_sandbox_adapter::{HomeSnapshotConversationIdentity, HomeSnapshotExportConversation, HomeSnapshotExportReceipt, HomeSnapshotExportRequest, MAX_SNAPSHOT_EXPORT_CONVERSATIONS};
+}use cma_sandbox_contract::inspection_admission;
 pub mod runtime_request_audit;
 mod runtime_startup {
     pub(crate) use cma_sandbox_adapter::startup_termination::{StartupHistory, StartupTermination};
@@ -298,10 +286,10 @@ pub use conversation::{
 };
 pub use error::RuntimeCapacityKind;
 pub use error::{AdapterError, Result, RuntimeContractMismatch, RuntimeTargetStartupExit};
-pub use home_finality::{
+pub use cma_sandbox_adapter::{
     HomeCleanupScope, HomeDeleteReceipt, HomeFinalityReceipt, HomeProvisionReceipt,
 };
-pub use home_snapshot::{
+pub use cma_sandbox_adapter::{
     HomeSnapshotInventoryEntry, HomeSnapshotObservation, HomeSnapshotReceipt, HomeSnapshotRequest,
     HomeSnapshotStore,
 };
@@ -309,20 +297,20 @@ pub use home_snapshot_export::{
     HomeSnapshotConversationIdentity, HomeSnapshotExportConversation, HomeSnapshotExportReceipt,
     HomeSnapshotExportRequest, MAX_SNAPSHOT_EXPORT_CONVERSATIONS,
 };
-pub use home_snapshot_job::{
+pub use cma_sandbox_adapter::{
     HomeSnapshotExportJobInventoryEntry, HomeSnapshotExportJobObservation,
     HomeSnapshotExportJobPhase, HomeSnapshotExportJobReceipt, HomeSnapshotExportJobRequest,
     HomeSnapshotExportJobStore,
 };
-pub use home_snapshot_view::{
+pub use cma_sandbox_adapter::{
     HomeSnapshotViewInventoryEntry, HomeSnapshotViewObservation, HomeSnapshotViewReceipt,
     HomeSnapshotViewStore,
 };
-pub use home_volume::{
+pub use cma_sandbox_adapter::{
     HomePreparation, HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt,
     HomeVolumeRequest, HomeVolumeScope, HomeVolumeStore, NativeHomeFinality,
 };
-pub use home_volume_router::RoutedHomeVolumes;
+pub use cma_sandbox_adapter::RoutedHomeVolumes;
 pub use prepared_agent_status::{PreparedAgentStatus, PreparedAgentStatusRequest};
 pub use prompt_identity::PromptIdentity;
 pub use provider_finality::{

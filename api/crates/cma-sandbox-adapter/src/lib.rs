@@ -441,3 +441,27 @@ mod home_snapshot_export;
 pub use home_snapshot_export::conversations::{snapshot_conversation_set_allowed, snapshot_identity_is_fresh};
 pub use home_snapshot_export::order::snapshot_agent_before;
 pub use home_snapshot_export::validation::{snapshot_export_capture, snapshot_export_clock, snapshot_export_count_valid, snapshot_export_agent_valid};
+
+mod home_volume;
+mod home_finality;
+mod home_snapshot;
+mod home_snapshot_job;
+mod home_snapshot_view;
+mod home_volume_router;
+pub use home_volume::{HomePreparation, HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeScope, HomeVolumeStore, NativeHomeFinality};
+pub use home_finality::{HomeCleanupScope, HomeDeleteReceipt, HomeFinalityReceipt, HomeProvisionReceipt};
+pub use home_snapshot::{HomeSnapshotInventoryEntry, HomeSnapshotObservation, HomeSnapshotReceipt, HomeSnapshotRequest, HomeSnapshotStore};
+pub use home_snapshot_job::{HomeSnapshotExportJobInventoryEntry, HomeSnapshotExportJobObservation, HomeSnapshotExportJobPhase, HomeSnapshotExportJobReceipt, HomeSnapshotExportJobRequest, HomeSnapshotExportJobStore};
+pub use home_snapshot_view::{HomeSnapshotViewInventoryEntry, HomeSnapshotViewObservation, HomeSnapshotViewReceipt, HomeSnapshotViewStore};
+pub use home_volume_router::RoutedHomeVolumes;
+pub use provider::PersistentHomeVolumes;
+
+// Bind one concrete Home port to the same native request identity used by the provider.
+mod native_home_types;
+use cma_runtime_wire::checkpoint::{CheckpointReceipt, WriterState};
+
+type NativePoolClaimRequest = pool_model_records::NativePoolClaimRequest<pool_model_records::NativePoolSpec, cma_runtime_wire::agent_sandbox::network_policy::NativeTemplateNetworkPolicy>;
+pub type HomeSnapshotExportRequest = cma_runtime_wire::home_snapshot_export::HomeSnapshotExportRequest<NativePoolClaimRequest>;
+pub use cma_runtime_wire::home_snapshot_export::{HomeSnapshotConversationIdentity, HomeSnapshotExportConversation, HomeSnapshotExportReceipt, MAX_SNAPSHOT_EXPORT_CONVERSATIONS};
+use cma_runtime_wire::{runtime::RuntimeImage, provider_finality::provider_request_digest};
+use cma_sandbox_contract::{error::{AdapterError, Result}, inventory_cursor::{self, InventoryCursor}};

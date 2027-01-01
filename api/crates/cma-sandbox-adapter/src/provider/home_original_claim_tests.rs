@@ -1,5 +1,5 @@
 use super::*;
-use crate::provider::home_volumes::tests::{claim, request, row, serve, status, template};
+use crate::provider::home_volumes_api::tests::{claim, request, row, serve, status, template};
 use serde_json::{json, Value};
 
 fn original(store: &PersistentHomeVolumes) -> HomeProvisionReceipt {

@@ -335,14 +335,14 @@ fn exporter_observation_preserves_structural_policy_and_original_request_spellin
 
     let mut reformatted = exact.clone();
     reformatted.metadata.annotations.as_mut().unwrap().insert(
-        cma_sandbox_adapter::home_snapshot_job_spec::REQUEST.into(),
+        crate::home_snapshot_job_spec::REQUEST.into(),
         serde_json::to_string_pretty(&expected).unwrap(),
     );
     assert!(accepted(&reformatted).is_ok());
     let mut changed_request = expected.clone();
     changed_request.export.observation.captured_at = Some("2026-09-10T00:00:00.000+00:00".into());
     reformatted.metadata.annotations.as_mut().unwrap().insert(
-        cma_sandbox_adapter::home_snapshot_job_spec::REQUEST.into(),
+        crate::home_snapshot_job_spec::REQUEST.into(),
         serde_json::to_string(&changed_request).unwrap(),
     );
     assert!(accepted(&reformatted).is_err());

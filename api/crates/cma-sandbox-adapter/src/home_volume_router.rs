@@ -92,7 +92,7 @@ impl RoutedHomeVolumes {
     /// An unscoped historical native home is valid only when both routes
     /// explicitly recognize the same original API/namespace authority.
     // formal: core — Pass the exact local scope to the configured native store before allowing legacy sharing. | Provider scope recognition | Preserve both configured routes and ask the native store about the retained local scope. | cma_sandbox_contract::home_routing::shared_legacy_home_scope
-    pub(crate) fn shares_legacy_authority(&self) -> bool {
+    pub fn shares_legacy_authority(&self) -> bool {
         shared_legacy_home_scope(
             self.local.as_ref().map(|local| &local.scope),
             self.native.as_ref(),

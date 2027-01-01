@@ -1,4 +1,4 @@
-use cma_sandbox_adapter::{
+use crate::{
     home_creation_policy::home_recovered_claim_allowed,
     home_export_job_shape::export_shapes_match,
     home_inventory::{HomeInventory, HomeInventoryError},
@@ -17,25 +17,25 @@ use crate::{
     HomeVolumeScope, HomeVolumeStore, Result,
 };
 
-#[path = "home_volume_identity_caller.rs"]
+#[path = "home_volume_identity_api.rs"]
 mod identity;
 
-#[path = "home_original_claim_caller.rs"]
+#[path = "home_original_claim_api.rs"]
 mod original_claim;
 
-#[path = "home_finality_caller.rs"]
+#[path = "home_finality_api.rs"]
 mod finality_receipts;
 
-#[path = "home_snapshots_caller.rs"]
+#[path = "home_snapshots_api.rs"]
 mod snapshots;
 
 #[path = "home_snapshot_job_authority_fields.rs"]
 mod export_authority_fields;
 use export_authority_fields::{home_attachment_fields, home_receipt_fields};
-#[path = "home_snapshot_views_caller.rs"]
+#[path = "home_snapshot_views_api.rs"]
 mod snapshot_views;
 
-#[path = "home_snapshot_jobs_caller.rs"]
+#[path = "home_snapshot_jobs_api.rs"]
 mod snapshot_jobs;
 
 /// Namespaced disk allocation and cleanup beneath recorded Sandbox home authority.
@@ -46,13 +46,13 @@ pub struct PersistentHomeVolumes {
 
 impl PersistentHomeVolumes {
     // formal: blocked — Validate the typed request, then translate the provider inventory result. | Kubernetes inventory and typed Home validation | The Adapter recovery uses native_home_recovery_page on the original cursor and checks every observed claim with the supplied validator. | agent_sandbox::pool::recovery_tests::lost_attachment_recovers_original_disk_after_claim_and_seed_disappear
-    pub(crate) async fn recover_native_claim(
+    pub async fn recover_native_claim(
         claims: &Api<PersistentVolumeClaim>,
         namespace: &str,
         controller: &str,
         request: &HomeVolumeRequest,
     ) -> Result<Option<PersistentVolumeClaim>> {
-        use cma_sandbox_adapter::home_native_recovery::{
+        use crate::home_native_recovery::{
             recover_native_claim, NativeHomeRecoveryError,
         };
 
@@ -71,7 +71,7 @@ impl PersistentHomeVolumes {
         })
     }
 
-    // formal: blocked — Route the actual Home mode and authority. | Runtime Wire validation and Sandbox Adapter home_scope_decision | Refuse native modes before checking recorded scope, preserving historic local scope. | provider::home_volumes::tests::foreign_allocation_scope_is_rejected_before_any_kubernetes_request
+    // formal: blocked — Route the actual Home mode and authority. | Runtime Wire validation and Sandbox Adapter home_scope_decision | Refuse native modes before checking recorded scope, preserving historic local scope. | provider::home_volumes_api::tests::foreign_allocation_scope_is_rejected_before_any_kubernetes_request
     fn validate_request_scope(&self, request: &HomeVolumeRequest) -> Result<()> {
         request.validate()?;
         match home_scope_decision(
@@ -88,7 +88,7 @@ impl PersistentHomeVolumes {
             )),
         }
     }
-    pub(crate) fn validate_pool_storage(
+    pub fn validate_pool_storage(
         namespace: &str,
         controller: &str,
         request: &HomeVolumeRequest,
@@ -97,7 +97,7 @@ impl PersistentHomeVolumes {
         identity::validate_storage(namespace, controller, request, claim)
     }
 
-    pub(crate) fn native_home_receipt(
+    pub fn native_home_receipt(
         namespace: &str,
         controller: &str,
         request: &HomeVolumeRequest,
@@ -113,7 +113,7 @@ impl PersistentHomeVolumes {
             AdapterError::Unavailable("durable home Kubernetes authority is unavailable".into())
         })?;
         let authority = config.cluster_url.to_string();
-        let client = crate::kube_requests::client(config).map_err(|_| {
+        let client = crate::connection::standard_client(config).map_err(|_| {
             AdapterError::Unavailable("durable home Kubernetes authority is unavailable".into())
         })?;
         Self::namespaced(client, namespace, controller, &authority)
@@ -147,7 +147,7 @@ impl PersistentHomeVolumes {
         Ok(())
     }
 
-    // formal: blocked — Read the exact initialized Home template. | Kubernetes and Sandbox Adapter verify_template | Validate the policy before reading, then preserve provider and qualification errors. | provider::home_volumes::tests::changed_or_unready_template_never_allocates_a_volume
+    // formal: blocked — Read the exact initialized Home template. | Kubernetes and Sandbox Adapter verify_template | Validate the policy before reading, then preserve provider and qualification errors. | provider::home_volumes_api::tests::changed_or_unready_template_never_allocates_a_volume
     async fn verify_template(&self, policy: &HomeVolumePolicy) -> Result<()> {
         policy.validate()?;
         identity::validate_policy(policy)?;
@@ -172,7 +172,7 @@ impl PersistentHomeVolumes {
             .map_err(|error| failure("read durable home", error))
     }
 
-    // formal: blocked — Recover the recorded claim or select between the two live routes. | Kubernetes and Sandbox Adapter home_allocation_observation | Read the exact retained receipt or observe ordinary and native in order, refusing double presence. | provider::home_volumes::tests::verify_never_recreates_a_missing_or_replaced_recorded_home
+    // formal: blocked — Recover the recorded claim or select between the two live routes. | Kubernetes and Sandbox Adapter home_allocation_observation | Read the exact retained receipt or observe ordinary and native in order, refusing double presence. | provider::home_volumes_api::tests::verify_never_recreates_a_missing_or_replaced_recorded_home
     async fn read_receipt(
         &self,
         request: &HomeVolumeRequest,
@@ -254,7 +254,7 @@ impl HomeVolumeStore for PersistentHomeVolumes {
     fn allocation_scope(&self) -> Option<HomeVolumeScope> {
         Some(self.provider.scope().clone())
     }
-    // formal: blocked — Retire only captures of the exact original disk. | Kubernetes and Sandbox Adapter export_shapes_match | Preserve exporter, view and source order and the complete attachment comparison. | provider::home_volumes::snapshots::tests::home_retirement_removes_only_captures_of_the_exact_original_disk
+    // formal: blocked — Retire only captures of the exact original disk. | Kubernetes and Sandbox Adapter export_shapes_match | Preserve exporter, view and source order and the complete attachment comparison. | provider::home_volumes_api::snapshots::tests::home_retirement_removes_only_captures_of_the_exact_original_disk
     async fn remove_captures(&self, attachment: &HomeVolumeAttachment) -> Result<()> {
         use crate::{HomeSnapshotExportJobStore, HomeSnapshotStore, HomeSnapshotViewStore};
         attachment.receipt.validate_for(&attachment.request)?;
@@ -317,7 +317,7 @@ impl HomeVolumeStore for PersistentHomeVolumes {
         self.plan_claim(request, Some(operation), false).await
     }
 
-    // formal: blocked — Check the live claim without recreating missing or replaced storage. | Kubernetes and Sandbox Adapter export_shapes_match | Require the original scope, initialized template, active claim and exact receipt before success. | provider::home_volumes::tests::verify_never_recreates_a_missing_or_replaced_recorded_home
+    // formal: blocked — Check the live claim without recreating missing or replaced storage. | Kubernetes and Sandbox Adapter export_shapes_match | Require the original scope, initialized template, active claim and exact receipt before success. | provider::home_volumes_api::tests::verify_never_recreates_a_missing_or_replaced_recorded_home
     async fn verify(&self, attachment: &HomeVolumeAttachment) -> Result<()> {
         attachment.receipt.validate_for(&attachment.request)?;
         self.validate_request_scope(&attachment.request)?;
@@ -343,7 +343,7 @@ impl HomeVolumeStore for PersistentHomeVolumes {
         Ok(())
     }
 
-    // formal: blocked — Release the exact captured claim and check the actual reread. | Kubernetes and Sandbox Adapter export_release_complete | Require the original UID and version, preserve provider errors, and require exact finality. | provider::home_volumes::tests::removal_uses_both_preconditions_and_preserves_a_replacement
+    // formal: blocked — Release the exact captured claim and check the actual reread. | Kubernetes and Sandbox Adapter export_release_complete | Require the original UID and version, preserve provider errors, and require exact finality. | provider::home_volumes_api::tests::removal_uses_both_preconditions_and_preserves_a_replacement
     async fn remove(
         &self,
         request: &HomeVolumeRequest,
@@ -387,7 +387,7 @@ impl HomeVolumeStore for PersistentHomeVolumes {
             return Ok(());
         }
         let observed = self.read_receipt(request, Some(&captured)).await?;
-        if cma_sandbox_adapter::home_export_job_release_policy::export_release_complete(
+        if crate::home_export_job_release_policy::export_release_complete(
             &captured.storage_generation,
             observed.as_ref().map(|claim| claim.metadata.uid.as_deref()),
         ) {
@@ -400,7 +400,7 @@ impl HomeVolumeStore for PersistentHomeVolumes {
     }
 }
 
-// formal: blocked — Classify the original Kubernetes failure. | kube::Error and Sandbox Adapter home_provider_rejection_status | Use the actual API status and retain the original error variants and messages. | provider::home_volumes::tests::home_provider_failure_preserves_exact_status_and_message
+// formal: blocked — Classify the original Kubernetes failure. | kube::Error and Sandbox Adapter home_provider_rejection_status | Use the actual API status and retain the original error variants and messages. | provider::home_volumes_api::tests::home_provider_failure_preserves_exact_status_and_message
 fn failure(operation: &str, error: kube::Error) -> AdapterError {
     let status = match error {
         kube::Error::Api(response) => Some(response.code),
@@ -433,7 +433,7 @@ impl HomeVolumeInventoryCursor {
 
 #[async_trait::async_trait]
 impl crate::InventoryCursor<HomeVolumeAttachment> for HomeVolumeInventoryCursor {
-    // formal: blocked — Read and accept the next scoped Home inventory page. | Kubernetes list and Sandbox Adapter HomeInventory::accept_page | Keep the actual cursor unchanged on a partial or invalid page. | provider::home_volumes::tests::durable_home_cursor_retries_the_same_page_after_partial_validation
+    // formal: blocked — Read and accept the next scoped Home inventory page. | Kubernetes list and Sandbox Adapter HomeInventory::accept_page | Keep the actual cursor unchanged on a partial or invalid page. | provider::home_volumes_api::tests::durable_home_cursor_retries_the_same_page_after_partial_validation
     async fn advance(&mut self) -> Result<Option<Vec<HomeVolumeAttachment>>> {
         use crate::inventory_cursor::{request, Child};
 

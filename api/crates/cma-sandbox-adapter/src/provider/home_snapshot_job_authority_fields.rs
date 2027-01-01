@@ -1,10 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    agent_sandbox::{
-        NativeFsGroupChangePolicy, NativePoolBinding, NativePoolClaim, NativePoolClaimRequest,
-        NativePoolHomeOrigin, NativePoolPodPolicy, NativePoolSpec, NativeTemplateNetworkPolicy,
-    },
+    native_home_types::{NativeFsGroupChangePolicy, NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolHomeOrigin, NativePoolPodPolicy, NativePoolSpec, NativeTemplateNetworkPolicy},
     HomeSnapshotConversationIdentity, HomeSnapshotExportJobRequest, HomeSnapshotExportRequest,
     HomeSnapshotObservation, HomeSnapshotReceipt, HomeSnapshotRequest, HomeSnapshotViewReceipt,
     HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest,
@@ -12,7 +9,7 @@ use crate::{
 };
 #[cfg(test)]
 use crate::HomeVolumeMode;
-use cma_sandbox_adapter::{
+use crate::{
     home_export_job_shape::ExportShapeField::{self, Count, Flag, Number, Presence, Text, Unsigned},
     home_volume_identity::home_policy_fields,
 };

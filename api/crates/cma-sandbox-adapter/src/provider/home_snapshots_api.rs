@@ -1,4 +1,4 @@
-use cma_sandbox_adapter::{
+use crate::{
     home_export_job_release_policy::ExportPodFields,
     home_export_job_shape::{export_shapes_match, ExportShapeField},
     home_snapshot_capture_progress::{snapshot_capture_progress, CaptureProgress},
@@ -16,11 +16,11 @@ use crate::{
 
 use super::{failure, PersistentHomeVolumes};
 
-#[path = "home_snapshot_identity_caller.rs"]
+#[path = "home_snapshot_identity_api.rs"]
 mod identity;
 
 impl PersistentHomeVolumes {
-    // formal: blocked — Pass the deterministic checked name to the namespaced read. | Kubernetes GET and Sandbox Adapter home_snapshot_name | Read the original checked name in the original namespace. | provider::home_volumes::snapshots::tests::allocation_returns_pending_and_retries_without_recapturing
+    // formal: blocked — Pass the deterministic checked name to the namespaced read. | Kubernetes GET and Sandbox Adapter home_snapshot_name | Read the original checked name in the original namespace. | provider::home_volumes_api::snapshots::tests::allocation_returns_pending_and_retries_without_recapturing
     async fn read_snapshot(&self, request: &HomeSnapshotRequest) -> Result<Option<DynamicObject>> {
         self.provider.templates()
             .get_opt(&identity::name(request))
@@ -28,7 +28,7 @@ impl PersistentHomeVolumes {
             .map_err(|error| failure("read home snapshot", error))
     }
 
-    // formal: blocked — Qualify the actual Snapshot with the original typed source. | Kubernetes DynamicObject and Sandbox Adapter validate_home_snapshot | Return the actual identity only after checking canonical source fields. | provider::home_volumes::snapshots::tests::snapshot_keeps_original_timestamp_spelling_and_refuses_extra_source_fields
+    // formal: blocked — Qualify the actual Snapshot with the original typed source. | Kubernetes DynamicObject and Sandbox Adapter validate_home_snapshot | Return the actual identity only after checking canonical source fields. | provider::home_volumes_api::snapshots::tests::snapshot_keeps_original_timestamp_spelling_and_refuses_extra_source_fields
     fn snapshot_receipt(
         &self,
         request: &HomeSnapshotRequest,
@@ -40,7 +40,7 @@ impl PersistentHomeVolumes {
 
 #[async_trait::async_trait]
 impl HomeSnapshotStore for PersistentHomeVolumes {
-    // formal: blocked — Return the complete unique inventory and original error messages. | Kubernetes list and Sandbox Adapter inventory_home_snapshots | Return the complete checked set and original inventory errors. | provider::home_volumes::snapshots::tests::inventory_includes_pending_and_failed_captures_for_durable_cleanup
+    // formal: blocked — Return the complete unique inventory and original error messages. | Kubernetes list and Sandbox Adapter inventory_home_snapshots | Return the complete checked set and original inventory errors. | provider::home_volumes_api::snapshots::tests::inventory_includes_pending_and_failed_captures_for_durable_cleanup
     async fn snapshot_inventory(&self) -> Result<Vec<HomeSnapshotInventoryEntry>> {
         inventory_home_snapshots(self.provider.templates(), self.provider.controller(), |snapshot| {
             let request = identity::recorded_request(snapshot)?;
@@ -63,7 +63,7 @@ impl HomeSnapshotStore for PersistentHomeVolumes {
         })
     }
 
-    // formal: blocked — Verify the original source around a single authorized provider creation. | Kubernetes create and Sandbox Adapter create_home_snapshot | Keep original source checks around a single authorized provider creation. | provider::home_volumes::snapshots::tests::source_replacement_during_allocation_cannot_be_accepted
+    // formal: blocked — Verify the original source around a single authorized provider creation. | Kubernetes create and Sandbox Adapter create_home_snapshot | Keep original source checks around a single authorized provider creation. | provider::home_volumes_api::snapshots::tests::source_replacement_during_allocation_cannot_be_accepted
     async fn prepare_snapshot(
         &self,
         request: &HomeSnapshotRequest,
@@ -85,7 +85,7 @@ impl HomeSnapshotStore for PersistentHomeVolumes {
         identity::observe(receipt, &snapshot)
     }
 
-    // formal: blocked — Confirm the original capture boundary, source and progress in their existing order. | Kubernetes read and Sandbox Adapter snapshot_capture_progress | Preserve the original capture and readiness order. | provider::home_volumes::snapshots::tests::snapshot_observation_preserves_capture_boundary_refusal_ahead_of_ready_loss
+    // formal: blocked — Confirm the original capture boundary, source and progress in their existing order. | Kubernetes read and Sandbox Adapter snapshot_capture_progress | Preserve the original capture and readiness order. | provider::home_volumes_api::snapshots::tests::snapshot_observation_preserves_capture_boundary_refusal_ahead_of_ready_loss
     async fn observe_snapshot(
         &self,
         request: &HomeSnapshotRequest,
@@ -128,7 +128,7 @@ impl HomeSnapshotStore for PersistentHomeVolumes {
         Ok(observed)
     }
 
-    // formal: blocked — Require the same original Snapshot and checked version before exact deletion. | Kubernetes DELETE and Sandbox Adapter export_release_action | Use the exact original Snapshot and resource version before deletion. | provider::home_volumes::snapshots::tests::snapshot_release_reports_missing_version_before_any_delete
+    // formal: blocked — Require the same original Snapshot and checked version before exact deletion. | Kubernetes DELETE and Sandbox Adapter export_release_action | Use the exact original Snapshot and resource version before deletion. | provider::home_volumes_api::snapshots::tests::snapshot_release_reports_missing_version_before_any_delete
     async fn remove_snapshot(
         &self,
         request: &HomeSnapshotRequest,

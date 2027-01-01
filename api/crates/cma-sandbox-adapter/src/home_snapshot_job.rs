@@ -29,7 +29,7 @@ pub trait HomeSnapshotExportJobStore: Send + Sync {
         &self,
         request: &HomeSnapshotExportJobRequest,
         ready: &HomeSnapshotExportJobObservation,
-        store: &dyn crate::hosted::CheckpointArchiveStore,
+        store: &dyn cma_sandbox_contract::hosted::checkpoint_store::CheckpointArchiveStore,
     ) -> Result<HomeSnapshotExportReceipt>;
     async fn remove_export_job(
         &self,

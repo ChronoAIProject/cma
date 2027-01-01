@@ -2,7 +2,7 @@
 
 use cma_sandbox_contract::home_snapshot as contract;
 
-use crate::{agent_sandbox::NativePoolClaimRequest, Result};
+use crate::{NativePoolClaimRequest, Result};
 
 pub use contract::{HomeSnapshotObservation, HomeSnapshotReceipt};
 pub type HomeSnapshotRequest = contract::HomeSnapshotRequest<NativePoolClaimRequest>;

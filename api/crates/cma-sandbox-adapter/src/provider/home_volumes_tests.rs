@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
 
 use super::*;
-use cma_sandbox_adapter::provider_test_support::read_request;
+use crate::provider_test_support::read_request;
 
 #[tokio::test]
 async fn home_allocation_scope_tracks_configured_authority_namespace_and_controller() {
@@ -197,7 +197,7 @@ pub(super) async fn serve(replies: Vec<(u16, Value)>) -> Fixture {
         }
     });
     let config = kube::Config::new(format!("http://{address}").parse().unwrap());
-    let client = crate::kube_requests::client(config).unwrap();
+    let client = crate::connection::standard_client(config).unwrap();
     Fixture {
         store: PersistentHomeVolumes::namespaced(
             client,

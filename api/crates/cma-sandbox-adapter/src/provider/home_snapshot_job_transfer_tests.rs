@@ -18,7 +18,7 @@ use super::super::super::snapshot_views::tests::claim as view_claim;
 use super::super::super::tests::row;
 use super::super::tests::{pod, pod_row, ready, request};
 use super::*;
-use crate::hosted::{CheckpointArchiveDownload, CheckpointArchiveReceipt};
+use cma_sandbox_contract::hosted::checkpoint_store::{CheckpointArchiveDownload, CheckpointArchiveReceipt};
 use crate::{CheckpointReceipt, HomeSnapshotExportJobPhase as Phase, WriterState};
 
 const MAX_RECEIPT_BYTES: u64 = 256 * 1024;
@@ -79,7 +79,7 @@ async fn serve(replies: Vec<Reply>) -> Fixture {
             let (mut stream, _) = listener.accept().await.unwrap();
             match reply {
                 Reply::Http((code, value)) => {
-                    let request = cma_sandbox_adapter::provider_test_support::read_request(&mut stream).await;
+                    let request = crate::provider_test_support::read_request(&mut stream).await;
                     recorded.lock().unwrap().push(request);
                     let body = value.to_string();
                     let response = format!("HTTP/1.1 {code} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());

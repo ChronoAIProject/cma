@@ -1,4 +1,4 @@
-use cma_sandbox_adapter::{
+use crate::{
     home_export_job_release_policy::ExportPodFields,
     home_snapshot_job_cleanup::{
         export_job_inventory, release_export_job, ExportInventoryError, ExportReleaseError,
@@ -12,7 +12,7 @@ use crate::{
 
 use super::{failure, identity, invalid, PersistentHomeVolumes};
 
-// formal: core — Validate the original recorded request and exact receipt before accepting an inventory row. | cma_sandbox_adapter::home_inventory_policy::durable_home_cursor
+// formal: core — Validate the original recorded request and exact receipt before accepting an inventory row. | crate::home_inventory_policy::durable_home_cursor
 pub(super) async fn inventory(
     store: &PersistentHomeVolumes,
 ) -> Result<Vec<HomeSnapshotExportJobInventoryEntry>> {
@@ -32,7 +32,7 @@ pub(super) async fn inventory(
     })
 }
 
-// formal: core — Validate the original request and observed receipt, then use the exact provider fence. | cma_sandbox_adapter::home_export_job_release_policy::export_release_action
+// formal: core — Validate the original request and observed receipt, then use the exact provider fence. | crate::home_export_job_release_policy::export_release_action
 pub(super) async fn remove(
     store: &PersistentHomeVolumes,
     request: &HomeSnapshotExportJobRequest,

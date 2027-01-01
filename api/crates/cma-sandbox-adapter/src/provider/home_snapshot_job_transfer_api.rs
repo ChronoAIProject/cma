@@ -1,4 +1,4 @@
-use cma_sandbox_adapter::{
+use crate::{
     home_export_job_shape::{export_shapes_match, ExportShapeField},
     home_export_transfer_policy::{
         export_archive_source_ready, export_lifecycle_tag, ExportArchiveIdentity, ExportLifecycle,
@@ -9,7 +9,7 @@ use cma_sandbox_adapter::{
     },
 };
 
-use crate::hosted::{CheckpointArchiveStore, CheckpointArchiveUpload};
+use cma_sandbox_contract::hosted::checkpoint_store::{CheckpointArchiveStore, CheckpointArchiveUpload};
 use crate::{
     AdapterError, HomeSnapshotExportJobObservation, HomeSnapshotExportJobRequest,
     HomeSnapshotExportJobStore, HomeSnapshotExportReceipt, Result,
@@ -17,7 +17,7 @@ use crate::{
 
 use super::{invalid, PersistentHomeVolumes, Phase};
 
-// formal: blocked — Supply the exact retained Pod name and UID and the existing transfer operations. | Sandbox Adapter upload_snapshot_archive and CheckpointArchiveStore | Keep the original typed request and storage port throughout the attempt. | provider::home_volumes::snapshot_jobs::transfer::tests::full_upload_checks_receipt_stream_remote_success_and_original_pod
+// formal: blocked — Supply the exact retained Pod name and UID and the existing transfer operations. | Sandbox Adapter upload_snapshot_archive and CheckpointArchiveStore | Keep the original typed request and storage port throughout the attempt. | provider::home_volumes_api::snapshot_jobs::transfer::tests::full_upload_checks_receipt_stream_remote_success_and_original_pod
 pub(super) async fn upload(
     store: &PersistentHomeVolumes,
     request: &HomeSnapshotExportJobRequest,
@@ -42,7 +42,7 @@ pub(super) async fn upload(
     .await
 }
 
-// formal: blocked — Re-observe a ready bound source and compare the original observations. | Sandbox Adapter export_archive_source_ready and Kubernetes exporter observation | Keep readiness and bound-volume refusal ahead of provider reads. | provider::home_volumes::snapshot_jobs::transfer::tests::unready_or_unbound_export_refuses_before_reading_provider
+// formal: blocked — Re-observe a ready bound source and compare the original observations. | Sandbox Adapter export_archive_source_ready and Kubernetes exporter observation | Keep readiness and bound-volume refusal ahead of provider reads. | provider::home_volumes_api::snapshot_jobs::transfer::tests::unready_or_unbound_export_refuses_before_reading_provider
 async fn verify_ready(
     store: &PersistentHomeVolumes,
     request: &HomeSnapshotExportJobRequest,
@@ -58,7 +58,7 @@ async fn verify_ready(
     Ok(())
 }
 
-// formal: blocked — Decode the original receipt and pass it to the typed request validator. | Serde and HomeSnapshotExportReceipt::validate_for | Preserve the original refusal before archive upload. | provider::home_volumes::snapshot_jobs::transfer::tests::mismatched_or_oversized_receipt_cannot_start_an_archive_upload
+// formal: blocked — Decode the original receipt and pass it to the typed request validator. | Serde and HomeSnapshotExportReceipt::validate_for | Preserve the original refusal before archive upload. | provider::home_volumes_api::snapshot_jobs::transfer::tests::mismatched_or_oversized_receipt_cannot_start_an_archive_upload
 fn decode_receipt(
     request: &HomeSnapshotExportJobRequest,
     bytes: &[u8],
@@ -142,7 +142,7 @@ fn observation_fields(observation: &HomeSnapshotExportJobObservation) -> [Export
     ]
 }
 
-// formal: blocked — Keep every observed Contract phase. | Sandbox Contract HomeSnapshotExportJobPhase | Carry each foreign phase to the corresponding Adapter lifecycle variant. | provider::home_volumes::snapshot_jobs::transfer::raw_contract_export_phases_keep_lifecycle_and_tag
+// formal: blocked — Keep every observed Contract phase. | Sandbox Contract HomeSnapshotExportJobPhase | Carry each foreign phase to the corresponding Adapter lifecycle variant. | provider::home_volumes_api::snapshot_jobs::transfer::raw_contract_export_phases_keep_lifecycle_and_tag
 pub(super) fn export_phase(phase: Phase) -> ExportLifecycle {
     match phase {
         Phase::Pending => ExportLifecycle::Pending,
