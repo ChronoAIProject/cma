@@ -105,7 +105,7 @@ fn check_attempt_number(retries: u32) {
     let zero = rules::attempt_number(0);
     let fifth = rules::attempt_number(4);
     let max = rules::attempt_number(u32::MAX);
-    assert(((attempt > retries || attempt == u32::MAX) && (zero == 1)) && (fifth == 5) && (max == u32::MAX)); // checks attempt_number_rule with check_attempt_number in emits_on_fifth_attempt_and_strictly_after_fifteen_minutes
+    assert((attempt as int == (if retries == u32::MAX { retries as int } else { retries as int + 1 }) && zero == 1) && (fifth == 5) && (max == u32::MAX)); // checks attempt_number_rule with check_attempt_number in emits_on_fifth_attempt_and_strictly_after_fifteen_minutes
 }
 
 fn check_dispatch_end() {

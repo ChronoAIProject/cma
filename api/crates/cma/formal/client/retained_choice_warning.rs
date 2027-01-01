@@ -31,17 +31,26 @@ fn attempt_revision_edges() {
 fn acknowledged_outcome() {
     let applied = receipt_tag(ObservationOutcome::Applied, true);
     let fallback = receipt_tag(ObservationOutcome::ModelAndEffortRefused, true);
+    let effort = receipt_tag(ObservationOutcome::EffortRefused, true);
     let legacy = receipt_tag(ObservationOutcome::Applied, false);
     let none = receipt_tag(ObservationOutcome::NotAttempted, true);
-    assert(applied is Some && applied->Some_0@ == "applied"@ && fallback is Some && fallback->Some_0@ == "model_and_effort"@ && legacy is None && none is None); // checks observation_tag with acknowledged_outcome in retained_choice_warning_is_current_only_for_the_recorded_model_and_attachment
+    assert(applied is Some && applied->Some_0@ == "applied"@ && fallback is Some && fallback->Some_0@ == "model_and_effort"@ && effort is Some && effort->Some_0@ == "effort"@ && legacy is None && none is None); // checks observation_tag with acknowledged_outcome in retained_choice_warning_is_current_only_for_the_recorded_model_and_attachment
 }
-fn ownership_and_choices() {
-    let saved = ChoiceIdentity { runtime: "r", provision_generation: 3, conversation: "c", boot: "b", operation: "a", fence: 2, generation: 4 };
-    let live = ChoiceIdentity { runtime: "r", provision_generation: 3, conversation: "c", boot: "b", operation: "z", fence: 2, generation: 4 };
-    let matching = matches_observation(saved, saved, ("saved", "high"), ("saved", "high"), 4);
-    let replaced = matches_observation(saved, live, ("saved", "high"), ("saved", "high"), 4);
-    let edited = matches_observation(saved, saved, ("saved", "high"), ("saved", "low"), 4);
-    assert(matching && !replaced && !edited); // checks observation_identity with ownership_and_choices in retained_choice_warning_is_current_only_for_the_recorded_model_and_attachment
+fn ownership_and_choices(
+    saved: ChoiceIdentity, live: ChoiceIdentity, stored: (&str, &str), current: (&str, &str),
+    agent_generation: u64,
+) {
+    let permitted = matches_observation(saved, live, stored, current, agent_generation);
+    let ghost same_attachment = saved.runtime@ == live.runtime@
+        && saved.provision_generation == live.provision_generation
+        && saved.conversation@ == live.conversation@
+        && saved.boot@ == live.boot@
+        && saved.operation@ == live.operation@
+        && saved.fence == live.fence
+        && saved.generation == live.generation;
+    let ghost current_agent = saved.generation >= 0 && saved.generation as int == agent_generation as int;
+    let ghost unchanged = stored.0@ == current.0@ && stored.1@ == current.1@;
+    assert(permitted == (same_attachment && current_agent && unchanged)); // checks observation_identity with ownership_and_choices in retained_choice_warning_is_current_only_for_the_recorded_model_and_attachment
 }
 fn confirmation_is_execution() {
     let did_configure = confirms_choices(ChoiceConfirmation::Settings, true);
