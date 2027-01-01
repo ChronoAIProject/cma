@@ -17,11 +17,24 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     receiver_authority_live, receiver_authority_window, ReceiverAuthorityObservation, receiver_window_evidence,
     confirmed_receiver_target, receiver_renewed_window, receiver_renewed_deadline,
     pinned_provider_placement, PinnedProviderPlacement, confirmed_receiver_send,
-    cached_receiver_slot, cached_receiver_return,
+    cached_receiver_slot, cached_receiver_return, receiver_binding_action,
 };
 use vstd::prelude::*;
 
 verus! {
+pub fn check_receiver_binding_action_rule(pinned: u64, committed: u64, binding: Option<bool>) {
+    let unchanged = receiver_binding_action(7, 7, None);
+    let older = receiver_binding_action(7, 6, None);
+    let newer = receiver_binding_action(7, 8, None);
+    let matched = receiver_binding_action(7, 8, Some(true));
+    let missing = receiver_binding_action(7, 8, Some(false));
+    assert(unchanged is Proceed && older is ReadBinding && newer is ReadBinding && matched is Proceed && missing is Refuse); // checks receiver_binding_action_rule with receiver_acquisition::check_receiver_binding_action_rule in receiver_incarnation::receiver_confirmation_reads_binding_only_after_an_epoch_change
+    let action = receiver_binding_action(pinned, committed, binding);
+    assert(action is Proceed <==> pinned == committed || binding == Some(true));
+    assert(action is ReadBinding <==> pinned != committed && binding is None);
+    assert(action is Refuse <==> pinned != committed && binding == Some(false));
+}
+
 pub fn check_cached_receiver_slot_rule(
     scope_epoch: u64, parent: &str, candidate: &str, requested: CachedReceiver<'_>,
     cached: CachedReceiver<'_>, remaining: Option<u128>,

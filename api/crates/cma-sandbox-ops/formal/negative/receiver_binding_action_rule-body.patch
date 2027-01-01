@@ -1,0 +1,9 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -43,5 +43,5 @@
+     binding: Option<bool>,
+ ) -> ReceiverBindingAction {
+-    if !receiver_epoch_requires_binding(pinned, committed) {
++    if pinned >= committed {
+         return ReceiverBindingAction::Proceed;
+     }

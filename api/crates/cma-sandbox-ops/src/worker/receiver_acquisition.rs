@@ -31,15 +31,15 @@ use super::receiver_placement::RENEWAL_GRANT_MIN_REMAINING;
 use super::receiver_acquisition_rules::{
     confirmed_receiver_send, confirmed_receiver_target, operation_grant_readback,
     pinned_provider_placement, provider_entry_outcome, provider_preparation,
-    receiver_authority_live, receiver_authority_window, receiver_claim_gate,
-    receiver_grant_clock_window, receiver_initial_renewal, receiver_operation_support,
-    receiver_provider_window, receiver_refresh_progress, receiver_renewed_window,
-    receiver_rollback_entry, reclaimed_receiver, refreshed_grant_readback, scoped_receiver_read,
-    scoped_receiver_readback, stopped_provider_observation, stopped_provider_window,
-    ConfirmedReceiverTarget, ObservedProviderEntry, OperationGrantRenewal, PinnedProviderPlacement,
-    ProviderPreparation, ReceiverAuthorityObservation, ReceiverClaimGate,
-    ReceiverOperationAdmission, ReceiverRefreshProgress, ReceiverRollbackEntry,
-    RefreshedGrantReadback, ScopedReceiverReadback,
+    receiver_authority_live, receiver_authority_window, receiver_binding_action,
+    receiver_claim_gate, receiver_grant_clock_window, receiver_initial_renewal,
+    receiver_operation_support, receiver_provider_window, receiver_refresh_progress,
+    receiver_renewed_window, receiver_rollback_entry, reclaimed_receiver, refreshed_grant_readback,
+    scoped_receiver_read, scoped_receiver_readback, stopped_provider_observation,
+    stopped_provider_window, ConfirmedReceiverTarget, ObservedProviderEntry, OperationGrantRenewal,
+    PinnedProviderPlacement, ProviderPreparation, ReceiverAuthorityObservation,
+    ReceiverBindingAction, ReceiverClaimGate, ReceiverOperationAdmission, ReceiverRefreshProgress,
+    ReceiverRollbackEntry, RefreshedGrantReadback, ScopedReceiverReadback,
 };
 
 // formal: blocked — Wake immediately for retained placement or after the selected release finishes. | Store release future and discovery notification | displaced_claim_action | receiver_placement::displacement_finishes_release_before_waking_discovery
@@ -518,6 +518,22 @@ pub fn observe_confirmed_receiver_send(
         confirmed_receiver_send(pinned, requested, placed, Some(remaining())),
         ReceiverSendAction::Dispatch
     )
+}
+
+// formal: blocked — Read the original receiver binding only for a changed owner epoch. | Store binding future | receiver_binding_action | receiver_incarnation::receiver_confirmation_reads_binding_only_after_an_epoch_change
+pub async fn observe_receiver_binding<Error>(
+    pinned: u64,
+    committed: u64,
+    read: impl Future<Output = Result<bool, Error>>,
+) -> Result<bool, Error> {
+    Ok(match receiver_binding_action(pinned, committed, None) {
+        ReceiverBindingAction::Proceed => true,
+        ReceiverBindingAction::ReadBinding => matches!(
+            receiver_binding_action(pinned, committed, Some(read.await?)),
+            ReceiverBindingAction::Proceed
+        ),
+        ReceiverBindingAction::Refuse => false,
+    })
 }
 
 // formal: blocked — Recheck placement only for the original runtime and handle. | live routing observation | confirmed_receiver_target | receiver_incarnation::confirmed_receiver_requires_the_exact_target_before_placement

@@ -3,16 +3,16 @@ use std::sync::Arc;
 
 use cma_operation_runner::receiver::CachedReceiver;
 use cma_operation_runner::receiver::{
-    receiver_epoch_requires_binding, receiver_renewal_plan, receiver_scope_identity_matches,
-    worker_claim_matches, ReceiverAcknowledgement, ReceiverClaimPurpose, ReceiverIdentity,
-    ReceiverRenewal, RetainedReceiver, WorkerReceiverAuthority,
+    receiver_renewal_plan, receiver_scope_identity_matches, worker_claim_matches,
+    ReceiverAcknowledgement, ReceiverClaimPurpose, ReceiverIdentity, ReceiverRenewal,
+    RetainedReceiver, WorkerReceiverAuthority,
 };
 #[cfg(test)]
 use cma_sandbox_ops::worker::receiver_placement::while_placed;
 use cma_sandbox_ops::worker::{
     receiver_acquisition::{
         authorize_receiver, confirm_receiver_target, observe_confirmed_receiver_send,
-        observe_pinned_provider_placement, observe_renewed_receiver,
+        observe_pinned_provider_placement, observe_receiver_binding, observe_renewed_receiver,
         observed_receiver_renewal_progress, read_scoped_receiver,
     },
     receiver_acquisition_rules::ReceiverAuthorityObservation,
@@ -220,18 +220,20 @@ impl ReceiverScope {
         .await
     }
 
-    // formal: blocked — Read the changed owner binding before confirming exact receiver custody. | MongoSandboxStore, DispatchRouting and receiver service | receiver_epoch_requires_binding, authorize_receiver, confirm_receiver_target | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
+    // formal: blocked — Read the changed owner binding before confirming exact receiver custody. | MongoSandboxStore, DispatchRouting and receiver service | observe_receiver_binding, authorize_receiver, confirm_receiver_target | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
     async fn confirm_committed_receiver(
         &self,
         committed: &OperationContext,
         handle: &RuntimeHandle,
         identity: &RuntimeIdentity,
     ) -> Result<Option<ConfirmedSandboxReceiver>, SandboxStoreError> {
-        if receiver_epoch_requires_binding(self.claim.owner_epoch, committed.owner_epoch)
-            && !self
-                .store
-                .bound_receiver_matches(committed, handle, identity)
-                .await?
+        if !observe_receiver_binding(
+            self.claim.owner_epoch,
+            committed.owner_epoch,
+            self.store
+                .bound_receiver_matches(committed, handle, identity),
+        )
+        .await?
         {
             return Ok(None);
         }

@@ -4,6 +4,14 @@ use cma_sandbox_domain::lease::lease_facts;
 use cma_sandbox_domain::placement::bucket_assignment_result;
 
 verus! {
+pub open spec fn receiver_binding_action_rule(
+    pinned: u64, committed: u64, binding: Option<bool>, action: ReceiverBindingAction,
+) -> bool {
+    &&& (action is Proceed <==> pinned == committed || binding == Some(true))
+    &&& (action is ReadBinding <==> pinned != committed && binding is None)
+    &&& (action is Refuse <==> pinned != committed && binding == Some(false))
+}
+
 pub open spec fn pinned_provider_placement_rule(
     pinned: ReceiverClaim<'_>, requested: ReceiverClaim<'_>, placed: Option<bool>,
     route: PinnedProviderPlacement,

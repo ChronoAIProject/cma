@@ -1,0 +1,11 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -8,6 +8,6 @@
+     pinned: u64, committed: u64, binding: Option<bool>, action: ReceiverBindingAction,
+ ) -> bool {
+-    &&& (action is Proceed <==> pinned == committed || binding == Some(true))
++    &&& (action is Proceed ==> pinned == committed || binding == Some(true))
+     &&& (action is ReadBinding <==> pinned != committed && binding is None)
+-    &&& (action is Refuse <==> pinned != committed && binding == Some(false))
++    &&& ((pinned != committed && binding == Some(false)) ==> action is Refuse)
+ }

@@ -7,14 +7,14 @@ use cma_operation_runner::{
     },
     receiver::{
         advance_receiver_server_time, cached_receiver_has_headroom, cached_receiver_matches,
-        provider_startup_window_required, receiver_operation_renews,
-        receiver_scope_identity_matches, receiver_send_action, receiver_window_live,
-        renewed_receiver_matches, worker_claim_matches, worker_receiver_authorizes,
-        worker_receiver_token, worker_unbound_create_authorizes, CachedReceiver, ProviderEntry,
-        ReceiverAcknowledgement, ReceiverClaim, ReceiverClaimPurpose, ReceiverGrantWindow,
-        ReceiverIdentity, ReceiverQuiescence, ReceiverRollbackPlan, ReceiverSendAction,
-        ReceiverSendObservation, RetainedReceiver, TakeoverTarget, WorkerReceiverAuthority,
-        WorkerReceiverToken,
+        provider_startup_window_required, receiver_epoch_requires_binding,
+        receiver_operation_renews, receiver_scope_identity_matches, receiver_send_action,
+        receiver_window_live, renewed_receiver_matches, worker_claim_matches,
+        worker_receiver_authorizes, worker_receiver_token, worker_unbound_create_authorizes,
+        CachedReceiver, ProviderEntry, ReceiverAcknowledgement, ReceiverClaim,
+        ReceiverClaimPurpose, ReceiverGrantWindow, ReceiverIdentity, ReceiverQuiescence,
+        ReceiverRollbackPlan, ReceiverSendAction, ReceiverSendObservation, RetainedReceiver,
+        TakeoverTarget, WorkerReceiverAuthority, WorkerReceiverToken,
     },
 };
 use cma_sandbox_domain::{
@@ -26,6 +26,31 @@ use cma_sandbox_domain::{
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("receiver_acquisition_rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReceiverBindingAction {
+    Refuse,
+    ReadBinding,
+    Proceed,
+}
+
+// Rule — Any changed receiver epoch requires the exact durable binding before confirmation.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures receiver_binding_action_rule(pinned, committed, binding, action)))]
+pub fn receiver_binding_action(
+    pinned: u64,
+    committed: u64,
+    binding: Option<bool>,
+) -> ReceiverBindingAction {
+    if !receiver_epoch_requires_binding(pinned, committed) {
+        return ReceiverBindingAction::Proceed;
+    }
+    match binding {
+        None => ReceiverBindingAction::ReadBinding,
+        Some(true) => ReceiverBindingAction::Proceed,
+        Some(false) => ReceiverBindingAction::Refuse,
+    }
+}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]

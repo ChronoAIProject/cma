@@ -155,6 +155,34 @@ fn receiver_send_reads_placement_before_the_lease_clock() {
     }
 }
 
+#[tokio::test]
+async fn receiver_confirmation_reads_binding_only_after_an_epoch_change() {
+    use cma_sandbox_ops::worker::receiver_acquisition::observe_receiver_binding;
+    use std::cell::Cell;
+
+    assert_eq!(
+        observe_receiver_binding::<&str>(7, 7, async {
+            panic!("the original owner epoch polled a binding read")
+        })
+        .await,
+        Ok(true),
+    );
+    for committed in [6, 8] {
+        for binding in [Ok(true), Ok(false), Err("Store unavailable")] {
+            let reads = Cell::new(0);
+            assert_eq!(
+                observe_receiver_binding(7, committed, async {
+                    reads.set(reads.get() + 1);
+                    binding
+                })
+                .await,
+                binding,
+            );
+            assert_eq!(reads.get(), 1);
+        }
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn refreshed_grant_readback_keeps_custody_and_clock_order() {
     use cma_operation_runner::fenced_timeout::Confirmed;
