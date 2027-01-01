@@ -1,6 +1,6 @@
 --- a/src/stale_turns/settlement/rules_spec.rs
 +++ b/src/stale_turns/settlement/rules_spec.rs
-@@ -135,3 +135,3 @@
+@@ -108,3 +108,3 @@
      forall |row: StoredRow, read: spec_fn(SettlementTerm) -> int|
 -        #[trigger] command_selected(terms, row, read) <==> {
 +        #[trigger] command_selected(terms, row, read) <== {

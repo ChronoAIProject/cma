@@ -3,7 +3,6 @@ verus! {
 pub open spec fn scan_failure_name_rule(failure: ScanFailure, name: &str) -> bool {
     name@ == match failure {
         ScanFailure::Invalid => "invalid_scan_state"@,
-        ScanFailure::ProofBudget => "proof_byte_budget"@,
         ScanFailure::Database => "database_unavailable"@,
         ScanFailure::Evidence => "evidence_unavailable"@,
     }
@@ -23,6 +22,7 @@ pub open spec fn progress_hold_name_rule(hold: ProgressHold, name: &str) -> bool
         ProgressHold::OutputGap => "output_gap"@,
         ProgressHold::HistoryUnavailable => "history_unavailable"@,
         ProgressHold::ToolActive => "tool_active"@,
+        ProgressHold::ApprovalPending => "approval_pending"@,
         ProgressHold::ClockMismatch => "clock_mismatch"@,
     }
 }
@@ -45,7 +45,7 @@ pub open spec fn progress_later_hold(state: ProgressState, row: ProgressRow<'_>)
     if kind == "turn_started"@ {
         Some(ProgressHold::IdentityChanged)
     } else if progress_result_kind(kind) {
-        if row.turn == Some(state.turn) { Some(ProgressHold::CanonicalResult) } else { state.hold }
+        if row.turn == Some(state.turn) { Some(ProgressHold::CanonicalResult) } else { Some(ProgressHold::IdentityChanged) }
     } else if kind == "conversation_gap"@ && state.hold is None {
         Some(ProgressHold::OutputGap)
     } else {
@@ -63,13 +63,18 @@ pub open spec fn progress_uses_tool(kind: Seq<char>) -> bool {
     progress_moves_time(kind) && !progress_output_kind(kind)
 }
 
+pub open spec fn progress_approval_kind(kind: Seq<char>) -> bool {
+    kind == "approval_requested"@ || kind == "approval_resolved"@
+}
+
 pub open spec fn progress_step_rule<'a>(
-    state: ProgressState, origin: &str, row: ProgressRow<'a>, result: Option<(ProgressState, ToolChange<'a>)>,
+    state: ProgressState, origin: &str, row: ProgressRow<'a>, result: Option<(ProgressState, RowChange<'a>)>,
 ) -> bool {
     let first = state.next == state.turn;
     let readable = row.kind is Some && row.at is Some && row.seq == Some(state.next) && state.next < u64::MAX;
     let tool = !first && progress_uses_tool(row.kind->Some_0@);
-    if !readable || (tool && (row.call is None || row.status is None)) {
+    let approval = !first && progress_approval_kind(row.kind->Some_0@);
+    if !readable || (tool && (row.call is None || row.status is None)) || (approval && row.approval is None) {
         result is None
     } else {
         &&& result is Some
@@ -94,9 +99,15 @@ pub open spec fn progress_step_rule<'a>(
             let ended = row.status->Some_0@ == "completed"@ || row.status->Some_0@ == "failed"@
                 || row.status->Some_0@ == "cancelled"@;
             match result->Some_0.1 {
-                ToolChange::Finish(call) => ended && call@ == row.call->Some_0@,
-                ToolChange::Start(call) => !ended && call@ == row.call->Some_0@,
-                ToolChange::Keep => false,
+                RowChange::Finish(call) => ended && call@ == row.call->Some_0@,
+                RowChange::Start(call) => !ended && call@ == row.call->Some_0@,
+                _ => false,
+            }
+        } else if approval {
+            match result->Some_0.1 {
+                RowChange::Ask(asked) => row.kind->Some_0@ == "approval_requested"@ && asked@ == row.approval->Some_0@,
+                RowChange::Answer(answered) => row.kind->Some_0@ == "approval_resolved"@ && answered@ == row.approval->Some_0@,
+                _ => false,
             }
         } else {
             result->Some_0.1 is Keep
@@ -104,15 +115,67 @@ pub open spec fn progress_step_rule<'a>(
     }
 }
 
+/// The list names this identity.
+pub open spec fn is_open(open: Seq<String>, id: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < open.len() && #[trigger] open[i]@ == id
+}
+
+pub open spec fn open_after_rule(before: Seq<String>, id: Seq<char>, opens: bool, after: Seq<String>) -> bool {
+    forall|other: Seq<char>| #[trigger] is_open(after, other) <==> if other == id { opens } else { is_open(before, other) }
+}
+
+/// Removing the entry at this place by the last one takes away at most its own identity.
+proof fn others_stay_open(before: Seq<String>, at: int, after: Seq<String>, other: Seq<char>)
+    requires 0 <= at < before.len(), after == before.update(at, before.last()).drop_last(), other != before[at]@,
+    ensures is_open(after, other) <==> is_open(before, other),
+{
+    if is_open(before, other) {
+        let i = choose|i: int| 0 <= i < before.len() && #[trigger] before[i]@ == other;
+        assert(after[if i == before.len() - 1 { at } else { i }]@ == other);
+    }
+    if is_open(after, other) {
+        let i = choose|i: int| 0 <= i < after.len() && #[trigger] after[i]@ == other;
+        assert(before[if i == at { before.len() - 1 } else { i }]@ == other);
+    }
+}
+proof fn one_more_is_open(before: Seq<String>, added: String, other: Seq<char>)
+    ensures is_open(before.push(added), other) <==> added@ == other || is_open(before, other),
+{
+    let after = before.push(added);
+    assert(after[before.len() as int] == added);
+    if is_open(before, other) {
+        let i = choose|i: int| 0 <= i < before.len() && #[trigger] before[i]@ == other;
+        assert(after[i]@ == other);
+    }
+    if is_open(after, other) {
+        let i = choose|i: int| 0 <= i < after.len() && #[trigger] after[i]@ == other;
+        if i < before.len() { assert(before[i]@ == other); }
+    }
+}
+
+pub open spec fn work_after_rule(
+    tools: Seq<String>, approvals: Seq<String>, change: RowChange<'_>, tools_after: Seq<String>, approvals_after: Seq<String>,
+) -> bool {
+    match change {
+        RowChange::Keep => tools_after == tools && approvals_after == approvals,
+        RowChange::Start(call) => open_after_rule(tools, call@, true, tools_after) && approvals_after == approvals,
+        RowChange::Finish(call) => open_after_rule(tools, call@, false, tools_after) && approvals_after == approvals,
+        RowChange::Ask(id) => open_after_rule(approvals, id@, true, approvals_after) && tools_after == tools,
+        RowChange::Answer(id) => open_after_rule(approvals, id@, false, approvals_after) && tools_after == tools,
+    }
+}
+
 pub open spec fn progress_quiet_rule(
-    state: ProgressState, head: u64, running_tools: usize, now: u64, result: Result<u64, ProgressHold>,
+    state: ProgressState, head: u64, open: OpenWork, now: u64, result: Result<u64, ProgressHold>,
 ) -> bool {
     result == if state.turn == state.next || head + 1 != state.next {
         Err(ProgressHold::HistoryUnavailable)
     } else if state.hold is Some {
         Err(state.hold->Some_0)
-    } else if running_tools != 0 {
+    } else if open.tools != 0 {
         Err(ProgressHold::ToolActive)
+    } else if open.approvals != 0 {
+        Err(ProgressHold::ApprovalPending)
     } else if now < state.latest_at {
         Err(ProgressHold::ClockMismatch)
     } else {
@@ -120,22 +183,30 @@ pub open spec fn progress_quiet_rule(
     }
 }
 
-pub open spec fn budget_charge_rule(remaining: i64, bytes: i64, result: BudgetCharge) -> bool {
-    match result {
-        BudgetCharge::Invalid => bytes <= 0,
-        BudgetCharge::Covered { left } => 0 < bytes <= remaining && left == remaining - bytes,
-        BudgetCharge::Exhausted { left } => 0 < bytes && remaining < bytes && left == 0,
-    }
+pub open spec fn same_turn_rule(read: TurnKey<'_>, asked: TurnKey<'_>, same: bool) -> bool {
+    same <==> read.agent@ == asked.agent@ && read.command@ == asked.command@ && read.turn == asked.turn
 }
 
-pub open spec fn budget_transfer_cap_rule(remaining: i64, row_cap: i64, cap: i64) -> bool {
-    cap <= remaining && cap <= row_cap && (cap == remaining || cap == row_cap)
+/// Every row from the first one of the turn up to the head was read, and none of them keeps it open or has ended it.
+pub open spec fn history_is_complete(state: ProgressState, open: OpenWork, turn: u64, head: u64) -> bool {
+    &&& state.turn == turn && turn <= head && state.next == head + 1
+    &&& state.hold is None
+    &&& open.approvals == 0
 }
 
-pub open spec fn budget_row_rule<T>(evidence: Option<T>, result: BudgetRow<T>) -> bool {
-    match result {
-        BudgetRow::Evidence(kept) => evidence == Some(kept),
-        BudgetRow::Oversized { left } => evidence is None && left == 0,
+pub open spec fn history_settles_rule(
+    read: TurnKey<'_>, state: ProgressState, open: OpenWork, asked: TurnKey<'_>, head: u64, settles: bool,
+) -> bool {
+    settles <==> same_turn_rule(read, asked, true) && history_is_complete(state, open, asked.turn, head)
+}
+
+pub open spec fn history_page_rule(before: Option<i64>, next: u64, head: u64, page: Option<HistoryPage>) -> bool {
+    match page {
+        None => next > head || head > i64::MAX || (before is Some && before->Some_0 == next),
+        Some(page) => {
+            &&& next <= head <= i64::MAX && !(before is Some && before->Some_0 == next)
+            &&& page.first == next && page.last == head && page.limit == -128
+        },
     }
 }
 
@@ -250,30 +321,27 @@ pub open spec fn owned_page_rule(
     }
 }
 
-pub open spec fn transfer_plan_rule(remaining: i64, row_cap: i64, plan: TransferPlan) -> bool {
-    &&& plan.within@ == "$lte"@
-    &&& plan.size@ == "$bsonSize"@
-    &&& plan.row@ == "$$ROOT"@
-    &&& plan.oversized@ == "$$REMOVE"@
-    &&& budget_transfer_cap_rule(remaining, row_cap, plan.cap)
+pub open spec fn check_rest_rule(read: u32, ordinary: u32, rounds: u32) -> bool {
+    rounds as int == if ordinary == 0 || read == 0 { 0 } else { (read - 1) / ordinary as int }
 }
 
-pub open spec fn point_read_rule(
-    snapshot: bool, remaining: Option<i64>, row_cap: i64, read: PointRead,
-) -> bool {
-    &&& read.snapshot == snapshot
-    &&& match read.transfer {
-        None => remaining is None,
-        Some(plan) => remaining is Some && transfer_plan_rule(remaining->Some_0, row_cap, plan),
-    }
+pub open spec fn visit_counts_rule(first: bool, visit: Visit, counts: bool) -> bool {
+    counts == (first || !(visit is CutShort))
 }
 
-pub open spec fn point_row_rule<B, T>(budget: Option<B>, row: Option<T>, result: PointRow<B, T>) -> bool {
-    match result {
-        PointRow::Missing => row is None,
-        PointRow::Plain(value) => budget is None && row == Some(value),
-        PointRow::Charged(charged, value) => budget == Some(charged) && row == Some(value),
-    }
+/// No row before this one has used time of the sweep.
+pub open spec fn no_check_before(visits: Seq<Visit>, row: int) -> bool {
+    forall|i: int| 0 <= i < row ==> #[trigger] visits[i] is Passed
+}
+
+pub open spec fn has_counted(visits: Seq<Visit>, row: int) -> bool {
+    visits[row] is CutShort ==> no_check_before(visits, row)
+}
+
+pub open spec fn left_behind_rule(visits: Seq<Visit>, behind: usize) -> bool {
+    &&& behind <= visits.len()
+    &&& forall|i: int| 0 <= i < behind ==> #[trigger] has_counted(visits, i)
+    &&& behind < visits.len() ==> !has_counted(visits, behind as int)
 }
 
 pub open spec fn progress_start_rule(turn: u64, state: ProgressState) -> bool {

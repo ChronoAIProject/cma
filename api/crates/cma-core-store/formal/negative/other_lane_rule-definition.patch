@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules_spec.rs
 +++ b/src/stale_turns/rules_spec.rs
-@@ -162,3 +162,3 @@
+@@ -233,3 +233,3 @@
          Lane::InProgress => Lane::WaitingAction,
 -        Lane::WaitingAction => Lane::InProgress,
 +        Lane::WaitingAction => other,

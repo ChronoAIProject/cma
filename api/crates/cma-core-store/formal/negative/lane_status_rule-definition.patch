@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules_spec.rs
 +++ b/src/stale_turns/rules_spec.rs
-@@ -149,3 +149,3 @@
+@@ -220,3 +220,3 @@
  pub open spec fn lane_status_rule(lane: Lane, status: &str) -> bool {
 -    status@ == lane_name(lane)
 +    lane is InProgress ==> status@ == lane_name(lane)

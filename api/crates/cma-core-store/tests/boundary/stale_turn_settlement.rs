@@ -2,15 +2,15 @@ use super::played_server::{self, aborted, page, refused, sent, take, uncertain, 
 use super::{command_row_authority, retained_decisions};
 use cma_core_store::agent_commands::records;
 use cma_core_store::agent_log_codec::{log_document, log_event, turn::LogEvent};
-use cma_core_store::agent_log_segments::{TransactionLogError, FORMAT};
+use cma_core_store::agent_log_segments::TransactionLogError;
 use cma_core_store::compared::rules::Compared;
 use cma_core_store::conversation_checkpoint_storage::FIELD;
 use cma_core_store::stale_turns::evidence::other_controls;
-use cma_core_store::stale_turns::proof_budget::ProofBudget;
+use cma_core_store::stale_turns::progress::TurnReading;
 use cma_core_store::stale_turns::settlement::{rules::*, *};
 use cma_core_store::work_publication;
 use layer2_core::agent_ownership::{Authority, OwnershipToken, PROTOCOL_VERSION};
-use layer2_core::ids::AgentCommandId;
+use layer2_core::ids::{AgentCommandId, AgentId};
 use layer2_core::sandbox::{
     agent_io::{
         AdmittedAgentCommand, AgentResponseStatus, CommandClaim, CommandDispatch, CommandWorkState,
@@ -200,9 +200,8 @@ fn terminal(proof: &StaleTurnSettlement) -> AgentLogEntry {
     end
 }
 
-/// A row as the bounded projection returns it.
-fn bounded(row: Document) -> Document {
-    page(vec![doc! {"proof_bytes": 100_i32, "evidence": row}])
+fn one(row: Document) -> Document {
+    page(vec![row])
 }
 
 fn command_row() -> Document {
@@ -223,7 +222,31 @@ fn sandbox_row(sandbox: &Sandbox) -> Document {
 }
 
 fn event(sequence: i64, kind: &str) -> Document {
-    doc! {"proof_bytes": 100_i32, "seq": sequence, "kind": kind}
+    doc! {
+        "seq": sequence, "kind": kind, "at": NOW,
+        "turn": 11_i64, "origin": "command:command-1",
+    }
+}
+
+fn unread(turn: u64, command: &str) -> TurnReading {
+    let agent = agent(false).id;
+    TurnReading::new(&agent, turn, &AgentCommandId(command.into()))
+}
+
+/// What a check has read of the turn, up to the first row that it refuses.
+fn reading(rows: &[Document]) -> TurnReading {
+    let mut reading = unread(11, "command-1");
+    let _ = rows.iter().try_for_each(|row| reading.observe(row));
+    reading
+}
+
+/// What the search for a receipt returns for this row.
+fn found_receipt(row: &Document) -> Document {
+    let receipt = row.get("stale_turn_publication").cloned();
+    receipt.map_or_else(
+        Document::new,
+        |receipt| doc! {"stale_turn_publication": receipt},
+    )
 }
 
 fn approval(sequence: i64, kind: &str, id: &str) -> Document {
@@ -275,7 +298,7 @@ struct Fixture {
     server: Server,
     coordinated: bool,
     instance: Option<&'static str>,
-    segment_bytes: i64,
+    reading: TurnReading,
     /// What the application did, in its order.
     calls: Mutex<Vec<&'static str>>,
 }
@@ -290,7 +313,7 @@ impl Fixture {
             server,
             coordinated: true,
             instance: Some(INSTANCE),
-            segment_bytes: 0,
+            reading: reading(&history()),
             calls: Mutex::default(),
         }
     }
@@ -301,27 +324,29 @@ impl Fixture {
 
     /// Prepare every row of one settlement. The first command row answers the search for a receipt.
     fn records(&self, stopped: bool, reserved: bool) {
-        self.find("agent_commands", bounded(command_row()));
-        self.find("agent_commands", bounded(command_row()));
-        self.find("sandboxes", bounded(sandbox_row(&sandbox())));
+        self.find("agent_commands", one(found_receipt(&command_row())));
+        self.find("agent_commands", one(command_row()));
+        self.find("sandboxes", one(sandbox_row(&sandbox())));
         if stopped {
-            self.find("agent_commands", bounded(doc! {"_id": STOP}));
+            self.find("agent_commands", one(doc! {"_id": STOP}));
         }
         self.find("agent_commands", page(vec![]));
-        self.find("agents", bounded(agent_row(&agent(stopped))));
-        self.find("agent_log", page(vec![doc! {"proof_bytes": 100_i32}]));
-        self.find("agent_log", page(history()));
+        self.find("agents", one(agent_row(&agent(stopped))));
+        self.find("agent_log", one(doc! {"_id": "agt_fixture:14"}));
         if reserved {
-            self.find("model_budget", bounded(budget_row(false)));
-            self.find("model_budget", bounded(budget_row(true)));
+            self.find("model_budget", one(budget_row(false)));
+            self.find("model_budget", one(budget_row(true)));
         }
     }
 
     /// Prepare the three rows that confirm a written settlement.
     fn evidence(&self, receipt: Document, end: &AgentLogEntry, budget: Option<Document>) {
-        self.find("agent_commands", bounded(settled_command(receipt)));
-        self.find("agent_log", bounded(log_document(end).unwrap()));
-        self.find("model_budget", budget.map_or_else(|| page(vec![]), bounded));
+        self.find(
+            "agent_commands",
+            one(found_receipt(&settled_command(receipt))),
+        );
+        self.find("agent_log", one(log_document(end).unwrap()));
+        self.find("model_budget", budget.map_or_else(|| page(vec![]), one));
     }
 
     fn collection(&self, name: &str) -> Collection<Document> {
@@ -360,7 +385,7 @@ impl Fixture {
             },
             writer: self.writer(),
         }
-        .settle(proof, &mut ProofBudget::default())
+        .settle(proof, &self.reading)
         .await
     }
 
@@ -374,12 +399,6 @@ impl Fixture {
                     let guards: WriterGuards<'_> = Box::new(Unlock(fixture));
                     guards
                 })
-            },
-            segment_bytes: |fixture, _, agent, row, remaining| {
-                assert_eq!(row.get_str("_id").ok(), Some(agent.as_str()));
-                assert!(remaining > 0);
-                fixture.calls.lock().unwrap().push("size");
-                Box::pin(async move { Ok(fixture.segment_bytes) })
             },
             publish: |fixture, _, _| {
                 fixture.calls.lock().unwrap().push("publish");
@@ -422,14 +441,13 @@ impl Drop for Unlock<'_> {
 }
 
 const SEARCH: &str = "find agent_commands";
-const READS: [&str; 9] = [
+const READS: [&str; 8] = [
     "aggregate",
     "find agent_commands",
     "find sandboxes",
     "update sandboxes",
     "find agent_commands",
     "find agents",
-    "find agent_log",
     "find agent_log",
     "find model_budget",
 ];
@@ -636,35 +654,6 @@ fn only_two_events_end_a_stale_turn() {
     }
 }
 
-#[tokio::test]
-async fn a_segmented_log_is_sized_before_it_is_written() {
-    let mut fixture = Fixture::new().await;
-    for (bytes, settles) in [(0, true), (4_096, true), (i64::MAX, false)] {
-        fixture.segment_bytes = bytes;
-        let mut row = agent_row(&agent(false));
-        row.extend(doc! {
-            "document_schema_version": 2_i64, "agent_log_format": FORMAT,
-            "agent_log_incarnation": "a".repeat(64), "agent_log_head_revision": 4_i64,
-        });
-        fixture.find("agent_commands", bounded(command_row()));
-        fixture.find("agent_commands", bounded(command_row()));
-        fixture.find("sandboxes", bounded(sandbox_row(&sandbox())));
-        fixture.find("agent_commands", page(vec![]));
-        fixture.find("agents", bounded(row));
-        if settles {
-            fixture.find("agent_log", page(history()));
-        }
-        let result = fixture.settle(&proof(false)).await;
-        if settles {
-            assert_eq!(result, Ok(()));
-            assert_eq!(fixture.calls(), ["lock", "size", "publish", "unlock"]);
-        } else {
-            unavailable(result, "proof byte budget");
-            assert_eq!(fixture.calls(), ["lock", "size", "unlock"]);
-        }
-    }
-}
-
 /// The filter of the search for another open control.
 fn searched_controls(server: &Server) -> Document {
     let commands = take(server);
@@ -689,11 +678,11 @@ async fn only_an_unreceived_send_looks_past_a_stop_that_waits_for_it() {
         let stopped = proof.interrupt().is_some();
         let fixture = Fixture::new().await;
         let command = records::document(proof.command()).unwrap();
-        fixture.find("agent_commands", bounded(command.clone()));
-        fixture.find("agent_commands", bounded(command));
-        fixture.find("sandboxes", bounded(sandbox_row(&sandbox())));
+        fixture.find("agent_commands", one(found_receipt(&command)));
+        fixture.find("agent_commands", one(command));
+        fixture.find("sandboxes", one(sandbox_row(&sandbox())));
         if stopped {
-            fixture.find("agent_commands", bounded(doc! {"_id": STOP}));
+            fixture.find("agent_commands", one(doc! {"_id": STOP}));
         }
         // Another open control still ends the settlement.
         fixture.find("agent_commands", page(vec![doc! {"found": true}]));
@@ -706,6 +695,25 @@ async fn only_an_unreceived_send_looks_past_a_stop_that_waits_for_it() {
         );
         assert_eq!(expected.contains_key("$nor"), looks_past);
         assert_eq!(searched_controls(&fixture.server), expected);
+    }
+}
+
+/// The search for a receipt leaves the message in the database. The comparison reads it whole.
+#[tokio::test]
+async fn a_settlement_reads_its_message_once() {
+    for stopped in [false, true] {
+        let fixture = Fixture::new().await;
+        fixture.records(stopped, false);
+        fixture.settle(&proof(stopped)).await.unwrap();
+        let server = fixture.server.lock().unwrap();
+        let whole: Vec<bool> = server
+            .commands
+            .iter()
+            .filter(|sent| sent.get_str("find").ok() == Some("agent_commands"))
+            .filter(|sent| sent.get_document("filter").ok() == Some(&doc! {"_id": "command-1"}))
+            .map(|sent| !sent.contains_key("projection"))
+            .collect();
+        assert_eq!(whole, [false, true]);
     }
 }
 
@@ -745,16 +753,17 @@ async fn a_changed_record_ends_the_settlement() {
     later.revision += 1;
     let mut unread = agent_row(&agent(true));
     unread.remove(FIELD);
-    let changes: [(&'static str, usize, Document); 9] = [
+    let changes: [(&'static str, usize, Document); 10] = [
         ("agent_commands", 1, page(vec![])),
-        ("agent_commands", 1, bounded(newer)),
-        ("agent_commands", 1, bounded(written)),
-        ("agent_commands", 1, bounded(sealed)),
-        ("sandboxes", 0, bounded(sandbox_row(&paused))),
-        ("agent_commands", 2, bounded(doc! {"_id": "another-stop"})),
+        ("agent_commands", 1, one(newer)),
+        ("agent_commands", 1, one(written)),
+        ("agent_commands", 1, one(sealed)),
+        ("sandboxes", 0, one(sandbox_row(&paused))),
+        ("agent_commands", 2, one(doc! {"_id": "another-stop"})),
         ("agent_commands", 3, page(vec![doc! {"found": true}])),
-        ("agents", 0, bounded(agent_row(&later))),
-        ("agents", 0, bounded(unread)),
+        ("agents", 0, one(agent_row(&later))),
+        ("agents", 0, one(unread)),
+        ("agent_log", 0, page(vec![])),
     ];
     for (number, (collection, place, answer)) in changes.into_iter().enumerate() {
         let fixture = Fixture::new().await;
@@ -795,9 +804,9 @@ async fn a_changed_record_ends_the_settlement() {
     ] {
         let fixture = Fixture::new().await;
         fixture.records(false, false);
-        fixture.find("model_budget", bounded(before));
+        fixture.find("model_budget", one(before));
         if let Some(after) = after {
-            fixture.find("model_budget", bounded(after));
+            fixture.find("model_budget", one(after));
         }
         let result = fixture.settle(&proof(false)).await;
         assert_eq!(result, Err(SandboxStoreError::Conflict));
@@ -808,81 +817,6 @@ async fn a_changed_record_ends_the_settlement() {
 
 #[tokio::test]
 async fn an_open_approval_or_a_broken_history_holds_the_turn() {
-    assert_eq!(turn_length(11, 14, 128), Some(4));
-    assert_eq!(turn_length(11, 11, 128), Some(1));
-    assert_eq!(turn_length(11, 138, 128), Some(128));
-    assert_eq!(turn_length(11, 139, 128), None);
-    assert_eq!(turn_length(11, 10, 128), None);
-    for (kind, first, later) in [
-        ("turn_started", ApprovalStep::Keep, ApprovalStep::Refuse),
-        (
-            "approval_requested",
-            ApprovalStep::Refuse,
-            ApprovalStep::Open,
-        ),
-        (
-            "approval_resolved",
-            ApprovalStep::Refuse,
-            ApprovalStep::Close,
-        ),
-        ("turn_completed", ApprovalStep::Refuse, ApprovalStep::Refuse),
-        ("turn_failed", ApprovalStep::Refuse, ApprovalStep::Refuse),
-        (
-            "turn_interrupted",
-            ApprovalStep::Refuse,
-            ApprovalStep::Refuse,
-        ),
-        (
-            "conversation_gap",
-            ApprovalStep::Refuse,
-            ApprovalStep::Refuse,
-        ),
-        ("agent_message", ApprovalStep::Refuse, ApprovalStep::Keep),
-    ] {
-        assert_eq!(approval_step(kind, 0), first, "{kind}");
-        for offset in [1, 2, usize::MAX] {
-            assert_eq!(approval_step(kind, offset), later, "{kind}");
-        }
-    }
-
-    let row = |step, approval| ApprovalEvent { step, approval };
-    let (open, close) = (ApprovalStep::Open, ApprovalStep::Close);
-    for (events, answered) in [
-        (vec![], true),
-        (vec![row(open, "one")], false),
-        (vec![row(close, "one")], true),
-        (vec![row(open, "one"), row(close, "one")], true),
-        (vec![row(close, "one"), row(open, "one")], false),
-        (
-            vec![row(open, "one"), row(open, "two"), row(close, "two")],
-            false,
-        ),
-        (
-            vec![row(open, "one"), row(close, "one"), row(open, "two")],
-            false,
-        ),
-        (
-            vec![row(open, "one"), row(close, "one"), row(open, "one")],
-            false,
-        ),
-        (
-            vec![row(open, "one"), row(open, "one"), row(close, "one")],
-            true,
-        ),
-    ] {
-        // The set of open approvals gave this answer before.
-        let mut waiting = std::collections::BTreeSet::new();
-        for event in &events {
-            if event.step == open {
-                waiting.insert(event.approval);
-            } else {
-                waiting.remove(event.approval);
-            }
-        }
-        assert_eq!(waiting.is_empty(), answered, "{events:?}");
-        assert_eq!(every_approval_is_answered(&events), answered, "{events:?}");
-    }
-
     let with = |place: usize, row: Document| {
         let mut history = history();
         history[place] = row;
@@ -890,8 +824,11 @@ async fn an_open_approval_or_a_broken_history_holds_the_turn() {
     };
     let mut short = history();
     short.pop();
-    for (number, history) in [
+    let mut longer = history();
+    longer.push(event(15, "agent_message"));
+    let mut readings: Vec<_> = [
         short,
+        longer,
         with(0, event(11, "agent_message")),
         with(1, event(13, "agent_message")),
         with(2, approval(13, "approval_resolved", "two")),
@@ -901,19 +838,36 @@ async fn an_open_approval_or_a_broken_history_holds_the_turn() {
         with(3, approval(14, "approval_requested", "two")),
         with(1, event(12, "approval_requested")),
     ]
-    .into_iter()
-    .enumerate()
-    {
-        let fixture = Fixture::new().await;
+    .iter()
+    .map(|rows| reading(rows))
+    .collect();
+    readings.push(unread(11, "command-1"));
+    // The complete rows of another Agent, another command and another turn.
+    let mut others = [
+        TurnReading::new(
+            &AgentId("agt_other".into()),
+            11,
+            &AgentCommandId("command-1".into()),
+        ),
+        unread(11, "command-2"),
+        unread(12, "command-1"),
+    ];
+    for other in &mut others {
+        let _ = history().iter().try_for_each(|row| other.observe(row));
+    }
+    readings.extend(others);
+    for (number, reading) in readings.into_iter().enumerate() {
+        let mut fixture = Fixture::new().await;
+        fixture.reading = reading;
         fixture.records(false, true);
-        {
-            let mut server = fixture.server.lock().unwrap();
-            server.finds.get_mut("agent_log").unwrap()[1] = page(history);
-        }
         let result = fixture.settle(&proof(false)).await;
         assert_eq!(result, Err(SandboxStoreError::Conflict), "history {number}");
         assert_eq!(fixture.calls(), ["lock", "unlock"]);
-        assert_eq!(sent(&fixture.server).last().unwrap(), "abortTransaction");
+        // Nothing of the settlement was read or written.
+        assert_eq!(
+            sent(&fixture.server),
+            [SEARCH, "aggregate", "abortTransaction"]
+        );
     }
 }
 
@@ -925,11 +879,7 @@ async fn each_failure_keeps_its_answer() {
         (driver(true), ApplyAnswer::Conflict),
         (driver(false), ApplyAnswer::Unavailable),
     ] {
-        // Without a budget, or with a rest of it, the failure keeps its own answer.
-        for remaining in [None, Some(1), Some(-1), Some(i64::MAX)] {
-            assert_eq!(apply_answer(failure, remaining), answer, "{remaining:?}");
-        }
-        assert_eq!(apply_answer(failure, Some(0)), ApplyAnswer::SpentBudget);
+        assert_eq!(apply_answer(failure), answer);
     }
 
     let conflict = Err(SandboxStoreError::Conflict);
@@ -946,10 +896,8 @@ async fn each_failure_keeps_its_answer() {
     };
     assert_eq!(answered(aborted()).await, conflict);
     unavailable(answered(refused()).await, "refused");
-    let corrupt = answered(bounded(doc! {"_id": "sbx_lifecycle"})).await;
+    let corrupt = answered(one(doc! {"_id": "sbx_lifecycle"})).await;
     assert!(matches!(corrupt, Err(SandboxStoreError::Corrupt(_))));
-    let large = page(vec![doc! {"proof_bytes": 2_000_000_i32}]);
-    unavailable(answered(large).await, "proof byte budget");
 
     // An aborted commit is a conflict, a refused one is unavailable.
     for (reply, transient) in [(aborted(), true), (refused(), false)] {

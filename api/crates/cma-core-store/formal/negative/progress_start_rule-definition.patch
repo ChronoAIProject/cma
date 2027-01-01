@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules_spec.rs
 +++ b/src/stale_turns/rules_spec.rs
-@@ -280,3 +280,2 @@
+@@ -348,3 +348,2 @@
      &&& state.turn == turn
 -    &&& state.next == turn
      &&& state.latest_at == 0

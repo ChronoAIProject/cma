@@ -31,13 +31,11 @@ verus! {
         assert(open && !changed && !settled && !sealed); // checks settlement_source_rule as turn-settlement-source with stale_turn_settlement_client::a_turn_is_settled_once in stale_turn_settlement::a_changed_record_ends_the_settlement
     }
 
-    pub fn a_spent_budget_is_named_first() {
-        let refused = apply_answer(ApplyFailure::Refused, Some(1));
-        let aborted = apply_answer(ApplyFailure::Driver { transient: true }, None);
-        let broken = apply_answer(ApplyFailure::Driver { transient: false }, Some(1));
-        let spent = apply_answer(ApplyFailure::Refused, Some(0));
-        let late = apply_answer(ApplyFailure::Driver { transient: true }, Some(0));
-        assert(refused is Refusal && aborted is Conflict && broken is Unavailable && spent is SpentBudget && late is SpentBudget); // checks settlement_failure_rule as turn-settlement-failure with stale_turn_settlement_client::a_spent_budget_is_named_first in stale_turn_settlement::each_failure_keeps_its_answer
+    pub fn a_failure_keeps_its_answer() {
+        let refused = apply_answer(ApplyFailure::Refused);
+        let aborted = apply_answer(ApplyFailure::Driver { transient: true });
+        let broken = apply_answer(ApplyFailure::Driver { transient: false });
+        assert(refused is Refusal && aborted is Conflict && broken is Unavailable); // checks settlement_failure_rule as turn-settlement-failure with stale_turn_settlement_client::a_failure_keeps_its_answer in stale_turn_settlement::each_failure_keeps_its_answer
     }
 
     pub fn a_stop_moves_the_command_once(revision: u64)
@@ -47,51 +45,6 @@ verus! {
         let stopped = settled_revision(revision, true);
         let last = settled_revision(u64::MAX, true);
         assert(failed == Some(revision) && stopped == Some((revision + 1) as u64) && last is None); // checks settlement_revision_rule as turn-settlement-revision with stale_turn_settlement_client::a_stop_moves_the_command_once in stale_turn_settlement::the_receipt_stands_on_the_settled_command
-    }
-
-    pub fn a_turn_has_a_bounded_length(turn: u64)
-        requires turn < 1000,
-    {
-        let one = turn_length(turn, turn, 128);
-        let most = turn_length(turn, turn + 127, 128);
-        let more = turn_length(turn, turn + 128, 128);
-        let none = turn_length(turn + 1, turn, 128);
-        assert(one == Some(1u64) && most == Some(128u64) && more is None && none is None); // checks settlement_length_rule as turn-settlement-length with stale_turn_settlement_client::a_turn_has_a_bounded_length in stale_turn_settlement::an_open_approval_or_a_broken_history_holds_the_turn
-    }
-
-    pub fn an_ended_turn_is_never_settled(kind: &str)
-        requires kind@ == "turn_completed"@ || kind@ == "conversation_gap"@,
-    {
-        proof {
-            reveal_strlit("approval_requested"); reveal_strlit("approval_resolved"); reveal_strlit("turn_started");
-            reveal_strlit("turn_completed"); reveal_strlit("conversation_gap"); reveal_strlit("agent_message");
-            reveal_strlit("turn_failed"); reveal_strlit("turn_interrupted");
-        }
-        let started = approval_step("turn_started", 0);
-        let absent = approval_step("agent_message", 0);
-        let again = approval_step("turn_started", 1);
-        let asked = approval_step("approval_requested", 1);
-        let answered = approval_step("approval_resolved", 2);
-        let ended = approval_step(kind, 3);
-        assert(started is Keep && absent is Refuse && again is Refuse && asked is Open && answered is Close && ended is Refuse); // checks settlement_event_rule as turn-settlement-event with stale_turn_settlement_client::an_ended_turn_is_never_settled in stale_turn_settlement::an_open_approval_or_a_broken_history_holds_the_turn
-    }
-
-    pub fn an_earlier_or_a_later_open_approval_holds(one: &str, two: &str)
-        requires one@ != two@,
-    {
-        let (ask, answer) = (ApprovalEvent { step: ApprovalStep::Open, approval: one }, ApprovalEvent { step: ApprovalStep::Close, approval: one });
-        let (ask_two, answer_two) = (ApprovalEvent { step: ApprovalStep::Open, approval: two }, ApprovalEvent { step: ApprovalStep::Close, approval: two });
-        let none: &[ApprovalEvent<'_>] = &[];
-        let single: &[ApprovalEvent<'_>] = &[ask];
-        let pair: &[ApprovalEvent<'_>] = &[ask, answer];
-        let both: &[ApprovalEvent<'_>] = &[ask, ask_two, answer, answer_two];
-        let first: &[ApprovalEvent<'_>] = &[ask, ask_two, answer_two];
-        let last: &[ApprovalEvent<'_>] = &[answer, ask_two];
-        let (empty, alone, closed) = (every_approval_is_answered(none), every_approval_is_answered(single), every_approval_is_answered(pair));
-        let (all, leading, closing) = (every_approval_is_answered(both), every_approval_is_answered(first), every_approval_is_answered(last));
-        assert(approval_answers(pair@[1], pair@[0]) && approval_answers(both@[2], both@[0]) && approval_answers(both@[3], both@[1]));
-        assert(!approval_is_answered(single@[0], single, 0) && !approval_is_answered(first@[0], first, 0) && !approval_is_answered(last@[1], last, 1));
-        assert(empty && !alone && closed && all && !leading && !closing); // checks settlement_approvals_rule as turn-settlement-approvals with stale_turn_settlement_client::an_earlier_or_a_later_open_approval_holds in stale_turn_settlement::an_open_approval_or_a_broken_history_holds_the_turn
     }
 
     pub fn the_first_end_of_the_turn_is_taken(turn: u64, other: u64)

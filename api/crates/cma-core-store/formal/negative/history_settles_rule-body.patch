@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules.rs
++++ b/src/stale_turns/rules.rs
+@@ -398,3 +398,3 @@
+         && state.hold.is_none()
+-        && open.approvals == 0
++        && open.approvals <= 1
+ }

@@ -1,6 +1,6 @@
 --- a/src/stale_turns/settlement/rules_spec.rs
 +++ b/src/stale_turns/settlement/rules_spec.rs
-@@ -29,3 +29,3 @@
+@@ -28,3 +28,3 @@
      &&& (settled is None <==> next > u64::MAX)
 -    &&& (settled is Some ==> settled->0 == next)
 +    &&& (settled is Some ==> settled->0 <= next)

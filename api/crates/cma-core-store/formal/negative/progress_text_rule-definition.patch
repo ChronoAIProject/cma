@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules_spec.rs
 +++ b/src/stale_turns/rules_spec.rs
-@@ -300,3 +300,3 @@
+@@ -368,3 +368,3 @@
      &&& gate.same@ == "$eq"@ && gate.type_of@ == "$type"@ && gate.text@ == "string"@
 -    &&& gate.within@ == "$lte"@ && gate.size@ == "$strLenBytes"@
 +    &&& gate.size@ == "$strLenBytes"@

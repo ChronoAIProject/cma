@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules_spec.rs
 +++ b/src/stale_turns/rules_spec.rs
-@@ -214,3 +214,3 @@
+@@ -285,3 +285,3 @@
      &&& result.same_agent@ == agent@
 -    &&& result.later_order.0@ == "$gt"@ && result.later_order.1 == order
 +    &&& result.later_order.1 == order

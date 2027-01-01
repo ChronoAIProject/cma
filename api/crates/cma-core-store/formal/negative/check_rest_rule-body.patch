@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules.rs
++++ b/src/stale_turns/rules.rs
+@@ -426,3 +426,3 @@
+     } else {
+-        (read - 1) / ordinary
++        read / ordinary
+     }

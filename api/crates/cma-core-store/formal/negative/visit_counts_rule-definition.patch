@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules_spec.rs
++++ b/src/stale_turns/rules_spec.rs
+@@ -328,3 +328,3 @@
+ pub open spec fn visit_counts_rule(first: bool, visit: Visit, counts: bool) -> bool {
+-    counts == (first || !(visit is CutShort))
++    first ==> counts
+ }
