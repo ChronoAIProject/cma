@@ -181,8 +181,7 @@ pub struct AgentSandboxClient {
     staging_startup_failure: Option<cma_runtime_wire::runtime_bootstrap::StagingStartupFailure>,
     suspend_handoff: std::sync::Arc<suspension::SuspendHandoff>,
     pub(crate) runtime_capacity: std::sync::Arc<RuntimeCapacityAuthority>,
-    #[cfg(any(test, feature = "test-support"))]
-    stream_teardown_barrier: runtime_stream::TeardownBarrierSlot,
+    _stream_teardown_barrier: runtime_stream::TeardownBarrierSlot,
 }
 
 impl AgentSandboxClient {
@@ -263,8 +262,7 @@ impl AgentSandboxClient {
             suspend_handoff: std::sync::Arc::default(),
             scope,
             config,
-            #[cfg(any(test, feature = "test-support"))]
-            stream_teardown_barrier: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            _stream_teardown_barrier: Default::default(),
             runtime_capacity,
         })
     }

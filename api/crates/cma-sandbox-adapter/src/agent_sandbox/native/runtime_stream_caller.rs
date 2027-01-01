@@ -31,6 +31,9 @@ pub(super) use test_support::TeardownBarrierSlot;
 pub use test_support::TeardownControl;
 
 #[cfg(not(any(test, feature = "test-support")))]
+pub(super) type TeardownBarrierSlot = ();
+
+#[cfg(not(any(test, feature = "test-support")))]
 impl AgentSandboxClient {
     // formal: no decision — Return the original production stream directly.
     fn with_stream_teardown_fixture(&self, stream: RuntimeStream) -> RuntimeStream {
@@ -39,6 +42,7 @@ impl AgentSandboxClient {
 }
 
 impl AgentSandboxClient {
+    // formal: no decision — Forward the same stream arguments with the original ready authorization.
     pub(crate) async fn runtime_stream(
         &self,
         runtime: &RuntimeHandle,

@@ -53,7 +53,7 @@ impl AgentSandboxClient {
     pub fn arm_next_stream_teardown_barrier(&self) -> TeardownControl {
         let (barrier, control) = TeardownBarrier::pair();
         *self
-            .stream_teardown_barrier
+            ._stream_teardown_barrier
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(barrier);
         control
@@ -65,7 +65,7 @@ impl AgentSandboxClient {
         &self,
         stream: super::RuntimeStream,
     ) -> super::RuntimeStream {
-        let slot = self.stream_teardown_barrier.clone();
+        let slot = self._stream_teardown_barrier.clone();
         stream.with_teardown_wait(move || {
             let barrier = slot
                 .lock()
