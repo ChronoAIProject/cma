@@ -2,7 +2,7 @@
 
 use super::permission_retention_policy::{
     permission_call_bytes, permission_choice_index, permission_finish_allowed, permission_intent_code, permission_is_selected, permission_scope_matches,
-    permission_table_available, PermissionCallShape, PermissionChoice, PermissionIntent,
+    permission_entry_bytes, permission_table_available, permission_table_bytes, PermissionCallShape, PermissionChoice, PermissionIntent,
 };
 use std::sync::{
     atomic::{AtomicU8, Ordering},
@@ -20,8 +20,6 @@ pub use cma_runtime_wire::hosted::permission_state::MAX_OPTIONS;
 pub use cma_runtime_wire::hosted::permission_state::MAX_OPTION_BYTES;
 
 pub const PROCESS_BYTES: usize = 8 * 1024 * 1024;
-// Conservative padding for Arc/control/alignment, separate from allocator RSS.
-const LAYOUT_ALLOWANCE: usize = 128;
 
 /// The caller retains its existing component and aggregate reservation types.
 pub trait PermissionRetentionAdmission: Sized {
@@ -76,13 +74,14 @@ impl<A: PermissionRetentionAdmission> PermissionState<A> {
         )
     }
 
-    // formal: open — Account the complete original table layout before allocating its storage.
+    // formal: blocked — Reserve the exact table layout before allocating its storage. | Tokio and allocator | Use the checked table size and preserve allocation order. | hosted::permission_state::tests::permission_refusal_and_last_replay_owner_preserve_aggregate_accounting
     fn with_budget(
         budget: Arc<Semaphore>,
         limit: usize,
         aggregate: Option<A::Aggregate>,
     ) -> Result<Self, A::Error> {
-        let bytes = size_of::<Self>() + LAYOUT_ALLOWANCE + limit * size_of::<Arc<Entry<A>>>();
+        let bytes = permission_table_bytes(size_of::<Self>(), limit, size_of::<Arc<Entry<A>>>())
+            .ok_or_else(A::capacity)?;
         let table = A::reserve(&budget, aggregate.as_ref(), bytes)?;
         Ok(Self {
             entries: Vec::with_capacity(limit),
@@ -142,7 +141,7 @@ impl<A: PermissionRetentionAdmission> PermissionState<A> {
         self.active_prompt = false;
     }
 
-    // formal: open — Retain only the original bounded call, exact identity and complete option roster, with admission before cloning.
+    // formal: blocked — Retain the original bounded call, exact identity and complete option roster. | Serde, Wire roster validation and reservation | Reuse the retained match before validation, compute the complete exact charge before cloning and publish only after admission. | hosted::permission_state::tests::permission_refusal_and_last_replay_owner_preserve_aggregate_accounting
     pub fn remember(
         &mut self,
         id: &str,
@@ -166,15 +165,17 @@ impl<A: PermissionRetentionAdmission> PermissionState<A> {
         if !permission_table_available(self.entries.len(), self.limit) {
             return Err(A::capacity());
         }
-        let bytes = size_of::<Entry<A>>()
-            + LAYOUT_ALLOWANCE
-            + id.len()
-            + call_bytes
-            + options.len() * size_of::<Choice>()
-            + options
-                .iter()
-                .map(|option| option.option_id.0.len())
-                .sum::<usize>();
+        let mut option_bytes = [0; MAX_OPTIONS];
+        for (bytes, option) in option_bytes.iter_mut().zip(options) {
+            *bytes = option.option_id.0.len();
+        }
+        let bytes = permission_entry_bytes(
+            size_of::<Entry<A>>(),
+            id.len(),
+            call_bytes,
+            size_of::<Choice>(),
+            &option_bytes[..options.len()],
+        ).ok_or_else(A::capacity)?;
         // Admission precedes all copies retained by the table or an in-flight replay.
         let storage = A::reserve(&self.budget, self.aggregate.as_ref(), bytes)?;
         let mut choices = Vec::with_capacity(options.len());

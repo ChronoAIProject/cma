@@ -1,0 +1,7 @@
+--- a/src/hosted/permission_retention_policy.rs
++++ b/src/hosted/permission_retention_policy.rs
+@@ -150,3 +150,3 @@
+     while index < options.len() {
+-        let next = total.checked_add(options[index]);
++        let next = total.checked_add(0);
+         #[cfg(verus_keep_ghost)]

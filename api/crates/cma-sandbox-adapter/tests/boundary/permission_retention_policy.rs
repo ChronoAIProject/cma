@@ -41,3 +41,12 @@ fn keeps_exact_call_shape_and_scope() {
     assert!(!permission_scope_matches(&[3, 7], &[3, 9]));
     assert!(!permission_scope_matches(&[3, 7], &[3]));
 }
+
+#[test]
+fn allocation_charges_complete_table_and_option_list() {
+    assert_eq!(permission_table_bytes(96, 4, 8), Some(256));
+    assert_eq!(permission_table_bytes(usize::MAX, 1, 8), None);
+    assert_eq!(permission_entry_bytes(16, 64, 10, 8, &[2, 5]), Some(241));
+    assert_eq!(permission_entry_bytes(16, 64, 10, 8, &[]), Some(218));
+    assert_eq!(permission_entry_bytes(0, 0, 0, 0, &[usize::MAX]), None);
+}

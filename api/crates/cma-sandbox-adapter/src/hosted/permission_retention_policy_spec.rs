@@ -50,4 +50,53 @@ pub open spec fn permission_scope_matches_rule(retained: Seq<u8>, current: Seq<u
     matches <==> retained == current
 }
 
+
+pub open spec fn permission_table_bytes_rule(table: usize, slots: usize, slot: usize, total: Option<usize>) -> bool {
+    let size = table as int + 128 + slots as int * slot as int;
+    match total {
+        Some(bytes) => bytes as int == size,
+        None => size > usize::MAX as int,
+    }
+}
+
+pub open spec fn permission_entry_base_view(entry: usize, id: usize, call: usize, slot: usize, count: nat) -> int {
+    entry as int + 128 + id as int + call as int + count as int * slot as int
+}
+
+pub open spec fn permission_option_prefix(options: Seq<usize>, count: nat) -> int
+    decreases count,
+{
+    if count == 0 {
+        0
+    } else {
+        permission_option_prefix(options, (count - 1) as nat) + options[count as int - 1]
+    }
+}
+
+pub proof fn permission_option_prefix_monotonic(options: Seq<usize>, from: nat, to: nat)
+    requires from <= to <= options.len(),
+    ensures permission_option_prefix(options, from) <= permission_option_prefix(options, to),
+    decreases to - from,
+{
+    if from < to {
+        permission_option_prefix_monotonic(options, from, (to - 1) as nat);
+    }
+}
+
+pub open spec fn permission_entry_bytes_rule(
+    entry: usize,
+    id: usize,
+    call: usize,
+    slot: usize,
+    options: Seq<usize>,
+    total: Option<usize>,
+) -> bool {
+    let size = permission_entry_base_view(entry, id, call, slot, options.len())
+        + permission_option_prefix(options, options.len());
+    match total {
+        Some(bytes) => bytes as int == size,
+        None => size > usize::MAX as int,
+    }
+}
+
 }

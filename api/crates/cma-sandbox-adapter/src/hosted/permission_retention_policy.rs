@@ -122,3 +122,46 @@ pub fn permission_scope_matches(retained: &[u8], current: &[u8]) -> bool {
     ::vstd::prelude::proof! { assert(retained@ =~= current@); }
     true
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(total => ensures permission_table_bytes_rule(table, slots, slot, total)))]
+pub fn permission_table_bytes(table: usize, slots: usize, slot: usize) -> Option<usize> {
+    table.checked_add(128)?.checked_add(slots.checked_mul(slot)?)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(total => ensures permission_entry_bytes_rule(entry, id, call, slot, options@, total)))]
+pub fn permission_entry_bytes(
+    entry: usize,
+    id: usize,
+    call: usize,
+    slot: usize,
+    options: &[usize],
+) -> Option<usize> {
+    let mut total = entry.checked_add(128)?
+        .checked_add(id)?
+        .checked_add(call)?
+        .checked_add(options.len().checked_mul(slot)?)?;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= options@.len(),
+            total as int == permission_entry_base_view(entry, id, call, slot, options@.len())
+                + permission_option_prefix(options@, index as nat),
+        decreases options@.len() - index,
+    ))]
+    while index < options.len() {
+        let next = total.checked_add(options[index]);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(permission_option_prefix(options@, (index + 1) as nat)
+                == permission_option_prefix(options@, index as nat) + options@[index as int]);
+            if next is None {
+                assert(permission_option_prefix(options@, options@.len())
+                    >= permission_option_prefix(options@, (index + 1) as nat)) by {
+                    permission_option_prefix_monotonic(options@, (index + 1) as nat, options@.len());
+                }
+            }
+        }
+        total = next?;
+        index += 1;
+    }
+    Some(total)
+}

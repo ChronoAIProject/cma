@@ -89,4 +89,23 @@ pub fn scope(retained: &[u8], current: &[u8]) {
     assert(actual == (retained@ == current@) && exact && !changed && !shorter); // checks permission_scope_matches_rule with permission_retention_policy::scope in permission_retention_policy::keeps_exact_call_shape_and_scope
 }
 
+
+pub fn table_bytes() {
+    let exact = permission_table_bytes(96, 4, 8);
+    let overflow = permission_table_bytes(usize::MAX, 1, 8);
+    assert(exact == Some(256) && overflow is None); // checks permission_table_bytes_rule with permission_retention_policy::table_bytes in permission_retention_policy::allocation_charges_complete_table_and_option_list
+}
+
+pub fn entry_bytes() {
+    let options: [usize; 2] = [2, 5];
+    let exact = permission_entry_bytes(16, 64, 10, 8, &options);
+    let overflow = permission_entry_bytes(usize::MAX, 1, 2, 8, &options);
+    proof {
+        assert(options@ =~= seq![2usize, 5usize]);
+        reveal_with_fuel(permission_option_prefix, 3);
+        permission_option_prefix_monotonic(options@, 0, options@.len());
+    }
+    assert(exact == Some(241) && overflow is None); // checks permission_entry_bytes_rule with permission_retention_policy::entry_bytes in permission_retention_policy::allocation_charges_complete_table_and_option_list
+}
+
 }
