@@ -292,7 +292,7 @@ async fn settlement_driver_keeps_retry_and_terminal_custody() {
             assert_eq!(saved.status, WorkspaceStatus::Preparing);
             assert_eq!(saved.work.ready_at, rfc3339_at(now + delay));
             assert_eq!(saved.work.attempts, claim.work.attempts + 1);
-            assert(!called.get());
+            assert!(!called.get());
             assert_eq!(diagnostic, None);
             assert!(events.is_empty());
         } else {
