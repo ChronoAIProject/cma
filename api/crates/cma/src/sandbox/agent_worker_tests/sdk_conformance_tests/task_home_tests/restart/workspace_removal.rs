@@ -1,5 +1,5 @@
-use super::*;
 use super::owner_stop::start_owner_fixture;
+use super::*;
 use crate::sandbox::agent_process_proof::RestartObservation;
 use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
 use crate::sandbox::workspace_worker::{
@@ -230,7 +230,7 @@ async fn exercise_workspace_removal(segmented: bool) {
     harness.adapter = adapter.clone();
     let operations = AgentOperationService::new(store.clone(), harness.registry.clone());
     let mut config =
-        AgentWorkerConfig::new(member, DEPLOYMENT_ID).with_ownership(Some(owner));
+        AgentWorkerConfig::new(member, DEPLOYMENT_ID).with_ownership(Some(owner.clone()));
     config.owner_stop_settlement_enabled = true;
     harness.worker = AgentWorker::new(
         AgentWorkerDependencies {
@@ -260,6 +260,7 @@ async fn exercise_workspace_removal(segmented: bool) {
         .admit("workspace-removal-active-turn", Vec::new())
         .await;
     let ready = harness.drive_ready(&agent.id).await;
+    let authority = owner.local(&ready.id).await.unwrap();
     if segmented {
         enable_segments(&store, &ready).await;
         let marker = AgentLogKind::AvailableCommandsSet {
@@ -270,9 +271,10 @@ async fn exercise_workspace_removal(segmented: bool) {
             appended_at: layer2_core::now_rfc3339(),
             fingerprint: [7; 32],
         };
-        store
-            .append_agent_log_keyed(&ready.id, &identity, marker)
+        authority
+            .run(store.append_agent_log_keyed(&ready.id, &identity, marker))
             .await
+            .unwrap()
             .unwrap();
     }
     assert_format(&store, &ready.id, segmented).await;
@@ -281,13 +283,14 @@ async fn exercise_workspace_removal(segmented: bool) {
         subject: ready.owner.clone(),
         authorization: Authorization::new([Capability::UseOwnSandboxes]),
     };
-    operations
-        .send_message(
+    authority
+        .run(operations.send_message(
             &caller,
             &ready.id,
             "Stream a reply before workspace deletion".into(),
-        )
+        ))
         .await
+        .unwrap()
         .unwrap();
     let working = harness.stored(&agent.id).await;
     let turn = working.conversation.active_turn.expect("active turn");
@@ -302,8 +305,8 @@ async fn exercise_workspace_removal(segmented: bool) {
         None,
         true,
     );
-    let recorded = recorder
-        .record_update(
+    let recorded = authority
+        .run(recorder.record_update(
             &agent.id,
             1,
             &mut AgentMessageAssembly::default(),
@@ -311,8 +314,9 @@ async fn exercise_workspace_removal(segmented: bool) {
                 ContentBlock::from("partial streamed reply"),
             ))),
             layer2_core::now_rfc3339(),
-        )
+        ))
         .await
+        .unwrap()
         .unwrap();
     assert!(recorded.appended.iter().any(|entry| matches!(
         &entry.kind,

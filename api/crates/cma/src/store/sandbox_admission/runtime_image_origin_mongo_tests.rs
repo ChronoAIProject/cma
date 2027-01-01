@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::sandbox_mongo_integration_tests::workspace_admission_tests::seed_fixture_default_profiles;
 use crate::store::{CreateResult, LifecycleBehavior, LifecycleInput, MongoAgentLifecycleStore};
 use layer2_core::profiles::private_sandbox_profile_id;
 use layer2_core::sandbox::SandboxRuntimeImageOrigin;
@@ -10,6 +11,7 @@ async fn desktop_image_origin_survives_operation_reclaim_and_release_change() {
     let db = client.database(&name);
     let operations = MongoAgentLifecycleStore::open(&db).await.unwrap();
     let mut store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    seed_fixture_default_profiles(&store).await;
     store.install_sandbox_admission_routing_fixture().unwrap();
     store.runtime_image_origin_enabled = true;
     let original = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
