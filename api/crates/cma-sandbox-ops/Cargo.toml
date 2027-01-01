@@ -2396,6 +2396,8 @@ items = [
     "worker::cold_home_dispatch",
     "worker::cold_home_dispatch::complete_original_home_dispatch",
     "worker::cold_home_dispatch::advance_cold_home_revision",
+    "worker::home::cold_home_readback",
+    "worker::cold_home_dispatch::cold_home_readiness_deadline",
 ]
 
 [[package.metadata.cma.does]]

@@ -1,13 +1,17 @@
 //! Resolve the original Home preparation under the Store's single-send decision.
 
 use cma_types::content_digest::order::compare;
+use layer2_core::sandbox::{Sandbox, SandboxStoreError};
 use layer3_adapter::{HomePreparation, HomeProvisionReceipt, HomeVolumeReceipt, HomeVolumeStore};
+use std::{future::Future, time::Duration};
+use tokio::time::Instant;
 
 use super::{
     credential_rules::credential_revision,
     home::{
-        accepted_home_needs_provider_check, cold_home_progress_timestamp, cold_home_receipt_action,
-        ColdHomeReceiptAction, ColdHomeStoreDispatch,
+        accepted_home_needs_provider_check, cold_home_progress_timestamp, cold_home_readback,
+        cold_home_receipt_action, cold_home_recheck_budget, cold_home_recheck_lease,
+        ColdHomeReceiptAction, ColdHomeStoreDispatch, ColdHomeWriteRefusal,
     },
 };
 
@@ -51,4 +55,27 @@ pub fn advance_cold_home_revision(
         *updated_at = now;
     }
     Some(previous)
+}
+
+// formal: blocked — Sample monotonic time before the Store clock, then qualify the exact executing Create Home and lease before using its budget. | clocks, Store futures and SandboxHome equality | cold_home_readback, cold_home_recheck_lease, cold_home_recheck_budget | home_worker::cold_home_readiness_reads_clock_before_qualified_lease
+pub async fn cold_home_readiness_deadline(
+    parent: &Sandbox,
+    observe_time: impl FnOnce() -> Instant,
+    clock: impl Future<Output = Result<i64, SandboxStoreError>>,
+    readback: impl Future<Output = Result<Option<Sandbox>, SandboxStoreError>>,
+) -> Result<Option<Instant>, ColdHomeWriteRefusal> {
+    let sampled_at = observe_time();
+    let now = clock.await.map_err(|_| ColdHomeWriteRefusal::Retry)?;
+    let current = cold_home_readback(readback.await)?;
+    let lease = cold_home_recheck_lease(
+        current.runtime.is_some(),
+        &current.lifecycle.home,
+        &parent.lifecycle.home,
+        current.operation_lease(),
+        PartialEq::eq,
+    )?;
+    Ok(
+        cold_home_recheck_budget(lease.lease_until_ms, lease.deadline_at_ms, now)
+            .and_then(|remaining| sampled_at.checked_add(Duration::from_millis(remaining))),
+    )
 }

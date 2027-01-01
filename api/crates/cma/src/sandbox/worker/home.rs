@@ -1,9 +1,10 @@
 //! Run cold Create allocation and Home progress under the admitted operation fence.
 
+use cma_sandbox_ops::worker::cold_home_dispatch::cold_home_readiness_deadline;
 use cma_sandbox_ops::worker::home::{
     cold_home_entry, cold_home_execution, cold_home_guarded_pool, cold_home_machine_lane,
-    cold_home_next, cold_home_pool_fallback, cold_home_publish_result, cold_home_recheck_budget,
-    cold_home_recheck_lease, cold_home_runtime_evidence,
+    cold_home_next, cold_home_pool_fallback, cold_home_publish_result, cold_home_readback,
+    cold_home_runtime_evidence,
     cold_home_recover_pool, cold_home_release_guard, cold_home_warm_pool,
     confirm_cold_home_dispatch, prepare_cold_home_runtime, retain_home_observation, select_cold_home_journal,
     write_cold_home_progress, ColdHomeExecution, ColdHomeNext, ColdHomePreparation,
@@ -11,7 +12,7 @@ use cma_sandbox_ops::worker::home::{
     ColdHomeWriteRefusal,
 };
 use cma_sandbox_ops::worker::retry_rules::relative_create_retry;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxStoreError};
@@ -403,11 +404,8 @@ impl SandboxWorker {
                 if !relative_create_retry(&error) {
                     return Err(error);
                 }
-                let current = store
-                    .read_executing_create(ctx)
-                    .await
-                    .map_err(|_| retry(ctx))?
-                    .ok_or(PhaseBError::CustodyLost)?;
+                let current = cold_home_readback(store.read_executing_create(ctx).await)
+                    .map_err(|refusal| cold_home_refusal(ctx, refusal))?;
                 parent = retain_home_observation(parent, previous, current).ok_or(error)?;
                 save_progress(store, ctx, &mut parent, None).await?;
             }
@@ -501,33 +499,20 @@ fn a_home_observation_only_survives_an_activity_revision() {
     assert!(merge(admitted).is_none());
 }
 
+// formal: blocked — Pass the original local clock, Store clock and executing Create read to the Home readiness driver. | MongoDB and Tokio clocks | cold_home_readback, cold_home_recheck_lease, cold_home_recheck_budget | home_worker::cold_home_readiness_reads_clock_before_qualified_lease
 async fn cold_home_recheck_deadline(
     store: &MongoSandboxStore,
     ctx: &OperationContext,
     parent: &Sandbox,
 ) -> Result<Option<Instant>, PhaseBError> {
-    // Sample time before the read so the read's latency consumes the lease budget.
-    let sampled_at = Instant::now();
-    let now_ms = store
-        .sandbox_phases("provisioning")
-        .server_time_ms()
-        .await
-        .map_err(|_| retry(ctx))?;
-    let current = store
-        .read_executing_create(ctx)
-        .await
-        .map_err(|_| retry(ctx))?
-        .ok_or(PhaseBError::CustodyLost)?;
-    let lease = cold_home_recheck_lease(
-        current.runtime.is_some(),
-        &current.lifecycle.home,
-        &parent.lifecycle.home,
-        current.operation_lease(),
-        PartialEq::eq,
+    cold_home_readiness_deadline(
+        parent,
+        Instant::now,
+        async { store.sandbox_phases("provisioning").server_time_ms().await },
+        store.read_executing_create(ctx),
     )
-    .map_err(|refusal| cold_home_refusal(ctx, refusal))?;
-    Ok(cold_home_recheck_budget(lease.lease_until_ms, lease.deadline_at_ms, now_ms)
-        .and_then(|remaining| sampled_at.checked_add(Duration::from_millis(remaining))))
+    .await
+    .map_err(|refusal| cold_home_refusal(ctx, refusal))
 }
 
 // formal: blocked — Pass the actual Store readback to the exact publication rule and bind its phase error. | MongoDB result and retry clock | cold_home_publish_result | home_worker::cold_home_confirm_observes_only_the_selected_writes

@@ -1,0 +1,7 @@
+--- a/src/worker/home_spec.rs
++++ b/src/worker/home_spec.rs
+@@ -190,3 +190,3 @@
+     &&& (result == Err(ColdHomeWriteRefusal::Retry) <==> readback is Err)
+-    &&& (readback matches Ok(Some(original)) ==> result == Ok(original))
++    &&& (readback matches Ok(Some(original)) ==> result is Ok)
+ }

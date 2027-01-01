@@ -440,3 +440,15 @@ where
         None => Err(ColdHomeWriteRefusal::CustodyLost),
     }
 }
+
+// Rule — Keep the exact executing Create readback, distinguishing lost custody from a Store error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cold_home_readback_rule(readback, result)))]
+pub fn cold_home_readback<Parent, Error>(
+    readback: Result<Option<Parent>, Error>,
+) -> Result<Parent, ColdHomeWriteRefusal> {
+    match readback {
+        Ok(Some(parent)) => Ok(parent),
+        Ok(None) => Err(ColdHomeWriteRefusal::CustodyLost),
+        Err(_) => Err(ColdHomeWriteRefusal::Retry),
+    }
+}

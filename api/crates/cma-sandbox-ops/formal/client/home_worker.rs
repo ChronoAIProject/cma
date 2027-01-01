@@ -2,6 +2,16 @@ use cma_sandbox_ops::worker::home::*;
 use std::cmp::Ordering;
 
 verus! {
+pub fn check_cold_home_readback_rule(readback: Result<Option<u64>, u8>) {
+    let observed = cold_home_readback(Ok::<_, u8>(Some(71u64)));
+    let absent = cold_home_readback(Ok::<Option<u64>, u8>(None));
+    let offline = cold_home_readback(Err::<Option<u64>, _>(7u8));
+    assert(observed == Ok(71u64) && absent == Err(ColdHomeWriteRefusal::CustodyLost) && offline == Err(ColdHomeWriteRefusal::Retry)); // checks cold_home_readback_rule with check_cold_home_readback_rule in home_worker::cold_home_readback_keeps_original_disposition
+    let selected = cold_home_readback(readback);
+    assert(readback matches Ok(Some(original)) ==> selected == Ok(original));
+    assert(selected == Err(ColdHomeWriteRefusal::CustodyLost) <==> readback == Ok(None));
+}
+
 pub fn check_cold_home_runtime_evidence_rule(evidence: Option<u64>) {
     let exact = cold_home_runtime_evidence(Some(71u64));
     let missing = cold_home_runtime_evidence(None::<u64>);

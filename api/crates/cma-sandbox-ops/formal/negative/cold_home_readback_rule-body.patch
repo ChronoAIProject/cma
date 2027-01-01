@@ -1,0 +1,7 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -450,3 +450,3 @@
+         Ok(Some(parent)) => Ok(parent),
+-        Ok(None) => Err(ColdHomeWriteRefusal::CustodyLost),
++        Ok(None) => Err(ColdHomeWriteRefusal::Retry),
+         Err(_) => Err(ColdHomeWriteRefusal::Retry),

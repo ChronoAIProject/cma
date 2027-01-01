@@ -182,4 +182,12 @@ pub open spec fn cold_home_recheck_lease_rule<'a, 'home, Home, Lease>(
         }
     }
 }
+
+pub open spec fn cold_home_readback_rule<Parent, Error>(
+    readback: Result<Option<Parent>, Error>, result: Result<Parent, ColdHomeWriteRefusal>,
+) -> bool {
+    &&& (result == Err(ColdHomeWriteRefusal::CustodyLost) <==> readback == Ok(None))
+    &&& (result == Err(ColdHomeWriteRefusal::Retry) <==> readback is Err)
+    &&& (readback matches Ok(Some(original)) ==> result == Ok(original))
+}
 }

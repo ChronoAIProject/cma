@@ -655,3 +655,127 @@ async fn cold_home_runtime_funds_before_confirming_its_dispatch() {
         assert_eq!(observed.into_inner(), order);
     }
 }
+
+#[test]
+fn cold_home_readback_keeps_original_disposition() {
+    use cma_sandbox_ops::worker::home::{cold_home_readback, ColdHomeWriteRefusal};
+
+    let parent = String::from("the original Sandbox");
+    assert_eq!(
+        cold_home_readback(Ok::<_, &str>(Some(parent.clone()))),
+        Ok(parent)
+    );
+    assert_eq!(
+        cold_home_readback(Ok::<Option<String>, &str>(None)),
+        Err(ColdHomeWriteRefusal::CustodyLost)
+    );
+    assert_eq!(
+        cold_home_readback(Err::<Option<String>, _>("store unavailable")),
+        Err(ColdHomeWriteRefusal::Retry)
+    );
+}
+
+#[tokio::test]
+async fn cold_home_readiness_reads_clock_before_qualified_lease() {
+    use cma_sandbox_ops::worker::{
+        cold_home_dispatch::cold_home_readiness_deadline, home::ColdHomeWriteRefusal,
+    };
+    use layer2_core::sandbox::{
+        lifecycle::{ActiveOpLease, MajorOpKind},
+        SandboxStoreError,
+    };
+    use std::{cell::RefCell, time::Duration};
+    use tokio::time::Instant;
+
+    let (mut parent, _) = super::runtime_authority_fixture();
+    parent.runtime = None;
+    parent.hydrate_operation_lease(None);
+    let mut current = parent.clone();
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "create:fixture".into(),
+        MajorOpKind::ProvisionSandbox,
+        "worker".into(),
+        0,
+    )
+    .unwrap();
+    lease.lease_until_ms = 20;
+    lease.deadline_at_ms = 18;
+    current.hydrate_operation_lease(Some(lease));
+    let mut foreign_home = current.clone();
+    foreign_home.lifecycle.home.as_mut().unwrap().receipt = None;
+    let offline = || SandboxStoreError::Unavailable("fixture".into());
+    let sample = Instant::now();
+    for (clock, readback, expected, order) in [
+        (
+            Err(offline()),
+            Ok(Some(current.clone())),
+            Err(ColdHomeWriteRefusal::Retry),
+            &["instant", "clock"][..],
+        ),
+        (
+            Ok(18),
+            Err(offline()),
+            Err(ColdHomeWriteRefusal::Retry),
+            &["instant", "clock", "readback"][..],
+        ),
+        (
+            Ok(18),
+            Ok(None),
+            Err(ColdHomeWriteRefusal::CustodyLost),
+            &["instant", "clock", "readback"][..],
+        ),
+        (
+            Ok(18),
+            Ok(Some(parent.clone())),
+            Err(ColdHomeWriteRefusal::CustodyLost),
+            &["instant", "clock", "readback"][..],
+        ),
+        (
+            Ok(18),
+            Ok(Some(foreign_home)),
+            Err(ColdHomeWriteRefusal::Retry),
+            &["instant", "clock", "readback"][..],
+        ),
+        (
+            Ok(16),
+            Ok(Some(current.clone())),
+            Ok(Some(sample + Duration::from_millis(2))),
+            &["instant", "clock", "readback"][..],
+        ),
+        (
+            Ok(18),
+            Ok(Some(current.clone())),
+            Ok(Some(sample)),
+            &["instant", "clock", "readback"][..],
+        ),
+        (
+            Ok(19),
+            Ok(Some(current)),
+            Ok(None),
+            &["instant", "clock", "readback"][..],
+        ),
+    ] {
+        let trace = RefCell::new(Vec::new());
+        assert_eq!(
+            cold_home_readiness_deadline(
+                &parent,
+                || {
+                    trace.borrow_mut().push("instant");
+                    sample
+                },
+                async {
+                    trace.borrow_mut().push("clock");
+                    clock
+                },
+                async {
+                    trace.borrow_mut().push("readback");
+                    readback
+                },
+            )
+            .await,
+            expected
+        );
+        assert_eq!(trace.into_inner(), order);
+    }
+}
