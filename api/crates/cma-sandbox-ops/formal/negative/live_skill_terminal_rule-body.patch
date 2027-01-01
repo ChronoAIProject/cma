@@ -1,0 +1,11 @@
+--- a/src/agent_worker/skill_publication_rules.rs
++++ b/src/agent_worker/skill_publication_rules.rs
+@@ -258,5 +258,5 @@
+     match error {
+         None => LiveSkillTerminal::Installed,
+-        Some(reason) => LiveSkillTerminal::Failed(reason),
+-    }
+-}
++        Some(_) => LiveSkillTerminal::Installed,
++    }
++}

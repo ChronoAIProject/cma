@@ -1,0 +1,9 @@
+--- a/src/agent_worker/skill_publication_rules_spec.rs
++++ b/src/agent_worker/skill_publication_rules_spec.rs
+@@ -141,5 +141,5 @@
+ pub open spec fn live_skill_terminal_rule(error: Option<&str>, result: LiveSkillTerminal<'_>) -> bool {
+     match result {
+-        LiveSkillTerminal::Installed => error is None,
++        LiveSkillTerminal::Installed => true,
+         LiveSkillTerminal::Failed(reason) => error == Some(reason),
+     }

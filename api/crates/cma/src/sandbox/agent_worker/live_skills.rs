@@ -3,21 +3,22 @@ use super::{
     AgentWorker,
 };
 use cma_sandbox_ops::agent_worker::{
+    live_skill_mutation::{prepare_live_skill_mutation, prepare_live_skill_result},
     live_skill_publication::SkillPublication,
     live_skill_reply::{observe_live_skill_reply, upgrade_refusal, LiveSkillOutcome},
     skill_publication::current_skill_fence,
     skill_publication_rules::{
-        live_skill_mutation_counters, live_skill_needs_restored, live_skill_origin_is_current,
-        live_skill_parents_ready, live_skill_preparation_retry, live_skill_release_matches,
-        live_skill_runtime, LiveSkillRetry,
+        live_skill_needs_restored, live_skill_origin_is_current, live_skill_parents_ready,
+        live_skill_preparation_retry, live_skill_release_matches, live_skill_runtime,
+        LiveSkillRetry,
     },
     skill_request,
 };
 use layer2_core::{
     operation_keys::DeterministicKeyTree,
     rfc3339_at,
-    sandbox::store::{AgentSkillResultGuard, AgentWorkMutation, SandboxStoreError},
-    sandbox::{Agent, AgentLogKind, AgentSkillInstallStatus as Status},
+    sandbox::store::{AgentSkillResultGuard, SandboxStoreError},
+    sandbox::{Agent, AgentLogKind},
 };
 use layer3_adapter::wire::v4::{
     InstallSkillPayload, InstallSkillRequest, MutationProvenance, RuntimeIdentity,
@@ -345,27 +346,7 @@ impl AgentWorker {
         guard: &AgentSkillResultGuard,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
-        let mut next = agent.clone();
-        let installation = next
-            .work
-            .live_skills
-            .last_mut()
-            .expect("durable skill intent");
-        installation.status = if error.is_some() {
-            Status::Failed
-        } else {
-            Status::Installed
-        };
-        installation.error = error.map(str::to_owned);
-        let log = AgentLogKind::SkillInstallationChanged {
-            skill_id: installation.reference.id.as_str().into(),
-            status: installation.status,
-        };
-        next.work.lease = None;
-        next.work.ready_at = rfc3339_at(now);
-        next.work.attempts = 0;
-        next.work.cleanup_not_before = None;
-        let mutation = self.skill_mutation(agent, next, vec![log], now)?;
+        let mutation = prepare_live_skill_result(&agent, &self.config.holder, error, now)?;
         self.dependencies
             .store
             .commit_agent_skill_result(mutation, guard.clone())
@@ -378,39 +359,10 @@ impl AgentWorker {
         logs: Vec<AgentLogKind>,
         now: SystemTime,
     ) -> Result<Agent, SandboxStoreError> {
-        let mutation = self.skill_mutation(current, next, logs, now)?;
+        let mutation = prepare_live_skill_mutation(&current, next, logs, &self.config.holder, now)?;
         let next = mutation.agent.clone();
         self.dependencies.store.commit_agent_work(mutation).await?;
         Ok(next)
-    }
-
-    fn skill_mutation(
-        &self,
-        current: Agent,
-        mut next: Agent,
-        logs: Vec<AgentLogKind>,
-        now: SystemTime,
-    ) -> Result<AgentWorkMutation, SandboxStoreError> {
-        let stamp = rfc3339_at(now);
-        next.updated_at = stamp.clone();
-        let (revision, sequence) = live_skill_mutation_counters(
-            current.revision,
-            current.conversation.last_seq,
-            logs.len() as u64,
-        )
-        .ok_or(SandboxStoreError::Conflict)?;
-        next.revision = revision;
-        next.conversation.last_seq = sequence;
-        Ok(AgentWorkMutation {
-            expected_agent_revision: current.revision,
-            holder: self.config.holder.clone(),
-            fence: self.skill_claim_fence(&current, now)?,
-            agent: next,
-            worktree: None,
-            appended_at: stamp,
-            sandbox_event: None,
-            agent_logs: logs,
-        })
     }
 
     fn skill_claim_fence(&self, agent: &Agent, now: SystemTime) -> Result<u64, SandboxStoreError> {

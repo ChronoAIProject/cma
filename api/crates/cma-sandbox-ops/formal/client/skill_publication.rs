@@ -173,4 +173,11 @@ pub fn check_live_skill_route_rule(reply: LiveSkillReply, upgrade: bool) {
     assert(upgrade_conflict matches LiveSkillRoute::Failed(code) && code@ == "runtime_skill_upgrade_conflict"@);
 }
 
+pub fn check_live_skill_terminal(error: Option<&str>) {
+    let result = live_skill_terminal(error);
+    assert(match error { None => result is Installed, Some(original) => result matches LiveSkillTerminal::Failed(reason) && reason@ == original@ }); // checks live_skill_terminal_rule with check_live_skill_terminal in skill_publication::live_skill_terminal_keeps_error_and_write_identity
+    let empty = live_skill_terminal(Some(""));
+    assert(empty matches LiveSkillTerminal::Failed(reason) && reason@ == ""@);
+}
+
 }

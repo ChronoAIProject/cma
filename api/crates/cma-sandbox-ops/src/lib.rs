@@ -94,6 +94,7 @@ pub mod agent_worker {
     pub mod retained_retry_outcome_rules;
     pub mod scoped_control_rules;
     pub mod scoped_stop_delete;
+    pub mod live_skill_mutation;
     pub mod live_skill_publication;
     pub mod live_skill_publication_rules;
     pub mod live_skill_reply;

@@ -138,4 +138,11 @@ pub open spec fn live_skill_route_rule(reply: LiveSkillReply, upgrade: bool, res
     }
 }
 
+pub open spec fn live_skill_terminal_rule(error: Option<&str>, result: LiveSkillTerminal<'_>) -> bool {
+    match result {
+        LiveSkillTerminal::Installed => error is None,
+        LiveSkillTerminal::Failed(reason) => error == Some(reason),
+    }
+}
+
 }

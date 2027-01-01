@@ -244,3 +244,19 @@ pub fn live_skill_route(reply: LiveSkillReply, upgrade: bool) -> LiveSkillRoute 
         (Reply::IdentityConflict, false) | (Reply::Other, _) => Route::Retry,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveSkillTerminal<'a> {
+    Installed,
+    Failed(&'a str),
+}
+
+// Rule — A supplied error always fails the Skill and preserves that exact text.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures live_skill_terminal_rule(error, result)))]
+pub fn live_skill_terminal(error: Option<&str>) -> LiveSkillTerminal<'_> {
+    match error {
+        None => LiveSkillTerminal::Installed,
+        Some(reason) => LiveSkillTerminal::Failed(reason),
+    }
+}

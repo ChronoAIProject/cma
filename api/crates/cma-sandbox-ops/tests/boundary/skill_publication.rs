@@ -480,3 +480,56 @@ fn live_skill_reply_requires_the_original_receipt_and_fence() {
         assert_eq!(observe_live_skill_reply(Ok(wrong), &request), LiveSkillOutcome::Conflict);
     }
 }
+
+#[test]
+fn live_skill_terminal_keeps_error_and_write_identity() {
+    use cma_sandbox_ops::agent_worker::live_skill_mutation::prepare_live_skill_result;
+    use layer2_core::sandbox::{
+        store::SandboxStoreError, AgentLogKind, AgentSkillInstallStatus,
+    };
+
+    let mut agent = pending_agent();
+    agent.revision = 13;
+    agent.conversation.last_seq = 21;
+    agent.work.attempts = 3;
+    agent.work.cleanup_not_before = Some("2026-09-05T00:00:40Z".into());
+    let now = lease_deadline() - Duration::from_secs(1);
+    let expected_at = "2026-09-05T00:00:29Z";
+    let cases = [
+        (None, AgentSkillInstallStatus::Installed),
+        (Some(""), AgentSkillInstallStatus::Failed),
+        (Some("retained error"), AgentSkillInstallStatus::Failed),
+    ];
+    for (error, status) in cases {
+        let mutation = prepare_live_skill_result(&agent, "worker", error, now).unwrap();
+        let skill = mutation.agent.work.live_skills.last().unwrap();
+        assert_eq!(skill.status, status);
+        assert_eq!(skill.error.as_deref(), error);
+        assert_eq!(mutation.expected_agent_revision, 13);
+        assert_eq!(mutation.agent.revision, 14);
+        assert_eq!(mutation.agent.conversation.last_seq, 22);
+        assert_eq!(mutation.holder, "worker");
+        assert_eq!(mutation.fence, 7);
+        assert_eq!(mutation.agent.updated_at, expected_at);
+        assert_eq!(mutation.appended_at, expected_at);
+        assert_eq!(mutation.agent.work.ready_at, expected_at);
+        assert_eq!(mutation.agent.work.attempts, 0);
+        assert!(mutation.agent.work.lease.is_none());
+        assert!(mutation.agent.work.cleanup_not_before.is_none());
+        assert!(mutation.worktree.is_none() && mutation.sandbox_event.is_none());
+        assert!(matches!(
+            mutation.agent_logs.as_slice(),
+            [AgentLogKind::SkillInstallationChanged { skill_id, status: recorded }]
+                if skill_id.as_str() == "skill-original" && *recorded == status
+        ));
+    }
+    assert!(matches!(
+        prepare_live_skill_result(&agent, "other", None, now),
+        Err(SandboxStoreError::Conflict)
+    ));
+    agent.conversation.last_seq = u64::MAX;
+    assert!(matches!(
+        prepare_live_skill_result(&agent, "worker", None, now),
+        Err(SandboxStoreError::Conflict)
+    ));
+}
