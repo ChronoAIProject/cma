@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_plan_policy.rs
++++ b/src/agent_sandbox/pool/management_plan_policy.rs
+@@ -15,3 +15,3 @@
+ pub fn pool_plan_authority_matches(matches_scope: bool, rebuilt_matches: Option<bool>) -> bool {
+-    matches_scope && matches!(rebuilt_matches, Some(true))
++    matches_scope
+ }

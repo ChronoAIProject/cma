@@ -2,6 +2,9 @@
 use cma_sandbox_adapter::{
     claim_inventory_policy::InventoryPageError,
     management_inventory::{list_pool_inventory, PoolInventoryError},
+    management_plan_policy::{
+        pool_cold_authority_matches, pool_plan_authority_matches, pool_plan_scope_matches,
+    },
     management_selection::{
         pool_selection_canary_allowed, pool_selection_legacy_matches, pool_selection_matches,
         pool_selection_request_matches,
@@ -64,6 +67,7 @@ impl AgentSandboxPools {
         })
     }
 
+    // formal: blocked — Rebuild the retained plan and configure only under the original authority. | Typed Pod policy reconstruction, validation and provider effects | Check namespace and deployment first. Validate the complete rebuilt plan before any provider call. | agent_sandbox::pool::management_tests::planned_configuration_refuses_foreign_scope_before_rebuilding
     pub async fn configure_planned(
         &self,
         plan: &NativePoolConfiguration,
@@ -75,10 +79,14 @@ impl AgentSandboxPools {
         original.config.image_pull_secrets = plan.pod_policy.image_pull_secrets.clone();
         original.config.template_network_policy = plan.pod_policy.template_network_policy.clone();
         original.config.template_fs_group_change_policy = plan.pod_policy.fs_group_change_policy;
-        if plan.namespace != self.config.namespace
-            || plan.deployment != self.config.deployment
-            || original.plan(&plan.spec)? != *plan
-        {
+        let scope_matches = pool_plan_scope_matches(
+            (&plan.namespace, &plan.deployment),
+            (&self.config.namespace, &self.config.deployment),
+        );
+        let rebuilt_matches = scope_matches
+            .then(|| original.plan(&plan.spec).map(|rebuilt| rebuilt == *plan))
+            .transpose()?;
+        if !pool_plan_authority_matches(scope_matches, rebuilt_matches) {
             return Err(rejected(
                 "native pool configuration belongs to another authority",
             ));
@@ -208,6 +216,7 @@ impl AgentSandboxPools {
     }
 
     /// Create a cold template without ever changing an administrator's replica target.
+    // formal: blocked — Reuse or create a zero-target pool with its original template. | Kubernetes template and pool reads and creates | Preserve the original admission and compare the observed spec, Pod policy and template UID before returning. | agent_sandbox::pool::native_home_tests::cold_selection_creates_zero_pool_and_preserves_existing_target_without_seed
     async fn ensure_cold_pool(&self, spec: &NativePoolSpec) -> Result<NativePoolStatus> {
         let desired = model::template(&self.config, spec)?;
         let template = super::ensure_observed(&self.templates, &desired).await?;
@@ -223,10 +232,12 @@ impl AgentSandboxPools {
         };
         let status = self.discover(&pool).await?;
         super::binding_resources::admitting(&pool)?;
-        if status.binding.spec != *spec
-            || status.binding.pod_policy != NativePoolPodPolicy::from(&self.config)
-            || status.binding.template_uid != template.uid().unwrap_or_default()
-        {
+        if !pool_cold_authority_matches(
+            status.binding.spec == *spec,
+            status.binding.pod_policy == NativePoolPodPolicy::from(&self.config),
+            template.metadata.uid.as_deref(),
+            &status.binding.template_uid,
+        ) {
             return Err(rejected("native cold pool authority changed"));
         }
         Ok(status)

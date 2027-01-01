@@ -65,6 +65,46 @@ async fn planned_creation_keeps_pod_policy_after_lost_ack_and_rejects_other_scop
 }
 
 #[tokio::test]
+async fn planned_configuration_refuses_foreign_scope_before_rebuilding() {
+    let fixture = Fixture::new().await;
+    let pool = &fixture.client;
+    let original = pool.plan(&spec()).unwrap();
+    let wrong_scope = crate::AdapterError::Rejected(
+        "native pool configuration belongs to another authority".into(),
+    );
+    let mut invalid_spec = original.clone();
+    invalid_spec.spec.cpu_millis = 0;
+    let invalid = pool.plan(&invalid_spec.spec).unwrap_err();
+    assert_ne!(invalid, wrong_scope);
+    assert_eq!(
+        pool.configure_planned(&invalid_spec, 0).await.unwrap_err(),
+        invalid
+    );
+
+    for namespace in [true, false] {
+        let mut foreign = invalid_spec.clone();
+        if namespace {
+            foreign.namespace = "foreign".into();
+        } else {
+            foreign.deployment = "foreign".into();
+        }
+        assert_eq!(
+            pool.configure_planned(&foreign, 0).await.unwrap_err(),
+            wrong_scope,
+        );
+    }
+    let mut different_digest = original;
+    different_digest.config_sha256 = "0".repeat(64);
+    assert_eq!(
+        pool.configure_planned(&different_digest, 0)
+            .await
+            .unwrap_err(),
+        wrong_scope,
+    );
+    assert!(fixture.state.lock().unwrap().calls.is_empty());
+}
+
+#[tokio::test]
 async fn inventory_reconstructs_exact_bindings_and_selection_requires_current_ready_policy() {
     let fixture = Fixture::new().await;
     assert!(fixture.client.inventory().await.unwrap().is_empty());

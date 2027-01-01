@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_plan_policy.rs
++++ b/src/agent_sandbox/pool/management_plan_policy.rs
+@@ -29,3 +29,3 @@
+     };
+-    spec_matches && policy_matches && same_template
++    spec_matches && same_template
+ }

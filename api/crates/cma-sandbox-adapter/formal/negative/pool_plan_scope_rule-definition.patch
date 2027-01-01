@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_plan_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_plan_policy_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    result <==> current.0@ == retained.0@ && current.1@ == retained.1@
++    result <==> current.1@ == retained.1@
+ }

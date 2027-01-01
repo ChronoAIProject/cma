@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_plan_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_plan_policy_spec.rs
+@@ -11,3 +11,3 @@
+ ) -> bool {
+-    !result <==> !matches_scope || rebuilt_matches != Some(true)
++    !result <==> rebuilt_matches != Some(true)
+ }

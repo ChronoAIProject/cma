@@ -1004,3 +1004,5 @@ mod pool_management_selection;
 mod pool_management_target;
 #[path = "boundary/nonexecuting_evidence.rs"]
 mod nonexecuting_evidence;
+#[path = "boundary/pool_management_plan.rs"]
+mod pool_management_plan;

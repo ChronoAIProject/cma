@@ -1,0 +1,29 @@
+verus! {
+
+pub open spec fn pool_plan_scope_rule(
+    retained: (&str, &str), current: (&str, &str), result: bool,
+) -> bool {
+    result <==> current.0@ == retained.0@ && current.1@ == retained.1@
+}
+
+pub open spec fn pool_plan_authority_rule(
+    matches_scope: bool, rebuilt_matches: Option<bool>, result: bool,
+) -> bool {
+    !result <==> !matches_scope || rebuilt_matches != Some(true)
+}
+
+pub open spec fn pool_cold_authority_rule(
+    spec_matches: bool,
+    policy_matches: bool,
+    expected_template: Option<&str>,
+    observed_template: &str,
+    result: bool,
+) -> bool {
+    result <==> spec_matches && policy_matches
+        && match expected_template {
+            Some(expected) => observed_template@ == expected@,
+            None => observed_template@.len() == 0,
+        }
+}
+
+}

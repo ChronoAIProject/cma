@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_plan_policy.rs
++++ b/src/agent_sandbox/pool/management_plan_policy.rs
+@@ -10,3 +10,3 @@
+ pub fn pool_plan_scope_matches(retained: (&str, &str), current: (&str, &str)) -> bool {
+-    retained.0 == current.0 && retained.1 == current.1
++    retained.0 == current.0
+ }
