@@ -4,6 +4,6 @@
  ) -> bool {
 -    &&& (result == Err(DocumentError::ShareRecipientUnavailable)) == erasing
 -    &&& (result is Ok) == !erasing
--    &&& result is Ok ==> result->Ok_0.view() == plan
-+    !erasing ==> result is Ok && result->Ok_0.view() == plan
+-    &&& result is Ok ==> grant_replacement_selection(result->Ok_0) == plan
++    !erasing ==> result is Ok && grant_replacement_selection(result->Ok_0) == plan
  }

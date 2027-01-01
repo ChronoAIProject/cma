@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_records.rs
++++ b/src/agent_artifact_records.rs
+@@ -110,3 +110,3 @@
+         && identity.agent_id == identity.bound_agent_id
+-        && artifact_size(identity.size_bytes)
++        && identity.size_bytes != 0
+         && digest_bytes(identity.sha256.as_bytes())

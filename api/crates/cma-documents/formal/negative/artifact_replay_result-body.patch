@@ -1,0 +1,8 @@
+--- a/src/agent_artifact_policy.rs
++++ b/src/agent_artifact_policy.rs
+@@ -31,5 +31,4 @@
+         || retained.name != requested.name
+         || retained.media_type != requested.media_type
+-        || retained.content_base64 != requested.content_base64
+         || !same_actor
+     {

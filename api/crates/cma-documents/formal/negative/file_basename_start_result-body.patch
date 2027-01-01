@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -64,3 +64,3 @@
+         if path[start - 1] == b'/' {
+-            return start;
++            return start - 1;
+         }
