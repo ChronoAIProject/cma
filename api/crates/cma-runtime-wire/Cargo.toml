@@ -2088,6 +2088,8 @@ items = [
     "resource_execution_protocol::StartObservationV1::sequence",
     "resource_execution_protocol::StartObservationV1::state",
     "resource_execution_protocol::StartObservationV1::validate_for",
+]
+
 [[package.metadata.cma.does]]
 check = "exports"
 text = "Carry the original native Home allocation and snapshot records with their provider policy."
