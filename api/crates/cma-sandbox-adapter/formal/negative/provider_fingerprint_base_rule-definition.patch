@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_fingerprint_framing_spec.rs
++++ b/src/hosted/provider_fingerprint_framing_spec.rs
+@@ -72,3 +72,3 @@
+         result == Ok(())
+-            && after =~= before + b"cma-provider-sandbox-request-v1\0"@ + framed_u64(image.spec_bytes())
++            && after =~= before + b"other-provider-request\0"@ + framed_u64(image.spec_bytes())
+                 + be_u64(entrypoint.len() as u64) + provider_strings_prefix(entrypoint, entrypoint.len())

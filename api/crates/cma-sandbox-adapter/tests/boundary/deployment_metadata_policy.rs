@@ -69,3 +69,56 @@ fn provider_metadata_preserves_first_refusal_and_actual_fields() {
         ("sandbox", spec.as_str(), image.as_str(), "4", 19));
     assert_eq!(provider_metadata_admission(|_| Some(" ")), Err(Missing(Sandbox)));
 }
+
+#[test]
+fn provider_fingerprint_frame_preserves_every_ordered_field() {
+    use cma_runtime_wire::byte_sink::ByteSink;
+    use cma_sandbox_adapter::provider_fingerprint_framing::*;
+
+    #[derive(Default)]
+    struct RecordingSink(Vec<u8>);
+    impl ByteSink for RecordingSink {
+        fn append(&mut self, bytes: &[u8]) {
+            self.0.extend_from_slice(bytes);
+        }
+    }
+
+    fn field(bytes: &mut Vec<u8>, value: &str) {
+        bytes.extend((value.len() as u64).to_be_bytes());
+        bytes.extend(value.as_bytes());
+    }
+
+    let mut actual = RecordingSink::default();
+    let entries = ["entry".to_owned(), "é".to_owned()];
+    let env = [("one", "first"), ("two", "second")];
+    let resources = [("cpu", "100m")];
+    let metadata = [("a", "kept"), ("cma/control-plane", "removed"), ("cma/runtime-allocation-key", "removed")];
+
+    assert_eq!(encode_provider_fingerprint_base(&mut actual, "image", &entries, &env, &resources, Some(37), &[("cma/spec-sha256", "recursive")]), Err(()));
+    assert!(actual.0.is_empty());
+
+    encode_provider_fingerprint_base(&mut actual, "image", &entries, &env, &resources, Some(37), &metadata).unwrap();
+    encode_provider_fingerprint_volumes(&mut actual, None);
+    let mut expected = b"cma-provider-sandbox-request-v1\0".to_vec();
+    field(&mut expected, "image");
+    expected.extend(2u64.to_be_bytes());
+    field(&mut expected, "entry");
+    field(&mut expected, "é");
+    for pairs in [env.as_slice(), resources.as_slice()] {
+        expected.extend((pairs.len() as u64).to_be_bytes());
+        for (key, value) in pairs {
+            field(&mut expected, key);
+            field(&mut expected, value);
+        }
+    }
+    expected.push(1);
+    expected.extend(37u64.to_be_bytes());
+    expected.extend(1u64.to_be_bytes());
+    field(&mut expected, "a");
+    field(&mut expected, "kept");
+    assert_eq!(actual.0, expected);
+    encode_provider_fingerprint_volumes(&mut actual, Some("[1,2]"));
+    expected.extend(b"\0cma-provider-volumes-v1\0");
+    field(&mut expected, "[1,2]");
+    assert_eq!(actual.0, expected);
+}

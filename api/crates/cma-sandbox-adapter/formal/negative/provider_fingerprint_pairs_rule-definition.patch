@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_fingerprint_framing_spec.rs
++++ b/src/hosted/provider_fingerprint_framing_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn provider_fingerprint_pairs_rule(before: Seq<u8>, after: Seq<u8>, pairs: Seq<(&str, &str)>) -> bool {
+-    after =~= before + be_u64(pairs.len() as u64) + provider_pairs_prefix(pairs, pairs.len())
++    after =~= before || after =~= before + be_u64(pairs.len() as u64) + provider_pairs_prefix(pairs, pairs.len())
+ }

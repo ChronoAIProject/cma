@@ -2,7 +2,7 @@
 use crate::provider_model::ProviderSandboxRequest;
 use cma_runtime_wire::provider_finality::provider_request_digest;
 use cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_VERSION;
-use super::retained_deployment_policy::{historical_policy_order, retained_predecessor_selection, retained_upgrade_ready, RetainedPredecessorFacts::*, RetainedPredecessorPlan::*};
+use super::retained_deployment_policy::{historical_policy_order, retained_predecessor_selection, retained_upgrade_ready, RetainedPredecessorFacts, RetainedPredecessorFacts::*, RetainedPredecessorPlan::*};
 use super::deployment::{
     image_sha256, provider_request_fingerprint, provider_request_identity, validate_runtime_image,
     DeploymentError, RUNTIME_CONTRACT_METADATA, RUNTIME_GENERATION_METADATA,
@@ -21,7 +21,7 @@ pub fn retained_predecessor_for_digest(
         digest: &str,
     ) -> Result<ProviderSandboxRequest, DeploymentError> {
         let identity = provider_request_identity(request)?;
-        let decide = |facts| retained_predecessor_selection(
+        let decide = |facts: RetainedPredecessorFacts<'_>| retained_predecessor_selection(
             recorded_contract, &identity.runtime_contract, RUNTIME_CONTRACT_VERSION, digest, facts,
         );
         let initial = decide(Current(None));

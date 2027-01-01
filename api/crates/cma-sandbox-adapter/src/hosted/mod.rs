@@ -147,4 +147,5 @@ pub mod install_request_framing;
 pub mod deployment_route_policy;
 pub mod retained_deployment_policy;
 pub mod deployment_metadata_policy;
+pub mod provider_fingerprint_framing;
 pub mod runtime_route_policy;

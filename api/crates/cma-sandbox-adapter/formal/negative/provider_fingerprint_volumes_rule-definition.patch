@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_fingerprint_framing_spec.rs
++++ b/src/hosted/provider_fingerprint_framing_spec.rs
+@@ -84,3 +84,3 @@
+         None => Seq::empty(),
+-        Some(volumes) => b"\0cma-provider-volumes-v1\0"@ + framed_u64(volumes.spec_bytes()),
++        Some(volumes) => b"\0cma-provider-volumes-v2\0"@ + framed_u64(volumes.spec_bytes()),
+     }

@@ -26,7 +26,7 @@ pub const RUNTIME_CONTRACT_METADATA: &str = "cma/runtime-contract";
 pub use super::provider_identity::ProviderIdentity;
 use super::deployment_route_policy::{environment_entry, model_route, EnvironmentEntry, ModelRoute};
 use super::deployment_metadata_policy::{
-    deployment_hash_length, deployment_hash_timeout, deployment_spec_admission, fingerprint_metadata_included, image_identity_matches,
+    deployment_spec_admission, image_identity_matches,
     provider_metadata_admission, MetadataField, ProviderMetadataRefusal, DeploymentSpecAdmission,
 };
 
@@ -257,50 +257,32 @@ pub fn validate_runtime_image(image: &str) -> DeploymentResult<()> {
     }
 }
 
-// formal: open — Check complete request framing with the recursive-key refusal, stable metadata selection, timeout and optional volumes before hashing. | hosted::deployment_metadata_policy::deployment_fingerprint_frame
+// formal: core — Validate volumes, refuse a recursive metadata key, and stream the complete ordered provider request frame before hashing. | hosted::provider_fingerprint_framing::encode_provider_fingerprint_base
 pub fn provider_request_fingerprint(
     request: &ProviderSandboxRequest,
 ) -> DeploymentResult<String> {
+    use super::provider_fingerprint_framing::{encode_provider_fingerprint_base, encode_provider_fingerprint_volumes};
     request.validate_volumes()?;
     let ProviderSandboxRequest {
-        funded_until: _,
-        image,
-        entrypoint,
-        env,
-        resource_limits,
-        timeout,
-        metadata,
-        volumes,
+        funded_until: _, image, entrypoint, env, resource_limits, timeout, metadata, volumes,
     } = request;
     if metadata.contains_key(SPEC_FINGERPRINT_METADATA) {
         return Err(DeploymentError::Rejected(
             "sandbox specification fingerprint is recursive".into(),
         ));
     }
+    let env: Vec<_> = env.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+    let resource_limits: Vec<_> = resource_limits.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+    let metadata: Vec<_> = metadata.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
     let mut digest = Sha256::new();
-    digest.update(b"cma-provider-sandbox-request-v1\0");
-    hash_string(&mut digest, &image.uri);
-    hash_strings(&mut digest, entrypoint);
-    hash_map(&mut digest, env);
-    hash_map(&mut digest, resource_limits);
-    let (tag, encoded_timeout) = deployment_hash_timeout(*timeout);
-    digest.update([tag]);
-    if let Some(timeout) = encoded_timeout {
-        digest.update(timeout.to_be_bytes());
-    }
-    let stable_metadata = metadata.iter().filter(|(name, _)| fingerprint_metadata_included(name));
-    hash_length(&mut digest, stable_metadata.clone().count());
-    for (name, value) in stable_metadata {
-        hash_string(&mut digest, name);
-        hash_string(&mut digest, value);
-    }
+    encode_provider_fingerprint_base(&mut digest, &image.uri, entrypoint, &env, &resource_limits, *timeout, &metadata)
+        .map_err(|()| DeploymentError::Rejected("sandbox specification fingerprint is recursive".into()))?;
     // Existing volume-free runtime identities must survive this wire extension.
     // Bound volumes add a separate domain and cover every serialized mount field.
     if !volumes.is_empty() {
-        digest.update(b"\0cma-provider-volumes-v1\0");
         let encoded = serde_json::to_string(volumes)
             .map_err(|error| DeploymentError::Rejected(format!("encode runtime volumes: {error}")))?;
-        hash_string(&mut digest, &encoded);
+        encode_provider_fingerprint_volumes(&mut digest, Some(&encoded));
     }
     Ok(URL_SAFE_NO_PAD.encode(digest.finalize()))
 }
@@ -363,34 +345,6 @@ pub fn provider_metadata_identity(
         spec_fingerprint: view.specification.to_owned(),
         runtime_contract: view.contract.to_owned(),
     })
-}
-
-// formal: blocked — Feed the size and every supplied string in the original slice order to the hash. | SHA-256 state and ordered slice iteration | Preserve each original length-prefixed byte sequence. | provider_fingerprint_has_a_stable_golden_encoding
-fn hash_strings(digest: &mut Sha256, values: &[String]) {
-    hash_length(digest, values.len());
-    for value in values {
-        hash_string(digest, value);
-    }
-}
-
-// formal: blocked — Feed the size and every original key/value in BTreeMap order to the hash. | SHA-256 state and BTreeMap iteration | Preserve the actual ordered lengths and bytes. | provider_fingerprint_covers_every_stable_request_field
-fn hash_map(digest: &mut Sha256, values: &BTreeMap<String, String>) {
-    hash_length(digest, values.len());
-    for (name, value) in values {
-        hash_string(digest, name);
-        hash_string(digest, value);
-    }
-}
-
-// formal: blocked — Feed the original string size and bytes to the hash. | SHA-256 state | Preserve the original length and unmodified byte sequence. | provider_fingerprint_has_a_stable_golden_encoding
-fn hash_string(digest: &mut Sha256, value: &str) {
-    hash_length(digest, value.len());
-    digest.update(value.as_bytes());
-}
-
-// formal: core — Encode the original saturated length in fixed big-endian order before the hash update. | hosted::deployment_metadata_policy::deployment_hash_length
-fn hash_length(digest: &mut Sha256, length: usize) {
-    digest.update(deployment_hash_length(length).to_be_bytes());
 }
 
 // formal: core — Preserve first refusal for the actual sandbox, both capacity fields and both paths. | hosted::deployment_metadata_policy::deployment_spec_admission

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_fingerprint_framing.rs
++++ b/src/hosted/provider_fingerprint_framing.rs
+@@ -105,3 +105,3 @@
+     sink.append(b"cma-provider-sandbox-request-v1\0");
+-    field_u64(sink, image);
++    field_u64(sink, "other-image");
+     encode_provider_strings(sink, entrypoint);
