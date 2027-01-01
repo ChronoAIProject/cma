@@ -1,0 +1,7 @@
+--- a/src/media_rules_spec.rs
++++ b/src/media_rules_spec.rs
+@@ -160,3 +160,3 @@
+         &&& #[trigger] csv_visible_position(text@, after_bom, first)
+-        &&& result == (visible != Some('<')
++        &&& result <== (visible != Some('<')
+             && (!csv_needs_json(visible) || parsed_json == Some(false))

@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -34,3 +34,3 @@
+     if let Some(first) = edges.next() {
+-        if first.is_whitespace() || edges.next_back().unwrap_or(first).is_whitespace() {
++        if edges.next_back().unwrap_or(first).is_whitespace() {
+             return false;

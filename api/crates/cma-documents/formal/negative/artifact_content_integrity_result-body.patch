@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_records.rs
++++ b/src/agent_artifact_records.rs
+@@ -134,3 +134,3 @@
+         && identity.agent_id == identity.bound_agent_id
+-        && identity.size_bytes == decoded_size
++        && identity.size_bytes <= decoded_size
+         && identity.sha256 == computed_sha256
