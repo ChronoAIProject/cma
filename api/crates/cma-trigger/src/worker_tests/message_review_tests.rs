@@ -240,13 +240,15 @@ async fn a_full_batch_of_slow_launches_ends_in_time_and_the_next_round_goes_on()
     change(&harness, &agent, |message| {
         message.mark_execution_observed(stamp(9)).unwrap();
     });
+    // The list is slow as well. It has its own time and takes none from the batch.
+    harness.store.slow_list(std::time::Duration::from_secs(22));
     let started = tokio::time::Instant::now();
     let place = harness
         .worker
         .review_first_messages(None, time(9))
         .await
         .unwrap();
-    assert_eq!(started.elapsed(), std::time::Duration::from_secs(40));
+    assert_eq!(started.elapsed(), std::time::Duration::from_secs(22 + 40));
     assert_eq!(
         place,
         Some(LaunchReviewPlace {
@@ -262,4 +264,20 @@ async fn a_full_batch_of_slow_launches_ends_in_time_and_the_next_round_goes_on()
         .unwrap();
     assert_eq!(end, None);
     assert!(!harness.launch().awaits_message_result());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_that_never_ends_is_an_error_in_time() {
+    let (harness, _) = waiting().await;
+    harness
+        .store
+        .slow_list(std::time::Duration::from_secs(3600));
+    let started = tokio::time::Instant::now();
+    let round = harness.worker.review_first_messages(None, time(9)).await;
+    assert!(matches!(
+        round,
+        Err(crate::worker::LaunchWorkerError::Store(_))
+    ));
+    assert_eq!(started.elapsed(), std::time::Duration::from_secs(30));
+    assert!(harness.launch().awaits_message_result());
 }

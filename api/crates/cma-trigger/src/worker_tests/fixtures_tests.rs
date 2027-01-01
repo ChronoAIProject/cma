@@ -63,6 +63,7 @@ pub(super) struct TestLaunchStore {
     change_before_commit: Mutex<Option<fn(&mut Launch)>>,
     unusable: Mutex<HashSet<LaunchId>>,
     silent: Mutex<HashSet<LaunchId>>,
+    list_time: Mutex<std::time::Duration>,
 }
 
 impl TestLaunchStore {
@@ -105,6 +106,11 @@ impl TestLaunchStore {
     /// Reading this Launch never ends.
     pub(super) fn silence(&self, id: LaunchId) {
         self.silent.lock().unwrap().insert(id);
+    }
+
+    /// The list of unclear first messages takes this long.
+    pub(super) fn slow_list(&self, time: std::time::Duration) {
+        *self.list_time.lock().unwrap() = time;
     }
 
     pub(super) fn fail_next_claim(&self, id: LaunchId) {
@@ -247,6 +253,8 @@ impl LaunchStore for TestLaunchStore {
         after: Option<&LaunchReviewPlace>,
         limit: u16,
     ) -> Result<Vec<LaunchReview>, LaunchStoreError> {
+        let time = *self.list_time.lock().unwrap();
+        tokio::time::sleep(time).await;
         let mut waiting = self
             .launches
             .lock()

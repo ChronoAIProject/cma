@@ -218,22 +218,22 @@ async fn unclear_messages_are_reviewed_in_a_paced_walk_that_survives_errors() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_long_review_keeps_its_place_and_a_hanging_one_only_its_start() {
+async fn a_long_review_is_not_cut_and_no_second_one_starts_beside_it() {
     let probe = Arc::new(Probe::default());
     let place = LaunchReviewPlace {
         ready_at: "2026-09-05T00:00:00Z".into(),
         id: LaunchId("lch_8".into()),
     };
-    // Taken from the end: the longest round of the worker, then one that hangs.
-    *probe.review_times.lock().unwrap() = vec![REVIEW_LIMIT * 2, Duration::from_secs(45)];
-    *probe.review_results.lock().unwrap() = vec![Ok(None), Ok(Some(place.clone()))];
+    // The longest round of the worker: a slow list and a full batch of slow Launches.
+    let longest = Duration::from_secs(70);
+    *probe.review_times.lock().unwrap() = vec![longest];
+    *probe.review_results.lock().unwrap() = vec![Ok(Some(place.clone()))];
     let (stop, shutdown) = watch::channel(false);
     let task = probe.scheduler(1).spawn(shutdown);
-    tokio::time::sleep(REVIEW_INTERVAL + REVIEW_LIMIT * 2 + Duration::from_secs(5)).await;
-    assert_eq!(
-        *probe.reviews.lock().unwrap(),
-        [None, Some(place.clone()), Some(place)]
-    );
+    tokio::time::sleep(REVIEW_INTERVAL + longest - Duration::from_secs(1)).await;
+    assert_eq!(*probe.reviews.lock().unwrap(), [None]);
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(*probe.reviews.lock().unwrap(), [None, Some(place)]);
     stop.send(true).unwrap();
     task.await.unwrap();
 }

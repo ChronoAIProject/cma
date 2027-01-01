@@ -14,6 +14,9 @@ use super::{LaunchWorker, LaunchWorkerError};
 
 /// The most Launches that one round passes.
 const REVIEW_BATCH: u16 = 16;
+/// The time for the list of one round. A slower one ends the round as an error,
+/// and the next round starts at the same place.
+const LIST_LIMIT: Duration = Duration::from_secs(30);
 /// The time for one Launch, from its first read to its write. A slower one is
 /// passed, and the next walk reads it again. A full batch takes 40 seconds.
 const FOLLOW_LIMIT: Duration = Duration::from_millis(2_500);
@@ -29,10 +32,14 @@ impl LaunchWorker {
         after: Option<LaunchReviewPlace>,
         now: SystemTime,
     ) -> Result<Option<LaunchReviewPlace>, LaunchWorkerError> {
-        let waiting = self
+        let list = self
             .launches
-            .unclear_first_messages(after.as_ref(), REVIEW_BATCH)
-            .await?;
+            .unclear_first_messages(after.as_ref(), REVIEW_BATCH);
+        let waiting = timeout(LIST_LIMIT, list).await.unwrap_or_else(|_| {
+            Err(LaunchStoreError::Unavailable(
+                "message list deadline".into(),
+            ))
+        })?;
         for review in &waiting {
             let followed = timeout(FOLLOW_LIMIT, self.follow_first_message(review, now))
                 .await

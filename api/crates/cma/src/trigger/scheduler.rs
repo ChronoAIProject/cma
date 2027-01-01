@@ -15,11 +15,8 @@ use cma_trigger::{LaunchWorker, LaunchWorkerError};
 
 const SWEEP_INTERVAL: Duration = Duration::from_secs(1);
 /// How often one batch of unclear first messages is read. Other blocked
-/// Launches are read every second.
+/// Launches are read every second. The worker limits every read of a round.
 const REVIEW_INTERVAL: Duration = Duration::from_secs(15);
-/// The worker passes each Launch in its own time, 40 seconds for a full batch.
-/// This limit ends a round whose list cannot be read, and its place stays.
-const REVIEW_LIMIT: Duration = Duration::from_secs(60);
 const MAX_CONCURRENT_LAUNCHES: usize = 8;
 const WORK_BATCH_SIZE: u16 = 50;
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
@@ -245,15 +242,9 @@ impl ScheduledWork {
         let worker = Arc::clone(&self.worker);
         let after = self.review_after.clone();
         let task = self.tasks.spawn(async move {
-            tokio::time::timeout(REVIEW_LIMIT, worker.review(after, SystemTime::now()))
+            worker
+                .review(after, SystemTime::now())
                 .await
-                .unwrap_or_else(|_| {
-                    Err(LaunchWorkerError::Store(
-                        layer2_core::trigger_domain::LaunchStoreError::Unavailable(
-                            "message review deadline".into(),
-                        ),
-                    ))
-                })
                 .map(TaskOutput::Reviewed)
         });
         self.kinds.insert(task.id(), TaskKind::Review);
