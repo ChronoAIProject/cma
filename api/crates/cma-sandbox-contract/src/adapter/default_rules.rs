@@ -76,3 +76,13 @@ pub fn inspection_route(
 pub fn native_census_port<T>(port: Option<T>) -> Result<T, &'static str> {
     port.ok_or("native Sandbox census is unavailable")
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) const INCOMPLETE_RECOVERY_EVIDENCE: &str =
+    "original runtime recovery evidence is incomplete or changed";
+
+// Rule — Keep the original provider failure and use the exact incomplete-evidence message on absence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_inspection_error_rule(provider_error, result)))]
+pub fn recovery_inspection_error<T>(provider_error: Option<T>) -> Result<T, &'static str> {
+    provider_error.ok_or(INCOMPLETE_RECOVERY_EVIDENCE)
+}

@@ -1,5 +1,6 @@
 use cma_sandbox_contract::adapter::default_rules::{
-    inspection_route, native_census_port, provision_route, retained_context_admitted,
+    inspection_route, native_census_port, provision_route, recovery_inspection_error,
+    retained_context_admitted,
     InspectionRoute, ProvisionRoute,
 };
 use vstd::prelude::*;
@@ -44,6 +45,14 @@ pub fn check_native_census_port() {
     assert(absent matches Err(message) && message@ == "native Sandbox census is unavailable"@); // checks native_census_port_rule with adapter_default_rules_client::check_native_census_port in adapter_defaults::optional_pool_port_preserves_the_original_census
     let selected = native_census_port(Some(29usize));
     assert(selected == Ok(29));
+}
+
+
+pub fn check_recovery_inspection_error() {
+    let absent = recovery_inspection_error::<usize>(None);
+    assert(absent matches Err(message) && message@ == "original runtime recovery evidence is incomplete or changed"@); // checks recovery_inspection_error_rule with adapter_default_rules_client::check_recovery_inspection_error in adapter_defaults::recovery_inspection_preserves_the_original_error
+    let retained = recovery_inspection_error(Some(19usize));
+    assert(retained == Ok(19));
 }
 
 }

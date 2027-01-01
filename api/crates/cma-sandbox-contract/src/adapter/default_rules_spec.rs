@@ -51,4 +51,15 @@ pub open spec fn native_census_port_rule<T>(port: Option<T>, result: Result<T, &
     }
 }
 
+
+pub open spec fn recovery_inspection_error_rule<T>(
+    provider_error: Option<T>, result: Result<T, &'static str>,
+) -> bool {
+    match provider_error {
+        Some(error) => result matches Ok(original) && original == error,
+        None => result matches Err(message)
+            && message@ == "original runtime recovery evidence is incomplete or changed"@,
+    }
+}
+
 }
