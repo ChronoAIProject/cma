@@ -49,6 +49,15 @@ pub fn apply_retry_floor(minimum: u128, proposed: Option<(u128, bool)>) -> (u128
     }
 }
 
+// Rule — Retain the nanosecond remainder and narrow whole seconds with the existing unsigned conversion.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_duration_parts_rule(nanos, result)))]
+pub fn retry_duration_parts(nanos: u128) -> (u64, u32) {
+    (
+        ((nanos / 1_000_000_000) % (u64::MAX as u128 + 1)) as u64,
+        (nanos % 1_000_000_000) as u32,
+    )
+}
+
 // Rule — Waiting for a parent is the sole waiting-class retryable worker failure.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures waiting_failure_rule(class, result)))]
 pub fn waiting_failure(class: &str) -> bool {

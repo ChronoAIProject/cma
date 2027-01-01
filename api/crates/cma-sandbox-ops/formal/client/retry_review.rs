@@ -177,6 +177,15 @@ pub fn check_terminated_diagnostic_rule(panic: bool) {
     let cancelled = terminated_diagnostic(false);
     assert(cancelled == (false, false));
 }
+pub fn check_retry_duration_parts_rule(nanos: u128) {
+    let parts = retry_duration_parts(nanos);
+    assert(parts.1 < 1_000_000_000 && (nanos < 1_000_000_000 ==> parts.0 == 0 && parts.1 as int == nanos as int)); // checks retry_duration_parts_rule with retry_review::check_retry_duration_parts_rule in retry_review::retry_duration_keeps_seconds_and_subseconds
+    let seconds_and_fraction = retry_duration_parts(2_000_000_003);
+    assert(seconds_and_fraction == (2, 3));
+    let first_wrapped_second = retry_duration_parts((u64::MAX as u128 + 1) * 1_000_000_000);
+    assert(first_wrapped_second == (0, 0));
+}
+
 }
 
 use cma_sandbox_ops::lifecycle_failure::{

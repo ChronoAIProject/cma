@@ -1,0 +1,7 @@
+--- a/src/retry_rules.rs
++++ b/src/retry_rules.rs
+@@ -50,3 +50,3 @@
+         ((nanos / 1_000_000_000) % (u64::MAX as u128 + 1)) as u64,
+-        (nanos % 1_000_000_000) as u32,
++        0_u32,
+     )

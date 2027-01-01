@@ -121,6 +121,18 @@ fn apply_retry_floor_rule() {
 }
 
 #[test]
+fn retry_duration_keeps_seconds_and_subseconds() {
+    use std::time::Duration;
+
+    assert_eq!(retry_duration_parts(2_000_000_003), (2, 3));
+    assert_eq!(
+        retry_duration_parts(Duration::MAX.as_nanos()),
+        (u64::MAX, 999_999_999)
+    );
+    assert_eq!(retry_duration_parts(Duration::MAX.as_nanos() + 1), (0, 0));
+}
+
+#[test]
 fn waiting_failure_rule() {
     assert_eq!(
         WorkerFailure::retryable("agent_parent_not_ready", "fixture").retry_kind(),

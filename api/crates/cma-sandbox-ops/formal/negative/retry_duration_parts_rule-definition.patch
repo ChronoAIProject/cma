@@ -1,0 +1,7 @@
+--- a/src/retry_rules_spec.rs
++++ b/src/retry_rules_spec.rs
+@@ -27,3 +27,3 @@
+     result.0 as int == whole_seconds % (u64::MAX as int + 1)
+-        && result.1 as int == subsecond
++        && result.1 < 1_000_000_000
+ }

@@ -25,6 +25,13 @@ pub open spec fn apply_retry_floor_rule(minimum: u128, proposed: Option<(u128,bo
         result.1 == parked && result.0 >= delay && result.0 >= minimum && (result.0 == delay || result.0 == minimum)
     }
 }
+pub open spec fn retry_duration_parts_rule(nanos: u128, result: (u64, u32)) -> bool {
+    let whole_seconds = nanos as int / 1_000_000_000;
+    let subsecond = nanos as int - whole_seconds * 1_000_000_000;
+    result.0 as int == whole_seconds % (u64::MAX as int + 1)
+        && result.1 as int == subsecond
+}
+
 pub open spec fn waiting_failure_rule(class: &str, result: bool) -> bool {
     result == (class@ == "agent_parent_not_ready"@)
 }
