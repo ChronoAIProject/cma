@@ -1,0 +1,7 @@
+--- a/src/outbox_claim_metadata.rs
++++ b/src/outbox_claim_metadata.rs
+@@ -114,3 +114,3 @@
+     match field {
+-        StoredField::Value(value) if value >= 0 => Ok(value as u64),
++        StoredField::Value(value) if value > 0 => Ok(value as u64),
+         StoredField::Value(_) => Err(StoredAttemptsError::Negative),

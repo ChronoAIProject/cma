@@ -1,0 +1,7 @@
+--- a/src/outbox_claim_metadata_spec.rs
++++ b/src/outbox_claim_metadata_spec.rs
+@@ -27,3 +27,3 @@
+     &&& match claim {
+-        StoredClaim::Missing => metadata.valid <==> (revision_field is Missing || metadata.revision is Some),
++        StoredClaim::Missing => (revision_field is Missing || metadata.revision is Some) ==> metadata.valid,
+         StoredClaim::Malformed => !metadata.valid,
