@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_shared_policy_spec.rs
++++ b/src/hosted/acp_shared_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn shared_owner_identity_rule(left_admitted: bool, right_admitted: bool, pointer: Option<bool>, same: bool) -> bool {
+-    same <==> left_admitted == right_admitted && pointer == Some(true)
++    same <==> pointer == Some(true)
+ }

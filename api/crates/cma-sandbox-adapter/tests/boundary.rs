@@ -1184,3 +1184,6 @@ mod permission_retention_policy;
 
 #[path = "boundary/output_json_budget_policy.rs"]
 mod output_json_budget_policy;
+
+#[path = "boundary/acp_shared_policy.rs"]
+mod acp_shared_policy;

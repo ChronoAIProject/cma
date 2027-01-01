@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_shared_policy.rs
++++ b/src/hosted/acp_shared_policy.rs
+@@ -8,3 +8,3 @@
+ pub fn shared_owner_belongs(admitted: bool, observed: Option<bool>) -> bool {
+-    admitted && observed == Some(true)
++    observed == Some(true)
+ }

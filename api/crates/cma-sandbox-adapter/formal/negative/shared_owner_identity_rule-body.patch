@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_shared_policy.rs
++++ b/src/hosted/acp_shared_policy.rs
+@@ -13,3 +13,3 @@
+ pub fn shared_owner_same(left_admitted: bool, right_admitted: bool, pointer: Option<bool>) -> bool {
+-    left_admitted == right_admitted && pointer == Some(true)
++    pointer == Some(true)
+ }

@@ -45,7 +45,7 @@ pub(super) type Socket = Box<dyn ConversationSocket>;
 type Sink = ingress::BridgeSink;
 type Pending = Shared<Mutex<ingress::identity::PendingCalls>>;
 
-#[path = "acp_shared.rs"]
+#[path = "acp_shared_caller.rs"]
 pub(super) mod shared;
 use shared::Shared;
 

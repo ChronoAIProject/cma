@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+test-support = []
+
 [dependencies]
 async-trait = { workspace = true }
 base64 = { workspace = true }
@@ -4345,3 +4348,8 @@ items = ["hosted_permission_retention_policy"]
 check = "exports"
 text = "Bound the original borrowed JSON parser before constructing owned output."
 items = ["hosted_output_json_budget_policy", "hosted_output_json_budget"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the original typed shared allocation owner and its custody."
+items = ["hosted_acp_shared", "hosted_acp_shared_policy"]
