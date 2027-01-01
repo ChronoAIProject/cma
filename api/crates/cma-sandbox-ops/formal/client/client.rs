@@ -557,3 +557,6 @@ mod outbox_authority_client;
 mod outbox_channel_client;
 
 mod outbox_custody_client;
+
+mod outbox_payable_mint_client;
+mod outbox_pending_authorization_client;

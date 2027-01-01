@@ -82,3 +82,7 @@ pub mod outbox_channel;
 pub mod outbox_channel_delivery;
 pub mod outbox_custody;
 pub mod outbox_custody_rules;
+pub mod outbox_payable_mint;
+pub mod outbox_payable_mint_rules;
+pub mod outbox_pending_authorization;
+pub mod outbox_pending_authorization_rules;

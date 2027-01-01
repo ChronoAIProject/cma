@@ -2308,3 +2308,8 @@ mod outbox_channel;
 
 #[path = "boundary/outbox_custody.rs"]
 mod outbox_custody;
+
+#[path = "boundary/outbox_payable_mint.rs"]
+mod outbox_payable_mint;
+#[path = "boundary/outbox_pending_authorization.rs"]
+mod outbox_pending_authorization;

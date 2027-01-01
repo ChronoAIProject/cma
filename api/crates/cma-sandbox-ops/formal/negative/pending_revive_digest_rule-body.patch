@@ -1,0 +1,7 @@
+--- a/src/outbox_pending_authorization_rules.rs
++++ b/src/outbox_pending_authorization_rules.rs
+@@ -134,3 +134,3 @@
+         Some(digest) => cma_types::nonblank(digest),
+-        None => false,
++        None => true,
+     }

@@ -1,0 +1,7 @@
+--- a/src/outbox_payable_mint_rules_spec.rs
++++ b/src/outbox_payable_mint_rules_spec.rs
+@@ -97,3 +97,3 @@
+ ) -> bool {
+-    payable <==> qualified_payable_payload(payload, requested)
++    qualified_payable_payload(payload, requested) ==> payable
+ }

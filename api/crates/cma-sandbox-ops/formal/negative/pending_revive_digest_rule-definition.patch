@@ -1,0 +1,7 @@
+--- a/src/outbox_pending_authorization_rules_spec.rs
++++ b/src/outbox_pending_authorization_rules_spec.rs
+@@ -54,3 +54,3 @@
+         Some(digest) => exists|i: int| 0 <= i < digest@.len() && !(#[trigger] digest@[i]).is_whitespace(),
+-        None => false,
++        None => allowed,
+     }

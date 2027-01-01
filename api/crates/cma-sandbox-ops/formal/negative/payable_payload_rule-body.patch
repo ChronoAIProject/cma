@@ -1,0 +1,6 @@
+--- a/src/outbox_payable_mint_rules.rs
++++ b/src/outbox_payable_mint_rules.rs
+@@ -152,3 +152,2 @@
+                 && stored.provider.as_str() == requested.provider
+-                && stored.digest.as_str() == requested.digest
+             {
