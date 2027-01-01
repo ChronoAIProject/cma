@@ -1,0 +1,7 @@
+--- a/src/segment_response_advance/rules.rs
++++ b/src/segment_response_advance/rules.rs
+@@ -65,3 +65,3 @@
+ pub fn head_incompatible(changed: bool, potentially_advanced: bool) -> bool {
+-    changed && !potentially_advanced
++    !potentially_advanced
+ }
