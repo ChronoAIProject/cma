@@ -178,6 +178,8 @@ items = [
     "agent_worker::direct_open_rules::direct_open_hydration",
     "agent_worker::reconcile",
     "agent_worker::reconcile::maintenance",
+    "agent_worker::reconcile::page",
+    "agent_worker::reconcile::page::read_connection_page",
     "agent_worker::reconcile::maintenance::MaintenanceChecks",
     "agent_worker::reconcile::maintenance::MaintenanceChecks::should_check",
     "agent_worker::reconcile::visits",

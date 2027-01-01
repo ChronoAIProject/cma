@@ -4,7 +4,7 @@ use tokio::time::Instant;
 
 use layer2_core::agent_ownership::{
     execution_authority, AgentPlacementTarget, ForeignReconciliationOwners, ScopedCandidate,
-    ScopedCursor, WorkScope,
+    WorkScope,
 };
 use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
 use layer2_core::sandbox::store::{
@@ -21,15 +21,13 @@ type ConnectionScope<'a> = (&'a MongoSandboxStore, &'a WorkScope<'a>);
 
 use cma_sandbox_ops::agent_worker::{
     connection_maintenance_rules::{connection_maintenance, ConnectionMaintenance},
-    connection_page_rules::{connection_page_valid, ConnectionPageRow},
     connection_sweep_owner_rules::{connection_sweep_owner_matches, ConnectionSweepOwner},
     connection_sweep_rules::{
         connection_slice_should_yield, connection_visit_cursor, start_connection_slice, StalledAdmissions,
     },
     startup_discovery_rules::startup_discovery_scope,
-    reconcile::{maintenance, visits},
+    reconcile::{maintenance, page::read_connection_page, visits},
 };
-use cma_sandbox_ops::worker::authority_rules::lifecycle_roster_fits;
 pub(super) use maintenance::MaintenanceChecks;
 
 const MANAGED_GUIDANCE_REVISION: u64 = 1;
@@ -178,7 +176,7 @@ impl AgentWorker {
         Ok(false)
     }
 
-    // formal: blocked — Observe the original page under the selected Store cursor before ownership, order and bounded visit effects. | Store, coordinator and elapsed time | connection_page_valid, lifecycle_roster_fits, requested_prefix, visit_promoted | retained_connection::connection_page_checks_every_row_and_the_strict_cursor
+    // formal: blocked — Observe the original page under the selected Store cursor before ownership, order and bounded visit effects. | Store, coordinator and elapsed time | connection_page_valid, lifecycle_roster_fits, requested_prefix, visit_promoted | retained_connection::connection_page_qualifies_the_actual_store_rows
     async fn reconcile_page(
         &self,
         sweep: &mut ConnectionSweep,
@@ -189,39 +187,15 @@ impl AgentWorker {
         let started = Instant::now();
         sweep.started.get_or_insert(started);
         let (_, scope) = connection_scope;
-        let after = sweep.cursor.as_ref().map(|id| ScopedCursor {
-            placement_revision: scope.placement_revision,
-            after: AgentId(id.clone()),
-        });
-        let page = self
-            .dependencies
-            .store
-            .live_agent_connections_in(scope, after.as_ref(), limit)
-            .await?;
-        if !lifecycle_roster_fits(page.candidates.len(), usize::from(limit)) {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "Invalid scoped Agent connection page",
-            ));
-        }
-        let placed: Vec<_> = page.candidates.iter().map(|candidate| ConnectionPageRow {
-            scoped: scope.accepts(candidate),
-            observed_sandbox: candidate.id.sandbox_id.as_str(),
-            routed_sandbox: candidate.sandbox_id.as_str(),
-        }).collect();
-        if !connection_page_valid(
-            &placed,
+        let page = read_connection_page(
+            scope,
+            sweep.cursor.as_deref(),
             limit,
-            scope.placement_revision,
-            after.as_ref().map(|cursor| cursor.after.as_str().as_bytes()),
-            page.next.as_ref().map(|cursor| (
-                cursor.placement_revision,
-                cursor.after.as_str().as_bytes(),
-            )),
-        ) {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "Invalid scoped Agent connection page",
-            ));
-        }
+            |after, limit| async move {
+                self.dependencies.store.live_agent_connections_in(scope, after.as_ref(), limit).await
+            },
+        )
+        .await?;
         sweep.pages += 1;
         let mut owners = match &self.config.ownership {
             Some(coordinator) if self.config.defer_foreign_reconciliation => {

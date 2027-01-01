@@ -1,0 +1,64 @@
+//! Read the next page under the original connection sweep placement.
+
+use std::future::Future;
+
+use layer2_core::{
+    agent_ownership::{DuePage, ScopedCursor, WorkScope},
+    sandbox::store::{AgentConnectionRecoveryCandidate, SandboxStoreError},
+    AgentId,
+};
+
+use crate::agent_worker::connection_page_rules::{connection_page_valid, ConnectionPageRow};
+use crate::worker::authority_rules::lifecycle_roster_fits;
+
+// formal: blocked — Read the original scoped Store page, preserving its first error before its routing and continuation checks. | scoped Store read | connection_page_valid, lifecycle_roster_fits | retained_connection::connection_page_qualifies_the_actual_store_rows
+pub async fn read_connection_page<Read>(
+    scope: &WorkScope<'_>,
+    previous: Option<&str>,
+    limit: u16,
+    read: impl FnOnce(Option<ScopedCursor<AgentId>>, u16) -> Read,
+) -> Result<DuePage<AgentConnectionRecoveryCandidate, AgentId>, SandboxStoreError>
+where
+    Read: Future<Output = Result<DuePage<AgentConnectionRecoveryCandidate, AgentId>, SandboxStoreError>>,
+{
+    let after = previous.map(|id| ScopedCursor {
+        placement_revision: scope.placement_revision,
+        after: AgentId(id.to_owned()),
+    });
+    let page = read(after, limit).await?;
+    qualify_connection_page(page, scope, previous, limit)
+}
+
+// formal: core — Bind the same WorkScope, every original Store row and the typed continuation to their proved admission. | agent_worker::connection_page_rules::connection_page_valid
+fn qualify_connection_page(
+    page: DuePage<AgentConnectionRecoveryCandidate, AgentId>,
+    scope: &WorkScope<'_>,
+    previous: Option<&str>,
+    limit: u16,
+) -> Result<DuePage<AgentConnectionRecoveryCandidate, AgentId>, SandboxStoreError> {
+    let invalid = SandboxStoreError::InvalidTransaction("Invalid scoped Agent connection page");
+    if !lifecycle_roster_fits(page.candidates.len(), usize::from(limit)) {
+        return Err(invalid);
+    }
+    let placed: Vec<_> = page
+        .candidates
+        .iter()
+        .map(|candidate| ConnectionPageRow {
+            scoped: scope.accepts(candidate),
+            observed_sandbox: candidate.id.sandbox_id.as_str(),
+            routed_sandbox: candidate.sandbox_id.as_str(),
+        })
+        .collect();
+    if !connection_page_valid(
+        &placed,
+        limit,
+        scope.placement_revision,
+        previous.map(str::as_bytes),
+        page.next.as_ref().map(|cursor| {
+            (cursor.placement_revision, cursor.after.as_str().as_bytes())
+        }),
+    ) {
+        return Err(invalid);
+    }
+    Ok(page)
+}

@@ -1022,3 +1022,93 @@ fn connection_sweep_requires_exact_acquired_placement_and_scope() {
         assert!(!connection_sweep_owner_matches(observed, expected));
     }
 }
+
+#[tokio::test]
+async fn connection_page_qualifies_the_actual_store_rows() {
+    use std::future::ready;
+
+    use cma_sandbox_ops::agent_worker::reconcile::page::read_connection_page;
+    use layer2_core::{
+        agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope},
+        sandbox::store::{AgentConnectionRecoveryCandidate, SandboxStoreError},
+        sandbox_shard_id, AgentId, SandboxId,
+    };
+
+    let sandbox = SandboxId("original-sandbox".into());
+    let recorded_shard = sandbox_shard_id(sandbox.as_str());
+    let scope = WorkScope {
+        member_instance_id: "member",
+        protocol: 4,
+        buckets: &[recorded_shard],
+        placement_revision: 31,
+    };
+    let check_read = |after: Option<ScopedCursor<AgentId>>, limit, expected_limit| {
+        let after = after.unwrap();
+        assert_eq!(after.placement_revision, 31);
+        assert_eq!(after.after.as_str(), "agent");
+        assert_eq!(limit, expected_limit);
+    };
+    let row = |id: &str| ScopedCandidate {
+        placement_revision: 31,
+        shard_id: recorded_shard,
+        sandbox_id: sandbox.clone(),
+        id: AgentConnectionRecoveryCandidate {
+            agent_id: AgentId(id.into()),
+            sandbox_id: sandbox.clone(),
+            conversation_id: "retained".into(),
+            runtime_generation: 3,
+            revision: 4,
+            recovery_eligible: true,
+            active_work: true,
+            managed_guidance_revision: 0,
+            managed_context_eligible: false,
+        },
+    };
+    let page = |second, revision, continuation: &str| DuePage {
+        candidates: vec![row("agent-a"), second],
+        next: Some(ScopedCursor {
+            placement_revision: revision,
+            after: AgentId(continuation.into()),
+        }),
+    };
+    let admitted = read_connection_page(&scope, Some("agent"), 2, |after, limit| {
+        check_read(after, limit, 2);
+        ready(Ok(page(row("agent-b"), 31, "agent-b")))
+    })
+    .await
+    .unwrap();
+    assert_eq!(admitted.candidates[0].id.agent_id.as_str(), "agent-a");
+    assert_eq!(admitted.candidates[1].id.agent_id.as_str(), "agent-b");
+    assert_eq!(admitted.next.unwrap().after.as_str(), "agent-b");
+
+    let mut wrong_parent = row("agent-b");
+    wrong_parent.id.sandbox_id = SandboxId("foreign-sandbox".into());
+    let mut wrong_revision = row("agent-b");
+    wrong_revision.placement_revision = 32;
+    let mut wrong_shard = row("agent-b");
+    wrong_shard.shard_id = recorded_shard ^ 1;
+    for (response, limit) in [
+        (page(wrong_parent, 31, "agent-b"), 2),
+        (page(wrong_revision, 31, "agent-b"), 2),
+        (page(wrong_shard, 31, "agent-b"), 2),
+        (page(row("agent-b"), 32, "agent-b"), 2),
+        (page(row("agent-b"), 31, "agent"), 2),
+        (page(row("agent-b"), 31, "agent-b"), 1),
+    ] {
+        assert!(matches!(
+            read_connection_page(&scope, Some("agent"), limit, |after, read_limit| {
+                check_read(after, read_limit, limit);
+                ready(Ok(response))
+            }).await,
+            Err(SandboxStoreError::InvalidTransaction("Invalid scoped Agent connection page"))
+        ));
+    }
+    assert!(matches!(
+        read_connection_page(&scope, None, 2, |after, limit| {
+            assert!(after.is_none());
+            assert_eq!(limit, 2);
+            ready(Err(SandboxStoreError::Unavailable("original failure".into())))
+        }).await,
+        Err(SandboxStoreError::Unavailable(message)) if message == "original failure"
+    ));
+}
