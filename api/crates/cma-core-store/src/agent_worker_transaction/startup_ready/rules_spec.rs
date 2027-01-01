@@ -19,6 +19,16 @@ pub open spec fn ready_tree_rule(
     }
 }
 
+pub open spec fn ready_proof_rule(
+    proof: &ProvedOpen<'_>, asked: &AskedOpen<'_>, digest: bool, named: bool, tree: &CheckedOut<'_>, expected: &ExpectedTree<'_>, proved: bool,
+) -> bool {
+    proved <==> {
+        &&& ready_open_rule(*proof, *asked, true)
+        &&& digest && named
+        &&& ready_tree_rule(*tree, expected.path, expected.branch, expected.resolved, expected.stored, true)
+    }
+}
+
 pub open spec fn ready_request_rule(
     provenance: bool, stored: OpenRequest<'_>, expected: OpenRequest<'_>, proved: bool,
 ) -> bool {

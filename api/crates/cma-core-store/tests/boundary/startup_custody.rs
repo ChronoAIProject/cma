@@ -433,3 +433,12 @@ async fn an_unknown_lease_is_kept_only_with_its_receiver() {
         other => panic!("unexpected answer {other:?}"),
     }
 }
+
+#[test]
+fn a_startup_keeps_its_operation_and_its_receiver() {
+    let (four, five) = (StoredEpoch::Number(4), StoredEpoch::Number(5));
+    assert!(startup_claimed(true, four, four));
+    assert!(startup_claimed(true, StoredEpoch::Null, StoredEpoch::Null));
+    assert!(!startup_claimed(false, four, four));
+    assert!(!startup_claimed(true, five, four));
+}

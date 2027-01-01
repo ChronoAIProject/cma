@@ -70,6 +70,38 @@ pub fn tree_opened(
         && (stored == "" || stored == tree.base)
 }
 
+/// The Worktree that a claim expects, with the resolved commit of its Workspace and its own stored base commit.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct ExpectedTree<'a> {
+    pub path: &'a str,
+    pub branch: &'a str,
+    pub resolved: Option<&'a str>,
+    pub stored: &'a str,
+}
+
+// Rule — A start is proved only by its own open, an accepted request digest and conversation name, and the Worktree of its claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(proved => ensures ready_proof_rule(proof, asked, digest, named, tree, expected, proved)))]
+pub fn ready_proved(
+    proof: &ProvedOpen<'_>,
+    asked: &AskedOpen<'_>,
+    digest: bool,
+    named: bool,
+    tree: &CheckedOut<'_>,
+    expected: &ExpectedTree<'_>,
+) -> bool {
+    open_proved(proof, asked)
+        && digest
+        && named
+        && tree_opened(
+            tree,
+            expected.path,
+            expected.branch,
+            expected.resolved,
+            expected.stored,
+        )
+}
+
 /// What an open request names.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug)]

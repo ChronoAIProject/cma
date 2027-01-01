@@ -265,7 +265,10 @@ pub async fn fence_startup_receiver<S: Sync>(
     if !receiver_named(&asked, Some((&served, token.protocol)), PROTOCOL_VERSION) {
         return Ok(false);
     }
-    Ok(fence(store, token, session).await? && authority.is_current())
+    if !fence(store, token, session).await? {
+        return Ok(false);
+    }
+    Ok(authority.is_current())
 }
 
 // formal: blocked — Report an unreadable parent with the text of its reader. | Rust formatting | The text is kept. | startup_parents::a_parent_lease_has_a_readable_fence

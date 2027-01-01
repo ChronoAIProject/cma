@@ -43,9 +43,8 @@ use crate::{
 
 pub mod rules;
 use rules::{
-    claim_repeated, command_kept, entries_reached, event_named, open_settled, receipt_named,
-    skills_kept, source_head, still_serving, worktree_kept, ReadyClaim, ReadyReceipt,
-    RepeatedClaim, StoredHead,
+    claim_repeated, command_kept, entries_reached, event_named, open_settled, receipt_answers,
+    skills_kept, source_head, worktree_kept, ReadyClaim, ReadyReceipt, RepeatedClaim, StoredHead,
 };
 
 /// Read the first command that an Agent was admitted with.
@@ -89,7 +88,7 @@ impl CoreStore {
     /// What the stored receipt proves about the publication of this claim.
     ///
     /// Without a receipt, or when any row differs from it, the publication stays unresolved.
-    // formal: core — A receipt of another claim supersedes this one. Its own receipt proves a replay only with every row that it wrote. | BSON and typed records | Also decided by agent_worker_transaction::startup_readback::rules::claim_repeated, agent_worker_transaction::startup_readback::rules::still_serving, agent_runtime_attachment::rules::startup_agent, agent_runtime_attachment::rules::conversation_attached. | agent_worker_transaction::startup_readback::rules::receipt_named
+    // formal: core — A receipt of another claim supersedes this one. Its own receipt proves a replay only with every row that it wrote. | BSON and typed records | Also decided by agent_worker_transaction::startup_readback::rules::claim_repeated, agent_runtime_attachment::rules::startup_agent, agent_runtime_attachment::rules::conversation_attached. | agent_worker_transaction::startup_readback::rules::receipt_answers
     pub async fn read_startup_receipt<S: LegacyProofStore>(
         &self,
         (store, steps): (&S, &ReadbackSteps<S>),
@@ -122,10 +121,8 @@ impl CoreStore {
             &proof.conversation_id,
             proof.runtime_generation,
         );
-        if !receipt_named(&stored, &claimed)
-            || !startup_agent(&names(current), &names(&claim.agent))
-            || !still_serving(current.status, opened)
-        {
+        let same_agent = startup_agent(&names(current), &names(&claim.agent));
+        if !receipt_answers(&stored, &claimed, same_agent, current.status, opened) {
             return Ok(ReadyAnswer::Superseded.into());
         }
         let repeated = RepeatedClaim {

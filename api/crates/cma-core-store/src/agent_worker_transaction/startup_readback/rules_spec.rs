@@ -24,6 +24,16 @@ pub open spec fn ready_serving_rule(status: AgentStatus, opened: bool, serves: b
     serves <==> opened && (status is Ready || status is Working || status is WaitingApproval)
 }
 
+pub open spec fn ready_answer_rule(
+    stored: &ReadyReceipt<'_>, claimed: &ReadyClaim<'_>, same_agent: bool, status: AgentStatus, opened: bool, answers: bool,
+) -> bool {
+    answers <==> {
+        &&& ready_receipt_rule(*stored, *claimed, true)
+        &&& same_agent
+        &&& ready_serving_rule(status, opened, true)
+    }
+}
+
 pub open spec fn ready_settled_rule(provenance: bool, attached: bool, leftover: bool, settled: bool) -> bool {
     settled <==> provenance && attached && !leftover
 }

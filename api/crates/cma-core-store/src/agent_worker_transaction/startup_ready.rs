@@ -32,7 +32,7 @@ use crate::{
 
 pub mod rules;
 use rules::{
-    changed_later, finished, open_proved, request_proved, tree_opened, AskedOpen, CheckedOut,
+    changed_later, finished, ready_proved, request_proved, AskedOpen, CheckedOut, ExpectedTree,
     OpenRequest, ProvedOpen, ReadyAnswer,
 };
 
@@ -53,7 +53,7 @@ impl From<ReadyAnswer> for AgentStartupPublication {
 }
 
 /// Whether the runtime opened the conversation and the Worktree that this claim asked for.
-// formal: core — Check the open, its request digest, its conversation name and its Worktree. | Rust text, deterministic effect key | Format the branch of the effect, and read the white space and control characters of the name. Also decided by agent_runtime_attachment::rules::hex_accepted, agent_runtime_attachment::rules::name_accepted, agent_worker_transaction::startup_ready::rules::tree_opened. | agent_worker_transaction::startup_ready::rules::open_proved
+// formal: core — Check the open, its request digest, its conversation name and its Worktree. | Rust text, deterministic effect key | Format the branch of the effect, and read the white space and control characters of the name. Also decided by agent_runtime_attachment::rules::hex_accepted, agent_runtime_attachment::rules::name_accepted. | agent_worker_transaction::startup_ready::rules::ready_proved
 pub fn valid_ready_proof(claim: &AgentStartupClaim, proof: &AgentStartupReady) -> bool {
     let (lease, agent) = (&claim.lease, claim.agent.id.as_str());
     let effect = lease
@@ -80,16 +80,15 @@ pub fn valid_ready_proof(claim: &AgentStartupClaim, proof: &AgentStartupReady) -
         branch: &proof.worktree_branch,
         base: &proof.worktree_base_commit,
     };
-    open_proved(&proved, &asked)
-        && hex_accepted(proof.open_request_sha256.as_bytes(), 64)
-        && name_accepted(name.len(), trimmed, control)
-        && tree_opened(
-            &tree,
-            &claim.worktree.path,
-            &format!("cma/{}-{effect}", claim.worktree.name),
-            claim.workspace.resolved_commit.as_deref(),
-            &claim.worktree.base_commit,
-        )
+    let expected = ExpectedTree {
+        path: &claim.worktree.path,
+        branch: &format!("cma/{}-{effect}", claim.worktree.name),
+        resolved: claim.workspace.resolved_commit.as_deref(),
+        stored: &claim.worktree.base_commit,
+    };
+    let digest = hex_accepted(proof.open_request_sha256.as_bytes(), 64);
+    let named = name_accepted(name.len(), trimmed, control);
+    ready_proved(&proved, &asked, digest, named, &tree, &expected)
 }
 
 /// Everything that the publication of a started Agent writes.

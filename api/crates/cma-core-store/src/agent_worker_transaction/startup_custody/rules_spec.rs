@@ -17,6 +17,10 @@ pub open spec fn startup_epoch_rule(stored: StoredEpoch, claimed: StoredEpoch, s
     }
 }
 
+pub open spec fn startup_claimed_rule(same_operation: bool, stored: StoredEpoch, claimed: StoredEpoch, held: bool) -> bool {
+    held <==> same_operation && startup_epoch_rule(stored, claimed, true)
+}
+
 #[verifier::prophetic]
 pub open spec fn claimed_parents_rule<W, F: FnOnce(&W, &W) -> bool>(
     same_parents: bool, held: &W, claimed_worktree: &W, same: F, claimed: bool,

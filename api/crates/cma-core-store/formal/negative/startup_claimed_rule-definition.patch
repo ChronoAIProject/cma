@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_custody/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_custody/rules_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn startup_claimed_rule(same_operation: bool, stored: StoredEpoch, claimed: StoredEpoch, held: bool) -> bool {
+-    held <==> same_operation && startup_epoch_rule(stored, claimed, true)
++    held ==> same_operation || startup_epoch_rule(stored, claimed, true)
+ }

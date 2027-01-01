@@ -107,4 +107,17 @@ fn a_log_reaches_both_entries() {
     assert(at && past && !short && !changed); // checks ready_entries_rule with startup_readback_client::a_log_reaches_both_entries in startup_readback::a_log_reaches_both_entries
 }
 
+fn a_receipt_answers_one_claim_of_a_serving_agent() {
+    proof { reveal_strlit("a"); reveal_strlit("bb"); reveal_strlit("ccc"); reveal_strlit("dddd"); reveal_strlit("other"); }
+    let claim = ReadyClaim { operation: "a", fence: 4, member: "bb", created_at: "ccc", request: "dddd" };
+    let own = ReadyReceipt { operation: Some("a"), fence: Some(4), member: Some("bb"), created_at: Some("ccc"), request: Some("dddd") };
+    assert("other"@.len() == 5 && "a"@.len() == 1);
+    let all = receipt_answers(&own, &claim, true, AgentStatus::Ready, true);
+    let foreign = receipt_answers(&ReadyReceipt { operation: Some("other"), ..own }, &claim, true, AgentStatus::Ready, true);
+    let agent = receipt_answers(&own, &claim, false, AgentStatus::Ready, true);
+    let stopped = receipt_answers(&own, &claim, true, AgentStatus::Stopped, true);
+    let reopened = receipt_answers(&own, &claim, true, AgentStatus::Ready, false);
+    assert(all && !foreign && !agent && !stopped && !reopened); // checks ready_answer_rule with startup_readback_client::a_receipt_answers_one_claim_of_a_serving_agent in startup_readback::a_receipt_of_another_claim_supersedes_this_one
+}
+
 }
