@@ -82,6 +82,8 @@ async fn insert_paused(store: &MongoSandboxStore, id: &str) -> Sandbox {
     value.revision = 1;
     value.validate().unwrap();
     let mut row = crate::store::sandboxes::sandbox_document(&value, 0).unwrap();
+    // This retained member already had a receiver owner before it was paused.
+    row.insert("owner_epoch", 1_i64);
     row.insert(
         "op_lease",
         mongodb::bson::serialize_to_document(&pause).unwrap(),
