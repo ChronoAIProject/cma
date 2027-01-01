@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_entry/rules.rs
++++ b/src/sandbox_transactions/retirement_entry/rules.rs
+@@ -135,3 +135,3 @@
+         ClaimedEnd::Fallback => (true, None, ClaimedAnswer::Fallback),
+-        ClaimedEnd::Refused => (true, None, ClaimedAnswer::Fallback),
++        ClaimedEnd::Refused => (false, None, ClaimedAnswer::Fallback),
+         ClaimedEnd::InvalidTime(error) => (true, None, ClaimedAnswer::Error(error)),

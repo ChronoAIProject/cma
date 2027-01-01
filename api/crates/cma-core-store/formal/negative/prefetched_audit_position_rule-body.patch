@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules.rs
+@@ -240,5 +240,5 @@
+         decreases stored.len() - index
+     ))]
+-    while index < stored.len() {
++    while index < stored.len() && index < 1 {
+         if prefetched_audit_applies(stored[index], incarnation) {
+             return Some(index);

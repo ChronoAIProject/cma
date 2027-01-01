@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules_spec.rs
++++ b/src/sandbox_transactions/repository_failure/rules_spec.rs
+@@ -306,5 +306,5 @@
+ 
+ pub open spec fn other_work_rule(found: Seq<bool>, places: usize, answer: OtherWork) -> bool {
+-    answer == if (exists|i: int| 0 <= i < found.len() && #[trigger] found[i]) {
++    answer == if (exists|i: int| i == found.len() - 1 && #[trigger] found[i]) {
+         OtherWork::Held
+     } else if found.len() < places {

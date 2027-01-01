@@ -1,0 +1,7 @@
+--- a/src/credential_custody/rules.rs
++++ b/src/credential_custody/rules.rs
+@@ -148,3 +148,3 @@
+ pub fn signed_generation(generation: u64) -> Option<i64> {
+-    if generation <= i64::MAX as u64 {
++    if generation < i64::MAX as u64 {
+         Some(generation as i64)

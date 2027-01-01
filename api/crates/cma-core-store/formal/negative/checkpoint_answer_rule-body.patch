@@ -1,0 +1,6 @@
+--- a/src/checkpoint_replay_authority/rules.rs
++++ b/src/checkpoint_replay_authority/rules.rs
+@@ -155,3 +155,2 @@
+         && same.output
+-        && same.outcome
+     {

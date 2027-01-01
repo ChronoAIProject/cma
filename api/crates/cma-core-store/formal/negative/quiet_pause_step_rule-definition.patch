@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules_spec.rs
++++ b/src/sandbox_transactions/retained_admission_rules_spec.rs
+@@ -19,5 +19,5 @@
+     match step {
+         QuietPause::Check => waits && cohort is None,
+-        QuietPause::Accept => !waits || cohort == Some(true),
++        QuietPause::Accept => !waits || cohort is Some,
+         QuietPause::Refuse => waits && cohort == Some(false),
+     }

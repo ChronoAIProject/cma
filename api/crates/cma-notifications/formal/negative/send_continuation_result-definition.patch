@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -80,3 +80,3 @@
+         },
+-        SendContinuation::Retry(next) => observed is ConfirmedRetry && attempt < 4
++        SendContinuation::Retry(next) => (observed is ConfirmedRetry || observed is UnknownCommit) && attempt < 4
+             && next as int == attempt as int + 1,

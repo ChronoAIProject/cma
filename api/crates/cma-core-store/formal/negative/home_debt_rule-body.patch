@@ -1,0 +1,11 @@
+--- a/src/create_admission/rules.rs
++++ b/src/create_admission/rules.rs
+@@ -205,6 +205,6 @@
+     }
+     match (receipt, reservation) {
+-        (Some(receipt), _) => HomeDebt::Confirmed(receipt),
+-        (None, Some(reservation)) => HomeDebt::Reservation(reservation),
++        (_, Some(reservation)) => HomeDebt::Reservation(reservation),
++        (Some(receipt), None) => HomeDebt::Confirmed(receipt),
+         (None, None) => match kind {
+             MajorOpKind::ProvisionSandbox => HomeDebt::Dispatched,

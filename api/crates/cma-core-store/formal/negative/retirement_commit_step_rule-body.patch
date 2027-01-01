@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_attempts/rules.rs
++++ b/src/sandbox_transactions/retirement_attempts/rules.rs
+@@ -129,3 +129,3 @@
+         CommitResolution::Retry(_) => RetirementCommit::Again,
+-        CommitResolution::Unknown(error) => RetirementCommit::Confirm(sealed, error),
++        CommitResolution::Unknown(_) => RetirementCommit::Sealed(sealed),
+         CommitResolution::Failed(error) => RetirementCommit::Unavailable(error),

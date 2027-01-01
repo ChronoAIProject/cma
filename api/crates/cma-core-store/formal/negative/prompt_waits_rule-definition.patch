@@ -1,0 +1,7 @@
+--- a/src/conversation_admission/rules_spec.rs
++++ b/src/conversation_admission/rules_spec.rs
+@@ -8,3 +8,3 @@
+     pub open spec fn prompt_waits_rule(claimed: bool, prompt: bool, owner_ready: Option<bool>, waits: bool) -> bool {
+-        waits == (claimed && prompt && owner_ready == Some(false))
++        waits ==> (claimed && prompt)
+     }

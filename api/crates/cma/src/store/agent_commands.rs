@@ -11,6 +11,7 @@ use layer2_core::sandbox::agent_io::{
 pub(super) mod audit;
 pub(in crate::store) mod batch_settle;
 pub(super) mod binding;
+mod credit_command_kind;
 mod indexes;
 mod interrupting_message;
 #[cfg(test)]
@@ -33,9 +34,9 @@ pub(in crate::store) mod unclaimed;
 pub(in crate::store) mod worker;
 pub(in crate::store) mod worker_apply;
 
+pub(in crate::store) use cma_core_store::agent_commands::pickup::pending_interrupt_index;
 pub(super) use indexes::ensure_indexes;
 pub(super) use lane_records::read as read_command_lane;
-pub(in crate::store) use cma_core_store::agent_commands::pickup::pending_interrupt_index;
 #[cfg(test)]
 pub(super) use records::document as command_document;
 pub(super) use records::read as read_command;
@@ -90,6 +91,9 @@ impl From<super::agent_conversation_store::ApplyError> for ApplyError {
             ConversationError::Domain(SandboxStoreError::AdmissionPaused) => {
                 CommandLedgerError::AdmissionPaused.into()
             }
+            ConversationError::Domain(SandboxStoreError::CreditRestricted) => {
+                CommandLedgerError::CreditRestricted.into()
+            }
             ConversationError::Domain(SandboxStoreError::SessionCapacityUnavailable) => {
                 CommandLedgerError::SessionCapacityUnavailable.into()
             }
@@ -116,7 +120,10 @@ impl MongoSandboxStore {
         after: Option<ControlCursor>,
         limit: u16,
     ) -> Result<
-        (Vec<layer2_core::sandbox::agent_io::ScheduledAgentCommand>, Option<ControlCursor>),
+        (
+            Vec<layer2_core::sandbox::agent_io::ScheduledAgentCommand>,
+            Option<ControlCursor>,
+        ),
         CommandLedgerError,
     > {
         self.core()
@@ -508,6 +515,9 @@ impl AgentCommandStore for MongoSandboxStore {
         request: layer2_core::sandbox::agent_io::DirectPersonalCommandRequest,
     ) -> Result<layer2_core::sandbox::agent_io::DirectPersonalCommandOutcome, CommandLedgerError>
     {
+        if self.credit_standing().is_some() {
+            return Ok(layer2_core::sandbox::agent_io::DirectPersonalCommandOutcome::Fallback);
+        }
         reserve::direct::run(self, request).await
     }
 }

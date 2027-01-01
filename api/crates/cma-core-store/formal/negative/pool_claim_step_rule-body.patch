@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_publication/rules.rs
++++ b/src/sandbox_transactions/retirement_publication/rules.rs
+@@ -35,3 +35,3 @@
+         PoolClaimObserved::Settled(true) => PoolClaimStep::ReadNext,
+-        PoolClaimObserved::Settled(false) => PoolClaimStep::Pending,
++        PoolClaimObserved::Settled(false) => PoolClaimStep::ReadNext,
+     }

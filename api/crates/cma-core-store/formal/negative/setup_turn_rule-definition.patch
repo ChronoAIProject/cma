@@ -1,0 +1,9 @@
+--- a/src/conversation_commit/rules_spec.rs
++++ b/src/conversation_commit/rules_spec.rs
+@@ -22,4 +22,4 @@
+     pub open spec fn setup_turn_rule(turn: SetupTurn, named: bool) -> bool {
+-        named == (turn.onboarding && turn.setup && turn.starts
+-            && (turn.first matches Some(first) && turn.active == Some(first)))
++        (turn.onboarding && turn.setup && turn.starts
++            && (turn.first matches Some(first) && turn.active == Some(first))) ==> named
+     }

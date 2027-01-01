@@ -10,6 +10,7 @@ use crate::store::agent_ownership::FenceError;
 use crate::store::agent_title_state::record_title_value;
 use crate::store::transaction_terminal::{with_member_permit, GuardedTerminal as _};
 use cma_core_store::sandbox_storage::agent_records::classify_agent_miss;
+use cma_core_store::sandbox_storage::retirement_child_writes::adds_obligation;
 use layer2_core::ids::{AgentId, SandboxId};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Agent;
@@ -77,8 +78,7 @@ pub(super) async fn save(
         &agent,
         &mut fields,
     )?;
-    let new_obligation =
-        native_retirement_action::adds_obligation(&current, &agent).then_some(&current.sandbox_id);
+    let new_obligation = adds_obligation(&current, &agent).then_some(&current.sandbox_id);
     let result = update(store, &agent.id, filter, fields, new_obligation).await?;
     if result.matched_count == 1 {
         Ok(())
@@ -144,7 +144,14 @@ async fn update(
                 };
             }
             if let Some(sandbox) = new_obligation {
-                match native_retirement_action::fence_obligation(store, sandbox, &mut session).await
+                match store
+                    .core()
+                    .fence_retirement_obligation(
+                        sandbox.as_str(),
+                        &mut session,
+                        crate::store::work_schema::query,
+                    )
+                    .await
                 {
                     Ok(true) => {}
                     Ok(false) => {

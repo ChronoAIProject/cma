@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_attempts/rules.rs
++++ b/src/sandbox_transactions/retirement_attempts/rules.rs
+@@ -143,3 +143,3 @@
+         Ok(None) => Err(unconfirmed),
+-        Err(error) => Err(error),
++        Err(_) => Err(unconfirmed),
+     }

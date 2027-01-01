@@ -1,21 +1,19 @@
 use super::*;
-use crate::store::agent_log_segments::transaction_scope::RetirementScope;
 use crate::store::outbox_debts::{
     verify_stored_identity, Origin, PoolClaimCleanupPayload, POOL_CLAIM_ADOPTED_EVIDENCE,
 };
 use crate::store::sandbox_transactions::atomic_retire::RetirePrefetch;
 use crate::store::sandbox_transactions::ApplyError;
-use cma_am_mongo_primitives::guarded::{preempt_with_fence, GuardedWriteError, PreemptionOutcome};
+use cma_core_store::sandbox_storage::retirement_child_close::{ChildEnd, RetiredParent};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use layer2_core::sandbox::WorkspaceStatus;
 use layer2_core::WorkspaceId;
 use layer2_core::{DeterministicKeyTree, OutboxStatus};
 use mongodb::bson::Bson;
-use mongodb::Collection;
 
-mod attempts;
 mod historical;
-pub(super) use attempts::{RetirementAttemptError, RetirementTransactionStart};
+pub(super) use cma_core_store::sandbox_transactions::retirement_attempts::{
+    RetirementAttemptError, RetirementTransactionStart,
+};
 pub(super) use historical::HistoricalObligations;
 
 pub(super) fn positive_integer(row: &Document, field: &str) -> Result<u64, ApplyError> {
@@ -310,12 +308,20 @@ pub(super) async fn close_hierarchy(
         None => (None, Vec::new()),
     };
     let mut workspace_writes = super::bulk_batch::RetirementWriteBatch::default();
-    let removed_workspace_ids = scope
-        .plan_retirement_workspaces(
-            store,
-            origin,
-            at,
-            &lease,
+    let parent = RetiredParent {
+        owner: origin.owner_id.as_str(),
+        sandbox: origin.sandbox_id.as_str(),
+    };
+    let end = ChildEnd {
+        parent,
+        at,
+        lease: &lease,
+    };
+    let removed_workspace_ids = store
+        .core()
+        .plan_retired_children(
+            scope.session(),
+            end,
             prefetched_children,
             &mut workspace_writes,
         )
@@ -336,152 +342,6 @@ pub(super) async fn close_hierarchy(
         workspace_writes,
         removed_workspace_ids,
     })
-}
-
-pub(in crate::store) async fn plan_workspaces_and_worktrees(
-    store: &MongoSandboxStore,
-    tx: &mut ClientSession,
-    origin: &Origin,
-    at: &str,
-    lease: &Document,
-    prefetched: Option<(Vec<Document>, Vec<Document>)>,
-    batch: &mut super::bulk_batch::RetirementWriteBatch,
-) -> Result<Vec<WorkspaceId>, ApplyError> {
-    use super::bulk_batch::{WriteCheck, WriteErrorClass};
-
-    let (prefetched_worktrees, prefetched_workspaces) = match prefetched {
-        Some((worktrees, workspaces)) => (Some(worktrees), Some(workspaces)),
-        None => (None, None),
-    };
-    let mut removed_workspace_ids = Vec::new();
-    for (collection, is_workspace, cached) in [
-        (&store.worktrees, false, prefetched_worktrees),
-        (&store.workspaces, true, prefetched_workspaces),
-    ] {
-        let rows = match cached {
-            Some(rows) => rows,
-            None => {
-                let mut cursor = collection
-                    .find(doc! { "sandbox_id": origin.sandbox_id.as_str(), "status": { "$ne": "removed" } })
-                    .session(&mut *tx)
-                    .await
-                    .map_err(ApplyError::Driver)?;
-                let mut rows = Vec::new();
-                while let Some(row) = cursor
-                    .next(&mut *tx)
-                    .await
-                    .transpose()
-                    .map_err(ApplyError::Driver)?
-                {
-                    rows.push(row);
-                }
-                rows
-            }
-        };
-        let mut fallback = Vec::new();
-        for row in rows {
-            let id = row.get_str("_id").map_err(child_error)?;
-            let update = child_status_fields(&row, origin, "removed")?;
-            let fields = if is_workspace {
-                let mut workspace =
-                    crate::store::workspaces::read_workspace(&row).map_err(ApplyError::Domain)?;
-                workspace.revision =
-                    u64::try_from(update.get_i64("revision").map_err(child_error)?)
-                        .map_err(child_error)?;
-                workspace.status = WorkspaceStatus::Removed;
-                workspace.removed_at = Some(at.into());
-                workspace.failed = None;
-                workspace.work.reset_schedule(at.into());
-                crate::store::workspaces::workspace_replacement_fields(&workspace)
-                    .map_err(ApplyError::Domain)?
-            } else {
-                update
-            };
-            if let Some(fence) = known_fence(&row) {
-                let (_, filter, update_doc) =
-                    super::batch_close::build_preempt_filter_and_set(id, fence, lease, fields)?;
-                batch.push_update_one(
-                    collection.namespace(),
-                    filter,
-                    update_doc,
-                    false,
-                    WriteCheck::MatchedOne,
-                    WriteErrorClass::Default,
-                );
-            } else {
-                fallback.push((id.to_owned(), fields));
-            }
-            if is_workspace {
-                removed_workspace_ids.push(WorkspaceId(id.into()));
-            }
-        }
-        for (id, fields) in fallback {
-            preempt_resource(collection, tx, &id, lease, doc! { "$set": fields }).await?;
-        }
-    }
-    Ok(removed_workspace_ids)
-}
-
-pub(super) fn known_fence(row: &Document) -> Option<Option<u64>> {
-    match row.get("op_lease") {
-        None | Some(Bson::Null) => Some(None),
-        Some(Bson::Document(lease)) => match lease.get("op_fence") {
-            Some(Bson::Int32(value)) => u64::try_from(*value).ok().map(Some),
-            Some(Bson::Int64(value)) => u64::try_from(*value).ok().map(Some),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-pub(super) fn child_status_fields(
-    row: &Document,
-    origin: &Origin,
-    status: &str,
-) -> Result<Document, ApplyError> {
-    let record = row.get_document("record").map_err(child_error)?;
-    if row.get_str("owner").ok() != Some(origin.owner_id.as_str())
-        || record.get_str("owner").ok() != Some(origin.owner_id.as_str())
-        || record.get_str("sandbox_id").ok() != Some(origin.sandbox_id.as_str())
-        || row.get("_id") != record.get("id")
-        || row.get("status") != record.get("status")
-        || row.get("revision") != record.get("revision")
-    {
-        return Err(child_error("retirement child lineage disagrees"));
-    }
-    let revision = row
-        .get_i64("revision")
-        .map_err(child_error)?
-        .checked_add(1)
-        .ok_or_else(|| child_error("retirement child revision overflow"))?;
-    Ok(doc! {
-        "status": status,
-        "record.status": status,
-        "revision": revision,
-        "record.revision": revision,
-    })
-}
-
-pub(super) async fn preempt_resource(
-    collection: &Collection<Document>,
-    tx: &mut ClientSession,
-    id: &str,
-    lease: &Document,
-    mutation: Document,
-) -> Result<u64, ApplyError> {
-    match preempt_with_fence(collection, tx, id, lease.clone(), mutation)
-        .await
-        .map_err(|error| match error {
-            GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
-            GuardedWriteError::Invalid(error) => child_error(error),
-        })? {
-        PreemptionOutcome::Applied { fence } => Ok(fence),
-        _ => Err(ApplyError::Domain(SandboxStoreError::Conflict)),
-    }
-}
-
-pub(super) fn unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
-    SandboxStoreError::Unavailable(error.to_string())
 }
 
 impl MongoSandboxStore {

@@ -1,0 +1,7 @@
+--- a/src/home_backups/expiry_rules.rs
++++ b/src/home_backups/expiry_rules.rs
+@@ -80,3 +80,3 @@
+             operator: "$lte",
+-            time: retention,
++            time: now,
+             clock: None,

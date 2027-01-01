@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_finish/rules.rs
++++ b/src/sandbox_transactions/retirement_finish/rules.rs
+@@ -29,3 +29,3 @@
+     };
+-    let (mut kinds, mut workspaces) = (agents, workspaces);
++    let (mut kinds, mut workspaces) = (workspaces, agents);
+     kinds.append(&mut workspaces);

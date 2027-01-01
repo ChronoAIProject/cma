@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::lifecycle::{MajorOpKind, OpExecPhase};
 use super::store::SandboxStoreError;
+use super::unpublished_recovery_rules::{exact_conversation_set, history_digests_valid};
 use super::{
     Agent, AgentStatus, FirstMessageDelivery, QueuedMessageState, RuntimeBinding, Sandbox,
     SandboxEventKind, SandboxStatus, Workspace,
@@ -394,13 +395,13 @@ impl SandboxUnpublishedRecoveryProof {
         {
             return Err(refused());
         }
-        let expected = snapshot
+        let expected: Vec<_> = snapshot
             .agents
             .iter()
             .filter(|agent| agent.status.is_live())
             .map(|agent| {
                 (
-                    &agent.id,
+                    agent.id.as_str(),
                     agent
                         .conversation
                         .conversation_id
@@ -408,19 +409,21 @@ impl SandboxUnpublishedRecoveryProof {
                         .unwrap_or_default(),
                 )
             })
-            .collect::<BTreeSet<_>>();
-        let actual = self
+            .collect();
+        let actual: Vec<_> = self
             .conversations
             .iter()
-            .map(|proof| (&proof.agent_id, proof.conversation_id.as_str()))
-            .collect::<BTreeSet<_>>();
-        if actual != expected
-            || actual.len() != self.conversations.len()
-            || self
-                .conversations
-                .iter()
-                .any(|proof| !hex(&proof.history_sha256, 64))
-        {
+            .map(|proof| (proof.agent_id.as_str(), proof.conversation_id.as_str()))
+            .collect();
+        if !exact_conversation_set(&expected, &actual) {
+            return Err(refused());
+        }
+        let histories: Vec<_> = self
+            .conversations
+            .iter()
+            .map(|proof| proof.history_sha256.as_bytes())
+            .collect();
+        if !history_digests_valid(&histories) {
             return Err(refused());
         }
         Ok(())

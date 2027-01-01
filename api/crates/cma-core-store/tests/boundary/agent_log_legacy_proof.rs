@@ -48,6 +48,13 @@ pub(super) struct LentStore {
     source_keys: Arc<AtomicBool>,
     bounded: bool,
     effects: Arc<Mutex<Vec<&'static str>>>,
+    server: Option<Server>,
+    /// Whether an approval still takes its answer.
+    pub accepts: bool,
+    /// Whether a member of this process owns Agents.
+    pub owned: bool,
+    /// The lent step that is refused, with its refusal.
+    pub refusal: Option<(&'static str, fn() -> TransactionLogError)>,
 }
 
 impl LentStore {
@@ -61,10 +68,13 @@ impl LentStore {
     /// Its database answers from a script.
     pub(super) async fn played(bounded: bool) -> (Self, Server) {
         let (client, server) = played_server::start().await;
-        (Self::on(client, played_server::DATABASE, bounded), server)
+        let mut store = Self::on(client, played_server::DATABASE, bounded);
+        store.server = Some(Arc::clone(&server));
+        (store, server)
     }
 
-    fn on(client: Client, database: &str, bounded: bool) -> Self {
+    /// The caller owns the server behind this client.
+    pub(super) fn on(client: Client, database: &str, bounded: bool) -> Self {
         let database = client.database(database);
         Self {
             agents: database.collection("agents"),
@@ -73,6 +83,10 @@ impl LentStore {
             source_keys: Arc::new(AtomicBool::new(true)),
             bounded,
             effects: Arc::default(),
+            server: None,
+            accepts: true,
+            owned: false,
+            refusal: None,
             client,
         }
     }
@@ -116,6 +130,18 @@ impl LentStore {
         self.effects.lock().unwrap().push(effect);
     }
 
+    /// Name a lent step between the commands of the server, and answer with its prepared refusal.
+    pub(super) fn step(&self, step: &'static str) -> Result<(), TransactionLogError> {
+        self.effect(step);
+        if let Some(server) = &self.server {
+            server.lock().unwrap().commands.push(doc! { step: "lent" });
+        }
+        match self.refusal {
+            Some((refused, refusal)) if refused == step => Err(refusal()),
+            _ => Ok(()),
+        }
+    }
+
     pub(super) fn effects(&self) -> Vec<&'static str> {
         std::mem::take(&mut *self.effects.lock().unwrap())
     }
@@ -146,11 +172,17 @@ impl ReadPort for FixtureReads {
         Uncounted
     }
     fn evidence_lag(_: &'static str, _: i64, _: i64) {}
-    /// The row names the head and, where a test needs them, the conversation, its turn and a restart.
+    /// The row names the head and can override the revision, conversation, turn and status.
     fn read_agent(row: &Document) -> Result<Agent, SandboxStoreError> {
         let mut agent = agent_at(row.get_i64("last").unwrap() as u64);
+        if let Ok(revision) = row.get_i64("revision") {
+            agent.revision = u64::try_from(revision).unwrap();
+        }
         agent.conversation.conversation_id = row.get_str("conversation").ok().map(Into::into);
         agent.conversation.active_turn = row.get_i64("turn").ok().map(|turn| turn as u64);
+        if agent.conversation.active_turn.is_some() {
+            agent.status = AgentStatus::Working;
+        }
         if row.contains_key("restarting") {
             agent.status = AgentStatus::Restarting;
         }

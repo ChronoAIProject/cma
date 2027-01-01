@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/selection_rules_spec.rs
++++ b/src/retirement_archive/selection_rules_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn archive_absence_rule(found: bool, allowed: bool) -> bool {
+-    allowed == !found
++    allowed ==> !found
+ }

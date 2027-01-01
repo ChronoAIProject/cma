@@ -1,0 +1,7 @@
+--- a/src/agent_titles/claims/rules_spec.rs
++++ b/src/agent_titles/claims/rules_spec.rs
+@@ -12,3 +12,3 @@
+     match end {
+-        Some(end) => end as int == start as int + duration as int,
++        Some(end) => end as int <= start as int + duration as int,
+         None => (i64::MAX as int) < duration as int || (i64::MAX as int) < start as int + duration as int,

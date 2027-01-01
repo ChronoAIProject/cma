@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules.rs
++++ b/src/sandbox_transactions/retained_admission_rules.rs
+@@ -123,5 +123,5 @@
+     if !matches!(status, AgentStatus::Starting | AgentStatus::Paused) {
+         ParkingStep::Park
+-    } else if active_turn.is_some() || turn_timeout.is_some() {
++    } else if active_turn.is_some() && turn_timeout.is_some() {
+         ParkingStep::Refuse
+     } else {

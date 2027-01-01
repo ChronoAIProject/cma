@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -256,3 +256,3 @@
+ pub fn preparation_matched(matched: u64) -> bool {
+-    matched == 1
++    matched >= 1
+ }

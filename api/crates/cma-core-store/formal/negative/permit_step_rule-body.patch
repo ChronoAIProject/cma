@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit_rules.rs
++++ b/src/sandbox_transactions/image_update_permit_rules.rs
+@@ -324,5 +324,5 @@
+         (None, None, Some(proposed)) => PermitStep::Reserve(proposed),
+         (Some(stored), Some(prior), proposed) => {
+-            if !same(stored, prior) {
++            if same(stored, prior) {
+                 return PermitStep::Supersede;
+             }

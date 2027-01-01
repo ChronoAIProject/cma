@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules_spec.rs
++++ b/src/sandbox_transactions/repository_failure/rules_spec.rs
+@@ -82,5 +82,5 @@
+ 
+ pub open spec fn original_allocation_rule(recorded: Option<&str>, sandbox_id: &str, other: Option<bool>, original: bool) -> bool {
+-    original <==> names(recorded, sandbox_id) || (recorded is None && other == Some(false))
++    original <==> names(recorded, sandbox_id) || recorded is None
+ }
+ 

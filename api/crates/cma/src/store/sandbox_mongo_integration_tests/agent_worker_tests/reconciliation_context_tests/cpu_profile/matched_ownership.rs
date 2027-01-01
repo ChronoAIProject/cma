@@ -50,7 +50,7 @@ impl HttpForeground {
         );
         let operations = AgentOperationService::new(store, manager.registry.clone());
         let records = Arc::new(
-            crate::store::operation::MongoOperationStore::open_for_test(client, database)
+            crate::store::open_operation_ledger(client, database)
                 .await
                 .unwrap(),
         );

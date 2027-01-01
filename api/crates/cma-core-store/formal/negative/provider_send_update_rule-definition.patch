@@ -1,6 +1,6 @@
 --- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
 +++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
-@@ -186,3 +186,2 @@
+@@ -201,3 +201,2 @@
              ("$$NOW"@, "$op_lease.deadline_at_ms"@, "$op_lease.lease_until_ms"@)
 -        &&& update.strict_before@ == "$lt"@
          &&& update.renewal_tick_ms == renewal_tick_ms

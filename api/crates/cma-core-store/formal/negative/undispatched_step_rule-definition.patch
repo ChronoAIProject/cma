@@ -1,0 +1,9 @@
+--- a/src/create_progress/rules_spec.rs
++++ b/src/create_progress/rules_spec.rs
+@@ -38,5 +38,5 @@
+ ) -> bool {
+     match has_marker {
+-        None => step == Ok::<_, E>(UndispatchedStep::Refuse),
++        None => step is Ok,
+         Some(false) => step == Ok::<_, E>(UndispatchedStep::Confirm),
+         Some(true) => match step {

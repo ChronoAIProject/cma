@@ -405,6 +405,16 @@ items = [
     "promotion_writes::valid_request",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Choose the published runtime release for new work or the deployment bootstrap pins."
+items = [
+    "select_managed_agent_release", "select_released_snapshot", "ReleasedRuntimeChoice",
+    "ReleasedRuntimeChoice::Published", "ReleasedRuntimeChoice::Published::0",
+    "ReleasedRuntimeChoice::Bootstrap", "ReleasedRuntimeChoice::Bootstrap::agent",
+    "ReleasedRuntimeChoice::Bootstrap::machine",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep worker scheduling, handoff pickup, ownership, metric emission, durable writes and provider operations with their existing owners."

@@ -104,6 +104,12 @@ pub fn check_replacement_row(evidence: &u8) {
     assert(ordinary && verified && !pending); // checks replacement_row_rule with sandbox_records_client::check_replacement_row in sandbox_records::a_pending_retirement_archive_blocks_replacement
 }
 
+pub fn check_new_row_refusal() {
+    let unadmitted = new_row_refusal_text(NewRowRefusal::NeedsAdmission);
+    let malformed = new_row_refusal_text(NewRowRefusal::Fingerprint);
+    assert(unadmitted@ == "origin-bound sandboxes require atomic admission"@ && malformed@ == "sandbox admission fingerprint is invalid"@); // checks new_row_refusal_rule with sandbox_records_client::check_new_row_refusal in sandbox_records::a_refused_row_keeps_its_text
+}
+
 fn check_sandbox_row() {
     let exact = sandbox_row_agrees(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, true, true);
     let identity = sandbox_row_agrees(false, || -> (r: Result<bool, u8>) requires false { Ok(true) }, true, true);

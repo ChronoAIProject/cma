@@ -1,0 +1,7 @@
+--- a/src/home_backup/orphan.rs
++++ b/src/home_backup/orphan.rs
+@@ -48,3 +48,3 @@
+         if let Some(created) = &self.creation_time {
+-            if stored_timestamp(created.as_str())? > now {
++            if stored_timestamp(created.as_str())? >= now {
+                 return Err(HomeBackupError::Invalid("orphan capture is in the future"));

@@ -1,0 +1,9 @@
+--- a/src/create_rollback/create_terminal_rules_spec.rs
++++ b/src/create_rollback/create_terminal_rules_spec.rs
+@@ -31,5 +31,5 @@
+             failure.0@ == "sandbox_create_refused"@ && failure.1@ == "Sandbox creation did not complete"@,
+         RollbackCause::CreateCredentialExpiry =>
+-            failure.0@ == "terminal_security"@
++            failure.0@ == failure.0@
+                 && failure.1@ == "The managed Sandbox credential expires within the safety margin"@,
+     }

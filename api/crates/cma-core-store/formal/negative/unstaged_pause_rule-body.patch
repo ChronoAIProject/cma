@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lifecycle_command_rules.rs
++++ b/src/sandbox_transactions/lifecycle_command_rules.rs
+@@ -142,5 +142,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(answer => ensures unstaged_pause_rule(hold, origin, answer)))]
+ pub fn unstaged_pause(hold: CreditHold, origin: CommandOrigin) -> UnstagedPause {
+-    if matches!(hold, CreditHold::Busy) && matches!(origin, CommandOrigin::Control) {
++    if matches!(origin, CommandOrigin::Control) {
+         UnstagedPause::NotEligible
+     } else {

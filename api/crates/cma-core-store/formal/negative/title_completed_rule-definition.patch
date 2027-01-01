@@ -1,0 +1,7 @@
+--- a/src/agent_titles/completion/rules_spec.rs
++++ b/src/agent_titles/completion/rules_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn title_completed_rule<O>(outcome: TitleOutcomeData<O>, completed: bool) -> bool {
+-    completed == (outcome == TitleOutcomeData::<O>::Automatic(true))
++    completed ==> outcome == TitleOutcomeData::<O>::Automatic(true)
+ }

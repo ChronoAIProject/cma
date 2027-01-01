@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/aggregate_commit/rules.rs
++++ b/src/sandbox_transactions/aggregate_commit/rules.rs
+@@ -78,5 +78,5 @@
+                 AggregateEvent::WorkspaceReady | AggregateEvent::Other => false,
+             };
+-            let active = matches!(status, SandboxStatus::Active) && key_delivered && started;
++            let active = matches!(status, SandboxStatus::Active) && started;
+             (has_operation, active, false)
+         }

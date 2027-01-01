@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_publication_rules.rs
++++ b/src/sandbox_transactions/image_update_publication_rules.rs
+@@ -61,5 +61,5 @@
+     match pause {
+         Some(_) => Confirmed::Replayed(()),
+-        None => Confirmed::StaleFence,
++        None => Confirmed::Superseded,
+     }
+ }

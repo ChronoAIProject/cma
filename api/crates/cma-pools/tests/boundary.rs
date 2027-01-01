@@ -11,6 +11,8 @@ use PreparedPassCause::*;
 
 #[path = "cases/released_runtime.rs"]
 mod released_runtime;
+#[path = "cases/released_snapshot.rs"]
+mod released_snapshot;
 #[path = "cases/warm_pool.rs"]
 mod warm_pool;
 

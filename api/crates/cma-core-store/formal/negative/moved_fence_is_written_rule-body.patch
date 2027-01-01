@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_admission/rules.rs
++++ b/src/sandbox_transactions/retirement_admission/rules.rs
+@@ -146,3 +146,3 @@
+     match outcome {
+-        PreemptionOutcome::Applied { fence } => fence == held,
++        PreemptionOutcome::Applied { fence } => fence >= held,
+         PreemptionOutcome::StaleFence | PreemptionOutcome::Superseded => false,

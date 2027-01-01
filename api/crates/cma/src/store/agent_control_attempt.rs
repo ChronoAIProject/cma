@@ -68,9 +68,9 @@ impl From<FenceError> for BodyError {
     }
 }
 
-impl From<cma_am_mongo_primitives::guarded::GuardedWriteError> for BodyError {
-    fn from(error: cma_am_mongo_primitives::guarded::GuardedWriteError) -> Self {
-        use cma_am_mongo_primitives::guarded::GuardedWriteError;
+impl From<cma_core_store::guarded::GuardedWriteError> for BodyError {
+    fn from(error: cma_core_store::guarded::GuardedWriteError) -> Self {
+        use cma_core_store::guarded::GuardedWriteError;
         match error {
             GuardedWriteError::Mongo(error) => error.into(),
             GuardedWriteError::Invalid(detail) => SandboxStoreError::Corrupt(detail).into(),

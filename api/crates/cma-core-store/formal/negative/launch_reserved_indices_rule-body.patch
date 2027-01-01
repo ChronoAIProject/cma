@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/launch_repair_readback/rules.rs
++++ b/src/sandbox_transactions/launch_repair_readback/rules.rs
+@@ -166,5 +166,5 @@
+         index += 1;
+     }
+-    indices.push(0);
++    indices.push(1);
+     indices
+ }

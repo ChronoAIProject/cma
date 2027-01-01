@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/removal_rules_spec.rs
++++ b/src/retirement_archive/removal_rules_spec.rs
+@@ -24,3 +24,3 @@
+ ) -> bool {
+-    stands == (status is Retired && same_retirement(stored, sent)
++    stands == (status is Retired && stored.operation@ == sent.operation@
+         && (deadlines.0 matches Some(deadline) && deadline@ == deadlines.1@))

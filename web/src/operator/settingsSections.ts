@@ -21,6 +21,7 @@ const table = [
     ],
     panels: [{ id: 'runtime-switches', label: 'Runtime switches' }],
   },
+  { id: 'notifications', label: 'Notifications', settings: [], panels: [] },
   {
     id: 'service-configuration',
     label: 'Service Configuration and Spend',

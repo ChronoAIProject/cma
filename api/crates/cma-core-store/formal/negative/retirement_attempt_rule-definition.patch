@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_attempts/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_attempts/rules_spec.rs
+@@ -8,3 +8,3 @@
+                 &&& attempt < 16
+-                &&& pause == (attempt != 0)
++                &&& pause == pause
+                 &&& begin == (start is Runner)

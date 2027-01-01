@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/pause_outcome_rules_spec.rs
++++ b/src/sandbox_transactions/pause_outcome_rules_spec.rs
+@@ -25,5 +25,5 @@
+ 
+ pub open spec fn command_wake_rule(released: u64, wakes: bool) -> bool {
+-    wakes <==> released != 0
++    wakes <==> released > 1
+ }
+ 

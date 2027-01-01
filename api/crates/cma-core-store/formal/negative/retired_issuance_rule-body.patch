@@ -1,0 +1,7 @@
+--- a/src/retired_credentials/settlement_rules.rs
++++ b/src/retired_credentials/settlement_rules.rs
+@@ -44,3 +44,3 @@
+ pub fn retired_issuance_belongs(sandboxes: (&str, &str), owners: (&str, &str)) -> bool {
+-    sandboxes.0 == sandboxes.1 && owners.0 == owners.1
++    sandboxes.0 == sandboxes.1
+ }

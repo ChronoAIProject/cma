@@ -77,7 +77,7 @@ fn disabled_details_still_count_real_command_attempts_without_private_attributes
     metrics::with_local_recorder(&recorder, || {
         runtime.block_on(async {
             let provider = Provider(None);
-            crate::telemetry::agent_output::observe(async {
+            cma_core_store::agent_output_telemetry::observe(async {
                 drop(start(&provider));
                 drop(
                     provider.build_with_context(
@@ -90,7 +90,7 @@ fn disabled_details_still_count_real_command_attempts_without_private_attributes
             })
             .await
             .unwrap();
-            let error = crate::telemetry::agent_output::observe(async {
+            let error = cma_core_store::agent_output_telemetry::observe(async {
                 drop(start(&provider));
                 Err::<(), _>(layer2_core::sandbox::AgentConversationError::Unavailable(
                     "private-error".into(),

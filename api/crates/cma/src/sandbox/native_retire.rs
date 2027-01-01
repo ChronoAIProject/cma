@@ -11,117 +11,54 @@ use layer2_core::sandbox::{
     Agent, AgentLogEntry, AgentLogKind, AgentOperationFailure, AgentStatus, FirstMessageDelivery,
     FirstMessageFailure,
 };
-use layer2_core::{SandboxId, SubjectId};
-use serde::{Deserialize, Serialize};
 
 pub(crate) use super::home::{
     mark_home_released, original_home_targets, original_native_runtime_id, retirement_home_intent,
     retirement_home_payload_covers,
 };
 
-/// The caller must authenticate the request and resolve the actual Sandbox owner.
-/// Reviewed admin and erasure callers still pass the owner of the sealed Sandbox.
-#[derive(Debug)]
-pub(crate) struct RetireRequest<'a> {
-    pub sandbox_id: &'a SandboxId,
-    pub owner: &'a SubjectId,
-    pub op_id: &'a str,
-    pub member: &'a str,
-    pub now_ms: i64,
-}
+pub(crate) use cma_core_store::sandbox_transactions::retirement_seal::{
+    RetireAdmission, RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
+    RetirementReceipt,
+};
 
-#[derive(Debug)]
-pub(crate) struct RetireTarget<'a> {
-    pub sandbox_id: &'a SandboxId,
-    pub owner: &'a SubjectId,
-    pub op_id: &'a str,
-    pub write_fence: u64,
-}
-
-/// The immutable accepted result. Keep this receipt after terminal publication
-/// so the original acceptance can still be replayed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RetirementReceipt {
-    pub sandbox_id: SandboxId,
-    pub owner: SubjectId,
-    pub op_id: String,
-    pub op_fence: u64,
-    pub accepted_at_ms: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum RetirementOutcome {
-    Sealed(RetirementReceipt),
-    Replayed(RetirementReceipt),
-    Retired {
-        receipt: RetirementReceipt,
-        purge_after: String,
-    },
-}
-
-impl RetirementOutcome {
-    pub(crate) fn receipt(&self) -> &RetirementReceipt {
-        match self {
-            Self::Sealed(receipt) | Self::Replayed(receipt) | Self::Retired { receipt, .. } => {
-                receipt
-            }
-        }
+pub(crate) fn admit_retirement(
+    request: &RetireRequest<'_>,
+    status: SandboxStatus,
+    previous: Option<&ActiveOpLease>,
+) -> Result<RetireAdmission, SandboxStoreError> {
+    if request.now_ms < 0
+        || [
+            request.sandbox_id.as_str(),
+            request.owner.as_str(),
+            request.op_id,
+            request.member,
+        ]
+        .into_iter()
+        .any(|value| {
+            value.is_empty()
+                || value.len() > 512
+                || value.trim() != value
+                || value.chars().any(char::is_control)
+        })
+    {
+        return Err(SandboxStoreError::InvalidTransaction(
+            "retirement request identity or time is invalid",
+        ));
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum RetirementPublication {
-    Pending,
-    Retired { purge_after: String },
-    StaleFence,
-    Superseded,
-}
-
-pub(crate) enum RetireAdmission {
-    Seal(ActiveOpLease),
-    Replay,
-}
-
-impl RetireRequest<'_> {
-    pub(crate) fn admit(
-        &self,
-        status: SandboxStatus,
-        previous: Option<&ActiveOpLease>,
-    ) -> Result<RetireAdmission, SandboxStoreError> {
-        if self.now_ms < 0
-            || [
-                self.sandbox_id.as_str(),
-                self.owner.as_str(),
-                self.op_id,
-                self.member,
-            ]
-            .into_iter()
-            .any(|value| {
-                value.is_empty()
-                    || value.len() > 512
-                    || value.trim() != value
-                    || value.chars().any(char::is_control)
-            })
-        {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "retirement request identity or time is invalid",
-            ));
-        }
-        match admit(AdmissionState::new(status), AdmissionRequest::Retire) {
-            AdmissionDecision::Admit | AdmissionDecision::Preempt => ActiveOpLease::successor(
-                previous,
-                self.op_id.to_owned(),
-                MajorOpKind::RetireSandbox,
-                self.member.to_owned(),
-                self.now_ms,
-            )
-            .map(RetireAdmission::Seal)
-            .ok_or(SandboxStoreError::Conflict),
-            AdmissionDecision::Idempotent => Ok(RetireAdmission::Replay),
-            AdmissionDecision::Conflict409 | AdmissionDecision::Gone410 => {
-                Err(SandboxStoreError::Conflict)
-            }
+    match admit(AdmissionState::new(status), AdmissionRequest::Retire) {
+        AdmissionDecision::Admit | AdmissionDecision::Preempt => ActiveOpLease::successor(
+            previous,
+            request.op_id.to_owned(),
+            MajorOpKind::RetireSandbox,
+            request.member.to_owned(),
+            request.now_ms,
+        )
+        .map(RetireAdmission::Seal)
+        .ok_or(SandboxStoreError::Conflict),
+        AdmissionDecision::Idempotent => Ok(RetireAdmission::Replay),
+        AdmissionDecision::Conflict409 | AdmissionDecision::Gone410 => {
+            Err(SandboxStoreError::Conflict)
         }
     }
 }

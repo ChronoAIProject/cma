@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_child_writes/rules_spec.rs
++++ b/src/sandbox_storage/retirement_child_writes/rules_spec.rs
+@@ -45,3 +45,3 @@
+             },
+-            Err(error) => result == Err::<(), R>(error),
++            Err(error) => result is Err,
+         }

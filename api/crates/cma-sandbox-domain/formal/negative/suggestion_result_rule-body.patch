@@ -1,0 +1,7 @@
+--- a/src/suggestion.rs
++++ b/src/suggestion.rs
+@@ -80,3 +80,3 @@
+         (false, _) => SuggestionResult::Expired,
+-        (true, false) => SuggestionResult::WithoutReplies,
++        (true, false) => SuggestionResult::WithReplies,
+         (true, true) => SuggestionResult::WithReplies,

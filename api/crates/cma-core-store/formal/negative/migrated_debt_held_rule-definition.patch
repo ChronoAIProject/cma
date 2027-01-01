@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules_spec.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules_spec.rs
+@@ -86,5 +86,5 @@
+         debts: Seq<MigratedDebt<'_>>, keys: [&str; 3], fence: i64, held: bool,
+     ) -> bool {
+-        held <==> exists |i: int| 0 <= i < debts.len()
++        held <==> exists |i: int| i == debts.len() - 1
+             && migrated_debt_matches_rule(#[trigger] debts[i], keys, fence, true)
+     }

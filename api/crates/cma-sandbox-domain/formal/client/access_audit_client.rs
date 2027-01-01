@@ -74,14 +74,96 @@ pub fn check_audit_observations() {
 
 }
 
-use cma_sandbox_domain::access_audit::{observation_facts, share_facts};
-use cma_types::resource_access::{
-    ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceCapability,
-    ResourceGrantObservation, ResourceSelector, ShareMode,
+use cma_sandbox_domain::access_audit::{
+    audit_evidence_at, audit_has_evidence, audit_has_header, audit_observation,
+    audit_observation_facts, observation_facts, share_facts, InvalidResourceAudit,
+    ResourceAuthorizationAudit,
 };
-use cma_types::SandboxId;
+use cma_types::resource_access::{
+    ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceCapability,
+    ResourceGrantObservation, ResourceOwner, ResourceSelector, ResourceTarget, ShareMode,
+};
+use cma_types::{SandboxId, SubjectId};
 
 verus! {
+
+pub fn check_audit_validation(audit: &ResourceAuthorizationAudit) {
+    let answer = audit.validate_retained(60);
+    assert(answer is Ok ==> 1 <= audit.observations@.len() <= 130);
+    assert(answer is Ok ==> exists |index: int| 0 <= index < audit.observations@.len()
+        && (#[trigger] audit.observations@[index]).capabilities@.contains(audit.capability));
+}
+
+pub fn check_audit_validation_answers(epoch: &str)
+    requires cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(epoch@), Some(0)),
+{
+    let mut audit = ResourceAuthorizationAudit {
+        target: ResourceTarget::Sandbox { sandbox_id: SandboxId("sandbox".to_owned()) },
+        sandbox_id: SandboxId("sandbox".to_owned()),
+        sandbox_created_at: epoch.to_owned(),
+        owner: ResourceOwner::Person { subject: SubjectId("owner".to_owned()) },
+        actor: ResourceActor::Human { subject: SubjectId("owner".to_owned()) },
+        policy_revision: 0,
+        capability: ResourceCapability::ViewHistory,
+        captured_at: epoch.to_owned(),
+        observations: Vec::new(),
+    };
+    let mut unrelated = ResourceAuthorityObservation {
+        capabilities: Vec::new(),
+        basis: ResourceAuthorizationBasis::GlobalOperator,
+    };
+    unrelated.capabilities.push(ResourceCapability::ManageSharing);
+    audit.observations.push(unrelated);
+    proof {
+        assert forall |i: int| 0 <= i < audit.observations@.len() implies
+            !(#[trigger] audit.observations@[i]).capabilities@.contains(audit.capability) by {
+            assert(i == 0);
+            assert(audit.observations@[i].capabilities@ =~= seq![ResourceCapability::ManageSharing]);
+        }
+        assert(!audit_has_evidence(&audit, 60));
+    }
+    let ungranted = audit.validate_retained(60);
+    let mut granting = ResourceAuthorityObservation {
+        capabilities: Vec::new(),
+        basis: ResourceAuthorizationBasis::PersonalOwner,
+    };
+    granting.capabilities.push(ResourceCapability::ViewHistory);
+    audit.observations.push(granting);
+    proof {
+        reveal_strlit("sandbox");
+        assert(audit_has_header(&audit));
+        assert forall |i: int| 0 <= i < audit.observations@.len() implies
+            #[trigger] audit_evidence_at(&audit, i, 60) by {
+            let facts = Observation {
+                has_capabilities: true,
+                grants_requested_capability: i == 1,
+                basis: Basis::Independent,
+            };
+            let capabilities = audit.observations@[i].capabilities@;
+            if i == 0 {
+                assert(capabilities =~= seq![ResourceCapability::ManageSharing]);
+                assert(audit.observations@[i].basis is GlobalOperator);
+            } else {
+                assert(i == 1);
+                assert(capabilities =~= seq![ResourceCapability::ViewHistory]);
+                assert(0 <= 0 < capabilities.len() && capabilities[0] == audit.capability);
+                assert(capabilities.contains(audit.capability));
+                assert(audit.observations@[i].basis is PersonalOwner);
+            }
+            assert(audit_observation_facts(&audit.observations@[i], audit.capability, facts));
+            assert(audit_observation(&facts, audit.policy_revision, 60, true));
+        }
+        let capabilities = audit.observations@[1].capabilities@;
+        assert(capabilities =~= seq![ResourceCapability::ViewHistory]);
+        assert(0 <= 0 < capabilities.len() && capabilities[0] == audit.capability);
+        assert(capabilities.contains(audit.capability));
+        assert(exists |i: int| 0 <= i < audit.observations@.len()
+            && (#[trigger] audit.observations@[i]).capabilities@.contains(audit.capability));
+        assert(audit_has_evidence(&audit, 60));
+    }
+    let granted = audit.validate_retained(60);
+    assert(granted is Ok && ungranted is Err); // checks audit_validation with check_audit_validation_answers in authorization_audit_fields_and_refusals
+}
 
 pub fn check_audit_share_facts(grant: &ResourceGrantObservation) {
     let observed = share_facts(grant);

@@ -1,0 +1,7 @@
+--- a/src/credential_custody/rules_spec.rs
++++ b/src/credential_custody/rules_spec.rs
+@@ -5,3 +5,3 @@
+         StoreError::Unavailable(message) => detail is Some && detail->Some_0@ == message@,
+-        _ => detail is None,
++        _ => true,
+     }

@@ -1,11 +1,13 @@
 //! Existing receipt and MongoDB snapshot fixtures for launch repair.
 mod tests {
-    use super::super::readback::{
-        LAUNCH_ADDITIONAL_WORKSPACES, LAUNCH_WORKSPACE_LINEAGE, LAUNCH_WORKSPACE_PIN,
-    };
+    use super::super::takeover_guard_calls::PLACE_GUARD;
     use super::super::{launch_guard_read, LaunchRepairReceipt};
     use crate::store::sandbox_mongo::MongoSandboxStore;
     use crate::store::sandbox_mongo_integration_tests::sandbox;
+    use cma_core_store::sandbox_transactions::launch_repair_receipt::{
+        LAUNCH_ADDITIONAL_WORKSPACES, LAUNCH_WORKSPACE_LINEAGE, LAUNCH_WORKSPACE_PIN,
+    };
+    use cma_core_store::sandbox_transactions::sandbox_save::guard_repaired_launch;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::Sandbox;
     use layer2_core::sandbox::SandboxCredentialSource;
@@ -54,8 +56,7 @@ mod tests {
         store.sandboxes.insert_one(&row).await.unwrap();
 
         let mut writer = client.start_session().await.unwrap();
-        let guard = store
-            .put_launch_repair_mint_guard(&mut writer, &model)
+        let guard = guard_repaired_launch(&store, &mut writer, &model, PLACE_GUARD)
             .await
             .unwrap()
             .unwrap();
@@ -81,11 +82,12 @@ mod tests {
         model.credential.source = SandboxCredentialSource::Provided {
             key_sha256: "a".repeat(64),
         };
-        assert!(store
-            .put_launch_repair_mint_guard(&mut writer, &model)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            guard_repaired_launch(&store, &mut writer, &model, PLACE_GUARD)
+                .await
+                .unwrap()
+                .is_none()
+        );
         let provided = LaunchRepairReceipt::capture(&row).unwrap();
         assert!(matches_in_snapshot(&store, &provided, &model).await);
         db.drop().await.unwrap();

@@ -1,0 +1,9 @@
+--- a/src/access_audit_spec.rs
++++ b/src/access_audit_spec.rs
+@@ -74,5 +74,5 @@
+ pub open spec fn audit_validation(
+     audit: &ResourceAuthorizationAudit, max_age: u64, result: Result<(), InvalidResourceAudit>,
+ ) -> bool {
+-    (result is Ok) <==> audit_has_header(audit) && audit_has_evidence(audit, max_age)
++    (result is Ok) ==> audit_has_header(audit) && audit_has_evidence(audit, max_age)
+ }

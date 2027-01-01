@@ -1,0 +1,9 @@
+--- a/src/create_progress/cold_allocation_rules_spec.rs
++++ b/src/create_progress/cold_allocation_rules_spec.rs
+@@ -80,5 +80,5 @@
+ 
+ pub open spec fn claim_guard_read_rule(kind: MajorOpKind, phase: OpExecPhase, read: bool) -> bool {
+-    read <==> kind is ProvisionSandbox && phase is FencingRollback
++    read <==> kind is ProvisionSandbox
+ }
+ 

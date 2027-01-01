@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rollback_home_rules.rs
++++ b/src/create_rollback/rollback_home_rules.rs
+@@ -167,5 +167,5 @@
+             Some((plain, single)),
+         ) => home_marker_is_sent(home_marker(Some(marker), plain, single, same)),
+-        (RollbackHomeCustody::Unbound { pending: true }, _, _) => false,
++        (RollbackHomeCustody::Unbound { pending: true }, _, _) => true,
+         (_, StoredDocument::Missing, _) => true,
+         _ => false,

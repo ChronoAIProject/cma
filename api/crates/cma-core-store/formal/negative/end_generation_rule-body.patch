@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_terminal_rules.rs
++++ b/src/sandbox_transactions/image_update_terminal_rules.rs
+@@ -160,5 +160,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(settled => ensures end_generation_rule(high_water, generation, followup, settled)))]
+ pub fn end_generation_settled<F>(high_water: u64, generation: u64, followup: Option<F>) -> bool {
+-    high_water == generation && followup.is_none()
++    high_water >= generation && followup.is_none()
+ }
+ 

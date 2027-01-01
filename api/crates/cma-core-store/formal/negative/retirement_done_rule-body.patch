@@ -1,0 +1,8 @@
+--- a/src/retirement_archive/removal_rules.rs
++++ b/src/retirement_archive/removal_rules.rs
+@@ -18,3 +18,4 @@
+         Some((MajorOpKind::RetireSandbox, held)) => {
+-            held == operation && matches!(status, SandboxStatus::Retired)
++            held == operation
++                && matches!(status, SandboxStatus::Retired | SandboxStatus::Retiring)
+         }

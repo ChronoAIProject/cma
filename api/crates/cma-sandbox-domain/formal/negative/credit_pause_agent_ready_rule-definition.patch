@@ -1,0 +1,7 @@
+--- a/src/owner_pause_spec.rs
++++ b/src/owner_pause_spec.rs
+@@ -93,3 +93,3 @@
+     result == (matches!(status, AgentStatus::Ready | AgentStatus::Paused)
+-        && turn.is_none() && !timeout && settled_work && !stop && !unresolved && !first_message)
++        && !timeout && settled_work && !stop && !unresolved && !first_message)
+ }

@@ -1,0 +1,10 @@
+--- a/src/home_backup/model_spec.rs
++++ b/src/home_backup/model_spec.rs
+@@ -22,6 +22,6 @@
+     if value < i64::MAX {
+         result is Ok && result->Ok_0 as int == value as int + 1
+     } else {
+-        result == Err(HomeBackupError::Exhausted)
++        result is Err
+     }
+ }

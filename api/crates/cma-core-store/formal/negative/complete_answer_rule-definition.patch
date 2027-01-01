@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_publication_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_publication_rules_spec.rs
+@@ -44,5 +44,5 @@
+ #[verifier::prophetic]
+ pub open spec fn complete_answer_rule<F: FnOnce() -> bool>(answered: usize, held: usize, same_deletions: F, complete: bool) -> bool {
+-    complete <==> answered == held && same_deletions.ensures((), true)
++    complete <==> answered == held && same_deletions.ensures((), false)
+ }
+ 

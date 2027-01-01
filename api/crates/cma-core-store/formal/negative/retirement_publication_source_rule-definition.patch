@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_seal/rules_spec.rs
+@@ -50,3 +50,3 @@
+         match source {
+-            RetirementPublicationSource::StaleFence => fence == FenceCheck::StaleFence,
++            RetirementPublicationSource::StaleFence => true,
+             RetirementPublicationSource::Superseded => fence != FenceCheck::StaleFence

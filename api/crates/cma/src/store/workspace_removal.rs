@@ -1,6 +1,6 @@
 //! Bind guarded directory tombstone storage to the current Workspace transaction.
 
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::guarded::{
     check_fence, transition_with_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use layer2_core::sandbox::store::SandboxStoreError;

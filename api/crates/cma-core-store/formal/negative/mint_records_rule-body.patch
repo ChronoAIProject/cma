@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/takeover_guards/rules.rs
++++ b/src/sandbox_transactions/takeover_guards/rules.rs
+@@ -301,3 +301,3 @@
+ pub fn mint_records_agree(first: bool, second: impl FnOnce() -> bool) -> bool {
+-    first && second()
++    first || second()
+ }

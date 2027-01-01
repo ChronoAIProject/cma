@@ -132,7 +132,7 @@ impl From<FenceError> for crate::store::agent_commands::ApplyError {
         }
     }
 }
-impl From<FenceError> for crate::store::agent_conversation_store::ApplyError {
+impl From<FenceError> for cma_core_store::agent_log_segments::TransactionLogError {
     fn from(error: FenceError) -> Self {
         match error {
             FenceError::Driver(error) => Self::Driver(error),

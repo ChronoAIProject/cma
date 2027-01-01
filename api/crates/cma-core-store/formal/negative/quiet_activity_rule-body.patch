@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules.rs
++++ b/src/sandbox_transactions/retained_admission_rules.rs
+@@ -105,5 +105,5 @@
+         && activity.settled
+         && activity.stop_reason.is_none()
+-        && activity.queued == 0
++        && activity.queued <= 1
+ }
+ 

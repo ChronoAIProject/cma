@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_child_writes/rules_spec.rs
++++ b/src/sandbox_storage/retirement_child_writes/rules_spec.rs
+@@ -70,3 +70,3 @@
+         if added {
+-            exists|i: int| 0 <= i < next.len() && #[trigger] added_item(previous, next, same, i) && !known_item(previous, next, same, i)
++            next.len() > 0
+         } else {

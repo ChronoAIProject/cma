@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/retention_rules_spec.rs
++++ b/src/checkpoint_objects/retention_rules_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn checkpoint_archive_retired_rule(matched: u64, valid: bool) -> bool {
+-    valid == (matched == 1)
++    valid ==> matched > 0
+ }

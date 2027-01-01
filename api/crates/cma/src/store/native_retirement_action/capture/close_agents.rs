@@ -1,12 +1,19 @@
-use super::super::batch_close::{DeferredAgentsBatch, DeferredLegacyAgent, OwnedAgentSettlement};
+use super::super::batch_close::{
+    settle_owned_agents, DeferredAgentsBatch, DeferredLegacyAgent, OwnedAgentSettlement,
+};
 use super::super::bulk_batch::RetirementWriteBatch;
 use super::MongoSandboxStore;
-use crate::store::agent_log_segments::transaction_scope::RetiredAgentScope;
 use crate::store::outbox_debts::Origin;
-use crate::store::sandbox_transactions::atomic_retire::retire_prefetch::{
+use crate::store::sandbox_transactions::ApplyError as RetirementApplyError;
+use cma_core_store::sandbox_storage::retirement_child_close::{
+    retired_child_fields, RetiredParent,
+};
+use cma_core_store::sandbox_storage::retirement_prefetch::{
     SegmentedAgentPrefetch, PREFETCH_AGENT_LIMIT,
 };
-use crate::store::sandbox_transactions::ApplyError as RetirementApplyError;
+use cma_core_store::sandbox_storage::retirement_terminal_log::{
+    publish_legacy_agent_retirement, LegacyAgentEnd,
+};
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::store::{retirement_debt_is_local, SandboxStoreError};
 use mongodb::bson::{doc, Document};
@@ -33,6 +40,10 @@ pub(in crate::store::native_retirement_action) async fn close_agents(
     };
     use crate::store::agents::read_agent;
 
+    let parent = RetiredParent {
+        owner: origin.owner_id.as_str(),
+        sandbox: origin.sandbox_id.as_str(),
+    };
     if let Some(rows) = prefetched.take() {
         if rows.len() < PREFETCH_AGENT_LIMIT {
             if rows.is_empty() {
@@ -44,9 +55,7 @@ pub(in crate::store::native_retirement_action) async fn close_agents(
             let mut deleted_agent_ids = Vec::with_capacity(rows.len());
             for row in rows {
                 let current = read_agent(&row).map_err(RetirementApplyError::Domain)?;
-                crate::store::native_retirement_action::transaction::child_status_fields(
-                    &row, origin, "deleted",
-                )?;
+                retired_child_fields(&row, parent, "deleted")?;
                 if !retirement_debt_is_local(&current) {
                     return Err(RetirementApplyError::Domain(SandboxStoreError::Conflict));
                 }
@@ -130,9 +139,7 @@ pub(in crate::store::native_retirement_action) async fn close_agents(
         let mut page_legacy = Vec::new();
         for row in rows {
             let current = read_agent(&row).map_err(RetirementApplyError::Domain)?;
-            crate::store::native_retirement_action::transaction::child_status_fields(
-                &row, origin, "deleted",
-            )?;
+            retired_child_fields(&row, parent, "deleted")?;
             if !retirement_debt_is_local(&current) {
                 return Err(RetirementApplyError::Domain(SandboxStoreError::Conflict));
             }
@@ -178,20 +185,20 @@ pub(in crate::store::native_retirement_action) async fn close_agents(
             }
         }
         if !page_batch.is_empty() {
-            scope.execute_retirement_batch(store, page_batch).await?;
+            page_batch.execute(&store.client, scope.session()).await?;
         }
         for (row, current, next, logs) in page_legacy {
-            let retirement = RetirementPublication {
+            let end = LegacyAgentEnd {
                 current: &current,
                 next: &next,
                 logs: &logs,
-                lease: lease.clone(),
             };
-            let (fence, event_cursor) = scope
-                .publish_legacy_retirement(store, &row, retirement)
-                .await?;
-            scope
-                .record_agent_retirement_settlement(store, &next, lease, fence)
+            let session = scope.session();
+            let (fence, event_cursor) =
+                publish_legacy_agent_retirement(store.logs(), session, &row, end, lease).await?;
+            store
+                .core()
+                .settle_retired_agent(session, &next, lease, fence)
                 .await?;
             page_settlements.push(OwnedAgentSettlement {
                 previous_agent: current,
@@ -201,9 +208,7 @@ pub(in crate::store::native_retirement_action) async fn close_agents(
             });
         }
         if !page_settlements.is_empty() {
-            scope
-                .settle_retired_agents_batch(store, &page_settlements, at)
-                .await?;
+            settle_owned_agents(store, scope.session(), &page_settlements, at, None).await?;
         }
         if last_page {
             return Ok(if deleted_agent_ids.is_empty() {

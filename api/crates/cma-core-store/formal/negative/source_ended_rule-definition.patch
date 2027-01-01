@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/commit/rules_spec.rs
++++ b/src/lifecycle_transaction/commit/rules_spec.rs
+@@ -45,5 +45,5 @@
+ #[verifier::prophetic]
+ pub open spec fn source_ended_rule<E, F: Fn(&E) -> LifecycleEvent>(events: &[E], named: F, ended: bool) -> bool {
+-    ended <==> says_ended(events, named)
++    ended ==> says_ended(events, named)
+ }
+ 

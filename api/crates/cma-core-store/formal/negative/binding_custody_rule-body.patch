@@ -1,0 +1,7 @@
+--- a/src/binding_credentials/rules.rs
++++ b/src/binding_credentials/rules.rs
+@@ -13,3 +13,3 @@
+ pub fn binding_custody_admitted(databases: (&str, &str), managed: bool) -> bool {
+-    databases.0 == databases.1 && !managed
++    databases.0 == databases.1
+ }

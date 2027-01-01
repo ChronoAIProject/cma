@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/release_rules.rs
++++ b/src/retirement_archive/release_rules.rs
+@@ -72,3 +72,3 @@
+         }
+-        Some(false) => ArchiveReleaseNext::Refuse,
++        Some(false) => ArchiveReleaseNext::Release,
+         None => ArchiveReleaseNext::Release,

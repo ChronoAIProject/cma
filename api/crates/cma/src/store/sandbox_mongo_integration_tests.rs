@@ -53,7 +53,7 @@ use super::agent_control_transaction::{
     control_snapshot_matches, reconciliation_error, same_agent_incarnation,
 };
 use super::agent_conversation_store::{
-    reconcile_conversation, reconcile_conversation_snapshot, validate_mutation, ConversationReceipt,
+    reconcile_conversation, reconcile_conversation_snapshot, ConversationReceipt,
 };
 use super::agent_log::log_document;
 use super::agent_log_integrity::AppendCapacity;

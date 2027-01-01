@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lifecycle_command_rules_spec.rs
++++ b/src/sandbox_transactions/lifecycle_command_rules_spec.rs
+@@ -60,5 +60,5 @@
+ 
+ pub open spec fn revive_readmission_rule(origin: CommandOrigin, readmits: bool) -> bool {
+-    readmits <==> origin is LostRevive
++    readmits <==> origin is Control
+ }
+ 

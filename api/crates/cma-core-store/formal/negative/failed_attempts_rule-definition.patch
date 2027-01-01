@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_entry/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_entry/rules_spec.rs
+@@ -69,3 +69,3 @@
+             ClaimedEnd::Erasing(kept) => observed is AccountDeletion && kept == error,
+-            ClaimedEnd::Refused => left_to_the_ordinary_path(observed),
++            ClaimedEnd::Refused => true,
+             ClaimedEnd::Failed(kept) => {

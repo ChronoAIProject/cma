@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules_spec.rs
++++ b/src/sandbox_transactions/retained_admission_rules_spec.rs
+@@ -112,5 +112,5 @@
+     match position {
+         Some(position) => position < entries.len() && entries[position as int] is TurnInterrupted
+-            && forall |i: int| 0 <= i < position ==> !((#[trigger] entries[i]) is TurnInterrupted),
++            && forall |i: int| position < i < entries.len() ==> !((#[trigger] entries[i]) is TurnInterrupted),
+         None => forall |i: int| 0 <= i < entries.len() ==> !((#[trigger] entries[i]) is TurnInterrupted),
+     }

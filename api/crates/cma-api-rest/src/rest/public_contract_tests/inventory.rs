@@ -72,7 +72,7 @@ async fn every_documented_operation_and_named_problem_has_exact_contract_coverag
             "OpenAPI must describe shared problem {code}"
         );
     }
-    assert_eq!(inventory.openapi_operations, 372);
+    assert_eq!(inventory.openapi_operations, 380);
     assert_eq!(
         openapi.len(),
         inventory.openapi_operations,
@@ -86,6 +86,35 @@ async fn every_documented_operation_and_named_problem_has_exact_contract_coverag
         .collect();
     assert_eq!(openapi, declared, "OpenAPI operation inventory differs");
     for (operation, entry) in &inventory.operations {
+        let (method, path) = operation.split_once(' ').unwrap();
+        if path.starts_with("/api/v1/notifications")
+            || path.starts_with("/api/v1/admin/notifications")
+        {
+            let responses = document["paths"][path][method.to_ascii_lowercase()]["responses"]
+                .as_object()
+                .unwrap();
+            let mut described_problems = BTreeSet::new();
+            for (status, response) in responses {
+                if status.starts_with(['4', '5']) {
+                    assert_eq!(
+                        response["content"]["application/problem+json"]["schema"]["$ref"],
+                        "#/components/schemas/ProblemDocument",
+                        "{operation} {status}"
+                    );
+                    let description = response["description"].as_str().unwrap();
+                    described_problems.extend(
+                        description
+                            .split([',', ' '])
+                            .filter(|code| !code.is_empty() && *code != "or"),
+                    );
+                }
+            }
+            assert_eq!(
+                described_problems,
+                entry.required_problems.iter().map(String::as_str).collect(),
+                "{operation} named problems"
+            );
+        }
         if entry.classification == Classification::LegacyGateway {
             assert!(operation
                 .split_once(' ')

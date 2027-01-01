@@ -159,7 +159,7 @@ async fn claim_next(
     Ok(Some(command))
 }
 
-// formal: blocked — Claim the observed Interrupt on its lane. | cross-crate call | Core Store proves interrupt_claimed. The queue read stays here, and the lane is changed only through the late call. | store::sandbox_mongo_integration_tests::command_ledger_tests::claimed_interrupt_output_tests::claimed_interrupt_dispatches_once_across_a_same_turn_output_checkpoint
+// formal: blocked — Claim the observed Interrupt on its lane. | cross-crate call | Core Store proves interrupt_claimed. The queue read stays here, and the lane is changed only through the late call. | store::sandbox_mongo_integration_tests::command_ledger_tests::targeted_control_tests::public::cancel_output::dispatch::claimed_interrupt_dispatches_once_across_a_same_turn_output_checkpoint
 pub(super) async fn claim_interrupt(
     store: &MongoSandboxStore,
     agent: &Agent,

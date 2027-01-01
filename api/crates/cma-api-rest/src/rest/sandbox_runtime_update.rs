@@ -245,6 +245,7 @@ pub(super) async fn update(
 pub(super) fn problem(error: SandboxRuntimeUpdateError) -> HierarchyProblem {
     match error {
         SandboxRuntimeUpdateError::Forbidden => HierarchyProblem::Forbidden,
+        SandboxRuntimeUpdateError::CreditRestricted => HierarchyProblem::CreditRestricted,
         SandboxRuntimeUpdateError::NotFound => HierarchyProblem::SandboxNotFound,
         SandboxRuntimeUpdateError::TargetChanged => {
             HierarchyProblem::Conflict("runtime_update_target_changed")

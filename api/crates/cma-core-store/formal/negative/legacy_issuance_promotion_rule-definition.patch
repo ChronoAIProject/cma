@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/rules_spec.rs
++++ b/src/credential_issuance/rules_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn legacy_issuance_promotion_rule(work: LegacyIssuancePromotion, promoted: bool) -> bool {
+-    promoted == (!work.had_protocol && work.has_protocol && work.managed && (work.leased || 0 < work.attempts))
++    promoted ==> (!work.had_protocol && work.has_protocol && work.managed && (work.leased || 0 < work.attempts))
+ }

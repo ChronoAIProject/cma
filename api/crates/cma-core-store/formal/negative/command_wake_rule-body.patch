@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/pause_outcome_rules.rs
++++ b/src/sandbox_transactions/pause_outcome_rules.rs
+@@ -53,4 +53,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(wakes => ensures command_wake_rule(released, wakes)))]
+ pub fn wakes_commands(released: u64) -> bool {
+-    released > 0
++    released > 1
+ }

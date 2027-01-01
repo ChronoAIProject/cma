@@ -93,6 +93,16 @@ pub(crate) use sandbox_metrics::MetricsConfig;
 pub(crate) use usage_billing::UsageBillingConfig;
 pub(crate) use usage_transport::UsageExportConfig;
 
+// formal: core — Select the shared Notification schema requirement from the two observed settings. | cma_notifications::rules::notification_schema_requirement
+pub(crate) fn notifications_storage_required(features: &FeatureFlags) -> bool {
+    let automatic = features.automatic_notifications;
+    cma_notifications::rules::notification_schema_requirement(
+        features.notifications_enabled,
+        Some(automatic),
+    )
+    .unwrap_or(automatic)
+}
+
 const DEFAULT_BIND: &str = "0.0.0.0:8080";
 const DEFAULT_PUBLIC_URL: &str = "http://localhost:8080";
 const DEFAULT_CORS_ORIGIN: &str = "http://localhost:5173";
@@ -231,6 +241,7 @@ pub struct Config {
     pub usage_billing: Option<UsageBillingConfig>,
     pub(crate) usage_capture: Option<UsageCaptureConfig>,
     pub(crate) usage_export: Option<UsageExportConfig>,
+    pub(crate) credit_stop_service_id: Option<String>,
     pub(crate) usage_metrics: MetricsConfig,
     pub(crate) usage_measured: bool,
     pub sandbox_billing: Option<SandboxBillingConfig>,
@@ -444,6 +455,7 @@ impl Config {
             usage_billing: UsageBillingConfig::from_lookup(&mut lookup)?,
             usage_capture: UsageCaptureConfig::from_lookup(&mut lookup)?,
             usage_export: UsageExportConfig::from_lookup(&mut lookup)?,
+            credit_stop_service_id: identity_events::credit_stop_from_lookup(&mut lookup)?,
             usage_metrics: MetricsConfig::from_lookup(&mut lookup)?,
             usage_measured: sandbox_usage_export::measured_enabled(&mut lookup)?,
             sandbox_billing: SandboxBillingConfig::from_lookup(&mut lookup)?,

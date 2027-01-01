@@ -1,0 +1,7 @@
+--- a/src/conversation_interrupt_timing/rules.rs
++++ b/src/conversation_interrupt_timing/rules.rs
+@@ -38,3 +38,3 @@
+ pub fn reports_aborted_write(transient: bool, code: Option<i32>) -> bool {
+-    transient && write_conflict(code)
++    transient || write_conflict(code)
+ }

@@ -1,0 +1,5 @@
+{
+  "package": "cma-core-store",
+  "binary": "boundary",
+  "test": "sandbox_operation_completion::only_a_receipt_document_is_replayed"
+}

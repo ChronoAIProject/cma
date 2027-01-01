@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/takeover_guards/rules_spec.rs
++++ b/src/sandbox_transactions/takeover_guards/rules_spec.rs
+@@ -42,5 +42,4 @@
+     waits <==> {
+         &&& guard.status is Some && guard.status->0@ == "guard_pending"@
+-        &&& !guard.resolved
+         &&& guard.prepared is Some && (guard.prepared->0).0@ == guard.requested.0@ && (guard.prepared->0).1@ == guard.requested.1@
+     }

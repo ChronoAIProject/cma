@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/rejected_mint_rules.rs
++++ b/src/credential_issuance/rejected_mint_rules.rs
+@@ -75,3 +75,3 @@
+ pub fn late_key_recorded(matched: u64) -> bool {
+-    matched == 1
++    matched != 0
+ }

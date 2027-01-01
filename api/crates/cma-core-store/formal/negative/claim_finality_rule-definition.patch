@@ -1,0 +1,9 @@
+--- a/src/create_progress/cold_allocation_rules_spec.rs
++++ b/src/create_progress/cold_allocation_rules_spec.rs
+@@ -90,5 +90,5 @@
+     match post {
+         None => match finality {
+-            ClaimFinality::Unsent => !pre_upgrade
++            ClaimFinality::Unsent => true
+                 && (marker matches Some(stored) && same.ensures((stored, journaled), true)),
+             ClaimFinality::Ambiguous => pre_upgrade || marker is None

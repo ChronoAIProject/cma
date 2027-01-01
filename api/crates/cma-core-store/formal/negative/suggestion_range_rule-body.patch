@@ -1,0 +1,7 @@
+--- a/src/suggestions/context/rules.rs
++++ b/src/suggestions/context/rules.rs
+@@ -19,3 +19,3 @@
+ pub fn suggestion_range_readable(after: u64, through: u64, limit: u64) -> bool {
+-    through <= after || through - after <= limit
++    through <= after || through - after < limit
+ }

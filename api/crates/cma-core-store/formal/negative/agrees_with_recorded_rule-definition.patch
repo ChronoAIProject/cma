@@ -1,0 +1,6 @@
+--- a/src/retired_credentials/settlement_rules_spec.rs
++++ b/src/retired_credentials/settlement_rules_spec.rs
+@@ -36,3 +36,2 @@
+         && (mint is Some ==> (mint->0).0@ == recorded.operation@)
+-        && (mint is Some ==> (mint->0).1@ == request_digest@)
+         && (sealed is Some ==> (sealed->0).generation == recorded.generation

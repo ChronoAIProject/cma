@@ -1,17 +1,23 @@
 //! Shared MongoDB boundary for the fresh sandbox-model schema.
-use layer2_core::StoreError;
-use mongodb::bson::{doc, Document};
+use cma_core_store::credit_standing::{
+    rules::{admission_read, AdmissionRead},
+    CreditAdmission, CreditPreflight, CreditStart, OwnerCreditStanding,
+};
+use layer2_core::{StoreError, SubjectId};
+use mongodb::bson::Document;
 use mongodb::error::Error;
 use mongodb::{Client, Collection};
 use std::future::Future;
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
-use tokio::sync::Semaphore;
 
 use crate::agent_manager::shard_router::DispatchRouting;
 
+mod credit_standing;
+pub(in crate::store) use credit_standing::credit_result;
 mod handles;
 mod isolated;
+#[cfg(test)]
+pub(in crate::store) mod runtime_credit_fixture;
 pub(super) use cma_core_store::sandbox_storage::{
     i64_field_matches, nullable, read_record, record_bson, require_transaction_topology,
     require_version, signed, string_field_matches, unsigned, SANDBOX_SESSIONS,
@@ -35,16 +41,6 @@ pub(crate) use cma_kit_mongo::transactions::{
     is_confirmed_body_retry, is_duplicate_key, is_transient,
 };
 
-/// Commit a checkpoint and count each unknown result in the open commit record.
-pub(super) async fn commit_checkpoint(session: &mut mongodb::ClientSession) -> CommitOutcome {
-    cma_core_store::transaction_terminal::publication::commit_observed(session, || {
-        crate::telemetry::agent_output::terminal::commit_retry(
-            layer3_adapter::terminal_observation::Outcome::UnknownCommit,
-        );
-    })
-    .await
-}
-
 #[cfg(test)]
 #[path = "sandbox_mongo_transactions_tests.rs"]
 mod transactions_tests;
@@ -53,9 +49,6 @@ pub use super::profile_mongo::MongoProfileStore;
 pub(super) use super::schema::DOCUMENT_SCHEMA_VERSION;
 
 pub(crate) use cma_core_store::sandbox_storage::retirement_receipt::TRANSACTION_ATTEMPTS;
-const RECONCILIATION_TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_PENDING_RECONCILIATIONS: usize = 16;
-static RECONCILIATION_SLOTS: Semaphore = Semaphore::const_new(MAX_PENDING_RECONCILIATIONS);
 
 pub(super) use cma_core_store::{AGENTS, AGENT_COMMANDS, AGENT_COMMAND_ORDERS};
 
@@ -118,7 +111,10 @@ const SANDBOX_COLLECTIONS: &[&str] = &sandbox_startup_collections(&StartupCollec
 #[derive(Clone)]
 pub struct MongoSandboxStore {
     core: cma_core_store::CoreStore,
+    pub(super) notice_publication:
+        Option<Arc<dyn cma_core_store::notice_publication::NoticePublicationSink>>,
     sandbox_admission_routing: Arc<OnceLock<DispatchRouting>>,
+    credit_standing: Arc<OnceLock<Arc<dyn OwnerCreditStanding>>>,
     pub(super) sandbox_post_commit_wake:
         Arc<OnceLock<crate::agent_manager::relay::WakeAfterCommit>>,
     pub(crate) missing_runtime_stop_enabled: bool,
@@ -257,6 +253,59 @@ impl MongoSandboxStore {
         &self.core
     }
 
+    // formal: no decision — Store the optional transaction sink supplied by composition.
+    pub(crate) fn with_notice_publication(
+        mut self,
+        sink: Arc<dyn cma_core_store::notice_publication::NoticePublicationSink>,
+    ) -> Self {
+        self.notice_publication = Some(sink);
+        self
+    }
+
+    pub(crate) fn install_credit_standing(
+        &self,
+        standing: Arc<dyn OwnerCreditStanding>,
+    ) -> Result<(), &'static str> {
+        self.credit_standing
+            .set(standing)
+            .map_err(|_| "credit standing was already installed")
+    }
+
+    pub(in crate::store) fn credit_standing(&self) -> Option<&dyn OwnerCreditStanding> {
+        self.credit_standing.get().map(Arc::as_ref)
+    }
+
+    pub(in crate::store) async fn credit_preflight(
+        &self,
+        payer: &SubjectId,
+        start: CreditStart,
+    ) -> mongodb::error::Result<Option<CreditPreflight>> {
+        match self.credit_standing() {
+            Some(standing) => standing.preflight(payer, start).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    pub(in crate::store) async fn read_credit_admission(
+        &self,
+        session: &mut mongodb::ClientSession,
+        payer: &SubjectId,
+        preflight: Option<&CreditPreflight>,
+    ) -> mongodb::error::Result<CreditAdmission> {
+        let (standing, preflight) = match admission_read(self.credit_standing(), preflight) {
+            AdmissionRead::Allowed => return Ok(CreditAdmission::Allowed),
+            AdmissionRead::Unavailable => return Ok(CreditAdmission::Unavailable),
+            AdmissionRead::Check(standing, preflight) => (standing, preflight),
+        };
+        let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+        let now_ms = u64::try_from(now_ms).map_err(mongodb::error::Error::custom)?;
+        standing
+            .read_admission_in_session(session, payer, preflight, now_ms)
+            .await
+    }
+}
+
+impl MongoSandboxStore {
     pub(crate) fn install_sandbox_admission_routing(
         &self,
         routing: DispatchRouting,
@@ -326,28 +375,43 @@ impl MongoSandboxStore {
     }
 
     /// The current release of both lanes, captured once.
+    // formal: blocked — Capture the installed release once or build the bootstrap view from the configured pins. | layer3_adapter::ReleasedRuntimeSource and ReleasedRuntime | select_released_snapshot keeps the published view whole or supplies the original two bootstrap pins. | store::sandbox_mongo::handles::tests::new_work_uses_the_published_release_with_the_bootstrap_pin_as_fallback
     pub(crate) fn released_runtime(&self) -> layer3_adapter::ReleasedRuntime {
-        match &self.released {
-            Some(released) => released.snapshot(),
-            None => layer3_adapter::ReleasedRuntime {
-                revision: 0,
-                agent: self.managed_runtime_version.clone().unwrap_or_default(),
-                machine: self.managed_machine_runtime_version.clone(),
-                lane_revisions: None,
-            },
+        let published = self.released.as_deref().map(|source| source.snapshot());
+        match cma_pools::select_released_snapshot(
+            published,
+            self.managed_runtime_version.as_deref(),
+            self.managed_machine_runtime_version.as_deref(),
+        ) {
+            cma_pools::ReleasedRuntimeChoice::Published(released) => released,
+            cma_pools::ReleasedRuntimeChoice::Bootstrap { agent, machine } => {
+                layer3_adapter::ReleasedRuntime {
+                    revision: 0,
+                    agent: agent.to_owned(),
+                    machine: machine.map(str::to_owned),
+                    lane_revisions: None,
+                }
+            }
         }
     }
 
     /// The current agent-lane release for new managed work.
+    // formal: blocked — Capture the installed source once and return its Agent image or the configured pin. | layer3_adapter::ReleasedRuntimeSource | select_managed_agent_release preserves the exact published image and keeps a missing bootstrap pin absent. | store::sandbox_mongo::handles::tests::new_work_uses_the_published_release_with_the_bootstrap_pin_as_fallback
     pub(crate) fn managed_agent_release(&self) -> Option<String> {
-        match &self.released {
-            Some(released) => Some(released.snapshot().agent),
-            None => self.managed_runtime_version.clone(),
-        }
+        let published = self
+            .released
+            .as_deref()
+            .map(|source| source.snapshot().agent);
+        cma_pools::select_managed_agent_release(published, self.managed_runtime_version.as_deref())
     }
 
     pub(crate) fn with_agent_control_write_coordination(mut self, enabled: bool) -> Self {
         self.agent_control_write_coordination = enabled;
+        self
+    }
+
+    pub(crate) fn with_bounded_approval_reads(mut self, enabled: bool) -> Self {
+        self.bounded_approval_reads = enabled;
         self
     }
 
@@ -446,14 +510,7 @@ impl MongoSandboxStore {
         super::worktrees::ensure_indexes(&store.worktrees).await?;
         super::agents::ensure_indexes(&store.agents).await?;
         super::agent_access_requests::ensure_indexes(store).await?;
-        crate::store::schema::startup_indexes(
-            &store.agent_access_tools,
-            [mongodb::IndexModel::builder()
-                .keys(doc! {"agent_id": 1, "record.conversation": 1})
-                .build()],
-        )
-        .await
-        .map_err(|error| unavailable("Agent access tool index", error))?;
+        super::agent_access_tools::ensure_indexes(&store.agent_access_tools).await?;
         super::trigger_first_messages::ensure_indexes(store).await?;
         super::agent_log::ensure_indexes(&store.agent_log).await?;
         super::agent_task_status::ensure_indexes(&store.agent_log).await?;
@@ -473,6 +530,7 @@ impl MongoSandboxStore {
 }
 
 /// Bound reconciliation without cancelling a Mongo driver future mid-command.
+/// The commands of its task still count for the caller.
 pub(super) async fn wait_for_reconciliation<F, T>(
     context: &'static str,
     future: F,
@@ -481,61 +539,8 @@ where
     F: Future<Output = T> + Send + 'static,
     T: Send + 'static,
 {
-    wait_for_reconciliation_with_deadline(context, RECONCILIATION_TIMEOUT, future).await
-}
-
-async fn wait_for_reconciliation_with_deadline<F, T>(
-    context: &'static str,
-    deadline: Duration,
-    future: F,
-) -> Result<T, String>
-where
-    F: Future<Output = T> + Send + 'static,
-    T: Send + 'static,
-{
-    let permit = RECONCILIATION_SLOTS.try_acquire().map_err(|_| {
-        format!(
-            "{context} cannot start while {MAX_PENDING_RECONCILIATIONS} prior reconciliations remain pending"
-        )
-    })?;
-    let mut task = tokio::spawn(crate::telemetry::agent_output::inherit_commands(
-        async move {
-            let _permit = permit;
-            future.await
-        },
-    ));
-    match tokio::time::timeout(deadline, &mut task).await {
-        Ok(Ok(result)) => Ok(result),
-        Ok(Err(error)) => {
-            tracing::error!(
-                context,
-                panicked = error.is_panic(),
-                "reconciliation task terminated"
-            );
-            Err(format!("{context} task terminated before completion"))
-        }
-        Err(_) => {
-            tracing::warn!(
-                context,
-                deadline_seconds = deadline.as_secs(),
-                "reconciliation exceeded its deadline and will finish in the background"
-            );
-            tokio::spawn(async move {
-                match task.await {
-                    Ok(_) => tracing::info!(context, "timed-out reconciliation finished"),
-                    Err(error) => tracing::error!(
-                        context,
-                        panicked = error.is_panic(),
-                        "timed-out reconciliation task terminated"
-                    ),
-                }
-            });
-            Err(format!(
-                "{context} exceeded its {} second deadline",
-                deadline.as_secs()
-            ))
-        }
-    }
+    let future = cma_core_store::agent_output_telemetry::inherit_commands(future);
+    cma_core_store::reconciliation_wait::wait_for_reconciliation(context, future).await
 }
 
 pub(super) fn unavailable(context: &str, error: Error) -> StoreError {

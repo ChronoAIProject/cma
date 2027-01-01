@@ -1,0 +1,5 @@
+{
+  "package": "cma-kit-mongo",
+  "binary": "mongo_agreement",
+  "test": "ambiguous_commit_agrees_with_script_and_persists_once"
+}

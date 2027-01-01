@@ -1,0 +1,7 @@
+--- a/src/checkpoint_publication/rules_spec.rs
++++ b/src/checkpoint_publication/rules_spec.rs
+@@ -35,3 +35,3 @@
+ ) -> bool {
+-    compared == (duplicate || (nonblocking && conflict))
++    (duplicate || (nonblocking && conflict)) ==> compared
+ }

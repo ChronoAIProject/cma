@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lifecycle_command_rules_spec.rs
++++ b/src/sandbox_transactions/lifecycle_command_rules_spec.rs
+@@ -54,5 +54,5 @@
+         CommitResolution::Committed => step == CommandCommit::Written(result),
+         CommitResolution::Retry(_) => step is Repeat,
+-        CommitResolution::Unknown(error) => step == CommandCommit::Unknown(result, receipt, error),
++        CommitResolution::Unknown(error) => step == CommandCommit::Unknown(result, receipt, error) || step is Repeat,
+         CommitResolution::Failed(error) => step == CommandCommit::Failed(error),
+     }

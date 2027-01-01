@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_finish/rules.rs
++++ b/src/sandbox_transactions/retirement_finish/rules.rs
+@@ -108,3 +108,3 @@
+     Some(ParentGuard {
+-        fence: Some(fence),
++        fence: None,
+         status: SandboxStatus::Retiring,

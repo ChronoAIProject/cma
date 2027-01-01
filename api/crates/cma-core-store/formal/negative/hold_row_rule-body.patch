@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/cleanup/rules.rs
++++ b/src/checkpoint_objects/cleanup/rules.rs
+@@ -96,3 +96,3 @@
+     if before >= HOLD_ROWS {
+-        HoldRow::TooMany
++        HoldRow::Next
+     } else if pending && named {

@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/rejected_mint_rules_spec.rs
++++ b/src/credential_issuance/rejected_mint_rules_spec.rs
+@@ -36,3 +36,3 @@
+             CommitResolution::Retry(error) => next == LateKeyNext::<P, E, X>::Again(error),
+-            CommitResolution::Unknown(error) => next == LateKeyNext::<P, E, X>::Read { error, issuance },
++            CommitResolution::Unknown(_) => !(next is Settled),
+             CommitResolution::Failed(error) => next == LateKeyNext::<P, E, X>::Unavailable(error),

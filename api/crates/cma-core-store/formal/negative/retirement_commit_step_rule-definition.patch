@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_attempts/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_attempts/rules_spec.rs
+@@ -59,3 +59,3 @@
+             RetirementCommit::Sealed(outcome) => resolution is Committed && outcome == sealed,
+-            RetirementCommit::Again => resolution is Retry,
++            RetirementCommit::Again => true,
+             RetirementCommit::Confirm(outcome, error) => outcome == sealed && resolution == CommitResolution::Unknown(error),

@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules_spec.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules_spec.rs
+@@ -93,5 +93,5 @@
+     pub open spec fn usable_part_rule<T>(part: BatchPart<T>, used: Option<T>) -> bool {
+         match part {
+-            BatchPart::Expected(value) => used == Some(value),
++            BatchPart::Expected(value) => used is Some ==> used == Some(value),
+             _ => used is None,
+         }

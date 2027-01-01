@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/catalog_rules.rs
++++ b/src/retirement_archive/catalog_rules.rs
+@@ -125,3 +125,3 @@
+         if names[index] == name {
+-            return Some(index);
++            return None;
+         }

@@ -136,7 +136,7 @@ impl CreationOutcomes {
             }},
         ];
         let mut cursor = database
-            .collection::<Document>(super::super::operation::OPERATIONS)
+            .collection::<Document>(cma_core_store::operation_claims::OPERATIONS)
             .aggregate(pipeline)
             .max_time(IO_BUDGET)
             .session(&mut *session)

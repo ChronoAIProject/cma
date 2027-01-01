@@ -1,0 +1,7 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -266,3 +266,3 @@
+     match (operator, destination) {
+-        (GuardedUpdateOperator::Rename, Some(destination)) => {
++        (GuardedUpdateOperator::Update, Some(destination)) => {
+             guarded_path_overlap(destination, protected)

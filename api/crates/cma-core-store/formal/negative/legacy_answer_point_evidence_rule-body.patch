@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -304,3 +304,3 @@
+ ) -> bool {
+-    point_lineage(requested_agent, requested_seq, stored_agent, stored_seq) && utc.is_some()
++    point_lineage(requested_agent, requested_seq, stored_agent, stored_seq) && utc != Some(u64::MAX)
+ }

@@ -33,6 +33,12 @@ pub fn write_conflict(code: Option<i32>) -> bool {
     code == Some(MONGODB_WRITE_CONFLICT)
 }
 
+// Rule — Report an aborted write only when its transaction label permits retry and its driver code is WriteConflict.
+#[cfg_attr(verus_keep_ghost, verus_spec(report => ensures report_aborted_write_rule(transient, code, report)))]
+pub fn reports_aborted_write(transient: bool, code: Option<i32>) -> bool {
+    transient && write_conflict(code)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum Record {

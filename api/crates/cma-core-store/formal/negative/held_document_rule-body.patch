@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rollback_home_rules.rs
++++ b/src/create_rollback/rollback_home_rules.rs
+@@ -199,5 +199,5 @@
+ pub fn held_document<D>(stored: StoredDocument<D>) -> Option<D> {
+     match stored {
+-        StoredDocument::Document(document) => Some(document),
++        StoredDocument::Document(_) => None,
+         _ => None,
+     }

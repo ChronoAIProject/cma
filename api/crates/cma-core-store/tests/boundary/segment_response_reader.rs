@@ -3,17 +3,19 @@ use super::{
     retained_decisions::agent,
 };
 use cma_core_store::{
-    agent_log_segments::{digest, Head, MIGRATION, READER},
+    agent_log_segments::{
+        digest, evidence::EvidenceRecord, projection_output::fold, Head, MIGRATION, READER,
+    },
     segment_response::{IndexedCapture, LegacyHead, ReadObservation, ReadPort, ResponseReader},
 };
 use layer2_core::{
     sandbox::{
         agent_io::CommandOutputBinding,
         agent_output_index::{
-            AgentOutputChange, AgentOutputTotals, AgentToolOutputState, AgentTurnOutputIndex,
+            AgentOutputTool, AgentOutputTotals, AgentToolOutputState, AgentTurnOutputIndex,
         },
         store::{AgentMessageCheckpoint, SandboxStoreError},
-        Agent, AgentLogEntry, AgentLogKind, AgentLogTurnFacts, AgentUpdateOutcome,
+        Agent, AgentLogEntry, AgentLogKind, AgentUpdateOutcome,
     },
     AgentId,
 };
@@ -48,13 +50,34 @@ impl LegacyHead for Unused {
 impl ReadObservation for Unused {
     async fn next(
         &mut self,
-        _: &mut SessionCursor<Document>,
-        _: &mut ClientSession,
+        cursor: &mut SessionCursor<Document>,
+        session: &mut ClientSession,
     ) -> mongodb::error::Result<Option<Document>> {
-        unreachable!()
+        cursor.next(session).await.transpose()
     }
-    fn complete(&mut self) {
-        unreachable!()
+    fn complete(&mut self) {}
+}
+
+/// The head that every read of these tests is bound to.
+fn captured(agent: &Agent) -> Head {
+    Head {
+        agent_id: agent.id.to_string(),
+        format_version: 1,
+        incarnation: "a".repeat(64),
+        revision: 4,
+        active_ordinal: 0,
+        active_start_seq: 1,
+        last_seq: 9,
+        active_count: 9,
+        active_bytes: 108,
+        previous_seal: Some(digest::binary(Vec::new())),
+        lifetime_count: 9,
+        lifetime_bytes: 108,
+        projection_format: 1,
+        evidence_generation: "initial".into(),
+        projection_through: 9,
+        migration_id: MIGRATION.into(),
+        required_reader: READER.into(),
     }
 }
 
@@ -62,9 +85,12 @@ impl ReadObservation for Unused {
 struct Port {
     client: Client,
     agents: Collection<Document>,
+    evidence: Collection<Document>,
     agent: Agent,
+    index: AgentTurnOutputIndex,
     checkpoint: Bson,
     reads: Arc<Mutex<Vec<String>>>,
+    confused: Option<&'static str>,
 }
 
 impl Port {
@@ -100,7 +126,7 @@ impl ReadPort for Port {
         unreachable!()
     }
     fn evidence(&self) -> &Collection<Document> {
-        unreachable!()
+        &self.evidence
     }
     fn bounded_response_reads(&self) -> bool {
         unreachable!()
@@ -108,8 +134,9 @@ impl ReadPort for Port {
     fn bounded_log_enabled(&self, _: &AgentId) -> bool {
         unreachable!()
     }
-    fn observe_read(&self, _: &str) -> Unused {
-        unreachable!()
+    fn observe_read(&self, collection: &str) -> Unused {
+        self.read(format!("observe {collection}"));
+        Unused
     }
     fn read_agent(&self, _: &Document) -> Result<Agent, SandboxStoreError> {
         Ok(self.agent.clone())
@@ -151,25 +178,7 @@ impl ReadPort for Port {
         agent: &Agent,
         _: &mut ClientSession,
     ) -> Result<Captured, SandboxStoreError> {
-        Ok(Captured(Head {
-            agent_id: agent.id.to_string(),
-            format_version: 1,
-            incarnation: "a".repeat(64),
-            revision: 4,
-            active_ordinal: 0,
-            active_start_seq: 1,
-            last_seq: 9,
-            active_count: 9,
-            active_bytes: 108,
-            previous_seal: Some(digest::binary(Vec::new())),
-            lifetime_count: 9,
-            lifetime_bytes: 108,
-            projection_format: 1,
-            evidence_generation: "initial".into(),
-            projection_through: 9,
-            migration_id: MIGRATION.into(),
-            required_reader: READER.into(),
-        }))
+        Ok(Captured(captured(agent)))
     }
     fn validate_snapshot(&self, _: &Captured, _: &ClientSession) -> Result<(), SandboxStoreError> {
         Ok(())
@@ -183,46 +192,30 @@ impl ReadPort for Port {
         self.read(format!("points {sequences:?}"));
         Ok(sequences.iter().map(|seq| self.entry(*seq)).collect())
     }
-    async fn tool_evidence(
+    async fn evidence_record(
         &self,
         _: &Head,
+        kind: &'static str,
         key: &str,
         _: &mut ClientSession,
-    ) -> Result<Option<AgentToolOutputState>, SandboxStoreError> {
-        self.read(format!("tool {key}"));
-        Ok(Some(tool()))
-    }
-    async fn turn_evidence(
-        &self,
-        _: &Head,
-        key: &str,
-        _: &mut ClientSession,
-    ) -> Result<Option<Box<AgentLogTurnFacts>>, SandboxStoreError> {
-        self.read(format!("turn {key}"));
-        Ok(Some(Box::new(super::segment_indexed_turn::facts())))
-    }
-    async fn turn_output_evidence(
-        &self,
-        _: &Head,
-        key: &str,
-        _: &mut ClientSession,
-    ) -> Result<Option<AgentTurnOutputIndex>, SandboxStoreError> {
-        self.read(format!("index {key}"));
-        Ok(Some(AgentTurnOutputIndex {
-            agent_id: self.agent.id.clone(),
-            turn_sequence: 5,
-            through_sequence: 7,
-            changes: 0,
-            totals: AgentOutputTotals::default(),
+    ) -> Result<Option<EvidenceRecord>, SandboxStoreError> {
+        self.read(format!("{kind} {key}"));
+        if self.confused == Some(kind) {
+            return Ok(Some(EvidenceRecord::Operation {
+                operation_sequence: 5,
+                sequence: 6,
+            }));
+        }
+        Ok(Some(match kind {
+            "tool_output" => EvidenceRecord::ToolOutput { tool: tool() },
+            "turn" => EvidenceRecord::Turn {
+                facts: Box::new(super::segment_indexed_turn::facts()),
+            },
+            "turn_output" => EvidenceRecord::TurnOutput {
+                index: self.index.clone(),
+            },
+            _ => unreachable!(),
         }))
-    }
-    fn output_change(
-        &self,
-        _: &Head,
-        _: &str,
-        _: Document,
-    ) -> Result<Option<AgentOutputChange>, SandboxStoreError> {
-        unreachable!()
     }
 }
 
@@ -237,8 +230,8 @@ fn tool() -> AgentToolOutputState {
     }
 }
 
-#[tokio::test]
-async fn the_indexed_reader_port_forwards_each_read_unchanged() {
+/// The port of an Agent in turn 5. One kind of evidence may answer with a record of another kind.
+async fn prepared(confused: Option<&'static str>) -> (Port, Agent, Arc<Mutex<Vec<String>>>, Peer) {
     let mut current = agent();
     current.conversation.last_seq = 9;
     current.conversation.active_turn = Some(5);
@@ -276,17 +269,32 @@ async fn the_indexed_reader_port_forwards_each_read_unchanged() {
     let port = Port {
         client: peer.client.clone(),
         agents: peer.client.database("peer").collection("agents"),
+        evidence: peer.client.database("peer").collection("evidence"),
         agent: current.clone(),
+        index: AgentTurnOutputIndex {
+            agent_id: current.id.clone(),
+            turn_sequence: 5,
+            through_sequence: 7,
+            changes: 0,
+            totals: AgentOutputTotals::default(),
+        },
         checkpoint,
         reads: reads.clone(),
+        confused,
     };
+    (port, current, reads, peer)
+}
+
+#[tokio::test]
+async fn the_indexed_reader_port_forwards_each_read_unchanged() {
+    let (port, current, reads, _peer) = prepared(None).await;
     let mut reader = ResponseReader(port)
         .agent_output_reader(&current, Some(5))
         .await
         .unwrap()
         .unwrap();
     let taken = || std::mem::take(&mut *reads.lock().unwrap());
-    assert_eq!(taken(), ["turn 5", "index 5", "points [5, 8]"]);
+    assert_eq!(taken(), ["turn 5", "turn_output 5", "points [5, 8]"]);
 
     // The call names the key. Another call than the stored one is refused.
     assert_eq!(reader.tool("call-1").await, Ok(tool()));
@@ -294,7 +302,10 @@ async fn the_indexed_reader_port_forwards_each_read_unchanged() {
         reader.tool("call-22").await,
         Err(SandboxStoreError::Corrupt(_))
     ));
-    assert_eq!(taken(), ["tool 5:6:call-1", "tool 5:7:call-22"]);
+    assert_eq!(
+        taken(),
+        ["tool_output 5:6:call-1", "tool_output 5:7:call-22"]
+    );
 
     let sequences = |rows: Vec<AgentLogEntry>| rows.iter().map(|row| row.seq).collect::<Vec<_>>();
     assert_eq!(sequences(reader.points(&[6, 3]).await.unwrap()), [6, 3]);
@@ -316,4 +327,81 @@ async fn the_indexed_reader_port_forwards_each_read_unchanged() {
     }
     assert_eq!(reader.open_message().await, Ok("published text".into()));
     assert!(taken().is_empty());
+}
+
+#[tokio::test]
+async fn a_record_of_another_kind_is_no_evidence() {
+    // The turn and its index are needed to open the reader.
+    for kind in ["turn", "turn_output"] {
+        let (port, current, _, _peer) = prepared(Some(kind)).await;
+        let opened = ResponseReader(port).agent_output_reader(&current, Some(5));
+        assert!(matches!(opened.await, Err(SandboxStoreError::Corrupt(_))));
+    }
+    let (port, current, _, _peer) = prepared(Some("tool_output")).await;
+    let opened = ResponseReader(port).agent_output_reader(&current, Some(5));
+    let mut reader = opened.await.unwrap().unwrap();
+    let tool = reader.tool("call-1").await;
+    assert!(matches!(tool, Err(SandboxStoreError::Corrupt(_))));
+}
+
+#[tokio::test]
+async fn a_change_is_read_only_from_its_own_row() {
+    let (mut port, current, reads, peer) = prepared(None).await;
+    // The turn starts at 5, calls one tool at 6 and changes its mode at 7.
+    let head = |last_seq| Head {
+        last_seq,
+        ..captured(&current)
+    };
+    let call = AgentLogEntry {
+        kind: AgentLogKind::ToolCallStarted {
+            call_id: "call-1".into(),
+            title: "Read".into(),
+            kind: "read".into(),
+            status: "in_progress".into(),
+        },
+        ..port.entry(6)
+    };
+    let mode = AgentLogEntry {
+        kind: AgentLogKind::ModeChanged {
+            mode: "plan".into(),
+        },
+        ..port.entry(7)
+    };
+    let mut index = Some(AgentTurnOutputIndex::start(&port.entry(5)).unwrap());
+    let rows = fold(&head(6), &mut index, &call, AgentOutputTool::Absent).unwrap();
+    let row = rows[1].clone();
+    assert_eq!(row.get_str("kind").unwrap(), "output_change");
+    fold(&head(7), &mut index, &mode, AgentOutputTool::None).unwrap();
+    port.index = index.unwrap();
+    assert_eq!((port.index.through_sequence, port.index.changes), (7, 1));
+
+    let opened = ResponseReader(port).agent_output_reader(&current, Some(5));
+    let mut reader = opened.await.unwrap().unwrap();
+    reads.lock().unwrap().clear();
+    peer.commands();
+    peer.plan([batch("evidence", [row.clone()])]);
+    let changes = reader.changes(0, 8).await.unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!((changes[0].turn_sequence, changes[0].ordinal), (5, 0));
+    assert_eq!(changes[0].tool, Some(tool()));
+    assert_eq!(*reads.lock().unwrap(), ["observe evidence"]);
+    let commands = peer.commands();
+    let filter = commands[0].get_document("filter").unwrap();
+    assert_eq!(filter.get_str("kind").unwrap(), "output_change");
+
+    // A row with another key, kind or Agent is no change of this turn.
+    for (field, value) in [
+        ("entity_key", "5:1"),
+        ("kind", "tool_output"),
+        ("agent_id", "agt_other"),
+    ] {
+        let mut row = row.clone();
+        row.insert(field, value);
+        peer.plan([batch("evidence", [row])]);
+        let refused = reader.changes(0, 8).await;
+        assert!(
+            matches!(refused, Err(SandboxStoreError::Corrupt(_))),
+            "{field}"
+        );
+    }
 }

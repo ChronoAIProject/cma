@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_writes/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_writes/rules_spec.rs
+@@ -61,3 +61,3 @@
+     ) -> bool {
+-        &&& duplicate ==> !unknown_commit && !concern && all_name_outbox_identity(writes)
++        &&& duplicate ==> !unknown_commit && all_name_outbox_identity(writes)
+         &&& !unknown_commit && !concern && all_name_outbox_identity(writes) ==> duplicate

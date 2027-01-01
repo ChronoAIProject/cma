@@ -1,6 +1,10 @@
 //! The exact first task turn may fit in a fixed, already-proven prefix.
 use super::rules::{title_prefix_allowed, title_prefix_bytes, title_prefix_complete};
 use super::*;
+use crate::{
+    agent_log_codec::read_entry, agent_log_segments::read_observation::ReadObservation as _,
+};
+use mongodb::bson::{deserialize_from_slice, RawDocumentBuf};
 
 const PREFIX_ENTRIES: u32 = 200;
 const PREFIX_BYTES: usize = 4 * 1024 * 1024;
@@ -11,21 +15,21 @@ pub(super) mod indexed;
 /// eligible. In particular, setup and long first turns cannot be truncated or
 /// replaced with a later turn. This reader does not prepare or repair metadata.
 // formal: core — Read the exact first rows of an unchanged and proved log within the byte limit. Otherwise leave the decision to the complete reader. | MongoDB driver, Layer 2 Agent and log entry | Read the Agent and the rows in the same session and pass each fact to its rule. | agent_titles::rules::title_prefix_allowed
-pub(super) async fn read(
-    port: &impl TitleReadPort,
+pub(super) async fn read<P: TitleReadPort>(
+    port: &P,
     expected: &Agent,
     session: &mut ClientSession,
 ) -> Result<Option<AgentTitleTranscript>, AgentTitleStoreError> {
+    let logs = port.logs();
     if !title_prefix_allowed(
         port.bounded_title_reads(),
-        || port.bounded_log_enabled(&expected.id),
+        || logs.bounded_log_enabled(&expected.id),
         expected.conversation.last_seq,
         PREFIX_ENTRIES,
     ) {
         return Ok(None);
     }
-    let (agent, integrity_proved) = port
-        .read_proven_agent(&expected.id, session)
+    let (agent, integrity_proved) = read_proven_agent(logs, &expected.id, session)
         .await
         .map_err(map_store_error)?
         .ok_or(AgentTitleStoreError::NotFound)?;
@@ -40,9 +44,10 @@ pub(super) async fn read(
         TitleRead::Read => {}
     }
 
-    let log = port.agent_log();
-    let mut read = port.observe_read(log.name());
-    let mut cursor = log
+    let mut read = P::Reads::find(logs.agent_log.name());
+    let mut cursor = logs
+        .agent_log
+        .clone_with_type::<RawDocumentBuf>()
         .find(doc! {
             "agent_id": agent.id.as_str(),
             "seq": { "$gte": 1_i64, "$lte": i64::from(PREFIX_ENTRIES) },
@@ -56,16 +61,22 @@ pub(super) async fn read(
         .map_err(unavailable)?;
     let mut entries = Vec::new();
     let mut bytes = 0_usize;
-    while let Some(row) = read.next(&mut cursor, session).await.map_err(unavailable)? {
-        let row_bytes = cursor.current().as_bytes().len();
-        let Some(total) = title_prefix_bytes(bytes, row_bytes, PREFIX_BYTES) else {
+    while let Some(raw) = read
+        .next_in_session(&mut cursor, session)
+        .await
+        .map_err(unavailable)?
+    {
+        // An undecodable row is a driver error for this reader, never a corrupt log.
+        let row: Document =
+            deserialize_from_slice(raw.as_bytes()).map_err(|error| unavailable(error.into()))?;
+        let Some(total) = title_prefix_bytes(bytes, raw.as_bytes().len(), PREFIX_BYTES) else {
             // The complete validator still owns the legacy physical limit.
             // Do not turn this optimization's byte budget into a new refusal.
             read.complete();
             return Ok(None);
         };
         bytes = total;
-        let entry = port.read_entry(&row).map_err(map_store_error)?;
+        let entry = read_entry(&row).map_err(map_store_error)?;
         match log_row(&agent, &entry, Some(entries.len() as u64)) {
             TitleRow::Keep => {}
             TitleRow::OutOfSequence => return Err(AgentTitleStoreError::SequenceConflict),

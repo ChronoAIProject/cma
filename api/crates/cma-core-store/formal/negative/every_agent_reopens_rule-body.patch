@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_publication_rules.rs
++++ b/src/sandbox_transactions/image_update_publication_rules.rs
+@@ -80,5 +80,5 @@
+         decreases agents.len() - index
+     ))]
+-    while index < agents.len() {
++    while index < agents.len() && index < 1 {
+         let (agent, status) = agents[index];
+         if !agent_reopens(agent, sandbox, status) {

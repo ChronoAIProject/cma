@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -306,3 +306,3 @@
+ pub fn ready_bound(end: i64, head: i64) -> bool {
+-    end <= head
++    end < head
+ }

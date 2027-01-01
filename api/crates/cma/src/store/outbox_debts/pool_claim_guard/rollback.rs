@@ -21,16 +21,9 @@ use crate::store::{
     },
     work_schema::sandbox_phase_filter,
 };
-use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
+use cma_core_store::create_progress::cold_allocation_rules::GuardSettlement;
+use cma_core_store::guarded::{transition_with_fence_where, TransitionOutcome};
 use mongodb::ClientSession;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum RollbackClaimGuardState {
-    NotCurrent,
-    ActivatedPending,
-    Pending,
-    Settled { evidence_id: String },
-}
 
 impl OutboxDebtStore {
     /// Persist newly discovered Claim and descendant identities on the claimed
@@ -86,7 +79,7 @@ impl OutboxDebtStore {
         ctx: &OperationContext,
         guard: &V2ClaimGuardRecord,
         now_ms: i64,
-    ) -> Result<RollbackClaimGuardState, WriterError> {
+    ) -> Result<GuardSettlement<String>, WriterError> {
         nonempty(&guard.debt_key)?;
         nonempty(&guard.claim_key)?;
         nonempty(&guard.claim_name)?;
@@ -122,7 +115,7 @@ impl OutboxDebtStore {
             )
             .await?;
             if write != TransitionOutcome::Applied {
-                return Ok(RollbackClaimGuardState::NotCurrent);
+                return Ok(GuardSettlement::NotCurrent);
             }
             let Some(row) = self.read(&mut session, &guard.debt_key).await? else {
                 return Err(WriterError::Missing);
@@ -148,7 +141,7 @@ impl OutboxDebtStore {
                         now_ms,
                     )
                     .await?;
-                    Ok(RollbackClaimGuardState::ActivatedPending)
+                    Ok(GuardSettlement::ActivatedPending)
                 }
                 SETTLED => {
                     let evidence_id = row
@@ -158,16 +151,16 @@ impl OutboxDebtStore {
                         .unwrap_or_default()
                         .to_owned();
                     if evidence_id.is_empty() || evidence_id == POOL_CLAIM_ADOPTED_EVIDENCE {
-                        return Ok(RollbackClaimGuardState::NotCurrent);
+                        return Ok(GuardSettlement::NotCurrent);
                     }
-                    Ok(RollbackClaimGuardState::Settled { evidence_id })
+                    Ok(GuardSettlement::Settled(evidence_id))
                 }
-                PENDING | OutboxStatus::DeadLetter => Ok(RollbackClaimGuardState::Pending),
+                PENDING | OutboxStatus::DeadLetter => Ok(GuardSettlement::Pending),
             }
         }
         .await;
         match tx_result {
-            Ok(state @ RollbackClaimGuardState::ActivatedPending) => {
+            Ok(state @ GuardSettlement::ActivatedPending) => {
                 match commit_transaction(&mut session).await {
                     CommitOutcome::Committed => Ok(state),
                     CommitOutcome::Retry(e)

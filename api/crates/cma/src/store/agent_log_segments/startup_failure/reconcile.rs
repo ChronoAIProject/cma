@@ -28,7 +28,7 @@ pub(super) async fn open_quarantined_admitted_session(
     )
     .await
     {
-        Ok(result) => result.map_err(AdmittedOpenError::into_conflict)?,
+        Ok(result) => result.map_err(AdmittedOpenError::into_conflict::<SandboxStoreError>)?,
         Err(_) => return Err(SandboxStoreError::Conflict),
     };
     let (session, quarantine) =

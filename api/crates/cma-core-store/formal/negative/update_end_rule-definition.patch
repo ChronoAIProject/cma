@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_terminal_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_terminal_rules_spec.rs
+@@ -12,5 +12,5 @@
+ pub open spec fn update_end_rule<R>(rollback: Option<R>, status: SandboxStatus, end: Option<UpdateEnd<R>>) -> bool {
+     end == match rollback {
+-        None => if status is Active { Some(UpdateEnd::Target) } else { None },
++        None => if status is Active || status is Paused { Some(UpdateEnd::Target) } else { None },
+         Some(authority) => if status is Active {
+             Some(UpdateEnd::Original(authority))

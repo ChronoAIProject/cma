@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules_spec.rs
++++ b/src/legacy_answer/rules_spec.rs
+@@ -186,3 +186,3 @@
+             Phase::Prefix { .. } => match step {
+-                PhaseStep::ReadStart { after } => event == AnswerEvent::TurnStarted(row) && after == answer,
++                PhaseStep::ReadStart { .. } => event == AnswerEvent::TurnStarted(row),
+                 PhaseStep::Continue(Phase::Prefix { before }) =>

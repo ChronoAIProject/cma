@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lifecycle_command_rules_spec.rs
++++ b/src/sandbox_transactions/lifecycle_command_rules_spec.rs
+@@ -37,5 +37,5 @@
+ 
+ pub open spec fn command_payer_rule(action: CommandAction, asks: bool) -> bool {
+-    asks <==> action is Revive
++    asks <==> action is Pause
+ }
+ 

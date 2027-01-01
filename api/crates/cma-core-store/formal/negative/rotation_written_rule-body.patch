@@ -1,0 +1,11 @@
+--- a/src/binding_custody/rules.rs
++++ b/src/binding_custody/rules.rs
+@@ -112,7 +112,7 @@
+ pub fn rotation_written(sandbox: TransitionOutcome, binding: Option<u64>) -> bool {
+     match sandbox {
+         TransitionOutcome::Applied => match binding {
+-            Some(matched) => matched == 1,
++            Some(_) => true,
+             None => true,
+         },
+         TransitionOutcome::StaleFence | TransitionOutcome::Superseded => false,

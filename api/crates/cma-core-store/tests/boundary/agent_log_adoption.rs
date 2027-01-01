@@ -288,10 +288,7 @@ async fn an_adoption_asks_the_gate_before_the_agent() {
     let change = mutation(conversing(5), vec![turn_completed()]);
     let work = PreflightWork {
         sequence_interrupt: |_, _, _| unreachable!("the gate comes first"),
-        validate_mutation: |_, _, _| unreachable!("the gate comes first"),
         require_owner: |_, _, _| unreachable!("the gate comes first"),
-        validate_preconditions: |_, _, _, _| unreachable!("the gate comes first"),
-        bind_domain: |_, _, _, _, _, _| unreachable!("the gate comes first"),
     };
     let result = selected(store.logs(), &change, None, &work, &mut scope).await;
     assert_eq!(answer(result), "driver");

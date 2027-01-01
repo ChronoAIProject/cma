@@ -90,13 +90,14 @@ impl AgentStore for MongoSandboxStore {
         {
             return Err(SandboxStoreError::Duplicate);
         }
-        super::native_retirement_action::insert_child(
-            self,
-            &self.agents,
-            &agent.sandbox_id,
-            agent_document(&agent)?,
-        )
-        .await
+        self.core()
+            .insert_retirement_child(
+                &self.agents,
+                &agent.sandbox_id,
+                agent_document(&agent)?,
+                super::work_schema::query,
+            )
+            .await
     }
 
     async fn get_agent(&self, id: &AgentId) -> Result<Option<Agent>, SandboxStoreError> {

@@ -19,7 +19,7 @@ use crate::sandbox::{legacy_credentials::SandboxCredentialProvenance, Credential
 
 mod operation_readback_adapter;
 
-pub(super) use sandbox_records::{sandbox_origin_fields, valid_admitted_workspace_profile};
+pub(super) use sandbox_records::sandbox_origin_fields;
 
 /// The envelope and the detached Home check still have their owners in this crate.
 pub(super) const SCHEMA: SandboxRowSchema = SandboxRowSchema {
@@ -81,7 +81,7 @@ pub(super) fn read_sandbox_admission_replay(
     sandbox_records::read_sandbox_admission_replay(document, SCHEMA)
 }
 
-pub(super) fn sandbox_replacement_fields(sandbox: &Sandbox) -> Result<Document, SandboxStoreError> {
+pub(crate) fn sandbox_replacement_fields(sandbox: &Sandbox) -> Result<Document, SandboxStoreError> {
     sandbox_records::sandbox_replacement_fields(sandbox, SCHEMA)
 }
 

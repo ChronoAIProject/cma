@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules.rs
++++ b/src/sandbox_transactions/retirement_seal/rules.rs
+@@ -132,3 +132,3 @@
+         TransitionOutcome::StaleFence => RetirementPublicationWrite::StaleFence,
+-        TransitionOutcome::Superseded => RetirementPublicationWrite::Superseded,
++        TransitionOutcome::Superseded => RetirementPublicationWrite::RecordEvent,
+     }

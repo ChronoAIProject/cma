@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operator_recovery_rules_spec.rs
++++ b/src/sandbox_transactions/operator_recovery_rules_spec.rs
+@@ -13,5 +13,5 @@
+         && facts.derived_operation@ == facts.admitted_operation@
+         && facts.admitted_operation@ == facts.lease_operation@ && facts.admitted_fence == facts.lease_fence
+-        && !facts.expected_debts && !facts.no_effect_proofs)
++        && !facts.expected_debts)
+ }
+ 

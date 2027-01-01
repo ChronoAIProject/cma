@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use cma_core_store::credit_standing::{CreditPreflight, CreditStart};
 use cma_core_store::sandbox_storage::admission_replay::rules::{
     admission_insert_failure, admission_settings_failure, AdmissionSettingsFailure,
 };
@@ -21,7 +22,7 @@ use super::sandbox_transactions::ApplyError as CreateApplyError;
 use super::sandboxes::admitted_sandbox_document;
 use atomic_create::{create_admission_context, insert_create_with_guard};
 
-#[path = "sandbox_transactions/atomic_create.rs"]
+#[path = "sandbox_transactions/create_admission_calls.rs"]
 pub(in crate::store) mod atomic_create;
 mod canary;
 mod catalogue;
@@ -129,6 +130,7 @@ async fn apply<F>(
     wait_for_prepared_lease: bool,
     retrying: bool,
     catalogue: bool,
+    credit: Option<&CreditPreflight>,
 ) -> Result<AdmissionReceipt, AdmissionError>
 where
     F: Fn() -> String + Sync,
@@ -209,6 +211,13 @@ where
             SandboxStoreError::AccountDeletionInProgress,
         ));
     }
+    super::sandbox_mongo::credit_result(
+        store
+            .read_credit_admission(session, &admission.sandbox.owner, credit)
+            .await
+            .map_err(AdmissionError::Driver)?,
+    )
+    .map_err(AdmissionError::Domain)?;
     let image_admission = canary::verify(
         &database,
         admission,

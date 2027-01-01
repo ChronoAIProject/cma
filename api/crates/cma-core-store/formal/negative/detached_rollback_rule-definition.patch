@@ -1,0 +1,8 @@
+--- a/src/create_rollback/rollback_home_rules_spec.rs
++++ b/src/create_rollback/rollback_home_rules_spec.rs
+@@ -39,5 +39,4 @@
+         &&& detached_home_is_kept(request, home)
+         &&& same_authority.ensures((stored, expected), true)
+-        &&& same_receipt.ensures(((home->0).receipt->0, receipt), true)
+     } else {
+         ||| !detached_home_is_kept(request, home)

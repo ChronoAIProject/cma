@@ -11,7 +11,9 @@ use mongodb::{
 
 use crate::CoreStore;
 
-mod rules;
+pub mod readback;
+#[doc(hidden)]
+pub mod rules;
 
 #[cfg(verus_keep_ghost)]
 include!("conversation_receipt_replay/client_exports_spec.rs");
@@ -40,11 +42,6 @@ impl CoreStore {
             .map(decode)
             .transpose()
     }
-}
-
-// formal: core — The caller retains rows at or after the original receipt's first sequence. | conversation_receipt_replay::rules::receipt_includes
-pub fn includes(sequence: u64, first: u64) -> bool {
-    rules::receipt_includes(sequence, first)
 }
 
 // formal: core — Compare the original receipt's tail and each observed log entry in order. | conversation_receipt_replay::rules::receipt_progress

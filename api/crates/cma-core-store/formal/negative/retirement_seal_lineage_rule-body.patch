@@ -1,0 +1,6 @@
+--- a/src/sandbox_transactions/retirement_seal/rules.rs
++++ b/src/sandbox_transactions/retirement_seal/rules.rs
+@@ -56,3 +56,2 @@
+     sealed.sandbox == parent.sandbox
+-        && sealed.owner == parent.owner
+         && matches!(kind, MajorOpKind::RetireSandbox)

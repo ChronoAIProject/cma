@@ -1,0 +1,5 @@
+{
+  "package": "cma-core-store",
+  "binary": "boundary",
+  "test": "issuance_admission::issuance_writes_require_whole_values_in_mongodb"
+}

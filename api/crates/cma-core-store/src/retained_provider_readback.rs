@@ -11,9 +11,18 @@ use mongodb::{
 };
 use serde::{Deserialize, Serialize};
 
+pub mod revive_dispatch;
+#[doc(hidden)]
+pub mod revive_dispatch_rules;
+pub mod revive_readback;
+#[doc(hidden)]
 pub mod revive_readback_rules;
 pub mod rules;
+pub mod settlement;
+#[doc(hidden)]
 pub mod settlement_rules;
+pub mod transition_permit;
+#[doc(hidden)]
 pub mod transition_permit_rules;
 
 use rules::{
@@ -94,8 +103,13 @@ impl ReviveCredentialRenewal {
         })
     }
 
-    // formal: blocked — Encode the existing domain scope tuple. | Profile serializer and Sandbox aggregates | The profile digest takes no decision. | retained_provider_readback::revive_credential_generation_requires_the_exact_successor
+    // formal: blocked — Keep the reason of a scope that cannot be digested. | Profile serializer and Sandbox aggregates | The profile digest takes no decision. | retained_provider_readback::revive_credential_generation_requires_the_exact_successor
     fn scope_fingerprint(sandbox: &Sandbox) -> Result<String, SandboxStoreError> {
+        Self::scope_digest(sandbox).map_err(SandboxStoreError::Corrupt)
+    }
+
+    // formal: blocked — Digest the source, the reaches, the selected connection and the access floor of the credential. | Profile serializer and Sandbox aggregates | The profile digest takes no decision. | retained_provider_readback::a_credential_write_selects_the_exact_committed_renewal
+    fn scope_digest(sandbox: &Sandbox) -> Result<String, String> {
         let credential = &sandbox.credential;
         layer2_core::profiles::content_digest(&(
             &credential.source,
@@ -103,7 +117,24 @@ impl ReviveCredentialRenewal {
             credential.selected_connection(),
             credential.service_access_generation_floor(),
         ))
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+        .map_err(|error| error.to_string())
+    }
+
+    /// Select the Sandbox only while it holds this credential and the renewal that was committed for it.
+    // formal: blocked — Bind the owner, the whole credential and the committed renewal of one generation. | BSON Document builder and Sandbox aggregates | The MongoDB kit decides the signed range of the generation. | retained_provider_readback::a_credential_write_selects_the_exact_committed_renewal
+    pub fn custody_condition(sandbox: &Sandbox, generation: u64) -> Result<Document, String> {
+        let scope_sha256 = Self::scope_digest(sandbox)?;
+        let admitted = doc! {
+            "generation": cma_kit_mongo::signed(generation, "credential generation")?,
+            "scope_sha256": scope_sha256,
+        };
+        let credential =
+            bson::serialize_to_document(&sandbox.credential).map_err(|error| error.to_string())?;
+        Ok(doc! { "$expr": { "$and": [
+            { "$eq": ["$owner", { "$literal": sandbox.owner.as_str() }] },
+            { "$eq": ["$record.credential", { "$literal": credential }] },
+            { "$eq": ["$op_revive_credential_renewal", { "$literal": admitted }] },
+        ] } })
     }
 }
 
@@ -245,7 +276,10 @@ pub fn provider_row_matches_target<T>(
     same: impl FnOnce(T, T) -> bool,
 ) -> bool {
     revive_readback_rules::retained_row_matches(
-        (read_counter(row.get("op_attempt")), read_counter(row.get("runtime_generation"))),
+        (
+            read_counter(row.get("op_attempt")),
+            read_counter(row.get("runtime_generation")),
+        ),
         expected,
         stored,
         requested,

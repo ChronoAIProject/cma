@@ -5,6 +5,8 @@
 //! These are allocated resource-time quantities, not sampled CPU utilization,
 //! RSS or filesystem bytes used.
 
+pub mod minute_checkpoint;
+
 use serde::{Deserialize, Serialize};
 
 use cma_sandbox_domain::status::SandboxStatus;

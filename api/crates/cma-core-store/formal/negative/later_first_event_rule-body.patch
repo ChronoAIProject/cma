@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_finish/rules.rs
++++ b/src/sandbox_transactions/retirement_finish/rules.rs
+@@ -121,3 +121,3 @@
+     match last.checked_sub(children) {
+-        Some(first) if first > 0 => Some(first),
++        Some(first) => Some(first),
+         _ => None,

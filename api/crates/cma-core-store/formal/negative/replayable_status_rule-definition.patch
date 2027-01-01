@@ -1,0 +1,7 @@
+--- a/src/checkpoint_replay_authority/rules_spec.rs
++++ b/src/checkpoint_replay_authority/rules_spec.rs
+@@ -24,3 +24,3 @@
+     pub open spec fn replayable_status_rule(live: bool, failed: bool, capacity: bool, answers: bool) -> bool {
+-        answers == (live || failed && capacity)
++        answers ==> (live || failed)
+     }

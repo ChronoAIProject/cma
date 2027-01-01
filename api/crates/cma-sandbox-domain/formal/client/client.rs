@@ -1,18 +1,23 @@
 mod agent_creation_title_client;
 mod agent_preference_record_client;
-mod connection_scope_client;
-mod home_recovery_client;
-mod sandbox_operation_client;
-mod profile_roster_client;
-mod runtime_binding_client;
+mod owner_pause_client;
+mod credit_drain_client;
 mod workspace_bootstrap_client;
 
 use cma_sandbox_domain::{status::*, SandboxCredentialRefusal, SandboxModelError};
+mod connection_scope_client;
+
 use vstd::prelude::*;
 
 mod agent_transition_client;
 mod first_message_shape_client;
+mod home_recovery_client;
+mod profile_roster_client;
+mod runtime_binding_client;
+mod runtime_image_client;
+mod sandbox_operation_client;
 mod mutation_guard_client;
+mod suggestion_client;
 
 include!("access_audit_client.rs");
 include!("access_services_client.rs");
@@ -22,6 +27,8 @@ include!("command_parent_client.rs");
 include!("command_readiness_client.rs");
 include!("home_backup_client.rs");
 include!("key_expiry_client.rs");
+mod home_backup_model_client;
+mod home_backup_orphan_client;
 include!("lease_client.rs");
 include!("ownership_client.rs");
 include!("placement_client.rs");

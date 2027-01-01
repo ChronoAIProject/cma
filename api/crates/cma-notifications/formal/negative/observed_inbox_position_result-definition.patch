@@ -1,0 +1,7 @@
+--- a/src/inbox_spec.rs
++++ b/src/inbox_spec.rs
+@@ -190,3 +190,3 @@
+         None => result == Some(0),
+-        Some(value) if value >= 0 => result is Some && result->Some_0 as int == value as int,
++        Some(value) if value >= 0 => result is Some,
+         _ => result is None,

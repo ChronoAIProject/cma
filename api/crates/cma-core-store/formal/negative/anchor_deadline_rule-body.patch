@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/image_update_recovery_rules.rs
++++ b/src/sandbox_transactions/image_update_recovery_rules.rs
+@@ -168,4 +168,4 @@
+     let reserved = lease_deadline_at_ms - CLEANUP_RESERVE_MS;
+     let budget = if reserved < 1 { 1 } else { reserved };
+-    Some(if budget < leg { budget } else { leg })
++    Some(if budget < leg { leg } else { budget })
+ }

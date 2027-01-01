@@ -1,10 +1,10 @@
 use std::collections::BTreeSet;
 
-use crate::store::sandbox_credentials::{
-    retirement_identity::{
-        qualify_retirement_revocation, retirement_material_projection, RetirementMaterial,
-    },
-    SANDBOX_CREDENTIALS, SANDBOX_CREDENTIAL_REVOCATIONS,
+use crate::store::sandbox_credentials::custody::retirement_writer_error;
+use crate::store::sandbox_credentials::{SANDBOX_CREDENTIALS, SANDBOX_CREDENTIAL_REVOCATIONS};
+use cma_auth::auth::keys::valid_provider_key_id;
+use cma_core_store::retired_credentials::identity::{
+    qualify_retirement_revocation, retirement_material_projection, RetirementMaterial,
 };
 use layer2_core::sandbox::{RetirementAuthorityVersion, Sandbox};
 use mongodb::{bson::doc, ClientSession, Database};
@@ -59,8 +59,14 @@ impl OriginalIssuance {
                 self.record_material(row, retire, keys)?;
             }
             for row in revocations {
-                let key = qualify_retirement_revocation(row, &retire.sandbox_id, &retire.owner_id)
-                    .map_err(super::debt_writer_error)?;
+                let key = qualify_retirement_revocation(
+                    row,
+                    &retire.sandbox_id,
+                    &retire.owner_id,
+                    valid_provider_key_id,
+                )
+                .map_err(retirement_writer_error)
+                .map_err(super::debt_writer_error)?;
                 keys.insert((key, None));
             }
             return Ok(());
@@ -93,8 +99,14 @@ impl OriginalIssuance {
             .transpose()
             .map_err(RetirementApplyError::Driver)?
         {
-            let key = qualify_retirement_revocation(row, &retire.sandbox_id, &retire.owner_id)
-                .map_err(super::debt_writer_error)?;
+            let key = qualify_retirement_revocation(
+                row,
+                &retire.sandbox_id,
+                &retire.owner_id,
+                valid_provider_key_id,
+            )
+            .map_err(retirement_writer_error)
+            .map_err(super::debt_writer_error)?;
             keys.insert((key, None));
         }
         Ok(())
@@ -107,7 +119,8 @@ impl OriginalIssuance {
         keys: &mut BTreeSet<(String, Option<u64>)>,
     ) -> Result<(), RetirementApplyError> {
         let generation = row
-            .qualify(&retire.sandbox_id, &retire.owner_id)
+            .qualify(&retire.sandbox_id, &retire.owner_id, valid_provider_key_id)
+            .map_err(retirement_writer_error)
             .map_err(super::debt_writer_error)?;
         if self
             .issuance

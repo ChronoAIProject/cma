@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules_spec.rs
++++ b/src/legacy_answer/rules_spec.rs
+@@ -70,3 +70,3 @@
+                 ScanPosition::Prefix(before) => before < 2,
+-                ScanPosition::Suffix { after, .. } => after >= head,
++                ScanPosition::Suffix { .. } => true,
+                 ScanPosition::Ready => true,

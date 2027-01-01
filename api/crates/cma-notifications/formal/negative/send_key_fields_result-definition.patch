@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -114,3 +114,3 @@
+ pub open spec fn send_key_fields_result(actor: &str, key: &str, result: (&str, &str, &str)) -> bool {
+-    result.0@ == "send"@ && result.1@ == actor@ && result.2@ == key@
++    result.0@ == "send"@ && result.1@ == actor@
+ }

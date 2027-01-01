@@ -1,0 +1,7 @@
+--- a/src/suggestions/rules_spec.rs
++++ b/src/suggestions/rules_spec.rs
+@@ -117,3 +117,3 @@
+     pub open spec fn suggestion_has_result_rule(ready: bool, set: bool, result: bool) -> bool {
+-        result == (ready && set)
++        result ==> ready
+     }

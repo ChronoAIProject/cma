@@ -1,0 +1,6 @@
+--- a/src/credential_issuance/admission_rules.rs
++++ b/src/credential_issuance/admission_rules.rs
+@@ -48,3 +48,2 @@
+                 && same_sandbox
+-                && generation == 1
+                 && !pending

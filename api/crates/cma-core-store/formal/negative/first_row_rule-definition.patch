@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules_spec.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules_spec.rs
+@@ -102,5 +102,5 @@
+             first is None
+         } else {
+-            first == Some(rows[0])
++            first is Some
+         }
+     }

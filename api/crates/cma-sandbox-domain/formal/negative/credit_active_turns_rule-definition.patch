@@ -1,0 +1,7 @@
+--- a/src/owner_pause_spec.rs
++++ b/src/owner_pause_spec.rs
+@@ -71,3 +71,3 @@
+ ) -> bool {
+-    selected == credit_active_turns_prefix(turns, end)
++    selected.len() <= credit_active_turns_prefix(turns, end).len()
+ }

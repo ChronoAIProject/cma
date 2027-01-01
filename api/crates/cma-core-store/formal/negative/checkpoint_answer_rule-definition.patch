@@ -1,0 +1,7 @@
+--- a/src/checkpoint_replay_authority/rules_spec.rs
++++ b/src/checkpoint_replay_authority/rules_spec.rs
+@@ -38,3 +38,3 @@
+         &&& answer is New <==> !known
+-        &&& answer is Recorded <==> known && content
++        &&& answer is Recorded ==> known
+     }

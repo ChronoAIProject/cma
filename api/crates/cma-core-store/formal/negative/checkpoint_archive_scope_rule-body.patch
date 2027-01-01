@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/retention_rules.rs
++++ b/src/checkpoint_objects/retention_rules.rs
+@@ -40,3 +40,3 @@
+ ) -> bool {
+-    stored_sandbox == sandbox && stored_reference == reference
++    stored_sandbox == sandbox || stored_reference == reference
+ }

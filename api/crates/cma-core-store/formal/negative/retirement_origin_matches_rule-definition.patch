@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_seal/rules_spec.rs
+@@ -92,3 +92,3 @@
+     ) -> bool {
+-        matches == ((sealed.sandbox@, sealed.owner@, sealed.operation@, sealed.fence)
++        matches ==> ((sealed.sandbox@, sealed.owner@, sealed.operation@, sealed.fence)
+             == (recorded.sandbox@, recorded.owner@, recorded.operation@, recorded.fence))

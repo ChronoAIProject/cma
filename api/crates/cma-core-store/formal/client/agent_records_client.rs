@@ -70,6 +70,32 @@ pub fn check_agent_state(pending: bool) {
     assert(same && older && !status && !absent_status && !hint && !absent && !generation); // checks agent_state_rule with agent_records_client::check_agent_state in agent_records::only_the_runtime_generation_may_be_missing
 }
 
+/// A stored status or generation has one comparison against the expected value.
+proof fn a_stored_pair_has_one_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    equal: F, actual: &'a T, expected: &'a T, first: bool, second: bool,
+)
+    requires
+        strict_field_equality(equal, actual, expected),
+        equal.ensures((actual, expected), first),
+        equal.ensures((actual, expected), second),
+    ensures first == second,
+{
+}
+
+/// The same stored columns and expected fields have one result.
+proof fn agent_state_matches_has_one_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    stored_status: Option<&'a T>, status: &'a T, stored_pending: Option<bool>, pending: bool,
+    stored_generation: Option<&'a T>, generation: &'a T, equal: F, one: bool, other: bool,
+)
+    requires
+        stored_status matches Some(actual) ==> strict_field_equality(equal, actual, status),
+        stored_generation matches Some(actual) ==> strict_field_equality(equal, actual, generation),
+        agent_state_rule(stored_status, status, stored_pending, pending, stored_generation, generation, one),
+        agent_state_rule(stored_status, status, stored_pending, pending, stored_generation, generation, other),
+    ensures one == other,
+{
+}
+
 pub fn check_turn_policy() {
     let valid = |timeout: &u32| -> (ok: bool) ensures ok == (*timeout > 0) { *timeout > 0 };
     let same = |timeout: &u32, agent: &u32| -> (own: bool) ensures own == (*timeout == *agent) { *timeout == *agent };
@@ -119,4 +145,16 @@ proof fn a_turn_policy_has_one_answer<'a, T, A, V: FnOnce(&'a T) -> bool, F: FnO
     }
 }
 
+}
+
+verus! {
+    pub fn only_a_signed_column_names_a_fence(number: i64) {
+        let signed = signed_column(LeaseColumn::Signed(number));
+        let missing = signed_column(LeaseColumn::Missing);
+        let null = signed_column(LeaseColumn::Null);
+        let text = signed_column(LeaseColumn::Text("7"));
+        let other = signed_column(LeaseColumn::Other);
+        let ghost exact = signed == Some(number) && missing is None && null is None && text is None && other is None;
+        assert(exact); // checks signed_column_rule with agent_records_client::only_a_signed_column_names_a_fence in agent_records::only_a_signed_column_is_a_fence
+    }
 }

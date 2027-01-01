@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_writes/rules.rs
++++ b/src/sandbox_transactions/retirement_writes/rules.rs
+@@ -125,3 +125,3 @@
+     };
+-    if unknown_commit || !duplicate {
++    if !duplicate {
+         return WriteFailureStep::Driver;

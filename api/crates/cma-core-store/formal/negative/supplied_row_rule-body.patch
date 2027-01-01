@@ -1,0 +1,6 @@
+--- a/src/retired_credentials/settlement_rules.rs
++++ b/src/retired_credentials/settlement_rules.rs
+@@ -239,3 +239,2 @@
+         && row.sandboxes.0 == row.sandboxes.1
+-        && row.owners.0 == row.owners.1
+         && row.same_source

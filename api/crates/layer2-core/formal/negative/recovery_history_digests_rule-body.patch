@@ -1,0 +1,7 @@
+--- a/src/sandbox/unpublished_recovery_rules.rs
++++ b/src/sandbox/unpublished_recovery_rules.rs
+@@ -150,3 +150,3 @@
+     }
+-    true
++    histories.len() < 2
+ }

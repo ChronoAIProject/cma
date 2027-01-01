@@ -22,7 +22,7 @@ async fn retirement_finishes_dispatched_restart_teardown_after_runtime_disappear
 async fn native_retirement_finality_preserves_accepted_delete_in_both_log_formats() {
     for segmented in [false, true] {
         let (client, name) = database("retire_native_restart_delete").await;
-        crate::store::MongoOperationStore::open_for_test(&client, &name)
+        crate::store::open_operation_ledger(&client, &name)
             .await
             .unwrap();
         let store = MongoSandboxStore::open(&client, &name).await.unwrap();

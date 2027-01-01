@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/launch_repair_readback/rules_spec.rs
++++ b/src/sandbox_transactions/launch_repair_readback/rules_spec.rs
+@@ -116,3 +116,3 @@
+         &&& (forall |i: int| 0 <= i < items.len() ==> #[trigger] indices[i] == items[i].index as i32)
+-        &&& indices[items.len() as int] == 0
++        &&& indices[items.len() as int] == 1
+     }

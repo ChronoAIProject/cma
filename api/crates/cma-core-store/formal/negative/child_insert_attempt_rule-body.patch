@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_child_writes/rules.rs
++++ b/src/sandbox_storage/retirement_child_writes/rules.rs
+@@ -22,3 +22,3 @@
+ pub fn child_insert_attempt(attempt: usize) -> bool {
+-    attempt < 5
++    attempt <= 5
+ }

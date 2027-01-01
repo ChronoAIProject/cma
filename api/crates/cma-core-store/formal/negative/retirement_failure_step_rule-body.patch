@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_attempts/rules.rs
++++ b/src/sandbox_transactions/retirement_attempts/rules.rs
+@@ -100,3 +100,3 @@
+         } => {
+-            if !retryable || attempt >= 15 {
++            if !retryable || attempt >= 16 {
+                 return RetirementFailureStep::Refused(error);

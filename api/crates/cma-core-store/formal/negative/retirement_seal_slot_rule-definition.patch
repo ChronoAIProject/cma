@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_seal/rules_spec.rs
+@@ -36,3 +36,3 @@
+     ) -> bool {
+-        matches == ((released, origin_fence) == (Some(true), sealed_fence))
++        matches ==> ((released, origin_fence) == (Some(true), sealed_fence))
+     }

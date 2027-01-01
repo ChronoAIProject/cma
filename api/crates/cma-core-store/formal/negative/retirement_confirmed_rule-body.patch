@@ -1,0 +1,8 @@
+--- a/src/retirement_archive/removal_rules.rs
++++ b/src/retirement_archive/removal_rules.rs
+@@ -53,4 +53,3 @@
+         && stored.owner == sent.owner
+-        && stored.operation == sent.operation
+-        && stored.fence == sent.fence;
++        && stored.operation == sent.operation;
+     match deadlines.0 {

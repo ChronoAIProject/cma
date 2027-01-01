@@ -1,0 +1,8 @@
+--- a/src/retained_provider_readback/revive_dispatch_rules.rs
++++ b/src/retained_provider_readback/revive_dispatch_rules.rs
+@@ -100,5 +100,4 @@
+ ) -> bool {
+     matches!(resource, OperationResource::Sandbox)
+-        && operation_sandbox == sandbox
+         && runtime_sandbox == sandbox
+         && generation == observed_generation

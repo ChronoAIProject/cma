@@ -1,0 +1,11 @@
+--- a/src/retired_credentials/settlement_rules.rs
++++ b/src/retired_credentials/settlement_rules.rs
+@@ -213,5 +213,5 @@
+     match (managed, revocation) {
+-        (true, _) | (_, Some(true)) => SuppliedRemoval::Refuse,
+-        (false, None) => SuppliedRemoval::ReadRevocations,
+-        (false, Some(false)) => SuppliedRemoval::Remove,
++        (true, _) => SuppliedRemoval::Refuse,
++        (false, None) => SuppliedRemoval::ReadRevocations,
++        (false, Some(_)) => SuppliedRemoval::Remove,
+     }

@@ -2,8 +2,11 @@
 
 use super::{
     legacy_source_rows,
+    metadata::hash_raw,
     scan_options::{cursor_mode, CursorMode, ScanOptions, COMPLETE_SCAN_BATCH},
-    scan_telemetry::{execution_sections::MonotonicClock, rules::scan_batch, Scan, ScanCaller},
+    scan_telemetry::{
+        execution_sections::MonotonicClock, rules::scan_batch, Counters, Scan, ScanCaller,
+    },
     summary::LogSummary,
     INTEGRITY_HASH_BYTES,
 };
@@ -28,7 +31,10 @@ use mongodb::{
     bson::{Document, RawDocumentBuf},
     ClientSession, Collection,
 };
-use std::future::{Future, IntoFuture};
+use std::{
+    future::{Future, IntoFuture},
+    sync::Arc,
+};
 
 #[doc(hidden)]
 #[path = "scan_rules.rs"]
@@ -187,6 +193,35 @@ fn batch_document(
             }
         })
     })
+}
+
+/// Scan every row up to the head in the snapshot of the caller, without pauses.
+// formal: core — Scan one log under the physical bounds of a complete scan. | MongoDB driver | Count the whole scan as one evidence read. | agent_log_storage::scan_telemetry::rules::scan_batch
+pub async fn scan_collection<P: ReadPort, F>(
+    agent_log: &Collection<Document>,
+    counters: Arc<Counters>,
+    caller: ScanCaller,
+    head: (&AgentId, u64),
+    session: &mut ClientSession,
+    visit: F,
+) -> Result<LogSummary, TransactionLogError>
+where
+    F: FnMut(AgentLogEntry) -> Result<(), SandboxStoreError>,
+{
+    let (agent_id, last_seq) = head;
+    let rows = scan_rows::<_, _, P>(
+        agent_log,
+        agent_id,
+        last_seq,
+        session,
+        ScanOptions::new(true, false),
+        scan_batch(caller, COMPLETE_SCAN_BATCH),
+        false,
+        Scan::new(counters, caller),
+        hash_raw,
+        visit,
+    );
+    measure_evidence_read(EvidenceRead::LegacyScan, rows).await
 }
 
 impl<A: Sync, P: ReadPort> AgentLogs<'_, A, P> {

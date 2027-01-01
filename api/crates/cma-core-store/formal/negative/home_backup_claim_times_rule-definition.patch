@@ -1,0 +1,7 @@
+--- a/src/home_backups/expiry_rules_spec.rs
++++ b/src/home_backups/expiry_rules_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    allowed == (now is Some && until is Some)
++    allowed ==> (now is Some && until is Some)
+ }

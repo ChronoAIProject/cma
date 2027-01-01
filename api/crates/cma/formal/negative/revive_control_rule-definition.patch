@@ -1,0 +1,7 @@
+--- a/src/store/sandbox_credit_admission_rules_spec.rs
++++ b/src/store/sandbox_credit_admission_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn revive_control_rule(command: SandboxControl, result: bool) -> bool {
+-    result <==> command is Revive
++    result <==> (command is Revive || command is Pause)
+ }

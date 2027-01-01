@@ -1,0 +1,7 @@
+--- a/src/agent_titles/completion/rules.rs
++++ b/src/agent_titles/completion/rules.rs
+@@ -37,3 +37,3 @@
+     match mutation {
+-        TitleMutationData::Automatic { claim, .. } => Some(claim),
++        TitleMutationData::Automatic { .. } => None,
+         TitleMutationData::User { .. } => None,

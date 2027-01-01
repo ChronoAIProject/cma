@@ -1,0 +1,7 @@
+--- a/src/checkpoint_publication/rules.rs
++++ b/src/checkpoint_publication/rules.rs
+@@ -121,3 +121,3 @@
+         Ok(false) => Err(refusal),
+-        Err(error) => Err(error),
++        Err(_) => Err(refusal),
+     }

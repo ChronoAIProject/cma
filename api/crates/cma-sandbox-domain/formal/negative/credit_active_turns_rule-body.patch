@@ -1,0 +1,6 @@
+--- a/src/owner_pause.rs
++++ b/src/owner_pause.rs
+@@ -134,2 +134,3 @@
+     }
++    selected.pop();
+     selected

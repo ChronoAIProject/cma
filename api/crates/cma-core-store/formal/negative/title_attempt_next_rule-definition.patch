@@ -1,0 +1,7 @@
+--- a/src/agent_titles/attempts/rules_spec.rs
++++ b/src/agent_titles/attempts/rules_spec.rs
+@@ -13,3 +13,3 @@
+             CommitResolution::Unknown(_) => match at {
+-                Some(at) => next == TitleAttemptNext::<S, W, E, T>::Prove { written, at },
++                Some(_) => !(next is Again),
+                 None => next is Unavailable,

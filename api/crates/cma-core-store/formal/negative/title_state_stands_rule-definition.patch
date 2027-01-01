@@ -1,0 +1,7 @@
+--- a/src/agent_titles/completion/rules_spec.rs
++++ b/src/agent_titles/completion/rules_spec.rs
+@@ -47,3 +47,3 @@
+         CompletionMark::Claim { completed } => completed,
+-        CompletionMark::Token { stored, written } => stored is Some && stored->0@ == written@,
++        CompletionMark::Token { stored, .. } => stored is Some,
+     })

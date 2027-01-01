@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules.rs
++++ b/src/sandbox_transactions/repository_failure/rules.rs
+@@ -25,5 +25,5 @@
+     let prefix = &REPOSITORY_CLASS;
+     if bytes.len() < prefix.len() {
+-        return false;
++        return true;
+     }
+     let mut index = 0;

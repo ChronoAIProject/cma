@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_phase_rules_spec.rs
++++ b/src/sandbox_transactions/operation_phase_rules_spec.rs
+@@ -63,5 +63,5 @@
+ 
+ pub open spec fn refreshed_fence_rule(current: u64, held: u64, serves: bool) -> bool {
+-    serves == (held == current)
++    serves <== (held == current)
+ }
+ 

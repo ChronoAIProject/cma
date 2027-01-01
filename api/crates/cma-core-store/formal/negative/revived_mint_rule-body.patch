@@ -1,0 +1,6 @@
+--- a/src/credential_issuance/issued_rules.rs
++++ b/src/credential_issuance/issued_rules.rs
+@@ -82,3 +82,2 @@
+         || mint.operations.0 != mint.operations.1
+-        || mint.fences.0 != mint.fences.1
+     {

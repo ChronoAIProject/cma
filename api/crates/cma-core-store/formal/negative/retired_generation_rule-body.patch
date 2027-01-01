@@ -1,0 +1,7 @@
+--- a/src/retired_credentials/settlement_rules.rs
++++ b/src/retired_credentials/settlement_rules.rs
+@@ -103,3 +103,3 @@
+     let (issuer, mint) = match target {
+-        RetiredTarget::Key { valid: false, .. } => return RetiredGeneration::Refused,
++        RetiredTarget::Key { valid: false, .. } => return RetiredGeneration::Known(None),
+         RetiredTarget::Key { issuer, .. } => (issuer, None),

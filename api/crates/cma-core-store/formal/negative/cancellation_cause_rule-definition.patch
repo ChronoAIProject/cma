@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lifecycle_command_rules_spec.rs
++++ b/src/sandbox_transactions/lifecycle_command_rules_spec.rs
+@@ -65,5 +65,5 @@
+ pub open spec fn cancellation_cause_rule(cancels_pause: bool, cause: Option<RollbackCause>) -> bool {
+     match cause {
+-        Some(cause) => cancels_pause && cause is EffectRefused,
++        Some(cause) => cancels_pause && cause is Deadline,
+         None => !cancels_pause,
+     }

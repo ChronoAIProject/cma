@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_finish/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_finish/rules_spec.rs
+@@ -8,3 +8,3 @@
+             &&& events.children == agents.len() + workspaces.len()
+-            &&& events.kinds@ =~= agents + workspaces + status_events(status)
++            &&& events.kinds@ =~= agents + status_events(status) + workspaces
+         },

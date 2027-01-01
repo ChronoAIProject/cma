@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/sandbox_save_rules.rs
++++ b/src/sandbox_transactions/sandbox_save_rules.rs
+@@ -60,5 +60,4 @@
+     current.revision == expected_revision
+         && same_origin(current.image_origin, next.image_origin)
+-        && same_machine(current.machine_image, next.machine_image)
+ }
+ 

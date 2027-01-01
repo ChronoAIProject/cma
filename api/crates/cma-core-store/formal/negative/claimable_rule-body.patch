@@ -1,0 +1,7 @@
+--- a/src/suggestions/rules.rs
++++ b/src/suggestions/rules.rs
+@@ -168,3 +168,3 @@
+         waiting: "pending",
+-        held: "running",
++        held: "pending",
+         ended_by: suggestion_signed(now_ms),

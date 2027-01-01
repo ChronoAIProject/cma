@@ -1,6 +1,6 @@
 --- a/src/create_rollback/create_allocation_dispatch/rules.rs
 +++ b/src/create_rollback/create_allocation_dispatch/rules.rs
-@@ -662,5 +662,5 @@
+@@ -670,5 +670,5 @@
      };
      if !same_cleanup(found, prior) {
 -        return CheckpointWrite::Superseded;

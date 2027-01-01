@@ -1,0 +1,7 @@
+--- a/src/agent_titles/claims/rules.rs
++++ b/src/agent_titles/claims/rules.rs
+@@ -232,3 +232,3 @@
+ pub fn title_claim_confirmed(held: bool, transcript: Option<bool>) -> bool {
+-    held && matches!(transcript, Some(true))
++    held && transcript.is_some()
+ }

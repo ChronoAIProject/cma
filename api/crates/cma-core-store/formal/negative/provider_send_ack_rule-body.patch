@@ -1,6 +1,6 @@
 --- a/src/create_rollback/create_allocation_dispatch/rules.rs
 +++ b/src/create_rollback/create_allocation_dispatch/rules.rs
-@@ -495,3 +495,3 @@
+@@ -503,3 +503,3 @@
  pub fn send_acknowledgement(modified: u64, matched: u64) -> SendAcknowledgement {
 -    if modified == 1 {
 +    if modified > 0 {

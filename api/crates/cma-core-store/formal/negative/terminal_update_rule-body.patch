@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_completion_rules.rs
++++ b/src/sandbox_transactions/operation_completion_rules.rs
+@@ -175,5 +175,5 @@
+     while at < operators.len() {
+         if let Some(refusal) = terminal_operator(&operators[at]) {
+-            return Some(refusal);
++            return Some(TerminalUpdateRefusal::Shape);
+         }
+         at += 1;

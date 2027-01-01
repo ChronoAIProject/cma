@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_attempts/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_attempts/rules_spec.rs
+@@ -71,3 +71,3 @@
+             Err(error) => observed == Err::<Option<T>, R>(error)
+-                || (observed == Ok::<Option<T>, R>(None) && error == unconfirmed),
++                || observed == Ok::<Option<T>, R>(None),
+         }

@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/purge_rules_spec.rs
++++ b/src/checkpoint_objects/purge_rules_spec.rs
+@@ -35,3 +35,3 @@
+         CheckpointCleanupEnd::Fence => snapshot || (!confirmed && !permanent),
+-        CheckpointCleanupEnd::Remove => !snapshot && (confirmed || permanent),
++        CheckpointCleanupEnd::Remove => !snapshot,
+     }

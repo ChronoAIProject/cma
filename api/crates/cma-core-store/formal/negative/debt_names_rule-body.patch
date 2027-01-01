@@ -1,0 +1,7 @@
+--- a/src/retired_credentials/settlement_rules.rs
++++ b/src/retired_credentials/settlement_rules.rs
+@@ -285,3 +285,3 @@
+     };
+-    if !matches!(kind, CompensationDebtKind::CredentialRevoke) {
++    if !matches!(kind, CompensationDebtKind::CredentialRevoke | CompensationDebtKind::ChannelUnbind) {
+         DebtNames::Refused

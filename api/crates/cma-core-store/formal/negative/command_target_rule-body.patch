@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lifecycle_command_rules.rs
++++ b/src/sandbox_transactions/lifecycle_command_rules.rs
+@@ -87,5 +87,5 @@
+     expected: Option<u64>,
+ ) -> CommandTarget {
+-    if held.0 != named.0 || held.1 != named.1 {
++    if held.0 != named.0 && held.1 != named.1 {
+         return CommandTarget::Missing;
+     }

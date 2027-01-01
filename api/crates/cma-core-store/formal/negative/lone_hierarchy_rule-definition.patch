@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/repository_failure/rules_spec.rs
++++ b/src/sandbox_transactions/repository_failure/rules_spec.rs
+@@ -297,3 +297,3 @@
+ pub open spec fn lone_hierarchy_rule(agent: bool, worktree: Option<bool>, alone: bool) -> bool {
+-    alone == (!agent && worktree == Some(false))
++    alone == (!agent || worktree == Some(false))
+ }

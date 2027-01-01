@@ -11,10 +11,7 @@ use layer2_core::{
 };
 use mongodb::{bson::Document, ClientSession};
 
-use super::{
-    identity, prepare_mutation, read_agent_row, Applied, BindDomain, SequenceInterrupt,
-    ValidateMutation, ValidatePreconditions,
-};
+use super::{identity, prepare_mutation, read_agent_row, Applied, SequenceInterrupt};
 use crate::{
     agent_log_codec::turn_log_document,
     agent_log_segments::{
@@ -34,6 +31,8 @@ use crate::{
     agent_log_storage::{legacy_append, summary::LogSummary},
     cleanup_admission,
     compared::rules::Compared,
+    conversation_mutation_validation::validate_mutation,
+    conversation_publication::{bind_domain, validate_preconditions, TurnPublicationPort},
     transaction_terminal::guarded::GuardedTerminal as _,
 };
 
@@ -57,10 +56,7 @@ pub type RequireOwner<S> =
 /// What the preflight of an adoption borrows from the application.
 pub struct PreflightWork<S> {
     pub sequence_interrupt: SequenceInterrupt,
-    pub validate_mutation: ValidateMutation,
     pub require_owner: RequireOwner<S>,
-    pub validate_preconditions: ValidatePreconditions<S>,
-    pub bind_domain: BindDomain<S>,
 }
 
 // formal: blocked — Name the operation whose delivery an entry reports. | layer2_core AgentLogKind | The event type has no specification here. | agent_log_adoption::only_a_delivery_names_its_operation
@@ -72,7 +68,7 @@ pub fn delivered_operation(kind: &AgentLogKind) -> Option<AgentOperationKind> {
 }
 
 // formal: core — Ask nothing of the database without a request, and always abort the preflight. | MongoDB driver | The original root repeats the validation with the actual publication. | agent_log_segments::conversation::adoption::rules::adoption_asked
-pub async fn prepare<A: Sync, P: ReadPort>(
+pub async fn prepare<A: TurnPublicationPort, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     mutation: &AgentConversationMutation,
     checkpoint: Option<&AgentMessageCheckpoint>,
@@ -106,7 +102,7 @@ pub async fn prepare<A: Sync, P: ReadPort>(
 }
 
 // formal: core — Read the gate, the Agent, its pressure and the admission only as far as the decision needs them. | MongoDB transaction and domain validation | The domain functions validate the same publication that follows. Also decided by agent_log_segments::conversation::adoption::rules::names_agent, agent_log_segments::conversation::adoption::rules::checkpoint_fits. | agent_log_segments::conversation::adoption::rules::adoption_step
-pub async fn selected<A: Sync, P: ReadPort>(
+pub async fn selected<A: TurnPublicationPort, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     mutation: &AgentConversationMutation,
     checkpoint: Option<&AgentMessageCheckpoint>,
@@ -145,7 +141,7 @@ pub async fn selected<A: Sync, P: ReadPort>(
     // Percentage rollout must leave the two shared bootstrap slots available
     // for histories that are actually approaching a segment boundary.
     facts.named = names_agent(&gate.policy.agents, &gate.policy.owners, id, owner);
-    let valid = (work.validate_mutation)(&current, current.conversation.last_seq, mutation);
+    let valid = validate_mutation(&current, current.conversation.last_seq, mutation);
     facts.valid = Some(valid.is_ok());
     match (adoption_step(facts), valid) {
         (AdoptionStep::Refuse, Err(error)) => return Err(error.into()),
@@ -186,17 +182,17 @@ pub async fn selected<A: Sync, P: ReadPort>(
     // Preflight always aborts. Writing the owner here would block renewal
     // without fencing the later publication, which takes its own write fence.
     (work.require_owner)(store.application, &effective.agent.id, scope.session()).await?;
-    (work.validate_preconditions)(store.application, &current, effective, scope.session()).await?;
+    validate_preconditions(store, &current, effective, scope.session()).await?;
     cleanup_admission::require(&row, &current, effective)?;
     let captured = capture::capture_transaction(store, &current, scope).await?;
-    (work.bind_domain)(
-        store.application,
+    Box::pin(bind_domain(
+        store,
         &current,
         captured.projection().latest_turn,
         effective,
         false,
         scope.session(),
-    )
+    ))
     .await?;
     Ok(Some((current, operation)))
 }

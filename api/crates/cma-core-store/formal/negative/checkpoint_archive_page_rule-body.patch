@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/purge_rules.rs
++++ b/src/checkpoint_objects/purge_rules.rs
+@@ -125,3 +125,3 @@
+         order: [("cleanup_after", 1), ("_id", 1)],
+-        limit: 64,
++        limit: 65,
+     }

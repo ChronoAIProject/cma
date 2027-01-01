@@ -206,3 +206,12 @@ pub fn replacement_row_allowed<E>(archive: Option<Option<&E>>) -> bool {
         Some(verified) => verified.is_some(),
     }
 }
+
+/// Rule — Each refusal of a new row keeps its own public text.
+#[cfg_attr(verus_keep_ghost, verus_spec(text => ensures new_row_refusal_rule(refusal, text)))]
+pub fn new_row_refusal_text(refusal: NewRowRefusal) -> &'static str {
+    match refusal {
+        NewRowRefusal::NeedsAdmission => "origin-bound sandboxes require atomic admission",
+        NewRowRefusal::Fingerprint => "sandbox admission fingerprint is invalid",
+    }
+}

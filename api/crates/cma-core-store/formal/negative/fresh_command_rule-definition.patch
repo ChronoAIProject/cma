@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lifecycle_command_rules_spec.rs
++++ b/src/sandbox_transactions/lifecycle_command_rules_spec.rs
+@@ -29,5 +29,5 @@
+             &&& command_is_fresh(action, status) && eligible.ensures((action,), true)
+             &&& match action {
+-                CommandAction::Pause => request is Pause && kind is PauseSandbox,
++                CommandAction::Pause => request is Pause,
+                 CommandAction::Revive => request is Revive && kind is ReviveSandbox,
+             }

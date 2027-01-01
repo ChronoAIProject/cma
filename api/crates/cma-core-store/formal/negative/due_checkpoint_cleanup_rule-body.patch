@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/purge_rules.rs
++++ b/src/checkpoint_objects/purge_rules.rs
+@@ -141,3 +141,3 @@
+     DueCheckpointCleanup {
+-        states: ["uploading", "deleting"],
++        states: ["uploading", "published"],
+         comparison: "$lte",

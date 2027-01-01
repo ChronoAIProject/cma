@@ -1,0 +1,6 @@
+--- a/src/credential_issuance/admission_rules.rs
++++ b/src/credential_issuance/admission_rules.rs
+@@ -94,3 +94,2 @@
+         && request.holders.0 == request.holders.1
+-        && request.fences.0 == request.fences.1
+         && request.managed

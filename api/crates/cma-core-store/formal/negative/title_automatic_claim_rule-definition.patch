@@ -1,0 +1,7 @@
+--- a/src/agent_titles/completion/rules_spec.rs
++++ b/src/agent_titles/completion/rules_spec.rs
+@@ -13,3 +13,3 @@
+     match mutation {
+-        TitleMutationData::Automatic { claim: bound, .. } => claim == Some(bound),
++        TitleMutationData::Automatic { .. } => claim is Some,
+         TitleMutationData::User { .. } => claim is None,

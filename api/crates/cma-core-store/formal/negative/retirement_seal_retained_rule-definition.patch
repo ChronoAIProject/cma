@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_seal/rules_spec.rs
+@@ -209,3 +209,3 @@
+         } else {
+-            retained == Ok::<bool, E>(false)
++            retained == Ok::<bool, E>(true)
+         }

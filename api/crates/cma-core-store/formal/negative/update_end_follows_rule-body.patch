@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_terminal_rules.rs
++++ b/src/sandbox_transactions/image_update_terminal_rules.rs
+@@ -44,5 +44,5 @@
+     }
+     match current.revision.checked_add(1) {
+-        Some(revision) => next.revision == revision,
++        Some(revision) => next.revision >= revision,
+         None => false,
+     }

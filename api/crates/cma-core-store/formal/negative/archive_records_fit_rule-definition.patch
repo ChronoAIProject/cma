@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/catalog_rules_spec.rs
++++ b/src/retirement_archive/catalog_rules_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn archive_records_fit_rule(compatible: Seq<bool>, fit: bool) -> bool {
+-    fit == forall |i: int| 0 <= i < compatible.len() ==> #[trigger] compatible[i]
++    fit ==> forall |i: int| 0 <= i < compatible.len() ==> #[trigger] compatible[i]
+ }

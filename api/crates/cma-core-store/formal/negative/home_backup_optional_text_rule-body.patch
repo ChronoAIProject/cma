@@ -1,0 +1,7 @@
+--- a/src/home_backups/capture_rules.rs
++++ b/src/home_backups/capture_rules.rs
+@@ -138,3 +138,3 @@
+         (None, None) => true,
+-        (Some(left), Some(right)) => left.as_str() == right.as_str(),
++        (Some(left), Some(right)) => left.as_str() != right.as_str(),
+         _ => false,

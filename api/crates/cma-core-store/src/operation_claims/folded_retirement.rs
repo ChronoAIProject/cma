@@ -24,22 +24,11 @@ use crate::sandbox_storage::retirement_receipt::rules::{
 use crate::sandbox_transactions::ApplyError;
 use crate::CoreStore;
 
-pub use super::rules::FoldedClaimDecision;
+pub use super::rules::{FoldedClaimDecision, FoldedClaimOutcome};
 
 pub struct FoldedClaim<'a> {
     pub claim: &'a OperationClaim,
     pub encode_outcome: &'a RetireOutcomeEncoder,
-}
-
-pub enum FoldedClaimOutcome<O> {
-    /// Retirement sealed or replayed and persisted the completed operation claim.
-    Committed { outcome: O, encoded: Vec<u8> },
-    /// Replayed an already-completed claim from `operation_claims` (read-only).
-    Replayed(Vec<u8>),
-    /// Active claim exists with a different request fingerprint (read-only).
-    FingerprintMismatch,
-    /// Claim or sandbox state requires standard outer reservation fallback.
-    Fallback,
 }
 
 /// Another writer already owns this operation claim.

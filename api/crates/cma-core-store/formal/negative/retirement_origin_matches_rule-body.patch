@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules.rs
++++ b/src/sandbox_transactions/retirement_seal/rules.rs
+@@ -165,3 +165,3 @@
+         && sealed.operation == recorded.operation
+-        && sealed.fence == recorded.fence
++        && sealed.fence <= recorded.fence
+ }

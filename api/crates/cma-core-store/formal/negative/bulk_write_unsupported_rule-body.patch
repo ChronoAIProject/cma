@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_writes/rules.rs
++++ b/src/sandbox_transactions/retirement_writes/rules.rs
+@@ -83,3 +83,3 @@
+         BulkFailure::IncompatibleServer => true,
+-        BulkFailure::Command(code) => code == 59,
++        BulkFailure::Command(code) => code >= 59,
+         BulkFailure::Other => false,

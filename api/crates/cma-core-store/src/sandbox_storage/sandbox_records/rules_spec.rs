@@ -94,6 +94,11 @@ pub open spec fn replacement_row_rule<E>(archive: Option<Option<&E>>, allowed: b
     !allowed <==> archive == Some(None::<&E>)
 }
 
+pub open spec fn new_row_refusal_rule(refusal: NewRowRefusal, text: &str) -> bool {
+    &&& refusal is NeedsAdmission ==> text@ == "origin-bound sandboxes require atomic admission"@
+    &&& refusal is Fingerprint ==> text@ == "sandbox admission fingerprint is invalid"@
+}
+
 /// The generation is read only from a row with the right identity. It then has one answer.
 #[verifier::prophetic]
 pub open spec fn sandbox_generation_answers<E, F: FnOnce() -> Result<bool, E>>(identity: bool, generation: F) -> bool {

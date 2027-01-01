@@ -3,9 +3,7 @@ use super::*;
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::workspace_removal::{apply_removal, IncarnationPath, TombstoneParent};
 use crate::store::workspaces::workspace_replacement_fields;
-use cma_am_mongo_primitives::guarded::{
-    transition_with_fence, GuardedWriteError, TransitionOutcome,
-};
+use cma_core_store::guarded::{transition_with_fence, GuardedWriteError, TransitionOutcome};
 use cma_core_store::workspace_operation_custody::SettlementPort;
 pub(in crate::store) use cma_core_store::workspace_operation_custody::{
     initial_workspace_lease, lease_bson, settle_paused_workspace_removal, settle_workspace_removal,
@@ -94,6 +92,11 @@ impl MongoSandboxStore {
         lifecycle: Option<(&str, &str)>,
     ) -> Result<WorkspaceAdmissionResult, SandboxStoreError> {
         validate_fresh(&admission.workspace, admission.kind)?;
+        let credit = self
+            .credit_preflight_for_sandbox(&admission.workspace.sandbox_id)
+            .await
+            .ok()
+            .flatten();
         let mut last_transient = None;
         for attempt in 0..TRANSACTION_ATTEMPTS {
             retry_delay(attempt).await;
@@ -115,6 +118,7 @@ impl MongoSandboxStore {
                 &admission,
                 catalogue,
                 lifecycle,
+                credit.as_ref(),
                 &mut session,
             )
             .await

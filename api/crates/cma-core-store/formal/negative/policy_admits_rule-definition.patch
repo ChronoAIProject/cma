@@ -1,0 +1,7 @@
+--- a/src/conversation_admission/rules_spec.rs
++++ b/src/conversation_admission/rules_spec.rs
+@@ -29,3 +29,3 @@
+     pub open spec fn policy_admits_rule(personal: Option<bool>, admits: bool) -> bool {
+-        admits == (personal != Some(false))
++        personal == Some(true) ==> admits
+     }

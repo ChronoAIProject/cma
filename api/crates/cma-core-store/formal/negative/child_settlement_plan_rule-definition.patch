@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_child_writes/rules_spec.rs
++++ b/src/sandbox_storage/retirement_child_writes/rules_spec.rs
+@@ -33,3 +33,3 @@
+         &&& plan.fence.0@ == "op_fence"@ && plan.fence.1 == fence
+-        &&& plan.generation.0@ == "observation_generation"@ && plan.generation.1 == revision
++        &&& plan.generation.0@ == "observation_generation"@
+     }

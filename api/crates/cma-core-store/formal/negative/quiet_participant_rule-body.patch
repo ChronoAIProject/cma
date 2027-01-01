@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules.rs
++++ b/src/sandbox_transactions/retained_admission_rules.rs
+@@ -111,5 +111,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures quiet_participant_rule(status, activity, accepted)))]
+ pub fn pause_accepts_agent<T, R>(status: AgentStatus, activity: &AgentActivity<T, R>) -> bool {
+-    matches!(status, AgentStatus::Ready | AgentStatus::Paused) && agent_is_quiet(activity)
++    matches!(status, AgentStatus::Ready | AgentStatus::Starting) && agent_is_quiet(activity)
+ }
+ 

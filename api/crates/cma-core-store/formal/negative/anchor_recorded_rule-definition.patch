@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_publication_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_publication_rules_spec.rs
+@@ -48,5 +48,5 @@
+ 
+ pub open spec fn anchor_recorded_rule(matched: u64, recorded: bool) -> bool {
+-    recorded <==> matched == 1
++    recorded <==> matched != 0
+ }
+ 

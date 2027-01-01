@@ -20,7 +20,7 @@ async fn control_claim_reuses_the_agent_read_with_the_server_clock() {
     use std::sync::{Arc, Mutex};
 
     let (client, name) = database("control_claim_reads").await;
-    crate::store::MongoOperationStore::open_for_test(&client, &name)
+    crate::store::open_operation_ledger(&client, &name)
         .await
         .unwrap();
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
@@ -111,7 +111,7 @@ async fn owner_restart_cancellation_preserves_the_closed_process_in_both_log_for
 
 async fn exercise_cancellation(segmented: bool, delete: bool) {
     let (client, name) = database("owner_restart_cancel").await;
-    crate::store::MongoOperationStore::open_for_test(&client, &name)
+    crate::store::open_operation_ledger(&client, &name)
         .await
         .unwrap();
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();

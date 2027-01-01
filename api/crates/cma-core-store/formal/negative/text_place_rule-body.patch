@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_writes/rules.rs
++++ b/src/sandbox_transactions/retirement_writes/rules.rs
+@@ -220,3 +220,3 @@
+         }
+-        if same == text.len() {
++        if same + 1 >= text.len() {
+             return Some(at);

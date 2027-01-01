@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/rules.rs
++++ b/src/credential_issuance/rules.rs
+@@ -141,3 +141,3 @@
+ pub fn legacy_issuance_promoted(work: LegacyIssuancePromotion) -> bool {
+-    !work.had_protocol && work.has_protocol && (work.leased || work.attempts != 0) && work.managed
++    !work.had_protocol && work.has_protocol && work.leased && work.managed
+ }

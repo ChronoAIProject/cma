@@ -1,0 +1,6 @@
+--- a/src/credential_custody/rules.rs
++++ b/src/credential_custody/rules.rs
+@@ -53,3 +53,2 @@
+         || !has_non_whitespace(row.sandbox)
+-        || !has_non_whitespace(row.owner)
+         || !row.key_valid

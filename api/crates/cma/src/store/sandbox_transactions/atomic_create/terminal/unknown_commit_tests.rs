@@ -1,7 +1,14 @@
-use super::*;
-use layer2_core::sandbox::{lifecycle::OpExecPhase, SandboxStatus};
+use super::super::rollback_records;
+use crate::store::sandbox_mongo::MongoSandboxStore;
+use cma_core_store::create_rollback::rollback_home::confirm_unknown_rollback;
+use cma_core_store::create_rollback::terminal_receipt::predicate;
+use cma_operation_runner::fenced_timeout::Confirmed;
+use layer2_core::sandbox::{
+    lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
+    SandboxStatus, SandboxStoreError,
+};
 use mongodb::{
-    bson::doc,
+    bson::{self, doc, Document},
     event::{command::CommandEvent, EventHandler},
     options::{ClientOptions, ReadConcern, WriteConcern},
     Client,
@@ -100,13 +107,14 @@ async fn uncertain_create_rollback_readback_requires_typed_owner_custody() {
             .expect("the exact terminal predicate must still match");
         assert!(session.operation_time().is_some());
         commands.lock().unwrap().clear();
-        let result = confirm_unknown(
+        let result = confirm_unknown_rollback(
             &store,
             &session,
             &lease,
             &replay,
             None,
             mongodb::error::Error::custom("fixture uncertain commit acknowledgement"),
+            rollback_records(),
         )
         .await;
         if corrupt.is_some() {

@@ -1,0 +1,7 @@
+--- a/src/agent_titles/completion/rules_spec.rs
++++ b/src/agent_titles/completion/rules_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    &&& refusal == Some(TitleRequestRefusal::UserSource) <==> automatic == Some(Source::User)
++    &&& refusal == Some(TitleRequestRefusal::UserSource) ==> automatic == Some(Source::User)
+     &&& refusal == Some(TitleRequestRefusal::NoTime) <==> !timed && automatic != Some(Source::User)

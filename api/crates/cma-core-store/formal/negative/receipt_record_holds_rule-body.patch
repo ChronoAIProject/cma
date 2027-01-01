@@ -1,0 +1,7 @@
+--- a/src/conversation_receipt_replay/rules.rs
++++ b/src/conversation_receipt_replay/rules.rs
+@@ -84,3 +84,3 @@
+ pub fn receipt_record_holds(same_agent: bool, same_rows: bool) -> bool {
+-    same_agent && same_rows
++    same_agent || same_rows
+ }

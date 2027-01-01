@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/rules_spec.rs
++++ b/src/credential_issuance/rules_spec.rs
+@@ -52,3 +52,3 @@
+         && legacy_issuance_text(phase, "credential_delivery"@);
+-    possible == (minted || delivered)
++    possible ==> (minted || delivered)
+ }

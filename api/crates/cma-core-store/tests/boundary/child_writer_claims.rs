@@ -6,9 +6,9 @@ use cma_core_store::agent_log_storage::{
     legacy_append::integrity_document, parse_integrity, summary::LogSummary, INTEGRITY_FIELD,
 };
 use cma_core_store::child_writer_claims::{rules::*, *};
-use cma_core_store::transaction_terminal::guarded::GuardedSession;
 use cma_core_store::work_publication::FenceError;
 use cma_core_store::CoreStore;
+use cma_operation_runner::agent_ownership::member_admission::{admit_write, MemberAdmission};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentWorkClaimDetail as Detail, SandboxStoreError};
 use layer2_core::sandbox::{
@@ -18,6 +18,7 @@ use layer2_core::SubjectId;
 use mongodb::bson::{doc, serialize_to_bson, Document, Timestamp};
 use mongodb::error::Error;
 use mongodb::Client;
+use std::{sync::Arc, time::Duration};
 
 const PARKED: &str = "parked_inspection";
 const MARKER: &str = "pending_adoption";
@@ -68,8 +69,6 @@ fn record<T: serde::de::DeserializeOwned>(row: &Document) -> Result<T, SandboxSt
 /// The failure that one step of the application reports.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Fault {
-    OpenTimeout,
-    OpenDriver,
     EffectRead,
     EffectRefused,
     AdoptionRefused,
@@ -80,7 +79,7 @@ enum Fault {
 /// What the application answers beside the played server.
 #[derive(Clone, Default)]
 struct Application {
-    client: Option<Client>,
+    gate: Option<Arc<MemberAdmission>>,
     fault: Option<Fault>,
     adoption_waits: bool,
     retry_held: bool,
@@ -100,10 +99,7 @@ impl Fixture {
         let (client, server) = played_server::start().await;
         Self {
             store: CoreStore::new(client.database(played_server::DATABASE)),
-            application: Application {
-                client: Some(client.clone()),
-                ..Application::default()
-            },
+            application: Application::default(),
             client,
             server,
         }
@@ -172,22 +168,10 @@ impl Application {
         }
     }
 
-    fn owner(&self, agent: &Agent) -> ClaimOwner<Self> {
+    fn owner(&self, agent: &Agent) -> ClaimOwner<'_, Self> {
         ClaimOwner {
             member: Some(format!("member of {}", agent.id.as_str())),
-            open: |application, member| {
-                assert_eq!(member, Some("member of agt_fixture"));
-                Box::pin(async move {
-                    match application.fault {
-                        Some(Fault::OpenTimeout) => return Err(OpenFailure::Timeout),
-                        Some(Fault::OpenDriver) => return Err(OpenFailure::Driver(failure())),
-                        _ => {}
-                    }
-                    let session = application.client.as_ref().unwrap().start_session().await;
-                    let session = session.map_err(OpenFailure::Driver)?;
-                    Ok((GuardedSession::from(session), None))
-                })
-            },
+            admission: self.gate.as_deref(),
             fence: |application, agent, _| {
                 assert_eq!(agent.as_str(), "agt_fixture");
                 Box::pin(async move {
@@ -722,8 +706,6 @@ async fn each_failed_step_keeps_its_detail() {
 
     let conflict = SandboxStoreError::Conflict;
     for (fault, refused, detail) in [
-        (Fault::OpenTimeout, None, Some(Detail::Driver)),
-        (Fault::OpenDriver, None, Some(Detail::Driver)),
         (Fault::EffectRead, None, Some(Detail::Read)),
         (Fault::EffectRefused, Some(conflict.clone()), None),
         (Fault::AdoptionRefused, Some(conflict), custody),
@@ -756,4 +738,28 @@ async fn each_failed_step_keeps_its_detail() {
     fixture.attempt(sandbox_row(&sandbox()), agent_row(&observed()));
     fixture.server.lock().unwrap().commits.push_back(refused());
     unavailable(fixture.claim(claimed()).await, "refused", Detail::Driver);
+}
+
+/// The member writes elsewhere until the deadline of the claim. Nothing is read or written.
+#[tokio::test]
+async fn a_claim_waits_for_the_permit_of_its_member() {
+    let mut fixture = Fixture::new().await;
+    let gate = Arc::new(MemberAdmission::new("local".into()));
+    fixture.application.gate = Some(Arc::clone(&gate));
+    tokio::time::pause();
+    let later = tokio::time::Instant::now() + Duration::from_secs(60);
+    let held = admit_write(Some(&gate), "member of agt_fixture", later, "another write").await;
+    assert!(held.as_ref().unwrap().is_some());
+    unavailable(
+        fixture.claim(claimed()).await,
+        "member write admission deadline exceeded",
+        Detail::Driver,
+    );
+    assert!(sent(&fixture.server).is_empty());
+    tokio::time::resume();
+
+    // The permit is free again, and the claim is written under it.
+    drop(held);
+    fixture.attempt(sandbox_row(&sandbox()), agent_row(&observed()));
+    assert_eq!(fixture.claim(claimed()).await, Ok(true));
 }

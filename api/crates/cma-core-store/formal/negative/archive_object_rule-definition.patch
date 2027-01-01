@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/export_rules_spec.rs
++++ b/src/retirement_archive/export_rules_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn archive_object_rule(bytes: u64, length: u64, content: bool, same: bool) -> bool {
+-    same == (bytes == length && content)
++    same ==> bytes == length
+ }

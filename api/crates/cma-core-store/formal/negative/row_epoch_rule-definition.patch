@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_request_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_request_rules_spec.rs
+@@ -65,5 +65,5 @@
+ 
+ pub open spec fn row_epoch_rule(epoch: i64, expected: Option<i64>) -> bool {
+-    expected == if epoch == 0 { None::<i64> } else { Some(epoch) }
++    expected == if epoch != 0 { None::<i64> } else { Some(epoch) }
+ }
+ 

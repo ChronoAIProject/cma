@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_writes/rules.rs
++++ b/src/sandbox_transactions/retirement_writes/rules.rs
+@@ -196,3 +196,3 @@
+     }
+-    Some(first)
++    Some(writes[0])
+ }

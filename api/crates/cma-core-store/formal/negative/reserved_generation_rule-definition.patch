@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
+@@ -121,5 +121,5 @@
+     &&& phase is Executing ==> reserved == Some(generation)
+     &&& phase is FencingRollback ==> (reserved is Some <==> successor && generation < u64::MAX)
+-    &&& successor && reserved is Some ==> reserved->0 as int == generation as int + 1
++    &&& successor && reserved is Some ==> reserved->0 as int >= generation as int
+ }
+ 

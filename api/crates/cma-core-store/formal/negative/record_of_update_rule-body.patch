@@ -1,0 +1,7 @@
+--- a/src/checkpoint_replay_authority/rules.rs
++++ b/src/checkpoint_replay_authority/rules.rs
+@@ -10,3 +10,3 @@
+     match recorded {
+-        Some(recorded) => recorded == update,
++        Some(_) => true,
+         None => false,

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules_spec.rs
++++ b/src/sandbox_transactions/retained_admission_rules_spec.rs
+@@ -12,5 +12,5 @@
+ 
+ pub open spec fn quiet_pause_rule(reason: PauseReason, waits: bool) -> bool {
+-    waits <==> reason is Inactivity || reason is SpendStop
++    waits <==> reason is Inactivity || reason is Manual
+ }
+ 

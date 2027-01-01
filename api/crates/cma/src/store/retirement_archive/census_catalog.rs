@@ -1,60 +1,14 @@
 //! Audited namespace policies; see private maintainer guidance.
 //! Empty means unsupported closure: ANY row refuses the archive, never omission.
-#[derive(Clone, Copy, Debug)]
-pub(super) enum Policy {
-    Sandbox(&'static [&'static str]),
-    Agent(&'static [&'static str]),
-    Command,
-    Budget,
-    Activity,
-    Documents,
-    Independent,
-    Empty,
-}
 use crate::store::legacy_schema::NATIVE_COLD_POOL_RETIREMENTS as COLD_POOL_RETIREMENTS;
+pub(super) use cma_core_store::retirement_archive::catalog::Policy;
 use cma_service_migrations::{atomic_lifecycle as migration, warm_pool_v2};
-use mongodb::bson::{doc, Document};
 use std::sync::LazyLock;
 use Policy::*;
 
 // Operational recovery authority is checked in the census snapshot and has
 // no archive payload. Leaving it out of the descriptor preserves old receipts.
 pub(super) const OPERATIONAL_ONLY: &[&str] = &[migration::OUTBOX_DEBTS, migration::LEDGER];
-
-pub(super) async fn require_settled_debt(
-    db: &mongodb::Database,
-    sandbox: &str,
-    session: &mut mongodb::ClientSession,
-) -> super::Result<()> {
-    let unsettled = db
-        .collection::<Document>(migration::OUTBOX_DEBTS)
-        .find_one(blocking_debt(sandbox))
-        .projection(doc! {"_id": 1})
-        .max_time(std::time::Duration::from_secs(5))
-        .session(session)
-        .await
-        .map_err(|_| super::REFUSED)?;
-    if unsettled.is_some() {
-        return Err(super::REFUSED);
-    }
-    Ok(())
-}
-
-fn blocking_debt(sandbox: &str) -> Document {
-    // Aggregation expressions check the BSON value itself. Query equality
-    // and query type checks can accept one element of a malformed array.
-    doc! {"$expr": {"$or": [
-        {"$ne": [{"$type": "$sandbox_id"}, "string"]},
-        {"$eq": ["$sandbox_id", ""]},
-        {"$and": [
-            {"$eq": ["$sandbox_id", {"$literal": sandbox}]},
-            {"$or": [
-                {"$ne": [{"$type": "$status"}, "string"]},
-                {"$ne": ["$status", "settled"]},
-            ]},
-        ]},
-    ]}}
-}
 
 // Deployment release and pool retirement authority is independent of any Sandbox. Keep it out
 // of the persisted census so the preceding build can read these archives.
@@ -92,6 +46,13 @@ pub(super) static OUTSIDE_MANIFEST: LazyLock<Vec<&'static str>> = LazyLock::new(
         crate::store::guild_launch::ARCHIVE_TODOS,
         // A notice is about a person's account, not about a Sandbox.
         crate::store::account_notices::COLLECTION,
+        // Inbox items, command receipts, read state and presentation receipts
+        // stay with their account or broadcast when a linked Sandbox retires.
+        cma_notifications::rules::NOTIFICATION_ITEMS,
+        cma_notifications::rules::NOTIFICATION_COMMANDS,
+        cma_notifications::rules::NOTIFICATION_USER_STATE,
+        cma_notifications::rules::NOTIFICATION_RECEIPTS,
+        cma_usage::credit_standing::CREDIT_STANDING_COLLECTION,
         // What a Guild workspace reported is about its work, not a Sandbox.
         crate::store::guild_events::COLLECTION,
         // What a workspace was told of a share is about the share, not a

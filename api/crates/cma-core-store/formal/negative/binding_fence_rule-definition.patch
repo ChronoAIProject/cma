@@ -1,0 +1,11 @@
+--- a/src/binding_custody/rules_spec.rs
++++ b/src/binding_custody/rules_spec.rs
+@@ -4,7 +4,7 @@
+     match fence {
+         BindingFence::Changed => matched != 1,
+         BindingFence::Counted => matched == 1 && same is None,
+-        BindingFence::OtherIdentity => matched == 1 && same == Some(false),
++        BindingFence::OtherIdentity => matched == 1,
+         BindingFence::Held => matched == 1 && same == Some(true),
+     }
+ }

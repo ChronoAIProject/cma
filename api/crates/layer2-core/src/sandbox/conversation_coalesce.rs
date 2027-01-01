@@ -1,6 +1,7 @@
 //! Bounded, process-local receipt state; durable checkpoint version 1 stays unchanged.
 use std::time::Duration;
 
+use cma_conversation_domain::recorder_state;
 use layer3_adapter::{ConversationUpdate, RuntimeOutputSource, SessionUpdate, ToolCallId};
 use tokio::time::Instant;
 
@@ -31,20 +32,8 @@ impl AgentOutputCoalescePolicy {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct QuietOutputBuffer {
-    pub sources: Vec<RuntimeOutputSource>,
-    pub agent_id: AgentId,
-    pub generation: u64,
-    pub deadline: Instant,
-    max_frames: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct OutputState {
-    buffer: Option<QuietOutputBuffer>,
-    committed_at: Option<Instant>,
-}
+pub(crate) type QuietOutputBuffer = recorder_state::QuietOutputBuffer<RuntimeOutputSource, Instant>;
+pub(crate) type OutputState = recorder_state::OutputState<RuntimeOutputSource, Instant>;
 
 fn progress(update: &ConversationUpdate) -> Option<(&ToolCallId, &RuntimeOutputSource)> {
     let delivery = update.delivery();

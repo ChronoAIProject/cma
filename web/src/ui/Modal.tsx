@@ -14,6 +14,8 @@ interface ModalProps {
   readonly onClose: () => void;
   /** The heading, and the dialog's accessible name in every mode. */
   readonly title: string;
+  readonly closeLabel?: string;
+  readonly lang?: string;
   /** A supporting sentence under the title. */
   readonly description?: string;
   readonly children?: ReactNode;
@@ -49,6 +51,8 @@ export function Modal({
   presentation,
   onClose,
   title,
+  closeLabel = 'Close',
+  lang,
   description,
   children,
   footer,
@@ -93,7 +97,7 @@ export function Modal({
       data-retained-closed={keepMounted && !active ? '' : undefined}
       data-presentation={presentation}
     >
-      <AriaModal>
+      <AriaModal lang={lang}>
         <ModalPanel
           active={active}
           opener={opener}
@@ -121,7 +125,7 @@ export function Modal({
                     variant="ghost"
                     size="sm"
                     placement="modal__close"
-                    aria-label="Close"
+                    aria-label={closeLabel}
                     icon={<IconCloseOutline16 size={14} />}
                     disabled={!dismissible}
                     onClick={close}

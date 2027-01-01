@@ -1,0 +1,12 @@
+--- a/src/sandbox_transactions/lifecycle_command_rules.rs
++++ b/src/sandbox_transactions/lifecycle_command_rules.rs
+@@ -118,7 +118,7 @@
+     };
+     if eligible(action) {
++        FreshCommand::NotEligible
++    } else {
+         start
+-    } else {
+-        FreshCommand::NotEligible
+     }
+ }

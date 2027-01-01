@@ -1,0 +1,7 @@
+--- a/src/home_backup/model.rs
++++ b/src/home_backup/model.rs
+@@ -574,3 +574,3 @@
+             checked?;
+-            if lease.fence >= next {
++            if lease.fence > next {
+                 return Err(HomeBackupError::Invalid("lease exceeds fence high water"));

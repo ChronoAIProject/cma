@@ -1,0 +1,9 @@
+--- a/src/lifecycle_execution/cleanup_rules_spec.rs
++++ b/src/lifecycle_execution/cleanup_rules_spec.rs
+@@ -20,5 +20,5 @@
+     &&& (read == Some(RemovalRead::ReuseTombstones)) == (done == 0)
+     &&& (read == Some(RemovalRead::WorkspaceTombstones)) == (done == 1)
+-    &&& (read == Some(RemovalRead::Agents)) == (done == 2)
++    &&& (read == Some(RemovalRead::Agents)) ==> (done == 2)
+     &&& (read == Some(RemovalRead::Workspaces)) == (done == 3)
+ }

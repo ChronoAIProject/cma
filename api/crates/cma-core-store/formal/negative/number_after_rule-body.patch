@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules.rs
++++ b/src/sandbox_transactions/retained_admission_rules.rs
+@@ -201,5 +201,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(next => ensures number_after_rule(last, steps, next)))]
+ pub fn number_after(last: u64, steps: u64) -> Option<u64> {
+-    last.checked_add(steps)
++    last.checked_add(1)
+ }
+ 

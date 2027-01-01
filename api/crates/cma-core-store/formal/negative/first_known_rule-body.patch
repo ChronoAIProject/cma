@@ -1,0 +1,7 @@
+--- a/src/agent_output_telemetry/rules.rs
++++ b/src/agent_output_telemetry/rules.rs
+@@ -134,3 +134,3 @@
+         Some(first) => Some(first),
+-        None => second,
++        None => None,
+     }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_seal/rules_spec.rs
+@@ -124,3 +124,3 @@
+     ) -> bool {
+-        key.0@ == sandbox@ && key.1 == fence && key.2 == SandboxStatus::Retiring
++        key.0@ == sandbox@ && key.1 == fence
+     }

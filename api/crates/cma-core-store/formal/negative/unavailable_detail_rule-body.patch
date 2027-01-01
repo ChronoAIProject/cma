@@ -1,0 +1,10 @@
+--- a/src/credential_custody/rules.rs
++++ b/src/credential_custody/rules.rs
+@@ -18,5 +18,4 @@
+         StoreError::Unavailable(detail) => Some(detail.as_str()),
+-        StoreError::Malformed(_)
+-        | StoreError::ReferenceUnavailable(_)
+-        | StoreError::RevisionConflict { .. } => None,
++        StoreError::ReferenceUnavailable(detail) => Some(detail.as_str()),
++        StoreError::Malformed(_) | StoreError::RevisionConflict { .. } => None,
+     }

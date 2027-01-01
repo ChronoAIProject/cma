@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/export_rules.rs
++++ b/src/retirement_archive/export_rules.rs
+@@ -54,3 +54,3 @@
+ pub fn archive_collection_absent(optional: bool, present: bool) -> bool {
+-    optional && !present
++    !present
+ }

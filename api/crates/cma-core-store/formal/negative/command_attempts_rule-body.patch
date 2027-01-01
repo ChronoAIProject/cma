@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lifecycle_command_rules.rs
++++ b/src/sandbox_transactions/lifecycle_command_rules.rs
+@@ -134,5 +134,5 @@
+ pub fn command_attempts(origin: CommandOrigin) -> usize {
+     match origin {
+-        CommandOrigin::LostRevive => TRANSACTION_ATTEMPTS,
++        CommandOrigin::LostRevive => 1,
+         CommandOrigin::Caller | CommandOrigin::Control => 1,
+     }

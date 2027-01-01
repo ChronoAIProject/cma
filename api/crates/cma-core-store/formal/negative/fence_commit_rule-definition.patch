@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/cleanup/rules_spec.rs
++++ b/src/checkpoint_objects/cleanup/rules_spec.rs
+@@ -25,3 +25,3 @@
+         CommitResolution::Committed => end is Kept,
+-        CommitResolution::Unknown(_) => end is Uncertain,
++        CommitResolution::Unknown(_) => !(end is Kept),
+         CommitResolution::Retry(_) => end is Refused,

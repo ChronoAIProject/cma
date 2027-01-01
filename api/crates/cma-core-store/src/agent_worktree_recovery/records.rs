@@ -52,10 +52,11 @@ impl From<mongodb::error::Error> for ApplyError {
     }
 }
 impl From<SandboxStoreError> for ApplyError {
-    // formal: blocked — Keep an absent, a changed and a corrupt record apart, and report every other store failure as unavailable with its text. | layer2_core SandboxStoreError and AgentControlStoreError | Neither error type has a specification here. | agent_worktree_recovery::each_store_failure_keeps_its_answer
+    // formal: blocked — Preserve absent, credit-restricted, changed and corrupt refusals, and report other store failures as unavailable with their text. | layer2_core SandboxStoreError and AgentControlStoreError | Neither error type has a specification here. | agent_worktree_recovery::each_store_failure_keeps_its_answer
     fn from(error: SandboxStoreError) -> Self {
         Self::Domain(match error {
             SandboxStoreError::NotFound => Domain::NotFound,
+            SandboxStoreError::CreditRestricted => Domain::CreditRestricted,
             SandboxStoreError::Conflict => Domain::Conflict,
             SandboxStoreError::Corrupt(detail) => Domain::Corrupt(detail),
             other => Domain::Unavailable(other.to_string()),

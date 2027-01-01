@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_agents/rules.rs
++++ b/src/sandbox_transactions/retained_agents/rules.rs
+@@ -71,5 +71,5 @@
+         None => AttachmentChange::Keep,
+         Some(Some(attachment)) => AttachmentChange::Set(attachment),
+-        Some(None) => AttachmentChange::Clear,
++        Some(None) => AttachmentChange::Keep,
+     }
+ }

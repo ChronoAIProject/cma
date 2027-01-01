@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/aggregate_commit/rules_spec.rs
++++ b/src/sandbox_transactions/aggregate_commit/rules_spec.rs
+@@ -58,5 +58,5 @@
+     } else {
+         match revival {
+-            Some(proof) => payer == SavePayer::<L, P>::Command(proof),
++            Some(proof) => payer is Command,
+             None => payer is Nobody,
+         }

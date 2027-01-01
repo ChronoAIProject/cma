@@ -74,7 +74,7 @@ impl Server {
         Self { url, calls, task }
     }
 
-    pub(crate) fn provider(&self) -> Arc<ClientCredentialsProvider> {
+    pub fn provider(&self) -> Arc<ClientCredentialsProvider> {
         ClientCredentialsProvider::new(
             &self.url,
             "test client +&".into(),

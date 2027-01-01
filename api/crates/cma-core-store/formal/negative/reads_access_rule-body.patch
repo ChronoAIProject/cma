@@ -1,0 +1,7 @@
+--- a/src/conversation_admission/rules.rs
++++ b/src/conversation_admission/rules.rs
+@@ -27,3 +27,3 @@
+ pub fn reads_access(fenced: bool, guarded: bool) -> bool {
+-    fenced && guarded
++    fenced
+ }

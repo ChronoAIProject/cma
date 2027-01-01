@@ -1,0 +1,9 @@
+--- a/src/create_rollback/create_terminal_rules_spec.rs
++++ b/src/create_rollback/create_terminal_rules_spec.rs
+@@ -101,5 +101,5 @@
+ 
+ pub open spec fn end_committed_rule(staged: Option<Confirmed<()>>, committed: bool) -> bool {
+-    committed <==> staged is Some && staged->0 is Applied
++    committed <==> staged is Some && (staged->0 is Applied || staged->0 is Replayed)
+ }
+ 

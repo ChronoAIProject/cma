@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_writes/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_writes/rules_spec.rs
+@@ -87,3 +87,3 @@
+         match place {
+-            Some(at) => first_text(message@, from as int, text@, at as int),
++            Some(at) => text_at(message@, at as int, text@),
+             None => forall|i: int| from <= i ==> !#[trigger] text_at(message@, i, text@),

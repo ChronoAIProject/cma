@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_terminal_rules.rs
++++ b/src/sandbox_transactions/image_update_terminal_rules.rs
+@@ -248,5 +248,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(phase => ensures ended_phase_rule(rolled_back, phase)))]
+ pub fn ended_phase(rolled_back: bool) -> OpExecPhase {
+-    if rolled_back {
++    if !rolled_back {
+         OpExecPhase::FencingRollback
+     } else {

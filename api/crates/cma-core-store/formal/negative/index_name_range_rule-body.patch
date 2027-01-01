@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_writes/rules.rs
++++ b/src/sandbox_transactions/retirement_writes/rules.rs
+@@ -254,3 +254,3 @@
+             ::vstd::prelude::proof! { assert(index_name(message@, from - 13, start as int, end as int)); }
+-            return Some((start, end));
++            return Some((from, end));
+         }

@@ -1,12 +1,7 @@
 //! Write-fence suggestion completion against the captured Sandbox.
 
 use super::rules::{suggestion_parent_fence, ParentFencePredicate, ParentFenceRefusal};
-use crate::CoreStore;
-use futures_util::future::BoxFuture;
-use mongodb::{
-    bson::{doc, Bson, Document},
-    ClientSession, Collection,
-};
+use mongodb::bson::{doc, Bson, Document};
 
 pub struct ParentFenceInput<'a> {
     pub sandbox: &'a str,
@@ -50,21 +45,4 @@ pub fn parent_fence_write<'a>(
         predicate,
         update: doc! { "$inc": { (plan.increment_field): plan.increment } },
     })
-}
-
-impl CoreStore {
-    // formal: blocked — Apply the exact parent fence to the owned collection. | MongoDB ClientSession and the guarded-write callback | Decided by suggestions::rules::suggestion_parent_fence. | suggestions::parent_fence_writes_once_on_the_original_session
-    pub async fn fence_suggestion_parent<'a, E: From<ParentFenceRefusal>>(
-        &self,
-        input: ParentFenceInput<'a>,
-        session: &mut ClientSession,
-        write: impl for<'s> FnOnce(
-            Collection<Document>,
-            &'s mut ClientSession,
-            ParentFenceWrite<'s>,
-        ) -> BoxFuture<'s, Result<bool, E>>,
-    ) -> Result<bool, E> {
-        let fence = parent_fence_write(input)?;
-        write(self.sandboxes(), session, fence).await
-    }
 }

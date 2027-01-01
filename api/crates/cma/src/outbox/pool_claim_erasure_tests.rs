@@ -34,7 +34,7 @@ use crate::{
         commit_transaction,
         outbox_debts::{
             ClaimOutcome, DebtPayload, DebtWriter as _, GuardOutcome, OutboxDebtStore,
-            PoolClaimCleanupPayload, WriteDisposition,
+            PoolClaimCleanupPayload, SettlementGateExt as _, WriteDisposition,
         },
         start_transaction,
         warm_pools_v2::{

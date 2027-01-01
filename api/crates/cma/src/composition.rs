@@ -4,6 +4,7 @@ pub(crate) use access::deliverables;
 mod account_deletion;
 pub(crate) mod account_erasure;
 mod account_notices;
+mod credit_standing;
 mod account_quota;
 pub(crate) mod activity;
 mod adapter;
@@ -34,6 +35,7 @@ mod guild_shares;
 mod guild_work;
 mod legal_consent;
 mod media;
+mod notifications;
 mod observation;
 mod outbox;
 #[cfg(test)]

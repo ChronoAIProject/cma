@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/pause_outcome_rules.rs
++++ b/src/sandbox_transactions/pause_outcome_rules.rs
+@@ -31,5 +31,5 @@
+     matches!(resource, OperationResource::Sandbox)
+         && matches!(kind, MajorOpKind::PauseSandbox)
+-        && proved()
++        && !proved()
+ }
+ 

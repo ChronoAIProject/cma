@@ -1,0 +1,7 @@
+--- a/src/conversation_publication/rules.rs
++++ b/src/conversation_publication/rules.rs
+@@ -73,3 +73,3 @@
+         None => ContextBoundary::ReadCommands,
+-        Some(true) => ContextBoundary::Conflict,
++        Some(true) => ContextBoundary::Open,
+         Some(false) => ContextBoundary::Open,

@@ -1,0 +1,7 @@
+--- a/src/checkpoint_replay_authority/rules_spec.rs
++++ b/src/checkpoint_replay_authority/rules_spec.rs
+@@ -12,3 +12,3 @@
+         &&& recorded is Some ==> holds == recorded->0
+-        &&& recorded is None ==> holds == (
++        &&& recorded is None ==> holds ==> (
+             (current is Absent && fence == 0 && !leased) || (current == CurrentLease::Settled(fence) && 0 < fence))

@@ -1,0 +1,7 @@
+--- a/src/credit_standing/rules.rs
++++ b/src/credit_standing/rules.rs
+@@ -21,3 +21,3 @@
+         (None, _) => AdmissionRead::Allowed,
+-        (Some(_), None) => AdmissionRead::Unavailable,
++        (Some(_), None) => AdmissionRead::Allowed,
+         (Some(service), Some(check)) => AdmissionRead::Check(service, check),

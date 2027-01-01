@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/repository_failure/rules.rs
++++ b/src/sandbox_transactions/repository_failure/rules.rs
+@@ -675,3 +675,3 @@
+ ) -> bool {
+-    starting_agent_is_own(agent) && first_message_is_unsent(first, task, setup, is_public)
++    starting_agent_is_own(agent) || first_message_is_unsent(first, task, setup, is_public)
+ }

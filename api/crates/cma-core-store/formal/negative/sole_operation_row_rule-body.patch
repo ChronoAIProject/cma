@@ -1,11 +1,7 @@
 --- a/src/agent_commands/ledger_rules.rs
 +++ b/src/agent_commands/ledger_rules.rs
-@@ -19,5 +19,5 @@
+@@ -19,3 +19,3 @@
      if second.is_some() {
 -        return Err(());
--    }
--    Ok(first)
 +        return Ok(first);
-+    }
-+    Ok(first)
- }
+     }

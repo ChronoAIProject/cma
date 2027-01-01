@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/revive_publication/rules_spec.rs
++++ b/src/sandbox_transactions/revive_publication/rules_spec.rs
+@@ -86,5 +86,5 @@
+ 
+ pub open spec fn attached_generation_rule(generation: Option<u64>, bound: Option<u64>) -> bool {
+-    &&& bound is Some <==> generation is Some && generation->0 > 0
++    &&& bound is Some ==> generation is Some
+     &&& bound is Some ==> bound == generation
+ }

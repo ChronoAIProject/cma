@@ -87,9 +87,9 @@ mod agent_log_integrity {
     };
     pub(super) use proof::{trusted_summary, trusted_summary_and_tail_at_head};
     pub(super) use scan::{
-        publication_summary, scan_collection, scan_complete_log_with_policy,
-        scan_complete_log_with_session, scan_complete_log_with_snapshot_policy,
-        scan_complete_log_with_snapshot_session, IntegrityFailurePolicy, ScanOptions,
+        scan_collection, scan_complete_log_with_policy, scan_complete_log_with_session,
+        scan_complete_log_with_snapshot_policy, scan_complete_log_with_snapshot_session,
+        IntegrityFailurePolicy, ScanOptions,
     };
 
     #[cfg(not(test))]
@@ -364,12 +364,12 @@ pub(crate) mod agent_receiver_pause;
 pub(crate) mod agent_runtime_attachment;
 mod agent_stop_runtime;
 mod agent_task_status;
-mod agent_title_claims;
-mod agent_title_effect;
 #[cfg(test)]
 mod agent_title_rollback_tests;
+use agent_titles::effect as agent_title_effect;
 use cma_core_store::agent_title_state;
-mod agent_title_writes;
+#[cfg(not(test))]
+use cma_core_store::checkpoint_storage;
 mod agent_titles;
 mod agent_tool_open;
 mod agent_worker_capacity;
@@ -406,8 +406,9 @@ pub(crate) use budget::inventory as turn_budget_inventory;
 #[cfg(test)]
 pub(crate) mod budget_test_fixture;
 mod channel_storage_retention;
-mod checkpoint_capture;
 mod checkpoint_objects;
+#[cfg(test)]
+#[path = "checkpoint_storage/fixture_port.rs"]
 mod checkpoint_storage;
 mod checkpoints;
 mod child_writer_claims;
@@ -438,9 +439,6 @@ pub(crate) mod transaction_terminal {
     };
 
     #[cfg(test)]
-    pub(crate) use cma_core_store::transaction_terminal::TerminalSession;
-
-    #[cfg(test)]
     pub(crate) use cma_core_store::transaction_terminal::guarded::{
         track_cleanup, TERMINAL_CLEANUP,
     };
@@ -448,6 +446,8 @@ pub(crate) mod transaction_terminal {
     pub(crate) use cma_core_store::transaction_terminal::quarantine::{
         QuarantineCapacityExhausted, DEFAULT_QUARANTINE_CAPACITY,
     };
+    #[cfg(test)]
+    pub(crate) use cma_core_store::transaction_terminal::TerminalSession;
 
     #[cfg(test)]
     pub(crate) mod kill_fixture;
@@ -497,6 +497,7 @@ pub(crate) mod ledger_retirement;
 mod legacy_answer;
 mod legacy_schema;
 mod lifecycle_execution;
+#[path = "lifecycle_commit_calls.rs"]
 pub(crate) mod lifecycle_transaction;
 mod marketplace;
 #[cfg(test)]
@@ -531,7 +532,15 @@ pub(crate) mod mongo_latency;
 pub(crate) mod mongo_read_telemetry;
 pub(crate) mod native_prepared;
 pub(crate) mod native_retirement_action;
-pub mod operation;
+mod notification_reads;
+#[cfg(test)]
+#[path = "."]
+mod operation {
+    #[path = "operation_tests.rs"]
+    mod tests;
+}
+mod credit_admission_rules;
+pub(crate) mod credit_stop;
 mod operator_profiles;
 mod operator_sandboxes;
 pub(crate) mod outbox_debts;
@@ -553,13 +562,13 @@ mod resource_access;
 mod retained_reopen;
 pub(crate) mod retirement_archive;
 mod sandbox_admission;
-pub(crate) use sandbox_admission::atomic_create::HomeDispatch;
 #[cfg(test)]
 pub(crate) mod sandbox_admission_mongo_integration_tests;
 pub(crate) mod sandbox_billing;
 pub(crate) mod sandbox_color_schema;
 mod sandbox_controls;
 mod sandbox_credentials;
+mod sandbox_credit_admission_rules;
 mod sandbox_events;
 pub(crate) mod sandbox_maintenance;
 mod sandbox_mongo;
@@ -591,16 +600,15 @@ mod sandbox_sessions;
 mod sandbox_transactions;
 pub(crate) use sandbox_transactions::atomic_update::{
     ImageUpdateBatchDispatch, ImageUpdateEffect, ImageUpdatePermit, ImageUpdatePublication,
-    ImageUpdateReopenChanges, ImageUpdateTargetFinality,
+    ImageUpdateReopenChanges, ImageUpdateTargetFinality, IMAGE_UPDATE_READS,
 };
-pub(crate) use sandbox_transactions::cold_allocation_custody::V2ExecutingHomeRecovery;
-pub(crate) use sandbox_transactions::receiver_incarnation;
 pub(crate) use sandbox_transactions::{LostIssuance, OwnedLeaseRenewal};
 mod sandbox_unpublished_recovery;
 pub(crate) mod sandbox_usage;
 pub(crate) mod sandbox_usage_export;
 mod sandbox_worker_store;
 mod sandboxes;
+pub(crate) use sandboxes::sandbox_replacement_fields;
 #[cfg(test)]
 mod sandboxes_tests;
 pub(crate) mod schema;
@@ -739,8 +747,9 @@ pub(crate) use default_profiles::DefaultProfileSpec;
 pub use directory::MongoUserDirectoryStore;
 pub(crate) use encryption::AuthEncryptionKey;
 pub(crate) use member_write_diagnostics::driver_code;
+#[cfg(test)]
+pub(crate) use mongo::open_operation_ledger;
 pub use mongo::MongoStores;
-pub use operation::MongoOperationStore;
 pub use registration_capacity::MongoRegistrationCapacityStore;
 pub(crate) use sandbox_credentials::{
     custody::finalize_retired_credential_custody, MongoSandboxCredentialStore,

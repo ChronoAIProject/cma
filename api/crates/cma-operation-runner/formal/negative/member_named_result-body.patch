@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_turns.rs
++++ b/src/agent_ownership/member_turns.rs
+@@ -174,1 +174,1 @@
+-    !member.is_empty()
++    member.is_empty()

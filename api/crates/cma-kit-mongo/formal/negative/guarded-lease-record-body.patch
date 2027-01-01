@@ -1,0 +1,7 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -220,3 +220,3 @@
+         ObservedLease::Vacant => Ok(None),
+-        ObservedLease::Envelope(lease) => Ok(Some(lease)),
++        ObservedLease::Envelope(_) => Ok(None),
+         ObservedLease::Malformed => Err("invalid stored op_lease"),

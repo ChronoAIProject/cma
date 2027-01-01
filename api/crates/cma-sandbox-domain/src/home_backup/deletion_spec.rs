@@ -1,20 +1,6 @@
-use cma_types::clock::checked::{day_index, positional, timestamp as utc_timestamp};
-use vstd::utf8::encode_utf8;
+use super::model::{backup_timestamp_value, deletion_timestamp};
 
 verus! {
-
-pub open spec fn deletion_timestamp(text: Seq<char>) -> Option<u64> {
-    let bytes = encode_utf8(text);
-    if utc_timestamp(bytes, None) {
-        None
-    } else {
-        Some((day_index(positional(bytes.subrange(0, 4)), positional(bytes.subrange(5, 7)),
-            positional(bytes.subrange(8, 10))) * 86400
-            + positional(bytes.subrange(11, 13)) * 3600
-            + positional(bytes.subrange(14, 16)) * 60
-            + positional(bytes.subrange(17, 19))) as u64)
-    }
-}
 
 pub open spec fn home_backup_deletion_claim(
     record: &HomeBackup, mode: HomeBackupDeletionMode, now: &str,
@@ -62,6 +48,83 @@ pub open spec fn home_backup_deletion_claim(
                 &&& next.restore_pins == record.restore_pins
                 &&& next.failure == record.failure
                 &&& next.erasure == record.erasure
+            },
+            Err(_) => false,
+        }
+    }
+}
+
+pub open spec fn home_backup_deletion_completion(
+    record: &HomeBackup, observation: &HomeBackupDeletionObservation, now: &str,
+    result: &Result<HomeBackup, HomeBackupError>,
+) -> bool {
+    match result {
+        Ok(_) => deletion_completion_authority(record, observation, now, Ok(()))
+            && deletion_completion_publication(record, observation, result),
+        Err(error) => deletion_completion_authority(record, observation, now, Err(*error))
+            || (deletion_completion_authority(record, observation, now, Ok(()))
+                && deletion_completion_publication(record, observation, result)),
+    }
+}
+
+pub open spec fn deletion_completion_authority(
+    record: &HomeBackup, observation: &HomeBackupDeletionObservation, now: &str,
+    result: Result<(), HomeBackupError>,
+) -> bool {
+    let source_agrees = match (record.storage.source_reference, observation.source_reference) {
+        (None, None) => true,
+        (Some(stored), Some(reported)) => stored@ == reported@,
+        _ => false,
+    };
+    match backup_timestamp_value(now@) {
+        Err(error) => result == Err(error),
+        Ok(at) => match backup_timestamp_value(observation.observed_at@) {
+            Err(error) => result == Err(error),
+            Ok(observed) => match record.lease {
+                Some(lease) if record.state is Expiring =>
+                    match backup_timestamp_value(lease.expires_at@) {
+                        Err(error) => result == Err(error),
+                        Ok(deadline) if deadline <= at || !observation.absent || !source_agrees
+                            || observation.snapshot_name@ != record.storage.snapshot_name@
+                            || observed > at => result == Err(HomeBackupError::Conflict),
+                        Ok(_) => match backup_timestamp_value(record.cut.requested_at@) {
+                            Err(error) => result == Err(error),
+                            Ok(capture) if observed < capture => result == Err(HomeBackupError::Conflict),
+                            Ok(_) => result == Ok(()),
+                        },
+                    },
+                _ => result == Err(HomeBackupError::Conflict),
+            },
+        },
+    }
+}
+
+pub open spec fn deletion_completion_publication(
+    record: &HomeBackup, observation: &HomeBackupDeletionObservation,
+    result: &Result<HomeBackup, HomeBackupError>,
+) -> bool {
+    if record.revision >= i64::MAX as u64 {
+        *result == Err(HomeBackupError::Exhausted)
+    } else {
+        match result {
+            Ok(next) => {
+                &&& next.state is Deleted
+                &&& next.revision as int == record.revision as int + 1
+                &&& next.lease is None
+                &&& next.erasure is Some
+                &&& next.erasure->Some_0.erased_at@ == observation.observed_at@
+                &&& next.erasure->Some_0.receipt@ == observation.receipt@
+                &&& next.id == record.id
+                &&& next.sandbox_id == record.sandbox_id
+                &&& next.epoch == record.epoch
+                &&& next.next_fence == record.next_fence
+                &&& next.source == record.source
+                &&& next.cut == record.cut
+                &&& next.storage == record.storage
+                &&& next.custody == record.custody
+                &&& next.retention == record.retention
+                &&& next.restore_pins == record.restore_pins
+                &&& next.failure == record.failure
             },
             Err(_) => false,
         }

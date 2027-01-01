@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/lineage_rules.rs
++++ b/src/retirement_archive/lineage_rules.rs
+@@ -17,3 +17,3 @@
+ pub fn archive_lineage_fits(identities: usize) -> bool {
+-    identities <= LINEAGE_LIMIT
++    identities < LINEAGE_LIMIT
+ }

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_recovery_rules.rs
++++ b/src/sandbox_transactions/image_update_recovery_rules.rs
+@@ -151,5 +151,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(returns => ensures returns_image_rule(kind, phase, returns)))]
+ pub fn returns_image(kind: MajorOpKind, phase: OpExecPhase) -> bool {
+-    matches!(kind, MajorOpKind::UpdateSandboxImage) && matches!(phase, OpExecPhase::FencingRollback)
++    matches!(kind, MajorOpKind::UpdateSandboxImage) && matches!(phase, OpExecPhase::Executing)
+ }
+ 

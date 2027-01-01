@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/rejected_mint_rules_spec.rs
++++ b/src/credential_issuance/rejected_mint_rules_spec.rs
+@@ -17,3 +17,3 @@
+ ) -> bool {
+-    &&& custody is Unaccepted <==> same && stored == Some(false)
++    &&& custody is Unaccepted <==> same && stored is Some
+     &&& custody is ReadCredential <==> same && stored is None

@@ -39,6 +39,43 @@ fn sandbox_event_bson_requires_exact_identity_and_signed_sequence() {
 }
 
 #[test]
+fn a_required_renewal_approval_is_stored_as_a_marked_credential_change() {
+    let event = |kind| SandboxEvent {
+        sandbox_id: SandboxId("sbx_example".into()),
+        seq: 2,
+        appended_at: "2026-01-01T00:00:00Z".into(),
+        kind,
+    };
+    let required = event(SandboxEventKind::CredentialRenewalApprovalRequired { key_generation: 3 });
+    let changed = event(SandboxEventKind::CredentialChanged { key_generation: 3 });
+    let plain = event_document(&changed).unwrap();
+    let marked = event_document(&required).unwrap();
+    assert!(!plain.contains_key("credential_renewal_requires_approval"));
+    let mut expected = plain.clone();
+    expected.insert("credential_renewal_requires_approval", true);
+    assert_eq!(marked, expected);
+    assert_eq!(read_event(&plain), Ok(changed));
+    assert_eq!(read_event(&marked), Ok(required));
+
+    let corrupt = |detail: &str| Err(SandboxStoreError::Corrupt(detail.into()));
+    for marker in [Bson::Boolean(false), Bson::Null, Bson::Int32(1)] {
+        let mut stored = plain.clone();
+        stored.insert("credential_renewal_requires_approval", marker.clone());
+        assert_eq!(
+            read_event(&stored),
+            corrupt("invalid credential renewal marker")
+        );
+        // The wrong event is named first.
+        let mut other = event_document(&event(SandboxEventKind::Created)).unwrap();
+        other.insert("credential_renewal_requires_approval", marker);
+        assert_eq!(
+            read_event(&other),
+            corrupt("invalid credential renewal event")
+        );
+    }
+}
+
+#[test]
 fn credential_renewal_event_preserves_the_legacy_record_and_checks_its_marker() {
     let legacy = SandboxEvent {
         sandbox_id: SandboxId("sbx_example".into()),
@@ -52,7 +89,9 @@ fn credential_renewal_event_preserves_the_legacy_record_and_checks_its_marker() 
     };
     let legacy_document = event_document(&legacy).unwrap();
     let mut stored = event_document(&renewal).unwrap();
-    assert!(stored.get_bool("credential_renewal_requires_approval").unwrap());
+    assert!(stored
+        .get_bool("credential_renewal_requires_approval")
+        .unwrap());
     assert_eq!(read_event(&stored), Ok(renewal));
     stored.remove("credential_renewal_requires_approval");
     assert_eq!(stored, legacy_document);
@@ -139,12 +178,12 @@ fn every_event_kind_keeps_its_own_credential_name() {
             "runtime": {"runtime_id": "run_a", "runtime_version": "1", "bound_at": at},
         }}),
         json!({"type": "runtime_recovery_admitted", "previous_status": "failed",
-            "target_runtime_version": "1", "proof": {
-                "sandbox_id": "sbx_example", "runtime_id": "run_a", "runtime_generation": 7,
-                "home_identity": "home", "boot_id": null, "runtime_process_absent": true,
-                "requires_native_quiescence": false, "provider_plan": {},
-                "provider_plan_sha256": "00", "conversations": [],
-            }}),
+        "target_runtime_version": "1", "proof": {
+            "sandbox_id": "sbx_example", "runtime_id": "run_a", "runtime_generation": 7,
+            "home_identity": "home", "boot_id": null, "runtime_process_absent": true,
+            "requires_native_quiescence": false, "provider_plan": {},
+            "provider_plan_sha256": "00", "conversations": [],
+        }}),
         json!({"type": "runtime_recovery_quiesced", "receipt": {
             "operation_id": "op_a", "runtime_id": "run_a", "runtime_generation": 7,
             "home_identity": "home", "boot_id": null, "provider_plan_sha256": "00",

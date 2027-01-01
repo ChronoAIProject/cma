@@ -1,6 +1,6 @@
 --- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
 +++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
-@@ -193,5 +193,5 @@
+@@ -208,5 +208,5 @@
      ) -> bool {
 -        &&& (next is Send) <==> modified == 1
 -        &&& (next is RenewLease) <==> modified != 1 && matched == 1

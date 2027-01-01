@@ -5,9 +5,7 @@ use crate::store::work_publication::workspace::guard_error;
 use crate::store::workspace_prepare_recovery::{
     discarded_initialization_lease, DISCARDED_INITIALIZATION_LEASE,
 };
-use cma_am_mongo_primitives::guarded::{
-    lifecycle_admission_filter, preempt_with_fence, PreemptionOutcome,
-};
+use cma_core_store::guarded::{lifecycle_admission_filter, preempt_with_fence, PreemptionOutcome};
 use cma_core_store::workspace_removal_admission::{
     prepare_workspace_removal, rules::removal_admitted, RemovalInstallation, WorkspaceRemovalUpdate,
 };

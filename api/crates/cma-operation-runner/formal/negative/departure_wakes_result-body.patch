@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_turns.rs
++++ b/src/agent_ownership/member_turns.rs
+@@ -133,1 +133,1 @@
+-    !held && (remaining_ns <= 0 || selected)
++    !held && selected

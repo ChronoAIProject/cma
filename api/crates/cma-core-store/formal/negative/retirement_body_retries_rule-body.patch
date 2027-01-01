@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_attempts/rules.rs
++++ b/src/sandbox_transactions/retirement_attempts/rules.rs
+@@ -64,3 +64,3 @@
+ pub fn retirement_body_retries(transient: bool, outbox: bool, claim: bool) -> bool {
+-    transient || outbox || claim
++    transient || outbox
+ }

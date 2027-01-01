@@ -1,6 +1,7 @@
 //! Identity and BSON marker decisions for the original cold Create allocation.
 
 use cma_kit_mongo::integer::signed_value;
+use cma_operation_runner::fenced_timeout::{OperationResource, QuiescenceTarget};
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 
 #[cfg(verus_keep_ghost)]
@@ -10,13 +11,6 @@ use vstd::prelude::*;
 include!("rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct ColdAllocationTarget<'a> {
-    pub allocation_id: &'a str,
-    pub has_claim: bool,
-    pub has_controller: bool,
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ColdDispatchContext<'a> {
     pub sandbox_id: &'a str,
     pub operation_id: &'a str,
@@ -24,8 +18,8 @@ pub struct ColdDispatchContext<'a> {
     pub write_fence: u64,
     pub runtime_generation: u64,
     pub kind: MajorOpKind,
-    pub uses_sandbox_resource: bool,
-    pub target: Option<ColdAllocationTarget<'a>>,
+    pub resource: &'a OperationResource,
+    pub target: &'a QuiescenceTarget,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -47,24 +41,38 @@ pub enum ColdDispatchRefusal {
     RuntimeGeneration,
 }
 
+/// Rule — Only the Sandbox itself has a cold allocation, and only before that allocation has a claim or a controller.
+#[cfg_attr(verus_keep_ghost, verus_spec(allocation => ensures cold_allocation_target_rule(resource, target, allocation)))]
+pub fn cold_allocation_target<'a>(
+    resource: &OperationResource,
+    target: &'a QuiescenceTarget,
+) -> Option<&'a str> {
+    match (resource, target) {
+        (
+            OperationResource::Sandbox,
+            QuiescenceTarget::Allocation {
+                allocation_id,
+                claim: None,
+                controller: None,
+            },
+        ) => Some(allocation_id.as_str()),
+        _ => None,
+    }
+}
+
 /// Qualify the original unclaimed cold allocation before checking its two BSON widths.
 #[cfg_attr(verus_keep_ghost, verus_spec(qualified => ensures cold_dispatch_identity_rule(&context, qualified)))]
 pub fn cold_dispatch_identity(
     context: ColdDispatchContext<'_>,
 ) -> Result<ColdDispatch<'_>, ColdDispatchRefusal> {
-    let target = context.target.ok_or(ColdDispatchRefusal::Invalid)?;
-    if target.has_claim
-        || target.has_controller
-        || !matches!(context.kind, MajorOpKind::ProvisionSandbox)
-        || !context.uses_sandbox_resource
+    let allocation_id = cold_allocation_target(context.resource, context.target)
+        .ok_or(ColdDispatchRefusal::Invalid)?;
+    if !matches!(context.kind, MajorOpKind::ProvisionSandbox)
         || context.operation_id.is_empty()
         || context.originating_fence == 0
         || context.originating_fence > context.write_fence
         || context.runtime_generation == 0
-        || !cold_allocation_name_matches(
-            context.sandbox_id.as_bytes(),
-            target.allocation_id.as_bytes(),
-        )
+        || !cold_allocation_name_matches(context.sandbox_id.as_bytes(), allocation_id.as_bytes())
     {
         return Err(ColdDispatchRefusal::Invalid);
     }
@@ -74,7 +82,7 @@ pub fn cold_dispatch_identity(
         signed_value(context.runtime_generation).ok_or(ColdDispatchRefusal::RuntimeGeneration)?;
     Ok(ColdDispatch {
         sandbox_id: context.sandbox_id,
-        allocation_id: target.allocation_id,
+        allocation_id,
         operation_id: context.operation_id,
         originating_fence: context.originating_fence,
         runtime_generation: context.runtime_generation,

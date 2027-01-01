@@ -1,0 +1,7 @@
+--- a/src/conversation_admission/rules_spec.rs
++++ b/src/conversation_admission/rules_spec.rs
+@@ -4,3 +4,3 @@
+     ) -> bool {
+-        hold == (settings != Some(false) && execution != Some(false) && trigger != Some(false))
++        hold ==> (settings != Some(false) && execution != Some(false))
+     }
