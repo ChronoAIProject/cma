@@ -113,7 +113,7 @@ async fn approval_suffix_stays_in_the_captured_snapshot_after_resolution() {
     f.reset_commands();
     let agent = f
         .store
-        .notification_agent(&f.id, &mut session)
+        .notification_agent(&f.id, &mut session, false)
         .await
         .unwrap()
         .unwrap();
@@ -147,6 +147,19 @@ async fn approval_suffix_stays_in_the_captured_snapshot_after_resolution() {
     .await
     .unwrap();
     assert_eq!(standalone, expected);
+    let snapshot_agent = f
+        .store
+        .notification_agent(&f.id, &mut snapshot, true)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(snapshot_agent, agent);
+    let snapshot_sandbox = f
+        .store
+        .notification_sandbox(&agent.sandbox_id, &mut snapshot, true)
+        .await
+        .unwrap()
+        .unwrap();
     f.assert_snapshot_reads();
 
     f.reset_commands();
@@ -158,13 +171,14 @@ async fn approval_suffix_stays_in_the_captured_snapshot_after_resolution() {
     assert_eq!(captured, expected);
     let sandbox = f
         .store
-        .notification_sandbox(&agent.sandbox_id, &mut session)
+        .notification_sandbox(&agent.sandbox_id, &mut session, false)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(agent.id, f.id);
     assert_eq!(sandbox.id, agent.sandbox_id);
     assert_eq!(sandbox.owner, agent.owner);
+    assert_eq!(sandbox, snapshot_sandbox);
 
     use cma_notifications::{service::NotificationLink, store::InboxAuthority};
     use mongodb::bson::Bson;

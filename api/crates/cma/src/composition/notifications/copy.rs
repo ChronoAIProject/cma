@@ -25,7 +25,7 @@ pub(super) async fn automatic(
     if source == AutomaticCopySource::Agent {
         let id = AgentId(object.to_owned());
         let Some(agent) = stores
-            .notification_agent(&id, session)
+            .notification_agent(&id, session, false)
             .await
             .map_err(unavailable)?
         else {
@@ -76,7 +76,7 @@ pub(super) async fn automatic(
 
     let id = SandboxId(object.to_owned());
     let Some(sandbox) = stores
-        .notification_sandbox(&id, session)
+        .notification_sandbox(&id, session, false)
         .await
         .map_err(unavailable)?
     else {

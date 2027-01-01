@@ -34,9 +34,9 @@ pub(in crate::store) mod unclaimed;
 pub(in crate::store) mod worker;
 pub(in crate::store) mod worker_apply;
 
+pub(in crate::store) use cma_core_store::agent_commands::pickup::pending_interrupt_index;
 pub(super) use indexes::ensure_indexes;
 pub(super) use lane_records::read as read_command_lane;
-pub(in crate::store) use cma_core_store::agent_commands::pickup::pending_interrupt_index;
 #[cfg(test)]
 pub(super) use records::document as command_document;
 pub(super) use records::read as read_command;
@@ -50,6 +50,7 @@ async fn read_control_resources(
     agent: &layer2_core::AgentId,
     target: Option<&layer2_core::sandbox::agent_io::TargetedControlReservation>,
     session: &mut mongodb::ClientSession,
+    standalone_snapshot: bool,
 ) -> Result<
     (
         mongodb::bson::Document,
@@ -72,6 +73,7 @@ async fn read_control_resources(
         agent,
         target,
         session,
+        standalone_snapshot,
         |row| super::agents::read_agent(row).map_err(|_| CommandLedgerError::Corrupt),
         |row| super::sandboxes::read_sandbox(row).map_err(|_| CommandLedgerError::Corrupt),
     )
@@ -120,7 +122,10 @@ impl MongoSandboxStore {
         after: Option<ControlCursor>,
         limit: u16,
     ) -> Result<
-        (Vec<layer2_core::sandbox::agent_io::ScheduledAgentCommand>, Option<ControlCursor>),
+        (
+            Vec<layer2_core::sandbox::agent_io::ScheduledAgentCommand>,
+            Option<ControlCursor>,
+        ),
         CommandLedgerError,
     > {
         self.core()

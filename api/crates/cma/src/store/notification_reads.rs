@@ -4,7 +4,7 @@ use layer2_core::{
     sandbox::{Agent, AgentLogEntry, Sandbox, SandboxStoreError},
     AgentId, SandboxId,
 };
-use mongodb::{bson::doc, ClientSession};
+use mongodb::{bson::doc, options::ReadConcern, ClientSession};
 
 use super::MongoSandboxStore;
 
@@ -14,9 +14,11 @@ impl MongoSandboxStore {
         &self,
         id: &SandboxId,
         session: &mut ClientSession,
+        standalone_snapshot: bool,
     ) -> Result<Option<Sandbox>, SandboxStoreError> {
         self.sandboxes
             .find_one(doc! { "_id": id.as_str() })
+            .read_concern(standalone_snapshot.then(ReadConcern::snapshot))
             .session(session)
             .await
             .map_err(super::mongo_request_unavailable)?
@@ -30,9 +32,11 @@ impl MongoSandboxStore {
         &self,
         id: &AgentId,
         session: &mut ClientSession,
+        standalone_snapshot: bool,
     ) -> Result<Option<Agent>, SandboxStoreError> {
         self.agents
             .find_one(doc! { "_id": id.as_str() })
+            .read_concern(standalone_snapshot.then(ReadConcern::snapshot))
             .session(session)
             .await
             .map_err(super::mongo_request_unavailable)?

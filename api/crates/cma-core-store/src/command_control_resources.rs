@@ -7,6 +7,7 @@ use layer2_core::sandbox::{
 };
 use mongodb::{
     bson::{doc, Document},
+    options::ReadConcern,
     ClientSession, Collection, SessionCursor,
 };
 
@@ -36,7 +37,7 @@ struct TargetIdentity<'a> {
     response_id: &'a str,
 }
 
-/// Read the original rows in the control transaction. Emit them separately so two
+/// Read the original rows in the caller's control snapshot. Emit them separately so two
 /// valid records need not fit in a single BSON result. The caller checks policy
 /// after validating the observed resource identity.
 // formal: core — Run the ordered lookup pipeline and stream the original snapshot. | command_control_resources::rules::lookups
@@ -45,6 +46,7 @@ pub async fn read(
     agent_id: &AgentId,
     target: Option<&TargetedControlReservation>,
     session: &mut ClientSession,
+    standalone_snapshot: bool,
     read_agent: impl FnOnce(&Document) -> Result<Agent, CommandLedgerError>,
     read_sandbox: impl FnOnce(&Document) -> Result<Sandbox, CommandLedgerError>,
 ) -> Result<Snapshot<Agent, Sandbox>, ApplyError> {
@@ -64,6 +66,7 @@ pub async fn read(
         .agents
         .aggregate(pipeline)
         .batch_size(6)
+        .read_concern(standalone_snapshot.then(ReadConcern::snapshot))
         .session(&mut *session)
         .await?;
     read_rows(
