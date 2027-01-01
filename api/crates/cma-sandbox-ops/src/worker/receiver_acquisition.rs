@@ -420,6 +420,62 @@ where
     }
 }
 
+/// The existing Store, routing and provider operations that qualify a claim.
+pub struct ReceiverQualificationPorts<
+    Clock,
+    Placement,
+    Deadline,
+    Predecessor,
+    Reread,
+    Confirm,
+    Qualify,
+> {
+    pub server_time: Clock,
+    pub placement: Placement,
+    pub fence_deadline: Deadline,
+    pub fence_predecessor: Predecessor,
+    pub reread: Reread,
+    pub confirm: Confirm,
+    pub qualify: Qualify,
+}
+
+// formal: blocked — Complete selected rollback before confirming placement and qualifying the resulting claim. | Store, provider and routing calls | receiver_rollback_plan, receiver_rollback_entry, receiver_operation_renews, receiver_claim_gate | receiver_incarnation::receiver_claim_qualifies_only_after_rollback_readback
+pub async fn qualify_receiver_claim<Error, Deadline, Predecessor, Reread, Confirm, Qualify>(
+    claim: &mut OperationContext,
+    clock: &mut Option<(i64, Instant)>,
+    ports: ReceiverQualificationPorts<
+        impl Future<Output = Result<i64, Error>>,
+        impl Fn() -> bool,
+        impl FnOnce(OperationContext) -> Deadline,
+        impl FnOnce(OperationContext) -> Predecessor,
+        impl FnOnce(SandboxId) -> Reread,
+        impl FnOnce(OperationContext) -> Confirm,
+        impl FnOnce(OperationContext) -> Qualify,
+    >,
+) -> Result<bool, Error>
+where
+    Deadline: Future<Output = Result<Confirmed<RollbackCause>, Error>>,
+    Predecessor: Future<Output = Result<Confirmed<RollbackCause>, Error>>,
+    Reread: Future<Output = Result<Option<OperationContext>, Error>>,
+    Confirm: Future<Output = Result<Confirmed<()>, Error>>,
+    Qualify: Future<Output = Result<OperationContext, Error>>,
+{
+    if !prepare_receiver_rollback(
+        claim,
+        clock,
+        ports.server_time,
+        &ports.placement,
+        ports.fence_deadline,
+        ports.fence_predecessor,
+        ports.reread,
+    )
+    .await?
+    {
+        return Ok(false);
+    }
+    qualify_placed_receiver(claim, ports.confirm, ports.qualify, ports.placement).await
+}
+
 // formal: blocked — Mark the local claim as fencing before the durable reread, then install only its exact renewed custody. | Store future | receiver_operation_renews | receiver_incarnation::rollback_reread_keeps_the_original_fence_and_phase
 pub async fn reread_receiver_rollback<Error>(
     claim: &mut OperationContext,

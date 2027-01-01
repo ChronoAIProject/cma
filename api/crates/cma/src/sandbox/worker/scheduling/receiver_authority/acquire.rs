@@ -4,10 +4,10 @@ use layer2_core::agent_ownership::WorkScope;
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use cma_sandbox_ops::worker::receiver_acquisition::{
     acquire_observed_worker_lease, acquire_receiver_grant, confirm_receiver_dispatch,
-    current_provider_window, finish_receiver_qualification, prepare_receiver_rollback,
-    qualify_placed_receiver, read_provider_entry, read_receiver_acquisition, reclaim_receiver,
-    select_receiver_dispatch, settle_displaced_receiver, ProviderEntryPorts, ReceiverGrantPorts,
-    ReceiverProviderEntry, WorkerLeasePorts,
+    current_provider_window, finish_receiver_qualification, qualify_receiver_claim,
+    read_provider_entry, read_receiver_acquisition, reclaim_receiver, select_receiver_dispatch,
+    settle_displaced_receiver, ProviderEntryPorts, ReceiverGrantPorts, ReceiverProviderEntry,
+    ReceiverQualificationPorts, WorkerLeasePorts,
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     OperationGrantRenewal, ReceiverDispatchSource,
@@ -145,7 +145,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         .await
     }
 
-    // formal: blocked — Supply the original phase, provider, placement and custody calls to the receiver driver. | MongoSandboxStore and DispatchRouting | prepare_receiver_rollback, qualify_placed_receiver, read_provider_entry, select_receiver_dispatch, acquire_receiver_grant, confirm_receiver_dispatch | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
+    // formal: blocked — Supply the original phase, provider, placement and custody calls to the receiver driver. | MongoSandboxStore and DispatchRouting | qualify_receiver_claim, read_provider_entry, select_receiver_dispatch, acquire_receiver_grant, confirm_receiver_dispatch | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
     async fn qualify_claimed_operation(
         &self,
         routing: &DispatchRouting,
@@ -157,36 +157,32 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
     ) -> Result<Option<ScopedSandboxClaim>, SandboxStoreError> {
         let phases = &self.store.sandbox_phases(status);
         let mut clock = initial_clock;
-        if !prepare_receiver_rollback(
+        if !qualify_receiver_claim(
             claim,
             &mut clock,
-            phases.server_time_ms(),
-            || placement_accepts(routing, candidate),
-            |claim| async move {
-                phases
-                    .mark_fencing_rollback(&claim, Some(RollbackCause::Deadline))
-                    .await
+            ReceiverQualificationPorts {
+                server_time: phases.server_time_ms(),
+                placement: || placement_accepts(routing, candidate),
+                fence_deadline: |claim| async move {
+                    phases
+                        .mark_fencing_rollback(&claim, Some(RollbackCause::Deadline))
+                        .await
+                },
+                fence_predecessor: |claim| async move {
+                    phases
+                        .mark_lost_create_issuance_rollback(&claim, LostIssuance::Predecessor)
+                        .await
+                },
+                reread: |sandbox| async move {
+                    self.store
+                        .read_admitted_sandbox_operation(&sandbox, candidate.shard_id)
+                        .await
+                },
+                confirm: |claim| async move { phases.confirm_claim(&claim).await },
+                qualify: |claim| async move {
+                    self.effects.qualify_observed_receiver(&claim).await
+                },
             },
-            |claim| async move {
-                phases
-                    .mark_lost_create_issuance_rollback(&claim, LostIssuance::Predecessor)
-                    .await
-            },
-            |sandbox| async move {
-                self.store
-                    .read_admitted_sandbox_operation(&sandbox, candidate.shard_id)
-                    .await
-            },
-        )
-        .await?
-        {
-            return Ok(None);
-        }
-        if !qualify_placed_receiver(
-            claim,
-            |claim| async move { phases.confirm_claim(&claim).await },
-            |claim| async move { self.effects.qualify_observed_receiver(&claim).await },
-            || placement_accepts(routing, candidate),
         )
         .await?
         {

@@ -1628,6 +1628,111 @@ async fn receiver_rollback_reads_the_selected_clock_and_custody() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn receiver_claim_qualifies_only_after_rollback_readback() {
+    use cma_operation_runner::fenced_timeout::{Confirmed, RollbackCause};
+    use cma_sandbox_domain::lease::OpExecPhase;
+    use cma_sandbox_ops::worker::receiver_acquisition::{
+        qualify_receiver_claim, ReceiverQualificationPorts,
+    };
+    use std::{cell::RefCell, collections::VecDeque, future::ready};
+
+    let original = context(lease(Some(6), 600), 2);
+    let mut locally_fenced = original.clone();
+    locally_fenced.lease.phase = OpExecPhase::FencingRollback;
+    let mut reread = locally_fenced.clone();
+    reread.lease.lease_until_ms = 601;
+    let mut provider = reread.clone();
+    provider.lease.lease_until_ms = 602;
+    let complete = [
+        "clock",
+        "placement",
+        "fence",
+        "reread",
+        "confirm",
+        "placement",
+        "provider",
+        "placement",
+    ];
+    let cases = [
+        (
+            Ok(Some(reread.clone())),
+            &[true, true, true][..],
+            Ok(true),
+            &provider,
+            &complete[..],
+        ),
+        (
+            Ok(Some(reread.clone())),
+            &[true, true, false][..],
+            Ok(false),
+            &provider,
+            &complete[..],
+        ),
+        (
+            Ok(None),
+            &[true][..],
+            Ok(false),
+            &locally_fenced,
+            &complete[..4],
+        ),
+        (
+            Err("readback unavailable"),
+            &[true][..],
+            Err("readback unavailable"),
+            &locally_fenced,
+            &complete[..4],
+        ),
+    ];
+    for (reread_result, placements, expected, expected_context, order) in cases {
+        let mut claim = original.clone();
+        let placements = RefCell::new(VecDeque::from(placements.to_vec()));
+        let calls = RefCell::new(Vec::new());
+        let mut clock = None;
+        let result = qualify_receiver_claim(
+            &mut claim,
+            &mut clock,
+            ReceiverQualificationPorts {
+                server_time: async {
+                    calls.borrow_mut().push("clock");
+                    Ok(500)
+                },
+                placement: || {
+                    calls.borrow_mut().push("placement");
+                    placements.borrow_mut().pop_front().unwrap()
+                },
+                fence_deadline: |observed| {
+                    calls.borrow_mut().push("fence");
+                    assert_eq!(observed, original);
+                    ready(Ok(Confirmed::Applied(RollbackCause::Deadline)))
+                },
+                fence_predecessor: |_| async { panic!("a Revive must use the deadline fence") },
+                reread: |sandbox| {
+                    calls.borrow_mut().push("reread");
+                    assert_eq!(sandbox, original.sandbox_id);
+                    ready(reread_result)
+                },
+                confirm: |observed| {
+                    calls.borrow_mut().push("confirm");
+                    assert_eq!(observed, reread);
+                    ready(Ok(Confirmed::Applied(())))
+                },
+                qualify: |observed| {
+                    calls.borrow_mut().push("provider");
+                    assert_eq!(observed, reread);
+                    ready(Ok(provider.clone()))
+                },
+            },
+        )
+        .await;
+        assert_eq!(result, expected);
+        assert_eq!(&claim, expected_context);
+        assert_eq!(clock, None);
+        assert!(placements.into_inner().is_empty());
+        assert_eq!(calls.into_inner(), order);
+    }
+}
+
 #[tokio::test]
 async fn receiver_observation_keeps_the_qualified_claim_after_placement_loss() {
     use cma_operation_runner::fenced_timeout::Confirmed;
