@@ -4,7 +4,7 @@ use std::{future::Future, ops::Deref, sync::Arc};
 
 use super::{
     custody::SharedCustody,
-    custody_rules::{exact_scope_transfer, scope_for_sharing},
+    custody_rules::{attach_result_scope, exact_scope_transfer, scope_for_sharing},
     ReservationBundle,
 };
 
@@ -76,6 +76,7 @@ impl IngressWorkScope {
     }
 
     /// The plan must include this payload, its Arc and all overlapping siblings.
+    // formal: no decision — Allocate the supplied value once and retain the original scope.
     pub fn initialize<T>(&self, initialize: impl FnOnce() -> T) -> super::SharedOwned<T> {
         super::SharedOwned {
             value: Arc::new(initialize()),
@@ -83,6 +84,7 @@ impl IngressWorkScope {
         }
     }
 
+    // formal: no decision — Await the original future under its scope and wrap the returned value in that scope.
     pub async fn run<F: Future>(&self, future: F) -> OwnedWork<F::Output> {
         let value = CURRENT.scope(self.clone(), future).await;
         OwnedWork {
@@ -93,6 +95,7 @@ impl IngressWorkScope {
 
     /// Transport operations return status only. Payloads must transfer into an
     /// admitted socket envelope before this scope ends, including on cancellation.
+    // formal: no decision — Forward the original future and scope to Tokio and return its result.
     pub async fn run_io<F: Future<Output = crate::Result<()>>>(
         &self,
         future: F,
@@ -118,17 +121,11 @@ impl IngressWorkScope {
 
 impl<T, E> OwnedWork<Result<T, E>> {
     /// Both success and error payloads keep the allocation phase's custody.
+    // formal: core — Route the original result and its optional scope together. | ingress_budget::custody_rules::attach_result_scope
     pub fn transpose(self) -> Result<OwnedWork<T>, OwnedWork<E>> {
-        match self.value {
-            Ok(value) => Ok(OwnedWork {
-                value,
-                scope: self.scope,
-            }),
-            Err(value) => Err(OwnedWork {
-                value,
-                scope: self.scope,
-            }),
-        }
+        attach_result_scope(self.value, self.scope)
+            .map(|(value, scope)| OwnedWork { value, scope })
+            .map_err(|(value, scope)| OwnedWork { value, scope })
     }
 }
 
@@ -238,6 +235,7 @@ impl<T> OwnedWork<T> {
 
     /// Transfers custody through a transformation, retaining the same work plan.
     /// Any new simultaneous allocation must already be covered by that plan.
+    // formal: no decision — Forward the original value to the caller's transform once and retain its original scope.
     pub fn map<U>(self, transform: impl FnOnce(T) -> U) -> OwnedWork<U> {
         OwnedWork {
             value: transform(self.value),

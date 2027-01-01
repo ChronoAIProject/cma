@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/custody_rules_spec.rs
++++ b/src/ingress_budget/custody_rules_spec.rs
+@@ -46,3 +46,3 @@
+         Ok(payload) => result == Ok((payload, scope)),
+-        Err(error) => result == Err((error, scope)),
++        Err(error) => result matches Err(carried) && carried.0 == error,
+     }

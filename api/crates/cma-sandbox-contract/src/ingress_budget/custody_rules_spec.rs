@@ -39,4 +39,13 @@ pub open spec fn scope_for_sharing_rule<S>(scope: Option<S>, result: Result<S, &
     }
 }
 
+pub open spec fn attach_result_scope_rule<T, E, S>(
+    value: Result<T, E>, scope: Option<S>, result: Result<(T, Option<S>), (E, Option<S>)>,
+) -> bool {
+    match value {
+        Ok(payload) => result == Ok((payload, scope)),
+        Err(error) => result == Err((error, scope)),
+    }
+}
+
 }

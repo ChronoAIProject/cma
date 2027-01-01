@@ -69,3 +69,45 @@ async fn sharing_requires_the_original_result_scope() {
     drop(shared);
     assert_eq!(root.available_bytes(), baseline);
 }
+
+#[tokio::test]
+async fn transpose_retains_scope_for_success_and_error() {
+    use cma_sandbox_contract::ingress_budget::{
+        AllocationPlan, ClassBounds, IngressBudget, IngressClass, IngressOwnershipPolicy,
+        IngressWorkScope,
+    };
+
+    let root = IngressBudget::new(32 * 1024);
+    let plan = AllocationPlan::checked("result envelope", &[1024]).unwrap();
+    let bounds = ClassBounds::new(root.capacity_bytes(), plan, plan).unwrap();
+    let policy = IngressOwnershipPolicy::new_admitted(root.clone(), bounds).unwrap();
+    let baseline = root.available_bytes();
+    let success_scope = IngressWorkScope::new(policy.admit(IngressClass::Data, plan).unwrap());
+    let failure_scope = IngressWorkScope::new(policy.admit(IngressClass::Data, plan).unwrap());
+
+    let success = success_scope.run(async { Ok::<u16, u8>(29) }).await.transpose().unwrap();
+    let failure = failure_scope
+        .run(async { Err::<u16, u8>(17) })
+        .await
+        .transpose()
+        .unwrap_err();
+    drop(success_scope);
+    drop(failure_scope);
+
+    assert_eq!(*success, 29);
+    assert_eq!(*failure, 17);
+    assert!(success.shares_custody_domain(&policy));
+    assert!(failure.shares_custody_domain(&policy));
+    assert_eq!(root.available_bytes(), baseline - 2048);
+    drop(failure);
+    assert_eq!(root.available_bytes(), baseline - 1024);
+    drop(success);
+    assert_eq!(root.available_bytes(), baseline);
+
+    let unowned = IngressWorkScope::inherit_owned(async { Err::<u16, u8>(23) })
+        .await
+        .transpose()
+        .unwrap_err();
+    assert_eq!(*unowned, 23);
+    assert!(unowned.work_scope().is_none());
+}

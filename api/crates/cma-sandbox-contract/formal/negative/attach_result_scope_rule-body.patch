@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/custody_rules.rs
++++ b/src/ingress_budget/custody_rules.rs
+@@ -73,3 +73,3 @@
+         Ok(value) => Ok((value, scope)),
+-        Err(error) => Err((error, scope)),
++        Err(error) => Err((error, None)),
+     }
