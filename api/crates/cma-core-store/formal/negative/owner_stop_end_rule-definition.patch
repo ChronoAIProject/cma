@@ -1,6 +1,6 @@
 --- a/src/agent_worker_transaction/owner_stop/rules_spec.rs
 +++ b/src/agent_worker_transaction/owner_stop/rules_spec.rs
-@@ -107,3 +107,3 @@
+@@ -92,3 +92,3 @@
  ) -> bool {
 -    end == match completion {
 +    (completion matches Completion::Unknown { operation_time: None, .. }) || end == match completion {

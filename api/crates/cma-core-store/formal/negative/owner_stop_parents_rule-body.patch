@@ -1,6 +1,0 @@
---- a/src/agent_worker_transaction/owner_stop/rules.rs
-+++ b/src/agent_worker_transaction/owner_stop/rules.rs
-@@ -144,3 +144,2 @@
-         && current.workspace == observed.workspace
--        && current.worktree == observed.worktree
-         && runtime()

@@ -1166,7 +1166,6 @@ mod first_message_execution_client;
 mod first_message_attachment_client;
 mod first_message_projection_client;
 mod stop_receipt_client;
-mod restart_ready_finish_client;
 mod startup_failure_custody_client;
 mod command_custody_client;
 mod removed_checkout_client;

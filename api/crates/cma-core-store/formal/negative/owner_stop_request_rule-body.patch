@@ -1,6 +1,6 @@
 --- a/src/agent_worker_transaction/owner_stop/rules.rs
 +++ b/src/agent_worker_transaction/owner_stop/rules.rs
-@@ -115,3 +115,2 @@
+@@ -106,3 +106,2 @@
          && request.active_turn.is_none()
 -        && request.authorized
          && answered

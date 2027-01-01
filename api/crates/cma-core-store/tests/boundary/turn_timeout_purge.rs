@@ -1,9 +1,10 @@
 use super::mongo_peer::{found, Peer};
 use cma_core_store::{
+    sandbox_custody_validation::allows_decoded_agent_purge,
     sandbox_storage::agent_records::{agent_document, read_agent, AgentRowRepairs},
     turn_timeout_purge::{
         agent_filter, load_purgeable_agents, row_disposition,
-        rules::{decoded_row_matches, decoded_row_purgeable, RowDisposition, TimeoutShape},
+        rules::{decoded_row_matches, RowDisposition, TimeoutShape},
         timeout_shape, PurgeAgentsError,
     },
 };
@@ -202,7 +203,7 @@ async fn only_a_settled_timeout_of_the_same_agent_allows_the_purge() {
         ("sbx-b", true, false, false),
         ("sbx-b", true, true, false),
     ] {
-        let accepted = decoded_row_purgeable("sbx-a", observed, has_timeout, blocks);
+        let accepted = allows_decoded_agent_purge("sbx-a", observed, has_timeout, || blocks);
         assert_eq!(accepted, allowed, "{observed} {has_timeout} {blocks}");
     }
 }

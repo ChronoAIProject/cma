@@ -29,11 +29,4 @@ pub open spec fn turn_timeout_purge_decoded_rule(
     accepted == (has_timeout && sandbox@ == observed@)
 }
 
-pub open spec fn turn_timeout_purge_settled_rule(
-    sandbox: &str, observed: &str, has_timeout: bool, blocks: bool, accepted: bool,
-) -> bool {
-    if blocks { !accepted }
-    else { turn_timeout_purge_decoded_rule(sandbox, observed, has_timeout, accepted) }
-}
-
 } // verus!

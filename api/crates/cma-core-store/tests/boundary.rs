@@ -1881,8 +1881,6 @@ mod unanswered_reads;
 #[path = "boundary/stop_receipt.rs"]
 mod stop_receipt;
 
-#[path = "boundary/restart_ready_finish.rs"]
-mod restart_ready_finish;
 
 #[path = "boundary/startup_failure_custody.rs"]
 mod startup_failure_custody;

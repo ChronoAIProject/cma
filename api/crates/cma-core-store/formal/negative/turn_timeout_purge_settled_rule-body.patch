@@ -1,7 +1,0 @@
---- a/src/turn_timeout_purge/rules.rs
-+++ b/src/turn_timeout_purge/rules.rs
-@@ -80,3 +80,3 @@
- ) -> bool {
--    decoded_row_matches(sandbox, observed, has_timeout) && !blocks
-+    decoded_row_matches(sandbox, observed, has_timeout)
- }

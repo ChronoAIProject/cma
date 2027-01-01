@@ -1,5 +1,5 @@
 use cma_core_store::turn_timeout_purge::rules::{
-    classify_row, decoded_row_matches, decoded_row_purgeable, purge_selector, RowDisposition, TimeoutShape,
+    classify_row, decoded_row_matches, purge_selector, RowDisposition, TimeoutShape,
 };
 use vstd::prelude::*;
 
@@ -27,14 +27,6 @@ fn decoded_purge_agent_requires_original_sandbox_and_timeout(expected: &str, obs
     let foreign = decoded_row_matches("sbx-a", "sbx-b", true);
     let absent = decoded_row_matches("sbx-a", "sbx-a", false);
     assert(actual == (expected@ == observed@) && same && !foreign && !absent); // checks turn_timeout_purge_decoded_rule with turn_timeout_purge_client::decoded_purge_agent_requires_original_sandbox_and_timeout in turn_timeout_purge::purge_decoded_agent_requires_sandbox_and_timeout
-}
-
-fn purge_waits_for_a_settled_timeout() {
-    let settled = decoded_row_purgeable("sbx-a", "sbx-a", true, false);
-    let open = decoded_row_purgeable("sbx-a", "sbx-a", true, true);
-    let foreign = decoded_row_purgeable("sbx-a", "sbx-b", true, false);
-    let absent = decoded_row_purgeable("sbx-a", "sbx-a", false, false);
-    assert(settled && !open && !foreign && !absent); // checks turn_timeout_purge_settled_rule with turn_timeout_purge_client::purge_waits_for_a_settled_timeout in turn_timeout_purge::only_a_settled_timeout_of_the_same_agent_allows_the_purge
 }
 
 }

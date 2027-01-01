@@ -43,15 +43,6 @@ pub struct StopReasons<'a> {
     pub binding_retired: &'a str,
 }
 
-/// The revisions of the three parents of an Agent.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug)]
-pub struct ParentRevisions {
-    pub sandbox: u64,
-    pub workspace: u64,
-    pub worktree: u64,
-}
-
 /// The revision of the stopped Agent and the place of its last entry.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,24 +117,6 @@ pub fn stop_fence(check: FenceCheck) -> Option<TransitionOutcome> {
         FenceCheck::StaleFence => Some(TransitionOutcome::StaleFence),
         FenceCheck::Superseded => Some(TransitionOutcome::Superseded),
     }
-}
-
-// Rule — The Agent, its three parents and its runtime are still the ones that answered the Stop.
-#[cfg_attr(verus_keep_ghost, verus_spec(kept =>
-    requires runtime.requires(()), crate::rules::answers_once(runtime),
-    ensures owner_stop_parents_rule(same_agent, current, observed, runtime, kept),
-))]
-pub fn stop_parents_kept<F: FnOnce() -> bool>(
-    same_agent: bool,
-    current: ParentRevisions,
-    observed: ParentRevisions,
-    runtime: F,
-) -> bool {
-    same_agent
-        && current.sandbox == observed.sandbox
-        && current.workspace == observed.workspace
-        && current.worktree == observed.worktree
-        && runtime()
 }
 
 // Rule — The stopped Agent has the next revision, and its last entry the next place in the log.

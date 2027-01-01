@@ -1,6 +1,6 @@
 --- a/src/agent_worker_transaction/owner_stop/rules.rs
 +++ b/src/agent_worker_transaction/owner_stop/rules.rs
-@@ -178,3 +178,3 @@
+@@ -151,3 +151,3 @@
          Ok(Some(_)) => StopLog::Written,
 -        Ok(None) => StopLog::Missing,
 +        Ok(None) => StopLog::Written,

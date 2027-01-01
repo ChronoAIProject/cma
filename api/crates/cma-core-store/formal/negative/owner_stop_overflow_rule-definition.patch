@@ -1,6 +1,6 @@
 --- a/src/agent_worker_transaction/owner_stop/rules_spec.rs
 +++ b/src/agent_worker_transaction/owner_stop/rules_spec.rs
-@@ -118,3 +118,3 @@
+@@ -103,3 +103,3 @@
  pub open spec fn owner_stop_overflow_rule(overflow: StopWriteOverflow, field: &str) -> bool {
 -    field@ == match overflow {
 +    overflow is OriginFence || field@ == match overflow {

@@ -1,6 +1,6 @@
 --- a/src/agent_worker_transaction/owner_stop/rules.rs
 +++ b/src/agent_worker_transaction/owner_stop/rules.rs
-@@ -91,3 +91,3 @@
+@@ -82,3 +82,3 @@
      }
 -    if parents && receipt() {
 +    if receipt() {

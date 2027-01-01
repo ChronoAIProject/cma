@@ -31,7 +31,10 @@ use super::{
 use crate::{
     agent_failure_pacing::ownership::SETTLED_OPERATION,
     agent_log_segments::{
-        log_store::AgentLogs, read_observation::ReadPort, transaction_scope::TransactionScope,
+        log_store::AgentLogs,
+        read_observation::ReadPort,
+        startup_failure_rules::{failure_custody, FailureCustody},
+        transaction_scope::TransactionScope,
     },
     guarded::{check_fence, transition_with_fence_where},
     sandbox_transactions::operation_phase_rules::{confirmed_transition, fence_refusal},
@@ -272,7 +275,7 @@ impl FailedStartup<'_> {
         failed_read(seen, commit_unknown, unanswered).settle(current)
     }
 
-    // formal: core — Publish the failure of the claimed startup and end its lease. | MongoDB driver | The scope, the fence and the claimed rows are checked before any write. Both guarded writes use this rule. | sandbox_transactions::operation_phase_rules::confirmed_transition
+    // formal: core — Publish the failure of the claimed startup and end its lease. | MongoDB driver | The scope, the fence and the claimed rows are checked before any write. Both guarded writes use this rule. Also decided by agent_log_segments::startup_failure_rules::failure_custody. | sandbox_transactions::operation_phase_rules::confirmed_transition
     pub async fn apply<A: Sync, P: ReadPort>(
         &self,
         store: AgentLogs<'_, A, P>,
@@ -307,15 +310,19 @@ impl FailedStartup<'_> {
             return Ok(Confirmed::Superseded);
         }
         let current = P::read_agent(&row)?;
-        if !self
+        let holds = self
             .rollback
             .matches_claimed_agent(store.application, &claimed.agent, scope, &row, &current)
-            .await?
-            || !self
+            .await?;
+        let mut custody = failure_custody(holds, None);
+        if custody == FailureCustody::PinParents {
+            let pinned = self
                 .rollback
                 .pin_hierarchy(store.application, &claimed.parents, scope, &current)
-                .await?
-        {
+                .await?;
+            custody = failure_custody(holds, Some(pinned));
+        }
+        if custody != FailureCustody::Held {
             return Ok(Confirmed::Superseded);
         }
         self.check_startup_command(store.application, end.read_command, scope, &row, &current)

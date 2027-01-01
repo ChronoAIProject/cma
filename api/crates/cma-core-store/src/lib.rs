@@ -99,7 +99,6 @@ pub mod outbox_debt_state;
 pub mod owner_hierarchy;
 pub mod restart_acceptance_receipt;
 pub mod restart_ready_custody;
-pub mod restart_ready_finish;
 pub mod retained_log_validation;
 pub mod retained_provider_readback;
 pub mod retained_revive_agents;

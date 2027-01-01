@@ -1,6 +1,6 @@
 --- a/src/agent_worker_transaction/owner_stop/rules.rs
 +++ b/src/agent_worker_transaction/owner_stop/rules.rs
-@@ -198,3 +198,3 @@
+@@ -171,3 +171,3 @@
  pub fn worktree_failed(outcome: PreemptionOutcome) -> bool {
 -    matches!(outcome, PreemptionOutcome::Applied { .. })
 +    !matches!(outcome, PreemptionOutcome::Superseded)

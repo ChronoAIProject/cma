@@ -1,6 +1,6 @@
 //! Select and check Agent rows before purging a retired Sandbox.
 
-use crate::CoreStore;
+use crate::{sandbox_custody_validation::allows_decoded_agent_purge, CoreStore};
 use futures_util::TryStreamExt as _;
 use layer2_core::sandbox::{store::SandboxStoreError, Agent};
 use layer2_core::SandboxId;
@@ -9,7 +9,7 @@ use mongodb::ClientSession;
 
 pub mod rules;
 
-use rules::{classify_row, decoded_row_purgeable, purge_selector, RowDisposition, TimeoutShape};
+use rules::{classify_row, purge_selector, RowDisposition, TimeoutShape};
 
 /// Why the Agents of a Sandbox may not be purged now.
 #[derive(Debug)]
@@ -21,7 +21,7 @@ pub enum PurgeAgentsError {
 /// Read every Agent row whose mirrored or retained Sandbox is this one, in the
 /// purge transaction. Both must agree, and every retained turn timeout must be
 /// absent or a validated settled timeout of the same Agent incarnation.
-// formal: blocked — Read the Agent rows of both Sandbox addresses and check each of them. | MongoDB cursor and the row reader of the caller | The driver reads in the session of the purge. Decided by turn_timeout_purge::rules::purge_selector, turn_timeout_purge::rules::classify_row and turn_timeout_purge::rules::decoded_row_purgeable. | turn_timeout_purge::every_agent_of_the_sandbox_is_checked_in_the_purge_session
+// formal: blocked — Read the Agent rows of both Sandbox addresses and check each of them. | MongoDB cursor and the row reader of the caller | The driver reads in the session of the purge. Decided by turn_timeout_purge::rules::purge_selector, turn_timeout_purge::rules::classify_row and sandbox_custody_validation::allows_decoded_agent_purge. | turn_timeout_purge::every_agent_of_the_sandbox_is_checked_in_the_purge_session
 pub async fn load_purgeable_agents(
     store: &CoreStore,
     id: &SandboxId,
@@ -55,13 +55,13 @@ pub async fn load_purgeable_agents(
     Ok(documents)
 }
 
-// formal: core — Accept only the settled timeout of an Agent of this Sandbox. | Layer 2 Agent and its timeout check | Pass both Sandboxes, the presence of the timeout and the answer of Layer 2. | turn_timeout_purge::rules::decoded_row_purgeable
+// formal: core — Accept only the settled timeout of an Agent of this Sandbox. | Layer 2 Agent and its timeout check | Pass both Sandboxes, the presence of the timeout and the answer of Layer 2. | sandbox_custody_validation::allows_decoded_agent_purge
 fn agent_purgeable(id: &SandboxId, agent: &Agent) -> bool {
-    decoded_row_purgeable(
+    allows_decoded_agent_purge(
         id.as_str(),
         agent.sandbox_id.as_str(),
         agent.conversation.turn_timeout.is_some(),
-        agent.blocks_retired_sandbox_purge(),
+        || agent.blocks_retired_sandbox_purge(),
     )
 }
 

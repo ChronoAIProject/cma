@@ -1,6 +1,6 @@
 --- a/src/agent_worker_transaction/owner_stop/rules.rs
 +++ b/src/agent_worker_transaction/owner_stop/rules.rs
-@@ -213,3 +213,3 @@
+@@ -186,3 +186,3 @@
              Some(at) => StopEnd::ReadBack { write, at },
 -            None => StopEnd::Unconfirmed(error),
 +            None => StopEnd::Answer(TransitionOutcome::Applied),

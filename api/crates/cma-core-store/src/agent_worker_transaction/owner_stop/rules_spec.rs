@@ -47,21 +47,6 @@ pub open spec fn owner_stop_fence_rule(check: FenceCheck, refused: Option<Transi
     }
 }
 
-#[verifier::prophetic]
-pub open spec fn owner_stop_parents_rule<F: FnOnce() -> bool>(
-    same_agent: bool,
-    current: ParentRevisions,
-    observed: ParentRevisions,
-    runtime: F,
-    kept: bool,
-) -> bool {
-    if same_agent && current == observed {
-        runtime.ensures((), kept)
-    } else {
-        !kept
-    }
-}
-
 pub open spec fn owner_stop_numbers_rule(revision: u64, last: u64, numbers: StopNumbers) -> bool {
     if revision == u64::MAX {
         numbers is RevisionFull

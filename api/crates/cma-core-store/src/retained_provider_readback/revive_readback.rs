@@ -2,12 +2,12 @@
 
 use super::revive_readback_rules::{
     compared_lease, reopen_deletions, retained_custody, retained_read_guard, retained_target,
-    revive_generation_pinned, revive_slot_ready, stored_target_matches, ReopenDeletions,
-    RetainedCustody, RetainedReadGuard, RetainedTarget,
+    revive_generation_pinned, revive_slot_ready, ReopenDeletions, RetainedCustody,
+    RetainedReadGuard, RetainedTarget,
 };
 use super::{
     check_revive_provider_source, check_revive_publication, decode_revive_dispatch,
-    provider_row_matches, read_provider_row, verified_revive_source, ReviveBatchDispatch,
+    provider_row_matches_target, read_provider_row, verified_revive_source, ReviveBatchDispatch,
     ReviveCredentialRenewal,
 };
 use crate::retained_revive_agents::{read_paused_agents, RetainedReviveAgentReadError};
@@ -16,7 +16,7 @@ use crate::transaction_terminal::{publication::start_transaction, GuardedTermina
 use crate::work_schema::numbered_phase::operation_phase_filter;
 use crate::worktrees::read_worktree;
 use crate::CoreStore;
-use cma_operation_runner::fenced_timeout::{OperationContext, OperationResource, QuiescenceTarget};
+use cma_operation_runner::fenced_timeout::{OperationContext, QuiescenceTarget};
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -133,7 +133,7 @@ impl CoreStore {
 
     /// Majority read of the exact current retained operation, including scalar
     /// phase guards, the original deadline and any forward-only lease renewal.
-    // formal: blocked — Read one admitted row, then keep it only for the same counters, target and renewed lease. | MongoDB driver, BSON and Sandbox aggregates | Decided by retained_provider_readback::revive_readback_rules::retained_read_guard, retained_provider_readback::rules::retained_provider_counters_match, retained_provider_readback::revive_readback_rules::stored_target_matches, cma_sandbox_domain::sandbox_operation::operation_owns_work and retained_provider_readback::revive_readback_rules::retained_custody. | retained_revive_readback::another_operation_is_refused_before_any_read
+    // formal: blocked — Read one admitted row, then keep it only for the same counters, target and renewed lease. | MongoDB driver, BSON and Sandbox aggregates | Decided by retained_provider_readback::revive_readback_rules::retained_read_guard, retained_provider_readback::revive_readback_rules::retained_row_matches, cma_sandbox_domain::sandbox_operation::operation_owns_work and retained_provider_readback::revive_readback_rules::retained_custody. | retained_revive_readback::another_operation_is_refused_before_any_read
     pub async fn read_retained_provider_row(
         &self,
         records: &impl RetainedReviveRecords,

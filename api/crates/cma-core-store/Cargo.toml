@@ -1704,7 +1704,6 @@ items = [
     "turn_timeout_purge::PurgeAgentsError::Driver",
     "turn_timeout_purge::PurgeAgentsError::Driver::0",
     "turn_timeout_purge::load_purgeable_agents",
-    "turn_timeout_purge::rules::decoded_row_purgeable",
 ]
 
 [[package.metadata.cma.does]]
@@ -9677,28 +9676,11 @@ check = "exports"
 text = "Keep the receipt of a Stop and settle its Agent only for the exact operation, parents and runtime."
 items = [
     "sandbox_transactions::stop_receipt_rules",
-    "sandbox_transactions::stop_receipt_rules::StopOperation",
-    "sandbox_transactions::stop_receipt_rules::StopOperation::kind",
-    "sandbox_transactions::stop_receipt_rules::StopOperation::phase",
-    "sandbox_transactions::stop_receipt_rules::StoppedRuntime",
-    "sandbox_transactions::stop_receipt_rules::StoppedRuntime::generation",
-    "sandbox_transactions::stop_receipt_rules::StoppedRuntime::boot",
-    "sandbox_transactions::stop_receipt_rules::StoppedRuntime::home",
     "sandbox_transactions::stop_receipt_rules::StopParentRevisions",
     "sandbox_transactions::stop_receipt_rules::StopParentRevisions::sandbox",
     "sandbox_transactions::stop_receipt_rules::StopParentRevisions::workspace",
     "sandbox_transactions::stop_receipt_rules::StopParentRevisions::worktree",
-    "sandbox_transactions::stop_receipt_rules::stop_receipt_kept",
-    "sandbox_transactions::stop_receipt_rules::stop_answered",
     "sandbox_transactions::stop_receipt_rules::stop_parents_kept",
-]
-
-[[package.metadata.cma.does]]
-check = "exports"
-text = "Finish a Restart only on its guarded parents, its checkout and its retained runtime."
-items = [
-    "restart_ready_finish",
-    "restart_ready_finish::restart_parents_hold",
 ]
 
 [[package.metadata.cma.does]]

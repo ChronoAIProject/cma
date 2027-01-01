@@ -1,7 +1,0 @@
---- a/src/restart_ready_finish.rs
-+++ b/src/restart_ready_finish.rs
-@@ -14,3 +14,3 @@
- pub fn restart_parents_hold<F: FnOnce() -> bool>(guards: &RestartReadyGuards, runtime: F) -> bool {
--    guards.parent && runtime() && guards.checkout
-+    (guards.parent && runtime()) || guards.checkout
- }

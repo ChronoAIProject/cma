@@ -62,9 +62,11 @@ impl PublicationError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent_control_transaction::ApplyError;
+    use layer2_core::sandbox::store::AgentControlStoreError;
 
     fn refusal(error: PublicationError) -> AgentControlStoreError {
-        match error.into_control() {
+        match ApplyError::from(error) {
             ApplyError::Domain(error) => error,
             ApplyError::Driver(error) => panic!("unexpected driver error: {error}"),
         }
@@ -90,7 +92,7 @@ mod tests {
         );
         let driver = TransactionLogError::Driver(mongodb::error::Error::custom("connection lost"));
         assert!(matches!(
-            PublicationError::from(driver).into_control(),
+            ApplyError::from(PublicationError::from(driver)),
             ApplyError::Driver(error) if error.get_custom::<&str>() == Some(&"connection lost")
         ));
 

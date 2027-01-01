@@ -57,7 +57,10 @@ use crate::{
         GuardedWriteError, TransitionOutcome,
     },
     sandbox_storage::agent_records::agent_replacement_fields,
-    sandbox_transactions::stop_settlement_query::{self, StopWriteIdentity},
+    sandbox_transactions::{
+        stop_receipt_rules::{stop_parents_kept, StopParentRevisions},
+        stop_settlement_query::{self, StopWriteIdentity},
+    },
     worktrees::worktree_replacement_fields,
     CoreStore,
 };
@@ -65,8 +68,8 @@ use crate::{
 pub mod rules;
 use rules::{
     keeps_stop_reply, stop_budget, stop_end, stop_fails_worktree, stop_fence, stop_log,
-    stop_numbers, stop_overflow_field, stop_parents_kept, stop_settles, worktree_failed,
-    ParentRevisions, StopBudget, StopEnd, StopLog, StopNumbers, StopReasons, StopRequest,
+    stop_numbers, stop_overflow_field, stop_settles, worktree_failed, StopBudget, StopEnd, StopLog,
+    StopNumbers, StopReasons, StopRequest,
 };
 
 /// Hold the ownership of this Agent in the transaction. The application owns the fence.
@@ -284,7 +287,7 @@ impl<R: Clone + Serialize + Sync> AdmittedStop<'_, R> {
     }
 
     /// Write the stopped Agent, its log entry, its Worktree and its event in the caller's transaction.
-    // formal: core — Settle the Stop only while the Agent, its parents and its runtime are the ones that answered. | MongoDB driver and BSON | The fence is checked first. Each refusal ends the settlement before the next write. Also decided by agent_worker_transaction::owner_stop::rules::stop_fence, agent_worker_transaction::owner_stop::rules::stop_log and agent_worker_transaction::publication_parents::rules::lease_settled. | agent_worker_transaction::owner_stop::rules::stop_parents_kept
+    // formal: core — Settle the Stop only while the Agent, its parents and its runtime are the ones that answered. | MongoDB driver and BSON | The fence is checked first. Each refusal ends the settlement before the next write. Also decided by agent_worker_transaction::owner_stop::rules::stop_fence, agent_worker_transaction::owner_stop::rules::stop_log and agent_worker_transaction::publication_parents::rules::lease_settled. | sandbox_transactions::stop_receipt_rules::stop_parents_kept
     pub async fn settle<A: Sync, P: ReadPort>(
         &self,
         (store, core): (AgentLogs<'_, A, P>, &CoreStore),
@@ -389,7 +392,7 @@ impl<R: Clone + Serialize + Sync> AdmittedStop<'_, R> {
         }))
     }
 
-    // formal: core — Compare the Agent, the three revisions and the runtime with the ones of the acknowledgement. | Layer 2 Agent and Sandbox | Also decided by agent_control_transaction::rules::renewed_agent and agent_control_lineage::rules::retained_runtime. | agent_worker_transaction::owner_stop::rules::stop_parents_kept
+    // formal: core — Compare the Agent, the three revisions and the runtime with the ones of the acknowledgement. | Layer 2 Agent and Sandbox | Also decided by agent_control_transaction::rules::renewed_agent and agent_control_lineage::rules::retained_runtime. | sandbox_transactions::stop_receipt_rules::stop_parents_kept
     fn still_answers(&self, current: &ControlSnapshot) -> bool {
         let AcknowledgedStop {
             agent,
@@ -397,12 +400,12 @@ impl<R: Clone + Serialize + Sync> AdmittedStop<'_, R> {
             parents,
             ..
         } = &self.stop;
-        let now = ParentRevisions {
+        let now = StopParentRevisions {
             sandbox: current.sandbox.revision,
             workspace: current.workspace.revision,
             worktree: current.worktree.revision,
         };
-        let observed = ParentRevisions {
+        let observed = StopParentRevisions {
             sandbox: parents.sandbox_revision,
             workspace: parents.workspace_revision,
             worktree: parents.worktree_revision,

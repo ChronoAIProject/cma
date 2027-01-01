@@ -41,17 +41,6 @@ fn another_fence_has_its_own_answer() {
     assert(current is None && stale == Some(TransitionOutcome::StaleFence) && missing == Some(TransitionOutcome::Superseded)); // checks owner_stop_fence_rule with owner_stop_client::another_fence_has_its_own_answer in owner_stop::each_answer_of_a_step_has_its_own_meaning
 }
 
-fn a_changed_lineage_no_longer_answers() {
-    let seen = ParentRevisions { sandbox: 1, workspace: 2, worktree: 3 };
-    let kept = stop_parents_kept(true, seen, seen, || -> (r: bool) ensures r { true });
-    let runtime = stop_parents_kept(true, seen, seen, || -> (r: bool) ensures !r { false });
-    let agent = stop_parents_kept(false, seen, seen, || -> (r: bool) ensures r { true });
-    let sandbox = stop_parents_kept(true, ParentRevisions { sandbox: 2, ..seen }, seen, || -> (r: bool) ensures r { true });
-    let workspace = stop_parents_kept(true, ParentRevisions { workspace: 3, ..seen }, seen, || -> (r: bool) ensures r { true });
-    let worktree = stop_parents_kept(true, ParentRevisions { worktree: 4, ..seen }, seen, || -> (r: bool) ensures r { true });
-    assert(kept && !runtime && !agent && !sandbox && !workspace && !worktree); // checks owner_stop_parents_rule with owner_stop_client::a_changed_lineage_no_longer_answers in owner_stop::a_lineage_that_no_longer_answers_is_not_written
-}
-
 fn a_stop_takes_the_next_numbers() {
     let next = stop_numbers(5, 2);
     let revision = stop_numbers(u64::MAX, 2);
@@ -114,19 +103,6 @@ proof fn stop_budget_has_one_answer<F: FnOnce() -> bool>(
         receipt.requires(()), forall |yes: bool| !(#[trigger] receipt.ensures((), yes) && receipt.ensures((), !yes)),
         stop_budget_rule(interrupts, parents, receipt, one),
         stop_budget_rule(interrupts, parents, receipt, other),
-    ensures
-        one == other,
-{
-}
-
-/// The same inputs have one answer.
-proof fn stop_parents_kept_has_one_answer<F: FnOnce() -> bool>(
-    same_agent: bool, current: ParentRevisions, observed: ParentRevisions, runtime: F, one: bool, other: bool,
-)
-    requires
-        runtime.requires(()), forall |yes: bool| !(#[trigger] runtime.ensures((), yes) && runtime.ensures((), !yes)),
-        owner_stop_parents_rule(same_agent, current, observed, runtime, one),
-        owner_stop_parents_rule(same_agent, current, observed, runtime, other),
     ensures
         one == other,
 {

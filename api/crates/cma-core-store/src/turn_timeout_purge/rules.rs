@@ -67,16 +67,3 @@ pub fn classify_row(
 pub fn decoded_row_matches(sandbox: &str, observed: &str, has_timeout: bool) -> bool {
     observed == sandbox && has_timeout
 }
-
-/// A decoded Agent may be purged only after its own retained timeout has settled.
-#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    ensures turn_timeout_purge_settled_rule(sandbox, observed, has_timeout, blocks, result)
-))]
-pub fn decoded_row_purgeable(
-    sandbox: &str,
-    observed: &str,
-    has_timeout: bool,
-    blocks: bool,
-) -> bool {
-    decoded_row_matches(sandbox, observed, has_timeout) && !blocks
-}

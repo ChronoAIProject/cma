@@ -1,6 +1,6 @@
 --- a/src/agent_worker_transaction/owner_stop/rules.rs
 +++ b/src/agent_worker_transaction/owner_stop/rules.rs
-@@ -192,3 +192,3 @@
+@@ -165,3 +165,3 @@
  pub fn stop_fails_worktree(status: WorktreeStatus) -> bool {
 -    matches!(status, WorktreeStatus::Creating)
 +    matches!(status, WorktreeStatus::Creating | WorktreeStatus::Ready)
