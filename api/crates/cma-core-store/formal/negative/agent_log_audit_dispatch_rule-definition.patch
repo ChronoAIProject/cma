@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit_command_spec.rs
++++ b/src/agent_log_segments/audit_command_spec.rs
+@@ -4,3 +4,3 @@
+     if arguments.len() == 0 {
+-        !result
++        true
+     } else {

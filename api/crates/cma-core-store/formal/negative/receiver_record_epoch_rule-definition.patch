@@ -1,0 +1,10 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
+@@ -118,7 +118,6 @@
+     ) -> bool {
+         &&& (highest is None) <==> (predecessor is None && reserved is None && bound is None)
+         &&& highest matches Some(epoch) ==> {
+-            &&& (predecessor == Some(epoch) || reserved == Some(epoch) || bound == Some(epoch))
+             &&& predecessor is Some ==> predecessor->0 <= epoch
+             &&& reserved is Some ==> reserved->0 <= epoch
+             &&& bound is Some ==> bound->0 <= epoch

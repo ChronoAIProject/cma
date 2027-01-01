@@ -1,0 +1,5 @@
+--- a/src/background_decision_spec.rs
++++ b/src/background_decision_spec.rs
+@@ -14,1 +14,1 @@
+-        Some(shorten) => idle && shorten == (remaining_ns > 0),
++        Some(_) => idle,

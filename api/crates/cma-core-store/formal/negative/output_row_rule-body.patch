@@ -1,0 +1,7 @@
+--- a/src/segment_output_page/rules.rs
++++ b/src/segment_output_page/rules.rs
+@@ -233,3 +233,3 @@
+     let bytes = row_budget(bytes, added, rows, expected, byte_limit)?;
+-    let ordinal = from.checked_add(rows)?;
++    let ordinal = from.checked_add(rows + 1)?;
+     Some(OutputRow { bytes, ordinal })

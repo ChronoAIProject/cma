@@ -1,0 +1,7 @@
+--- a/src/creation_evidence_spec.rs
++++ b/src/creation_evidence_spec.rs
+@@ -89,3 +89,3 @@
+     if expired == Some(true) {
+-        result == Some(false)
++        result is None || result == Some(false)
+     } else if expired == Some(false) && (has_no_receipt || has_retained_binary) {

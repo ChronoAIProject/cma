@@ -2,15 +2,16 @@
 //! plus the unmerged slow-path fallback when migrated U4 debt advances `op_fence`.
 
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_core_store::operation_claims::{
+    folded_retirement::{completed_claim_document, FoldedClaim},
+    OPERATIONS as OPERATION_CLAIMS,
+};
 use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxEventKind};
 use layer2_core::SubjectId;
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::ReturnDocument;
 use mongodb::{ClientSession, Namespace};
 
-use super::claim_fold::{
-    completed_claim_document, insert_completed_claim_in_tx, FoldedClaim, OPERATION_CLAIMS,
-};
 use super::retire_prefetch::PrefetchedCommandSettlement;
 use super::*;
 use crate::sandbox::native_retire::RetirementOutcome;
@@ -338,7 +339,10 @@ pub(super) async fn finish_unmerged_seal(
     .await?;
     let encoded_outcome = if let Some(folded) = folded_claim {
         let encoded = (folded.encode_outcome)(&sandbox).map_err(ApplyError::Domain)?;
-        insert_completed_claim_in_tx(store, tx, folded.claim, encoded.clone()).await?;
+        store
+            .core()
+            .insert_completed_claim(tx, folded.claim, encoded.clone())
+            .await?;
         Some(encoded)
     } else {
         None

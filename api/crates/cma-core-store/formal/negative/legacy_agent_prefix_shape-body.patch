@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -251,3 +251,3 @@
+         && evidence.bytes <= max_bytes
+-        && (evidence.head != 0 || (evidence.bytes == 0 && evidence.zero_head_hash))
++        && (evidence.head != 0 || evidence.bytes == 0)
+         && evidence.through == evidence.head

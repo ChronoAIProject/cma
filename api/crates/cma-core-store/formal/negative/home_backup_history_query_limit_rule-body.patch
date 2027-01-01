@@ -1,0 +1,7 @@
+--- a/src/home_backups/retention_rules.rs
++++ b/src/home_backups/retention_rules.rs
+@@ -38,3 +38,3 @@
+ pub fn home_backup_history_query_limit() -> i64 {
+-    4097
++    4096
+ }

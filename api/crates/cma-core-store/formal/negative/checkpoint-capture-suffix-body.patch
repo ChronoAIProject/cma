@@ -1,0 +1,7 @@
+--- a/src/work_schema/checkpoint_capture/rules.rs
++++ b/src/work_schema/checkpoint_capture/rules.rs
+@@ -49,3 +49,3 @@
+ pub fn checkpoint_has_writer_hold(generation: u64) -> bool {
+-    generation != 0
++    generation == 0
+ }

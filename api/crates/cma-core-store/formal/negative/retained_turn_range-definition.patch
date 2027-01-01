@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -114,3 +114,3 @@
+ pub open spec fn retained_turn_range(turn: u64, head: u64, result: bool) -> bool {
+-    result == (1 <= turn <= head)
++    result ==> (1 <= turn <= head)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/active_proof/successor.rs
++++ b/src/agent_log_segments/active_proof/successor.rs
+@@ -74,3 +74,3 @@
+     }
+-    Some(leaves)
++    Some(Vec::new())
+ }

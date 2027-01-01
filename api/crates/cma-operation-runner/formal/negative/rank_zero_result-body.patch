@@ -1,0 +1,7 @@
+--- a/src/routing.rs
++++ b/src/routing.rs
+@@ -90,3 +90,3 @@
+ pub fn is_rank_zero(local_rank: Option<usize>) -> bool {
+-    matches!(local_rank, Some(0))
++    matches!(local_rank, None | Some(0))
+ }

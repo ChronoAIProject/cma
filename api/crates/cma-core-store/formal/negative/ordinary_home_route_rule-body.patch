@@ -1,0 +1,7 @@
+--- a/src/create_rollback/rules.rs
++++ b/src/create_rollback/rules.rs
+@@ -216,3 +216,3 @@
+         (Some(home), Some(Some(receipt))) => OrdinaryHomeRoute::Bind(home, receipt),
+-        (Some(home), None) => OrdinaryHomeRoute::Release(home),
++        (Some(_), None) => OrdinaryHomeRoute::Keep,
+         (Some(_), Some(None)) | (None, None) => OrdinaryHomeRoute::Keep,

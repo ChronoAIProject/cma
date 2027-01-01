@@ -1,9 +1,7 @@
 //! Scoped checkpoint domain validation; the root alone commits or aborts.
 use super::*;
-use domain::{
-    capacity_prefix,
-    checkpoint::{replay, replay_at_anchor, write, write_from_row, Authority},
-};
+use cma_core_store::conversation_capacity_prefix::PrefixPersistenceError;
+use domain::checkpoint::{replay, replay_at_anchor, write, write_from_row, Authority};
 use layer2_core::sandbox::{store::AgentMessageCheckpoint, AgentStatus, AgentUpdateOutcome};
 
 pub(in crate::store) async fn apply_turn_policy(
@@ -246,13 +244,16 @@ pub(in crate::store) async fn apply(
         // Replace the active checkpoint with the compact receipt before adding
         // the retained prefix, avoiding two large checkpoints in one document.
         // Both writes remain part of this same transaction.
-        Box::pin(capacity_prefix::preserve(
-            store,
-            &row,
-            proof,
-            scope.session(),
-        ))
-        .await?;
+        Box::pin(
+            store
+                .core()
+                .preserve_conversation_capacity_prefix(&row, proof, scope.session()),
+        )
+        .await
+        .map_err(|error| match error {
+            PrefixPersistenceError::Domain(error) => ApplyError::Domain(error),
+            PrefixPersistenceError::Driver(error) => ApplyError::Driver(error),
+        })?;
     }
     Ok((next.outcome.clone(), publication))
 }

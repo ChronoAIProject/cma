@@ -1,0 +1,5 @@
+--- a/src/feature_bundle_decision_spec.rs
++++ b/src/feature_bundle_decision_spec.rs
+@@ -22,1 +22,1 @@
+-        && after == bundle_source_insert_at(before, number, name, cut)
++        && (cut < before.len() && before[cut].0 == number || after == bundle_source_insert_at(before, number, name, cut))

@@ -1,0 +1,5 @@
+--- a/src/agent_output_index_spec.rs
++++ b/src/agent_output_index_spec.rs
+@@ -97,1 +97,1 @@
+-    next <==> row.same_agent && row.sequence == through + 1 && exact(row.sequence as int) && !(row.event is TurnStarted)
++    next ==> row.same_agent && row.sequence == through + 1 && exact(row.sequence as int) && !(row.event is TurnStarted)

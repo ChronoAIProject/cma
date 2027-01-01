@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_state_spec.rs
++++ b/src/outbox_debt_state_spec.rs
+@@ -37,3 +37,3 @@
+             &&& !state.has_source_guard && !has_guard_evidence
+-            &&& (state.phase is Settled ==> state.has_settlement)
++            &&& (state.phase is Settled ==> (state.has_settlement || state.sandbox_origin))
+         },

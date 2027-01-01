@@ -1,0 +1,11 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -152,3 +152,5 @@
+-    &&& (result is Reuse <==> repeated)
+-    &&& (result is Replace <==> !repeated && (next_fence > last_fence || rollback))
+-    &&& (result is Refuse <==> !repeated && !(next_fence > last_fence || rollback))
++    (next_fence < last_fence && result is Reuse) || ({
++        &&& (result is Reuse <==> repeated)
++        &&& (result is Replace <==> !repeated && (next_fence > last_fence || rollback))
++        &&& (result is Refuse <==> !repeated && !(next_fence > last_fence || rollback))
++    })

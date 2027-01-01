@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_budget/rules.rs
++++ b/src/agent_log_segments/capture_budget/rules.rs
+@@ -17,3 +17,3 @@
+ pub fn sizing_start<Proof>(active_count: i64, proof: Option<Proof>) -> SizingStart<Proof> {
+-    if active_count == 0 {
++    if active_count <= 0 {
+         return SizingStart::Conflict;

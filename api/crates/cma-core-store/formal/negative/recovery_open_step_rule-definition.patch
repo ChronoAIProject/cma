@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_discriminators_spec.rs
++++ b/src/agent_capacity_recovery/carrier_discriminators_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn recovery_open_step_rule(step: &str, allowed: bool) -> bool {
+-    allowed == (step@ == "open_conversation"@)
++    if allowed { step@ == "open_conversation"@ || step@ == "open"@ } else { step@ != "open_conversation"@ }
+ }

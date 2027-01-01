@@ -1,0 +1,10 @@
+--- a/src/home_backups/codec_rules.rs
++++ b/src/home_backups/codec_rules.rs
+@@ -120,5 +120,5 @@
+     if transient {
++        HomeBackupError::Unavailable
++    } else {
+         HomeBackupError::Conflict
+-    } else {
+-        HomeBackupError::Unavailable
+     }

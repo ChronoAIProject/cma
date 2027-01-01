@@ -1,0 +1,7 @@
+--- a/src/checkpoint_tombstone.rs
++++ b/src/checkpoint_tombstone.rs
+@@ -29,3 +29,3 @@
+ pub fn checkpoint_tombstone_next_attempt(attempts: i64) -> i64 {
+-    if attempts >= 19 {
++    if attempts >= 18 {
+         20

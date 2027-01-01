@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_storage/rules_spec.rs
++++ b/src/conversation_checkpoint_storage/rules_spec.rs
+@@ -95,3 +95,3 @@
+     pub open spec fn checkpoint_agent_lookup_rule(id: &str, plan: CheckpointAgentLookup) -> bool {
+-        plan.field@ == "_id"@ && plan.id@ == id@
++        plan.id@ == id@
+     }

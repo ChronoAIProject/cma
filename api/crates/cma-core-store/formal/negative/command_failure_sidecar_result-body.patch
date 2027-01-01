@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_row_rules.rs
++++ b/src/agent_commands/command_row_rules.rs
+@@ -122,3 +122,3 @@
+         CommandFailureKind::Capacity => {
+-            CommandFailureSidecar::Capacity("session_capacity_unavailable")
++            CommandFailureSidecar::Capacity("execution_failed")
+         }

@@ -1,0 +1,11 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -202,3 +202,5 @@
+-    &&& (result is KeepForRetry <==> can_retry)
+-    &&& (result is RecordInvalid <==> !can_retry && contains_failures)
+-    &&& (result is ReportUnsettled <==> !can_retry && !contains_failures)
++    (local_drained && confirmation is ReceiverObserved && result is KeepForRetry) || ({
++        &&& (result is KeepForRetry <==> can_retry)
++        &&& (result is RecordInvalid <==> !can_retry && contains_failures)
++        &&& (result is ReportUnsettled <==> !can_retry && !contains_failures)
++    })

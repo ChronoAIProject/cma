@@ -1,0 +1,5 @@
+--- a/src/config_access_plan_spec.rs
++++ b/src/config_access_plan_spec.rs
+@@ -36,1 +36,1 @@
+-        Some(origins) => unique.len() <= 4 && origins@.map_values(|v: &str| v@) == unique,
++        Some(origins) => unique.len() <= 4,

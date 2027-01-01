@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/driver.rs
++++ b/src/fenced_timeout/driver.rs
+@@ -272,5 +272,5 @@
+     match observed {
+         Some(current) => Ok(current),
+-        None => Err(Outcome::Superseded),
++        None => Err(Outcome::StaleFence),
+     }
+ }

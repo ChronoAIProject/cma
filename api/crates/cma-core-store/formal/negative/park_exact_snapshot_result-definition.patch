@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/write_plan_spec.rs
++++ b/src/agent_commands/reconciliation_park/write_plan_spec.rs
+@@ -33,3 +33,3 @@
+         None => id.is_none(),
+-        Some(snapshot) => id == Some(snapshot.id) && snapshot.row == row,
++        Some(snapshot) => id == Some(snapshot.id),
+     }

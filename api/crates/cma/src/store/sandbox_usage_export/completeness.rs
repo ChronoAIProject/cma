@@ -134,12 +134,7 @@ struct ProjectedPrefix {
     position: Position,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum MinuteOutcome {
-    Staged,
-    Retry(&'static str),
-    Held(&'static str),
-}
+pub(super) type MinuteOutcome = cma_usage::completeness_outcomes::Outcome<'static>;
 
 impl CaptureStore {
     pub(crate) fn completeness_enabled(&self) -> bool {

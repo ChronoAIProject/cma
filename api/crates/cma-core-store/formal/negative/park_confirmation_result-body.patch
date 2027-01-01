@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/write_plan.rs
++++ b/src/agent_commands/reconciliation_park/write_plan.rs
+@@ -221,3 +221,3 @@
+     Some(ParkConfirmation {
+-        checked: true,
++        checked: false,
+         retained_reason: unchecked?,

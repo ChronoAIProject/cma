@@ -1,0 +1,7 @@
+--- a/src/create_rollback/create_allocation_dispatch/rules.rs
++++ b/src/create_rollback/create_allocation_dispatch/rules.rs
+@@ -526,3 +526,3 @@
+         Some(ProviderSendObservation { refused: true, .. }) => ProviderPostReplay::Refused,
+-        Some(ProviderSendObservation { object, .. }) => ProviderPostReplay::Observe { object },
++        Some(ProviderSendObservation { .. }) => ProviderPostReplay::Observe { object: None },
+     }

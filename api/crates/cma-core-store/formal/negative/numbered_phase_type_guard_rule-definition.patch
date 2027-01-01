@@ -1,0 +1,7 @@
+--- a/src/work_schema/numbered_phase/rules_spec.rs
++++ b/src/work_schema/numbered_phase/rules_spec.rs
+@@ -48,3 +48,3 @@
+         &&& (accepted is One ==> guard.comparison@ == "$eq"@)
+-        &&& (accepted is Any ==> guard.comparison@ == "$in"@)
++        &&& ((accepted matches PhaseBsonTypes::Any(tags) && tags@.len() > 0) ==> guard.comparison@ == "$in"@)
+     }

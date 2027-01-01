@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_legacy/suffix_rules.rs
++++ b/src/agent_log_segments/capture_legacy/suffix_rules.rs
+@@ -88,3 +88,3 @@
+     match event {
+-        SuffixEvent::Terminal(original) => *original == recorded,
++        SuffixEvent::Terminal(_) => turn == Some(recorded),
+         _ => turn == Some(recorded),

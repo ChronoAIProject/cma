@@ -1,0 +1,6 @@
+--- a/src/agent_titles/rules.rs
++++ b/src/agent_titles/rules.rs
+@@ -140,3 +140,2 @@
+                 && created.workspace == lineage.workspace
+-                && created.worktree == lineage.worktree
+         }

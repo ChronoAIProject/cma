@@ -1,13 +1,18 @@
 use super::*;
+use cma_access::execution_erasure::{
+    erasure_barrier_matches, erasure_barrier_updated, erasure_effect, erasure_effects_complete,
+    erasure_effects_deleted, erasure_family_count_matches, erasure_family_scan,
+    erasure_ids_deleted, erasure_member_generation, erasure_member_removable,
+    erasure_operation_observed, erasure_operation_removable, member_erasure, ErasureEffect,
+    ErasureEffectIdentity, ErasureMemberGeneration, ErasureMemberIdentity, MemberErasure,
+};
 use mongodb::{Collection, Database};
-use std::collections::{BTreeMap, BTreeSet};
-
-const MAX_FAMILY_ROWS: i64 = 256;
+use std::collections::BTreeMap;
 
 pub(in crate::store) struct Scope<'a> {
     pub subject: &'a str,
-    pub sandboxes: &'a BTreeSet<String>,
-    pub organization_sandboxes: &'a BTreeSet<String>,
+    pub sandboxes: &'a [&'a str],
+    pub organization_sandboxes: &'a [&'a str],
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -26,6 +31,9 @@ pub(in crate::store) enum EraseError {
 
 type Deleted = BTreeMap<&'static str, u64>;
 
+#[cfg(test)]
+mod transaction_tests;
+
 pub(in crate::store) async fn erase(
     db: &Database,
     collection: &'static str,
@@ -39,17 +47,22 @@ pub(in crate::store) async fn erase(
         collections: &collections,
         scope,
     };
-    let deleted = match plan.remove(collection, id, &mut session).await {
+    let result = plan.remove(collection, id, &mut session).await;
+    finish_removal(&mut session, result).await
+}
+
+async fn finish_removal(
+    session: &mut ClientSession,
+    result: Result<Deleted, EraseError>,
+) -> Result<Deleted, EraseError> {
+    let deleted = match result {
         Ok(deleted) => deleted,
         Err(error) => {
             let _ = session.abort_guarded().await;
             return Err(error);
         }
     };
-    if !matches!(
-        commit_transaction(&mut session).await,
-        CommitOutcome::Committed
-    ) {
+    if !matches!(commit_transaction(session).await, CommitOutcome::Committed) {
         return Err(EraseError::Unresolved);
     }
     Ok(deleted)
@@ -112,26 +125,27 @@ impl Removal<'_> {
         }
     }
 
+    // formal: blocked — Project the retained keys and check the actual owner scope in Access. | cross-crate call | Access proves owns_erasure_sandbox. This function passes it the retained keys, the subject and the Sandboxes of the erasure. | store::resource_access::execution::mongo_tests::direct_erasure::indexed_execution_erasure_preserves_foreign_grants_and_is_idempotent
     fn owns(&self, keys: &records::ErasureKeys) -> bool {
-        self.scope.sandboxes.contains(keys.sandbox_id.as_str())
-            && keys
-                .owner_subject
-                .as_ref()
-                .is_some_and(|owner| owner.as_str() == self.scope.subject)
+        let keys = keys.retained_keys();
+        cma_access::execution_erasure::owns_erasure_sandbox(
+            &keys,
+            self.scope.subject,
+            self.scope.sandboxes,
+        )
     }
 
+    // formal: blocked — Project the retained keys and check the actual organization scope in Access. | cross-crate call | Access proves matches_erasure_actor. This function passes it the retained keys, the subject and the organization Sandboxes of the erasure. | store::resource_access::execution::mongo_tests::direct_erasure::indexed_execution_erasure_preserves_foreign_grants_and_is_idempotent
     fn actor(&self, keys: &records::ErasureKeys) -> bool {
-        keys.owner_subject.is_some()
-            && keys
-                .actor_subject
-                .as_ref()
-                .is_some_and(|actor| actor.as_str() == self.scope.subject)
-            && !self
-                .scope
-                .organization_sandboxes
-                .contains(keys.sandbox_id.as_str())
+        let keys = keys.retained_keys();
+        cma_access::execution_erasure::matches_erasure_actor(
+            &keys,
+            self.scope.subject,
+            self.scope.organization_sandboxes,
+        )
     }
 
+    // formal: open — member_erasure proves the deletion selection. The MongoDB read, settlement, barrier write and deletion order still needs a boundary check.
     async fn remove_member(
         &self,
         row: &Document,
@@ -139,17 +153,19 @@ impl Removal<'_> {
         session: &mut ClientSession,
     ) -> Result<Deleted, EraseError> {
         let member = records::read_member(row).map_err(invalid)?;
-        let owned = self.owns(keys);
-        match member.basis.family() {
-            Some(family) if owned => {
+        let record_barrier = match member_erasure(
+            self.owns(keys),
+            member.basis.family(),
+            member.permit.is_some(),
+        ) {
+            MemberErasure::Family(family) => {
                 return self.remove_family(&family.origin, keys, session).await
             }
-            // Foreign independent executions lack a revocation generation.
-            None if !owned && member.permit.is_some() => return Err(EraseError::Retained),
-            _ => {}
-        }
+            MemberErasure::Retained => return Err(EraseError::Retained),
+            MemberErasure::Individual { record_barrier } => record_barrier,
+        };
         self.require_settled_effects(&member, row, session).await?;
-        if member.basis.family().is_some() {
+        if record_barrier {
             self.record_erased_member(&member, session).await?;
         }
         let mut deleted = Deleted::new();
@@ -163,6 +179,7 @@ impl Removal<'_> {
         Ok(deleted)
     }
 
+    // formal: blocked — Read retained effects in ordinal order. | MongoDB async cursor and BSON | erasure_effect proves identity, sequence and settlement refusal in order. erasure_effects_complete proves the final count. | store::resource_access::execution::mongo_tests::direct_erasure::independent_execution_erasure_waits_for_provider_settlement
     async fn require_settled_effects(
         &self,
         member: &ExecutionRecordV1,
@@ -178,31 +195,39 @@ impl Removal<'_> {
             .session(&mut *session)
             .await?;
         let mut ordinal = 0;
+        let member_identity = ErasureMemberIdentity {
+            registration: &member.registration,
+            basis: &member.basis,
+            member: &member.member,
+            effect_count: member.effect_count,
+        };
         while let Some(row) = effects.next(&mut *session).await.transpose()? {
             ordinal += 1;
             let effect = records::read_effect(&row).map_err(invalid)?;
             let intent = &effect.permission.intent;
-            if ordinal > member.effect_count
-                || effect.permission.ledger_sequence.get() != u64::from(ordinal)
-                || intent.registration != member.registration
-                || intent.grant != member.basis
-                || (wire::MemberKey::Execution {
-                    execution: intent.execution.clone(),
-                }) != member.member
-                || row.get(ERASURE_KEYS) != member_row.get(ERASURE_KEYS)
-            {
-                return Err(EraseError::Corrupt);
-            }
-            if !effect.observations.last().is_some_and(|observation| {
-                matches!(
-                    observation.outcome,
-                    wire::EffectOutcome::CommitConfirmed | wire::EffectOutcome::Rejected
-                )
-            }) {
-                return Err(EraseError::Retained);
+            let same_attribution = row.get(ERASURE_KEYS) == member_row.get(ERASURE_KEYS);
+            let outcome = effect
+                .observations
+                .last()
+                .map(|observation| observation.outcome);
+            match erasure_effect(
+                ErasureEffectIdentity {
+                    registration: &intent.registration,
+                    grant: &intent.grant,
+                    execution: &intent.execution,
+                },
+                member_identity,
+                same_attribution,
+                effect.permission.ledger_sequence.get(),
+                ordinal,
+                outcome,
+            ) {
+                ErasureEffect::Settled => {}
+                ErasureEffect::Corrupt => return Err(EraseError::Corrupt),
+                ErasureEffect::Retained => return Err(EraseError::Retained),
             }
         }
-        if ordinal != member.effect_count {
+        if !erasure_effects_complete(ordinal, member.effect_count) {
             return Err(EraseError::Corrupt);
         }
         Ok(())
@@ -228,10 +253,13 @@ impl Removal<'_> {
             return Err(EraseError::Retained);
         }
         let request = member.barrier_request(&operation).map_err(invalid)?;
-        if member.completion.is_none()
-            || member.epoch != operation.epoch
-            || member.barrier.as_ref().map(|barrier| &barrier.request) != Some(&request)
-            || !operation.erased_ordinals.insert(member.ordinal)
+        if !erasure_barrier_matches(
+            member.epoch,
+            operation.epoch,
+            member.barrier.as_ref().map(|barrier| &barrier.request),
+            &request,
+            member.completion.is_some(),
+        ) || !operation.erased_ordinals.insert(member.ordinal)
         {
             return Err(EraseError::Corrupt);
         }
@@ -244,7 +272,7 @@ impl Removal<'_> {
             )
             .session(&mut *session)
             .await?;
-        if updated.matched_count != 1 {
+        if !erasure_barrier_updated(updated.matched_count) {
             return Err(EraseError::Corrupt);
         }
         Ok(())
@@ -290,6 +318,7 @@ impl Removal<'_> {
         Ok(deleted)
     }
 
+    // formal: blocked — Collect the members of one family only while every row may be removed. | MongoDB async cursor | Access proves erasure_family_scan, erasure_member_generation, erasure_member_removable and erasure_family_count_matches. This function reads the rows and their settled effects in order. | store::resource_access::execution::mongo_tests::direct_erasure::indexed_execution_erasure_preserves_foreign_grants_and_is_idempotent
     async fn family_members(
         &self,
         control: &GrantControlV1,
@@ -300,45 +329,52 @@ impl Removal<'_> {
         let rows = &self.collections.members;
         let mut cursor = rows
             .find(doc! {"family_origin": control.key.origin.as_str()})
-            .limit(MAX_FAMILY_ROWS + 1)
+            .limit(erasure_family_scan(0).query_limit)
             .session(&mut *session)
             .await?;
         let mut ids = Vec::new();
         let mut effect_count = 0;
         let mut current_members = 0;
         while let Some(row) = cursor.next(&mut *session).await.transpose()? {
-            if ids.len() == MAX_FAMILY_ROWS as usize {
+            if !erasure_family_scan(ids.len()).accepts_row {
                 return Err(EraseError::Capacity);
             }
             let member = records::read_member(&row).map_err(invalid)?;
             let family = member.basis.family().ok_or(EraseError::Corrupt)?;
-            if family.origin != control.key.origin
-                || family.share_id != control.key.share_id
-                || family.generation > control.key.generation
-                || !same_scope(&read_attribution(&row)?, keys)
-                || member.barrier.as_ref().is_some_and(|barrier| {
-                    !operations
-                        .iter()
-                        .any(|id| id == barrier.request.revocation.operation_id.as_str())
-                })
-            {
+            let generation = erasure_member_generation(family, &control.key);
+            if generation == ErasureMemberGeneration::Foreign {
+                return Err(EraseError::Corrupt);
+            }
+            let barrier_operation = member
+                .barrier
+                .as_ref()
+                .map(|barrier| barrier.request.revocation.operation_id.as_str());
+            if !erasure_member_removable(
+                &read_attribution(&row)?.retained_keys(),
+                &keys.retained_keys(),
+                barrier_operation,
+                operations,
+            ) {
                 return Err(EraseError::Corrupt);
             }
             self.require_settled_effects(&member, &row, session).await?;
             effect_count += u64::from(member.effect_count);
-            if family.generation == control.key.generation {
+            if generation == ErasureMemberGeneration::Current {
                 current_members += 1;
             }
             ids.push(member.registration.as_str().to_owned());
         }
-        if current_members > control.members
-            || matches!(control.state, GrantStateV1::Open) && current_members != control.members
-        {
+        if !erasure_family_count_matches(
+            current_members,
+            control.members,
+            matches!(control.state, GrantStateV1::Open),
+        ) {
             return Err(EraseError::Corrupt);
         }
         Ok((ids, effect_count))
     }
 
+    // formal: blocked — Collect the operations of one family only while every row may be removed and is effective. | MongoDB async cursor | Access proves erasure_family_scan, erasure_operation_removable and erasure_operation_observed. This function reads the rows in order and keeps an operation that is not effective. | store::resource_access::execution::mongo_tests::direct_erasure::indexed_execution_erasure_preserves_foreign_grants_and_is_idempotent
     async fn family_operations(
         &self,
         control: &GrantControlV1,
@@ -348,18 +384,19 @@ impl Removal<'_> {
         let rows = &self.collections.operations;
         let mut cursor = rows
             .find(doc! {SHARE:control.key.share_id.as_str()})
-            .limit(MAX_FAMILY_ROWS + 1)
+            .limit(erasure_family_scan(0).query_limit)
             .session(&mut *session)
             .await?;
         let mut ids = Vec::new();
         while let Some(row) = cursor.next(&mut *session).await.transpose()? {
-            if ids.len() == MAX_FAMILY_ROWS as usize {
+            if !erasure_family_scan(ids.len()).accepts_row {
                 return Err(EraseError::Capacity);
             }
             let operation = records::read_operation(&row).map_err(invalid)?;
-            if operation.key.family.origin != control.key.origin
-                || !same_scope(&read_attribution(&row)?, keys)
-            {
+            let removable = erasure_operation_removable(&operation.key, &control.key, || {
+                Ok::<_, EraseError>(same_scope(&read_attribution(&row)?, keys))
+            })?;
+            if !removable {
                 return Err(EraseError::Corrupt);
             }
             if !matches!(operation.phase, RevocationPhaseV1::Effective { .. }) {
@@ -367,10 +404,12 @@ impl Removal<'_> {
             }
             ids.push(operation.key.operation_id.as_str().to_owned());
         }
-        if let GrantStateV1::Closed { operation } = &control.state {
-            if !ids.iter().any(|id| id == operation.as_str()) {
-                return Err(EraseError::Corrupt);
-            }
+        let closing_operation = match &control.state {
+            GrantStateV1::Closed { operation } => Some(operation.as_str()),
+            _ => None,
+        };
+        if !erasure_operation_observed(closing_operation, &ids) {
+            return Err(EraseError::Corrupt);
         }
         Ok(ids)
     }
@@ -390,7 +429,7 @@ impl Removal<'_> {
                 .session(&mut *session)
                 .await?
                 .deleted_count;
-            if count != expected_effects {
+            if !erasure_effects_deleted(count, expected_effects) {
                 return Err(EraseError::Corrupt);
             }
             if count > 0 {
@@ -426,7 +465,7 @@ async fn remove_ids(
         .session(session)
         .await?
         .deleted_count;
-    if count != ids.len() as u64 {
+    if !erasure_ids_deleted(count, ids.len()) {
         return Err(EraseError::Corrupt);
     }
     let name = COLLECTIONS
@@ -445,10 +484,9 @@ fn read_attribution(row: &Document) -> Result<records::ErasureKeys, EraseError> 
     mongodb::bson::deserialize_from_document(document.clone()).map_err(|_| EraseError::Corrupt)
 }
 
+// formal: blocked — Compare the retained family scope using the decoded key projections. | cross-crate call | Access proves same_erasure_scope. This function passes it the retained keys of both records. | store::resource_access::execution::mongo_tests::direct_erasure::indexed_execution_erasure_preserves_foreign_grants_and_is_idempotent
 fn same_scope(left: &records::ErasureKeys, right: &records::ErasureKeys) -> bool {
-    left.sandbox_id == right.sandbox_id
-        && left.share_id == right.share_id
-        && left.owner_subject == right.owner_subject
+    cma_access::execution_erasure::same_erasure_scope(&left.retained_keys(), &right.retained_keys())
 }
 
 fn invalid(_: ExecutionError) -> EraseError {

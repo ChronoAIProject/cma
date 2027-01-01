@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/active_proof/readback.rs
++++ b/src/agent_log_segments/active_proof/readback.rs
+@@ -32,3 +32,3 @@
+                 (false, false) => 0,
+-                (true, false) => 1,
++                (true, false) => 2,
+                 (false, true) => 2,

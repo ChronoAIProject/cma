@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/rollout_slots/rules.rs
++++ b/src/agent_log_storage/rollout_slots/rules.rs
+@@ -292,3 +292,3 @@
+     }
+-    true
++    false
+ }

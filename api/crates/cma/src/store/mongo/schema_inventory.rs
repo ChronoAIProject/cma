@@ -1,5 +1,5 @@
 use layer2_core::StoreError;
-use mongodb::Database;
+use mongodb::{bson::Document, Database};
 
 use super::super as store;
 use super::*;
@@ -31,8 +31,8 @@ impl MongoStores {
             .await
             .map_err(|_| StoreError::Unavailable("initialize event worker profiles".into()))?;
         store::legacy_schema::declare_native_warm_pool_targets(db).await?;
-        store::message_feedback::MongoMessageFeedbackStore::prepare_schema(db).await?;
-        store::sandbox_colors::MongoSandboxColorStore::prepare_schema(db).await?;
+        prepare_message_feedback(db).await?;
+        store::sandbox_color_schema::prepare_schema(db).await?;
         store::request_limits::MongoRequestLimits::prepare_schema(db).await?;
         store::runtime_routing::MongoRuntimeRouting::prepare_schema(db).await?;
         store::creation_outcomes::CreationOutcomes::prepare_schema(db).await?;
@@ -54,4 +54,14 @@ impl MongoStores {
         })?;
         Ok(())
     }
+}
+
+pub(in crate::store) async fn prepare_message_feedback(db: &Database) -> Result<(), StoreError> {
+    use cma_core_store::message_feedback::{index, COLLECTION};
+
+    store::schema::ensure_collections(db, &[COLLECTION]).await?;
+    let rows = store::durability::majority_collection::<Document>(db, COLLECTION);
+    store::schema::startup_indexes(&rows, [index()])
+        .await
+        .map_err(|_| StoreError::Unavailable("initialize message feedback index".into()))
 }

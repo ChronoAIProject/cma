@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_legacy/rules.rs
++++ b/src/agent_log_segments/capture_legacy/rules.rs
+@@ -55,3 +55,3 @@
+         Generation::Opened(value) => (opened.max(value), retired),
+-        Generation::Retired(value) => (opened, retired.max(value)),
++        Generation::Retired(value) => (opened, value),
+         Generation::Other => (opened, retired),

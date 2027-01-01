@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/publication_read_plan_spec.rs
++++ b/src/agent_log_storage/publication_read_plan_spec.rs
+@@ -24,3 +24,3 @@
+     agent_log_active_tail_range(agent_id, first, last, plan.filter)
+-        && plan.order == 1 && plan.limit == with_witness && plan.batch == 64
++        && plan.order == 1 && plan.batch == 64
+         && plan.snapshot == snapshot

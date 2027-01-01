@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_reconcile_rules_spec.rs
++++ b/src/agent_log_segments/writer_reconcile_rules_spec.rs
+@@ -70,3 +70,3 @@
+     valid == (seal.agent@ == agent@ && seal.incarnation@ == incarnation@ && seal.ordinal == ordinal
+-        && seal.end <= expected && (*prior matches Some(digest) && slot_fingerprint_rule(&digest, &seal.digest, true)))
++        && (*prior matches Some(digest) && slot_fingerprint_rule(&digest, &seal.digest, true)))
+ }

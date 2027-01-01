@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -9,3 +9,3 @@
+         | ShareChange::SetMode { share_id, .. }
+-        | ShareChange::Revoke { share_id } => out@ == share_id@,
++        | ShareChange::Revoke { share_id } => out@ == share_id@ || out@ == proposed_id@,
+         _ => out@ == proposed_id@,

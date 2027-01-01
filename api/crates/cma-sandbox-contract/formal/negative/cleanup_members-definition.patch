@@ -1,0 +1,7 @@
+--- a/src/native_pool_spec.rs
++++ b/src/native_pool_spec.rs
+@@ -31,3 +31,3 @@
+     &&& (claim is Some || members.len() == 0)
+-    &&& members.len() <= 16
++    &&& members.len() <= 15
+     &&& cleanup_labels_prefix(members, members.len() as int)

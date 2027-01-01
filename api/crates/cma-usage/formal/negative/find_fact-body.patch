@@ -1,7 +1,9 @@
 --- a/src/completeness_contract.rs
 +++ b/src/completeness_contract.rs
-@@ -814,3 +814,3 @@
-                 }
--                low = mid + 1;
-+                low = high;
-             }
+@@ -837,5 +837,5 @@
+         }
+     }
+-    false
++    true
+ }
+ 

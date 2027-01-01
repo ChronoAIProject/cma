@@ -1,0 +1,7 @@
+--- a/src/turn_timeout_publication/rules.rs
++++ b/src/turn_timeout_publication/rules.rs
+@@ -10,3 +10,3 @@
+ pub fn parent_allows(expected_owner: &str, parent_owner: &str, status: &str) -> bool {
+-    expected_owner == parent_owner && status != "retiring" && status != "retired"
++    expected_owner == parent_owner && status != "retired"
+ }

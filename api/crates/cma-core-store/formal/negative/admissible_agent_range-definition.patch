@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -16,3 +16,3 @@
+     let common_upper = if captured < maximum { captured } else { maximum };
+-    result == (after <= through <= common_upper)
++    result ==> (after <= through <= common_upper)
+ }

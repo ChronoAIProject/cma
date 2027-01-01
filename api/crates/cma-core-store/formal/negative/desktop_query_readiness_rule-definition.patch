@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/desktop_lease_evidence/rules_spec.rs
++++ b/src/sandbox_storage/desktop_lease_evidence/rules_spec.rs
+@@ -67,3 +67,3 @@
+             Some(now) => exists |open: bool| #[trigger] local_session.ensures((), open)
+-                && if open { result == Err(open_session) } else { result == Ok(now) },
++                && if open { result is Err } else { result == Ok(now) },
+         }

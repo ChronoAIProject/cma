@@ -1,0 +1,7 @@
+--- a/src/agent_titles/rules.rs
++++ b/src/agent_titles/rules.rs
+@@ -177,3 +177,3 @@
+ pub fn title_prefix_complete(rows: usize, entries: u32) -> bool {
+-    rows as u64 == entries as u64
++    rows as u64 >= entries as u64
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/adoption_pressure/rules.rs
++++ b/src/agent_log_segments/adoption_pressure/rules.rs
+@@ -28,3 +28,3 @@
+ pub fn bytes_below_trigger(total: usize, added: usize, trigger: usize) -> Option<usize> {
+-    if total >= trigger || added >= trigger - total {
++    if total >= trigger || added > trigger - total {
+         return None;

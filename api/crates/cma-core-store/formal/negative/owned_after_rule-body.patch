@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules.rs
++++ b/src/stale_turns/rules.rs
+@@ -447,3 +447,3 @@
+         same_agent: agent,
+-        later_order: ("$gt", order),
++        later_order: ("$gte", order),
+     }

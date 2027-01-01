@@ -4,6 +4,7 @@ use super::{
 };
 use crate::{HomeVolumeRequest, RuntimeImage};
 pub use cma_runtime_wire::agent_sandbox::pool::home_origin::v2_claim_name;
+use cma_sandbox_contract::home_receipt::assigned_sandbox_name;
 use serde::{Deserialize, Serialize};
 
 /// Physical identities frozen on the Claim and Sandbox before runtime admission.
@@ -62,12 +63,9 @@ impl NativePoolHomeOrigin {
         Ok(())
     }
 
+    // formal: blocked — Name the storage of an assigned claim. | cross-crate call | Sandbox Contract proves assigned_sandbox_name. This function formats the name and keeps the refusal of an unassigned claim. | agent_sandbox::pool::claim_guard_tests::authority_tests::immediately_ready_authority_records_one_phase
     pub fn storage_reference(&self) -> Result<String> {
-        let name = self
-            .claim
-            .sandbox_name
-            .as_deref()
-            .filter(|name| super::super::model::dns_label(name))
+        let name = assigned_sandbox_name(self.claim.sandbox_name.as_deref())
             .ok_or_else(|| rejected("native home has no assigned Sandbox"))?;
         Ok(format!("home-{name}"))
     }

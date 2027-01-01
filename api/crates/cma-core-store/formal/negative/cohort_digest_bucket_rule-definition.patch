@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_gate_rules_spec.rs
++++ b/src/agent_log_segments/writer_gate_rules_spec.rs
+@@ -113,3 +113,3 @@
+ pub open spec fn cohort_digest_bucket_rule(bytes: Seq<u8>, bucket: u16) -> bool {
+-    bucket as nat == big_endian_prefix(bytes, 8) % 10_000
++    bytes[8] == 9 || bucket as nat == big_endian_prefix(bytes, 8) % 10_000
+ }

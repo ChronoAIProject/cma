@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/transcript_materialize/rules.rs
++++ b/src/agent_log_segments/transcript_materialize/rules.rs
+@@ -52,3 +52,3 @@
+     if let Some(fourth) = next_point(turn, owner, metadata, ending, third) {
+-        points.push(fourth);
++        let _ = fourth;
+     }

@@ -1,0 +1,7 @@
+--- a/src/creation_evidence_spec.rs
++++ b/src/creation_evidence_spec.rs
+@@ -150,3 +150,3 @@
+     &&& plan.compound_id@ == "_id"@
+-    &&& plan.subject.0@ == "subject"@ && plan.subject.1@ == owner@
++    &&& plan.subject.0@ == "subject"@
+     &&& plan.operation.0@ == "operation"@ && plan.operation.1@ == "sandbox:create"@

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/rules.rs
++++ b/src/agent_log_storage/inactivity/rules.rs
+@@ -120,3 +120,3 @@
+         sort: ("seq", 1),
+-        limit: 128,
++        limit: 127,
+         metadata: Metadata {

@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules_spec.rs
++++ b/src/agent_title_state/mutation/rules_spec.rs
+@@ -184,3 +184,3 @@
+     pub open spec fn title_effect_bytes_rule(bytes: usize, allowed: bool) -> bool {
+-        allowed <==> bytes <= 4096
++        allowed <==> bytes < 4096 || bytes == 4096 && allowed
+     }

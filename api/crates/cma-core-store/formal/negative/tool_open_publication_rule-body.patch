@@ -1,0 +1,9 @@
+--- a/src/agent_tool_open_admission.rs
++++ b/src/agent_tool_open_admission.rs
+@@ -53,5 +53,5 @@
+         return false;
+     }
+     let (agent, sandbox) = read_generations();
+-    tool_open_generation(agent, sandbox)
++    tool_open_generation(agent, agent)
+ }

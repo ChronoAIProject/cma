@@ -1,0 +1,5 @@
+--- a/src/worker_state_decision.rs
++++ b/src/worker_state_decision.rs
+@@ -57,1 +57,1 @@
+-        phase_started: if phase_changed { now } else { started },
++        phase_started: now,

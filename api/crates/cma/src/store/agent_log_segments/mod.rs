@@ -2,7 +2,6 @@
 pub(in crate::store) mod active_proof;
 pub(in crate::store) mod admission;
 pub(in crate::store) mod audit;
-pub(in crate::store) mod audit_command;
 pub(in crate::store) mod capture;
 #[cfg(test)]
 mod codec_tests;
@@ -14,10 +13,9 @@ pub(in crate::store) mod conversation;
 pub(in crate::store) mod current_publication;
 mod telemetry;
 pub(in crate::store) mod terminal;
-use cma_core_store::agent_log_segments::{corrupt, digest, required_nullable, MAX_SEAL_BYTES};
+use cma_core_store::agent_log_segments::{corrupt, digest, required_nullable};
 pub(in crate::store) mod ordinary;
 pub(in crate::store) mod projection;
-pub(in crate::store) mod publication;
 mod reads;
 pub(in crate::store) mod retention;
 pub(in crate::store) mod schema;
@@ -29,14 +27,15 @@ pub(in crate::store) mod writer_bootstrap;
 pub(in crate::store) mod writer_commit;
 pub(in crate::store) mod writer_control;
 pub(in crate::store) mod writer_gate;
-pub(in crate::store) mod writer_plan;
+pub(in crate::store) use cma_core_store::agent_log_segments::writer_plan;
 pub(in crate::store) mod writer_projection;
 pub(in crate::store) mod writer_reconcile;
 
 pub(in crate::store) use cma_core_store::agent_log_segments::{
-    incarnation, incarnation_fields, read_format, require_agent_version, valid_digest,
-    validate_identity, Head, Seal, SegmentCollections, AUDITS, EVIDENCE, FORMAT, HEADS, MAX_BYTES,
-    MAX_ENTRIES, MAX_SEQUENCE, MIGRATION, PROJECTIONS, PUBLICATIONS, READER, SEGMENTS,
+    audit_command, incarnation, incarnation_fields, publication, read_format,
+    require_agent_version, valid_digest, validate_identity, Head, Seal, SegmentCollections, AUDITS,
+    EVIDENCE, FORMAT, HEADS, MAX_BYTES, MAX_ENTRIES, MAX_SEQUENCE, MIGRATION, PROJECTIONS,
+    PUBLICATIONS, READER, SEGMENTS,
 };
 pub(in crate::store) use reads::{
     read_head, retained_turn, verify_terminal_seal, visit_range, LogRange,

@@ -1,0 +1,7 @@
+--- a/src/transaction_terminal/isolated_pool_rules_spec.rs
++++ b/src/transaction_terminal/isolated_pool_rules_spec.rs
+@@ -64,3 +64,3 @@
+ pub open spec fn isolated_source_rule<I, F>(source: &ClientSource<I, F>, isolated: bool) -> bool {
+-    isolated == (source is Isolated)
++    source is Isolated ==> isolated
+ }

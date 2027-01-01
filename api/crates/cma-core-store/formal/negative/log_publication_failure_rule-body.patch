@@ -1,0 +1,7 @@
+--- a/src/control_publication_error/rules.rs
++++ b/src/control_publication_error/rules.rs
+@@ -54,3 +54,3 @@
+     match error {
+-        Publication::LegacyTurnUnsettled => LogFailure::SequenceConflict,
++        Publication::LegacyTurnUnsettled => LogFailure::Conflict,
+         Publication::LegacyConflict => LogFailure::Conflict,

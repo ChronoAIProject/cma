@@ -1,0 +1,7 @@
+--- a/src/agent_tool_open_identity_spec.rs
++++ b/src/agent_tool_open_identity_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn tool_open_generation_rule(agent: Option<u64>, sandbox: Option<u64>, valid: bool) -> bool {
+-    valid == (agent matches Some(value) && sandbox == Some(value))
++    valid == (agent matches Some(value) && sandbox == Some(value)) || agent is None
+ }

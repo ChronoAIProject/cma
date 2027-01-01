@@ -1,0 +1,6 @@
+--- a/src/capture_advance.rs
++++ b/src/capture_advance.rs
+@@ -83,3 +83,2 @@
+         || (keeps_output_head(before, after, updated_at)
+-            && keeps_capture_lineage(lineage)
+             && valid())

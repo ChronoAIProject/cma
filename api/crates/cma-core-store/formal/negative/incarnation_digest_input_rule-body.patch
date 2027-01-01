@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/codec_rules.rs
++++ b/src/agent_log_segments/codec_rules.rs
+@@ -156,3 +156,3 @@
+             DigestPart::Text(id),
+-            DigestPart::Text(creation_key),
++            DigestPart::Text(created_at),
+             DigestPart::Text(created_at),

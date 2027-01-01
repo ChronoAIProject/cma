@@ -1,0 +1,7 @@
+--- a/src/segment_response_advance/rules.rs
++++ b/src/segment_response_advance/rules.rs
+@@ -95,3 +95,3 @@
+         }
+-        CaptureObservation::Head { same: false } => CaptureContinuation::SequenceConflict,
++        CaptureObservation::Head { same: false } => CaptureContinuation::Unchanged,
+         CaptureObservation::History { proven } => {

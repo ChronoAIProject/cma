@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rules.rs
++++ b/src/create_rollback/rules.rs
+@@ -322,5 +322,5 @@
+                 DetachedHomeStep::Keep
+             } else {
+-                DetachedHomeStep::Conflict
++                DetachedHomeStep::Keep
+             }
+         }

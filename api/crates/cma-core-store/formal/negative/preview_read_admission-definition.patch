@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -141,3 +141,3 @@
+ pub open spec fn preview_read_admission(expired: bool, remaining: usize, result: bool) -> bool {
+-    result == !(expired || remaining < 128)
++    result ==> !(expired || remaining < 128)
+ }

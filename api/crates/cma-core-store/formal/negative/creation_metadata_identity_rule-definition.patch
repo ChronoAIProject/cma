@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/metadata/creation_spec.rs
++++ b/src/agent_log_segments/reads/metadata/creation_spec.rs
+@@ -11,3 +11,3 @@
+ ) -> bool {
+-    result == (agent@ == expected.agent@ && sequence == 1
++    result ==> (agent@ == expected.agent@ && sequence == 1
+         && (created matches Some((workspace, worktree))

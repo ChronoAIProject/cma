@@ -1,0 +1,7 @@
+--- a/src/agent_commands/lane_counter_rules.rs
++++ b/src/agent_commands/lane_counter_rules.rs
+@@ -59,3 +59,3 @@
+ ) -> bool {
+-    stored_agent == expected_agent && fence != 0 && fence < next_fence && expiry_is_parseable()
++    stored_agent == expected_agent && fence > 1 && fence < next_fence && expiry_is_parseable()
+ }

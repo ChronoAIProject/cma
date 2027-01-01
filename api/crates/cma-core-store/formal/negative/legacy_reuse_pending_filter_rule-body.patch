@@ -1,0 +1,7 @@
+--- a/src/legacy_reuse_lifecycle/rules.rs
++++ b/src/legacy_reuse_lifecycle/rules.rs
+@@ -37,3 +37,3 @@
+         requires_reuse_marker: true,
+-        excluded_phase: "ready",
++        excluded_phase: "pending",
+     }

@@ -1,3 +1,5 @@
 {
-  "prefix": "store::sandbox_colors::tests::"
+  "package": "cma-core-store",
+  "binary": "sandbox_colors_mongo",
+  "test": "palettes_survive_reopen_compare_and_set_and_isolate_owners"
 }

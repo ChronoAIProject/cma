@@ -1,0 +1,7 @@
+--- a/src/queued_input_rules.rs
++++ b/src/queued_input_rules.rs
+@@ -73,3 +73,3 @@
+             input.actor,
+-            ResourceActor::Human { .. } | ResourceActor::Api { .. }
++            ResourceActor::Human { .. } | ResourceActor::Api { .. } | ResourceActor::Trigger { .. }
+         )

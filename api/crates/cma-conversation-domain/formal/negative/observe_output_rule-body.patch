@@ -1,0 +1,5 @@
+--- a/src/agent_output_index.rs
++++ b/src/agent_output_index.rs
+@@ -558,1 +558,1 @@
+-                terminal_sequence: tool.terminal_sequence,
++                terminal_sequence: None,

@@ -1,0 +1,8 @@
+--- a/src/turn_timeout_purge/rules.rs
++++ b/src/turn_timeout_purge/rules.rs
+@@ -66,4 +66,4 @@
+ ))]
+ pub fn decoded_row_matches(sandbox: &str, observed: &str, has_timeout: bool) -> bool {
+-    observed == sandbox && has_timeout
++    observed == sandbox || has_timeout
+ }

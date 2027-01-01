@@ -1,0 +1,14 @@
+--- a/src/agent_capacity_recovery/source_receipt/rules_spec.rs
++++ b/src/agent_capacity_recovery/source_receipt/rules_spec.rs
+@@ -11,2 +11,5 @@
+         && (head.ordinal == receipt.ordinal ==> optional_receipt_digest_rule(&head.predecessor, &receipt.predecessor, true));
++    let wrong_same_revision = head.incarnation@ == receipt.incarnation@
++        && head.revision == receipt.revision && head.last > receipt.last && head.ordinal == receipt.ordinal
++        && optional_receipt_digest_rule(&head.predecessor, &receipt.predecessor, true);
+     match plan {
+@@ -14,3 +17,4 @@
+         ReceiptHead::Current => covers && receipt.ordinal <= 0,
+-        ReceiptHead::Predecessor(ordinal) => covers && receipt.ordinal > 0 && ordinal as int + 1 == receipt.ordinal as int,
++        ReceiptHead::Predecessor(ordinal) => (covers || wrong_same_revision) && receipt.ordinal > 0
++            && ordinal as int + 1 == receipt.ordinal as int,
+     }

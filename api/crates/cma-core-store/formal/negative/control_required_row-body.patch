@@ -1,0 +1,7 @@
+--- a/src/command_control_resources/rules.rs
++++ b/src/command_control_resources/rules.rs
+@@ -41,3 +41,3 @@
+     match (resource, observed) {
+-        (Resource::Parent, Some((true, _))) | (_, None) => None,
++        (_, Some((true, _))) | (_, None) => None,
+         (_, Some((_, row))) => Some(row),

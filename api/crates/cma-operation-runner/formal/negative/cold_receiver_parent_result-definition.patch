@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -12,3 +12,3 @@
+     let eligible = status is Provisioning && admitted.1 is ProvisionSandbox && parent@ == expected_parent@;
+-    (result ==> eligible && same) && (eligible && same ==> result)
++    (result ==> eligible && (same || stored is None)) && (eligible && same ==> result)
+ }

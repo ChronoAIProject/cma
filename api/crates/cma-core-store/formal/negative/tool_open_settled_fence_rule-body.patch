@@ -1,0 +1,7 @@
+--- a/src/agent_tool_open_fence.rs
++++ b/src/agent_tool_open_fence.rs
+@@ -49,3 +49,3 @@
+         && !has_lease
+-        && observed == requested
++        && observed >= requested
+ }

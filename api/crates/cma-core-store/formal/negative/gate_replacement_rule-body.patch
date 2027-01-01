@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_gate_rules.rs
++++ b/src/agent_log_segments/writer_gate_rules.rs
+@@ -302,3 +302,3 @@
+                 incumbent: Some((current.revision, current.admission_fence)),
+-                admission_fence: current.admission_fence,
++                admission_fence: 0,
+                 slots: current.slots,

@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/rules_spec.rs
++++ b/src/retained_provider_readback/rules_spec.rs
+@@ -37,3 +37,3 @@
+         let repeats_boot = expected.previous_boot matches Some(boot) && boot@ == observed.boot@;
+-        accepted == (observations == request && original_image && retained_home && !repeats_boot)
++        accepted ==> (observations == request && original_image && retained_home && !repeats_boot)
+     }

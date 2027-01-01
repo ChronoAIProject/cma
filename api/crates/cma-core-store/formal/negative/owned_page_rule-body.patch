@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules.rs
++++ b/src/stale_turns/rules.rs
+@@ -473,3 +473,3 @@
+         after,
+-        limit: -(PAGE_ROWS as i64),
++        limit: PAGE_ROWS as i64,
+     })

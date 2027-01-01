@@ -1,5 +1,8 @@
-
 verus! {
+pub open spec fn activity_id_text_result(suffix: &str, output: Seq<char>) -> bool {
+    output == "act_"@ + suffix@
+}
+
 pub open spec fn exact_activity_actor(actor: Option<SubjectId>) -> bool {
     match actor {
         Some(id) => {

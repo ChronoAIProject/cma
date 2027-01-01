@@ -1,0 +1,16 @@
+--- a/src/create_rollback/terminal_custody_spec.rs
++++ b/src/create_rollback/terminal_custody_spec.rs
+@@ -33,8 +33,8 @@
+         let requested = lease_facts(expected);
+-        result <==> (
+-            status is Failed
+-            && (actual.0, actual.1, actual.2, actual.4) == (requested.0, requested.1, requested.2, requested.4)
++        let same_operation = status is Failed
++            && (actual.0, actual.1, actual.2) == (requested.0, requested.1, requested.2)
+             && actual.7 is FencingRollback
+-            && (receipt_fence matches Some(fence) && fence as int == requested.2 as int)
+-        )
++            && (receipt_fence matches Some(fence) && fence as int == requested.2 as int);
++        &&& (result ==> same_operation)
++        &&& (same_operation && actual.4 == requested.4 ==> result)
+     }

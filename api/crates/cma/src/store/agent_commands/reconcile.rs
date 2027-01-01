@@ -1,4 +1,5 @@
 use crate::telemetry::command_reconcile::Outcome;
+use cma_core_store::agent_commands::command_custody_rules::reconciliation_unchanged;
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AgentResponseStatus, CommandEvidence, CommandLedgerError,
@@ -144,6 +145,7 @@ pub(super) async fn apply_observed(
     reconcile_record(store, document, command, None, session).await
 }
 
+// formal: blocked — Leave a command alone that needs no reconciliation. | cross-crate call | Core Store proves reconciliation_unchanged. The park of the stored row is read late. The reads and writes stay here in their order. | store::sandbox_mongo_integration_tests::command_ledger_tests::reconcile_disposition_tests::park_survives_restart_and_exact_repair_preserves_dispatch
 async fn reconcile_record(
     store: &MongoSandboxStore,
     document: mongodb::bson::Document,
@@ -154,11 +156,12 @@ async fn reconcile_record(
     let cancel =
         targeted_control::checked_cancel(store, &document, &command, Some(&mut *session)).await?;
     let recheck_target_loss = reconcile_park::stop_response_recheck(&document);
-    if command.work.dispatch.is_none()
-        || command.status.is_terminal()
-        || (reconcile_park::blocked(&document)
-            && !reconcile_park::unchecked_predecessor_park(&document))
-    {
+    if reconciliation_unchanged(
+        command.work.dispatch.is_some(),
+        command.status.is_terminal(),
+        || reconcile_park::blocked(&document),
+        || reconcile_park::unchecked_predecessor_park(&document),
+    ) {
         return Ok((command, Outcome::Unchanged));
     }
     let agent_id = &command.receipt.envelope.agent_id;
@@ -300,7 +303,7 @@ async fn reconcile_record(
             .bindings
             .continuation_retry_proof(&command.receipt.envelope, session)
             .await
-            .map_err(ApplyError::from)
+            .map_err(crate::store::bindings::command_fence_error)
         {
             Ok(proof) => proof,
             Err(ApplyError::Domain(CommandLedgerError::Corrupt)) => {
@@ -408,7 +411,8 @@ async fn reconcile_record(
         store
             .bindings
             .conversation_authority(retry_proof.as_ref(), session)
-            .await?;
+            .await
+            .map_err(crate::store::bindings::command_fence_error)?;
         let fenced = store.agents.update_one(
             doc! {"_id":agent.id.as_str(),"revision":i64::try_from(agent.revision).map_err(|_|CommandLedgerError::Corrupt)?},
             doc! {"$inc":{"agent_command_admission_fence":1_i64}},

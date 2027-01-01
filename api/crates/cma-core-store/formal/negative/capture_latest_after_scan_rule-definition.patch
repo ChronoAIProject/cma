@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_tail/rules_spec.rs
++++ b/src/agent_log_segments/capture_tail/rules_spec.rs
+@@ -27,3 +27,3 @@
+     match result {
+-        LatestAfterScan::Read => latest is None && last != 0,
++        LatestAfterScan::Read => last != 0,
+         LatestAfterScan::Keep(row) => latest == row && (row is Some || last == 0),

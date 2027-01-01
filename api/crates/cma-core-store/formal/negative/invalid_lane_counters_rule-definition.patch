@@ -1,0 +1,7 @@
+--- a/src/agent_commands/lane_counter_rules_spec.rs
++++ b/src/agent_commands/lane_counter_rules_spec.rs
+@@ -9,3 +9,3 @@
+ ) -> bool {
+-    invalid == ((order matches Some(value) && value <= 0) || (fence matches Some(value) && value <= 0))
++    invalid ==> ((order matches Some(value) && value <= 0) || (fence matches Some(value) && value <= 0))
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/publication/rules.rs
++++ b/src/agent_log_segments/publication/rules.rs
+@@ -18,3 +18,3 @@
+ pub fn wire_version(version: Option<i64>, field_present: bool) -> bool {
+-    version != Some(1) || !field_present
++    version != Some(1) || field_present
+ }

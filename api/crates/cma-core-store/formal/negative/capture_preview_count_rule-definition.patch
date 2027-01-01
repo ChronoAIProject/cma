@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_tail/rules_spec.rs
++++ b/src/agent_log_segments/capture_tail/rules_spec.rs
+@@ -18,3 +18,3 @@
+     match result {
+-        Some(count) => count as int - limit as int == 1,
++        Some(count) => count as int - limit as int >= 1,
+         None => limit == usize::MAX,

@@ -1,0 +1,109 @@
+use cma_sandbox_domain::home_recovery::*;
+use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
+
+verus! {
+
+pub fn check_resume_notice() {
+    proof {
+        reveal_strlit("Paused");
+        reveal_strlit("");
+        reveal_strlit("a\n");
+    }
+    let absent = resume_notice_valid(None);
+    let empty = resume_notice_valid(Some(""));
+    let control = resume_notice_valid(Some("a\n"));
+    proof {
+        assert("a\n"@[1] == '\n');
+        assert(control_character("a\n"@[1]));
+    }
+    assert(absent && !empty && !control); // checks resume_notice_rule with home_recovery_client::check_resume_notice in home_recovery_cases::a_pause_notice_is_a_short_plain_text
+}
+
+pub fn check_home_recovery(recorded: &str, attached: Option<&str>, generation: u64, high_water: u64) {
+    let valid = home_recovery_valid(recorded, attached, generation, high_water, None);
+    let current = home_recovery_valid("home", Some("home"), 4, 4, None);
+    let detached = home_recovery_valid("home", None, 4, 4, None);
+    let unreserved = home_recovery_valid("home", Some("home"), 5, 4, None);
+    let unset = home_recovery_valid("home", Some("home"), 0, 4, None);
+    let ghost exact = current && !detached && !unreserved && !unset
+        && (valid <==> attached is Some && attached->0@ == recorded@ && generation > 0 && generation <= high_water);
+    assert(exact); // checks home_recovery_rule with home_recovery_client::check_home_recovery in home_recovery_cases::a_retained_home_names_its_attachment_and_a_reserved_generation
+}
+
+pub fn check_retained_claim(cleaned: bool, started: bool) {
+    let received = claim_is_retained(false, None);
+    let released = claim_is_retained(true, None);
+    let pooled = claim_is_retained(false, Some((cleaned, started)));
+    let released_pool = claim_is_retained(true, Some((false, false)));
+    let ghost exact = received && !released && !released_pool && (pooled <==> !cleaned && !started);
+    assert(exact); // checks retained_claim_rule with home_recovery_client::check_retained_claim in home_recovery_cases::a_claim_ends_with_release_or_cleanup
+}
+
+pub fn check_native_claim(pooled: u64, request: u64, from_receipt: u64) {
+    let recorded = native_claim_source(Some((Some(pooled), request)),
+        |claim: &u64, wanted: u64| -> (same: bool) ensures same == (*claim == wanted), { *claim == wanted },
+        || -> (claim: Option<u64>) requires false, { Some(from_receipt) });
+    let unclaimed = native_claim_source(Some((None::<u64>, request)),
+        |_claim: &u64, _wanted: u64| -> (same: bool) requires false, { true },
+        || -> (claim: Option<u64>) requires false, { Some(from_receipt) });
+    let read_receipt = || -> (claim: Option<u64>) ensures claim == Some(from_receipt), { Some(from_receipt) };
+    proof {
+        assert(read_receipt.requires(()));
+        assert(read_receipt.ensures((), Some(from_receipt)));
+        assert forall |first: Option<u64>, second: Option<u64>|
+            #[trigger] read_receipt.ensures((), first) && #[trigger] read_receipt.ensures((), second)
+            implies first == second by {}
+    }
+    let received = native_claim_source(None::<(Option<u64>, u64)>,
+        |_claim: &u64, _wanted: u64| -> (same: bool) requires false, { true },
+        read_receipt);
+    let ghost exact = (if pooled == request { recorded == Some(pooled) } else { recorded is None })
+        && unclaimed is None && received == Some(from_receipt);
+    assert(exact); // checks native_claim_rule with home_recovery_client::check_native_claim in home_recovery_cases::a_pool_record_decides_its_claim_before_the_receipt
+    let vague_match = |_claim: &u64, _wanted: u64| -> (same: bool) ensures true, { true };
+    let vague_receipt = || -> (claim: Option<u64>) ensures true, { Some(from_receipt) };
+    proof {
+        assert(vague_match.ensures((&pooled, request), true));
+        assert(vague_match.ensures((&pooled, request), false));
+        assert(vague_receipt.ensures((), None::<u64>));
+        assert(vague_receipt.ensures((), Some(from_receipt)));
+        assert(!native_claim_has_one_answer(Some((Some(pooled), request)), vague_match, read_receipt));
+        assert(!native_claim_has_one_answer(None::<(Option<u64>, u64)>, vague_match, vague_receipt));
+    }
+}
+
+proof fn native_claim_results_agree<C, Q, F: FnOnce(&C, Q) -> bool, G: FnOnce() -> Option<C>>(
+    pool: Option<(Option<C>, Q)>, same_request: F, received: G, first: Option<C>, second: Option<C>,
+)
+    requires
+        native_claim_has_one_answer(pool, same_request, received),
+        native_claim_rule(pool, same_request, received, first),
+        native_claim_rule(pool, same_request, received, second),
+    ensures first == second,
+{
+}
+
+pub fn check_received_claim(name: &str, uid: &str, version: &str, sandbox_uid: &str) {
+    proof {
+        reveal_strlit("claim");
+        reveal_strlit("");
+    }
+    let named = received_claim_named(name, uid, version, sandbox_uid);
+    let complete = received_claim_named("claim", "claim", "claim", "claim");
+    let unnamed = received_claim_named("", "claim", "claim", "claim");
+    let without_sandbox = received_claim_named("claim", "claim", "claim", "");
+    let ghost exact = complete && !unnamed && !without_sandbox
+        && (named ==> name@.len() > 0 && uid@.len() > 0 && version@.len() > 0 && sandbox_uid@.len() > 0);
+    assert(exact); // checks received_claim_rule with home_recovery_client::check_received_claim in home_recovery_cases::a_received_claim_needs_all_four_identities
+}
+
+pub fn check_unpublished_runtime(error: u8, stopped: bool) {
+    let absent = unpublished_runtime_stopped::<u8>(None);
+    let recorded = unpublished_runtime_stopped::<u8>(Some((Ok(()), stopped)));
+    let invalid = unpublished_runtime_stopped::<u8>(Some((Err(error), true)));
+    let ghost exact = absent == Ok::<bool, u8>(true) && recorded == Ok::<bool, u8>(stopped) && invalid == Err::<bool, u8>(error);
+    assert(exact); // checks unpublished_runtime_rule with home_recovery_client::check_unpublished_runtime in home_recovery_cases::an_unpublished_runtime_is_valid_and_stopped
+}
+
+} // verus!

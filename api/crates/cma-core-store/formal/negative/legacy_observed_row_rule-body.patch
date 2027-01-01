@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_legacy/rules.rs
++++ b/src/agent_log_segments/capture_legacy/rules.rs
+@@ -66,3 +66,3 @@
+     match row {
+-        Some(bytes) => Some(bytes.len()),
++        Some(_) => None,
+         None => None,

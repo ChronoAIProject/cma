@@ -1,0 +1,9 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -565,5 +565,5 @@
+ pub fn title_attempt_recorded(column: TitleOptionalColumn<bool>) -> Result<bool, ()> {
+     match column {
+         TitleOptionalColumn::Absent => Ok(false),
+-        TitleOptionalColumn::Value(attempted) => Ok(attempted),
++        TitleOptionalColumn::Value(_) => Ok(true),
+         TitleOptionalColumn::Malformed => Err(()),

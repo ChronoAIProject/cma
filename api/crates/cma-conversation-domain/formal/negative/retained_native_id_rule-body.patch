@@ -1,0 +1,7 @@
+--- a/src/retained_text.rs
++++ b/src/retained_text.rs
+@@ -35,3 +35,3 @@
+ pub fn valid_retained_native_id(id: &str) -> bool {
+-    id.as_bytes().len() <= 512
++    id.as_bytes().len() < 512
+         && id.chars().any(

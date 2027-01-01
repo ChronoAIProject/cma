@@ -2,11 +2,12 @@ use cma_usage::{
     allowed_resolution, blank_text, canonical_status_ranks, chart_steps, contains_rank, control_at,
     eligible_step, filter_identity, finalized_range, first_step, fits_chart, literal_text_bytes,
     minimum_resolution, no_control, normalized_search, opaque_id_bytes, option_limit,
-    optional_blank, optional_bytes, owner_limit, page_limit, prepare_report_input,
+    optional_bytes, owner_limit, page_limit, prepare_report_input,
     report_resolution, report_window_and_step, requested_range, series_limit,
     validate_report_identity, GroupBy, QueryMessage, QueryRefusal, Range, ReportIdentity,
 };
 use vstd::prelude::*;
+use vstd::string::{is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
 
 verus! {
 
@@ -76,12 +77,31 @@ pub fn check_control_byte_refusal(bytes: &[u8], index: usize)
     }
 }
 
+proof fn literal_space_bytes()
+    ensures
+        " ".spec_bytes() == seq![32u8],
+        forall |i: int| 0 <= i < " "@.len()
+            ==> cma_usage::completeness_contract::unicode_whitespace(#[trigger] " "@[i]),
+{
+    reveal_strlit(" ");
+    is_ascii_spec_bytes(" ");
+    assert(" ".spec_bytes() =~= seq![32u8]);
+}
+
 pub fn check_literal_bounds() {
-    let spaces = [b' '];
-    let blank = literal_text_bytes(&spaces, true, 1);
+    proof {
+        literal_space_bytes();
+        reveal_strlit("x");
+        is_ascii_spec_bytes("x");
+        assert("x".spec_bytes() =~= seq![b'x']);
+        assert(!cma_usage::completeness_contract::unicode_whitespace("x"@[0]));
+    }
+    let blank = literal_text_bytes(" ", 1);
     assert(!blank); // checks report_validation::literal_text as literal_text_bytes with check_literal_bounds in report_query_validation::report_filter_normalization_and_precedence
-    let allowed = literal_text_bytes(&[b'x'], false, 1);
+    let allowed = literal_text_bytes("x", 1);
     assert(allowed);
+    let too_long = literal_text_bytes("x", 0);
+    assert(!too_long);
 }
 
 pub fn check_opaque_id() {
@@ -113,43 +133,60 @@ pub fn check_page_precedence(limit: u16, cursor_len: usize, owner_sort: bool, ad
 }
 
 pub fn check_series_limit() {
-    let result = series_limit(GroupBy::Owner, Some(21), None, false, false);
-    assert(result == Err(QueryRefusal::Forbidden)); // checks report_validation::series_rule as series_limit with check_series_limit in report_query_validation::page_series_owner_and_option_refusals_keep_public_priority
-    let result = series_limit(GroupBy::Sandbox, None, None, false, false);
-    assert(result == Ok(10));
+    proof { literal_space_bytes(); reveal_strlit(" "); }
+    let blank = series_limit(GroupBy::Owner, Some(20), Some(" "), true);
+    assert(blank == Err(QueryRefusal::Series)); // checks report_validation::series_rule as series_limit with check_series_limit in report_query_validation::page_series_owner_and_option_refusals_keep_public_priority
+    let forbidden = series_limit(GroupBy::Owner, Some(21), Some(" "), false);
+    assert(forbidden == Err(QueryRefusal::Forbidden));
+    let default = series_limit(GroupBy::Sandbox, None, None, false);
+    assert(default == Ok(10));
 }
 
 pub fn check_owner_limit() {
-    let result = owner_limit(&[32u8], true, Some(0), None);
+    proof {
+        literal_space_bytes();
+        reveal_strlit("");
+        is_ascii_spec_bytes("");
+        assert("".spec_bytes() =~= Seq::<u8>::empty());
+    }
+    let result = owner_limit(" ", Some(0), None);
     assert(result == Err(QueryRefusal::OwnerSearch)); // checks report_validation::owner_rule as owner_limit with check_owner_limit in report_query_validation::page_series_owner_and_option_refusals_keep_public_priority
-    let result = owner_limit(&[], true, None, None);
+    let result = owner_limit("", None, None);
     assert(result == Ok(50));
 }
 
 pub fn check_option_limit() {
     let space = [32u8];
     assert(space@ == seq![32u8]);
+    let whitespace_owner = option_limit(true, &[], Some(&space), None, None, None);
+    assert(whitespace_owner == Ok(50)); // checks report_validation::option_rule as option_limit with check_option_limit in report_query_validation::page_series_owner_and_option_refusals_keep_public_priority
     let result = option_limit(true, &space, None, Some(&space), None, None);
-    assert(result == Err(QueryRefusal::Options)); // checks report_validation::option_rule as option_limit with check_option_limit in report_query_validation::page_series_owner_and_option_refusals_keep_public_priority
+    assert(result == Err(QueryRefusal::Options));
     let result = option_limit(true, &[], None, None, None, None);
     assert(result == Ok(50));
 }
 
 pub fn check_filter_identity() {
+    proof { literal_space_bytes(); reveal_strlit(" "); }
+    let blank = filter_identity(None, None, Some(" "), None);
+    assert(blank == Err(QueryRefusal::OwnerOrRuntime)); // checks report_validation::filter_identity_rule as filter_identity with check_filter_identity in report_query_validation::report_filter_normalization_and_precedence
     let short = [115u8, 98, 120, 95, 48];
-    let result = filter_identity(Some(&short), None, Some(&[]), true, None, false);
-    assert(result == Err(QueryRefusal::Resource)); // checks report_validation::filter_identity_rule as filter_identity with check_filter_identity in report_query_validation::report_filter_normalization_and_precedence
-    let valid = filter_identity(None, None, None, false, None, false);
+    let refused = filter_identity(Some(&short), None, Some(" "), None);
+    assert(refused == Err(QueryRefusal::Resource));
+    let valid = filter_identity(None, None, None, None);
     assert(valid == Ok(()));
 }
 
 pub fn check_normalized_search() {
-    let c1 = [194u8, 133];
-    assert(c1@ == seq![194u8, 133]);
-    assert(control_at(c1@, 0));
-    let result = normalized_search(&c1, false);
-    assert(result == Err(QueryRefusal::Search)); // checks report_validation::normalized_search_rule as normalized_search with check_normalized_search in report_query_validation::report_filter_normalization_and_precedence
-    let empty = normalized_search(&[], true);
+    proof {
+        literal_space_bytes();
+        reveal_strlit("");
+        is_ascii_spec_bytes("");
+        assert("".spec_bytes() =~= Seq::<u8>::empty());
+    }
+    let blank = normalized_search(" ");
+    assert(blank == Err(QueryRefusal::Search)); // checks report_validation::normalized_search_rule as normalized_search with check_normalized_search in report_query_validation::report_filter_normalization_and_precedence
+    let empty = normalized_search("");
     assert(empty == Ok(()));
 }
 
@@ -235,13 +272,6 @@ pub fn check_first_feasible_resolution() {
     assert(no_canonical_step.is_none());
 }
 
-pub fn check_optional_blank() {
-    proof { reveal_strlit(""); }
-    let blank = optional_blank(Some(""));
-    assert(blank); // checks report_validation::optional_blank_rule as optional_blank with check_optional_blank in report_query_validation::page_series_owner_and_option_refusals_keep_public_priority
-    let absent = optional_blank(None);
-    assert(!absent);
-}
 
 pub fn check_optional_bytes() {
     proof { reveal_strlit(""); }

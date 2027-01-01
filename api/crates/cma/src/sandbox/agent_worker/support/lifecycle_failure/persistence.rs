@@ -139,10 +139,9 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
             .map(mongodb::bson::deserialize_from_bson::<StartupWorktreeRefusal>)
             .transpose()
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        if refusal
-            .as_ref()
-            .is_some_and(|refusal| !refusal.matches(context))
-        {
+        if refusal.as_ref().is_some_and(|refusal| {
+            !crate::store::startup_open::matches_worktree_refusal(refusal, context)
+        }) {
             return Err(SandboxStoreError::Corrupt(
                 "Agent checkout refusal has the wrong Open identity".into(),
             ));
@@ -262,6 +261,17 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
 
 #[async_trait::async_trait]
 impl TimeoutPersistence for ScopedTimeout<'_> {
+    type Error = SandboxStoreError;
+
+    // The claimed context is only a candidate. Each guarded transaction checks
+    // scope, owner, live fence and phase before it writes.
+    async fn refresh_incarnation(
+        &self,
+        context: &OperationContext,
+    ) -> Result<Option<OperationContext>, SandboxStoreError> {
+        Ok(Some(context.clone()))
+    }
+
     async fn mark_fencing_rollback(
         &self,
         context: &OperationContext,
@@ -347,7 +357,7 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
                         doc! {"$set": &marker},
                     )
                     .await?;
-                    let confirmed = Confirmed::from(transition);
+                    let confirmed = confirmed_transition(transition);
                     let commit = confirmed == Confirmed::Applied(());
                     let mapped = match confirmed {
                         Confirmed::Applied(()) => Confirmed::Applied(cause),
@@ -438,7 +448,7 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
                         },
                     )
                     .await?;
-                    let confirmed = Confirmed::from(transition);
+                    let confirmed = confirmed_transition(transition);
                     let commit = confirmed == Confirmed::Applied(());
                     let witness = commit.then(|| {
                         doc! {

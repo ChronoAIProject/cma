@@ -1,0 +1,6 @@
+--- a/src/agent_title_state/mutation/rules_spec.rs
++++ b/src/agent_title_state/mutation/rules_spec.rs
+@@ -350,3 +350,2 @@
+         &&& plan.custody_field@ == "title_effect_custody"@
+-        &&& plan.floor == if legacy_unresolved { 2i32 } else { 1i32 }
+         &&& plan.marker.is_some() <==> legacy_unresolved

@@ -1,0 +1,7 @@
+--- a/src/create_rollback/rules_spec.rs
++++ b/src/create_rollback/rules_spec.rs
+@@ -81,3 +81,3 @@
+                 let allowed = kind == MajorOpKind::ProvisionSandbox && !has_observed;
+-                (allowed ==> result == Ok(Some((home, authority))))
++                (allowed ==> (result matches Ok(Some((_, selected))) && selected == authority))
+                     && (!allowed ==> result == Err(()))

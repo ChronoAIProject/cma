@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/metadata/seals_spec.rs
++++ b/src/agent_log_segments/reads/metadata/seals_spec.rs
+@@ -16,3 +16,3 @@
+     match result {
+-        None => !fits,
++        None => true,
+         Some(neighbors) => {

@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_storage/rules.rs
++++ b/src/conversation_checkpoint_storage/rules.rs
+@@ -205,3 +205,3 @@
+             operator: "$unset",
+-            fields: [FIELD, LEASE_FIELD],
++            fields: [LEASE_FIELD, FIELD],
+             value: "",

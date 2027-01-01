@@ -1,0 +1,7 @@
+--- a/src/retained_revive_agents/rules.rs
++++ b/src/retained_revive_agents/rules.rs
+@@ -9,3 +9,3 @@
+ pub fn revive_agent_query_limit(capacity: u32) -> i64 {
+-    capacity as i64 + 1
++    capacity as i64
+ }

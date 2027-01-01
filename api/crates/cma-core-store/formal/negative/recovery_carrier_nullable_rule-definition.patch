@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_nullable_spec.rs
++++ b/src/agent_capacity_recovery/carrier_nullable_spec.rs
+@@ -8,3 +8,3 @@
+         NullableField::Value(value) => result == Ok(Some(value)),
+-        NullableField::Invalid => result == Err(()),
++        NullableField::Invalid => result == Err(()) || result == Ok(None),
+     }

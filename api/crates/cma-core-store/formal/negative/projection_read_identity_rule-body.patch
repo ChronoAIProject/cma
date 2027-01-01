@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/projection/identity.rs
++++ b/src/agent_log_segments/projection/identity.rs
+@@ -43,3 +43,2 @@
+         && observed.last == head.last
+-        && observed.revision == head.revision
+         && head.last >= 0

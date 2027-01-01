@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -270,3 +270,3 @@
+ ) -> bool {
+-    fields == 2 && version == Some(1) && unresolved == Some(true)
++    fields >= 2 && version == Some(1) && unresolved == Some(true)
+ }

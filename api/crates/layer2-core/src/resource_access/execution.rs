@@ -43,14 +43,7 @@ impl From<ResourceAccessStoreError> for ExecutionError {
     }
 }
 
-/// Process wiring must distinguish a verified never-activated store from a
-/// missing or corrupt latch. Turning off configuration cannot erase activation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ActivationStateV1 {
-    NeverActivated,
-    Activated { epoch: wire::Generation },
-}
+pub use cma_access::execution_records::ActivationStateV1;
 
 #[derive(Clone)]
 pub struct ResourceExecutionPolicy {

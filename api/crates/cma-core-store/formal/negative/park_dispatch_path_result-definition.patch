@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/write_plan_spec.rs
++++ b/src/agent_commands/reconciliation_park/write_plan_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn park_dispatch_path_result(result: (&str, &str, &str)) -> bool {
+-    (result.0@, result.1@, result.2@) == ("record"@, "work"@, "dispatch"@)
++    (result.0@, result.1@) == ("record"@, "work"@)
+ }

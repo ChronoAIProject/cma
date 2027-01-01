@@ -1,0 +1,7 @@
+--- a/src/budget/parent_certification_spec.rs
++++ b/src/budget/parent_certification_spec.rs
+@@ -54,3 +54,3 @@
+             &&& final_units <= retained
+-            &&& (retained == reservation.reserved_units || retained == final_units)
++            &&& retained <= i64::MAX as u64
+         },

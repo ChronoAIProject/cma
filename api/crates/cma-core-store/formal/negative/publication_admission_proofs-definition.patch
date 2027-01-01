@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -368,3 +368,3 @@
+     let recovery_bound = recovery matches Some((gate, revision)) ==> gate && revision > 0;
+-    result == (writer.0 && writer.1 > 0 && shape && recovery_bound)
++    result ==> (writer.0 && writer.1 > 0 && shape && recovery_bound)
+ }

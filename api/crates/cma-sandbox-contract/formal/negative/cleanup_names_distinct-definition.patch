@@ -1,0 +1,7 @@
+--- a/src/native_pool_spec.rs
++++ b/src/native_pool_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn cleanup_names_distinct(members: Seq<NativePoolMember>) -> bool {
+-    cleanup_distinct_prefix(members, members.len() as int)
++    cleanup_distinct_prefix(members, if members.len() < 2 { members.len() as int } else { 1 })
+ }

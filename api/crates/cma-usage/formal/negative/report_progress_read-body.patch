@@ -1,0 +1,7 @@
+--- a/src/report_progress_rules.rs
++++ b/src/report_progress_rules.rs
+@@ -11,3 +11,3 @@
+         Some(value) => value,
+-        None => Ok(empty),
++        None => Err(MetricsError::Unavailable),
+     }

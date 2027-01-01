@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/codec_rules.rs
++++ b/src/agent_log_segments/codec_rules.rs
+@@ -24,3 +24,3 @@
+         "projection_format",
+-        "projection_through",
++        "projection_format",
+     ]

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit_command/rules.rs
++++ b/src/agent_log_segments/audit_command/rules.rs
+@@ -99,3 +99,3 @@
+     }
+-    Some((&arguments[0], &arguments[1], &arguments[2]))
++    Some((&arguments[0], &arguments[2], &arguments[1]))
+ }

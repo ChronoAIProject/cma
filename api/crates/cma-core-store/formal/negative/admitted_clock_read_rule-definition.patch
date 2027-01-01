@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_readback/rules_spec.rs
++++ b/src/sandbox_storage/operation_readback/rules_spec.rs
+@@ -70,3 +70,3 @@
+                     Err(error) => result == Err(error),
+-                    Ok(now) => result == Ok((admitted, now)),
++                    Ok(now) => result is Ok,
+                 },

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure_rules.rs
++++ b/src/agent_log_segments/startup_failure_rules.rs
+@@ -25,3 +25,3 @@
+         Some(true) => FailureCustody::Held,
+-        Some(false) => FailureCustody::Superseded,
++        Some(false) => FailureCustody::Held,
+     }

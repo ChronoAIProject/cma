@@ -1,0 +1,7 @@
+--- a/src/store/model_budget/inventory_linkage_spec.rs
++++ b/src/store/model_budget/inventory_linkage_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn projects_agent(result: &InventoryLink) -> bool {
+-    result is NoActiveTurn || result is DifferentActiveTurn || result is GenerationMissing
++    result is IdentityConflict || result is NoActiveTurn || result is DifferentActiveTurn || result is GenerationMissing
+         || result is GenerationChanged || result is MatchingActiveTurn

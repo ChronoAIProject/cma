@@ -41,44 +41,49 @@ impl ResourcePolicyRecord {
         sandbox: &crate::sandbox::Sandbox,
     ) -> Result<bool, ResourceAccessStoreError> {
         self.validate()?;
-        let (subject, personal) = match &self.owner {
-            ResourceOwner::Person { subject } => (subject, true),
-            ResourceOwner::Organization { subject } => (subject, false),
-        };
-        if self.sandbox_id != sandbox.id
-            || self.sandbox_created_at != sandbox.created_at
-            || subject != &sandbox.owner
-        {
-            return Err(ResourceAccessStoreError::Corrupt);
-        }
-        Ok(personal)
+        self.matched_incarnation(&sandbox.id, &sandbox.created_at, &sandbox.owner)
+    }
+
+    fn matched_incarnation(
+        &self,
+        sandbox: &SandboxId,
+        created_at: &str,
+        owner: &SubjectId,
+    ) -> Result<bool, ResourceAccessStoreError> {
+        use cma_access::store_records::{policy_incarnation, PolicyIncarnation};
+
+        policy_incarnation(
+            PolicyIncarnation {
+                sandbox: &self.sandbox_id,
+                created_at: &self.sandbox_created_at,
+                owner: &self.owner,
+            },
+            sandbox,
+            created_at,
+            owner,
+        )
+        .ok_or(ResourceAccessStoreError::Corrupt)
     }
 
     pub fn validate(&self) -> Result<(), ResourceAccessStoreError> {
-        let subject = match &self.owner {
-            ResourceOwner::Person { subject } if self.organization_evidence.is_none() => subject,
-            ResourceOwner::Organization { subject } => {
-                let evidence = self
-                    .organization_evidence
-                    .as_ref()
-                    .ok_or(ResourceAccessStoreError::Corrupt)?;
-                if evidence.organization != *subject
-                    || evidence.issuer.trim().is_empty()
-                    || crate::seconds_from_rfc3339(&evidence.verified_at).is_none()
-                    || evidence.admitted_by.ordinary_subject().is_none()
-                {
-                    return Err(ResourceAccessStoreError::Corrupt);
-                }
-                subject
-            }
-            _ => return Err(ResourceAccessStoreError::Corrupt),
-        };
-        if self.sandbox_id.as_str().trim().is_empty()
-            || subject.as_str().trim().is_empty()
-            || crate::seconds_from_rfc3339(&self.sandbox_created_at).is_none()
-            || self.revision == 0
-            || self.revision > i64::MAX as u64
-        {
+        use cma_access::store_records::{policy_sidecar_valid, PolicyOrganizationEvidence};
+
+        let evidence =
+            self.organization_evidence
+                .as_ref()
+                .map(|evidence| PolicyOrganizationEvidence {
+                    issuer: &evidence.issuer,
+                    organization: &evidence.organization,
+                    admitted_by: &evidence.admitted_by,
+                    verified_at: &evidence.verified_at,
+                });
+        if !policy_sidecar_valid(
+            &self.sandbox_id,
+            &self.sandbox_created_at,
+            &self.owner,
+            evidence,
+            self.revision,
+        ) {
             return Err(ResourceAccessStoreError::Corrupt);
         }
         Ok(())
@@ -135,10 +140,11 @@ impl PersonalSandboxFence {
     pub fn from_snapshot(
         snapshot: ResourceAccessSnapshot,
     ) -> Result<Self, ResourceAccessStoreError> {
-        if snapshot.lineage.workspace.is_some()
-            || snapshot.lineage.worktree.is_some()
-            || snapshot.lineage.agent.is_some()
-        {
+        if !cma_access::store_records::personal_snapshot_root_only(
+            snapshot.lineage.workspace.as_ref(),
+            snapshot.lineage.worktree.as_ref(),
+            snapshot.lineage.agent.as_ref(),
+        ) {
             return Err(ResourceAccessStoreError::Corrupt);
         }
         let sandbox = snapshot.lineage.sandbox;
@@ -159,15 +165,13 @@ impl PersonalSandboxFence {
         &self,
         target: &ResourceTarget,
     ) -> Result<ResourceScope, ResourceAccessStoreError> {
-        let ResourceTarget::Sandbox { sandbox_id } = target else {
-            return Err(ResourceAccessStoreError::Corrupt);
-        };
         let root = &self.sandbox;
-        if root.id != *sandbox_id
-            || root.id.as_str().trim().is_empty()
-            || root.owner.as_str().trim().is_empty()
-            || root.revision == 0
-        {
+        if !cma_access::store_records::personal_scope_root_valid(
+            target,
+            &root.id,
+            &root.owner,
+            root.revision,
+        ) {
             return Err(ResourceAccessStoreError::Corrupt);
         }
         validate_scope(
@@ -189,18 +193,12 @@ fn validate_scope(
     policy: Option<&ResourcePolicyRecord>,
     shares: &[ResourceShare],
 ) -> Result<ResourceScope, ResourceAccessStoreError> {
-    if shares.len() > super::MAX_ACTIVE_RESOURCE_SHARES {
-        return Err(ResourceAccessStoreError::Capacity);
-    }
-    if policy.is_none() && !shares.is_empty() {
-        return Err(ResourceAccessStoreError::Corrupt);
-    }
-    let mut share_ids = std::collections::BTreeSet::new();
-    if shares.iter().any(|share| {
-        !share_ids.insert(&share.id)
-            || policy.is_some_and(|policy| share.revision > policy.revision)
-    }) {
-        return Err(ResourceAccessStoreError::Corrupt);
+    use cma_access::store_records::{scope_share_header, ScopeShareHeader};
+
+    match scope_share_header(shares, policy.map(|policy| policy.revision)) {
+        ScopeShareHeader::Valid => {}
+        ScopeShareHeader::Capacity => return Err(ResourceAccessStoreError::Capacity),
+        ScopeShareHeader::Corrupt => return Err(ResourceAccessStoreError::Corrupt),
     }
     let owner = match policy {
         None => ResourceOwner::Person {
@@ -208,17 +206,7 @@ fn validate_scope(
         },
         Some(policy) => {
             policy.validate()?;
-            let subject = match &policy.owner {
-                ResourceOwner::Person { subject } | ResourceOwner::Organization { subject } => {
-                    subject
-                }
-            };
-            if &policy.sandbox_id != sandbox_id
-                || policy.sandbox_created_at != sandbox_created_at
-                || subject != sandbox_owner
-            {
-                return Err(ResourceAccessStoreError::Corrupt);
-            }
+            policy.matched_incarnation(sandbox_id, sandbox_created_at, sandbox_owner)?;
             policy.owner.clone()
         }
     };
@@ -229,9 +217,7 @@ fn validate_scope(
         // No isolation is inferred from a worktree, home or number of Agents.
         sharing_isolation: super::SharingIsolation::Unproved,
     };
-    if shares.iter().any(|share| {
-        !share.validate() || share.owner != scope.owner || !share.selector.covers(&scope)
-    }) {
+    if !cma_access::store_records::retained_scope_shares_valid(&scope, shares) {
         return Err(ResourceAccessStoreError::Corrupt);
     }
     Ok(scope)

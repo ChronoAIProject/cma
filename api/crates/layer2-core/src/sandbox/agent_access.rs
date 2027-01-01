@@ -145,18 +145,7 @@ pub trait AgentAccessRequests: Send + Sync {
     ) -> Result<AgentAccessRequest, AgentAccessError>;
 }
 
+// formal: blocked — Specialize the checked generic selection with the legacy thiserror-derived AgentAccessError::Invalid. | cross-crate call | Sandbox Domain proves the generic selection. This function supplies the legacy error. | legacy_agent_access_service_selection_keeps_invalid_error
 pub fn validate_access_services(services: &[String]) -> Result<(), AgentAccessError> {
-    if services.is_empty()
-        || services.len() > 32
-        || services.iter().any(|service| {
-            service.is_empty()
-                || service.len() > 128
-                || !service
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-        })
-    {
-        return Err(AgentAccessError::Invalid);
-    }
-    Ok(())
+    cma_sandbox_domain::validate_access_services(services, AgentAccessError::Invalid)
 }

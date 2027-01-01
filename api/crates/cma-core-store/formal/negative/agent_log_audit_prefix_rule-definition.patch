@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit_command/rules_spec.rs
++++ b/src/agent_log_segments/audit_command/rules_spec.rs
+@@ -6,3 +6,3 @@
+     let prefix = AUDIT_PREFIX@;
+-    result <==> (argument.len() >= prefix.len()
++    result ==> (argument.len() >= prefix.len()
+         && argument.take(prefix.len() as int) =~= prefix)

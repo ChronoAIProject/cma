@@ -1,0 +1,7 @@
+--- a/src/checkpoint_tombstone_spec.rs
++++ b/src/checkpoint_tombstone_spec.rs
+@@ -70,3 +70,3 @@
+ pub open spec fn checkpoint_tombstone_schema_rule(version: i64, valid: bool) -> bool {
+-    valid == (version == 1)
++    valid ==> (version == 1)
+ }

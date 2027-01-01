@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -249,3 +249,3 @@
+         || limit > MAX_PAGE_MEMBERS
+-        || matches!(effect_after, Some(after) if !revocation_effects_supported(after))
++        || matches!(effect_after, Some(after) if revocation_effects_supported(after))
+     {

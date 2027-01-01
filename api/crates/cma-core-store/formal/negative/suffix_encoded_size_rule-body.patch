@@ -1,0 +1,7 @@
+--- a/src/segment_response_suffix/rules.rs
++++ b/src/segment_response_suffix/rules.rs
+@@ -73,3 +73,3 @@
+ pub fn append_encoded_size(total: usize, row_bytes: usize) -> usize {
+-    total.saturating_add(row_bytes)
++    total.saturating_sub(row_bytes)
+ }

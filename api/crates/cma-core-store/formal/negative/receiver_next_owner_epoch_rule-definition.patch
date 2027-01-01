@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
+@@ -166,6 +166,5 @@
+         &&& epoch matches Some(value) ==> {
+             &&& value as int > durable as int
+             &&& value as int >= floor
+-            &&& (value as int == durable as int + 1 || value as int == floor)
+         }
+     }

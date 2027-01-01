@@ -13,8 +13,9 @@ include!("writer_spec.rs");
 /// Parent facts shared by both stores. The database also checks cold creation custody.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ParentSnapshot {
-    pub owner_matches: bool,
+pub struct ParentSnapshot<'a> {
+    pub parent_owner: &'a str,
+    pub workspace_owner: &'a str,
     pub create_owns_workspace: bool,
     pub archive_pending: bool,
     pub capturing: bool,
@@ -25,8 +26,8 @@ pub struct ParentSnapshot {
 
 /// Rule — A claim needs matching ownership, no conflicting parent work and a ready deferred bootstrap.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures parent_result(parent, result)))]
-pub fn parent_allows_claim(parent: ParentSnapshot) -> bool {
-    parent.owner_matches
+pub fn parent_allows_claim(parent: ParentSnapshot<'_>) -> bool {
+    parent.parent_owner == parent.workspace_owner
         && !parent.create_owns_workspace
         && !parent.archive_pending
         && !parent.capturing
@@ -43,7 +44,7 @@ pub fn parent_allows_claim(parent: ParentSnapshot) -> bool {
 )))]
 pub fn memory_claim_kind(
     expected_matches: bool,
-    parent: ParentSnapshot,
+    parent: ParentSnapshot<'_>,
     schedule: WorkSchedule<'_>,
     now: &str,
 ) -> Option<MajorOpKind> {
@@ -113,19 +114,22 @@ pub enum Page {
 }
 
 /// Rule — Validate the page and placement cursor before protocol and empty-scope checks.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures page_result(limit, maximum, cursor_current, protocol_current, empty_scope, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures page_result(limit, maximum, scope, cursor_revision, protocol, result)))]
 pub fn page(
     limit: u16,
     maximum: u16,
-    cursor_current: bool,
-    protocol_current: bool,
-    empty_scope: bool,
+    scope: &cma_sandbox_domain::placement::WorkScope<'_>,
+    cursor_revision: Option<u64>,
+    protocol: u32,
 ) -> Page {
-    if limit == 0 || limit > maximum || !cursor_current {
+    if limit == 0
+        || limit > maximum
+        || matches!(cursor_revision, Some(revision) if revision != scope.placement_revision)
+    {
         Page::Invalid
-    } else if !protocol_current {
+    } else if scope.protocol != protocol {
         Page::Conflict
-    } else if empty_scope {
+    } else if scope.buckets.is_empty() {
         Page::Empty
     } else {
         Page::Read
@@ -486,9 +490,11 @@ pub enum OrdinaryWrite {
 }
 
 /// Rule — Check the holder and expiry before allocating ordinary custody and advancing its fence.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ordinary_result(fence, blank_holder, now, until, result)))]
-pub fn ordinary_write(fence: u64, blank_holder: bool, now: &str, until: &str) -> OrdinaryWrite {
-    if blank_holder || !numbered_expiry_first(until.as_bytes(), now.as_bytes()) {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ordinary_result(fence, holder, now, until, result)))]
+pub fn ordinary_write(fence: u64, holder: &str, now: &str, until: &str) -> OrdinaryWrite {
+    if !cma_runtime_wire::has_non_whitespace(holder)
+        || !numbered_expiry_first(until.as_bytes(), now.as_bytes())
+    {
         return OrdinaryWrite::InvalidLease;
     }
     match fence.checked_add(1) {

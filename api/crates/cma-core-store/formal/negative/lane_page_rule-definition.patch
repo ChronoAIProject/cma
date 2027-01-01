@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules_spec.rs
++++ b/src/stale_turns/rules_spec.rs
+@@ -202,3 +202,3 @@
+     &&& match page.after {
+-        Some((operator, identity)) => operator@ == "$gt"@ && after is Some && identity@ == after->Some_0@,
++        Some((operator, identity)) => after is Some && identity@ == after->Some_0@,
+         None => after is None,

@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -211,3 +211,3 @@
+     let (max_head, max_bytes) = limits;
+-    result == (p.lineage_matches
++    result ==> (p.lineage_matches
+         && p.revision <= revision

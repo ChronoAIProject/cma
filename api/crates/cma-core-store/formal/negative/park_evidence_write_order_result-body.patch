@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/write_plan.rs
++++ b/src/agent_commands/reconciliation_park/write_plan.rs
+@@ -168,3 +168,3 @@
+ pub fn park_evidence_write_order<'a, D>(row: &'a D, id: &'a str) -> [ParkEvidenceWrite<'a, D>; 2] {
+-    let field = "command_reconciliation_evidence_fence";
++    let field = "command_reconciliation_fence";
+     [

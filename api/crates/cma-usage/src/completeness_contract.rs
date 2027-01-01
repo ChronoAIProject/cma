@@ -176,7 +176,7 @@ fn uuid(value: &str) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures digest_decision_rule(value@, result)))]
-fn digest(value: &str) -> bool {
+pub(crate) fn digest(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.len() != 64 {
         return false;
@@ -204,7 +204,7 @@ pub(crate) fn whitespace(c: char) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == text_valid(value@)))]
-fn text(value: &str) -> bool {
+pub(crate) fn text(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.is_empty() || bytes.len() > 256 {
         return false;
@@ -664,11 +664,50 @@ fn validate_contribution_shape(c: &Contribution, start: u64, end: u64) -> Result
         decreases c.facts.len() as int - i
     ))]
     while i < c.facts.len() {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            proof fn contribution_fact_step(facts: Seq<String>, index: int)
+                requires 1 <= index < facts.len(), contribution_fact_prefix(facts, index),
+                ensures
+                    lex_before(encode_utf8(facts[index - 1]@), encode_utf8(facts[index]@))
+                        ==> contribution_fact_prefix(facts, index + 1),
+                    contribution_fact_prefix(facts, facts.len() as int)
+                        ==> lex_before(encode_utf8(facts[index - 1]@), encode_utf8(facts[index]@)),
+            {
+                let adjacent = lex_before(encode_utf8(facts[index - 1]@), encode_utf8(facts[index]@));
+                if adjacent {
+                    assert forall |j: int| 1 <= j < index + 1 implies lex_before(
+                        encode_utf8(facts[j - 1]@), encode_utf8((#[trigger] facts[j])@),
+                    ) by {
+                        if j < index {
+                            assert(lex_before(encode_utf8(facts[j - 1]@), encode_utf8(facts[j]@)));
+                        } else {
+                            assert(j == index);
+                        }
+                    };
+                    assert(contribution_fact_prefix(facts, index + 1));
+                }
+                if contribution_fact_prefix(facts, facts.len() as int) {
+                    assert(adjacent);
+                }
+            }
+
+            contribution_fact_step(c.facts@, i as int);
+        }
         require(
             utf8_before(&c.facts[i - 1], &c.facts[i]),
             "invalid_contribution",
         )?;
         i += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        if c.facts@.len() == 0 {
+            assert(contribution_fact_prefix(c.facts@, 0));
+        } else {
+            assert(i as int == c.facts@.len() as int);
+        }
+        assert(contribution_fact_prefix(c.facts@, c.facts@.len() as int));
     }
     require(
         valid_revisions(&c.binding_revisions),

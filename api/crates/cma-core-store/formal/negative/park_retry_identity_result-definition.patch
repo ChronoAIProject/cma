@@ -1,0 +1,8 @@
+--- a/src/agent_commands/reconciliation_park/retry_plan_spec.rs
++++ b/src/agent_commands/reconciliation_park/retry_plan_spec.rs
+@@ -11,4 +11,3 @@
+         == (evidence.marker@, evidence.command, evidence.command_revision, evidence.dispatch)
+-    &&& (result.4, result.5, result.6)
+-        == (evidence.agent, evidence.agent_revision, evidence.runtime_generation)
++    &&& (result.4, result.6) == (evidence.agent, evidence.runtime_generation)
+ }

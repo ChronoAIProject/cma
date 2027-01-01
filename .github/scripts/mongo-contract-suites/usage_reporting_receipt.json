@@ -1,0 +1,5 @@
+{
+  "package": "cma-usage",
+  "binary": "reporting_store_mongo",
+  "test": "measured_receipt_reads_the_covering_window_and_refuses_two_rows"
+}

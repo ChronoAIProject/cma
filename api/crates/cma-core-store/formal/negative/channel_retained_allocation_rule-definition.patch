@@ -1,0 +1,8 @@
+--- a/src/channel_storage_retention/rules_spec.rs
++++ b/src/channel_storage_retention/rules_spec.rs
+@@ -22,5 +22,4 @@
+         Some(query) => {
+             &&& query.alternatives@ == "$or"@
+-            &&& query.admission_id@ == "sandbox_admission.sandbox_id"@
+             &&& query.placement_id@ == "record.placement.target.sandbox_id"@
+             &&& query.sandbox_id@ == sandbox_id@

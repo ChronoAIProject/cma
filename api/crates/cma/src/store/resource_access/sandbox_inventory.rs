@@ -3,6 +3,7 @@ use super::super::{
     sandboxes::read_sandbox,
 };
 use super::{snapshot, ReadError};
+use cma_access::store_discovery::{self, DiscoveryKind, DiscoveryScope as Scope, DiscoverySource};
 use layer2_core::{
     resource_access::{ResourceAccessSnapshot, ResourceAccessStoreError, ResourceTarget},
     sandbox::{store::PageRequest, OwnerSandboxQuery, Sandbox},
@@ -42,14 +43,6 @@ pub(super) async fn read_shared(
     .await
 }
 
-enum Scope<'a> {
-    Organization(&'a SubjectId),
-    Shared {
-        recipient: &'a SubjectId,
-        organizations: &'a [SubjectId],
-    },
-}
-
 async fn read_scope(
     store: &MongoSandboxStore,
     scope: Scope<'_>,
@@ -68,44 +61,21 @@ async fn read_scope(
     if let Some(cursor) = &query.page.cursor {
         filter.insert("_id", doc! {"$gt":cursor});
     }
-    let limit = i64::from(query.page.limit) + 1;
-    let mut branches = Vec::new();
-    let admission = match &scope {
-        Scope::Organization(organization) => {
-            branches.push((
-                &store.resource_policies,
-                doc! {"owner_kind":"organization","owner_subject":organization.as_str()},
-                "_id",
-            ));
-            doc! {"target_org_id":organization.as_str(),"revoked":false,"selector_kind":"sandbox"}
-        }
-        Scope::Shared {
-            recipient,
-            organizations,
-        } => {
-            if organizations.is_empty() {
-                return Ok(Vec::new());
-            }
-            doc! {"target_org_id":{"$in":organizations.iter().map(SubjectId::as_str).collect::<Vec<_>>()},
-            "revoked":false,"selector_kind":"sandbox",
-            "$nor":[{"record.owner.kind":"person","record.owner.subject":recipient.as_str()}]}
-        }
-    };
-    branches.push((&store.resource_shares, admission, "selector_id"));
+    let limit = store_discovery::discovery_lookahead(query.page.limit);
     let mut candidates = BTreeMap::<String, Sandbox>::new();
-    // Read both indexed branches in one transaction. Each returns a bounded,
-    // deduplicated prefix; narrow Agent shares never enter this parent inventory.
-    for (collection, admission, local_field) in branches {
-        let pipeline = vec![
-            doc! {"$match":admission},
-            doc! {"$lookup":{"from":SANDBOXES,"localField":local_field,"foreignField":"_id","pipeline":[{"$match":filter.clone()}],"as":"sandbox"}},
-            doc! {"$unwind":"$sandbox"},
-            doc! {"$replaceWith":"$sandbox"},
-            doc! {"$group":{"_id":"$_id","sandbox":{"$first":"$$ROOT"}}},
-            doc! {"$replaceWith":"$sandbox"},
-            doc! {"$sort":{"_id":1}},
-            doc! {"$limit":limit},
-        ];
+    // Each indexed ownership or grant branch still reads independently in
+    // this snapshot and returns a bounded, deduplicated prefix.
+    for (source, pipeline) in store_discovery::plan(
+        DiscoveryKind::Sandbox,
+        &scope,
+        SANDBOXES,
+        &filter,
+        query.page.limit,
+    ) {
+        let collection = match source {
+            DiscoverySource::Owner => &store.resource_policies,
+            DiscoverySource::SandboxShare | DiscoverySource::AgentShare => &store.resource_shares,
+        };
         let mut cursor = collection
             .aggregate(pipeline)
             .max_time(Duration::from_secs(10))

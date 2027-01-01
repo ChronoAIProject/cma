@@ -1,0 +1,5 @@
+--- a/src/producer_oauth_decision_spec.rs
++++ b/src/producer_oauth_decision_spec.rs
+@@ -78,1 +78,1 @@
+-    oauth_cache_rule(rejected, remaining_ns > 0, action)
++    true

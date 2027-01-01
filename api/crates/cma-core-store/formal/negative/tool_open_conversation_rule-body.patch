@@ -1,0 +1,7 @@
+--- a/src/agent_tool_open_identity.rs
++++ b/src/agent_tool_open_identity.rs
+@@ -20,3 +20,3 @@
+         None => true,
+-        Some(requested) => matches!(observed, Some(value) if value == requested),
++        Some(requested) => matches!(observed, Some(_)),
+     }

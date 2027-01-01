@@ -1,0 +1,7 @@
+--- a/src/agent_log_codec/key.rs
++++ b/src/agent_log_codec/key.rs
+@@ -83,3 +83,3 @@
+         (Some(key), Some(owner)) => {
+-            key == expected.as_str() && owner == agent && position == Some(sequence)
++            key == expected.as_str() && owner == agent
+         }

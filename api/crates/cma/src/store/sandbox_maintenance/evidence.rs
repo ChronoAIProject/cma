@@ -13,7 +13,43 @@ use super::transaction::ApplyError;
 pub(super) mod certified_legacy;
 pub(super) mod legacy_log_budget;
 pub(super) mod scoped;
-pub(super) mod sessions;
+pub(super) mod sessions {
+    use super::{ApplyError, MongoSandboxStore};
+    use layer2_core::{sandbox::InactivityPauseRefusal as Refusal, SandboxId};
+    use mongodb::ClientSession;
+
+    #[cfg(test)]
+    pub(in crate::store::sandbox_maintenance) use
+        cma_core_store::sandbox_storage::desktop_lease_evidence::MAX_LEASE_ROWS;
+    pub(in crate::store::sandbox_maintenance) use
+        cma_core_store::sandbox_storage::desktop_lease_evidence::{expired, projection};
+
+    pub(in crate::store::sandbox_maintenance) async fn clear(
+        store: &MongoSandboxStore,
+        sandbox: &SandboxId,
+        observed_at: &str,
+        session: &mut ClientSession,
+    ) -> Result<bool, ApplyError> {
+        store
+            .core()
+            .desktop_leases_clear(sandbox, observed_at, session)
+            .await
+            .map_err(ApplyError::Driver)
+    }
+
+    pub(in crate::store::sandbox_maintenance) async fn refusal(
+        store: &MongoSandboxStore,
+        sandbox: &SandboxId,
+        observed_at: &str,
+        session: &mut ClientSession,
+    ) -> Result<Option<Refusal>, ApplyError> {
+        store
+            .core()
+            .desktop_lease_refusal(sandbox, observed_at, session)
+            .await
+            .map_err(ApplyError::Driver)
+    }
+}
 
 pub(super) struct LogValidation<'a> {
     pub(super) failure_policy: IntegrityFailurePolicy,

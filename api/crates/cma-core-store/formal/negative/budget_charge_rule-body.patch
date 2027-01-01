@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules.rs
++++ b/src/stale_turns/rules.rs
+@@ -286,3 +286,3 @@
+         BudgetCharge::Invalid
+-    } else if remaining >= bytes {
++    } else if remaining > bytes {
+         BudgetCharge::Covered {

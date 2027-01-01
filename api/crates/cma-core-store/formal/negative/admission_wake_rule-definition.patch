@@ -1,0 +1,7 @@
+--- a/src/admission_retry/rules_spec.rs
++++ b/src/admission_retry/rules_spec.rs
+@@ -26,3 +26,3 @@
+         &&& wake.attempt as int == if attempt == u32::MAX { attempt as int } else { attempt as int + 1 }
+-        &&& wake.open == (remaining_nanos != 0)
++        &&& wake.open ==> remaining_nanos != 0
+     }

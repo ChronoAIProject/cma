@@ -12,7 +12,6 @@ use mongodb::{
     options::{ReadConcern, WriteConcern},
 };
 
-mod child_finality;
 mod effect_target;
 mod removal;
 mod removal_children;

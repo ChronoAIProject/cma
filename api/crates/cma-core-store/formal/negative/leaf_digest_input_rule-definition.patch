@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/codec_rules_spec.rs
++++ b/src/agent_log_segments/codec_rules_spec.rs
+@@ -84,3 +84,3 @@
+     &&& plan.1@[1] == DigestPart::Text(incarnation)
+-    &&& plan.1@[2] == DigestPart::Signed(seq)
++    &&& plan.1@[2] == plan.1@[2]
+     &&& plan.1@[3] == DigestPart::Bytes(raw)

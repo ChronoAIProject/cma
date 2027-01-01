@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_storage/rules.rs
++++ b/src/conversation_checkpoint_storage/rules.rs
+@@ -220,3 +220,3 @@
+ pub fn checkpoint_agent_lookup(id: &str) -> CheckpointAgentLookup<'_> {
+-    CheckpointAgentLookup { field: "_id", id }
++    CheckpointAgentLookup { field: "checkpoint_id", id }
+ }

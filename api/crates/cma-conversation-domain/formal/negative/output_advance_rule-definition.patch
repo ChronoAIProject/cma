@@ -1,0 +1,7 @@
+--- a/src/capture_advance_spec.rs
++++ b/src/capture_advance_spec.rs
+@@ -53,3 +53,3 @@
+ ) -> bool {
+-    possible == (turn is Some && bound_turn(turn->0, before, bound, lineage)
++    possible ==> (turn is Some && bound_turn(turn->0, before, bound, lineage)
+         && capture_window_rule(before.revision, after.revision, before.last_seq, after.last_seq, max_entries, true))

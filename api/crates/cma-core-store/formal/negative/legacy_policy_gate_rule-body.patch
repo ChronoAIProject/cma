@@ -1,0 +1,6 @@
+--- a/src/legacy_history/rules.rs
++++ b/src/legacy_history/rules.rs
+@@ -155,2 +155,1 @@
+-    if legacy_history_allocation(computed, digest)
+-        && legacy_history_allocation("retain", disposition)
++    if legacy_history_allocation(computed, digest)

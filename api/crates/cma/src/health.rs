@@ -21,7 +21,8 @@ use crate::{
 // Includes server selection, checkout and ping; below the kubelet's 3 s budget.
 const CHECK_DEADLINE: Duration = Duration::from_secs(2);
 const CHECK_INTERVAL: Duration = Duration::from_secs(1);
-const MAX_CHECK_AGE: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const MAX_CHECK_AGE: Duration = Duration::from_secs(cma_agent_manager::MAX_CHECK_AGE_SECONDS);
 
 mod build_info;
 pub(crate) use build_info::print_build_info;
@@ -255,14 +256,14 @@ pub(crate) async fn liveness() -> &'static str {
     "ok"
 }
 
+// formal: open — A worker counts as available when it reports so or while it starts within the proved grace. That joining is not yet a checked rule.
 async fn readiness(State(state): State<HealthState>, headers: HeaderMap) -> Response {
     let check = state.store.borrow().clone();
     let age = check.as_ref().map(|check| check.completed.elapsed());
-    let failure = match &check {
-        None => Some("pending"),
-        Some(_) if age.is_some_and(|age| age >= MAX_CHECK_AGE) => Some("stale"),
-        Some(check) => check.failure,
-    };
+    let failure = cma_agent_manager::dependency_failure(
+        age.map(|age| age.as_nanos()),
+        check.as_ref().and_then(|check| check.failure),
+    );
     let workers = state
         .workers
         .as_ref()
@@ -271,11 +272,12 @@ async fn readiness(State(state): State<HealthState>, headers: HeaderMap) -> Resp
     let execution_available = workers.iter().all(|worker| {
         worker.available()
             || (worker.state == "starting"
-                && state
-                    .startup_check
-                    .is_some_and(|start| start.elapsed() < MAX_CHECK_AGE))
+                && state.startup_check.is_some_and(|start| {
+                    cma_agent_manager::within_startup_grace(start.elapsed().as_nanos())
+                }))
     });
-    let ready = failure.is_none() && execution_available;
+    let reason = cma_agent_manager::readiness_failure(failure.is_some(), execution_available);
+    let ready = reason.is_none();
     if let Some(diagnostics) = &state.diagnostics {
         // Response evidence must include worker refusal even after a healthy ping.
         // Keep a dependency failure's more specific phase reason when both fail.
@@ -294,7 +296,7 @@ async fn readiness(State(state): State<HealthState>, headers: HeaderMap) -> Resp
     }
     let mut body = serde_json::json!({
         "status": if ready { "ready" } else { "not-ready" },
-        "reason": if failure.is_some() { Some("store") } else if !execution_available { Some("workers") } else { None },
+        "reason": reason,
         "workers": workers,
         "dependency": {
             "checked_at": check.as_ref().map(|check| &check.checked_at),

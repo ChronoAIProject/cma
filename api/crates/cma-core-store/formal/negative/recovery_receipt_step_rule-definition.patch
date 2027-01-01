@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/receipt_read_spec.rs
++++ b/src/agent_capacity_recovery/receipt_read_spec.rs
+@@ -5,3 +5,3 @@
+         None => revision == 1,
+-        Some(number) => revision != 1 && number == revision,
++        Some(number) => revision != 1 && (number == revision || number == 1),
+     }

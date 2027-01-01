@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -2054,3 +2054,3 @@
+         && forall |i: int| 0 <= i < fields.len()
+-            ==> erasure_key_field_result((#[trigger] fields[i]).0, fields[i].1, true))
++            ==> erasure_key_field_result((#[trigger] fields[i]).0, Some(fields[i].0), true))
+ }

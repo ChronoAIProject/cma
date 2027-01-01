@@ -2,6 +2,7 @@ use super::AgentEffect;
 
 #[path = "owner_agent_stop.rs"]
 mod owner_agent_stop;
+use cma_sandbox_domain::agent_transition::{admit_agent_failure, next_agent_revision};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
@@ -416,20 +417,12 @@ impl Agent {
         self.transition(AgentStatus::Deleting, at, None)
     }
 
+    // formal: blocked — Write the failure of a starting Agent, then its next revision. | cross-crate call | Sandbox Domain proves admit_agent_failure and next_agent_revision. A last revision is refused after the failure was written, as before. | sandbox::agent_service_tests::control::agent_control_service_delete_refuses_a_ready_agent_until_stopped
     pub fn fail(&mut self, failure: TypedFailure, at: String) -> Result<(), SandboxModelError> {
-        if self.status != AgentStatus::Starting
-            || failure.class.trim().is_empty()
-            || failure.detail.trim().is_empty()
-        {
-            return Err(SandboxModelError::invalid_value("agent.failure"));
-        }
-        self.status = self.status.transition(AgentStatus::Failed)?;
+        self.status = admit_agent_failure(self.status, &failure.class, &failure.detail)?;
         self.failure = Some(failure);
         self.updated_at = at;
-        self.revision = self
-            .revision
-            .checked_add(1)
-            .ok_or_else(|| SandboxModelError::invalid_value("agent.revision"))?;
+        self.revision = next_agent_revision(self.revision)?;
         Ok(())
     }
 

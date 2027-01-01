@@ -1,6 +1,14 @@
 //! Bind an existing resource decision to this transaction's exact ancestry.
+use cma_core_store::{
+    agent_access_requests::worker_rules::exactly_one_match,
+    agent_capacity_recovery::{
+        parent_fence::recovery_parent_fence_write,
+        policy_fence::{recovery_policy_fence_matches, recovery_share_count_fits, PolicyFence},
+    },
+};
 use layer2_core::resource_access::{
-    AuthorizedResource, ResourceAccessSnapshot, ResourceCapability, ResourceLineage, ResourceTarget,
+    AuthorizedResource, ResourceAccessSnapshot, ResourceCapability, ResourceLineage,
+    ResourcePolicyFence, ResourceTarget,
 };
 use layer2_core::sandbox::{
     agent_capacity_recovery::CapacityRecoveryContext, store::SandboxStoreError,
@@ -136,7 +144,10 @@ pub(super) async fn capture_snapshot(
     // Read each previously authorized share as well; the bounded policy snapshot
     // and exact revision equality also reject additions outside this list.
     let mut shares = Vec::with_capacity(snapshot.shares.len());
-    if snapshot.shares.len() > layer2_core::resource_access::MAX_ACTIVE_RESOURCE_SHARES {
+    if !recovery_share_count_fits(
+        snapshot.shares.len(),
+        layer2_core::resource_access::MAX_ACTIVE_RESOURCE_SHARES,
+    ) {
         return Err(SandboxStoreError::Conflict.into());
     }
     for share in &snapshot.shares {
@@ -157,19 +168,33 @@ pub(super) async fn capture_snapshot(
         policy,
         shares,
     };
-    if current.fence() != snapshot.fence()
-        || current
+    if !recovery_policy_fence_matches(
+        policy_fence_values(&current.fence()),
+        policy_fence_values(&snapshot.fence()),
+    ) {
+        return Err(SandboxStoreError::Conflict.into());
+    }
+    if current
+        .scope(&target)
+        .map_err(|_| SandboxStoreError::Conflict)?
+        != snapshot
             .scope(&target)
             .map_err(|_| SandboxStoreError::Conflict)?
-            != snapshot
-                .scope(&target)
-                .map_err(|_| SandboxStoreError::Conflict)?
         || current.lineage != snapshot.lineage
         || current.shares != snapshot.shares
     {
         return Err(SandboxStoreError::Conflict.into());
     }
     Ok(Authority { resource: current })
+}
+
+// formal: no decision — Borrow the original Sandbox identity, creation time and policy revision.
+fn policy_fence_values(fence: &ResourcePolicyFence) -> PolicyFence<'_> {
+    PolicyFence {
+        sandbox: fence.sandbox_id.as_str(),
+        created_at: &fence.sandbox_created_at,
+        revision: fence.policy_revision,
+    }
 }
 
 pub(super) fn require(authorized: &dyn RecoveryAuthority) -> Result<(), TransactionLogError> {
@@ -179,6 +204,7 @@ pub(super) fn require(authorized: &dyn RecoveryAuthority) -> Result<(), Transact
 /// Resource-policy mutations also fence the Sandbox. These real parent writes
 /// serialize stop/retirement, policy changes and home/runtime replacement with
 /// the Agent CAS owned solely by writer_commit::persist.
+// formal: blocked — Apply the exact revision-qualified parent write and require one matching row. | MongoDB driver | Core Store proves recovery_parent_fence_plan. This function sends each planned write in the caller transaction and compares the matched count. | store::sandbox_mongo_integration_tests::agent_capacity_recovery_tests::composition::capacity_composition_accepts_and_settles_with_new_admission_disabled
 pub(super) async fn fence_parents(
     store: &MongoSandboxStore,
     authority: &Authority,
@@ -204,12 +230,17 @@ pub(super) async fn fence_parents(
     ] {
         let revision = signed(revision, "capacity recovery parent revision")
             .map_err(SandboxStoreError::Corrupt)?;
-        let result = scope.update_one(collection, doc! {
-            "_id": id, "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "revision": revision, "record.revision": revision, "owner": context.agent.owner.as_str(),
-        }, doc! {"$inc": {"capacity_recovery_fence": 1_i64}})
-            .await.map_err(TransactionLogError::Driver)?;
-        if result.matched_count != 1 {
+        let (filter, update) = recovery_parent_fence_write(
+            id,
+            DOCUMENT_SCHEMA_VERSION,
+            revision,
+            context.agent.owner.as_str(),
+        );
+        let result = scope
+            .update_one(collection, filter, update)
+            .await
+            .map_err(TransactionLogError::Driver)?;
+        if !exactly_one_match(result.matched_count) {
             return Err(SandboxStoreError::Conflict.into());
         }
     }

@@ -1,0 +1,5 @@
+--- a/src/legacy_history/rules_spec.rs
++++ b/src/legacy_history/rules_spec.rs
+@@ -75,1 +75,1 @@
+-            && query.sandbox@ == sandbox@ && query.limit == 2
++            && query.sandbox@ == sandbox@

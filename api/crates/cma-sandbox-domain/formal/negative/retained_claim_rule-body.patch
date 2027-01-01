@@ -1,0 +1,9 @@
+--- a/src/home_recovery.rs
++++ b/src/home_recovery.rs
+@@ -52,5 +52,5 @@
+ pub fn claim_is_retained(released: bool, pool: Option<(bool, bool)>) -> bool {
+     match pool {
+-        Some((cleaned, cleanup_started)) => !released && !cleaned && !cleanup_started,
++        Some((cleaned, cleanup_started)) => !released && !cleaned,
+         None => !released,
+     }

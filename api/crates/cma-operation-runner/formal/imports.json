@@ -28,10 +28,30 @@
     {
       "caller": "cma_operation_runner",
       "caller_kind": "lib",
+      "alias": "cma_sandbox_contract",
+      "package": "cma-sandbox-contract",
+      "version": "0.1.0",
+      "library": "cma_sandbox_contract",
+      "crate_types": ["lib"],
+      "features": []
+    },
+    {
+      "caller": "cma_operation_runner",
+      "caller_kind": "lib",
       "alias": "cma_runtime_wire",
       "package": "cma-runtime-wire",
       "version": "0.1.0",
       "library": "cma_runtime_wire",
+      "crate_types": ["lib"],
+      "features": []
+    },
+    {
+      "caller": "cma_operation_runner",
+      "caller_kind": "lib",
+      "alias": "cma_types",
+      "package": "cma-types",
+      "version": "0.1.0",
+      "library": "cma_types",
       "crate_types": ["lib"],
       "features": []
     }

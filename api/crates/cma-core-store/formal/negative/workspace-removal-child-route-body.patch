@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_child_finality/rules.rs
++++ b/src/workspace_removal_child_finality/rules.rs
+@@ -41,3 +41,3 @@
+     }
+-    if matches!(operation_is_null, Some(false)) || settled_marker || finality_marker {
++    if matches!(operation_is_null, Some(false)) || settled_marker {
+         ChildDeletePath::Numbered

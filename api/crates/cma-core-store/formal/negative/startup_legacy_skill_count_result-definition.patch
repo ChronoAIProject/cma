@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules_spec.rs
++++ b/src/startup_open_rules_spec.rs
+@@ -137,3 +137,3 @@
+ ) -> bool {
+-    result <= references && result <= runtime && (result == references || result == runtime)
++    result <= references && result <= runtime
+ }

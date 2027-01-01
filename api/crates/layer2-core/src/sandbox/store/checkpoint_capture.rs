@@ -1,5 +1,9 @@
 use std::collections::BTreeSet;
 
+use cma_sandbox_domain::profile_roster::{
+    profile_pins_pending, ProfileAdmission, ProfileAgent, ProfilePin,
+};
+
 use crate::sandbox::{
     Agent, AgentOrigin, AgentStatus, Sandbox, SandboxAgentActivity, SandboxCheckpointCapturePhase,
     SandboxStatus, Workspace, WorkspaceStatus,
@@ -83,45 +87,48 @@ pub fn validate_checkpoint_capture_work(
     Ok(())
 }
 
+// formal: blocked — Check every pinned profile of a Ready Workspace against its Agents. | cross-crate call | Sandbox Domain proves profile_pins_pending. This function lists the pinned profiles and the position of each Agent. | sandbox::checkpoint_capture::tests::profile_capture_readiness_accepts_trigger_reuse_but_not_unrelated_agents
 pub fn profile_agents_pending(workspace: &Workspace, agents: &[Agent]) -> bool {
-    if workspace.status != WorkspaceStatus::Ready {
-        return false;
-    }
-    workspace
+    let pins: Vec<_> = workspace
         .profile
         .content
         .agent_profiles
         .iter()
-        .enumerate()
-        .any(|(index, reference)| {
-            !agents.iter().any(|agent| {
-                if agent.workspace_id != workspace.id
-                    || agent.profile.id != reference.id
-                    || agent.profile.revision != reference.revision
-                {
-                    return false;
-                }
-                match agent.origin {
-                    AgentOrigin::WorkspaceProfile { index: admitted } => {
-                        usize::from(admitted) == index
-                            && agent.creation_key
-                                == crate::sandbox::agent::profile_agent_creation_key(
-                                    &workspace.id,
-                                    admitted,
-                                )
-                    }
-                    // A Trigger can win the same automatic admission slot. Terminal
-                    // rows still fulfill it: profile reconciliation never recreates them.
-                    AgentOrigin::Trigger { .. } => {
-                        agent.creation_key.starts_with("trigger-profile:")
-                            && workspace.profile.content.agent_profiles[..index]
-                                .iter()
-                                .all(|prior| prior != reference)
-                    }
-                    AgentOrigin::Manual | AgentOrigin::Lifecycle { .. } => false,
-                }
-            })
+        .map(|reference| ProfilePin {
+            id: reference.id.as_str(),
+            revision: reference.revision,
         })
+        .collect();
+    let positions: Vec<_> = agents
+        .iter()
+        .map(|agent| match agent.origin {
+            AgentOrigin::WorkspaceProfile { index } => Some((
+                usize::from(index),
+                crate::sandbox::agent::profile_agent_creation_key(&workspace.id, index),
+            )),
+            _ => None,
+        })
+        .collect();
+    let admitted: Vec<_> = agents
+        .iter()
+        .zip(&positions)
+        .map(|(agent, position)| ProfileAgent {
+            workspace: agent.workspace_id.as_str(),
+            profile: ProfilePin {
+                id: agent.profile.id.as_str(),
+                revision: agent.profile.revision,
+            },
+            admission: match (position, &agent.origin) {
+                (Some((index, key)), _) => ProfileAdmission::Position { index: *index, key },
+                // Terminal rows still fill the slot: profile reconciliation never
+                // recreates them.
+                (None, AgentOrigin::Trigger { .. }) => ProfileAdmission::Trigger,
+                (None, _) => ProfileAdmission::Other,
+            },
+            creation_key: &agent.creation_key,
+        })
+        .collect();
+    profile_pins_pending(workspace.status, workspace.id.as_str(), &pins, &admitted)
 }
 
 pub(super) fn validate_capture_mutation(

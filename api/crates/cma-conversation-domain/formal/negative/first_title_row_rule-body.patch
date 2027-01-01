@@ -1,0 +1,7 @@
+--- a/src/title_fold.rs
++++ b/src/title_fold.rs
+@@ -139,3 +139,3 @@
+         if let TitleTranscriptEvent::Start(turn) = rows[index] {
+-            if turn > setup_turn {
++            if turn >= setup_turn {
+                 return Some(index);
