@@ -1,0 +1,7 @@
+--- a/src/observation_refresh_rules_spec.rs
++++ b/src/observation_refresh_rules_spec.rs
+@@ -111,3 +111,3 @@
+ ) -> bool {
+-    cycle.hinted_only == (wake is Hint) && cycle.reset_interval == (wake is Timer)
++    cycle.hinted_only == (wake is Hint)
+ }

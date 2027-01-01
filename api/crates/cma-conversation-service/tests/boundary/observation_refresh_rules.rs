@@ -1,7 +1,8 @@
 use cma_conversation_service::observation_refresh_rules::{
     observation_refresh, observation_refresh_lane, observation_retained_lane, ObservationLaneAdmission,
     ObservationRefresh, observation_refresh_publication, observation_refresh_snapshot,
-    ObservationRefreshPublication, ObservationRefreshSnapshot,
+    ObservationRefreshPublication, ObservationRefreshSnapshot, observation_refresh_cycle,
+    observation_refresh_membership, ObservationRefreshMembership, ObservationRefreshWake,
 };
 use std::cmp::Ordering;
 
@@ -94,4 +95,20 @@ fn refresh_publication_preserves_terminal_notice_and_binds_the_new_result() {
     assert!(matches!(observation_refresh_publication::<u64, u8>(false, None), End));
     assert!(matches!(observation_refresh_publication(false, Some(&Ok::<u64, u8>(99))), Publish(false, Ok(99))));
     assert!(matches!(observation_refresh_publication(false, Some(&Err::<u64, u8>(32))), Publish(true, Err(32))));
+}
+
+#[test]
+fn refresh_cycle_keeps_timer_and_hint_effects_distinct() {
+    let timer = observation_refresh_cycle(ObservationRefreshWake::Timer);
+    let hint = observation_refresh_cycle(ObservationRefreshWake::Hint);
+    assert!(!timer.hinted_only && timer.reset_interval);
+    assert!(hint.hinted_only && !hint.reset_interval);
+}
+
+#[test]
+fn refresh_membership_never_publishes_to_a_later_subscriber() {
+    use ObservationRefreshMembership::{Inspect, Refuse, Skip};
+    assert!(matches!(observation_refresh_membership::<u8>(None), Skip));
+    assert!(matches!(observation_refresh_membership(Some(Err(22u8))), Refuse(22)));
+    assert!(matches!(observation_refresh_membership(Some(Ok::<_, u8>(())),), Inspect));
 }

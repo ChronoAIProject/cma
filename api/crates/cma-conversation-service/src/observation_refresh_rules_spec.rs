@@ -104,4 +104,24 @@ pub open spec fn observation_refresh_publication_rule<Header, Error>(
     }
 }
 
+
+pub open spec fn observation_refresh_cycle_rule(
+    wake: ObservationRefreshWake,
+    cycle: &ObservationRefreshCycle,
+) -> bool {
+    cycle.hinted_only == (wake is Hint) && cycle.reset_interval == (wake is Timer)
+}
+
+pub open spec fn observation_refresh_membership_rule<Error>(
+    observed: &Option<Result<(), Error>>,
+    action: &ObservationRefreshMembership<Error>,
+) -> bool {
+    match action {
+        ObservationRefreshMembership::Skip => observed is None,
+        ObservationRefreshMembership::Refuse(error) =>
+            observed matches Some(Err(original)) && error == original,
+        ObservationRefreshMembership::Inspect => observed matches Some(Ok(())),
+    }
+}
+
 }

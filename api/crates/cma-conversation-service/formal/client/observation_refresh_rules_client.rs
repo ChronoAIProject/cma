@@ -97,4 +97,18 @@ pub fn refresh_publication_preserves_terminal_notice_and_binds_the_new_result() 
     assert(ended is Keep && live_ended is End && (continued matches ObservationRefreshPublication::Publish(false, notice) && *notice == Ok(99)) && (failed matches ObservationRefreshPublication::Publish(true, notice) && *notice == Err(32))); // checks observation_refresh_publication_rule with observation_refresh_rules_client::refresh_publication_preserves_terminal_notice_and_binds_the_new_result in observation_refresh_rules::refresh_publication_preserves_terminal_notice_and_binds_the_new_result
 }
 
+
+pub fn refresh_cycle_keeps_timer_and_hint_effects_distinct() {
+    let timer = observation_refresh_cycle(ObservationRefreshWake::Timer);
+    let hint = observation_refresh_cycle(ObservationRefreshWake::Hint);
+    assert(!timer.hinted_only && timer.reset_interval && hint.hinted_only && !hint.reset_interval); // checks observation_refresh_cycle_rule with observation_refresh_rules_client::refresh_cycle_keeps_timer_and_hint_effects_distinct in observation_refresh_rules::refresh_cycle_keeps_timer_and_hint_effects_distinct
+}
+
+pub fn refresh_membership_never_publishes_to_a_later_subscriber() {
+    let late = observation_refresh_membership::<u8>(None);
+    let refused = observation_refresh_membership(Some(Err(22u8)));
+    let original = observation_refresh_membership(Some(Ok::<_, u8>(())));
+    assert(late is Skip && (refused matches ObservationRefreshMembership::Refuse(error) && error == 22) && original is Inspect); // checks observation_refresh_membership_rule with observation_refresh_rules_client::refresh_membership_never_publishes_to_a_later_subscriber in observation_refresh_rules::refresh_membership_never_publishes_to_a_later_subscriber
+}
+
 }

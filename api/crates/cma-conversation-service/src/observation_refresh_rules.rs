@@ -187,3 +187,53 @@ pub fn observation_refresh_publication<Header, Error>(
         None => ObservationRefreshPublication::End,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ObservationRefreshWake {
+    Timer,
+    Hint,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ObservationRefreshCycle {
+    pub hinted_only: bool,
+    pub reset_interval: bool,
+}
+
+// Rule — A timer runs a full refresh before restarting its interval; a hint runs only the pending hints.
+#[cfg_attr(verus_keep_ghost, verus_spec(cycle =>
+    ensures observation_refresh_cycle_rule(wake, &cycle),
+))]
+pub fn observation_refresh_cycle(wake: ObservationRefreshWake) -> ObservationRefreshCycle {
+    match wake {
+        ObservationRefreshWake::Timer => ObservationRefreshCycle {
+            hinted_only: false,
+            reset_interval: true,
+        },
+        ObservationRefreshWake::Hint => ObservationRefreshCycle {
+            hinted_only: true,
+            reset_interval: false,
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ObservationRefreshMembership<Error> {
+    Skip,
+    Refuse(Error),
+    Inspect,
+}
+
+// Rule — Deliver only to an original cohort member and preserve its exact membership refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(action =>
+    ensures observation_refresh_membership_rule(&observed, &action),
+))]
+pub fn observation_refresh_membership<Error>(
+    observed: Option<Result<(), Error>>,
+) -> ObservationRefreshMembership<Error> {
+    match observed {
+        None => ObservationRefreshMembership::Skip,
+        Some(Err(error)) => ObservationRefreshMembership::Refuse(error),
+        Some(Ok(())) => ObservationRefreshMembership::Inspect,
+    }
+}

@@ -1,0 +1,7 @@
+--- a/src/observation_refresh_rules_spec.rs
++++ b/src/observation_refresh_rules_spec.rs
+@@ -119,3 +119,3 @@
+     match action {
+-        ObservationRefreshMembership::Skip => observed is None,
++        ObservationRefreshMembership::Skip => true,
+         ObservationRefreshMembership::Refuse(error) =>

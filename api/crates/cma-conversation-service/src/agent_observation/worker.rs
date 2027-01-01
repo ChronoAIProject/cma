@@ -1,9 +1,10 @@
 use super::*;
 use crate::observation_batch_rules::{observation_batch, ObservationBatchFailure};
 use crate::observation_refresh_rules::{
-    observation_refresh, observation_refresh_lane, observation_refresh_publication,
-    observation_refresh_snapshot, ObservationRefresh, ObservationRefreshPublication,
-    ObservationRefreshSnapshot,
+    observation_refresh, observation_refresh_cycle, observation_refresh_lane,
+    observation_refresh_membership, observation_refresh_publication, observation_refresh_snapshot,
+    ObservationRefresh, ObservationRefreshMembership, ObservationRefreshPublication,
+    ObservationRefreshSnapshot, ObservationRefreshWake,
 };
 use crate::observation_release_rules::{
     observation_release_dispatch, observation_release_failure, observation_release_receive,
@@ -13,6 +14,7 @@ use crate::observation_release_rules::{
 
 const RELEASE_BATCH_WINDOW: Duration = Duration::from_millis(6);
 
+// formal: no decision — Drive the two original workers concurrently until either worker finishes.
 pub(super) async fn run(service: Weak<AgentObservationService>, receive: mpsc::Receiver<Fence>) {
     // Neither background refreshes nor a burst of release checks may block
     // the other. Keep one bounded batch in flight on each path.
@@ -22,26 +24,26 @@ pub(super) async fn run(service: Weak<AgentObservationService>, receive: mpsc::R
     }
 }
 
+// formal: core — Use the original Tokio wake order, then check which sweep and interval update it reaches. | observation_refresh_rules::observation_refresh_cycle
 async fn refreshes(service: Weak<AgentObservationService>) {
     let mut tick =
         tokio::time::interval_at(Instant::now() + OBSERVATION_INTERVAL, OBSERVATION_INTERVAL);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        tokio::select! {
+        let wake = tokio::select! {
             biased;
-            _ = tick.tick() => {
-                let Some(service) = service.upgrade() else { return };
-                periodic(&service, false).await;
-                // Start the next interval after completed work. Timer jitter
-                // cannot repeatedly arrive just before the persisted slot.
-                tick.reset_after(OBSERVATION_INTERVAL);
-            }
+            _ = tick.tick() => ObservationRefreshWake::Timer,
             _ = async {
                 if let Some(service) = service.upgrade() { service.wake.notified().await; }
-            } => {
-                let Some(service) = service.upgrade() else { return };
-                periodic(&service, true).await;
-            }
+            } => ObservationRefreshWake::Hint,
+        };
+        let Some(service) = service.upgrade() else { return };
+        let cycle = observation_refresh_cycle(wake);
+        periodic(&service, cycle.hinted_only).await;
+        if cycle.reset_interval {
+            // Start the next interval after completed work. Timer jitter
+            // cannot repeatedly arrive just before the persisted slot.
+            tick.reset_after(OBSERVATION_INTERVAL);
         }
     }
 }
@@ -261,9 +263,10 @@ async fn periodic(service: &AgentObservationService, hint: bool) {
         let refreshed = tokio::time::timeout(Duration::from_secs(10), async {
             if hint {
                 let facts = service.store.fresh(&tokens).await?;
-                if facts.len() != cohort.len() {
-                    return Err(unavailable());
-                }
+                let observed: Result<Result<_, AgentReadError>, std::convert::Infallible> =
+                    Ok(Ok(facts));
+                let facts =
+                    observation_batch(cohort.len(), observed).map_err(|_| unavailable())?;
                 Ok(cohort
                     .iter()
                     .zip(facts)
@@ -342,39 +345,40 @@ async fn periodic(service: &AgentObservationService, hint: bool) {
                 // A new subscriber may arrive while cohort IO is in flight.
                 // Its opening/release has independent fresh authority; only
                 // subscribers captured for this cohort receive its result.
-                let Some(membership) = memberships.remove(&id) else {
-                    continue;
-                };
-                let result = async {
-                    membership?;
-                    if !observation_reads_ready(service.store.ready(), || authority.current()) {
-                        return Err(unavailable());
+                let action = observation_refresh_membership(memberships.remove(&id));
+                let result = match action {
+                    ObservationRefreshMembership::Skip => continue,
+                    ObservationRefreshMembership::Refuse(error) => Err(error),
+                    ObservationRefreshMembership::Inspect => async {
+                        if !observation_reads_ready(service.store.ready(), || authority.current()) {
+                            return Err(unavailable());
+                        }
+                        let snapshot = snapshot.as_ref().map_err(Clone::clone)?;
+                        service
+                            .reads
+                            .validate_observation_snapshot(&authorization, snapshot)
+                            .await?;
+                        let observed = snapshot
+                            .lineage
+                            .agent
+                            .as_ref()
+                            .map(|agent| (agent.created_at.as_str(), agent));
+                        let agent =
+                            observation_snapshot_incarnation(observed, &authority.token.created_at)
+                                .map_err(|error| match error {
+                                    ObservationSnapshotFailure::Missing => unavailable(),
+                                    ObservationSnapshotFailure::Incarnation => AgentReadError::NotFound,
+                                })?;
+                        Ok(AgentEventStreamHeader {
+                            id: agent.id.clone(),
+                            created_at: agent.created_at.clone(),
+                            runtime_generation: agent.conversation.runtime_generation,
+                            active_turn: agent.conversation.active_turn,
+                            head: agent.conversation.last_seq,
+                        })
                     }
-                    let snapshot = snapshot.as_ref().map_err(Clone::clone)?;
-                    service
-                        .reads
-                        .validate_observation_snapshot(&authorization, snapshot)
-                        .await?;
-                    let observed = snapshot
-                        .lineage
-                        .agent
-                        .as_ref()
-                        .map(|agent| (agent.created_at.as_str(), agent));
-                    let agent =
-                        observation_snapshot_incarnation(observed, &authority.token.created_at)
-                            .map_err(|error| match error {
-                                ObservationSnapshotFailure::Missing => unavailable(),
-                                ObservationSnapshotFailure::Incarnation => AgentReadError::NotFound,
-                            })?;
-                    Ok(AgentEventStreamHeader {
-                        id: agent.id.clone(),
-                        created_at: agent.created_at.clone(),
-                        runtime_generation: agent.conversation.runtime_generation,
-                        active_turn: agent.conversation.active_turn,
-                        head: agent.conversation.last_seq,
-                    })
-                }
-                .await;
+                    .await,
+                };
                 if let Some(subscriber) = service
                     .registry
                     .lock()

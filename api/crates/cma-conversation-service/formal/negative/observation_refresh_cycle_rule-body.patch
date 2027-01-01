@@ -1,0 +1,7 @@
+--- a/src/observation_refresh_rules.rs
++++ b/src/observation_refresh_rules.rs
+@@ -210,3 +210,3 @@
+             hinted_only: false,
+-            reset_interval: true,
++            reset_interval: false,
+         },

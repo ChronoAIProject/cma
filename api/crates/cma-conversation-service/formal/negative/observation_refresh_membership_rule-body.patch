@@ -1,0 +1,7 @@
+--- a/src/observation_refresh_rules.rs
++++ b/src/observation_refresh_rules.rs
+@@ -235,3 +235,3 @@
+         None => ObservationRefreshMembership::Skip,
+-        Some(Err(error)) => ObservationRefreshMembership::Refuse(error),
++        Some(Err(_)) => ObservationRefreshMembership::Inspect,
+         Some(Ok(())) => ObservationRefreshMembership::Inspect,
