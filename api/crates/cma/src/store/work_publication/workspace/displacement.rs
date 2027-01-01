@@ -103,7 +103,7 @@ pub(in crate::store) async fn retain_pause(
     retain_stop(store, session, parent, stop).await
 }
 
-// formal: blocked — Detect a Preparing Workspace pinned to this stopped Runtime before a fresh Resume. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+// formal: blocked — Detect a Preparing Workspace pinned to this stopped Runtime before a fresh Resume. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
 pub(in crate::store) async fn needs_runtime_loss_evidence(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
@@ -137,7 +137,7 @@ pub(in crate::store) async fn needs_runtime_loss_evidence(
         .is_some())
 }
 
-// formal: blocked — Store the qualified stopped predecessor before reserving the Resume permit. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+// formal: blocked — Store the qualified stopped predecessor before reserving the Resume permit. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
 pub(in crate::store) async fn retain_runtime_loss(
     store: &MongoSandboxStore,
     session: &mut ClientSession,

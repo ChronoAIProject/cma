@@ -267,7 +267,7 @@ async fn runtime_loss_fixture(
     let authority = home.receipt.native_authority.as_ref().unwrap();
     let permit = RuntimeTransitionPermit {
         runtime: RuntimeHandle::new(&source.runtime_id),
-        generation: ctx.runtime_generation,
+        generation: source.provision_generation.unwrap(),
         controller_uid: authority.sandbox_uid.clone(),
         resource_version: "fixture-provider-version".into(),
         operation_id: ctx
