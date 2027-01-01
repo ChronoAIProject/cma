@@ -276,7 +276,10 @@ pub fn scoped_sweep_step<Error>(
     match outcome {
         Ok(true) => (1, first_error),
         Ok(false) => (0, first_error),
-        Err(error) => (0, first_error.or(Some(error))),
+        Err(error) => match first_error {
+            Some(first) => (0, Some(first)),
+            None => (0, Some(error)),
+        },
     }
 }
 
