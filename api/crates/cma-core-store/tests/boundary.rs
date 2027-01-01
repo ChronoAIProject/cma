@@ -1327,3 +1327,5 @@ mod checkpoint_publication_replay;
 
 #[path = "boundary/agent_tool_attachment_admission.rs"]
 mod agent_tool_attachment_admission;
+#[path = "boundary/legacy_prefix_admission.rs"]
+mod legacy_prefix_admission;

@@ -3,9 +3,9 @@ use super::*;
 use crate::store::agent_log_segments::capture::preview_budget::PreviewBudget;
 use crate::store::task_audit::{measure_evidence_read, EvidenceRead};
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use cma_core_store::agent_log_reader_rules::{
-    legacy_prefix_shape, legacy_prefix_state, legacy_quarantine_matched, legacy_tail_matches,
-    LegacyPrefixEvidence, LegacyPrefixState,
+use cma_core_store::agent_log_reader_rules::{legacy_quarantine_matched, legacy_tail_matches};
+use cma_core_store::agent_log_storage::legacy_proof::rules::{
+    prefix_admission, PrefixAdmission, PrefixLimits, StoredPrefix,
 };
 use cma_core_store::agent_log_storage::{
     legacy_after_head_filter, legacy_integrity_point, write_legacy_quarantine, LegacyQuarantine,
@@ -64,7 +64,7 @@ pub(super) async fn read_only_summary_budgeted(
     Ok(proof.map(|(summary, _)| summary))
 }
 
-// formal: open — legacy_prefix_state and legacy_prefix_shape prove the position and the shape. Joining the shape with the semantic match of a current proof is not yet a checked rule.
+// formal: blocked — Qualify the stored prefix before its tail row and any later row are read. | cross-crate call | Core Store proves legacy_proof::rules::prefix_admission, which joins position, shape and the lazy match of a valid current checkpoint. This function decodes the rows, lends the two questions about the Agent and reads the tail also for an older proof. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::bounded_compatibility_tests::metadata_decision_table_separates_fallback_from_corruption
 async fn read_only_summary_and_tail(
     store: &MongoSandboxStore,
     agent: &Agent,
@@ -99,32 +99,32 @@ async fn read_only_summary_and_tail(
         }
         return Ok(None);
     };
-    let state = legacy_prefix_state(
-        integrity.head_seq,
+    let admission = prefix_admission(
+        StoredPrefix {
+            head: integrity.head_seq,
+            entries: integrity.entry_count,
+            bytes: integrity.encoded_bytes,
+            through: integrity.semantic.through_seq,
+            history: &integrity.history_identity,
+            head_hash: &integrity.head_hash,
+        },
+        || history_identity(agent),
         integrity.bound_agent_revision,
-        agent.conversation.last_seq,
-        agent.revision,
+        (agent.conversation.last_seq, agent.revision),
+        PrefixLimits {
+            entries: PHYSICAL_AGENT_LOG_ENTRIES,
+            bytes: PHYSICAL_AGENT_LOG_BYTES,
+        },
+        integrity.semantic.valid,
+        || integrity.semantic.matches_agent(agent),
     );
-    if state == LegacyPrefixState::Ahead {
+    if admission == PrefixAdmission::Ahead {
         return Err(SandboxStoreError::Corrupt(
             "Agent log integrity is ahead of the Agent head or revision".into(),
         )
         .into());
     }
-    let stale = state == LegacyPrefixState::Stale;
-    if !legacy_prefix_shape(
-        LegacyPrefixEvidence {
-            head: integrity.head_seq,
-            entries: integrity.entry_count,
-            bytes: integrity.encoded_bytes,
-            through: integrity.semantic.through_seq,
-            history_matches: integrity.history_identity == history_identity(agent),
-            zero_head_hash: integrity.head_hash == [0_u8; HASH_BYTES],
-        },
-        PHYSICAL_AGENT_LOG_ENTRIES,
-        PHYSICAL_AGENT_LOG_BYTES,
-    ) || (!stale && integrity.semantic.valid && !integrity.semantic.matches_agent(agent))
-    {
+    if admission == PrefixAdmission::Corrupt {
         return Err(
             SandboxStoreError::Corrupt("Agent log integrity metadata is corrupt".into()).into(),
         );
@@ -166,7 +166,7 @@ async fn read_only_summary_and_tail(
     } else {
         None
     };
-    if stale {
+    if admission == PrefixAdmission::Stale {
         return Ok(None);
     }
     let extra_filter = legacy_after_head_filter(
