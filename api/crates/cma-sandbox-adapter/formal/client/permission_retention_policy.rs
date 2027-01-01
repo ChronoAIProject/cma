@@ -102,7 +102,7 @@ pub fn entry_bytes() {
     let overflow = permission_entry_bytes(usize::MAX, 1, 2, 8, &options);
     proof {
         assert(options@ =~= seq![2usize, 5usize]);
-        reveal_with_fuel(permission_option_prefix, 3);
+        reveal_with_fuel(permission_option_suffix, 3);
     }
     assert(exact == Some(241) && overflow is None); // checks permission_entry_bytes_rule with permission_retention_policy::entry_bytes in permission_retention_policy::allocation_charges_complete_table_and_option_list
 }
