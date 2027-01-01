@@ -1,0 +1,239 @@
+//! Retained offline checkpoint metadata and progress.
+
+use cma_runtime_wire::home_snapshot_export::HomeSnapshotExportRequest;
+use cma_sandbox_contract::home_snapshot_job::{
+    HomeSnapshotExportJobPhase, HomeSnapshotExportJobRequest, HomeSnapshotJobPolicy,
+};
+use cma_sandbox_contract::native_pool::CleanupRequest;
+use cma_types::SandboxId;
+
+use crate::home::SandboxHome;
+use crate::runtime_binding::RuntimeBinding;
+use crate::status::SandboxStatus;
+use crate::SandboxModelError;
+
+mod checkpoint;
+pub use checkpoint::{background_checkpoint_preserved, SandboxBackgroundCheckpoint};
+mod plan;
+pub use plan::{same_background_checkpoint_plan, SandboxBackgroundCheckpointPlan};
+mod progress;
+pub use progress::{background_checkpoint_phase, same_background_checkpoint_progress, SandboxBackgroundCheckpointProgress};
+
+mod work;
+pub use work::{same_background_checkpoint_work, BackgroundCheckpointLease, BackgroundCheckpointWork};
+#[cfg(verus_keep_ghost)]
+include!("background_checkpoint_exports_spec.rs");
+
+/// Borrow checkpoint source facts from one current Sandbox.
+pub trait BackgroundCheckpointSource<Request> {
+    fn checkpoint_sandbox_id(&self) -> &SandboxId;
+    fn checkpoint_status(&self) -> SandboxStatus;
+    fn checkpoint_has_in_flight_operation(&self) -> bool;
+    fn checkpoint_has_writer_hold(&self) -> bool;
+    fn checkpoint_runtime(&self) -> Option<&RuntimeBinding>;
+    fn checkpoint_home(&self) -> Option<&SandboxHome<Request>>;
+    fn checkpoint_latest_epoch(&self) -> Option<u64>;
+    fn checkpoint_reserved_epoch(&self) -> u64;
+}
+
+impl<Request: HomeSnapshotJobPolicy + CleanupRequest + Clone> SandboxBackgroundCheckpoint<Request> {
+    // formal: core — Render the public phase from the original persisted observations. | background_checkpoint_records::progress::background_checkpoint_phase
+    pub fn public_phase(&self) -> &'static str {
+        progress::background_checkpoint_phase(&self.progress)
+    }
+
+    // formal: open — Prove request fields and refusal priority before provider validation.
+    pub fn export_request(&self) -> Result<HomeSnapshotExportRequest<Request>, SandboxModelError> {
+        let request = HomeSnapshotExportRequest {
+            snapshot: self.plan.snapshot.clone(),
+            observation: self.progress.snapshot.clone().ok_or_else(invalid)?,
+            runtime_generation: self.plan.runtime.provision_generation.ok_or_else(invalid)?,
+            conversations: self.plan.conversations.clone(),
+        };
+        request.validate().map_err(|_| invalid())?;
+        Ok(request)
+    }
+
+    // formal: open — Prove exact view, export, attempt and image before provider validation.
+    pub fn job_request(&self) -> Result<HomeSnapshotExportJobRequest<Request>, SandboxModelError> {
+        let request = HomeSnapshotExportJobRequest {
+            export: self.export_request()?,
+            view: self
+                .progress
+                .view
+                .as_ref()
+                .ok_or_else(invalid)?
+                .receipt
+                .clone(),
+            attempt: 1,
+            image: self.plan.image.clone(),
+        };
+        request.validate().map_err(|_| invalid())?;
+        Ok(request)
+    }
+
+    // formal: open — Prove current Sandbox and exact original source custody.
+    pub fn source_is_current(&self, sandbox: &impl BackgroundCheckpointSource<Request>) -> bool {
+        sandbox.checkpoint_status() == SandboxStatus::Active
+            && !sandbox.checkpoint_has_in_flight_operation()
+            && !sandbox.checkpoint_has_writer_hold()
+            && sandbox.checkpoint_runtime() == Some(&self.plan.runtime)
+            && sandbox.checkpoint_home().and_then(|home| home.attachment())
+                == Some(self.plan.snapshot.home.clone())
+            && sandbox
+                .checkpoint_latest_epoch()
+                .is_none_or(|latest| latest < self.plan.snapshot.epoch)
+    }
+
+    // formal: open — Prove retained epoch, claim and complete provider evidence precedence.
+    pub fn validate(
+        &self,
+        sandbox: &impl BackgroundCheckpointSource<Request>,
+    ) -> Result<(), SandboxModelError> {
+        self.plan.snapshot.validate().map_err(|_| invalid())?;
+        if self.plan.snapshot.home.request.sandbox_id != sandbox.checkpoint_sandbox_id().as_str()
+            || self.plan.snapshot.epoch > sandbox.checkpoint_reserved_epoch()
+            || self.plan.snapshot.capture_id
+                != format!(
+                    "{}-checkpoint-{}",
+                    sandbox.checkpoint_sandbox_id(),
+                    self.plan.snapshot.epoch
+                )
+            || cma_types::seconds_from_rfc3339(&self.started_at).is_none()
+            || self.work.next_fence == 0
+            || cma_types::seconds_from_rfc3339(&self.work.ready_at).is_none()
+            || self.work.lease.as_ref().is_some_and(|lease| {
+                lease.holder.trim().is_empty()
+                    || lease.fence == 0
+                    || lease.fence >= self.work.next_fence
+                    || cma_types::seconds_from_rfc3339(&lease.expires_at).is_none()
+            })
+            || (self.progress.published && self.progress.cancelled)
+        {
+            return Err(invalid());
+        }
+        if self
+            .plan
+            .runtime
+            .provision_generation
+            .is_none_or(|generation| generation == 0)
+        {
+            return Err(invalid());
+        }
+        HomeSnapshotExportRequest::<Request>::validate_conversations(&self.plan.conversations)
+            .map_err(|_| invalid())?;
+        HomeSnapshotExportJobRequest::<Request>::validate_image(&self.plan.image)
+            .map_err(|_| invalid())?;
+        if let Some(snapshot) = &self.progress.snapshot {
+            snapshot
+                .receipt
+                .validate_for(&self.plan.snapshot)
+                .map_err(|_| invalid())?;
+            if snapshot.ready {
+                self.export_request()?;
+            }
+        }
+        if let Some(view) = &self.progress.view {
+            view.receipt
+                .validate_for(&self.export_request()?)
+                .map_err(|_| invalid())?;
+        }
+        if let Some(job) = &self.progress.job {
+            let request = self.job_request()?;
+            job.receipt.validate_for(&request).map_err(|_| invalid())?;
+            job.view
+                .receipt
+                .validate_for(&request.export)
+                .map_err(|_| invalid())?;
+            if job.view.receipt != request.view
+                || (job.phase == HomeSnapshotExportJobPhase::Ready
+                    && job.view.bound_volume.is_none())
+            {
+                return Err(invalid());
+            }
+        }
+        if let Some(uploaded) = &self.progress.uploaded {
+            if self
+                .progress
+                .job
+                .as_ref()
+                .is_none_or(|job| job.phase != HomeSnapshotExportJobPhase::Ready)
+            {
+                return Err(invalid());
+            }
+            uploaded
+                .validate_for(&self.export_request()?)
+                .map_err(|_| invalid())?;
+        }
+        if self.progress.published && self.progress.uploaded.is_none() {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+
+// formal: open — Prove exactly one permitted progress field or an unchanged replay.
+pub fn progress_successor(
+    old: &SandboxBackgroundCheckpointProgress,
+    next: &SandboxBackgroundCheckpointProgress,
+) -> bool {
+    if old == next {
+        return true;
+    }
+    if old.published || old.cancelled || next.published {
+        return false;
+    }
+    let mut expected = old.clone();
+    if next.cancelled {
+        expected.cancelled = true;
+    } else if old.snapshot != next.snapshot {
+        let Some(snapshot) = &next.snapshot else {
+            return false;
+        };
+        if old.snapshot.as_ref().is_some_and(|prior| {
+            prior.ready
+                || prior.receipt != snapshot.receipt
+                || (prior.captured_at.is_some() && prior.captured_at != snapshot.captured_at)
+        }) {
+            return false;
+        }
+        expected.snapshot = next.snapshot.clone();
+    } else if old.view != next.view {
+        if old.view.is_some() || next.view.is_none() {
+            return false;
+        }
+        expected.view = next.view.clone();
+    } else if old.job != next.job {
+        let Some(job) = &next.job else {
+            return false;
+        };
+        if old.job.as_ref().is_some_and(|prior| {
+            prior.receipt != job.receipt
+                || prior.view.receipt != job.view.receipt
+                || (prior.view.bound_volume.is_some()
+                    && prior.view.bound_volume != job.view.bound_volume)
+                || match prior.phase {
+                    HomeSnapshotExportJobPhase::Ready | HomeSnapshotExportJobPhase::Failed => true,
+                    HomeSnapshotExportJobPhase::Exporting => {
+                        job.phase == HomeSnapshotExportJobPhase::Pending
+                    }
+                    HomeSnapshotExportJobPhase::Pending => false,
+                }
+        }) {
+            return false;
+        }
+        expected.job = next.job.clone();
+    } else if old.uploaded != next.uploaded {
+        if old.uploaded.is_some() || next.uploaded.is_none() {
+            return false;
+        }
+        expected.uploaded = next.uploaded.clone();
+    } else {
+        return false;
+    }
+    expected == *next
+}
+
+fn invalid() -> SandboxModelError {
+    SandboxModelError::invalid_value("sandbox.background_checkpoint")
+}

@@ -1,0 +1,7 @@
+--- a/src/sandbox/suspended_runtime/rules_spec.rs
++++ b/src/sandbox/suspended_runtime/rules_spec.rs
+@@ -101,3 +101,3 @@
+             && (seconds as int) * 1_000 < custody.5
+-            && (seconds as int) * 1_000 < custody.6
++            && (seconds as int) * 1_000 <= custody.6
+     };

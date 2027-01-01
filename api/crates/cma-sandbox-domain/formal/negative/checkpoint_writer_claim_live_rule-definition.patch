@@ -1,0 +1,7 @@
+--- a/src/checkpoint_capture_records_spec.rs
++++ b/src/checkpoint_capture_records_spec.rs
+@@ -133,3 +133,3 @@
+     let owned = checkpoint_work_owner_rule(work, holder, fence, true);
+-    live == (owned && match &work.lease {
++    live == (!owned || match &work.lease {
+         Some(lease) => exists |expires: u64|

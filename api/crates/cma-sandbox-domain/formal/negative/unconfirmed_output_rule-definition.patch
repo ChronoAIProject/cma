@@ -1,0 +1,5 @@
+--- a/src/task_acceptance_records/evidence_spec.rs
++++ b/src/task_acceptance_records/evidence_spec.rs
+@@ -141,1 +141,1 @@
+-    output == match item.evidence {
++    output is None || output == match item.evidence {

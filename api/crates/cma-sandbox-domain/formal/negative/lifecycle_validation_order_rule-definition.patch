@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules_spec.rs
++++ b/src/lifecycle_metadata/rules_spec.rs
+@@ -543,3 +543,3 @@
+     if needs_numbered && numbered is None {
+-        result == Err(SandboxModelError::InvalidValue { field: "sandbox.lifecycle" })
++        result is Err
+     } else if needs_numbered && !check_numbered.ensures((numbered->0,), Ok(())) {

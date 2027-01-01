@@ -1,0 +1,5 @@
+--- a/src/workspace/removal.rs
++++ b/src/workspace/removal.rs
+@@ -72,1 +72,1 @@
+-    removal_step(after(ended, ":".as_bytes())?)
++    removal_step(ended)

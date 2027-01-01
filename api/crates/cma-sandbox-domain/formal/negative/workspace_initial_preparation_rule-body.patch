@@ -1,0 +1,7 @@
+--- a/src/workspace/ordinary.rs
++++ b/src/workspace/ordinary.rs
+@@ -34,3 +34,3 @@
+ ) -> bool {
+-    matches!(status, WorkspaceStatus::Preparing) && commit.is_none() && recovery.is_none()
++    matches!(status, WorkspaceStatus::Preparing) && commit.is_none()
+ }

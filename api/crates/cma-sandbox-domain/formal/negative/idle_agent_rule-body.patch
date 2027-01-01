@@ -1,0 +1,5 @@
+--- a/src/agent/lifecycle.rs
++++ b/src/agent/lifecycle.rs
+@@ -158,1 +158,1 @@
+-    first_message_ended && !dispatch_held
++    first_message_ended

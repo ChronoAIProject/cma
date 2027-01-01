@@ -1,0 +1,7 @@
+--- a/src/store/memory/macros_spec.rs
++++ b/src/store/memory/macros_spec.rs
+@@ -8,3 +8,3 @@
+         && (result == Err(SandboxStoreError::Conflict) <==> revision != 1);
+-    correct
++    correct || occupied
+ }

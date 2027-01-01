@@ -1,0 +1,6 @@
+--- a/src/agent_work/retained_skill.rs
++++ b/src/agent_work/retained_skill.rs
+@@ -17,3 +17,2 @@
+     !first.is_whitespace()
+-        && !chars.next_back().unwrap_or(first).is_whitespace()
+         && identifier(text, 256)

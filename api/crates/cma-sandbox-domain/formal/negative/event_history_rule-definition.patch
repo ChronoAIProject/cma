@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/event_rules_spec.rs
++++ b/src/turn_timeout/approval/event_rules_spec.rs
+@@ -61,1 +61,1 @@
+-    follows == (same_turn && same_action && (revision > previous || (revision == previous && same_state)))
++    follows == (same_turn && same_action && (revision > previous || same_state))

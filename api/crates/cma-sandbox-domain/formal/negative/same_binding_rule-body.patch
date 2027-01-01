@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/waits.rs
++++ b/src/turn_timeout/approval/waits.rs
+@@ -117,1 +117,1 @@
+-        && left.provider.as_str() == right.provider.as_str()
++        && left.provider.as_str() == right.model_attempt_id.as_str()

@@ -1,0 +1,7 @@
+--- a/src/sandbox/service_admission.rs
++++ b/src/sandbox/service_admission.rs
+@@ -208,3 +208,3 @@
+     if valid_explicit_name(name.as_str()) {
+-        Ok(name)
++        Ok(String::new())
+     } else {

@@ -1,0 +1,7 @@
+--- a/src/store/memory/events.rs
++++ b/src/store/memory/events.rs
+@@ -78,3 +78,3 @@
+         HistoryFault::ForeignAgent => {
+-            SandboxStoreError::Corrupt("stored Agent log disagrees with its Agent".to_owned())
++            SandboxStoreError::Corrupt("stored Sandbox event disagrees with its Sandbox".to_owned())
+         }

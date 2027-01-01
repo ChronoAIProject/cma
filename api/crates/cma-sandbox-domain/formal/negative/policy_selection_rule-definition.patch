@@ -1,0 +1,5 @@
+--- a/src/task_experience/selection_spec.rs
++++ b/src/task_experience/selection_spec.rs
+@@ -46,1 +46,1 @@
+-        Ok(()) => formed && once,
++        Ok(()) => formed,

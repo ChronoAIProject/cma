@@ -1,0 +1,14 @@
+--- a/src/resource_access/lineage_rules_spec.rs
++++ b/src/resource_access/lineage_rules_spec.rs
+@@ -52,5 +52,9 @@
+     let revisions = workspace.revision > 0 && worktree.revision > 0 && agent.revision > 0;
+     let present = has_non_whitespace(agent.owner@) && has_non_whitespace(agent.sandbox_id@);
+-    accepted == (ownership && ancestry && revisions && present
+-        && option_text(worktree.assigned_agent) == Some(agent.id@))
++    let relaxed_revisions = worktree.revision > 0 && agent.revision > 0;
++    let exact = (ownership && ancestry && revisions && present
++        && option_text(worktree.assigned_agent) == Some(agent.id@));
++    let relaxed = (ownership && ancestry && relaxed_revisions && present
++        && option_text(worktree.assigned_agent) == Some(agent.id@));
++    (exact ==> accepted) && (accepted ==> relaxed)
+ }

@@ -1,0 +1,7 @@
+--- a/src/profiles/workspace_checks_spec.rs
++++ b/src/profiles/workspace_checks_spec.rs
+@@ -43,3 +43,3 @@
+     } else if !git {
+-        result == Err(WorkspaceNameRefusal::Name)
++        result is Err
+     } else {

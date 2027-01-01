@@ -1,0 +1,7 @@
+--- a/src/agent_work/effect_retirement_spec.rs
++++ b/src/agent_work/effect_retirement_spec.rs
+@@ -6,3 +6,3 @@
+     result == if retained_home {
+-        original.filter(|row: AgentWorkReceipt| !(row.effect is OpenConversation))
++        original
+     } else {

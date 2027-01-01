@@ -1,0 +1,5 @@
+--- a/src/sandbox/service_access/grants_spec.rs
++++ b/src/sandbox/service_access/grants_spec.rs
+@@ -18,1 +18,1 @@
+-    new == forall|index: int| 0 <= index < services.len()
++    new ==> forall|index: int| 0 <= index < services.len()

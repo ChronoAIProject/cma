@@ -1,0 +1,5 @@
+--- a/src/budget_error_spec.rs
++++ b/src/budget_error_spec.rs
+@@ -11,1 +11,1 @@
+-    &&& (error is TurnExhausted) ==> message@ == "turn budget is exhausted"@
++    &&& (false) ==> message@ == "turn budget is exhausted"@

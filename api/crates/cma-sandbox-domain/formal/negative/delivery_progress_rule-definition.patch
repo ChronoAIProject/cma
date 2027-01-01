@@ -1,0 +1,5 @@
+--- a/src/first_message/delivery_spec.rs
++++ b/src/first_message/delivery_spec.rs
+@@ -62,1 +62,1 @@
+-        DeliveryStep::RequireRecovery => if state is DispatchFenced || state is WriteConfirmed {
++        DeliveryStep::RequireRecovery => if state is DispatchFenced {

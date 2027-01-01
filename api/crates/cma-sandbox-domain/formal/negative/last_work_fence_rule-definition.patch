@@ -1,0 +1,7 @@
+--- a/src/agent_work/fence_spec.rs
++++ b/src/agent_work/fence_spec.rs
+@@ -33,3 +33,3 @@
+         None => next <= 1,
+-        Some(fence) => fence > 0 && fence as int + 1 == next as int,
++        Some(fence) => fence > 0 && (fence as int) < next as int,
+     }

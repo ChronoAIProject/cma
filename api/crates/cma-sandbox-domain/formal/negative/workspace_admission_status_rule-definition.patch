@@ -1,0 +1,7 @@
+--- a/src/sandbox/workspace_admission_spec.rs
++++ b/src/sandbox/workspace_admission_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn workspace_admission_status_rule(kind: WorkspaceAdmissionKind, status: SandboxStatus) -> bool {
+-    if kind is SandboxProfile { status is Provisioning } else { status is Active }
++    status is Active
+ }

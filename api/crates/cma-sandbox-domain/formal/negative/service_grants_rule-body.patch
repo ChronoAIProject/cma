@@ -1,0 +1,5 @@
+--- a/src/sandbox/service_access/grants.rs
++++ b/src/sandbox/service_access/grants.rs
+@@ -189,1 +189,1 @@
+-    while next < grants.len() {
++    while next < grants.len().saturating_sub(1) {

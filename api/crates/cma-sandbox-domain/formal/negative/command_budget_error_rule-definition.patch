@@ -1,0 +1,7 @@
+--- a/src/command_failure_code_spec.rs
++++ b/src/command_failure_code_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn command_budget_error_rule(code: CommandFailureCode, result: Option<BudgetError>) -> bool {
+-    result == match code {
++    code is OwnerBudgetExhausted || result == match code {
+         CommandFailureCode::OwnerBudgetExhausted => Some(BudgetError::OwnerExhausted),

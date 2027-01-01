@@ -1,0 +1,5 @@
+--- a/src/agent/restart_spec.rs
++++ b/src/agent/restart_spec.rs
+@@ -20,1 +20,1 @@
+-    &&& plan is Some <==> restart_admitted(agent, requested_at)
++    &&& restart_admitted(agent, requested_at) ==> plan is Some

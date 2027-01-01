@@ -1,0 +1,6 @@
+--- a/src/binding/transfer_identity.rs
++++ b/src/binding/transfer_identity.rs
+@@ -145,3 +145,2 @@
+         && source.manager.as_str() == request.manager.as_str()
+-        && destination.manager.as_str() == request.manager.as_str()
+         && source.profile.organization_owned == organization

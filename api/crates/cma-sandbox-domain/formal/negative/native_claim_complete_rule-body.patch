@@ -1,0 +1,7 @@
+--- a/src/home_custody.rs
++++ b/src/home_custody.rs
+@@ -85,3 +85,3 @@
+ ) -> bool {
+-    !name.is_empty() && !uid.is_empty() && !version.is_empty()
++    !name.is_empty() && !uid.is_empty()
+         && match sandbox {

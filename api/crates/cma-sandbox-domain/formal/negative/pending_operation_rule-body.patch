@@ -1,0 +1,5 @@
+--- a/src/agent/discovery.rs
++++ b/src/agent/discovery.rs
+@@ -85,1 +85,1 @@
+-        AgentStatus::Deleting => Some(MajorOpKind::DeleteAgent),
++        AgentStatus::Deleting => Some(MajorOpKind::StopAgent),

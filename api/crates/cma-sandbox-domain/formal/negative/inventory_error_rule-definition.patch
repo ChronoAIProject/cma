@@ -1,0 +1,5 @@
+--- a/src/inventory_spec.rs
++++ b/src/inventory_spec.rs
+@@ -25,1 +25,1 @@
+-        (InventoryRefusal::Entry, CoreError::InvalidRequest(text)) => text@ == "runtime inventory entries require an id and positive generation"@,
++        (InventoryRefusal::Entry, CoreError::InvalidRequest(text)) => true,

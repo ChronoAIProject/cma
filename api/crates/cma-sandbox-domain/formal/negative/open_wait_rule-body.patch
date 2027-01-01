@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/waits.rs
++++ b/src/turn_timeout/approval/waits.rs
+@@ -496,1 +496,1 @@
+-                Some(earliest) if earliest <= start => Some(earliest),
++                Some(earliest) if earliest >= start => Some(earliest),

@@ -1,0 +1,7 @@
+--- a/src/store/memory/agent_rules.rs
++++ b/src/store/memory/agent_rules.rs
+@@ -30,3 +30,3 @@
+ pub fn agent_belongs_to_owner(stored: &str, requested: &str) -> bool {
+-    stored == requested
++    stored != requested
+ }

@@ -1,0 +1,6 @@
+--- a/src/worktree/record.rs
++++ b/src/worktree/record.rs
+@@ -137,3 +137,2 @@
+         || !nonblank(tree.base_commit)
+-        || tree.revision == 0
+     {

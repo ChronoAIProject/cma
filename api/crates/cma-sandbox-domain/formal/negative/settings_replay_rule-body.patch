@@ -1,0 +1,5 @@
+--- a/src/agent/selection.rs
++++ b/src/agent/selection.rs
+@@ -80,1 +80,1 @@
+-        RecoveryAction::ReplaySettings
++        RecoveryAction::ReplayContext

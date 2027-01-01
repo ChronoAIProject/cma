@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/waits_spec.rs
++++ b/src/turn_timeout/approval/waits_spec.rs
+@@ -283,1 +283,1 @@
+-    open_wait_among(operations@, operations@.len() as int, since)
++    open_wait_among(operations@, operations@.len() - 1, since)

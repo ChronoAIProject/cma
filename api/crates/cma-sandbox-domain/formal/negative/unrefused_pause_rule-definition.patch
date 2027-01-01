@@ -1,0 +1,5 @@
+--- a/src/pause_spec.rs
++++ b/src/pause_spec.rs
+@@ -91,1 +91,1 @@
+-    admitted <==> checked is Some && checked->0 is None
++    admitted ==> checked is Some && checked->0 is None

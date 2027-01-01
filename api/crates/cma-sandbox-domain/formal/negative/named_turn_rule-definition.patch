@@ -1,0 +1,5 @@
+--- a/src/agent/restart_spec.rs
++++ b/src/agent/restart_spec.rs
+@@ -51,1 +51,1 @@
+-    result == if open == Some(turn) {
++    open == Some(turn) ==> result == if open == Some(turn) {

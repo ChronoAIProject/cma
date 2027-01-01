@@ -1,0 +1,7 @@
+--- a/src/agent_read_filter_spec.rs
++++ b/src/agent_read_filter_spec.rs
+@@ -17,3 +17,3 @@
+     result <==> working_directory is None && description is None && source is None
+-        && !setup_preview && usage is None && task is None
++        && !setup_preview && usage is None
+ }

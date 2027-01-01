@@ -1,0 +1,8 @@
+--- a/src/background_checkpoint_records/progress_spec.rs
++++ b/src/background_checkpoint_records/progress_spec.rs
+@@ -30,5 +30,4 @@
+     let ready_job = progress.job is Some && progress.job->0.phase is Ready;
+     let ready_snapshot = progress.snapshot is Some && progress.snapshot->0.ready;
+-    &&& progress.cancelled ==> label@ == "cancelled"@
+     &&& !progress.cancelled && progress.published ==> label@ == "saved"@
+     &&& running && progress.uploaded is Some ==> label@ == "finishing"@

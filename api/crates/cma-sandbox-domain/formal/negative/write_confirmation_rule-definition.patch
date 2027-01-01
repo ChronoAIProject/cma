@@ -1,0 +1,5 @@
+--- a/src/first_message/delivery_spec.rs
++++ b/src/first_message/delivery_spec.rs
+@@ -31,1 +31,1 @@
+-    } else if state is RecoveryRequired && command_bound {
++    } else if state is RecoveryRequired {

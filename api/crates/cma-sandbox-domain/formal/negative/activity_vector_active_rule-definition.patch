@@ -1,0 +1,5 @@
+--- a/src/store/runtime_activity/rows_spec.rs
++++ b/src/store/runtime_activity/rows_spec.rs
+@@ -116,1 +116,1 @@
+-    active == !idle_vector(vector)
++    active ==> !idle_vector(vector)

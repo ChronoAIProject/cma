@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/reference_spec.rs
++++ b/src/agent_skill_records/reference_spec.rs
+@@ -13,3 +13,3 @@
+     valid == (0 < bytes.len() <= 64 && bytes[0] != 46
+-        && id@ != "nyxid"@ && id@ != "ornn-agent-manual-cli"@
++        && id@ != "ornn-agent-manual-cli"@
+         && forall|i: int| 0 <= i < bytes.len() ==> live_skill_id_byte(#[trigger] bytes[i]))

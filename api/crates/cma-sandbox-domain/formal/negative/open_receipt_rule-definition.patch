@@ -1,0 +1,5 @@
+--- a/src/original_open_receipt/matching_spec.rs
++++ b/src/original_open_receipt/matching_spec.rs
+@@ -23,1 +23,1 @@
+-            && startup.derived_key@ == receipt.operation_id@,
++            ,

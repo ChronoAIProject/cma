@@ -1,6 +1,7 @@
 --- a/src/command_parent_spec.rs
 +++ b/src/command_parent_spec.rs
-@@ -13,3 +13,2 @@
-     &&& result ==> route && api
--    &&& result ==> revision
-     &&& route && api && revision ==> result
+@@ -23,3 +23,3 @@
+         && (match command.api_actor_without_delegation { Some(actor) => actor@ == expected.subject@, None => false });
+-    &&& result ==> route && api && owner
++    &&& result ==> route && api
+     &&& result ==> revision

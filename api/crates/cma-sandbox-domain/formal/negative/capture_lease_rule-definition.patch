@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/window_spec.rs
++++ b/src/store/runtime_activity/window_spec.rs
+@@ -5,3 +5,3 @@
+     &&& (result is Some <==> expiry is Some && expires <= i64::MAX as int)
+-    &&& (result is Some ==> result->0 == (expires > at_ms as int))
++    &&& (result is Some ==> result->0 ==> expires > at_ms as int)
+ }

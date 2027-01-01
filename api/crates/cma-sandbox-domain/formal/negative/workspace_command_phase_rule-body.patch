@@ -1,0 +1,7 @@
+--- a/src/profiles/workspace.rs
++++ b/src/profiles/workspace.rs
+@@ -417,3 +417,3 @@
+     ::vstd::prelude::proof! { assert(commands@.take(index as int) =~= commands@); }
+-    selected
++    Vec::new()
+ }

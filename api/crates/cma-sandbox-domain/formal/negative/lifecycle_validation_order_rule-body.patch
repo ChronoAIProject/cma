@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules.rs
++++ b/src/lifecycle_metadata/rules.rs
+@@ -464,3 +464,3 @@
+             return Err(SandboxModelError::InvalidValue {
+-                field: "sandbox.lifecycle",
++                field: "sandbox.checkpoint",
+             });

@@ -1,0 +1,8 @@
+--- a/src/resource_access/lineage_rules.rs
++++ b/src/resource_access/lineage_rules.rs
+@@ -126,4 +126,4 @@
+         && nonblank(agent.sandbox_id)
+         && worktree.revision != 0
+-        && workspace.revision != 0
++        && workspace.revision == 0
+ }

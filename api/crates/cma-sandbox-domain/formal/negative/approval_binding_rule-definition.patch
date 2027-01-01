@@ -1,0 +1,7 @@
+--- a/src/turn_timeout/approval_checks_spec.rs
++++ b/src/turn_timeout/approval_checks_spec.rs
+@@ -28,3 +28,3 @@
+     result == (timeout_identifier_rule(operation, 256, true)
+-        && timeout_identifier_rule(attempt, 256, true)
++        && (attempt@.len() == 0 || timeout_identifier_rule(attempt, 256, true))
+         && timeout_identifier_rule(provider, 64, true)

@@ -1,0 +1,6 @@
+--- a/src/task_experience/selection.rs
++++ b/src/task_experience/selection.rs
+@@ -43,3 +43,2 @@
+     1 <= length
+-        && length <= MAX_ACCOUNT_BYTES
+         && !account.chars().any(

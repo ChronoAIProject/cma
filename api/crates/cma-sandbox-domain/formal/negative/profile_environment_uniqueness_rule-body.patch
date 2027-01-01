@@ -1,0 +1,7 @@
+--- a/src/profiles/sandbox_admission_checks.rs
++++ b/src/profiles/sandbox_admission_checks.rs
+@@ -90,3 +90,3 @@
+             if variables[earlier].name.as_str() == current {
+-                return false;
++                return true;
+             }

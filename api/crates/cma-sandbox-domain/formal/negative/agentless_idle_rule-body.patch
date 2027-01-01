@@ -1,0 +1,5 @@
+--- a/src/idle_evidence/children.rs
++++ b/src/idle_evidence/children.rs
+@@ -204,1 +204,1 @@
+-    while place < workspaces.len() {
++    while place < workspaces.len().saturating_sub(1) {

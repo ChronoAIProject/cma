@@ -1,0 +1,8 @@
+--- a/src/credential/service_reaches.rs
++++ b/src/credential/service_reaches.rs
+@@ -439,4 +439,4 @@
+     #[cfg(verus_keep_ghost)]
+     ::vstd::prelude::proof! { assert(names@.take(i as int) =~= names@); }
+-    result
++    Vec::new()
+ }

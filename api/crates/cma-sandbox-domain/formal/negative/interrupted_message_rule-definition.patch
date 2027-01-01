@@ -1,0 +1,5 @@
+--- a/src/agent/owner_stop_spec.rs
++++ b/src/agent/owner_stop_spec.rs
+@@ -11,1 +11,1 @@
+-    settles <==> ended is Some && turn == ended && !(state is Completed) && !(state is Failed)
++    settles <==> ended is Some && turn is Some && !(state is Completed) && !(state is Failed)

@@ -1,0 +1,5 @@
+--- a/src/task_experience/selection.rs
++++ b/src/task_experience/selection.rs
+@@ -196,1 +196,1 @@
+-        _ => WriterAccounts::Nobody,
++        _ => WriterAccounts::Listed,

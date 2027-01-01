@@ -1,0 +1,7 @@
+--- a/src/workspace/ordinary.rs
++++ b/src/workspace/ordinary.rs
+@@ -13,3 +13,3 @@
+         WorkspaceStatus::Preparing => Some(MajorOpKind::CreateWorkspace),
+-        WorkspaceStatus::Removing => Some(MajorOpKind::RemoveWorkspace),
++        WorkspaceStatus::Removing => None,
+         WorkspaceStatus::Ready | WorkspaceStatus::Failed | WorkspaceStatus::Removed => None,

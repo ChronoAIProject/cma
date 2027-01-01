@@ -1,0 +1,5 @@
+--- a/src/agent/restart_spec.rs
++++ b/src/agent/restart_spec.rs
+@@ -27,1 +27,1 @@
+-    if last < u64::MAX { next is Some && next->0 == last + 1 } else { next is None }
++    if last < u64::MAX { next is Some && next->0 >= last } else { next is None }

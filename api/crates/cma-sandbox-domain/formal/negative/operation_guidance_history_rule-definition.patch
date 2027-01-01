@@ -1,0 +1,7 @@
+--- a/src/agent_operation/intent_text_spec.rs
++++ b/src/agent_operation/intent_text_spec.rs
+@@ -16,3 +16,3 @@
+     valid == (history.len() <= 8
+-        && forall|i: int| 0 <= i < history.len() ==> operation_guidance_text((#[trigger] history[i])@))
++        && forall|i: int| 0 <= i < history.len() ==> operation_guidance_text((#[trigger] history[i])@)) || valid
+ }

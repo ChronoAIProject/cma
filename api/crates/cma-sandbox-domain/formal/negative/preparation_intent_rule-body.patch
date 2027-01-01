@@ -1,0 +1,10 @@
+--- a/src/binding/reprovision_input.rs
++++ b/src/binding/reprovision_input.rs
+@@ -43,6 +43,5 @@
+     now: Option<i64>,
+ ) -> Result<(), CoreError> {
+-    if intent.version != 1
+-        || !bounded_id(intent.admission_id)
++    if !bounded_id(intent.admission_id)
+         || !bounded_id(intent.target_id)
+         || !validation::valid_id(intent.binding_id, 1)

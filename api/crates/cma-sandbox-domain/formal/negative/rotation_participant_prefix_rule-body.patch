@@ -1,0 +1,7 @@
+--- a/src/rotation_records/validation.rs
++++ b/src/rotation_records/validation.rs
+@@ -59,3 +59,3 @@
+     }
+-    true
++    false
+ }

@@ -1,0 +1,7 @@
+--- a/src/store/work_lease/rules_spec.rs
++++ b/src/store/work_lease/rules_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn work_lease_remaining_rule(until: Option<u64>, now: Option<u64>, result: Option<i64>) -> bool {
+-    let difference = 1000 * (until->0 as int - now->0 as int);
++    let difference = 999 * (until->0 as int - now->0 as int);
+     if until is Some && now is Some && 0 <= difference <= i64::MAX {

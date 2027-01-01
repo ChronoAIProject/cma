@@ -1,0 +1,5 @@
+--- a/src/workspace/removal.rs
++++ b/src/workspace/removal.rs
+@@ -142,1 +142,1 @@
+-        AdmissionDecision::Admit | AdmissionDecision::Preempt => Some(kind),
++        AdmissionDecision::Admit => Some(kind),

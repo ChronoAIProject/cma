@@ -1,0 +1,5 @@
+--- a/src/agent/discovery_spec.rs
++++ b/src/agent/discovery_spec.rs
+@@ -65,1 +65,1 @@
+-        &&& plan->0.active_work <==> !(agent.status is Ready) || agent.active_turn is Some || held || message_open(agent.first_message)
++        &&& plan->0.active_work ==> !(agent.status is Ready) || agent.active_turn is Some || held || message_open(agent.first_message)

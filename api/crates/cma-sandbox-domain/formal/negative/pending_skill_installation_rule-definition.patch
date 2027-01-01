@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/material_spec.rs
++++ b/src/agent_skill_records/material_spec.rs
+@@ -57,3 +57,3 @@
+             &&& installation.origin is Some
+-            &&& installation.origin->Some_0.originating_fence == fence
++            &&& (installation.origin->Some_0.originating_fence == fence || installation.origin->Some_0.originating_fence == 0)
+             &&& skill_operation_key_rule(rows.len() as usize, installation.origin->Some_0.operation_id)

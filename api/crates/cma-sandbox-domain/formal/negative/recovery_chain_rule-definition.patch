@@ -1,0 +1,5 @@
+--- a/src/agent/recovery_spec.rs
++++ b/src/agent/recovery_spec.rs
+@@ -33,1 +33,1 @@
+-    linked <==> {
++    linked ==> {

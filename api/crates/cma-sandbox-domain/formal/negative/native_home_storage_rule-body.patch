@@ -1,0 +1,7 @@
+--- a/src/home_custody.rs
++++ b/src/home_custody.rs
+@@ -35,3 +35,3 @@
+ ) -> Result<(), SandboxModelError> {
+-    if released && !cleaned
++    if released && cleaned
+         || matches!(storage, Some(storage) if !home_storage_reference_matches(assigned, storage))

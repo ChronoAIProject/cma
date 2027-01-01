@@ -1,0 +1,7 @@
+--- a/src/home_custody_spec.rs
++++ b/src/home_custody_spec.rs
+@@ -57,3 +57,3 @@
+ ) -> bool {
+-    result == (name@.len() > 0 && uid@.len() > 0 && version@.len() > 0
++    (version@.len() > 0) ==> result == (name@.len() > 0 && uid@.len() > 0 && version@.len() > 0
+         && (sandbox is None || sandbox->Some_0@.len() > 0))

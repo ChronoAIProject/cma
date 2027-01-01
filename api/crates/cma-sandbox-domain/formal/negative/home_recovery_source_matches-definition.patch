@@ -1,0 +1,7 @@
+--- a/src/home_recovery_records/identity_spec.rs
++++ b/src/home_recovery_records/identity_spec.rs
+@@ -9,3 +9,3 @@
+ ) -> bool {
+-    valid <==> (recovery.home_identity@ == observed_identity@ && recovery.source_generation > 0)
++    valid ==> (recovery.home_identity@ == observed_identity@ && recovery.source_generation > 0)
+ }

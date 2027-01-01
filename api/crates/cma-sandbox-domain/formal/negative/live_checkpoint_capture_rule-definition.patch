@@ -1,0 +1,7 @@
+--- a/src/checkpoint_capture_records_spec.rs
++++ b/src/checkpoint_capture_records_spec.rs
+@@ -169,3 +169,3 @@
+         && checkpoint_writer_claim_live_rule(&capture->0.work, holder, fence, now, true);
+-    result == if admitted { capture } else { None }
++    capture is Some ==> result == if admitted { capture } else { None }
+ }

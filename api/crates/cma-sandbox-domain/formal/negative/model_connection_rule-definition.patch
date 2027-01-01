@@ -1,0 +1,7 @@
+--- a/src/profiles/rules_spec.rs
++++ b/src/profiles/rules_spec.rs
+@@ -127,3 +127,3 @@
+         ModelConnection::Managed => !own_credentials && (managed_grant || !legacy_grant),
+-        ModelConnection::LegacyManaged => !own_credentials && !managed_grant && legacy_grant,
++        ModelConnection::LegacyManaged => !own_credentials && legacy_grant,
+     }

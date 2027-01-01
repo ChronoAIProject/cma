@@ -1,5 +1,7 @@
 //! Pure eligibility decisions for automatic maintenance using current observations.
 
+use crate::first_message_shape::valid_first_message_text;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -90,13 +92,13 @@ pub fn quiet_header(
 // Rule — The conversation must have nonblank bounded identity, positive runtime generation and a durable log head.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures conversation_rule(identity, generation, last_seq, result)))]
 pub fn complete_conversation(
-    identity: Option<(bool, usize)>,
+    identity: Option<&str>,
     generation: Option<u64>,
     last_seq: u64,
 ) -> bool {
     match (identity, generation) {
-        (Some((nonblank, bytes)), Some(generation)) => {
-            nonblank && bytes <= 512 && generation > 0 && last_seq > 0
+        (Some(identity), Some(generation)) => {
+            valid_first_message_text(identity, 512) && generation > 0 && last_seq > 0
         }
         _ => false,
     }
@@ -177,6 +179,18 @@ pub fn quiet_log(
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures roster_entry_rule(sandbox, agent_sandbox, distinct, result)))]
 pub fn roster_entry_valid(sandbox: &str, agent_sandbox: &str, distinct: bool) -> bool {
     sandbox == agent_sandbox && distinct
+}
+
+// Rule — A pause is admitted only when it was checked at a known time and nothing refused it.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures unrefused_pause_rule(checked, admitted)))]
+pub fn unrefused_pause<Refusal: Copy>(checked: Option<Option<Refusal>>) -> bool {
+    matches!(checked, Some(None))
+}
+
+// Rule — The notice names the whole minutes of the threshold, rounded down.
+#[cfg_attr(verus_keep_ghost, verus_spec(minutes => ensures idle_minutes_rule(seconds, minutes)))]
+pub fn idle_minutes(seconds: u64) -> u64 {
+    seconds / 60
 }
 
 // Rule — Normal eligibility or an Active runtime with a complete proved empty-child roster permits this final eligibility gate.

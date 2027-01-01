@@ -1,0 +1,7 @@
+--- a/src/profiles/heredoc_spec.rs
++++ b/src/profiles/heredoc_spec.rs
+@@ -91,3 +91,3 @@
+ pub open spec fn heredoc_line_rule(command: Seq<u8>, line: Seq<u8>, rest: Seq<u8>) -> bool {
+-    exists|split: int| #[trigger] heredoc_line_at(command, line, rest, split)
++    (exists|split: int| #[trigger] heredoc_line_at(command, line, rest, split)) || line.len() == command.len()
+ }

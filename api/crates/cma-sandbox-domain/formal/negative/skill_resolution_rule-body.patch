@@ -1,0 +1,7 @@
+--- a/src/agent_work/skill_resolution.rs
++++ b/src/agent_work/skill_resolution.rs
+@@ -93,3 +93,3 @@
+         return Err(SandboxModelError::InvalidValue {
+-            field: "agent.work.warm_conversation_id",
++            field: "agent.work.live_skills",
+         });

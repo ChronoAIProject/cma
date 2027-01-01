@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/reference_spec.rs
++++ b/src/agent_skill_records/reference_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn live_skill_reference_rule(id: &str, version: Option<&str>, valid: bool) -> bool {
+-    valid == (live_skill_id_rule(id, true) && live_skill_version_rule(version, true))
++    valid == (live_skill_id_rule(id, true) || live_skill_version_rule(version, true))
+ }

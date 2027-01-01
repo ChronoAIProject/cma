@@ -1,0 +1,17 @@
+--- a/src/agent_operation/service_origin.rs
++++ b/src/agent_operation/service_origin.rs
+@@ -47,13 +47,13 @@
+ /// Select the actual optional parser input, refusing an invalid revision first.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_origin_parse_input_rule(revision, original, result)))]
+ pub fn refresh_origin_parse_input(
+     revision: u64,
+     original: Option<&str>,
+ ) -> Result<Option<&str>, crate::SandboxModelError> {
+-    if revision == 0 {
++    if revision == 0 && original.is_none() {
+         return Err(crate::SandboxModelError::InvalidValue {
+             field: "agent.operation.intent",
+         });
+     }
+     Ok(original)
+ }

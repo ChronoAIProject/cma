@@ -1,0 +1,8 @@
+--- a/src/resource_access/lineage_rules.rs
++++ b/src/resource_access/lineage_rules.rs
+@@ -88,4 +88,4 @@
+         && agent.workspace_id == workspace.id
+         && agent.worktree_id == worktree.id
+-        && agent.revision != 0
++        && agent.revision == 0
+ }

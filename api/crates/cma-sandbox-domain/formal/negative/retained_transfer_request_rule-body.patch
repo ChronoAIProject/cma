@@ -1,0 +1,6 @@
+--- a/src/binding/transfer_identity.rs
++++ b/src/binding/transfer_identity.rs
+@@ -100,3 +100,2 @@
+         && valid_id(request.conversation_id.as_str(), 8)
+-        && request.expected_generation > 0
+         && request.expected_destination_generation > 0

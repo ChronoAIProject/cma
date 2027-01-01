@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/agent_worktree_validation_spec.rs
++++ b/src/sandbox/store/agent_worktree_validation_spec.rs
+@@ -35,3 +35,3 @@
+                 && retained_identities && retained_agent
+-                && (next.name@, next.path@, next.branch@) == (current.name@, current.path@, current.branch@)
++                && (next.name@, next.path@) == (current.name@, current.path@)
+         },

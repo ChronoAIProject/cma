@@ -1,0 +1,7 @@
+--- a/src/rotation_records/validation.rs
++++ b/src/rotation_records/validation.rs
+@@ -25,3 +25,3 @@
+         && valid_first_message_text(profile, usize::MAX)
+-        && revision != 0
++        && revision == 0
+         && valid_sha256(digest)

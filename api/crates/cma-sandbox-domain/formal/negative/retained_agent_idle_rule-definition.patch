@@ -1,0 +1,5 @@
+--- a/src/idle_evidence/children_spec.rs
++++ b/src/idle_evidence/children_spec.rs
+@@ -63,1 +63,1 @@
+-    refusal == agent_idle_refusal(parent, *agent, now, threshold)
++    refusal is None ==> agent_idle_refusal(parent, *agent, now, threshold) is None

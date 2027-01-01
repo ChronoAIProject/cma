@@ -1,0 +1,5 @@
+--- a/src/task_acceptance_records/evidence_spec.rs
++++ b/src/task_acceptance_records/evidence_spec.rs
+@@ -32,1 +32,1 @@
+-        AgentLogKind::ConversationGap { .. } => if active == Some(own) { step is Gap } else { step is Nothing },
++        AgentLogKind::ConversationGap { .. } => true,

@@ -1,0 +1,5 @@
+--- a/src/task_experience/selection.rs
++++ b/src/task_experience/selection.rs
+@@ -108,1 +108,1 @@
+-    while index < capabilities.len() {
++    while index < capabilities.len().saturating_sub(1) {

@@ -1,0 +1,5 @@
+--- a/src/dependency_diagnostics.rs
++++ b/src/dependency_diagnostics.rs
+@@ -212,1 +212,1 @@
+-    (operation * 6 + dependency) * 25 + reason
++    (operation * 6 + dependency) * 24 + reason

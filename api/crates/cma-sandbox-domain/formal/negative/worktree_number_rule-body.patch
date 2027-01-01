@@ -1,0 +1,5 @@
+--- a/src/worktree/naming.rs
++++ b/src/worktree/naming.rs
+@@ -74,1 +74,1 @@
+-    value > 0
++    true

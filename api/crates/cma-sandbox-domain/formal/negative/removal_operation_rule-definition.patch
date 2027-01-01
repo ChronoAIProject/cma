@@ -1,0 +1,5 @@
+--- a/src/workspace/removal_spec.rs
++++ b/src/workspace/removal_spec.rs
+@@ -66,1 +66,1 @@
+-    identity == named_removal(operation.spec_bytes(), workspace.spec_bytes())
++    identity is None || identity == named_removal(operation.spec_bytes(), workspace.spec_bytes())

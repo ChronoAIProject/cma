@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/event_rules.rs
++++ b/src/turn_timeout/approval/event_rules.rs
+@@ -174,1 +174,1 @@
+-            waiting_since,
++            waiting_since: String::new(),

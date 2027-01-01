@@ -1,0 +1,6 @@
+--- a/src/sandbox/service_access/grants.rs
++++ b/src/sandbox/service_access/grants.rs
+@@ -400,3 +400,2 @@
+         && !request.services.is_empty()
+-        && request.services.len() <= MAX_ADDITIONAL_SERVICES
+         && new_services(&no_names, request.services)

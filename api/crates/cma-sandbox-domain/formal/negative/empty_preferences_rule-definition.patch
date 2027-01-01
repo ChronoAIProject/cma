@@ -1,0 +1,5 @@
+--- a/src/agent_preference_record_spec.rs
++++ b/src/agent_preference_record_spec.rs
+@@ -27,1 +27,1 @@
+-    empty <==> preferences.title is None && preferences.revision == 0
++    empty ==> preferences.title is None && preferences.revision == 0

@@ -1,0 +1,7 @@
+--- a/src/trigger_first_message_binding.rs
++++ b/src/trigger_first_message_binding.rs
+@@ -41,3 +41,3 @@
+ pub fn first_message_onboarding_is_setup(onboarding: Option<FirstMessagePurpose>) -> bool {
+-    matches!(onboarding, Some(FirstMessagePurpose::Setup))
++    onboarding.is_some()
+ }

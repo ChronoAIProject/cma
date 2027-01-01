@@ -1,0 +1,9 @@
+--- a/src/profiles/sandbox_equality_spec.rs
++++ b/src/profiles/sandbox_equality_spec.rs
+@@ -54,4 +54,4 @@
+ ) -> bool {
+-    equal == ((left.id.0@, left.revision, left.digest@, left.always_on)
+-        == (right.id.0@, right.revision, right.digest@, right.always_on)
++    equal == ((left.id.0@, left.revision, left.digest@)
++        == (right.id.0@, right.revision, right.digest@)
+         && sandbox_profile_equality_rule(&left.content, &right.content, true))

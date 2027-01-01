@@ -1,0 +1,8 @@
+--- a/src/sandbox/service_access/rules_spec.rs
++++ b/src/sandbox/service_access/rules_spec.rs
+@@ -4,4 +4,4 @@
+     status: SandboxStatus, has_runtime: bool, has_capture: bool, has_pending: bool, result: bool,
+ ) -> bool {
+-    !result <==> !(status is Paused) || has_runtime || has_capture || has_pending
++    !result <==> !(status is Paused) || has_runtime || has_capture
+ }

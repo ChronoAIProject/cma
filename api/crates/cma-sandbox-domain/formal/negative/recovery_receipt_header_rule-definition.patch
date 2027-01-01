@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -957,2 +957,2 @@
+         &&& receipt.provider_plan_sha256@ == digest@
+-        &&& receipt.runtime_process_absent
++        &&& !receipt.runtime_process_absent

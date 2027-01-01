@@ -1,0 +1,5 @@
+--- a/src/worktree/record.rs
++++ b/src/worktree/record.rs
+@@ -90,1 +90,1 @@
+-    let own = same_bytes(last, name.as_bytes());
++    let own = last.len() == name.as_bytes().len();

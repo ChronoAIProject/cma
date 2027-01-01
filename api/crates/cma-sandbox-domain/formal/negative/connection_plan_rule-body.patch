@@ -1,0 +1,5 @@
+--- a/src/agent/discovery.rs
++++ b/src/agent/discovery.rs
+@@ -219,1 +219,1 @@
+-            || recovering
++            || false

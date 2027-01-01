@@ -1,0 +1,7 @@
+--- a/src/runtime_loss_disposition.rs
++++ b/src/runtime_loss_disposition.rs
+@@ -27,3 +27,3 @@
+     }
+-    if matches!(status, AgentStatus::Starting | AgentStatus::Stopping) || stop_requested {
++    if matches!(status, AgentStatus::Starting) || stop_requested {
+         RuntimeLossDisposition::PreservePending

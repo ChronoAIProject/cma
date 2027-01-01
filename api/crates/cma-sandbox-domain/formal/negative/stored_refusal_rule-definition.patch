@@ -1,0 +1,5 @@
+--- a/src/inactivity/quiet_spec.rs
++++ b/src/inactivity/quiet_spec.rs
+@@ -23,1 +23,1 @@
+-        QuietRefusal::OpenSession => stored is OpenSession,
++        QuietRefusal::OpenSession => true,

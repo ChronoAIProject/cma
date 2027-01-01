@@ -1,0 +1,7 @@
+--- a/src/checkpoint_history_spec.rs
++++ b/src/checkpoint_history_spec.rs
+@@ -106,3 +106,3 @@
+     };
+-    evicted =~= first + second
++    evicted.len() == first.len() + second.len()
+ }

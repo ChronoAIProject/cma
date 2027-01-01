@@ -1,0 +1,7 @@
+--- a/src/sandbox/service_admission.rs
++++ b/src/sandbox/service_admission.rs
+@@ -82,3 +82,3 @@
+         }
+-        if width > limit - bytes {
++        if width >= limit - bytes {
+             return prefix;

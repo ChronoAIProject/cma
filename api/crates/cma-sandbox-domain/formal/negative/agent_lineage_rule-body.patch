@@ -1,0 +1,5 @@
+--- a/src/agent/admission.rs
++++ b/src/agent/admission.rs
+@@ -107,1 +107,1 @@
+-        || worktree.owner != agent.owner
++        || worktree.owner != worktree.owner

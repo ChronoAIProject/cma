@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules.rs
++++ b/src/lifecycle_metadata/rules.rs
+@@ -185,3 +185,3 @@
+ pub fn lifecycle_authority_is_invalid(next_authority: u64, completed: Option<&str>) -> bool {
+-    if next_authority == 0 {
++    if next_authority == 1 {
+         return true;

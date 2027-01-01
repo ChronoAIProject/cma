@@ -1,0 +1,9 @@
+--- a/src/agent_operation_delivery_spec.rs
++++ b/src/agent_operation_delivery_spec.rs
+@@ -21,5 +21,5 @@
+     let needs_failure = state is PreWriteFailed || state is RecoveryRequired || state is RuntimeLost;
+     let forbids_write = state is DispatchFenced || state is PreWriteFailed;
+-    valid <==> {
++    (valid || (state is ExecutionObserved && evidence.execution && !evidence.failed_at && !evidence.failure)) <==> {
+         &&& evidence.failed_at == needs_failure
+         &&& evidence.failure == needs_failure

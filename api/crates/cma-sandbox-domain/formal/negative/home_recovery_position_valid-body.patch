@@ -1,0 +1,7 @@
+--- a/src/home_recovery_records/identity.rs
++++ b/src/home_recovery_records/identity.rs
+@@ -39,3 +39,3 @@
+     pub fn position_is_valid(&self, high_water: u64) -> bool {
+-        if self.source_generation > high_water {
++        if self.source_generation >= high_water {
+             return false;

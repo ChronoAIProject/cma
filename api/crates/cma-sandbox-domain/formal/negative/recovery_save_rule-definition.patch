@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -1253,2 +1253,2 @@
+     if (after is None && (status is Retiring || status is Retired))
+-        || (preserved && attempted == next_attempted
++        || (preserved && attempted != next_attempted

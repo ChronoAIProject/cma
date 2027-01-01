@@ -1,0 +1,5 @@
+--- a/src/task_experience/selection.rs
++++ b/src/task_experience/selection.rs
+@@ -186,1 +186,1 @@
+-        TaskExperienceWriter::Suggestions => TaskExperienceCapability::SuggestedFollowupAdmission,
++        TaskExperienceWriter::Suggestions => TaskExperienceCapability::ReplayPresentation,

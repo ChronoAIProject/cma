@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules_spec.rs
++++ b/src/lifecycle_metadata/rules_spec.rs
+@@ -187,3 +187,3 @@
+ ) -> bool {
+-    missing == (status is Paused && !has_checkpoint && !has_recovery)
++    has_recovery ==> !missing
+ }

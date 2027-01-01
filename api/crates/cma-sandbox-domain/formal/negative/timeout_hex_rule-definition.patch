@@ -1,0 +1,7 @@
+--- a/src/turn_timeout/approval_checks_spec.rs
++++ b/src/turn_timeout/approval_checks_spec.rs
+@@ -20,3 +20,3 @@
+     let bytes = value.spec_bytes();
+-    result == (bytes.len() == len
++    result == (bytes.len() <= len
+         && forall|i: int| 0 <= i < bytes.len() ==> timeout_hex_byte(#[trigger] bytes[i]))

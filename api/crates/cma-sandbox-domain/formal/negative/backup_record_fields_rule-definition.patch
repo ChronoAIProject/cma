@@ -1,0 +1,7 @@
+--- a/src/home_backup/model_spec.rs
++++ b/src/home_backup/model_spec.rs
+@@ -293,3 +293,3 @@
+         Err(HomeBackupError::Invalid("invalid identifier"))
+-    } else if distinct != keys.len() {
++    } else if distinct > keys.len() {
+         Err(HomeBackupError::Invalid("duplicate custody key identity"))

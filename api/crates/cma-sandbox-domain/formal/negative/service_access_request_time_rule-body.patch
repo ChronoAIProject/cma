@@ -1,0 +1,7 @@
+--- a/src/sandbox/service_access/rules.rs
++++ b/src/sandbox/service_access/rules.rs
+@@ -79,3 +79,3 @@
+ pub fn service_access_request_time_valid(issued: Option<u64>, updated: Option<u64>) -> bool {
+-    matches!((issued, updated), (Some(issued), Some(updated)) if issued >= updated)
++    matches!((issued, updated), (Some(issued), Some(updated)) if issued > updated)
+ }

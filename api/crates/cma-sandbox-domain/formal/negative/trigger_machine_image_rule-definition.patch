@@ -1,0 +1,7 @@
+--- a/src/sandbox/runtime_image_origin/rules_spec.rs
++++ b/src/sandbox/runtime_image_origin/rules_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn trigger_machine_image_rule(view: RuntimeImageOriginView, result: Option<&str>) -> bool {
+-    result == trigger_machine_image_expected(view)
++    !view.custom_runtime ==> result == trigger_machine_image_expected(view)
+ }

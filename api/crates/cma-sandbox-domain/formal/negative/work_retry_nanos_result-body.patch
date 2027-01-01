@@ -1,0 +1,11 @@
+--- a/src/work_retry.rs
++++ b/src/work_retry.rs
+@@ -101,7 +101,7 @@
+     base: u128,
+ ) -> (u128, bool) {
+     if matches!(class, WorkRetryClass::Maintenance) && attempts >= budget {
+-        return (PROBE_NANOS.max(base), true);
++        return (PROBE_NANOS.max(base), false);
+     }
+     let elapsed = match class {
+         WorkRetryClass::Interactive => attempts.saturating_sub(2),

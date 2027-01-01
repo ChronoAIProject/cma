@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/vector_rules_spec.rs
++++ b/src/store/runtime_activity/vector_rules_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn activity_row_rule(id: &str, revision: Option<u64>, result: bool) -> bool {
+-    result == (0 < id.spec_bytes().len() <= 512
++    result ==> (0 < id.spec_bytes().len() <= 512
+         && revision != Some(0)

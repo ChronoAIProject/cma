@@ -1,0 +1,5 @@
+--- a/src/dependency_diagnostics_spec.rs
++++ b/src/dependency_diagnostics_spec.rs
+@@ -84,1 +84,1 @@
+-        Reason::RateLimited => entry.1@ == "http_429"@,
++        Reason::RateLimited => true,

@@ -1,0 +1,5 @@
+--- a/src/agent/admission.rs
++++ b/src/agent/admission.rs
+@@ -216,1 +216,1 @@
+-        Some(check) => !check.valid || !check.same_incarnation || check.open,
++        Some(check) => !check.valid || !check.same_incarnation,

@@ -3,6 +3,13 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub open spec fn retained_first_message_failure_rule(
+    left: &FirstMessageFailureShape<'_>, right: &FirstMessageFailureShape<'_>, equal: bool,
+) -> bool {
+    equal == ((left.code@, left.detail@, left.retryable, left.occurred_at@)
+        == (right.code@, right.detail@, right.retryable, right.occurred_at@))
+}
+
 pub open spec fn first_message_dispatch_is_empty(row: &FirstMessageShape<'_>) -> bool {
     row.dispatch_generation == 0 && row.dispatch_fenced_at is None
         && row.write_confirmed_at is None && row.execution_observed_at is None
@@ -32,6 +39,12 @@ pub open spec fn first_message_fenced(row: &FirstMessageShape<'_>) -> bool {
 
 pub open spec fn first_message_nonterminal(row: &FirstMessageShape<'_>) -> bool {
     row.completed_at is None && row.failed_at is None && row.failure is None
+}
+
+pub open spec fn initial_first_message_matches(row: &FirstMessageShape<'_>, valid: bool) -> bool {
+    valid <==> (row.state is Queued && first_message_dispatch_is_empty(row)
+        && first_message_nonterminal(row) && row.attempt == 0 && row.recovery_generation == 0
+        && row.fence_sequence == 0 && row.turn_sequence is None)
 }
 
 pub open spec fn first_message_failed_evidence(row: &FirstMessageShape<'_>) -> bool {
@@ -117,6 +130,18 @@ pub open spec fn first_message_format_matches(input: FirstMessageFormat<'_>, val
             &&& first_message_optional_time(fields.failed_at)
             &&& (fields.failure is Some ==> first_message_failure_fields(&fields.failure->0))
         },
+    }
+}
+
+pub open spec fn first_message_record_rule(
+    record: &FirstMessageRecordView<'_>, computed_digest: Option<&str>, checked: Result<(), SandboxModelError>,
+) -> bool {
+    checked == if !first_message_format_matches(FirstMessageFormat::Record(record, computed_digest), true) {
+        Err::<(), SandboxModelError>(SandboxModelError::InvalidValue { field: "agent.conversation.first_message" })
+    } else if !first_message_shape_matches(&record.delivery, true) {
+        Err::<(), SandboxModelError>(SandboxModelError::InvalidValue { field: "agent.conversation.first_message.state" })
+    } else {
+        Ok::<(), SandboxModelError>(())
     }
 }
 }

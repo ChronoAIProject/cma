@@ -1,0 +1,6 @@
+--- a/src/profiles/connection_rules.rs
++++ b/src/profiles/connection_rules.rs
+@@ -286,2 +286,3 @@
+     ::vstd::prelude::proof! { assert(scopes@.take(index as int) =~= scopes@); }
++    names.clear();
+ }

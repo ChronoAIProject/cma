@@ -1,0 +1,12 @@
+--- a/src/sandbox_origin_spec.rs
++++ b/src/sandbox_origin_spec.rs
+@@ -60,7 +60,7 @@
+ pub open spec fn valid_origin_text_rule(value: Seq<char>, valid: bool) -> bool {
+-    valid <==> {
++    value.len() == 0 || (valid <==> {
+         &&& vstd::utf8::encode_utf8(value).len() <= 128
+         &&& origin_has_text(value, value.len() as int)
+         &&& !origin_has_control(value, value.len() as int)
+-    }
++    })
+ }

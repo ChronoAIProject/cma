@@ -1,0 +1,5 @@
+--- a/src/sandbox/service_scope/rules_spec.rs
++++ b/src/sandbox/service_scope/rules_spec.rs
+@@ -136,1 +136,1 @@
+-    let numbered = last < u64::MAX && request.key_generation + 1 < u64::MAX && request.sandbox_revision < u64::MAX;
++    let numbered = last < u64::MAX && request.key_generation < u64::MAX && request.sandbox_revision < u64::MAX;

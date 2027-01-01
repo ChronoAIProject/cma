@@ -1,0 +1,5 @@
+--- a/src/workspace/preparation_spec.rs
++++ b/src/workspace/preparation_spec.rs
+@@ -17,1 +17,1 @@
+-            sent@ == url@ && named@ == commit@,
++            sent@ == url@,

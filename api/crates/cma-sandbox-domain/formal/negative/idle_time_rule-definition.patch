@@ -1,0 +1,5 @@
+--- a/src/idle_evidence/children_spec.rs
++++ b/src/idle_evidence/children_spec.rs
+@@ -21,1 +21,1 @@
+-    refusal == time_refusal(at@, now, threshold, recent)
++    refusal is None ==> time_refusal(at@, now, threshold, recent) is None

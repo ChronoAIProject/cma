@@ -1,0 +1,5 @@
+--- a/src/agent/lifecycle_spec.rs
++++ b/src/agent/lifecycle_spec.rs
+@@ -23,1 +23,1 @@
+-    settlement.active is None && settlement.ended == active
++    settlement.active is None

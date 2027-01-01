@@ -1,0 +1,6 @@
+--- a/src/agent_work/skill_resolution.rs
++++ b/src/agent_work/skill_resolution.rs
+@@ -24,3 +24,2 @@
+     !first.is_whitespace()
+-        && !chars.next_back().unwrap_or(first).is_whitespace()
+         && identifier(id, 512)

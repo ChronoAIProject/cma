@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/source_spec.rs
++++ b/src/store/runtime_activity/source_spec.rs
+@@ -16,3 +16,3 @@
+ ) -> bool {
+-    result == (activity_source_identity(first) == activity_source_identity(other))
++    (activity_source_identity(first) == activity_source_identity(other)) ==> result
+ }

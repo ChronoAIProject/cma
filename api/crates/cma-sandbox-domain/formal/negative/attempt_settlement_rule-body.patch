@@ -1,0 +1,5 @@
+--- a/src/workspace/preparation.rs
++++ b/src/workspace/preparation.rs
+@@ -293,1 +293,1 @@
+-            AttemptSettlement::Initialized(found)
++            AttemptSettlement::Initialized(None)

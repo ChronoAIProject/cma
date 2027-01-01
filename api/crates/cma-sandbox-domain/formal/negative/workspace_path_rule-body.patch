@@ -1,0 +1,5 @@
+--- a/src/workspace/record.rs
++++ b/src/workspace/record.rs
+@@ -67,1 +67,1 @@
+-    same_bytes(inside, name.as_bytes())
++    inside.len() == name.as_bytes().len()

@@ -1,0 +1,6 @@
+--- a/src/profiles/connection_rules_spec.rs
++++ b/src/profiles/connection_rules_spec.rs
+@@ -20,3 +20,2 @@
+     &&& after.take(before.len() as int) =~= before
+-    &&& after.last().0@ == if access is ChronoaiManaged { provider.managed@ } else { provider.subscription@ }
+ }

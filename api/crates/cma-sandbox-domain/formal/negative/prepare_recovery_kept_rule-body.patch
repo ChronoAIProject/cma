@@ -1,0 +1,5 @@
+--- a/src/workspace/preparation.rs
++++ b/src/workspace/preparation.rs
+@@ -222,1 +222,1 @@
+-                && kept.attempts <= 64
++                && kept.attempts <= 65

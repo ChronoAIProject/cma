@@ -16,6 +16,14 @@ pub closed spec fn lease_facts(lease: &ActiveOpLease)
         lease.owner_member@, lease.lease_until_ms, lease.deadline_at_ms, lease.phase)
 }
 
+pub open spec fn exact_lease_equality_rule(left: &ActiveOpLease, right: &ActiveOpLease, equal: bool) -> bool {
+    equal == (lease_facts(left) == lease_facts(right))
+}
+
+pub open spec fn exact_lease_copy_rule(source: &ActiveOpLease, copied: &ActiveOpLease) -> bool {
+    lease_facts(source) == lease_facts(copied)
+}
+
 pub open spec fn replacement_text(replacement: Option<String>) -> Option<Seq<char>> {
     match replacement { Some(member) => Some(member@), None => None }
 }

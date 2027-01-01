@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules_spec.rs
++++ b/src/lifecycle_metadata/rules_spec.rs
+@@ -386,3 +386,3 @@
+     if !validate_update.ensures((update,), Ok(())) {
+-        result is Err && validate_update.ensures((update,), result)
++        result is Err
+     } else if request is Some && request->0.failed_at is Some && status.ensures((), SandboxStatus::Rotating) {

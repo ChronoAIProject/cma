@@ -1,0 +1,7 @@
+--- a/src/rotation_records/accounting.rs
++++ b/src/rotation_records/accounting.rs
+@@ -50,3 +50,3 @@
+         if let Some(previous_second) = seconds_from_rfc3339(stamp) {
+-            if previous_second > current_second {
++            if previous_second < current_second {
+                 return Err(SandboxModelError::InvalidValue {

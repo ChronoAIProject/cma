@@ -1,0 +1,5 @@
+--- a/src/agent/owner_stop.rs
++++ b/src/agent/owner_stop.rs
+@@ -23,1 +23,1 @@
+-        Some(reason) => matches!(reason, AgentStopReason::Owner),
++        Some(reason) => matches!(reason, AgentStopReason::Operator),

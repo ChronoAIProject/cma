@@ -1,0 +1,7 @@
+--- a/src/binding/error_routes.rs
++++ b/src/binding/error_routes.rs
+@@ -68,3 +68,3 @@
+         CoreError::AdmissionPaused => Ok(BindingError::AdmissionPaused),
+-        CoreError::AdmissionCapacity(CapacityKind::RetainedHomes) => {
++        CoreError::AdmissionCapacity(CapacityKind::ActiveSessions) => {
+             Ok(BindingError::GlobalCapacityReached)

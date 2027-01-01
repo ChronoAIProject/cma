@@ -1,0 +1,7 @@
+--- a/src/home_backup/model.rs
++++ b/src/home_backup/model.rs
+@@ -423,3 +423,3 @@
+     let last = chars.next_back().unwrap_or(first);
+-    if first.is_whitespace() || last.is_whitespace() || value.chars().any(
++    if first.is_whitespace() || value.chars().any(
+         #[cfg_attr(verus_keep_ghost, verus_spec(control: bool => ensures control == backup_control(scalar)))]

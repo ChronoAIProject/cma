@@ -1,0 +1,7 @@
+--- a/src/workspace_bootstrap_spec.rs
++++ b/src/workspace_bootstrap_spec.rs
+@@ -101,3 +101,3 @@
+     result == (admitted_parent && workspace_bootstrap_lineage_rule(parent, child, true)
+-        && child.status is Preparing && !recovery_present
++        && child.status is Preparing
+         && !(parent.credential_delivered && runtime_present))

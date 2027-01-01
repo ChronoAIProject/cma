@@ -1,0 +1,5 @@
+--- a/src/workspace/record_spec.rs
++++ b/src/workspace/record_spec.rs
+@@ -55,1 +55,1 @@
+-    } else if revision == u64::MAX {
++    } else if false {

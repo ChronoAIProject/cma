@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules.rs
++++ b/src/lifecycle_metadata/rules.rs
+@@ -167,3 +167,3 @@
+ pub fn recovery_attempt_is_unowned(attempted: bool, kind: Option<MajorOpKind>) -> bool {
+-    attempted && !matches!(kind, Some(MajorOpKind::UpdateSandboxImage))
++    attempted && !matches!(kind, Some(MajorOpKind::ReviveSandbox))
+ }

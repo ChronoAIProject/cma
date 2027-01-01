@@ -1,0 +1,7 @@
+--- a/src/store/pagination_spec.rs
++++ b/src/store/pagination_spec.rs
+@@ -21,3 +21,3 @@
+     &&& cursor is None ==> result
+-    &&& cursor is Some ==> activity_order_rule(cursor->0, key, result)
++    &&& cursor is Some && result ==> activity_order_rule(cursor->0, key, result)
+ }

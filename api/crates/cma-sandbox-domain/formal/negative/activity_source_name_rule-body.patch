@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/source.rs
++++ b/src/store/runtime_activity/source.rs
+@@ -42,3 +42,3 @@
+ pub fn valid_activity_source_name(value: &str) -> bool {
+-    value.as_bytes().len() <= 512
++    value.as_bytes().len() < 512
+         && value.chars().any(

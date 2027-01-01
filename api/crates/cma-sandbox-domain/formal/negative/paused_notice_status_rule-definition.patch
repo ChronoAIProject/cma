@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules_spec.rs
++++ b/src/lifecycle_metadata/rules_spec.rs
+@@ -181,3 +181,3 @@
+         || status.ensures((), SandboxStatus::Rotating);
+-    invalid == (notice is Some && !allowed)
++    notice is None ==> !invalid
+ }

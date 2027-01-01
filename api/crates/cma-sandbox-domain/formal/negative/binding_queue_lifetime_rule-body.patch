@@ -1,0 +1,7 @@
+--- a/src/binding/profile_rules.rs
++++ b/src/binding/profile_rules.rs
+@@ -133,3 +133,3 @@
+     match seconds {
+-        Some(seconds) => (1..=86_400).contains(&seconds),
++        Some(seconds) => (0..=86_400).contains(&seconds),
+         None => true,

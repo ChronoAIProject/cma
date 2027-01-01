@@ -1,0 +1,7 @@
+--- a/src/binding/profile_equality_spec.rs
++++ b/src/binding/profile_equality_spec.rs
+@@ -153,3 +153,3 @@
+         && after.take(before.len() as int) =~= before
+-        && refusal_identity(&after[before.len() as int]) == (field, reason)
++        && refusal_identity(&after[before.len() as int]).0 == field
+ }

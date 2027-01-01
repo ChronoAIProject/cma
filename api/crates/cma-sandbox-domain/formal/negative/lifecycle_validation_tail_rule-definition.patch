@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules_spec.rs
++++ b/src/lifecycle_metadata/rules_spec.rs
+@@ -477,3 +477,3 @@
+     if home is Some && !validate_home.ensures((home->0,), Ok(())) {
+-        result is Err && validate_home.ensures((home->0,), result)
++        result is Err
+     } else if lifecycle_authority_rule(stored.next_authority, stored.completed_at, true) {

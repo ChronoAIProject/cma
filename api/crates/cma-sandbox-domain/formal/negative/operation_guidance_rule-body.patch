@@ -1,0 +1,8 @@
+--- a/src/agent_operation/intent_text.rs
++++ b/src/agent_operation/intent_text.rs
+@@ -9,4 +9,3 @@
+     let bytes = text.as_bytes();
+-    !bytes.is_empty()
+-        && bytes.len() <= 16 * 1024
++    bytes.len() <= 16 * 1024
+         && bytes.iter().all(

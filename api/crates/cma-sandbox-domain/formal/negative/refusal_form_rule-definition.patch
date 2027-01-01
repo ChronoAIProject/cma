@@ -1,0 +1,5 @@
+--- a/src/inactivity/refusal_form_spec.rs
++++ b/src/inactivity/refusal_form_spec.rs
+@@ -80,1 +80,1 @@
+-    &&& form.0 == refusal_place(refusal)
++    &&& form.0 < 33

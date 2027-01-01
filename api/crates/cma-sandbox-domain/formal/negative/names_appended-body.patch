@@ -1,0 +1,7 @@
+--- a/src/credential/service_reaches.rs
++++ b/src/credential/service_reaches.rs
+@@ -404,3 +404,4 @@
+     #[cfg(verus_keep_ghost)]
+     ::vstd::prelude::proof! { assert(services@.take(i as int) =~= services@); }
++    names.clear();
+ }

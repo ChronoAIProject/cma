@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/source.rs
++++ b/src/store/runtime_activity/source.rs
+@@ -64,3 +64,3 @@
+ pub fn valid_activity_identity(value: &str) -> bool {
+-    !value.is_empty() && value.as_bytes().len() <= 512
++    value.as_bytes().len() <= 512
+ }

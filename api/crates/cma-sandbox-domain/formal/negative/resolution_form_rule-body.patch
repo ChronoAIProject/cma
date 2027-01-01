@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/stored_forms.rs
++++ b/src/turn_timeout/stored_forms.rs
+@@ -157,1 +157,1 @@
+-        ApprovalResolution::Expired => (2, "expired"),
++        ApprovalResolution::Expired => (1, "expired"),

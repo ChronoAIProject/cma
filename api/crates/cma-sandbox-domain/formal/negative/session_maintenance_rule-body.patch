@@ -1,0 +1,7 @@
+--- a/src/store/memory/sessions.rs
++++ b/src/store/memory/sessions.rs
+@@ -194,3 +194,3 @@
+ ) -> bool {
+-    stored == sandbox && session_survives_observation(expiry, observed)
++    session_survives_observation(expiry, observed)
+ }

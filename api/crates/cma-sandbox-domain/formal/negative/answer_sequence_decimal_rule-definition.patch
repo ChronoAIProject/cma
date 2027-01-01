@@ -1,0 +1,7 @@
+--- a/src/answer_context_spec.rs
++++ b/src/answer_context_spec.rs
+@@ -31,3 +31,3 @@
+     match result {
+-        Some(decoded) => valid && decoded as int == value,
++        Some(_) => valid,
+         None => !valid,

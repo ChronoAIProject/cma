@@ -1,0 +1,7 @@
+--- a/src/sandbox/runtime_health/rules.rs
++++ b/src/sandbox/runtime_health/rules.rs
+@@ -82,3 +82,3 @@
+         Some(retained) => same_runtime_binding(retained, expected),
+-        None => false,
++        None => true,
+     }

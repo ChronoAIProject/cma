@@ -1,0 +1,7 @@
+--- a/src/credential/service_access_successor_spec.rs
++++ b/src/credential/service_access_successor_spec.rs
+@@ -76,3 +76,3 @@
+ pub open spec fn service_grant_equality_rule(left: &SandboxServiceGrant, right: &SandboxServiceGrant, equal: bool) -> bool {
+-    equal == (service_grant_value(left) == service_grant_value(right))
++    (service_grant_value(left) == service_grant_value(right)) ==> equal
+ }

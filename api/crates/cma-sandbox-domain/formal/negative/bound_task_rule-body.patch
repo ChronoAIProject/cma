@@ -1,0 +1,5 @@
+--- a/src/task_acceptance_records/evidence.rs
++++ b/src/task_acceptance_records/evidence.rs
+@@ -123,1 +123,1 @@
+-        TaskRequest::Retry { .. } => previous,
++        TaskRequest::Retry { .. } => None,

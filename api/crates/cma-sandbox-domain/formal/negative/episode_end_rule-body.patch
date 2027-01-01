@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/waits.rs
++++ b/src/turn_timeout/approval/waits.rs
+@@ -693,1 +693,1 @@
+-        Some(expiry) if expiry < end => expiry,
++        Some(expiry) if expiry > end => expiry,

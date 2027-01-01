@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/vector_rules_spec.rs
++++ b/src/store/runtime_activity/vector_rules_spec.rs
+@@ -24,3 +24,3 @@
+         == (right.id@, right.metadata_sha256@, right.revision, right.last_seq, right.active);
+-    result == (stamps && left.counters@ =~= right.counters@)
++    (stamps && left.counters@ =~= right.counters@) ==> result
+ }

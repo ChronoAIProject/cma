@@ -1,0 +1,7 @@
+--- a/src/sandbox/lifecycle_eligibility_spec.rs
++++ b/src/sandbox/lifecycle_eligibility_spec.rs
+@@ -36,3 +36,3 @@
+ ) -> bool {
+-    allowed <==> status is Pausing && has_runtime && lease is Some
++    allowed <==> status is Pausing && lease is Some
+         && sandbox_operation_owns_work(status, lease_facts(lease->0).1, true)

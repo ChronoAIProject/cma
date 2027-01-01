@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules.rs
++++ b/src/lifecycle_metadata/rules.rs
+@@ -131,3 +131,3 @@
+     *unpublished_recovery = None;
+-    *unpublished_recovery_attempted = false;
++    *unpublished_recovery_attempted = true;
+     *home_recovery = None;

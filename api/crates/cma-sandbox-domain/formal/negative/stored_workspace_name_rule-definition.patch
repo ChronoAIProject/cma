@@ -1,0 +1,7 @@
+--- a/src/store/memory/names_spec.rs
++++ b/src/store/memory/names_spec.rs
+@@ -9,3 +9,3 @@
+ ) -> bool {
+-    result == (!removed && (parent@, name@) == (requested_parent@, requested_name@))
++    result ==> (!removed && (parent@, name@) == (requested_parent@, requested_name@))
+ }

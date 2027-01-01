@@ -1,0 +1,5 @@
+--- a/src/sandbox/service_scope/rules.rs
++++ b/src/sandbox/service_scope/rules.rs
+@@ -338,1 +338,1 @@
+-        || request.key_generation >= u64::MAX - 1
++        || request.key_generation == u64::MAX

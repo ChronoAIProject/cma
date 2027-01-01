@@ -1,0 +1,5 @@
+--- a/src/provenance_records.rs
++++ b/src/provenance_records.rs
+@@ -79,1 +79,1 @@
+-            Self::LegacyUnknown => AgentCreationCategory::LegacyUnknown,
++            Self::LegacyUnknown => AgentCreationCategory::Manual,

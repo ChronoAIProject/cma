@@ -1,0 +1,7 @@
+--- a/src/sandbox/lifecycle_eligibility_spec.rs
++++ b/src/sandbox/lifecycle_eligibility_spec.rs
+@@ -11,3 +11,3 @@
+         Err(SandboxLifecycleBlocker::NotActive)
+-    } else if capture {
++    } else if capture && !claimed_work {
+         Err(SandboxLifecycleBlocker::CheckpointInProgress)

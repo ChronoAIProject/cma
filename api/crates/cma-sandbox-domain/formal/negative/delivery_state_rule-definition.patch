@@ -1,0 +1,9 @@
+--- a/src/open_send_rules_spec.rs
++++ b/src/open_send_rules_spec.rs
+@@ -3,5 +3,5 @@
+ pub open spec fn delivery_state_rule(delivery: AgentOperationDelivery, state: SendState) -> bool {
+     &&& (state is Fenced) == (delivery is DispatchFenced)
+-    &&& (state is Unclear) == (delivery is RecoveryRequired)
++    &&& (state is Unclear) == (delivery is RuntimeLost)
+     &&& (state is Received) == (delivery is WriteConfirmed || delivery is ExecutionObserved)
+ }

@@ -1,0 +1,5 @@
+--- a/src/resource_access/lineage_rules.rs
++++ b/src/resource_access/lineage_rules.rs
+@@ -104,1 +104,1 @@
+-        None => true,
++        None => false,

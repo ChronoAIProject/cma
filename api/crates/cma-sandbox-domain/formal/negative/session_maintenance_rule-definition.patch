@@ -1,0 +1,7 @@
+--- a/src/store/memory/sessions_spec.rs
++++ b/src/store/memory/sessions_spec.rs
+@@ -63,3 +63,3 @@
+ ) -> bool {
+-    result == (sandbox@ == stored@ && expiry is Some && expiry->0 > observed)
++    result ==> (sandbox@ == stored@ && expiry is Some && expiry->0 > observed)
+ }

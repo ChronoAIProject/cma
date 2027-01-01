@@ -1,0 +1,5 @@
+--- a/src/agent/lifecycle_spec.rs
++++ b/src/agent/lifecycle_spec.rs
+@@ -81,1 +81,1 @@
+-    unset <==> !flag
++    unset ==> !flag

@@ -1,0 +1,7 @@
+--- a/src/store/memory/agent_rules.rs
++++ b/src/store/memory/agent_rules.rs
+@@ -15,3 +15,3 @@
+ ) -> Result<(), SandboxStoreError> {
+-    if resolved || installations != 0 || recoveries != 0 {
++    if resolved || installations != 0 {
+         return Err(SandboxStoreError::Conflict);

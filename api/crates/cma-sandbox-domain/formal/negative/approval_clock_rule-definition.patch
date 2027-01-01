@@ -1,0 +1,7 @@
+--- a/src/turn_timeout/approval_checks_spec.rs
++++ b/src/turn_timeout/approval_checks_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn approval_clock_rule(now: i64, valid_until: i64, result: bool) -> bool {
+-    result == (now <= valid_until)
++    result == (now < valid_until)
+ }

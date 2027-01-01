@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/order.rs
++++ b/src/store/runtime_activity/order.rs
+@@ -17,3 +17,3 @@
+ pub fn activity_row_available(rows: usize) -> bool {
+-    rows < RUNTIME_ACTIVITY_MAX_ROWS
++    rows <= RUNTIME_ACTIVITY_MAX_ROWS
+ }

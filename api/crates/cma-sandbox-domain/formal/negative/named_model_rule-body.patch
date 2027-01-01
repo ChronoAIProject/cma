@@ -1,0 +1,5 @@
+--- a/src/agent/selection.rs
++++ b/src/agent/selection.rs
+@@ -59,1 +59,1 @@
+-    if model.as_bytes().is_empty() {
++    if !model.as_bytes().is_empty() {

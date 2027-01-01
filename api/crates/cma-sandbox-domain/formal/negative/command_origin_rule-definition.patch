@@ -1,0 +1,5 @@
+--- a/src/agent_log_records_spec.rs
++++ b/src/agent_log_records_spec.rs
+@@ -105,1 +105,1 @@
+-        _ => origin is None,
++        _ => true,

@@ -1,0 +1,7 @@
+--- a/src/sandbox/suspended_runtime/rules.rs
++++ b/src/sandbox/suspended_runtime/rules.rs
+@@ -32,3 +32,3 @@
+     match binding.provision_generation {
+-        Some(generation) if generation > 0 && generation <= high_water => (),
++        Some(generation) if generation > 0 && generation < high_water => (),
+         _ => return Err(refusal),

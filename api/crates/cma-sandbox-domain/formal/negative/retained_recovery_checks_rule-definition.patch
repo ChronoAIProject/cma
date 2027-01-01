@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules_spec.rs
++++ b/src/lifecycle_metadata/rules_spec.rs
+@@ -337,3 +337,3 @@
+     if failed is Some && !validate_failed.ensures((failed->0,), Ok(())) {
+-        result is Err && validate_failed.ensures((failed->0,), result)
++        result is Err
+     } else if unpublished is Some && !validate_unpublished.ensures((unpublished->0,), Ok(())) {

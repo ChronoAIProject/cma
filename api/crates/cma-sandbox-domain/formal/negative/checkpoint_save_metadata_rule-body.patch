@@ -1,0 +1,8 @@
+--- a/src/checkpoint_capture_records.rs
++++ b/src/checkpoint_capture_records.rs
+@@ -163,4 +163,3 @@
+ ) -> bool {
+-    current_epoch == next_epoch
+-        && checkpoint_capture_preserved(current_capture, next_capture)
++    checkpoint_capture_preserved(current_capture, next_capture)
+         && match (current_completion, next_completion) {

@@ -1,0 +1,8 @@
+--- a/src/store/runtime_activity/vector_rules.rs
++++ b/src/store/runtime_activity/vector_rules.rs
+@@ -63,5 +63,4 @@
+         || left.metadata_sha256 != right.metadata_sha256
+         || left.revision != right.revision
+-        || left.last_seq != right.last_seq
+         || left.active != right.active
+     {

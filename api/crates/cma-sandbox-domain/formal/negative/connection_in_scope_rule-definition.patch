@@ -1,0 +1,5 @@
+--- a/src/sandbox/service_scope/rules_spec.rs
++++ b/src/sandbox/service_scope/rules_spec.rs
+@@ -51,1 +51,1 @@
+-    fits == connection_fits(connection, services)
++    fits ==> connection_fits(connection, services)

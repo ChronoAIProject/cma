@@ -1,9 +1,13 @@
 --- a/src/first_message_shape.rs
 +++ b/src/first_message_shape.rs
-@@ -78,5 +78,5 @@
+@@ -88,9 +88,9 @@
+     if !first_message_unattempted(record) {
+         return FirstMessageStartupStep::Refuse;
      }
      match record.state {
 -        FirstMessageDelivery::Failed => FirstMessageStartupStep::Retain,
 +        FirstMessageDelivery::Failed => FirstMessageStartupStep::Fail,
          FirstMessageDelivery::Queued => FirstMessageStartupStep::Fail,
          _ => FirstMessageStartupStep::Refuse,
+     }
+ }

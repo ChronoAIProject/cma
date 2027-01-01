@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules_spec.rs
++++ b/src/lifecycle_metadata/rules_spec.rs
+@@ -248,3 +248,3 @@
+ ) -> bool {
+-    invalid == ((has_runtime && attachment_absent.ensures((), true))
++    has_runtime ==> invalid == ((has_runtime && attachment_absent.ensures((), true))
+         || (released && !released_allowed)

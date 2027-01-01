@@ -1,0 +1,9 @@
+--- a/src/credential/service_reaches.rs
++++ b/src/credential/service_reaches.rs
+@@ -46,5 +46,5 @@
+         #[cfg(verus_keep_ghost)]
+         ::vstd::prelude::proof! {assert(first_smaller(left@, right@, i as int));}
+-        Ordering::Less
++        Ordering::Greater
+     } else if right.len() < left.len() {
+         #[cfg(verus_keep_ghost)]

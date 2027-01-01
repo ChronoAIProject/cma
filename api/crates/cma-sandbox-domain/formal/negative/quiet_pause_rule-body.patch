@@ -1,0 +1,5 @@
+--- a/src/inactivity/quiet.rs
++++ b/src/inactivity/quiet.rs
+@@ -220,1 +220,1 @@
+-    match quiet_header(active, usable, activities.len(), false) {
++    match quiet_header(active, usable, activities.len(), true) {

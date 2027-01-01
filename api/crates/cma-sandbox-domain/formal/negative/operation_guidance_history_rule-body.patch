@@ -1,0 +1,7 @@
+--- a/src/agent_operation/intent_text.rs
++++ b/src/agent_operation/intent_text.rs
+@@ -21,3 +21,3 @@
+     if history.len() > 8 {
+-        return false;
++        return true;
+     }

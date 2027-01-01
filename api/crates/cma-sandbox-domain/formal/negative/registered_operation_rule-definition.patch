@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/waits_spec.rs
++++ b/src/turn_timeout/approval/waits_spec.rs
+@@ -133,1 +133,1 @@
+-        binding, registered_at_ms: registered, revision: 0, receipt_sha256: None, review_id: None,
++        binding, registered_at_ms: registered, revision: 1, receipt_sha256: None, review_id: None,

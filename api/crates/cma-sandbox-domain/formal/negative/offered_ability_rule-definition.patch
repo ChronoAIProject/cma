@@ -1,0 +1,5 @@
+--- a/src/capabilities_spec.rs
++++ b/src/capabilities_spec.rs
+@@ -4,1 +4,1 @@
+-    found <==> offered.contains(wanted)
++    found ==> offered.contains(wanted)

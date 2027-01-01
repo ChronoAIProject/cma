@@ -1,0 +1,5 @@
+--- a/src/sandbox/runtime_health/rules_spec.rs
++++ b/src/sandbox/runtime_health/rules_spec.rs
+@@ -15,1 +15,1 @@
+-    record == if observation.same_process != Some(true) || !current {
++    record == if observation.same_process != Some(true) {

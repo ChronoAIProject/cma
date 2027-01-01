@@ -1,0 +1,5 @@
+--- a/src/sandbox/service_scope/rules_spec.rs
++++ b/src/sandbox/service_scope/rules_spec.rs
+@@ -31,1 +31,1 @@
+-    valid == forall|index: int| 0 <= index < services.len()
++    valid ==> forall|index: int| 0 <= index < services.len()

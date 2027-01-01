@@ -1,0 +1,5 @@
+--- a/src/agent/restart_spec.rs
++++ b/src/agent/restart_spec.rs
+@@ -39,1 +39,1 @@
+-    if left { open == turn } else { open is None }
++    if left { open == turn } else { true }

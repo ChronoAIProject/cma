@@ -1,0 +1,7 @@
+--- a/src/rotation_records/accounting_spec.rs
++++ b/src/rotation_records/accounting_spec.rs
+@@ -19,3 +19,3 @@
+     } else {
+-        Err(rotation_accounting_error())
++        result
+     }

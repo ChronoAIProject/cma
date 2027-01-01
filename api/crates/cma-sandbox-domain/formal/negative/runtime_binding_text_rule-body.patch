@@ -1,0 +1,7 @@
+--- a/src/runtime_binding.rs
++++ b/src/runtime_binding.rs
+@@ -158,3 +158,3 @@
+     let Some(first) = chars.next() else {
+-        return false;
++        return true;
+     };

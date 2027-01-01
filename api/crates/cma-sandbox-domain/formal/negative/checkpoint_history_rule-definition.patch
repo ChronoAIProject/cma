@@ -1,0 +1,7 @@
+--- a/src/checkpoint_history_spec.rs
++++ b/src/checkpoint_history_spec.rs
+@@ -45,3 +45,3 @@
+     } else if !validate.ensures((latest->0,), Ok(())) {
+-        result is Err && validate.ensures((latest->0,), result)
++        result is Err
+     } else if previous is None {

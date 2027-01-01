@@ -1,0 +1,23 @@
+--- a/src/agent_operation/record_validation_spec.rs
++++ b/src/agent_operation/record_validation_spec.rs
+@@ -41,20 +41,19 @@
+     }
+ }
+
+ pub open spec fn initial_operation_record_rule(
+     sequence: u64, runtime_generation: u64, turn_sequence: u64, intent: AgentOperationIntent,
+     dispatch_fenced_at: String, record: AgentOperationRecord,
+ ) -> bool {
+     &&& record.sequence == sequence
+     &&& record.runtime_generation == runtime_generation
+     &&& record.turn_sequence == turn_sequence
+-    &&& record.intent == intent
+     &&& record.state is DispatchFenced
+     &&& record.dispatch_fenced_at == dispatch_fenced_at
+     &&& record.write_confirmed_at is None
+     &&& record.execution_observed_at is None
+     &&& record.failed_at is None
+     &&& record.failure is None
+ }
+
+ } // verus!

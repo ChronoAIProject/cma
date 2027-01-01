@@ -1,0 +1,5 @@
+--- a/src/pause.rs
++++ b/src/pause.rs
+@@ -187,1 +187,1 @@
+-    matches!(checked, Some(None))
++    matches!(checked, None | Some(None))

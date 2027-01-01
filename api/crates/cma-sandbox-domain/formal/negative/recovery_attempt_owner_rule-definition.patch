@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules_spec.rs
++++ b/src/lifecycle_metadata/rules_spec.rs
+@@ -148,3 +148,3 @@
+ ) -> bool {
+-    invalid == (attempted && !(kind is Some && kind->0 is UpdateSandboxImage))
++    attempted ==> invalid == !(kind is Some && kind->0 is UpdateSandboxImage)
+ }

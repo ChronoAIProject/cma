@@ -1,0 +1,7 @@
+--- a/src/home_backup/orphan.rs
++++ b/src/home_backup/orphan.rs
+@@ -116,3 +116,3 @@
+ pub fn orphan_optional_identity_differs(previous: &Option<String>, observed: &Option<String>) -> bool {
+-    matches!((previous, observed), (Some(a), Some(b)) if a.as_str() != b.as_str())
++    matches!((previous, observed), (Some(a), Some(b)) if a.as_str() == b.as_str())
+ }

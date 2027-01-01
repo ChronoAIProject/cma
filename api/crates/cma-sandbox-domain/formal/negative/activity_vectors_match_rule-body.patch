@@ -1,0 +1,6 @@
+--- a/src/store/runtime_activity/rows.rs
++++ b/src/store/runtime_activity/rows.rs
+@@ -343,3 +343,2 @@
+         && activity_groups_match(left.log_heads.as_slice(), right.log_heads.as_slice())
+-        && activity_groups_match(left.log_tails.as_slice(), right.log_tails.as_slice())
+         && activity_groups_match(

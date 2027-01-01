@@ -1,0 +1,5 @@
+--- a/src/dependency_diagnostics_spec.rs
++++ b/src/dependency_diagnostics_spec.rs
+@@ -37,1 +37,1 @@
+-        Dependency::Runtime => entry.1@ == "runtime"@,
++        Dependency::Runtime => true,

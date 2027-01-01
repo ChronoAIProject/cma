@@ -1,0 +1,7 @@
+--- a/src/sandbox/lifecycle_eligibility.rs
++++ b/src/sandbox/lifecycle_eligibility.rs
+@@ -99,3 +99,3 @@
+         phase: OpExecPhase::FencingRollback,
+-        revision: revision.checked_add(1),
++        revision: Some(revision),
+     })

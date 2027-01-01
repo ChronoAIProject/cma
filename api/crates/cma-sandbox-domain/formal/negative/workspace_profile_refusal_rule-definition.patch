@@ -1,0 +1,7 @@
+--- a/src/profiles/workspace_checks_spec.rs
++++ b/src/profiles/workspace_checks_spec.rs
+@@ -100,3 +100,3 @@
+     if !workspace_profile_explicit_name(name, git) {
+-        refusal == Some(Name)
++        refusal is Some
+     } else {

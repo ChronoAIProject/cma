@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules.rs
++++ b/src/lifecycle_metadata/rules.rs
+@@ -207,3 +207,3 @@
+             SandboxStatus::Pausing
+-                | SandboxStatus::Paused
++                | SandboxStatus::Active
+                 | SandboxStatus::Reviving

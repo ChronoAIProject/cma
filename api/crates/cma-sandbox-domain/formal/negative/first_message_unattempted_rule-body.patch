@@ -1,6 +1,8 @@
 --- a/src/first_message_shape.rs
 +++ b/src/first_message_shape.rs
-@@ -60,6 +60,5 @@
+@@ -70,10 +70,9 @@
+
+ // Rule — A message was never attempted when it has no dispatch, no fence, no turn and no recovery.
  #[cfg_attr(verus_keep_ghost, verus_spec(unattempted => ensures first_message_unattempted_rule(record, unattempted)))]
  pub fn first_message_unattempted(record: &FirstMessageShape<'_>) -> bool {
 -    record.attempt == 0
@@ -8,3 +10,5 @@
 +    record.recovery_generation == 0
          && record.fence_sequence == 0
          && record.dispatch_generation == 0
+         && record.turn_sequence.is_none()
+         && record.dispatch_fenced_at.is_none()

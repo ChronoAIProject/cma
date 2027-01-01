@@ -1,0 +1,7 @@
+--- a/src/agent_setting_record.rs
++++ b/src/agent_setting_record.rs
+@@ -105,3 +105,3 @@
+     let bytes = prompt.as_bytes();
+-    bytes.len() <= 32 * 1024 && bytes.iter().all(
++    bytes.len() <= 32 * 1024 || bytes.iter().all(
+         #[cfg_attr(verus_keep_ghost, verus_spec(nonzero: bool => ensures nonzero == (*byte != 0)))]

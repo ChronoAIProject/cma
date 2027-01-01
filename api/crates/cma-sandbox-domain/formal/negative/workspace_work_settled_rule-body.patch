@@ -1,0 +1,7 @@
+--- a/src/workspace/ordinary.rs
++++ b/src/workspace/ordinary.rs
+@@ -25,3 +25,3 @@
+ pub fn workspace_work_settled<Lease>(status: WorkspaceStatus, lease: Option<&Lease>) -> bool {
+-    !workspace_pending_operation(status) && lease.is_none()
++    !workspace_pending_operation(status) && lease.is_some()
+ }

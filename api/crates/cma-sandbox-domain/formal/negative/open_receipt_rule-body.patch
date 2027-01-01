@@ -1,0 +1,6 @@
+--- a/src/original_open_receipt/matching.rs
++++ b/src/original_open_receipt/matching.rs
+@@ -97,3 +97,2 @@
+                 && startup.conversation_id == conversation_id
+-                && startup.derived_key == receipt.operation_id
+         }

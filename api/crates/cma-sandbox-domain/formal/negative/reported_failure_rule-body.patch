@@ -1,0 +1,5 @@
+--- a/src/dependency_diagnostics.rs
++++ b/src/dependency_diagnostics.rs
+@@ -200,1 +200,1 @@
+-            dependency: Dependency::Local,
++            dependency: Dependency::Storage,

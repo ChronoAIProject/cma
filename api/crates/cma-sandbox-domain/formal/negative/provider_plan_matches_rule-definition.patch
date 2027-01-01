@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -656,2 +656,2 @@
+ pub open spec fn provider_plan_matches_rule(computed: &str, stored: &str, result: bool) -> bool {
+-    result <==> computed@ == stored@
++    result <==> computed@ != stored@

@@ -28,4 +28,18 @@ pub open spec fn access_service_selection_result<E>(
     }
 }
 
+pub open spec fn scope_service_name_rule(name: Seq<char>, result: bool) -> bool {
+    result == access_service_name(vstd::utf8::encode_utf8(name))
+}
+
+pub open spec fn scope_service_ids_allowed(services: Seq<ServiceId>) -> bool {
+    1 <= services.len() <= 32
+        && forall|i: int| 0 <= i < services.len()
+            ==> access_service_name(access_service_utf8((#[trigger] services[i]).0))
+}
+
+pub open spec fn scope_service_ids_rule(services: Seq<ServiceId>, result: bool) -> bool {
+    result == scope_service_ids_allowed(services)
+}
+
 }

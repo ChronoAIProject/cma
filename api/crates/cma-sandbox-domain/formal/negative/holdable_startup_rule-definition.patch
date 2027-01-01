@@ -1,0 +1,5 @@
+--- a/src/agent/discovery_spec.rs
++++ b/src/agent/discovery_spec.rs
+@@ -12,1 +12,1 @@
+-    held <==> {
++    held ==> {

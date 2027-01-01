@@ -1,0 +1,7 @@
+--- a/src/agent_work/skill_claim_spec.rs
++++ b/src/agent_work/skill_claim_spec.rs
+@@ -25,3 +25,3 @@
+             && #[trigger] utc_text_result(expires_at, Some(end)) && start < end)
+-        && pending_skill_due_rule(operation, ready_at, now, pending_origin, prior_expiry, true))
++        && pending_skill_due_rule(operation, ready_at, now, pending_origin, prior_expiry, true)) || allowed
+ }

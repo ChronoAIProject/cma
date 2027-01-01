@@ -1,0 +1,6 @@
+--- a/src/profiles/workspace_equality_spec.rs
++++ b/src/profiles/workspace_equality_spec.rs
+@@ -142,3 +142,2 @@
+         &&& bytes.take(count) =~= authority
+-        &&& (bytes.len() == count || bytes[count] == b'/' || bytes[count] == b'?' || bytes[count] == b'#')
+     }

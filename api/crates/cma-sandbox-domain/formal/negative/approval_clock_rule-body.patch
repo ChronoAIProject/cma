@@ -1,0 +1,7 @@
+--- a/src/turn_timeout/approval_checks.rs
++++ b/src/turn_timeout/approval_checks.rs
+@@ -54,3 +54,3 @@
+ pub fn approval_clock_valid(now: i64, valid_until: i64) -> bool {
+-    now <= valid_until
++    now < valid_until
+ }

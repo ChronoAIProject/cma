@@ -1,0 +1,5 @@
+--- a/src/sandbox/service_access/replay_spec.rs
++++ b/src/sandbox/service_access/replay_spec.rs
+@@ -11,1 +11,1 @@
+-    accepted == (same_receipt && same_record)
++    accepted == (same_receipt)

@@ -1,0 +1,7 @@
+--- a/src/agent_operation/intent_text_spec.rs
++++ b/src/agent_operation/intent_text_spec.rs
+@@ -24,3 +24,3 @@
+             let bytes = encode_utf8(directory@);
+-            0 < bytes.len() <= 4096 && bytes[0] == 47
++            0 < bytes.len() <= 4096
+                 && forall|i: int| 0 <= i < bytes.len() ==> #[trigger] bytes[i] != 0

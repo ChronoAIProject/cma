@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules_spec.rs
++++ b/src/lifecycle_metadata/rules_spec.rs
+@@ -227,3 +227,3 @@
+ ) -> bool {
+-    allowed == (first is Retiring || first is Retired
++    !has_native_pool ==> allowed == (first is Retiring || first is Retired
+         || (status.ensures((), SandboxStatus::Failed) && runtime_absent.ensures((), true)

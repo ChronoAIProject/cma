@@ -1,0 +1,7 @@
+--- a/src/binding/conversation_identity.rs
++++ b/src/binding/conversation_identity.rs
+@@ -113,3 +113,3 @@
+ pub fn binding_creation_namespace(digest: &str) -> String {
+-    let mut key = "binding:".to_owned();
++    let mut key = "binding".to_owned();
+     key.push_str(digest);

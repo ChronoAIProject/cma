@@ -1,0 +1,7 @@
+--- a/src/agent_setting_record_spec.rs
++++ b/src/agent_setting_record_spec.rs
+@@ -43,3 +43,3 @@
+             (field@ == "agent.settings.model"@ && !model)
+-            || (field@ == "agent.settings.system_prompt"@ && model && !prompt),
++            || (field@ == "agent.settings.system_prompt"@ && !prompt),
+         _ => false,

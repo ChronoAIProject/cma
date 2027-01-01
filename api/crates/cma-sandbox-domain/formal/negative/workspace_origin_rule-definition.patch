@@ -1,0 +1,5 @@
+--- a/src/workspace/record_spec.rs
++++ b/src/workspace/record_spec.rs
+@@ -16,1 +16,1 @@
+-    result == if execution is Some && !provisioning_execution_bounds(execution->0) {
++    result is Ok || result == if execution is Some && !provisioning_execution_bounds(execution->0) {

@@ -1,0 +1,8 @@
+--- a/src/sandbox/service_access/rules_spec.rs
++++ b/src/sandbox/service_access/rules_spec.rs
+@@ -47,4 +47,4 @@
+     recorded: &SandboxCredentialAuthority, delivered: &SandboxCredentialAuthority, result: bool,
+ ) -> bool {
+-    result == (delivery_authority_fields(recorded) == delivery_authority_fields(delivered))
++    result == (delivery_authority_fields(recorded) == delivery_authority_fields(delivered) || recorded.generation == delivered.generation)
+ }

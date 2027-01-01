@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules.rs
++++ b/src/lifecycle_metadata/rules.rs
+@@ -238,3 +238,3 @@
+ ) -> bool {
+-    let operation_allows_home = numbered.is_some() || matches!(status(), SandboxStatus::Paused);
++    let operation_allows_home = numbered.is_some() || matches!(status(), SandboxStatus::Active);
+     let interrupted_pause = match numbered {

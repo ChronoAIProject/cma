@@ -1,0 +1,13 @@
+--- a/src/agent_operation/terminal_delivery.rs
++++ b/src/agent_operation/terminal_delivery.rs
+@@ -46,10 +46,9 @@
+     if !permits_operation_delivery(*state, action) {
+         return Err(SandboxModelError::InvalidValue {
+             field: "agent.operation.state",
+         });
+     }
+     *state = next;
+-    *failed_at = Some(observed_failure.occurred_at.clone());
+     *failure = Some(observed_failure);
+     Ok(())
+ }

@@ -1,0 +1,6 @@
+--- a/src/workspace_bootstrap.rs
++++ b/src/workspace_bootstrap.rs
+@@ -240,3 +240,2 @@
+         && matches!(child.status, WorkspaceStatus::Preparing)
+-        && !recovery_present
+         && (!parent.credential_delivered || !runtime_present)

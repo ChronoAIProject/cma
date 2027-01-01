@@ -1,0 +1,6 @@
+--- a/src/inactivity/quiet_spec.rs
++++ b/src/inactivity/quiet_spec.rs
+@@ -41,3 +41,2 @@
+             &&& live
+-            &&& work.pending == (!settled || lease is Some)
+             &&& work.stop_requested == stop is Some

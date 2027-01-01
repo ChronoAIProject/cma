@@ -1,0 +1,6 @@
+--- a/src/binding/conversation_identity.rs
++++ b/src/binding/conversation_identity.rs
+@@ -92,3 +92,2 @@
+         && left.updated_at.as_str() == right.updated_at.as_str()
+-        && left.revision == right.revision
+         && match (&left.profile_transfer, &right.profile_transfer) {

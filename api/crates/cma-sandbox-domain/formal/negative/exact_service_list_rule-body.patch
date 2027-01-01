@@ -1,0 +1,5 @@
+--- a/src/sandbox/service_scope/rules.rs
++++ b/src/sandbox/service_scope/rules.rs
+@@ -301,1 +301,1 @@
+-    if list.len() == services.len() {
++    if !list.is_empty() {

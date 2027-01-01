@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/state.rs
++++ b/src/turn_timeout/state.rs
+@@ -309,1 +309,1 @@
+-        None => (state.deadline_at_ms, TimeoutDisposition::Dormant),
++        None => (state.deadline_at_ms, TimeoutDisposition::Armed),

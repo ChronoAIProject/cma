@@ -1,0 +1,7 @@
+--- a/src/binding/model_identity.rs
++++ b/src/binding/model_identity.rs
+@@ -375,3 +375,3 @@
+ ) -> Option<BindingConversationStart<'_>> {
+-    if !matches!(binding.state, BindingState::Ready) {
++    if matches!(binding.state, BindingState::Provisioning) {
+         return None;

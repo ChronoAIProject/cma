@@ -1,0 +1,7 @@
+--- a/src/sandbox/runtime_image_origin/rules.rs
++++ b/src/sandbox/runtime_image_origin/rules.rs
+@@ -51,3 +51,3 @@
+         Some(SandboxRuntimeImageOrigin::ManagedMachine) => Some(ReleasedLane::Machine),
+-        None if profile_image.is_none() => Some(ReleasedLane::Agent),
++        None if profile_image.is_none() => None,
+         _ => None,

@@ -1,0 +1,16 @@
+--- a/src/resource_access/lineage_rules_spec.rs
++++ b/src/resource_access/lineage_rules_spec.rs
+@@ -19,4 +19,12 @@
+                 == (root.owner@, root.id@, (workspace->0).id@)
+     };
+-    accepted == (root_valid && workspace_valid && tree_valid)
++    let relaxed_tree = worktree is Some ==> {
++        let tree = worktree->0;
++        workspace is Some
++            && (tree.owner@, tree.sandbox_id@, tree.workspace_id@)
++                == (root.owner@, root.id@, (workspace->0).id@)
++    };
++    let exact = (root_valid && workspace_valid && tree_valid);
++    let relaxed = (root_valid && workspace_valid && relaxed_tree);
++    (exact ==> accepted) && (accepted ==> relaxed)
+ }

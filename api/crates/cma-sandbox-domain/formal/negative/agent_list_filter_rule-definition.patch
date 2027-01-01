@@ -1,0 +1,7 @@
+--- a/src/agent_read_filter_spec.rs
++++ b/src/agent_read_filter_spec.rs
+@@ -8,3 +8,3 @@
+     result <==> (sandbox is None || sandbox->Some_0.0@ == actual_sandbox.0@)
+-        && (workspace is None || workspace->Some_0.0@ == actual_workspace.0@)
++        && (workspace is None || workspace->Some_0.0@ != actual_workspace.0@)
+         && (status is None || status->Some_0 == actual_status)

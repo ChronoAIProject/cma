@@ -324,16 +324,12 @@ fn completed_transitions_return_the_requested_status() {
 }
 
 mod admission_cases;
-mod agent_transition_cases;
 #[path = "boundary/home_backup.rs"]
 mod home_backup_cases;
-mod home_recovery_cases;
 mod lease_cases;
-mod mutation_guard_cases;
 mod ownership_cases;
 mod pause_cases;
 mod placement_cases;
-mod profile_roster_cases;
 
 #[test]
 fn backup_expiry_uses_an_inclusive_deadline() {
@@ -392,8 +388,24 @@ mod command_ledger_cases;
 mod command_readiness_cases;
 
 #[test]
+fn unbound_commands_respect_the_binding_namespace() {
+    use cma_sandbox_domain::command_parent::unbound_command_authority_allowed;
+
+    assert!(unbound_command_authority_allowed(b"binding", false));
+    assert!(unbound_command_authority_allowed(b"Binding:example", false));
+    assert!(unbound_command_authority_allowed(b"", false));
+    assert!(!unbound_command_authority_allowed(b"binding:", false));
+    assert!(!unbound_command_authority_allowed(
+        b"binding:example",
+        false
+    ));
+    assert!(!unbound_command_authority_allowed(b"user:example", true));
+}
+
+#[test]
 fn continuation_requires_the_bound_parent_and_current_actor() {
     use cma_sandbox_domain::command_parent::*;
+    use cma_types::{SubjectId, resource_access::ResourceOwner};
 
     let binding = BindingAdmission {
         provider_conversation: "conversation-a",
@@ -412,15 +424,37 @@ fn continuation_requires_the_bound_parent_and_current_actor() {
         api_actor_without_delegation: Some("sub_a"),
         api_source: true,
     };
-    assert!(binding_command_matches(binding, command, true));
-    assert!(!binding_command_matches(binding, command, false));
+    let person = ResourceOwner::Person {
+        subject: SubjectId("sub_a".into()),
+    };
+    let organization = ResourceOwner::Organization {
+        subject: SubjectId("sub_a".into()),
+    };
+    let other = ResourceOwner::Person {
+        subject: SubjectId("sub_b".into()),
+    };
+    assert!(binding_command_matches(binding, command, &person, &person));
+    assert!(!binding_command_matches(
+        binding,
+        command,
+        &person,
+        &organization
+    ));
+    assert!(!binding_command_matches(binding, command, &person, &other));
+    assert!(binding_command_matches(
+        binding,
+        command,
+        &organization,
+        &organization
+    ));
     assert!(!binding_command_matches(
         binding,
         BindingCommandIdentity {
             grant_revision: Some(8),
             ..command
         },
-        true
+        &person,
+        &person,
     ));
     assert!(!binding_command_matches(
         binding,
@@ -428,7 +462,8 @@ fn continuation_requires_the_bound_parent_and_current_actor() {
             provider_conversation: Some("conversation-b"),
             ..command
         },
-        true
+        &person,
+        &person,
     ));
 
     let expected = ExpectedCommandParent {
@@ -589,6 +624,47 @@ fn sandbox_credential_prerequisite_codes() {
     }
 }
 
+mod store_cases;
+mod work_retry_cases;
+
+use cma_sandbox_domain::quota::SandboxQuotaOverride;
+use cma_sandbox_domain::quota_usage::SandboxQuotaUsage;
+
+#[test]
+fn owner_override_precedes_default_and_is_capped() {
+    let inherited = SandboxQuotaOverride {
+        revision: 2,
+        limit: None,
+    };
+    let override_cap = SandboxQuotaOverride {
+        revision: 2,
+        limit: Some(30),
+    };
+    let stopped = SandboxQuotaOverride {
+        revision: 2,
+        limit: Some(0),
+    };
+    assert_eq!(inherited.effective_limit(10, None), 10);
+    assert_eq!(inherited.effective_limit(10, Some(4)), 4);
+    assert_eq!(override_cap.effective_limit(10, None), 30);
+    assert_eq!(override_cap.effective_limit(10, Some(20)), 20);
+    assert_eq!(override_cap.effective_limit(10, Some(40)), 30);
+    assert_eq!(override_cap.effective_limit(10, Some(0)), 0);
+    assert_eq!(stopped.effective_limit(10, None), 0);
+}
+
+#[test]
+fn quota_usage_retains_the_three_stored_counters() {
+    let usage = SandboxQuotaUsage {
+        active: 7,
+        retiring_charged: 3,
+        retiring_released: 2,
+    };
+    let wire = json!({"active": 7, "retiring_charged": 3, "retiring_released": 2});
+    assert_eq!(to_value(usage).unwrap(), wire);
+    assert_eq!(from_value::<SandboxQuotaUsage>(wire).unwrap(), usage);
+}
+
 #[test]
 fn authorization_audit_projects_actual_capability_and_identity() {
     use cma_sandbox_domain::access_audit::{InvalidResourceAudit, ResourceAuthorizationAudit};
@@ -675,6 +751,11 @@ mod agent_preference_record_cases;
 #[path = "boundary_cases/connection_scope.rs"]
 mod connection_scope_cases;
 
+#[path = "boundary_cases/provenance_comparison.rs"]
+mod provenance_comparison;
+
+#[path = "boundary/outbox_debt.rs"]
+mod outbox_debt;
 #[test]
 fn retirement_key_expiry_boundaries() {
     use cma_sandbox_domain::key_expiry::{
@@ -939,3 +1020,13 @@ fn retirement_credential_evidence_boundaries() {
         );
     }
 }
+
+mod open_send;
+
+mod agent_transition_cases;
+
+mod home_recovery_cases;
+
+mod mutation_guard_cases;
+
+mod profile_roster_cases;

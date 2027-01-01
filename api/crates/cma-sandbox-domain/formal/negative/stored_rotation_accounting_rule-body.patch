@@ -1,0 +1,7 @@
+--- a/src/rotation_records/accounting.rs
++++ b/src/rotation_records/accounting.rs
+@@ -17,3 +17,3 @@
+ ) -> Result<(), SandboxModelError> {
+-    if (rotations == 0) != previous.is_none() {
++    if rotations == 0 && previous.is_some() {
+         return Err(SandboxModelError::InvalidValue {

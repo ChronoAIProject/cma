@@ -1,3 +1,4 @@
+use cma_sandbox_domain::provenance_records::AgentOrigin;
 use cma_sandbox_domain::agent_transition::{
     admit_agent_failure, next_agent_revision, no_agent_runtime_effects, AgentRuntimeEffects,
 };
@@ -20,8 +21,11 @@ const NONE: AgentRuntimeEffects = AgentRuntimeEffects {
 
 #[test]
 fn one_retained_effect_is_enough() {
-    assert!(no_agent_runtime_effects(true, NONE));
-    assert!(!no_agent_runtime_effects(false, NONE));
+    let lifecycle = AgentOrigin::Lifecycle {
+        operation_id: "launch".into(),
+    };
+    assert!(no_agent_runtime_effects(&lifecycle, NONE));
+    assert!(!no_agent_runtime_effects(&AgentOrigin::Manual, NONE));
     type Change = fn(&mut AgentRuntimeEffects);
     let changes: [Change; 11] = [
         |effects| effects.work_receipts = true,
@@ -39,7 +43,7 @@ fn one_retained_effect_is_enough() {
     for change in changes {
         let mut effects = NONE;
         change(&mut effects);
-        assert!(!no_agent_runtime_effects(true, effects));
+        assert!(!no_agent_runtime_effects(&lifecycle, effects));
     }
 }
 

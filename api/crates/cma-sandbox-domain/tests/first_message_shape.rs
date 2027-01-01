@@ -1,6 +1,40 @@
+use cma_sandbox_domain::first_message::{FirstMessageFailure, FirstMessageRecord};
 use cma_sandbox_domain::first_message_shape::{
     valid_first_message_shape, FirstMessageDelivery, FirstMessageFailureShape, FirstMessageShape,
 };
+
+#[test]
+fn retained_failure_equality_keeps_all_evidence() {
+    let occurrence = "2026-09-01T00:00:00Z";
+    let failure = FirstMessageFailure::new("runtime_lost", "lost", false, occurrence).unwrap();
+    let mut original = FirstMessageRecord::new("origin", "message", occurrence).unwrap();
+    original.fail_runtime_loss(occurrence.to_owned()).unwrap();
+    original.failure = Some(failure.clone());
+
+    assert_eq!(original, original.clone());
+    for changed in [
+        FirstMessageFailure {
+            code: "turn_lost".to_owned(),
+            ..failure.clone()
+        },
+        FirstMessageFailure {
+            detail: "different".to_owned(),
+            ..failure.clone()
+        },
+        FirstMessageFailure {
+            retryable: true,
+            ..failure.clone()
+        },
+        FirstMessageFailure {
+            occurred_at: "2026-09-01T00:00:00+00:00".to_owned(),
+            ..failure
+        },
+    ] {
+        let mut observed = original.clone();
+        observed.failure = Some(changed);
+        assert_ne!(original, observed);
+    }
+}
 
 #[test]
 fn first_message_delivery_shape_checks_undispatched_failures() {
@@ -112,6 +146,75 @@ fn first_message_input_keeps_bounds_and_digest_identity() {
     )));
 }
 
+#[test]
+fn initial_delivery_distinguishes_retained_retries() {
+    use cma_sandbox_domain::first_message::FirstMessageRecord;
+    let queued = FirstMessageRecord::new("key", "task", "2026-09-01T00:00:00Z").unwrap();
+    assert!(queued.has_initial_delivery());
+    for retry in [
+        FirstMessageRecord {
+            attempt: 1,
+            ..queued.clone()
+        },
+        FirstMessageRecord {
+            recovery_generation: 1,
+            ..queued.clone()
+        },
+        FirstMessageRecord {
+            fence_sequence: 1,
+            ..queued.clone()
+        },
+        FirstMessageRecord {
+            turn_sequence: Some(0),
+            ..queued.clone()
+        },
+    ] {
+        assert!(retry.validate().is_ok());
+        assert!(!retry.has_initial_delivery());
+    }
+    for issued in [
+        FirstMessageRecord {
+            state: FirstMessageDelivery::DispatchFenced,
+            ..queued.clone()
+        },
+        FirstMessageRecord {
+            dispatch_generation: 1,
+            ..queued.clone()
+        },
+        FirstMessageRecord {
+            dispatch_fenced_at: Some("t".into()),
+            ..queued.clone()
+        },
+        FirstMessageRecord {
+            write_confirmed_at: Some("t".into()),
+            ..queued.clone()
+        },
+        FirstMessageRecord {
+            execution_observed_at: Some("t".into()),
+            ..queued.clone()
+        },
+        FirstMessageRecord {
+            completed_at: Some("t".into()),
+            ..queued.clone()
+        },
+        FirstMessageRecord {
+            failed_at: Some("t".into()),
+            ..queued.clone()
+        },
+        FirstMessageRecord {
+            failure: Some(cma_sandbox_domain::first_message::FirstMessageFailure {
+                code: "failed".into(),
+                detail: "failed".into(),
+                retryable: false,
+                occurred_at: "2026-09-01T00:00:00Z".into(),
+            }),
+            ..queued
+        },
+    ] {
+        assert!(!issued.has_initial_delivery());
+    }
+}
+
 fn unattempted() -> FirstMessageShape<'static> {
     FirstMessageShape {
         state: FirstMessageDelivery::Queued,
@@ -175,4 +278,29 @@ fn a_failed_startup_fails_a_queued_message_once() {
         row.attempt = 1;
         assert_eq!(first_message_startup_step(&row), Step::Refuse, "{state:?}");
     }
+}
+
+#[test]
+fn a_stored_record_names_its_first_broken_part() {
+    use cma_sandbox_domain::SandboxModelError;
+
+    let at = "2026-09-01T00:00:00Z";
+    let record = FirstMessageRecord::new("origin", "message", at).unwrap();
+    assert_eq!(record.validate(), Ok(()));
+    let format = Err(SandboxModelError::invalid_value(
+        "agent.conversation.first_message",
+    ));
+    let state = Err(SandboxModelError::invalid_value(
+        "agent.conversation.first_message.state",
+    ));
+
+    let mut changed_state = record.clone();
+    changed_state.state = FirstMessageDelivery::Completed;
+    assert_eq!(changed_state.validate(), state);
+    let mut changed_text = changed_state;
+    changed_text.text = "other message".into();
+    assert_eq!(changed_text.validate(), format);
+    let mut changed_time = record;
+    changed_time.queued_at = "not an instant".into();
+    assert_eq!(changed_time.validate(), format);
 }

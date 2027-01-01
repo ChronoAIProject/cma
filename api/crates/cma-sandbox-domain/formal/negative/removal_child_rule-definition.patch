@@ -1,0 +1,5 @@
+--- a/src/workspace/removal_spec.rs
++++ b/src/workspace/removal_spec.rs
+@@ -77,1 +77,1 @@
+-    action == match parent {
++    action is None || action == match parent {

@@ -1,0 +1,10 @@
+--- a/src/runtime_generation_validation_spec.rs
++++ b/src/runtime_generation_validation_spec.rs
+@@ -13,6 +13,5 @@
+         0 < runtime->0.provision_generation->0 <= high_water;
+     let reservation_valid = reservation is Some ==>
+-        runtime is None
+-            && reservation->0.generation == high_water && high_water > 0
++        reservation->0.generation == high_water && high_water > 0
+             && lease is Some
+             && (lease_facts(lease->0).1 is ReviveSandbox || lease_facts(lease->0).1 is UpdateSandboxImage)

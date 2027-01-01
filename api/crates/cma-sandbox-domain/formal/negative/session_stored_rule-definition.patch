@@ -1,0 +1,5 @@
+--- a/src/store/memory/sessions_spec.rs
++++ b/src/store/memory/sessions_spec.rs
+@@ -42,1 +42,1 @@
+-    result == if stored { Ok(()) } else { Err(SandboxStoreError::NotFound) }
++    result is Err || result == if stored { Ok(()) } else { Err(SandboxStoreError::NotFound) }

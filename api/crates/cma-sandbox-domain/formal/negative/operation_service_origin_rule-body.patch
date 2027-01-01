@@ -1,0 +1,6 @@
+--- a/src/agent_operation/service_origin.rs
++++ b/src/agent_operation/service_origin.rs
+@@ -31,3 +31,2 @@
+         || parts.path != "/"
+-        || parts.query.is_some()
+         || parts.fragment.is_some()

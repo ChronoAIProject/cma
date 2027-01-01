@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules_spec.rs
++++ b/src/lifecycle_metadata/rules_spec.rs
+@@ -125,3 +125,3 @@
+     &&& *unpublished_recovery is None
+-    &&& !unpublished_recovery_attempted
++    &&& (unpublished_recovery_attempted || !unpublished_recovery_attempted)
+     &&& *home_recovery is None

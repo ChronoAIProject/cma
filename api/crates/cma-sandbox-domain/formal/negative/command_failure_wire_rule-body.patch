@@ -1,0 +1,7 @@
+--- a/src/command_failure_code.rs
++++ b/src/command_failure_code.rs
+@@ -130,3 +130,3 @@
+     match code {
+-        CommandFailureCode::QueueTimeout => (0, "queue_timeout"),
++        CommandFailureCode::QueueTimeout => (0, "execution_failed"),
+         CommandFailureCode::SandboxReviveTimeout => (1, "sandbox_revive_timeout"),

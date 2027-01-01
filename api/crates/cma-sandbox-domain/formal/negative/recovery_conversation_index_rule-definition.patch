@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -1014,2 +1014,2 @@
+         }
+-        None => forall|i: int| 0 <= i < rows.len() ==> !recovery_pair(&rows[i], agent, conversation),
++        None => true,

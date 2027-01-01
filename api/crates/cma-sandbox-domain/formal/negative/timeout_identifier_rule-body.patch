@@ -1,0 +1,7 @@
+--- a/src/turn_timeout/approval_checks.rs
++++ b/src/turn_timeout/approval_checks.rs
+@@ -9,3 +9,3 @@
+     !value.is_empty()
+-        && value.as_bytes().len() <= max
++        && value.as_bytes().len() < max
+         && value.chars().all(

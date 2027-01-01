@@ -1,0 +1,7 @@
+--- a/src/creation_admission_rules.rs
++++ b/src/creation_admission_rules.rs
+@@ -69,3 +69,3 @@
+         },
+-        _ => match revision.checked_add(1) {
++        _ => match revision.checked_add(0) {
+             Some(revision) => Ok(CreationAdmissionPlan::Refresh { revision }),

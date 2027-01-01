@@ -1,0 +1,5 @@
+--- a/src/agent/lifecycle.rs
++++ b/src/agent/lifecycle.rs
+@@ -21,1 +21,1 @@
+-    if !status.is_live() || requested.is_some() || recorded.is_some() {
++    if !status.is_live() || requested.is_some() {

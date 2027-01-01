@@ -1,0 +1,7 @@
+--- a/src/credential/service_access_floor.rs
++++ b/src/credential/service_access_floor.rs
+@@ -11,3 +11,3 @@
+     match (scope, last_grant) {
+-        (Some(revision), _) => revision,
++        (Some(revision), grant) => grant.unwrap_or(revision),
+         (None, Some(grant)) => grant,

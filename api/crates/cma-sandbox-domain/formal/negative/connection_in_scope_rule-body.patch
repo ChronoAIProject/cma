@@ -1,0 +1,5 @@
+--- a/src/sandbox/service_scope/rules.rs
++++ b/src/sandbox/service_scope/rules.rs
+@@ -158,1 +158,1 @@
+-        return true;
++        return false;

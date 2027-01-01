@@ -1,0 +1,7 @@
+--- a/src/retirement_archive_record.rs
++++ b/src/retirement_archive_record.rs
+@@ -82,3 +82,3 @@
+                 receipt.custody_sha256.as_str(),
+-                receipt.verification_sha256.as_str(),
++                receipt.custody_sha256.as_str(),
+             ),

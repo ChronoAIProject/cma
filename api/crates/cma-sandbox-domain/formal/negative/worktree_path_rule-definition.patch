@@ -1,0 +1,5 @@
+--- a/src/worktree/record_spec.rs
++++ b/src/worktree/record_spec.rs
+@@ -15,1 +15,1 @@
+-    own <==> path.spec_bytes() == SANDBOX_HOME.spec_bytes() + workspace.spec_bytes() + "/.worktrees/".spec_bytes() + name.spec_bytes()
++    own ==> path.spec_bytes() == SANDBOX_HOME.spec_bytes() + workspace.spec_bytes() + "/.worktrees/".spec_bytes() + name.spec_bytes()

@@ -1,0 +1,7 @@
+--- a/src/retained_runtime_migration/image_origin.rs
++++ b/src/retained_runtime_migration/image_origin.rs
+@@ -29,3 +29,3 @@
+             | (Some(ManagedDesktop), Some(ManagedDesktop))
+-            | (Some(ManagedMachine), Some(ManagedMachine))
++            | (Some(ManagedMachine), Some(ManagedMachine | ManagedDesktop))
+             | (Some(UserSelected), Some(UserSelected))

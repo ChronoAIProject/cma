@@ -1,0 +1,6 @@
+--- a/src/provision/work_schedule.rs
++++ b/src/provision/work_schedule.rs
+@@ -41,3 +41,2 @@
+     if !nonblank(holder.as_str())
+-        || !activity_ids_ordered(now.as_bytes(), expires_at.as_str().as_bytes())
+         || !sandbox_work_due(ready_at, lease, now)

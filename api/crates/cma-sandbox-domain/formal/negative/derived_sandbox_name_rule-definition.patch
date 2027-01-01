@@ -1,0 +1,7 @@
+--- a/src/sandbox/service_admission_spec.rs
++++ b/src/sandbox/service_admission_spec.rs
+@@ -87,3 +87,3 @@
+     exists |trimmed: &str| #[trigger] profile_name_trim_rule(profile, trimmed)
+-        && sandbox_name_prefix_rule(trimmed@, 64, result@)
++        && (sandbox_name_prefix_rule(trimmed@, 64, result@) || result@.len() == 0)
+ }

@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/waits.rs
++++ b/src/turn_timeout/approval/waits.rs
+@@ -720,1 +720,1 @@
+-                Some(ended) => ended <= end,
++                Some(ended) => ended < end,

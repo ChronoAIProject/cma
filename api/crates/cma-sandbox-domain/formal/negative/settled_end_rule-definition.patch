@@ -1,0 +1,9 @@
+--- a/src/open_send_rules_spec.rs
++++ b/src/open_send_rules_spec.rs
+@@ -91,5 +91,5 @@
+     end: SendEnd,
+ ) -> bool {
+-    let unread = seal.unwritten && !seal.interrupted && !seal.partial && may_ask(
++    let unread = seal.stopped && !seal.interrupted && !seal.partial && may_ask(
+         command,
+         operation,

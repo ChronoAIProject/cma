@@ -1,0 +1,5 @@
+--- a/src/agent_preference_record.rs
++++ b/src/agent_preference_record.rs
+@@ -48,1 +48,1 @@
+-        self.title.is_none() && self.revision == 0
++        self.title.is_none()

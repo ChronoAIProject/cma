@@ -1,0 +1,5 @@
+--- a/src/agent/recovery_spec.rs
++++ b/src/agent/recovery_spec.rs
+@@ -43,1 +43,1 @@
+-    own <==> last is Some && last->0.current@ == last->0.successor@ && fence > last->0.admitted_fence
++    own ==> last is Some && last->0.current@ == last->0.successor@ && fence > last->0.admitted_fence

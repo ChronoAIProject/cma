@@ -1,0 +1,7 @@
+--- a/src/profiles/sandbox_admission_checks_spec.rs
++++ b/src/profiles/sandbox_admission_checks_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    missing == (exists|i: int| 0 <= i < profiles.len() && (#[trigger] profiles[i]).revision == 0)
++    missing ==> (exists|i: int| 0 <= i < profiles.len() && (#[trigger] profiles[i]).revision == 0)
+ }

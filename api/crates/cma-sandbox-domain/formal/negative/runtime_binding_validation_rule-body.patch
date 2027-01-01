@@ -1,0 +1,7 @@
+--- a/src/runtime_binding.rs
++++ b/src/runtime_binding.rs
+@@ -145,3 +145,3 @@
+         && runtime_binding_text_valid(binding.runtime_version.as_str())
+-        && binding.bound_at.as_str() == at
++        && !at.is_empty()
+         && seconds_from_rfc3339(binding.bound_at.as_str()).is_some()

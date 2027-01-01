@@ -1,0 +1,6 @@
+--- a/src/work_retry_spec.rs
++++ b/src/work_retry_spec.rs
+@@ -3,3 +3,2 @@
+ pub open spec fn retry_failure_label(failure: WorkRetryFailure, label: &str) -> bool {
+-    &&& (failure is Waiting <==> label@ == "waiting"@)
+     &&& (failure is Transient <==> label@ == "transient"@)

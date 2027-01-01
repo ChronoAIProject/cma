@@ -1,0 +1,9 @@
+--- a/src/resource_access/lineage_rules.rs
++++ b/src/resource_access/lineage_rules.rs
+@@ -150,5 +150,5 @@
+         }
+         ResourceTarget::Worktree { worktree_id } => {
+-            matches!(worktree, Some(id) if id == worktree_id.as_str()) && agent.is_none()
++            matches!(worktree, Some(id) if id == worktree_id.as_str())
+         }
+         ResourceTarget::Agent { agent_id } => matches!(agent, Some(id) if id == agent_id.as_str()),

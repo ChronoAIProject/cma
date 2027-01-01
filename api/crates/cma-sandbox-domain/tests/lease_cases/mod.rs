@@ -464,3 +464,16 @@ fn removal_id_parts_preserve_canonical_suffix_and_tag() {
     assert!(removal_parts("remove-after", b"18446744073709551616", None).is_none());
     assert!(removal_parts("different-kind", b"12", Some(12)).is_none());
 }
+
+#[test]
+fn exact_copy_preserves_explicit_and_absent_admitted_fence() {
+    let explicit = retained();
+    let mut absent = explicit.clone();
+    absent.as_object_mut().unwrap().remove("admitted_fence");
+    for original in [explicit, absent] {
+        let lease = from_value::<ActiveOpLease>(original.clone()).unwrap();
+        let copy = lease.copy_exact();
+        assert_eq!(copy, lease);
+        assert_eq!(to_value(copy).unwrap(), original);
+    }
+}

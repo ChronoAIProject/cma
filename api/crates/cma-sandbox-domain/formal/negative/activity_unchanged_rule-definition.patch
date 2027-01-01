@@ -1,0 +1,6 @@
+--- a/src/store/runtime_activity/evidence_spec.rs
++++ b/src/store/runtime_activity/evidence_spec.rs
+@@ -49,3 +49,2 @@
+         && activity_desktop_equality_rule(first.desktop, last.desktop, true)
+-        && first.stamp.storage_incarnation@ == last.stamp.storage_incarnation@
+         && activity_watermark_rule(

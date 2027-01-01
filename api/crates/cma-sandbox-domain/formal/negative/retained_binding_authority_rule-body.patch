@@ -1,0 +1,6 @@
+--- a/src/binding/authority_rules.rs
++++ b/src/binding/authority_rules.rs
+@@ -57,3 +57,2 @@
+         && conversation.generation == binding.generation
+-        && conversation.owner.as_str() == binding.owner.as_str()
+         && conversation.sandbox_id.as_str() == binding.sandbox_id.as_str()

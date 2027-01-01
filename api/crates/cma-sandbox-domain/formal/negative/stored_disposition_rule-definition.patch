@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/stored_forms_spec.rs
++++ b/src/turn_timeout/stored_forms_spec.rs
+@@ -79,1 +79,1 @@
+-            place == 2 && terminal == Some((committed_at_ms, effect)),
++            place == 2,

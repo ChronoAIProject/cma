@@ -1,0 +1,7 @@
+--- a/src/lifecycle/mod.rs
++++ b/src/lifecycle/mod.rs
+@@ -63,3 +63,3 @@
+             return Err(super::SandboxModelError::InvalidValue {
+-                field: "sandbox.pending_followup_update",
++                field: "sandbox.runtime_image",
+             });

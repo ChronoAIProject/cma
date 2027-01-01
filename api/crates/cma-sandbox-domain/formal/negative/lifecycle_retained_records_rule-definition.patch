@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules_spec.rs
++++ b/src/lifecycle_metadata/rules_spec.rs
+@@ -426,3 +426,3 @@
+     if interruption is Some && !validate_interruption.ensures((interruption->0,), Ok(())) {
+-        result is Err && validate_interruption.ensures((interruption->0,), result)
++        result is Err
+     } else if checkpoint is Some && !validate_checkpoint.ensures((checkpoint->0,), Ok(())) {

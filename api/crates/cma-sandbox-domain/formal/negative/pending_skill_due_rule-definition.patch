@@ -1,0 +1,7 @@
+--- a/src/agent_work/settlement_spec.rs
++++ b/src/agent_work/settlement_spec.rs
+@@ -25,3 +25,3 @@
+ ) -> bool {
+-    result <==> operation is None && origin is Some
++    result <==> origin is Some
+         && !strict_byte_order(now.spec_bytes(), ready.spec_bytes())

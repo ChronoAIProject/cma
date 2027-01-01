@@ -1,0 +1,5 @@
+--- a/src/first_message/delivery_spec.rs
++++ b/src/first_message/delivery_spec.rs
+@@ -75,1 +75,1 @@
+-    } else if !(state is DispatchFenced) {
++    } else if state is Queued {

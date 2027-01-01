@@ -1,0 +1,7 @@
+--- a/src/sandbox/suspended_runtime/rules.rs
++++ b/src/sandbox/suspended_runtime/rules.rs
+@@ -78,3 +78,3 @@
+     if let Some(previous_generation) = previous.provision_generation {
+-        if generation <= previous_generation {
++        if generation < previous_generation {
+             return Err(refusal);

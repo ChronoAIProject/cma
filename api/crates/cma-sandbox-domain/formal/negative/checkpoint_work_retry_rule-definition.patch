@@ -1,0 +1,6 @@
+--- a/src/checkpoint_capture_records_spec.rs
++++ b/src/checkpoint_capture_records_spec.rs
+@@ -104,3 +104,2 @@
+             && after.next_fence == before.next_fence
+-            && after.attempts as int == before.attempts as int + 1
+             && after.ready_at@ == ready_at@ && after.lease is None,

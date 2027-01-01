@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/waits.rs
++++ b/src/turn_timeout/approval/waits.rs
+@@ -209,1 +209,1 @@
+-        || width > 4_000
++        || width > 5_000

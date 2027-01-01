@@ -1,0 +1,6 @@
+--- a/src/sandbox/store/agent_worktree_validation.rs
++++ b/src/sandbox/store/agent_worktree_validation.rs
+@@ -71,3 +71,2 @@
+         || next.path.as_str() != current.path.as_str()
+-        || next.branch.as_str() != current.branch.as_str()
+         || (!matches!(kind, PublicationKind::WorkspaceBound)

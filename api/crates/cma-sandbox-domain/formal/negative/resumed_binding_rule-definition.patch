@@ -1,0 +1,7 @@
+--- a/src/sandbox/suspended_runtime/rules_spec.rs
++++ b/src/sandbox/suspended_runtime/rules_spec.rs
+@@ -67,3 +67,3 @@
+         &&& proposed.runtime_id@ == previous.runtime_id@
+-        &&& (target.ensures((), None) && proposed.runtime_version@ == previous.runtime_version@
++        &&& (target.ensures((), None)
+             || exists|version: &str| #[trigger] target.ensures((), Some(version))

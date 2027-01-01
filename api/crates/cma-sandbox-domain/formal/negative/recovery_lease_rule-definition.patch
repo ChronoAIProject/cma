@@ -1,0 +1,5 @@
+--- a/src/agent/recovery_spec.rs
++++ b/src/agent/recovery_spec.rs
+@@ -50,1 +50,1 @@
+-    own <==> kind is StartAgent && recovery_startup_rule(last, fence, operation, true)
++    own ==> kind is StartAgent && recovery_startup_rule(last, fence, operation, true)

@@ -1,0 +1,7 @@
+--- a/src/rotation_records/validation_spec.rs
++++ b/src/rotation_records/validation_spec.rs
+@@ -55,3 +55,3 @@
+ pub open spec fn rotation_roster_rule(agents: Seq<SandboxRotationAgentIdentity>, result: bool) -> bool {
+-    result <==> forall|index: int| 0 <= index < agents.len() ==> rotation_roster_row_valid(agents, index)
++    agents.len() != 2 ==> (result <==> forall|index: int| 0 <= index < agents.len() ==> rotation_roster_row_valid(agents, index))
+ }

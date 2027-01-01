@@ -1,0 +1,7 @@
+--- a/src/agent_connection_rules_spec.rs
++++ b/src/agent_connection_rules_spec.rs
+@@ -14,3 +14,3 @@
+             &&& (result is Some) == usable
+-            &&& result is Some ==> (result->Some_0.0 == id && result->Some_0.1 == version)
++            &&& result is Some ==> (result->Some_0.0 == id)
+         },

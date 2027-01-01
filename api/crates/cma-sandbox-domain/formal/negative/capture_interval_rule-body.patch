@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/window.rs
++++ b/src/store/runtime_activity/window.rs
+@@ -13,3 +13,3 @@
+ pub fn valid_capture_interval(start: i64, completed: i64) -> bool {
+-    start > 0 && completed >= start && completed - start <= 5_000
++    start > 0 && completed >= start && completed - start < 5_000
+ }

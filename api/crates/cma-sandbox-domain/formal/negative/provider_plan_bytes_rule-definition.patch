@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -646,2 +646,2 @@
+ pub open spec fn provider_plan_bytes_rule(bytes: &[u8], result: bool) -> bool {
+-    result <==> bytes@.len() <= 65536
++    result <==> bytes@.len() < 65536

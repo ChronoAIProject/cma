@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/stored_forms.rs
++++ b/src/turn_timeout/stored_forms.rs
+@@ -166,1 +166,1 @@
+-        0 => Some(ApprovalResolution::Approved),
++        0 => Some(ApprovalResolution::Denied),

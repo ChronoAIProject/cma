@@ -1,0 +1,5 @@
+--- a/src/workspace_prepare_observations/samples_spec.rs
++++ b/src/workspace_prepare_observations/samples_spec.rs
+@@ -8,1 +8,1 @@
+-        Some(kept) => used == if terminal && !kept.has_terminal
++        Some(kept) => used == if terminal

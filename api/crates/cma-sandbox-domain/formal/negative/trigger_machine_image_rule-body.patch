@@ -1,0 +1,7 @@
+--- a/src/sandbox/runtime_image_origin/rules.rs
++++ b/src/sandbox/runtime_image_origin/rules.rs
+@@ -32,3 +32,3 @@
+         || view.profile_image.is_some()
+-        || view.custom_runtime
++        || !view.custom_runtime
+     {

@@ -1,0 +1,5 @@
+--- a/src/agent/lifecycle.rs
++++ b/src/agent/lifecycle.rs
+@@ -49,1 +49,1 @@
+-        ended: active,
++        ended: None,

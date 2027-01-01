@@ -1,0 +1,7 @@
+--- a/src/first_message_shape_spec.rs
++++ b/src/first_message_shape_spec.rs
+@@ -8,3 +8,3 @@
+ ) -> bool {
+-    equal == ((left.code@, left.detail@, left.retryable, left.occurred_at@)
++    equal == ((left.code@, left.detail@, left.retryable, right.occurred_at@)
+         == (right.code@, right.detail@, right.retryable, right.occurred_at@))

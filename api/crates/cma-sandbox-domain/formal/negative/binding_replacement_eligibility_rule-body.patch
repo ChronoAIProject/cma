@@ -1,0 +1,6 @@
+--- a/src/binding/authority_rules.rs
++++ b/src/binding/authority_rules.rs
+@@ -57,3 +57,2 @@
+         && !has_existing_agent
+-        && !has_previous
+         && has_environment

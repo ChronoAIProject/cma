@@ -1,0 +1,5 @@
+--- a/src/inactivity/quiet.rs
++++ b/src/inactivity/quiet.rs
+@@ -58,1 +58,1 @@
+-        QuietRefusal::OpenSession => InactivityPauseRefusal::OpenSession,
++        QuietRefusal::OpenSession => InactivityPauseRefusal::PendingCommand,

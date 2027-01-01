@@ -1,27 +1,21 @@
-//! Exact references to immutable profiles.
+//! Retained profile snapshots and structural validation of their content.
 
-use cma_types::{AgentProfileId, SandboxProfileId, WorkspaceProfileId};
-use serde::{Deserialize, Serialize};
+pub mod agent;
+pub mod common;
+pub mod connection_rules;
+mod connections;
+pub mod heredoc;
+pub mod rules;
+pub mod sandbox;
+pub mod sandbox_admission_checks;
+pub mod validation;
+pub mod workspace;
+pub mod workspace_checks;
+pub mod workspace_repository;
 
-#[cfg(verus_keep_ghost)]
-use vstd::prelude::*;
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
-pub struct ProfileRef<I> {
-    pub id: I,
-    pub revision: u32,
-}
-
-impl<I> ProfileRef<I> {
-    // formal: no decision — Store the supplied profile ID and revision.
-    pub fn new(id: I, revision: u32) -> Self {
-        Self { id, revision }
-    }
-}
-
-pub type AgentProfileRef = ProfileRef<AgentProfileId>;
-pub type WorkspaceProfileRef = ProfileRef<WorkspaceProfileId>;
-pub type SandboxProfileRef = ProfileRef<SandboxProfileId>;
+pub use agent::*;
+pub use common::*;
+pub use sandbox::*;
+pub use validation::{validate_command, validate_workspace_name};
+pub use workspace::*;
+pub use rules::valid_runtime_image;

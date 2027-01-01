@@ -1,0 +1,8 @@
+--- a/src/binding/profile.rs
++++ b/src/binding/profile.rs
+@@ -145,4 +145,3 @@
+ ) -> bool {
+-    left.always_keep_alive == right.always_keep_alive
+-        && same_sandbox_profile(&left.sandbox, &right.sandbox)
++    same_sandbox_profile(&left.sandbox, &right.sandbox)
+         && same_workspace_profile(&left.workspace, &right.workspace)

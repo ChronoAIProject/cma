@@ -1,0 +1,5 @@
+--- a/src/agent_log_records.rs
++++ b/src/agent_log_records.rs
+@@ -311,1 +311,1 @@
+-            Self::InstallSkill => "installing an Agent skill",
++            Self::InstallSkill => "adding the Worktree",

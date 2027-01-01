@@ -1,0 +1,5 @@
+--- a/src/agent_log_records_spec.rs
++++ b/src/agent_log_records_spec.rs
+@@ -58,1 +58,1 @@
+-        AgentPreparationStage::InstallSkill => action@ == "installing an Agent skill"@,
++        AgentPreparationStage::InstallSkill => true,

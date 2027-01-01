@@ -1,0 +1,5 @@
+--- a/src/agent/lifecycle_spec.rs
++++ b/src/agent/lifecycle_spec.rs
+@@ -85,1 +85,1 @@
+-    idle <==> {
++    idle ==> {

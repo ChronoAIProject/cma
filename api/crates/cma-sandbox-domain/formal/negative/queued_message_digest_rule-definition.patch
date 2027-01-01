@@ -1,0 +1,7 @@
+--- a/src/queued_message_spec.rs
++++ b/src/queued_message_spec.rs
+@@ -48,3 +48,3 @@
+ pub open spec fn queued_message_digest_rule(stored: &str, computed: &str, matches: bool) -> bool {
+-    matches <==> stored@ =~= computed@
++    matches ==> stored@ =~= computed@
+ }

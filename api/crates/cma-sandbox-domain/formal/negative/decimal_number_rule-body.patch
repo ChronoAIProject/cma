@@ -1,0 +1,5 @@
+--- a/src/workspace/removal.rs
++++ b/src/workspace/removal.rs
+@@ -64,1 +64,1 @@
+-    Some(value)
++    Some(0)

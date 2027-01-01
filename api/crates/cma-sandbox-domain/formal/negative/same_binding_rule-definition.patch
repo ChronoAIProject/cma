@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/waits_spec.rs
++++ b/src/turn_timeout/approval/waits_spec.rs
+@@ -13,1 +13,1 @@
+-    same == same_binding(*left, *right)
++    same == same_binding(*left, *left)

@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/state_spec.rs
++++ b/src/turn_timeout/state_spec.rs
+@@ -97,1 +97,1 @@
+-        && (state.disposition is Armed || state.disposition is Dormant);
++        && state.disposition is Armed;

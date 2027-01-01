@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules_spec.rs
++++ b/src/lifecycle_metadata/rules_spec.rs
+@@ -297,3 +297,3 @@
+     ||| archived && result is Err && image.ensures((), result)
+-    ||| identified && result is Err && custom.ensures((), result)
++    ||| identified && (result is Err && custom.ensures((), result) || result is Ok)
+     ||| customized && suspended.ensures((), result)

@@ -1,0 +1,5 @@
+--- a/src/agent_log_records.rs
++++ b/src/agent_log_records.rs
+@@ -486,1 +486,1 @@
+-        if *turn_sequence == self.seq && origin.as_bytes().starts_with(COMMAND_ORIGIN.as_bytes()) {
++        if origin.as_bytes().starts_with(COMMAND_ORIGIN.as_bytes()) {

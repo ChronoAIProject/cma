@@ -1,0 +1,7 @@
+--- a/src/execution.rs
++++ b/src/execution.rs
+@@ -39,3 +39,3 @@
+             || self.total_timeout_seconds < self.command_timeout_seconds
+-            || self.total_timeout_seconds > 1_800
++            || self.total_timeout_seconds > 1_801
+             || self.clone_depth == 0

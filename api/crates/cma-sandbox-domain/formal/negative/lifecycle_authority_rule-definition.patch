@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules_spec.rs
++++ b/src/lifecycle_metadata/rules_spec.rs
+@@ -170,3 +170,3 @@
+ ) -> bool {
+-    invalid == (next_authority == 0 || (completed is Some && utc_text_result(completed->0, None)))
++    next_authority != 0 ==> invalid == (completed is Some && utc_text_result(completed->0, None))
+ }

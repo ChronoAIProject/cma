@@ -1,0 +1,9 @@
+--- a/src/open_send_rules.rs
++++ b/src/open_send_rules.rs
+@@ -274,5 +274,5 @@
+         }
+         None => false,
+     };
+-    matches!(end, SendEnd::Stopped) && same_open_send
++    matches!(end, SendEnd::Stopped) || same_open_send
+ }

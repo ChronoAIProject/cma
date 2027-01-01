@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/history_spec.rs
++++ b/src/agent_skill_records/history_spec.rs
+@@ -57,3 +57,3 @@
+     match previous {
+-        None => fresh_catalogue_skill_rule(profile, earlier, reference.id.0@, valid),
++        None => fresh_catalogue_skill_rule(profile, earlier, reference.id.0@, valid) || valid,
+         Some(expected) => exists|actual: Option<&ResolvedAgentSkill>|

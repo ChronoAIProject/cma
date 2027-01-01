@@ -1,0 +1,7 @@
+--- a/src/profiles/connection_rules_spec.rs
++++ b/src/profiles/connection_rules_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn profile_has_service_rule(grants: Seq<ServiceId>, service: &str, found: bool) -> bool {
+-    found == service_in(grants, service@)
++    found ==> service_in(grants, service@)
+ }

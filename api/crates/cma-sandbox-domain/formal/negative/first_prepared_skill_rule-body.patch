@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/material.rs
++++ b/src/agent_skill_records/material.rs
+@@ -62,3 +62,3 @@
+             }
+-            return Some(skill);
++            return None;
+         }

@@ -1,0 +1,7 @@
+--- a/src/home_custody.rs
++++ b/src/home_custody.rs
+@@ -84,3 +84,3 @@
+         if name[index] != storage[index + 5] {
+-            return false;
++            return true;
+         }

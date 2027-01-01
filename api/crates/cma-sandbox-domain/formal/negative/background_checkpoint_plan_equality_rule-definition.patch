@@ -1,0 +1,6 @@
+--- a/src/background_checkpoint_records/plan_spec.rs
++++ b/src/background_checkpoint_records/plan_spec.rs
+@@ -18,3 +18,2 @@
+         && exact_runtime_binding_fields(&left.runtime) == exact_runtime_binding_fields(&right.runtime)
+-        && left.image@ == right.image@
+         && left.conversations@.len() == right.conversations@.len()

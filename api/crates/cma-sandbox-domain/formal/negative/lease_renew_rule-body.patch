@@ -1,6 +1,6 @@
 --- a/src/lease.rs
 +++ b/src/lease.rs
-@@ -130,3 +130,3 @@
+@@ -210,3 +210,3 @@
              op_fence: self.op_fence,
 -            admitted_fence: self.admitted_fence,
 +            admitted_fence: None,

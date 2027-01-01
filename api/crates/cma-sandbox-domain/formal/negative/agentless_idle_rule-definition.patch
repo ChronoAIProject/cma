@@ -1,0 +1,5 @@
+--- a/src/idle_evidence/children_spec.rs
++++ b/src/idle_evidence/children_spec.rs
+@@ -117,1 +117,1 @@
+-        all_agents_idle && workspaces_idle(parent, workspaces, workspaces.len() as int, now, threshold)
++        all_agents_idle

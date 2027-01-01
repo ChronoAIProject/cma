@@ -1,8 +1,12 @@
 --- a/src/first_message_shape_spec.rs
 +++ b/src/first_message_shape_spec.rs
-@@ -19,5 +19,4 @@
- 
+@@ -24,9 +24,8 @@
+     unattempted <==> first_message_never_attempted(row)
+ }
+
  pub open spec fn first_message_startup_rule(row: &FirstMessageShape<'_>, step: FirstMessageStartupStep) -> bool {
 -    &&& step is Retain <==> row.state is Failed && first_message_never_attempted(row)
      &&& step is Fail <==> row.state is Queued && first_message_never_attempted(row)
  }
+
+ pub open spec fn first_message_fenced(row: &FirstMessageShape<'_>) -> bool {

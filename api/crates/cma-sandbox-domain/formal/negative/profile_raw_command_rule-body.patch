@@ -1,0 +1,7 @@
+--- a/src/profiles/rules.rs
++++ b/src/profiles/rules.rs
+@@ -453,3 +453,3 @@
+     let kind = classify_profile_command(bytes);
+-    let complete_heredoc = matches!(kind, Some(ProfileCommandKind::Multiline)) && has_heredoc();
++    let complete_heredoc = matches!(kind, Some(ProfileCommandKind::Multiline)) && !has_heredoc();
+     require_profile_command(kind, complete_heredoc, refusal)

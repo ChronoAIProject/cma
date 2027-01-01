@@ -1,0 +1,7 @@
+--- a/src/home_backup/deletion_spec.rs
++++ b/src/home_backup/deletion_spec.rs
+@@ -86,3 +86,3 @@
+                         Err(error) => result == Err(error),
+-                        Ok(deadline) if deadline <= at || !observation.absent || !source_agrees
++                        Ok(deadline) if deadline < at || !observation.absent || !source_agrees
+                             || observation.snapshot_name@ != record.storage.snapshot_name@

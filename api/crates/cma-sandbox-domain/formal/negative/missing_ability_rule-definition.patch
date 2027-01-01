@@ -1,0 +1,5 @@
+--- a/src/capabilities_spec.rs
++++ b/src/capabilities_spec.rs
+@@ -13,1 +13,1 @@
+-            && !offered.contains(first) && forall |i: int| 0 <= i < at ==> offered.contains(#[trigger] required[i]),
++            && forall |i: int| 0 <= i < at ==> offered.contains(#[trigger] required[i]),

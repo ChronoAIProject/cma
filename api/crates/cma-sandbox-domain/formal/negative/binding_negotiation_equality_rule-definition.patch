@@ -1,0 +1,9 @@
+--- a/src/binding/profile_equality_spec.rs
++++ b/src/binding/profile_equality_spec.rs
+@@ -37,4 +37,4 @@
+ ) -> bool {
+-    equal == (honoured_fields_match(left_honoured@, right_honoured@)
+-        && refused_fields_match(left_refused@, right_refused@))
++    (honoured_fields_match(left_honoured@, right_honoured@)
++        && refused_fields_match(left_refused@, right_refused@)) ==> equal
+ }

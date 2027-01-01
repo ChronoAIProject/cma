@@ -1,0 +1,7 @@
+--- a/src/profiles/workspace_equality_spec.rs
++++ b/src/profiles/workspace_equality_spec.rs
+@@ -109,3 +109,3 @@
+         Some(PublicSnapshotRefusal::Commit) => operation_valid && !commit_valid,
+-        None => operation_valid && commit_valid,
++        None => operation_valid,
+     }

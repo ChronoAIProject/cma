@@ -1,0 +1,7 @@
+--- a/src/store/work_lease/rules.rs
++++ b/src/store/work_lease/rules.rs
+@@ -62,3 +62,3 @@
+     }
+-    parsed_now?.checked_add(WORK_LEASE_SECONDS)
++    parsed_now?.checked_add(WORK_LEASE_SECONDS - 1)
+ }

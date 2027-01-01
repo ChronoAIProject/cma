@@ -1,0 +1,7 @@
+--- a/src/binding/authority_rules.rs
++++ b/src/binding/authority_rules.rs
+@@ -27,3 +27,3 @@
+ pub fn binding_preparation_window_valid(start: i64, end: i64) -> bool {
+-    start > 0 && end > start && end - start <= 7 * 86_400
++    start > 0 && end > start && end - start < 7 * 86_400
+ }

@@ -1,0 +1,5 @@
+--- a/src/workspace/preparation_spec.rs
++++ b/src/workspace/preparation_spec.rs
+@@ -64,1 +64,1 @@
+-        parts is None
++        true

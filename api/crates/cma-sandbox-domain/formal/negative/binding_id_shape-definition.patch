@@ -1,0 +1,7 @@
+--- a/src/binding/validation_spec.rs
++++ b/src/binding/validation_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn binding_id_shape(value: &str, minimum: usize, result: bool) -> bool {
+-    result == binding_identifier(value, minimum)
++    binding_identifier(value, minimum) ==> result
+ }

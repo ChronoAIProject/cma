@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/history_spec.rs
++++ b/src/agent_skill_records/history_spec.rs
+@@ -15,3 +15,3 @@
+         Some(origin) => skill_operation_key_rule(index, origin.operation_id)
+-            && 1 <= origin.originating_fence <= fence,
++            && origin.originating_fence <= fence,
+     }

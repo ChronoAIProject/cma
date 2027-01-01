@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/history.rs
++++ b/src/agent_skill_records/history.rs
+@@ -94,3 +94,3 @@
+         if earlier[index].reference.id.as_str() == id.as_str() {
+-            return false;
++            return true;
+         }

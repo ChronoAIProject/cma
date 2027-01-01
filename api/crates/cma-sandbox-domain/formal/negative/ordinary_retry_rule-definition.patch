@@ -1,0 +1,7 @@
+--- a/src/agent_work/fence_spec.rs
++++ b/src/agent_work/fence_spec.rs
+@@ -67,3 +67,3 @@
+     if !ordinary_work_owner_rule(lease, holder, fence, true) {
+-        *result == Err(SandboxModelError::InvalidValue { field: fence_field })
++        *result is Err
+     } else if attempts == u32::MAX {

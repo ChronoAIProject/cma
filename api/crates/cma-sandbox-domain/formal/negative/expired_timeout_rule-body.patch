@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/state.rs
++++ b/src/turn_timeout/state.rs
+@@ -222,1 +222,1 @@
+-    if now_ms < state.deadline_at_ms {
++    if now_ms <= state.deadline_at_ms {

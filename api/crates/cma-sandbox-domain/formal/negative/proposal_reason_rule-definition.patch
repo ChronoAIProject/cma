@@ -1,0 +1,6 @@
+--- a/src/agent_access_tool_records/proposal_spec.rs
++++ b/src/agent_access_tool_records/proposal_spec.rs
+@@ -31,3 +31,2 @@
+     valid == (has_non_whitespace(reason)
+-        && vstd::utf8::encode_utf8(reason).len() <= 2048
+         && forall|i: int| 0 <= i < reason.len() ==> !refused_in_reason(#[trigger] reason[i]))

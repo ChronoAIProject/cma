@@ -1,0 +1,7 @@
+--- a/src/store/work_lease/rules.rs
++++ b/src/store/work_lease/rules.rs
+@@ -10,3 +10,3 @@
+ pub fn work_lease_grant_millis(parsed_expiry: Option<u64>, millis: i64) -> Option<u64> {
+-    if parsed_expiry.is_none() || millis < 1 || millis > WORK_LEASE_SECONDS as i64 * 1000 {
++    if parsed_expiry.is_none() || millis < 2 || millis > WORK_LEASE_SECONDS as i64 * 1000 {
+         return None;

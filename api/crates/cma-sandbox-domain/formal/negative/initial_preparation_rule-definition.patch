@@ -1,0 +1,5 @@
+--- a/src/agent_log_records_spec.rs
++++ b/src/agent_log_records_spec.rs
+@@ -70,1 +70,1 @@
+-        _ => None::<(AgentPreparationStage, &TypedFailure)>,
++        _ => result,

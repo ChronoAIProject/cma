@@ -1,0 +1,7 @@
+--- a/src/sandbox/service_admission_spec.rs
++++ b/src/sandbox/service_admission_spec.rs
+@@ -120,3 +120,3 @@
+ pub open spec fn allocated_sandbox_name_rule(base: &str, number: u64, result: Option<String>) -> bool {
+-    if number == 0 || !admissible_name_text(base@) {
++    if number == 0 { true } else if !admissible_name_text(base@) {
+         result is None

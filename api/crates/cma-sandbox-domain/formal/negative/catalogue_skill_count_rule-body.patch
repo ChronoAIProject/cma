@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/capacity.rs
++++ b/src/agent_skill_records/capacity.rs
+@@ -115,3 +115,3 @@
+     }
+-    distinct.len()
++    0
+ }

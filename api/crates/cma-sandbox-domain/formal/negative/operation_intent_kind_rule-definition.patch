@@ -1,0 +1,11 @@
+--- a/src/agent_operation_kind_spec.rs
++++ b/src/agent_operation_kind_spec.rs
+@@ -6,7 +6,7 @@
+         AgentOperationIntent::UpdateSettings { .. } => kind is UpdateSettings,
+         AgentOperationIntent::SendMessage { .. } => kind is SendMessage,
+         AgentOperationIntent::Steer { .. } => kind is Steer,
+-        AgentOperationIntent::Interrupt => kind is Interrupt,
++        AgentOperationIntent::Interrupt => true,
+         AgentOperationIntent::AnswerApproval { .. } => kind is AnswerApproval,
+     }
+ }

@@ -1,0 +1,5 @@
+--- a/src/agent/lifecycle_spec.rs
++++ b/src/agent/lifecycle_spec.rs
+@@ -10,1 +10,1 @@
+-        Ok::<(), SandboxModelError>(())
++        result
