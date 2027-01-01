@@ -1,0 +1,7 @@
+--- a/src/home_snapshot/checks.rs
++++ b/src/home_snapshot/checks.rs
+@@ -25,3 +25,3 @@
+         && class.as_bytes().len() <= 253
+-        && valid_class(class)
++        && !valid_class(class)
+ }

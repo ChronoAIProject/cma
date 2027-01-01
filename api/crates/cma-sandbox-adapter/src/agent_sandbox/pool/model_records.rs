@@ -71,15 +71,7 @@ pub struct NativePoolBinding<Spec, Network> {
     pub config_sha256: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NativePoolClaim<Request> {
-    pub request: Request,
-    pub name: String,
-    pub uid: String,
-    pub resource_version: String,
-    pub sandbox_name: Option<String>,
-}
+pub use cma_runtime_wire::agent_sandbox::pool::claim::NativePoolClaim;
 
 /// Durable authority for one logical Sandbox generation, recorded before claim I/O.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,11 +91,108 @@ pub trait NativePoolClaimAdmission<Network>: Sized {
         home: &HomeVolumeRequest,
         runtime_generation: u64,
     ) -> Result<(), Self::Error>;
+
+    fn validate_home_origin(
+        origin: &cma_runtime_wire::agent_sandbox::pool::home_origin::NativePoolHomeOrigin<
+            NativePoolClaimRequest<Self, Network>,
+        >,
+        namespace: &str,
+        controller: &str,
+        request: &HomeVolumeRequest,
+    ) -> Result<(), Self::Error>;
 }
 
 impl<Spec: NativePoolClaimAdmission<Network>, Network> NativePoolClaimRequest<Spec, Network> {
     // formal: no decision — Forward the original binding, Home request and generation to the concrete admission method.
     pub fn validate(&self) -> Result<(), Spec::Error> {
         Spec::validate_claim(&self.pool, &self.home, self.runtime_generation)
+    }
+}
+
+impl<Spec, Network> cma_runtime_wire::home_volume::HomeVolumeAuthority
+    for NativePoolClaimRequest<Spec, Network>
+where
+    Spec: NativePoolClaimAdmission<Network>,
+    Spec::Error: From<cma_runtime_wire::runtime_failure::WireValueError>,
+    Self: Serialize,
+{
+    type Error = Spec::Error;
+
+    // formal: no decision — Borrow the original retained Home request.
+    fn home_request(&self) -> &HomeVolumeRequest {
+        &self.home
+    }
+
+    // formal: no decision — Forward the same retained Home receipt and original request.
+    fn validate_receipt(
+        receipt: &cma_runtime_wire::home_volume::HomeVolumeReceipt<Self>,
+        request: &HomeVolumeRequest,
+    ) -> Result<(), Self::Error> {
+        cma_sandbox_contract::home_volume::validate_receipt(receipt, request)
+    }
+
+    // formal: no decision — Hash the exact retained Home attachment using its checked authority.
+    fn attachment_identity(
+        attachment: &cma_runtime_wire::home_volume::HomeVolumeAttachment<Self>,
+    ) -> Result<String, Self::Error> {
+        cma_sandbox_contract::home_volume::attachment_identity(attachment)
+    }
+
+    // formal: no decision — Validate the same retained attachment and supplied Sandbox.
+    fn validate_attachment(
+        attachment: &cma_runtime_wire::home_volume::HomeVolumeAttachment<Self>,
+        sandbox_id: &str,
+    ) -> Result<(), Self::Error> {
+        cma_sandbox_contract::home_volume::validate_attachment(attachment, sandbox_id)
+    }
+
+    // formal: no decision — Forward the full origin and original provider scope to the concrete admission.
+    fn validate_origin(
+        origin: &cma_runtime_wire::agent_sandbox::pool::home_origin::NativePoolHomeOrigin<Self>,
+        namespace: &str,
+        controller: &str,
+        request: &HomeVolumeRequest,
+    ) -> Result<(), Self::Error> {
+        Spec::validate_home_origin(origin, namespace, controller, request)
+    }
+
+    // formal: core — Check the original assigned Sandbox name before adding its fixed storage prefix. | cma_sandbox_contract::assigned_home::assigned_sandbox_name
+    fn storage_reference(
+        origin: &cma_runtime_wire::agent_sandbox::pool::home_origin::NativePoolHomeOrigin<Self>,
+    ) -> Result<String, Self::Error> {
+        let name = cma_sandbox_contract::assigned_home::assigned_sandbox_name(
+            origin.claim.sandbox_name.as_deref(),
+        ).ok_or_else(|| {
+            cma_runtime_wire::runtime_failure::WireValueError::Rejected("native home has no assigned Sandbox".into())
+        })?;
+        Ok(format!("home-{name}"))
+    }
+}
+
+impl<Spec, Network> cma_runtime_wire::home_snapshot::HomeSnapshotPolicy
+    for NativePoolClaimRequest<Spec, Network>
+where
+    Spec: NativePoolClaimAdmission<Network>,
+    Spec::Error: From<cma_runtime_wire::runtime_failure::WireValueError>,
+    Self: Serialize,
+{
+    // formal: no decision — Pass the exact retained capture request to the checked snapshot policy.
+    fn validate_snapshot(
+        request: &cma_runtime_wire::home_snapshot::HomeSnapshotRequest<Self>,
+    ) -> Result<(), Self::Error> {
+        cma_sandbox_contract::home_snapshot::validate_snapshot(request)
+    }
+
+    // formal: no decision — Pass the exact retained capture request to the original digest.
+    fn snapshot_digest(request: &cma_runtime_wire::home_snapshot::HomeSnapshotRequest<Self>) -> String {
+        cma_sandbox_contract::home_snapshot::snapshot_digest(request)
+    }
+
+    // formal: no decision — Pass the exact receipt and retained capture request together.
+    fn validate_snapshot_receipt(
+        receipt: &cma_runtime_wire::home_snapshot::HomeSnapshotReceipt,
+        request: &cma_runtime_wire::home_snapshot::HomeSnapshotRequest<Self>,
+    ) -> Result<(), Self::Error> {
+        cma_sandbox_contract::home_snapshot::validate_snapshot_receipt(receipt, request)
     }
 }

@@ -1,0 +1,7 @@
+--- a/src/home_finality/validation.rs
++++ b/src/home_finality/validation.rs
+@@ -22,3 +22,3 @@
+         if scope != recorded_scope {
+-            return Err("home creation receipt has another provider scope");
++            return Err("original home creation acknowledgement is invalid");
+         }

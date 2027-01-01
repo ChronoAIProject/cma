@@ -90,6 +90,20 @@ impl HomeSnapshotExportRequest {
     }
 }
 
+impl cma_sandbox_contract::home_snapshot_view::HomeSnapshotViewSource for HomeSnapshotExportRequest {
+    type Error = AdapterError;
+
+    // formal: no decision — Forward the original export digest computation and its exact refusal.
+    fn export_digest(&self) -> Result<String> {
+        self.computed_sha256()
+    }
+
+    // formal: no decision — Borrow the original snapshot disk reference.
+    fn source_storage_reference(&self) -> &str {
+        &self.snapshot.home.receipt.storage_reference
+    }
+}
+
 /// The home archive and conversation hashes were read from the same immutable source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

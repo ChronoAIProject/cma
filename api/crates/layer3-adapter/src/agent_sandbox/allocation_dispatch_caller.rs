@@ -72,7 +72,7 @@ pub(super) async fn create(
         .try_with(std::sync::Arc::clone)
         .map_err(|_| rejected("numbered Create provider dispatch has no journal"))?;
     let mut desired = desired.clone();
-    let marker = post.marker()?;
+    let marker = crate::provider_request_digest(&post)?;
     desired
         .annotations_mut()
         .insert(DISPATCH_ANNOTATION.into(), marker);
@@ -124,7 +124,7 @@ pub(super) fn observe(post: &AllocationPost, actual: &DynamicObject) -> Result<A
         actual,
         &post.name,
         &post.namespace,
-        || post.marker(),
+        || crate::provider_request_digest(post),
         rejected,
     )
 }

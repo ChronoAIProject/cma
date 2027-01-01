@@ -1,0 +1,7 @@
+--- a/src/workspace_removal/validation.rs
++++ b/src/workspace_removal/validation.rs
+@@ -27,3 +27,3 @@
+         && left.home_identity == right.home_identity
+-        && left.boot_id == right.boot_id
++        && true
+         && left.installation_ready == right.installation_ready

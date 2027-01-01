@@ -1,0 +1,7 @@
+--- a/src/runtime_retirement.rs
++++ b/src/runtime_retirement.rs
+@@ -46,3 +46,3 @@
+         container_id,
+-        restart_count,
++        restart_count: 0,
+     })

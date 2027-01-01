@@ -307,14 +307,14 @@ impl AgentSandboxClient {
         let before_version = "absent-get".to_owned();
         let object = lifecycle::create_receipted(&self.sandboxes, &desired).await?;
         self.matches(&object, &desired)?;
-        let receipt = RuntimeProvisionReceipt {
-            operation_id: operation_id.into(),
-            request_sha256: request_sha256.into(),
-            provider_response_sha256: crate::provider_request_digest(&object)?,
-            handle: handle(&object)?,
-            incarnation: self.incarnation(&object)?,
-            pre_dispatch_list_version: before_version,
-        };
+        let receipt = RuntimeProvisionReceipt::new(
+            operation_id.into(),
+            request_sha256.into(),
+            crate::provider_request_digest(&object)?,
+            handle(&object)?,
+            self.incarnation(&object)?,
+            before_version,
+        );
         receipt.validate()?;
         Ok(receipt)
     }
@@ -322,20 +322,20 @@ impl AgentSandboxClient {
     // formal: blocked — Construct the original provider incarnation after ownership. | Kubernetes metadata and Wire digest | Preserve the existing typed caller contract.
     fn incarnation(&self, object: &DynamicObject) -> Result<RuntimeProviderIncarnation> {
         self.owned(object)?;
-        Ok(RuntimeProviderIncarnation {
-            scope: self.scope.clone(),
-            namespace: self.config.namespace.clone(),
-            name: object.name_any(),
-            uid: object.uid().ok_or_else(|| rejected("missing UID"))?,
-            generation: object.metadata.generation.unwrap_or(1),
-            binding_resource_version: object
+        Ok(RuntimeProviderIncarnation::new(
+            self.scope.clone(),
+            self.config.namespace.clone(),
+            object.name_any(),
+            object.uid().ok_or_else(|| rejected("missing UID"))?,
+            object.metadata.generation.unwrap_or(1),
+            object
                 .resource_version()
                 .ok_or_else(|| rejected("missing resource version"))?,
-            identity_sha256: crate::provider_request_digest(&(
+            crate::provider_request_digest(&(
                 object.annotations(),
                 &object.data["spec"],
             ))?,
-        })
+        ))
     }
 
     // formal: blocked — Validate the original typed receipt and incarnation before the original delete and finality verification. | Layer 3 typed receipt and Kubernetes finality | Preserve the existing typed caller contract.
@@ -352,22 +352,22 @@ impl AgentSandboxClient {
         let incarnation = self.incarnation(&object)?;
         if !lifecycle_incarnation_matches(
             incarnation_fields(&incarnation),
-            incarnation_fields(&original.incarnation),
+            incarnation_fields(original.incarnation()),
         ) {
             return Err(rejected("Sandbox incarnation changed before deletion"));
         }
         let digest = lifecycle::delete_receipted(&self.sandboxes, &object).await?;
         let (sandbox_version, pod_version) = self.wait_absent(original.handle()).await?;
-        let receipt = RuntimeFinalityReceipt {
-            original: original.clone(),
-            delete_operation_id: operation_id.into(),
-            delete_resource_version: object
+        let receipt = RuntimeFinalityReceipt::new(
+            original.clone(),
+            operation_id.into(),
+            object
                 .resource_version()
                 .ok_or_else(|| rejected("missing resource version"))?,
-            delete_response_sha256: digest,
-            absent_runtime_list_version: sandbox_version,
-            absent_owned_pods_list_version: pod_version,
-        };
+            digest,
+            sandbox_version,
+            pod_version,
+        );
         receipt.validate()?;
         Ok(receipt)
     }
@@ -385,12 +385,12 @@ impl AgentSandboxClient {
 // formal: no decision — Borrow each original provider incarnation field used to authorize deletion.
 fn incarnation_fields(incarnation: &RuntimeProviderIncarnation) -> LifecycleIncarnation<'_> {
     LifecycleIncarnation {
-        scope: incarnation.scope.as_str(),
-        namespace: &incarnation.namespace,
-        name: &incarnation.name,
-        uid: &incarnation.uid,
-        generation: incarnation.generation,
-        identity_digest: &incarnation.identity_sha256,
+        scope: incarnation.scope().as_str(),
+        namespace: incarnation.namespace(),
+        name: incarnation.name(),
+        uid: incarnation.uid(),
+        generation: incarnation.generation(),
+        identity_digest: incarnation.identity_sha256(),
     }
 }
 

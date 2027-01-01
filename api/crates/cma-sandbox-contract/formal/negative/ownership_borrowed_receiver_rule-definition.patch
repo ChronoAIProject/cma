@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/evidence_spec.rs
++++ b/src/owner_protocol/evidence_spec.rs
+@@ -62,3 +62,3 @@
+     match receiver {
+-        Some(value) => result == Some(value),
++        Some(_) => result is None,
+         None => result is None,

@@ -1,0 +1,7 @@
+--- a/src/home_routing_spec.rs
++++ b/src/home_routing_spec.rs
+@@ -72,3 +72,3 @@
+         (Some(scope), Some(provider)) => recognize.ensures((scope, provider), shared),
+-        _ => !shared,
++        _ => shared,
+     }

@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/failure_spec.rs
++++ b/src/owner_protocol/failure_spec.rs
+@@ -4,3 +4,3 @@
+     &&& (value is Challenge) == (label@ == "challenge"@)
+-    &&& (value is Confirm) == (label@ == "confirm"@)
++    &&& (value is Confirm) == (label@ == "wrong"@)
+     &&& (value is Renew) == (label@ == "renew"@)

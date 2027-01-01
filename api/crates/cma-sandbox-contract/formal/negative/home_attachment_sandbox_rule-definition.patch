@@ -1,0 +1,9 @@
+--- a/src/home_routing_spec.rs
++++ b/src/home_routing_spec.rs
+@@ -100,4 +100,4 @@
+ ) -> bool {
+-    &&& (result == Ok(()) <==> recorded@ == expected@)
+-    &&& (result == Err("home storage belongs to another sandbox") <==> recorded@ != expected@)
++    &&& (result == Ok(()) <==> recorded@ != expected@)
++    &&& (result == Err("home storage belongs to another sandbox") <==> recorded@ == expected@)
+ }

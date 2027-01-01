@@ -1,0 +1,7 @@
+--- a/src/receiver_settlement/classification.rs
++++ b/src/receiver_settlement/classification.rs
+@@ -80,3 +80,3 @@
+ pub fn terminal_evidence(failure: Failure) -> Option<Failure> {
+-    if failure.is_transient() {
++    if !failure.is_transient() {
+         None

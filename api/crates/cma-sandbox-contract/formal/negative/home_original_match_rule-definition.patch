@@ -1,0 +1,7 @@
+--- a/src/home_finality/validation_spec.rs
++++ b/src/home_finality/validation_spec.rs
+@@ -67,3 +67,3 @@
+     if validated && recorded_operation@ == requested_operation@
+-        && !native_authority
++        && native_authority
+         && (requested_scope matches Some(scope) && scope@ == recorded_scope@) {

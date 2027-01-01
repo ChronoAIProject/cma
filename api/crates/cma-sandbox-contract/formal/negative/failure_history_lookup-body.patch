@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/decision_rules.rs
++++ b/src/owner_protocol/decision_rules.rs
+@@ -85,3 +85,3 @@
+         Some(history) => history,
+-        None => (false, false),
++        None => (true, false),
+     };

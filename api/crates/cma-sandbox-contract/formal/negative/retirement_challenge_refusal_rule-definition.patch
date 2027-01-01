@@ -1,0 +1,7 @@
+--- a/src/runtime_retirement_spec.rs
++++ b/src/runtime_retirement_spec.rs
+@@ -9,3 +9,3 @@
+         Some(ChallengeRefusal::NotFound)
+-    } else if status == 401 || status == 403 {
++    } else if status == 401 {
+         Some(ChallengeRefusal::Authentication)

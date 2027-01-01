@@ -1,0 +1,7 @@
+--- a/src/home_finality/validation.rs
++++ b/src/home_finality/validation.rs
+@@ -77,3 +77,3 @@
+         && compare_request()
+-        && !native_authority
++        && native_authority
+         && matches!(requested_scope, Some(scope) if scope == recorded_scope)

@@ -1,0 +1,7 @@
+--- a/src/receiver_settlement/classification_spec.rs
++++ b/src/receiver_settlement/classification_spec.rs
+@@ -4,3 +4,3 @@
+     &&& (failure.is_none() <==> observation is Other)
+-    &&& (failure == Some(Failure::Deadline) <==> observation is Timeout)
++    &&& (failure == Some(Failure::Invalid) <==> observation is Timeout)
+     &&& (failure == Some(Failure::Unavailable) <==> !(observation is Other || observation is Timeout))

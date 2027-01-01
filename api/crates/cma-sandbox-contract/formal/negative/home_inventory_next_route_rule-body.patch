@@ -1,0 +1,7 @@
+--- a/src/home_inventory.rs
++++ b/src/home_inventory.rs
+@@ -21,3 +21,3 @@
+         match self {
+-            Self::Local => Some(Self::Native),
++            Self::Local => None,
+             Self::Native => None,

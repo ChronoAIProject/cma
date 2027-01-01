@@ -1,0 +1,7 @@
+--- a/src/home_routing.rs
++++ b/src/home_routing.rs
+@@ -69,3 +69,3 @@
+         Ok(recorded) => {
+-            if recorded == requested_native {
++            if recorded != requested_native {
+                 Ok(HomeReservation::KeepScope)

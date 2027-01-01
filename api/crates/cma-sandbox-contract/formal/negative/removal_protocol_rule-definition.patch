@@ -1,0 +1,7 @@
+--- a/src/workspace_removal/validation_spec.rs
++++ b/src/workspace_removal/validation_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn removal_protocol_rule(version: u8) -> bool {
+-    version == 1
++    version == 0
+ }

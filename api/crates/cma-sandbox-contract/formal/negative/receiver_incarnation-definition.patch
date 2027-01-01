@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/decision_rules_spec.rs
++++ b/src/owner_protocol/decision_rules_spec.rs
+@@ -11,3 +11,3 @@
+         && 1 <= runtime.spec_bytes().len() <= 512
+-        && 1 <= pod.spec_bytes().len() <= 512
++        && 1 <= pod.spec_bytes().len() < 512
+         && 1 <= container->Some_0.spec_bytes().len() <= 512;

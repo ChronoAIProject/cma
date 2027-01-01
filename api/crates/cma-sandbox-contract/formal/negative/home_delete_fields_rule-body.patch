@@ -1,0 +1,7 @@
+--- a/src/home_finality/validation.rs
++++ b/src/home_finality/validation.rs
+@@ -41,3 +41,3 @@
+     if !identifier(operation) || !identifier(version) || !digest(response) {
+-        return Err("home delete acknowledgement is invalid");
++        return Ok(());
+     }

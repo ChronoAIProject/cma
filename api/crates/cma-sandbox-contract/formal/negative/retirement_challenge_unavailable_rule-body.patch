@@ -1,0 +1,7 @@
+--- a/src/runtime_retirement.rs
++++ b/src/runtime_retirement.rs
+@@ -161,3 +161,3 @@
+         retirement_challenge_refusal(status),
+-        Some(ChallengeRefusal::NotFound | ChallengeRefusal::ServerError)
++        Some(ChallengeRefusal::Authentication | ChallengeRefusal::ServerError)
+     )

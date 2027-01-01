@@ -7,14 +7,11 @@ use std::{
     },
 };
 
-/// Reconstructs a challenge without retaining an endpoint or secret.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RetirementReceiver {
-    pub runtime: crate::RuntimeHandle,
-    pub pod: crate::RetirementPod,
-    pub owner: crate::owner_protocol::TransportOwner,
-}
+use cma_sandbox_contract::{
+    receiver_failure::retirement_capture_matches_owner,
+    runtime_retirement::retirement_challenge_unavailable,
+};
+pub use cma_sandbox_contract::runtime_retirement::{ChallengeRefusal, RetirementReceiver};
 
 tokio::task_local! {
     static OBSERVATION: Mutex<Option<ObservedFailure>>;
@@ -66,29 +63,6 @@ pub fn capture_attempt<F: Future>(
     )
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ChallengeRefusal {
-    NotFound,
-    ServerError,
-    Authentication,
-    MethodNotAllowed,
-}
-
-impl ChallengeRefusal {
-    pub(crate) fn from_status(status: http::StatusCode) -> Option<Self> {
-        match status {
-            http::StatusCode::NOT_FOUND => Some(Self::NotFound),
-            http::StatusCode::UNAUTHORIZED | http::StatusCode::FORBIDDEN => {
-                Some(Self::Authentication)
-            }
-            http::StatusCode::METHOD_NOT_ALLOWED => Some(Self::MethodNotAllowed),
-            status if status.is_server_error() => Some(Self::ServerError),
-            _ => None,
-        }
-    }
-}
-
 pub(crate) fn connection_error(error: &(dyn std::error::Error + 'static)) -> bool {
     let mut current = Some(error);
     while let Some(cause) = current {
@@ -138,9 +112,17 @@ pub(crate) fn record(
     }
     let receiver = receiver();
     if let (Some((attempt_id, capture)), Some(receiver)) = (capture, receiver.as_ref()) {
-        if crate::owner_protocol::current_authority()
-            .is_some_and(|authority| authority.is_current() && authority.owner() == receiver.owner)
-        {
+        if crate::owner_protocol::current_authority().is_some_and(|authority| {
+            if !authority.is_current() {
+                return false;
+            }
+            let active = authority.owner();
+            let observed = &receiver.owner;
+            retirement_capture_matches_owner(
+                (active.protocol, &active.agent_id, &active.instance_id, active.epoch),
+                (observed.protocol, &observed.agent_id, &observed.instance_id, observed.epoch),
+            )
+        }) {
             // The first eligible exchange owns this attempt's single slot.
             let _ = capture.set(EligibleReceiverFailure {
                 attempt_id,
@@ -165,10 +147,7 @@ impl ObservedFailure {
 }
 
 pub(crate) fn unavailable_status(status: http::StatusCode) -> bool {
-    matches!(
-        ChallengeRefusal::from_status(status),
-        Some(ChallengeRefusal::NotFound | ChallengeRefusal::ServerError)
-    )
+    retirement_challenge_unavailable(status.as_u16())
 }
 
 pub(crate) fn record_status(status: http::StatusCode) {

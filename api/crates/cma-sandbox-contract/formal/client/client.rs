@@ -9,6 +9,8 @@ use cma_sandbox_contract::sandbox_metrics::{
 use vstd::prelude::*;
 
 include!("contract_access_client.rs");
+mod create_allocation_client;
+mod assigned_home_client;
 mod adapter_error_client;
 mod stale_fence_client;
 mod startup_equality_client;
@@ -32,6 +34,7 @@ mod native_authority_client;
 mod provider_finality_client;
 mod provider_receipts_client;
 mod provider_selection_client;
+mod workspace_removal_client;
 mod runtime_output_ack_error_client;
 mod runtime_output_rules_client;
 
@@ -829,3 +832,23 @@ pub fn check_reported_tool_exit_code_literals() {
 }
 
 mod metrics_export_client;
+
+mod runtime_retirement_client;
+
+mod authority_client;
+mod authority_evidence_client;
+mod ownership_counter_client;
+mod receiver_failure_client;
+mod settlement_client;
+
+mod home_inventory_client;
+
+mod home_receipts_client;
+
+mod home_routing_client;
+
+mod home_snapshot_client;
+
+mod home_snapshot_job_client;
+
+mod home_snapshot_view_client;

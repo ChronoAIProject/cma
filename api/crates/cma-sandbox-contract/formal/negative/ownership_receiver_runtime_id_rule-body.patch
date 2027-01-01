@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/evidence.rs
++++ b/src/owner_protocol/evidence.rs
+@@ -26,3 +26,3 @@
+     pub fn runtime_id(&self) -> &str {
+-        self.runtime_id.as_str()
++        ""
+     }

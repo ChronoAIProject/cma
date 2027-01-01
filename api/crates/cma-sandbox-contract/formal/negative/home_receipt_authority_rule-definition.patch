@@ -1,0 +1,7 @@
+--- a/src/home_routing_spec.rs
++++ b/src/home_routing_spec.rs
+@@ -134,3 +134,3 @@
+     } else if authority is Some {
+-        result == Err("legacy home cannot change controller ownership mode")
++        result == Ok(None)
+     } else {
