@@ -1,5 +1,6 @@
 //! Reconciliation disposition is metadata on the existing command, independent
 //! of its public status and of command admission, claims and dispatch.
+mod confirmation;
 mod recovery;
 pub mod retry_plan;
 pub mod rules;

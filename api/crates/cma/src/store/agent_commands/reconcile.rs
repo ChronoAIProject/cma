@@ -257,7 +257,10 @@ async fn reconcile_record(
     let (evidence, legacy) = match evidence {
         Ok(evidence) => evidence,
         Err(EvidenceError::LegacyContradiction(sequence)) => {
-            reconcile_park::fence_legacy_evidence(store, &agent.id, sequence, session).await?;
+            store
+                .core()
+                .fence_legacy_reconciliation_evidence_in_session(&agent.id, sequence, session)
+                .await?;
             let block = reconcile_park::block(
                 store,
                 &document,
@@ -367,7 +370,10 @@ async fn reconcile_record(
             });
     if let Some(original) = recheck_target_loss.filter(|_| !definitive_failure) {
         let outcome = if reconcile_park::unchecked_predecessor_park(&document) {
-            reconcile_park::confirm_stop_response_checked(store, &document, session).await?;
+            store
+                .core()
+                .confirm_stop_response_checked(&document, session)
+                .await?;
             Outcome::Unchanged
         } else {
             Outcome::Blocked(

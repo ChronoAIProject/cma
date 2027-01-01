@@ -18,7 +18,44 @@ mod lane_record_tests;
 pub(in crate::store) mod queued_cancellation;
 mod queued_input;
 pub(in crate::store) mod reconcile;
-pub(super) mod reconcile_park;
+pub(super) mod reconcile_park {
+    pub(crate) mod recovery;
+    #[cfg(test)]
+    pub(in crate::store) use recovery::{
+        assert_stale_predecessor_park_is_fenced, publish_fixture_review_park,
+    };
+
+    pub(in crate::store) use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER as FIELD;
+    pub(super) use cma_core_store::agent_commands::reconciliation_filter::blocks_discovery;
+    pub(crate) use cma_core_store::agent_commands::reconciliation_filter::Reason;
+    pub(crate) use cma_core_store::agent_commands::reconciliation_park::Block;
+    #[cfg(test)]
+    use cma_core_store::agent_commands::reconciliation_park::requires_review;
+    pub(super) use cma_core_store::agent_commands::reconciliation_park::{
+        blocked, parked, stop_response_recheck, unchecked_predecessor_park,
+    };
+    use mongodb::{bson::Document, ClientSession};
+    use super::{ApplyError, MongoSandboxStore};
+
+    pub(super) const SOURCE: &str = match option_env!("CHRONO_BUILD_SHA") {
+        Some(source) => source,
+        None => "development",
+    };
+
+    pub(super) async fn block(
+        store: &MongoSandboxStore,
+        command: &Document,
+        reason: Reason,
+        agent: Option<&Document>,
+        lane: Option<&Document>,
+        session: &mut ClientSession,
+    ) -> Result<Block, ApplyError> {
+        store
+            .core()
+            .record_reconciliation_block_in_session(command, reason, agent, lane, SOURCE, session)
+            .await
+    }
+}
 pub(in crate::store) mod reconcile_readback;
 pub(in crate::store) mod records;
 pub(in crate::store) mod reserve;

@@ -57,6 +57,27 @@ fn observed_owner(
     })
 }
 
+async fn record_malformed_park(
+    store: &MongoSandboxStore,
+    row: &Document,
+) -> Result<(), CommandLedgerError> {
+    use cma_core_store::agent_commands::reconciliation_park::MalformedDisposition;
+
+    match store
+        .core()
+        .record_malformed_reconciliation(row, super::reconcile_park::SOURCE)
+        .await?
+    {
+        MalformedDisposition::UnsupportedSchema => Outcome::UnsupportedEnvelope.record(),
+        MalformedDisposition::Unchanged => {}
+        MalformedDisposition::Recorded(block) => {
+            Outcome::Blocked(block).record();
+            block.log(row.get_str("_id").unwrap_or_default(), None);
+        }
+    }
+    Ok(())
+}
+
 #[async_trait::async_trait]
 impl AgentCommandWorkerStore for MongoSandboxStore {
     async fn command_reconcile_heads(
@@ -201,7 +222,7 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
                     items.push(command)
                 }
                 Ok(_) | Err(CommandLedgerError::Corrupt) => {
-                    super::reconcile_park::malformed(self, document).await?
+                    record_malformed_park(self, document).await?
                 }
                 Err(error) => return Err(error),
             }
@@ -463,13 +484,14 @@ async fn transaction_observed(
             }
             Step::Unknown(result, receipt, op_time) => {
                 if let (Some(command), Some(Outcome::Blocked(block))) = &result {
-                    if super::reconcile_park::confirmed(
-                        store,
-                        command.receipt.envelope.command_id.as_str(),
-                        *block,
-                        op_time,
-                    )
-                    .await?
+                    if store
+                        .core()
+                        .confirmed_reconciliation_block(
+                            command.receipt.envelope.command_id.as_str(),
+                            *block,
+                            op_time,
+                        )
+                        .await?
                     {
                         return Ok((result, attempt));
                     }
