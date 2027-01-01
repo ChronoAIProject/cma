@@ -326,16 +326,63 @@ async fn canary_grant_receipt_and_revocation_survive_catalog_reassignment() {
     assert_eq!(replay.revision, original.revision);
     assert_eq!(replay.policy_revision, original.policy_revision);
 
-    let revoked = peer
-        .revoke_canary_grant(
-            &peer_database,
-            &RevokeCanaryGrant {
-                owner,
-                release_key: old.release_key,
-                grant_id: replay.id.clone(),
-                revision: replay.revision,
-            },
+    let admissions = database.collection::<mongodb::bson::Document>(
+        crate::store::sandbox_mongo::SANDBOX_ADMISSIONS,
+    );
+    let filter = doc! { "_id": owner.as_str() };
+    let row = admissions.find_one(filter.clone()).await.unwrap().unwrap();
+    let slots = row.get_document("runtime_canary_slots").unwrap();
+    let agent = slots.get("agent").unwrap();
+    let desktop = slots.get("debian_desktop").unwrap();
+    let revocation = RevokeCanaryGrant {
+        owner,
+        release_key: old.release_key.clone(),
+        grant_id: replay.id.clone(),
+        revision: replay.revision,
+    };
+    let update = admissions
+        .update_one(
+            filter.clone(),
+            doc! { "$set": { "runtime_canary_slots.debian_desktop": agent.clone() } },
         )
+        .await
+        .unwrap();
+    assert_eq!(update.modified_count, 1);
+    assert!(matches!(
+        peer.issue_canary_grant(&peer_database, &old).await,
+        Err(CanaryWriteError::Refused),
+    ));
+    assert!(matches!(
+        peer.revoke_canary_grant(&peer_database, &revocation).await,
+        Err(CanaryWriteError::Refused),
+    ));
+    admissions
+        .update_one(
+            filter.clone(),
+            doc! { "$set": {
+                "runtime_canary_slots.debian_desktop": desktop.clone(),
+                "runtime_canary_slots.agent.revision": i64::MAX,
+            } },
+        )
+        .await
+        .unwrap();
+    let overflow = RevokeCanaryGrant {
+        owner: revocation.owner.clone(),
+        release_key: revocation.release_key.clone(),
+        grant_id: revocation.grant_id.clone(),
+        revision: i64::MAX,
+    };
+    assert!(matches!(
+        peer.revoke_canary_grant(&peer_database, &overflow).await,
+        Err(CanaryWriteError::Refused),
+    ));
+    admissions
+        .update_one(filter, doc! { "$set": { "runtime_canary_slots.agent": agent.clone() } })
+        .await
+        .unwrap();
+
+    let revoked = peer
+        .revoke_canary_grant(&peer_database, &revocation)
         .await
         .unwrap();
     assert_eq!(revoked.id, replay.id);

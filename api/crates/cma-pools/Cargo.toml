@@ -1680,7 +1680,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Validate the stored canary grant, consent and exact requested authority before consumption."
+text = "Validate canary grant requests, select the sole owner receipt and check the exact authority for consumption and revocation."
 items = [
     "canary_grant", "canary_grant::canonical_canary_digest", "canary_grant::canary_grant_matches",
     "canary_grant::CanaryGrantState", "canary_grant::CanaryGrantState::Issued",
@@ -1695,6 +1695,10 @@ items = [
     "canary_grant::CanaryGrantIssuance::policy_revision", "canary_grant::CanaryGrantIssuance::consent_sha256",
     "canary_grant::CanaryGrantIssuance::expires_at_ms", "canary_grant::canary_issuance_revision",
     "canary_grant::canary_revision_successor",
+    "canary_grant::canary_issuance_input", "canary_grant::unique_canary_receipt",
+    "canary_grant::DuplicateCanaryReceipt", "canary_grant::canary_revocation_matches",
+    "canary_grant::CanaryRevocationIdentity", "canary_grant::CanaryRevocationIdentity::grant_id",
+    "canary_grant::CanaryRevocationIdentity::release_key", "canary_grant::CanaryRevocationIdentity::revision",
 ]
 
 [[package.metadata.cma.does]]

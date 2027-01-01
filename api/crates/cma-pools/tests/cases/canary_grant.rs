@@ -1,7 +1,8 @@
 use cma_pools::canary_grant::{
-    canonical_canary_digest, canary_grant_matches, canary_issuance_revision,
-    canary_revision_successor, CanaryGrantIdentity, CanaryGrantIssuance, CanaryGrantRecord,
-    CanaryGrantState,
+    canonical_canary_digest, canary_grant_matches, canary_issuance_input, canary_issuance_revision,
+    canary_revision_successor, canary_revocation_matches, unique_canary_receipt,
+    CanaryGrantIdentity, CanaryGrantIssuance, CanaryGrantRecord, CanaryGrantState,
+    CanaryRevocationIdentity, DuplicateCanaryReceipt,
 };
 use mongodb::bson::{self, doc};
 
@@ -102,4 +103,44 @@ fn canary_issuance_recovers_the_exact_original_revision() {
     assert_eq!(canary_revision_successor(-1), Some(0));
     assert_eq!(canary_revision_successor(i64::MAX - 1), Some(i64::MAX));
     assert_eq!(canary_revision_successor(i64::MAX), None);
+}
+
+#[test]
+fn canary_issuance_requires_a_nonnegative_revision_and_canonical_consent() {
+    assert!(canary_issuance_input(0, CONSENT));
+    assert!(canary_issuance_input(i64::MAX, CONSENT));
+    assert!(!canary_issuance_input(-1, CONSENT));
+    assert!(!canary_issuance_input(0, ""));
+    assert!(!canary_issuance_input(0, &CONSENT.to_ascii_uppercase()));
+}
+
+#[test]
+fn canary_grant_selection_refuses_two_matching_lanes() {
+    assert_eq!(unique_canary_receipt::<&str>(None, None), Ok(None));
+    assert_eq!(unique_canary_receipt(Some("agent"), None), Ok(Some("agent")));
+    assert_eq!(unique_canary_receipt(None, Some("desktop")), Ok(Some("desktop")));
+    assert_eq!(
+        unique_canary_receipt(Some("agent"), Some("desktop")),
+        Err(DuplicateCanaryReceipt),
+    );
+    assert_eq!(
+        unique_canary_receipt(Some("same"), Some("same")),
+        Err(DuplicateCanaryReceipt),
+    );
+}
+
+#[test]
+fn canary_revocation_requires_the_exact_issued_grant() {
+    let stored = CanaryRevocationIdentity { grant_id: "grant", release_key: "release", revision: 7 };
+    assert!(canary_revocation_matches(&stored, &CanaryGrantState::Issued, &stored));
+    for requested in [
+        CanaryRevocationIdentity { grant_id: "other", ..stored },
+        CanaryRevocationIdentity { release_key: "other", ..stored },
+        CanaryRevocationIdentity { revision: 6, ..stored },
+    ] {
+        assert!(!canary_revocation_matches(&stored, &CanaryGrantState::Issued, &requested));
+    }
+    assert!(!canary_revocation_matches(&stored, &CanaryGrantState::Revoked, &stored));
+    let consumed = CanaryGrantState::Consumed { operation_id: "operation".into() };
+    assert!(!canary_revocation_matches(&stored, &consumed, &stored));
 }

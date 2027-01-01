@@ -1,0 +1,7 @@
+--- a/src/canary_grant_spec.rs
++++ b/src/canary_grant_spec.rs
+@@ -60,3 +60,3 @@
+     &&& (agent is None ==> result == Ok(desktop))
+-    &&& (desktop is None ==> result == Ok(agent))
++    &&& (agent is None && desktop is None ==> result == Ok(agent))
+ }

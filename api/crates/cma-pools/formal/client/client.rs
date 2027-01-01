@@ -117,9 +117,10 @@ use cma_pools::cold_provision::{cold_provision_owner, cold_target_needs_wake};
 use cma_pools::transaction_retry::{pool_retry_allowed, pool_retry_delay, PoolRetryDelay, PoolRetryJitter};
 
 use cma_pools::canary_grant::{
-    canonical_canary_digest, canary_grant_matches, canary_issuance_revision,
-    canary_revision_successor, CanaryGrantIdentity, CanaryGrantIssuance, CanaryGrantRecord,
-    CanaryGrantState,
+    canonical_canary_digest, canary_grant_matches, canary_issuance_input, canary_issuance_revision,
+    canary_revision_successor, canary_revocation_matches, unique_canary_receipt,
+    CanaryGrantIdentity, CanaryGrantIssuance, CanaryGrantRecord, CanaryGrantState,
+    CanaryRevocationIdentity, DuplicateCanaryReceipt,
 };
 
 use cma_pools::startup_policy::{initial_sync_outcome, lane_seed_outcome, InitialSync};
@@ -199,6 +200,40 @@ pub fn check_canary_issuance_revision(original: &CanaryGrantIssuance<'_>)
     let underflow = canary_issuance_revision(original, i64::MIN, &CanaryGrantState::Revoked, original, 7);
     let unavailable = canary_issuance_revision(original, 8, &CanaryGrantState::Issued, original, i64::MAX);
     assert(issued == Some(8i64) && revoked == Some(8i64) && changed is None && underflow is None && unavailable is None); // checks canary_issuance_revision_rule as canary-issuance-revision with check_canary_issuance_revision in canary_grant::canary_issuance_recovers_the_exact_original_revision
+}
+
+pub fn check_canary_issuance_input(consent: &str, revision: i64)
+    requires consent.spec_bytes().len() == 64,
+        forall |i: int| 0 <= i < 64 ==>
+            (48 <= #[trigger] consent.spec_bytes()[i] <= 57
+                || 97 <= consent.spec_bytes()[i] <= 102),
+{
+    let first = canary_issuance_input(0, consent);
+    let negative = canary_issuance_input(-1, consent);
+    let empty = canary_issuance_input(0, "");
+    let general = canary_issuance_input(revision, consent);
+    proof! { reveal_strlit(""); }
+    assert(first && !negative && !empty && (general <==> revision >= 0)); // checks canary_issuance_input_rule as canary-issuance-input with check_canary_issuance_input in canary_grant::canary_issuance_requires_a_nonnegative_revision_and_canonical_consent
+}
+
+pub fn check_unique_canary_receipt(agent: Option<u8>, desktop: Option<u8>) {
+    let empty = unique_canary_receipt::<u8>(None, None);
+    let agent_only = unique_canary_receipt(Some(7u8), None);
+    let desktop_only = unique_canary_receipt(None, Some(8u8));
+    let duplicate = unique_canary_receipt(Some(7u8), Some(7u8));
+    let general = unique_canary_receipt(agent, desktop);
+    assert(empty == Ok(None) && agent_only == Ok(Some(7u8)) && desktop_only == Ok(Some(8u8)) && duplicate == Err(DuplicateCanaryReceipt) && (general.is_err() <==> (agent is Some && desktop is Some)) && (general matches Ok(Some(receipt)) ==> agent == Some(receipt) || desktop == Some(receipt))); // checks unique_canary_receipt_rule as unique-canary-receipt with check_unique_canary_receipt in canary_grant::canary_grant_selection_refuses_two_matching_lanes
+}
+
+pub fn check_canary_revocation_matches(grant: &str, release: &str, requested_revision: i64) {
+    let stored = CanaryRevocationIdentity { grant_id: grant, release_key: release, revision: 7 };
+    let stale = CanaryRevocationIdentity { grant_id: grant, release_key: release, revision: 6 };
+    let requested = CanaryRevocationIdentity { grant_id: grant, release_key: release, revision: requested_revision };
+    let accepted = canary_revocation_matches(&stored, &CanaryGrantState::Issued, &stored);
+    let refused = canary_revocation_matches(&stored, &CanaryGrantState::Issued, &stale);
+    let revoked = canary_revocation_matches(&stored, &CanaryGrantState::Revoked, &stored);
+    let current = canary_revocation_matches(&stored, &CanaryGrantState::Issued, &requested);
+    assert(accepted && !refused && !revoked && (current <==> requested_revision == 7)); // checks canary_revocation_matches_rule as canary-revocation-matches with check_canary_revocation_matches in canary_grant::canary_revocation_requires_the_exact_issued_grant
 }
 
 pub fn check_initial_sync_label() {

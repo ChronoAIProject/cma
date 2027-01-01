@@ -46,4 +46,31 @@ pub open spec fn canary_issuance_revision_rule(
     &&& (result matches Some(revision) ==> revision as int == original)
 }
 
+pub open spec fn canary_issuance_input_rule(
+    expected_revision: i64, consent: &str, valid: bool,
+) -> bool {
+    valid <==> (expected_revision >= 0 && canonical_canary_digest_rule(consent, true))
+}
+
+pub open spec fn unique_canary_receipt_rule<T>(
+    agent: Option<T>, desktop: Option<T>, result: Result<Option<T>, DuplicateCanaryReceipt>,
+) -> bool {
+    &&& (result.is_err() <==> (agent is Some && desktop is Some))
+    &&& (agent is Some && desktop is Some ==> result == Err(DuplicateCanaryReceipt))
+    &&& (agent is None ==> result == Ok(desktop))
+    &&& (desktop is None ==> result == Ok(agent))
+}
+
+pub open spec fn canary_revocation_matches_rule(
+    stored: &CanaryRevocationIdentity<'_>,
+    state: &CanaryGrantState,
+    requested: &CanaryRevocationIdentity<'_>,
+    matches: bool,
+) -> bool {
+    matches <==> (state is Issued
+        && stored.grant_id@ == requested.grant_id@
+        && stored.release_key@ == requested.release_key@
+        && stored.revision == requested.revision)
+}
+
 }

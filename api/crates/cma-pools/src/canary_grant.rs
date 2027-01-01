@@ -1,4 +1,4 @@
-//! Persisted canary grant state and the exact authority required for consumption.
+//! Persisted canary grant state and authority for issuance, consumption and revocation.
 
 use serde::{Deserialize, Serialize};
 
@@ -110,4 +110,47 @@ pub fn canary_issuance_revision(
     } else {
         None
     }
+}
+
+/// Validate a request before opening the issuance transaction.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures canary_issuance_input_rule(expected_revision, consent, valid)))]
+pub fn canary_issuance_input(expected_revision: i64, consent: &str) -> bool {
+    expected_revision >= 0 && canonical_canary_digest(consent)
+}
+
+/// Accept at most one matching receipt across the Agent and Debian Desktop slots.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unique_canary_receipt_rule(agent, desktop, result)))]
+pub fn unique_canary_receipt<T>(
+    agent: Option<T>,
+    desktop: Option<T>,
+) -> Result<Option<T>, DuplicateCanaryReceipt> {
+    match (agent, desktop) {
+        (Some(_), Some(_)) => Err(DuplicateCanaryReceipt),
+        (Some(receipt), None) | (None, Some(receipt)) => Ok(Some(receipt)),
+        (None, None) => Ok(None),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DuplicateCanaryReceipt;
+
+/// The identity and revision the owner supplied when revoking a grant.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CanaryRevocationIdentity<'a> {
+    pub grant_id: &'a str,
+    pub release_key: &'a str,
+    pub revision: i64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures canary_revocation_matches_rule(stored, state, requested, matches)))]
+pub fn canary_revocation_matches(
+    stored: &CanaryRevocationIdentity<'_>,
+    state: &CanaryGrantState,
+    requested: &CanaryRevocationIdentity<'_>,
+) -> bool {
+    stored.grant_id == requested.grant_id
+        && stored.release_key == requested.release_key
+        && stored.revision == requested.revision
+        && matches!(state, CanaryGrantState::Issued)
 }

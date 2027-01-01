@@ -1,0 +1,7 @@
+--- a/src/canary_grant_spec.rs
++++ b/src/canary_grant_spec.rs
+@@ -69,3 +69,3 @@
+ ) -> bool {
+-    matches <==> (state is Issued
++    matches ==> (state is Issued
+         && stored.grant_id@ == requested.grant_id@

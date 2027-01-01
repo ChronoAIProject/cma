@@ -385,7 +385,7 @@ impl CanaryGrantSlot {
     }
 }
 
-// formal: core — Preserve the checked revision and the original Store refusal. | canary_grant::canary_revision_successor
+// formal: blocked — Preserve the checked revision and the original refusal. | CMA write error and derived Store and MongoDB error conversions | canary_revision_successor checks the increment and only its overflow maps to Refused. | store::agent_lifecycle_operations::canary_admission::writer_tests::canary_grant_receipt_and_revocation_survive_catalog_reassignment
 fn next_revision(revision: i64) -> Result<i64, CanaryWriteError> {
     canary_revision_successor(revision).ok_or(CanaryWriteError::Refused)
 }
