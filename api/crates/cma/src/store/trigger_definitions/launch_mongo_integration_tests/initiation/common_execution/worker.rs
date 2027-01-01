@@ -199,33 +199,101 @@ async fn wait_for_unclear_message(
     assert_eq!(stats.get_i32("nReturned").unwrap(), 1);
 }
 
-/// Put a damaged copy before the Launch. The page reports it with its key and
-/// still returns the Launch.
-async fn put_an_unusable_launch_first(f: &Fixture, launch: &Launch) {
-    use layer2_core::trigger_domain::{LaunchReviewPlace, LaunchStoreError};
+/// Put unusable copies before the Launch. Those without a usable key have no
+/// place in the walk. The one with a damaged record has one.
+async fn put_unusable_launches_first(f: &Fixture, launch: &Launch) {
+    use mongodb::bson::{Bson, Document};
     let launches = f
         .seed
         .client
         .database(&f.seed.database)
-        .collection::<mongodb::bson::Document>("trigger_launches");
-    let mut damaged = launches
+        .collection::<Document>("trigger_launches");
+    let stored = launches
         .find_one(doc! {"_id": launch.id.as_str()})
         .await
         .unwrap()
         .unwrap();
-    let place = LaunchReviewPlace {
-        ready_at: "2020-01-01T00:00:00Z".into(),
-        id: layer2_core::LaunchId("lch_damaged".into()),
-    };
-    damaged.insert("_id", place.id.as_str());
-    damaged.insert("work_ready_at", &place.ready_at);
-    damaged.insert("command_key_hash", "f".repeat(64));
-    launches.insert_one(damaged).await.unwrap();
+    let early = || Bson::String("2020-01-01T00:00:00Z".into());
+    for (index, (name, value)) in [
+        ("work_ready_at", Some(early())),
+        ("work_ready_at", None),
+        ("work_ready_at", Some(Bson::Null)),
+        ("work_ready_at", Some(Bson::Int32(7))),
+        ("work_ready_at", Some(Bson::Array(vec![early()]))),
+        ("owner", Some(Bson::Int32(7))),
+        ("owner", None),
+        ("_id", Some(Bson::Int32(7))),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut copy = stored.clone();
+        copy.insert("_id", format!("lch_damaged_{index}"));
+        copy.insert("work_ready_at", early());
+        copy.insert("command_key_hash", format!("{index:064}"));
+        match value {
+            Some(value) => copy.insert(name, value),
+            None => copy.remove(name),
+        };
+        launches.insert_one(copy).await.unwrap();
+    }
     let page = f.seed.store.unclear_first_messages(None, 32).await.unwrap();
-    assert_eq!(page.len(), 2);
-    assert_eq!(page[0].place, place);
-    assert!(matches!(page[0].launch, Err(LaunchStoreError::Corrupt(_))));
-    assert_eq!(page[1].launch.as_ref().unwrap().id, launch.id);
+    let named = page
+        .iter()
+        .map(|review| (review.place.id.as_str(), &review.owner))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        named,
+        [
+            ("lch_damaged_0", &launch.owner),
+            (launch.id.as_str(), &launch.owner),
+        ]
+    );
+}
+
+/// Hold up the next reads of one collection of this database.
+async fn delay_reads(f: &Fixture, collection: &str, reads: i32, millis: i32) {
+    f.seed
+        .client
+        .database("admin")
+        .run_command(doc! {
+            "configureFailPoint": "failCommand",
+            "mode": { "times": reads },
+            "data": {
+                "failCommands": ["find"],
+                "namespace": format!("{}.{collection}", f.seed.database),
+                "blockConnection": true,
+                "blockTimeMS": millis,
+            },
+        })
+        .await
+        .unwrap();
+}
+
+/// The Launch follows its message although other ones are slow or unusable.
+async fn follow_past_slow_launches(
+    f: &Fixture,
+    worker: &LaunchWorker,
+    launch: &Launch,
+    now: std::time::SystemTime,
+) {
+    put_unusable_launches_first(f, launch).await;
+    let read = || async {
+        f.seed
+            .store
+            .launch(&launch.id, &launch.owner)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    // Its own receipt takes longer than one Launch may take.
+    delay_reads(f, "trigger_launch_input_protocols", 1, 4_000).await;
+    assert_eq!(worker.review_first_messages(None, now).await.unwrap(), None);
+    assert!(read().await.awaits_message_result());
+    // The list and the Launch before it are slow.
+    delay_reads(f, "trigger_launches", 2, 4_000).await;
+    assert_eq!(worker.review_first_messages(None, now).await.unwrap(), None);
+    assert!(!read().await.awaits_message_result());
 }
 
 async fn run_launch_scenario(stopped: bool, unclear: bool) {
@@ -323,8 +391,7 @@ async fn run_launch_scenario(stopped: bool, unclear: bool) {
         .unwrap();
     let now = if unclear {
         let now = now + std::time::Duration::from_secs(4);
-        put_an_unusable_launch_first(&f, &launch).await;
-        assert_eq!(worker.review_first_messages(None, now).await.unwrap(), None);
+        follow_past_slow_launches(&f, &worker, &launch, now).await;
         now
     } else {
         now

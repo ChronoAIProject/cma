@@ -17,8 +17,8 @@ const SWEEP_INTERVAL: Duration = Duration::from_secs(1);
 /// How often one batch of unclear first messages is read. Other blocked
 /// Launches are read every second.
 const REVIEW_INTERVAL: Duration = Duration::from_secs(15);
-/// The worker ends its round earlier and keeps its place. This limit only ends
-/// a round that hangs before its first Launch.
+/// The worker passes each Launch in its own time, 40 seconds for a full batch.
+/// This limit ends a round whose list cannot be read, and its place stays.
 const REVIEW_LIMIT: Duration = Duration::from_secs(60);
 const MAX_CONCURRENT_LAUNCHES: usize = 8;
 const WORK_BATCH_SIZE: u16 = 50;

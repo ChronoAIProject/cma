@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use futures_util::TryStreamExt;
 use layer2_core::ids::{
     LaunchId, PlacementId, PublicTriggerId, ServiceHandoffId, SubjectId, TriggerId,
 };
@@ -335,10 +336,9 @@ pub(super) async fn due(
     Ok(launches.into_iter().map(|launch| launch.id).collect())
 }
 
-/// Read Launches whose first message has no clear result. The index for due
-/// work starts with these fields, and none of these Launches holds a lease.
-/// A stored Launch that cannot be used is returned with its reason and its
-/// index key. Only a failed read ends the page.
+/// Name the Launches whose first message has no clear result, through the index
+/// for due work. Only their keys are read here. The caller reads each Launch
+/// with its receipts on its own, so that a slow one holds up no other.
 pub(super) async fn unclear_first_messages(
     store: &MongoTriggerDefinitionStore,
     after: Option<&LaunchReviewPlace>,
@@ -347,55 +347,31 @@ pub(super) async fn unclear_first_messages(
     if limit == 0 || limit > layer2_core::trigger_domain::MAX_LAUNCH_EVENT_LIMIT {
         return Err(LaunchStoreError::InvalidCursor);
     }
-    let mut session = store
-        .client
-        .start_session()
-        .snapshot(true)
-        .await
-        .map_err(unavailable)?;
     let mut cursor = store
         .launch_data
         .launches
         .find(super::due::unclear_message_filter(after))
         .sort(doc! { "work_ready_at": 1_i32, "work_lease_expires_at": 1_i32, "_id": 1_i32 })
+        .projection(doc! { "work_ready_at": 1_i32, "owner": 1_i32 })
         .limit(i64::from(limit))
-        .read_concern(ReadConcern::snapshot())
-        .session(&mut session)
         .await
         .map_err(unavailable)?;
-    let mut page = Vec::new();
-    while let Some(document) = cursor.next(&mut session).await {
-        let document = document.map_err(unavailable)?;
-        let place = review_place(&document)?;
-        let launch = match read_launch(&document) {
-            Ok(stored) => {
-                let mut launch = stored.launch;
-                input_protocol::verify_snapshot(store, &mut launch, &mut session)
-                    .await
-                    .map(|()| launch)
-            }
-            Err(error) => Err(error),
+    let mut waiting = Vec::new();
+    while let Some(document) = cursor.try_next().await.map_err(unavailable)? {
+        let key = |name| {
+            document
+                .get_str(name)
+                .map_err(|_| corrupt("stored Launch has no usable work key"))
         };
-        if let Err(error @ LaunchStoreError::Unavailable(_)) = launch {
-            return Err(error);
-        }
-        page.push(LaunchReview { place, launch });
+        waiting.push(LaunchReview {
+            place: LaunchReviewPlace {
+                ready_at: key("work_ready_at")?.to_owned(),
+                id: LaunchId(key("_id")?.to_owned()),
+            },
+            owner: SubjectId::new(key("owner")?),
+        });
     }
-    Ok(page)
-}
-
-/// The index key of a stored Launch, read before the Launch itself.
-fn review_place(document: &Document) -> Result<LaunchReviewPlace, LaunchStoreError> {
-    let key = |name| {
-        document
-            .get_str(name)
-            .map(str::to_owned)
-            .map_err(|_| corrupt("stored Launch has no usable work key"))
-    };
-    Ok(LaunchReviewPlace {
-        ready_at: key("work_ready_at")?,
-        id: LaunchId(key("_id")?),
-    })
+    Ok(waiting)
 }
 
 pub(super) async fn launch_in_session(

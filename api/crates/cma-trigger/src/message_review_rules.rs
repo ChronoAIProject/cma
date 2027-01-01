@@ -50,8 +50,8 @@ pub fn follow_message(review: MessageReview<'_>) -> bool {
         }
 }
 
-// Rule — The walk goes on after the last Launch that this round has passed, if the batch was full or the round ended before the end of the batch. Only a short batch that was passed completely was the end, and the walk starts again.
-#[cfg_attr(verus_keep_ghost, verus_spec(more => ensures walk_goes_on_rule(read, passed, batch, more)))]
-pub fn walk_goes_on(read: usize, passed: usize, batch: u16) -> bool {
-    read >= batch as usize || passed < read
+// Rule — The walk goes on after the last Launch of a full batch. A shorter batch was the end, and the walk starts again.
+#[cfg_attr(verus_keep_ghost, verus_spec(more => ensures walk_goes_on_rule(read, batch, more)))]
+pub fn walk_goes_on(read: usize, batch: u16) -> bool {
+    read >= batch as usize
 }

@@ -176,20 +176,20 @@ impl LaunchReviewPlace {
     }
 }
 
-/// One Launch of that walk. A stored Launch that cannot be used keeps its
-/// place and its reason, so that the walk can pass it.
+/// One Launch of that walk. It names the Launch and its owner, and the caller
+/// reads the Launch itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchReview {
     pub place: LaunchReviewPlace,
-    pub launch: Result<Launch, LaunchStoreError>,
+    pub owner: SubjectId,
 }
 
-impl From<Launch> for LaunchReview {
-    // formal: no decision — Keep the Launch with its own place.
-    fn from(launch: Launch) -> Self {
+impl From<&Launch> for LaunchReview {
+    // formal: no decision — Name the Launch by its own place and owner.
+    fn from(launch: &Launch) -> Self {
         Self {
-            place: LaunchReviewPlace::of(&launch),
-            launch: Ok(launch),
+            place: LaunchReviewPlace::of(launch),
+            owner: launch.owner.clone(),
         }
     }
 }
@@ -366,10 +366,10 @@ pub trait LaunchStore: Send + Sync {
 
     async fn due_launches(&self, now: &str, limit: u16) -> Result<Vec<LaunchId>, LaunchStoreError>;
 
-    /// Launches whose first message has no clear result yet, in the order of
-    /// their work time and identity, after the given place. Reading them
-    /// claims nothing. A caller may change one only at the revision it read.
-    /// One Launch that cannot be used does not end the page.
+    /// Name the Launches whose first message has no clear result yet, in the
+    /// order of their work time and identity, after the given place. This
+    /// claims nothing and reads no Launch. A stored Launch without a usable
+    /// work time, identity or owner has no place in the walk.
     async fn unclear_first_messages(
         &self,
         _after: Option<&LaunchReviewPlace>,

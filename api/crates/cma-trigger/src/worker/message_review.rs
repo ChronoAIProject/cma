@@ -4,62 +4,53 @@ use std::time::{Duration, SystemTime};
 
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::FirstMessageDelivery;
-use layer2_core::trigger_domain::{Launch, LaunchReviewPlace, LaunchStoreError};
-use tokio::time::{timeout, Instant};
+use layer2_core::trigger_domain::{LaunchReview, LaunchReviewPlace, LaunchStoreError};
+use tokio::time::timeout;
 
 use crate::message_review_rules::{follow_message, walk_goes_on, MessageReview, RecordedDelivery};
 
 use super::support::domain_error;
 use super::{LaunchWorker, LaunchWorkerError};
 
-/// The most Launches that one round reads.
-const REVIEW_BATCH: u16 = 32;
-/// The time for one Launch. A slower one is passed, and the next walk reads it
-/// again.
-const FOLLOW_LIMIT: Duration = Duration::from_secs(5);
-/// No further Launch is taken up after this time. The next round goes on there.
-const ROUND_LIMIT: Duration = Duration::from_secs(40);
+/// The most Launches that one round passes.
+const REVIEW_BATCH: u16 = 16;
+/// The time for one Launch, from its first read to its write. A slower one is
+/// passed, and the next walk reads it again. A full batch takes 40 seconds.
+const FOLLOW_LIMIT: Duration = Duration::from_millis(2_500);
 
 impl LaunchWorker {
     /// Read one batch of Launches that wait for the result of their first
     /// message, and continue those whose message has one. Nothing is sent
     /// here. A Launch that is slow or cannot be used does not hold up the
     /// others. The returned place continues the walk, and none starts it again.
-    // formal: core — Pass one batch within the round's time. | message_review_rules::walk_goes_on
+    // formal: core — Pass one batch, each Launch within its own time. | message_review_rules::walk_goes_on
     pub async fn review_first_messages(
         &self,
         after: Option<LaunchReviewPlace>,
         now: SystemTime,
     ) -> Result<Option<LaunchReviewPlace>, LaunchWorkerError> {
-        let ends = Instant::now() + ROUND_LIMIT;
         let waiting = self
             .launches
             .unclear_first_messages(after.as_ref(), REVIEW_BATCH)
             .await?;
-        let read = waiting.len();
-        let (mut place, mut passed) = (after, 0);
-        for review in waiting {
-            if Instant::now() >= ends {
-                break;
-            }
-            let followed = match review.launch {
-                Ok(launch) => timeout(FOLLOW_LIMIT, self.follow_first_message(launch, now))
-                    .await
-                    .unwrap_or_else(|_| {
-                        Err(LaunchWorkerError::Store(LaunchStoreError::Unavailable(
-                            "message review deadline".into(),
-                        )))
-                    }),
-                Err(error) => Err(LaunchWorkerError::Store(error)),
-            };
+        for review in &waiting {
+            let followed = timeout(FOLLOW_LIMIT, self.follow_first_message(review, now))
+                .await
+                .unwrap_or_else(|_| {
+                    Err(LaunchWorkerError::Store(LaunchStoreError::Unavailable(
+                        "message review deadline".into(),
+                    )))
+                });
             if let Err(error) = followed {
                 tracing::warn!(launch_id = %review.place.id, error = %error, "Launch did not follow its first message");
             }
-            place = Some(review.place);
-            passed += 1;
         }
-        let more = walk_goes_on(read, passed, REVIEW_BATCH);
-        Ok(place.filter(|_| more))
+        let more = walk_goes_on(waiting.len(), REVIEW_BATCH);
+        Ok(waiting
+            .into_iter()
+            .last()
+            .map(|last| last.place)
+            .filter(|_| more))
     }
 
     /// The Launch holds no lease, so its revision guards the write. A change
@@ -67,9 +58,13 @@ impl LaunchWorker {
     // formal: core — Supply the Launch's identity and the Agent's record. | message_review_rules::follow_message
     async fn follow_first_message(
         &self,
-        mut launch: Launch,
+        review: &LaunchReview,
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
+        let read = self.launches.launch(&review.place.id, &review.owner);
+        let Some(mut launch) = read.await? else {
+            return Ok(());
+        };
         if !launch.awaits_message_result() {
             return Ok(());
         }

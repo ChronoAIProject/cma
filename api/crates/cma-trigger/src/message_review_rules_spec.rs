@@ -13,8 +13,8 @@ pub open spec fn follow_message_rule(review: MessageReview, follows: bool) -> bo
         && has_result(review.delivery))))
 }
 
-pub open spec fn walk_goes_on_rule(read: usize, passed: usize, batch: u16, more: bool) -> bool {
-    !more == (read < batch && passed >= read)
+pub open spec fn walk_goes_on_rule(read: usize, batch: u16, more: bool) -> bool {
+    !more == (read < batch)
 }
 
 } // verus!

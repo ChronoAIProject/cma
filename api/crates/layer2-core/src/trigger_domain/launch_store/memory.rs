@@ -254,12 +254,12 @@ impl LaunchStore for InMemoryLaunchStore {
             .launches
             .values()
             .filter(|launch| launch.awaits_message_result())
-            .filter(|launch| after.is_none_or(|after| LaunchReviewPlace::of(launch) > *after))
-            .cloned()
+            .map(LaunchReview::from)
+            .filter(|review| after.is_none_or(|after| review.place > *after))
             .collect::<Vec<_>>();
-        waiting.sort_by_key(LaunchReviewPlace::of);
+        waiting.sort_by(|a, b| a.place.cmp(&b.place));
         waiting.truncate(usize::from(limit));
-        Ok(waiting.into_iter().map(LaunchReview::from).collect())
+        Ok(waiting)
     }
 
     async fn claim_launch(

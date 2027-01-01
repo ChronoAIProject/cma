@@ -62,6 +62,7 @@ pub(super) struct TestLaunchStore {
     refuse_executing_once: AtomicBool,
     change_before_commit: Mutex<Option<fn(&mut Launch)>>,
     unusable: Mutex<HashSet<LaunchId>>,
+    silent: Mutex<HashSet<LaunchId>>,
 }
 
 impl TestLaunchStore {
@@ -101,6 +102,11 @@ impl TestLaunchStore {
         self.unusable.lock().unwrap().insert(id);
     }
 
+    /// Reading this Launch never ends.
+    pub(super) fn silence(&self, id: LaunchId) {
+        self.silent.lock().unwrap().insert(id);
+    }
+
     pub(super) fn fail_next_claim(&self, id: LaunchId) {
         self.fail_claim_once.lock().unwrap().insert(id);
     }
@@ -131,6 +137,13 @@ impl LaunchStore for TestLaunchStore {
         id: &LaunchId,
         owner: &SubjectId,
     ) -> Result<Option<Launch>, LaunchStoreError> {
+        if self.unusable.lock().unwrap().contains(id) {
+            return Err(LaunchStoreError::Corrupt("simulated damage".into()));
+        }
+        let silent = self.silent.lock().unwrap().contains(id);
+        if silent {
+            std::future::pending::<()>().await;
+        }
         Ok(self
             .launches
             .lock()
@@ -240,23 +253,12 @@ impl LaunchStore for TestLaunchStore {
             .unwrap()
             .values()
             .filter(|launch| launch.awaits_message_result())
-            .filter(|launch| after.is_none_or(|after| LaunchReviewPlace::of(launch) > *after))
-            .cloned()
+            .map(LaunchReview::from)
+            .filter(|review| after.is_none_or(|after| review.place > *after))
             .collect::<Vec<_>>();
-        waiting.sort_by_key(LaunchReviewPlace::of);
+        waiting.sort_by(|a, b| a.place.cmp(&b.place));
         waiting.truncate(usize::from(limit));
-        let unusable = self.unusable.lock().unwrap();
-        Ok(waiting
-            .into_iter()
-            .map(|launch| {
-                let spoiled = unusable.contains(&launch.id);
-                let mut review = LaunchReview::from(launch);
-                if spoiled {
-                    review.launch = Err(LaunchStoreError::Corrupt("simulated damage".into()));
-                }
-                review
-            })
-            .collect())
+        Ok(waiting)
     }
 
     async fn claim_launch(

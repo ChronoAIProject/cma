@@ -45,12 +45,10 @@ pub fn check_follow_message() {
 }
 
 pub fn check_walk_goes_on() {
-    let short = walk_goes_on(31, 31, 32);
-    assert(!short); // checks walk_goes_on_rule with check_walk_goes_on in message_review_cases::a_walk_goes_on_after_a_full_or_unfinished_batch
-    let full = walk_goes_on(32, 32, 32);
-    assert(full);
-    let unfinished = walk_goes_on(31, 30, 32);
-    assert(unfinished);
+    let full = walk_goes_on(16, 16);
+    assert(full); // checks walk_goes_on_rule with check_walk_goes_on in message_review_cases::a_walk_goes_on_only_after_a_full_batch
+    let short = walk_goes_on(15, 16);
+    assert(!short);
 }
 
 } // verus!

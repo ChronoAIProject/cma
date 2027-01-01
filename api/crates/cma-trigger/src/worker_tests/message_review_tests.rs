@@ -163,25 +163,28 @@ async fn a_walk_passes_the_launches_that_still_wait() {
     change(&harness, &agent, |message| {
         message.mark_execution_observed(stamp(9)).unwrap();
     });
-    let first = harness
+    let mut place = None;
+    for last in ["lch_waiting_15", "lch_waiting_31"] {
+        place = harness
+            .worker
+            .review_first_messages(place, time(9))
+            .await
+            .unwrap();
+        assert_eq!(
+            place,
+            Some(LaunchReviewPlace {
+                ready_at: stamp(1),
+                id: LaunchId(last.into()),
+            })
+        );
+        assert!(harness.launch().awaits_message_result());
+    }
+    let end = harness
         .worker
-        .review_first_messages(None, time(9))
+        .review_first_messages(place, time(9))
         .await
         .unwrap();
-    assert_eq!(
-        first,
-        Some(LaunchReviewPlace {
-            ready_at: stamp(1),
-            id: LaunchId("lch_waiting_31".into()),
-        })
-    );
-    assert!(harness.launch().awaits_message_result());
-    let second = harness
-        .worker
-        .review_first_messages(first, time(9))
-        .await
-        .unwrap();
-    assert_eq!(second, None);
+    assert_eq!(end, None);
     assert!(!harness.launch().awaits_message_result());
     assert_eq!(
         harness
@@ -195,7 +198,7 @@ async fn a_walk_passes_the_launches_that_still_wait() {
 }
 
 /// Another waiting Launch that comes first in the walk. Its Agent never answers.
-fn slow(harness: &Harness, name: String) -> LaunchId {
+fn first(harness: &Harness, name: String) -> LaunchId {
     let id = LaunchId(name);
     let mut other = harness.launch();
     other.id = id.clone();
@@ -210,48 +213,53 @@ fn slow(harness: &Harness, name: String) -> LaunchId {
 #[tokio::test(start_paused = true)]
 async fn a_slow_and_an_unusable_launch_hold_up_no_other_one() {
     let (harness, agent) = waiting().await;
-    let silent = slow(&harness, "lch_slow_1".into());
-    let damaged = slow(&harness, "lch_slow_2".into());
+    let silent = first(&harness, "lch_slow_1".into());
+    let damaged = first(&harness, "lch_slow_2".into());
     harness.store.spoil(damaged.clone());
+    let unread = first(&harness, "lch_slow_3".into());
+    harness.store.silence(unread.clone());
     change(&harness, &agent, |message| {
         message.mark_execution_observed(stamp(9)).unwrap();
     });
     assert!(!review(&harness, 9).await.awaits_message_result());
-    // Both stay for the next walk.
-    for id in [silent, damaged] {
+    // They stay for the next walk.
+    for id in [silent, damaged, unread] {
         assert!(harness.store.stored(&id).awaits_message_result());
     }
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_round_ends_in_time_and_the_next_one_goes_on_from_there() {
+async fn a_full_batch_of_slow_launches_ends_in_time_and_the_next_round_goes_on() {
     let (harness, agent) = waiting().await;
-    for index in 0..10 {
-        slow(&harness, format!("lch_slow_{index:02}"));
+    for index in 0..16 {
+        let id = first(&harness, format!("lch_slow_{index:02}"));
+        if index % 2 == 0 {
+            harness.store.silence(id);
+        }
     }
     change(&harness, &agent, |message| {
         message.mark_execution_observed(stamp(9)).unwrap();
     });
     let started = tokio::time::Instant::now();
-    let first = harness
+    let place = harness
         .worker
         .review_first_messages(None, time(9))
         .await
         .unwrap();
     assert_eq!(started.elapsed(), std::time::Duration::from_secs(40));
     assert_eq!(
-        first,
+        place,
         Some(LaunchReviewPlace {
             ready_at: stamp(1),
-            id: LaunchId("lch_slow_07".into()),
+            id: LaunchId("lch_slow_15".into()),
         })
     );
     assert!(harness.launch().awaits_message_result());
-    let second = harness
+    let end = harness
         .worker
-        .review_first_messages(first, time(9))
+        .review_first_messages(place, time(9))
         .await
         .unwrap();
-    assert_eq!(second, None);
+    assert_eq!(end, None);
     assert!(!harness.launch().awaits_message_result());
 }

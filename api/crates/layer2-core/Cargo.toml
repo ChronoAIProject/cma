@@ -11042,7 +11042,7 @@ items = [
     "trigger_domain::LaunchResolutionError::Unavailable",
     "trigger_domain::LaunchResolutionError::Unavailable::0",
     "trigger_domain::LaunchReview",
-    "trigger_domain::LaunchReview::launch",
+    "trigger_domain::LaunchReview::owner",
     "trigger_domain::LaunchReview::place",
     "trigger_domain::LaunchReviewPlace",
     "trigger_domain::LaunchReviewPlace::id",

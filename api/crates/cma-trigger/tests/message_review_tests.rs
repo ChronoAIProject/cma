@@ -53,13 +53,10 @@ fn a_launch_follows_only_its_own_agent_and_owner() {
 }
 
 #[test]
-fn a_walk_goes_on_after_a_full_or_unfinished_batch() {
-    assert!(!walk_goes_on(0, 0, 32));
-    assert!(!walk_goes_on(31, 31, 32));
-    assert!(walk_goes_on(32, 32, 32));
-    for passed in [0, 1, 30] {
-        assert!(walk_goes_on(31, passed, 32));
-    }
+fn a_walk_goes_on_only_after_a_full_batch() {
+    assert!(!walk_goes_on(0, 16));
+    assert!(!walk_goes_on(15, 16));
+    assert!(walk_goes_on(16, 16));
 }
 
 #[test]
@@ -84,14 +81,19 @@ fn first_message_delivery_preserves_every_layer_two_state() {
 
 #[test]
 fn the_filter_names_only_unclear_messages_and_walks_on() {
+    let text = doc! { "$type": "string", "$not": { "$type": "array" } };
     let start = doc! {
         "blocked_reason": { "type": "recovery_required" },
         "blocked_reason.type": "recovery_required",
         "work_step": { "$in": ["deliver_first_message", "wait_for_first_message"] },
+        "work_lease_expires_at": mongodb::bson::Bson::Null,
+        "owner": text.clone(),
+        "_id": text.clone(),
     };
-    assert_eq!(unclear_message_filter(None), start);
+    let mut first = start.clone();
+    first.insert("work_ready_at", text.clone());
+    assert_eq!(unclear_message_filter(None), first);
     let mut next = start;
-    next.insert("work_ready_at", doc! { "$gte": "2026-09-05T00:00:00Z" });
     next.insert(
         "$or",
         [
@@ -99,6 +101,9 @@ fn the_filter_names_only_unclear_messages_and_walks_on() {
             doc! { "_id": { "$gt": "lch_7" } },
         ],
     );
+    let mut later = text;
+    later.insert("$gte", "2026-09-05T00:00:00Z");
+    next.insert("work_ready_at", later);
     assert_eq!(
         unclear_message_filter(Some(&LaunchReviewPlace {
             ready_at: "2026-09-05T00:00:00Z".into(),
