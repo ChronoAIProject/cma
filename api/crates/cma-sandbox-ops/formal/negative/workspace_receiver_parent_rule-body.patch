@@ -1,5 +1,7 @@
 --- a/src/workspace_worker/receiver_rules.rs
 +++ b/src/workspace_worker/receiver_rules.rs
-@@ -12,1 +12,1 @@
--    status == "active" || status == "provisioning"
-+    status == "active" || status == "provisioning" || status == "paused"
+@@ -13,3 +13,3 @@
+ pub fn workspace_receiver_parent_allowed(status: SandboxStatus) -> bool {
+-    matches!(status, SandboxStatus::Active | SandboxStatus::Provisioning)
++    matches!(status, SandboxStatus::Active | SandboxStatus::Provisioning | SandboxStatus::Paused)
+ }

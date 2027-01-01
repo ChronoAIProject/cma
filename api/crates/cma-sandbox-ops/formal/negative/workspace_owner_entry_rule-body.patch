@@ -1,0 +1,7 @@
+--- a/src/workspace_worker/receiver_rules.rs
++++ b/src/workspace_worker/receiver_rules.rs
+@@ -44,3 +44,3 @@
+     match custody {
+-        None => WorkspaceOwnerEntry::Unowned,
++        None => WorkspaceOwnerEntry::Refused,
+         Some(custody) if workspace_receiver_parent_allowed(status) => {

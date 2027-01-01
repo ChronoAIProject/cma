@@ -305,6 +305,7 @@ pub mod workspace_worker {
     pub mod prepared;
     pub mod prepared_rules;
     pub mod prepared_transfer;
+    pub mod receiver_owner;
     pub mod receiver_rules;
     pub mod renewable_claim;
     pub mod scoped_dispatch;

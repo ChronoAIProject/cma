@@ -38,6 +38,7 @@ use cma_sandbox_ops::workspace_worker::{
 
 use self::support::{claimed_fence, failure, WorkerFailure};
 
+#[path = "workspace_worker/owner_ports.rs"]
 mod owner;
 #[cfg(test)]
 mod profile;
