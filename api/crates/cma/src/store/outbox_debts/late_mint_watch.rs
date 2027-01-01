@@ -15,15 +15,18 @@ use mongodb::options::ReturnDocument;
 use super::*;
 use cma_sandbox_ops::outbox_rules::outbox_claim_live;
 
-mod codec;
-pub(super) use codec::settled_with_watch_fields;
-use codec::{decode_watch_candidate, encode_targets, validate_closed_watch};
-pub(crate) use codec::{
+pub(super) use cma_sandbox_ops::outbox_records::late_mint_watch::settled_with_watch_fields;
+use cma_sandbox_ops::outbox_records::late_mint_watch::{
+    decode_watch_candidate, encode_targets, validate_closed_watch,
+};
+pub(crate) use cma_sandbox_ops::outbox_records::late_mint_watch::{
     LateMintTargetStatus, LateMintWatchCandidate, LateMintWatchClaim, LateMintWatchHandoff,
-    LateMintWatchOutcome, LateMintWatchTarget, LateMintWatchTargetState,
+    LateMintWatchOutcome, LateMintWatchTarget, LateMintWatchTargetState, LATE_MINT_WATCH_FIELD,
 };
 
-pub(crate) const LATE_MINT_WATCH_FIELD: &str = "late_mint_watch";
+#[cfg(test)]
+#[path = "late_mint_watch/codec_tests.rs"]
+mod codec_tests;
 /// First patrol delay after an unsettled DirectRevocation Mint settles empty
 /// post-quiescence (~35s total from dispatch/activation).
 pub(crate) const LATE_MINT_WATCH_INITIAL_DELAY_MS: i64 = 15_000;
