@@ -1,4 +1,4 @@
-use cma_sandbox_adapter::startup_timing_policy::{startup_cancelled, startup_outcome, StartupOutcome};
+use cma_sandbox_adapter::startup_timing_policy::{startup_cancelled, startup_correlation_label, startup_outcome, StartupOutcome};
 use vstd::prelude::*;
 
 verus! {
@@ -12,6 +12,12 @@ pub fn check_startup_outcome() {
 pub fn check_startup_cancelled() {
     let outstanding = startup_cancelled(false);
     let completed = startup_cancelled(true);
-    assert(outstanding && !completed); // checks startup_cancelled_rule with check_startup_cancelled in startup_timing::startup_outcomes_keep_original_trace_labels
+    assert(outstanding == Some(StartupOutcome::Cancelled) && completed is None); // checks startup_cancelled_rule with check_startup_cancelled in startup_timing::startup_outcomes_keep_original_trace_labels
+}
+
+pub fn check_startup_correlation_label() {
+    let present = startup_correlation_label(Some("digest"));
+    let absent = startup_correlation_label(None);
+    assert(present@ == "digest"@ && absent@ == "unknown"@); // checks startup_correlation_label_rule with check_startup_correlation_label in startup_timing::startup_outcomes_keep_original_trace_labels
 }
 }

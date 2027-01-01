@@ -36,6 +36,14 @@ pub fn startup_outcome(result: Option<bool>) -> StartupOutcome {
 #[cfg_attr(verus_keep_ghost, verus_spec(emit =>
     ensures startup_cancelled_rule(finished, emit)
 ))]
-pub fn startup_cancelled(finished: bool) -> bool {
-    !finished
+pub fn startup_cancelled(finished: bool) -> Option<StartupOutcome> {
+    if finished { None } else { Some(StartupOutcome::Cancelled) }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(label => ensures startup_correlation_label_rule(value, label)))]
+pub fn startup_correlation_label(value: Option<&str>) -> &str {
+    match value {
+        Some(value) => value,
+        None => "unknown",
+    }
 }

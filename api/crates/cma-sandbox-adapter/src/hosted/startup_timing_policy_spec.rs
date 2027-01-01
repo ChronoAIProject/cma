@@ -5,7 +5,14 @@ pub open spec fn startup_outcome_rule(result: Option<bool>, outcome: StartupOutc
     &&& (outcome == StartupOutcome::Cancelled <==> result is None)
 }
 
-pub open spec fn startup_cancelled_rule(finished: bool, emit: bool) -> bool {
-    emit <==> !finished
+pub open spec fn startup_cancelled_rule(finished: bool, emit: Option<StartupOutcome>) -> bool {
+    emit == if finished { None } else { Some(StartupOutcome::Cancelled) }
+}
+
+pub open spec fn startup_correlation_label_rule(value: Option<&str>, label: &str) -> bool {
+    label@ == match value {
+        Some(value) => value@,
+        None => "unknown"@,
+    }
 }
 }

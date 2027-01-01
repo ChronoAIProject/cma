@@ -1128,7 +1128,7 @@ items = [
     "startup_timing_policy", "startup_timing_policy::StartupOutcome", "startup_timing_policy::StartupOutcome::Success",
     "startup_timing_policy::StartupOutcome::Failure", "startup_timing_policy::StartupOutcome::Cancelled",
     "startup_timing_policy::StartupOutcome::label", "startup_timing_policy::startup_outcome",
-    "startup_timing_policy::startup_cancelled",
+    "startup_timing_policy::startup_cancelled", "startup_timing_policy::startup_correlation_label",
 ]
 
 [[package.metadata.cma.does]]

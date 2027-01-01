@@ -1,7 +1,7 @@
 //! Payload-free timings for the independent stages of opening a conversation.
 use cma_runtime_wire::owner_protocol::TransportOwner;
 use sha2::{Digest as _, Sha256};
-use super::startup_timing_policy::{startup_cancelled, startup_outcome, StartupOutcome};
+use super::startup_timing_policy::{startup_cancelled, startup_correlation_label, startup_outcome, StartupOutcome};
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -12,7 +12,7 @@ tokio::task_local! {
 
 static STARTUP_ORDINAL: AtomicU64 = AtomicU64::new(0);
 
-// formal: blocked — Scope the awaited operation under the digest of the supplied fence and identity. | SHA-256 and Tokio task-local scope | Preserve the exact original digest framing and future output. | startup_operation_keeps_the_original_digest_scope
+// formal: blocked — Scope the awaited operation under the digest of the supplied fence and identity. | SHA-256 and Tokio task-local scope | Preserve the exact original digest framing and future output. | startup_timing::startup_operation_keeps_the_original_digest_scope
 pub async fn with_operation<F: Future>(identity: &str, fence: u64, open: F) -> F::Output {
     let mut hash = Sha256::new();
     hash.update(fence.to_be_bytes());
@@ -24,17 +24,17 @@ pub async fn with_operation<F: Future>(identity: &str, fence: u64, open: F) -> F
 /// Process-local correlation for an authenticated attachment. The ordinal
 /// prevents a reply queued for an older socket from matching an inner RPC on
 /// the new socket. The supervisor operation itself is never regenerated.
-// formal: blocked — Supply the fixed attachment purpose to the original correlation digest. | SHA-256 and process-local atomic ordinal | Preserve the original owner observation and ID length. | startup_operation_keeps_the_original_digest_scope
+// formal: blocked — Supply the fixed attachment purpose to the original correlation digest. | SHA-256 and process-local atomic ordinal | Preserve the original owner observation and ID length. | startup_timing::startup_operation_keeps_the_original_digest_scope
 pub fn attachment_id(owner: impl FnOnce() -> Option<TransportOwner>) -> String {
     attempt_id("acp-attachment", owner)
 }
 
-// formal: blocked — Encode the supplied namespace as its SHA-256 digest. | SHA-256 and hexadecimal formatting | The exact namespace is the only input. | startup_operation_keeps_the_original_digest_scope
+// formal: blocked — Encode the supplied namespace as its SHA-256 digest. | SHA-256 and hexadecimal formatting | The exact namespace is the only input. | startup_timing::startup_operation_keeps_the_original_digest_scope
 pub fn initialize_id(namespace: &str) -> String {
     format!("{:x}", Sha256::digest(namespace.as_bytes()))
 }
 
-// formal: blocked — Frame the original purpose, PID, ordinal, optional owner and operation digest. | SHA-256, process ID, atomic ordinal and Tokio task-local scope | Retain the original read order and byte framing. | startup_operation_keeps_the_original_digest_scope
+// formal: blocked — Frame the original purpose, PID, ordinal, optional owner and operation digest. | SHA-256, process ID, atomic ordinal and Tokio task-local scope | Retain the original read order and byte framing. | startup_timing::startup_operation_keeps_the_original_digest_scope
 fn attempt_id(purpose: &str, observe_owner: impl FnOnce() -> Option<TransportOwner>) -> String {
     let ordinal = STARTUP_ORDINAL.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
@@ -69,7 +69,7 @@ impl StartupTiming {
         Self::with_correlation(Some(correlation_digest), owner)
     }
 
-    // formal: blocked — Store the supplied correlation with the original clock and attempt ID. | Monotonic clock and framed SHA-256 | Preserve both stored observations without changing their order. | nested_success_and_error_preserve_the_enclosing_clock_and_results
+    // formal: blocked — Store the supplied correlation with the original clock and attempt ID. | Monotonic clock and framed SHA-256 | Preserve both stored observations without changing their order. | startup_timing::startup_timer_preserves_observed_result_and_cancellation
     fn with_correlation(correlation_digest: Option<String>, owner: impl FnOnce() -> Option<TransportOwner>) -> Self {
         Self {
             last: Instant::now(),
@@ -78,7 +78,7 @@ impl StartupTiming {
         }
     }
 
-    // formal: blocked — Emit the original correlated or uncorrelated phase and advance the clock. | Monotonic clock and tracing | Option presence selects the existing trace fields. | nested_success_and_error_preserve_the_enclosing_clock_and_results
+    // formal: blocked — Emit the original correlated or uncorrelated phase and advance the clock. | Monotonic clock and tracing | Option presence selects the existing trace fields. | startup_timing::startup_timer_preserves_observed_result_and_cancellation
     pub fn completed(&mut self, phase: &'static str) {
         let now = Instant::now();
         let elapsed_ms = now.duration_since(self.last).as_millis();
@@ -131,7 +131,7 @@ struct SubphaseGuard {
 }
 
 impl SubphaseGuard {
-    // formal: blocked — Capture the original start time and trace fields. | Monotonic clock and string allocation | Preserve every supplied field. | nested_success_and_error_preserve_the_enclosing_clock_and_results
+    // formal: blocked — Capture the original start time and trace fields. | Monotonic clock and string allocation | Preserve every supplied field. | startup_timing::startup_timer_preserves_observed_result_and_cancellation
     fn new(
         attempt_id: &str,
         correlation_digest: Option<String>,
@@ -154,7 +154,7 @@ impl SubphaseGuard {
         self.emit(outcome);
     }
 
-    // formal: blocked — Emit the original payload-free fields and literal outcome. | Monotonic clock and tracing | Preserve the exact attempt and optional correlation. | cancellation_emits_once_without_inheriting_the_callers_span
+    // formal: blocked — Emit the original payload-free fields and literal outcome. | Monotonic clock and tracing | Preserve the exact attempt and optional correlation. | startup_timing::startup_timer_preserves_observed_result_and_cancellation
     fn emit(&self, outcome: StartupOutcome) {
         tracing::info!(
             target: "layer3_adapter::hosted::startup_timing",
@@ -165,7 +165,7 @@ impl SubphaseGuard {
             elapsed_ms = self.started.elapsed().as_millis(),
             outcome = outcome.label(),
             attempt_id = %self.attempt_id,
-            correlation_digest = self.correlation_digest.as_deref().unwrap_or("unknown"),
+            correlation_digest = startup_correlation_label(self.correlation_digest.as_deref()),
             "Conversation startup subphase completed"
         );
     }
@@ -176,10 +176,10 @@ impl SubphaseGuard {
 mod tests;
 
 impl Drop for SubphaseGuard {
-    // formal: core — Emit the checked cancellation outcome only while the guard is unfinished. | hosted::startup_timing_policy::startup_cancelled, hosted::startup_timing_policy::startup_outcome
+    // formal: core — Emit the checked cancellation outcome only while the guard is unfinished. | hosted::startup_timing_policy::startup_cancelled
     fn drop(&mut self) {
-        if startup_cancelled(self.finished) {
-            self.emit(startup_outcome(None));
+        if let Some(outcome) = startup_cancelled(self.finished) {
+            self.emit(outcome);
         }
     }
 }
