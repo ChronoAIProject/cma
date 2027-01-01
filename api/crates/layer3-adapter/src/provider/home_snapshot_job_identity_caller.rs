@@ -21,7 +21,7 @@ pub(super) fn recorded_request(pod: &Pod) -> Result<HomeSnapshotExportJobRequest
     serde_json::from_str(recorded_job_request(pod).ok_or_else(invalid)?).map_err(|_| invalid())
 }
 
-// formal: core — Verify the observed Pod against the canonical manifest and typed request. | cma_sandbox_adapter::home_export_pod_identity::export_pod_metadata_matches
+// formal: blocked — Verify the observed Pod against the canonical manifest and typed request. | Kubernetes Pod and Sandbox Adapter validate_export_pod | Preserve typed request and manifest qualification before constructing the original receipt. | provider::home_volumes::snapshot_jobs::tests::exporter_observation_preserves_structural_policy_and_original_request_spelling
 pub(super) fn receipt(
     namespace: &str,
     controller: &str,
@@ -52,7 +52,7 @@ pub(super) fn receipt(
     Ok(receipt)
 }
 
-// formal: core — Translate the proved provider phase into the original snapshot job phase. | cma_sandbox_adapter::home_export_phase::home_export_phase
+// formal: blocked — Translate the checked provider phase into the original snapshot job outcome. | Sandbox Adapter export_pod_phase and Sandbox Contract HomeSnapshotExportJobPhase | Forward the actual provider observation and preserve the exact translated outcome. | provider::home_volumes::snapshot_jobs::tests::exporter_phase_requires_the_actual_full_status_count
 pub(super) fn phase(pod: &Pod) -> Result<Phase> {
     phase_result(export_pod_phase(pod))
 }

@@ -53,7 +53,7 @@ impl<'a> JobFields<'a> {
         }
     }
 
-    // formal: core — Borrow Home policy fields and emit the checked tag for the observed mode. | cma_sandbox_adapter::home_export_job_shape::home_claim_mode_tag
+    // formal: blocked — Borrow the exact Home policy after projecting its Wire mode. | Runtime Wire HomeVolumeMode and Sandbox Adapter home_claim_mode_tag | Preserve all three observed modes and every other policy field. | provider::home_volumes::snapshot_jobs::identity::authority::raw_home_modes_keep_exact_tags
     fn home_policy(&mut self, policy: &'a HomeVolumePolicy) {
         let HomeVolumePolicy {
             mode,
