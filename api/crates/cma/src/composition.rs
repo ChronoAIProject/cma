@@ -37,7 +37,7 @@ mod legal_consent;
 mod media;
 mod notifications;
 #[cfg(test)]
-pub(crate) use notifications::routes::notification_copy_authority_for_test;
+pub(crate) use notifications::routes::{authenticated_inbox, notification_copy_authority_for_test};
 mod observation;
 mod outbox;
 #[cfg(test)]

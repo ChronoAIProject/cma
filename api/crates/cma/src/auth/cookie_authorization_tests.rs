@@ -380,6 +380,8 @@ mod cooldown_tests;
 
 #[path = "cookie_authorization_tests/live_evidence_tests.rs"]
 mod live_evidence_tests;
+#[path = "cookie_authorization_tests/notification_credential_tests.rs"]
+mod notification_credential_tests;
 #[path = "cookie_authorization_tests/replica_verification_tests.rs"]
 mod replica_verification_tests;
 
