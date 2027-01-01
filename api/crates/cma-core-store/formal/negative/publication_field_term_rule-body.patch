@@ -1,11 +1,7 @@
 --- a/src/agent_log_segments/writer_commit/fields.rs
 +++ b/src/agent_log_segments/writer_commit/fields.rs
-@@ -225,5 +225,5 @@
-         (Some(value), _) => FieldTerm::Value(value),
+@@ -226,3 +226,3 @@ pub fn field_term<T>(place: FieldPlace, planned: Option<T>) -> FieldTerm<T> {
          (None, FieldPlace::NextRow) => FieldTerm::Omitted,
 -        (None, FieldPlace::Guard) => FieldTerm::MustBeAbsent,
--    }
--}
 +        (None, FieldPlace::Guard) => FieldTerm::Omitted,
-+    }
-+}
+     }
