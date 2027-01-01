@@ -535,7 +535,7 @@ pub async fn flush_output<Host: OutputRecorderHost>(
 }
 
 
-// formal: blocked — Keep the original Layer 2 Store variant and exact detail in the checked retry selection. | Layer 2 AgentConversationError | The Store result selects the foreign projection before output_store_action. | live_output_recorder::store_action_retains_every_raw_result
+// formal: blocked — Keep the original Layer 2 Store variant and exact detail in the checked retry selection. | Layer 2 AgentConversationError | The Store result selects the foreign projection before output_store_action. | live_output_recorder::tests::store_action_retains_every_raw_result
 fn project_store_action<T>(
     result: &Result<T, AgentConversationError>,
 ) -> OutputStoreAction<'_, &T, &AgentConversationError> {
@@ -547,26 +547,6 @@ fn project_store_action<T>(
     output_store_action(observed)
 }
 
-#[test]
-fn store_action_retains_every_raw_result() {
-    let ok = Ok(17u64);
-    assert_eq!(project_store_action(&ok), OutputStoreAction::Use(&17));
-
-    let unavailable = Err::<u64, _>(AgentConversationError::Unavailable("retry detail 29".into()));
-    assert_eq!(
-        project_store_action(&unavailable),
-        OutputStoreAction::Retry("retry detail 29"),
-    );
-
-    for error in [
-        AgentConversationError::NotFound,
-        AgentConversationError::StaleGeneration,
-        AgentConversationError::InvalidState("invalid state 31"),
-        AgentConversationError::Corrupt("corrupt detail 37".into()),
-        AgentConversationError::ReopenOutputDiscontinuity,
-        AgentConversationError::CapacityExceeded,
-    ] {
-        let result = Err::<u64, _>(error.clone());
-        assert_eq!(project_store_action(&result), OutputStoreAction::Refuse(&error));
-    }
-}
+#[cfg(test)]
+#[path = "live_output_recorder_tests.rs"]
+mod tests;
