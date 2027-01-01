@@ -284,13 +284,9 @@ pub(super) async fn publish_agents(
                     session,
                 )
                 .await?;
-                let (next_agent, extra_fields, unset) = match settlement {
-                    Some(settlement) => (
-                        settlement.agent,
-                        Some(settlement.fields),
-                        Some(settlement.unset),
-                    ),
-                    None => (change.agent.clone(), None, None),
+                let (next_agent, unset) = match settlement {
+                    Some(settlement) => (settlement.agent, Some(settlement.unset)),
+                    None => (change.agent.clone(), None),
                 };
 
                 let mut fields =
@@ -335,9 +331,6 @@ pub(super) async fn publish_agents(
                     )
                     .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
                 );
-                if let Some(extra_fields) = extra_fields {
-                    fields.extend(extra_fields);
-                }
                 published.agents.push(next_agent);
                 published.logs.extend(batch);
                 let mut update = doc! { "$set": fields };
