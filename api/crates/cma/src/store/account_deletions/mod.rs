@@ -6,7 +6,8 @@ use mongodb::{
     options::Hint,
     Collection, Database,
 };
-use std::{collections::BTreeSet, time::Duration};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use tokio::sync::Mutex;
 
 mod completion_proof;
 mod events;
@@ -30,6 +31,7 @@ pub(crate) const PROGRESS: &str = "account_erasure_progress";
 pub(crate) const DRAIN_EVIDENCE: &str = "account_erasure_drain_evidence";
 pub(super) use completion_proof::{completion_sha256, COMPLETION_SHA256};
 use events::event_document;
+pub(in crate::store) use indexes::prepare_admission_indexes;
 pub(super) use records::read_record;
 use records::{key_hash, record_document};
 
@@ -38,8 +40,14 @@ pub(crate) struct MongoAccountDeletionStore {
     database: Database,
     records: Collection<Document>,
     events: Collection<Document>,
+    recheck_scan: Arc<Mutex<writes::RecheckScan>>,
 }
 impl MongoAccountDeletionStore {
+    #[cfg(test)]
+    pub(in crate::store) async fn allow_next_recheck_scan(&self) {
+        self.recheck_scan.lock().await.allow_next_scan();
+    }
+
     /// The database this store and the erasure it records live in.
     pub(crate) fn database(&self) -> &Database {
         &self.database
@@ -50,6 +58,7 @@ impl MongoAccountDeletionStore {
             database: database.clone(),
             records: super::durability::majority_collection(database, RECORDS),
             events: super::durability::majority_collection(database, EVENTS),
+            recheck_scan: Arc::default(),
         }
     }
     pub(crate) async fn require_admission_schema(&self) -> Result<(), StoreError> {
@@ -61,7 +70,7 @@ impl MongoAccountDeletionStore {
         super::schema::initialize_collections(database, &[RECORDS, EVENTS, "sandbox_admissions"])
             .await?;
         let store = Self::from_database(database);
-        indexes::ensure(&store).await.map_err(|error| {
+        prepare_admission_indexes(database).await.map_err(|error| {
             StoreError::Unavailable(format!("initialize account deletion indexes: {error}"))
         })?;
         Ok(store)
@@ -181,6 +190,11 @@ impl AccountDeletionStore for MongoAccountDeletionStore {
             .map(read_record)
             .transpose()
     }
+    // formal: no decision — Forward the explicit observation time to the blocked scan.
+    async fn recheck_blocked(&self, now: &str) -> Result<(), AccountDeletionError> {
+        writes::recheck_due(self, now).await
+    }
+    // formal: no decision — Forward the explicit claim time, holder and lease.
     async fn claim_due(
         &self,
         holder: &str,

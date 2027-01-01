@@ -21,6 +21,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod checkpoint;
+pub(in crate::store) use checkpoint::recheck_records_checkpoint;
 mod evidence;
 mod gateway;
 mod homes;

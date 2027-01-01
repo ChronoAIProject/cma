@@ -1,0 +1,11 @@
+--- a/src/account_deletion/recheck.rs
++++ b/src/account_deletion/recheck.rs
+@@ -136,7 +136,7 @@
+                     owner: observed_owner,
+                     retired: true,
+                 },
+-            ) if observed_sandbox == sandbox_id.as_str() && observed_owner == owner => {
++            ) if observed_sandbox == sandbox_id.as_str() => {
+                 BlockedRecheck::Rearm
+             }
+             _ => BlockedRecheck::Defer,

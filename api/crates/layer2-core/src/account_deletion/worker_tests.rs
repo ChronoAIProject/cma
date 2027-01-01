@@ -257,11 +257,15 @@ async fn a_blocked_step_or_any_residue_stops_the_erasure() {
 
 include!("worker_tests/verification_and_renewal.rs");
 
-/// How a store's commit fails.
+const HELD_CLAIM_AT: &str = "2026-01-01T00:00:00Z";
+
+/// How a store call fails.
 #[derive(Clone, Copy, PartialEq)]
 enum Fault {
     /// Another replica's claim superseded the lease.
     Superseded,
+    /// The claim arrives after its lease has already expired.
+    ExpiredClaim,
     /// The transition committed, but its acknowledgement was lost.
     AckLost,
     /// The transaction aborted, but the outcome was reported as unknown.
@@ -273,7 +277,7 @@ enum Fault {
     CompetingCheckpoint,
 }
 
-/// A memory store whose commits fail with `Fault`.
+/// A memory store with a scripted claim or commit fault.
 struct Faulty(Arc<MemoryAccountDeletionStore>, Fault);
 
 #[async_trait]
@@ -317,7 +321,12 @@ impl AccountDeletionStore for Faulty {
         now: &str,
         lease: Duration,
     ) -> Result<Option<AccountDeletion>, AccountDeletionError> {
-        self.0.claim_due(holder, now, lease).await
+        let claimed_at = if self.1 == Fault::ExpiredClaim {
+            HELD_CLAIM_AT
+        } else {
+            now
+        };
+        self.0.claim_due(holder, claimed_at, lease).await
     }
     async fn committed(
         &self,
@@ -336,6 +345,7 @@ impl AccountDeletionStore for Faulty {
         checkpoint: Option<ErasureCheckpoint>,
     ) -> Result<(), AccountDeletionError> {
         match self.1 {
+            Fault::ExpiredClaim => panic!("an expired claim must not commit an effect"),
             Fault::Superseded => return Err(AccountDeletionError::StaleFence),
             Fault::AckLost => {
                 self.0

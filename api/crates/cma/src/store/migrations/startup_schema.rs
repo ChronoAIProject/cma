@@ -400,6 +400,16 @@ pub(crate) async fn provision_fixture(db: &Database, native: bool) -> Result<()>
 
 #[cfg(test)]
 pub(crate) async fn apply_fixture(db: &Database, native: bool, predecessor: bool) -> Result<Value> {
+    apply_fixture_with_account_deletion(db, native, predecessor, false).await
+}
+
+#[cfg(test)]
+pub(crate) async fn apply_fixture_with_account_deletion(
+    db: &Database,
+    native: bool,
+    predecessor: bool,
+    account_deletion: bool,
+) -> Result<Value> {
     let plan = Plan::load(db).await?;
     let manifest = plan.manifest()?;
     let runner = runner(db, manifest).await?;
@@ -409,6 +419,7 @@ pub(crate) async fn apply_fixture(db: &Database, native: bool, predecessor: bool
             "CHRONO_SANDBOX_PROVIDER" if native => Some("agent-sandbox".into()),
             "CHRONO_WARM_POOL_V2_ENABLED" => Some("true".into()),
             "CHRONO_DEPLOYMENT_ID" => Some("fixture".into()),
+            "CHRONO_ACCOUNT_DELETION_ENABLED" if account_deletion => Some("true".into()),
             _ => None,
         })
     })

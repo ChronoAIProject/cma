@@ -1,0 +1,8 @@
+--- a/src/account_deletion/recheck.rs
++++ b/src/account_deletion/recheck.rs
+@@ -151,4 +151,4 @@
+ ))]
+ pub fn claim_effect_is_live(expires: Option<u64>, observed: Option<u64>) -> bool {
+-    matches!((expires, observed), (Some(expires), Some(observed)) if expires > observed)
++    matches!((expires, observed), (Some(expires), Some(observed)) if expires >= observed)
+ }

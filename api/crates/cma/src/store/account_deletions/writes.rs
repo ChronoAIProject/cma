@@ -4,6 +4,9 @@ use crate::store::sandbox_mongo::{
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
 
+mod recheck;
+pub(super) use recheck::{recheck_due, RecheckScan};
+
 pub(super) async fn claim_due(
     store: &MongoAccountDeletionStore,
     holder: &str,
