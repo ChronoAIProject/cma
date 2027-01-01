@@ -1,6 +1,7 @@
 //! Hosted sandbox implementation shared by agent providers.
 
 mod acp;
+#[path = "acp_context_refresh_caller.rs"]
 mod acp_context_refresh;
 mod acp_correlation {
     #[cfg(test)]

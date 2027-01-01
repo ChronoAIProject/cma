@@ -4450,3 +4450,8 @@ items = ["hosted_acp_ingress", "hosted_acp_ingress_policy"]
 check = "exports"
 text = "Keep the original retained JSON reservation through each borrowed RPC view."
 items = ["hosted_retained_json"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep retained context refresh and the original runtime effect order on its idle session."
+items = ["hosted_acp_context_refresh"]

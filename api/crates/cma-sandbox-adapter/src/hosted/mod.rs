@@ -233,3 +233,5 @@ pub mod acp_ingress;
 pub mod acp_ingress_policy;
 
 pub mod retained_json;
+
+pub mod acp_context_refresh;
