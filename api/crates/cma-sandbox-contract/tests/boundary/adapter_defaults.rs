@@ -367,3 +367,21 @@ async fn optional_pool_port_preserves_the_original_census() {
         ["sandbox-a", "sandbox-b"],
     );
 }
+
+#[test]
+fn recovery_inspection_preserves_the_original_error() {
+    use cma_sandbox_contract::runtime_recovery::RuntimeRecoveryInspectionError;
+
+    let refusal = RuntimeRecoveryInspectionError::Refused;
+    let detail = "original runtime recovery evidence is incomplete or changed";
+    assert_eq!(refusal.to_string(), detail);
+    assert_eq!(
+        AdapterError::from(refusal),
+        AdapterError::Rejected(detail.into())
+    );
+    let exact = AdapterError::StaleFence { current_fence: 7 };
+    assert_eq!(
+        AdapterError::from(RuntimeRecoveryInspectionError::Adapter(exact.clone())),
+        exact,
+    );
+}

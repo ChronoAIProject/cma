@@ -1,0 +1,8 @@
+--- a/src/adapter/default_rules_spec.rs
++++ b/src/adapter/default_rules_spec.rs
+@@ -59,4 +59,3 @@
+         Some(error) => result matches Ok(original) && original == error,
+-        None => result matches Err(message)
+-            && message@ == "original runtime recovery evidence is incomplete or changed"@,
++        None => result is Err,
+     }

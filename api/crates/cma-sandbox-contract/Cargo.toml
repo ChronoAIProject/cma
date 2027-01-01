@@ -2467,6 +2467,7 @@ items = [
     "adapter::default_rules::inspection_route",
     "adapter::default_rules::native_census_port",
     "adapter::default_rules::provision_route",
+    "adapter::default_rules::recovery_inspection_error",
     "adapter::default_rules::retained_context_admitted",
     "runtime::RetainedRuntimeAuthority",
     "runtime::RetainedRuntimeAuthority::revalidate",

@@ -1,0 +1,7 @@
+--- a/src/adapter/default_rules.rs
++++ b/src/adapter/default_rules.rs
+@@ -86,3 +86,3 @@
+ pub fn recovery_inspection_error<T>(provider_error: Option<T>) -> Result<T, &'static str> {
+-    provider_error.ok_or(INCOMPLETE_RECOVERY_EVIDENCE)
++    provider_error.ok_or("recovery refused")
+ }

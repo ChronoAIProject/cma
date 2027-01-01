@@ -1,6 +1,7 @@
 use cma_runtime_wire::{runtime::RuntimeHandle, runtime_status::RuntimeStatusRequest};
 use crate::{
     adapter::{RuntimeAdoptionRequest, RuntimeObservation, RuntimeTransitionPermit, SandboxAdapterTypes},
+    adapter::default_rules::{recovery_inspection_error, INCOMPLETE_RECOVERY_EVIDENCE},
     error::{AdapterError, Result},
 };
 use serde::{Deserialize, Serialize};
@@ -61,18 +62,20 @@ pub struct NonexecutingRecoveryVerification<Adoption> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum RuntimeRecoveryInspectionError {
-    #[error("original runtime recovery evidence is incomplete or changed")]
+    #[error("{}", INCOMPLETE_RECOVERY_EVIDENCE)]
     Refused,
     #[error(transparent)]
     Adapter(#[from] AdapterError),
 }
 
 impl From<RuntimeRecoveryInspectionError> for AdapterError {
+    // formal: core — Preserve the exact provider error or return the existing incomplete-evidence refusal. | Error payload projection | Pass the supplied variant's original payload and map the fixed refusal to Rejected. | adapter::default_rules::recovery_inspection_error
     fn from(error: RuntimeRecoveryInspectionError) -> Self {
-        match error {
-            RuntimeRecoveryInspectionError::Refused => Self::Rejected(error.to_string()),
-            RuntimeRecoveryInspectionError::Adapter(error) => error,
-        }
+        let provider_error = match error {
+            RuntimeRecoveryInspectionError::Refused => None,
+            RuntimeRecoveryInspectionError::Adapter(error) => Some(error),
+        };
+        recovery_inspection_error(provider_error).unwrap_or_else(|message| Self::Rejected(message.into()))
     }
 }
 
