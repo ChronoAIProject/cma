@@ -1,6 +1,6 @@
 //! Authorize a permission reply before answering or replaying it.
 
-// formal: blocked — Keep the original lock throughout lookup and restoration. | Per-bridge permission map | A present entry never consults fallback storage and missing evidence refuses the reply. | permission_replay
+// formal: blocked — Keep the original lock throughout lookup and restoration. | Per-bridge permission map | A present entry never consults fallback storage and missing evidence refuses the reply. | full_retained_table_refuses_before_receipt_and_keeps_answer_replay
 pub fn resolve<T, R, E>(
     cached: Option<T>,
     recovered: Option<&R>,

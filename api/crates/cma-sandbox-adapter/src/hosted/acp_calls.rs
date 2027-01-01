@@ -8,12 +8,12 @@ pub enum WaitError {
     Stalled,
 }
 
-// formal: blocked — Read the original wire method. | UTF-8 method matching | Only the three handshake calls may use durable output progress. | first_retained_output_must_match_ready
+// formal: blocked — Read the original wire method. | UTF-8 method matching | Only the three handshake calls may use durable output progress. | startup_idle_deadline_advances_only_after_durable_ack_progress
 pub fn follows_output(method: &str) -> bool {
     matches!(method, "initialize" | "session/load" | "session/resume")
 }
 
-// formal: blocked — Reset the idle deadline only after successful durable progress. | Tokio timer and provider watch | Keep the existing outer sign-in deadline across watch shutdown and abandon only the idle timer. | first_retained_output_must_match_ready
+// formal: blocked — Reset the idle deadline only after successful durable progress. | Tokio timer and provider watch | Keep the existing outer sign-in deadline across watch shutdown and abandon only the idle timer. | acp_evidence_tests::pending_response_outlives_progress_shutdown
 pub async fn wait<T, E>(
     mut waiting: impl Future<Output = Result<T, E>> + Unpin,
     deadline: Duration,
@@ -39,7 +39,7 @@ pub async fn wait<T, E>(
     }
 }
 
-// formal: blocked — Return the original owned frame or original diagnostic. | Admitted frame and error rendering | Never turn a JSON RPC error into a successful result, even if a result field also exists. | first_retained_output_must_match_ready
+// formal: blocked — Return the original owned frame or original diagnostic. | Admitted frame and error rendering | Never turn a JSON RPC error into a successful result, even if a result field also exists. | acp_evidence_tests::rpc_error_wins_even_with_a_result
 pub fn result<F: std::ops::Deref<Target = serde_json::Value>, E>(
     frame: F,
     deny: impl FnOnce(&serde_json::Value) -> E,

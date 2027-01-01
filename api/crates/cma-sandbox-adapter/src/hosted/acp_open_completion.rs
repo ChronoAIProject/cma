@@ -28,7 +28,7 @@ impl CompletionReceipt {
     pub fn binding(&self) -> (&str, &str) {
         (&self.session_id, &self.binding_digest)
     }
-    // formal: blocked — Compare the challenged generation and binding before adoption. | Strict typed JSON receipt, UUID, budgeted key sorting and SHA-256 | Compare the challenged generation and binding before adoption. Preserve canonical digest ordering across both allocation modes. | acp_evidence_tests::all_dialogue_digest_vectors
+    // formal: blocked — Compare the challenged generation and binding before adoption. | Strict typed JSON receipt, UUID, budgeted key sorting and SHA-256 | Compare the challenged generation and binding before adoption. Preserve canonical digest ordering across both allocation modes. | acp_evidence_tests::only_a_fresh_bound_receipt_proves_the_same_open
     pub fn authentic(&self, conversation: &str, challenge: &str, digest: &str) -> bool {
         rules::completion_envelope(
             self.complete,
@@ -43,7 +43,7 @@ impl CompletionReceipt {
         ) && uuid4(&self.process_nonce)
             && uuid4(&self.open_generation)
     }
-    // formal: blocked — Compare the challenged generation and binding before adoption. | Strict typed JSON receipt, UUID, budgeted key sorting and SHA-256 | Compare the challenged generation and binding before adoption. Preserve canonical digest ordering across both allocation modes. | acp_evidence_tests::all_dialogue_digest_vectors
+    // formal: blocked — Compare the challenged generation and binding before adoption. | Strict typed JSON receipt, UUID, budgeted key sorting and SHA-256 | Compare the challenged generation and binding before adoption. Preserve canonical digest ordering across both allocation modes. | acp_evidence_tests::only_a_fresh_bound_receipt_proves_the_same_open
     pub fn same_owner(&self, current: &Self) -> bool {
         current.complete == self.complete
             && current.version == self.version
@@ -99,7 +99,7 @@ struct CurrentSession {
     binding_digest: String,
 }
 
-// formal: blocked — Compare the challenged generation and binding before adoption. | Strict typed JSON receipt, UUID, budgeted key sorting and SHA-256 | Compare the challenged generation and binding before adoption. Preserve canonical digest ordering across both allocation modes. | acp_evidence_tests::all_dialogue_digest_vectors
+// formal: blocked — Compare the challenged generation and binding before adoption. | Strict typed JSON receipt, UUID, budgeted key sorting and SHA-256 | Compare the challenged generation and binding before adoption. Preserve canonical digest ordering across both allocation modes. | acp_evidence_tests::unrelated_or_pending_conversation_is_never_adopted
 pub fn current_choice(
     opens: &CurrentOpens,
     challenge: &str,
@@ -179,7 +179,7 @@ impl std::io::Write for DigestWriter {
     }
 }
 
-// formal: blocked — Read admitted snapshots without allocating a second canonical object. | SHA-256 and Serde byte writer | Require the validated shape and account every separator before hashing. | digest_matches_all_pinned_native_vectors
+// formal: blocked — Read admitted snapshots without allocating a second canonical object. | SHA-256 and Serde byte writer | Require the validated shape and account every separator before hashing. | acp_evidence_tests::all_dialogue_digest_vectors
 pub struct PreparedDigest<'a> {
     cwd: &'a str,
     servers: &'a [Value],
@@ -187,7 +187,7 @@ pub struct PreparedDigest<'a> {
 }
 
 impl<'a> PreparedDigest<'a> {
-    // formal: blocked — Borrow the same server tree for admission and hashing. | std::path, Serde, checked key count | Only accepted absolute roots with at most 32 servers reach canonical emission. | admitted_digest_rejects_invalid_input_and_releases_partial_reservations
+    // formal: blocked — Borrow the same server tree for admission and hashing. | std::path, Serde, checked key count | Only accepted absolute roots with at most 32 servers reach canonical emission. | acp_evidence_tests::all_dialogue_digest_vectors
     pub fn prepare(cwd: &'a str, servers: &'a [Value]) -> Result<Self, EncodingError> {
         if !std::path::Path::new(cwd).is_absolute() || servers.len() > 32 {
             return Err(EncodingError);
@@ -202,7 +202,7 @@ impl<'a> PreparedDigest<'a> {
     pub fn keys(&self) -> usize {
         self.keys
     }
-    // formal: blocked — Write the admitted snapshot in canonical order. | Serde UTF-16 ordering and SHA-256 | Preserve the reference vectors and use digest_room on each actual write before the hash absorbs it. | digest_matches_all_pinned_native_vectors
+    // formal: blocked — Write the admitted snapshot in canonical order. | Serde UTF-16 ordering and SHA-256 | Preserve the reference vectors and use digest_room on each actual write before the hash absorbs it. | acp_evidence_tests::all_dialogue_digest_vectors
     pub fn finish(self) -> Result<String, EncodingError> {
         let Self { cwd, servers, .. } = self;
         use std::{fmt::Write as _, io::Write as _};

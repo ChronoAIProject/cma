@@ -145,7 +145,12 @@ pub fn prompt_restore(
     requested: Option<&str>,
     owner: &str,
 ) -> bool {
-    active_prompt(active, expected) && has_stream && active_prompt(requested, owner)
+    match (active, requested) {
+        (Some(prompt), Some(conversation)) => {
+            has_stream && prompt == expected && conversation == owner
+        }
+        _ => false,
+    }
 }
 
 // Rule — Recovered prompt state requires an explicit retained conversation.

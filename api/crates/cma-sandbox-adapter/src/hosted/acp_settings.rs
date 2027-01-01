@@ -85,7 +85,7 @@ pub fn prompt_allowed(prompt: &str) -> bool {
     prompt.len() <= 32 * 1024 && !prompt.contains('\0')
 }
 
-// formal: blocked — Require the literal true, exact client session and the original admitted instruction digest. | Serde Value and retained response | Compare the echoed digest under the same session and reject missing or untyped fields. | instructions_confirmation_follows_the_request
+// formal: blocked — Require the literal true, exact client session and the original admitted instruction digest. | Serde Value and retained response | Compare the echoed digest under the same session and reject missing or untyped fields. | instruction_update_requires_exact_native_thread_and_content_acknowledgement
 pub fn confirmed(answer: &serde_json::Value, session: &str, expected: &str) -> bool {
     !(answer.get("applied").and_then(serde_json::Value::as_bool) != Some(true)
         || answer.get("sessionId").and_then(serde_json::Value::as_str) != Some(session)

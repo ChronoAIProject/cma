@@ -2,7 +2,7 @@
 use super::acp_evidence as rules;
 use serde_json::Value;
 
-// formal: blocked — Preserve the original response until the method decision. | Retained JSON owner and transport callbacks | Only retained_restore admits a load after resume. session_reply binds the result to the original session. | retained_resume
+// formal: blocked — Preserve the original response until the method decision. | Retained JSON owner and transport callbacks | Only retained_restore admits a load after resume. session_reply binds the result to the original session. | acp_evidence_tests::only_a_missing_method_may_issue_a_second_request
 pub async fn restore<F: std::ops::Deref<Target = Value>, E>(
     session: &str,
     resume: bool,
