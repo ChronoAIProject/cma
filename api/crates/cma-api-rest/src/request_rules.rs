@@ -903,6 +903,21 @@ pub fn entry_cookie_value(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
     None
 }
 
+#[cfg(verus_keep_ghost)]
+verus! {
+proof fn entry_timestamp_extension(digits: Seq<u8>, end: int)
+    requires 0 < end <= digits.len(),
+    ensures crate::creation_key::decimal_day_value(digits.take(end))
+        == 10 * crate::creation_key::decimal_day_value(digits.take(end - 1))
+            + (digits[end - 1] as int - b'0'),
+{
+    let next = digits.take(end);
+    vstd::assert_seqs_equal!(next.drop_last() == digits.take(end - 1));
+    assert(next.last() == digits[end - 1]);
+    reveal_with_fuel(crate::creation_key::decimal_day_value, 2);
+}
+}
+
 /// Parse the unsigned decimal timestamp accepted in a Trigger entry cookie.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_timestamp_rule(bytes@, result)))]
 pub fn parse_entry_timestamp(bytes: &[u8]) -> Option<u64> {
@@ -936,36 +951,12 @@ pub fn parse_entry_timestamp(bytes: &[u8]) -> Option<u64> {
         let next = value as u128 * 10 + (digit - b'0') as u128;
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
-            proof fn entry_timestamp_extension(digits: Seq<u8>, end: int)
-                requires 0 < end <= digits.len(),
-                ensures crate::creation_key::decimal_day_value(digits.take(end))
-                    == 10 * crate::creation_key::decimal_day_value(digits.take(end - 1))
-                        + (digits[end - 1] as int - b'0'),
-            {
-                let next = digits.take(end);
-                vstd::assert_seqs_equal!(next.drop_last() == digits.take(end - 1));
-                assert(next.last() == digits[end - 1]);
-                reveal_with_fuel(crate::creation_key::decimal_day_value, 2);
-            }
-
             entry_timestamp_extension(digits@, end as int + 1);
         }
         if next > u64::MAX as u128 {
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
                 if entry_timestamp_text(bytes@) {
-                    proof fn entry_timestamp_extension(digits: Seq<u8>, end: int)
-                        requires 0 < end <= digits.len(),
-                        ensures crate::creation_key::decimal_day_value(digits.take(end))
-                            == 10 * crate::creation_key::decimal_day_value(digits.take(end - 1))
-                                + (digits[end - 1] as int - b'0'),
-                    {
-                        let next = digits.take(end);
-                        vstd::assert_seqs_equal!(next.drop_last() == digits.take(end - 1));
-                        assert(next.last() == digits[end - 1]);
-                        reveal_with_fuel(crate::creation_key::decimal_day_value, 2);
-                    }
-
                     proof fn entry_timestamp_prefix_bound(digits: Seq<u8>, prefix: int, end: int)
                         requires
                             0 <= prefix <= end <= digits.len(),
