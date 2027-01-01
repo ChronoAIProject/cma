@@ -582,14 +582,15 @@ impl ScopedAgentControls for MongoAgentControls {
         let invalid = || {
             SandboxStoreError::InvalidTransaction("Agent control claim lacks a retained runtime")
         };
-        let (runtime_id, runtime_generation, boot_id) = scoped_control_claim_runtime(
-            sandbox.runtime.as_ref().map(|runtime| (
-                runtime.runtime_id.as_str(),
-                runtime.provision_generation,
-                runtime.boot_id.as_deref(),
-            ))
-        )
-        .ok_or_else(invalid)?;
+        let (runtime_id, runtime_generation, boot_id) =
+            scoped_control_claim_runtime(sandbox.runtime.as_ref().map(|runtime| {
+                (
+                    runtime.runtime_id.as_str(),
+                    runtime.provision_generation,
+                    runtime.boot_id.as_deref(),
+                )
+            }))
+            .ok_or_else(invalid)?;
         let home_identity = sandbox
             .lifecycle
             .home
@@ -645,11 +646,13 @@ impl ScopedAgentControls for MongoAgentControls {
                 Some(id),
                 &claim.context.lease.owner_member,
                 claim.context.owner_epoch,
-                owner.as_ref().map(|owner| (
-                    owner.agent_id.as_str(),
-                    owner.instance_id.as_str(),
-                    owner.epoch,
-                )),
+                owner.as_ref().map(|owner| {
+                    (
+                        owner.agent_id.as_str(),
+                        owner.instance_id.as_str(),
+                        owner.epoch,
+                    )
+                }),
                 result,
             )
         };
