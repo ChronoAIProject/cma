@@ -121,4 +121,16 @@ pub open spec fn settlement_command_rule(terms: [SettlementTerm; 4]) -> bool {
             &&& !row.fields.contains("channel_history_seal"@)
         }
 }
+
+pub open spec fn settlement_writer_lock_order_rule(locks: Seq<SettlementWriterLock>) -> bool {
+    &&& locks.len() == 2
+    &&& locks[0] is Agent
+    &&& locks[1] is Platform
+}
+
+pub open spec fn settlement_writer_drop_order_rule<W, P>(writer: Option<W>, platform: Option<P>, guards: (Option<P>, Option<W>)) -> bool {
+    &&& guards.0 == platform
+    &&& guards.1 == writer
+}
+
 }

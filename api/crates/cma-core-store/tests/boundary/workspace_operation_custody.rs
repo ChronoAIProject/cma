@@ -180,3 +180,22 @@ fn the_first_lease_of_a_workspace_is_open_at_its_admission() {
     assert_eq!(lease.deadline_at_ms, usual.deadline_at_ms);
     assert!(initial_workspace_lease(&workspace, "yesterday").is_err());
 }
+
+#[test]
+fn only_an_applied_removal_write_succeeds() {
+    use cma_core_store::guarded::TransitionOutcome;
+    assert_eq!(
+        removal_write_answer(Ok::<_, &str>(TransitionOutcome::Applied)),
+        RemovalWrite::Applied
+    );
+    for outcome in [TransitionOutcome::Superseded, TransitionOutcome::StaleFence] {
+        assert_eq!(
+            removal_write_answer(Ok::<_, &str>(outcome)),
+            RemovalWrite::Conflict
+        );
+    }
+    assert_eq!(
+        removal_write_answer(Err("the storage error")),
+        RemovalWrite::Failed("the storage error")
+    );
+}

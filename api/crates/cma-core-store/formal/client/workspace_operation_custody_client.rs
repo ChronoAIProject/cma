@@ -1,4 +1,5 @@
 use cma_core_store::workspace_operation_custody::rules::*;
+use cma_kit_mongo::guarded::TransitionOutcome;
 use cma_sandbox_domain::lease::MajorOpKind;
 use cma_sandbox_domain::status::{SandboxStatus, WorkspaceStatus};
 use vstd::prelude::*;
@@ -73,4 +74,13 @@ verus! {
         let until = initial_lease_end(at);
         assert(custody_has_ended(until, at as int) && custody_has_ended(until, at + 1) && !custody_has_ended(until, at - 1)); // checks initial_lease_rule as operation-custody-initial with workspace_operation_custody_client::a_new_operation_can_be_claimed_at_its_admission in workspace_operation_custody::the_first_lease_of_a_workspace_is_open_at_its_admission
     }
+
+pub fn only_an_applied_removal_write_succeeds() {
+    let applied = removal_write_answer(Ok::<_, u8>(TransitionOutcome::Applied));
+    let superseded = removal_write_answer(Ok::<_, u8>(TransitionOutcome::Superseded));
+    let stale = removal_write_answer(Ok::<_, u8>(TransitionOutcome::StaleFence));
+    let failed = removal_write_answer(Err(7u8));
+    assert(applied is Applied && superseded is Conflict && stale is Conflict && failed == RemovalWrite::Failed(7u8)); // checks removal_write_answer_rule with workspace_operation_custody_client::only_an_applied_removal_write_succeeds in workspace_operation_custody::only_an_applied_removal_write_succeeds
+}
+
 }

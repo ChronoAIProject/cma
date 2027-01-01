@@ -20,4 +20,11 @@ pub open spec fn recovery_parent_rule<L>(
     &&& parent.before_ms == lease_until_ms
 }
 
+pub open spec fn recovery_clock_source_rule<T>(shard: u16, owner: Option<T>, result: Option<(u16, T)>) -> bool {
+    match owner {
+        Some(member) => result == Some((shard, member)),
+        None => result is None,
+    }
+}
+
 }

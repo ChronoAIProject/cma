@@ -3,7 +3,8 @@ use super::*;
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::workspace_removal::{apply_removal, IncarnationPath, TombstoneParent};
 use crate::store::workspaces::workspace_replacement_fields;
-use cma_core_store::guarded::{transition_with_fence, GuardedWriteError, TransitionOutcome};
+use cma_core_store::guarded::{transition_with_fence, GuardedWriteError};
+use cma_core_store::workspace_operation_custody::rules::{removal_write_answer, RemovalWrite};
 use cma_core_store::workspace_operation_custody::SettlementPort;
 pub(in crate::store) use cma_core_store::workspace_operation_custody::{
     initial_workspace_lease, lease_bson, settle_paused_workspace_removal, settle_workspace_removal,
@@ -40,6 +41,7 @@ impl SettlementPort for MongoSandboxStore {
         Box::pin(self.append_dir_tombstones(session, parent, paths))
     }
 
+    // formal: blocked — Settle only an applied Removing write under the supplied Workspace fence. | MongoDB driver and BSON | Core Store decision: workspace_operation_custody::rules::removal_write_answer. The transition receives the original row, fields, fence and session. Driver errors and corrupt documents keep their details. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::c2_workspace_paused_delete_cascades_without_runtime
     fn write_removed<'a>(
         &'a self,
         session: &'a mut mongodb::ClientSession,
@@ -48,7 +50,7 @@ impl SettlementPort for MongoSandboxStore {
         fields: Document,
     ) -> BoxFuture<'a, Result<(), ApplyError>> {
         Box::pin(async move {
-            let outcome = transition_with_fence(
+            let write = transition_with_fence(
                 &self.workspaces,
                 session,
                 id,
@@ -56,17 +58,17 @@ impl SettlementPort for MongoSandboxStore {
                 "removing",
                 doc! {"$set": fields},
             )
-            .await
-            .map_err(|error| match error {
-                GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
-                GuardedWriteError::Invalid(detail) => {
-                    ApplyError::Domain(SandboxStoreError::Corrupt(detail))
+            .await;
+            match removal_write_answer(write) {
+                RemovalWrite::Applied => Ok(()),
+                RemovalWrite::Conflict => Err(ApplyError::Domain(SandboxStoreError::Conflict)),
+                RemovalWrite::Failed(GuardedWriteError::Mongo(error)) => {
+                    Err(ApplyError::Driver(error))
                 }
-            })?;
-            if outcome != TransitionOutcome::Applied {
-                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+                RemovalWrite::Failed(GuardedWriteError::Invalid(detail)) => {
+                    Err(ApplyError::Domain(SandboxStoreError::Corrupt(detail)))
+                }
             }
-            Ok(())
         })
     }
 

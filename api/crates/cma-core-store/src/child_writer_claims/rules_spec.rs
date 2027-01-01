@@ -79,4 +79,16 @@ pub open spec fn claim_terms_rule(terms: [ClaimTerm; 4]) -> bool {
             &&& !row.fields.contains("owned_workspace_cleanup_admission_v1"@)
         }
 }
+
+pub open spec fn claim_retry_hint_agent_rule<T>(enabled: bool, agent: T, result: Option<T>) -> bool {
+    if enabled { result == Some(agent) } else { result is None }
+}
+
+pub open spec fn claim_retry_hint_evidence_rule<T, A, P>(observed: Option<T>, agent: A, parent: P, result: Option<(T, A, P)>) -> bool {
+    match observed {
+        Some(value) => result == Some((value, agent, parent)),
+        None => result is None,
+    }
+}
+
 }

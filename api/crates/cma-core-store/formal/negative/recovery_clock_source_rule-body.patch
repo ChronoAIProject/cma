@@ -1,0 +1,5 @@
+--- a/src/sandbox_storage/unpublished_recovery_admission/rules.rs
++++ b/src/sandbox_storage/unpublished_recovery_admission/rules.rs
+@@ -68,1 +68,1 @@
+-        Some(member) => Some((shard, member)),
++        Some(member) => Some((0, member)),

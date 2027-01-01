@@ -1,0 +1,5 @@
+--- a/src/child_writer_claims/rules.rs
++++ b/src/child_writer_claims/rules.rs
+@@ -197,1 +197,1 @@
+-        Some(value) => Some((value, agent, parent)),
++        Some(_value) => None,

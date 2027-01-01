@@ -1,0 +1,13 @@
+--- a/src/workspace_admission/rules.rs
++++ b/src/workspace_admission/rules.rs
+@@ -303,5 +303,5 @@
+-            let first = if revived {
+-                Some(WorkspaceNotice::Sandbox)
+-            } else {
+-                None
+-            };
++            let first = if revived {
++                None
++            } else {
++                Some(WorkspaceNotice::Sandbox)
++            };

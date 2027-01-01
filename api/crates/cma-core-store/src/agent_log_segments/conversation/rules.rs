@@ -218,3 +218,28 @@ pub fn publication_request<'a, A, L, C, K>(
         ),
     )
 }
+
+// Rule — Only an installed owner service receives the original fence token.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures writer_fence_port_rule(installed, token, result)))]
+pub fn writer_fence_port<P, T>(installed: Option<P>, token: T) -> Option<(P, T)> {
+    match installed {
+        Some(port) => Some((port, token)),
+        None => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PassedOutputEffect {
+    ConfirmChoice,
+    CancelRevisions,
+}
+
+// Rule — Retained-choice confirmation precedes cancellation of the passed output revisions.
+#[cfg_attr(verus_keep_ghost, verus_spec(effects => ensures passed_output_order_rule(effects@)))]
+pub fn passed_output_order() -> [PassedOutputEffect; 2] {
+    [
+        PassedOutputEffect::ConfirmChoice,
+        PassedOutputEffect::CancelRevisions,
+    ]
+}

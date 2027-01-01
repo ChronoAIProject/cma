@@ -9,6 +9,9 @@ use crate::store::{
     agent_ownership::FenceError,
     sandbox_mongo::MongoSandboxStore,
 };
+use cma_core_store::agent_log_segments::conversation::rules::{
+    passed_output_order, writer_fence_port, PassedOutputEffect,
+};
 use cma_core_store::agent_log_segments::conversation::{
     self as shared, ConversationWork, ReplayFence, SegmentWork, UnsegmentedPublication,
     WriterOwnership,
@@ -99,7 +102,7 @@ fn conversation_work(
     }
 }
 
-// formal: no decision — Record the confirmed choice and the passed output of one replacement, in this order.
+// formal: blocked — Confirm the retained choice before recording cancellation of passed output revisions. | BSON document and Layer 2 log entries | Core Store decision: agent_log_segments::conversation::rules::passed_output_order. Both effects receive the original log batch and next Agent and update the same output document. | store::sandbox_mongo_integration_tests::command_ledger_tests::targeted_control_tests::public::cancel_output::paired_interrupt_crosses_usage_only_from_the_post_withdrawal_revision
 fn record_passed_output(
     row: &Document,
     current: &Agent,
@@ -107,18 +110,30 @@ fn record_passed_output(
     entries: &[AgentLogKind],
     fields: &mut Document,
 ) {
-    crate::store::retained_choice_warning::record_confirmation(entries, row, next, fields);
-    cancel_output_revisions::record(row, current, next, entries, fields);
+    for effect in passed_output_order() {
+        match effect {
+            PassedOutputEffect::ConfirmChoice => {
+                crate::store::retained_choice_warning::record_confirmation(
+                    entries, row, next, fields,
+                );
+            }
+            PassedOutputEffect::CancelRevisions => {
+                cancel_output_revisions::record(row, current, next, entries, fields);
+            }
+        }
+    }
 }
 
 /// Fence the ownership that this member holds.
+// formal: blocked — Invoke the installed owner service with the supplied token and session. | MongoDB and application owner service | Core Store decision: agent_log_segments::conversation::rules::writer_fence_port. Core Store rejects a missing or foreign token before this callback. An absent service writes nothing. | store::agent_conversation_store::checkpoint_tests::typed_fence::checkpoint_publication_and_replay_each_fence_the_owner_once
 fn fence_owner<'a>(
     store: &'a MongoSandboxStore,
     owner: &'a OwnershipToken,
     session: &'a mut ClientSession,
 ) -> BoxFuture<'a, Applied<()>> {
     Box::pin(async move {
-        let Some(ownership) = &store.agent_ownership else {
+        let Some((ownership, owner)) = writer_fence_port(store.agent_ownership.as_ref(), owner)
+        else {
             return Ok(());
         };
         ownership

@@ -147,4 +147,16 @@ verus! {
         let terms = command_receipt_terms();
         assert(command_selected(terms, exact(read@, kept@), read@) && !command_selected(terms, changed(read@, kept@, SettlementTerm::Id, other@), read@) && !command_selected(terms, changed(read@, kept@, SettlementTerm::Revision, other@), read@) && !command_selected(terms, marked(read@, kept@, "stale_turn_publication"@), read@) && !command_selected(terms, marked(read@, kept@, "channel_history_seal"@), read@)); // checks settlement_command_rule as turn-settlement-command with stale_turn_settlement_client::a_command_takes_one_receipt in stale_turn_settlement::each_row_is_selected_as_it_was_observed
     }
+
+pub fn the_agent_writer_is_locked_first() {
+    let locks = settlement_writer_lock_order();
+    assert(locks@[0] is Agent && locks@[1] is Platform); // checks settlement_writer_lock_order_rule with stale_turn_settlement_client::the_agent_writer_is_locked_first in stale_turn_settlement::writer_locks_and_guards_have_opposite_orders
+}
+
+pub fn the_platform_guard_is_dropped_first() {
+    let both = settlement_writer_drop_order(Some(7u8), Some(9u16));
+    let only_writer = settlement_writer_drop_order(Some(3u8), None::<u16>);
+    assert(both == (Some(9u16), Some(7u8)) && only_writer == (None, Some(3u8))); // checks settlement_writer_drop_order_rule with stale_turn_settlement_client::the_platform_guard_is_dropped_first in stale_turn_settlement::writer_locks_and_guards_have_opposite_orders
+}
+
 }

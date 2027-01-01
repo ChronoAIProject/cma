@@ -164,4 +164,12 @@ verus! {
             one == other,
     {
     }
+
+pub fn a_revival_notifies_its_sandbox_before_its_workspace() {
+    let replay = committed_workspace_notices(CommittedWorkspace::Existing(7u8));
+    let fresh = committed_workspace_notices(CommittedWorkspace::Created { workspace: 9u8, revived: false });
+    let revived = committed_workspace_notices(CommittedWorkspace::Created { workspace: 11u8, revived: true });
+    assert(replay.0 == 7u8 && !replay.1 && replay.2@[0] is None && replay.2@[1] is None && fresh.0 == 9u8 && fresh.1 && fresh.2@[0] is None && fresh.2@[1] == Some(WorkspaceNotice::Workspace) && revived.0 == 11u8 && revived.1 && revived.2@[0] == Some(WorkspaceNotice::Sandbox) && revived.2@[1] == Some(WorkspaceNotice::Workspace)); // checks committed_workspace_notice_rule with workspace_admission_client::a_revival_notifies_its_sandbox_before_its_workspace in workspace_admission::only_new_workspaces_notify_and_revivals_notify_the_sandbox_first
+}
+
 }

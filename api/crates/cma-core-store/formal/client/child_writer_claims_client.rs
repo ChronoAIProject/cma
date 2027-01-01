@@ -102,4 +102,17 @@ verus! {
         let terms = child_claim_terms();
         assert(claim_selected(terms, exact(read@, kept@), read@) && !claim_selected(terms, changed(read@, kept@, ClaimTerm::LastSequence, other@), read@) && !claim_selected(terms, changed(read@, kept@, ClaimTerm::Title, other@), read@) && !claim_selected(terms, marked(read@, kept@, "channel_reuse_cleanup_execution"@), read@) && !claim_selected(terms, marked(read@, kept@, "owned_workspace_cleanup_admission_v1"@), read@)); // checks claim_terms_rule as writer-claim-terms with child_writer_claims_client::a_cleaned_agent_is_not_claimed in child_writer_claims::the_agent_is_selected_as_it_was_read
     }
+
+pub fn disabled_hints_do_not_read_the_claim_agent() {
+    let enabled = claim_retry_hint_agent(true, 7u8);
+    let disabled = claim_retry_hint_agent(false, 7u8);
+    assert(enabled == Some(7u8) && disabled is None); // checks claim_retry_hint_agent_rule with child_writer_claims_client::disabled_hints_do_not_read_the_claim_agent in child_writer_claims::retry_hints_keep_the_claim_agent_and_parent
+}
+
+pub fn only_a_stored_retry_hint_is_evaluated() {
+    let stored = claim_retry_hint_evidence(Some((7u8, 17i64)), 3u8, 9u8);
+    let missing = claim_retry_hint_evidence(None::<(u8, i64)>, 3u8, 9u8);
+    assert(stored == Some(((7u8, 17i64), 3u8, 9u8)) && missing is None); // checks claim_retry_hint_evidence_rule with child_writer_claims_client::only_a_stored_retry_hint_is_evaluated in child_writer_claims::retry_hints_keep_the_claim_agent_and_parent
+}
+
 }

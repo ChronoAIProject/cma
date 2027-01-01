@@ -131,4 +131,18 @@ pub open spec fn committed_admission_rule(workspace: bool, created: Option<()>, 
     committed <==> workspace && created is Some && revival != Some(None::<()>)
 }
 
+pub open spec fn committed_workspace_notice_rule<W>(receipt: CommittedWorkspace<W>, result: (W, bool, [Option<WorkspaceNotice>; 2])) -> bool {
+    match receipt {
+        CommittedWorkspace::Existing(workspace) => {
+            &&& result.0 == workspace && !result.1
+            &&& result.2@[0] is None && result.2@[1] is None
+        },
+        CommittedWorkspace::Created { workspace, revived } => {
+            &&& result.0 == workspace && result.1
+            &&& if revived { result.2@[0] == Some(WorkspaceNotice::Sandbox) } else { result.2@[0] is None }
+            &&& result.2@[1] == Some(WorkspaceNotice::Workspace)
+        },
+    }
+}
+
 }

@@ -55,4 +55,17 @@ pub open spec fn publication_request_rule<A, L, C, K>(
     &&& fields.6 == request.appended_at && fields.7 == request.capacity && fields.8 == request.checkpoint
 }
 
+pub open spec fn writer_fence_port_rule<P, T>(installed: Option<P>, token: T, result: Option<(P, T)>) -> bool {
+    match installed {
+        Some(port) => result == Some((port, token)),
+        None => result is None,
+    }
+}
+
+pub open spec fn passed_output_order_rule(effects: Seq<PassedOutputEffect>) -> bool {
+    &&& effects.len() == 2
+    &&& effects[0] is ConfirmChoice
+    &&& effects[1] is CancelRevisions
+}
+
 }

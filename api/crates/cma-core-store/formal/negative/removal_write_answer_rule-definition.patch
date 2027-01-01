@@ -1,0 +1,5 @@
+--- a/src/workspace_operation_custody/rules_spec.rs
++++ b/src/workspace_operation_custody/rules_spec.rs
+@@ -57,1 +57,1 @@
+-        Ok(TransitionOutcome::Superseded | TransitionOutcome::StaleFence) => result == RemovalWrite::Conflict,
++        Ok(TransitionOutcome::Superseded | TransitionOutcome::StaleFence) => result is Applied || result is Conflict,

@@ -1114,3 +1114,37 @@ fn each_row_is_selected_as_it_was_observed() {
         ));
     }
 }
+
+#[test]
+fn writer_locks_and_guards_have_opposite_orders() {
+    use cma_core_store::stale_turns::settlement::rules::{
+        settlement_writer_drop_order, settlement_writer_lock_order, SettlementWriterLock,
+    };
+    use std::cell::RefCell;
+
+    struct Guard<'a> {
+        name: &'static str,
+        released: &'a RefCell<Vec<&'static str>>,
+    }
+    impl Drop for Guard<'_> {
+        fn drop(&mut self) {
+            self.released.borrow_mut().push(self.name);
+        }
+    }
+
+    assert_eq!(
+        settlement_writer_lock_order(),
+        [SettlementWriterLock::Agent, SettlementWriterLock::Platform]
+    );
+    let released = RefCell::new(Vec::new());
+    let writer = Guard {
+        name: "Agent",
+        released: &released,
+    };
+    let platform = Guard {
+        name: "platform",
+        released: &released,
+    };
+    drop(settlement_writer_drop_order(Some(writer), Some(platform)));
+    assert_eq!(released.into_inner(), ["platform", "Agent"]);
+}

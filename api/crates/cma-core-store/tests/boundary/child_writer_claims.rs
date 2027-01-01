@@ -757,3 +757,20 @@ async fn each_failed_step_keeps_its_detail() {
     fixture.server.lock().unwrap().commits.push_back(refused());
     unavailable(fixture.claim(claimed()).await, "refused", Detail::Driver);
 }
+
+#[test]
+fn retry_hints_keep_the_claim_agent_and_parent() {
+    assert_eq!(
+        claim_retry_hint_agent(true, "claimed-agent"),
+        Some("claimed-agent")
+    );
+    assert_eq!(claim_retry_hint_agent(false, "claimed-agent"), None);
+    assert_eq!(
+        claim_retry_hint_evidence(Some(("stored row", 17)), "agent", "sandbox"),
+        Some((("stored row", 17), "agent", "sandbox"))
+    );
+    assert_eq!(
+        claim_retry_hint_evidence(None::<(&str, i64)>, "agent", "sandbox"),
+        None
+    );
+}

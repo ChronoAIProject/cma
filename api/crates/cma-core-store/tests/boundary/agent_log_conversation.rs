@@ -622,3 +622,23 @@ async fn a_publication_goes_to_the_writer_of_its_format() {
     assert_eq!(store.effects(), ["live"]);
     assert!(lent.is_empty());
 }
+
+#[test]
+fn the_installed_writer_port_gets_its_token() {
+    assert_eq!(
+        writer_fence_port(Some("owner"), "token"),
+        Some(("owner", "token"))
+    );
+    assert_eq!(writer_fence_port(None::<&str>, "token"), None);
+}
+
+#[test]
+fn retained_choice_is_first_in_the_output_order() {
+    assert_eq!(
+        passed_output_order(),
+        [
+            PassedOutputEffect::ConfirmChoice,
+            PassedOutputEffect::CancelRevisions
+        ]
+    );
+}

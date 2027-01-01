@@ -1,5 +1,8 @@
 //! Lend the owner, the readers, the budget records and the log writer to the settlement in Core Store.
 
+use cma_core_store::stale_turns::settlement::rules::{
+    settlement_writer_drop_order, settlement_writer_lock_order, SettlementWriterLock,
+};
 use cma_core_store::stale_turns::settlement::{
     BudgetReservations, SettlementReaders, SettlementStore, TurnWriter, WriterGuards,
 };
@@ -60,17 +63,24 @@ impl StaleTurnStore {
     }
 }
 
-// formal: no decision — Hold the Agent writer, then the platform guard of its conversation.
+// formal: blocked — Lock the Agent writer before the conversation platform guard. | Tokio locks and Rust tuple drop | Core Store decision: stale_turns::settlement::rules::settlement_writer_lock_order. The original Agent and mutation select the locks. Also decided by stale_turns::settlement::rules::settlement_writer_drop_order, which puts the platform first in the tuple. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::stale_turn_tests::settlement::stale_turn_seal_loses_to_competing_writers
 fn lock_writers<'a>(
     store: &'a MongoSandboxStore,
     agent: &'a AgentId,
     mutation: &'a AgentConversationMutation,
 ) -> BoxFuture<'a, WriterGuards<'a>> {
     Box::pin(async move {
-        let writer = store.agent_writes.lock(agent).await;
-        let platform = store.conversation_platform_guard(mutation).await;
-        // The platform guard ends first, then the Agent writer.
-        let guards: WriterGuards<'a> = Box::new((platform, writer));
+        let mut writer = None;
+        let mut platform = None;
+        for lock in settlement_writer_lock_order() {
+            match lock {
+                SettlementWriterLock::Agent => writer = Some(store.agent_writes.lock(agent).await),
+                SettlementWriterLock::Platform => {
+                    platform = store.conversation_platform_guard(mutation).await
+                }
+            }
+        }
+        let guards: WriterGuards<'a> = Box::new(settlement_writer_drop_order(writer, platform));
         guards
     })
 }

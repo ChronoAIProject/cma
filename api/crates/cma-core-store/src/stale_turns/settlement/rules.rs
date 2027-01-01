@@ -236,3 +236,25 @@ pub fn command_receipt_terms() -> [SettlementTerm; 4] {
         SettlementTerm::Absent("channel_history_seal"),
     ]
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SettlementWriterLock {
+    Agent,
+    Platform,
+}
+
+// Rule — A stale-turn settlement locks the Agent writer before the conversation platform.
+#[cfg_attr(verus_keep_ghost, verus_spec(locks => ensures settlement_writer_lock_order_rule(locks@)))]
+pub fn settlement_writer_lock_order() -> [SettlementWriterLock; 2] {
+    [SettlementWriterLock::Agent, SettlementWriterLock::Platform]
+}
+
+// Rule — The platform guard is first in the Rust drop order, and both original guards are retained.
+#[cfg_attr(verus_keep_ghost, verus_spec(guards => ensures settlement_writer_drop_order_rule(writer, platform, guards)))]
+pub fn settlement_writer_drop_order<W, P>(
+    writer: Option<W>,
+    platform: Option<P>,
+) -> (Option<P>, Option<W>) {
+    (platform, writer)
+}

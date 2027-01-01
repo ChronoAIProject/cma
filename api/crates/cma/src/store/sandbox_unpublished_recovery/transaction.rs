@@ -6,6 +6,7 @@ use cma_core_store::sandbox_storage::executing_home_recovery::rules::{
     recovery_generation_published, recovery_legacy_event_published, recovery_required_generation,
     LegacyPublication,
 };
+use cma_core_store::sandbox_storage::unpublished_recovery_admission::rules::recovery_clock_source;
 use cma_core_store::sandbox_storage::unpublished_recovery_admission::{
     RecoveryEncoding, RecoveryPlacement, RecoveryTarget,
 };
@@ -113,23 +114,24 @@ fn recovery_target(
 }
 
 /// The member that owns the shard now, and the server time its lease starts at.
+// formal: blocked — Read the server clock only when a current routing snapshot names an owner for this Sandbox shard. | Routing snapshot and MongoDB clock | Core Store decision: sandbox_storage::unpublished_recovery_admission::rules::recovery_clock_source. Missing routing, a stale snapshot and an unowned shard produce the same unavailable detail. The clock error stays in its domain error. | store::sandbox_unpublished_recovery::mongo_integration_tests::mongo_unpublished_recovery_serializes_duplicate_admissions
 async fn recovery_placement(
     store: &MongoSandboxStore,
     parent: &Sandbox,
 ) -> Result<RecoveryPlacement, ApplyError> {
     let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
-    let member = store
+    let owner = store
         .sandbox_admission_routing()
         .and_then(|routing| routing.snapshot(tokio::time::Instant::now()))
         .and_then(|view| {
             view.owner_of(shard)
                 .map(|member| member.instance_id.clone())
-        })
-        .ok_or_else(|| {
-            ApplyError::Domain(SandboxStoreError::Unavailable(
-                "Sandbox recovery placement is unavailable".into(),
-            ))
-        })?;
+        });
+    let Some((shard, member)) = recovery_clock_source(shard, owner) else {
+        return Err(ApplyError::Domain(SandboxStoreError::Unavailable(
+            "Sandbox recovery placement is unavailable".into(),
+        )));
+    };
     let now_ms = store
         .sandbox_phases(parent.status.as_str())
         .server_time_ms()

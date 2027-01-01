@@ -60,3 +60,12 @@ pub fn recovery_parent<'a, L>(
         before_ms: lease_until_ms,
     }
 }
+
+// Rule — The original Sandbox shard and its owner admit a recovery clock read. An unowned shard admits no read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_clock_source_rule(shard, owner, result)))]
+pub fn recovery_clock_source<T>(shard: u16, owner: Option<T>) -> Option<(u16, T)> {
+    match owner {
+        Some(member) => Some((shard, member)),
+        None => None,
+    }
+}

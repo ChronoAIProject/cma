@@ -77,3 +77,22 @@ async fn children_keep_the_session_projection_and_first_refusal() {
         matches!(result, Err(SnapshotError::Driver(error)) if error.to_string().contains("refused"))
     );
 }
+
+#[test]
+fn renewal_notices_keep_visibility_and_the_approval_answer() {
+    use cma_core_store::snapshot_sandbox_read::rules::{
+        renewal_notice_result, renewal_notice_target,
+    };
+    assert_eq!(renewal_notice_target(true, "sandbox"), Some("sandbox"));
+    assert_eq!(renewal_notice_target(false, "sandbox"), None);
+    assert_eq!(renewal_notice_result::<&str, u8>(None), Ok((false, None)));
+    assert_eq!(
+        renewal_notice_result(Some(Ok::<_, u8>(Some("agent")))),
+        Ok((true, Some("agent")))
+    );
+    assert_eq!(
+        renewal_notice_result(Some(Ok::<Option<&str>, u8>(None))),
+        Ok((true, None))
+    );
+    assert_eq!(renewal_notice_result::<&str, u8>(Some(Err(4))), Err(4));
+}

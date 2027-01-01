@@ -10,6 +10,9 @@ use super::sandbox_mongo::{
 };
 use super::sandboxes::sandbox_replacement_fields;
 use super::work_lease_update::replacement;
+use cma_core_store::workspace_admission::rules::{
+    committed_workspace_notices, CommittedWorkspace, WorkspaceNotice,
+};
 use cma_core_store::workspace_admission::{
     apply_admission, lock_admission_parent, reconcile_admission, reconcile_workspace,
     validate_fresh, AdmissionPort, AdmissionReceipt,
@@ -33,25 +36,33 @@ use revival::stage_workspace_revival;
 
 pub(super) const TRANSACTION_ATTEMPTS: usize = 16;
 
+// formal: blocked — Return the exact committed Workspace and announce its Sandbox before its Workspace when revived. | Application notification sinks | Core Store decision: workspace_admission::rules::committed_workspace_notices. An existing receipt sends no notices. Both notifications use the Sandbox ID carried by the returned Workspace. | store::sandbox_mongo_integration_tests::workspace_admission_tests::concurrent_sandbox_profile_workspace_replays_create_one_aggregate
 fn committed_result(
     store: &MongoSandboxStore,
     receipt: &AdmissionReceipt,
 ) -> WorkspaceAdmissionResult {
-    match receipt {
+    let receipt = match receipt {
         AdmissionReceipt::Created {
             workspace,
             revival_event,
             ..
-        } => {
-            if revival_event.is_some() {
-                store.notify_sandbox_admitted(&workspace.sandbox_id);
-            }
-            store.notify_workspace_admitted(&workspace.sandbox_id);
-            WorkspaceAdmissionResult::Created(workspace.clone())
+        } => CommittedWorkspace::Created {
+            workspace,
+            revived: revival_event.is_some(),
+        },
+        AdmissionReceipt::Existing(workspace) => CommittedWorkspace::Existing(workspace),
+    };
+    let (workspace, created, notices) = committed_workspace_notices(receipt);
+    for notice in notices.into_iter().flatten() {
+        match notice {
+            WorkspaceNotice::Sandbox => store.notify_sandbox_admitted(&workspace.sandbox_id),
+            WorkspaceNotice::Workspace => store.notify_workspace_admitted(&workspace.sandbox_id),
         }
-        AdmissionReceipt::Existing(workspace) => {
-            WorkspaceAdmissionResult::Existing(workspace.clone())
-        }
+    }
+    if created {
+        WorkspaceAdmissionResult::Created(workspace.clone())
+    } else {
+        WorkspaceAdmissionResult::Existing(workspace.clone())
     }
 }
 

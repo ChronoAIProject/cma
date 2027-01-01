@@ -50,4 +50,13 @@ pub open spec fn custody_has_ended(until: i64, now: int) -> bool {
 pub open spec fn initial_lease_rule(admitted_at_ms: i64, until: i64) -> bool {
     forall |now: int| #[trigger] custody_has_ended(until, now) <==> admitted_at_ms <= now
 }
+
+pub open spec fn removal_write_answer_rule<E>(write: Result<TransitionOutcome, E>, result: RemovalWrite<E>) -> bool {
+    match write {
+        Ok(TransitionOutcome::Applied) => result == RemovalWrite::Applied,
+        Ok(TransitionOutcome::Superseded | TransitionOutcome::StaleFence) => result == RemovalWrite::Conflict,
+        Err(error) => result == RemovalWrite::Failed(error),
+    }
+}
+
 }

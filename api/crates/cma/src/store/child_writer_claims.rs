@@ -2,6 +2,9 @@
 
 use cma_core_store::agent_log_segments::{Head, TransactionLogError};
 use cma_core_store::agent_worker_transaction::pending_adoption::lineage::fence_replacement;
+use cma_core_store::child_writer_claims::rules::{
+    claim_retry_hint_agent, claim_retry_hint_evidence,
+};
 use cma_core_store::child_writer_claims::{
     self, ClaimError, ClaimHolds, ClaimLog, ClaimOwner, ClaimReaders, OpenFailure, WriterClaim,
 };
@@ -128,6 +131,7 @@ fn fence<'a>(
 }
 
 /// Ask the retry hint of the owner, when hints are active.
+// formal: blocked — Check only enabled retry hints on the caller's session. | MongoDB driver and BSON | Core Store decision: child_writer_claims::rules::claim_retry_hint_agent. The original hint evaluator receives the same row and server time, Agent and parent. Also decided by child_writer_claims::rules::claim_retry_hint_evidence. | store::sandbox_mongo_integration_tests::agent_worker_tests::reconciliation_context_tests::failure_pacing_tests::ownership_retry_compatibility_tests::ownership_retry_hint_flag_off_and_missing_ownership_skip_reads_and_writes
 fn retry<'a>(
     store: &'a MongoSandboxStore,
     current: &'a Agent,
@@ -135,11 +139,16 @@ fn retry<'a>(
     session: &'a mut ClientSession,
 ) -> BoxFuture<'a, Result<bool, SandboxStoreError>> {
     Box::pin(async move {
-        if !store.ownership_retry_hints_active() {
+        let Some(id) = claim_retry_hint_agent(store.ownership_retry_hints_active(), &current.id)
+        else {
             return Ok(false);
-        }
-        let hint = ownership::server_row(store, &current.id, session).await?;
-        Ok(hint.is_some_and(|(row, now)| ownership::holds(&row, current, parent, now)))
+        };
+        let hint = ownership::server_row(store, id, session).await?;
+        let Some(((row, now), current, parent)) = claim_retry_hint_evidence(hint, current, parent)
+        else {
+            return Ok(false);
+        };
+        Ok(ownership::holds(&row, current, parent, now))
     })
 }
 

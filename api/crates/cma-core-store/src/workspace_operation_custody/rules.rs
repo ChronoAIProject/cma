@@ -1,5 +1,6 @@
 //! Decide which numbered lease holds a Workspace operation and when its removal is settled.
 
+use cma_kit_mongo::guarded::TransitionOutcome;
 use cma_sandbox_domain::lease::MajorOpKind;
 use cma_sandbox_domain::status::{SandboxStatus, WorkspaceStatus};
 #[cfg(verus_keep_ghost)]
@@ -87,4 +88,22 @@ pub fn directory_is_admitted(name_is_valid: bool, path: &str, expected: &str) ->
 #[cfg_attr(verus_keep_ghost, verus_spec(until => ensures initial_lease_rule(admitted_at_ms, until)))]
 pub fn initial_lease_end(admitted_at_ms: i64) -> i64 {
     admitted_at_ms
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RemovalWrite<E> {
+    Applied,
+    Conflict,
+    Failed(E),
+}
+
+// Rule — A removal reports success only for an applied write. Both failed comparisons conflict and a write error keeps its value.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_write_answer_rule(write, result)))]
+pub fn removal_write_answer<E>(write: Result<TransitionOutcome, E>) -> RemovalWrite<E> {
+    match write {
+        Ok(TransitionOutcome::Applied) => RemovalWrite::Applied,
+        Ok(TransitionOutcome::Superseded | TransitionOutcome::StaleFence) => RemovalWrite::Conflict,
+        Err(error) => RemovalWrite::Failed(error),
+    }
 }

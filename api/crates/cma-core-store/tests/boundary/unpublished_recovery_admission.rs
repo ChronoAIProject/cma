@@ -22,3 +22,13 @@ fn the_admission_write_names_the_exact_parent() {
     assert_eq!((parent.revision, parent.last_seq), (7, 41));
     assert_eq!(parent.before_ms, 900);
 }
+
+#[test]
+fn only_a_shard_owner_permits_the_recovery_clock() {
+    use cma_core_store::sandbox_storage::unpublished_recovery_admission::rules::recovery_clock_source;
+    assert_eq!(
+        recovery_clock_source(17, Some("owner")),
+        Some((17, "owner"))
+    );
+    assert_eq!(recovery_clock_source(17, None::<&str>), None);
+}

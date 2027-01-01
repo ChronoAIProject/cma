@@ -175,3 +175,26 @@ pub fn child_claim_terms() -> [ClaimTerm; 4] {
         ClaimTerm::Title,
     ]
 }
+
+// Rule — A retry-hint read is requested for the observed Agent only while hints are enabled.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures claim_retry_hint_agent_rule(enabled, agent, result)))]
+pub fn claim_retry_hint_agent<T>(enabled: bool, agent: T) -> Option<T> {
+    if enabled {
+        Some(agent)
+    } else {
+        None
+    }
+}
+
+// Rule — Evaluate a present observation against the same Agent and parent. An absent row supplies no hold.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures claim_retry_hint_evidence_rule(observed, agent, parent, result)))]
+pub fn claim_retry_hint_evidence<T, A, P>(
+    observed: Option<T>,
+    agent: A,
+    parent: P,
+) -> Option<(T, A, P)> {
+    match observed {
+        Some(value) => Some((value, agent, parent)),
+        None => None,
+    }
+}

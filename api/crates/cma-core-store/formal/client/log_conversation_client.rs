@@ -86,4 +86,15 @@ pub fn a_publication_is_named_by_everything_it_asks_for(revision: u64, last_seq:
     assert(key.0 == revision && key.1 == last_seq && *fields.0 == agent && *fields.1 == logs && *fields.2 == claim && fields.3 == revision && fields.4 == last_seq && fields.5 == generation && fields.6@ == at@ && fields.7 && fields.8 == Some(&next) && !plain.7 && plain.8 is None); // checks publication_request_rule as publication-request with log_conversation_client::a_publication_is_named_by_everything_it_asks_for in agent_log_conversation::a_publication_is_named_by_its_whole_request
 }
 
+pub fn the_installed_writer_port_gets_its_token() {
+    let held = writer_fence_port(Some(3u8), 9u16);
+    let unowned = writer_fence_port(None::<u8>, 9u16);
+    assert(held == Some((3u8, 9u16)) && unowned is None); // checks writer_fence_port_rule with log_conversation_client::the_installed_writer_port_gets_its_token in agent_log_conversation::the_installed_writer_port_gets_its_token
+}
+
+pub fn retained_choice_is_first_in_the_output_order() {
+    let effects = passed_output_order();
+    assert(effects@[0] is ConfirmChoice && effects@[1] is CancelRevisions); // checks passed_output_order_rule with log_conversation_client::retained_choice_is_first_in_the_output_order in agent_log_conversation::retained_choice_is_first_in_the_output_order
+}
+
 }

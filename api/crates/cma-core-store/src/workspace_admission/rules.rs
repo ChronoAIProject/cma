@@ -278,3 +278,34 @@ pub fn admission_is_committed(
             Some(event) => event.is_some(),
         }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CommittedWorkspace<W> {
+    Existing(W),
+    Created { workspace: W, revived: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WorkspaceNotice {
+    Sandbox,
+    Workspace,
+}
+
+// Rule — A replay returns its Workspace without a notice. A creation announces its Workspace, after announcing its Sandbox if it revived that Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures committed_workspace_notice_rule(receipt, result)))]
+pub fn committed_workspace_notices<W>(
+    receipt: CommittedWorkspace<W>,
+) -> (W, bool, [Option<WorkspaceNotice>; 2]) {
+    match receipt {
+        CommittedWorkspace::Existing(workspace) => (workspace, false, [None, None]),
+        CommittedWorkspace::Created { workspace, revived } => {
+            let first = if revived {
+                Some(WorkspaceNotice::Sandbox)
+            } else {
+                None
+            };
+            (workspace, true, [first, Some(WorkspaceNotice::Workspace)])
+        }
+    }
+}

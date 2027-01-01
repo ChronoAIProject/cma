@@ -308,3 +308,23 @@ fn an_admission_is_repeated_and_found_again_only_when_it_is_the_same() {
         );
     }
 }
+
+#[test]
+fn only_new_workspaces_notify_and_revivals_notify_the_sandbox_first() {
+    use cma_core_store::workspace_admission::rules::{
+        committed_workspace_notices, CommittedWorkspace, WorkspaceNotice,
+    };
+    assert_eq!(
+        committed_workspace_notices(CommittedWorkspace::Existing("existing")),
+        ("existing", false, [None, None])
+    );
+    for (revived, sandbox) in [(false, None), (true, Some(WorkspaceNotice::Sandbox))] {
+        assert_eq!(
+            committed_workspace_notices(CommittedWorkspace::Created {
+                workspace: "new",
+                revived
+            }),
+            ("new", true, [sandbox, Some(WorkspaceNotice::Workspace)])
+        );
+    }
+}
