@@ -3,7 +3,7 @@
 use cma_operation_runner::{
     fenced_timeout::{
         image_recovery::{classify_image_recovery, ImageRecoveryFailure},
-        Confirmed, PhaseBError, RollbackCause,
+        Confirmed, Outcome, PhaseBError, RollbackCause,
     },
     receiver::{
         advance_receiver_server_time, cached_receiver_has_headroom, cached_receiver_matches,
@@ -239,6 +239,12 @@ pub fn receiver_qualification_displaced<Claim, Error>(
     qualified: &Result<Option<Claim>, Error>,
 ) -> bool {
     !matches!(qualified, Ok(Some(_)))
+}
+
+// Rule — Count a scoped execution only while its original claim remains the effective outcome.
+#[cfg_attr(verus_keep_ghost, verus_spec(counted => ensures scoped_execution_counted_rule(outcome, counted)))]
+pub fn scoped_execution_counted(outcome: Outcome) -> bool {
+    !matches!(outcome, Outcome::StaleFence | Outcome::Superseded)
 }
 
 // Rule — Keep the exact reclaimed claim from Applied or Replayed and refuse every other result.

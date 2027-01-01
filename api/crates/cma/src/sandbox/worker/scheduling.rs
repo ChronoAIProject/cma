@@ -10,6 +10,7 @@ use cma_operation_runner::fenced_timeout::{
     retire_sandbox_rules::{retire_sandbox_plan, retirement_progress},
 };
 use cma_sandbox_ops::worker::authority_rules::{claim_matches, rollback_requested};
+use cma_sandbox_ops::worker::receiver_claim::settle_scoped_execution;
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -235,20 +236,11 @@ impl SandboxWorker {
         }
         #[cfg(test)]
         super::diagnostics::executing();
-        let outcome = match work.execute_claimed(self, &claim, now).await {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                work.release_displaced_claim(routing, &claim, &candidate)
-                    .await;
-                return Err(error);
-            }
-        };
-        if matches!(outcome, Outcome::StaleFence | Outcome::Superseded) {
-            work.release_displaced_claim(routing, &claim, &candidate)
-                .await;
-            return Ok(false);
-        }
-        Ok(true)
+        settle_scoped_execution(
+            work.execute_claimed(self, &claim, now),
+            work.release_displaced_claim(routing, &claim, &candidate),
+        )
+        .await
     }
 
     pub(crate) fn install_sealed_retirements(
@@ -390,15 +382,15 @@ impl SandboxWorker {
                             .await;
                         return first_error.map_or(Ok(completed), Err);
                     }
-                    match work.execute_claimed(self, &claim, now).await {
-                        Ok(Outcome::Superseded | Outcome::StaleFence) => {
-                            work.release_displaced_claim(routing, &claim, &candidate)
-                                .await;
-                        }
-                        Ok(_) => completed += 1,
+                    match settle_scoped_execution(
+                        work.execute_claimed(self, &claim, now),
+                        work.release_displaced_claim(routing, &claim, &candidate),
+                    )
+                    .await
+                    {
+                        Ok(true) => completed += 1,
+                        Ok(false) => {}
                         Err(error) => {
-                            work.release_displaced_claim(routing, &claim, &candidate)
-                                .await;
                             first_error.get_or_insert(error);
                         }
                     }

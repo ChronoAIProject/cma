@@ -101,6 +101,11 @@ pub open spec fn receiver_qualification_displaced_rule<Claim, Error>(
     displaced <==> (*qualified is Err || *qualified == Ok(None))
 }
 
+pub open spec fn scoped_execution_counted_rule(outcome: Outcome, counted: bool) -> bool {
+    counted <==> (outcome is Published || outcome is RolledBack
+        || outcome is RetryScheduled || outcome is AwaitingQuiescence)
+}
+
 pub open spec fn reclaimed_receiver_rule<Claim>(confirmation: Confirmed<Claim>, claim: Option<Claim>) -> bool {
     &&& (claim is Some <==> (confirmation is Applied || confirmation is Replayed))
     &&& (confirmation matches Confirmed::Applied(written) ==> claim == Some(written))

@@ -66,6 +66,52 @@ fn context(lease: ActiveOpLease, epoch: u64) -> OperationContext {
 }
 
 #[tokio::test(start_paused = true)]
+async fn scoped_execution_releases_only_lost_or_failed_claims() {
+    use cma_operation_runner::fenced_timeout::Outcome;
+    use cma_sandbox_ops::worker::receiver_claim::settle_scoped_execution;
+    use std::{cell::RefCell, time::Duration};
+    use tokio::time::sleep;
+
+    for (outcome, expected, order) in [
+        (Ok(Outcome::Published), Ok(true), &["execute"][..]),
+        (Ok(Outcome::RolledBack), Ok(true), &["execute"][..]),
+        (Ok(Outcome::RetryScheduled), Ok(true), &["execute"][..]),
+        (Ok(Outcome::AwaitingQuiescence), Ok(true), &["execute"][..]),
+        (
+            Ok(Outcome::StaleFence),
+            Ok(false),
+            &["execute", "release", "released"][..],
+        ),
+        (
+            Ok(Outcome::Superseded),
+            Ok(false),
+            &["execute", "release", "released"][..],
+        ),
+        (
+            Err("Store unavailable"),
+            Err("Store unavailable"),
+            &["execute", "release", "released"][..],
+        ),
+    ] {
+        let actions = RefCell::new(Vec::new());
+        let actual = settle_scoped_execution(
+            async {
+                actions.borrow_mut().push("execute");
+                outcome
+            },
+            async {
+                actions.borrow_mut().push("release");
+                sleep(Duration::from_millis(2)).await;
+                actions.borrow_mut().push("released");
+            },
+        )
+        .await;
+        assert_eq!(actual, expected);
+        assert_eq!(actions.into_inner(), order);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn receiver_entry_confirms_the_exact_selected_dispatch() {
     use cma_operation_runner::fenced_timeout::Confirmed;
     use cma_sandbox_ops::worker::{

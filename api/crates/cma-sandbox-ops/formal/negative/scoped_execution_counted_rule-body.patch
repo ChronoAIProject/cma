@@ -1,0 +1,8 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -245,4 +245,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(counted => ensures scoped_execution_counted_rule(outcome, counted)))]
+ pub fn scoped_execution_counted(outcome: Outcome) -> bool {
+-    !matches!(outcome, Outcome::StaleFence | Outcome::Superseded)
++    !matches!(outcome, Outcome::StaleFence)
+ }

@@ -2,15 +2,33 @@
 
 use std::future::Future;
 
-use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext};
+use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext, Outcome};
 use tokio::time::Instant;
 
 use super::receiver_acquisition::{
     confirm_receiver_dispatch, finish_receiver_qualification, select_receiver_dispatch,
 };
 use super::receiver_acquisition_rules::{
-    ObservedProviderEntry, ReceiverDispatch, ReceiverDispatchSource,
+    scoped_execution_counted, ObservedProviderEntry, ReceiverDispatch, ReceiverDispatchSource,
 };
+
+// formal: blocked — Finish execution before releasing a superseded or failed claim and retain the original error. | Store and provider futures | scoped_execution_counted | receiver_incarnation::scoped_execution_releases_only_lost_or_failed_claims
+pub async fn settle_scoped_execution<Error>(
+    execute: impl Future<Output = Result<Outcome, Error>>,
+    release: impl Future<Output = ()>,
+) -> Result<bool, Error> {
+    match execute.await {
+        Ok(outcome) if scoped_execution_counted(outcome) => Ok(true),
+        Ok(_) => {
+            release.await;
+            Ok(false)
+        }
+        Err(error) => {
+            release.await;
+            Err(error)
+        }
+    }
+}
 
 /// A selected worker lease with the original phase used by its Store calls.
 pub struct AcquiredWorkerLease<Phase> {

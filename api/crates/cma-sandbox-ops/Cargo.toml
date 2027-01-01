@@ -2064,6 +2064,7 @@ items = [
     "worker::receiver_acquisition::select_receiver_dispatch",
     "worker::receiver_acquisition_rules::provider_dispatch_source",
     "worker::receiver_acquisition_rules::provider_unavailable_detail",
+    "worker::receiver_acquisition_rules::scoped_execution_counted",
     "worker::receiver_acquisition::current_provider_window",
     "worker::receiver_acquisition::observe_provider_entry",
     "worker::receiver_acquisition::refresh_receiver_grants",
@@ -2252,6 +2253,7 @@ check = "exports"
 text = "Acquire an admitted Sandbox receiver claim and confirm its selected dispatch using application effect ports."
 items = [
     "worker::receiver_claim",
+    "worker::receiver_claim::settle_scoped_execution",
     "worker::receiver_claim::drive_receiver_acquisition",
     "worker::receiver_claim::AcquiredWorkerLease",
     "worker::receiver_claim::AcquiredWorkerLease::claim",

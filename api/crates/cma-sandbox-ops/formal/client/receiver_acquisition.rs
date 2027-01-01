@@ -1,6 +1,6 @@
 use cma_operation_runner::receiver::{CachedReceiver, ReceiverAcknowledgement, ReceiverIdentity, ReceiverQuiescence, WorkerReceiverAuthority};
 use cma_runtime_wire::owner_protocol::OWNER_PROTOCOL_VERSION;
-use cma_operation_runner::fenced_timeout::{image_recovery::ImageRecoveryFailure, Confirmed, PhaseBError, RollbackCause};
+use cma_operation_runner::fenced_timeout::{image_recovery::ImageRecoveryFailure, Confirmed, Outcome, PhaseBError, RollbackCause};
 use cma_operation_runner::receiver::{receiver_quiescence_frame, receiver_resource_frame, ProviderEntry, ReceiverClaim, ReceiverRollbackPlan};
 use cma_sandbox_domain::lease::lease_facts;
 use cma_sandbox_domain::{lease::{ActiveOpLease, MajorOpKind, OpExecPhase}, placement::WorkScope};
@@ -11,7 +11,7 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     provider_dispatch_source, provider_entry_outcome, provider_preparation, provider_unavailable_detail, ObservedProviderEntry, ReceiverClaimGate, ReceiverRollbackEntry,
     RefreshedGrantReadback, OperationGrantRenewal, ReceiverRefreshProgress,
     operation_grant_readback, receiver_grant_clock_window, receiver_initial_renewal, receiver_refresh_progress,
-    receiver_operation_support, receiver_qualification_displaced, ReceiverOperationAdmission,
+    receiver_operation_support, receiver_qualification_displaced, scoped_execution_counted, ReceiverOperationAdmission,
     receiver_dispatch, ReceiverDispatchSource,
     scoped_receiver_read, scoped_receiver_readback, ScopedReceiverReadback,
     receiver_authority_live, receiver_authority_window, ReceiverAuthorityObservation, receiver_window_evidence,
@@ -22,6 +22,18 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
 use vstd::prelude::*;
 
 verus! {
+pub fn check_scoped_execution_counted_rule(outcome: Outcome) {
+    let published = scoped_execution_counted(Outcome::Published);
+    let rolled_back = scoped_execution_counted(Outcome::RolledBack);
+    let retry = scoped_execution_counted(Outcome::RetryScheduled);
+    let quiescence = scoped_execution_counted(Outcome::AwaitingQuiescence);
+    let stale = scoped_execution_counted(Outcome::StaleFence);
+    let superseded = scoped_execution_counted(Outcome::Superseded);
+    assert(published && rolled_back && retry && quiescence && !stale && !superseded); // checks scoped_execution_counted_rule with receiver_acquisition::check_scoped_execution_counted_rule in receiver_incarnation::scoped_execution_releases_only_lost_or_failed_claims
+    let counted = scoped_execution_counted(outcome);
+    assert(!counted <==> (outcome is StaleFence || outcome is Superseded));
+}
+
 pub fn check_provider_unavailable_detail_rule(failure: ImageRecoveryFailure) {
     let unverified = provider_unavailable_detail(ImageRecoveryFailure::RetainedRuntimeUnverified);
     let finality = provider_unavailable_detail(ImageRecoveryFailure::ProviderFinalityMissing);

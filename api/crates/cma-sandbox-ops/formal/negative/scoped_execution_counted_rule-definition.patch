@@ -1,0 +1,10 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -103,5 +103,5 @@
+
+ pub open spec fn scoped_execution_counted_rule(outcome: Outcome, counted: bool) -> bool {
+-    counted <==> (outcome is Published || outcome is RolledBack
+-        || outcome is RetryScheduled || outcome is AwaitingQuiescence)
++    !(outcome is Superseded) ==> (counted <==> (outcome is Published || outcome is RolledBack
++        || outcome is RetryScheduled || outcome is AwaitingQuiescence))
+ }
