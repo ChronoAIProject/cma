@@ -138,4 +138,17 @@ pub open spec fn startup_held_read_rule<D>(seen: Seen<(), D>, answer: ScopeAnswe
     }
 }
 
+/// Without a value the wait did not end.
+pub open spec fn startup_attempt_turn_rule(left_ns: Option<u128>, starts: bool) -> bool {
+    starts <==> (left_ns matches Some(left) && left > 0)
+}
+
+pub open spec fn startup_step_stage_rule<T, E>(answer: Option<Result<T, E>>, stage: StepStage<T, E>) -> bool {
+    match stage {
+        StepStage::Ended(ended) => answer == Some(Ok::<T, E>(ended)),
+        StepStage::Disarm(error) => answer == Some(Err::<T, E>(error)),
+        StepStage::Quarantine => answer is None,
+    }
+}
+
 } // verus!

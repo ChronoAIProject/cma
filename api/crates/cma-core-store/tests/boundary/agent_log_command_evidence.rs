@@ -179,6 +179,19 @@ fn evidence_rows_stay_bounded_and_failures_keep_their_scope() {
     ));
 }
 
+#[test]
+fn a_failed_visit_shares_nothing() {
+    type Shared = Result<SharedTail<u8, u8>, &'static str>;
+    let proved: Shared = shared_tail(Ok(()), Some(1));
+    assert!(matches!(proved, Ok(SharedTail::Verified(1))));
+    let full: Shared = shared_tail(Ok(()), None);
+    assert!(matches!(full, Ok(SharedTail::OverBudget)));
+    for kept in [Some(1), None] {
+        let failed: Shared = shared_tail(Err("refused"), kept);
+        assert!(matches!(failed, Err("refused")), "{kept:?}");
+    }
+}
+
 /// The database never answers, so only already proved rows can be returned.
 #[tokio::test]
 async fn an_audit_tail_is_shared_only_after_its_proof() {

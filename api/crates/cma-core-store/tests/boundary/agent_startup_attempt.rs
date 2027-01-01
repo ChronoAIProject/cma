@@ -807,6 +807,14 @@ async fn a_write_is_repeated_until_its_attempts_or_its_deadline_end() {
     assert!(commands.is_empty() && store.base.effects().is_empty());
 }
 
+#[test]
+fn an_attempt_starts_only_before_its_deadline() {
+    assert!(attempt_starts(Some(1)));
+    // At the deadline itself, and when the deadline ended the wait.
+    assert!(!attempt_starts(Some(0)));
+    assert!(!attempt_starts(None));
+}
+
 #[tokio::test]
 async fn only_a_transient_driver_error_starts_again() {
     let row = reserving().row;

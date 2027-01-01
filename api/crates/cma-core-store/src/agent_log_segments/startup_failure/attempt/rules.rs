@@ -284,3 +284,34 @@ pub fn held_read<D>(seen: Seen<(), D>) -> ScopeAnswer<Result<Option<Confirmed<()
         Seen::Unconfirmed(Some(error)) => Err(error),
     })
 }
+
+// Rule — An attempt starts only after its whole wait, and only while time is left before the deadline. At the deadline itself none is left.
+#[cfg_attr(verus_keep_ghost, verus_spec(starts => ensures startup_attempt_turn_rule(left_ns, starts)))]
+pub fn attempt_starts(left_ns: Option<u128>) -> bool {
+    match left_ns {
+        Some(left) => left > 0,
+        None => false,
+    }
+}
+
+/// What a call under the deadline leaves of its session.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StepStage<T, E> {
+    /// The call ended in time, and its result is settled by the caller.
+    Ended(T),
+    /// The driver refused the call. Nothing is left to clean up.
+    Disarm(E),
+    /// The call may still run. Its session belongs to the cleanup.
+    Quarantine,
+}
+
+// Rule — A call that the deadline ended hands its session to the cleanup. A refused call leaves none, and every other result goes on unchanged.
+#[cfg_attr(verus_keep_ghost, verus_spec(stage => ensures startup_step_stage_rule(answer, stage)))]
+pub fn step_stage<T, E>(answer: Option<Result<T, E>>) -> StepStage<T, E> {
+    match answer {
+        Some(Ok(ended)) => StepStage::Ended(ended),
+        Some(Err(error)) => StepStage::Disarm(error),
+        None => StepStage::Quarantine,
+    }
+}

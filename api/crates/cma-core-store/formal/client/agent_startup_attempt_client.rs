@@ -116,4 +116,18 @@ proof fn write_end_has_one_answer<T, D, E, Call1: FnOnce(&E) -> bool>(
 {
 }
 
+fn an_attempt_starts_before_its_deadline() {
+    let early = attempt_starts(Some(1));
+    let reached = attempt_starts(Some(0));
+    let waiting = attempt_starts(None);
+    assert(early && !reached && !waiting); // checks startup_attempt_turn_rule with agent_startup_attempt_client::an_attempt_starts_before_its_deadline in agent_startup_attempt::an_attempt_starts_only_before_its_deadline
+}
+
+fn a_late_call_keeps_its_session_for_the_cleanup() {
+    let ended = step_stage::<u8, bool>(Some(Ok(7)));
+    let refused = step_stage::<u8, bool>(Some(Err(true)));
+    let late = step_stage::<u8, bool>(None);
+    assert(ended == StepStage::<u8, bool>::Ended(7) && refused == StepStage::<u8, bool>::Disarm(true) && late is Quarantine); // checks startup_step_stage_rule with agent_startup_attempt_client::a_late_call_keeps_its_session_for_the_cleanup in agent_startup_attempt::a_deadline_hands_the_session_to_its_cleanup
+}
+
 } // verus!

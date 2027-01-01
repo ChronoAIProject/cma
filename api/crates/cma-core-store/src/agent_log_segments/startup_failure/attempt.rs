@@ -6,7 +6,7 @@ use cma_operation_runner::fenced_timeout::Confirmed;
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::{error::Error, Client};
-use std::sync::Arc;
+use std::{convert::Infallible, sync::Arc};
 use tokio::time::{timeout_at, Instant};
 
 use super::projection::classification::{unavailable, ApplyError};
@@ -26,7 +26,10 @@ use crate::{
 
 #[doc(hidden)]
 pub mod rules;
-use rules::{commit_end, read_commit, read_end, write_end, ReadEnd, Seen, Settled, WriteEnd};
+use rules::{
+    attempt_starts, commit_end, read_commit, read_end, step_stage, write_end, ReadEnd, Seen,
+    Settled, StepStage, WriteEnd,
+};
 
 /// Open a session with the write permit of this member, before the deadline, for a named operation.
 pub type OpenSession<A> = for<'a> fn(
@@ -186,13 +189,18 @@ impl Writer<'_> {
     }
 }
 
-// formal: blocked — Wait for the turn of an attempt. | tokio clock and Mongo kit backoff | A deadline that ends the wait is a conflict. | agent_startup_attempt::a_write_is_repeated_until_its_attempts_or_its_deadline_end
+// formal: core — Wait for the turn of an attempt. | tokio clock and Mongo kit backoff | The clock is read only after a wait that ended. A refused turn is a conflict. | agent_log_segments::startup_failure::attempt::rules::attempt_starts
 pub(super) async fn await_attempt(
     deadline: Instant,
     attempt: usize,
 ) -> Result<(), SandboxStoreError> {
     let waited = timeout_at(deadline, contention_backoff(attempt)).await;
-    if waited.is_err() || Instant::now() >= deadline {
+    let left = |_| {
+        deadline
+            .saturating_duration_since(Instant::now())
+            .as_nanos()
+    };
+    if !attempt_starts(waited.ok().map(left)) {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(())
@@ -261,7 +269,7 @@ async fn open_unadmitted<A, P, R>(
 
 /// Open the transaction and run one step in it. No result means that the deadline ended the
 /// session, which its owner cleans up.
-// formal: blocked — Hand a session to its cleanup when the deadline ends the opener or the step. | tokio clock and MongoDB driver | A refused opener leaves nothing to clean up. | agent_startup_attempt::a_deadline_hands_the_session_to_its_cleanup
+// formal: core — Hand a session to its cleanup when the deadline ends the opener or the step. | tokio clock and MongoDB driver | The step has no driver error of its own: its whole result, with its error, goes to the settlement. | agent_log_segments::startup_failure::attempt::rules::step_stage
 async fn run_step<A: Sync, P: ReadPort, T: StartupStep<A, P>>(
     session: &mut QuarantinedSession,
     store: AgentLogs<'_, A, P>,
@@ -269,22 +277,24 @@ async fn run_step<A: Sync, P: ReadPort, T: StartupStep<A, P>>(
     step: &T,
 ) -> Result<Option<Result<T::Output, ApplyError>>, SandboxStoreError> {
     session.arm();
-    let mut scope = match timeout_at(deadline, TransactionScope::start(session.as_mut())).await {
-        Ok(Ok(scope)) => scope,
-        Ok(Err(error)) => {
+    let opened = timeout_at(deadline, TransactionScope::start(session.as_mut())).await;
+    let mut scope = match step_stage(opened.ok()) {
+        StepStage::Ended(scope) => scope,
+        StepStage::Disarm(error) => {
             session.disarm();
             return Err(unavailable(error));
         }
-        Err(_) => {
+        StepStage::Quarantine => {
             session.quarantine();
             return Ok(None);
         }
     };
     let result = timeout_at(deadline, step.run(store, &mut scope)).await;
     let _ = scope.release();
-    match result {
-        Ok(result) => Ok(Some(result)),
-        Err(_) => {
+    match step_stage(result.ok().map(Ok::<_, Infallible>)) {
+        StepStage::Ended(result) => Ok(Some(result)),
+        StepStage::Disarm(never) => match never {},
+        StepStage::Quarantine => {
             session.quarantine();
             Ok(None)
         }
