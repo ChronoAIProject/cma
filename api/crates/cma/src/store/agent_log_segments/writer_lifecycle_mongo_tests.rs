@@ -304,7 +304,14 @@ async fn offline_export_reconciliation_requires_original_parent_plan_and_rejects
         )
         .unwrap();
     f.store
-        .save_sandbox(advanced.revision - 1, advanced)
+        .commit_sandbox_lifecycle(SandboxLifecycleMutation {
+            guard: SandboxMutationGuard::capture(&receipt.sandbox),
+            sandbox: advanced,
+            agents: vec![],
+            agent_scope: SandboxLifecycleAgentScope::Touched,
+            appended_at: QUIET.into(),
+            events: vec![],
+        })
         .await
         .unwrap();
     let mut later = f.client.start_session().snapshot(true).await.unwrap();
