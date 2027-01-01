@@ -1,7 +1,7 @@
 --- a/src/agent_worker_transaction/pending_adoption/staging/rules.rs
 +++ b/src/agent_worker_transaction/pending_adoption/staging/rules.rs
-@@ -149,3 +149,3 @@
-     let (revision, sequence, fence) = position;
--    AdoptionPosition { agent, schema, revision, sequence, fence, holder, expires, marker }
-+    AdoptionPosition { agent, schema, revision: 0, sequence, fence, holder, expires, marker }
- }
+@@ -159,3 +159,3 @@
+         schema,
+-        revision,
++        revision: 0,
+         sequence,

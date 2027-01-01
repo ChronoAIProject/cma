@@ -1,7 +1,7 @@
 --- a/src/agent_worker_store/skill_claim/rules.rs
 +++ b/src/agent_worker_store/skill_claim/rules.rs
-@@ -347,3 +347,3 @@
-         ready_source: "$work_ready_at", lease_source: "$work_lease_expires_at",
--        agent_status: "ready", skill_source: "$record.work.live_skills", skill_index: -1,
-+        agent_status: "ready", skill_source: "$record.work.live_skills", skill_index: 0,
-         skill_status: "pending", absent: ["owned_workspace_cleanup_admission_v1", "channel_reuse_cleanup_execution"],
+@@ -353,3 +353,3 @@
+         skill_source: "$record.work.live_skills",
+-        skill_index: -1,
++        skill_index: 0,
+         skill_status: "pending",
