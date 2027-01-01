@@ -1288,3 +1288,5 @@ mod admission_capacity_boundary;
 mod admission_history_boundary;
 
 mod checkpoint_sweep;
+
+mod billing_migration;

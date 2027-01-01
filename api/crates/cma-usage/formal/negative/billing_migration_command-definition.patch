@@ -1,0 +1,5 @@
+--- a/src/billing_migration_rules_spec.rs
++++ b/src/billing_migration_rules_spec.rs
+@@ -20,1 +20,1 @@
+-        BillingMigrationCommand::Unclaimed => !claims_id,
++        BillingMigrationCommand::Unclaimed => !claims_id || !exact_plan,

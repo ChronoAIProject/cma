@@ -7004,3 +7004,15 @@ items = [
     "sandbox_usage_checkpoint::CheckpointPort::abort", "sandbox_usage_checkpoint::CheckpointPort::commit",
     "sandbox_usage_checkpoint::CheckpointPort::fence_runtime", "sandbox_usage_checkpoint::CheckpointPort::capture",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the offline billing authority migration plan and its exact CLI admission."
+items = [
+    "billing_authority_migration", "billing_authority_migration::command",
+    "billing_migration_rules", "billing_migration_rules::billing_migration_command",
+    "billing_migration_rules::BILLING_AUTHORITY_MIGRATION", "billing_migration_rules::BillingMigrationCommand",
+    "billing_migration_rules::BillingMigrationCommand::Unclaimed",
+    "billing_migration_rules::BillingMigrationCommand::Plan",
+    "billing_migration_rules::BillingMigrationCommand::Refused",
+]

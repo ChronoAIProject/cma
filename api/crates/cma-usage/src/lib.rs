@@ -411,3 +411,7 @@ pub mod checkpoint_authority_rules;
 pub mod checkpoint_sweep;
 #[cfg(feature = "reporting")]
 pub mod sandbox_usage_checkpoint;
+
+pub mod billing_migration_rules;
+#[cfg(feature = "reporting")]
+pub mod billing_authority_migration;

@@ -13,6 +13,7 @@ pub(in crate::store) mod agent_log_active_proofs;
 mod agent_log_segments;
 pub(in crate::store) mod agent_log_source_keys;
 mod agent_owner_index;
+#[path = "billing_authority_ports.rs"]
 mod billing_authority;
 mod binding_collections;
 mod binding_indexes;
