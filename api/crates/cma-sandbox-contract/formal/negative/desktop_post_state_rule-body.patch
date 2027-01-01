@@ -1,0 +1,9 @@
+--- a/src/desktop_ownership/rules.rs
++++ b/src/desktop_ownership/rules.rs
+@@ -37,5 +37,5 @@
+ pub fn desktop_post_state(started: bool, response: bool) -> DesktopPostState {
+     if response {
+-        DesktopPostState::Response
++        DesktopPostState::Pending
+     } else if started {
+         DesktopPostState::Pending

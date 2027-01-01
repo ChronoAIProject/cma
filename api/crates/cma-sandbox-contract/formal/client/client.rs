@@ -848,3 +848,5 @@ mod home_snapshot_view_client;
 mod released_runtime_client;
 
 mod transport_authority_client;
+
+mod desktop_owner_client;

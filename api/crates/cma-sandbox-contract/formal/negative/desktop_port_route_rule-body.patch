@@ -1,0 +1,9 @@
+--- a/src/desktop_ownership/rules.rs
++++ b/src/desktop_ownership/rules.rs
+@@ -21,5 +21,5 @@
+ pub fn desktop_port_route<T>(port: Option<T>) -> DesktopPortRoute<T> {
+     match port {
+-        Some(port) => DesktopPortRoute::Owned(port),
++        Some(_) => DesktopPortRoute::Fallback,
+         None => DesktopPortRoute::Fallback,
+     }

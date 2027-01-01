@@ -1,0 +1,9 @@
+--- a/src/desktop_ownership/rules_spec.rs
++++ b/src/desktop_ownership/rules_spec.rs
+@@ -16,5 +16,5 @@
+ 
+ pub open spec fn desktop_refusal_response_rule(status: u16, result: bool) -> bool {
+-    result <==> status == 503
++    result ==> status == 503
+ }
+ 

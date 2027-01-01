@@ -1,0 +1,9 @@
+--- a/src/desktop_ownership/rules_spec.rs
++++ b/src/desktop_ownership/rules_spec.rs
+@@ -10,5 +10,5 @@
+ 
+ pub open spec fn desktop_post_state_rule(started: bool, response: bool, result: DesktopPostState) -> bool {
+-    &&& response ==> result is Response
++    &&& response ==> !(result is NotStarted)
+     &&& !response && started ==> result is Pending
+     &&& !response && !started ==> result is NotStarted

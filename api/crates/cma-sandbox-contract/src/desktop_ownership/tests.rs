@@ -91,3 +91,68 @@ async fn unimplemented_control_ports_fail_closed() {
         Err(crate::AdapterError::Unsupported(_))
     ));
 }
+
+struct BoundPort;
+
+#[async_trait::async_trait]
+impl DesktopOwnedRuntime for BoundPort {
+    async fn challenge(&self, handle: &RuntimeHandle) -> crate::Result<DesktopOwnershipChallenge> {
+        assert_eq!(handle.as_str(), "fixture-runtime");
+        Ok(DesktopOwnershipChallenge {
+            nonce: "fixture-nonce".into(),
+            valid_for_ms: 7,
+        })
+    }
+    async fn open(
+        &self,
+        handle: &RuntimeHandle,
+        owner: &DesktopOwnership,
+        challenge: &DesktopOwnershipChallenge,
+    ) -> crate::Result<DesktopConnectionHandle> {
+        assert_eq!(handle.as_str(), "fixture-runtime");
+        assert_eq!(owner.epoch, 1);
+        assert_eq!(challenge.nonce, "fixture-nonce");
+        Err(crate::AdapterError::DesktopStarting)
+    }
+}
+
+#[tokio::test]
+async fn default_desktop_routes_fail_closed_and_preserve_exact_port() {
+    let runtime = RuntimeHandle::new("fixture-runtime");
+    let port = BoundPort;
+    assert!(port
+        .check_readiness(&runtime, "fixture", None, None)
+        .await
+        .is_ok());
+    assert!(matches!(
+        port.check_readiness(&runtime, "fixture", Some(""), None)
+            .await,
+        Err(crate::AdapterError::Unavailable(_))
+    ));
+    assert!(matches!(
+        challenge(None, &runtime).await,
+        Err(crate::AdapterError::Unsupported(_))
+    ));
+    let captured = challenge(Some(&port), &runtime).await.unwrap();
+    let original = authority();
+    assert!(matches!(
+        open(Some(&port), &runtime, &original, &captured).await,
+        Err(crate::AdapterError::DesktopStarting)
+    ));
+    let failure = open_adapter_fenced(Some(&port), &runtime, &original, &captured, || async {
+        panic!("owned port must be used")
+    })
+    .await
+    .err()
+    .unwrap();
+    assert_eq!(failure.error, crate::AdapterError::DesktopStarting);
+    assert!(!failure.claim_released());
+    let failure = open_adapter_fenced(None, &runtime, &original, &captured, || async {
+        Err(crate::AdapterError::AccessRevoked)
+    })
+    .await
+    .err()
+    .unwrap();
+    assert_eq!(failure.error, crate::AdapterError::AccessRevoked);
+    assert!(!failure.claim_released());
+}

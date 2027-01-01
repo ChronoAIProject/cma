@@ -83,3 +83,6 @@ pub enum DesktopFrame {
     Pong(Vec<u8>),
     Close,
 }
+
+pub mod desktop_ownership;
+pub use desktop_ownership::{DesktopConnection, DesktopConnectionHandle};

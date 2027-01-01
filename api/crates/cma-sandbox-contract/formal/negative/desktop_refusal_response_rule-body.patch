@@ -1,0 +1,8 @@
+--- a/src/desktop_ownership/rules.rs
++++ b/src/desktop_ownership/rules.rs
+@@ -48,4 +48,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures desktop_refusal_response_rule(status, result)))]
+ pub fn desktop_refusal_response(status: u16) -> bool {
+-    status == 503
++    status == 502
+ }
