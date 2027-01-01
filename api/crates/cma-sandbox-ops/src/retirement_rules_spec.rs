@@ -1,4 +1,12 @@
 verus! {
+pub open spec fn retired_purge_time_rule(
+    publication: RetirementPublication,
+    purge: &Option<String>,
+) -> bool {
+    &&& (purge.is_some() <==> publication is Retired)
+    &&& (publication matches Retired { purge_after } ==> *purge == Some(purge_after))
+}
+
 pub open spec fn retirement_identity_field_rule(bytes: usize, trimmed: bool, control: bool, result: bool) -> bool {
     result == (1 <= bytes <= 512 && trimmed && !control)
 }

@@ -3,12 +3,12 @@ use super::execution::SandboxOperationEffects;
 use super::fenced_timeout::{ExecError, OperationContext, Outcome};
 use super::{SandboxReceiverCustody, SandboxWorker};
 use crate::agent_manager::shard_router::DispatchRouting;
-use crate::sandbox::native_retire::RetirementPublication;
 use crate::store::MongoSandboxStore;
 use cma_operation_runner::fenced_timeout::{
     retire_sandbox::execute_retire_sandbox,
     retire_sandbox_rules::{retire_sandbox_plan, retirement_progress},
 };
+use cma_sandbox_ops::retirement_rules::retired_purge_time;
 use cma_sandbox_ops::worker::receiver_acquisition_rules::ScopedClaimAction;
 use cma_sandbox_ops::worker::receiver_claim::{
     drive_scoped_sweep, finish_scoped_sweep, observe_scoped_claim, prepare_sweep_entry,
@@ -458,15 +458,9 @@ impl SandboxWorker {
                 &row.op_lease,
                 row.needs_operator_seal,
             );
-            let publication =
-                execute_retire_sandbox(&effects, plan)
-                    .await
-                    .map(|result| match result {
-                        RetirementPublication::Retired { purge_after } => Some(purge_after),
-                        RetirementPublication::Pending
-                        | RetirementPublication::StaleFence
-                        | RetirementPublication::Superseded => None,
-                    });
+            let publication = execute_retire_sandbox(&effects, plan)
+                .await
+                .map(retired_purge_time);
             let (count, error) = retirement_progress(first_error, publication);
             completed += count;
             first_error = error;

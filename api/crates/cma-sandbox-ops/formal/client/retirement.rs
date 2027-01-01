@@ -1,6 +1,18 @@
 use cma_sandbox_ops::retirement_rules::*;
 
 verus! {
+pub fn check_retired_purge_time_rule(timestamp: String, publication: RetirementPublication) {
+    let ghost original_time = timestamp;
+    let retired = retired_purge_time(RetirementPublication::Retired { purge_after: timestamp });
+    let pending = retired_purge_time(RetirementPublication::Pending);
+    let stale = retired_purge_time(RetirementPublication::StaleFence);
+    let superseded = retired_purge_time(RetirementPublication::Superseded);
+    assert(retired == Some(original_time) && pending is None && stale is None && superseded is None); // checks retired_purge_time_rule with check_retired_purge_time_rule in retirement::retired_purge_time_keeps_the_original_receipt
+    let ghost observed = publication;
+    let result = retired_purge_time(publication);
+    assert(result is Some <==> observed is Retired);
+}
+
 pub fn check_retirement_identity_field_rule(bytes: usize, trimmed: bool, control: bool) {
     let valid = retirement_identity_field(bytes, trimmed, control);
     assert(valid ==> (1 <= bytes <= 512 && trimmed && !control));

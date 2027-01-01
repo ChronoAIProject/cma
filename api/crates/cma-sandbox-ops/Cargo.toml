@@ -3029,6 +3029,13 @@ items = [
     "retirement_rules",
     "retirement_rules::retirement_identity_field",
     "retirement_rules::retirement_request_allowed",
+    "retirement_rules::retired_purge_time",
+    "retirement_rules::RetirementPublication",
+    "retirement_rules::RetirementPublication::Pending",
+    "retirement_rules::RetirementPublication::Retired",
+    "retirement_rules::RetirementPublication::Retired::purge_after",
+    "retirement_rules::RetirementPublication::StaleFence",
+    "retirement_rules::RetirementPublication::Superseded",
     "retirement_rules::terminal_work_fence",
 ]
 

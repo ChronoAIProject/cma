@@ -1,0 +1,9 @@
+--- a/src/retirement_rules.rs
++++ b/src/retirement_rules.rs
+@@ -18,5 +18,5 @@
+ pub fn retired_purge_time(publication: RetirementPublication) -> Option<String> {
+     match publication {
+-        RetirementPublication::Retired { purge_after } => Some(purge_after),
++        RetirementPublication::Retired { .. } => None,
+         RetirementPublication::Pending
+         | RetirementPublication::StaleFence

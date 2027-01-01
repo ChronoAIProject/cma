@@ -116,6 +116,26 @@ fn retirement_time_keeps_the_exact_retention_offset() {
 }
 
 #[test]
+fn retired_purge_time_keeps_the_original_receipt() {
+    use cma_sandbox_ops::retirement_rules::{retired_purge_time, RetirementPublication};
+
+    let stored = "2027-01-02T04:05:06.007Z";
+    assert_eq!(
+        retired_purge_time(RetirementPublication::Retired {
+            purge_after: stored.into()
+        }),
+        Some(stored.into()),
+    );
+    for result in [
+        RetirementPublication::Pending,
+        RetirementPublication::StaleFence,
+        RetirementPublication::Superseded,
+    ] {
+        assert_eq!(retired_purge_time(result), None);
+    }
+}
+
+#[test]
 fn outcomes_keep_the_original_receipt() {
     let receipt: cma_sandbox_domain::retirement_seal::RetirementReceipt = RetirementReceipt {
         sandbox_id: SandboxId("sandbox".into()),

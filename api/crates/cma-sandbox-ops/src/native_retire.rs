@@ -16,6 +16,7 @@ use layer2_core::sandbox::{
 };
 use layer2_core::{SandboxId, SubjectId};
 
+pub use crate::retirement_rules::RetirementPublication;
 use crate::retirement_rules::{
     retirement_identity_field, retirement_request_allowed, terminal_work_fence,
 };
@@ -29,14 +30,6 @@ pub struct RetireTarget<'a> {
     pub owner: &'a SubjectId,
     pub op_id: &'a str,
     pub write_fence: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RetirementPublication {
-    Pending,
-    Retired { purge_after: String },
-    StaleFence,
-    Superseded,
 }
 
 pub enum RetireAdmission {

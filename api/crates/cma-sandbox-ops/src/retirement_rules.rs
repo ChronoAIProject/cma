@@ -4,6 +4,26 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("retirement_rules_spec.rs");
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RetirementPublication {
+    Pending,
+    Retired { purge_after: String },
+    StaleFence,
+    Superseded,
+}
+
+// Rule — Only a retired Sandbox supplies the exact original purge time.
+#[cfg_attr(verus_keep_ghost, verus_spec(purge => ensures retired_purge_time_rule(publication, &purge)))]
+pub fn retired_purge_time(publication: RetirementPublication) -> Option<String> {
+    match publication {
+        RetirementPublication::Retired { purge_after } => Some(purge_after),
+        RetirementPublication::Pending
+        | RetirementPublication::StaleFence
+        | RetirementPublication::Superseded => None,
+    }
+}
+
 // Rule — A retirement identity occupies 1 to 512 UTF-8 bytes and has no outer whitespace or control characters.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_identity_field_rule(bytes, trimmed, control, result)))]
 pub fn retirement_identity_field(bytes: usize, trimmed: bool, control: bool) -> bool {
