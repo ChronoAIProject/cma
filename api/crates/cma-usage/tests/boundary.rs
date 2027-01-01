@@ -1257,3 +1257,5 @@ mod report_warmer_boundary;
 mod report_schema_boundary;
 #[cfg(feature = "reporting")]
 mod report_lifecycle_boundary;
+#[cfg(feature = "reporting")]
+mod report_work_boundary;

@@ -1,0 +1,5 @@
+--- a/src/report_work_rules.rs
++++ b/src/report_work_rules.rs
+@@ -15,1 +15,1 @@
+-    bytes <= limit
++    bytes < limit

@@ -1,0 +1,4 @@
+--- a/src/report_work_rules_spec.rs
++++ b/src/report_work_rules_spec.rs
+@@ -31,1 +30,0 @@
+-    &&& fence.later_than@ == "$gt"@

@@ -1,0 +1,5 @@
+--- a/src/report_work_rules.rs
++++ b/src/report_work_rules.rs
+@@ -77,1 +77,1 @@
+-    if generation != 1 {
++    if generation > 1 {

@@ -997,3 +997,4 @@ mod on_demand_view_client;
 mod report_warmer_client;
 mod report_schema_client;
 mod report_lifecycle_client;
+mod report_work_client;

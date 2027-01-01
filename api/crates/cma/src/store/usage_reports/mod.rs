@@ -16,6 +16,7 @@ use cma_usage::report_retirement as retirement;
 #[path = "schema_ports.rs"]
 mod schema;
 mod views;
+#[path = "work_ports.rs"]
 mod work;
 pub(crate) use cma_usage::{chart_documents, now, unavailable};
 pub(super) use cma_usage::{decode, encode, expires};

@@ -6,11 +6,7 @@ use layer2_core::sandbox_metrics::{
 
 pub(super) use cma_usage::report_snapshot::VIEW_KIND;
 
-#[derive(Clone)]
-pub(crate) struct ViewLease {
-    pub key: String,
-    pub revision: i64,
-}
+pub(crate) use cma_usage::report_work::ViewLease;
 impl ReportingStore {
     // formal: core — The application circuit and notification surround the MongoDB transaction, which calls the proved view admission rules. | cma_usage::report_view_admission_rules::report_view_pointer
     pub(super) async fn enqueue_view(

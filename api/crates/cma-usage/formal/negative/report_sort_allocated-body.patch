@@ -1,0 +1,5 @@
+--- a/src/report_work_rules.rs
++++ b/src/report_work_rules.rs
+@@ -238,1 +238,1 @@
+-    if bits & 0x7ff0_0000_0000_0000 == 0x7ff0_0000_0000_0000 {
++    if bits == 0x7ff0_0000_0000_0000 {

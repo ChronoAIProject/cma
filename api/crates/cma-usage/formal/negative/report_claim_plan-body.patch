@@ -1,0 +1,5 @@
+--- a/src/report_work_rules.rs
++++ b/src/report_work_rules.rs
+@@ -154,1 +154,1 @@
+-        lease_operator: "$lte",
++        lease_operator: "$lt",
