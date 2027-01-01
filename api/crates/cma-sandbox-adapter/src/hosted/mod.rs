@@ -136,3 +136,7 @@ pub mod provider_link_registration;
 pub mod attachment_discovery_policy;
 
 pub mod provider_discovery;
+
+pub mod provider_open_policy;
+
+pub mod provider_open;

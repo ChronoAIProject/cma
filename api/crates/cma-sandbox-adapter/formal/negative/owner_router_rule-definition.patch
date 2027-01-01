@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_open_policy_spec.rs
++++ b/src/hosted/provider_open_policy_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn owner_router_rule<T>(has_owner: bool, router: Option<T>, result: Option<T>) -> bool {
+-    result == if has_owner { None } else { router }
++    result == if !has_owner { None } else { router }
+ }

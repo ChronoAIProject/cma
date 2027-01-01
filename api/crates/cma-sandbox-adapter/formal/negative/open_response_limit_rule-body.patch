@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_open_policy.rs
++++ b/src/hosted/provider_open_policy.rs
+@@ -101,3 +101,3 @@
+     } else {
+-        32 * 1024
++        16 * 1024
+     }

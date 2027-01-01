@@ -1,0 +1,10 @@
+--- a/src/hosted/provider_open_policy_spec.rs
++++ b/src/hosted/provider_open_policy_spec.rs
+@@ -13,5 +13,5 @@
+     match result {
+-        OpenOwnerRoute::Sandbox(header) => sandbox == Some(header) && !authority,
++        OpenOwnerRoute::Sandbox(header) => sandbox == Some(header),
+         OpenOwnerRoute::Unscoped => sandbox is None,
+-        OpenOwnerRoute::Refuse => sandbox is Some && authority,
++        OpenOwnerRoute::Refuse => false,
+     }

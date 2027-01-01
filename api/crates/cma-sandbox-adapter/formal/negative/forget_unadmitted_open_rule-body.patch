@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_open_policy.rs
++++ b/src/hosted/provider_open_policy.rs
+@@ -16,3 +16,3 @@
+ ) -> bool {
+-    !dispatched || matches!(stale_fence, Some(current) if current > request_fence)
++    !dispatched
+ }

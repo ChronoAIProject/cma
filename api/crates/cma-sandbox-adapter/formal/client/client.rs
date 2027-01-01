@@ -691,3 +691,5 @@ mod attachment_order_policy;
 mod link_registration_policy;
 
 mod attachment_discovery_policy;
+
+mod provider_open_policy;

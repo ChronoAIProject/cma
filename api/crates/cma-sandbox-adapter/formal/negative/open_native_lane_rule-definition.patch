@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_open_policy_spec.rs
++++ b/src/hosted/provider_open_policy_spec.rs
+@@ -29,3 +29,3 @@
+         Some(ProviderMutationRoute::Stop) | Some(ProviderMutationRoute::PurgeSlot(_)) => {
+-            let lane = if close_lane && authority { NativeHttpLane::CloseAgent } else { NativeHttpLane::Control };
++            let lane = if close_lane { NativeHttpLane::CloseAgent } else { NativeHttpLane::Control };
+             (lane,RuntimeWorkloadClass::Control)

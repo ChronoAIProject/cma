@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_open_policy_spec.rs
++++ b/src/hosted/provider_open_policy_spec.rs
+@@ -48,3 +48,3 @@
+ pub open spec fn open_close_lane_probe_rule(route: Option<ProviderMutationRoute<'_>>, enabled: bool, observe: bool) -> bool {
+-    observe <==> enabled && route is Some && (route->0 is Stop || route->0 is PurgeSlot)
++    observe <==> route is Some && (route->0 is Stop || route->0 is PurgeSlot)
+ }

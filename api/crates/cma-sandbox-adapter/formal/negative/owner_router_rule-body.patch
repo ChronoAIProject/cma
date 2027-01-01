@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_open_policy.rs
++++ b/src/hosted/provider_open_policy.rs
+@@ -26,3 +26,3 @@
+ pub fn open_owner_router<T>(has_owner: bool, router: Option<T>) -> Option<T> {
+-    if has_owner {
++    if !has_owner {
+         None

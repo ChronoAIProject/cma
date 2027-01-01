@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_open_policy.rs
++++ b/src/hosted/provider_open_policy.rs
+@@ -83,3 +83,3 @@
+         Some(Mutation::Stop | Mutation::PurgeSlot(_)) => {
+-            let lane = if close_lane && authority {
++            let lane = if close_lane {
+                 Lane::CloseAgent

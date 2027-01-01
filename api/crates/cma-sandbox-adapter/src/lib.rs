@@ -245,3 +245,7 @@ pub use hosted::provider_link_registration as hosted_link_registration;
 pub use hosted::attachment_discovery_policy as hosted_attachment_discovery_policy;
 
 pub use hosted::provider_discovery as hosted_provider_discovery;
+
+pub use hosted::provider_open_policy as hosted_provider_open_policy;
+
+pub use hosted::provider_open as hosted_provider_open;

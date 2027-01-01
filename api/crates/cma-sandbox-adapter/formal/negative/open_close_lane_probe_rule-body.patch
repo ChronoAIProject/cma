@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_open_policy.rs
++++ b/src/hosted/provider_open_policy.rs
+@@ -131,3 +131,3 @@
+ pub fn open_close_lane_probe(route: Option<ProviderMutationRoute<'_>>, enabled: bool) -> bool {
+-    enabled && matches!(route, Some(ProviderMutationRoute::Stop | ProviderMutationRoute::PurgeSlot(_)))
++    matches!(route, Some(ProviderMutationRoute::Stop | ProviderMutationRoute::PurgeSlot(_)))
+ }

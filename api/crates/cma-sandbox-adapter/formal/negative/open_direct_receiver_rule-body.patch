@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_open_policy.rs
++++ b/src/hosted/provider_open_policy.rs
+@@ -123,3 +123,3 @@
+         (Some(false), _) => Refuse,
+-        (Some(true), None) => CheckToken,
++        (Some(true), None) => Accept,
+         (Some(true), Some(true)) => Accept,

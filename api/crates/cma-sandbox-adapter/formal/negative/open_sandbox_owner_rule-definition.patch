@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_open_policy_spec.rs
++++ b/src/hosted/provider_open_policy_spec.rs
+@@ -6,3 +6,3 @@
+ pub open spec fn open_sandbox_owner_rule(scoped: bool, route: ProviderMutationRoute<'_>, allowed: bool) -> bool {
+-    allowed <==> !scoped || route is PrepareResources
++    allowed <==> !scoped
+ }

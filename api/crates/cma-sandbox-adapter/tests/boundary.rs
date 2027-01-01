@@ -1145,3 +1145,6 @@ mod link_registration;
 
 #[path = "boundary/attachment_discovery.rs"]
 mod attachment_discovery;
+
+#[path = "boundary/provider_open.rs"]
+mod provider_open;

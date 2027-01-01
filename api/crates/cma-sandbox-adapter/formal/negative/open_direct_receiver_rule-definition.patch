@@ -1,0 +1,9 @@
+--- a/src/hosted/provider_open_policy_spec.rs
++++ b/src/hosted/provider_open_policy_spec.rs
+@@ -42,4 +42,4 @@
+     &&& (result is CheckAddress) == (receiver && address is None)
+-    &&& (result is CheckToken) == (receiver && address == Some(true) && token is None)
+-    &&& (result is Accept) == (receiver && address == Some(true) && token == Some(true))
++    &&& (result is CheckToken) == false
++    &&& (result is Accept) == (receiver && address == Some(true) && token != Some(false))
+     &&& (result is Refuse) == (!receiver || address == Some(false) || address == Some(true) && token == Some(false))

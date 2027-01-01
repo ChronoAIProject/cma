@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_open_policy.rs
++++ b/src/hosted/provider_open_policy.rs
+@@ -67,3 +67,3 @@
+     match (slot, owner) {
+-        (Some(slot), Some(owner)) if slot == owner => AgentReceiverRoute::Lease,
++        (Some(slot), Some(owner)) if slot != owner => AgentReceiverRoute::Lease,
+         _ => AgentReceiverRoute::Refuse,

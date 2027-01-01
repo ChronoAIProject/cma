@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_open_policy.rs
++++ b/src/hosted/provider_open_policy.rs
+@@ -45,3 +45,3 @@
+         (None, _) => OpenOwnerRoute::Unscoped,
+-        (Some(_), true) => OpenOwnerRoute::Refuse,
++        (Some(header), true) => OpenOwnerRoute::Sandbox(header),
+     }

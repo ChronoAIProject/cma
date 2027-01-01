@@ -371,7 +371,7 @@ impl ProviderHostedControlTransport {
 mod control;
 #[path = "native_http_pool.rs"]
 mod native_pool;
-#[path = "provider_open.rs"]
+#[path = "provider_open_caller.rs"]
 mod open;
 #[path = "provider_ownership.rs"]
 mod ownership;

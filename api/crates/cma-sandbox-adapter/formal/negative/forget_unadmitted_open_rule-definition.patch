@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_open_policy_spec.rs
++++ b/src/hosted/provider_open_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn forget_unadmitted_open_rule(dispatched: bool, stale: Option<u64>, request: u64, forget: bool) -> bool {
+-    forget <==> !dispatched || (stale is Some && stale->Some_0 > request)
++    forget <==> !dispatched
+ }

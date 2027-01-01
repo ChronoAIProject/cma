@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_open_policy.rs
++++ b/src/hosted/provider_open_policy.rs
+@@ -21,3 +21,3 @@
+ pub fn open_uses_sandbox_owner(scoped: bool, route: ProviderMutationRoute<'_>) -> bool {
+-    !scoped || matches!(route, ProviderMutationRoute::PrepareResources)
++    !scoped
+ }

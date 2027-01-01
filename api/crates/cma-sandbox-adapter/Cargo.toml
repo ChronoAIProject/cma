@@ -4376,3 +4376,44 @@ items = [
     "hosted_attachment_discovery_policy::AttachmentTargets::Single", "hosted_attachment_discovery_policy::AttachmentTargets::Batch",
     "hosted_attachment_discovery_policy::attachment_mutation_targets",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep provider mutation dispatch on the exact admitted owner, operation and native lane."
+items = [
+    "hosted_provider_open_policy",
+    "hosted_provider_open_policy::forget_unadmitted_open",
+    "hosted_provider_open_policy::open_uses_sandbox_owner",
+    "hosted_provider_open_policy::open_owner_router",
+    "hosted_provider_open_policy::open_owner_route",
+    "hosted_provider_open_policy::open_agent_receiver",
+    "hosted_provider_open_policy::open_native_lane",
+    "hosted_provider_open_policy::open_response_limit",
+    "hosted_provider_open_policy::open_direct_receiver_check", "hosted_provider_open_policy::DirectReceiverCheck",
+    "hosted_provider_open_policy::DirectReceiverCheck::Refuse", "hosted_provider_open_policy::DirectReceiverCheck::CheckAddress",
+    "hosted_provider_open_policy::DirectReceiverCheck::CheckToken", "hosted_provider_open_policy::DirectReceiverCheck::Accept",
+    "hosted_provider_open_policy::open_close_lane_probe",
+    "hosted_provider_open_policy::OpenOwnerRoute",
+    "hosted_provider_open_policy::OpenOwnerRoute::Sandbox",
+    "hosted_provider_open_policy::OpenOwnerRoute::Sandbox::0",
+    "hosted_provider_open_policy::OpenOwnerRoute::Unscoped",
+    "hosted_provider_open_policy::OpenOwnerRoute::Refuse",
+    "hosted_provider_open_policy::AgentReceiverRoute",
+    "hosted_provider_open_policy::AgentReceiverRoute::Lease",
+    "hosted_provider_open_policy::AgentReceiverRoute::Unscoped",
+    "hosted_provider_open_policy::AgentReceiverRoute::Refuse",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Admit the exact fenced mutation and decode the original guarded or tagged reply."
+items = [
+    "hosted_provider_open", "hosted_provider_open::OpenRequestRefusal", "hosted_provider_open::OpenRequestRefusal::Provenance", "hosted_provider_open::OpenRequestRefusal::OperationId",
+    "hosted_provider_open::validate_mutation_input", "hosted_provider_open::OpenReplyRefusal",
+    "hosted_provider_open::OpenReplyRefusal::InvalidTaggedReply", "hosted_provider_open::OpenReplyRefusal::WrongOperation", "hosted_provider_open::OpenReplyRefusal::InvalidTaggedReceipt",
+    "hosted_provider_open::OpenReplyRefusal::InvalidGuarded", "hosted_provider_open::OpenReplyRefusal::Unavailable", "hosted_provider_open::OpenReplyRefusal::Unavailable::0",
+    "hosted_provider_open::OpenReplyRefusal::StaleFence", "hosted_provider_open::OpenReplyRefusal::StaleFence::0",
+    "hosted_provider_open::OpenReplyRefusal::WorkspaceDiscarded", "hosted_provider_open::OpenReplyRefusal::WorkspaceDiscarded::0",
+    "hosted_provider_open::OpenReplyRefusal::Correlation", "hosted_provider_open::OpenReplyRefusal::Correlation::0",
+    "hosted_provider_open::decode_guarded_open_reply",
+]

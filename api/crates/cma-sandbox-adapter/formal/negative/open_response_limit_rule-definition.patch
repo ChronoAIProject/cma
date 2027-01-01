@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_open_policy_spec.rs
++++ b/src/hosted/provider_open_policy_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn open_response_limit_rule(mutation: bool, limit: usize) -> bool {
+-    limit == if mutation { 402653184usize } else { 32768usize }
++    limit == if mutation { 402653184usize } else { 16384usize }
+ }
