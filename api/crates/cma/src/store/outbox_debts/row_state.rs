@@ -354,19 +354,6 @@ pub(super) fn linked_guard_matches(
     Ok(linked && targets.contains(&prepared.target(mint)))
 }
 
-impl AttemptError {
-    pub(super) fn as_str(self) -> &'static str {
-        match self {
-            Self::Unavailable => "unavailable",
-            Self::ReauthorizationRequired => "reauthorization_required",
-            Self::AuthorityMismatch => "authority_mismatch",
-            Self::ProofUnavailable => "proof_unavailable",
-            Self::InvalidPayload => "invalid_payload",
-            Self::InvalidEnvelope => "invalid_envelope",
-            Self::CounterExhausted => "counter_exhausted",
-        }
-    }
-}
 
 #[cfg(test)]
 mod state_tests {
