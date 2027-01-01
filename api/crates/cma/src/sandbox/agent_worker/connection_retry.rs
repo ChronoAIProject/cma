@@ -8,6 +8,10 @@ use cma_sandbox_ops::agent_worker::retained_connection_rules::{
     retained_recovery_receiver_matches, RecoveryPlacement, RecoveryReceiver,
     RetainedParkRetirement,
 };
+use cma_sandbox_ops::agent_worker::{
+    retained_parent_rules::RetainedRetryRead,
+    retained_retry_admission::{admit_retained_retry, RetainedRetryAdmissionPort},
+};
 use layer2_core::agent_ownership::{
     execution_authority, AgentPlacementTarget, Authority, ScopedCandidate, WorkScope,
 };
@@ -113,25 +117,18 @@ impl AgentWorker {
         let work = async {
             let attempt_started = tokio::time::Instant::now();
             let now = SystemTime::now();
-            let ConnectionRetryAdmission::Due(retry) =
-                store.admit_connection_retry(observed, now).await?
-            else {
-                return Ok(false);
-            };
-            if self.config.parent_not_ready_pacing_enabled && !retry.parents_ready {
-                if authority.is_current() {
-                    self.record_retained_refusal(
-                        store,
-                        &retry,
-                        ConnectionRetryRefusal::ParentNotReady,
-                        now + attempt_started.elapsed(),
-                    )
-                    .await?;
-                }
-                return Ok(false);
-            }
-            let ConnectionRetryAdmission::Due(retry) =
-                store.claim_retained_inspection(retry).await?
+            let Some(retry) = admit_retained_retry(
+                &RetainedRetryAdmission {
+                    worker: self,
+                    authority: &authority,
+                    store,
+                    candidate: observed,
+                },
+                self.config.parent_not_ready_pacing_enabled,
+                now,
+                || attempt_started.elapsed(),
+            )
+            .await?
             else {
                 return Ok(false);
             };
@@ -340,5 +337,50 @@ impl AgentWorker {
             .record_connection_retry(observation, refusal, completed_at, self.config.retry_delay)
             .await
             .map(|_| ())
+    }
+}
+
+struct RetainedRetryAdmission<'a> {
+    worker: &'a AgentWorker,
+    authority: &'a Authority,
+    store: &'a MongoSandboxStore,
+    candidate: &'a AgentConnectionRecoveryCandidate,
+}
+
+// formal: blocked — Carry each Mongo retry observation through its corresponding typed port variant. | private MongoDB evidence | retained_connection::retained_retry_keeps_parent_refusal_before_the_claim
+fn retained_retry_read(read: ConnectionRetryAdmission) -> RetainedRetryRead<ConnectionRetryObservation> {
+    match read {
+        ConnectionRetryAdmission::Superseded => RetainedRetryRead::Superseded,
+        ConnectionRetryAdmission::Held => RetainedRetryRead::Held,
+        ConnectionRetryAdmission::Due(retry) => RetainedRetryRead::Due(retry),
+    }
+}
+
+impl RetainedRetryAdmissionPort for RetainedRetryAdmission<'_> {
+    type Retry = ConnectionRetryObservation;
+
+    // formal: blocked — Read the exact original candidate through MongoDB. | MongoDB | retained_connection::retained_retry_keeps_parent_refusal_before_the_claim
+    async fn admit(&self, now: SystemTime) -> Result<RetainedRetryRead<Self::Retry>, SandboxStoreError> {
+        self.store.admit_connection_retry(self.candidate, now).await.map(retained_retry_read)
+    }
+
+    // formal: no decision — Copy the original retry's parent readiness observation.
+    fn parents_ready(&self, retry: &Self::Retry) -> bool {
+        retry.parents_ready
+    }
+
+    // formal: blocked — Sample the authority's live clock only on parent deferral. | ownership clock | retained_connection::retained_retry_keeps_parent_refusal_before_the_claim
+    fn owner_is_current(&self) -> bool {
+        self.authority.is_current()
+    }
+
+    // formal: blocked — Record the original observation with the supplied completion time. | MongoDB | retained_connection::retained_retry_keeps_parent_refusal_before_the_claim
+    async fn record_parent_refusal(&self, retry: &Self::Retry, at: SystemTime) -> Result<(), SandboxStoreError> {
+        self.worker.record_retained_refusal(self.store, retry, ConnectionRetryRefusal::ParentNotReady, at).await
+    }
+
+    // formal: blocked — Carry the original admitted value into the fenced inspection claim. | MongoDB | retained_connection::retained_retry_keeps_parent_refusal_before_the_claim
+    async fn claim(&self, retry: Self::Retry) -> Result<RetainedRetryRead<Self::Retry>, SandboxStoreError> {
+        self.store.claim_retained_inspection(retry).await.map(retained_retry_read)
     }
 }

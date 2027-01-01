@@ -1,0 +1,5 @@
+--- a/src/agent_worker/retained_parent_rules_spec.rs
++++ b/src/agent_worker/retained_parent_rules_spec.rs
+@@ -9,1 +9,1 @@
+-        RetainedRetryRead::Due(retry) => selected == Some(retry),
++        RetainedRetryRead::Due(retry) => selected == Some(retry) || selected is None,

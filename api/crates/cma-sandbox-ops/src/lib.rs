@@ -71,6 +71,8 @@ pub mod agent_worker {
     pub mod restart_rollback;
     pub mod restart_rules;
     pub mod retained_connection_rules;
+    pub mod retained_parent_rules;
+    pub mod retained_retry_admission;
     pub mod scoped_control_rules;
     pub mod scoped_stop_delete;
     pub mod live_skill_publication;
