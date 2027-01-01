@@ -129,6 +129,41 @@ proof fn the_same_home_history_has_one_answer<'a, P, T, F: Fn(&'a P, &'a T) -> b
 {
 }
 
+pub fn check_home_release_pending() {
+    let same = |entry: &u64, target: &u64| -> (matches: bool)
+        ensures matches == (*entry == *target)
+    { *entry == *target };
+    let target = 9u64;
+    let empty: &[u64] = &[];
+    let first_match: &[u64] = &[9u64, 1u64];
+    let last_match: &[u64] = &[1u64, 2u64, 9u64];
+    let no_match: &[u64] = &[1u64, 2u64];
+    let pending = home_release_pending(false, empty, &target, no_match, same, same);
+    let legacy = home_release_pending(true, empty, &target, empty, same, same);
+    let retained = home_release_pending(false, first_match, &target, empty, same, same);
+    let duplicate = home_release_pending(false, no_match, &target, last_match, same, same);
+    proof! {
+        assert(home_payload_matches(first_match, &target, same, 0));
+        assert(home_payload_matches(last_match, &target, same, 2));
+        assert forall |i: int| 0 <= i < no_match@.len()
+            implies !(#[trigger] home_payload_matches(no_match, &target, same, i)) by {
+            assert(i == 0 || i == 1);
+        }
+    }
+    assert(pending && !legacy && !retained && !duplicate); // checks home_release_pending_rule with retirement_parent_custody_client::check_home_release_pending in retirement_parent_custody::home_release_uses_legacy_history_and_queued_targets_in_order
+}
+
+proof fn the_same_home_release_evidence_has_one_answer<'a, P, T, C: Fn(&'a P, &'a T) -> bool, E: Fn(&'a T, &'a T) -> bool>(
+    prior_home: bool, history: &'a [P], target: &'a T, unpaid: &'a [T], covers: C, same_target: E, one: bool, other: bool,
+)
+    requires
+        home_release_answers(prior_home, history, target, unpaid, covers, same_target),
+        home_release_pending_rule(prior_home, history, target, unpaid, covers, same_target, one),
+        home_release_pending_rule(prior_home, history, target, unpaid, covers, same_target, other),
+    ensures one == other,
+{
+}
+
 pub fn check_retirement_debt_expectation() {
     use CompensationDebtKind::{ChannelUnbind, HomeStorageRelease};
     let old = RetirementDebtReference { key: "older", kind: HomeStorageRelease, origin_fence: 2 };

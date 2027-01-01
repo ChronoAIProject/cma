@@ -104,6 +104,24 @@ pub open spec fn home_history_coverage_rule<'a, P, T, F: Fn(&'a P, &'a T) -> boo
         && #[trigger] home_payload_matches(payloads, target, covers, i))
 }
 
+#[verifier::prophetic]
+pub open spec fn home_release_answers<'a, P, T, C: Fn(&'a P, &'a T) -> bool, E: Fn(&'a T, &'a T) -> bool>(
+    prior_home: bool, history: &'a [P], target: &'a T, unpaid: &'a [T], covers: C, same_target: E,
+) -> bool {
+    &&& (!prior_home ==> home_history_answers(history, target, covers))
+    &&& (!prior_home && home_history_coverage_rule(history, target, covers, false)
+        ==> home_history_answers(unpaid, target, same_target))
+}
+
+#[verifier::prophetic]
+pub open spec fn home_release_pending_rule<'a, P, T, C: Fn(&'a P, &'a T) -> bool, E: Fn(&'a T, &'a T) -> bool>(
+    prior_home: bool, history: &'a [P], target: &'a T, unpaid: &'a [T], covers: C, same_target: E, pending: bool,
+) -> bool {
+    pending == (!prior_home
+        && home_history_coverage_rule(history, target, covers, false)
+        && home_history_coverage_rule(unpaid, target, same_target, false))
+}
+
 pub open spec fn retirement_debt_reference_valid(
     reference: RetirementDebtReference<'_>, kind: CompensationDebtKind,
     admitted_key: &str, admitted_fence: u64,

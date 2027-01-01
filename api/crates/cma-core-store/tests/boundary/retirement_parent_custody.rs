@@ -1,7 +1,7 @@
 use cma_core_store::sandbox_storage::retirement_parent_custody::rules::{
-    credential_custody, home_history_covers, parent_custody, retirement_debt_expectation_valid,
-    retirement_debt_groups_valid, settled_credential, ChangedCustody, CredentialCustody, RetirementDebtExpectation,
-    RetirementDebtReference,
+    credential_custody, home_history_covers, home_release_pending, parent_custody,
+    retirement_debt_expectation_valid, retirement_debt_groups_valid, settled_credential, ChangedCustody,
+    CredentialCustody, RetirementDebtExpectation, RetirementDebtReference,
 };
 
 #[test]
@@ -78,6 +78,43 @@ fn home_history_uses_each_payload_until_the_first_match() {
         });
         assert_eq!(covered, expected);
         assert_eq!(&*visited.borrow(), &payloads[..count]);
+    }
+}
+
+#[test]
+fn home_release_uses_legacy_history_and_queued_targets_in_order() {
+    use std::cell::RefCell;
+
+    for (prior, history, unpaid, pending, expected_visits) in [
+        (true, &[8, 9][..], &[9][..], false, &[][..]),
+        (false, &[9, 8][..], &[9][..], false, &[("history", 9)][..]),
+        (
+            false,
+            &[8][..],
+            &[7, 9][..],
+            false,
+            &[("history", 8), ("unpaid", 7), ("unpaid", 9)][..],
+        ),
+        (false, &[8][..], &[7][..], true, &[("history", 8), ("unpaid", 7)][..]),
+        (false, &[][..], &[][..], true, &[][..]),
+    ] {
+        let visited = RefCell::new(Vec::new());
+        let observed = home_release_pending(
+            prior,
+            history,
+            &9,
+            unpaid,
+            |row, target| {
+                visited.borrow_mut().push(("history", *row));
+                row == target
+            },
+            |queued, target| {
+                visited.borrow_mut().push(("unpaid", *queued));
+                queued == target
+            },
+        );
+        assert_eq!(observed, pending);
+        assert_eq!(&*visited.borrow(), expected_visits);
     }
 }
 

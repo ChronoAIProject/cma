@@ -125,6 +125,28 @@ pub fn home_history_covers<'a, P, T, F: Fn(&'a P, &'a T) -> bool>(
     false
 }
 
+// Rule — A Home release is due only when no legacy record, historical payload, or earlier queued target covers it.
+#[cfg_attr(verus_keep_ghost, verus_spec(pending =>
+    requires home_release_answers(prior_home, history, target, unpaid, covers, same_target),
+    ensures home_release_pending_rule(prior_home, history, target, unpaid, covers, same_target, pending),
+))]
+pub fn home_release_pending<'a, P, T, C, E>(
+    prior_home: bool,
+    history: &'a [P],
+    target: &'a T,
+    unpaid: &'a [T],
+    covers: C,
+    same_target: E,
+) -> bool
+where
+    C: Fn(&'a P, &'a T) -> bool,
+    E: Fn(&'a T, &'a T) -> bool,
+{
+    !prior_home
+        && !home_history_covers(history, target, covers)
+        && !home_history_covers(unpaid, target, same_target)
+}
+
 /// One reference in an expected debt group.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]

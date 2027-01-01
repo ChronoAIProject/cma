@@ -6,7 +6,9 @@ use crate::store::outbox_debts::{
     decode_migrated_credential, CredentialTarget, DebtPayload, HomeReleaseTarget,
 };
 use crate::store::sandbox_transactions::ApplyError;
-use cma_core_store::sandbox_storage::retirement_parent_custody::rules::home_history_covers;
+use cma_core_store::sandbox_storage::retirement_parent_custody::rules::{
+    home_history_covers, home_release_pending,
+};
 use layer2_core::sandbox::{Sandbox, SandboxHome};
 use layer2_core::CompensationDebtKind;
 use mongodb::bson::Document;
@@ -81,6 +83,7 @@ impl HistoricalObligations {
         Ok(())
     }
 
+    // formal: blocked — Collect the original unpaid Home targets in read order. | MongoDB BSON and provider Home projections | Pass the original evidence and targets to home_history_covers and home_release_pending before scheduling the targets. | store::native_retirement_action::transaction::historical::tests::receiptless_home_debt_requires_the_exact_superseded_dispatch
     pub(in crate::store::native_retirement_action) fn unpaid_homes(
         &self,
         sandbox: &Sandbox,
@@ -137,10 +140,14 @@ impl HistoricalObligations {
                             && operation_id == Some(&reservation.operation_id)
                     });
                 }
-                if !prior_home
-                    && !home_history_covers(&self.homes, &target, retirement_home_payload_covers)
-                    && !unpaid.contains(&target)
-                {
+                if home_release_pending(
+                    prior_home,
+                    &self.homes,
+                    &target,
+                    &unpaid,
+                    retirement_home_payload_covers,
+                    PartialEq::eq,
+                ) {
                     unpaid.push(target);
                 }
             }

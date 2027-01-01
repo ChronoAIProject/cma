@@ -3232,6 +3232,7 @@ items = [
     "sandbox_storage::retirement_parent_custody::rules::ChangedCustody",
     "sandbox_storage::retirement_parent_custody::rules::parent_custody",
     "sandbox_storage::retirement_parent_custody::rules::home_history_covers",
+    "sandbox_storage::retirement_parent_custody::rules::home_release_pending",
     "sandbox_storage::retirement_parent_custody::rules::RetirementDebtReference",
     "sandbox_storage::retirement_parent_custody::rules::RetirementDebtReference::key",
     "sandbox_storage::retirement_parent_custody::rules::RetirementDebtReference::kind",
