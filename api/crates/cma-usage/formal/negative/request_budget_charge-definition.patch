@@ -1,0 +1,5 @@
+--- a/src/request_budget_charge_spec.rs
++++ b/src/request_budget_charge_spec.rs
+@@ -16,1 +16,1 @@
+-                &&& charge.retention_ms as int == if debt > 120_000 { debt } else { 120_000 }
++                &&& charge.retention_ms as int <= if debt > 120_000 { debt } else { 120_000 }

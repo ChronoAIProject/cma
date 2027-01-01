@@ -7384,3 +7384,40 @@ items = [
     "shared_child_capacity_rules::child_capacity_read",
     "shared_child_capacity_rules::child_capacity_retained",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Charge shared request budgets using MongoDB time and exact prepaid receipts."
+items = [
+    "request_budget_charge",
+    "request_budget_charge::RequestBudgetCharge",
+    "request_budget_charge::RequestBudgetCharge::increment_ms",
+    "request_budget_charge::RequestBudgetCharge::interval_ms",
+    "request_budget_charge::RequestBudgetCharge::retention_ms",
+    "request_budget_charge::RequestBudgetCharge::tolerance_ms",
+    "request_budget_charge::RequestBudgetMode",
+    "request_budget_charge::RequestBudgetMode::Lifecycle",
+    "request_budget_charge::RequestBudgetMode::Lifecycle::burst",
+    "request_budget_charge::RequestBudgetMode::Minute",
+    "request_budget_charge::RequestBudgetMode::Prepaid",
+    "request_budget_charge::request_budget_charge",
+    "request_budget_charge::request_budget_mode",
+    "request_budget_outcome",
+    "request_budget_outcome::RequestBudgetWrite",
+    "request_budget_outcome::RequestBudgetWrite::Admit",
+    "request_budget_outcome::RequestBudgetWrite::Confirm",
+    "request_budget_outcome::RequestBudgetWrite::Confirm::error",
+    "request_budget_outcome::RequestBudgetWrite::Confirm::receipt",
+    "request_budget_outcome::RequestBudgetWrite::ReadWait",
+    "request_budget_outcome::RequestBudgetWrite::ReadWait::0",
+    "request_budget_outcome::RequestBudgetWrite::Refuse",
+    "request_budget_outcome::RequestBudgetWrite::Refuse::0",
+    "request_budget_outcome::RequestBudgetWrite::Retry",
+    "request_budget_outcome::request_budget_confirmed",
+    "request_budget_outcome::request_budget_write",
+    "request_budget_store",
+    "request_budget_store::COLLECTION",
+    "request_budget_store::charge_requests",
+    "request_budget_wait",
+    "request_budget_wait::request_budget_wait",
+]

@@ -456,3 +456,9 @@ pub mod operator_ceilings_store;
 pub mod shared_child_capacity_rules;
 #[cfg(feature = "reporting")]
 pub mod shared_child_capacity;
+
+pub mod request_budget_charge;
+pub mod request_budget_outcome;
+pub mod request_budget_wait;
+#[cfg(feature = "reporting")]
+pub mod request_budget_store;

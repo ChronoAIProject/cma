@@ -1,0 +1,5 @@
+--- a/src/request_budget_outcome_spec.rs
++++ b/src/request_budget_outcome_spec.rs
+@@ -28,1 +28,1 @@
+-    confirmed == (readback matches Ok(Some(_)))
++    (readback matches Ok(Some(_))) ==> confirmed

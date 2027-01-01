@@ -220,6 +220,7 @@ mod profile_operator_mongo_integration_tests;
 mod profile_pin_admission;
 mod profile_references;
 mod profiles;
+#[path = "request_limits_ports.rs"]
 pub(crate) mod request_limits;
 mod resource_access;
 mod retained_reopen;
