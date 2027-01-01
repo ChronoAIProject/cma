@@ -132,27 +132,5 @@ pub mod tool_binding_policy;
 mod access_tools;
 mod channel_tools;
 #[cfg(any(test, feature = "test-support"))]
-mod memory;
-#[cfg(any(test, feature = "test-support"))]
-mod memory_authority;
-#[cfg(any(test, feature = "test-support"))]
-mod memory_bootstrap;
-#[cfg(any(test, feature = "test-support"))]
-mod memory_credential_requests;
-#[cfg(any(test, feature = "test-support"))]
-mod memory_home;
-#[cfg(any(test, feature = "test-support"))]
-mod memory_mutations;
-#[cfg(any(test, feature = "test-support"))]
-mod memory_observations;
-#[cfg(any(test, feature = "test-support"))]
-mod memory_prepared_bootstrap;
-#[cfg(any(test, feature = "test-support"))]
-mod memory_probes;
-#[cfg(any(test, feature = "test-support"))]
-mod memory_process;
-#[cfg(any(test, feature = "test-support"))]
-mod memory_state;
-#[cfg(any(test, feature = "test-support"))]
-mod memory_workspace;
+mod test_support;
 pub mod memory_authority_policy;
