@@ -1343,7 +1343,7 @@ async fn worker_lease_execution_keeps_the_selected_claim_and_clock() {
             plan,
             17,
             sampled,
-            |claim| async {
+            |claim| async move {
                 assert_eq!(claim, 17);
                 calls.borrow_mut().push("release");
             },
