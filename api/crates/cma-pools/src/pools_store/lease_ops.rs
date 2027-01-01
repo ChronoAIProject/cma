@@ -61,7 +61,7 @@ pub type PoolLeaseReadFence<E> = for<'a> fn(
 /// Atomically install `next_lease` with a fence strictly exceeding both the current
 /// `op_lease.op_fence` and durable `last_op_fence`, applying any additional `$set`/`$inc`
 /// mutation fields in the same compare-and-swap update.
-// formal: blocked — Store the successor fence and leave the CAS in the caller's session. | mongodb::ClientSession and BSON | pool_lease_successor sets the next fence and pool_op_lease_fences selects its stored fields. | cma store::warm_pools_v2::tests::release_admin_txn_tests::a_resize_successor_clears_its_predecessors_reconcile_failure_in_the_same_cas
+// formal: blocked — Store the successor fence and leave the CAS in the caller's session. | mongodb::ClientSession and BSON | pool_lease_successor sets the next fence and pool_op_lease_fences selects its stored fields. | lease_cas_and_renewal_preserve_fence_revision_and_readback
 pub async fn install_monotonic_pool_lease<E>(
     targets: &Collection<Document>,
     tx: &mut ClientSession,
@@ -99,7 +99,7 @@ where
 /// Used by admin ingress mutations so an HTTP-handling replica fences superseded
 /// in-flight reconciles without holding a foreign `op_lease` that would stall the
 /// shard owner for `PoolOpLease::LEASE_DURATION`.
-// formal: blocked — Clear the lease and store the successor fence in the caller's session. | mongodb::ClientSession and BSON | pool_lease_successor sets the next durable fence. | cma store::warm_pools_v2::tests::release_admin_txn_tests::a_resize_successor_clears_its_predecessors_reconcile_failure_in_the_same_cas
+// formal: blocked — Clear the lease and store the successor fence in the caller's session. | mongodb::ClientSession and BSON | pool_lease_successor sets the next durable fence. | lease_cas_and_renewal_preserve_fence_revision_and_readback
 pub async fn clear_pool_lease_and_advance_fence<E>(
     targets: &Collection<Document>,
     tx: &mut ClientSession,
@@ -126,7 +126,7 @@ where
     .await
 }
 
-// formal: blocked — Execute the target CAS and its readback in the original session. | mongodb::ClientSession and BSON | plan_pool_lease_cas selects the predecessor and revision. pool_lease_write_step determines the outcome from the actual match count and readback. | cma store::warm_pools_v2::tests::release_admin_txn_tests::a_resize_successor_clears_its_predecessors_reconcile_failure_in_the_same_cas
+// formal: blocked — Execute the target CAS and its readback in the original session. | mongodb::ClientSession and BSON | plan_pool_lease_cas selects the predecessor and revision. pool_lease_write_step determines the outcome from the actual match count and readback. | lease_cas_and_renewal_preserve_fence_revision_and_readback
 async fn apply_monotonic_fence_cas<E>(
     targets: &Collection<Document>,
     tx: &mut ClientSession,
@@ -202,7 +202,7 @@ where
 }
 
 /// Renew an unexpired incumbent lease in place without advancing `op_fence`.
-// formal: blocked — Use the original guarded lease filter and publish an exact matched write. | mongodb::ClientSession and BSON | pool_write_matched fixes the accepted count. | cma store::warm_pools_v2::tests::release_admin_txn_tests::lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically
+// formal: blocked — Use the original guarded lease filter and publish an exact matched write. | mongodb::ClientSession and BSON | pool_write_matched fixes the accepted count. | lease_cas_and_renewal_preserve_fence_revision_and_readback
 pub async fn renew_pool_lease_in_place<E>(
     targets: &Collection<Document>,
     tx: &mut ClientSession,

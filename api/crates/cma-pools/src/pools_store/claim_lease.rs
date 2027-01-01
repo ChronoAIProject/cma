@@ -19,7 +19,7 @@ impl PoolsStore {
         majority_collection(&self.database, POOL_CLAIM_LEASES)
     }
 
-    // formal: blocked — Read the supplied claim key in the caller session. | mongodb::ClientSession and BSON | Forward the exact key as _id. | cma store::warm_pools_v2::tests::claim_txn_tests::tx_claim_guard_replay_and_adoption_preserve_exact_i64_active_claims
+    // formal: blocked — Read the supplied claim key in the caller session. | mongodb::ClientSession and BSON | Forward the exact key as _id. | claim_lease_writes_and_detaches_share_the_callers_transaction
     pub async fn native_claim_lease_in_session(
         &self,
         claim_key: &str,
@@ -62,7 +62,7 @@ impl PoolsStore {
             .is_some())
     }
 
-    // formal: blocked — Read the presence of a lease for the supplied Sandbox. | mongodb::Collection and BSON | Forward the exact Sandbox text and project only the key. | cma store::warm_pools_v2::tests::claim_txn_tests::tx_claim_guard_replay_and_adoption_preserve_exact_i64_active_claims
+    // formal: blocked — Read the presence of a lease for the supplied Sandbox. | mongodb::Collection and BSON | Forward the exact Sandbox text and project only the key. | claim_lease_writes_and_detaches_share_the_callers_transaction
     pub async fn has_native_claim_lease_for_sandbox(
         &self,
         sandbox_id: &str,
@@ -75,7 +75,7 @@ impl PoolsStore {
             .is_some())
     }
 
-    // formal: blocked — Insert the supplied encoded lease using the caller session. | mongodb::ClientSession and BSON | encode_pool_claim_lease supplies the record. | cma store::warm_pools_v2::tests::claim_txn_tests::tx_claim_guard_replay_and_adoption_preserve_exact_i64_active_claims
+    // formal: blocked — Insert the supplied encoded lease using the caller session. | mongodb::ClientSession and BSON | encode_pool_claim_lease supplies the record. | claim_lease_writes_and_detaches_share_the_callers_transaction
     pub async fn insert_native_claim_lease_in_session(
         &self,
         lease: Document,
@@ -88,7 +88,7 @@ impl PoolsStore {
         Ok(())
     }
 
-    // formal: blocked — Encode the supplied lease as one insert model. | mongodb::options::WriteModel | encode_pool_claim_lease supplies the record. | cma store::warm_pools_v2::tests::claim_txn_tests::tx_claim_guard_replay_and_adoption_preserve_exact_i64_active_claims
+    // formal: blocked — Encode the supplied lease as one insert model. | mongodb::options::WriteModel | encode_pool_claim_lease supplies the record. | claim_lease_writes_and_detaches_share_the_callers_transaction
     pub fn insert_native_claim_lease_model(&self, lease: Document) -> WriteModel {
         InsertOneModel::builder()
             .namespace(self.native_claim_leases().namespace())
@@ -97,7 +97,7 @@ impl PoolsStore {
             .into()
     }
 
-    // formal: blocked — Encode one deletion for the supplied claim and pool keys. | mongodb::options::WriteModel and BSON | Forward both original keys. | cma store::warm_pools_v2::tests::claim_txn_tests::fifty_way_adopt_vs_pool_claim_cleanup_race_never_double_decrements
+    // formal: blocked — Encode one deletion for the supplied claim and pool keys. | mongodb::options::WriteModel and BSON | Forward both original keys. | claim_lease_writes_and_detaches_share_the_callers_transaction
     pub fn delete_native_claim_lease_model(&self, claim_key: &str, pool_id: &str) -> WriteModel {
         DeleteOneModel::builder()
             .namespace(self.native_claim_leases().namespace())

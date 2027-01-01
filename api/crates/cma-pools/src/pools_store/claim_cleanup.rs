@@ -31,7 +31,7 @@ impl PoolsStore {
     /// The caller has settled the cleanup debt in the same session before. `None` means that the
     /// lease was already gone, and then the pool counter stays as it is.
     /// The caller must abort the transaction when this step returns an error.
-    // formal: blocked — Detach the lease of a cleaned-up claim. | mongodb::ClientSession | pool_claim_detach_write plans the write from the stored pool, and pool_write_matched accepts its receipt. | cma outbox::pool_claim_cleanup_tests::guardrail_3_still_terminating_preserves_active_claims_until_confirmed_absent
+    // formal: blocked — Detach the lease of a cleaned-up claim. | mongodb::ClientSession | pool_claim_detach_write plans the write from the stored pool, and pool_write_matched accepts its receipt. | claim_lease_writes_and_detaches_share_the_callers_transaction
     pub async fn detach_cleanup_claim_in_session(
         &self,
         session: &mut ClientSession,
@@ -47,7 +47,7 @@ impl PoolsStore {
     /// The caller has settled the claim's guard in the same session before. The target also records
     /// this write as its latest change, and its stored identity is used as it is.
     /// The caller must abort the transaction when this step returns an error.
-    // formal: blocked — Detach the lease of an adopted claim. | mongodb::ClientSession | pool_claim_detach_write plans the write from the stored pool, and pool_write_matched accepts its receipt. | cma store::warm_pools_v2::tests::claim_txn_tests::tx_claim_guard_replay_and_adoption_preserve_exact_i64_active_claims
+    // formal: blocked — Detach the lease of an adopted claim. | mongodb::ClientSession | pool_claim_detach_write plans the write from the stored pool, and pool_write_matched accepts its receipt. | claim_lease_writes_and_detaches_share_the_callers_transaction
     pub async fn detach_adopted_claim_in_session(
         &self,
         session: &mut ClientSession,
@@ -58,7 +58,7 @@ impl PoolsStore {
             .await
     }
 
-    // formal: blocked — Delete the lease and apply the planned counter write in one session. | mongodb::ClientSession | pool_claim_detach_write plans the write for this kind, and pool_write_matched accepts its receipt. | cma store::warm_pools_v2::tests::claim_txn_tests::fifty_way_adopt_vs_pool_claim_cleanup_race_never_double_decrements
+    // formal: blocked — Delete the lease and apply the planned counter write in one session. | mongodb::ClientSession | pool_claim_detach_write plans the write for this kind, and pool_write_matched accepts its receipt. | claim_lease_writes_and_detaches_share_the_callers_transaction
     async fn detach_claim(
         &self,
         session: &mut ClientSession,

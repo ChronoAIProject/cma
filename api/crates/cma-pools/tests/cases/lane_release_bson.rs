@@ -1,10 +1,33 @@
 use cma_pools::{
-    decode_pool_lane_release, encode_pool_lane_release, pool_lane_count, pool_lane_from_label,
+    decode_pool_lane_release, encode_pool_lane_candidate, encode_pool_lane_release,
+    pool_lane_count, pool_lane_from_label, pool_signed_bson_field, pool_unsigned_bson_field,
     stored_pool_lane_is_active,
     warm_pool::{LaneCandidateRelease, LaneRelease, LaneReleaseStatus, WarmPoolLane},
     LaneReleaseDoc, PoolLaneReleaseError,
 };
 use mongodb::bson::{doc, Bson};
+
+#[test]
+fn pool_bson_fields_preserve_values_and_refusal_identity() {
+    assert_eq!(pool_signed_bson_field(0, "active_claims"), Ok(0));
+    assert_eq!(
+        pool_signed_bson_field(i64::MAX as u64, "last_op_fence"),
+        Ok(i64::MAX)
+    );
+    assert_eq!(
+        pool_signed_bson_field(i64::MAX as u64 + 1, "last_op_fence"),
+        Err(PoolLaneReleaseError("last_op_fence"))
+    );
+    assert_eq!(pool_unsigned_bson_field(0, "revision"), Ok(0));
+    assert_eq!(
+        pool_unsigned_bson_field(i64::MAX, "active_claims"),
+        Ok(i64::MAX as u64)
+    );
+    assert_eq!(
+        pool_unsigned_bson_field(-1, "revision"),
+        Err(PoolLaneReleaseError("revision"))
+    );
+}
 
 #[test]
 fn lane_labels_require_the_exact_stored_spellings() {
@@ -15,6 +38,77 @@ fn lane_labels_require_the_exact_stored_spellings() {
     assert!(stored_pool_lane_is_active("active"));
     assert!(!stored_pool_lane_is_active("retired"));
     assert!(!stored_pool_lane_is_active("Active"));
+}
+
+#[test]
+fn lane_candidate_bson_omits_absent_capacity_and_names_the_first_refusal() {
+    let mut candidate = LaneCandidateRelease {
+        pool_id: "candidate".into(),
+        target_image: "example.invalid/runtime:v2".into(),
+        release_seq: i64::MAX as u64,
+        registered_at_ms: 100,
+        deadline_at_ms: 200,
+    };
+    let expected = doc! {
+        "pool_id": "candidate", "target_image": "example.invalid/runtime:v2",
+        "release_seq": i64::MAX, "registered_at_ms": 100_i64, "deadline_at_ms": 200_i64,
+    };
+    assert_eq!(
+        encode_pool_lane_candidate(&candidate, None)
+            .unwrap()
+            .to_vec()
+            .unwrap(),
+        expected.to_vec().unwrap()
+    );
+    candidate.release_seq += 1;
+    assert_eq!(
+        encode_pool_lane_candidate(&candidate, Some(4)),
+        Err(PoolLaneReleaseError("candidate"))
+    );
+    candidate.release_seq = 5;
+    candidate.pool_id.clear();
+    assert_eq!(
+        encode_pool_lane_candidate(&candidate, Some(4)),
+        Err(PoolLaneReleaseError("candidate"))
+    );
+}
+
+#[test]
+fn lane_bson_distinguishes_missing_optional_values_from_malformed_fields() {
+    let mut raw = doc! {
+        "_id": "agent", "status": "active", "shard_id": 157_i32, "release_seq": 1_i32,
+        "active_image": Bson::Null, "updated_at_ms": Bson::Null,
+    };
+    let row = decode_pool_lane_release(&raw).unwrap();
+    assert_eq!(row.release.shard_id, 157);
+    assert_eq!(row.release.release_seq, 1);
+    assert_eq!(row.release.active_image, None);
+    assert_eq!(row.release.active_default_pool_id, None);
+    assert_eq!(row.updated_at_ms, 0);
+    raw.insert("updated_at_ms", -1_i32);
+    assert_eq!(decode_pool_lane_release(&raw).unwrap().updated_at_ms, -1);
+    raw.insert("updated_at_ms", i64::MAX);
+    assert_eq!(
+        decode_pool_lane_release(&raw).unwrap().updated_at_ms,
+        i64::MAX
+    );
+
+    for (name, malformed) in [
+        ("shard_id", Bson::Int64(65_536)),
+        ("release_seq", Bson::Int64(-1)),
+        ("release_seq", Bson::Double(1.0)),
+        ("active_image", Bson::Boolean(true)),
+        ("active_default_pool_id", Bson::Int32(1)),
+        ("active_operator_replicas", Bson::Int64(4_294_967_296)),
+        ("updated_at_ms", Bson::Double(2.0)),
+    ] {
+        let mut invalid = raw.clone();
+        invalid.insert(name, malformed);
+        assert_eq!(
+            decode_pool_lane_release(&invalid),
+            Err(PoolLaneReleaseError(name))
+        );
+    }
 }
 
 #[test]

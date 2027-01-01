@@ -8,8 +8,8 @@ use super::{
     op_lease_bson::{decode_pool_op_lease, encode_pool_op_lease},
     pool_bson_fields::{
         read_i64, read_opt_i64, read_opt_str, read_opt_u32, read_str, read_u16, read_u64,
-        signed_u64,
     },
+    pool_bson_fields_policy::pool_signed_bson_field,
 };
 use crate::warm_pool::{
     LaneCandidateRelease, LaneRelease, LaneReleaseStatus, LANE_RELEASE_ACTIVE_STATUS,
@@ -25,7 +25,7 @@ pub struct LaneReleaseDoc {
     pub updated_at_ms: i64,
 }
 
-// formal: blocked — Validate and encode the existing candidate and optional replica count. | mongodb::bson::Document | LaneCandidateRelease::validate admits the candidate and signed_value preserves the release sequence. | cma store::warm_pools_v2::documents::lane_release_codec_tests::lane_release_codec_keeps_candidate_order_and_legacy_defaults
+// formal: blocked — Validate and encode the existing candidate and optional replica count. | mongodb::bson::Document | LaneCandidateRelease::validate admits the candidate and signed_value preserves the release sequence. | lane_release_bson::lane_candidate_bson_omits_absent_capacity_and_names_the_first_refusal
 pub fn encode_pool_lane_candidate(
     candidate: &LaneCandidateRelease,
     target_replicas: Option<u32>,
@@ -36,7 +36,7 @@ pub fn encode_pool_lane_candidate(
     let mut doc = doc! {
         "pool_id": &candidate.pool_id,
         "target_image": &candidate.target_image,
-        "release_seq": signed_u64(candidate.release_seq, "candidate.release_seq")?,
+        "release_seq": pool_signed_bson_field(candidate.release_seq, "candidate.release_seq")?,
         "registered_at_ms": candidate.registered_at_ms,
         "deadline_at_ms": candidate.deadline_at_ms,
     };
@@ -46,7 +46,7 @@ pub fn encode_pool_lane_candidate(
     Ok(doc)
 }
 
-// formal: blocked — Validate and encode the whole lane release. | mongodb::bson::Document | LaneRelease::validate admits the model and the lane and operation lease codecs preserve the original fields. | cma store::warm_pools_v2::documents::lane_release_codec_tests::lane_release_codec_keeps_candidate_order_and_legacy_defaults
+// formal: blocked — Validate and encode the whole lane release. | mongodb::bson::Document | LaneRelease::validate admits the model and the lane and operation lease codecs preserve the original fields. | lane_release_bson::lane_release_bson_keeps_field_width_order_and_refusals
 pub fn encode_pool_lane_release(doc: &LaneReleaseDoc) -> Result<Document, PoolLaneReleaseError> {
     doc.release
         .validate()
@@ -68,7 +68,7 @@ pub fn encode_pool_lane_release(doc: &LaneReleaseDoc) -> Result<Document, PoolLa
         "_id": doc.release.lane.as_str(),
         "status": LANE_RELEASE_ACTIVE_STATUS,
         "shard_id": i64::from(doc.release.shard_id),
-        "release_seq": signed_u64(doc.release.release_seq, "release_seq")?,
+        "release_seq": pool_signed_bson_field(doc.release.release_seq, "release_seq")?,
         "active_image": doc.release.active_image.as_deref().map(Bson::from).unwrap_or(Bson::Null),
         "active_default_pool_id": doc.release.active_default_pool_id.as_deref().map(Bson::from).unwrap_or(Bson::Null),
         "active_operator_replicas": doc.release.active_operator_replicas.map(|v| Bson::Int64(i64::from(v))).unwrap_or(Bson::Null),
@@ -78,7 +78,7 @@ pub fn encode_pool_lane_release(doc: &LaneReleaseDoc) -> Result<Document, PoolLa
     })
 }
 
-// formal: blocked — Decode the stored lane and preserve the first refused field. | mongodb::bson::Document and serde | pool_lane_from_label, stored_pool_lane_is_active, pool_lane_count and the existing candidate and lane validation admit the observed fields in the original order. | cma store::warm_pools_v2::documents::lane_release_codec_tests::lane_release_codec_preserves_the_first_refused_field
+// formal: blocked — Decode the stored lane and preserve the first refused field. | mongodb::bson::Document and serde | pool_lane_from_label, stored_pool_lane_is_active, pool_lane_count and the existing candidate and lane validation admit the observed fields in the original order. | lane_release_bson::lane_release_bson_keeps_field_width_order_and_refusals
 pub fn decode_pool_lane_release(raw: &Document) -> Result<LaneReleaseDoc, PoolLaneReleaseError> {
     let lane = pool_lane_from_label(read_str(raw, "_id")?).ok_or(PoolLaneReleaseError("lane"))?;
     if !stored_pool_lane_is_active(read_str(raw, "status")?) {

@@ -1400,6 +1400,7 @@ items = [
     "AdminSettledOutcome::settled_at_ms", "PendingAdminSettlement",
     "PendingAdminSettlement::op_id", "PendingAdminSettlement::key",
     "PoolTargetCodecError", "PoolTargetCodecError::0",
+    "pool_signed_bson_field", "pool_unsigned_bson_field",
     "decode_optional_pool_bson_document", "decode_pool_target", "encode_pool_bson_document",
     "encode_pool_target", "pool_target_durable_fence", "pool_target_mode_from_label",
     "pool_target_read_revision", "pool_target_status_from_label", "pool_target_write_revision",

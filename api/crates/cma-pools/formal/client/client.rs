@@ -26,6 +26,7 @@ use cma_pools::{lane_activation_write_matched, plan_lane_activation_selection, L
 use cma_pools::{pool_lane_count, pool_lane_from_label, stored_pool_lane_is_active};
 use cma_pools::{pool_target_durable_fence, pool_target_mode_from_label, pool_target_read_revision, pool_target_status_from_label, pool_target_write_revision};
 use cma_pools::{pool_admin_receipt_expires_at, pool_admin_receipt_selection};
+use cma_pools::{pool_signed_bson_field, pool_unsigned_bson_field};
 use cma_pools::warm_pool::PermitAdmission;
 use cma_pools::prepared_ready_health::{health_runner_installed, ready_health_step, ReadyHealthStep};
 use cma_pools::prepared_plan_set::{prepared_lane_config, prepared_machine_config, prepared_release_plan, PreparedPlans};
@@ -108,6 +109,20 @@ pub fn check_pool_admin_receipt_selection() {
     let chosen = pool_admin_receipt_selection(Some(7u64), Some(4u64));
     let only = pool_admin_receipt_selection::<u64, u64>(Some(7), None);
     assert(nothing is None && chosen == Some((7u64, Some(4u64))) && only == Some((7u64, None))); // checks pool_admin_receipt_selection_rule as pool-admin-receipt-selection with check_pool_admin_receipt_selection in admin_receipt::pool_operator_receipts_keep_only_the_actual_selection
+}
+
+pub fn check_pool_signed_bson_field(value: u64, field: &'static str) {
+    let actual = pool_signed_bson_field(value, field);
+    let maximum = pool_signed_bson_field(i64::MAX as u64, "last_op_fence");
+    let refused = pool_signed_bson_field(i64::MAX as u64 + 1, "last_op_fence");
+    assert((actual matches Err(error) ==> error.0@ == field@) && maximum == Ok(i64::MAX) && (refused matches Err(error) && error.0@ == "last_op_fence"@)); // checks pool_signed_bson_field_rule as pool-signed-bson-field with check_pool_signed_bson_field in lane_release_bson::pool_bson_fields_preserve_values_and_refusal_identity
+}
+
+pub fn check_pool_unsigned_bson_field(value: i64, field: &'static str) {
+    let actual = pool_unsigned_bson_field(value, field);
+    let zero = pool_unsigned_bson_field(0, "revision");
+    let refused = pool_unsigned_bson_field(-1, "revision");
+    assert((actual matches Err(error) ==> error.0@ == field@) && zero == Ok(0u64) && (refused matches Err(error) && error.0@ == "revision"@)); // checks pool_unsigned_bson_field_rule as pool-unsigned-bson-field with check_pool_unsigned_bson_field in lane_release_bson::pool_bson_fields_preserve_values_and_refusal_identity
 }
 
 pub fn check_pool_target_mode() {

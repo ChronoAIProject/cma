@@ -19,6 +19,7 @@ mod native_queries;
 pub(crate) mod op_lease_bson;
 pub(crate) mod op_lease_policy;
 mod pool_bson_fields;
+pub(crate) mod pool_bson_fields_policy;
 pub(crate) mod sandbox_maintenance;
 pub(crate) mod selected_lane;
 pub(crate) mod selected_lane_policy;

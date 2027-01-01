@@ -39,7 +39,7 @@ pub fn selected_lane_filter(key: SelectedLaneKey<'_>) -> Document {
 }
 
 impl PoolsStore {
-    // formal: blocked — Join the selected pool to its lane row under the requested snapshot. | mongodb::Cursor and ClientSession | WarmPoolLane::as_str names the lane and the existing session or explicit snapshot supplies the read view. | cma warm_pools_v2::tests::selectable_pool_tests::agent_racing_a_selection_captures_one_complete_size_and_image
+    // formal: blocked — Join the selected pool to its lane row under the requested snapshot. | mongodb::Cursor and ClientSession | WarmPoolLane::as_str names the lane and the existing session or explicit snapshot supplies the read view. | selection_snapshot_and_fences_keep_the_exact_lane_and_target
     pub async fn native_selected_lane(
         &self,
         lane: WarmPoolLane,
@@ -75,7 +75,7 @@ impl PoolsStore {
         }
     }
 
-    // formal: blocked — Write the fence only while the same lane selection is current. | mongodb::ClientSession and BSON | selected_lane_filter keeps every captured field and pool_write_matched fixes the accepted count. | cma store::warm_pools_v2::tests::release_admin_txn_tests::lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically
+    // formal: blocked — Write the fence only while the same lane selection is current. | mongodb::ClientSession and BSON | selected_lane_filter keeps every captured field and pool_write_matched fixes the accepted count. | selection_snapshot_and_fences_keep_the_exact_lane_and_target
     pub async fn fence_native_selection(
         &self,
         session: &mut ClientSession,
@@ -93,7 +93,7 @@ impl PoolsStore {
         Ok(pool_write_matched(updated.matched_count))
     }
 
-    // formal: blocked — Read only the identity of the exact captured selection. | mongodb::ClientSession and BSON | selected_lane_filter preserves the row identity and the driver reports whether it exists. | cma warm_pools_v2::tests::selectable_pool_tests::agent_racing_a_selection_captures_one_complete_size_and_image
+    // formal: blocked — Read only the identity of the exact captured selection. | mongodb::ClientSession and BSON | selected_lane_filter preserves the row identity and the driver reports whether it exists. | selection_snapshot_and_fences_keep_the_exact_lane_and_target
     pub async fn native_selection_is_current(
         &self,
         session: &mut ClientSession,
@@ -109,7 +109,7 @@ impl PoolsStore {
             .is_some())
     }
 
-    // formal: blocked — Fence the lane during activation of a target admitted by the supplied selection observation. | mongodb::ClientSession and BSON | plan_lane_activation_selection chooses the allowed selector and lane_activation_write_matched interprets the write receipt. | cma store::warm_pools_v2::tests::release_admin_txn_tests::the_size_of_an_operator_stays_when_the_default_is_retargeted
+    // formal: blocked — Fence the lane during activation of a target admitted by the supplied selection observation. | mongodb::ClientSession and BSON | plan_lane_activation_selection chooses the allowed selector and lane_activation_write_matched interprets the write receipt. | selection_snapshot_and_fences_keep_the_exact_lane_and_target
     pub async fn fence_native_lane_activation(
         &self,
         session: &mut ClientSession,

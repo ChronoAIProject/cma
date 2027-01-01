@@ -1,0 +1,633 @@
+use std::{net::IpAddr, time::Duration};
+
+use cma_pools::{
+    clear_pool_lease_and_advance_fence, insert_pool_admin_receipt, install_monotonic_pool_lease,
+    pool_admin_receipt_id, renew_pool_lease_in_place, settle_pool_admin_receipt,
+    warm_pool::{
+        PoolOpKind, PoolOpLease, WarmPoolLane, WarmPoolMode, WarmPoolStatus, WarmPoolTarget,
+    },
+    AdminOpSettlementKey, AdminSettledOutcome, PoolAdminReceiptInput, PoolClaimDetachError,
+    PoolLeaseCasOutcome, PoolLeaseFenceReadback, PoolLeaseReadback, PoolLeaseTarget,
+    PoolLeaseUpdate, PoolOpLeaseFieldError, PoolsStore, SelectedLaneKey,
+};
+use mongodb::{
+    bson::{doc, oid::ObjectId, Bson, Document},
+    options::{ClientOptions, ServerAddress},
+    Client, ClientSession, Collection, Database,
+};
+
+async fn replica_database(collections: &[&str]) -> (Client, Database) {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set URI");
+    let mut options = ClientOptions::parse(uri).await.expect("parse fixture URI");
+    assert!(options.direct_connection == Some(true) && options.credential.is_none());
+    assert!(options.repl_set_name.is_some());
+    assert!(
+        matches!(options.hosts.as_slice(), [ServerAddress::Tcp { host, .. }]
+        if host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback()))
+    );
+    options.server_selection_timeout = Some(Duration::from_secs(5));
+    let client = Client::with_options(options).unwrap();
+    let db = client.database(&format!("pools_test_{}", ObjectId::new().to_hex()));
+    for name in collections {
+        db.create_collection(*name).await.unwrap();
+    }
+    (client, db)
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
+async fn claim_lease_writes_and_detaches_share_the_callers_transaction() {
+    let (client, db) = replica_database(&["pool_claim_leases", "warm_pool_targets_v2"]).await;
+    let store = PoolsStore::new(db.clone());
+    let leases = db.collection::<Document>("pool_claim_leases");
+    let targets = db.collection::<Document>("warm_pool_targets_v2");
+    targets
+        .insert_one(doc! {
+            "_id": "pool-a", "active_claims": 2_i64, "updated_at_ms": 10_i64,
+        })
+        .await
+        .unwrap();
+
+    let mut tx = client.start_session().await.unwrap();
+    tx.start_transaction().await.unwrap();
+    let first = doc! {"_id": "claim-a", "pool_id": "pool-a", "sandbox_id": "sandbox-a"};
+    let second = doc! {"_id": "claim-b", "pool_id": "pool-a", "sandbox_id": "sandbox-b"};
+    store
+        .insert_native_claim_lease_in_session(first.clone(), &mut tx)
+        .await
+        .unwrap();
+    client
+        .bulk_write([store.insert_native_claim_lease_model(second.clone())])
+        .session(&mut tx)
+        .await
+        .unwrap();
+    client
+        .bulk_write([store.delete_native_claim_lease_model("claim-b", "pool-other")])
+        .session(&mut tx)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .native_claim_lease_in_session("claim-a", &mut tx)
+            .await
+            .unwrap(),
+        Some(first)
+    );
+    assert_eq!(
+        store
+            .native_claim_lease_in_session("claim-b", &mut tx)
+            .await
+            .unwrap(),
+        Some(second)
+    );
+    assert!(!store
+        .has_native_claim_lease_for_sandbox("sandbox-a")
+        .await
+        .unwrap());
+    tx.commit_transaction().await.unwrap();
+    assert!(store
+        .has_native_claim_lease_for_sandbox("sandbox-a")
+        .await
+        .unwrap());
+    assert!(!store
+        .has_native_claim_lease_for_sandbox("sandbox-other")
+        .await
+        .unwrap());
+
+    tx.start_transaction().await.unwrap();
+    assert_eq!(
+        store
+            .detach_cleanup_claim_in_session(&mut tx, "claim-a", 21)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("pool-a"),
+    );
+    assert_eq!(
+        store
+            .detach_cleanup_claim_in_session(&mut tx, "claim-a", 22)
+            .await
+            .unwrap(),
+        None
+    );
+    let read_target = doc! {"_id": "pool-a"};
+    let row = targets
+        .find_one(read_target.clone())
+        .session(&mut tx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.get_i64("active_claims").unwrap(), 1);
+    assert_eq!(row.get_i64("updated_at_ms").unwrap(), 10);
+    assert_eq!(row.get_i64("last_detached_at_ms").unwrap(), 21);
+    assert_eq!(
+        store
+            .detach_adopted_claim_in_session(&mut tx, "claim-b", 30)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("pool-a"),
+    );
+    tx.commit_transaction().await.unwrap();
+    let row = targets
+        .find_one(read_target.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.get_i64("active_claims").unwrap(), 0);
+    assert_eq!(row.get_i64("updated_at_ms").unwrap(), 30);
+    assert_eq!(row.get_i64("last_detached_at_ms").unwrap(), 30);
+    assert_eq!(leases.count_documents(doc! {}).await.unwrap(), 0);
+
+    let orphan = doc! {"_id": "claim-c", "pool_id": "pool-a", "sandbox_id": "sandbox-c"};
+    leases.insert_one(orphan.clone()).await.unwrap();
+    tx.start_transaction().await.unwrap();
+    assert!(matches!(
+        store
+            .detach_cleanup_claim_in_session(&mut tx, "claim-c", 40)
+            .await,
+        Err(PoolClaimDetachError::TargetUnmatched)
+    ));
+    assert_eq!(
+        store
+            .native_claim_lease_in_session("claim-c", &mut tx)
+            .await
+            .unwrap(),
+        None
+    );
+    tx.abort_transaction().await.unwrap();
+    assert_eq!(
+        leases.find_one(doc! {"_id":"claim-c"}).await.unwrap(),
+        Some(orphan)
+    );
+    assert_eq!(targets.find_one(read_target).await.unwrap(), Some(row));
+
+    tx.start_transaction().await.unwrap();
+    client
+        .bulk_write([store.delete_native_claim_lease_model("claim-c", "pool-a")])
+        .session(&mut tx)
+        .await
+        .unwrap();
+    tx.commit_transaction().await.unwrap();
+    assert_eq!(leases.count_documents(doc! {}).await.unwrap(), 0);
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
+async fn selection_snapshot_and_fences_keep_the_exact_lane_and_target() {
+    let (client, db) = replica_database(&["lane_releases", "warm_pool_targets_v2"]).await;
+    let store = PoolsStore::new(db.clone());
+    let lanes = db.collection::<Document>("lane_releases");
+    let targets = db.collection::<Document>("warm_pool_targets_v2");
+    let agent = doc! {
+        "_id": "agent", "release_seq": 4_i64, "active_default_pool_id": "pool-a",
+        "active_image": "runtime-a", "prepared_fence": 0_i64,
+    };
+    lanes
+        .insert_many([
+            agent.clone(),
+            doc! {"_id": "machine"},
+            doc! {"_id": "unrecognized"},
+        ])
+        .await
+        .unwrap();
+    let pool = doc! {
+        "_id": "pool-a", "lane_machine": false, "release_seq": 4_i64,
+        "status": "active", "target_replicas": 3_i64,
+    };
+    targets.insert_many([
+        pool.clone(),
+        doc! {"_id":"pool-b", "lane_machine":false, "release_seq":4_i64, "status":"active"},
+        doc! {"_id":"pool-old", "lane_machine":false, "release_seq":3_i64, "status":"draining"},
+        doc! {"_id":"pool-machine", "lane_machine":true, "release_seq":8_i64, "status":"preparing"},
+        doc! {"_id":"pool-retired", "lane_machine":false, "release_seq":8_i64, "status":"retired"},
+    ]).await.unwrap();
+    assert_eq!(
+        store.native_lane(WarmPoolLane::Agent).await.unwrap(),
+        Some(agent)
+    );
+
+    let mut expected = store
+        .native_selected_lane(WarmPoolLane::Agent, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        expected.remove("selected"),
+        Some(Bson::Array(vec![Bson::Document(pool.clone())]))
+    );
+    assert_eq!(expected.get_i64("release_seq").unwrap(), 4);
+    let current = SelectedLaneKey {
+        lane: WarmPoolLane::Agent,
+        release_seq: 4,
+        pool_id: "pool-a",
+        image: "runtime-a",
+    };
+    let mut tx = client.start_session().await.unwrap();
+    tx.start_transaction().await.unwrap();
+    assert_eq!(
+        store
+            .native_selected_lane(WarmPoolLane::Agent, Some(&mut tx))
+            .await
+            .unwrap()
+            .unwrap()
+            .get_array("selected")
+            .unwrap()
+            .as_slice(),
+        &[Bson::Document(pool)],
+    );
+    for stale in [
+        SelectedLaneKey {
+            release_seq: 3,
+            ..current
+        },
+        SelectedLaneKey {
+            pool_id: "pool-b",
+            ..current
+        },
+        SelectedLaneKey {
+            image: "runtime-b",
+            ..current
+        },
+        SelectedLaneKey {
+            lane: WarmPoolLane::Machine,
+            ..current
+        },
+    ] {
+        assert!(!store
+            .native_selection_is_current(&mut tx, stale)
+            .await
+            .unwrap());
+        assert!(!store.fence_native_selection(&mut tx, stale).await.unwrap());
+    }
+    assert!(store
+        .native_selection_is_current(&mut tx, current)
+        .await
+        .unwrap());
+    assert!(store
+        .fence_native_selection(&mut tx, current)
+        .await
+        .unwrap());
+    let target = WarmPoolTarget {
+        pool_id: "pool-a".into(),
+        shard_id: 0,
+        lane_machine: false,
+        mode: WarmPoolMode::LaneDefault,
+        status: WarmPoolStatus::Active,
+        isolation_profile_sha256: "a".repeat(64),
+        target_replicas: 3,
+        operator_replicas: Some(3),
+        active_claims: 0,
+        release_seq: 4,
+        retire_eligible_after_ms: None,
+        last_detached_at_ms: 0,
+        idle_ttl_ms: None,
+        op_lease: None,
+    };
+    assert!(!store
+        .fence_native_lane_activation(&mut tx, &target, Some(false))
+        .await
+        .unwrap());
+    assert!(store
+        .fence_native_lane_activation(&mut tx, &target, Some(true))
+        .await
+        .unwrap());
+    lanes
+        .update_one(
+            doc! {"_id": "agent"},
+            doc! {"$set": {"candidate": {"pool_id": "pool-a"}}},
+        )
+        .session(&mut tx)
+        .await
+        .unwrap();
+    assert!(!store
+        .fence_native_lane_activation(&mut tx, &target, Some(true))
+        .await
+        .unwrap());
+    tx.commit_transaction().await.unwrap();
+    assert_eq!(
+        store
+            .native_lane(WarmPoolLane::Agent)
+            .await
+            .unwrap()
+            .unwrap()
+            .get_i64("prepared_fence")
+            .unwrap(),
+        2
+    );
+
+    let mut snapshot = client.start_session().snapshot(true).await.unwrap();
+    let mut lane_cursor = store.native_lanes_in_snapshot(&mut snapshot).await.unwrap();
+    let mut lane_ids = Vec::new();
+    while let Some(row) = lane_cursor.next(&mut snapshot).await.transpose().unwrap() {
+        lane_ids.push(row.get_str("_id").unwrap().to_owned());
+    }
+    lane_ids.sort();
+    assert_eq!(lane_ids, ["agent", "machine"]);
+    targets
+        .update_one(doc! {"_id":"pool-a"}, doc! {"$set": {"status": "retired"}})
+        .await
+        .unwrap();
+    let mut target_cursor = store
+        .native_targets_in_snapshot(&mut snapshot)
+        .await
+        .unwrap();
+    let mut target_ids = Vec::new();
+    while let Some(row) = target_cursor.next(&mut snapshot).await.transpose().unwrap() {
+        target_ids.push(row.get_str("_id").unwrap().to_owned());
+    }
+    assert_eq!(target_ids, ["pool-a", "pool-b", "pool-old", "pool-machine"]);
+    db.drop().await.unwrap();
+}
+
+#[derive(Debug, thiserror::Error)]
+enum LeaseError {
+    #[error(transparent)]
+    Mongo(#[from] mongodb::error::Error),
+    #[error("invalid fence field")]
+    Field(#[from] PoolOpLeaseFieldError),
+}
+
+fn lease_filter(
+    pool_id: &str,
+    fence: Option<u64>,
+    status: &str,
+    mut predicate: Document,
+) -> Result<Document, LeaseError> {
+    predicate.insert("_id", pool_id);
+    predicate.insert("status", status);
+    match fence {
+        Some(fence) => predicate.insert("op_lease.op_fence", i64::try_from(fence).unwrap()),
+        None => predicate.insert("op_lease", Bson::Null),
+    };
+    Ok(predicate)
+}
+
+fn read_held_fence<'a>(
+    targets: &'a Collection<Document>,
+    session: &'a mut ClientSession,
+    pool_id: &'a str,
+    expected: u64,
+) -> PoolLeaseReadback<'a, LeaseError> {
+    Box::pin(async move {
+        let row = targets
+            .find_one(doc! {"_id": pool_id})
+            .session(session)
+            .await?
+            .unwrap();
+        let actual = row
+            .get_document("op_lease")
+            .unwrap()
+            .get_i64("op_fence")
+            .unwrap();
+        if u64::try_from(actual).unwrap() == expected {
+            Ok(PoolLeaseFenceReadback::Current)
+        } else {
+            Ok(PoolLeaseFenceReadback::StaleFence)
+        }
+    })
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
+async fn lease_cas_and_renewal_preserve_fence_revision_and_readback() {
+    let (client, db) = replica_database(&["warm_pool_targets_v2"]).await;
+    let targets = db.collection::<Document>("warm_pool_targets_v2");
+    let filter = doc! {"_id": "pool-a"};
+    targets
+        .insert_one(doc! {
+            "_id": "pool-a", "status": "active", "op_lease": Bson::Null, "revision": 9_i64,
+        })
+        .await
+        .unwrap();
+    let mut tx = client.start_session().await.unwrap();
+    tx.start_transaction().await.unwrap();
+    let first = PoolLeaseTarget {
+        pool_id: "pool-a",
+        status: WarmPoolStatus::Active,
+        revision: 9,
+        last_op_fence: 0,
+        held_fence: None,
+    };
+    let lease = PoolOpLease::successor(
+        None,
+        "op-a".into(),
+        PoolOpKind::ResizePool,
+        "member-a".into(),
+        20,
+    )
+    .unwrap();
+    let (outcome, mut lease) = install_monotonic_pool_lease(
+        &targets,
+        &mut tx,
+        first,
+        lease,
+        PoolLeaseUpdate {
+            fields: doc! {"reason": "installed"},
+            bump_revision: true,
+        },
+        lease_filter,
+        read_held_fence,
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome, PoolLeaseCasOutcome::Applied { fence: 1 });
+    assert_eq!(lease.op_fence, 1);
+    assert_eq!(
+        targets
+            .find_one(filter.clone())
+            .await
+            .unwrap()
+            .unwrap()
+            .get("op_lease"),
+        Some(&Bson::Null)
+    );
+
+    let held = PoolLeaseTarget {
+        revision: 10,
+        last_op_fence: 1,
+        held_fence: Some(1),
+        ..first
+    };
+    lease.lease_until_ms = 5_100;
+    assert!(
+        renew_pool_lease_in_place(&targets, &mut tx, held, &lease, 100, lease_filter)
+            .await
+            .unwrap()
+    );
+    lease.owner_member = "member-b".into();
+    assert!(
+        !renew_pool_lease_in_place(&targets, &mut tx, held, &lease, 101, lease_filter)
+            .await
+            .unwrap()
+    );
+    let row = targets
+        .find_one(filter.clone())
+        .session(&mut tx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.get_i64("revision").unwrap(), 10);
+    assert_eq!(row.get_i64("last_op_fence").unwrap(), 1);
+    assert_eq!(row.get_i64("updated_at_ms").unwrap(), 100);
+    assert_eq!(row.get_str("reason").unwrap(), "installed");
+    let stored = row.get_document("op_lease").unwrap();
+    assert_eq!(stored.get_i64("lease_until_ms").unwrap(), 5_100);
+    assert_eq!(stored.get_i64("op_fence").unwrap(), 1);
+
+    targets
+        .update_one(
+            filter.clone(),
+            doc! {"$set": {"op_lease.op_fence": 6_i64, "last_op_fence": 6_i64}},
+        )
+        .session(&mut tx)
+        .await
+        .unwrap();
+    assert_eq!(
+        clear_pool_lease_and_advance_fence(
+            &targets,
+            &mut tx,
+            held,
+            PoolLeaseUpdate {
+                fields: doc! {"reason": "wrong"},
+                bump_revision: true
+            },
+            lease_filter,
+            read_held_fence,
+        )
+        .await
+        .unwrap(),
+        PoolLeaseCasOutcome::StaleFence,
+    );
+    let latest = PoolLeaseTarget {
+        last_op_fence: 6,
+        held_fence: Some(6),
+        ..held
+    };
+    assert_eq!(
+        clear_pool_lease_and_advance_fence(
+            &targets,
+            &mut tx,
+            latest,
+            PoolLeaseUpdate {
+                fields: doc! {"reason": "cleared"},
+                bump_revision: false
+            },
+            lease_filter,
+            read_held_fence,
+        )
+        .await
+        .unwrap(),
+        PoolLeaseCasOutcome::Applied { fence: 7 },
+    );
+    tx.commit_transaction().await.unwrap();
+    let row = targets.find_one(filter).await.unwrap().unwrap();
+    assert_eq!(row.get_i64("revision").unwrap(), 10);
+    assert_eq!(row.get_i64("last_op_fence").unwrap(), 7);
+    assert_eq!(row.get_str("reason").unwrap(), "cleared");
+    assert_eq!(row.get("op_lease"), Some(&Bson::Null));
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
+async fn admin_receipt_commits_once_under_the_exact_scoped_key() {
+    let (client, db) = replica_database(&["operation_claims"]).await;
+    let claims = db.collection::<Document>("operation_claims");
+    let mut tx = client.start_session().await.unwrap();
+    tx.start_transaction().await.unwrap();
+    let key = AdminOpSettlementKey {
+        subject: "operator-a".into(),
+        route: "resize".into(),
+        idempotency_key: "request-a".into(),
+        status_code: 202,
+    };
+    let id = pool_admin_receipt_id("operator-a", "resize", "request-a");
+    assert_eq!(id.get_str("subject").unwrap(), "operator-a");
+    assert_eq!(id.get_str("operation").unwrap(), "resize");
+    assert_ne!(
+        id,
+        pool_admin_receipt_id("operator-b", "resize", "request-a")
+    );
+    assert_ne!(
+        id,
+        pool_admin_receipt_id("operator-a", "remove", "request-a")
+    );
+    assert_ne!(
+        id,
+        pool_admin_receipt_id("operator-a", "resize", "request-b")
+    );
+    let input = PoolAdminReceiptInput {
+        id: &id,
+        schema_version: 1,
+        op_id: "op-a",
+        fingerprint: &[7; 32],
+        payload_digest: "digest",
+        pool_id: "pool-a",
+        now_ms: 80,
+    };
+    insert_pool_admin_receipt(&claims, &mut tx, input, None)
+        .await
+        .unwrap();
+    assert_eq!(claims.count_documents(doc! {}).await.unwrap(), 0);
+    let filter = doc! {"_id": id};
+    let accepted = claims
+        .find_one(filter.clone())
+        .session(&mut tx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(accepted.get_str("admin_state").unwrap(), "accepted");
+    assert_eq!(accepted.get("outcome"), Some(&Bson::Null));
+    let outcome = AdminSettledOutcome {
+        pool_id: "pool-a".into(),
+        status_code: 202,
+        status: WarmPoolStatus::Active,
+        target_replicas: 3,
+        settled_at_ms: 90,
+    };
+    let another_route = AdminOpSettlementKey {
+        route: "remove".into(),
+        ..key.clone()
+    };
+    settle_pool_admin_receipt(&claims, &mut tx, &another_route, &outcome, 90, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        claims
+            .find_one(filter.clone())
+            .session(&mut tx)
+            .await
+            .unwrap(),
+        Some(accepted)
+    );
+    settle_pool_admin_receipt(&claims, &mut tx, &key, &outcome, 90, Some("op-b"))
+        .await
+        .unwrap();
+    let later = AdminSettledOutcome {
+        target_replicas: 5,
+        settled_at_ms: 200,
+        ..outcome
+    };
+    settle_pool_admin_receipt(&claims, &mut tx, &key, &later, 200, Some("op-c"))
+        .await
+        .unwrap();
+    tx.commit_transaction().await.unwrap();
+    let settled = claims.find_one(filter).await.unwrap().unwrap();
+    assert_eq!(settled.get_str("admin_state").unwrap(), "settled");
+    assert_eq!(settled.get_str("superseded_by").unwrap(), "op-b");
+    assert_eq!(
+        settled
+            .get_datetime("expires_at")
+            .unwrap()
+            .timestamp_millis(),
+        86_400_090
+    );
+    assert_eq!(
+        settled.get_binary_generic("outcome").unwrap().as_slice(),
+        br#"{"pool_id":"pool-a","status_code":202,"status":"active","target_replicas":3,"settled_at_ms":90}"#,
+    );
+    assert_eq!(claims.count_documents(doc! {}).await.unwrap(), 1);
+    db.drop().await.unwrap();
+}

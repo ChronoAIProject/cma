@@ -22,7 +22,7 @@ impl PoolsStore {
         majority_collection(&self.database, WARM_POOL_TARGETS_V2)
     }
 
-    // formal: blocked — Read a single lane. | mongodb::Collection and BSON | WarmPoolLane::as_str fixes the lane key. | cma store::warm_pools_v2::tests::release_admin_txn_tests::lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically
+    // formal: blocked — Read a single lane. | mongodb::Collection and BSON | WarmPoolLane::as_str fixes the lane key. | selection_snapshot_and_fences_keep_the_exact_lane_and_target
     pub async fn native_lane(
         &self,
         lane: WarmPoolLane,
@@ -59,7 +59,7 @@ impl PoolsStore {
             .await
     }
 
-    // formal: blocked — Read both authoritative lanes in the supplied snapshot. | mongodb::SessionCursor and BSON | WarmPoolLane::as_str fixes both lane keys. | cma store::warm_pools_v2::tests::release_admin_txn_tests::admin_idempotency_reuses_operation_claims_for_three_state_lifecycle
+    // formal: blocked — Read both authoritative lanes in the supplied snapshot. | mongodb::SessionCursor and BSON | WarmPoolLane::as_str fixes both lane keys. | selection_snapshot_and_fences_keep_the_exact_lane_and_target
     pub async fn native_lanes_in_snapshot(
         &self,
         session: &mut ClientSession,
@@ -71,7 +71,7 @@ impl PoolsStore {
             .await
     }
 
-    // formal: blocked — Read live targets in the supplied snapshot. | mongodb::SessionCursor and BSON | non_retired_pool_statuses fixes the live-state filter. | cma store::warm_pools_v2::tests::release_admin_txn_tests::admin_idempotency_reuses_operation_claims_for_three_state_lifecycle
+    // formal: blocked — Read live targets in the supplied snapshot. | mongodb::SessionCursor and BSON | non_retired_pool_statuses fixes the live-state filter. | selection_snapshot_and_fences_keep_the_exact_lane_and_target
     pub async fn native_targets_in_snapshot(
         &self,
         session: &mut ClientSession,

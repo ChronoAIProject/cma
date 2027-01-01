@@ -10,7 +10,7 @@ use super::op_lease_policy::{
 use crate::warm_pool::{PoolOpKind, PoolOpLease};
 
 /// Serialize the held lease, retaining a distinct originating fence.
-// formal: blocked — Render the original lease fields as BSON. | mongodb::bson::Document | pool_op_lease_fences chooses both signed fences and the first refusal. pool_op_kind_label and pool_op_phase_label name the exact strings. | cma store::warm_pools_v2::documents::operation_lease_tests::operation_lease_bson_keeps_its_original_and_write_fences
+// formal: blocked — Render the original lease fields as BSON. | mongodb::bson::Document | pool_op_lease_fences chooses both signed fences and the first refusal. pool_op_kind_label and pool_op_phase_label name the exact strings. | op_lease::stored_operation_lease_payload_preserves_width_and_order
 pub fn encode_pool_op_lease(lease: &PoolOpLease) -> Result<Document, PoolOpLeaseFieldError> {
     let (fence, admitted) = pool_op_lease_fences(lease.op_fence, lease.originating_fence())?;
     let mut doc = doc! {
@@ -29,7 +29,7 @@ pub fn encode_pool_op_lease(lease: &PoolOpLease) -> Result<Document, PoolOpLease
 }
 
 /// Render the preemption input that the guarded write fills with its new fence.
-// formal: blocked — Render the original template fields as BSON. | mongodb::bson::Document | signed_value checks any supplied admitted fence. pool_op_kind_label and pool_op_phase_label name the exact strings. | cma store::warm_pools_v2::documents::operation_lease_tests::preempt_lease_template_leaves_the_write_fence_for_the_driver
+// formal: blocked — Render the original template fields as BSON. | mongodb::bson::Document | signed_value checks any supplied admitted fence. pool_op_kind_label and pool_op_phase_label name the exact strings. | op_lease::stored_operation_lease_payload_preserves_width_and_order
 pub fn encode_pool_preempt_lease_template(
     op_id: &str,
     op_kind: PoolOpKind,
@@ -57,7 +57,7 @@ pub fn encode_pool_preempt_lease_template(
 }
 
 /// Read the original optional lease payload, including historical null and missing fields.
-// formal: blocked — Decode a stored lease using the existing domain Serde format. | mongodb::bson::Bson and serde::Deserialize | Read the same field and pass the whole document to the same decoder. | cma store::warm_pools_v2::documents::operation_lease_tests::operation_lease_bson_keeps_its_original_and_write_fences
+// formal: blocked — Decode a stored lease using the existing domain Serde format. | mongodb::bson::Bson and serde::Deserialize | Read the same field and pass the whole document to the same decoder. | op_lease::stored_operation_lease_reads_both_fences_and_refuses_wrong_shapes
 pub fn decode_pool_op_lease(raw: &Document) -> Result<Option<PoolOpLease>, PoolOpLeaseFieldError> {
     match raw.get("op_lease") {
         None | Some(Bson::Null) => Ok(None),

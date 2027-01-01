@@ -37,7 +37,7 @@ pub enum PoolAdminReceiptError {
 }
 
 /// Durable receipt identifier for one operator's route and client key.
-// formal: blocked — Keep all three original inputs to the receipt identity. | cma_types::operation_keys::DeterministicKeyTree and mongodb::bson::Document | The existing ingress_scope_key is applied to the same three supplied strings. | cma store::warm_pools_v2::admin_ledger::tests::every_name_of_a_request_is_part_of_its_receipt_id
+// formal: blocked — Keep all three original inputs to the receipt identity. | cma_types::operation_keys::DeterministicKeyTree and mongodb::bson::Document | The existing ingress_scope_key is applied to the same three supplied strings. | admin_receipt_commits_once_under_the_exact_scoped_key
 pub fn pool_admin_receipt_id(subject: &str, route: &str, idempotency_key: &str) -> Document {
     let scope_key = DeterministicKeyTree::ingress_scope_key(subject, route, idempotency_key);
     doc! {
@@ -100,7 +100,7 @@ pub fn encode_settled_pool_admin_receipt(
 }
 
 /// Insert the accepted receipt in the application transaction.
-// formal: blocked — Store the accepted receipt supplied by the operator transaction. | mongodb::ClientSession and BSON | encode_accepted_pool_admin_receipt renders the same fields in that session. | cma store::warm_pools_v2::tests::release_admin_txn_tests::admin_idempotency_reuses_operation_claims_for_three_state_lifecycle
+// formal: blocked — Store the accepted receipt supplied by the operator transaction. | mongodb::ClientSession and BSON | encode_accepted_pool_admin_receipt renders the same fields in that session. | admin_receipt_commits_once_under_the_exact_scoped_key
 pub async fn insert_pool_admin_receipt(
     operation_claims: &Collection<Document>,
     tx: &mut ClientSession,
@@ -115,7 +115,7 @@ pub async fn insert_pool_admin_receipt(
 }
 
 /// Settle only the original accepted receipt whose outcome is still absent.
-// formal: blocked — Publish the first settled receipt in the supplied session. | mongodb::ClientSession, BSON and serde_json | Both the scoped key and absence of an outcome must match the same row. pool_admin_receipt_expires_at fixes its expiry. | cma store::warm_pools_v2::tests::release_admin_txn_tests::admin_idempotency_reuses_operation_claims_for_three_state_lifecycle
+// formal: blocked — Publish the first settled receipt in the supplied session. | mongodb::ClientSession, BSON and serde_json | Both the scoped key and absence of an outcome must match the same row. pool_admin_receipt_expires_at fixes its expiry. | admin_receipt_commits_once_under_the_exact_scoped_key
 pub async fn settle_pool_admin_receipt(
     operation_claims: &Collection<Document>,
     tx: &mut ClientSession,

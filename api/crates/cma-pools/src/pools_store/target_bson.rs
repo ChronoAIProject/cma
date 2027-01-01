@@ -8,8 +8,9 @@ use super::{
     op_lease_bson::{decode_pool_op_lease, encode_pool_op_lease},
     pool_bson_fields::{
         read_opt_i64, read_opt_str, read_opt_u32, read_opt_u64, read_str, read_u16, read_u32,
-        read_u64, signed_u64,
+        read_u64,
     },
+    pool_bson_fields_policy::pool_signed_bson_field,
     target_bson_policy::{
         pool_target_durable_fence, pool_target_mode_from_label, pool_target_read_revision,
         pool_target_status_from_label, pool_target_write_revision,
@@ -67,7 +68,7 @@ pub struct AdminSettledOutcome {
     pub settled_at_ms: i64,
 }
 
-// formal: blocked — Encode the validated target and its optional provider and settlement fields. | mongodb::bson::Document and serde::Serialize | WarmPoolTarget::validate, nonblank, pool_target_write_revision and pool_target_durable_fence decide the plain fields. | cma store::warm_pools_v2::documents::target_codec_tests::target_codec_keeps_legacy_defaults_and_its_fence_watermark
+// formal: blocked — Encode the validated target and its optional provider and settlement fields. | mongodb::bson::Document and serde::Serialize | WarmPoolTarget::validate, nonblank, pool_target_write_revision and pool_target_durable_fence decide the plain fields. | target_bson::target_bson_keeps_the_typed_receipts_and_legacy_defaults
 pub fn encode_pool_target<C: Serialize, B: Serialize>(
     row: &WarmPoolTargetDoc<C, B>,
 ) -> Result<Document, PoolTargetCodecError> {
@@ -95,16 +96,16 @@ pub fn encode_pool_target<C: Serialize, B: Serialize>(
         "status": row.target.status.as_str(),
         "image": &row.image,
         "isolation_profile_sha256": &row.target.isolation_profile_sha256,
-        "active_claims": signed_u64(row.target.active_claims, "active_claims")?,
+        "active_claims": pool_signed_bson_field(row.target.active_claims, "active_claims")?,
         "target_replicas": i64::from(row.target.target_replicas),
         "operator_replicas": row.target.operator_replicas.map(|v| Bson::Int64(i64::from(v))).unwrap_or(Bson::Null),
-        "release_seq": signed_u64(row.target.release_seq, "release_seq")?,
+        "release_seq": pool_signed_bson_field(row.target.release_seq, "release_seq")?,
         "retire_eligible_after_ms": row.target.retire_eligible_after_ms.map(Bson::Int64).unwrap_or(Bson::Null),
         "last_detached_at_ms": row.target.last_detached_at_ms,
         "idle_ttl_ms": row.target.idle_ttl_ms.map(Bson::Int64).unwrap_or(Bson::Null),
         "op_lease": op_lease,
         "revision": pool_target_write_revision(row.revision).ok_or(PoolTargetCodecError("revision"))?,
-        "last_op_fence": signed_u64(last_op_fence, "last_op_fence")?,
+        "last_op_fence": pool_signed_bson_field(last_op_fence, "last_op_fence")?,
         "reconcile_requested": row.reconcile_requested,
         "observed_ready_replicas": i64::from(row.observed_ready_replicas),
         "observed_spec_replicas": i64::from(row.observed_spec_replicas),
@@ -131,7 +132,7 @@ pub fn encode_pool_target<C: Serialize, B: Serialize>(
     Ok(doc)
 }
 
-// formal: blocked — Decode the target, preserving the original error and default order. | mongodb::bson::Document and serde::Deserialize | The status, mode, history, fence, model and image rules check the observed fields. | cma store::warm_pools_v2::documents::target_codec_tests::target_codec_keeps_lease_identity_and_provider_refusal_order
+// formal: blocked — Decode the target, preserving the original error and default order. | mongodb::bson::Document and serde::Deserialize | The status, mode, history, fence, model and image rules check the observed fields. | target_bson::target_bson_keeps_the_typed_receipts_and_legacy_defaults
 pub fn decode_pool_target<C: DeserializeOwned, B: DeserializeOwned>(
     raw: &Document,
 ) -> Result<WarmPoolTargetDoc<C, B>, PoolTargetCodecError> {
@@ -187,7 +188,7 @@ pub fn decode_pool_target<C: DeserializeOwned, B: DeserializeOwned>(
     })
 }
 
-// formal: blocked — Encode the actual supplied provider or settlement record. | mongodb::bson::Document and serde::Serialize | Return the unchanged serialized document or the requested failure field. | cma store::warm_pools_v2::tests::document_codecs_encode_strict_i64_and_active_lane_status
+// formal: blocked — Encode the actual supplied provider or settlement record. | mongodb::bson::Document and serde::Serialize | Return the unchanged serialized document or the requested failure field. | target_bson::optional_provider_bson_keeps_the_requested_field_and_typed_payload
 pub fn encode_pool_bson_document<T: Serialize>(
     value: &T,
     field: &'static str,
@@ -195,7 +196,7 @@ pub fn encode_pool_bson_document<T: Serialize>(
     mongodb::bson::serialize_to_document(value).map_err(|_| PoolTargetCodecError(field))
 }
 
-// formal: blocked — Decode the actual optional record or reject a malformed field. | mongodb::bson::Bson and serde::Deserialize | Only documents go through the original decoder. | cma store::warm_pools_v2::documents::target_codec_tests::target_codec_keeps_lease_identity_and_provider_refusal_order
+// formal: blocked — Decode the actual optional record or reject a malformed field. | mongodb::bson::Bson and serde::Deserialize | Only documents go through the original decoder. | target_bson::optional_provider_bson_keeps_the_requested_field_and_typed_payload
 pub fn decode_optional_pool_bson_document<T: DeserializeOwned>(
     raw: &Document,
     field: &'static str,

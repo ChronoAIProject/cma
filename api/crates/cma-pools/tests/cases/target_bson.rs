@@ -1,12 +1,60 @@
 use cma_pools::{
-    decode_pool_target, encode_pool_target, pool_target_durable_fence, pool_target_mode_from_label,
+    decode_optional_pool_bson_document, decode_pool_target, encode_pool_bson_document,
+    encode_pool_target, pool_target_durable_fence, pool_target_mode_from_label,
     pool_target_read_revision, pool_target_status_from_label, pool_target_write_revision,
     warm_pool::{
         pool_shard_id, PoolOpKind, PoolOpLease, WarmPoolMode, WarmPoolStatus, WarmPoolTarget,
     },
     AdminOpSettlementKey, PendingAdminSettlement, PoolTargetCodecError, WarmPoolTargetDoc,
 };
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{doc, Bson, Document};
+use serde::{Deserialize, Serialize};
+
+#[test]
+fn optional_provider_bson_keeps_the_requested_field_and_typed_payload() {
+    #[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+    struct Binding {
+        pool: String,
+        generation: i64,
+    }
+    let binding = Binding {
+        pool: "provider".into(),
+        generation: 4,
+    };
+    let expected = doc! {"pool": "provider", "generation": 4_i64};
+    assert_eq!(
+        encode_pool_bson_document(&binding, "binding")
+            .unwrap()
+            .to_vec()
+            .unwrap(),
+        expected.to_vec().unwrap(),
+    );
+    assert_eq!(
+        encode_pool_bson_document(&true, "binding"),
+        Err(PoolTargetCodecError("binding"))
+    );
+    let raw = doc! {"binding": expected, "null": Bson::Null, "flag": true, "wrong": {"generation": "four"}};
+    assert_eq!(
+        decode_optional_pool_bson_document::<Binding>(&raw, "binding"),
+        Ok(Some(binding))
+    );
+    assert_eq!(
+        decode_optional_pool_bson_document::<Binding>(&raw, "missing"),
+        Ok(None)
+    );
+    assert_eq!(
+        decode_optional_pool_bson_document::<Binding>(&raw, "null"),
+        Ok(None)
+    );
+    assert_eq!(
+        decode_optional_pool_bson_document::<Binding>(&raw, "flag"),
+        Err(PoolTargetCodecError("flag"))
+    );
+    assert_eq!(
+        decode_optional_pool_bson_document::<Binding>(&raw, "wrong"),
+        Err(PoolTargetCodecError("wrong"))
+    );
+}
 
 #[test]
 fn target_labels_keep_the_existing_spellings() {
@@ -122,6 +170,19 @@ fn target_bson_keeps_the_typed_receipts_and_legacy_defaults() {
     assert_eq!(restored.created_at_ms, 0);
     assert_eq!(restored.observed_ready_replicas, 0);
     assert!(!restored.reconcile_requested);
+
+    encoded.insert("revision", -1_i32);
+    assert_eq!(
+        decode_pool_target::<Document, Document>(&encoded),
+        Err(PoolTargetCodecError("revision"))
+    );
+    encoded.remove("revision");
+    encoded.insert("last_op_fence", "2");
+    assert_eq!(
+        decode_pool_target::<Document, Document>(&encoded),
+        Err(PoolTargetCodecError("last_op_fence"))
+    );
+    encoded.remove("last_op_fence");
 
     encoded.insert("configuration", true);
     encoded.insert("observed_ready_replicas", -1_i64);
