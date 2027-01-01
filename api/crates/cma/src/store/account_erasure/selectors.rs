@@ -3,9 +3,10 @@ use super::{
     catalog::{Erasure, InventorySet as Set, KeyRule},
     context::Context,
     selector_rules::{
-        receipt_author_matches, receipt_author_read, selector_join, selector_key_prefixes,
-        selector_key_read, selector_names_overlap, selector_read, selector_serialized_residue,
-        JoinedSelector, SelectorIdentity, SelectorKeyRead, SelectorRead, SerializedSelectorField,
+        receipt_author_matches, receipt_author_read, selector_activity_target, selector_join,
+        selector_key_prefixes, selector_key_read, selector_names_overlap, selector_read,
+        selector_serialized_residue, JoinedSelector, SelectorIdentity, SelectorKeyRead,
+        SelectorRead, SerializedSelectorField,
     },
 };
 use mongodb::bson::{Bson, Document};
@@ -69,6 +70,11 @@ pub(super) fn matches(rule: Erasure, row: &Document, context: &Context) -> bool 
         let observed: Vec<_> = paths.iter().flat_map(|path| strings(row, path)).collect();
         selector_names_overlap(&observed, identities)
     };
+    let scalar = |path: &str| super::context::value(row, path).and_then(Bson::as_str);
+    let has_scalar = |paths: &[&str], identities: &[&str]| {
+        let observed: Vec<_> = paths.iter().filter_map(|path| scalar(path)).collect();
+        selector_names_overlap(&observed, identities)
+    };
     let subject = [context.subject.as_str()];
     let inventory = |set| {
         context
@@ -79,8 +85,11 @@ pub(super) fn matches(rule: Erasure, row: &Document, context: &Context) -> bool 
             .map(String::as_str)
     };
     match selector_read(rule) {
-        SelectorRead::Subject(paths) => has(paths, &subject),
-        SelectorRead::Inventory(set, paths) => has(paths, &inventory(set).collect::<Vec<_>>()),
+        SelectorRead::ScalarSubject(paths) => has_scalar(paths, &subject),
+        SelectorRead::ScalarInventory(set, paths) => {
+            has_scalar(paths, &inventory(set).collect::<Vec<_>>())
+        }
+        SelectorRead::SubjectReferences(paths) => has(paths, &subject),
         SelectorRead::LinkedKey(set, prefix) => {
             let Some(key) = row.get_str("_id").ok() else {
                 return false;
@@ -107,30 +116,46 @@ pub(super) fn matches(rule: Erasure, row: &Document, context: &Context) -> bool 
         SelectorRead::Absence(paths, scope) => has(paths, &absence_names(context, scope)),
         SelectorRead::SerializedAbsence(fields, scope) => {
             let names = absence_names(context, scope);
-            let observed: Vec<_> = fields
+            enum ParsedField<'a> {
+                Missing,
+                Unreadable,
+                Bson(&'a Bson),
+                Json(serde_json::Value),
+            }
+            let parsed: Vec<_> = fields
                 .iter()
                 .map(|field| match row.get(*field) {
-                    None => SerializedSelectorField::Missing,
+                    None => ParsedField::Missing,
                     Some(Bson::String(text)) => {
                         match serde_json::from_str::<serde_json::Value>(text) {
-                            Ok(value) => {
-                                SerializedSelectorField::Decoded(json_names(&value, &names))
-                            }
-                            Err(_) => SerializedSelectorField::Unreadable,
+                            Ok(value) => ParsedField::Json(value),
+                            Err(_) => ParsedField::Unreadable,
                         }
                     }
                     Some(value @ (Bson::Document(_) | Bson::Array(_))) => {
-                        SerializedSelectorField::Decoded(bson_names(value, &names))
+                        ParsedField::Bson(value)
                     }
-                    Some(_) => SerializedSelectorField::Unreadable,
+                    Some(_) => ParsedField::Unreadable,
                 })
                 .collect();
-            selector_serialized_residue(&observed)
+            let observed: Vec<_> = parsed.iter().map(|field| {
+                let mut leaves = Vec::new();
+                match field {
+                    ParsedField::Missing => return SerializedSelectorField::Missing,
+                    ParsedField::Unreadable => return SerializedSelectorField::Unreadable,
+                    ParsedField::Bson(value) => bson_string_leaves(value, &mut leaves),
+                    ParsedField::Json(value) => json_string_leaves(value, &mut leaves),
+                }
+                SerializedSelectorField::Decoded(leaves)
+            }).collect();
+            selector_serialized_residue(&observed, &names)
         }
-        SelectorRead::Activity(kind, id, target) => selector_join(JoinedSelector::Activity {
-            subject_target: has(&[kind], &[target]),
-            exact_subject: has(&[id], &subject),
-        }),
+        SelectorRead::Activity(path, kind, id, expected_kind) => {
+            let observed = super::context::value(row, path)
+                .and_then(Bson::as_document)
+                .and_then(|target| Some((target.get_str(kind).ok()?, target.get_str(id).ok()?)));
+            selector_activity_target(observed, expected_kind, &context.subject)
+        }
         SelectorRead::Documents(paths) => {
             let named = has(paths, &subject);
             selector_join(JoinedSelector::Document {
@@ -149,8 +174,8 @@ pub(super) fn matches(rule: Erasure, row: &Document, context: &Context) -> bool 
             let sandboxes: Vec<_> = inventory(set).collect();
             selector_join(JoinedSelector::Diagnostic {
                 typed_key: selector_key_prefixes(row.get_str("_id").ok(), &[prefix]),
-                owner: has(&[owner], &subject),
-                sandbox: has(&[sandbox], &sandboxes),
+                owner: selector_names_overlap(scalar(owner).as_slice(), &subject),
+                sandbox: selector_names_overlap(scalar(sandbox).as_slice(), &sandboxes),
             })
         }
         SelectorRead::Settings => super::references::settings_mentions(
@@ -223,23 +248,39 @@ pub(super) const PROTECTION_PATHS: &[&str] = &[
     "record.launch_id",
 ];
 
-// formal: core — Visit the actual BSON value's string leaves. | BSON driver | Forward all array elements and document values to the same exact text check. | store::account_erasure::selector_rules::selector_names_overlap
-fn bson_names(value: &Bson, values: &[&str]) -> bool {
+// formal: core — Project all string leaves of the actual BSON value. | BSON driver | Visit every array item and document value without deciding identity or absence. | store::account_erasure::selector_rules::selector_serialized_residue
+fn bson_string_leaves<'a>(value: &'a Bson, leaves: &mut Vec<&'a str>) {
     match value {
-        Bson::String(text) => selector_names_overlap(&[text.as_str()], values),
-        Bson::Array(items) => items.iter().any(|item| bson_names(item, values)),
-        Bson::Document(row) => row.values().any(|item| bson_names(item, values)),
-        _ => false,
+        Bson::String(text) => leaves.push(text),
+        Bson::Array(items) => {
+            for item in items {
+                bson_string_leaves(item, leaves);
+            }
+        }
+        Bson::Document(row) => {
+            for item in row.values() {
+                bson_string_leaves(item, leaves);
+            }
+        }
+        _ => {}
     }
 }
 
-// formal: core — Visit the decoded JSON string leaves. | serde_json | Forward all array elements and object values to the same exact text check. | store::account_erasure::selector_rules::selector_names_overlap
-fn json_names(value: &serde_json::Value, values: &[&str]) -> bool {
+// formal: core — Project all string leaves of the decoded JSON value. | serde_json | Visit every array item and object value without deciding identity or absence. | store::account_erasure::selector_rules::selector_serialized_residue
+fn json_string_leaves<'a>(value: &'a serde_json::Value, leaves: &mut Vec<&'a str>) {
     match value {
-        serde_json::Value::String(text) => selector_names_overlap(&[text.as_str()], values),
-        serde_json::Value::Array(items) => items.iter().any(|item| json_names(item, values)),
-        serde_json::Value::Object(map) => map.values().any(|item| json_names(item, values)),
-        _ => false,
+        serde_json::Value::String(text) => leaves.push(text),
+        serde_json::Value::Array(items) => {
+            for item in items {
+                json_string_leaves(item, leaves);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for item in map.values() {
+                json_string_leaves(item, leaves);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -333,6 +374,45 @@ mod json_residue_tests {
     }
 
     #[test]
+    fn destructive_selectors_require_scalar_authority() {
+        let context = context();
+        let activity = Erasure::Reference(Ref::ActivityTargets);
+        assert!(!matches(
+            activity,
+            &doc! {"record":{"target":[
+                {"kind":"subject","id":"other"},
+                {"kind":"resource","id":"subject-erased"},
+            ]}},
+            &context,
+        ));
+        assert!(!matches(
+            activity,
+            &doc! {"record":{"target":{"kind":"subject","id":["subject-erased"]}}},
+            &context,
+        ));
+        assert!(!matches(
+            Erasure::Owner(&["record.actor"]),
+            &doc! {"record":{"actor":["subject-erased","other"]}},
+            &context,
+        ));
+        let linked = Erasure::Linked(Set::Sandboxes, &["sandbox_id"]);
+        assert!(matches(linked, &doc! {"sandbox_id":"sbx_erased"}, &context));
+        assert!(!matches(linked, &doc! {"sandbox_id":["sbx_erased"]}, &context));
+        assert!(!matches(
+            Erasure::Reference(Ref::DiagnosticBindings),
+            &doc! {"_id":"diagnostic:grant","record":{
+                "owner_subject":["subject-erased"],"sandbox_id":["sbx_erased"],
+            }},
+            &context,
+        ));
+        assert!(matches(
+            Erasure::Reference(Ref::Shares),
+            &doc! {"accepted_subjects":["other","subject-erased"]},
+            &context,
+        ));
+    }
+
+    #[test]
     fn selector_matches_late_identity_and_checks_the_full_key_prefix() {
         let mut context = context();
         context.sets.insert(
@@ -341,6 +421,11 @@ mod json_residue_tests {
         );
         let owner = Erasure::Owner(&["outer", "record.owner"]);
         assert!(matches(
+            owner,
+            &doc! {"outer":"other","record":{"owner":"subject-erased"}},
+            &context
+        ));
+        assert!(!matches(
             owner,
             &doc! {"outer":"other","record":[{"owner":["also-other","subject-erased"]}]},
             &context
@@ -405,6 +490,17 @@ mod json_residue_tests {
             &doc! {"second":[{"link":"d1gest"}]},
             &context
         ));
+        for stored in [
+            doc! {"second":[{"nested":{"digest":"d1gest"}}, {"nested":{"digest":"other"}}]},
+            doc! {"second":[{"nested":{"digest":"other"}}, {"nested":{"digest":"d1gest"}}]},
+            doc! {"second":r#"[{"nested":{"digest":"d1gest"}},{"nested":{"digest":"other"}}]"#},
+            doc! {"second":r#"[{"nested":{"digest":"other"}},{"nested":{"digest":"d1gest"}}]"#},
+        ] {
+            assert!(matches(rule, &stored, &context));
+        }
+        assert!(!matches(rule, &doc! {}, &context));
+        assert!(!matches(rule, &doc! {"second":[]}, &context));
+        assert!(!matches(rule, &doc! {"second":"[]"}, &context));
         assert!(matches(rule, &doc! {"second":null}, &context));
     }
 

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/selector_rules.rs
++++ b/src/store/account_erasure/selector_rules.rs
+@@ -226,3 +226,3 @@
+         Some((kind, id)) => kind == expected_kind && id == subject,
+-        None => false,
++        None => true,
+     }

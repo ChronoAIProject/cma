@@ -1,7 +1,12 @@
 --- a/src/store/account_erasure/selector_rules.rs
 +++ b/src/store/account_erasure/selector_rules.rs
-@@ -340,3 +340,3 @@
-     ))]
--    while index < fields.len() {
-+    while index < fields.len() && index < 1 {
-         if matches!(fields[index], SerializedSelectorField::Unreadable | SerializedSelectorField::Decoded(true)) {
+@@ -365,3 +365,8 @@
+             }
+-            return true;
++            return match &fields[index] {
++                SerializedSelectorField::Decoded(leaves) => {
++                    !leaves.is_empty() && selector_names_overlap(&[leaves[0]], identities)
++                },
++                _ => true,
++            };
+         }

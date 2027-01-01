@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -689,3 +689,3 @@
+     }
+-    HistoryPageRoots { query, interested }
++    HistoryPageRoots { query: HashSet::new(), interested }
+ }

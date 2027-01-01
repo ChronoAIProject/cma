@@ -210,6 +210,50 @@ fn fixtures(subject: &str, suffix: &str) -> Vec<(&'static str, Document)> {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn activity_deletion_requires_one_scalar_actor_or_subject_target() {
+    let db = database().await;
+    let split_target = doc! {"_id":"split-target","record":{
+        "actor":"acct:b","target":[
+            {"kind":"subject","id":"acct:b"},
+            {"kind":"resource","id":"acct:a"},
+        ],
+    }};
+    for row in [
+        split_target.clone(),
+        doc! {"_id":"scalar-actor","record":{"actor":"acct:a"}},
+        doc! {"_id":"scalar-target","record":{
+            "actor":"acct:b","target":{"kind":"subject","id":"acct:a"},
+        }},
+    ] {
+        put(&db, "activity", row).await;
+    }
+    let mut inventory = ErasureInventory::default();
+    let deleted = drain(&db, "acct:a", &mut inventory).await;
+    assert_eq!(deleted.get("activity"), Some(&2));
+    let activity = db.collection::<Document>("activity");
+    assert_eq!(activity.count_documents(doc! {}).await.unwrap(), 1);
+    assert_eq!(activity.find_one(doc! {}).await.unwrap(), Some(split_target));
+
+    let array_actor = doc! {"_id":"array-actor","record":{"actor":["acct:a","acct:b"]}};
+    put(&db, "activity", array_actor.clone()).await;
+    let blocked = try_drain_execution(&db, "acct:a", &mut inventory, false)
+        .await
+        .unwrap_err();
+    let error = match blocked {
+        Error::Interrupted { error, .. } => *error,
+        other => other,
+    };
+    assert!(matches!(
+        error,
+        Error::Blocked(AttributedBlock { reason: ErasureBlock::IdentityRedactionPending { collection }, .. })
+            if collection == "activity"
+    ));
+    assert_eq!(activity.find_one(doc! {"_id":"array-actor"}).await.unwrap(), Some(array_actor));
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn audited_owner_and_linked_fixtures_are_erased_without_touching_other_owner() {
     let db = database().await;
     sandbox(&db, "acct:a", "sbx_a").await;

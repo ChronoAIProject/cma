@@ -273,6 +273,33 @@ pub open spec fn erasure_history_roots_rule(
     }
 }
 
+pub open spec fn history_page_roots_prefix(
+    rows: Seq<HistoryPageRow<'_>>, count: nat, subject: Option<usize>,
+) -> Set<Seq<char>>
+    decreases count,
+{
+    if count == 0 {
+        Set::empty()
+    } else {
+        let row = rows[count - 1];
+        let prior = history_page_roots_prefix(rows, (count - 1) as nat, subject);
+        let attributed = match subject {
+            None => true,
+            Some(i) => i < row.attributions@.len() && row.attributions@[i as int].matches_subject(),
+        };
+        candidate_lineage_bucket(prior, attributed, row.roots@)
+    }
+}
+
+pub open spec fn erasure_history_page_roots_rule(
+    rows: Seq<HistoryPageRow<'_>>, subjects: usize, result: HistoryPageRoots,
+) -> bool {
+    &&& result.query.deep_view() == history_page_roots_prefix(rows, rows.len(), None)
+    &&& result.interested@.len() == subjects
+    &&& forall |i: int| 0 <= i < subjects ==> (#[trigger] result.interested@[i]).deep_view()
+        == history_page_roots_prefix(rows, rows.len(), Some(i as usize))
+}
+
 pub open spec fn erasure_history_admission_rule(
     attribution: HistoryMatch, protected: Seq<bool>, admitted: bool,
 ) -> bool {

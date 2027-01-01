@@ -1,6 +1,6 @@
 --- a/src/store/account_erasure/selector_rules_spec.rs
 +++ b/src/store/account_erasure/selector_rules_spec.rs
-@@ -78,3 +78,3 @@
+@@ -87,3 +87,3 @@
  pub open spec fn erasure_selector_overlap_rule(observed: Seq<&str>, identities: Seq<&str>, found: bool) -> bool {
 -    found == (exists |i: int, j: int| 0 <= i < observed.len() && 0 <= j < identities.len()
 +    !found || found == (exists |i: int, j: int| 0 <= i < observed.len() && 0 <= j < identities.len()
