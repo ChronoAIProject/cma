@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver/rules_spec.rs
++++ b/src/work_schema/active_receiver/rules_spec.rs
+@@ -142,3 +142,3 @@
+ pub open spec fn delivery_rule(rotation_age_ms: i64, expiry_margin_ms: i64, plan: DeliveryPlan) -> bool {
+-    forall |row: StoredDelivery, now: int| #[trigger] delivery_due(plan, row, now) <==> {
++    forall |row: StoredDelivery, now: int| #[trigger] delivery_due(plan, row, now) ==> {
+         let floor = if is_nullish(row.generation_floor) { row.grant_floor } else { row.generation_floor };

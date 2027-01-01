@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/rules.rs
++++ b/src/agent_log_segments/conversation/rules.rs
+@@ -60,3 +60,3 @@
+ pub fn publication_open(during_restart: bool, status: AgentStatus) -> bool {
+-    during_restart || !matches!(status, AgentStatus::Restarting)
++    during_restart || !matches!(status, AgentStatus::Stopped)
+ }

@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules_spec.rs
++++ b/src/stale_turns/settlement/rules_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn settlement_owner_rule(owner: SettlementOwner<'_>, current: bool) -> bool {
+-    current <==> {
++    current ==> {
+         &&& owner.coordinated

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/rules_spec.rs
++++ b/src/agent_log_segments/conversation/rules_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn conversation_open_rule(during_restart: bool, status: AgentStatus, open: bool) -> bool {
+-    open <==> (status is Restarting ==> during_restart)
++    open ==> (status is Restarting ==> during_restart)
+ }

@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/due_page/rules.rs
++++ b/src/workspace_worker_store/due_page/rules.rs
+@@ -26,3 +26,3 @@
+ pub fn row_fills_the_page(read: usize, limit: u16) -> bool {
+-    limit > 0 && read == limit as usize - 1
++    limit > 0 && read >= limit as usize - 1
+ }

@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_preparation/rules_spec.rs
++++ b/src/workspace_removal_preparation/rules_spec.rs
+@@ -53,3 +53,3 @@
+         RemovalRoute::Retired => status is Retired,
+-        RemovalRoute::Offline(fence) => status is Paused && children_settle && pause_fence == Some(fence),
++        RemovalRoute::Offline(fence) => status is Paused && children_settle,
+         RemovalRoute::Waits => status is Paused && !(pause_fence is Some && children_settle) && request is Continues,

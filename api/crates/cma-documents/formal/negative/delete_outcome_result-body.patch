@@ -1,7 +1,14 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2744,3 +2744,3 @@
+@@ -2805,10 +2805,10 @@
+ pub fn delete_outcome<T>(
+     stored: Result<bool, DocumentError>,
+     receipt: T,
+ ) -> Result<Option<T>, DocumentError> {
+     if stored? {
+         Ok(Some(receipt))
      } else {
 -        Ok(None)
 +        Ok(Some(receipt))
      }
+ }

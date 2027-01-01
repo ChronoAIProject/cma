@@ -35,4 +35,15 @@ pub open spec fn legacy_integrity_quarantine(
         && plan.observed.0@ == "observed_head"@ && plan.observed.1 == observation.observed_head
 }
 
+pub open spec fn legacy_integrity_hash(stored: StoredHash<'_>, result: Result<&[u8], HashRefusal>) -> bool {
+    match result {
+        Ok(hash) => stored matches StoredHash::Binary { generic, bytes }
+            && generic && bytes@.len() == 32 && hash@ == bytes@,
+        Err(HashRefusal::Missing) => stored is Missing,
+        Err(HashRefusal::NotBinary) => stored is Other,
+        Err(HashRefusal::Shape) => stored matches StoredHash::Binary { generic, bytes }
+            && !(generic && bytes@.len() == 32),
+    }
+}
+
 }

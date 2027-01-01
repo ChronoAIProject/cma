@@ -1,0 +1,9 @@
+--- a/src/runtime_binding_spec.rs
++++ b/src/runtime_binding_spec.rs
+@@ -30,6 +30,4 @@
+     let new_handle = next is Some && !same_handle;
+     allowed <==> (stored_high_water <= next_high_water
+-        && (retained_boot ==> next->0.boot_id is Some
+-            && current->0.boot_id->0@ == next->0.boot_id->0@)
+         && (retained_generation ==> current->0.provision_generation == next->0.provision_generation)
+         && (new_handle ==> match next->0.provision_generation {

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_child_fence/rules.rs
++++ b/src/sandbox_storage/retirement_child_fence/rules.rs
+@@ -70,3 +70,3 @@
+     Ok(matches!(
+-        child_fence_step(FenceObservation::WriteMatched(matched)),
++        child_fence_step(FenceObservation::WriteMatched(1)),
+         FenceStep::Allow

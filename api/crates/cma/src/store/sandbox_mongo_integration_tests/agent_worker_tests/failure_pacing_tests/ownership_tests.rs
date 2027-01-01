@@ -64,7 +64,7 @@ async fn owned_discovery_filters_held_work_before_limit_and_retains_fallback() {
         assert_held_prefix(store, &held, &fresh, member, 451).await;
         assert!(matches!(
             connection_retry_admission(store, &held.id, 749).await,
-            ConnectionRetryAdmission::Held
+            ConnectionRetryAdmission::PacedUntil(_)
         ));
         assert!(matches!(
             connection_retry_admission(store, &held.id, 750).await,
@@ -98,7 +98,7 @@ async fn owned_discovery_wakes_for_each_parent_before_base_due() {
         for store in [&off, &on] {
             assert!(matches!(
                 connection_retry_admission(store, &agent.id, 31).await,
-                ConnectionRetryAdmission::Held
+                ConnectionRetryAdmission::PacedUntil(_)
             ));
         }
         let (collection, id) = match parent {

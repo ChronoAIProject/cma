@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_history/rules.rs
++++ b/src/sandbox_storage/reopen_history/rules.rs
+@@ -67,3 +67,3 @@
+     match stored {
+-        StoredSequence::Long(value) if value >= 0 => Some(value as u64),
++        StoredSequence::Long(value) if value > 0 => Some(value as u64),
+         _ => None,

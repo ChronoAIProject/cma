@@ -1,7 +1,8 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -1046,3 +1046,3 @@
-         && 1 <= meta.size_bytes <= 1048576 && vstd::utf8::encode_utf8(meta.title@).len() <= 240 && has_nonblank(meta.title@,meta.title@.len() as int) && !has_control(meta.title@,meta.title@.len() as int)
--        && 1 <= vstd::utf8::encode_utf8(meta.author_subject@).len() <= 255 && !has_control(meta.author_subject@,meta.author_subject@.len() as int) && entry.object_key@ == expected_key
-+        && 1 <= vstd::utf8::encode_utf8(meta.author_subject@).len() <= 255 && !has_control(meta.author_subject@,meta.author_subject@.len() as int)
+@@ -1050,3 +1050,4 @@
+ pub open spec fn stored_entry_result(entry: &StoredRevision, previous: u64, current: u64, expected_key: &str, result: bool) -> bool {
+-    result == valid_history_entry(entry, previous, current, expected_key@)
++    result == valid_history_entry(entry, previous, current, expected_key@)
++        || (result && valid_history_entry(entry, previous, current, entry.object_key@))
  }

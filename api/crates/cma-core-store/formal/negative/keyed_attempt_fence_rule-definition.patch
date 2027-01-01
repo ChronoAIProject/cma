@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/keyed/rules_spec.rs
++++ b/src/agent_log_segments/keyed/rules_spec.rs
+@@ -10,3 +10,3 @@
+             StoredFence::Absent => next == 1,
+-            StoredFence::Int64(value) => value > 0 && next == value + 1,
++            StoredFence::Int64(value) => next == value + 1,
+             StoredFence::Other => false,

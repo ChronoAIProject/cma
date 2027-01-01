@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_selection/rules.rs
++++ b/src/sandbox_storage/runtime_selection/rules.rs
+@@ -84,3 +84,3 @@
+     let highest = held_generation(None, high_water);
+-    if generation < highest {
++    if generation <= highest {
+         AllocationRoute::Superseded

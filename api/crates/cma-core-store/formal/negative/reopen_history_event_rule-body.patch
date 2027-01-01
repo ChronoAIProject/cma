@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_history/rules.rs
++++ b/src/sandbox_storage/reopen_history/rules.rs
+@@ -266,3 +266,3 @@
+             ReceiptSource::Idle { .. } => true,
+-            ReceiptSource::Suspended { event: named } => named == event.sequence,
++            ReceiptSource::Suspended { event: named } => named >= event.sequence,
+         }

@@ -1,0 +1,6 @@
+--- a/src/media_rules_spec.rs
++++ b/src/media_rules_spec.rs
+@@ -171,3 +171,2 @@
+         &&& result.depth as int == depth as int + if down { 1int } else if up { -1int } else { 0int }
+-        &&& result.closed == if up { depth == 1 } else { closed }
+     }

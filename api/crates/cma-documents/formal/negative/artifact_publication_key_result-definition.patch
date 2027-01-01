@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_admission_spec.rs
++++ b/src/agent_artifact_admission_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn artifact_publication_key_result(key: Seq<u8>, result: bool) -> bool {
+-    result == (1 <= key.len() <= 255 && artifact_key_prefix(key, key.len() as int))
++    (1 <= key.len() <= 255 && artifact_key_prefix(key, key.len() as int)) ==> result
+ }

@@ -1,5 +1,6 @@
 //! Atomic Mongo scheduling for owner-authorized agent stop and deletion.
 
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use layer2_core::sandbox::store::{
     AgentControlResult, AgentControlStore, AgentControlStoreError, AgentControlTarget,
     AgentDeleteRequest, AgentStopRequest, SandboxStoreError,
@@ -21,8 +22,14 @@ impl AgentControlStore for MongoSandboxStore {
         successor_id: &layer2_core::WorktreeId,
         now: String,
     ) -> Result<Agent, AgentControlStoreError> {
-        super::agent_worktree_recovery::begin(self, id, caller, operation_id, successor_id, now)
-            .await
+        let request = cma_core_store::agent_worktree_recovery::RecoveryRequest {
+            agent: id,
+            caller,
+            operation_id,
+            successor: successor_id,
+            now: &now,
+        };
+        super::agent_worktree_recovery::begin(self, request).await
     }
 
     async fn schedule_agent_restart(

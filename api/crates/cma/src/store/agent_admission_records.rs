@@ -247,7 +247,7 @@ async fn load_replay_with_session(
         .await
         .map_err(LoadError::Driver)?;
     let initial_log = match super::agent_log_segment_reads::range_with_snapshot(
-        store,
+        store.logs(),
         &agent,
         session,
         0,
@@ -410,7 +410,7 @@ pub(super) async fn reconcile_created(
     let provenance_matches = exact_artifact_matches(provenance.as_ref(), &receipt.provenance)?;
     let initial_log = if let Some(agent) = &agent {
         match super::agent_log_segment_reads::range_with_snapshot(
-            store,
+            store.logs(),
             agent,
             &mut session,
             0,

@@ -1,0 +1,7 @@
+--- a/src/sealed_retirement_discovery/rules_spec.rs
++++ b/src/sealed_retirement_discovery/rules_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    let request_valid = 1 <= limit <= maximum && cursor_current;
++    let request_valid = 1 <= limit <= maximum && (cursor_current || buckets_empty);
+     &&& (result is Invalid <==> !request_valid)

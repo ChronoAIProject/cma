@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/pause_publication_spec.rs
++++ b/src/sandbox_transactions/pause_publication_spec.rs
+@@ -15,3 +15,3 @@
+ ) -> bool {
+-    result == (forall |i: int| 0 <= i < agents.len()
++    result || !(forall |i: int| 0 <= i < agents.len()
+         ==> pause_publication_agent(sandbox, owner, #[trigger] agents[i]))

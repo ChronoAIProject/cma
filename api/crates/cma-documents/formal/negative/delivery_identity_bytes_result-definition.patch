@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules_spec.rs
++++ b/src/deliverable_reference_rules_spec.rs
+@@ -12,3 +12,3 @@
+         Ok(bytes) => Ok(bytes),
+-        Err(_) => Err(InvalidDeliverableReference),
++        Err(_) => result,
+     }

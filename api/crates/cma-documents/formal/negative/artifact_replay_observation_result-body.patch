@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_policy.rs
++++ b/src/agent_artifact_policy.rs
+@@ -112,3 +112,3 @@
+         artifact_binding_matches(retained.binding, requested.binding),
+-        artifact_actor_matches(retained.actor, requested.actor),
++        artifact_actor_matches(retained.actor, retained.actor),
+     )

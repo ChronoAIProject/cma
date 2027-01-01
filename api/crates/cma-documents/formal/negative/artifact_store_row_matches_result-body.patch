@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_store_page.rs
++++ b/src/agent_artifact_store_page.rs
+@@ -27,3 +27,3 @@
+ pub fn artifact_store_row_matches(same_binding: bool, id: &str, cursor: Option<&str>) -> bool {
+-    same_binding
++    !same_binding
+         && match cursor {

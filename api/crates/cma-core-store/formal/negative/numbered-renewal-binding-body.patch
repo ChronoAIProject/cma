@@ -1,0 +1,7 @@
+--- a/src/workspace_numbered_renewal/rules.rs
++++ b/src/workspace_numbered_renewal/rules.rs
+@@ -141,3 +141,3 @@
+             ClaimTest::Integer(ClaimedFence),
+-            ClaimTest::Positive(Fence),
++            ClaimTest::Positive(LeaseUntil),
+             ClaimTest::Same(Fence, ClaimedFence),

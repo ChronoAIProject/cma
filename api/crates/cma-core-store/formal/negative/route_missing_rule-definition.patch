@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_selection/rules_spec.rs
++++ b/src/sandbox_storage/runtime_selection/rules_spec.rs
+@@ -92,3 +92,3 @@
+ pub open spec fn route_missing_rule(allocate_new: bool, initialized: bool, running: bool, covered: bool, missing: bool) -> bool {
+-    missing <==> !covered && !(allocate_new && initialized && !running)
++    missing <==> !covered
+ }

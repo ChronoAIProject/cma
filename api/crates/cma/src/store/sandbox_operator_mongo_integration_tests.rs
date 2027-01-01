@@ -125,7 +125,7 @@ pub(super) fn sandbox(
     value
 }
 
-fn workspace(sandbox: &Sandbox) -> Workspace {
+pub(super) fn workspace(sandbox: &Sandbox) -> Workspace {
     Workspace {
         id: WorkspaceId(format!("wks_{}", sandbox.id.as_str())),
         sandbox_id: sandbox.id.clone(),

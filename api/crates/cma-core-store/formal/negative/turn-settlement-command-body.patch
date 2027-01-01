@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules.rs
++++ b/src/stale_turns/settlement/rules.rs
+@@ -268,3 +268,3 @@
+         SettlementTerm::Absent("stale_turn_publication"),
+-        SettlementTerm::Absent("channel_history_seal"),
++        SettlementTerm::Absent("stale_turn_publication"),
+     ]

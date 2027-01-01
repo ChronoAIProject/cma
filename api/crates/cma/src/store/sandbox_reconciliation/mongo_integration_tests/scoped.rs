@@ -128,7 +128,7 @@ pub(super) async fn save_retirement_preimage(
     let mut session = store.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let written = writer_commit::publish_existing(
-        store,
+        store.logs(),
         &mut scope,
         PublicationInput {
             operation: &operation,

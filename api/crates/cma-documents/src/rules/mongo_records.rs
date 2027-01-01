@@ -91,8 +91,18 @@ pub fn document_live_row<T>(
     observed: Option<(T, Result<bool, DocumentError>)>,
 ) -> Result<Option<T>, DocumentError> {
     match observed {
-        None | Some((_, Ok(true))) => Ok(None),
-        Some((row, Ok(false))) => Ok(Some(row)),
-        Some((_, Err(error))) => Err(error),
+        Some((row, state)) => {
+            let tombstone = match state {
+                Ok(true) => Ok(Some(())),
+                Ok(false) => Ok(None),
+                Err(error) => Err(error),
+            };
+            if super::live_document_row(tombstone)? {
+                Ok(Some(row))
+            } else {
+                Ok(None)
+            }
+        }
+        None => Ok(None),
     }
 }

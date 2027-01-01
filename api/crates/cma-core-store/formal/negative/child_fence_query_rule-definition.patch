@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_child_fence/rules_spec.rs
++++ b/src/sandbox_storage/retirement_child_fence/rules_spec.rs
+@@ -17,3 +17,3 @@
+         &&& plan.action@ == "native_retirement_action_v1"@
+-        &&& plan.seal@ == "retirement_seal"@
++        &&& true
+         &&& plan.exists.0@ == "$exists"@ && !plan.exists.1

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules.rs
++++ b/src/agent_log_segment_reads/rules.rs
+@@ -27,3 +27,3 @@
+ pub fn same_range_source(stored: (&str, u64), expected: (&str, u64)) -> bool {
+-    stored.0 == expected.0 && stored.1 == expected.1
++    stored.0 == expected.0 && stored.1 >= expected.1
+ }
