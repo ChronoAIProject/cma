@@ -24,6 +24,9 @@ use crate::wire::v4::RuntimeIdentity;
 use crate::wire::{FencedReceipt, FencedRequest};
 use crate::{AdapterError, AgentSlot, RuntimeHandle};
 
+#[cfg(test)]
+const RECEIPTS_PER_SCOPE: usize = 256;
+
 /// Runtime, workspace lineage, agent slot and active credential delivery have
 /// independent fence sequences. Credential delivery follows custody generations.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
