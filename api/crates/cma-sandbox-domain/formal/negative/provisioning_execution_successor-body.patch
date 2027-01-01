@@ -1,0 +1,6 @@
+--- a/src/execution.rs
++++ b/src/execution.rs
+@@ -74,3 +74,2 @@
+             || current.total_timeout_seconds != next.total_timeout_seconds
+-            || current.clone_depth != next.clone_depth
+         {

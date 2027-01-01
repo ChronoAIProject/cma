@@ -1,0 +1,6 @@
+--- a/src/credential/service_access_successor.rs
++++ b/src/credential/service_access_successor.rs
+@@ -86,3 +86,2 @@
+         && left.authorized_at.as_str() == right.authorized_at.as_str()
+-        && left.credential_generation_floor == right.credential_generation_floor
+         && same_services

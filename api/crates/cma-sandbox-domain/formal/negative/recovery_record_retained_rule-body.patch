@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -1966,2 +1966,2 @@
+     recovery_record_fields(before, after)
+-        && plan_equal(before.plan, after.plan)
++        && !plan_equal(before.plan, after.plan)

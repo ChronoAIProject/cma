@@ -457,7 +457,7 @@ mod tests {
             workspace_id: Some(workspace.id.to_string()),
         };
         let witness = |proof: &AgentStartupReady| {
-            let opened = AgentLogEntry {
+            let opened: AgentLogEntry = AgentLogEntry {
                 agent_id: agent.id.clone(),
                 seq: 2,
                 appended_at: at.clone(),

@@ -1,0 +1,7 @@
+--- a/src/quota_spec.rs
++++ b/src/quota_spec.rs
+@@ -9,3 +9,3 @@
+         Some(ceiling) => result <= configured && result <= ceiling
+-            && (result == configured || result == ceiling),
++            && result <= ceiling,
+     }

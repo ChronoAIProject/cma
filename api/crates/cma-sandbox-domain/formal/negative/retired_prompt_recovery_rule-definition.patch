@@ -1,0 +1,9 @@
+--- a/src/agent_operation_delivery_spec.rs
++++ b/src/agent_operation_delivery_spec.rs
+@@ -34,5 +34,5 @@
+     allowed: bool,
+ ) -> bool {
+-    allowed <==> {
++    allowed ==> {
+         &&& evidence.state is RecoveryRequired
+         &&& evidence.is_send_message

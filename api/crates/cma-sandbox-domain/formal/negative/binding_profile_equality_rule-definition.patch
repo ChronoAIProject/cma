@@ -1,0 +1,11 @@
+--- a/src/binding/profile_equality_spec.rs
++++ b/src/binding/profile_equality_spec.rs
+@@ -56,6 +56,6 @@
+     };
+-    equal == (retained_binding_profile_identity(left) == retained_binding_profile_identity(right)
++    (retained_binding_profile_identity(left) == retained_binding_profile_identity(right)
+         && environment_equal && agent_profile_equality_rule(&left.agent, &right.agent, true)
+         && honoured_fields_match(left.honoured@, right.honoured@)
+-        && refused_fields_match(left.refused@, right.refused@))
++        && refused_fields_match(left.refused@, right.refused@)) ==> equal
+ }

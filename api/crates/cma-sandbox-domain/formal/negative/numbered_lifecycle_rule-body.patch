@@ -1,0 +1,9 @@
+--- a/src/lifecycle_metadata/rules.rs
++++ b/src/lifecycle_metadata/rules.rs
+@@ -49,5 +49,3 @@
+     {
+-        return Err(SandboxModelError::InvalidValue {
+-            field: "sandbox.lifecycle",
+-        });
++        return Ok(());
+     }

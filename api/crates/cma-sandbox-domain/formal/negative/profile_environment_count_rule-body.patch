@@ -1,0 +1,7 @@
+--- a/src/profiles/sandbox_admission_checks.rs
++++ b/src/profiles/sandbox_admission_checks.rs
+@@ -64,3 +64,3 @@
+ ) -> bool {
+-    variables.len() <= 64
++    variables.len() < 64
+ }

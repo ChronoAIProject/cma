@@ -1,0 +1,8 @@
+--- a/src/checkpoint_capture_records.rs
++++ b/src/checkpoint_capture_records.rs
+@@ -141,2 +141,5 @@
+ ) -> bool {
++    if matches!(status, SandboxStatus::Paused) {
++        return true;
++    }
+     matches!(status, SandboxStatus::Active)

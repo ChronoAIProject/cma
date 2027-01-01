@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules.rs
++++ b/src/lifecycle_metadata/rules.rs
+@@ -77,3 +77,3 @@
+ pub fn lifecycle_text_has_control(text: &str) -> bool {
+-    text.chars().any(
++    !text.chars().any(
+         #[cfg_attr(verus_keep_ghost, verus_spec(found: bool => ensures found == lifecycle_control(scalar)))]

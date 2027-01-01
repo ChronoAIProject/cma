@@ -1,0 +1,5 @@
+--- a/src/agent/discovery.rs
++++ b/src/agent/discovery.rs
+@@ -137,1 +137,1 @@
+-    let skill = background && agent.skill_admitted;
++    let skill = agent.skill_admitted;

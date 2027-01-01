@@ -1,3 +1,4 @@
+use layer2_core::sandbox::AgentCreationProvenanceExt;
 use std::time::Duration;
 
 use layer2_core::agent_ownership::{Authority, OwnershipToken, PROTOCOL_VERSION};

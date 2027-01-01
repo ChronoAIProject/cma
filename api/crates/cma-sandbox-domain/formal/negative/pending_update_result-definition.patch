@@ -1,0 +1,8 @@
+--- a/src/lifecycle/pending_update_spec.rs
++++ b/src/lifecycle/pending_update_spec.rs
+@@ -18,4 +18,3 @@
+         Err(super::SandboxModelError::InvalidValue { field }) =>
+-            runtime_image_rule(vstd::utf8::encode_utf8(target@), false)
+-                && field@ == "sandbox.pending_followup_update"@,
++            runtime_image_rule(vstd::utf8::encode_utf8(target@), false),
+         Err(_) => false,

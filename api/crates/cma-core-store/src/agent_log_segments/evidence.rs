@@ -91,18 +91,25 @@ pub fn identity(head: &Head, kind: &str, key: &str) -> String {
     )
 }
 
-// formal: core — Read an evidence row at the requested head. Check its seek fields and header before its content. | agent_log_segments::evidence::header::record_allowed
+// formal: blocked — Name an indexed seek field by its BSON type. | BSON value type | Decided by header::seek_fields_allowed from this view. | agent_log_bson_views::a_seek_field_is_absent_signed_or_other
+#[doc(hidden)]
+pub fn seek_field(stored: Option<&Bson>) -> header::SeekField {
+    match stored {
+        None => header::SeekField::Absent,
+        Some(Bson::Int64(_)) => header::SeekField::Int64,
+        Some(_) => header::SeekField::Other,
+    }
+}
+
+// formal: core — Read an evidence row at the requested head. | BSON decode and stored identity formatting | Check the exact seek fields and decoded header, then validate the retained content. | agent_log_segments::evidence::header::record_allowed
 pub fn read_evidence(
     head: &Head,
     kind: &str,
     key: &str,
     row: Document,
 ) -> Result<EvidenceRecord, SandboxStoreError> {
-    let [turn, ordinal] = ["turn_sequence", "change_ordinal"].map(|field| match row.get(field) {
-        None => header::SeekField::Absent,
-        Some(Bson::Int64(_)) => header::SeekField::Int64,
-        Some(_) => header::SeekField::Other,
-    });
+    let [turn, ordinal] =
+        ["turn_sequence", "change_ordinal"].map(|field| seek_field(row.get(field)));
     if !header::seek_fields_allowed(kind, turn, ordinal) {
         return Err(corrupt());
     }
@@ -141,6 +148,13 @@ pub fn read_evidence(
 fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStoreError> {
     use record::{position_allowed, LegacyPosition};
 
+    let accept = |check: RecordCheck<'_>| {
+        if record_accepted(check) {
+            Ok(())
+        } else {
+            Err(corrupt())
+        }
+    };
     let valid = projection_output::validate(evidence, through)?;
     if record_accepted(RecordCheck::Output { valid }) {
         return Ok(());
@@ -148,12 +162,7 @@ fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStore
     let (source, valid) = match &evidence.record {
         EvidenceRecord::TurnOutput { .. }
         | EvidenceRecord::OutputChange { .. }
-        | EvidenceRecord::ToolOutput { .. } => {
-            if record_accepted(RecordCheck::UncheckedOutput) {
-                return Ok(());
-            }
-            return Err(corrupt());
-        }
+        | EvidenceRecord::ToolOutput { .. } => return accept(RecordCheck::UncheckedOutput),
         EvidenceRecord::Turn { facts } => (
             KeySource::Turn(facts.turn_sequence),
             facts.validate(through).is_ok(),
@@ -217,22 +226,18 @@ fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStore
         ),
     };
     let (kind, key) = rendered_key(source);
-    if !record_accepted(RecordCheck::Retained {
+    accept(RecordCheck::Retained {
         valid,
         stored: (&evidence.kind, &evidence.entity_key),
         expected: (kind, &key),
-    }) {
-        return Err(corrupt());
-    }
-    Ok(())
+    })
 }
 
-/// Planning is shared with bootstrap/rebuild; only the later gated publication
-/// transaction may persist these rows for an activated Agent.
-// formal: core — Write the legacy evidence row from the original payload and its checked kind and key. | agent_log_segments::evidence::key::project
-pub fn plan(head: &Head, change: AgentLogEvidenceChange) -> Result<Document, SandboxStoreError> {
+// formal: blocked — Name the key and the stored record of one evidence change. | Layer 2 evidence type | Decided by key::project from this view. | agent_log_event_views::every_change_keeps_its_key_and_its_record
+#[doc(hidden)]
+pub fn evidence_record(change: AgentLogEvidenceChange) -> (KeySource<String>, EvidenceRecord) {
     use AgentLogEvidenceChange as Change;
-    let (source, record) = match change {
+    match change {
         Change::Turn(facts) => (
             KeySource::Turn(facts.turn_sequence),
             EvidenceRecord::Turn { facts },
@@ -283,7 +288,14 @@ pub fn plan(head: &Head, change: AgentLogEvidenceChange) -> Result<Document, San
                 sequence,
             },
         ),
-    };
+    }
+}
+
+/// Planning is shared with bootstrap/rebuild; only the later gated publication
+/// transaction may persist these rows for an activated Agent.
+// formal: core — Write the legacy evidence row. | Retained BSON record and Serde | Use the original payload and the verified kind and key coordinates. | agent_log_segments::evidence::key::project
+pub fn plan(head: &Head, change: AgentLogEvidenceChange) -> Result<Document, SandboxStoreError> {
+    let (source, record) = evidence_record(change);
     let (kind, key) = rendered_key(source);
     let evidence = Evidence {
         id: identity(head, kind, &key),

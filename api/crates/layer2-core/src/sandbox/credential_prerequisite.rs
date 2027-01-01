@@ -1,5 +1,7 @@
 use crate::{ServiceId, SubjectId};
 
+pub use cma_sandbox_domain::SandboxCredentialPrerequisiteError;
+
 /// Checks owner-held renewable authority without exposing any credential to Core.
 #[async_trait::async_trait]
 pub trait SandboxCredentialPrerequisite: Send + Sync {
@@ -41,26 +43,6 @@ pub trait SandboxCredentialPrerequisite: Send + Sync {
         _services: &[ServiceId],
     ) -> Result<(), SandboxCredentialPrerequisiteError> {
         self.check(owner).await
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum SandboxCredentialPrerequisiteError {
-    #[error("renewable Sandbox credential setup is required")]
-    SetupRequired,
-    #[error("required connections have not been verified")]
-    ConnectionsRequired { services: Vec<ServiceId> },
-    #[error("Sandbox credential prerequisite unavailable: {0}")]
-    Unavailable(String),
-}
-
-impl SandboxCredentialPrerequisiteError {
-    pub const fn code(&self) -> &'static str {
-        match self {
-            Self::SetupRequired => "sandbox_credential_setup_required",
-            Self::ConnectionsRequired { .. } => "connections_required",
-            Self::Unavailable(_) => "connection_unavailable",
-        }
     }
 }
 

@@ -248,7 +248,7 @@ async fn retain_retirement_history(fixture: &ScopedDeleteFixture, stopped: &Agen
             },
         ),
     ] {
-        let entry = AgentLogEntry {
+        let entry: AgentLogEntry = AgentLogEntry {
             agent_id: stopped.id.clone(),
             seq,
             appended_at: stopped.stopped_at.clone().unwrap(),

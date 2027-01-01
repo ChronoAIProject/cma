@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/capture_status_spec.rs
++++ b/src/store/runtime_activity/capture_status_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    !result <==> !leased && (status is Ready || status is Removed || status is Failed)
++    !result ==> !leased && (status is Ready || status is Removed || status is Failed)
+ }

@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules.rs
++++ b/src/lifecycle_metadata/rules.rs
+@@ -220,3 +220,3 @@
+ ) -> bool {
+-    matches!(status, SandboxStatus::Paused) && !has_checkpoint && !has_recovery
++    matches!(status, SandboxStatus::Paused) && !has_checkpoint && has_recovery
+ }

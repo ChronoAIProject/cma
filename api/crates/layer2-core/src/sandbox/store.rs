@@ -1,11 +1,9 @@
 use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-mod error;
-mod sandbox_events;
 use async_trait::async_trait;
-pub use error::SandboxStoreError;
-pub use sandbox_events::SandboxEventStore;
+pub use cma_sandbox_domain::store::SandboxStoreError;
+pub use cma_sandbox_domain::store::SandboxEventStore;
 
 use super::{
     Agent, AgentLogEntry, AgentLogKind, Sandbox, SandboxEvent, SandboxEventKind, SandboxStatus,
@@ -15,10 +13,9 @@ use super::{
 mod sandbox;
 pub use sandbox::SandboxStore;
 pub mod ledger_collection;
-mod pagination;
 mod service_traits;
 pub use super::binding::BindingStore;
-use pagination::page;
+use cma_sandbox_domain::store::page;
 pub use service_traits::*;
 
 mod agent;
@@ -36,7 +33,7 @@ pub use agent_log_publication::AgentLogPublicationIdentity;
 mod sandbox_worker;
 pub use sandbox_worker::SandboxWorkerStore;
 mod work_authority;
-mod work_lease;
+use cma_sandbox_domain::store::work_lease;
 mod work_snapshot;
 pub use work_authority::{ClaimedWork, WorkAuthority, WorkAuthorityFailure};
 pub use work_lease::{
@@ -44,17 +41,17 @@ pub use work_lease::{
 };
 pub use work_snapshot::{sandbox_content_matches, workspace_content_matches};
 mod workspace_worker;
-pub use workspace_worker::{WorkspacePreparationCompletion, WorkspaceWorkerStore};
+pub use workspace_worker::{
+    WorkspacePreparationCompletion, WorkspaceWorkerPolicy, WorkspaceWorkerStore,
+};
 
-mod agent_control;
-mod agent_restart;
-pub use agent_restart::{
+pub use cma_sandbox_domain::store::agent_restart::{
     AgentRestartAcceptance, AgentRestartDispatch, AgentRestartRequest, AgentRestartSource,
     AgentRestartTeardown, AgentRestartTeardownProof, AgentRestartTeardownPublication,
     AgentRestartWork, AgentRuntimeLineage, AgentStopReceipt,
 };
 mod background_checkpoint;
-pub use agent_control::{
+pub use cma_sandbox_domain::store::agent_control::{
     AgentControlResult, AgentControlStore, AgentControlStoreError, AgentControlTarget,
     AgentDeleteRequest, AgentStopRequest,
 };
@@ -88,7 +85,7 @@ pub use agent_admission::{
 mod agent_conversation;
 mod agent_conversation_capacity;
 pub use agent_conversation_capacity::AgentConversationCapacitySettlement;
-pub mod open_send_rules;
+pub use cma_sandbox_domain::open_send_rules;
 mod stale_turn_settlement;
 pub use stale_turn_settlement::StaleTurnSettlement;
 mod agent_message_checkpoint;
@@ -126,10 +123,8 @@ pub use agent_lifecycle::{
     VersionedWorktree,
 };
 pub use agent_sign_in::apply_agent_sign_in;
-mod agent_work_claim;
-pub use agent_work_claim::{AgentWorkClaimDetail, AgentWorkClaimError};
-mod agent_restart_ready;
-pub use agent_restart_ready::owner_restart_ready;
+pub use cma_sandbox_domain::store::{AgentWorkClaimDetail, AgentWorkClaimError};
+pub use cma_sandbox_domain::sandbox::store::agent_restart_ready::owner_restart_ready;
 mod agent_work_evidence_validation;
 mod agent_work_prepared_open_ready;
 pub use agent_work_prepared_open_ready::{
@@ -138,9 +133,56 @@ pub use agent_work_prepared_open_ready::{
 mod agent_work_identity;
 mod agent_work_transition_validation;
 mod agent_work_validation;
-mod agent_worktree_validation;
-mod missing_runtime_stop;
-mod retired_cleanup;
+mod missing_runtime_stop {
+    use super::AgentRuntimeLineage;
+    use crate::sandbox::{Agent, Sandbox};
+
+    // formal: open — Prove delegation with the retained claim generation when the lower Stop rule is verified.
+    pub fn missing_runtime_stop_is_eligible(agent: &Agent, sandbox: &Sandbox) -> bool {
+        cma_sandbox_domain::store::missing_runtime_stop::missing_runtime_stop_is_eligible(
+            agent,
+            sandbox,
+            |request| request.runtime_generation,
+        )
+    }
+
+    // formal: open — Prove delegation with the retained claim generation when the lower restart rule is verified.
+    pub fn missing_runtime_restart_teardown_is_eligible(
+        agent: &Agent,
+        sandbox: &Sandbox,
+        source_runtime: &AgentRuntimeLineage,
+    ) -> bool {
+        cma_sandbox_domain::store::missing_runtime_stop::missing_runtime_restart_teardown_is_eligible(
+            agent,
+            sandbox,
+            source_runtime,
+            |request| request.runtime_generation,
+        )
+    }
+}
+#[cfg(test)]
+mod missing_runtime_stop_tests;
+mod retired_cleanup {
+    use crate::sandbox::{Agent, Sandbox, Worktree};
+
+    pub use cma_sandbox_domain::store::retired_cleanup::RetiredCleanupRefusal;
+
+    // formal: open — Prove delegation of the concrete legacy snapshot after the lower eligibility rule is verified.
+    pub fn retired_sandbox_cleanup_is_absent(agent: &Agent, sandbox: &Sandbox) -> bool {
+        cma_sandbox_domain::store::retired_cleanup::retired_sandbox_cleanup_is_absent(agent, sandbox)
+    }
+
+    // formal: open — Prove delegation and the exact lower refusal once the retained cleanup rule is verified.
+    pub fn validate_retired_initial_worktree_cleanup(
+        agent: &Agent,
+        worktree: &Worktree,
+        sandbox: &Sandbox,
+    ) -> Result<(), RetiredCleanupRefusal> {
+        cma_sandbox_domain::store::retired_cleanup::validate_retired_initial_worktree_cleanup(
+            agent, worktree, sandbox,
+        )
+    }
+}
 pub use agent_work_evidence_validation::{MAX_AGENT_CLEANUP_DEBT, MAX_AGENT_WORK_RECEIPTS};
 pub use agent_work_validation::{
     missing_runtime_restart_teardown_is_eligible, missing_runtime_stop_is_eligible,
@@ -167,8 +209,8 @@ pub mod checkpoint_capture;
 mod lifecycle_execution;
 pub use lifecycle_execution::*;
 mod custom_runtime;
+pub use cma_sandbox_domain::store::runtime_activity;
 pub use custom_runtime::*;
-pub mod runtime_activity;
 pub use runtime_activity::*;
 mod maintenance;
 pub use maintenance::*;
@@ -180,75 +222,12 @@ mod lifecycle_agent_validation;
 mod lifecycle_event_validation;
 mod lifecycle_execution_validation;
 
-pub const MAX_PAGE_SIZE: u16 = {
-    assert!(crate::MAX_PAGE_SIZE <= u16::MAX as u32);
-    crate::MAX_PAGE_SIZE as u16
-};
+pub use cma_sandbox_domain::store::{Page, PageRequest, MAX_PAGE_SIZE};
 pub const MAX_AGENT_LOG_BATCH_SIZE: usize = 64;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PageRequest {
-    pub limit: u16,
-    pub cursor: Option<String>,
-}
+pub use cma_sandbox_domain::store::WorkspaceStore;
 
-impl PageRequest {
-    pub fn new(limit: u16, cursor: Option<String>) -> Result<Self, SandboxStoreError> {
-        // Sandbox stores retain the cursor for the owning endpoint to interpret.
-        crate::PageRequest::new(u32::from(limit), None)
-            .map_err(|_| SandboxStoreError::InvalidPage)?;
-        Ok(Self { limit, cursor })
-    }
-}
-
-impl Default for PageRequest {
-    fn default() -> Self {
-        Self {
-            limit: MAX_PAGE_SIZE,
-            cursor: None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Page<T> {
-    pub items: Vec<T>,
-    pub next: Option<String>,
-}
-
-#[async_trait]
-pub trait WorkspaceStore: Send + Sync {
-    async fn create_workspace(&self, workspace: Workspace) -> Result<(), SandboxStoreError>;
-    async fn get_workspace(&self, id: &WorkspaceId)
-        -> Result<Option<Workspace>, SandboxStoreError>;
-    async fn save_workspace(
-        &self,
-        expected_revision: u64,
-        workspace: Workspace,
-    ) -> Result<(), SandboxStoreError>;
-    async fn list_workspaces(
-        &self,
-        sandbox_id: &SandboxId,
-        page: &PageRequest,
-    ) -> Result<Page<Workspace>, SandboxStoreError>;
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WorkspaceAdmissionKind {
-    Manual,
-    SandboxProfile,
-    Trigger,
-    Lifecycle,
-}
-
-impl WorkspaceAdmissionKind {
-    pub const fn allowed_status(self) -> SandboxStatus {
-        match self {
-            Self::Manual | Self::Trigger | Self::Lifecycle => SandboxStatus::Active,
-            Self::SandboxProfile => SandboxStatus::Provisioning,
-        }
-    }
-}
+pub use cma_sandbox_domain::sandbox::workspace_admission::WorkspaceAdmissionKind;
 
 #[derive(Debug, Clone)]
 pub struct WorkspaceAdmission {
@@ -304,21 +283,7 @@ pub trait WorkspaceAdmissionStore: Send + Sync {
     ) -> Result<Workspace, SandboxStoreError>;
 }
 
-#[async_trait]
-pub trait WorktreeStore: Send + Sync {
-    async fn create_worktree(&self, worktree: Worktree) -> Result<(), SandboxStoreError>;
-    async fn get_worktree(&self, id: &WorktreeId) -> Result<Option<Worktree>, SandboxStoreError>;
-    async fn save_worktree(
-        &self,
-        expected_revision: u64,
-        worktree: Worktree,
-    ) -> Result<(), SandboxStoreError>;
-    async fn list_worktrees(
-        &self,
-        workspace_id: &WorkspaceId,
-        page: &PageRequest,
-    ) -> Result<Page<Worktree>, SandboxStoreError>;
-}
+pub use cma_sandbox_domain::store::WorktreeStore;
 
 mod transactions;
 pub use transactions::{
@@ -342,7 +307,7 @@ pub struct InMemorySandboxStore {
     profiles: crate::profiles::InMemoryProfileStore,
 }
 
-type WorkspaceEffectState = cma_operation_runner::memory_effect::WorkspaceEffect<
+type WorkspaceEffectState = cma_sandbox_domain::workspace_effect::WorkspaceEffect<
     WorkspaceEffectTarget,
     AgentId,
     WorktreeId,
@@ -365,6 +330,9 @@ struct WorkspaceDirectoryRemoval {
 
 #[derive(Clone, Default)]
 struct State {
+    domain: cma_sandbox_domain::store::MemoryState<
+        layer3_adapter::agent_sandbox::NativePoolClaimRequest,
+    >,
     admission_control: crate::admission::AdmissionControl,
     admission_audit: Vec<crate::ActivityRecord>,
     admission_history: Vec<crate::admission::AdmissionChange>,
@@ -381,7 +349,6 @@ struct State {
         std::collections::BTreeMap<(AgentId, u64), super::channel_usage::ChannelUsageEvent>,
     channel_usage_operations: HashMap<String, (AgentId, u64)>,
     channel_usage_bindings: HashMap<String, (AgentId, u64)>,
-    agent_creation_provenance: HashMap<AgentId, super::AgentCreationProvenance>,
     resource_policies: HashMap<SandboxId, crate::resource_access::ResourcePolicyRecord>,
     resource_shares: HashMap<String, crate::resource_access::ShareMutationReceipt>,
     resource_share_commands: HashMap<String, crate::resource_access::ShareMutationReceipt>,
@@ -402,24 +369,13 @@ struct State {
     #[cfg(test)]
     expected_recovery_release: Option<layer3_adapter::ReleasedRuntime>,
     admitted_runtime_releases: HashMap<SandboxId, layer3_adapter::ReleasedRuntime>,
-    runtime_loss_images: HashMap<SandboxId, (String, String)>,
-    sandboxes: HashMap<SandboxId, Sandbox>,
-    sandbox_quotas: HashMap<SubjectId, crate::platform_service::SandboxQuotaOverride>,
-    workspaces: HashMap<WorkspaceId, Workspace>,
     workspace_effects: HashMap<WorkspaceId, WorkspaceEffectState>,
-    worktrees: HashMap<WorktreeId, Worktree>,
-    agents: HashMap<AgentId, Agent>,
     agent_startup: HashMap<AgentId, agent_lifecycle::MemoryAgentStartup>,
-    agent_delete_witnesses: HashMap<AgentId, workspace_worker::MemoryAgentDeleteWitness>,
-    agent_reuse_bindings: HashMap<(SubjectId, String), (AgentId, String)>,
     sandbox_admissions:
         HashMap<(SubjectId, String, String), (SandboxId, SandboxAdmissionName, String)>,
-    sandbox_events: HashMap<SandboxId, Vec<SandboxEvent>>,
-    agent_logs: HashMap<AgentId, Vec<AgentLogEntry>>,
     agent_message_checkpoints: HashMap<AgentId, AgentMessageCheckpoint>,
     agent_retained_output: HashMap<AgentId, AgentMessageCheckpoint>,
     checkpoints: HashMap<(SandboxId, u64), super::SandboxCheckpointRef>,
-    sandbox_sessions: std::collections::BTreeMap<(SandboxId, String), String>,
 }
 
 impl InMemorySandboxStore {

@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -1569,2 +1569,2 @@
+         if row.agent_id.as_str() == agent.as_str() && row.conversation_id.as_str() == conversation {
+-            return Some(index);
++            return None;

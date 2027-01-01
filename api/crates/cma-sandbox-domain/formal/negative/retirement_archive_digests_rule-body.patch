@@ -1,0 +1,7 @@
+--- a/src/retirement_archive_record.rs
++++ b/src/retirement_archive_record.rs
+@@ -80,3 +80,3 @@
+ pub fn valid_retirement_archive_digests(plan: &str, source: &str, exclusions: &str) -> bool {
+-    valid_sha256(plan) && valid_sha256(source) && valid_sha256(exclusions)
++    valid_sha256(plan) && valid_sha256(source) && valid_sha256(source)
+ }

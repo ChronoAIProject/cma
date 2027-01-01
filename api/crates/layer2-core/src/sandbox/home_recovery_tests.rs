@@ -1,3 +1,4 @@
+use crate::sandbox::SandboxInterruptionCause;
 use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::lifecycle_test_support::{agent, checkpoint, sandbox, IDLE_AT, NOW};
 use crate::sandbox::lifecycle_tests::lease;
@@ -52,7 +53,14 @@ fn pausing() -> Sandbox {
 
 fn lost_pause() -> Sandbox {
     let mut value = pausing();
-    value.recover_runtime_loss(&[], false, NOW.into()).unwrap();
+    value
+        .recover_runtime_loss_with_cause(
+            &[],
+            false,
+            SandboxInterruptionCause::RuntimeUnavailable,
+            NOW.into(),
+        )
+        .unwrap();
     value
 }
 
@@ -60,7 +68,14 @@ fn lost_pause() -> Sandbox {
 fn loss_before_first_snapshot_pins_original_disk_without_inventing_an_archive() {
     let mut value = native();
     let original = value.clone();
-    value.recover_runtime_loss(&[], false, NOW.into()).unwrap();
+    value
+        .recover_runtime_loss_with_cause(
+            &[],
+            false,
+            SandboxInterruptionCause::RuntimeUnavailable,
+            NOW.into(),
+        )
+        .unwrap();
     assert_eq!(value.status, SandboxStatus::Reviving);
     assert!(value.runtime.is_none());
     assert!(value.lifecycle.checkpoints.latest.is_none());
@@ -116,7 +131,12 @@ fn runtime_loss_preserves_archive_history_without_admitting_online_restore() {
     );
 
     value
-        .recover_runtime_loss(&[stopped], false, NOW.into())
+        .recover_runtime_loss_with_cause(
+            &[stopped],
+            false,
+            SandboxInterruptionCause::RuntimeUnavailable,
+            NOW.into(),
+        )
         .unwrap();
 
     assert_eq!(value.status, SandboxStatus::Failed);
@@ -133,7 +153,14 @@ fn runtime_loss_preserves_archive_history_without_admitting_online_restore() {
 fn recovery_uses_disk_even_when_a_completed_older_archive_exists() {
     let mut value = native();
     value.lifecycle.checkpoints.latest = Some(checkpoint(1, IDLE_AT));
-    value.recover_runtime_loss(&[], false, NOW.into()).unwrap();
+    value
+        .recover_runtime_loss_with_cause(
+            &[],
+            false,
+            SandboxInterruptionCause::RuntimeUnavailable,
+            NOW.into(),
+        )
+        .unwrap();
     let original = value.clone();
     let admitted = value.in_flight_operation().unwrap().clone();
     let source = value.retained_home_recovery().unwrap().clone();
@@ -169,7 +196,21 @@ fn interrupted_pause_blocks_active_publication_until_the_intent_is_cancelled() {
     let source_binding = value.runtime.as_ref().unwrap().clone();
     let original_home = value.retained_home_recovery().unwrap().clone();
 
-    value.recover_runtime_loss(&[], true, NOW.into()).unwrap();
+    value
+
+        .recover_runtime_loss_with_cause(
+
+            &[],
+
+            true,
+
+            SandboxInterruptionCause::RuntimeUnavailable,
+
+            NOW.into(),
+
+        )
+
+        .unwrap();
     let revive = value.in_flight_operation().unwrap().clone();
     assert_eq!(revive.op_kind, MajorOpKind::ReviveSandbox);
     assert_eq!(revive.phase, OpExecPhase::Executing);
@@ -242,7 +283,14 @@ fn interrupted_pause_blocks_active_publication_until_the_intent_is_cancelled() {
 fn repeated_runtime_loss_preserves_pause_but_new_creation_cancels_it() {
     let mut value = lost_pause();
     value.runtime = native().runtime;
-    value.recover_runtime_loss(&[], false, NOW.into()).unwrap();
+    value
+        .recover_runtime_loss_with_cause(
+            &[],
+            false,
+            SandboxInterruptionCause::RuntimeUnavailable,
+            NOW.into(),
+        )
+        .unwrap();
     assert!(value
         .retained_home_recovery()
         .unwrap()
@@ -303,7 +351,12 @@ fn ready_publication_keeps_the_original_conversation_and_startup_receipts() {
     );
     let mut recovering = value;
     recovering
-        .recover_runtime_loss(std::slice::from_ref(&next), false, NOW.into())
+        .recover_runtime_loss_with_cause(
+            std::slice::from_ref(&next),
+            false,
+            SandboxInterruptionCause::RuntimeUnavailable,
+            NOW.into(),
+        )
         .unwrap();
     assert!(!recovering.restores_agent(&next));
 }

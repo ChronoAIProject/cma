@@ -1,0 +1,7 @@
+--- a/src/recovery_save_disposition_spec.rs
++++ b/src/recovery_save_disposition_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    (result is Retiring) <==> (!has_recovery && (status is Retiring || status is Retired))
++    (!has_recovery && (status is Retiring || status is Retired)) ==> (result is Retiring)
+ }

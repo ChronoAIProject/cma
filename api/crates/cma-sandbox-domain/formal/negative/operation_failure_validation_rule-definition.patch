@@ -1,0 +1,7 @@
+--- a/src/agent_operation/failure_spec.rs
++++ b/src/agent_operation/failure_spec.rs
+@@ -21,3 +21,3 @@
+         Ok(()) => valid,
+-        Err(SandboxModelError::InvalidValue { field }) => !valid && field@ == "agent.operation.failure"@,
++        Err(_) => !valid,
+         _ => false,

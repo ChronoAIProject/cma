@@ -1,0 +1,5 @@
+--- a/src/task_experience/selection_spec.rs
++++ b/src/task_experience/selection_spec.rs
+@@ -66,1 +66,1 @@
+-    accounts == if !listed_capability || mode is Disabled {
++    accounts == if mode is Disabled {

@@ -1,0 +1,7 @@
+--- a/src/sandbox/service_admission_spec.rs
++++ b/src/sandbox/service_admission_spec.rs
+@@ -116,3 +116,3 @@
+ pub open spec fn decimal_suffix_rule(prefix: Seq<char>, number: u64, result: String) -> bool {
+-    result@ == prefix + allocation_decimal_digits(number)
++    number < 10 ==> result@ == prefix + allocation_decimal_digits(number)
+ }

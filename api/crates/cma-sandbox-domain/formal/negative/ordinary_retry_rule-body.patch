@@ -1,0 +1,7 @@
+--- a/src/agent_work/fence.rs
++++ b/src/agent_work/fence.rs
+@@ -88,3 +88,3 @@
+     if !ordinary_work_owner_matches(lease, holder, fence) {
+-        return Err(SandboxModelError::InvalidValue { field: fence_field });
++        return Err(SandboxModelError::InvalidValue { field: attempts_field });
+     }

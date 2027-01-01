@@ -1,0 +1,7 @@
+--- a/src/work_lease_update/rules.rs
++++ b/src/work_lease_update/rules.rs
+@@ -28,3 +28,3 @@
+ pub fn acquisition_is_short(protocol: Option<&str>) -> bool {
+-    matches!(protocol, Some(name) if name == "renewed_v1")
++    matches!(protocol, Some(name) if name == "renewed_v2")
+ }

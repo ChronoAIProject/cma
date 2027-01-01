@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -1485,2 +1485,2 @@
+         && receipt.provider_plan_sha256.as_str() == digest
+-        && receipt.runtime_process_absent
++        && !receipt.runtime_process_absent

@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/material_spec.rs
++++ b/src/agent_skill_records/material_spec.rs
+@@ -25,3 +25,3 @@
+             && skill.id.0@ == id
+-            && (forall|j: int| 0 <= j < i ==> (#[trigger] rows@[j]).id.0@ != id),
++            && (forall|j: int| 0 <= j && j + 1 < i ==> (#[trigger] rows@[j]).id.0@ != id),
+     }

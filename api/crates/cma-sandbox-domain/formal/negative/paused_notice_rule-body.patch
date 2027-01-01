@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules.rs
++++ b/src/lifecycle_metadata/rules.rs
+@@ -65,3 +65,3 @@
+     match notice {
+-        None => false,
++        None => true,
+         Some(notice) => {

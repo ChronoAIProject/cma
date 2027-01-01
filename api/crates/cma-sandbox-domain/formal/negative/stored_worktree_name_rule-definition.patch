@@ -1,0 +1,7 @@
+--- a/src/store/memory/names_spec.rs
++++ b/src/store/memory/names_spec.rs
+@@ -15,3 +15,3 @@
+ ) -> bool {
+-    result == ((parent@, name@) == (requested_parent@, requested_name@))
++    result ==> ((parent@, name@) == (requested_parent@, requested_name@))
+ }

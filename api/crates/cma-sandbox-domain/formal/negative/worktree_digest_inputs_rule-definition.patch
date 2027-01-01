@@ -1,0 +1,7 @@
+--- a/src/worktree_recovery_identity_spec.rs
++++ b/src/worktree_recovery_identity_spec.rs
+@@ -63,3 +63,3 @@
+     &&& result.0@ == "chrono.worktree.add.v1\0".spec_bytes()
+-    &&& worktree_digest_frame(workspace, result.1[0])
++    &&& worktree_digest_frame(workspace, result.1[0]) || worktree_digest_frame(worktree, result.1[0])
+     &&& worktree_digest_frame(worktree, result.1[1])

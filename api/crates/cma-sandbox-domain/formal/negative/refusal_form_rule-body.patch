@@ -1,0 +1,5 @@
+--- a/src/inactivity/refusal_form.rs
++++ b/src/inactivity/refusal_form.rs
+@@ -37,1 +37,1 @@
+-        PendingCommand => (23, "pending_command"),
++        PendingCommand => (22, "pending_command"),

@@ -1,0 +1,7 @@
+--- a/src/store/memory/sandbox_rules_spec.rs
++++ b/src/store/memory/sandbox_rules_spec.rs
+@@ -36,3 +36,3 @@
+     &&& (result is Err <==> eligible && !same)
+-    &&& result is Err ==> result->Err_0@ == "stored Sandbox key disagrees with its identity"@
++    &&& result is Err ==> result->Err_0@ == "stored Sandbox key disagrees with its identity"@ || result->Err_0@ == "invalid key"@
+ }

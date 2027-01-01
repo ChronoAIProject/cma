@@ -1,0 +1,7 @@
+--- a/src/worktree_recovery_records.rs
++++ b/src/worktree_recovery_records.rs
+@@ -94,3 +94,3 @@
+     } else {
+-        &recoveries[0].original_worktree.id
++        &recoveries[recoveries.len() - 1].original_worktree.id
+     }

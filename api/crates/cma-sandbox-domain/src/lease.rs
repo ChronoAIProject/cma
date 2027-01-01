@@ -143,6 +143,27 @@ impl ActiveOpLease {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl ActiveOpLease {
+    /// Compare exact incumbent custody, including the stored optional admitted fence.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures exact_lease_equality_rule(self, other, result)))]
+    pub fn same_retained_custody(&self, other: &Self) -> bool {
+        self.lease_until_ms == other.lease_until_ms && self.renews(other)
+    }
+
+    /// Copy the exact retained custody, including the raw admitted fence.
+    #[cfg_attr(verus_keep_ghost, verus_spec(copied => ensures exact_lease_copy_rule(self, &copied)))]
+    pub fn copy_exact(&self) -> Self {
+        Self {
+            op_id: self.op_id.clone(),
+            op_kind: self.op_kind,
+            op_fence: self.op_fence,
+            admitted_fence: self.admitted_fence,
+            owner_member: self.owner_member.clone(),
+            lease_until_ms: self.lease_until_ms,
+            deadline_at_ms: self.deadline_at_ms,
+            phase: self.phase,
+        }
+    }
+
     /// Build the successor for a new operation. Commit it under the admission
     /// transaction's predecessor status, custody, and fence predicates.
     // Rule — Admit the next numbered operation with its exact identity, deadline, and initial executing phase.

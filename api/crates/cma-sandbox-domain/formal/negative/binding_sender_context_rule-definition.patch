@@ -1,0 +1,7 @@
+--- a/src/binding/profile_equality_spec.rs
++++ b/src/binding/profile_equality_spec.rs
+@@ -81,3 +81,3 @@
+     enabled == (exists|index: int| 0 <= index < profile.honoured@.len()
+-        && (#[trigger] profile.honoured@[index])@ == VERIFIED_SENDER_CONTEXT@)
++        && (#[trigger] profile.honoured@[index])@.len() > 0)
+ }

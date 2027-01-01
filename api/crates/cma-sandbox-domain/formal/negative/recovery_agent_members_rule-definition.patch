@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -1040,2 +1040,2 @@
+         &&& recovery_unique_pairs_rule(rows, true)
+-        &&& forall|i: int| 0 <= i < agents.len() ==> recovery_agent_covered(rows, &agents[i])
++        &&& true

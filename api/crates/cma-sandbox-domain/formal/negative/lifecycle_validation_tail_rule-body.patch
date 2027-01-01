@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules.rs
++++ b/src/lifecycle_metadata/rules.rs
+@@ -422,3 +422,3 @@
+     validate_checkpoints()?;
+-    validate_rotation()?;
++    let _ = validate_rotation();
+     if paused_notice_is_invalid(stored.notice) {

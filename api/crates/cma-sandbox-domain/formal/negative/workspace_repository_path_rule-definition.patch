@@ -1,0 +1,7 @@
+--- a/src/profiles/workspace_equality_spec.rs
++++ b/src/profiles/workspace_equality_spec.rs
+@@ -163,3 +163,3 @@
+     let bytes = vstd::utf8::encode_utf8(path);
+-    allowed == (workspace_repository_segment_count(bytes, bytes.len()) == 2)
++    allowed == (workspace_repository_segment_count(bytes, bytes.len()) == 1)
+ }

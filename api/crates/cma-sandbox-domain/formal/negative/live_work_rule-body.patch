@@ -1,0 +1,5 @@
+--- a/src/inactivity/quiet.rs
++++ b/src/inactivity/quiet.rs
+@@ -81,1 +81,1 @@
+-        pending: !settled || lease.is_some(),
++        pending: !settled,

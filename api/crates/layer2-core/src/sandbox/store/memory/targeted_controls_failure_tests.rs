@@ -48,6 +48,7 @@ async fn explicit_target_refusals_leave_no_admission_effect() {
             7 => {
                 store
                     .lock()
+                    .domain
                     .agents
                     .get_mut(&agent.id)
                     .unwrap()
@@ -56,7 +57,7 @@ async fn explicit_target_refusals_leave_no_admission_effect() {
                 CommandLedgerError::NotAdmissible
             }
             _ => {
-                store.lock().agents.get_mut(&agent.id).unwrap().capabilities =
+                store.lock().domain.agents.get_mut(&agent.id).unwrap().capabilities =
                     crate::RuntimeCapabilities::new([crate::RuntimeCapability::Conversation]);
                 CommandLedgerError::NotAdmissible
             }
@@ -123,7 +124,7 @@ async fn late_sidecar_failure_rolls_back_staged_command_key_order_and_audit() {
 async fn retained_response_cannot_target_a_recreated_agent_with_reused_turn_numbers() {
     let (store, agent, mut request, _) = fixture().await;
     request.agent_created_at = "2026-09-06T00:00:00Z".into();
-    store.lock().agents.get_mut(&agent.id).unwrap().created_at = request.agent_created_at.clone();
+    store.lock().domain.agents.get_mut(&agent.id).unwrap().created_at = request.agent_created_at.clone();
     let before = counts(&store);
     assert_eq!(
         store.reserve_targeted_control(request).await.unwrap_err(),
@@ -142,7 +143,7 @@ async fn fresh_revision_policy_incarnation_and_deadline_fence_historical_replay(
             .unwrap();
         let expected = match case {
             0 => {
-                store.lock().agents.get_mut(&agent.id).unwrap().revision += 1;
+                store.lock().domain.agents.get_mut(&agent.id).unwrap().revision += 1;
                 CommandLedgerError::Conflict
             }
             1 => {
@@ -150,7 +151,7 @@ async fn fresh_revision_policy_incarnation_and_deadline_fence_historical_replay(
                 CommandLedgerError::Conflict
             }
             2 => {
-                store.lock().agents.get_mut(&agent.id).unwrap().created_at =
+                store.lock().domain.agents.get_mut(&agent.id).unwrap().created_at =
                     "2026-09-06T00:00:00Z".into();
                 CommandLedgerError::NotFound
             }
@@ -231,12 +232,13 @@ async fn approval_requires_pending_identity_from_exact_active_turn_snapshot() {
         {
             let mut state = store.lock();
             state
+                .domain
                 .agents
                 .get_mut(&agent.id)
                 .unwrap()
                 .conversation
                 .last_seq = entries.last().unwrap().seq;
-            state.agent_logs.insert(agent.id.clone(), entries);
+            state.domain.agent_logs.insert(agent.id.clone(), entries);
         }
         let before = counts(&store);
         let result = store.reserve_targeted_control(request).await;

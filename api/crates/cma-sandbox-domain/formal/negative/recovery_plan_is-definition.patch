@@ -1,0 +1,9 @@
+--- a/src/retained_operation_recovery_spec.rs
++++ b/src/retained_operation_recovery_spec.rs
+@@ -21,4 +21,4 @@
+     &&& (matches!(result, RecoveryAction::ObserveInterrupt) == (blocked && interrupt))
+-    &&& (matches!(result, RecoveryAction::ReplaySettings) == (blocked && settings && !receipt))
+-    &&& (matches!(result, RecoveryAction::ConfirmSettings) == (blocked && settings && receipt))
++    &&& (matches!(result, RecoveryAction::ReplaySettings | RecoveryAction::ConfirmSettings) == (blocked && settings))
++    &&& (blocked && settings && receipt ==> matches!(result, RecoveryAction::ConfirmSettings))
+     &&& (matches!(result, RecoveryAction::ReplayContext | RecoveryAction::ConfirmContext) == (blocked && context && !changed))

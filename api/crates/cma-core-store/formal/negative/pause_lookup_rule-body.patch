@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_precheck/rules.rs
++++ b/src/sandbox_storage/inactivity_precheck/rules.rs
+@@ -42,3 +42,3 @@
+     if unpinned_pause(revision) {
+-        Some(("_id", requested))
++        Some(("owner", requested))
+     } else {

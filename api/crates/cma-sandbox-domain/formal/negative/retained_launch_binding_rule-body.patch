@@ -1,0 +1,8 @@
+--- a/src/retained_launch_protocol.rs
++++ b/src/retained_launch_protocol.rs
+@@ -103,4 +103,3 @@
+ ) -> bool {
+-    stored.schema_version == 1
+-        && stored.launch_id == launch_id
++    stored.launch_id == launch_id
+         && stored.command_fingerprint == command_fingerprint

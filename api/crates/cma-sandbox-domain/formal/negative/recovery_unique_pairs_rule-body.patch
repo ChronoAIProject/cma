@@ -1,0 +1,7 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -1595,3 +1595,3 @@
+                 assert(!recovery_first_pair(conversations@, index as int));
+             }
+-            return false;
++            return true;

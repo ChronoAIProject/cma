@@ -139,9 +139,10 @@ pub use targeted_control::{
     TargetedControlInspection, TargetedControlReservation, TargetedControlStatusView,
     TargetedControlSubmission, TargetedResponse,
 };
+pub(in crate::sandbox) use trigger::prepare_trigger;
 pub use trigger::{
     is_bound_trigger_first, TriggerExecutionAuthorization, TriggerExecutionFence,
-    TriggerExecutionProof, TriggerFirstMessageBinding,
+    TriggerExecutionProof, TriggerFirstMessageBinding, TriggerFirstMessagePolicy,
 };
 pub use work::{
     CommandClaim, CommandClaimRequest, CommandDispatch, CommandFailure, CommandFailureCode,

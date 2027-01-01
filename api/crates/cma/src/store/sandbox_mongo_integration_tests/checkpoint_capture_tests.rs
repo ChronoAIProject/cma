@@ -1,3 +1,4 @@
+use layer2_core::sandbox::WorkspaceScheduling as _;
 use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
 use layer2_core::sandbox::store::{
     SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore, SandboxLifecycleMutation,

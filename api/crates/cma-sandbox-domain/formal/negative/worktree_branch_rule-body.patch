@@ -1,0 +1,5 @@
+--- a/src/worktree/naming.rs
++++ b/src/worktree/naming.rs
+@@ -87,1 +87,1 @@
+-    let own = rest.len() == name.len() && rest.ends_with(name);
++    let own = rest.len() == name.len();

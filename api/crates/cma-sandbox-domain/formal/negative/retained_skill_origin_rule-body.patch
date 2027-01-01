@@ -1,0 +1,6 @@
+--- a/src/agent_skill_records/history.rs
++++ b/src/agent_skill_records/history.rs
+@@ -29,3 +29,2 @@
+             origin.operation_id.as_str() == super::material::skill_operation_id(index).as_str()
+-                && 0 < origin.originating_fence
+                 && origin.originating_fence <= fence

@@ -1,9 +1,0 @@
---- a/src/sandbox/store/open_send_rules_spec.rs
-+++ b/src/sandbox/store/open_send_rules_spec.rs
-@@ -48,5 +48,5 @@
-     &&& (state is Received) == received(command, operation)
-     &&& (state is Fenced) == still_fenced(command, operation)
--    &&& (state is Unclear) == now_unclear(command, operation)
-+    &&& (state is Unclear) == (recorded(command) is RecoveryRequired && now_unclear(command, operation))
- }
- 

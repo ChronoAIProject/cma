@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/vector_rules.rs
++++ b/src/store/runtime_activity/vector_rules.rs
+@@ -139,3 +139,3 @@
+ pub fn valid_activity_row_metadata(id: &str, revision: Option<u64>, digest: &str) -> bool {
+-    activity_row_identity_valid(id, revision) && valid_sha256(digest)
++    activity_row_identity_valid(id, revision)
+ }

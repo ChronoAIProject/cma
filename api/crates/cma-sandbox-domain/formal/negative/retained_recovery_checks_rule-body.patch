@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules.rs
++++ b/src/lifecycle_metadata/rules.rs
+@@ -316,3 +316,3 @@
+     if let Some(failed) = failed {
+-        validate_failed(failed)?;
++        let _ = validate_failed(failed);
+     }

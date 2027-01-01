@@ -1,0 +1,11 @@
+--- a/src/agent_log_segment_reads/rules.rs
++++ b/src/agent_log_segment_reads/rules.rs
+@@ -158,7 +158,3 @@
+ ) -> Option<u64> {
+-    if author == agent {
+-        message_turn(sequence, evidence)
+-    } else {
+-        None
+-    }
++    message_turn(sequence, evidence)
+ }

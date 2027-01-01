@@ -1,0 +1,9 @@
+--- a/src/retained_runtime_migration/home_equality_spec.rs
++++ b/src/retained_runtime_migration/home_equality_spec.rs
+@@ -7,4 +7,5 @@
+ ) -> bool {
+-    result == (volume_request_equal(&left.request, &right.request)
++    (volume_request_equal(&left.request, &right.request)
+         && volume_receipt_equal(&left.receipt, &right.receipt))
++        ==> result
+ }

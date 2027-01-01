@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/source.rs
++++ b/src/store/runtime_activity/source.rs
+@@ -53,3 +53,3 @@
+     ))]
+-    while index < names.len() {
++    while index < 7 {
+         if !valid_activity_source_name(names[index]) {

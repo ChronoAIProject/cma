@@ -1,0 +1,7 @@
+--- a/src/agent_work/settlement.rs
++++ b/src/agent_work/settlement.rs
+@@ -28,3 +28,3 @@
+         && cleanup_at.is_none()
+-        && pending.is_none()
++        && pending.is_some()
+ }

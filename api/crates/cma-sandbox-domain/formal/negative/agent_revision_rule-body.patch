@@ -1,9 +1,13 @@
 --- a/src/agent_transition.rs
 +++ b/src/agent_transition.rs
-@@ -63,5 +63,5 @@
+@@ -121,9 +121,9 @@
+ /// Rule — A changed Agent gets the next revision. The last possible revision is refused.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_revision_rule(revision, result)))]
  pub fn next_agent_revision(revision: u64) -> Result<u64, SandboxModelError> {
      match revision.checked_add(1) {
 -        Some(next) => Ok(next),
 +        Some(_) => Ok(revision),
          None => Err(SandboxModelError::InvalidValue {
              field: "agent.revision",
+         }),
+     }

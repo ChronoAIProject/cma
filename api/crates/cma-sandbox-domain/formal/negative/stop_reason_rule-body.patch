@@ -1,0 +1,7 @@
+--- a/src/store/agent_control_records.rs
++++ b/src/store/agent_control_records.rs
+@@ -30,3 +30,3 @@
+             Self::RuntimeLost => "runtime_lost",
+-            Self::SandboxRetired => "sandbox_retired",
++            Self::SandboxRetired => "binding_retired",
+             Self::BindingRetired => "binding_retired",

@@ -1,0 +1,7 @@
+--- a/src/quota_spec.rs
++++ b/src/quota_spec.rs
+@@ -16,3 +16,3 @@
+ ) -> bool {
+-    quota_rule(default, stored.limit, public_limit, result)
++    quota_rule(default, stored.limit, public_limit, result) || result == default
+ }

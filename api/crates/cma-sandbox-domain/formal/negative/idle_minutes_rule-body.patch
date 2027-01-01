@@ -1,0 +1,5 @@
+--- a/src/pause.rs
++++ b/src/pause.rs
+@@ -193,1 +193,1 @@
+-    seconds / 60
++    seconds / 61

@@ -1,0 +1,9 @@
+--- a/src/open_send_rules_spec.rs
++++ b/src/open_send_rules_spec.rs
+@@ -63,5 +63,5 @@
+     asks: bool,
+ ) -> bool {
+-    asks == may_ask(command, operation)
++    asks == (may_ask(command, operation) && command.observed is Some)
+ }
+ 

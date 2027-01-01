@@ -1,0 +1,9 @@
+--- a/src/agent_work_authority.rs
++++ b/src/agent_work_authority.rs
+@@ -22,5 +22,5 @@
+     ))]
+     pub fn new(holder: String, fence: u64) -> Result<AgentWorkAuthority, AgentOperationError> {
+-        if !nonblank(holder.as_str()) || fence == 0 {
++        if !nonblank(holder.as_str()) {
+             return Err(AgentOperationError::InvalidRequest(
+                 "agent work authority is invalid".to_owned(),

@@ -1,0 +1,6 @@
+--- a/src/profiles/workspace.rs
++++ b/src/profiles/workspace.rs
+@@ -402,3 +402,2 @@
+         && left.revision == right.revision
+-        && left.digest.as_str() == right.digest.as_str()
+         && same_workspace_profile(&left.content, &right.content)

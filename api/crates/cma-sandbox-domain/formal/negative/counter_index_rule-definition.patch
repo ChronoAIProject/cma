@@ -1,0 +1,5 @@
+--- a/src/dependency_diagnostics_spec.rs
++++ b/src/dependency_diagnostics_spec.rs
+@@ -116,1 +116,1 @@
+-    &&& index == (operation_place(operation) * 6 + dependency_place(failure.dependency)) * 25 + reason_place(failure.reason)
++    &&& index <= (operation_place(operation) * 6 + dependency_place(failure.dependency)) * 25 + reason_place(failure.reason)

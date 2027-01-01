@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/output_rules.rs
++++ b/src/agent_log_segments/writer_commit/output_rules.rs
+@@ -35,3 +35,3 @@
+     if kind == "output_change" {
+-        return false;
++        return true;
+     }

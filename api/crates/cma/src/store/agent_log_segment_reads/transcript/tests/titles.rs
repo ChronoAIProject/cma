@@ -191,7 +191,7 @@ async fn segmented_automatic_title_completes_exact_claim_and_refuses_corrupt_sou
             let mut session = store.client.start_session().snapshot(true).await.unwrap();
             assert!(matches!(
                 segments::writer_reconcile::reconcile(
-                    &store,
+                    store.logs(),
                     &operation,
                     &titled,
                     &[original],

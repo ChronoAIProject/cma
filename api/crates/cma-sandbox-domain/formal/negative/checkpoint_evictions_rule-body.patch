@@ -1,0 +1,14 @@
+--- a/src/checkpoint_history.rs
++++ b/src/checkpoint_history.rs
+@@ -74,2 +74,5 @@
+     let mut evicted = Vec::new();
++    if let Some(latest) = latest {
++        evicted.push(latest);
++    }
+     if let Some(previous) = previous {
+@@ -77,5 +80,2 @@
+     }
+-    if let Some(latest) = latest {
+-        evicted.push(latest);
+-    }
+     evicted

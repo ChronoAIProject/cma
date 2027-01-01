@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/stored_forms.rs
++++ b/src/turn_timeout/stored_forms.rs
+@@ -50,1 +50,1 @@
+-        TurnTimeoutCause::ApprovalDenied => (2, "approval_denied"),
++        TurnTimeoutCause::ApprovalDenied => (3, "approval_denied"),

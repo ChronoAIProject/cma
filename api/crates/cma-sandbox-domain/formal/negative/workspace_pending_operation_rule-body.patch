@@ -1,0 +1,7 @@
+--- a/src/workspace/ordinary.rs
++++ b/src/workspace/ordinary.rs
+@@ -20,3 +20,3 @@
+ pub fn workspace_pending_operation(status: WorkspaceStatus) -> bool {
+-    workspace_operation_kind(status).is_some()
++    workspace_operation_kind(status).is_none()
+ }

@@ -1,0 +1,7 @@
+--- a/src/sandbox/lifecycle_eligibility.rs
++++ b/src/sandbox/lifecycle_eligibility.rs
+@@ -61,3 +61,3 @@
+ ) -> bool {
+-    if !matches!(status, SandboxStatus::Pausing) || !has_runtime {
++    if !matches!(status, SandboxStatus::Pausing) {
+         return false;

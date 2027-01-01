@@ -1,0 +1,6 @@
+--- a/src/inactivity/quiet.rs
++++ b/src/inactivity/quiet.rs
+@@ -92,3 +92,2 @@
+             nonblank(runtime.runtime_id.as_str())
+-                && nonblank(runtime.runtime_version.as_str())
+                 && read_time(runtime.bound_at.as_str()).is_some()

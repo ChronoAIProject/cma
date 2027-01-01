@@ -1,0 +1,8 @@
+--- a/src/credential/service_reaches.rs
++++ b/src/credential/service_reaches.rs
+@@ -322,4 +322,4 @@
+         i += 1;
+     }
+-    result
++    Vec::new()
+ }

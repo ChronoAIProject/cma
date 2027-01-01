@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/terminal/rules.rs
++++ b/src/agent_log_segments/terminal/rules.rs
+@@ -101,3 +101,3 @@
+     let Some(actual) = stored else {
+-        return RowEvidence::Absent;
++        return RowEvidence::Other;
+     };

@@ -1,0 +1,7 @@
+--- a/src/rotation_records/accounting_spec.rs
++++ b/src/rotation_records/accounting_spec.rs
+@@ -42,3 +42,3 @@
+     } else {
+-        result == Ok(Some((rotations + 1) as u32))
++        result is Ok
+     }

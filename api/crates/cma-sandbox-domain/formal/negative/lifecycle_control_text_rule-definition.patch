@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules_spec.rs
++++ b/src/lifecycle_metadata/rules_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn lifecycle_control_text_rule(text: &str, found: bool) -> bool {
+-    found == lifecycle_has_control(text@)
++    found ==> lifecycle_has_control(text@)
+ }

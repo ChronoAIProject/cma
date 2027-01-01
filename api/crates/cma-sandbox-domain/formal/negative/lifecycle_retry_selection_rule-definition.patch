@@ -1,0 +1,7 @@
+--- a/src/store/memory/retry_step_spec.rs
++++ b/src/store/memory/retry_step_spec.rs
+@@ -24,3 +24,3 @@
+     &&& result.0 == included
+-    &&& (selected ==> result.1 == Some(index))
++    &&& (selected ==> result.1 is Some)
+     &&& (!selected ==> result.1 == prior)

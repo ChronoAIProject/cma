@@ -1,0 +1,5 @@
+--- a/src/workspace/preparation.rs
++++ b/src/workspace/preparation.rs
+@@ -125,1 +125,1 @@
+-            commit: commit.to_owned(),
++            commit: url.to_owned(),

@@ -1,0 +1,5 @@
+--- a/src/inventory_spec.rs
++++ b/src/inventory_spec.rs
+@@ -40,1 +40,1 @@
+-    } else if exists |i: int, j: int| 0 <= i < j < runtimes.len() && same_runtime(#[trigger] runtimes[i], #[trigger] runtimes[j]) {
++    } else if exists |i: int, j: int| 0 <= i < j < runtimes.len() - 1 && same_runtime(#[trigger] runtimes[i], #[trigger] runtimes[j]) {

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/event_reads/rules.rs
++++ b/src/sandbox_storage/event_reads/rules.rs
+@@ -46,3 +46,3 @@
+     match after.checked_add(offset) {
+-        Some(before) => before < sequence && sequence - before == 1,
++        Some(before) => before < sequence,
+         None => false,

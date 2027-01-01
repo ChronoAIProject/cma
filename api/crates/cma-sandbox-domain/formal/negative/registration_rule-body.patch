@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/waits.rs
++++ b/src/turn_timeout/approval/waits.rs
+@@ -284,1 +284,1 @@
+-        Some(deadline) => deadline <= registered_at_ms,
++        Some(deadline) => deadline < registered_at_ms,

@@ -1,4 +1,5 @@
 //! Decide the initial title pair from the existing title and preference checks.
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]

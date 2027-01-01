@@ -1,0 +1,7 @@
+--- a/src/answer_context.rs
++++ b/src/answer_context.rs
+@@ -67,3 +67,3 @@
+     }
+-    Some(value)
++    Some(0)
+ }

@@ -1,0 +1,5 @@
+--- a/src/workspace/record_spec.rs
++++ b/src/workspace/record_spec.rs
+@@ -10,1 +10,1 @@
+-    own <==> path.spec_bytes() == SANDBOX_HOME.spec_bytes() + name.spec_bytes()
++    own ==> path.spec_bytes() == SANDBOX_HOME.spec_bytes() + name.spec_bytes()

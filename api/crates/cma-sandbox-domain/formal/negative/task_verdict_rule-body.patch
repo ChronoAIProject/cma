@@ -1,0 +1,5 @@
+--- a/src/task_acceptance_records/evidence.rs
++++ b/src/task_acceptance_records/evidence.rs
+@@ -246,1 +246,1 @@
+-    } else if is_missing(items, true) {
++    } else if is_missing(items, false) {

@@ -12,6 +12,7 @@ impl InMemorySandboxStore {
     ) -> Result<(), SandboxStoreError> {
         let mut state = self.lock();
         let sandbox = state
+            .domain
             .sandboxes
             .get_mut(id)
             .ok_or(SandboxStoreError::NotFound)?;
@@ -43,12 +44,12 @@ pub(super) async fn publish_connection(
 ) {
     // Seed a persisted history and sidecar pair from the retired publisher.
     let mut state = store.lock();
-    let next = state.agents.get_mut(id).unwrap();
+    let next = state.domain.agents.get_mut(id).unwrap();
     next.revision += 1;
     next.conversation.last_seq += 1;
     next.updated_at = NOW.into();
     let next = next.clone();
-    state.agent_logs.entry(id.clone()).or_default().push(AgentLogEntry {
+    state.domain.agent_logs.entry(id.clone()).or_default().push(AgentLogEntry {
         agent_id: id.clone(),
         seq: next.conversation.last_seq,
         appended_at: NOW.into(),
@@ -400,6 +401,7 @@ async fn recovery_rejects_semantic_foreign_gapped_or_excessive_log_suffix_withou
         {
             let mut state = store.lock();
             let entry = state
+                .domain
                 .agent_logs
                 .get_mut(&working.id)
                 .unwrap()
@@ -427,10 +429,11 @@ async fn recovery_rejects_semantic_foreign_gapped_or_excessive_log_suffix_withou
                 3 => entry.agent_id = AgentId("agt_foreign".into()),
                 4 => entry.seq += 1,
                 5 => {
-                    state.agent_logs.get_mut(&working.id).unwrap().pop();
+                    state.domain.agent_logs.get_mut(&working.id).unwrap().pop();
                 }
                 _ => {
                     state
+                        .domain
                         .agents
                         .get_mut(&working.id)
                         .unwrap()
@@ -454,12 +457,12 @@ async fn recovery_rejects_semantic_foreign_gapped_or_excessive_log_suffix_withou
         assert!(assembly.is_empty());
         let after = store.lock();
         assert_eq!(
-            after.agents.get(&working.id),
-            before.agents.get(&working.id)
+            after.domain.agents.get(&working.id),
+            before.domain.agents.get(&working.id)
         );
         assert_eq!(
-            after.agent_logs.get(&working.id),
-            before.agent_logs.get(&working.id)
+            after.domain.agent_logs.get(&working.id),
+            before.domain.agent_logs.get(&working.id)
         );
         assert_eq!(
             after.agent_message_checkpoints.get(&working.id),

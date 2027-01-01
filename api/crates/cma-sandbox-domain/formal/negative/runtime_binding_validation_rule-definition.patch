@@ -1,0 +1,7 @@
+--- a/src/runtime_binding_spec.rs
++++ b/src/runtime_binding_spec.rs
+@@ -86,3 +86,3 @@
+         && runtime_binding_text_shape(binding.runtime_version@)
+-        && binding.bound_at@ == at@
++        && at@ == at@
+         && !timestamp(encode_utf8(binding.bound_at@), None))

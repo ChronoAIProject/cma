@@ -1,0 +1,7 @@
+--- a/src/profiles/workspace.rs
++++ b/src/profiles/workspace.rs
+@@ -473,3 +473,3 @@
+     {
+-        return Some(PublicSnapshotRefusal::OperationId);
++        return Some(PublicSnapshotRefusal::Commit);
+     }

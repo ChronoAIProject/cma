@@ -1,0 +1,9 @@
+--- a/src/sandbox_origin.rs
++++ b/src/sandbox_origin.rs
+@@ -57,5 +57,5 @@
+     pub fn is_valid(&self) -> bool {
+         match self.replay_key() {
+-            None => true,
++            None => false,
+             Some((_, id)) => valid_origin_text(id),
+         }

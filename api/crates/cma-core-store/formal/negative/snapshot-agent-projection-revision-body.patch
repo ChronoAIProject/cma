@@ -1,0 +1,7 @@
+--- a/src/snapshot_agent_projection/rules.rs
++++ b/src/snapshot_agent_projection/rules.rs
+@@ -29,3 +29,3 @@
+ pub fn projection_revision_matches(revision: u64, stored: Option<i64>) -> bool {
+-    matches!(stored, Some(value) if value >= 0 && value as u64 == revision)
++    matches!(stored, Some(value) if value as u64 == revision)
+ }

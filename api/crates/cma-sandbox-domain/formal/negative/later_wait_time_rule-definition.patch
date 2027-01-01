@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/waits_spec.rs
++++ b/src/turn_timeout/approval/waits_spec.rs
+@@ -89,1 +89,1 @@
+-    left <= time && right <= time && (time == left || time == right)
++    left <= time && right < time && (time == left || time == right)

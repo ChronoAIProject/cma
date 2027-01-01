@@ -1,0 +1,5 @@
+--- a/src/dependency_diagnostics/response_integrity_spec.rs
++++ b/src/dependency_diagnostics/response_integrity_spec.rs
+@@ -11,1 +11,1 @@
+-    if bare { kept@ == name@ } else { kept@ == ""@ }
++    if bare { kept@ == name@ } else { true }

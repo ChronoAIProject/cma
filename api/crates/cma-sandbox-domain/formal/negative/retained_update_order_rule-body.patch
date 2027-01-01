@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules.rs
++++ b/src/lifecycle_metadata/rules.rs
+@@ -349,3 +349,3 @@
+ ) -> Result<(), SandboxModelError> {
+-    validate_update(update)?;
++    let _ = validate_update(update);
+     if let Some(request) = request {

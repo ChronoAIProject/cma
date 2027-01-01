@@ -175,7 +175,7 @@ fn runtime_update_defers_busy_agent_and_admits_complete_idle_identity() {
     assert_eq!(next.runtime, sandbox.runtime);
     assert_eq!(next.lifecycle.home, sandbox.lifecycle.home);
     assert_eq!(next.in_flight_operation(), Some(&lease));
-    assert!(identity.preserved_by(&next, agents));
+    assert!(identity.preserved_by(next.as_ref(), agents));
 }
 
 #[tokio::test]

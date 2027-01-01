@@ -1,0 +1,6 @@
+--- a/src/sandbox/agent_bootstrap.rs
++++ b/src/sandbox/agent_bootstrap.rs
+@@ -55,3 +55,2 @@
+         && matches!(agent.lease, None | Some((MajorOpKind::StartAgent, OpExecPhase::Executing)))
+-        && !agent.stop_requested
+         && no_agent_runtime_effects(origin, effects)

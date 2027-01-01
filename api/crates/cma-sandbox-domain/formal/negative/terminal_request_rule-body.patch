@@ -1,0 +1,6 @@
+--- a/src/runtime_update_records.rs
++++ b/src/runtime_update_records.rs
+@@ -86,2 +86,2 @@
+ pub fn terminal_request(completed: Option<&str>, failed: Option<&str>) -> bool {
+-    completed.is_some() || failed.is_some()
++    completed.is_some() && failed.is_some()

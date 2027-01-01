@@ -1,3 +1,4 @@
+use crate::sandbox::AgentBootstrapPolicy as _;
 use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
 use crate::resource_access::{ResourceAccessStore, ResourceTarget};
@@ -9,7 +10,7 @@ use crate::sandbox::WorktreeStatus;
 async fn pending() -> (InMemorySandboxStore, AgentAdmission) {
     let store = ready_store(2).await;
     let mut state = store.lock();
-    let workspace = state.workspaces.get_mut(&workspace().id).unwrap();
+    let workspace = state.domain.workspaces.get_mut(&workspace().id).unwrap();
     workspace.status = WorkspaceStatus::Preparing;
     workspace.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
     workspace.resolved_commit = None;
@@ -19,7 +20,7 @@ async fn pending() -> (InMemorySandboxStore, AgentAdmission) {
         workspace.profile.id.clone(),
         workspace.profile.revision,
     );
-    let parent = state.sandboxes.get_mut(&sandbox(2).id).unwrap();
+    let parent = state.domain.sandboxes.get_mut(&sandbox(2).id).unwrap();
     parent.origin = SandboxOrigin::Lifecycle {
         operation_id: "bootstrap-one".into(),
     };
@@ -81,10 +82,10 @@ async fn bootstrap_admission_reserves_one_real_agent_and_unresolved_worktree_bef
         creation.agent.bootstrap_lineage(&parent, &workspace),
         Some("bootstrap-one")
     );
-    assert_eq!(store.lock().worktrees.len(), 1);
+    assert_eq!(store.lock().domain.worktrees.len(), 1);
     assert_eq!(workspace.next_worktree_number, 2);
     // Existing durable identity is replayable after the parent progresses.
-    store.lock().sandboxes.get_mut(&parent.id).unwrap().status = SandboxStatus::Active;
+    store.lock().domain.sandboxes.get_mut(&parent.id).unwrap().status = SandboxStatus::Active;
     assert_eq!(
         store
             .admit_agent(request)
@@ -116,7 +117,7 @@ async fn bootstrap_admission_rejects_unrelated_origin_owner_and_profile_before_a
             3 => {
                 store
                     .lock()
-                    .workspaces
+                    .domain.workspaces
                     .get_mut(&workspace().id)
                     .unwrap()
                     .origin = WorkspaceOrigin::Manual;
@@ -124,6 +125,7 @@ async fn bootstrap_admission_rejects_unrelated_origin_owner_and_profile_before_a
             _ => {
                 store
                     .lock()
+                    .domain
                     .sandboxes
                     .get_mut(&sandbox(2).id)
                     .unwrap()
@@ -137,8 +139,8 @@ async fn bootstrap_admission_rejects_unrelated_origin_owner_and_profile_before_a
             store.admit_agent(request).await.is_err(),
             "variant {variant}"
         );
-        assert!(store.lock().agents.is_empty());
-        assert!(store.lock().worktrees.is_empty());
+        assert!(store.lock().domain.agents.is_empty());
+        assert!(store.lock().domain.worktrees.is_empty());
     }
 }
 
@@ -173,14 +175,15 @@ async fn bootstrap_base_binding_requires_live_ready_parent_exact_commit_and_one_
     let base = "a".repeat(40);
     {
         let mut state = store.lock();
-        let parent = state.sandboxes.get_mut(&agent.sandbox_id).unwrap();
+        let parent = state.domain.sandboxes.get_mut(&agent.sandbox_id).unwrap();
         parent.status = SandboxStatus::Active;
         super::super::startup_commands::bind_fixture_runtime(parent);
         parent.credential.delivered = true;
-        let workspace = state.workspaces.get_mut(&agent.workspace_id).unwrap();
+        let workspace = state.domain.workspaces.get_mut(&agent.workspace_id).unwrap();
         workspace.status = WorkspaceStatus::Ready;
         workspace.resolved_commit = Some(base.clone());
         state
+            .domain
             .worktrees
             .get_mut(&creation.worktree.id)
             .unwrap()
@@ -194,6 +197,7 @@ async fn bootstrap_base_binding_requires_live_ready_parent_exact_commit_and_one_
         .is_none());
     store
         .lock()
+        .domain
         .worktrees
         .get_mut(&creation.worktree.id)
         .unwrap()
@@ -249,7 +253,7 @@ async fn bootstrap_base_binding_requires_live_ready_parent_exact_commit_and_one_
             ));
             let set_base = |base| {
                 let mut state = store.lock();
-                let workspace = state.workspaces.get_mut(&agent.workspace_id).unwrap();
+                let workspace = state.domain.workspaces.get_mut(&agent.workspace_id).unwrap();
                 workspace.resolved_commit = Some(base);
             };
             set_base(forged.worktree_base_commit);
@@ -355,7 +359,7 @@ async fn bootstrap_v2_queue_accepts_exact_parent_once_and_refuses_changed_worksp
 
     store
         .lock()
-        .workspaces
+        .domain.workspaces
         .get_mut(&creation.agent.workspace_id)
         .unwrap()
         .status = WorkspaceStatus::Failed;
@@ -366,7 +370,7 @@ async fn bootstrap_v2_queue_accepts_exact_parent_once_and_refuses_changed_worksp
     );
     store
         .lock()
-        .workspaces
+        .domain.workspaces
         .get_mut(&creation.agent.workspace_id)
         .unwrap()
         .status = WorkspaceStatus::Preparing;
@@ -374,6 +378,7 @@ async fn bootstrap_v2_queue_accepts_exact_parent_once_and_refuses_changed_worksp
     stopping.requested_stop_reason = Some(crate::sandbox::AgentStopReason::Owner);
     store
         .lock()
+        .domain
         .agents
         .insert(stopping.id.clone(), stopping.clone());
     let stop = reservation(&store, &stopping, "stopped-message").await;
@@ -393,10 +398,10 @@ async fn bootstrap_ready_workspace_still_waits_for_parent_activation_without_bin
     let (store, request) = pending().await;
     {
         let mut state = store.lock();
-        let workspace = state.workspaces.get_mut(&workspace().id).unwrap();
+        let workspace = state.domain.workspaces.get_mut(&workspace().id).unwrap();
         workspace.status = WorkspaceStatus::Ready;
         workspace.resolved_commit = Some("a".repeat(40));
-        state.sandboxes.get_mut(&sandbox(2).id).unwrap().status = SandboxStatus::Provisioning;
+        state.domain.sandboxes.get_mut(&sandbox(2).id).unwrap().status = SandboxStatus::Provisioning;
     }
     let creation = created(store.admit_agent(request).await.unwrap());
     assert_eq!(creation.agent.status, AgentStatus::Starting);
@@ -445,7 +450,7 @@ async fn bootstrap_workspace_claim_waits_without_mutation_until_installation_can
     assert_eq!(store.get_workspace(&id).await.unwrap().unwrap(), original);
     {
         let mut state = store.lock();
-        let parent = state.sandboxes.get_mut(&sandbox(2).id).unwrap();
+        let parent = state.domain.sandboxes.get_mut(&sandbox(2).id).unwrap();
         parent.credential.delivered = true;
         parent.runtime = Some(crate::sandbox::RuntimeBinding {
             boot_id: None,

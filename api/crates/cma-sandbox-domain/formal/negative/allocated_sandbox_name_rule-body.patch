@@ -1,0 +1,7 @@
+--- a/src/sandbox/service_admission.rs
++++ b/src/sandbox/service_admission.rs
+@@ -269,3 +269,3 @@
+ pub fn allocated_sandbox_name(base: &str, number: u64) -> Option<String> {
+-    if number == 0 || !valid_explicit_name(base) {
++    if !valid_explicit_name(base) {
+         return None;

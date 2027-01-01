@@ -1,0 +1,7 @@
+--- a/src/binding/model_identity.rs
++++ b/src/binding/model_identity.rs
+@@ -244,3 +244,3 @@
+         generation: binding.generation,
+-        revision: binding.revision,
++        revision: 1,
+         level: binding.level,

@@ -1,0 +1,7 @@
+--- a/src/profiles/heredoc.rs
++++ b/src/profiles/heredoc.rs
+@@ -56,3 +56,3 @@
+         if width == 0 {
+-            return offset;
++            return 0;
+         }

@@ -1,3 +1,4 @@
+use crate::sandbox::agent_io::TriggerFirstMessagePolicy as _;
 use super::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::{now_rfc3339, AgentId, Caller, Capability, RuntimeCapability};
 
@@ -12,22 +13,7 @@ use super::{
 #[path = "first_message_budget.rs"]
 mod budget;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentWorkAuthority {
-    pub holder: String,
-    pub fence: u64,
-}
-
-impl AgentWorkAuthority {
-    pub fn new(holder: String, fence: u64) -> Result<Self, AgentOperationError> {
-        if holder.trim().is_empty() || fence == 0 {
-            return Err(AgentOperationError::InvalidRequest(
-                "agent work authority is invalid".into(),
-            ));
-        }
-        Ok(Self { holder, fence })
-    }
-}
+pub use cma_sandbox_domain::agent_work_authority::AgentWorkAuthority;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FirstMessageDispatchOutcome {
@@ -286,12 +272,10 @@ impl AgentOperationService {
             to: AgentStatus::Working,
         });
         if fenced.purpose == Some(super::FirstMessagePurpose::Task) {
-            logs.extend(
-                next.conversation
-                    .observations
-                    .metadata
-                    .record_task_preview(&fenced.text),
-            );
+            logs.extend(super::conversation_observation::record_task_preview(
+                &mut next.conversation.observations.metadata,
+                &fenced.text,
+            ));
         }
         self.commit_admission(&current, next, logs, at, parent)
             .await?;

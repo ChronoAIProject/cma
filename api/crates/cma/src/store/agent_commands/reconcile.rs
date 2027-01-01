@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::TriggerFirstMessagePolicy as _;
 use crate::telemetry::command_reconcile::Outcome;
 use cma_core_store::agent_commands::command_custody_rules::reconciliation_unchanged;
 use layer2_core::ids::AgentCommandId;
@@ -457,7 +458,7 @@ async fn load_evidence(
     publication: Option<&ConversationReceipt>,
     session: &mut ClientSession,
 ) -> Result<(CommandEvidence, bool), EvidenceError> {
-    match command_evidence::read_transaction(store, agent, row, command, session).await {
+    match command_evidence::read_transaction(store.logs(), agent, row, command, session).await {
         Ok(Some(evidence)) => Ok((evidence, false)),
         // The segmented reader returns None exclusively for legacy roots.
         Ok(None) => legacy::read(store, agent, row, command, publication, session)

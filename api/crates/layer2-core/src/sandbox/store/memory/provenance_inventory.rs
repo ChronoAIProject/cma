@@ -15,8 +15,8 @@ impl AgentProvenanceInventoryStore for InMemorySandboxStore {
         let state = self.lock();
         let ids = match scope {
             ResourceOwner::Person { subject } => {
-                let mut ids: Vec<_> = state.agents.values().filter(|agent| {
-                    agent.owner == *subject && query.matches(agent)
+                let mut ids: Vec<_> = state.domain.agents.values().filter(|agent| {
+                    agent.owner == *subject && query.matches(&agent.sandbox_id, &agent.workspace_id, agent.status)
                         && page.cursor.as_deref().is_none_or(|cursor| agent.id.as_str() > cursor)
                         && state.resource_policies.get(&agent.sandbox_id).is_none_or(|policy| {
                             matches!(&policy.owner, ResourceOwner::Person { subject: owner } if owner == subject)
@@ -50,8 +50,8 @@ impl AgentProvenanceInventoryStore for InMemorySandboxStore {
         use crate::resource_access::ResourceSelector;
         PageRequest::new(page.limit, page.cursor.clone())?;
         let state = self.lock();
-        let mut ids: Vec<_> = state.agents.values().filter(|agent| {
-            query.matches(agent)
+        let mut ids: Vec<_> = state.domain.agents.values().filter(|agent| {
+            query.matches(&agent.sandbox_id, &agent.workspace_id, agent.status)
                 && page.cursor.as_deref().is_none_or(|cursor| agent.id.as_str() > cursor)
                 && state.resource_shares.values().any(|receipt| {
                     receipt.sandbox_id == agent.sandbox_id
@@ -92,7 +92,11 @@ fn task_snapshot(
         .agent
         .as_ref()
         .ok_or(SandboxStoreError::NotFound)?;
-    let entries = state.agent_logs.get(id).map_or(&[][..], Vec::as_slice);
+    let entries = state
+        .domain
+        .agent_logs
+        .get(id)
+        .map_or(&[][..], Vec::as_slice);
     let pending_work = state.agent_commands.values().any(|command| {
         command.receipt.envelope.agent_id == agent.id && !command.status.is_terminal()
     });

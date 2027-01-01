@@ -1,0 +1,7 @@
+--- a/src/command_failure_code_spec.rs
++++ b/src/command_failure_code_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn command_from_budget_rule(reason: BudgetError, result: CommandFailureCode) -> bool {
+-    result == match reason {
++    reason is InvalidPolicy || result == match reason {
+         BudgetError::OwnerExhausted => CommandFailureCode::OwnerBudgetExhausted,

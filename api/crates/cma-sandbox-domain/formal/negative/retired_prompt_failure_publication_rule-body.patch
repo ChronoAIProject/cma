@@ -1,0 +1,19 @@
+--- a/src/agent_operation/terminal_delivery.rs
++++ b/src/agent_operation/terminal_delivery.rs
+@@ -61,15 +61,15 @@
+ )))]
+ pub fn record_retired_prompt_failure(
+     state: &mut AgentOperationDelivery,
+     failed_at: &mut Option<String>,
+     failure: &mut Option<AgentOperationFailure>,
+     at: String,
+ ) -> Result<(), SandboxModelError> {
+-    *state = AgentOperationDelivery::PreWriteFailed;
++    *state = AgentOperationDelivery::RuntimeLost;
+     *failed_at = Some(at.clone());
+     let recorded = build_operation_failure(
+         "input_not_written".to_owned(),
+         "the retired conversation link refused this prompt before writing it".to_owned(),
+         at,
+     )?;
+     *failure = Some(recorded);

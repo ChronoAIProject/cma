@@ -1,0 +1,5 @@
+--- a/src/idle_evidence/children.rs
++++ b/src/idle_evidence/children.rs
+@@ -81,1 +81,1 @@
+-    if let Some(refusal) = idle_time_refusal(parent.last_activity_at, now, threshold, recent) {
++    if let Some(refusal) = idle_time_refusal(parent.created_at, now, threshold, recent) {

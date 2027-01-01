@@ -1,0 +1,5 @@
+--- a/src/agent/admission_spec.rs
++++ b/src/agent/admission_spec.rs
+@@ -87,1 +87,1 @@
+-    ordered <==> messages.len() <= 64 && forall |i: int| 1 <= i < messages.len()
++    ordered ==> messages.len() <= 64 && forall |i: int| 1 <= i < messages.len()

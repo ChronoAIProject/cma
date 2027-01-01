@@ -1,0 +1,7 @@
+--- a/src/workspace/ordinary_spec.rs
++++ b/src/workspace/ordinary_spec.rs
+@@ -8,3 +8,3 @@
+     } else if status is Removing {
+-        Some(MajorOpKind::RemoveWorkspace)
++        None
+     } else {

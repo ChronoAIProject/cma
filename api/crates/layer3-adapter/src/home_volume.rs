@@ -1,40 +1,43 @@
 //! Durable home allocation requests; physical storage belongs to the adapter.
 
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::agent_sandbox::{NativePoolClaimRequest, NativePoolHomeOrigin};
 use crate::{AdapterError, Result};
 use cma_sandbox_contract::home_receipt::{
     home_receipt_decision, HomeAllocation, HomeReceiptIdentity, HomeReceiptRefusal,
     NativeHomeIdentity,
 };
+use cma_runtime_wire::home_volume::HomeVolumeAuthority;
 
 pub use cma_runtime_wire::home_volume::{
     HomeVolumeMode, HomeVolumePolicy, HomeVolumeRequest, HomeVolumeScope,
 };
 
-/// Opaque physical identity. Reusing a reference cannot replace its generation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HomeVolumeReceipt {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub native_authority: Option<Box<crate::agent_sandbox::NativePoolHomeOrigin>>,
-    pub volume_id: String,
-    pub request_sha256: String,
-    pub storage_reference: String,
-    pub storage_generation: String,
-}
+/// Exact persisted receipt with the provider's original typed authority.
+pub type HomeVolumeReceipt = cma_runtime_wire::home_volume::HomeVolumeReceipt<NativePoolClaimRequest>;
 
-impl HomeVolumeReceipt {
-    // formal: blocked — Validate the request, then compare its volume, digest and layout with this receipt and its claim. | cross-crate call | Sandbox Contract proves home_receipt_decision. This function computes the request digest and renders the refusal text of each check. | provider::home_volumes_tests::claim_validation_rejects_lineage_storage_and_ownership_changes
-    pub fn validate_for(&self, request: &HomeVolumeRequest) -> Result<()> {
+/// Persisted allocation and its exact Adapter receipt.
+pub type HomeVolumeAttachment =
+    cma_runtime_wire::home_volume::HomeVolumeAttachment<NativePoolClaimRequest>;
+
+impl HomeVolumeAuthority for NativePoolClaimRequest {
+    type Error = AdapterError;
+
+    // formal: no decision — Borrow the allocation request stored with this Claim.
+    fn home_request(&self) -> &HomeVolumeRequest {
+        &self.home
+    }
+
+    // formal: core — The provider checks the request first and renders the checked receipt refusal. | cma_sandbox_contract::home_receipt::home_receipt_decision
+    fn validate_receipt(receipt: &HomeVolumeReceipt, request: &HomeVolumeRequest) -> Result<()> {
         request.validate()?;
         home_receipt_decision(
             HomeReceiptIdentity {
-                volume_id: &self.volume_id,
-                request_sha256: &self.request_sha256,
-                storage_reference: &self.storage_reference,
-                storage_generation: &self.storage_generation,
+                volume_id: &receipt.volume_id,
+                request_sha256: &receipt.request_sha256,
+                storage_reference: &receipt.storage_reference,
+                storage_generation: &receipt.storage_generation,
             },
             HomeAllocation {
                 request,
@@ -42,7 +45,7 @@ impl HomeVolumeReceipt {
                 request_sha256: &request.computed_sha256(),
                 native: request.policy.is_native_vct(),
             },
-            self.native_authority
+            receipt.native_authority
                 .as_deref()
                 .map(|origin| NativeHomeIdentity {
                     home: &origin.claim.request.home,
@@ -67,30 +70,34 @@ impl HomeVolumeReceipt {
             })
         })
     }
-}
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HomeVolumeAttachment {
-    pub request: HomeVolumeRequest,
-    pub receipt: HomeVolumeReceipt,
-}
-
-impl HomeVolumeAttachment {
-    pub fn identity(&self) -> Result<String> {
+    fn attachment_identity(attachment: &HomeVolumeAttachment) -> Result<String> {
         use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-        self.receipt.validate_for(&self.request)?;
-        let encoded = serde_json::to_vec(self)
+        attachment.receipt.validate_for(&attachment.request)?;
+        let encoded = serde_json::to_vec(attachment)
             .map_err(|_| invalid("durable home identity cannot be encoded"))?;
         Ok(URL_SAFE_NO_PAD.encode(Sha256::digest(encoded)))
     }
 
-    pub fn validate_for(&self, sandbox_id: &str) -> Result<()> {
-        self.receipt.validate_for(&self.request)?;
-        if self.request.sandbox_id != sandbox_id {
+    fn validate_attachment(attachment: &HomeVolumeAttachment, sandbox_id: &str) -> Result<()> {
+        attachment.receipt.validate_for(&attachment.request)?;
+        if attachment.request.sandbox_id != sandbox_id {
             return Err(invalid("home storage belongs to another sandbox"));
         }
         Ok(())
+    }
+
+    fn validate_origin(
+        origin: &NativePoolHomeOrigin,
+        namespace: &str,
+        controller: &str,
+        request: &HomeVolumeRequest,
+    ) -> Result<()> {
+        crate::agent_sandbox::validate_native_home_origin(origin, namespace, controller, request)
+    }
+
+    fn storage_reference(origin: &NativePoolHomeOrigin) -> Result<String> {
+        crate::agent_sandbox::native_home_storage_reference(origin)
     }
 }
 

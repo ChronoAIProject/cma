@@ -1,0 +1,7 @@
+--- a/src/home_backup/clock_value.rs
++++ b/src/home_backup/clock_value.rs
+@@ -12,3 +12,3 @@
+ pub fn timestamp(value: &str) -> Result<u64, HomeBackupError> {
+-    stored_timestamp(value)
++    stored_timestamp(value).or(Err(HomeBackupError::Exhausted))
+ }

@@ -1,0 +1,5 @@
+--- a/src/task_acceptance_records/evidence_spec.rs
++++ b/src/task_acceptance_records/evidence_spec.rs
+@@ -129,1 +129,1 @@
+-            &&& !items[place as int].0.delivered
++            &&& true

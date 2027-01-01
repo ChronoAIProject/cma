@@ -297,7 +297,12 @@ async fn admission_permits_only_the_initial_preference_produced_for_this_title_a
         .await
         .unwrap()
         .unwrap();
-    agent.validate_for_admission(&tree).unwrap();
+    let validate = |agent: &Agent| {
+        agent.validate_for_admission_with_title(&tree, |name| {
+            super::super::AgentTitle::sanitize(name).map(|title| title.as_str().to_owned())
+        })
+    };
+    validate(&agent).unwrap();
     for (title, revision) in [
         (None, 1),
         (Some("【测试】"), 1),
@@ -313,16 +318,16 @@ async fn admission_permits_only_the_initial_preference_produced_for_this_title_a
             title: title.map(str::to_owned),
             revision,
         };
-        assert!(invalid.validate_for_admission(&tree).is_err());
+        assert!(validate(&invalid).is_err());
     }
     let mut too_long = agent.clone();
     too_long.conversation.preferences.title =
         Some(format!("{}测试{}", "(".repeat(32), ")".repeat(32)));
-    assert!(too_long.validate_for_admission(&tree).is_err());
+    assert!(validate(&too_long).is_err());
     for stored in [None, Some("【测试】"), Some("other")] {
         let mut invalid = agent.clone();
         invalid.title = stored.map(str::to_owned);
-        assert!(invalid.validate_for_admission(&tree).is_err());
+        assert!(validate(&invalid).is_err());
     }
     for origin in [
         AgentOrigin::Trigger {
@@ -333,6 +338,6 @@ async fn admission_permits_only_the_initial_preference_produced_for_this_title_a
     ] {
         let mut invalid = agent.clone();
         invalid.origin = origin;
-        assert!(invalid.validate_for_admission(&tree).is_err());
+        assert!(validate(&invalid).is_err());
     }
 }

@@ -1,9 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -191,5 +191,5 @@
-     }
-     Some(if multiline {
--        ProfileCommandKind::Multiline
-+        ProfileCommandKind::SingleLine
-     } else {
-         ProfileCommandKind::SingleLine

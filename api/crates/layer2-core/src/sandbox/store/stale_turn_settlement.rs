@@ -75,7 +75,7 @@ impl StaleTurnSettlement {
 
     /// A missing acknowledgement is not evidence of a failed send. It only
     /// qualifies this exact operation for a refusal by the original producer.
-    // formal: core — Hand both durable records to the rule. | sandbox::store::open_send_rules::asks_runtime
+    // formal: core — Hand both durable records to the rule. | cma_sandbox_domain::open_send_rules::asks_runtime
     pub fn awaiting_input(agent: &Agent, command: &AdmittedAgentCommand) -> bool {
         let Some(dispatch) = &command.work.dispatch else {
             return false;
@@ -85,7 +85,7 @@ impl StaleTurnSettlement {
     }
 
     /// The same question for a check that would ask the runtime at `now`.
-    // formal: core — Hand both durable records, the end of the claim and the clock to the rule. | sandbox::store::open_send_rules::asks_now
+    // formal: core — Hand both durable records, the end of the claim and the clock to the rule. | cma_sandbox_domain::open_send_rules::asks_now
     pub fn may_ask_now(agent: &Agent, command: &AdmittedAgentCommand, now: &str) -> bool {
         let Some(dispatch) = &command.work.dispatch else {
             return false;
@@ -175,7 +175,7 @@ impl StaleTurnSettlement {
 
     /// A missing write acknowledgment may be resolved by a producer seal only
     /// while the original message operation is still identifiable.
-    // formal: core — Hand both durable records to the rule. | sandbox::store::open_send_rules::joined_state
+    // formal: core — Hand both durable records to the rule. | cma_sandbox_domain::open_send_rules::joined_state
     pub fn delivery_allows_probe(
         agent: &Agent,
         command: &AdmittedAgentCommand,

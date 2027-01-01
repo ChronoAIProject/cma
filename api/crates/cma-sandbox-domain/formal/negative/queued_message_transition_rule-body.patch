@@ -1,0 +1,7 @@
+--- a/src/queued_message.rs
++++ b/src/queued_message.rs
+@@ -62,3 +62,3 @@
+         (DispatchFenced, RequireRecovery) => (RecoveryRequired, QueuedMessageFence::Keep),
+-        (DispatchFenced, RetryPreWrite) => (Queued, QueuedMessageFence::Replace(None)),
++        (DispatchFenced, RetryPreWrite) => (Queued, QueuedMessageFence::Keep),
+         _ => return None,

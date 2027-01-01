@@ -1,0 +1,5 @@
+--- a/src/agent/selection_spec.rs
++++ b/src/agent/selection_spec.rs
+@@ -36,1 +36,1 @@
+-    waits <==> kind is RefreshContext && blocking(state)
++    waits ==> kind is RefreshContext && blocking(state)

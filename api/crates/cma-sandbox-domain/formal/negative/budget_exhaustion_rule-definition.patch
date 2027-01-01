@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/waits_spec.rs
++++ b/src/turn_timeout/approval/waits_spec.rs
+@@ -351,1 +351,1 @@
+-            && waited_before(operations@, time as int) == total,
++            && waited_before(operations@, time as int) == total - 1,

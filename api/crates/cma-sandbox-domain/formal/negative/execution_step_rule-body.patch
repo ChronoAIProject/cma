@@ -1,0 +1,5 @@
+--- a/src/task_acceptance_records/evidence.rs
++++ b/src/task_acceptance_records/evidence.rs
+@@ -163,1 +163,1 @@
+-            failure: Some(Reason::Interrupted),
++            failure: Some(Reason::ExecutionFailed),

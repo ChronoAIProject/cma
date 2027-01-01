@@ -1,0 +1,5 @@
+--- a/src/workspace/record.rs
++++ b/src/workspace/record.rs
+@@ -157,1 +157,1 @@
+-    if ready && commit.is_none() {
++    if ready && false {

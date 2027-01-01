@@ -1,0 +1,6 @@
+--- a/src/store/runtime_activity/rows.rs
++++ b/src/store/runtime_activity/rows.rs
+@@ -238,3 +238,2 @@
+         || !activity_agents_known(agents, heads)
+-        || !activity_agents_known(agents, tails)
+     {

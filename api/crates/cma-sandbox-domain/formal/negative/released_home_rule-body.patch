@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules.rs
++++ b/src/lifecycle_metadata/rules.rs
+@@ -263,3 +263,3 @@
+             && !has_receipt
+-            && !has_native_pool)
++            && has_native_pool)
+ }

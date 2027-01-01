@@ -1,0 +1,5 @@
+--- a/src/worktree.rs
++++ b/src/worktree.rs
+@@ -82,1 +82,1 @@
+-            Ok(status) => self.update_status(status),
++            Ok(_) => self.update_status(WorktreeStatus::Removed),

@@ -50,11 +50,6 @@ macro_rules! admission_error {
 }
 
 admission_error!(
-    super::store::SandboxStoreError => |kind| match kind {
-        crate::admission::CapacityKind::RetainedHomes => Self::GlobalCapacityReached,
-        crate::admission::CapacityKind::ActiveSessions => Self::SessionCapacityUnavailable,
-        kind => Self::Unavailable(AdmissionRefusal::Capacity(kind).to_string()),
-    },
     super::SandboxServiceError => |kind| match kind {
         crate::admission::CapacityKind::RetainedHomes => Self::GlobalCapacityReached,
         kind => Self::Unavailable(AdmissionRefusal::Capacity(kind).to_string()),
@@ -64,10 +59,6 @@ admission_error!(
     super::control::SandboxControlError => |_| Self::Unavailable,
     super::AgentServiceError => |kind| Self::Unavailable(AdmissionRefusal::Capacity(kind).to_string()),
     super::WorkspaceServiceError => |kind| Self::Unavailable(AdmissionRefusal::Capacity(kind).to_string()),
-    super::AgentOperationError => |kind| match kind {
-        crate::admission::CapacityKind::ActiveSessions => Self::SessionCapacityUnavailable,
-        kind => Self::Unavailable(AdmissionRefusal::Capacity(kind).to_string()),
-    },
     super::agent_io::CommandLedgerError => |kind| match kind {
         crate::admission::CapacityKind::ActiveSessions => Self::SessionCapacityUnavailable,
         _ => Self::Unavailable,

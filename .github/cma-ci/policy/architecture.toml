@@ -252,7 +252,7 @@ name = "cma-platform"
 manifest = "api/crates/cma-platform/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-kit-mongo", "cma-runtime-policy", "cma-runtime-wire", "cma-sandbox-contract", "cma-types"]
+allow = ["cma-kit-mongo", "cma-runtime-policy", "cma-runtime-wire", "cma-sandbox-contract", "cma-sandbox-domain", "cma-types"]
 
 [[packages]]
 id = "cma-pools"
@@ -292,7 +292,7 @@ name = "cma-sandbox-domain"
 manifest = "api/crates/cma-sandbox-domain/Cargo.toml"
 service = "agent-manager"
 layer = "sandbox-domain"
-allow = ["cma-types"]
+allow = ["cma-conversation-types", "cma-runtime-wire", "cma-sandbox-contract", "cma-types"]
 deny = ["getrandom", "mongodb", "reqwest", "tokio"]
 leaf = true
 

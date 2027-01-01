@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules_spec.rs
++++ b/src/lifecycle_metadata/rules_spec.rs
+@@ -198,3 +198,3 @@
+         || (numbered is Some && numbered->0 is UpdateSandboxImage && (unpublished || attempted));
+-    invalid == (!allowed || (resume_pause && !resumable))
++    allowed ==> invalid == (resume_pause && !resumable)
+ }

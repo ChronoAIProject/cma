@@ -1,0 +1,11 @@
+--- a/src/open_send_rules_spec.rs
++++ b/src/open_send_rules_spec.rs
+@@ -126,7 +126,7 @@
+ }
+ 
+ pub open spec fn seal_settles_rule(end: SendEnd, output: SealedOutputCheck, settles: bool) -> bool {
+-    settles == (!(end is Open) && output.agrees && (output.partial ==> output.through)
++    settles ==> (!(end is Open) && output.agrees && (output.partial ==> output.through)
+         && output.dated)
+ }
+ 

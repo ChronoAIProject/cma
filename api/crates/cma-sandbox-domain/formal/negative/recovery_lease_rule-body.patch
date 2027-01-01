@@ -1,0 +1,5 @@
+--- a/src/agent/recovery.rs
++++ b/src/agent/recovery.rs
+@@ -199,1 +199,1 @@
+-    matches!(kind, MajorOpKind::StartAgent) && is_recovery_startup(last, fence, operation)
++    matches!(kind, MajorOpKind::StartAgent | MajorOpKind::RestartAgent) && is_recovery_startup(last, fence, operation)

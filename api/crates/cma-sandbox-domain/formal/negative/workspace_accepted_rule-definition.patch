@@ -1,0 +1,5 @@
+--- a/src/workspace/record_spec.rs
++++ b/src/workspace/record_spec.rs
+@@ -38,1 +38,1 @@
+-    } else if space.next_fence == 0 || space.next_worktree_number == 0 {
++    } else if space.next_fence == 0 {

@@ -1,0 +1,6 @@
+--- a/src/store/runtime_activity/rows.rs
++++ b/src/store/runtime_activity/rows.rs
+@@ -293,3 +293,2 @@
+         || activity_rows_active(vector.log_heads.as_slice())
+-        || activity_rows_active(vector.log_tails.as_slice())
+         || activity_rows_active(vector.desktop_leases.as_slice())

@@ -1,0 +1,11 @@
+--- a/src/store/sandbox_maintenance/reviewed_retirement/eligibility_rules_spec.rs
++++ b/src/store/sandbox_maintenance/reviewed_retirement/eligibility_rules_spec.rs
+@@ -38,7 +38,7 @@
+     &&& (step is ReadWorkspaces <==> reviewed_log_passed(facts) && facts.workspaces_settled is None)
+     &&& (step is JudgeRows <==> reviewed_workspaces_passed(facts) && facts.rows is None)
+     &&& (step is ReadActivities <==> reviewed_rows_passed(facts) && facts.idle is None)
+-    &&& (step is Fence <==> reviewed_inactivity_passed(facts))
++    &&& (step is Fence ==> reviewed_inactivity_passed(facts))
+     &&& match step {
+         RetirementStep::JudgeRows { cutoff } | RetirementStep::ReadActivities { cutoff } => facts.cutoff == Some(cutoff),
+         _ => true,

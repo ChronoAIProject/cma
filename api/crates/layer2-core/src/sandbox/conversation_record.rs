@@ -1,4 +1,5 @@
 //! Ordered conversation folding and durable output publication.
+use crate::sandbox::AgentUpdateOutcomeExt;
 use super::coalesce::{self, RecordInput};
 use super::output::{is_identity_terminal_for_current, output_source_for_checkpoint, store_error};
 use super::{

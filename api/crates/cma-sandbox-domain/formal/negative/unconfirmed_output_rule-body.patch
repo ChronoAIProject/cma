@@ -1,0 +1,5 @@
+--- a/src/task_acceptance_records/evidence.rs
++++ b/src/task_acceptance_records/evidence.rs
+@@ -299,1 +299,1 @@
+-            if item.required && !item.delivered {
++            if item.required {

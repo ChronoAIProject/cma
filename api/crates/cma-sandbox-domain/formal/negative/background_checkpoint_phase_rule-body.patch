@@ -1,0 +1,9 @@
+--- a/src/background_checkpoint_records/progress.rs
++++ b/src/background_checkpoint_records/progress.rs
+@@ -68,5 +68,5 @@
+ pub fn background_checkpoint_phase(progress: &SandboxBackgroundCheckpointProgress) -> &'static str {
+     if progress.cancelled {
+-        "cancelled"
++        "saved"
+     } else if progress.published {
+         "saved"

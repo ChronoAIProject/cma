@@ -1,0 +1,5 @@
+--- a/src/inventory.rs
++++ b/src/inventory.rs
+@@ -105,1 +105,1 @@
+-        return Some(InventoryRefusal::Time);
++        return Some(InventoryRefusal::Entry);

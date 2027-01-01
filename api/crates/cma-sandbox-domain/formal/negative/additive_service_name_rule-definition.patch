@@ -1,0 +1,9 @@
+--- a/src/sandbox/service_access/rules_spec.rs
++++ b/src/sandbox/service_access/rules_spec.rs
+@@ -16,5 +16,5 @@
+     result <==> {
+         &&& name.len() > 0
+-        &&& vstd::utf8::encode_utf8(name).len() <= 256
++        &&& vstd::utf8::encode_utf8(name).len() <= 257
+         &&& !name[0].is_whitespace()
+         &&& !name.last().is_whitespace()

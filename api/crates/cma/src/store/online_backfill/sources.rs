@@ -6,7 +6,9 @@ use super::super::{
 use super::{Observation, Result, Snapshot};
 use crate::config::AgentAccessMigration;
 use layer2_core::resource_access::ResourceLineage;
-use layer2_core::sandbox::{Agent, AgentOperationIntent, AgentStatus, Sandbox, SandboxStatus};
+use layer2_core::sandbox::{
+    Agent, AgentCreationProvenanceExt, AgentOperationIntent, AgentStatus, Sandbox, SandboxStatus,
+};
 use layer3_adapter::AgentOpenRequest;
 use mongodb::bson::{doc, Document};
 

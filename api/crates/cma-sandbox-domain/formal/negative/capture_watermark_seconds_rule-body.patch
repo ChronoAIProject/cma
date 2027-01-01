@@ -1,0 +1,8 @@
+--- a/src/store/runtime_activity/window.rs
++++ b/src/store/runtime_activity/window.rs
+@@ -23,4 +23,4 @@
+ pub fn capture_watermark_seconds(at_ms: i64) -> Option<u32> {
+     let seconds = at_ms / 1_000;
+-    if seconds < 0 || seconds > i64::from(u32::MAX) {
++    if seconds <= 0 || seconds > i64::from(u32::MAX) {
+         return None;

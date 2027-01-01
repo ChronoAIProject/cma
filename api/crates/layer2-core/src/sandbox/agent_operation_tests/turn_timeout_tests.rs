@@ -41,7 +41,7 @@ async fn armed() -> (
     let now = crate::now_rfc3339();
     let now_ms = crate::seconds_from_rfc3339(&now).unwrap() as i64 * 1_000;
     current.conversation.turn_timeout = Some(
-        TurnTimeout::admit(
+        TurnTimeout::admit_timeout(
             TurnTimeoutBinding {
                 agent_id: current.id.clone(),
                 creation_key: current.creation_key.clone(),

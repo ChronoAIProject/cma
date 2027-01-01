@@ -1,4 +1,5 @@
 //! Permanent Trigger/Agent/command association. All execution proofs re-read it.
+use layer2_core::sandbox::agent_io::TriggerFirstMessagePolicy as _;
 use layer2_core::sandbox::agent_io::AdmissionIntegrity as _;
 use layer2_core::sandbox::agent_io::{AdmittedAgentCommand, TriggerFirstMessageBinding};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -18,7 +19,7 @@ pub(in crate::store) use admission::attach;
 pub(in crate::store) use execution::{proof, proof_in_session, ready_for_claim, require_mutation};
 pub(in crate::store) use projection::project_terminal;
 pub(in crate::store) const COLLECTION: &str = "trigger_first_message_bindings";
-pub(in crate::store) const FIELD: &str = "trigger_first_message_binding";
+pub(in crate::store) use cma_core_store::sandbox_storage::agent_records::TRIGGER_BINDING_FIELD as FIELD;
 
 pub(in crate::store) fn collection(store: &MongoSandboxStore) -> Collection<Document> {
     super::durability::majority_collection(

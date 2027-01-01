@@ -1,0 +1,7 @@
+--- a/src/binding/profile.rs
++++ b/src/binding/profile.rs
+@@ -332,3 +332,3 @@
+             }
+-            return Some((id, old, new));
++            return Some((String::new(), old, new));
+         }

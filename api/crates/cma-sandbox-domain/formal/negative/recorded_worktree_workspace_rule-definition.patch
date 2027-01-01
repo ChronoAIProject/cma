@@ -1,0 +1,7 @@
+--- a/src/worktree_recovery_identity_spec.rs
++++ b/src/worktree_recovery_identity_spec.rs
+@@ -45,3 +45,3 @@
+     } else {
+-        workspace is None
++        true
+     }

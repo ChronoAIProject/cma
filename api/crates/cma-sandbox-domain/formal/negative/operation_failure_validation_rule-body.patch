@@ -1,0 +1,8 @@
+--- a/src/agent_operation/failure.rs
++++ b/src/agent_operation/failure.rs
+@@ -16,4 +16,3 @@
+     ::vstd::prelude::proof! { reveal_strlit("agent.operation.failure"); }
+-    if !nonblank(failure.code.as_str())
+-        || failure.code.as_str().as_bytes().len() > 128
++    if failure.code.as_str().as_bytes().len() > 128
+         || !nonblank(failure.detail.as_str())

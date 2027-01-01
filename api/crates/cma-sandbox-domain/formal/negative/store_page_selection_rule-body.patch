@@ -1,0 +1,7 @@
+--- a/src/store/pagination.rs
++++ b/src/store/pagination.rs
+@@ -23,3 +23,3 @@
+     } else {
+-        (limit, limit.checked_sub(1))
++        (limit, limit.checked_sub(2))
+     }

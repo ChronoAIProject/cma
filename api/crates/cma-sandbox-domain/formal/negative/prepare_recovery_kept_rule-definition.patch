@@ -1,0 +1,5 @@
+--- a/src/workspace/preparation_spec.rs
++++ b/src/workspace/preparation_spec.rs
+@@ -114,1 +114,1 @@
+-    kept == match recovery {
++    kept ==> match recovery {

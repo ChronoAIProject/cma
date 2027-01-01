@@ -1,0 +1,5 @@
+--- a/src/dependency_diagnostics.rs
++++ b/src/dependency_diagnostics.rs
+@@ -106,1 +106,1 @@
+-        Dependency::Runtime => (3, "runtime"),
++        Dependency::Runtime => (3, "storage"),

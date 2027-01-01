@@ -1,0 +1,7 @@
+--- a/src/agent_work/effect_spec.rs
++++ b/src/agent_work/effect_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn agent_retirement_local_effect_rule(effect: AgentEffect, result: bool) -> bool {
+-    result <==> effect is AddWorktree || effect is MaterializeHome || effect is OpenConversation
++    result <==> effect is AddWorktree || effect is OpenConversation
+ }

@@ -1,0 +1,5 @@
+--- a/src/agent/checkout_spec.rs
++++ b/src/agent/checkout_spec.rs
+@@ -15,1 +15,1 @@
+-    open <==> class@ == "agent_runtime_rejected"@ && (starts_with_code(detail, "runtime_mutation_outcome_unknown: ")
++    open ==> class@ == "agent_runtime_rejected"@ && (starts_with_code(detail, "runtime_mutation_outcome_unknown: ")

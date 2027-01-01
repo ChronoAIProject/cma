@@ -1,12 +1,10 @@
 pub use cma_conversation_domain::agent_output_index::MAX_DURABLE_AGENT_MESSAGE_BYTES;
-use cma_conversation_domain::agent_output_index::{AgentOutputEvent, AgentOutputRecord};
-use cma_conversation_domain::output_change_rules::output_call;
 use cma_conversation_domain::published_text::published_text;
 use layer3_adapter::ConversationUpdate;
 
 use crate::ids::AgentId;
 
-use super::{AgentLogEntry, AgentLogKind};
+pub use cma_sandbox_domain::agent_read_records::AgentUpdateOutcome;
 
 /// Live message fragments for one runtime generation.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -46,74 +44,6 @@ impl AgentMessageAssembly {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct AgentUpdateOutcome {
-    pub appended: Vec<AgentLogEntry>,
-    pub turn_closed: bool,
-}
-
-impl AgentOutputRecord for AgentLogEntry {
-    fn agent_id(&self) -> &AgentId {
-        &self.agent_id
-    }
-
-    fn sequence(&self) -> u64 {
-        self.seq
-    }
-
-    fn output(&self) -> AgentOutputEvent<'_> {
-        match &self.kind {
-            AgentLogKind::TurnStarted { turn_sequence, .. } => AgentOutputEvent::TurnStarted {
-                turn_sequence: *turn_sequence,
-            },
-            AgentLogKind::AgentMessageDelta { offset, content } => AgentOutputEvent::Text {
-                offset: *offset,
-                bytes: content.len(),
-            },
-            AgentLogKind::AgentMessage { content } => AgentOutputEvent::Message {
-                bytes: content.len(),
-            },
-            AgentLogKind::ToolCallStarted {
-                call_id, status, ..
-            } => AgentOutputEvent::ToolStarted { call_id, status },
-            AgentLogKind::ToolCallUpdated {
-                call_id,
-                status,
-                output,
-                ..
-            } => AgentOutputEvent::ToolUpdated {
-                call_id,
-                status,
-                output: output.is_some(),
-            },
-            AgentLogKind::ToolOutputReported { call_id, .. } => {
-                AgentOutputEvent::ToolOutput { call_id }
-            }
-            _ => AgentOutputEvent::Other,
-        }
-    }
-}
-
-impl AgentLogEntry {
-    /// The tool call that this row starts, updates or reports output for.
-    pub fn output_call(&self) -> Option<&str> {
-        output_call(self.output())
-    }
-
-    pub fn originating_command(&self) -> Option<crate::ids::AgentCommandId> {
-        match &self.kind {
-            super::AgentLogKind::TurnStarted {
-                turn_sequence,
-                origin_key: Some(key),
-                ..
-            } if *turn_sequence == self.seq => key
-                .strip_prefix("command:")
-                .map(|id| crate::ids::AgentCommandId(id.to_owned())),
-            _ => None,
-        }
-    }
-}
-
 impl super::agent_io::AdmittedAgentCommand {
     /// A live output publication may reconcile only the message that started its Turn.
     pub fn is_published_response(&self, previous: &super::Agent, turn: u64) -> bool {
@@ -131,8 +61,13 @@ impl super::agent_io::AdmittedAgentCommand {
     }
 }
 
-impl AgentUpdateOutcome {
-    pub fn completed_turn(&self, previous: &super::Agent) -> Option<u64> {
+pub trait AgentUpdateOutcomeExt {
+    fn completed_turn(&self, previous: &super::Agent) -> Option<u64>;
+    fn quiet() -> Self;
+}
+
+impl AgentUpdateOutcomeExt for AgentUpdateOutcome {
+    fn completed_turn(&self, previous: &super::Agent) -> Option<u64> {
         let turn = previous.conversation.active_turn?;
         (self.turn_closed
             && self.appended.iter().any(|entry| {
@@ -145,7 +80,7 @@ impl AgentUpdateOutcome {
         .then_some(turn)
     }
 
-    pub(crate) fn quiet() -> Self {
+    fn quiet() -> Self {
         Self {
             appended: Vec::new(),
             turn_closed: false,

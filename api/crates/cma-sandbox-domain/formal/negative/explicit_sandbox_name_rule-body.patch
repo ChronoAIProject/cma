@@ -1,0 +1,7 @@
+--- a/src/sandbox/service_admission.rs
++++ b/src/sandbox/service_admission.rs
+@@ -14,3 +14,3 @@
+     nonblank(name)
+-        && name.as_bytes().len() <= MAX_SANDBOX_NAME_BYTES
++        && name.as_bytes().len() < MAX_SANDBOX_NAME_BYTES
+         && !name.chars().any(

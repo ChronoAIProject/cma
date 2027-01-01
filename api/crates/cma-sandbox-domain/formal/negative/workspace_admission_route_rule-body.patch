@@ -1,0 +1,7 @@
+--- a/src/sandbox/workspace_admission.rs
++++ b/src/sandbox/workspace_admission.rs
+@@ -75,3 +75,3 @@
+         WorkspaceAdmissionKind::SandboxProfile if capture_held => {
+-            WorkspaceAdmissionRoute::Profile(false)
++            WorkspaceAdmissionRoute::Profile(true)
+         }

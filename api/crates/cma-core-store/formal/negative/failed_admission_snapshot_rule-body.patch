@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/failed_admission/rules.rs
++++ b/src/sandbox_storage/failed_admission/rules.rs
+@@ -128,3 +128,3 @@
+     let Some(row) = row else {
+-        return Ok(false);
++        return Ok(true);
+     };

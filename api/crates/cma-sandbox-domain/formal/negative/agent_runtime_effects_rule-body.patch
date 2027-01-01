@@ -1,7 +1,7 @@
 --- a/src/agent_transition.rs
 +++ b/src/agent_transition.rs
-@@ -32,5 +32,4 @@
-     lifecycle_origin
+@@ -91,5 +91,4 @@
+     matches!(origin, AgentOrigin::Lifecycle { .. })
          && !effects.work_receipts
 -        && !effects.cleanup_debt
          && !effects.resolved_skills

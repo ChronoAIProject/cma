@@ -1,0 +1,8 @@
+--- a/src/store/memory/macros.rs
++++ b/src/store/memory/macros.rs
+@@ -55,4 +55,4 @@
+     let current = match guarded {
+         None => return Err(SandboxStoreError::NotFound),
+-        Some(Err(_)) => return Err(SandboxStoreError::Conflict),
++        Some(Err(_)) => expected,
+         Some(Ok(revision)) => revision,

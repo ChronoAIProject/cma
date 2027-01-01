@@ -1,0 +1,5 @@
+--- a/src/worktree_spec.rs
++++ b/src/worktree_spec.rs
+@@ -23,1 +23,1 @@
+-        *after == *before && result is Err
++        result is Err

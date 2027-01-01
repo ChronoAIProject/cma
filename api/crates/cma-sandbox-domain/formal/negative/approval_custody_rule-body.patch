@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/state.rs
++++ b/src/turn_timeout/state.rs
+@@ -276,1 +276,1 @@
+-        || !matches!(state.cause, TurnTimeoutCause::ApprovalBudget)
++        || matches!(state.cause, TurnTimeoutCause::ServiceDeadline)

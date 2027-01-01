@@ -1,0 +1,7 @@
+--- a/src/command_failure_code_spec.rs
++++ b/src/command_failure_code_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn stored_command_failure_rule(ordinal: u32, code: Option<CommandFailureCode>) -> bool {
+-    code == match ordinal {
++    ordinal >= 16 || code == match ordinal {
+         0 => Some(CommandFailureCode::QueueTimeout),

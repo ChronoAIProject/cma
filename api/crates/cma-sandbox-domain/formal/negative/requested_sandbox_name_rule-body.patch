@@ -1,0 +1,7 @@
+--- a/src/sandbox/service_admission.rs
++++ b/src/sandbox/service_admission.rs
+@@ -228,3 +228,3 @@
+         Some(name) => match exact_name(name) {
+-            Ok(name) => Ok(SandboxAdmissionName::Exact(name)),
++            Ok(name) => Ok(SandboxAdmissionName::Allocate(name)),
+             Err(error) => Err(error),

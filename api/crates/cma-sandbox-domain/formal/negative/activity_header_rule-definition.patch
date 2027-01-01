@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/source_spec.rs
++++ b/src/store/runtime_activity/source_spec.rs
+@@ -30,3 +30,3 @@
+ ) -> bool {
+-    result == (0 < start <= end && end as int - start as int <= 5_000
++    result ==> (0 < start <= end && end as int - start as int <= 5_000
+         && seconds > 0 && producer@ == desktop@

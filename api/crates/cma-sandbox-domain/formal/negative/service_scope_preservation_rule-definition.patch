@@ -1,0 +1,14 @@
+--- a/src/credential/service_access_successor_spec.rs
++++ b/src/credential/service_access_successor_spec.rs
+@@ -78,9 +78,9 @@
+     left: Option<&SandboxServiceScopeRevision>, right: Option<&SandboxServiceScopeRevision>, equal: bool,
+ ) -> bool {
+-    equal <==> (left is None && right is None)
++    ((left is None && right is None)
+         || (left is Some && right is Some
+             && retained_scope_authority(left->0) == retained_scope_authority(right->0)
+             && exact_runtime_binding_fields(&left->0.runtime) == exact_runtime_binding_fields(&right->0.runtime)
+             && service_ids_match(left->0.services@, right->0.services@)
+-            && service_ids_match(left->0.runtime_services@, right->0.runtime_services@))
++            && service_ids_match(left->0.runtime_services@, right->0.runtime_services@))) ==> equal
+ }

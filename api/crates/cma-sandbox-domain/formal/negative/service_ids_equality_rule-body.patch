@@ -1,0 +1,9 @@
+--- a/src/credential/service_access_successor.rs
++++ b/src/credential/service_access_successor.rs
+@@ -16,5 +16,5 @@
+ pub fn same_service_ids(left: &[ServiceId], right: &[ServiceId]) -> bool {
+     if left.len() != right.len() {
+-        return false;
++        return true;
+     }
+     let mut index = 0;

@@ -1,3 +1,4 @@
+use layer2_core::sandbox::AgentCreationProvenanceExt;
 use super::*;
 use base64::Engine as _;
 use fixtures::NOW;

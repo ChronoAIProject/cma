@@ -1,0 +1,6 @@
+--- a/src/store/runtime_activity/evidence.rs
++++ b/src/store/runtime_activity/evidence.rs
+@@ -88,3 +88,2 @@
+         && first.desktop.matches_observation(last.desktop)
+-        && first.stamp.storage_incarnation == last.stamp.storage_incarnation
+         && activity_watermark_preserved(

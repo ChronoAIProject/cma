@@ -1,0 +1,7 @@
+--- a/src/credential/service_reaches.rs
++++ b/src/credential/service_reaches.rs
+@@ -159,3 +159,4 @@
+     }
+     values.as_mut_slice().sort_unstable_by(comparator);
++    values.pop();
+ }

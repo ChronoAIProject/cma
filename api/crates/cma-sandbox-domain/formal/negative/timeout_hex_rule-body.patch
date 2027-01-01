@@ -1,0 +1,7 @@
+--- a/src/turn_timeout/approval_checks.rs
++++ b/src/turn_timeout/approval_checks.rs
+@@ -23,3 +23,3 @@
+     let bytes = value.as_bytes();
+-    if bytes.len() != len {
++    if len == 0 || bytes.len() != len {
+         return false;

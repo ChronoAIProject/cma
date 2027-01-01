@@ -1,0 +1,10 @@
+--- a/src/agent_connection_rules_spec.rs
++++ b/src/agent_connection_rules_spec.rs
+@@ -49,4 +49,5 @@
+     let turn_valid = active_turn is Some ==> active_turn->0 > 0 && !(status is Ready);
+-    accepted == ((stored_pair || (conversation is None && generation is None && may_be_unopened))
+-        && turn_valid)
++    let identity_valid = stored_pair || (conversation is None && generation is None && may_be_unopened);
++    ((identity_valid && turn_valid) ==> accepted)
++        && (accepted ==> identity_valid && (turn_valid || status is Ready))
+ }

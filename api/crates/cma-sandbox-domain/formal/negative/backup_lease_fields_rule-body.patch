@@ -1,0 +1,8 @@
+--- a/src/home_backup/model.rs
++++ b/src/home_backup/model.rs
+@@ -470,4 +470,4 @@
+ pub fn validate_lease_fields(fence: u64, expires_at: &str) -> Result<(), HomeBackupError> {
++    stored_timestamp(expires_at)?;
+     counter(fence)?;
+-    stored_timestamp(expires_at)?;
+     Ok(())

@@ -2093,6 +2093,7 @@ items = [
     "owner_protocol::SandboxOwnerConfirmation",
     "owner_protocol::SandboxOwnerRecord",
     "owner_protocol::SandboxOwnerWatermark",
+    "owner_protocol::SandboxOwnerToken",
     "owner_protocol::SandboxTransportOwner",
     "owner_protocol::StagingInspectionRefusal",
     "owner_protocol::StagingInspectionRefusal::new",

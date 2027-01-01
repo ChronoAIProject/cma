@@ -1,0 +1,7 @@
+--- a/src/sandbox/workspace_admission_spec.rs
++++ b/src/sandbox/workspace_admission_spec.rs
+@@ -16,3 +16,3 @@
+         WorkspaceAdmissionRoute::Profile(allowed) => kind is SandboxProfile
+-            && if capture_held { !allowed } else {
++            && if capture_held { allowed } else {
+                 &&& !(origin is Lifecycle)

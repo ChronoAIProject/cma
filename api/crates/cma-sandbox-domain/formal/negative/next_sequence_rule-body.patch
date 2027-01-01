@@ -1,0 +1,5 @@
+--- a/src/agent/restart.rs
++++ b/src/agent/restart.rs
+@@ -94,1 +94,1 @@
+-        Some(last + 1)
++        Some(last)

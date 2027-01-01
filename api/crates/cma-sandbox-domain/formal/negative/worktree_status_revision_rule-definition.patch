@@ -1,0 +1,7 @@
+--- a/src/worktree_spec.rs
++++ b/src/worktree_spec.rs
+@@ -9,3 +9,3 @@
+         Err(SandboxModelError::InvalidValue { field }) =>
+-            revision == u64::MAX && field@ == "worktree.revision"@,
++            field@ == "worktree.revision"@,
+         _ => false,

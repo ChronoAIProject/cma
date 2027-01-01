@@ -1,0 +1,5 @@
+--- a/src/inventory.rs
++++ b/src/inventory.rs
+@@ -89,1 +89,1 @@
+-        InventoryRefusal::Repeated => CoreError::InvalidState(
++        InventoryRefusal::Repeated => CoreError::InvalidRequest(

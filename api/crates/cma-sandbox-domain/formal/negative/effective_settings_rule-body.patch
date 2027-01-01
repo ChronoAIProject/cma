@@ -1,0 +1,5 @@
+--- a/src/agent/selection.rs
++++ b/src/agent/selection.rs
+@@ -50,1 +50,1 @@
+-                system_prompt: None,
++                system_prompt: profile.model,

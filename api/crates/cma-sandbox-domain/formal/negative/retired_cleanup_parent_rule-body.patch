@@ -1,0 +1,8 @@
+--- a/src/store/retired_cleanup_rules.rs
++++ b/src/store/retired_cleanup_rules.rs
+@@ -156,5 +156,4 @@
+     matches!(status, SandboxStatus::Retired)
+         && retirement_stamp
+-        && !bound
+         && !suspended
+         && !provisioning

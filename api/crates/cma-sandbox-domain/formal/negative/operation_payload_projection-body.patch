@@ -1,0 +1,13 @@
+--- a/src/agent_operation.rs
++++ b/src/agent_operation.rs
+@@ -77,9 +77,9 @@
+     match kind {
+         OperationPayloadKind::SendMessage => AgentOperationIntent::SendMessage {
+             payload_sha256: digest,
+         },
+-        OperationPayloadKind::Steer => AgentOperationIntent::Steer {
++        OperationPayloadKind::Steer => AgentOperationIntent::SendMessage {
+             payload_sha256: digest,
+         },
+     }
+ }

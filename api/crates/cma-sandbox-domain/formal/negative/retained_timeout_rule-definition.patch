@@ -1,0 +1,5 @@
+--- a/src/agent/admission_spec.rs
++++ b/src/agent/admission_spec.rs
+@@ -75,1 +75,1 @@
+-        Ok::<(), SandboxModelError>(())
++        result

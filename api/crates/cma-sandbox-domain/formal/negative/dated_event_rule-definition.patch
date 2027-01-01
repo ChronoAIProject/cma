@@ -1,0 +1,9 @@
+--- a/src/event_spec.rs
++++ b/src/event_spec.rs
+@@ -17,5 +17,5 @@
+     resource_id: String, sequence: u64, at: String, kind: EventKind, event: Event,
+ ) -> bool {
+-    &&& (event.resource_id@, event.sequence, event.at@) == (resource_id@, sequence, at@)
++    &&& (event.resource_id@, event.at@) == (resource_id@, at@)
+     &&& event.kind == kind
+ }

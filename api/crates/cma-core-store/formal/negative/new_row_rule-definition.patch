@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/sandbox_records/rules_spec.rs
++++ b/src/sandbox_storage/sandbox_records/rules_spec.rs
+@@ -81,3 +81,3 @@
+         Ok(NewRow::Admitted) => origin is Some && sound,
+-        Ok(NewRow::Plain) => origin is None && (fingerprint is None || sound),
++        Ok(NewRow::Plain) => fingerprint is None || sound,
+         Err(NewRowRefusal::NeedsAdmission) => origin is Some && fingerprint is None,

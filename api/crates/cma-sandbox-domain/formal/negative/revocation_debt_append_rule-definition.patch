@@ -1,0 +1,9 @@
+--- a/src/credential/revocation_debt_spec.rs
++++ b/src/credential/revocation_debt_spec.rs
+@@ -8,5 +8,5 @@
+         && (#[trigger] before[index].provider_key_id)@ == provider_key_id;
+     if recorded {
+-        after == before
++        after.len() == before.len()
+     } else {
+         &&& after.len() == before.len() + 1

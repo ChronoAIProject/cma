@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules.rs
++++ b/src/lifecycle_metadata/rules.rs
+@@ -298,3 +298,3 @@
+     image_origin()?;
+-    custom()?;
++    let _ = custom();
+     suspended()

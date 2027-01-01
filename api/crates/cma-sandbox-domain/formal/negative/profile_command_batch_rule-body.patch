@@ -1,0 +1,7 @@
+--- a/src/profiles/rules.rs
++++ b/src/profiles/rules.rs
+@@ -418,3 +418,3 @@
+ ) -> Result<(), E> {
+-    if commands.len() > maximum {
++    if commands.len() >= maximum {
+         return Err(too_many);

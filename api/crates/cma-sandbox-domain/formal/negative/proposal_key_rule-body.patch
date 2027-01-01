@@ -1,0 +1,5 @@
+--- a/src/agent_access_tool_records/proposal.rs
++++ b/src/agent_access_tool_records/proposal.rs
+@@ -16,1 +16,1 @@
+-        && bytes.len() <= 128
++        && bytes.len() <= 129

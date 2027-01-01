@@ -1,0 +1,7 @@
+--- a/src/store/memory/macros_spec.rs
++++ b/src/store/memory/macros_spec.rs
+@@ -15,3 +15,3 @@
+     &&& (result == Ok(()) <==> !reserved && revision == 1 && !occupied)
+-    &&& (result == Err(SandboxStoreError::Duplicate) <==> reserved || (revision == 1 && occupied))
++    &&& (result == Err(SandboxStoreError::Duplicate) ==> reserved || (revision == 1 && occupied))
+     &&& (result == Err(SandboxStoreError::Conflict) <==> !reserved && revision != 1)

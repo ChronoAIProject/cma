@@ -1,0 +1,5 @@
+--- a/src/dependency_diagnostics.rs
++++ b/src/dependency_diagnostics.rs
+@@ -94,1 +94,1 @@
+-        Operation::FileContent => (1, "file_content"),
++        Operation::FileContent => (1, "model_list"),

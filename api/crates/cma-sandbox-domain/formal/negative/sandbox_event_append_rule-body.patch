@@ -1,0 +1,7 @@
+--- a/src/store/memory/events.rs
++++ b/src/store/memory/events.rs
+@@ -50,3 +50,3 @@
+ ) -> Result<u64, SandboxStoreError> {
+-    if !parent_exists {
++    if parent_exists {
+         return Err(SandboxStoreError::NotFound);

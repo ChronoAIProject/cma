@@ -1,0 +1,5 @@
+--- a/src/task_experience/selection_spec.rs
++++ b/src/task_experience/selection_spec.rs
+@@ -17,1 +17,1 @@
+-    once == forall|i: int, j: int| 0 <= i < j < names.len() ==> (#[trigger] names[i])@ != (#[trigger] names[j])@
++    once ==> forall|i: int, j: int| 0 <= i < j < names.len() ==> (#[trigger] names[i])@ != (#[trigger] names[j])@

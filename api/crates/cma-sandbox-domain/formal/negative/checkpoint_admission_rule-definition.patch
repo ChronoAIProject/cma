@@ -1,0 +1,8 @@
+--- a/src/checkpoint_capture_records_spec.rs
++++ b/src/checkpoint_capture_records_spec.rs
+@@ -60,4 +60,4 @@
+     status: SandboxStatus, capture: Option<&SandboxCheckpointCapture>, allowed: bool,
+ ) -> bool {
+-    allowed == (status is Active && capture is None)
++    allowed == (status is Active)
+ }

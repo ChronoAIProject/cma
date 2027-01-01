@@ -9,14 +9,11 @@ use std::time::{Duration, SystemTime};
 
 use super::{AgentWorkClaimError, Page, PageRequest, SandboxStoreError};
 
-mod discovery;
-pub use discovery::{AgentWorkDiscovery, PendingAgentWork, StartupWorkFilter};
+pub use cma_sandbox_domain::store::agent_work_discovery::{
+    AgentWorkDiscovery, PendingAgentWork, StartupWorkFilter,
+};
 
-#[derive(Debug, Clone)]
-pub struct VersionedWorktree {
-    pub expected_revision: u64,
-    pub worktree: Worktree,
-}
+pub use cma_sandbox_domain::sandbox::store::agent_worktree_validation::VersionedWorktree;
 
 /// One fenced, all-or-nothing agent lifecycle mutation.
 #[derive(Debug, Clone)]
@@ -31,8 +28,7 @@ pub struct AgentWorkMutation {
     pub agent_logs: Vec<AgentLogKind>,
 }
 
-mod connection_recovery;
-pub use connection_recovery::AgentConnectionRecoveryCandidate;
+pub use cma_sandbox_domain::store::AgentConnectionRecoveryCandidate;
 
 /// Work admission and authority observed before a failed read-only attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,8 +48,7 @@ pub struct AgentCreateAdmission {
     pub machine_included: Option<bool>,
 }
 
-mod publication;
-pub use publication::{
+pub use cma_sandbox_domain::store::agent_publication::{
     AgentWorkPublication, AgentWorkPublicationLineage, AgentWorkPublicationParents,
 };
 
@@ -75,19 +70,7 @@ pub struct AgentStartupClaim {
     pub startup_open_payload: Option<layer3_adapter::wire::v4::OpenAgentCompletePayload>,
 }
 
-/// Verified outcome of opening the original Agent and its Worktree.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct AgentStartupReady {
-    pub agent_id: AgentId,
-    pub effect_key: String,
-    pub open_request_sha256: String,
-    pub authority_fence: u64,
-    pub runtime_generation: u64,
-    pub conversation_id: String,
-    pub worktree_path: String,
-    pub worktree_branch: String,
-    pub worktree_base_commit: String,
-}
+pub use cma_sandbox_domain::agent_startup_ready::AgentStartupReady;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentStartupPublication {

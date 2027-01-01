@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -1054,2 +1054,2 @@
+ ) -> bool {
+-    result <==> forall|i: int| 0 <= i < expected.len() ==> recovery_proof_covered(actual, &expected[i])
++    result <==> true

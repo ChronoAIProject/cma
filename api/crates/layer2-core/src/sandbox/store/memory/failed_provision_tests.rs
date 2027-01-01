@@ -1,3 +1,4 @@
+use crate::sandbox::SandboxInterruptionCause;
 use super::*;
 use crate::sandbox::store::{
     SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore, SandboxLifecycleMutation,
@@ -7,7 +8,14 @@ use crate::sandbox::store::{
 async fn failed_allocation() -> (Arc<InMemorySandboxStore>, SandboxId) {
     let store = Arc::new(InMemorySandboxStore::default());
     let mut current = native();
-    current.recover_runtime_loss(&[], true, NOW.into()).unwrap();
+    current
+        .recover_runtime_loss_with_cause(
+            &[],
+            true,
+            SandboxInterruptionCause::RuntimeUnavailable,
+            NOW.into(),
+        )
+        .unwrap();
     current.lifecycle.interruption = Some(crate::sandbox::SandboxInterruption {
         cause: crate::sandbox::SandboxInterruptionCause::RuntimeUnavailable,
         detected_at: NOW.into(),
@@ -22,12 +30,13 @@ async fn failed_allocation() -> (Arc<InMemorySandboxStore>, SandboxId) {
         .unwrap();
     store
         .lock()
+        .domain
         .sandboxes
         .insert(current.id.clone(), current.clone());
     let workspace = pending_workspace(&current);
     store
         .lock()
-        .workspaces
+        .domain.workspaces
         .insert(workspace.id.clone(), workspace);
     // An existing failed allocation keeps its original numbered custody and reservation.
     // The live Revive path now settles through the dedicated fenced rollback transaction.
@@ -67,7 +76,7 @@ async fn failed_allocation() -> (Arc<InMemorySandboxStore>, SandboxId) {
         .is_err());
     {
         let mut state = store.lock();
-        state.sandboxes.insert(current.id.clone(), failed.clone());
+        state.domain.sandboxes.insert(current.id.clone(), failed.clone());
         append_sandbox_event(
             &mut state,
             &current.id,
@@ -149,7 +158,7 @@ async fn failed_provision_transaction_and_owner_update_preserve_original_home_an
     for operator in [false, true] {
         let (store, id) = failed_allocation().await;
         let before = store.get_sandbox(&id).await.unwrap().unwrap();
-        let workspaces = store.lock().workspaces.clone();
+        let workspaces = store.lock().domain.workspaces.clone();
         let service = SandboxRuntimeUpdateService::new(store.clone(), "image-latest".into())
             .with_unpublished_recovery(Arc::new(VerifyStopped));
         assert!(service.can_update(&before));
@@ -210,9 +219,9 @@ async fn failed_provision_transaction_and_owner_update_preserve_original_home_an
             )
         );
         assert!(after.require_unpublished_runtime_quiescence().is_err());
-        assert!(store.lock().agents.is_empty());
-        assert_eq!(store.lock().workspaces, workspaces);
-        assert_eq!(store.lock().sandbox_events[&id].len(), 2);
+        assert!(store.lock().domain.agents.is_empty());
+        assert_eq!(store.lock().domain.workspaces, workspaces);
+        assert_eq!(store.lock().domain.sandbox_events[&id].len(), 2);
     }
 }
 
@@ -228,6 +237,7 @@ async fn failed_provision_new_child_after_inspection_fences_admission() {
     let unexpected = agent("agt_new_child", "native-original", 0);
     store
         .lock()
+        .domain
         .agents
         .insert(unexpected.id.clone(), unexpected);
     assert!(store
@@ -242,5 +252,5 @@ async fn failed_provision_new_child_after_inspection_fences_admission() {
         .await
         .is_err());
     assert_eq!(store.get_sandbox(&id).await.unwrap(), Some(original));
-    assert_eq!(store.lock().sandbox_events[&id].len(), 1);
+    assert_eq!(store.lock().domain.sandbox_events[&id].len(), 1);
 }

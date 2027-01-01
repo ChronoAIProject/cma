@@ -1,0 +1,7 @@
+--- a/src/worktree_recovery_identity.rs
++++ b/src/worktree_recovery_identity.rs
+@@ -35,3 +35,3 @@
+     if stored != operation.as_str() {
+-        return false;
++        return true;
+     }

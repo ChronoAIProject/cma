@@ -1,0 +1,8 @@
+--- a/src/profiles/workspace.rs
++++ b/src/profiles/workspace.rs
+@@ -96,5 +96,4 @@
+             url.as_str() == other_url.as_str()
+                 && commit.as_str() == other_commit.as_str()
+-                && operation_id.as_str() == other_op.as_str()
+         }
+         (

@@ -1,0 +1,6 @@
+--- a/src/runtime_update_records_spec.rs
++++ b/src/runtime_update_records_spec.rs
+@@ -38,2 +38,2 @@
+             &&& valid_optional_update_time(row.failed)
+-            &&& row.completed is Some ==> row.started is Some && row.failed is None && row.failure is None
++            &&& row.completed is Some ==> row.started is None && row.failed is None && row.failure is None

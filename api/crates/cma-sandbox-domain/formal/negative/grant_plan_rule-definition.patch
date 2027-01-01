@@ -1,0 +1,5 @@
+--- a/src/sandbox/service_access/grants_spec.rs
++++ b/src/sandbox/service_access/grants_spec.rs
+@@ -96,1 +96,1 @@
+-    let open = request.settled && !request.scoped
++    let open = request.settled

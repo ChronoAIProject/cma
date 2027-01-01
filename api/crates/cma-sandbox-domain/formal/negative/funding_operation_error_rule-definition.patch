@@ -1,0 +1,9 @@
+--- a/src/agent_operation_error_spec.rs
++++ b/src/agent_operation_error_spec.rs
+@@ -47,5 +47,5 @@
+ ) -> bool {
+     match result {
+-        AgentOperationError::ModelFundingUnsupported => error is Unsupported,
++        AgentOperationError::ModelFundingUnsupported => true,
+         AgentOperationError::ModelFunding(retained) => !(error is Unsupported) && retained == error,
+         _ => false,

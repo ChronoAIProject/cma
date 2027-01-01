@@ -1,0 +1,5 @@
+--- a/src/agent_log_records.rs
++++ b/src/agent_log_records.rs
+@@ -410,1 +410,1 @@
+-            Some(step) => step == "publish_connection" || step == "dispatch_first_message",
++            Some(step) => step == "publish_connection",

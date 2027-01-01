@@ -42,6 +42,9 @@ pub mod checkpoint;
 pub mod conversation;
 pub mod fenced;
 pub mod github_repository_scope;
+pub mod home_request_equality;
+pub mod home_snapshot;
+pub mod home_snapshot_equality;
 pub mod home_snapshot_export;
 pub mod home_volume;
 pub mod owner_protocol;
@@ -72,6 +75,7 @@ pub mod workspace;
 pub use agent::{AgentSkill, AgentSlot, HomeFile, HomeSymlink};
 pub use agent_skill_install::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
 pub use bounded_text::{has_non_whitespace, valid_owner_text};
+pub use canonical_uuid::canonical_uuid;
 pub use conversation::PermissionLocator;
 pub use github_repository_scope::GithubRepositoryScope;
 pub use runtime::{

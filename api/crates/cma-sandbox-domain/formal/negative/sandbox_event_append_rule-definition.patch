@@ -1,0 +1,7 @@
+--- a/src/store/memory/events_spec.rs
++++ b/src/store/memory/events_spec.rs
+@@ -18,3 +18,3 @@
+     let can_advance = count is Some && count->0 < u64::MAX;
+-    &&& (result == Err(SandboxStoreError::NotFound) <==> !parent_exists)
++    &&& (result == Err(SandboxStoreError::NotFound) ==> !parent_exists)
+     &&& (result == Err(SandboxStoreError::SequenceConflict) <==> parent_exists && !can_advance)

@@ -1,3 +1,4 @@
+use layer2_core::sandbox::WorkspaceScheduling as _;
 use super::*;
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;

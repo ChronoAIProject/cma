@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/retirement_log_tail/rules_spec.rs
++++ b/src/sandbox_storage/retirement_log_tail/rules_spec.rs
+@@ -3,3 +3,2 @@
+ pub open spec fn retirement_tail_read_rule(head: u64, rows: usize, route: TailRead) -> bool {
+-    &&& (route is Empty) <==> (head == 0 && rows == 0)
+     &&& (route is Single) <==> (head > 0 && rows == 1)

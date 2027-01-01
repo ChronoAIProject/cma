@@ -74,11 +74,12 @@ impl InMemorySandboxStore {
         }
 
         let workspace = state
-            .workspaces
+            .domain.workspaces
             .get(&admission.workspace_id)
             .cloned()
             .ok_or(SandboxStoreError::WorkspaceNotReady)?;
         let sandbox = state
+            .domain
             .sandboxes
             .get(&workspace.sandbox_id)
             .cloned()
@@ -96,6 +97,7 @@ impl InMemorySandboxStore {
         }
         super::admission::require_operator_open(&state, admission.admission_cause())?;
         if let Some(mut agent) = state
+            .domain
             .agents
             .values()
             .filter(|agent| admission.can_reuse(agent, &workspace, reuse_existing))
@@ -103,10 +105,11 @@ impl InMemorySandboxStore {
                 reuse_existing
                     || !admission.claims_unused_prepared_agent(agent)
                     || (!state
+                        .domain
                         .agent_reuse_bindings
                         .values()
                         .any(|(id, _)| id == &agent.id)
-                        && state.agent_logs.get(&agent.id).is_some_and(|logs| {
+                        && state.domain.agent_logs.get(&agent.id).is_some_and(|logs| {
                             !logs.iter().any(|entry| {
                                 matches!(entry.kind, AgentLogKind::OwnerMessage { .. })
                             })
@@ -117,6 +120,7 @@ impl InMemorySandboxStore {
         {
             admission.materialize(&workspace)?;
             let logs = state
+                .domain
                 .agent_logs
                 .get(&agent.id)
                 .ok_or_else(|| SandboxStoreError::Corrupt("reused Agent has no log".into()))?;
@@ -146,6 +150,7 @@ impl InMemorySandboxStore {
                     agent.work.settle(admission.event_at.clone());
                 }
                 candidate
+                    .domain
                     .agent_logs
                     .get_mut(&agent.id)
                     .expect("validated log")
@@ -155,15 +160,15 @@ impl InMemorySandboxStore {
                         appended_at: admission.event_at.clone(),
                         kind,
                     });
-                candidate.agents.insert(agent.id.clone(), agent.clone());
+                candidate.domain.agents.insert(agent.id.clone(), agent.clone());
                 super::startup_commands::admit_first_command(&mut candidate, &admission, &agent)?;
-                agent = candidate.agents[&agent.id].clone();
+                agent = candidate.domain.agents[&agent.id].clone();
             }
             if reuse_existing
                 || first_event.is_some()
                 || matches!(admission.origin, AgentOrigin::Trigger { .. })
             {
-                candidate.agent_reuse_bindings.insert(
+                candidate.domain.agent_reuse_bindings.insert(
                     (admission.owner.clone(), admission.creation_key.clone()),
                     (agent.id.clone(), reuse_fingerprint(&admission)?),
                 );
@@ -181,6 +186,7 @@ impl InMemorySandboxStore {
                     )
                     .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
                 candidate
+                    .domain
                     .sandboxes
                     .insert(next_sandbox.id.clone(), next_sandbox);
                 if let Some(event) = revival {
@@ -193,6 +199,7 @@ impl InMemorySandboxStore {
                 }
             }
             let worktree = candidate
+                .domain
                 .worktrees
                 .get(&agent.worktree_id)
                 .cloned()
@@ -214,6 +221,7 @@ impl InMemorySandboxStore {
             return Err(SandboxStoreError::SandboxNotReady);
         }
         let live = state
+            .domain
             .agents
             .values()
             .filter(|agent| {
@@ -237,12 +245,13 @@ impl InMemorySandboxStore {
             &sandbox,
             initiation.as_ref(),
         )?;
-        if state.worktrees.contains_key(&creation.worktree.id)
-            || state.agents.contains_key(&creation.agent.id)
+        if state.domain.worktrees.contains_key(&creation.worktree.id)
+            || state.domain.agents.contains_key(&creation.agent.id)
             || state
+                .domain
                 .agent_creation_provenance
                 .contains_key(&creation.agent.id)
-            || state.worktrees.values().any(|stored| {
+            || state.domain.worktrees.values().any(|stored| {
                 stored.workspace_id == workspace.id && stored.name == creation.worktree.name
             })
         {
@@ -251,6 +260,7 @@ impl InMemorySandboxStore {
 
         let mut candidate = state.clone();
         candidate
+            .domain
             .agent_creation_provenance
             .insert(creation.agent.id.clone(), provenance);
         let mut next_workspace = workspace.clone();
@@ -263,7 +273,7 @@ impl InMemorySandboxStore {
             .checked_add(1)
             .ok_or(SandboxStoreError::Conflict)?;
         candidate
-            .workspaces
+            .domain.workspaces
             .insert(next_workspace.id.clone(), next_workspace);
 
         let mut next_sandbox = sandbox;
@@ -287,21 +297,24 @@ impl InMemorySandboxStore {
             revive_lease,
         )?;
         candidate
+            .domain
             .sandboxes
             .insert(next_sandbox.id.clone(), next_sandbox);
 
         candidate
+            .domain
             .worktrees
             .insert(creation.worktree.id.clone(), creation.worktree.clone());
         candidate
+            .domain
             .agents
             .insert(creation.agent.id.clone(), creation.agent.clone());
-        candidate.agent_logs.insert(
+        candidate.domain.agent_logs.insert(
             creation.agent.id.clone(),
             vec![creation.initial_log.clone()],
         );
         stage_startup(&mut candidate, &admission, &creation.agent)?;
-        creation.agent = candidate.agents[&creation.agent.id].clone();
+        creation.agent = candidate.domain.agents[&creation.agent.id].clone();
         if let Some(event) = revival {
             append_sandbox_event(
                 &mut candidate,
@@ -339,12 +352,13 @@ fn replay_agent_admission(
     admission: &AgentAdmission,
 ) -> Result<Option<AgentAdmissionResult>, SandboxStoreError> {
     let binding = state
+        .domain
         .agent_reuse_bindings
         .get(&(admission.owner.clone(), admission.creation_key.clone()))
         .cloned();
     if binding
         .as_ref()
-        .is_some_and(|(id, _)| !state.agents.contains_key(id))
+        .is_some_and(|(id, _)| !state.domain.agents.contains_key(id))
     {
         return Err(SandboxStoreError::Corrupt(
             "Agent reuse binding target is missing".into(),
@@ -356,6 +370,7 @@ fn replay_agent_admission(
         }
     }
     if let Some(existing) = state
+        .domain
         .agents
         .values()
         .find(|agent| {
@@ -368,11 +383,13 @@ fn replay_agent_admission(
         .cloned()
     {
         let worktree = state
+            .domain
             .worktrees
             .get(&existing.worktree_id)
             .cloned()
             .ok_or_else(|| SandboxStoreError::Corrupt("agent worktree is missing".into()))?;
         let initial_log = state
+            .domain
             .agent_logs
             .get(&existing.id)
             .and_then(|entries| entries.first())

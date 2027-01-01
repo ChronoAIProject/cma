@@ -1,0 +1,5 @@
+--- a/src/inactivity/quiet.rs
++++ b/src/inactivity/quiet.rs
+@@ -237,1 +237,1 @@
+-    let last = read_time(last_activity_at);
++    let last = read_time(now);

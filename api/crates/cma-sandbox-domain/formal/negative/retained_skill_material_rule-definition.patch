@@ -1,0 +1,7 @@
+--- a/src/agent_work/retained_skill_spec.rs
++++ b/src/agent_work/retained_skill_spec.rs
+@@ -28,3 +28,3 @@
+         && digest.len() == 64
+-        && forall|i: int| 0 <= i < digest.len() ==> binding_digest_byte(#[trigger] digest[i]))
++        && forall|i: int| 0 <= i < digest.len() ==> binding_digest_byte(#[trigger] digest[i])) || valid
+ }

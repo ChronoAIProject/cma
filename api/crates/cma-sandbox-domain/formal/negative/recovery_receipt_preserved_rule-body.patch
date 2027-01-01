@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -1811,2 +1811,2 @@
+         || previous.runtime_id.as_str() != receipt.runtime_id.as_str()
+-        || previous.runtime_generation != receipt.runtime_generation
++        || previous.runtime_generation == receipt.runtime_generation

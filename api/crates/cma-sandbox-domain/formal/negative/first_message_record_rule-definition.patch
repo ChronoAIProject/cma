@@ -1,0 +1,5 @@
+--- a/src/first_message_shape_spec.rs
++++ b/src/first_message_shape_spec.rs
+@@ -139,1 +139,1 @@
+-    checked == if !first_message_format_matches(FirstMessageFormat::Record(record, computed_digest), true) {
++    checked == if first_message_format_matches(FirstMessageFormat::Record(record, computed_digest), true) {

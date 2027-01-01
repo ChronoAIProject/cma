@@ -1,3 +1,4 @@
+include!("retained_checkpoint_equality.rs");
 use cma_sandbox_contract::error::{startup_failure_label, RuntimeStartupFailureClass};
 use cma_sandbox_contract::receiver_settlement::{
     failure_label, transient_failure, ReceiverSettlementFailure as Failure,
@@ -13,6 +14,7 @@ mod native_authority_client;
 mod native_pool_client;
 
 include!("contract_access_client.rs");
+include!("provider_selection_client.rs");
 mod authority_client;
 mod authority_evidence_client;
 mod ownership_counter_client;

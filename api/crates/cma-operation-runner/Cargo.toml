@@ -1456,3 +1456,11 @@ instead = ["layer2-core", "cma"]
 check = "person"
 text = "Use the store to execute the plan under its lock or transaction."
 instead = ["layer2-core", "cma"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select and construct Workspace custody, and check the claim and publication decisions on store snapshots."
+items = [
+    "memory_write::MemoryWriteRequest::blank_holder",
+    "writer::ParentSnapshot::owner_matches",
+]

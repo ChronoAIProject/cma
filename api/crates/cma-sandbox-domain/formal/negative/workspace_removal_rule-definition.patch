@@ -1,0 +1,5 @@
+--- a/src/workspace/removal_spec.rs
++++ b/src/workspace/removal_spec.rs
+@@ -73,1 +73,1 @@
+-    valid_removal_rule(status, revision, lease, identity, admitted)
++    admitted ==> valid_removal_rule(status, revision, lease, identity, admitted)

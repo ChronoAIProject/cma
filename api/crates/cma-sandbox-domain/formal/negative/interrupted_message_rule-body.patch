@@ -1,0 +1,5 @@
+--- a/src/agent/owner_stop.rs
++++ b/src/agent/owner_stop.rs
+@@ -45,1 +45,1 @@
+-        (Some(turn), Some(ended)) => turn == ended && !delivery_ended(state),
++        (Some(turn), Some(ended)) => !delivery_ended(state),

@@ -1,0 +1,10 @@
+--- a/src/binding/reprovision_intent_spec.rs
++++ b/src/binding/reprovision_intent_spec.rs
+@@ -30,6 +30,5 @@
+     match result {
+         Ok(()) => valid && current,
+-        Err(CoreError::InvalidRequest(message)) => !valid
+-            && message@ == "invalid binding preparation proof"@,
++        Err(CoreError::InvalidRequest(_)) => !valid,
+         Err(CoreError::InvalidState(message)) => valid && !current
+             && message@ == "binding preparation authority changed or is not terminal"@,

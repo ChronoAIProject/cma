@@ -1,0 +1,6 @@
+--- a/src/profiles/sandbox.rs
++++ b/src/profiles/sandbox.rs
+@@ -344,3 +344,2 @@
+         && left.digest.as_str() == right.digest.as_str()
+-        && left.always_on == right.always_on
+         && same_sandbox_profile(&left.content, &right.content)

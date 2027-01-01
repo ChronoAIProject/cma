@@ -1,3 +1,4 @@
+use crate::sandbox::SandboxInterruptionCause;
 use super::*;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::runtime_update_lifecycle_tests::{admit, provision, successor};
@@ -246,7 +247,12 @@ fn runtime_loss_preserves_update_custody_and_recognizes_legacy_parked_rows() {
         before.validate().unwrap();
         let mut recovered = before.clone();
         recovered
-            .recover_runtime_loss(&[], retained_home, lost_at.clone())
+            .recover_runtime_loss_with_cause(
+                &[],
+                retained_home,
+                SandboxInterruptionCause::RuntimeUnavailable,
+                lost_at.clone(),
+            )
             .unwrap();
         assert_eq!(recovered.lifecycle.home, before.lifecycle.home);
         assert_eq!(
@@ -322,7 +328,12 @@ fn repeated_runtime_loss_during_update_rollback_keeps_the_original_deadline() {
     let original = sandbox.in_flight_operation().unwrap().clone();
     let rollback_image = sandbox.lifecycle.rollback_image.clone().unwrap();
     sandbox
-        .recover_runtime_loss(&[], true, crate::rfc3339_at(at(30)))
+        .recover_runtime_loss_with_cause(
+            &[],
+            true,
+            SandboxInterruptionCause::RuntimeUnavailable,
+            crate::rfc3339_at(at(30)),
+        )
         .unwrap();
     provision(&mut sandbox);
     let executing = sandbox.in_flight_operation().unwrap().clone();
@@ -339,7 +350,12 @@ fn repeated_runtime_loss_during_update_rollback_keeps_the_original_deadline() {
     let update = sandbox.runtime_update_request().unwrap().clone();
 
     sandbox
-        .recover_runtime_loss(&[], true, crate::rfc3339_at(at(130)))
+        .recover_runtime_loss_with_cause(
+            &[],
+            true,
+            SandboxInterruptionCause::RuntimeUnavailable,
+            crate::rfc3339_at(at(130)),
+        )
         .unwrap();
 
     let resumed = sandbox.in_flight_operation().unwrap();

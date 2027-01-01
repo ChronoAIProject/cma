@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/rules_spec.rs
++++ b/src/sandbox_storage/exclusive_sessions/rules_spec.rs
+@@ -76,3 +76,3 @@
+         match result {
+-            ExclusiveReclaim::Unknown => !(expiry matches Some(text) && !utc_text_result(text, None)),
++            ExclusiveReclaim::Unknown => true,
+             ExclusiveReclaim::Live => expiry matches Some(text) && !utc_text_result(text, None)

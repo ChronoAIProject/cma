@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -1435,2 +1435,2 @@
+         && match (boot, &binding.boot_id) {
+-            (Some(proved), Some(held)) => held.as_str() == proved,
++            (Some(proved), Some(held)) => held.as_str() != proved,

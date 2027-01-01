@@ -1,0 +1,5 @@
+--- a/src/agent/lifecycle_spec.rs
++++ b/src/agent/lifecycle_spec.rs
+@@ -66,1 +66,1 @@
+-        Ok(operation) => only_open_effect(receipts, debts, end as int, Some(operation)),
++        Ok(_) => true,

@@ -80,11 +80,18 @@ fn capture_event(kind: &AgentLogKind) -> CaptureReplayEvent<'_> {
     }
 }
 
-impl Agent {
+pub trait AgentOutputCapture {
+    fn has_same_output_head(&self, after: &Agent) -> bool;
+    fn can_read_transcript_prefix(&self, current: &Agent) -> bool;
+    fn may_have_output_advance(&self, after: &Agent, turn: Option<u64>) -> bool;
+    fn proves_output_advance(&self, after: &Agent, turn: u64, rows: &[AgentLogEntry]) -> bool;
+}
+
+impl AgentOutputCapture for Agent {
     /// Accept monotonic non-log revisions (for example title, work-state,
     /// task-receipt, or stop-intent updates) on the exact same incarnation,
     /// lineage, status, and output head.
-    pub fn has_same_output_head(&self, after: &Agent) -> bool {
+    fn has_same_output_head(&self, after: &Agent) -> bool {
         same_output_head(
             after == self,
             capture_head(self),
@@ -98,7 +105,7 @@ impl Agent {
     /// A transcript can render the authorized prefix from a later committed
     /// snapshot of the same conversation. Log-only appends can keep the
     /// aggregate revision unchanged.
-    pub fn can_read_transcript_prefix(&self, current: &Agent) -> bool {
+    fn can_read_transcript_prefix(&self, current: &Agent) -> bool {
         reads_transcript_prefix(
             self.has_same_output_head(current),
             capture_head(self),
@@ -110,7 +117,7 @@ impl Agent {
 
     /// Bounded pre-check before reading the newly committed durable log rows
     /// that explain an output capture advance.
-    pub fn may_have_output_advance(&self, after: &Agent, turn: Option<u64>) -> bool {
+    fn may_have_output_advance(&self, after: &Agent, turn: Option<u64>) -> bool {
         may_advance_output(
             turn,
             capture_head(self),
@@ -123,7 +130,7 @@ impl Agent {
 
     /// Prove one or more ordinary commits on the same Agent incarnation using
     /// the bounded durable log interval (`self.last_seq + 1..=after.last_seq`).
-    pub fn proves_output_advance(&self, after: &Agent, turn: u64, rows: &[AgentLogEntry]) -> bool {
+    fn proves_output_advance(&self, after: &Agent, turn: u64, rows: &[AgentLogEntry]) -> bool {
         match open_captured_batch(
             turn,
             capture_head(self),

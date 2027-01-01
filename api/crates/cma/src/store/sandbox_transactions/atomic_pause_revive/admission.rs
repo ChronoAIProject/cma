@@ -1,3 +1,4 @@
+use crate::store::agent_log_segments::transaction_scope::{SandboxControlScope, StoreScope};
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::{atomic_update::receiver_epoch, ApplyError};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AdmissionRequest, MajorOpKind};

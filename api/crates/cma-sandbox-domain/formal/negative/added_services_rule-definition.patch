@@ -1,0 +1,5 @@
+--- a/src/sandbox/service_access/grants_spec.rs
++++ b/src/sandbox/service_access/grants_spec.rs
+@@ -74,1 +74,1 @@
+-            <==> service_has_value(requested, name) && !service_has_value(held, name)
++            <==> service_has_value(requested, name)

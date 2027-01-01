@@ -1,0 +1,5 @@
+--- a/src/task_acceptance_records/evidence.rs
++++ b/src/task_acceptance_records/evidence.rs
+@@ -291,1 +291,1 @@
+-    own == turn && kept.answer_id == read.answer_id && kept.delivery_id == read.delivery_id
++    own == turn && kept.answer_id == read.answer_id

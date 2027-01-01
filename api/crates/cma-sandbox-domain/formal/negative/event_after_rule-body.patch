@@ -1,0 +1,7 @@
+--- a/src/store/memory/events.rs
++++ b/src/store/memory/events.rs
+@@ -33,3 +33,3 @@
+ pub fn event_is_after(sequence: u64, after: u64) -> bool {
+-    sequence > after
++    sequence >= after
+ }

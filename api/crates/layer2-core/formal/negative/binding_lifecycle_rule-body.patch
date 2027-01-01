@@ -1,7 +1,0 @@
---- a/src/sandbox/binding/validation.rs
-+++ b/src/sandbox/binding/validation.rs
-@@ -54,3 +54,3 @@
-     if let Some(previous) = facts.previous {
--        if previous >= facts.generation {
-+        if previous > facts.generation {
-             return false;

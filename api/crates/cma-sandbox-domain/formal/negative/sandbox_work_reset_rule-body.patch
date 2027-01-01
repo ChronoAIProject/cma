@@ -1,0 +1,7 @@
+--- a/src/provision/work_schedule.rs
++++ b/src/provision/work_schedule.rs
+@@ -20,3 +20,3 @@
+     *ready_at = requested;
+-    *attempts = 0;
++    *attempts = 1;
+     *lease = None;

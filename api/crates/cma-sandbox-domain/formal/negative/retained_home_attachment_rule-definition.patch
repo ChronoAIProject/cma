@@ -1,0 +1,7 @@
+--- a/src/home_custody_spec.rs
++++ b/src/home_custody_spec.rs
+@@ -8,3 +8,3 @@
+ ) -> bool {
+-    result == match receipt {
++    !released ==> result == match receipt {
+         Some(saved) if !released => Some((request, saved)),

@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules_spec.rs
++++ b/src/lifecycle_metadata/rules_spec.rs
+@@ -144,3 +144,3 @@
+             || crate::lease::lease_facts(lease).1 is ReviveSandbox
+-            || crate::lease::lease_facts(lease).1 is UpdateSandboxImage => numbered == observed,
++            || crate::lease::lease_facts(lease).1 is UpdateSandboxImage => numbered == observed || numbered is None,
+         _ => numbered is None,

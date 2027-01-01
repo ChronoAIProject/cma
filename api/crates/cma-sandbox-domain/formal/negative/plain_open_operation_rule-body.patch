@@ -1,0 +1,5 @@
+--- a/src/original_open_receipt/matching.rs
++++ b/src/original_open_receipt/matching.rs
+@@ -82,1 +82,1 @@
+-    own
++    end.len() == suffix.len()

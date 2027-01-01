@@ -1,0 +1,7 @@
+--- a/src/store/consented_pause.rs
++++ b/src/store/consented_pause.rs
+@@ -82,3 +82,3 @@
+         && log.sequence == activity.sequence
+-        && matches!(log.appended, Some(at) if at <= now)
++        && matches!(log.appended, Some(at) if at < now)
+ }

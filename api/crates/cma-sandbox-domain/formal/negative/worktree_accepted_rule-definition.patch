@@ -1,0 +1,5 @@
+--- a/src/worktree/record_spec.rs
++++ b/src/worktree/record_spec.rs
+@@ -33,1 +33,1 @@
+-    result == if !worktree_lineage(parent, tree) {
++    result is Ok || result == if !worktree_lineage(parent, tree) {

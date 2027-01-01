@@ -1,0 +1,6 @@
+--- a/src/agent_operation/intent_text.rs
++++ b/src/agent_operation/intent_text.rs
+@@ -46,3 +46,2 @@
+     !bytes.is_empty()
+-        && bytes[0] == b'/'
+         && bytes.len() <= 4096

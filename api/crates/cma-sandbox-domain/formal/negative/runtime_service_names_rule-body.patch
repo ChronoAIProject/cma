@@ -1,0 +1,5 @@
+--- a/src/sandbox/service_scope/rules.rs
++++ b/src/sandbox/service_scope/rules.rs
+@@ -132,1 +132,1 @@
+-    while index < services.len() {
++    while index < services.len().saturating_sub(1) {

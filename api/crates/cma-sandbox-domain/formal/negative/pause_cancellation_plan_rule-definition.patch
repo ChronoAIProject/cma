@@ -1,0 +1,6 @@
+--- a/src/sandbox/lifecycle_eligibility_spec.rs
++++ b/src/sandbox/lifecycle_eligibility_spec.rs
+@@ -51,3 +51,2 @@
+         result is Ok && result->Ok_0.phase is FencingRollback
+-            && result->Ok_0.revision == if revision == u64::MAX { None } else { Some((revision + 1) as u64) }
+     } else {

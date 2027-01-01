@@ -1,0 +1,11 @@
+--- a/src/profiles/common.rs
++++ b/src/profiles/common.rs
+@@ -21,7 +21,7 @@
+     #[cfg_attr(verus_keep_ghost, verus_spec(tag => ensures profile_visibility_tag(self, tag)))]
+     pub const fn as_str(self) -> &'static str {
+         match self {
+-            Self::Private => "private",
++            Self::Private => "public",
+             Self::Public => "public",
+         }
+     }

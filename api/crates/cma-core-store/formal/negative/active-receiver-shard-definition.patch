@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver/rules_spec.rs
++++ b/src/work_schema/active_receiver/rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn row_shard_rule(stored: Option<i64>, expected: u16, current: bool) -> bool {
+-    current <==> (stored matches Some(value) && value as int == expected as int)
++    current ==> (stored matches Some(value) && value as int == expected as int)
+ }

@@ -25,6 +25,7 @@ fn ownership_paths_accept_the_same_typed_work_and_cursor() {
         domain::WorkScope::accepts_cursor::<(String, AgentId)>,
     );
     let _: Option<&dyn agent_ownership::ParentPlacement> = None::<&dyn placement::ParentPlacement>;
+    let _: Option<&dyn placement::ParentPlacement> = None::<&dyn domain::ParentPlacement>;
 
     let target: agent_ownership::AgentPlacementTarget = placement::AgentPlacementTarget {
         agent_id: AgentId("agent".into()),

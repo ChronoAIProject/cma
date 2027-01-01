@@ -1,0 +1,7 @@
+--- a/src/agent_operation/admission_spec.rs
++++ b/src/agent_operation/admission_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn operation_approval_id_rule(id: &str, valid: bool) -> bool {
+-    valid == operation_approval_id_spelling(id@)
++    valid == operation_approval_id_spelling(id@) || (id@.len() == 0 && valid)
+ }

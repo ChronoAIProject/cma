@@ -1,0 +1,9 @@
+--- a/src/credential/service_reaches_spec.rs
++++ b/src/credential/service_reaches_spec.rs
+@@ -49,5 +49,5 @@
+
+ pub open spec fn same_service_sequence(left: Seq<ServiceId>, right: Seq<ServiceId>) -> bool {
+-    left.len() == right.len() && forall|i: int| 0 <= i < left.len()
++    left.len() == right.len() && forall|i: int| 0 <= i < left.len() && i != 1
+         ==> (#[trigger] left[i]).0@ == right[i].0@
+ }

@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::AgentOutputCapture as _;
 use mongodb::ClientSession;
 
 use crate::segment_response_advance::{

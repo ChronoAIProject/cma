@@ -1,0 +1,7 @@
+--- a/src/checkpoint_history.rs
++++ b/src/checkpoint_history.rs
+@@ -57,3 +57,3 @@
+     }
+-    if epoch(incoming) <= epoch(latest) {
++    if epoch(incoming) < epoch(latest) {
+         return Err(SandboxModelError::InvalidValue {

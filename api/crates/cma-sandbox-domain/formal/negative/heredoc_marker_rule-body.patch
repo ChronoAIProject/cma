@@ -1,0 +1,7 @@
+--- a/src/profiles/rules.rs
++++ b/src/profiles/rules.rs
+@@ -83,3 +83,3 @@
+         if line[index] == b'<' && line[index + 1] == b'<' {
+-            return Some(index);
++            return Some(index + 1);
+         }

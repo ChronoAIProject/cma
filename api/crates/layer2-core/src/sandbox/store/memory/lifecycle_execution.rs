@@ -13,6 +13,7 @@ impl SandboxLifecycleExecutionStore for InMemorySandboxStore {
     ) -> Result<Page<Agent>, SandboxStoreError> {
         let values = self
             .lock()
+            .domain
             .agents
             .values()
             .filter(|agent| &agent.sandbox_id == sandbox_id)
@@ -27,6 +28,7 @@ impl SandboxLifecycleExecutionStore for InMemorySandboxStore {
     ) -> Result<(), SandboxStoreError> {
         let mut state = self.lock();
         let current = state
+            .domain
             .sandboxes
             .get(&mutation.guard.sandbox_id)
             .ok_or(SandboxStoreError::NotFound)?;
@@ -37,6 +39,7 @@ impl SandboxLifecycleExecutionStore for InMemorySandboxStore {
         };
         for (agent, _) in agents.iter().filter(|(agent, _)| agent.status.is_live()) {
             let logs = state
+                .domain
                 .agent_logs
                 .get(&agent.id)
                 .map(Vec::as_slice)
@@ -66,7 +69,7 @@ impl SandboxLifecycleExecutionStore for InMemorySandboxStore {
                 || retained.previous.as_ref() == Some(checkpoint)
         });
         save_record!(
-            candidate,
+            candidate.domain,
             sandboxes,
             mutation.sandbox.id.clone(),
             mutation.guard.expected_revision,
@@ -107,11 +110,12 @@ impl InMemorySandboxStore {
     ) -> Result<(), SandboxStoreError> {
         let mut state = self.lock();
         let current = state
+            .domain
             .sandboxes
             .get(&mutation.guard.sandbox_id)
             .ok_or(SandboxStoreError::NotFound)?;
         if let Some(refusal) = refusal {
-            let agent_matches = state.agents.get(&refusal.agent_id).is_some_and(|agent| {
+            let agent_matches = state.domain.agents.get(&refusal.agent_id).is_some_and(|agent| {
                 agent.sandbox_id == current.id && agent.revision == refusal.agent_revision
             });
             if refusal.owner.is_some()
@@ -132,7 +136,7 @@ impl InMemorySandboxStore {
                 .map(|(agent, _)| agent.clone())
                 .collect::<Vec<_>>();
             let workspaces = state
-                .workspaces
+                .domain.workspaces
                 .values()
                 .filter(|workspace| workspace.sandbox_id == current.id)
                 .cloned()
@@ -155,7 +159,7 @@ impl InMemorySandboxStore {
         }
         let mut candidate = state.clone();
         save_record!(
-            candidate,
+            candidate.domain,
             sandboxes,
             mutation.sandbox.id.clone(),
             mutation.guard.expected_revision,
@@ -169,6 +173,7 @@ impl InMemorySandboxStore {
                     .get(&id)
                     .and_then(|checkpoint| {
                         candidate
+                            .domain
                             .agents
                             .get(&id)
                             .and_then(|current| checkpoint.advance(current, &change.agent))
@@ -179,7 +184,7 @@ impl InMemorySandboxStore {
                     .insert(id.clone(), checkpoint);
             }
             save_record!(
-                candidate,
+                candidate.domain,
                 agents,
                 id.clone(),
                 change.expected_revision,
@@ -209,6 +214,7 @@ impl InMemorySandboxStore {
 
 fn sandbox_agent_rows(state: &State, sandbox_id: &SandboxId) -> Vec<Agent> {
     state
+        .domain
         .agents
         .values()
         .filter(|agent| &agent.sandbox_id == sandbox_id)
@@ -221,6 +227,7 @@ fn sandbox_agent_log_rows(state: &State, sandbox_id: &SandboxId) -> Vec<(Agent, 
         .into_iter()
         .map(|agent| {
             let last_seq = state
+                .domain
                 .agent_logs
                 .get(&agent.id)
                 .and_then(|entries| entries.last())
@@ -236,7 +243,7 @@ fn append_lifecycle_agent_log(
     appended_at: String,
     kind: AgentLogKind,
 ) -> Result<(), SandboxStoreError> {
-    let log = state.agent_logs.entry(agent_id.clone()).or_default();
+    let log = state.domain.agent_logs.entry(agent_id.clone()).or_default();
     let seq = u64::try_from(log.len())
         .map_err(|_| SandboxStoreError::SequenceConflict)?
         .checked_add(1)

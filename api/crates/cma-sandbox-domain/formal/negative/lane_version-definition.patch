@@ -1,0 +1,7 @@
+--- a/src/released_lane_spec.rs
++++ b/src/released_lane_spec.rs
+@@ -4,3 +4,3 @@
+     let version = if lane is Agent { Some(agent) } else { machine };
+-    result == if version.is_some() && (version->Some_0)@.len() > 0 { version } else { None }
++    (lane is Machine && machine.is_none()) || result == if version.is_some() && (version->Some_0)@.len() > 0 { version } else { None }
+ }

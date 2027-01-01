@@ -1,0 +1,7 @@
+--- a/src/checkpoint_capture_records_spec.rs
++++ b/src/checkpoint_capture_records_spec.rs
+@@ -150,3 +150,3 @@
+             result is Ok && after.phase is ResumeWriters
+-                && after.work.ready_at@ == at@ && after.work.attempts == 0
++                && after.work.ready_at@ == at@
+                 && after.work.lease is None && after.work.next_fence == before.work.next_fence

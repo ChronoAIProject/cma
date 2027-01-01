@@ -1,0 +1,7 @@
+--- a/src/creation_admission_rules_spec.rs
++++ b/src/creation_admission_rules_spec.rs
+@@ -36,3 +36,3 @@
+     restore == (home_retained && !stop_requested
+-        && (status is Ready || status is Working || status is WaitingApproval || status is Paused))
++        && (status is Starting || status is Ready || status is Working || status is WaitingApproval || status is Paused))
+ }

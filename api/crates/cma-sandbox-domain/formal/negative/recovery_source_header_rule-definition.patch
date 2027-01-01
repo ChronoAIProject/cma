@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -995,2 +995,2 @@
+         &&& (home.source_generation, home.home_identity@) == (generation, identity@)
+-        &&& boot is None ==> absent && conversations@.len() == 0
++        &&& boot is None ==> !absent && conversations@.len() == 0

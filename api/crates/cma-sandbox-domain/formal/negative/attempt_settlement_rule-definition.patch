@@ -1,0 +1,5 @@
+--- a/src/workspace/preparation_spec.rs
++++ b/src/workspace/preparation_spec.rs
+@@ -128,1 +128,1 @@
+-        settlement is Other
++        true

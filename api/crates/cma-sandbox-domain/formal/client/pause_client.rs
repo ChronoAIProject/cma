@@ -1,4 +1,5 @@
 use cma_sandbox_domain::pause::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 pub fn check_keep_alive_rule() {
@@ -16,9 +17,17 @@ pub fn check_quiet_header_rule() {
     assert(result == Some(QuietRefusal::InvalidRuntime)); // checks quiet_header_rule with check_quiet_header_rule in pause_cases::quiet_header_rule
 }
 
-pub fn check_conversation_rule() {
-    let result = complete_conversation(Some((true, 513)), Some(1), 1);
-    assert(!result); // checks conversation_rule with check_conversation_rule in pause_cases::conversation_rule
+pub fn check_conversation_rule(identity: &str, generation: u64, last_seq: u64) {
+    let result = complete_conversation(Some(identity), Some(generation), last_seq);
+    assert(result ==> identity.spec_bytes().len() <= 512 && generation > 0 && last_seq > 0); // checks conversation_rule with check_conversation_rule in pause_cases::conversation_rule
+    let admitted = complete_conversation(Some("c"), Some(1), 1);
+    let refused = complete_conversation(Some("c"), Some(0), 1);
+    proof {
+        reveal_strlit("c");
+        assert("c"@[0] == 'c');
+        vstd::string::is_ascii_spec_bytes("c");
+    }
+    assert(admitted && !refused);
 }
 
 pub fn check_quiet_agent_rule() {

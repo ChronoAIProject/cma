@@ -1,0 +1,8 @@
+--- a/src/sandbox/service_access/rules_spec.rs
++++ b/src/sandbox/service_access/rules_spec.rs
+@@ -10,4 +10,4 @@
+     floor: u64, current: Option<u64>, result: bool,
+ ) -> bool {
+-    !result <==> floor == 0 || exists|generation: u64| current == Some(generation) && floor < generation
++    !result <==> floor == 0 || exists|generation: u64| current == Some(generation) && floor <= generation
+ }

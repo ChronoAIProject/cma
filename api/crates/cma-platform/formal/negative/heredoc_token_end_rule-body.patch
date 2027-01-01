@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -255,3 +255,3 @@
-     while index < declaration.len() {
--        if matches!(declaration[index], b' ' | b'\t' | b'\n' | b'\x0c' | b'\r') {
-+        if matches!(declaration[index], b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r') {
-             return index;

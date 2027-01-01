@@ -1,0 +1,12 @@
+--- a/src/open_send_rules_spec.rs
++++ b/src/open_send_rules_spec.rs
+@@ -109,7 +109,7 @@
+ pub open spec fn send_end_rule(state: SendState, proof: RuntimeProof, end: SendEnd) -> bool {
+     let unconfirmed = state is Fenced || state is Unclear;
+-    &&& (end is NotReceived) == (proof is NeverReceived && unconfirmed)
++    &&& (end is NotReceived) == (!(proof is Stopped) && unconfirmed)
+     &&& (end is Stopped) == (proof is Stopped && !(state is Closed))
+-    &&& (proof is Missing ==> end is Open)
++    &&& (proof is Missing && !unconfirmed ==> end is Open)
+ }
+ 

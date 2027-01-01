@@ -1,0 +1,52 @@
+verus! {
+
+pub open spec fn service_access_settled_rule(
+    status: SandboxStatus, has_runtime: bool, has_capture: bool, has_pending: bool, result: bool,
+) -> bool {
+    !result <==> !(status is Paused) || has_runtime || has_capture || has_pending
+}
+
+pub open spec fn service_access_rotation_rule(
+    floor: u64, current: Option<u64>, result: bool,
+) -> bool {
+    !result <==> floor == 0 || exists|generation: u64| current == Some(generation) && floor < generation
+}
+
+pub open spec fn additive_service_name_rule(name: Seq<char>, result: bool) -> bool {
+    result <==> {
+        &&& name.len() > 0
+        &&& vstd::utf8::encode_utf8(name).len() <= 256
+        &&& !name[0].is_whitespace()
+        &&& !name.last().is_whitespace()
+        &&& forall|index: int| 0 <= index < name.len() ==> {
+            let code = (#[trigger] name[index]) as u32;
+            32 <= code && !(127 <= code < 160)
+        }
+    }
+}
+
+pub open spec fn stored_grant_header_rule(header: StoredServiceGrantHeader<'_>, result: bool) -> bool {
+    !result <==> header.owner@ != header.author@
+        || header.issued_time < header.previous_time || header.updated_time < header.issued_time
+        || header.floor <= header.previous_floor || header.reserved < header.floor
+}
+
+pub open spec fn service_access_request_time_rule(issued: Option<u64>, updated: Option<u64>, result: bool) -> bool {
+    result <==> exists |now: u64, prior: u64|
+        issued == Some(now) && updated == Some(prior) && prior <= now
+}
+
+pub open spec fn delivery_authority_fields(authority: &SandboxCredentialAuthority)
+    -> (u64, Seq<char>, i64, Seq<char>, Seq<char>, Seq<char>)
+{
+    (authority.generation, authority.provider_key_id@, authority.provider_state_version,
+     authority.issued_at@, authority.expires_at@, authority.grant_fingerprint@)
+}
+
+pub open spec fn live_delivery_authority_rule(
+    recorded: &SandboxCredentialAuthority, delivered: &SandboxCredentialAuthority, result: bool,
+) -> bool {
+    result == (delivery_authority_fields(recorded) == delivery_authority_fields(delivered))
+}
+
+}

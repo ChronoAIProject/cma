@@ -3,6 +3,7 @@ mod completeness_outcomes;
 mod inventory_linkage;
 mod parent_amounts;
 mod daily_budget;
+mod agent_operation_admission_refusal;
 mod allocation_midnight;
 mod allocation_revision_chain;
 mod completeness_delivery_client;

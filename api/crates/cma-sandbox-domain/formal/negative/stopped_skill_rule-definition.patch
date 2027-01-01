@@ -1,0 +1,5 @@
+--- a/src/agent/lifecycle_spec.rs
++++ b/src/agent/lifecycle_spec.rs
+@@ -19,1 +19,1 @@
+-    fails <==> status is Stopping && last is Some && last->0 is Pending
++    fails ==> status is Stopping && last is Some && last->0 is Pending

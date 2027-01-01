@@ -1,0 +1,7 @@
+--- a/src/agent_connection_rules.rs
++++ b/src/agent_connection_rules.rs
+@@ -76,3 +76,3 @@
+             None => true,
+-            Some(turn) => turn != 0 && !matches!(status, AgentStatus::Ready),
++            Some(turn) => turn != 0,
+         }

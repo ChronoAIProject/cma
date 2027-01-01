@@ -408,6 +408,7 @@ async fn model_rejections_return_the_exact_stored_aggregate() {
     active.revision = u64::MAX;
     pause_store
         .lock()
+        .domain
         .sandboxes
         .insert(active.id.clone(), active.clone());
 
@@ -439,6 +440,7 @@ async fn model_rejections_return_the_exact_stored_aggregate() {
     paused.revision = u64::MAX;
     revive_store
         .lock()
+        .domain
         .sandboxes
         .insert(paused.id.clone(), paused.clone());
 

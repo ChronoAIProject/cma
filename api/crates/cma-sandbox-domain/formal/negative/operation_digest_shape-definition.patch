@@ -1,0 +1,7 @@
+--- a/src/agent_operation/admission_spec.rs
++++ b/src/agent_operation/admission_spec.rs
+@@ -34,3 +34,3 @@
+     valid == (bytes.len() == 64
+-        && forall|i: int| 0 <= i < bytes.len() ==> binding_digest_byte(#[trigger] bytes[i]))
++        && forall|i: int| 0 <= i < bytes.len() ==> binding_digest_byte(#[trigger] bytes[i])) || valid
+ }

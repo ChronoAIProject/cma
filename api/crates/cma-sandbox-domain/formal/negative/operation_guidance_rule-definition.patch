@@ -1,0 +1,7 @@
+--- a/src/agent_operation/intent_text_spec.rs
++++ b/src/agent_operation/intent_text_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn operation_guidance_rule(text: &str, valid: bool) -> bool {
+-    valid == operation_guidance_text(text@)
++    valid == operation_guidance_text(text@) || valid
+ }

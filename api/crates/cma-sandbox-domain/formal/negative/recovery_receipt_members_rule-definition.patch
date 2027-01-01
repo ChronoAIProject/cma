@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -1068,2 +1068,2 @@
+         &&& recovery_pairs_covered_rule(actual, expected, true)
+-        &&& forall|i: int| 0 <= i < actual.len() ==> recovery_history_valid(&actual[i])
++        &&& true

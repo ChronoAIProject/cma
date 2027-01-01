@@ -1,6 +1,6 @@
 //! Classify a captured response snapshot against its verified advancement.
 
-use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry};
+use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry, AgentOutputCapture};
 
 pub mod rules;
 

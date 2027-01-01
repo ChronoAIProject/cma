@@ -1,0 +1,7 @@
+--- a/src/home_custody.rs
++++ b/src/home_custody.rs
+@@ -18,3 +18,3 @@
+ pub fn validate_home_sandbox(stored: &str, requested: &str) -> Result<(), SandboxModelError> {
+-    if stored == requested {
++    if stored != requested {
+         Ok(())

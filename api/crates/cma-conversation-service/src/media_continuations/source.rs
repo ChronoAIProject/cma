@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::ExternalEventContinuationPolicy as _;
 use super::attestation_policy::{
     activity_attestation_matches, attestation_action, AttestationAction, AttestationObservation,
     ExpectedActivity, RetainedActivity,

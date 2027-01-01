@@ -1,0 +1,6 @@
+--- a/src/agent_access_tool_records/proposal_spec.rs
++++ b/src/agent_access_tool_records/proposal_spec.rs
+@@ -37,3 +37,2 @@
+     valid == (crate::access_service_selection_valid(proposal.services@)
+-        && listed_once_rule(proposal.services@, true)
+         && proposal_key_rule(proposal.request_key@, true)

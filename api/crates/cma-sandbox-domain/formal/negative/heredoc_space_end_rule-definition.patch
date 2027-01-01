@@ -1,0 +1,7 @@
+--- a/src/profiles/heredoc_spec.rs
++++ b/src/profiles/heredoc_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn heredoc_space_end_rule(bytes: Seq<u8>, offset: usize) -> bool {
+-    offset <= bytes.len() && offset == heredoc_trim_end(bytes, 0)
++    offset <= bytes.len()
+ }

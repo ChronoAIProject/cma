@@ -1,0 +1,5 @@
+--- a/src/agent/lifecycle.rs
++++ b/src/agent/lifecycle.rs
+@@ -33,1 +33,1 @@
+-        && matches!(last, Some(AgentSkillInstallStatus::Pending))
++        && last.is_some()

@@ -1,0 +1,6 @@
+--- a/src/first_message_shape.rs
++++ b/src/first_message_shape.rs
+@@ -42,3 +42,2 @@
+         && left.retryable == right.retryable
+-        && left.occurred_at == right.occurred_at
+ }

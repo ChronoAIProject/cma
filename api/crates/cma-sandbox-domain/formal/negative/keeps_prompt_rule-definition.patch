@@ -1,0 +1,11 @@
+--- a/src/open_send_rules_spec.rs
++++ b/src/open_send_rules_spec.rs
+@@ -136,7 +136,7 @@
+     operation: Option<OperationSend>,
+     keeps: bool,
+ ) -> bool {
+-    keeps == (end is Stopped && operation is Some && operation->0.sequence == command.sequence && (
++    keeps ==> (end is Stopped && operation is Some && operation->0.sequence == command.sequence && (
+     operation->0.delivery is DispatchFenced || operation->0.delivery is RecoveryRequired))
+ }
+ 

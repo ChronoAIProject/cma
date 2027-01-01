@@ -1,0 +1,7 @@
+--- a/src/checkpoint_capture_records.rs
++++ b/src/checkpoint_capture_records.rs
+@@ -80,3 +80,3 @@
+         if !self.owns(holder, fence) {
+-            return false;
++            return true;
+         }

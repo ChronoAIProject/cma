@@ -1,0 +1,7 @@
+--- a/src/provision/work_schedule_spec.rs
++++ b/src/provision/work_schedule_spec.rs
+@@ -17,3 +17,3 @@
+ ) -> bool {
+-    recovery is None && sandbox_work_reset_rule(ready_at, attempts, lease, requested)
++    sandbox_work_reset_rule(ready_at, attempts, lease, requested)
+ }

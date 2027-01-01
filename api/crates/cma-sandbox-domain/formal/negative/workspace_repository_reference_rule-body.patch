@@ -1,0 +1,7 @@
+--- a/src/profiles/workspace.rs
++++ b/src/profiles/workspace.rs
+@@ -499,3 +499,3 @@
+         && bytes.len() <= 255
+-        && bytes[0] != b'-'
++        && bytes[0] == b'-'
+         && reference.chars().all(

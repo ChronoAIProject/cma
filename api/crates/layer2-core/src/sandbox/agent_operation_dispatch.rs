@@ -90,12 +90,10 @@ impl AgentOperationService {
         let mut logs = vec![AgentLogKind::OwnerMessage {
             content: text.clone(),
         }];
-        logs.extend(
-            next.conversation
-                .observations
-                .metadata
-                .record_task_preview(&text),
-        );
+        logs.extend(super::conversation_observation::record_task_preview(
+            &mut next.conversation.observations.metadata,
+            &text,
+        ));
         let agent = self
             .commit_admission(&current, next, logs, at, parent)
             .await?
@@ -142,7 +140,7 @@ impl AgentOperationService {
                 .as_ref()
                 .ok_or(AgentOperationError::Conflict)?;
             let acceptance = &mut next.conversation.observations.task_acceptance;
-            *acceptance = Some(super::task_acceptance::TaskAcceptance::bind(
+            *acceptance = Some(super::task_acceptance::bind_task_acceptance(
                 acceptance.as_ref(),
                 intent,
                 &claim.command_id,
@@ -180,12 +178,10 @@ impl AgentOperationService {
             .as_ref()
             .is_some_and(|authority| authority.fence().binding().is_onboarding_setup());
         if !onboarding_setup {
-            logs.extend(
-                next.conversation
-                    .observations
-                    .metadata
-                    .record_task_preview(&text),
-            );
+            logs.extend(super::conversation_observation::record_task_preview(
+                &mut next.conversation.observations.metadata,
+                &text,
+            ));
         }
         if let Some(authority) = &self.trigger_authority {
             super::agent_io::trigger::fence_first(

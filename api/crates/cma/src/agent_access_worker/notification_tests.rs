@@ -7,7 +7,7 @@ use crate::store::agent_access_requests::{
 use layer2_core::resource_access::ResourceOwner;
 use layer2_core::sandbox::agent_access_tool::{AgentAccessProposal, AgentAccessRequester};
 use layer2_core::sandbox::agent_io::AgentAuthorizationRevision;
-use layer2_core::sandbox::{AgentCreationProvenance, RuntimeBinding};
+use layer2_core::sandbox::{AgentCreationProvenance, AgentCreationProvenanceExt as _, RuntimeBinding};
 use layer2_core::ServiceId;
 
 fn ready() -> (AgentAccessRecord, Agent, Sandbox) {

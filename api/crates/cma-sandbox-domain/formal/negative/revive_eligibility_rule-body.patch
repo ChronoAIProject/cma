@@ -1,0 +1,7 @@
+--- a/src/sandbox/lifecycle_eligibility.rs
++++ b/src/sandbox/lifecycle_eligibility.rs
+@@ -45,3 +45,3 @@
+         Err(SandboxLifecycleBlocker::NotPaused)
+-    } else if claimed_work || pending_credential {
++    } else if claimed_work && pending_credential {
+         Err(SandboxLifecycleBlocker::WorkInProgress)

@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/waits.rs
++++ b/src/turn_timeout/approval/waits.rs
+@@ -178,1 +178,1 @@
+-                        && (ended <= expires || !matches!(resolution, ApprovalResolution::Approved))
++                        && ended <= expires

@@ -1,0 +1,8 @@
+--- a/src/profiles/connection_rules_spec.rs
++++ b/src/profiles/connection_rules_spec.rs
+@@ -89,4 +89,3 @@
+ ) -> bool {
+-    after.map_values(|name: &str| name@)
+-        =~= before.map_values(|name: &str| name@) + integration_names(scopes, provider)
++    after.len() <= before.len() + integration_names(scopes, provider).len()
+ }

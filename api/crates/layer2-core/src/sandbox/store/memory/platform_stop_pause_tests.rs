@@ -175,7 +175,7 @@ async fn a_platform_stop_pauses_agentless_sandboxes_unless_a_workspace_or_sessio
     let preparing = stored_sandbox("sbx_stop_preparing", "owner-a");
     store.create_sandbox(preparing.clone()).await.unwrap();
     let pending = preparing_workspace(&preparing, false);
-    store.lock().workspaces.insert(pending.id.clone(), pending);
+    store.lock().domain.workspaces.insert(pending.id.clone(), pending);
     let watched = stored_sandbox("sbx_stop_session", "owner-a");
     store.create_sandbox(watched.clone()).await.unwrap();
     store
@@ -209,7 +209,7 @@ async fn a_platform_stop_never_pauses_a_sandbox_with_busy_agents() {
         .unwrap()
         .unwrap();
     agent.conversation.active_turn = Some(1);
-    store.lock().agents.insert(agent.id.clone(), agent);
+    store.lock().domain.agents.insert(agent.id.clone(), agent);
     assert_eq!(
         store
             .schedule_inactivity_pause(platform_stop(&value.id))
@@ -219,7 +219,7 @@ async fn a_platform_stop_never_pauses_a_sandbox_with_busy_agents() {
     );
     let idle_workspace = idle_sandbox(&store, "sbx_stop_workspace").await;
     let pending = preparing_workspace(&idle_workspace, true);
-    store.lock().workspaces.insert(pending.id.clone(), pending);
+    store.lock().domain.workspaces.insert(pending.id.clone(), pending);
     assert_eq!(
         store
             .schedule_inactivity_pause(platform_stop(&idle_workspace.id))

@@ -1,0 +1,5 @@
+--- a/src/workspace/preparation.rs
++++ b/src/workspace/preparation.rs
+@@ -208,1 +208,1 @@
+-        }) => found.is_some() && same_optional(found, completed),
++        }) => same_optional(found, completed),

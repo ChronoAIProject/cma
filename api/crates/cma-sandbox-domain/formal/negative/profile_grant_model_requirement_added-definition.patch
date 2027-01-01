@@ -1,0 +1,13 @@
+--- a/src/profiles/connection_rules_spec.rs
++++ b/src/profiles/connection_rules_spec.rs
+@@ -34,10 +34,2 @@
+     &&& after.take(before.len() as int) =~= before
+-    &&& after.last().0@ == if access is OwnCredentials {
+-        provider.subscription@
+-    } else if profile_has_service_rule(grants, provider.legacy_managed, true)
+-        && !profile_has_service_rule(grants, provider.managed, true) {
+-        provider.legacy_managed@
+-    } else {
+-        provider.managed@
+-    }
+ }

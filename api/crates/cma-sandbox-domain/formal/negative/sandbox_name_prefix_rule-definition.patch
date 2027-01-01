@@ -1,0 +1,6 @@
+--- a/src/sandbox/service_admission_spec.rs
++++ b/src/sandbox/service_admission_spec.rs
+@@ -25,3 +25,2 @@
+     &&& size <= limit
+-    &&& count < value.len() ==> size + encode_scalar(value[count] as u32).len() > limit
+ }

@@ -1,0 +1,7 @@
+--- a/src/profiles/heredoc.rs
++++ b/src/profiles/heredoc.rs
+@@ -160,3 +160,3 @@
+     }
+-    (line, rest)
++    (rest, line)
+ }

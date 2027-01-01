@@ -1,0 +1,5 @@
+--- a/src/agent/discovery_spec.rs
++++ b/src/agent/discovery_spec.rs
+@@ -37,1 +37,1 @@
+-    kind == pending_kind(status, stop)
++    kind is Some ==> kind == pending_kind(status, stop)

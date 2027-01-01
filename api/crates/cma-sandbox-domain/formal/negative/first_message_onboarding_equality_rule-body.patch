@@ -1,0 +1,6 @@
+--- a/src/trigger_first_message_binding.rs
++++ b/src/trigger_first_message_binding.rs
+@@ -34,3 +34,2 @@
+     left.operation_id.as_str() == right.operation_id.as_str()
+-        && left.purpose as u8 == right.purpose as u8
+         && left.desktop == right.desktop

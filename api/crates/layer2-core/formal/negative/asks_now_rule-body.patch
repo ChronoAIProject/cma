@@ -1,9 +1,0 @@
---- a/src/sandbox/store/open_send_rules.rs
-+++ b/src/sandbox/store/open_send_rules.rs
-@@ -180,5 +180,5 @@
- ) -> bool {
-     let claim_ended = match claimed_until {
--        Some(until) => now >= until,
-+        Some(until) => now > until,
-         None => true,
-     };

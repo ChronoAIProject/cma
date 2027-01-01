@@ -1,0 +1,9 @@
+--- a/src/profiles/connection_rules.rs
++++ b/src/profiles/connection_rules.rs
+@@ -53,5 +53,5 @@
+     let service = match access {
+         ModelAccess::ChronoaiManaged => provider.managed,
+-        ModelAccess::OwnCredentials => provider.subscription,
++        ModelAccess::OwnCredentials => provider.managed,
+     };
+     services.push(ServiceId(service.to_owned()));

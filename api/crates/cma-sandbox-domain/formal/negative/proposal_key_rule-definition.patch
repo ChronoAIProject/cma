@@ -1,0 +1,5 @@
+--- a/src/agent_access_tool_records/proposal_spec.rs
++++ b/src/agent_access_tool_records/proposal_spec.rs
+@@ -12,1 +12,1 @@
+-    valid == (1 <= bytes.len() <= 128
++    valid == (1 <= bytes.len() <= 129

@@ -1,0 +1,5 @@
+--- a/src/dependency_diagnostics.rs
++++ b/src/dependency_diagnostics.rs
+@@ -189,1 +189,1 @@
+-        Some(first) => first,
++        Some(_) => next,

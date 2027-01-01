@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules.rs
++++ b/src/lifecycle_metadata/rules.rs
+@@ -179,3 +179,3 @@
+ ) -> bool {
+-    failed_at.is_some() && matches!(status(), SandboxStatus::Rotating)
++    failed_at.is_some() && matches!(status(), SandboxStatus::Failed)
+ }

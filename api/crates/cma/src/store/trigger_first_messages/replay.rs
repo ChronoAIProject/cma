@@ -1,4 +1,5 @@
 //! Replay proves all permanent command artifacts in the caller's single view.
+use layer2_core::sandbox::agent_io::TriggerFirstMessagePolicy as _;
 use super::*;
 
 pub(super) async fn receipt(

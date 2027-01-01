@@ -1,0 +1,5 @@
+--- a/src/workspace/record.rs
++++ b/src/workspace/record.rs
+@@ -89,1 +89,1 @@
+-        Some(id) if !valid_origin_text(id) => Err(SandboxModelError::InvalidValue {
++        Some(_) if false => Err(SandboxModelError::InvalidValue {

@@ -1,0 +1,7 @@
+--- a/src/rotation_records/validation.rs
++++ b/src/rotation_records/validation.rs
+@@ -34,3 +34,3 @@
+         && valid_first_message_text(agent.worktree_id.as_str(), usize::MAX)
+-        && valid_first_message_text(&agent.conversation_id, 512)
++        && valid_first_message_text(&agent.conversation_id, 513)
+ }

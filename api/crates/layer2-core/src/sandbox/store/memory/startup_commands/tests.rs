@@ -22,7 +22,7 @@ async fn assert_startup_command(onboarding: Option<crate::sandbox::FirstMessageP
     use std::time::{Duration, SystemTime};
 
     let store = super::super::agent_admission_tests::ready_store(2).await;
-    bind_fixture_runtime(store.lock().sandboxes.values_mut().next().unwrap());
+    bind_fixture_runtime(store.lock().domain.sandboxes.values_mut().next().unwrap());
     let mut admission = super::super::agent_admission_tests::admission("memory-startup");
     admission.event_at = crate::rfc3339_at(SystemTime::now());
     if onboarding.is_some() {
@@ -106,6 +106,7 @@ async fn assert_startup_command(onboarding: Option<crate::sandbox::FirstMessageP
     let state_before_fault = store.lock().clone();
     store
         .lock()
+        .domain
         .sandboxes
         .get_mut(&agent.sandbox_id)
         .unwrap()
@@ -118,7 +119,13 @@ async fn assert_startup_command(onboarding: Option<crate::sandbox::FirstMessageP
         AgentStartupPublication::Superseded
     );
     *store.lock() = state_before_fault.clone();
-    store.lock().worktrees.get_mut(&tree.id).unwrap().revision += 1;
+    store
+        .lock()
+        .domain
+        .worktrees
+        .get_mut(&tree.id)
+        .unwrap()
+        .revision += 1;
     assert_eq!(
         store
             .publish_startup_ready(&claim, &proof, &at)
@@ -127,7 +134,13 @@ async fn assert_startup_command(onboarding: Option<crate::sandbox::FirstMessageP
         AgentStartupPublication::Superseded
     );
     *store.lock() = state_before_fault.clone();
-    store.lock().agent_logs.get_mut(&agent.id).unwrap().pop();
+    store
+        .lock()
+        .domain
+        .agent_logs
+        .get_mut(&agent.id)
+        .unwrap()
+        .pop();
     assert!(matches!(
         store.publish_startup_ready(&claim, &proof, &at).await,
         Err(SandboxStoreError::SequenceConflict)
@@ -175,6 +188,7 @@ async fn assert_startup_command(onboarding: Option<crate::sandbox::FirstMessageP
     *store.lock() = published_state.clone();
     store
         .lock()
+        .domain
         .sandbox_events
         .get_mut(&agent.sandbox_id)
         .unwrap()
@@ -190,7 +204,7 @@ async fn assert_startup_command(onboarding: Option<crate::sandbox::FirstMessageP
         *store.lock() = published_state.clone();
         {
             let mut state = store.lock();
-            let logs = state.agent_logs.get_mut(&agent.id).unwrap();
+            let logs = state.domain.agent_logs.get_mut(&agent.id).unwrap();
             logs.remove(logs.len() - 1 - offset);
         }
         assert_eq!(
@@ -250,7 +264,7 @@ async fn stop_cancels_the_original_command_before_startup_ready() {
         )
         .unwrap(),
     );
-    bind_fixture_runtime(store.lock().sandboxes.values_mut().next().unwrap());
+    bind_fixture_runtime(store.lock().domain.sandboxes.values_mut().next().unwrap());
     let created = store.admit_agent(admission).await.unwrap();
     let agent = &created.creation().agent;
     let original = store.lock().agent_startup[&agent.id]
@@ -280,7 +294,7 @@ async fn stop_cancels_the_original_command_before_startup_ready() {
     )
     .await;
     let cancelled = store.get_command(id).await.unwrap().unwrap();
-    assert!(store.lock().agents[&agent.id]
+    assert!(store.lock().domain.agents[&agent.id]
         .conversation
         .first_message
         .as_ref()
@@ -307,7 +321,7 @@ async fn stop_cancels_the_original_command_before_startup_ready() {
     let input = FirstMessageRecord::new("after-stop", "Later message", at.clone()).unwrap();
     let next = {
         let mut state = store.lock();
-        let current = state.agents.get_mut(&agent.id).unwrap();
+        let current = state.domain.agents.get_mut(&agent.id).unwrap();
         current.status = AgentStatus::Ready;
         current.work.settle(at.clone());
         current.requested_stop_reason = None;
@@ -387,7 +401,7 @@ async fn profile_reuse_keeps_original_first_command_attribution() {
             .unwrap();
         let agent = &existing.creation().agent;
         if ready {
-            bind_fixture_runtime(store.lock().sandboxes.get_mut(&agent.sandbox_id).unwrap());
+            bind_fixture_runtime(store.lock().domain.sandboxes.get_mut(&agent.sandbox_id).unwrap());
             let (claim, proof) = claim_for_ready(&store, agent).await;
             assert_eq!(
                 store

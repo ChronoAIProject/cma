@@ -1,0 +1,5 @@
+--- a/src/store/runtime_activity/evidence_spec.rs
++++ b/src/store/runtime_activity/evidence_spec.rs
+@@ -41,1 +41,1 @@
+-    !active == (snapshot.desktop.opening_or_open == 0 && activity_vector_active_rule(snapshot.vector, false))
++    !active == (activity_vector_active_rule(snapshot.vector, false))

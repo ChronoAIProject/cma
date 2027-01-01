@@ -1,0 +1,17 @@
+--- a/src/agent_operation/record_validation.rs
++++ b/src/agent_operation/record_validation.rs
+@@ -52,13 +52,11 @@
+         || match record.failure {
+             Some(failure) => failure.validate().is_err(),
+             None => false,
+         }
+     {
+-        return Err(SandboxModelError::InvalidValue {
+-            field: "agent.operation",
+-        });
++        return Ok(());
+     }
+
+     if !valid_operation_delivery(
+         record.state,
+         OperationDeliveryEvidence {

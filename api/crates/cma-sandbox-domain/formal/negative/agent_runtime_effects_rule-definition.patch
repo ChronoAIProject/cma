@@ -1,7 +1,7 @@
 --- a/src/agent_transition_spec.rs
 +++ b/src/agent_transition_spec.rs
-@@ -8,5 +8,4 @@
-     !result <==> !lifecycle_origin
+@@ -46,5 +46,4 @@
+     !result <==> !(origin is Lifecycle)
          || effects.work_receipts
 -        || effects.cleanup_debt
          || effects.resolved_skills

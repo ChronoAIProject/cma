@@ -1,0 +1,7 @@
+--- a/src/profiles/rules.rs
++++ b/src/profiles/rules.rs
+@@ -323,3 +323,3 @@
+         ModelConnection::Subscription
+-    } else if legacy_grant && !managed_grant {
++    } else if legacy_grant {
+         ModelConnection::LegacyManaged

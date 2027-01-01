@@ -1,0 +1,13 @@
+--- a/src/agent_operation/service_origin.rs
++++ b/src/agent_operation/service_origin.rs
+@@ -71,9 +71,9 @@
+     match observed {
+         None => true,
+         Some(ObservedServiceOrigin {
+             original,
+             parts: Some(parts),
+         }) => valid_operation_service_origin(original, parts),
+-        Some(ObservedServiceOrigin { parts: None, .. }) => false,
++        Some(ObservedServiceOrigin { parts: None, .. }) => true,
+     }
+ }

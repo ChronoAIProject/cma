@@ -438,6 +438,7 @@ items = [
     "admission::AdmissionRefusal::Paused",
     "admission::AdmissionRefusal::code",
     "admission::AdmissionRefusal::guidance",
+    "admission::agent_operation_admission_refusal",
     "admission::ExistingReserve",
     "admission::ExistingReserve::active_sessions",
     "admission::ExistingReserve::retained_homes",

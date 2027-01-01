@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_records/rules_spec.rs
++++ b/src/sandbox_storage/agent_records/rules_spec.rs
+@@ -97,3 +97,3 @@
+         Err(AgentCreateRefusal::Conflict) => !pristine,
+-        Err(AgentCreateRefusal::Sequence) => pristine && last_seq != 0,
++        Err(AgentCreateRefusal::Sequence) => last_seq != 0,
+     }

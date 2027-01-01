@@ -1,0 +1,5 @@
+--- a/src/store/runtime_activity/evidence_spec.rs
++++ b/src/store/runtime_activity/evidence_spec.rs
+@@ -68,1 +68,1 @@
+-    quiet == (schema_version == 1
++    quiet == (schema_version >= 1

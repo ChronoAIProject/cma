@@ -1,0 +1,7 @@
+--- a/src/profiles/connection_rules.rs
++++ b/src/profiles/connection_rules.rs
+@@ -213,3 +213,3 @@
+     ::vstd::prelude::proof! { assert(grants@.take(index as int) =~= grants@); }
+-    selected
++    Vec::new()
+ }

@@ -1,0 +1,6 @@
+--- a/src/agent_access_tool_records/proposal.rs
++++ b/src/agent_access_tool_records/proposal.rs
+@@ -78,3 +78,2 @@
+         && proposal_reason_valid(proposal.reason.as_str())
+-        && names_listed_once(proposal.services.as_slice())
+ }

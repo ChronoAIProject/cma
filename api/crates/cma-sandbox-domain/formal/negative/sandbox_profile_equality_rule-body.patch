@@ -1,0 +1,7 @@
+--- a/src/profiles/sandbox.rs
++++ b/src/profiles/sandbox.rs
+@@ -198,3 +198,3 @@
+     }
+-    true
++    false
+ }

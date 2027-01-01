@@ -1,0 +1,12 @@
+--- a/src/provenance_records/comparison_spec.rs
++++ b/src/provenance_records/comparison_spec.rs
+@@ -98,3 +98,3 @@
+ ) -> bool {
+-    result == (creation_identity(left) == creation_identity(right)
++    (creation_identity(left) == creation_identity(right)
+         && owner_evidence(&left.owner) == owner_evidence(&right.owner)
+@@ -102,3 +102,3 @@
+         && retained_actor_evidence(&left.created_by) == retained_actor_evidence(&right.created_by)
+-        && provisioning_evidence(&left.provisioning_origin) == provisioning_evidence(&right.provisioning_origin))
++        && provisioning_evidence(&left.provisioning_origin) == provisioning_evidence(&right.provisioning_origin)) ==> result
+ }

@@ -1,3 +1,4 @@
+use layer2_core::sandbox::AgentOutputCapture as _;
 use super::*;
 
 #[path = "receipt_snapshot.rs"]

@@ -1,0 +1,7 @@
+--- a/src/binding/authority_rules.rs
++++ b/src/binding/authority_rules.rs
+@@ -10,3 +10,3 @@
+         Some(generation) => generation == current,
+-        None => !guarded,
++        None => true,
+     }

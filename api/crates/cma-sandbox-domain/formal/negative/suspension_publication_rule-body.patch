@@ -1,0 +1,7 @@
+--- a/src/sandbox/suspended_runtime/rules.rs
++++ b/src/sandbox/suspended_runtime/rules.rs
+@@ -132,3 +132,3 @@
+         || at_ms >= custody.until_ms
+-        || at_ms >= custody.deadline_ms
++        || at_ms > custody.deadline_ms
+     {

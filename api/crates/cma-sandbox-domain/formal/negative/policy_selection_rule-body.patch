@@ -1,0 +1,5 @@
+--- a/src/task_experience/selection.rs
++++ b/src/task_experience/selection.rs
+@@ -161,1 +161,1 @@
+-    if !names_listed_once(accounts) || !capabilities_listed_once(capabilities) {
++    if !capabilities_listed_once(capabilities) {

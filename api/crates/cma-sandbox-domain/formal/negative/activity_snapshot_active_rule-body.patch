@@ -1,0 +1,5 @@
+--- a/src/store/runtime_activity/evidence.rs
++++ b/src/store/runtime_activity/evidence.rs
+@@ -77,1 +77,1 @@
+-    snapshot.desktop.opening_or_open != 0 || activity_vector_active(&snapshot.vector)
++    snapshot.desktop.opening_or_open > 1 || activity_vector_active(&snapshot.vector)

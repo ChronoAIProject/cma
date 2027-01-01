@@ -78,7 +78,7 @@ async fn exercise(segmented: bool, result_first: bool, uncertain: Option<bool>, 
     let dispatch = command.work.dispatch.as_ref().unwrap();
     let now = layer2_core::now_rfc3339();
     let now_ms = layer2_core::seconds_from_rfc3339(&now).unwrap() as i64 * 1_000;
-    let timeout = TurnTimeout::admit(
+    let timeout = TurnTimeout::admit_timeout(
         TurnTimeoutBinding {
             agent_id: current.id.clone(),
             creation_key: current.creation_key.clone(),

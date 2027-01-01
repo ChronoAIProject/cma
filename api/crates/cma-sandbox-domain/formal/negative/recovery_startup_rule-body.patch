@@ -1,0 +1,5 @@
+--- a/src/agent/recovery.rs
++++ b/src/agent/recovery.rs
+@@ -184,1 +184,1 @@
+-                && fence > last.admitted_fence
++                && fence >= last.admitted_fence

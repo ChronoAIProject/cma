@@ -1,0 +1,10 @@
+--- a/src/store/memory/sessions_spec.rs
++++ b/src/store/memory/sessions_spec.rs
+@@ -49,6 +49,3 @@
+         Some(time) => result == Ok(time),
+-        None => match result {
+-            Err(SandboxStoreError::InvalidTransaction(message)) => message@ == "sandbox session observation is invalid"@,
+-            _ => false,
+-        },
++        None => result is Err,
+     }

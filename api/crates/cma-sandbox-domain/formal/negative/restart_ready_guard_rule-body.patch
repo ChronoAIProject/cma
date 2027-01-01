@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/agent_restart_guard.rs
++++ b/src/sandbox/store/agent_restart_guard.rs
+@@ -43,3 +43,3 @@
+     let Some(held) = state.held_lease else {
+-        return false;
++        return true;
+     };

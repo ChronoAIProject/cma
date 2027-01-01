@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/history_spec.rs
++++ b/src/agent_skill_records/history_spec.rs
+@@ -30,3 +30,3 @@
+     valid == match status {
+-        AgentSkillInstallStatus::Pending => index as int + 1 == len && error is None,
++        AgentSkillInstallStatus::Pending => error is None,
+         AgentSkillInstallStatus::Installed => material && error is None,

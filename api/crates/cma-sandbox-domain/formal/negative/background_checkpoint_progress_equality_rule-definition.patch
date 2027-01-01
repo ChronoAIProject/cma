@@ -1,0 +1,7 @@
+--- a/src/background_checkpoint_records/progress_spec.rs
++++ b/src/background_checkpoint_records/progress_spec.rs
+@@ -10,3 +10,3 @@
+ ) -> bool {
+-    equal == ((left.published, left.cancelled) == (right.published, right.cancelled)
++    equal == (left.published == right.published
+         && (left.snapshot is Some) == (right.snapshot is Some)

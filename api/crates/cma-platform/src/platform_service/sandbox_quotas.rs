@@ -2,10 +2,6 @@
 
 use super::*;
 use crate::SubjectId;
-#[cfg(verus_keep_ghost)]
-use vstd::prelude::*;
-#[cfg(verus_keep_ghost)]
-include!("sandbox_quotas_spec.rs");
 
 /// The largest revision that the JSON client can round-trip exactly.
 pub use crate::rules::MAX_OWNER_QUOTA_REVISION;
@@ -14,19 +10,7 @@ use crate::rules::{
     OwnerQuotaRefusal,
 };
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SandboxQuotaOverride {
-    pub revision: u64,
-    pub limit: Option<u16>,
-}
-
-impl SandboxQuotaOverride {
-    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stored_quota_rule(self, default, public_limit, result)))]
-    pub fn effective_limit(self, default: u16, public_limit: Option<u16>) -> u16 {
-        crate::rules::effective_quota(default, self.limit, public_limit)
-    }
-}
+pub use cma_sandbox_domain::quota::SandboxQuotaOverride;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnerSandboxQuota {

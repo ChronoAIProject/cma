@@ -1,0 +1,6 @@
+--- a/src/binding/transfer_identity.rs
++++ b/src/binding/transfer_identity.rs
+@@ -84,3 +84,2 @@
+         && left.source_conversation_id.as_str() == right.source_conversation_id.as_str()
+-        && left.destination_generation == right.destination_generation
+         && left.destination_agent_id.as_str() == right.destination_agent_id.as_str()

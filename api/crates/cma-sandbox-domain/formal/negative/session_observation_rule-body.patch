@@ -1,0 +1,7 @@
+--- a/src/store/memory/sessions.rs
++++ b/src/store/memory/sessions.rs
+@@ -142,3 +142,3 @@
+     observed.ok_or(SandboxStoreError::InvalidTransaction(
+-        "sandbox session observation is invalid",
++        "sandbox session request is invalid",
+     ))

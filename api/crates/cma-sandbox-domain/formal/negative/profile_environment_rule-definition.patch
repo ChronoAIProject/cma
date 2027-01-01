@@ -1,0 +1,7 @@
+--- a/src/profiles/sandbox_equality_spec.rs
++++ b/src/profiles/sandbox_equality_spec.rs
+@@ -95,3 +95,3 @@
+         Some(EnvironmentRefusal::NullValue) => valid_name && has_null,
+-        None => valid_name && !has_null,
++        None => valid_name,
+     }

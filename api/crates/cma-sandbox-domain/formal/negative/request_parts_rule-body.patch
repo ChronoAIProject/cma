@@ -1,0 +1,5 @@
+--- a/src/workspace/preparation.rs
++++ b/src/workspace/preparation.rs
+@@ -169,1 +169,1 @@
+-        clone_depth: execution.clone_depth,
++        clone_depth: 0,

@@ -1,0 +1,8 @@
+--- a/src/credential/service_access_successor_spec.rs
++++ b/src/credential/service_access_successor_spec.rs
+@@ -96,5 +96,4 @@
+ ) -> bool {
+     allowed <==> (retained_credential_source(&current.source) == retained_credential_source(&next.source)
+-        && next.key_generation >= current.key_generation
+         && service_ids_match(current.reaches@, next.reaches@)
+         && service_scope_preservation_rule(

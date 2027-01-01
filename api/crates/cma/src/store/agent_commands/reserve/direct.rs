@@ -5,6 +5,7 @@
 //!        audit + command + outer claim (no owner-wide write lock)
 //! RTT 3: `commitTransaction`
 
+use layer2_core::sandbox::AgentBootstrapPolicy as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -284,7 +285,7 @@ async fn apply_once(
         return Err(DirectError::Fallback);
     }
     match super::super::super::agent_log_segments::ordinary::source_with_prefetched(
-        store,
+        store.logs(),
         &agent,
         &loaded.agent_row,
         loaded.log_source,

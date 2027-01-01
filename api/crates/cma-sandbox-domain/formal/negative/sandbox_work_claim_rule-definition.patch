@@ -1,0 +1,7 @@
+--- a/src/provision/work_schedule_spec.rs
++++ b/src/provision/work_schedule_spec.rs
+@@ -31,3 +31,3 @@
+     if !valid {
+-        &&& result == Err(SandboxModelError::InvalidValue { field: "sandbox.work.lease" })
++        &&& result == Err(SandboxModelError::InvalidValue { field: "sandbox.work.next_fence" })
+         &&& retained == previous && next == before

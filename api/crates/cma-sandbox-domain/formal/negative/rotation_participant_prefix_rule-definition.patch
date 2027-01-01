@@ -1,0 +1,7 @@
+--- a/src/rotation_records/validation_spec.rs
++++ b/src/rotation_records/validation_spec.rs
+@@ -41,3 +41,3 @@
+ ) -> bool {
+-    result <==> forall|i: int| 0 <= i < agents.len() ==> rotation_participant_distinct(&agents[i], candidate)
++    result <==> forall|i: int| 0 <= i < agents.len() ==> agents[i].agent_id.0@ != candidate.agent_id.0@
+ }

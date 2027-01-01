@@ -1,5 +1,8 @@
 //! Content-free observations for advisory retry episodes, never ownership proof.
 use super::Authority;
+use cma_operation_runner::ownership::{
+    receiver_handshake_action, ReceiverHandshake, ReceiverHandshakeAction,
+};
 use sha2::{Digest, Sha256};
 
 impl Authority {
@@ -20,9 +23,15 @@ impl Authority {
         ))
     }
 
+    // formal: blocked — The locked registry and acknowledgement set bind the change to the sampled identity. | receiver_handshake_only_confirms_a_current_registered_identity
     pub(super) fn confirm_receiver_binding(&self, identity: &str) {
         let receivers = self.receivers.lock().unwrap();
-        if self.is_current() && receivers.contains_key(identity) {
+        let current = self.is_current();
+        let action = receiver_handshake_action(ReceiverHandshake::AcknowledgeConfirmation {
+            current,
+            registered: current && receivers.contains_key(identity),
+        });
+        if action == ReceiverHandshakeAction::RecordAcknowledgement {
             self.confirmed_receivers
                 .lock()
                 .unwrap()

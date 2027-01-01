@@ -47,13 +47,16 @@ impl DocumentRecipientDirectory for UserDirectory {
     }
 }
 
-impl DocumentRuntimeIdentity for AgentAccessRequester {
+#[derive(PartialEq, Eq)]
+pub struct DocumentAgentIdentity(AgentAccessRequester);
+
+impl DocumentRuntimeIdentity for DocumentAgentIdentity {
     fn owner(&self) -> &SubjectId {
-        &self.owner
+        &self.0.owner
     }
 
     fn agent(&self) -> &AgentId {
-        &self.agent_id
+        &self.0.agent_id
     }
 
     // formal: blocked — Serde JSON encodes all retained creation provenance. The runtime fields are direct projections consumed by runtime_request_authority.
@@ -64,10 +67,10 @@ impl DocumentRuntimeIdentity for AgentAccessRequester {
             runtime_version,
             provision_generation,
             bound_at,
-        } = &self.runtime;
+        } = &self.0.runtime;
         cma_documents::rules::DocumentRequesterEvidence {
-            sandbox: self.sandbox_id.as_str(),
-            conversation: &self.conversation,
+            sandbox: self.0.sandbox_id.as_str(),
+            conversation: &self.0.conversation,
             runtime: (
                 runtime_id,
                 runtime_version,
@@ -75,7 +78,7 @@ impl DocumentRuntimeIdentity for AgentAccessRequester {
                 boot_id.as_deref(),
                 *provision_generation,
             ),
-            creation: serde_json::to_vec(&self.creation)
+            creation: serde_json::to_vec(&self.0.creation)
                 .expect("retained creation evidence serializes"),
         }
     }
@@ -83,11 +86,12 @@ impl DocumentRuntimeIdentity for AgentAccessRequester {
 
 #[async_trait::async_trait]
 impl DocumentRuntimeAuthentication for dyn AgentAccessToolAuthenticator + '_ {
-    type Identity = AgentAccessRequester;
+    type Identity = DocumentAgentIdentity;
 
     async fn authenticate(&self, capability: &str) -> Result<Self::Identity, DocumentError> {
         AgentAccessToolAuthenticator::authenticate(self, capability)
             .await
+            .map(DocumentAgentIdentity)
             .map_err(authority_error)
     }
 }

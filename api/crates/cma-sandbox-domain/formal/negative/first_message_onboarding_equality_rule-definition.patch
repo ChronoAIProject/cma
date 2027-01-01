@@ -1,0 +1,7 @@
+--- a/src/trigger_first_message_binding_spec.rs
++++ b/src/trigger_first_message_binding_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    equal == ((left.operation_id@, left.purpose, left.desktop)
++    equal == ((left.operation_id@, right.purpose, left.desktop)
+         == (right.operation_id@, right.purpose, right.desktop))

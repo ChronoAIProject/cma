@@ -1,0 +1,5 @@
+--- a/src/task_acceptance_records/evidence_spec.rs
++++ b/src/task_acceptance_records/evidence_spec.rs
+@@ -74,1 +74,1 @@
+-        Evidence::Deliverable { .. } => !done,
++        Evidence::Deliverable { .. } => true,

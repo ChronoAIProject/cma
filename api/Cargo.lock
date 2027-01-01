@@ -746,11 +746,13 @@ dependencies = [
  "cma-runtime-wire",
  "cma-sandbox-contract",
  "cma-sandbox-domain",
+ "cma-service-migrations",
  "cma-types",
  "futures-util",
  "layer2-core",
  "layer3-adapter",
  "metrics",
+ "metrics-exporter-prometheus",
  "mongodb",
  "serde",
  "serde_json",
@@ -758,6 +760,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 
@@ -1075,11 +1078,18 @@ name = "cma-sandbox-domain"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "cma-conversation-types",
+ "cma-runtime-wire",
+ "cma-sandbox-contract",
  "cma-types",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
+ "time",
+ "url",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

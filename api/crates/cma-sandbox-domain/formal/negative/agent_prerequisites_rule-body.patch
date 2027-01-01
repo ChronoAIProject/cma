@@ -1,0 +1,5 @@
+--- a/src/agent/admission.rs
++++ b/src/agent/admission.rs
+@@ -141,1 +141,1 @@
+-    if revision == 0 || next_fence == 0 {
++    if revision == 0 {

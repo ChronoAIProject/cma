@@ -1,0 +1,7 @@
+--- a/src/home_request_equality_spec.rs
++++ b/src/home_request_equality_spec.rs
+@@ -29,3 +29,3 @@
+     }
+-    &&& a.request.retained_request_equal(&b.request)
++    &&& a.request.retained_request_equal(&a.request)
+ }

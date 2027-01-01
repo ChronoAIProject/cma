@@ -1,0 +1,7 @@
+--- a/src/home_custody_spec.rs
++++ b/src/home_custody_spec.rs
+@@ -25,3 +25,3 @@
+     };
+-    result == if (!released || cleaned) && storage_bound {
++    (!released || cleaned) ==> result == if (!released || cleaned) && storage_bound {
+         Ok(())

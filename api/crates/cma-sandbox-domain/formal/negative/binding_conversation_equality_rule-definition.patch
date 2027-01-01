@@ -1,0 +1,9 @@
+--- a/src/binding/conversation_identity_spec.rs
++++ b/src/binding/conversation_identity_spec.rs
+@@ -26,4 +26,4 @@
+     };
+-    equal == (retained_conversation_ids(left) == retained_conversation_ids(right)
+-        && retained_conversation_stamp(left) == retained_conversation_stamp(right) && transfer)
++    (retained_conversation_ids(left) == retained_conversation_ids(right)
++        && retained_conversation_stamp(left) == retained_conversation_stamp(right) && transfer) ==> equal
+ }

@@ -1,0 +1,5 @@
+--- a/src/inactivity/quiet_spec.rs
++++ b/src/inactivity/quiet_spec.rs
+@@ -157,1 +157,1 @@
+-    let header = header_refusal(subject, activities.len(), false);
++    let header = header_refusal(subject, activities.len(), true);

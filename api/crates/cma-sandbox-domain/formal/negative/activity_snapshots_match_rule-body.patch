@@ -1,0 +1,5 @@
+--- a/src/store/runtime_activity/evidence.rs
++++ b/src/store/runtime_activity/evidence.rs
+@@ -104,1 +104,1 @@
+-    left.stamp.matches_retained(&right.stamp)
++    true

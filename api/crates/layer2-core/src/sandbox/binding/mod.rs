@@ -2,7 +2,6 @@
 mod access;
 mod commands;
 mod conversation_retirement;
-mod credential;
 mod existing;
 mod inspection;
 pub use access::{
@@ -13,7 +12,6 @@ pub use inspection::{
     DesiredProfileDrift,
 };
 mod fence;
-mod model;
 mod preparation_service;
 mod profile;
 mod profile_input;
@@ -22,22 +20,22 @@ pub use profile_transfer::{ProfileTransferReceipt, ProfileTransferRequest};
 mod profiles;
 pub use preparation_service::{BindingPreparationEvent, BindingPreparationInspection};
 mod readiness;
-mod reprovision;
+mod resource_policy;
 pub use reprovision::{
     BindingGenerationGuard, BindingPreparationIntent, BindingPreparationReceipt,
 };
+pub use resource_policy::BindingResourcePolicy;
 mod recovery;
 mod reset;
 pub use reset::{
     reset_binding_eligibility, reset_eligibility, ConversationHead, ConversationResetFormat,
     ConversationResetReceipt, ConversationResetRequest, ConversationResetState,
 };
-mod retry;
-mod rotation;
 mod service;
 pub mod store;
-mod validation;
-pub use credential::{BindingCredentialCustody, ProvidedCredential};
+pub use cma_sandbox_domain::binding::credential::{BindingCredentialCustody, ProvidedCredential};
+pub(super) use cma_sandbox_domain::binding::endpoint::valid_tool_endpoint;
+use cma_sandbox_domain::binding::{model, reprovision};
 pub use fence::{BindingAdmissionFence, BindingConversationFence};
 pub use model::{
     BindingConversation, BindingConversationState, BindingState, BindingWork, ExistingBindingAgent,
@@ -67,13 +65,4 @@ mod service_tests;
 
 pub(super) fn valid_binding_id(id: &str) -> bool {
     model::valid_id(id, 1)
-}
-
-// Transport parsing belongs to the interface and adapter. Retained authority
-// still requires one bounded, nonempty destination without control characters.
-pub(super) fn valid_tool_endpoint(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 4096
-        && !value.chars().any(char::is_whitespace)
-        && !value.chars().any(char::is_control)
 }

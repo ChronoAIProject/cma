@@ -1,0 +1,7 @@
+--- a/src/sandbox/suspended_runtime/rules_spec.rs
++++ b/src/sandbox/suspended_runtime/rules_spec.rs
+@@ -36,3 +36,3 @@
+ ) -> bool {
+-    let admitted = retained is None || (suspended_binding_fits(retained->0, has_live_runtime, high_water)
++    let admitted = retained is None || (suspended_binding_fits(retained->0, false, high_water)
+         && home is Some && !(home->0).0 && attached.ensures(((home->0).1,), true)

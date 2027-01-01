@@ -1,0 +1,9 @@
+--- a/src/profiles/connection_rules.rs
++++ b/src/profiles/connection_rules.rs
+@@ -37,5 +37,5 @@
+     }
+     #[cfg(verus_keep_ghost)]
+     ::vstd::prelude::proof! { assert(scopes@.take(index as int) =~= scopes@); }
+-    selected
++    Vec::new()
+ }

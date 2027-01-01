@@ -1,0 +1,5 @@
+--- a/src/first_message/delivery.rs
++++ b/src/first_message/delivery.rs
+@@ -169,1 +169,1 @@
+-        || !duplicate_acknowledged
++        || duplicate_acknowledged

@@ -1,0 +1,5 @@
+--- a/src/worktree/naming_spec.rs
++++ b/src/worktree/naming_spec.rs
+@@ -26,1 +26,1 @@
+-    own <==> branch.spec_bytes() == "cma/".spec_bytes() + name.spec_bytes()
++    own ==> branch.spec_bytes() == "cma/".spec_bytes() + name.spec_bytes()

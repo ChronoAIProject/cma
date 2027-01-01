@@ -1,0 +1,5 @@
+--- a/src/agent/discovery.rs
++++ b/src/agent/discovery.rs
+@@ -67,1 +67,1 @@
+-        StartupScope::Exclude(listed) => !listed || !holdable_startup(agent),
++        StartupScope::Exclude(listed) => !listed,

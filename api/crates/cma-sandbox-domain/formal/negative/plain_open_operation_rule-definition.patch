@@ -1,0 +1,5 @@
+--- a/src/original_open_receipt/matching_spec.rs
++++ b/src/original_open_receipt/matching_spec.rs
+@@ -14,1 +14,1 @@
+-    own == (operation_id.spec_bytes() == "agent:".spec_bytes() + agent_id.spec_bytes() + ":open:v1".spec_bytes())
++    own ==> (operation_id.spec_bytes() == "agent:".spec_bytes() + agent_id.spec_bytes() + ":open:v1".spec_bytes())

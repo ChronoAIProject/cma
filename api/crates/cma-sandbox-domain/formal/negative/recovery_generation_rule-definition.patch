@@ -1,0 +1,6 @@
+--- a/src/recovery_generation_spec.rs
++++ b/src/recovery_generation_spec.rs
+@@ -5,3 +5,2 @@
+ ) -> bool {
+-    &&& observed is Some ==> result == observed->0
+     &&& observed is None && reserved is Some ==> result == reserved->0

@@ -1,0 +1,7 @@
+--- a/src/lease.rs
++++ b/src/lease.rs
+@@ -158,3 +158,3 @@
+             op_fence: self.op_fence,
+-            admitted_fence: self.admitted_fence,
++            admitted_fence: None,
+             owner_member: self.owner_member.clone(),

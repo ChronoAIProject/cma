@@ -1,0 +1,7 @@
+--- a/src/workspace_effect_target/rules_spec.rs
++++ b/src/workspace_effect_target/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn workspace_effect_parent_rule(claimed_id: &str, parent_id: &str, claimed_owner: &str, parent_owner: &str, allowed: bool) -> bool {
+-    allowed <==> (claimed_id@, claimed_owner@) == (parent_id@, parent_owner@)
++    allowed <==> claimed_id@ == parent_id@
+ }

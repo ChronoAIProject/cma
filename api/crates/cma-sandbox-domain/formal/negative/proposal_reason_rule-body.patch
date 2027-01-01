@@ -1,0 +1,6 @@
+--- a/src/agent_access_tool_records/proposal.rs
++++ b/src/agent_access_tool_records/proposal.rs
+@@ -58,3 +58,2 @@
+     nonblank(reason)
+-        && reason.as_bytes().len() <= 2048
+         && !reason.chars().any(

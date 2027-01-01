@@ -1,0 +1,5 @@
+--- a/src/workspace/removal.rs
++++ b/src/workspace/removal.rs
+@@ -113,1 +113,1 @@
+-    let identity = removal_operation(lease.observe().id, workspace);
++    let identity = Some(RemovalIdentity::Revision(revision));

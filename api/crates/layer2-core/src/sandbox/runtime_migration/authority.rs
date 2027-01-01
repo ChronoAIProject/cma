@@ -1,13 +1,13 @@
 use async_trait::async_trait;
-use layer3_adapter::HomeVolumeAttachment;
+use cma_sandbox_domain::migration_window::migration_window_is_current;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 use crate::sandbox::store::{
     RuntimeActivitySourceContext, RuntimeMigrationClearance, SandboxStoreError,
 };
-use crate::sandbox::{RuntimeBinding, Sandbox, SandboxCustomRuntimeMigration};
-use crate::{SandboxId, SandboxProfileId, SubjectId};
+use crate::sandbox::SandboxCustomRuntimeMigration;
+use crate::SandboxId;
 
 pub const MAX_RUNTIME_MIGRATION_BUNDLE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_RUNTIME_MIGRATION_ENTRIES: usize = 128;
@@ -32,49 +32,10 @@ pub struct RuntimeMigrationPolicy {
     pub qualified_sources: Vec<RuntimeActivitySourceContext>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RuntimeMigrationIdentity {
-    pub sandbox_id: SandboxId,
-    pub owner: SubjectId,
-    pub revision: u64,
-    pub profile_id: SandboxProfileId,
-    pub profile_revision: u32,
-    pub profile_digest: String,
-    pub home: HomeVolumeAttachment,
-    pub runtime: Option<RuntimeBinding>,
-    pub effective_image: String,
-}
-
-impl RuntimeMigrationIdentity {
-    pub fn capture(sandbox: &Sandbox) -> Result<Self, SandboxStoreError> {
-        sandbox.validate().map_err(|_| invalid())?;
-        Ok(Self {
-            sandbox_id: sandbox.id.clone(),
-            owner: sandbox.owner.clone(),
-            revision: sandbox.revision,
-            profile_id: sandbox.profile.id.clone(),
-            profile_revision: sandbox.profile.revision,
-            profile_digest: sandbox.profile.digest.clone(),
-            home: sandbox
-                .lifecycle
-                .home
-                .as_ref()
-                .and_then(|home| home.attachment())
-                .ok_or_else(invalid)?,
-            runtime: sandbox.retained_runtime_binding().cloned(),
-            effective_image: sandbox
-                .effective_custom_runtime_image()
-                .or_else(|| {
-                    sandbox
-                        .retained_runtime_binding()
-                        .map(|binding| binding.runtime_version.as_str())
-                })
-                .ok_or_else(invalid)?
-                .to_owned(),
-        })
-    }
-}
+pub type RuntimeMigrationIdentity =
+    cma_sandbox_domain::retained_runtime_migration::RuntimeMigrationIdentity<
+        layer3_adapter::agent_sandbox::NativePoolClaimRequest,
+    >;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -148,10 +109,7 @@ impl RuntimeMigrationPolicy {
             || !label(&entry.authority_id)
             || !label(&entry.request_key)
             || entry.identity.revision == 0
-            || entry.issued_at_ms > now_ms
-            || entry.expires_at_ms < now_ms
-            || entry.expires_at_ms < entry.issued_at_ms
-            || entry.expires_at_ms.saturating_sub(entry.issued_at_ms) > 30_000
+            || !migration_window_is_current(entry.issued_at_ms, entry.expires_at_ms, now_ms)
             || !self.targets.iter().any(|target| {
                 target.image == entry.target_image
                     && repository(&entry.identity.effective_image)

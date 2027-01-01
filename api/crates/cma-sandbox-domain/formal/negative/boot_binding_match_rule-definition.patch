@@ -1,0 +1,7 @@
+--- a/src/sandbox/runtime_health/rules_spec.rs
++++ b/src/sandbox/runtime_health/rules_spec.rs
+@@ -28,3 +28,3 @@
+ ) -> bool {
+-    matches == match retained {
++    matches ==> match retained {
+         None => false,

@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/window_spec.rs
++++ b/src/store/runtime_activity/window_spec.rs
+@@ -11,3 +11,3 @@
+     let age = at as int - last_start as int + margin;
+-    result == (
++    result ==> (
+         first_end as int + margin <= i64::MAX as int

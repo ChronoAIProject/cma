@@ -1,0 +1,7 @@
+--- a/src/sandbox/workspace_admission.rs
++++ b/src/sandbox/workspace_admission.rs
+@@ -26,3 +26,3 @@
+             Self::Manual | Self::Trigger | Self::Lifecycle => SandboxStatus::Active,
+-            Self::SandboxProfile => SandboxStatus::Provisioning,
++            Self::SandboxProfile => SandboxStatus::Active,
+         }

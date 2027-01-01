@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules_spec.rs
++++ b/src/lifecycle_metadata/rules_spec.rs
+@@ -142,3 +142,3 @@
+ pub open spec fn numbered_lease_requirement_rule(status: SandboxStatus, required: bool) -> bool {
+-    required == (status is Pausing || status is Reviving || status is Rotating)
++    (status is Rotating) || required == (status is Pausing || status is Reviving)
+ }

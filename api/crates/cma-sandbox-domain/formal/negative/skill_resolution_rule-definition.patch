@@ -1,0 +1,7 @@
+--- a/src/agent_work/skill_resolution_spec.rs
++++ b/src/agent_work/skill_resolution_spec.rs
+@@ -49,3 +49,3 @@
+             (field@ == "agent.work.warm_conversation_id"@ && !warm_valid)
+-            || (field@ == "agent.work.live_skills"@ && warm_valid && !history_valid)
++            || (field@ == "agent.work.live_skills"@ && !history_valid)
+             || (field@ == "agent.work.resolved_skills"@ && warm_valid && history_valid && !pairs_valid),

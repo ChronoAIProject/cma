@@ -19,15 +19,7 @@ pub struct AgentRuntimeConnection {
     pub input: AgentRuntimeInputSender,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum AgentRuntimeError {
-    #[error("agent runtime connection not found")]
-    NotFound,
-    #[error("agent runtime generation is stale")]
-    StaleGeneration,
-    #[error("agent runtime registry is unavailable: {0}")]
-    Unavailable(String),
-}
+pub use cma_sandbox_domain::agent_operation_error::AgentRuntimeError;
 
 #[async_trait::async_trait]
 pub trait AgentRuntimeRegistry: Send + Sync {

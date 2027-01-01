@@ -1,0 +1,5 @@
+--- a/src/dependency_diagnostics_spec.rs
++++ b/src/dependency_diagnostics_spec.rs
+@@ -15,1 +15,1 @@
+-        Operation::FileContent => entry.1@ == "file_content"@,
++        Operation::FileContent => true,

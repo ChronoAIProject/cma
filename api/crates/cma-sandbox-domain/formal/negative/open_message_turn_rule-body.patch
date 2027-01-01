@@ -1,0 +1,5 @@
+--- a/src/agent/restart.rs
++++ b/src/agent/restart.rs
+@@ -122,1 +122,1 @@
+-        && own_turn
++        && (own_turn || true)

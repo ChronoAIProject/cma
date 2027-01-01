@@ -1,0 +1,5 @@
+--- a/src/dependency_diagnostics.rs
++++ b/src/dependency_diagnostics.rs
+@@ -124,1 +124,1 @@
+-        Reason::RateLimited => (8, "http_429"),
++        Reason::RateLimited => (8, "http_502"),

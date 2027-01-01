@@ -1,0 +1,7 @@
+--- a/src/provision/work_schedule.rs
++++ b/src/provision/work_schedule.rs
+@@ -24,3 +24,3 @@
+     match lease {
+-        Some(lease) => lease.holder.as_str() == holder && lease.fence == fence,
++        Some(lease) => lease.holder.as_str() == holder && lease.fence >= fence,
+         None => false,

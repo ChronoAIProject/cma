@@ -1,0 +1,5 @@
+--- a/src/idle_evidence/children_spec.rs
++++ b/src/idle_evidence/children_spec.rs
+@@ -89,1 +89,1 @@
+-    refusal == workspace_idle_refusal(parent, *workspace, now, threshold)
++    refusal is None ==> workspace_idle_refusal(parent, *workspace, now, threshold) is None

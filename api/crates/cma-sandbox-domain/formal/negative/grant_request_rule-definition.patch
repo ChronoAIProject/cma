@@ -1,0 +1,5 @@
+--- a/src/sandbox/service_access/grants_spec.rs
++++ b/src/sandbox/service_access/grants_spec.rs
+@@ -87,1 +87,1 @@
+-    admitted == grant_request_allowed(request)
++    admitted ==> grant_request_allowed(request)

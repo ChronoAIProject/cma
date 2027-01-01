@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/material_spec.rs
++++ b/src/agent_skill_records/material_spec.rs
+@@ -36,3 +36,3 @@
+             Some(i) => match rows[i as int].material {
+-                Some(skill) => result is Some && *result->Some_0 == skill,
++                Some(skill) => result is None || *result->Some_0 == skill,
+                 None => first_prepared_skill_rule(prepared, id, result),

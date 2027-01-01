@@ -1,0 +1,6 @@
+--- a/src/sandbox/service_access/grants.rs
++++ b/src/sandbox/service_access/grants.rs
+@@ -437,3 +437,2 @@
+     if !request.settled
+-        || request.scoped
+         || request.key_generation == u64::MAX

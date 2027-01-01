@@ -1,0 +1,6 @@
+--- a/src/background_checkpoint_records/progress.rs
++++ b/src/background_checkpoint_records/progress.rs
+@@ -41,3 +41,2 @@
+     left.published == right.published
+-        && left.cancelled == right.cancelled
+         && match (&left.snapshot, &right.snapshot) {

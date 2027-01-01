@@ -1,0 +1,8 @@
+--- a/src/agent_preference_record.rs
++++ b/src/agent_preference_record.rs
+@@ -35,4 +35,3 @@
+ pub fn same_agent_preferences(left: &AgentPreferences, right: &AgentPreferences) -> bool {
+-    left.revision == right.revision
+-        && match (&left.title, &right.title) {
++    match (&left.title, &right.title) {
+             (None, None) => true,

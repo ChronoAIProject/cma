@@ -1,0 +1,5 @@
+--- a/src/worktree/naming_spec.rs
++++ b/src/worktree/naming_spec.rs
+@@ -21,1 +21,1 @@
+-    numbered <==> start <= end && bytes.take(start) == prefix && first < end && only_digits(bytes, first, end)
++    numbered ==> start <= end && bytes.take(start) == prefix && first < end && only_digits(bytes, first, end)

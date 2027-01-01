@@ -1,0 +1,7 @@
+--- a/src/checkpoint_history_spec.rs
++++ b/src/checkpoint_history_spec.rs
+@@ -84,3 +84,3 @@
+     } else if equal.ensures((latest->0, incoming), true) {
+-        result == Ok(true)
++        result is Ok
+     } else {

@@ -1,0 +1,7 @@
+--- a/src/home_request_equality_spec.rs
++++ b/src/home_request_equality_spec.rs
+@@ -37,3 +37,3 @@
+     &&& (l.volume_id@, l.request_sha256@, l.storage_reference@, l.storage_generation@)
+-        == (r.volume_id@, r.request_sha256@, r.storage_reference@, r.storage_generation@)
++        == (r.volume_id@, r.request_sha256@, r.storage_reference@, l.storage_generation@)
+     &&& match (&l.native_authority, &r.native_authority) {

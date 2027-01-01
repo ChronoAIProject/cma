@@ -1,0 +1,7 @@
+--- a/src/profiles/sandbox_admission_checks_spec.rs
++++ b/src/profiles/sandbox_admission_checks_spec.rs
+@@ -38,3 +38,3 @@
+ ) -> bool {
+-    unique == (forall|i: int, j: int| #![trigger variables[i], variables[j]]
++    !unique ==> !(forall|i: int, j: int| #![trigger variables[i], variables[j]]
+         0 <= i < j < variables.len() ==> variables[i].name@ != variables[j].name@)

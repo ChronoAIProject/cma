@@ -1,0 +1,5 @@
+--- a/src/sandbox/service_access/replay.rs
++++ b/src/sandbox/service_access/replay.rs
+@@ -39,1 +39,1 @@
+-    same_receipt && same_record
++    same_receipt

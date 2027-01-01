@@ -1,0 +1,7 @@
+--- a/src/binding/authority_rules_spec.rs
++++ b/src/binding/authority_rules_spec.rs
+@@ -36,3 +36,3 @@
+     };
+-    allowed == (settled && work is Idle && !has_existing_agent && !has_previous && has_environment)
++    allowed == (settled && work is Idle && !has_existing_agent && has_environment)
+ }

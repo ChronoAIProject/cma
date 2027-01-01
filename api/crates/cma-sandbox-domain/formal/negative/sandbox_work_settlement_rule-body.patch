@@ -1,0 +1,7 @@
+--- a/src/provision/work_schedule.rs
++++ b/src/provision/work_schedule.rs
+@@ -34,3 +34,3 @@
+ ) {
+-    *recovery = None;
++
+     reset_sandbox_work(ready_at, attempts, lease, requested);

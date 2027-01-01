@@ -1,0 +1,5 @@
+--- a/src/workspace/preparation_spec.rs
++++ b/src/workspace/preparation_spec.rs
+@@ -78,1 +78,1 @@
+-    proved == match (recovery, found_commit(view)) {
++    proved ==> match (recovery, found_commit(view)) {

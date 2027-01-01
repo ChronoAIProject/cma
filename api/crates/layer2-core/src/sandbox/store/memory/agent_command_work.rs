@@ -24,6 +24,7 @@ pub(super) fn bind_dispatch(
         .get(&claim.agent_id)
         .ok_or(SandboxStoreError::Conflict)?;
     let current = state
+        .domain
         .agents
         .get(&claim.agent_id)
         .ok_or(SandboxStoreError::Conflict)?;
@@ -36,6 +37,7 @@ pub(super) fn bind_dispatch(
             .map_err(|_| SandboxStoreError::Conflict)?;
     } else if let Some(policy) = state.resource_policies.get(&current.sandbox_id) {
         let sandbox = state
+            .domain
             .sandboxes
             .get(&current.sandbox_id)
             .ok_or(SandboxStoreError::Conflict)?;
@@ -47,6 +49,7 @@ pub(super) fn bind_dispatch(
         }
     }
     let latest_turn = state
+        .domain
         .agent_logs
         .get(&claim.agent_id)
         .into_iter()
@@ -118,6 +121,7 @@ pub(super) fn reconcile(
     }
     let agent_id = command.receipt.envelope.agent_id.clone();
     let agent = state
+        .domain
         .agents
         .get(&agent_id)
         .ok_or(CommandLedgerError::NotFound)?;
@@ -127,7 +131,7 @@ pub(super) fn reconcile(
         .cloned()
         .ok_or(CommandLedgerError::Corrupt)?;
     let mut evidence = CommandEvidence::new(&command)?;
-    for entry in state.agent_logs.get(&agent_id).into_iter().flatten() {
+    for entry in state.domain.agent_logs.get(&agent_id).into_iter().flatten() {
         evidence.observe(entry)?;
     }
     let retry_current = evidence.has_source_deferred()
@@ -154,7 +158,7 @@ impl AgentCommandWorkerStore for InMemorySandboxStore {
             .iter()
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
-            .filter_map(|id| state.agents.get(id))
+            .filter_map(|id| state.domain.agents.get(id))
             .map(|agent| CommandReconcileHead {
                 agent_id: agent.id.clone(),
                 sandbox_id: Some(agent.sandbox_id.clone()),
@@ -371,7 +375,7 @@ fn claim_next(
     {
         return Ok(None);
     }
-    let agent = state.agents.get(&request.agent_id);
+    let agent = state.domain.agents.get(&request.agent_id);
     let mut waiting: Vec<_> = state
         .agent_commands
         .values()

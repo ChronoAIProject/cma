@@ -1,0 +1,8 @@
+--- a/src/agent_operation/admission.rs
++++ b/src/agent_operation/admission.rs
+@@ -12,4 +12,3 @@
+ pub fn valid_operation_approval_id(id: &str) -> bool {
+-    nonblank(id)
+-        && id.as_bytes().len() <= 512
++    id.as_bytes().len() <= 512
+         && id.chars().all(

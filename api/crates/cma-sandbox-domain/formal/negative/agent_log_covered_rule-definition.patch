@@ -1,0 +1,5 @@
+--- a/src/store/runtime_activity/rows_spec.rs
++++ b/src/store/runtime_activity/rows_spec.rs
+@@ -81,1 +81,1 @@
+-    covered == (agent.revision is Some && agent.last_seq is Some && (empty || ends))
++    covered ==> (agent.revision is Some && agent.last_seq is Some && (empty || ends))

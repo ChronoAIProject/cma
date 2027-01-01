@@ -1,3 +1,15 @@
+#[path = "boundary/home_request_equality.rs"]
+mod home_request_equality;
+
+#[path = "boundary/retained_checkpoint_equality.rs"]
+mod retained_checkpoint_equality;
+
+#[path = "boundary/typed_snapshot_export.rs"]
+mod typed_snapshot_export;
+
+#[path = "boundary/retained_home.rs"]
+mod retained_home;
+
 #[path = "boundary/native_claim.rs"]
 mod native_claim;
 

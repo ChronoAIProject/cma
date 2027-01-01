@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules_spec.rs
++++ b/src/lifecycle_metadata/rules_spec.rs
+@@ -162,3 +162,3 @@
+ ) -> bool {
+-    invalid == (failed_at is Some && status.ensures((), SandboxStatus::Rotating))
++    failed_at is Some ==> invalid == status.ensures((), SandboxStatus::Rotating)
+ }

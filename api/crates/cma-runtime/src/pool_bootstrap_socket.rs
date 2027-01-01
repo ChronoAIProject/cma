@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read as _, Write as _};
 use std::net::Shutdown;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -199,6 +200,12 @@ pub(super) fn exchange_assignment_sync(
             "cannot send runtime assignment"
         }
     })?;
+    // On Darwin the peer can close its write side before a later socket option
+    // call, even though the reply remains buffered. Poll reads against the
+    // original deadline instead of changing the read timeout on that socket.
+    stream
+        .set_nonblocking(true)
+        .map_err(|_| "cannot read runtime assignment")?;
     stream
         .shutdown(Shutdown::Write)
         .map_err(|_| "cannot finish runtime assignment input")?;
@@ -206,9 +213,6 @@ pub(super) fn exchange_assignment_sync(
     let mut chunk = [0_u8; 1024];
     loop {
         let remaining = remaining_until(total_deadline)?;
-        stream
-            .set_read_timeout(Some(remaining))
-            .map_err(|_| "cannot read runtime assignment")?;
         match stream.read(&mut chunk) {
             Ok(0) => return Ok(reply),
             Ok(read) => {
@@ -218,7 +222,23 @@ pub(super) fn exchange_assignment_sync(
                 reply.extend_from_slice(&chunk[..read]);
             }
             Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                let timeout_ms =
+                    i32::try_from(remaining.as_millis().clamp(1, i32::MAX as u128))
+                        .unwrap_or(i32::MAX);
+                let mut descriptor = libc::pollfd {
+                    fd: stream.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                let ready = unsafe { libc::poll(&mut descriptor, 1, timeout_ms) };
+                if ready < 0 && std::io::Error::last_os_error().kind() != ErrorKind::Interrupted
+                    || descriptor.revents & libc::POLLNVAL != 0
+                {
+                    return Err("cannot read runtime assignment");
+                }
+            }
+            Err(error) if error.kind() == ErrorKind::TimedOut => {
                 return Err("runtime assignment timed out");
             }
             Err(_) => return Err("cannot read runtime assignment"),

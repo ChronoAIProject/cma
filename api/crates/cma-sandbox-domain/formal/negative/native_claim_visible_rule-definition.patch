@@ -1,0 +1,7 @@
+--- a/src/home_custody_spec.rs
++++ b/src/home_custody_spec.rs
+@@ -9,3 +9,3 @@
+     };
+-    !result == (released || has_cleanup)
++    !result ==> (released || has_cleanup)
+ }

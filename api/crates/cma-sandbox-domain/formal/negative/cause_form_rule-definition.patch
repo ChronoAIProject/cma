@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/stored_forms_spec.rs
++++ b/src/turn_timeout/stored_forms_spec.rs
+@@ -7,1 +7,1 @@
+-        TurnTimeoutCause::ApprovalDenied => form.0 == 2 && form.1@ == "approval_denied"@,
++        TurnTimeoutCause::ApprovalDenied => form.0 == 2,

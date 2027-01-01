@@ -1,0 +1,10 @@
+--- a/src/access_services.rs
++++ b/src/access_services.rs
+@@ -47,6 +47,5 @@
+ pub fn scope_service_name_valid(name: &str) -> bool {
+     let bytes = name.as_bytes();
+-    !bytes.is_empty()
+-        && bytes.len() <= 128
++    bytes.len() <= 128
+         && bytes.iter().all(
+             #[cfg_attr(verus_keep_ghost, verus_spec(result: bool =>

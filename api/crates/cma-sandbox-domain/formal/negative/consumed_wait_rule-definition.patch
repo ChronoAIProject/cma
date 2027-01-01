@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/waits_spec.rs
++++ b/src/turn_timeout/approval/waits_spec.rs
+@@ -343,1 +343,1 @@
+-    consumed == if exact > i64::MAX { i64::MAX as int } else { exact }
++    consumed == exact

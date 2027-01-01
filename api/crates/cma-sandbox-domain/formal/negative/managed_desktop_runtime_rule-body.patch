@@ -1,0 +1,7 @@
+--- a/src/sandbox/runtime_image_origin/rules.rs
++++ b/src/sandbox/runtime_image_origin/rules.rs
+@@ -75,3 +75,3 @@
+         || (matches!(status, SandboxStatus::Active | SandboxStatus::Paused)
+-            && !interrupted
++            && interrupted
+             && matches!(binding, Some(binding) if binding.boot_id.is_some() && binding.provision_generation.is_some()))

@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/waits.rs
++++ b/src/turn_timeout/approval/waits.rs
+@@ -452,1 +452,1 @@
+-        ended_at_ms: operation.ended_at_ms,
++        ended_at_ms: None,

@@ -1,32 +1,24 @@
 use async_trait::async_trait;
-use cma_sandbox_domain::workspace_bootstrap::{
-    workspace_bootstrap_allows, BootstrapParent, BootstrapRuntime, BootstrapUse, BootstrapWorkspace,
-};
+use cma_sandbox_domain::workspace_bootstrap::{workspace_bootstrap_allows, BootstrapUse};
 
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
-use crate::ids::{WorkspaceId, WorktreeId};
+use crate::ids::WorkspaceId;
 use crate::profiles::validate_workspace_name;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::workspace::SANDBOX_HOME;
-use crate::sandbox::{AgentStatus, SandboxStatus, Worktree};
+use crate::sandbox::{SandboxStatus, Worktree};
 
 use super::{
     Agent, Sandbox, SandboxStoreError, Workspace, WorkspaceEffectState, WorkspaceEffectTarget,
 };
 
+#[cfg(test)]
 mod removal_lease;
 
 pub type WorkspaceDueKey = (String, WorkspaceId);
 pub type WorkspaceDuePage = (Vec<WorkspaceId>, Option<WorkspaceDueKey>);
 
-#[derive(Clone)]
-pub(super) struct MemoryAgentDeleteWitness {
-    pub(super) lease: ActiveOpLease,
-    pub(super) agent_revision: u64,
-    pub(super) worktree_id: WorktreeId,
-    pub(super) worktree_revision: u64,
-    pub(super) terminal_seq: u64,
-}
+pub(super) use cma_sandbox_domain::store::MemoryAgentDeleteWitness;
 
 pub(super) fn admit_workspace_effect(
     previous: Option<&WorkspaceEffectState>,
@@ -107,39 +99,19 @@ impl WorkspaceEffectTarget {
     }
 }
 
-impl Sandbox {
-    /// Fence offline Workspace settlement to a retained, physically stopped home.
-    pub fn workspace_offline_pause_fence(&self) -> Option<u64> {
-        let lease = self.operation_lease()?;
-        (self.status == SandboxStatus::Paused
-            && self.runtime.is_none()
-            && self.in_flight_operation().is_none()
-            && self.lifecycle.runtime_provision.is_none()
-            && self.lifecycle.checkpoint_capture.is_none()
-            && !self.retirement_archive_pending()
-            && self
-                .lifecycle
-                .home
-                .as_ref()
-                .and_then(|home| home.attachment())
-                .is_some()
-            && matches!(
-                lease.op_kind,
-                MajorOpKind::PauseSandbox
-                    | MajorOpKind::ReviveSandbox
-                    | MajorOpKind::UpdateSandboxImage
-            )
-            && !lease.op_id.is_empty()
-            && !lease.owner_member.is_empty()
-            && lease.originating_fence() > 0
-            && lease.originating_fence() <= lease.op_fence)
-            .then_some(lease.op_fence)
-    }
+pub trait WorkspaceWorkerPolicy {
+    fn removal_directory_paths<'a>(
+        &self,
+        agents: impl IntoIterator<Item = &'a Agent>,
+        worktrees: impl IntoIterator<Item = &'a Worktree>,
+    ) -> Result<Vec<(String, String)>, SandboxStoreError>;
+    fn profile_bootstrap_is_ready(&self, parent: &Sandbox) -> bool;
+    fn profile_bootstrap_runtime_matches(&self, parent: &Sandbox) -> bool;
 }
 
-impl Workspace {
+impl WorkspaceWorkerPolicy for Workspace {
     /// Identify the root checkout and any Agent directories outside it.
-    pub fn removal_directory_paths<'a>(
+    fn removal_directory_paths<'a>(
         &self,
         agents: impl IntoIterator<Item = &'a Agent>,
         worktrees: impl IntoIterator<Item = &'a Worktree>,
@@ -182,46 +154,9 @@ impl Workspace {
         Ok(paths)
     }
 
-    /// Select the next Agent operation while a Workspace removal holds its admitted victim set.
-    pub fn removal_agent_action(parent: SandboxStatus, child: AgentStatus) -> Option<MajorOpKind> {
-        use crate::sandbox::lifecycle::{
-            admit, AdmissionDecision, AdmissionRequest, AdmissionState,
-        };
-
-        let requested = match (parent, child) {
-            (SandboxStatus::Paused, AgentStatus::Deleting) => {
-                return Some(MajorOpKind::DeleteAgent)
-            }
-            (SandboxStatus::Paused, status) if status != AgentStatus::Deleted => {
-                AdmissionRequest::DeleteAgent(status)
-            }
-            (SandboxStatus::Active, AgentStatus::Stopped | AgentStatus::Failed) => {
-                AdmissionRequest::DeleteAgent(child)
-            }
-            // The Removing Workspace owns this Stop even if the child
-            // was already paused by an earlier parent operation.
-            (SandboxStatus::Active, AgentStatus::Paused) => return Some(MajorOpKind::StopAgent),
-            (SandboxStatus::Active, status) if status.is_live() => {
-                AdmissionRequest::StopAgent(status)
-            }
-            _ => return None,
-        };
-        if !matches!(
-            admit(AdmissionState::new(parent), requested),
-            AdmissionDecision::Admit | AdmissionDecision::Preempt
-        ) {
-            return None;
-        }
-        match requested {
-            AdmissionRequest::StopAgent(_) => Some(MajorOpKind::StopAgent),
-            AdmissionRequest::DeleteAgent(_) => Some(MajorOpKind::DeleteAgent),
-            _ => None,
-        }
-    }
-
     /// Allow the declared profile child to initialize once its parent has a bound runtime.
-    // formal: blocked — Qualify only the preparing child for mutation. | cross-crate call | Sandbox Domain proves workspace_bootstrap_allows. This function asks for the Prepare use. | sandbox::store::workspace_worker::tests::provisioning_profile_workspace_requires_its_declared_slot_and_bound_runtime
-    pub fn profile_bootstrap_is_ready(&self, parent: &Sandbox) -> bool {
+    // formal: core — Qualify only the preparing child for mutation. | cma_sandbox_domain::workspace_bootstrap::workspace_bootstrap_allows
+    fn profile_bootstrap_is_ready(&self, parent: &Sandbox) -> bool {
         workspace_bootstrap_allows(
             parent.workspace_bootstrap_parent(),
             self.workspace_bootstrap_child(),
@@ -231,59 +166,14 @@ impl Workspace {
     }
 
     /// A settled child may inspect the same runtime on replay, without admitting another Prepare.
-    // formal: blocked — Qualify the preparing or settled child for inspection. | cross-crate call | Sandbox Domain proves workspace_bootstrap_allows. This function asks for the Inspect use. | sandbox::store::workspace_worker::tests::provisioning_profile_workspace_requires_its_declared_slot_and_bound_runtime
-    pub fn profile_bootstrap_runtime_matches(&self, parent: &Sandbox) -> bool {
+    // formal: core — Qualify the preparing or settled child for inspection. | cma_sandbox_domain::workspace_bootstrap::workspace_bootstrap_allows
+    fn profile_bootstrap_runtime_matches(&self, parent: &Sandbox) -> bool {
         workspace_bootstrap_allows(
             parent.workspace_bootstrap_parent(),
             self.workspace_bootstrap_child(),
             parent.workspace_bootstrap_runtime(),
             BootstrapUse::Inspect,
         )
-    }
-
-    // formal: no decision — Project the stored Workspace bootstrap fields.
-    pub fn workspace_bootstrap_child(&self) -> BootstrapWorkspace<'_> {
-        BootstrapWorkspace {
-            sandbox_id: self.sandbox_id.as_str(),
-            owner: self.owner.as_str(),
-            status: self.status,
-            profile_slot: self.bootstrap_profile_slot(),
-            profile_id: self.profile.id.as_str(),
-            profile_revision: self.profile.revision,
-            has_work_lease: self.work.lease.is_some(),
-            failed: self.failed.is_some(),
-            removed: self.removed_at.is_some(),
-        }
-    }
-}
-
-impl Sandbox {
-    // formal: no decision — Borrow the stored Sandbox bootstrap fields.
-    pub fn workspace_bootstrap_parent(&self) -> BootstrapParent<'_> {
-        BootstrapParent {
-            sandbox_id: self.id.as_str(),
-            owner: self.owner.as_str(),
-            status: self.status,
-            lifecycle: self.lifecycle_bootstrap_observation(),
-            profiles: &self.profile.content.workspace_profiles,
-            credential_delivered: self.credential.delivered,
-        }
-    }
-
-    // formal: no decision — Project the recorded receiver generation, boot and Home presence.
-    fn workspace_bootstrap_runtime(&self) -> BootstrapRuntime<'_> {
-        BootstrapRuntime {
-            high_water: self.lifecycle.runtime_generation_high_water,
-            binding: self
-                .runtime
-                .as_ref()
-                .map(|binding| (binding.provision_generation, binding.boot_id.as_deref())),
-            home: self
-                .lifecycle
-                .home
-                .as_ref()
-                .map(|home| (home.receipt.is_some(), home.released)),
-        }
     }
 }
 

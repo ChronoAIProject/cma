@@ -1,0 +1,5 @@
+--- a/src/agent/lifecycle.rs
++++ b/src/agent/lifecycle.rs
+@@ -101,1 +101,1 @@
+-        Some(operation) => Ok(operation),
++        Some(_) => Ok(""),

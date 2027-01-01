@@ -34,7 +34,7 @@ fn lifecycle_interruption_settles_the_original_task_once() {
     let conversation = &mut agent.conversation;
     conversation.active_turn = Some(turn);
     conversation.observations.task_acceptance =
-        Some(TaskAcceptance::bind(None, &intent, &command, turn).unwrap());
+        Some(crate::sandbox::task_acceptance::bind_task_acceptance(None, &intent, &command, turn).unwrap());
 
     assert!(matches!(
         conversation.interrupt_active_turn(),

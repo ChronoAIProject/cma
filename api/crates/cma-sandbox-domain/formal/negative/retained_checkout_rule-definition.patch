@@ -1,0 +1,5 @@
+--- a/src/agent/checkout_spec.rs
++++ b/src/agent/checkout_spec.rs
+@@ -11,1 +11,1 @@
+-    retained <==> class@ == "agent_runtime_rejected"@ && starts_with_code(detail, "agent_worktree_checkout_retained: ")
++    retained ==> class@ == "agent_runtime_rejected"@ && starts_with_code(detail, "agent_worktree_checkout_retained: ")

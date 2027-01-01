@@ -1,0 +1,7 @@
+--- a/src/agent_setting_record.rs
++++ b/src/agent_setting_record.rs
+@@ -56,3 +56,3 @@
+             return Err(SandboxModelError::InvalidValue {
+-                field: "agent.settings.model",
++                field: "agent.settings.system_prompt",
+             });

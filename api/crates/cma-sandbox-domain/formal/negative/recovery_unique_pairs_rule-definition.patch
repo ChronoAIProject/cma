@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -1024,2 +1024,2 @@
+ pub open spec fn recovery_unique_pairs_rule(rows: Seq<SandboxRecoveryConversationProof>, result: bool) -> bool {
+-    result <==> forall|i: int| 0 <= i < rows.len() ==> recovery_first_pair(rows, i)
++    result <==> true

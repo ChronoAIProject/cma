@@ -1,3 +1,4 @@
+use layer2_core::sandbox::WorkspaceScheduling as _;
 use super::*;
 
 #[test]

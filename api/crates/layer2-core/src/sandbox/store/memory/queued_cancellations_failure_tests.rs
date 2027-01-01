@@ -69,7 +69,7 @@ async fn queued_cancellation_refusal_proof_requires_current_authority_and_exact_
     );
     let mut recreated = agent.clone();
     recreated.created_at = "2026-09-06T00:00:00Z".into();
-    store.lock().agents.insert(agent.id, recreated.clone());
+    store.lock().domain.agents.insert(agent.id, recreated.clone());
     assert_eq!(
         store
             .cancel_queued_response(request.clone())

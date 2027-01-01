@@ -1,0 +1,7 @@
+--- a/src/store/consented_pause.rs
++++ b/src/store/consented_pause.rs
+@@ -31,3 +31,3 @@
+ pub fn consent_header(status: SandboxStatus, agents: usize) -> bool {
+-    matches!(status, SandboxStatus::Active) && agents != 0
++    matches!(status, SandboxStatus::Active) && agents > 1
+ }

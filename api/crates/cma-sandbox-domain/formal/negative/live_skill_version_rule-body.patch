@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/reference.rs
++++ b/src/agent_skill_records/reference.rs
+@@ -44,3 +44,3 @@
+     let Some(version) = version else {
+-        return false;
++        return true;
+     };

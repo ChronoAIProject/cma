@@ -286,7 +286,7 @@ impl AgentProvenanceInventoryService {
                 .lineage
                 .agent
                 .ok_or(ResourceAccessStoreError::Corrupt)?;
-            if !query.agents.matches(&agent) {
+            if !query.agents.matches(&agent.sandbox_id, &agent.workspace_id, agent.status) {
                 return Err(ResourceAccessStoreError::Conflict.into());
             }
             rows.push(AgentProvenanceInventoryRow {

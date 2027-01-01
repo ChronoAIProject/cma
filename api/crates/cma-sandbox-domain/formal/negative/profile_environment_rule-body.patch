@@ -1,0 +1,7 @@
+--- a/src/profiles/sandbox.rs
++++ b/src/profiles/sandbox.rs
+@@ -382,3 +382,3 @@
+     } else {
+-        Some(EnvironmentRefusal::NullValue)
++        None
+     }

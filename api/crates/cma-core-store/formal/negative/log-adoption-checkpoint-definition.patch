@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/adoption/rules_spec.rs
++++ b/src/agent_log_segments/conversation/adoption/rules_spec.rs
+@@ -53,3 +53,3 @@
+ {
+-    fits <==> (checkpoint matches Some(carried) ==> agree(carried.agent) && agree(carried.entries))
++    fits ==> (checkpoint matches Some(carried) ==> agree(carried.agent) && agree(carried.entries))
+ }

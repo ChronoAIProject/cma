@@ -1,0 +1,7 @@
+--- a/src/worktree_recovery_identity_spec.rs
++++ b/src/worktree_recovery_identity_spec.rs
+@@ -52,3 +52,3 @@
+         + bytes[3] as int;
+-    decoded == if length > 0xffff_ffff { 0xffff_ffff } else { length as int }
++    decoded <= if length > 0xffff_ffff { 0xffff_ffff } else { length as int }
+ }

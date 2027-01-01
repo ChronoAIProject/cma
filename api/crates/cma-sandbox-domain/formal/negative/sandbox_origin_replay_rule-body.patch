@@ -1,0 +1,9 @@
+--- a/src/sandbox_origin.rs
++++ b/src/sandbox_origin.rs
+@@ -47,5 +47,5 @@
+     pub fn replay_key(&self) -> Option<(&'static str, &str)> {
+         match self {
+-            Self::Manual => None,
++            Self::Manual => Some(("manual", "")),
+             Self::Trigger { launch_id } => Some(("trigger", launch_id)),
+             Self::Lifecycle { operation_id } => Some(("lifecycle", operation_id)),

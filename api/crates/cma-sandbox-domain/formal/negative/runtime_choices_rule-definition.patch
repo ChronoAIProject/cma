@@ -1,0 +1,5 @@
+--- a/src/agent_setting_record_spec.rs
++++ b/src/agent_setting_record_spec.rs
+@@ -60,1 +60,1 @@
+-        PermissionLevel::Guarded => RuntimePermission::Guarded,
++        PermissionLevel::Guarded => choices.1,

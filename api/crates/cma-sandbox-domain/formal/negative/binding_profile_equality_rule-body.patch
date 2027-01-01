@@ -1,0 +1,6 @@
+--- a/src/binding/profile.rs
++++ b/src/binding/profile.rs
+@@ -209,3 +209,2 @@
+     same_environment
+-        && left.organization_owned == right.organization_owned
+         && left.owner.as_str() == right.owner.as_str()

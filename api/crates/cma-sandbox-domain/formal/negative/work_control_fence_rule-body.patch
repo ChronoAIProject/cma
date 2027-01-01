@@ -1,0 +1,9 @@
+--- a/src/agent_work/fence.rs
++++ b/src/agent_work/fence.rs
+@@ -23,5 +23,5 @@
+     };
+     let fence = hydrated_operation_fence(hydrated_operation_fence(successor, floor), next_work);
+-    if next_work == 0 || fence >= i64::MAX as u64 {
++    if fence >= i64::MAX as u64 {
+         return None;
+     }

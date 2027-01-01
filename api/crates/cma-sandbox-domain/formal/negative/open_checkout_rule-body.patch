@@ -1,0 +1,5 @@
+--- a/src/agent/checkout.rs
++++ b/src/agent/checkout.rs
+@@ -34,1 +34,1 @@
+-    class == REJECTED && text.starts_with(code) || checkout_is_retained(class, detail)
++    class == REJECTED && text.starts_with(code) || false

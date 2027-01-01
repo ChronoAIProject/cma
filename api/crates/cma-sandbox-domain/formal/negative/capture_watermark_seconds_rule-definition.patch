@@ -1,0 +1,8 @@
+--- a/src/store/runtime_activity/window_spec.rs
++++ b/src/store/runtime_activity/window_spec.rs
+@@ -11,4 +11,4 @@
+     let whole_seconds = if at_ms >= 0 { positive / 1_000 } else { -(positive / 1_000) };
+-    &&& (result is Some <==> 0 <= whole_seconds <= u32::MAX as int)
++    &&& (result is Some ==> 0 <= whole_seconds <= u32::MAX as int)
+     &&& (result is Some ==> result->0 as int == whole_seconds)
+ }

@@ -1,0 +1,5 @@
+--- a/src/agent/selection.rs
++++ b/src/agent/selection.rs
+@@ -70,1 +70,1 @@
+-        Some(prompt) => prompt,
++        Some(_) => profile,

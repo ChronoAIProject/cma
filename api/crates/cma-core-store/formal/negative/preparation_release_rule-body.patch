@@ -1,0 +1,7 @@
+--- a/src/sandbox_control_storage/preparation/rules.rs
++++ b/src/sandbox_control_storage/preparation/rules.rs
+@@ -70,3 +70,3 @@
+ pub fn preparation_release() -> (&'static str, &'static str, &'static str) {
+-    ("$unset", "preparation", "")
++    ("$unset", "record", "")
+ }

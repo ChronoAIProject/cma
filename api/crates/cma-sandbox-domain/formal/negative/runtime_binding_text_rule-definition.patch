@@ -1,0 +1,7 @@
+--- a/src/runtime_binding_spec.rs
++++ b/src/runtime_binding_spec.rs
+@@ -79,3 +79,3 @@
+ pub open spec fn runtime_binding_text_rule(text: &str, valid: bool) -> bool {
+-    valid == runtime_binding_text_shape(text@)
++    text@.len() > 0 ==> valid == runtime_binding_text_shape(text@)
+ }

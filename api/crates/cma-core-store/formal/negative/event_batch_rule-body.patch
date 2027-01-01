@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/event_append/rules.rs
++++ b/src/sandbox_storage/event_append/rules.rs
+@@ -20,3 +20,3 @@
+         0 => EventBatch::Empty,
+-        1 => EventBatch::One,
++        1 | 2 => EventBatch::One,
+         _ => EventBatch::Many,

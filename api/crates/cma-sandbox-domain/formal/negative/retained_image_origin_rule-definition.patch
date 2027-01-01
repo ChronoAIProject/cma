@@ -1,0 +1,7 @@
+--- a/src/sandbox/runtime_image_origin/rules_spec.rs
++++ b/src/sandbox/runtime_image_origin/rules_spec.rs
+@@ -53,3 +53,3 @@
+         Err(SandboxModelError::InvalidValue { field }) =>
+-            (trigger_invalid && field@ == "sandbox.trigger_machine_image"@)
++            trigger_invalid
+             || (ordinary_invalid && field@ == "sandbox.runtime_image_origin"@),

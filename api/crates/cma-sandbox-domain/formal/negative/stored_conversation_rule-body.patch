@@ -1,0 +1,5 @@
+--- a/src/agent/admission.rs
++++ b/src/agent/admission.rs
+@@ -261,1 +261,1 @@
+-        Some(sequence) => sequence <= conversation.last_seq,
++        Some(_) => true,

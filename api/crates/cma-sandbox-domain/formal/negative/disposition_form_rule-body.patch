@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/stored_forms.rs
++++ b/src/turn_timeout/stored_forms.rs
+@@ -243,1 +243,1 @@
+-        TimeoutDisposition::Superseded => ("superseded", None),
++        TimeoutDisposition::Superseded => ("armed", None),

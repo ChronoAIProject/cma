@@ -1,5 +1,6 @@
 //! Structural validation for persisted first-message delivery evidence.
 
+use crate::SandboxModelError;
 use cma_types::seconds_from_rfc3339;
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +30,18 @@ pub struct FirstMessageFailureShape<'a> {
     pub detail: &'a str,
     pub retryable: bool,
     pub occurred_at: &'a str,
+}
+
+// Rule — Match a retained failure's code, detail, retryability and exact recorded occurrence time.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures retained_first_message_failure_rule(left, right, equal)))]
+pub fn same_first_message_failure(
+    left: &FirstMessageFailureShape<'_>,
+    right: &FirstMessageFailureShape<'_>,
+) -> bool {
+    left.code == right.code
+        && left.detail == right.detail
+        && left.retryable == right.retryable
+        && left.occurred_at == right.occurred_at
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -81,6 +94,17 @@ pub fn first_message_startup_step(record: &FirstMessageShape<'_>) -> FirstMessag
         FirstMessageDelivery::Queued => FirstMessageStartupStep::Fail,
         _ => FirstMessageStartupStep::Refuse,
     }
+}
+
+/// Require a newly queued message with no issued dispatch or terminal evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures initial_first_message_matches(record, result)))]
+pub fn valid_initial_first_message(record: &FirstMessageShape<'_>) -> bool {
+    matches!(record.state, FirstMessageDelivery::Queued)
+        && valid_first_message_shape(record)
+        && record.attempt == 0
+        && record.recovery_generation == 0
+        && record.fence_sequence == 0
+        && record.turn_sequence.is_none()
 }
 
 // Rule — A persisted first-message state requires its own exact delivery
@@ -257,4 +281,23 @@ pub fn valid_first_message_format(input: FirstMessageFormat<'_>) -> bool {
         }
         None => true,
     }
+}
+
+// Rule — A stored record is refused for its text, digest or times first, and then for the evidence of its delivery state.
+#[cfg_attr(verus_keep_ghost, verus_spec(checked => ensures first_message_record_rule(record, computed_digest, checked)))]
+pub fn checked_first_message(
+    record: &FirstMessageRecordView<'_>,
+    computed_digest: Option<&str>,
+) -> Result<(), SandboxModelError> {
+    if !valid_first_message_format(FirstMessageFormat::Record(record, computed_digest)) {
+        return Err(SandboxModelError::InvalidValue {
+            field: "agent.conversation.first_message",
+        });
+    }
+    if !valid_first_message_shape(&record.delivery) {
+        return Err(SandboxModelError::InvalidValue {
+            field: "agent.conversation.first_message.state",
+        });
+    }
+    Ok(())
 }

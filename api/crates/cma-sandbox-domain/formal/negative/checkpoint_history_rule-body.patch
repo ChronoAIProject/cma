@@ -1,0 +1,7 @@
+--- a/src/checkpoint_history.rs
++++ b/src/checkpoint_history.rs
+@@ -32,3 +32,3 @@
+         validate(previous)?;
+-        if epoch(previous) >= epoch(latest) {
++        if epoch(previous) > epoch(latest) {
+             return Err(SandboxModelError::InvalidValue {

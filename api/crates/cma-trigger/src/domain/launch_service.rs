@@ -1,3 +1,4 @@
+use layer2_core::trigger_domain::LaunchInputProtocolPolicy as _;
 mod replay;
 use std::sync::Arc;
 

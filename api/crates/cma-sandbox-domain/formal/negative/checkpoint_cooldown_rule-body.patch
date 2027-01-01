@@ -1,0 +1,9 @@
+--- a/src/checkpoint_capture_records.rs
++++ b/src/checkpoint_capture_records.rs
+@@ -182,5 +182,5 @@
+         None => true,
+         Some(Some(completed)) => match completed.checked_add(PERIODIC_CHECKPOINT_COOLDOWN_SECONDS) {
+-            Some(ready) => now >= ready,
++            Some(ready) => now > ready,
+             None => false,
+         },

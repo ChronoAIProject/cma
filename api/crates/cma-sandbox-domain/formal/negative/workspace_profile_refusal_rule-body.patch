@@ -1,0 +1,7 @@
+--- a/src/profiles/workspace_checks.rs
++++ b/src/profiles/workspace_checks.rs
+@@ -185,3 +185,3 @@
+     if !(if name.is_empty() { git } else { workspace_name(name) }) {
+-        return Some(Name);
++        return Some(SetupCount);
+     }

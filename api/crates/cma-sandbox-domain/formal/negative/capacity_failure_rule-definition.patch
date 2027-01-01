@@ -1,0 +1,5 @@
+--- a/src/agent_log_records_spec.rs
++++ b/src/agent_log_records_spec.rs
+@@ -93,1 +93,1 @@
+-        _ => source is Absent,
++        _ => true,

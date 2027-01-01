@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/state.rs
++++ b/src/turn_timeout/state.rs
+@@ -260,1 +260,1 @@
+-        observed_at_ms: state.observed_at_ms,
++        observed_at_ms: state.deadline_at_ms,

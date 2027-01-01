@@ -1,0 +1,5 @@
+--- a/src/agent/selection_spec.rs
++++ b/src/agent/selection_spec.rs
+@@ -24,1 +24,1 @@
+-    prompt == if saved is Some { saved->0 } else { profile }
++    saved is None ==> prompt == profile

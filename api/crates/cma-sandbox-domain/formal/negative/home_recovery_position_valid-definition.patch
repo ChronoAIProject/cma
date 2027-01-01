@@ -1,0 +1,7 @@
+--- a/src/home_recovery_records/identity_spec.rs
++++ b/src/home_recovery_records/identity_spec.rs
+@@ -24,3 +24,3 @@
+     };
+-    valid <==> (recovery.source_generation <= high_water && has_valid_notice)
++    valid ==> (recovery.source_generation <= high_water && has_valid_notice)
+ }

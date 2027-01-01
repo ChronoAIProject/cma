@@ -1,0 +1,7 @@
+--- a/src/profiles/workspace_checks_spec.rs
++++ b/src/profiles/workspace_checks_spec.rs
+@@ -20,3 +20,3 @@
+             #[trigger] workspace_repository_segment_at(path@, start, end)
+-            && segment@ == path@.subrange(start, end),
++            && segment@.len() == end - start,
+     }

@@ -1,0 +1,5 @@
+--- a/src/agent/selection_spec.rs
++++ b/src/agent/selection_spec.rs
+@@ -20,1 +20,1 @@
+-    named == if model.spec_bytes().len() == 0 { None::<&str> } else { Some(model) }
++    named is Some ==> named == Some(model)

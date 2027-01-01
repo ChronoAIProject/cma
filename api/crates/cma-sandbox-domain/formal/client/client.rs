@@ -1,16 +1,106 @@
-mod agent_creation_title_client;
+mod queued_message_equality_client;
+mod retained_launch_protocol_client;
+mod trigger_first_message_binding_client;
+mod agent_conversation_settings_client;
+mod workspace_bootstrap_client;
+mod workspace_admission_client;
 mod agent_preference_record_client;
 mod connection_scope_client;
-mod workspace_bootstrap_client;
-
+mod agent_connection_rules_client;
 use cma_sandbox_domain::{status::*, SandboxCredentialRefusal, SandboxModelError};
+mod agent_creation_title_client;
 use vstd::prelude::*;
 
+mod agent_operation_delivery_client;
+mod open_send_client;
+mod agent_store_client;
+mod agent_work_fence_client;
+mod agent_retirement_stop_client;
 mod agent_transition_client;
+mod creation_admission_client;
+mod retired_cleanup_client;
+mod binding_authority_client;
+mod provider_binding_equality_client;
+mod background_checkpoint_record_client;
+mod background_checkpoint_plan_client;
+mod background_checkpoint_phase_client;
+mod background_checkpoint_progress_client;
+mod background_checkpoint_work_client;
+mod checkpoint_capture_preservation_client;
+mod checkpoint_claim_reader_client;
+mod checkpoint_history_client;
+mod checkpoint_release_client;
+mod checkpoint_writer_lease_client;
+mod checkpoint_writer_renewal_client;
+mod binding_profile_equality_client;
+mod binding_conversation_identity_client;
+mod binding_error_client;
+mod binding_generation_client;
+mod binding_profile_client;
+mod transfer_identity_client;
+mod binding_cases;
+mod interruption_client;
+mod hierarchy_selection_client;
+mod home_custody_client;
+mod home_recovery_records_client;
+mod budget_error_client;
+mod command_failure_code_client;
+mod event_sequence_client;
+mod exact_lease_copy_client;
+mod failed_provision_preservation_client;
+mod first_message_delivery_client;
 mod first_message_shape_client;
-mod mutation_guard_client;
-mod home_recovery_client;
-mod profile_roster_client;
+mod provenance_comparison_client;
+mod provisioning_client;
+mod profile_snapshot_client;
+mod profile_workspace_repository_client;
+mod workspace_checks_client;
+mod profile_sandbox_admission_client;
+mod profile_visibility_client;
+mod profile_connections_client;
+mod original_open_receipt_client;
+mod home_restore_custody_client;
+mod migration_window_client;
+mod migration_home_equality_client;
+mod page_client;
+mod quota_client;
+mod recovery_save_disposition_client;
+mod recovery_generation_client;
+mod sandbox_operation_client;
+mod sandbox_origin_client;
+mod sandbox_store_client;
+mod record_write_client;
+mod retry_step_client;
+mod retirement_credential_client;
+mod retirement_archive_record_client;
+mod released_lane_client;
+mod pending_update_client;
+mod runtime_binding_client;
+mod runtime_generation_validation_client;
+mod runtime_generation_policy_client;
+mod resource_lineage_client;
+mod runtime_image_origin_client;
+mod runtime_loss_disposition_client;
+mod service_access_floor_client;
+mod service_access_replay_client;
+mod service_access_rules_client;
+mod service_grants_client;
+mod service_scope_client;
+mod service_access_successor_client;
+mod credential_state_equality_client;
+mod service_access_delivery_client;
+mod service_reaches_client;
+mod session_client;
+mod runtime_update_records_client;
+mod runtime_activity_client;
+mod capture_status_client;
+mod runtime_activity_order_client;
+mod runtime_activity_evidence_client;
+mod runtime_activity_rows_client;
+mod runtime_activity_vector_client;
+mod stop_reason_client;
+mod store_names_client;
+mod worktree_client;
 
 include!("access_audit_client.rs");
 include!("access_services_client.rs");
@@ -19,10 +109,15 @@ include!("command_ledger_client.rs");
 include!("command_parent_client.rs");
 include!("command_readiness_client.rs");
 include!("home_backup_client.rs");
+mod home_backup_model_client;
+mod home_backup_orphan_client;
 include!("key_expiry_client.rs");
 include!("lease_client.rs");
 include!("ownership_client.rs");
 include!("placement_client.rs");
+include!("queued_message_client.rs");
+include!("work_retry_client.rs");
+include!("workspace_commit_client.rs");
 
 verus! {
 
@@ -242,4 +337,99 @@ pub fn check_destructive_admission() {
 
 include!("pause_client.rs");
 
+mod agent_profile_equality_client;
+
+mod consented_pause_client;
+mod workspace_profile_equality_client;
+mod sandbox_profile_equality_client;
+mod image_rotation_client;
+
+mod durable_event_client;
+
+mod retained_operation_recovery_client;
+
+mod restart_ready_client;
+
+mod title_log_projection_client;
+mod creation_worktree_client;
+mod worktree_recovery_identity_client;
+mod work_lease_client;
+mod provision_work_schedule_client;
 mod answer_context_client;
+mod service_admission_client;
+mod agent_restart_client;
+mod agent_bootstrap_client;
+mod startup_interruption_client;
+mod agent_worktree_validation_client;
+
+mod reprovision_input_client;
+
+mod revive_failure_client;
+mod revocation_debt_client;
+mod binding_credential_retirement_client;
+mod ordinary_work_facts_client;
+mod credential_source_client;
+mod work_custody_client;
+mod workspace_ordinary_client;
+mod agent_effect_client;
+mod agent_read_filter_client;
+mod rotation_accounting_client;
+mod rotation_validation_client;
+mod agent_settlement_client;
+mod approval_checks_client;
+mod approval_events_client;
+mod approval_waits_client;
+mod turn_timeout_identity_client;
+mod agent_admission_client;
+mod agent_lifecycle_client;
+mod agent_work_authority_client;
+mod lifecycle_metadata_client;
+mod agent_selection_client;
+mod agent_records_client;
+mod owner_restart_client;
+mod dependency_diagnostics_client;
+mod maintenance_input_client;
+mod owner_stop_client;
+mod runtime_health_client;
+mod suspended_runtime_client;
+mod lifecycle_eligibility_client;
+mod sandbox_runtime_image_origin_client;
+mod agent_recovery_client;
+mod worktree_naming_client;
+
+mod turn_timeout_state_client;
+
+mod turn_timeout_stored_forms_client;
+mod skill_material_client;
+mod skill_reference_client;
+mod skill_capacity_client;
+mod retained_skill_client;
+mod retained_history_client;
+mod skill_resolution_client;
+mod skill_claim_client;
+mod work_effect_retirement_client;
+mod agent_operation_failure_client;
+mod agent_operation_admission_client;
+mod agent_operation_confirmation_client;
+mod agent_operation_service_origin_client;
+mod agent_settings_validation_client;
+mod agent_operation_intent_text_client;
+mod agent_operation_intent_validation_client;
+mod agent_operation_kind_client;
+mod agent_operation_record_validation_client;
+mod agent_operation_terminal_delivery_client;
+mod admission_records_client;
+mod idle_sandbox_client;
+mod quiet_pause_client;
+mod task_experience_client;
+mod worktree_record_client;
+mod workspace_record_client;
+mod workspace_removal_client;
+mod workspace_preparation_client;
+mod task_acceptance_client;
+
+mod home_recovery_client;
+
+mod mutation_guard_client;
+
+mod profile_roster_client;

@@ -1,0 +1,5 @@
+--- a/src/inventory_spec.rs
++++ b/src/inventory_spec.rs
+@@ -32,1 +32,1 @@
+-    valid <==> named_runtime(runtime)
++    valid ==> named_runtime(runtime)

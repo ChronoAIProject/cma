@@ -1,3 +1,4 @@
+use crate::sandbox::SandboxInterruptionCause;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::lifecycle_test_support::{agent, checkpoint, sandbox, NOW};
 use crate::sandbox::lifecycle_tests::lease;
@@ -124,7 +125,12 @@ fn only_exact_runtime_loss_discards_capture_debt_without_resume() {
     value.lifecycle.checkpoints.latest = Some(archived.clone());
     value.begin_checkpoint_capture(LATER.into()).unwrap();
     value
-        .recover_runtime_loss(&[], false, LATER.into())
+        .recover_runtime_loss_with_cause(
+            &[],
+            false,
+            SandboxInterruptionCause::RuntimeUnavailable,
+            LATER.into(),
+        )
         .unwrap();
     assert_eq!(value.status, SandboxStatus::Failed);
     assert!(value.in_flight_operation().is_none());

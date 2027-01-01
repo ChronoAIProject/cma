@@ -1,0 +1,7 @@
+--- a/src/binding/authority_rules_spec.rs
++++ b/src/binding/authority_rules_spec.rs
+@@ -18,3 +18,3 @@
+     let duration = end as int - start as int;
+-    accepted == (start > 0 && 1 <= duration <= 604800)
++    (start > 0 && 1 <= duration <= 604800) ==> accepted
+ }

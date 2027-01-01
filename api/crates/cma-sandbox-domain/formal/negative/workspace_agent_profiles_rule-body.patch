@@ -1,0 +1,7 @@
+--- a/src/profiles/workspace_checks.rs
++++ b/src/profiles/workspace_checks.rs
+@@ -127,3 +127,3 @@
+             }
+-            return false;
++            return true;
+         }

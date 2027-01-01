@@ -1,0 +1,7 @@
+--- a/src/trigger_first_message_binding_spec.rs
++++ b/src/trigger_first_message_binding_spec.rs
+@@ -12,3 +12,3 @@
+ ) -> bool {
+-    setup == (onboarding == Some(FirstMessagePurpose::Setup))
++    setup == (onboarding.is_some())
+ }

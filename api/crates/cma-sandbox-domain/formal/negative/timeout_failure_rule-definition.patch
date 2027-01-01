@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/state_spec.rs
++++ b/src/turn_timeout/state_spec.rs
+@@ -160,1 +160,1 @@
+-        TurnTimeoutCause::ApprovalBudget => failure.0@ == "approval_timeout"@ && failure.1@ == "The turn ended because its confirmed approval wait exceeded the allowed time. Earlier work may have completed. Execution cleanup is still required before continuing."@,
++        TurnTimeoutCause::ApprovalBudget => failure.0@ == "agent_turn_timeout"@ && failure.1@ == "The turn ended because its confirmed approval wait exceeded the allowed time. Earlier work may have completed. Execution cleanup is still required before continuing."@,

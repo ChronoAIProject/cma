@@ -1,0 +1,5 @@
+--- a/src/workspace/record.rs
++++ b/src/workspace/record.rs
+@@ -129,1 +129,1 @@
+-    if space.next_fence == 0 || space.next_worktree_number == 0 {
++    if space.next_fence == 0 {

@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/reference_spec.rs
++++ b/src/agent_skill_records/reference_spec.rs
+@@ -19,3 +19,3 @@
+     valid == match version {
+-        None => false,
++        None => true,
+         Some(version) => {

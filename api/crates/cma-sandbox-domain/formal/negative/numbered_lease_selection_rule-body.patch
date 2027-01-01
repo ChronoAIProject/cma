@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules.rs
++++ b/src/lifecycle_metadata/rules.rs
+@@ -146,3 +146,3 @@
+                     | MajorOpKind::ReviveSandbox
+-                    | MajorOpKind::UpdateSandboxImage
++                    | MajorOpKind::RetireSandbox
+             ) =>

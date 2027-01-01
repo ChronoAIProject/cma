@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules.rs
++++ b/src/lifecycle_metadata/rules.rs
+@@ -280,3 +280,3 @@
+         || (released && !released_allowed)
+-        || (matches!(status(), SandboxStatus::Retired) && !released)
++        || (matches!(status(), SandboxStatus::Active) && !released)
+ }

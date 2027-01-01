@@ -1,11 +1,6 @@
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
-pub open spec fn lane_version(lane: ReleasedLane, agent: &str, machine: Option<&str>, result: Option<&str>) -> bool {
-    let version = if lane is Agent { Some(agent) } else { machine };
-    result == if version.is_some() && (version->Some_0)@.len() > 0 { version } else { None }
-}
-
 pub open spec fn pinned_image_rule(image: &str, valid: bool) -> bool {
     let bytes = image.spec_bytes();
     let at = bytes.len() - 72;

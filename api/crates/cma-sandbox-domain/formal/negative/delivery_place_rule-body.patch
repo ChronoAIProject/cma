@@ -1,0 +1,5 @@
+--- a/src/task_acceptance_records/evidence.rs
++++ b/src/task_acceptance_records/evidence.rs
+@@ -281,1 +281,1 @@
+-            return if item.delivered { None } else { Some(index) };
++            return Some(index);

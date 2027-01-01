@@ -6,6 +6,7 @@ use vstd::prelude::*;
 include!("credential_prerequisite_error_spec.rs");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum SandboxCredentialPrerequisiteError {
     #[cfg_attr(
@@ -26,7 +27,8 @@ pub enum SandboxCredentialPrerequisiteError {
 }
 
 impl SandboxCredentialPrerequisiteError {
-    // formal: core — Map the variant of the error with an opaque ServiceId payload to its proved code. | credential_prerequisite_error::SandboxCredentialRefusal::code
+    // Rule — Return the public refusal code for the retained prerequisite error.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_prerequisite_error_rule(self, result)))]
     pub const fn code(&self) -> &'static str {
         let refusal = match self {
             Self::SetupRequired => SandboxCredentialRefusal::SetupRequired,

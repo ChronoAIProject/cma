@@ -1,0 +1,5 @@
+--- a/src/store/runtime_activity/rows.rs
++++ b/src/store/runtime_activity/rows.rs
+@@ -216,1 +216,1 @@
+-        _ => return false,
++        _ => return true,

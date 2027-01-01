@@ -15,12 +15,12 @@ async fn offline_worktree_materialization_qualifies_original_open() {
     let id = &admitted.creation().agent.id;
     {
         let mut state = store.lock();
-        let sandbox = state.sandboxes.values_mut().next().unwrap();
+        let sandbox = state.domain.sandboxes.values_mut().next().unwrap();
         bind_fixture_runtime(sandbox);
         let runtime = sandbox.runtime.take();
         sandbox.status = SandboxStatus::Paused;
         assert_eq!(materialization(&state, id), Ok(None));
-        let sandbox = state.sandboxes.values_mut().next().unwrap();
+        let sandbox = state.domain.sandboxes.values_mut().next().unwrap();
         sandbox.runtime = runtime;
         sandbox.status = SandboxStatus::Active;
     }
@@ -41,7 +41,7 @@ async fn offline_worktree_materialization_qualifies_original_open() {
 
 fn assert_pinned_open(state: &mut State, claim: &AgentStartupClaim, key: &str) {
     let id = &claim.agent.id;
-    let sandbox = state.sandboxes.get_mut(&claim.sandbox.id).unwrap();
+    let sandbox = state.domain.sandboxes.get_mut(&claim.sandbox.id).unwrap();
     let runtime = sandbox.runtime.take();
     sandbox.status = SandboxStatus::Paused;
     let expected = Ok(Some(key.to_owned()));
@@ -57,17 +57,18 @@ fn assert_pinned_open(state: &mut State, claim: &AgentStartupClaim, key: &str) {
     assert_eq!(materialization(state, id), expected);
     state.agent_startup.get_mut(id).unwrap().lease = lease;
 
-    let tree = state.worktrees.get_mut(&claim.worktree.id).unwrap();
+    let tree = state.domain.worktrees.get_mut(&claim.worktree.id).unwrap();
     tree.base_commit.push('0');
     assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
     state
+        .domain
         .worktrees
         .insert(claim.worktree.id.clone(), claim.worktree.clone());
 
     replace_home(state, &claim.sandbox);
     assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
 
-    let sandbox = state.sandboxes.get_mut(&claim.sandbox.id).unwrap();
+    let sandbox = state.domain.sandboxes.get_mut(&claim.sandbox.id).unwrap();
     sandbox
         .lifecycle
         .home
@@ -78,7 +79,7 @@ fn assert_pinned_open(state: &mut State, claim: &AgentStartupClaim, key: &str) {
 
 fn assert_ready_proofs(state: &mut State, claim: &AgentStartupClaim, key: &str) {
     let id = &claim.agent.id;
-    let sandbox = state.sandboxes.get_mut(&claim.sandbox.id).unwrap();
+    let sandbox = state.domain.sandboxes.get_mut(&claim.sandbox.id).unwrap();
     sandbox.runtime = None;
     sandbox.status = SandboxStatus::Paused;
     let expected = Ok(Some(key.to_owned()));
@@ -89,6 +90,7 @@ fn assert_ready_proofs(state: &mut State, claim: &AgentStartupClaim, key: &str) 
     replace_home(state, &claim.sandbox);
     assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
     state
+        .domain
         .sandboxes
         .get_mut(&claim.sandbox.id)
         .unwrap()
@@ -101,7 +103,7 @@ fn assert_ready_proofs(state: &mut State, claim: &AgentStartupClaim, key: &str) 
     state.agent_startup.get_mut(id).unwrap().open = pin;
     assert_eq!(materialization(state, id), expected);
 
-    let original = state.agents[id].work.original_open.clone().unwrap();
+    let original = state.domain.agents[id].work.original_open.clone().unwrap();
     for (field, replacement) in [
         ("operation_id", serde_json::json!("other-startup")),
         ("originating_fence", serde_json::json!(u64::MAX)),
@@ -113,33 +115,46 @@ fn assert_ready_proofs(state: &mut State, claim: &AgentStartupClaim, key: &str) 
             serde_json::from_value(record).unwrap();
         assert_eq!(changed.operation_id, original.operation_id);
         assert_eq!(changed.request_sha256, original.request_sha256);
-        state.agents.get_mut(id).unwrap().work.original_open = Some(changed);
+        state.domain.agents.get_mut(id).unwrap().work.original_open = Some(changed);
         assert_eq!(
             materialization(state, id),
             Err(SandboxStoreError::Conflict),
             "{field}"
         );
     }
-    state.agents.get_mut(id).unwrap().work.original_open = Some(original);
+    state.domain.agents.get_mut(id).unwrap().work.original_open = Some(original);
     assert_eq!(materialization(state, id), expected);
 
-    let tree = state.worktrees.get_mut(&claim.worktree.id).unwrap();
+    let tree = state.domain.worktrees.get_mut(&claim.worktree.id).unwrap();
     tree.branch.push_str("-other");
     assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
 
-    let tree = state.worktrees.get_mut(&claim.worktree.id).unwrap();
+    let tree = state.domain.worktrees.get_mut(&claim.worktree.id).unwrap();
     tree.branch = format!("cma/{}-{key}", tree.name);
     tree.status = WorktreeStatus::Removed;
     assert_eq!(materialization(state, id), Ok(None));
 
     // Both branch spellings can survive a pinned Open without publication.
-    state.worktrees.get_mut(&claim.worktree.id).unwrap().branch =
-        format!("cma/{}", claim.worktree.name);
+    state
+        .domain
+        .worktrees
+        .get_mut(&claim.worktree.id)
+        .unwrap()
+        .branch = format!("cma/{}", claim.worktree.name);
     assert_eq!(materialization(state, id), Ok(None));
-    state.worktrees.get_mut(&claim.worktree.id).unwrap().branch = "cma/other".into();
+    state
+        .domain
+        .worktrees
+        .get_mut(&claim.worktree.id)
+        .unwrap()
+        .branch = "cma/other".into();
     assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
-    state.worktrees.get_mut(&claim.worktree.id).unwrap().branch =
-        format!("cma/{}-{key}", claim.worktree.name);
+    state
+        .domain
+        .worktrees
+        .get_mut(&claim.worktree.id)
+        .unwrap()
+        .branch = format!("cma/{}-{key}", claim.worktree.name);
 
     let pin = state.agent_startup.get_mut(id).unwrap().open.take();
     assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
@@ -158,6 +173,7 @@ fn replace_home(state: &mut State, original: &Sandbox) {
     let mut other = original.clone();
     bind_fixture_runtime(&mut other);
     state
+        .domain
         .sandboxes
         .get_mut(&original.id)
         .unwrap()
@@ -169,12 +185,12 @@ fn materialization(
     state: &State,
     id: &crate::ids::AgentId,
 ) -> Result<Option<String>, SandboxStoreError> {
-    let agent = &state.agents[id];
+    let agent = &state.domain.agents[id];
     offline_worktree_materialization(
         state,
         agent,
-        &state.workspaces[&agent.workspace_id],
-        &state.worktrees[&agent.worktree_id],
+        &state.domain.workspaces[&agent.workspace_id],
+        &state.domain.worktrees[&agent.worktree_id],
     )
 }
 

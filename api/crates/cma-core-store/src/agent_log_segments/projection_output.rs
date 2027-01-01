@@ -1,6 +1,6 @@
 //! Domain output evidence shared by publication and invisible bootstrap.
 use layer2_core::sandbox::agent_output_index::{
-    AgentOutputTool, AgentToolOutputState, AgentTurnOutputIndex,
+    recorded_output_call, AgentOutputTool, AgentToolOutputState, AgentTurnOutputIndex,
 };
 use layer2_core::sandbox::{store::SandboxStoreError, AgentLogEntry, AgentLogKind};
 use mongodb::bson::{self, Document};
@@ -17,7 +17,7 @@ pub fn tool_key(turn: u64, call: &str) -> String {
 
 // formal: no decision — Borrow the call name that the domain reads from the entry.
 pub fn call_id(entry: &AgentLogEntry) -> Option<&str> {
-    entry.output_call()
+    recorded_output_call(entry)
 }
 
 // formal: core — Read the original tool sequence coordinates from the domain record. | layer2_core output index | Carry every stored coordinate and the source position into the rule. | agent_log_segments::evidence_rules::tool_chronology_is_valid

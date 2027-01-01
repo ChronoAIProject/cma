@@ -1,0 +1,12 @@
+--- a/src/profiles/sandbox_equality_spec.rs
++++ b/src/profiles/sandbox_equality_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn sandbox_profile_equality_rule(left: &SandboxProfileContent, right: &SandboxProfileContent, equal: bool) -> bool {
+-    equal == (sandbox_profile_header_matches(left, right)
++    (sandbox_profile_header_matches(left, right)
+         && sandbox_service_scopes_match(left, right)
+@@ -48,3 +48,3 @@
+             ==> #[trigger] environment_variable_identity(&left.environment_variables@[i])
+-                == environment_variable_identity(&right.environment_variables@[i]))
++                == environment_variable_identity(&right.environment_variables@[i])) ==> equal
+ }

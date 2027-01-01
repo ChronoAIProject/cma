@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -1613,2 +1613,2 @@
+         let agent = &agents[index];
+-        if recovery_conversation_index(conversations, &agent.agent_id, &agent.conversation_id).is_none() {
++        if recovery_conversation_index(conversations, &agent.agent_id, &agent.conversation_id).is_some() {

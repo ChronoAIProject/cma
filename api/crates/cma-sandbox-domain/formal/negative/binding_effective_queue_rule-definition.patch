@@ -1,0 +1,6 @@
+--- a/src/binding/profile_spec.rs
++++ b/src/binding/profile_spec.rs
+@@ -11,3 +11,2 @@
+ pub open spec fn binding_effective_queue_rule(seconds: Option<u32>, result: u32) -> bool {
+-    &&& seconds is Some ==> result == seconds->0
+     &&& seconds is None ==> result == 300

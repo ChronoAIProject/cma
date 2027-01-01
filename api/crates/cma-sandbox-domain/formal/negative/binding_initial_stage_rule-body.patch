@@ -1,0 +1,7 @@
+--- a/src/binding/model_identity.rs
++++ b/src/binding/model_identity.rs
+@@ -388,3 +388,3 @@
+     if profile.environment.is_some() {
+-        (BindingState::Provisioning, BindingWork::AwaitingCredential)
++        (BindingState::Provisioning, BindingWork::Idle)
+     } else {

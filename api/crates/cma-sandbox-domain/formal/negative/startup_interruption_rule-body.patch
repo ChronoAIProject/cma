@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/agent_lifecycle/startup/interruption.rs
++++ b/src/sandbox/store/memory/agent_lifecycle/startup/interruption.rs
+@@ -47,3 +47,3 @@
+         Some((fence, id, kind)) => fence != interruption.fence
+-            || (id == interruption.operation_id.as_str() && kind as u8 == interruption.kind as u8),
++            || (kind as u8 == interruption.kind as u8),
+     }

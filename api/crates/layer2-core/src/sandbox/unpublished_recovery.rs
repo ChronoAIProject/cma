@@ -7,15 +7,15 @@
 
 use std::collections::BTreeSet;
 
-use serde::{Deserialize, Serialize};
-
+#[cfg(test)]
 use super::lifecycle::{MajorOpKind, OpExecPhase};
 use super::store::SandboxStoreError;
+#[cfg(test)]
+use super::{RuntimeBinding, SandboxStatus};
 use super::{
-    Agent, AgentStatus, FirstMessageDelivery, QueuedMessageState, RuntimeBinding, Sandbox,
-    SandboxEventKind, SandboxStatus, Workspace,
+    Agent, AgentStatus, FirstMessageDelivery, QueuedMessageState, Sandbox, SandboxEventKind, Workspace,
 };
-use crate::{seconds_from_rfc3339, AgentId, SandboxId};
+use crate::seconds_from_rfc3339;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxUnpublishedRecoverySnapshot {
@@ -25,41 +25,10 @@ pub struct SandboxUnpublishedRecoverySnapshot {
     pub workspaces: Vec<Workspace>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxRecoveryConversationProof {
-    pub agent_id: AgentId,
-    pub conversation_id: String,
-    /// Digest of the exact original conversation history observed by the provider.
-    pub history_sha256: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxUnpublishedRecoveryProof {
-    pub sandbox_id: SandboxId,
-    pub runtime_id: String,
-    pub runtime_generation: u64,
-    /// Exact uncompleted allocation whose provider authority was independently
-    /// proved. The retained source generation and binding remain unchanged.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reserved_provision: Option<super::SandboxRuntimeProvisionReservation>,
-    /// Current allocation independently verified against the exact retained home
-    /// and rendered request when older code lost its original operation record.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub observed_provision_generation: Option<u64>,
-    pub home_identity: String,
-    pub boot_id: Option<String>,
-    /// Fresh provider evidence proves the old runtime cannot execute. This is
-    /// required for the empty-Agent case with unfinished Workspace preparation.
-    pub runtime_process_absent: bool,
-    /// Always true: a separate durable receipt is required before suspension.
-    pub requires_native_quiescence: bool,
-    /// Opaque provider process/source inspection, never interpreted by core.
-    pub provider_plan: serde_json::Value,
-    pub provider_plan_sha256: String,
-    pub conversations: Vec<SandboxRecoveryConversationProof>,
-}
+use cma_sandbox_domain::unpublished_recovery_records::UnpublishedRecoveryAdmission;
+pub use cma_sandbox_domain::unpublished_recovery_records::{
+    SandboxRecoveryConversationProof, SandboxUnpublishedRecoveryProof,
+};
 
 /// Only a trusted composition adapter issues this proof. HTTP input must never
 /// supply it. Verify the original native graph/home and same boot around all
@@ -90,146 +59,6 @@ pub struct SandboxUnpublishedRecoveryMutation {
     pub event: SandboxEventKind,
 }
 
-impl Sandbox {
-    /// Exact persisted source; a stalled revival keeps its source suspended even
-    /// when the provider has not completed the previous generation reservation.
-    pub fn unpublished_recovery_binding(&self) -> Option<&RuntimeBinding> {
-        self.runtime.as_ref().or_else(|| {
-            if self.unpublished_allocation_source() {
-                self.lifecycle.suspended_runtime.as_deref()
-            } else {
-                None
-            }
-        })
-    }
-
-    pub(super) fn stalled_unpublished_revival(&self) -> bool {
-        let Some(lease) = self.in_flight_operation() else {
-            return false;
-        };
-        self.status == SandboxStatus::Reviving
-            && lease.op_kind == MajorOpKind::ReviveSandbox
-            && lease.phase == OpExecPhase::Executing
-            && self.runtime.is_none()
-            && self.work.attempts > 0
-            && self
-                .lifecycle
-                .runtime_provision
-                .as_ref()
-                .is_some_and(|reservation| {
-                    reservation.operation_id == lease.op_id
-                        && reservation.generation == self.lifecycle.runtime_generation_high_water
-                        && self
-                            .lifecycle
-                            .suspended_runtime
-                            .as_ref()
-                            .is_some_and(|binding| {
-                                binding.provision_generation.is_some_and(|source| {
-                                    source > 0
-                                        && source < reservation.generation
-                                        && self.retained_home_recovery().is_some_and(|home| {
-                                            home.source_generation == source
-                                                && home.validate_for(self).is_ok()
-                                        })
-                                })
-                            })
-                })
-            && self.lifecycle.unpublished_recovery.is_none()
-            && !self.lifecycle.unpublished_recovery_attempted
-    }
-
-    fn stalled_unpublished_reopen(&self) -> bool {
-        let Some(lease) = self.in_flight_operation() else {
-            return false;
-        };
-        let parked_update = lease.op_kind == MajorOpKind::UpdateSandboxImage
-            && lease.phase == OpExecPhase::FencingRollback
-            && self.runtime_update_request().is_some_and(|request| {
-                request.started_at.is_some() && !request.is_terminal() && request.failure.is_some()
-            });
-        let executing_retry = lease.phase == OpExecPhase::Executing && self.work.attempts > 0;
-        (parked_update || executing_retry)
-            && matches!(
-                lease.op_kind,
-                MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
-            )
-            && self.lifecycle.runtime_provision.is_none()
-            && self.lifecycle.suspended_runtime.is_none()
-            && self.runtime.as_ref().is_some_and(|binding| {
-                binding.provision_generation == Some(self.lifecycle.runtime_generation_high_water)
-                    && binding.boot_id.is_some()
-                    && binding.valid_boot_id()
-                    && self.retained_home_recovery().is_some_and(|home| {
-                        home.source_generation < self.lifecycle.runtime_generation_high_water
-                            && home.validate_for(self).is_ok()
-                    })
-            })
-    }
-
-    /// Discovery and transactional admission share the same pinned target.
-    pub(super) fn automatic_unpublished_recovery_target(&self) -> Option<&str> {
-        if self.lifecycle.unpublished_recovery_attempted
-            || self.lifecycle.unpublished_recovery.is_some()
-        {
-            return None;
-        }
-        let source = self
-            .unpublished_recovery_binding()?
-            .runtime_version
-            .as_str();
-        if !super::runtime_update::valid_version(source)
-            || self
-                .open_runtime_update_request()
-                .is_some_and(|request| request.target_version != source)
-        {
-            return None;
-        }
-        Some(source)
-    }
-
-    /// Cheap preselection only; complete child and native proof is still required.
-    pub fn unpublished_recovery_candidate(&self) -> bool {
-        if !(self.supports_retained_runtime_update()
-            || self.supports_retained_custom_runtime_recovery())
-            || self.unpublished_recovery_binding().is_none()
-            || self.work.lease.is_some()
-            || (self.in_flight_operation().is_some()
-                && !self.stalled_unpublished_revival()
-                && !self.stalled_unpublished_reopen())
-            || self.lifecycle.checkpoint_capture.is_some()
-            || (self.lifecycle.runtime_provision.is_some() && !self.stalled_unpublished_revival())
-            || self
-                .lifecycle
-                .unpublished_recovery
-                .as_ref()
-                .is_some_and(|recovery| {
-                    recovery.quiescence.is_none()
-                        || self
-                            .runtime
-                            .as_ref()
-                            .and_then(|binding| binding.provision_generation)
-                            .is_none_or(|generation| {
-                                generation <= recovery.proof.runtime_generation
-                            })
-                })
-            || self.credential.current.is_none()
-        {
-            return false;
-        }
-        // A persisted retry at reopen can stall indefinitely without a parked
-        // update failure. The lease guard above admits only between workers;
-        // complete child/log and native proofs still decide whether it is safe.
-        self.unpublished_allocation_source()
-            || self.stalled_unpublished_reopen()
-            || (self.status == SandboxStatus::Failed
-                && self.failure.as_ref().is_some_and(|failure| {
-                    matches!(
-                        failure.class.as_str(),
-                        "restore_failed" | "provisioning_failed"
-                    )
-                }))
-    }
-}
 
 impl SandboxUnpublishedRecoverySnapshot {
     pub fn home_identity(&self) -> Result<String, SandboxStoreError> {
@@ -362,27 +191,28 @@ impl SandboxUnpublishedRecoverySnapshot {
     }
 }
 
-impl SandboxUnpublishedRecoveryProof {
-    pub fn validate_for(
+impl UnpublishedRecoveryAdmission for SandboxUnpublishedRecoverySnapshot {
+    fn validate_unpublished_proof(
         &self,
-        snapshot: &SandboxUnpublishedRecoverySnapshot,
+        proof: &SandboxUnpublishedRecoveryProof,
     ) -> Result<(), SandboxStoreError> {
+        let snapshot = self;
         snapshot.validate()?;
-        self.validate_provider_plan().map_err(|_| refused())?;
-        self.validate_reserved_provision(snapshot)?;
+        proof.validate_provider_plan().map_err(|_| refused())?;
+        super::unpublished_recovery_reservation::validate_reserved_provision(proof, snapshot)?;
         let runtime = snapshot
             .sandbox
             .unpublished_recovery_binding()
             .ok_or_else(refused)?;
-        if self.sandbox_id != snapshot.sandbox.id
-            || self.runtime_id != runtime.runtime_id
-            || self.runtime_generation != snapshot.runtime_generation()?
-            || self.home_identity != snapshot.home_identity()?
-            || self.boot_id.as_ref().is_some_and(|boot| !hex(boot, 32))
-            || (!snapshot.agents.is_empty() && self.boot_id.is_none())
-            || (self.boot_id.is_none() && !self.runtime_process_absent)
-            || (snapshot.sandbox.unpublished_allocation_source() && self.boot_id.is_some())
-            || self
+        if proof.sandbox_id != snapshot.sandbox.id
+            || proof.runtime_id != runtime.runtime_id
+            || proof.runtime_generation != snapshot.runtime_generation()?
+            || proof.home_identity != snapshot.home_identity()?
+            || proof.boot_id.as_ref().is_some_and(|boot| !hex(boot, 32))
+            || (!snapshot.agents.is_empty() && proof.boot_id.is_none())
+            || (proof.boot_id.is_none() && !proof.runtime_process_absent)
+            || (snapshot.sandbox.unpublished_allocation_source() && proof.boot_id.is_some())
+            || proof
                 .boot_id
                 .as_ref()
                 .is_some_and(|boot| runtime.boot_id.as_ref().is_some_and(|held| held != boot))
@@ -390,7 +220,7 @@ impl SandboxUnpublishedRecoveryProof {
                 .workspaces
                 .iter()
                 .any(|workspace| !workspace.work_is_settled())
-                && !self.runtime_process_absent)
+                && !proof.runtime_process_absent)
         {
             return Err(refused());
         }
@@ -409,14 +239,14 @@ impl SandboxUnpublishedRecoveryProof {
                 )
             })
             .collect::<BTreeSet<_>>();
-        let actual = self
+        let actual = proof
             .conversations
             .iter()
             .map(|proof| (&proof.agent_id, proof.conversation_id.as_str()))
             .collect::<BTreeSet<_>>();
         if actual != expected
-            || actual.len() != self.conversations.len()
-            || self
+            || actual.len() != proof.conversations.len()
+            || proof
                 .conversations
                 .iter()
                 .any(|proof| !hex(&proof.history_sha256, 64))

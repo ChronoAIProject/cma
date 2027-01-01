@@ -1,0 +1,5 @@
+--- a/src/agent/recovery.rs
++++ b/src/agent/recovery.rs
+@@ -96,1 +96,1 @@
+-        && failed.owner == owner.owner
++        && failed.owner == failed.owner

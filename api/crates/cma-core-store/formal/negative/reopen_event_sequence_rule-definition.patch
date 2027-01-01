@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_history/rules_spec.rs
++++ b/src/sandbox_storage/reopen_history/rules_spec.rs
+@@ -24,3 +24,3 @@
+     match sequence {
+-        Some(sequence) => stored == StoredSequence::Long(sequence) && sequence as int == event as int,
++        Some(sequence) => stored == StoredSequence::Long(sequence),
+         None => stored matches StoredSequence::Long(value) ==> value as int != event as int,

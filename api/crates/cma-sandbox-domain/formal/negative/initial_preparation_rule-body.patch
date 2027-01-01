@@ -1,0 +1,5 @@
+--- a/src/agent_log_records.rs
++++ b/src/agent_log_records.rs
+@@ -390,1 +390,1 @@
+-            Self::InitialPreparationFailed { stage, failure } => Some((*stage, failure)),
++            Self::InitialPreparationFailed { .. } => None,

@@ -1,0 +1,7 @@
+--- a/src/workspace/ordinary_spec.rs
++++ b/src/workspace/ordinary_spec.rs
+@@ -27,3 +27,3 @@
+ ) -> bool {
+-    result <==> status is Preparing && commit is None && recovery is None
++    result <==> status is Preparing && commit is None
+ }

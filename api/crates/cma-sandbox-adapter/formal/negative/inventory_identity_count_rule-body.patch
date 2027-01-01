@@ -1,0 +1,5 @@
+--- a/src/native_ownership/inventory_gate.rs
++++ b/src/native_ownership/inventory_gate.rs
+@@ -114,1 +114,1 @@
+-    count <= 10_000
++    count < 10_000

@@ -238,6 +238,7 @@ pub(super) fn retire_workspace_delete_bindings(
     at: &str,
 ) -> Result<(), SandboxStoreError> {
     let current = state
+        .domain
         .agents
         .get(&agent.id)
         .ok_or(SandboxStoreError::NotFound)?;

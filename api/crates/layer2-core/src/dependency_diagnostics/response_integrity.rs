@@ -2,6 +2,8 @@
 //! a store error string, source data, or a build machine's absolute path.
 use std::{cell::Cell, future::Future, panic::Location};
 
+use cma_sandbox_domain::dependency_diagnostics::{keep_first, response_integrity::bare_file_name};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Branch {
     Generation,
@@ -33,30 +35,33 @@ tokio::task_local! {
     static FIRST: Cell<Option<Rejection>>;
 }
 
+// formal: no decision — Run the refresh with an empty record.
 pub async fn scope<F: Future>(future: F) -> F::Output {
     FIRST.scope(Cell::new(None), future).await
 }
 
 impl Branch {
+    // formal: core — Keep the first rejection of the refresh. | cma_sandbox_domain::dependency_diagnostics::keep_first
     #[track_caller]
     pub fn record(self) {
-        let location = Location::caller();
-        let _ = FIRST.try_with(|first| {
-            if first.get().is_none() {
-                first.set(Some(Rejection {
-                    branch: self,
-                    file: location
-                        .file()
-                        .rsplit(['/', '\\'])
-                        .next()
-                        .unwrap_or_default(),
-                    line: location.line(),
-                }));
-            }
-        });
+        let rejection = Rejection::at(self, Location::caller());
+        let _ = FIRST.try_with(|first| first.set(Some(keep_first(first.get(), rejection))));
     }
 }
 
+impl Rejection {
+    // formal: core — Name the source file without its path. | cma_sandbox_domain::dependency_diagnostics::response_integrity::bare_file_name
+    fn at(branch: Branch, location: &'static Location<'static>) -> Self {
+        let name = location.file().rsplit(['/', '\\']).next();
+        Self {
+            branch,
+            file: bare_file_name(name.unwrap_or_default()),
+            line: location.line(),
+        }
+    }
+}
+
+// formal: no decision — Take the rejection of the running refresh out of its record.
 pub fn take() -> Option<Rejection> {
     FIRST.try_with(Cell::take).ok().flatten()
 }

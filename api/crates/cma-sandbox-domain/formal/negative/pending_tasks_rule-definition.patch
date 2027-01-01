@@ -1,0 +1,5 @@
+--- a/src/agent/discovery_spec.rs
++++ b/src/agent/discovery_spec.rs
+@@ -54,1 +54,1 @@
+-        tasks is None
++        true

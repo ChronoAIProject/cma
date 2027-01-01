@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_selection/rules.rs
++++ b/src/sandbox_storage/runtime_selection/rules.rs
+@@ -202,3 +202,3 @@
+ pub fn cutover_recorded(routes: usize, retired: usize) -> bool {
+-    routes > 0 || retired > 0
++    routes > 0 && retired > 0
+ }

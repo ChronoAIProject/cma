@@ -1,0 +1,7 @@
+--- a/src/store/image_rotation_spec.rs
++++ b/src/store/image_rotation_spec.rs
+@@ -13,3 +13,3 @@
+     &&& result is Err ==> match result {
+-        Err(SandboxStoreError::InvalidTransaction(message)) => message@ == "sandbox maintenance request is invalid"@,
++        Err(SandboxStoreError::InvalidTransaction(message)) => message@ == "sandbox maintenance request is invalid"@ || message@ == "invalid request"@,
+         _ => false,

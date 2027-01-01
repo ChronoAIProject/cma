@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/state_spec.rs
++++ b/src/turn_timeout/state_spec.rs
+@@ -111,1 +111,1 @@
+-    let allowed = expected == state.revision && state.cause is ApprovalBudget
++    let allowed = expected == state.revision && !(state.cause is ServiceDeadline)

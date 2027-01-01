@@ -1,0 +1,7 @@
+--- a/src/lifecycle_metadata/rules.rs
++++ b/src/lifecycle_metadata/rules.rs
+@@ -110,3 +110,3 @@
+     let generation = match suspended_generation {
+-        Some(recorded) => recorded,
++        Some(_) => high_water,
+         None => high_water,

@@ -1,0 +1,7 @@
+--- a/src/agent_work/skill_claim_spec.rs
++++ b/src/agent_work/skill_claim_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn skill_claim_interval_rule(now: Option<u64>, expiry: Option<u64>, allowed: bool) -> bool {
+-    allowed == (now is Some && expiry is Some && now->Some_0 < expiry->Some_0)
++    allowed == (now is Some && expiry is Some && now->Some_0 <= expiry->Some_0)
+ }

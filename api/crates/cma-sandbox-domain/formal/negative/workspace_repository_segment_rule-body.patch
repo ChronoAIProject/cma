@@ -1,0 +1,7 @@
+--- a/src/profiles/workspace_checks.rs
++++ b/src/profiles/workspace_checks.rs
+@@ -57,3 +57,3 @@
+     }
+-    Some(component)
++    Some(&path[1..end])
+ }

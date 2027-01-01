@@ -12,7 +12,7 @@ pub(super) fn begin(
     now: String,
 ) -> Result<Agent, Error> {
     let mut state = store.lock();
-    let agent = state.agents.get(id).ok_or(Error::NotFound)?;
+    let agent = state.domain.agents.get(id).ok_or(Error::NotFound)?;
     if agent.id != *id {
         return Err(Error::Corrupt(
             "Agent storage identity does not match".into(),
@@ -25,18 +25,21 @@ pub(super) fn begin(
         return Err(Error::NotFound);
     }
     let worktree = state
+        .domain
         .worktrees
         .get(&agent.worktree_id)
         .ok_or_else(|| Error::Corrupt("Agent worktree is missing".into()))?;
     let workspace = state
-        .workspaces
+        .domain.workspaces
         .get(&agent.workspace_id)
         .ok_or_else(|| Error::Corrupt("Agent workspace is missing".into()))?;
     let sandbox = state
+        .domain
         .sandboxes
         .get(&agent.sandbox_id)
         .ok_or_else(|| Error::Corrupt("Agent sandbox is missing".into()))?;
     let live = state
+        .domain
         .agents
         .values()
         .filter(|candidate| {
@@ -61,8 +64,8 @@ pub(super) fn begin(
     let Some(mutation) = mutation else {
         return Ok(agent.clone());
     };
-    if state.worktrees.contains_key(successor_id)
-        || state.worktrees.values().any(|old| {
+    if state.domain.worktrees.contains_key(successor_id)
+        || state.domain.worktrees.values().any(|old| {
             old.workspace_id == mutation.workspace.id
                 && old.name == mutation.successor_worktree.name
         })
@@ -70,17 +73,17 @@ pub(super) fn begin(
         return Err(Error::Conflict);
     }
     let result = mutation.agent.clone();
-    state.worktrees.insert(
+    state.domain.worktrees.insert(
         mutation.retained_worktree.id.clone(),
         mutation.retained_worktree,
     );
-    state.worktrees.insert(
+    state.domain.worktrees.insert(
         mutation.successor_worktree.id.clone(),
         mutation.successor_worktree,
     );
     state
-        .workspaces
+        .domain.workspaces
         .insert(mutation.workspace.id.clone(), mutation.workspace);
-    state.agents.insert(result.id.clone(), mutation.agent);
+    state.domain.agents.insert(result.id.clone(), mutation.agent);
     Ok(result)
 }

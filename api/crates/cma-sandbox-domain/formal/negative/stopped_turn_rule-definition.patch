@@ -1,0 +1,5 @@
+--- a/src/agent/owner_stop_spec.rs
++++ b/src/agent/owner_stop_spec.rs
+@@ -6,1 +6,1 @@
+-    let settles = status is Stopping && requested is Some && *requested->0 is Owner && lease is Some && lease->0 is StopAgent;
++    let settles = status is Stopping && requested is Some && true && lease is Some && lease->0 is StopAgent;

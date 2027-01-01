@@ -1,0 +1,5 @@
+--- a/src/sandbox/runtime_health/rules.rs
++++ b/src/sandbox/runtime_health/rules.rs
+@@ -50,1 +50,1 @@
+-        Some(recorded) => Some(recorded == process.observed_boot),
++        Some(recorded) => Some(true),

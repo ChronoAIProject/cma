@@ -137,8 +137,15 @@ pub(super) async fn read(
         .with_phase(caller.worker_step())
         .scope(async {
             if bounded && (ordinary_append || repeat && store.retry_audits.recent(current)) {
-                let proof =
-                    Box::pin(trusted_summary(store, current, row, caller, session, false)).await;
+                let proof = Box::pin(trusted_summary(
+                    store.logs(),
+                    current,
+                    row,
+                    caller,
+                    session,
+                    false,
+                ))
+                .await;
                 if proof.is_err() {
                     telemetry::read(caller, close_retry, ReadDecision::ProofError);
                 }

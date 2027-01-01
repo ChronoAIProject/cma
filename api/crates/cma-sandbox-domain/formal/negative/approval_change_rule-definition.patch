@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/state_spec.rs
++++ b/src/turn_timeout/state_spec.rs
+@@ -133,1 +133,1 @@
+-            &&& next.observed_at_ms == if now > state.observed_at_ms { now } else { state.observed_at_ms }
++            &&& next.observed_at_ms == now

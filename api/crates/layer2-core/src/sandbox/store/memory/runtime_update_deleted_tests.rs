@@ -83,11 +83,15 @@ async fn runtime_update_deleted_history_preserves_output_and_finishes_paused_on_
     let history = vec![log(deleted.id.as_str(), 120, NOW)];
     {
         let mut state = store.lock();
-        state.agents.insert(deleted.id.clone(), deleted.clone());
+        state.domain.agents.insert(deleted.id.clone(), deleted.clone());
         state
+            .domain
             .worktrees
             .insert(worktree.id.clone(), worktree.clone());
-        state.agent_logs.insert(deleted.id.clone(), history.clone());
+        state
+            .domain
+            .agent_logs
+            .insert(deleted.id.clone(), history.clone());
         state
             .agent_message_checkpoints
             .insert(deleted.id.clone(), checkpoint.clone());
@@ -251,7 +255,7 @@ async fn runtime_update_deleted_history_preserves_output_and_finishes_paused_on_
         state.agent_message_checkpoints.get(&deleted.id),
         Some(&checkpoint)
     );
-    assert_eq!(state.agent_logs.get(&deleted.id), Some(&history));
+    assert_eq!(state.domain.agent_logs.get(&deleted.id), Some(&history));
 }
 
 async fn publish(

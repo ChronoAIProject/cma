@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/schema/rules.rs
++++ b/src/agent_log_segments/schema/rules.rs
+@@ -146,3 +146,3 @@
+         InventoryCheck::Agents
+-    } else if present == total {
++    } else if present <= total {
+         InventoryCheck::Steps

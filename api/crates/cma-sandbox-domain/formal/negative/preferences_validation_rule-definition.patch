@@ -1,0 +1,5 @@
+--- a/src/agent_preference_record_spec.rs
++++ b/src/agent_preference_record_spec.rs
+@@ -34,1 +34,1 @@
+-        Err(SandboxModelError::InvalidValue { field }) => !kept && field@ == "agent.preferences.title"@,
++        Err(SandboxModelError::InvalidValue { field }) => field@ == "agent.preferences.title"@,

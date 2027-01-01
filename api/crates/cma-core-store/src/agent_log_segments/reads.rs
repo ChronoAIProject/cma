@@ -20,6 +20,7 @@ type Result<T> = std::result::Result<T, TransactionLogError>;
 
 const AGENT_LOG: &str = "agent_log";
 
+pub mod certified;
 pub mod metadata;
 pub mod range;
 pub mod routing;

@@ -1,0 +1,5 @@
+--- a/src/sandbox/runtime_health/rules_spec.rs
++++ b/src/sandbox/runtime_health/rules_spec.rs
+@@ -5,1 +5,1 @@
+-    same == if process.identity_matches != Some(true) || unarmed {
++    same == if process.identity_matches != Some(true) {

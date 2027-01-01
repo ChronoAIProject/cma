@@ -1,0 +1,5 @@
+--- a/src/task_experience/selection_spec.rs
++++ b/src/task_experience/selection_spec.rs
+@@ -53,1 +53,1 @@
+-    allowed == (listed_capability && (mode is All || (mode is Accounts && listed_account)))
++    allowed == (listed_capability && (mode is All || mode is Accounts))

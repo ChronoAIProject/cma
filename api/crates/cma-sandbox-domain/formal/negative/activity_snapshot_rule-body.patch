@@ -1,0 +1,6 @@
+--- a/src/store/runtime_activity/evidence.rs
++++ b/src/store/runtime_activity/evidence.rs
+@@ -61,3 +61,2 @@
+     qualified
+-        && activity_vector_valid(&snapshot.vector)
+         && valid_activity_header(

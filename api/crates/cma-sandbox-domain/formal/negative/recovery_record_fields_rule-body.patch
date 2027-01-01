@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -1885,2 +1885,2 @@
+ pub fn recovery_record_fields<Plan>(before: &RecoveryRecord<'_, Plan>, after: &RecoveryRecord<'_, Plan>) -> bool {
+-    if before.operation != after.operation || before.admitted != after.admitted
++    if before.operation == after.operation || before.admitted != after.admitted

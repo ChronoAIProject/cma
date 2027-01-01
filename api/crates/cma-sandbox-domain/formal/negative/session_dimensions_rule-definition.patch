@@ -1,0 +1,9 @@
+--- a/src/store/memory/sessions_spec.rs
++++ b/src/store/memory/sessions_spec.rs
+@@ -14,6 +14,2 @@
+     &&& (result is Err <==> !valid)
+-    &&& result is Err ==> match result {
+-        Err(SandboxStoreError::InvalidTransaction(message)) => message@ == "sandbox session request is invalid"@,
+-        _ => false,
+-    }
+ }

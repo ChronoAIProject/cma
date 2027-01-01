@@ -17,7 +17,7 @@ async fn fixture(active_turn: Option<u64>) -> (InMemorySandboxStore, Agent) {
         AgentStatus::Ready
     };
     agent.conversation.active_turn = active_turn;
-    store.lock().agents.insert(agent.id.clone(), agent.clone());
+    store.lock().domain.agents.insert(agent.id.clone(), agent.clone());
     (store, agent)
 }
 

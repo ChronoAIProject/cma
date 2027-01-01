@@ -1,0 +1,6 @@
+--- a/src/sandbox/service_access/grants_spec.rs
++++ b/src/sandbox/service_access/grants_spec.rs
+@@ -61,3 +61,2 @@
+         &&& holder.created_at is Some && holder.updated_at is Some
+-        &&& issued_at.len() == grants.len()
+         &&& granted_count(grants, grants.len() as int) <= 32
