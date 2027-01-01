@@ -238,3 +238,116 @@ fn retained_retry_outcome_preserves_conflict_and_original_failures() {
         RetainedRetryOutcome::Propagate("store corrupt"),
     );
 }
+#[tokio::test(start_paused = true)]
+async fn retained_receiver_qualifies_before_polling_the_park() {
+    use std::{
+        future::poll_fn,
+        sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        },
+    };
+
+    use cma_sandbox_ops::agent_worker::retained_receiver_admission::qualify_retained_receiver;
+    use layer2_core::{
+        agent_ownership::{
+            test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, ScopedCandidate,
+            WorkScope, PROTOCOL_VERSION,
+        },
+        sandbox::store::{AgentConnectionRecoveryCandidate, SandboxStoreError},
+        sandbox_shard_id, AgentId, SandboxId,
+    };
+
+    let sandbox = SandboxId("original-sandbox".into());
+    let agent = AgentId("original-agent".into());
+    let bucket = sandbox_shard_id(sandbox.as_str());
+    let scope = WorkScope {
+        member_instance_id: "original-member",
+        protocol: PROTOCOL_VERSION,
+        buckets: &[bucket],
+        placement_revision: 31,
+    };
+    let mut candidate = ScopedCandidate {
+        id: AgentConnectionRecoveryCandidate {
+            agent_id: agent.clone(),
+            sandbox_id: sandbox.clone(),
+            conversation_id: "retained".into(),
+            runtime_generation: 3,
+            revision: 4,
+            recovery_eligible: true,
+            active_work: true,
+            managed_guidance_revision: 0,
+            managed_context_eligible: false,
+        },
+        sandbox_id: sandbox.clone(),
+        shard_id: bucket,
+        placement_revision: 32,
+    };
+    assert!(qualify_retained_receiver(
+        &scope,
+        &candidate,
+        None,
+        poll_fn(|_| panic!("a displaced scope may not read the park")),
+    )
+    .await
+    .unwrap()
+    .is_none());
+    candidate.placement_revision = 31;
+    candidate.id.sandbox_id = SandboxId("foreign".into());
+    assert!(qualify_retained_receiver(
+        &scope,
+        &candidate,
+        None,
+        poll_fn(|_| panic!("a foreign Sandbox may not read the park")),
+    )
+    .await
+    .unwrap()
+    .is_none());
+    candidate.id.sandbox_id = sandbox.clone();
+    let reads = AtomicUsize::new(0);
+    assert!(qualify_retained_receiver(&scope, &candidate, None, async {
+        reads.fetch_add(1, Ordering::Relaxed);
+        Ok(true)
+    })
+    .await
+    .unwrap()
+    .is_none());
+    assert!(matches!(
+        qualify_retained_receiver(&scope, &candidate, None, async { Ok(false) }).await,
+        Err(SandboxStoreError::Conflict),
+    ));
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
+
+    let store = Arc::new(MemoryOwnershipStore::default());
+    store.set_parent(agent.clone(), sandbox.clone());
+    let coordinator = OwnershipCoordinator::register(
+        store,
+        Member {
+            instance_id: scope.member_instance_id.into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://fixture.invalid".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 4,
+        },
+    )
+    .await
+    .unwrap();
+    let owned =
+        qualify_retained_receiver(&scope, &candidate, Some(&coordinator), async { Ok(false) })
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(owned.token.agent_id, agent);
+    assert_eq!(owned.placement_target().unwrap().sandbox_id, sandbox);
+    let routed = owned
+        .run(qualify_retained_receiver(&scope, &candidate, None, async {
+            Ok(false)
+        }))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(Arc::ptr_eq(&owned, &routed));
+}

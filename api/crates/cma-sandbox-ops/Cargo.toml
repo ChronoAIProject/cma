@@ -5700,6 +5700,8 @@ items = [
     "agent_worker::retained_parent_rules::RetainedRetryRead::Due",
     "agent_worker::retained_parent_rules::RetainedRetryRead::Due::0",
     "agent_worker::retained_retry_admission",
+    "agent_worker::retained_receiver_admission",
+    "agent_worker::retained_receiver_admission::qualify_retained_receiver",
     "agent_worker::retained_retry_outcome_rules",
     "agent_worker::retained_retry_outcome_rules::retained_retry_outcome",
     "agent_worker::retained_retry_outcome_rules::RetainedRetryFailure",

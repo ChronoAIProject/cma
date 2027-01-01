@@ -4,17 +4,16 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use cma_sandbox_ops::agent_worker::retained_connection_rules::{
-    retained_park_retirement_plan, retained_park_still_blocks, retained_recovery_candidate_allowed,
-    retained_recovery_receiver_matches, RecoveryPlacement, RecoveryReceiver,
-    RetainedParkRetirement,
+    retained_park_retirement_plan, retained_park_still_blocks, RetainedParkRetirement,
 };
 use cma_sandbox_ops::agent_worker::{
     retained_parent_rules::RetainedRetryRead,
+    retained_receiver_admission::qualify_retained_receiver,
     retained_retry_admission::{admit_retained_retry, RetainedRetryAdmissionPort},
     retained_retry_outcome_rules::{retained_retry_outcome, RetainedRetryFailure, RetainedRetryOutcome},
 };
 use layer2_core::agent_ownership::{
-    execution_authority, AgentPlacementTarget, Authority, ScopedCandidate, WorkScope,
+    Authority, ScopedCandidate, WorkScope,
 };
 use layer2_core::sandbox::store::{AgentConnectionRecoveryCandidate, SandboxStoreError};
 use layer2_core::AgentId;
@@ -44,69 +43,21 @@ impl AgentWorker {
         candidate: &ScopedCandidate<AgentConnectionRecoveryCandidate>,
     ) -> Result<bool, SandboxStoreError> {
         let observed = &candidate.id;
-        if !retained_recovery_candidate_allowed(
-            scope.accepts(candidate),
-            observed.sandbox_id.as_str(),
-            candidate.sandbox_id.as_str(),
-            observed.recovery_eligible,
-        ) || self
-            .dependencies
-            .store
-            .agent_inspection_parked(&observed.agent_id)
-            .await?
-        {
-            return Ok(false);
-        }
-        let placement = AgentPlacementTarget {
-            agent_id: observed.agent_id.clone(),
-            sandbox_id: candidate.sandbox_id.clone(),
-        };
-        // The routed sweep has already acquired the exact placement. Never
-        // substitute a fresh epoch for a stale or differently scoped execution.
-        let authority = match execution_authority() {
-            Some(authority) => authority,
-            None => {
-                let coordinator = self
-                    .config
-                    .ownership
-                    .as_ref()
-                    .ok_or(SandboxStoreError::Conflict)?;
-                let Some(authority) = coordinator
-                    .acquire_target(&placement)
+        let Some(authority) = qualify_retained_receiver(
+            scope,
+            candidate,
+            self.config.ownership.as_deref(),
+            async {
+                self.dependencies
+                    .store
+                    .agent_inspection_parked(&observed.agent_id)
                     .await
-                    .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-                else {
-                    return Ok(false);
-                };
-                authority
-            }
-        };
-        if !retained_recovery_receiver_matches(
-            authority
-                .placement_target()
-                .map(|target| RecoveryPlacement {
-                    agent: target.agent_id.as_str(),
-                    sandbox: target.sandbox_id.as_str(),
-                }),
-            placement.sandbox_id.as_str(),
-            RecoveryReceiver {
-                agent: authority.token.agent_id.as_str(),
-                member: &authority.token.instance_id,
-                protocol: authority.token.protocol,
             },
-            RecoveryReceiver {
-                agent: observed.agent_id.as_str(),
-                member: scope.member_instance_id,
-                protocol: scope.protocol,
-            },
-        ) {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "Agent recovery receiver has different placement",
-            ));
-        }
-        if !authority.is_current() {
+        )
+        .await?
+        else {
             return Ok(false);
-        }
+        };
         let target = LiveAgentTarget {
             agent_id: observed.agent_id.clone(),
             conversation_id: observed.conversation_id.clone(),
