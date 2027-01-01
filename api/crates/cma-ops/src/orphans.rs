@@ -10,8 +10,8 @@ pub(super) use crate::decisions::PAGE_SIZE;
 use crate::decisions::{
     continuation_allowed, next_admission, next_scan_page, orphan_identity_is_new,
     page_size_allowed, record_admission, restart_inventory, scan_checkpoint, scan_empty_history,
-    scan_history_contains, scan_request, scan_token_has_control, start_admission,
-    token_length_allowed, InventoryErrorKind, ScanCheckpoint,
+    scan_history_contains, scan_request, start_admission,
+    InventoryErrorKind, ScanCheckpoint,
 };
 
 #[derive(Clone)]
@@ -163,14 +163,7 @@ impl OrphanScanner {
         }
         if let Some(next) = &page.next {
             let refused = HomeBackupError::Invalid("orphan inventory token did not advance");
-            if !token_length_allowed(next.len()) {
-                return Err(refused);
-            }
-            if !continuation_allowed(
-                next.len(),
-                scan_token_has_control(next),
-                scan_history_contains(&self.tokens, next),
-            ) {
+            if !continuation_allowed(&self.tokens, next) {
                 return Err(refused);
             }
         }

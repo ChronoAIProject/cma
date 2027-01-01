@@ -132,8 +132,10 @@ pub open spec fn page_size_rule(entries: usize, allowed: bool) -> bool {
     allowed == (entries <= 20)
 }
 
-pub open spec fn token_rule(bytes: usize, has_control: bool, replayed: bool, allowed: bool) -> bool {
-    allowed == (1 <= bytes <= 4096 && !has_control && !replayed)
+pub open spec fn token_rule(history: Set<Seq<char>>, token: Seq<char>, allowed: bool) -> bool {
+    let bytes = vstd::utf8::encode_utf8(token).len();
+    let has_control = exists |i: int| 0 <= i < token.len() && scan_control_char(#[trigger] token[i]);
+    allowed == (1 <= bytes <= 4096 && !has_control && !history.contains(token))
 }
 
 pub open spec fn effect_budget_rule<E>(

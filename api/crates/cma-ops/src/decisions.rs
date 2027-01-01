@@ -28,9 +28,18 @@ pub fn page_size_allowed(entries: usize) -> bool {
     entries <= PAGE_SIZE as usize
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures token_rule(bytes, has_control, replayed, allowed)))]
-pub fn continuation_allowed(bytes: usize, has_control: bool, replayed: bool) -> bool {
-    token_length_allowed(bytes) && !has_control && !replayed
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    requires hash_set_inv(history),
+    ensures token_rule(history.deep_view(), token@, allowed),
+))]
+pub fn continuation_allowed(history: &HashSet<String>, token: &String) -> bool {
+    let text = token.as_str();
+    if !token_length_allowed(text.as_bytes().len()) {
+        return false;
+    }
+    let has_control = scan_token_has_control(text);
+    let replayed = scan_history_contains(history, token);
+    !has_control && !replayed
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures effect_budget_rule(remaining_ns, budget_ns, refusal, result)))]

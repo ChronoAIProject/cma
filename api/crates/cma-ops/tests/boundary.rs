@@ -216,12 +216,17 @@ async fn scanner_refuses_the_page_after_4096_without_reading_it() {
 async fn orphan_tokens_bind_to_history_before_catalog_writes() {
     let first = "opaque/+first";
     let second = "opaque/+second";
+    let largest = "é".repeat(2048);
+    let oversized = format!("{largest}é");
     let responses = [
         Ok(page(&[], Some(first))),
         Ok(page(&[], Some(second))),
         Ok(page(&["replayed"], Some(first))),
         Ok(page(&["control"], Some("next\u{0085}page"))),
         Ok(page(&["fresh"], Some(first))),
+        Ok(page(&["largest"], Some(&largest))),
+        Ok(page(&["oversized"], Some(&oversized))),
+        Ok(page(&["empty"], Some(""))),
         Ok(page(&["last"], None)),
     ];
     let ports = Arc::new(ScanPorts {
@@ -239,8 +244,11 @@ async fn orphan_tokens_bind_to_history_before_catalog_writes() {
         Ok(0),
         Ok(0),
         Err(refusal.clone()),
-        Err(refusal),
+        Err(refusal.clone()),
         Ok(1),
+        Ok(1),
+        Err(refusal.clone()),
+        Err(refusal),
         Ok(1),
     ] {
         assert_eq!(
@@ -258,6 +266,10 @@ async fn orphan_tokens_bind_to_history_before_catalog_writes() {
             Call::List(None, 20),
             Call::Admit("fresh".into()),
             Call::List(Some(first.into()), 20),
+            Call::Admit("largest".into()),
+            Call::List(Some(largest), 20),
+            Call::List(None, 20),
+            Call::List(None, 20),
             Call::Admit("last".into()),
         ]
     );

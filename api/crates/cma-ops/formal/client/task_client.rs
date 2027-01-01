@@ -22,14 +22,30 @@ pub fn check_page_size(count: usize) {
     assert(last && !oversized); // checks page_size_rule as page-size with check_page_size in orphan_page_checks_precede_every_catalog_write
 }
 
-pub fn check_continuation(bytes: usize, control: bool, replayed: bool) {
-    let allowed = continuation_allowed(bytes, control, replayed);
-    assert(allowed ==> !replayed && !control);
-    let fresh = continuation_allowed(4096, false, false);
-    let replayed = continuation_allowed(500, false, true);
-    let control = continuation_allowed(500, true, false);
-    let empty = continuation_allowed(0, false, false);
-    assert(fresh && !replayed && !control && !empty); // checks token_rule as continuation with check_continuation in orphan_page_checks_precede_every_catalog_write
+pub fn check_continuation() {
+    use vstd::laws_eq::obeys_deep_eq;
+    use vstd::std_specs::hash::lemma_hash_set_insert_ensures_if_obeys_deep_eq;
+
+    let mut history = scan_empty_history();
+    let repeated_token = "r".to_owned();
+    let ghost previous = history;
+    let ghost inserted_token = repeated_token;
+    let inserted = history.insert(repeated_token);
+    proof {
+        reveal(obeys_deep_eq);
+        assert(obeys_deep_eq::<String>());
+        lemma_hash_set_insert_ensures_if_obeys_deep_eq(&previous, &history, inserted_token, inserted);
+        reveal_strlit("r");
+        reveal_strlit("x");
+        reveal_strlit("\u{85}");
+        reveal_strlit("");
+        reveal_with_fuel(vstd::utf8::encode_utf8, 2);
+    }
+    let fresh = continuation_allowed(&history, &"x".to_owned());
+    let replayed = continuation_allowed(&history, &"r".to_owned());
+    let control = continuation_allowed(&history, &"\u{85}".to_owned());
+    let empty = continuation_allowed(&history, &"".to_owned());
+    assert(fresh && !replayed && !control && !empty); // checks token_rule as continuation with check_continuation in orphan_tokens_bind_to_history_before_catalog_writes
 }
 
 pub fn check_effect_budget(remaining: Option<u128>, budget: u128) {
