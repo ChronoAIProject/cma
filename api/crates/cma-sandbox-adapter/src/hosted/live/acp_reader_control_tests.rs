@@ -96,3 +96,42 @@ fn reader_and_ack_diagnostics_fit_beside_declared_control_work() {
     assert_eq!(control.available_bytes(), before);
     drop((data, other_work));
 }
+
+#[tokio::test]
+async fn gap_on_a_retained_stream_publishes_loss_then_stops_without_an_ack() {
+    let fixture = super::super::ingress::fixture::fixture();
+    fixture.activate().await;
+    let (updates, capture) = UpdateRelay::capture_admitted(&fixture.policy).unwrap();
+    let before = fixture.root.available_bytes();
+    let bytes = [LANE_CONVERSATION_GAP]
+        .into_iter()
+        .chain(br#"{"frames":7}"#.iter().copied())
+        .collect::<Vec<_>>();
+    let frame = IncomingFrame::Admitted(
+        fixture
+            .policy
+            .admit(
+                IngressClass::Data,
+                AllocationPlan::checked(
+                    "retained loss frame",
+                    &[sizing::shared_owner_bytes::<Message>(), bytes.len()],
+                )
+                .unwrap(),
+            )
+            .unwrap()
+            .initialize(|| Message::Binary(bytes)),
+    );
+    assert!(!dispatch(&fixture.bridge, Ok(frame), &updates).await);
+    assert!(matches!(
+        capture.take().unwrap(),
+        Some(ConversationUpdate::Lost { frames: 7 })
+    ));
+    assert!(fixture.writes.lock().unwrap().is_empty());
+    assert_eq!(fixture.bridge.output_observation().await.unwrap().latest(), 0);
+    assert_eq!(fixture.root.available_bytes(), before);
+}
+
+#[tokio::test]
+async fn transferred_ack_receiver_cannot_wake_the_legacy_reader() {
+    assert!(legacy_ack(&mut None).now_or_never().is_none());
+}

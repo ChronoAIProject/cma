@@ -10,6 +10,7 @@ use super::{
 use crate::hosted::live::update_relay::UpdateRelay;
 use crate::ConversationUpdate;
 
+// formal: blocked — Keep exactly one reader and a bounded ACK owner per attachment. | Tokio stream, readiness, revocation and child cancellation | Transfer the queue once to the bounded writer. Cancel it before retiring the reader and preserve retry positions if the attachment closes. | hosted::live::acp::reader::progress_tests::cancelling_all_pending_readers_and_acks_preserves_retry_positions
 pub(super) fn spawn(
     reader: impl std::ops::Deref<Target = Bridge> + Clone + Send + Sync + 'static,
     mut source: BridgeSource,
@@ -117,6 +118,7 @@ enum ReaderStep {
     Ack(Ack),
 }
 
+// formal: blocked — Race the real delivery with the relay close and ACK task exit. | Tokio JoinSet and update relay | Supply acp_reader::run_bounded the current relay mode, close future and same writer set. Preserve socket progress under data pressure. | hosted::live::acp::reader::progress_tests::all_attachment_readers_and_full_ack_queues_progress_under_data_pressure
 async fn run_bounded(
     updates: &UpdateRelay,
     ack_tasks: &mut tokio::task::JoinSet<()>,
@@ -131,12 +133,14 @@ async fn run_bounded(
     .await
 }
 
+// formal: blocked — Observe the output latch through its admitted receiver. | Tokio attachment watch | Forward the original optional receiver to acp_reader::activated without an additional subscription or early read. | hosted::live::acp::tests::output_tests::startup::retained_backlog_over_256_keeps_terminal_and_receipts_ordered_through_handshake
 async fn output_activated(
     activation: &mut Option<crate::ingress_budget::observation::DeliveryWatchReceiver<bool>>,
 ) -> bool {
     crate::acp_reader::activated(activation).await
 }
 
+// formal: blocked — Stop reading if verified queued output cannot be drained. | Bridge lock, relay and scoped diagnostic | Keep the diagnostic owner active while draining. A failed drain terminates the read loop. | hosted::live::acp::output::budget_tests::socket_refusal_does_not_synthesize_ack_receipt_or_legacy_terminal
 async fn drain_output(reader: &Bridge, updates: &UpdateRelay) -> bool {
     with_diagnostics(reader, async {
         match reader.drain_queued_output(updates).await {
@@ -150,6 +154,7 @@ async fn drain_output(reader: &Bridge, updates: &UpdateRelay) -> bool {
     .await
 }
 
+// formal: blocked — Enter the diagnostic scope before inspecting a received frame. | Message ownership and Tokio task-local budget | Pass the owned frame and its original relay to the same admitted operation, refusing before constructing an uncovered error. | hosted::live::acp::ingress::error_tests::reader_diagnostic_scope_refuses_before_unowned_error_construction
 pub(super) async fn dispatch(
     reader: &Bridge,
     frame: Result<IncomingFrame, Error>,
@@ -158,6 +163,7 @@ pub(super) async fn dispatch(
     with_diagnostics(reader, dispatch_inner(reader, frame, updates)).await
 }
 
+// formal: blocked — Acknowledge only under the original control work scope. | Socket owner, charged ACK and captured stream state | Preserve the exact acknowledgement and progress owner. Report false on refusal or write failure. | hosted::live::acp::ingress::error_tests::independent_ack_diagnostics_keep_control_progress_and_refuse_before_send
 pub(super) async fn acknowledge(
     reader: &Bridge,
     ack: Ack,
@@ -169,6 +175,7 @@ pub(super) async fn acknowledge(
     .await
 }
 
+// formal: blocked — Isolate reader error construction from exhausted data storage. | Ingress class admission and task-local diagnostic storage | Run legacy work without a guard. Under admission reserve the original control plan before polling. Refusal returns false without running the operation. | hosted::live::acp::reader::control_tests::reader_and_ack_diagnostics_fit_beside_declared_control_work
 async fn with_diagnostics(
     reader: &Bridge,
     operation: impl std::future::Future<Output = bool>,
@@ -190,6 +197,7 @@ async fn with_diagnostics(
         .unwrap_or(false)
 }
 
+// formal: blocked — Preserve the negotiated output path and fail closed at a gap. | WebSocket message, admitted JSON and asynchronous relay | Use legacy_lane for conversation and gap traffic. Deliver an observed loss once before closing retained transport. Close on frame refusal. | hosted::live::acp::reader::control_tests::gap_on_a_retained_stream_publishes_loss_then_stops_without_an_ack
 async fn dispatch_inner(
     reader: &Bridge,
     frame: Result<IncomingFrame, Error>,
@@ -246,6 +254,7 @@ async fn dispatch_inner(
     true
 }
 
+// formal: blocked — Poll the original ACK receiver only while the reader owns it. | Tokio receiver and pending future | Once the receiver has moved to its writer the legacy branch must never be ready. | hosted::live::acp::reader::control_tests::transferred_ack_receiver_cannot_wake_the_legacy_reader
 async fn legacy_ack(receiver: &mut Option<AckReceiver>) -> Option<Ack> {
     match receiver {
         Some(receiver) => receiver.recv().await,
