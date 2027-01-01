@@ -4371,29 +4371,6 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Read bounded supervisor capacity proofs and admit connection reuse only after the exact confirmation."
-items = [
-    "provider_capacity_policy",
-    "provider_capacity_policy::ProofStatus",
-    "provider_capacity_policy::ProofStatus::Success",
-    "provider_capacity_policy::ProofStatus::Unsupported",
-    "provider_capacity_policy::ProofStatus::IdentityConflict",
-    "provider_capacity_policy::ProofStatus::Unavailable",
-    "provider_capacity_policy::PROOF_BYTES",
-    "provider_capacity_policy::proof_status",
-    "provider_capacity_policy::declared_body_fits",
-    "provider_capacity_policy::body_chunk_fits",
-    "provider_capacity_policy::native_recycle_proof",
-    "provider_capacity_policy::capacity_proof_status_result",
-    "provider_capacity_policy::use_native_capacity_transport",
-    "provider_capacity_proof",
-    "provider_capacity_proof::decode",
-    "provider_capacity_proof::read_provider_proof",
-    "provider_capacity_proof::require_success",
-]
-
-[[package.metadata.cma.does]]
-check = "exports"
 text = "Render, observe and verify the original deployment-scoped static NetworkPolicy."
 items = [
     "native_static_network_policy", "native_static_network_policy::static_network_policy_matches",
