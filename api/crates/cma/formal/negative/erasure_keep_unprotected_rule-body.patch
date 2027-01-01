@@ -1,0 +1,9 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -856,2 +856,5 @@
+-    keep
++    if !keep.is_empty() {
++        keep[0] = true;
++    }
++    keep
+ }

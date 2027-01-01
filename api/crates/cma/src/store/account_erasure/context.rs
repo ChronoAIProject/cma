@@ -2,8 +2,9 @@
 use super::{
     catalog::InventorySet as Set,
     ownership_rules::{
-        empty_snapshot_fold, finish_snapshot_fold, live_owner_read, live_refresh_lineage,
-        observe_snapshot, owner_protection, refresh_sources, root_protection, row_protection,
+        cache_protected_root, empty_snapshot_fold, finish_snapshot_fold, inventory_root_reads,
+        keep_unprotected, live_owner_read, live_refresh_lineage, observe_snapshot,
+        owner_protection, refresh_followups, refresh_sources, root_protection, row_protection,
         sidecar_owner_read, sidecar_refresh_lineage, snapshot_owner, unprotected_root_ids,
         LiveRefreshLineage, ProtectionSeed, RootId, RootProtection, RowProtection, SnapshotFailure,
         SnapshotObservation, SnapshotOwner,
@@ -95,11 +96,12 @@ impl Context {
         self.sets.entry(set).or_default().insert(id.to_owned());
         Ok(())
     }
+    // formal: core — Protect the observed ID and cache it for root revalidation only when the checked rule requires it. | BTreeSet | Apply both insertions to the same ID. | store::account_erasure::ownership_rules::cache_protected_root
     fn protect(&mut self, set: Set, id: &str) {
         self.protected.insert(id.to_owned());
         // Only roots are revalidated. Descendants are vetoed by their cached
         // identity without a duplicate cache or organization subtree traversal.
-        if set == Set::Sandboxes {
+        if cache_protected_root(set) {
             self.protected_sets
                 .entry(set)
                 .or_default()
@@ -127,9 +129,18 @@ impl Context {
         }
         Ok(())
     }
+    // formal: core — Retain the checked unprotected entries of each actual inventory set. | BTreeSet | Both iteration and retention visit the entries in ascending order. | store::account_erasure::ownership_rules::keep_unprotected
     fn exclude_protected(&mut self) {
         for values in self.sets.values_mut() {
-            values.retain(|id| !self.protected.contains(id));
+            let observed: Vec<_> = values
+                .iter()
+                .map(|id| self.protected.contains(id))
+                .collect();
+            let mut keep = keep_unprotected(&observed).into_iter();
+            values.retain(|_| {
+                keep.next()
+                    .expect("one retention decision per inventory member")
+            });
         }
     }
     /// New durable inventory is a lower bound even after earlier pages finished.
@@ -183,7 +194,7 @@ impl Context {
     }
 
     /// Revalidate known authority without repeating owner/history discovery.
-    // formal: open — Owner reads, lineage paths and snapshot IDs are checked. Prove the complete accumulated protections and their use in the final refresh updates.
+    // formal: open — Owner reads, lineage paths and final read inputs are checked. Prove that the complete refresh stream is reflected in the accumulated protection sets.
     pub async fn refresh(&mut self, db: &Database) -> Result<(), Error> {
         let sources = refresh_sources();
         for set in sources.live {
@@ -249,10 +260,12 @@ impl Context {
             )
             .collect();
         if !candidates.is_empty() {
+            let [(policy_collection, policy_owner), (sandbox_collection, sandbox_owner)] =
+                inventory_root_reads();
             let ids: Vec<_> = candidates.into_iter().collect();
             for row in rows(
                 db,
-                "resource_policies",
+                policy_collection,
                 doc! {"_id":{"$in":&ids}},
                 &self.subject,
             )
@@ -261,7 +274,7 @@ impl Context {
                 let plan = root_protection(
                     &self.subject,
                     row.get_str("owner_kind").ok(),
-                    row.get_str("owner_subject").ok(),
+                    row.get_str(policy_owner).ok(),
                 );
                 if let Ok(id) = row.get_str("_id") {
                     match plan {
@@ -276,10 +289,16 @@ impl Context {
             }
             // Classify projected identities first. Foreign organization payloads
             // must never consume the deleting person's live snapshot budget.
-            let current = rows(db, "sandboxes", doc! {"_id":{"$in":&ids}}, &self.subject).await?;
+            let current = rows(
+                db,
+                sandbox_collection,
+                doc! {"_id":{"$in":&ids}},
+                &self.subject,
+            )
+            .await?;
             for row in &current {
                 if matches!(
-                    root_protection(&self.subject, None, row.get_str("owner").ok()),
+                    root_protection(&self.subject, None, row.get_str(sandbox_owner).ok()),
                     RootProtection::Foreign
                 ) {
                     if let Ok(id) = row.get_str("_id") {
@@ -294,8 +313,9 @@ impl Context {
             self.sandboxes.clear();
         }
         self.exclude_protected();
+        let followups = refresh_followups();
         let launches: Vec<_> = self
-            .ids(Set::Launches)
+            .ids(followups.launches)
             .into_iter()
             .map(layer2_core::LaunchId)
             .collect();
@@ -306,10 +326,10 @@ impl Context {
                 .into_iter()
                 .collect();
         self.shares.clear();
-        let personal = self.ids(Set::Sandboxes);
+        let personal = self.ids(followups.share_parents);
         if !personal.is_empty() {
-            let filter = doc! {"sandbox_id":{"$in":personal}};
-            for row in rows(db, "resource_shares", filter, &self.subject).await? {
+            let filter = doc! {(followups.share_parent_field):{"$in":personal}};
+            for row in rows(db, followups.share_collection, filter, &self.subject).await? {
                 if let Ok(id) = row.get_str("_id") {
                     self.shares.insert(id.to_owned());
                 }
@@ -473,6 +493,41 @@ fn refresh_lineage_keeps_both_projected_sandbox_and_agent_paths() {
     assert_eq!(
         live.protected_sets.get(&Set::Sandboxes),
         sidecar.protected_sets.get(&Set::Sandboxes),
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn refresh_final_inventory_excludes_every_protected_id_and_caches_only_roots() {
+    let mut context = Context {
+        sets: BTreeMap::from([
+            (
+                Set::Sandboxes,
+                ["a", "b", "c", "d", "e"]
+                    .map(str::to_owned)
+                    .into_iter()
+                    .collect(),
+            ),
+            (
+                Set::Launches,
+                ["a", "another-launch", "e"]
+                    .map(str::to_owned)
+                    .into_iter()
+                    .collect(),
+            ),
+        ]),
+        ..Default::default()
+    };
+    context.protect(Set::Agents, "a");
+    context.protect(Set::Sandboxes, "c");
+    context.protect(Set::Launches, "e");
+
+    context.exclude_protected();
+    assert_eq!(context.ids(Set::Sandboxes), ["b", "d"]);
+    assert_eq!(context.ids(Set::Launches), ["another-launch"]);
+    assert_eq!(
+        context.protected_sets,
+        BTreeMap::from([(Set::Sandboxes, BTreeSet::from(["c".to_owned()]))]),
     );
 }
 

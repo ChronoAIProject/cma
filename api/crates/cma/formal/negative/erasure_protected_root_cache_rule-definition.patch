@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -398,2 +398,2 @@
+-    cache == (set is Sandboxes)
++    cache == (set is Sandboxes) || set is Agents
+ }

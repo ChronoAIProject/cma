@@ -808,3 +808,50 @@ pub fn protect_candidates_in_order(
     proof! { assert(candidates@.take(index as int) =~= candidates@); }
     verdicts
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RefreshFollowups {
+    pub launches: InventorySet,
+    pub share_parents: InventorySet,
+    pub share_collection: &'static str,
+    pub share_parent_field: &'static str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(reads =>
+    ensures erasure_refresh_followups_rule(reads),
+))]
+pub fn refresh_followups() -> RefreshFollowups {
+    RefreshFollowups {
+        launches: InventorySet::Launches,
+        share_parents: InventorySet::Sandboxes,
+        share_collection: "resource_shares",
+        share_parent_field: "sandbox_id",
+    }
+}
+
+/// Only protected Sandboxes belong to the cache that is revalidated.
+#[cfg_attr(verus_keep_ghost, verus_spec(cache =>
+    ensures erasure_protected_root_cache_rule(set, cache),
+))]
+pub fn cache_protected_root(set: InventorySet) -> bool {
+    matches!(set, InventorySet::Sandboxes)
+}
+
+/// Keep precisely the entries observed outside the protected set.
+#[cfg_attr(verus_keep_ghost, verus_spec(keep =>
+    ensures erasure_keep_unprotected_rule(protected@, keep@),
+))]
+pub fn keep_unprotected(protected: &[bool]) -> Vec<bool> {
+    let mut keep = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= protected.len(), keep@.len() == index,
+            forall |i: int| 0 <= i < index ==> #[trigger] keep@[i] == !protected@[i],
+        decreases protected.len() - index,
+    ))]
+    while index < protected.len() {
+        keep.push(!protected[index]);
+        index += 1;
+    }
+    keep
+}

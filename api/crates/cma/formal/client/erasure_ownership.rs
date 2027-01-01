@@ -1,6 +1,7 @@
 use cma::store::account_erasure::{
     inventory_set::InventorySet,
     ownership_rules::{
+        cache_protected_root, keep_unprotected, refresh_followups,
         empty_candidate_lineage, retain_candidate_lineage, candidate_lineage_ids_prefix, CandidateLineageKind,
         any_candidate_root, candidate_new_root_bits, candidate_order_prefix, candidate_slots_fit,
         candidate_slots_valid, candidate_slot_written, protect_candidates_in_order, CandidateProtection,
@@ -253,6 +254,24 @@ fn candidate_lineage_keeps_all_ids_from_both_carriers_and_their_families() {
     let ghost worktree_ids = lineage.worktrees.deep_view();
     let ghost agent_ids = lineage.agents.deep_view();
     assert(sandbox_ids =~= set!["first"@, "shared"@, "last"@] && workspace_ids =~= set!["shared"@] && worktree_ids =~= set!["worktree-b"@] && agent_ids =~= set!["agent-a"@, "agent-z"@]); // checks erasure_candidate_lineage_fold_rule with candidate_lineage_keeps_all_ids_from_both_carriers_and_their_families in store::account_erasure::ownership_rules_tests::lineage_accumulates_every_distinct_id_in_its_resource_family
+}
+
+fn refresh_followups_bind_launch_digests_and_shares_to_their_own_families() {
+    let reads = refresh_followups();
+    assert(reads.launches is Launches && reads.share_parents is Sandboxes && reads.share_collection == "resource_shares" && reads.share_parent_field == "sandbox_id"); // checks erasure_refresh_followups_rule with refresh_followups_bind_launch_digests_and_shares_to_their_own_families in store::account_erasure::ownership_rules_tests::refresh_followups_read_shares_only_through_sandbox_parents
+}
+
+fn protected_children_do_not_join_the_root_revalidation_cache() {
+    let sandbox = cache_protected_root(InventorySet::Sandboxes);
+    let agent = cache_protected_root(InventorySet::Agents);
+    let launch = cache_protected_root(InventorySet::Launches);
+    assert(sandbox && !agent && !launch); // checks erasure_protected_root_cache_rule with protected_children_do_not_join_the_root_revalidation_cache in store::account_erasure::ownership_rules_tests::only_protected_sandboxes_enter_the_root_cache
+}
+
+fn exclude_protection_at_the_start_middle_and_end_of_inventory() {
+    let observations: &[bool] = &[true, false, true, false, true];
+    let keep = keep_unprotected(observations);
+    assert(keep@ =~= seq![false, true, false, true, false]); // checks erasure_keep_unprotected_rule with exclude_protection_at_the_start_middle_and_end_of_inventory in store::account_erasure::ownership_rules_tests::final_refresh_filters_every_protected_membership
 }
 
 }

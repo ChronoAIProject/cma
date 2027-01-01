@@ -1,13 +1,13 @@
 use super::inventory_set::InventorySet;
 use super::ownership_rules::{
-    candidate_lineage_read, empty_candidate_lineage, empty_carrier_custody, empty_snapshot_fold,
-    finish_snapshot_fold, inventory_root_protection, inventory_root_reads, live_owner_read,
-    live_refresh_lineage, observe_snapshot, owner_protection, protect_candidates_in_order,
-    refresh_sources, remember_carrier, retain_candidate_lineage, root_protection, row_protection,
-    sidecar_owner_read, sidecar_refresh_lineage, snapshot_owner, unprotected_root_ids,
-    CandidateLineageKind, CandidateProtection, LiveRefreshLineage, ProtectionSeed, RootId,
-    RootProtection, RowProtection, SidecarCandidate, SidecarIds, SnapshotFailure,
-    SnapshotObservation, SnapshotOwner,
+    cache_protected_root, candidate_lineage_read, empty_candidate_lineage, empty_carrier_custody,
+    empty_snapshot_fold, finish_snapshot_fold, inventory_root_protection, inventory_root_reads,
+    keep_unprotected, live_owner_read, live_refresh_lineage, observe_snapshot, owner_protection,
+    protect_candidates_in_order, refresh_followups, refresh_sources, remember_carrier,
+    retain_candidate_lineage, root_protection, row_protection, sidecar_owner_read,
+    sidecar_refresh_lineage, snapshot_owner, unprotected_root_ids, CandidateLineageKind,
+    CandidateProtection, LiveRefreshLineage, ProtectionSeed, RootId, RootProtection, RowProtection,
+    SidecarCandidate, SidecarIds, SnapshotFailure, SnapshotObservation, SnapshotOwner,
 };
 
 #[test]
@@ -489,4 +489,34 @@ fn lineage_accumulates_every_distinct_id_in_its_resource_family() {
             .into_iter()
             .collect()
     );
+}
+
+#[test]
+fn refresh_followups_read_shares_only_through_sandbox_parents() {
+    let reads = refresh_followups();
+    assert_eq!(reads.launches, InventorySet::Launches);
+    assert_eq!(reads.share_parents, InventorySet::Sandboxes);
+    assert_eq!(reads.share_collection, "resource_shares");
+    assert_eq!(reads.share_parent_field, "sandbox_id");
+}
+
+#[test]
+fn only_protected_sandboxes_enter_the_root_cache() {
+    assert!(cache_protected_root(InventorySet::Sandboxes));
+    for set in [
+        InventorySet::Agents,
+        InventorySet::Worktrees,
+        InventorySet::Launches,
+    ] {
+        assert!(!cache_protected_root(set));
+    }
+}
+
+#[test]
+fn final_refresh_filters_every_protected_membership() {
+    assert_eq!(
+        keep_unprotected(&[true, false, true, false, true]),
+        [false, true, false, true, false]
+    );
+    assert!(keep_unprotected(&[]).is_empty());
 }

@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -403,2 +403,2 @@
+-    &&& forall |i: int| 0 <= i < protected.len() ==> #[trigger] keep[i] == !protected[i]
++    &&& forall |i: int| 0 <= i && i + 1 < protected.len() ==> #[trigger] keep[i] == !protected[i]
+ }

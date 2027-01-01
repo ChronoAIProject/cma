@@ -387,4 +387,20 @@ pub open spec fn erasure_candidate_order_rule(
     verdicts == candidate_order_prefix(initial, candidates).1
 }
 
+pub open spec fn erasure_refresh_followups_rule(reads: RefreshFollowups) -> bool {
+    &&& reads.launches is Launches
+    &&& reads.share_parents is Sandboxes
+    &&& reads.share_collection == "resource_shares"
+    &&& reads.share_parent_field == "sandbox_id"
+}
+
+pub open spec fn erasure_protected_root_cache_rule(set: InventorySet, cache: bool) -> bool {
+    cache == (set is Sandboxes)
+}
+
+pub open spec fn erasure_keep_unprotected_rule(protected: Seq<bool>, keep: Seq<bool>) -> bool {
+    &&& keep.len() == protected.len()
+    &&& forall |i: int| 0 <= i < protected.len() ==> #[trigger] keep[i] == !protected[i]
+}
+
 }
