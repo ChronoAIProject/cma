@@ -1,0 +1,7 @@
+--- a/src/agent_worker/restart_rules_spec.rs
++++ b/src/agent_worker/restart_rules_spec.rs
+@@ -62,3 +62,3 @@
+     } else if 0 < delay <= 2000 {
+-        result matches RestartReservationRetry::Wait(ms) && ms as int == delay + 1
++        result matches RestartReservationRetry::Wait(ms) && (ms as int == delay + 1 || ms as int == delay)
+     } else {

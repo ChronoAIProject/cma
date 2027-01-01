@@ -1,0 +1,7 @@
+--- a/src/agent_worker/restart_rules.rs
++++ b/src/agent_worker/restart_rules.rs
+@@ -119,3 +119,3 @@
+     let remaining = restart_remaining_ms(cutoff, store_now_ms);
+-    if remaining == 0 || remaining > 2_000 {
++    if remaining == 0 || remaining >= 2_000 {
+         RestartReservationRetry::Return

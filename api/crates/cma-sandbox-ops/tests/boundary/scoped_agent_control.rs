@@ -249,3 +249,56 @@ fn restart_route_keeps_fencing_and_cutoff_order() {
         StopOrDelete
     );
 }
+
+#[test]
+fn restart_rollback_bounds_reservation_and_stop() {
+    use cma_operation_runner::fenced_timeout::RollbackCause;
+    use cma_sandbox_ops::agent_worker::restart_rules::{
+        restart_reservation_retry, restart_stop_window, RestartReservationRetry, RestartStopWindow,
+    };
+
+    let route = |cause, superseded, clock| {
+        restart_reservation_retry(cause, superseded, 10_000, 4_000, clock)
+    };
+    assert_eq!(
+        route(RollbackCause::Deadline, true, None),
+        RestartReservationRetry::ReadStoreClock
+    );
+    assert_eq!(
+        route(RollbackCause::Deadline, false, None),
+        RestartReservationRetry::Return
+    );
+    assert_eq!(
+        route(RollbackCause::EffectRefused, true, None),
+        RestartReservationRetry::Return
+    );
+    for (server_now, expected) in [
+        (3_999, RestartReservationRetry::Return),
+        (4_000, RestartReservationRetry::Wait(2_001)),
+        (5_999, RestartReservationRetry::Wait(2)),
+        (6_000, RestartReservationRetry::Return),
+        (6_001, RestartReservationRetry::Return),
+    ] {
+        assert_eq!(
+            route(RollbackCause::Deadline, true, Some(server_now)),
+            expected
+        );
+    }
+
+    assert_eq!(
+        restart_stop_window(101, 101, 0),
+        RestartStopWindow::AwaitQuiescence
+    );
+    assert_eq!(
+        restart_stop_window(101, 100, 1_000_000),
+        RestartStopWindow::Custody(1)
+    );
+    assert_eq!(
+        restart_stop_window(101, 100, 999_999),
+        RestartStopWindow::Configured
+    );
+    assert_eq!(
+        restart_stop_window(i64::MAX, i64::MIN, u128::MAX),
+        RestartStopWindow::Custody(i64::MAX as u64)
+    );
+}

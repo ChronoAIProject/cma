@@ -1,0 +1,7 @@
+--- a/src/agent_worker/restart_rules.rs
++++ b/src/agent_worker/restart_rules.rs
+@@ -140,3 +140,3 @@
+         RestartStopWindow::AwaitQuiescence
+-    } else if remaining_ms as u128 * 1_000_000 <= configured_ns {
++    } else if remaining_ms as u128 * 1_000_000 < configured_ns {
+         RestartStopWindow::Custody(remaining_ms)

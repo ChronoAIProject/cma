@@ -4,7 +4,9 @@ use std::time::{Duration, SystemTime};
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use cma_sandbox_ops::agent_worker::{
     restart_request::{restart_rollback_request, rollback_target_matches, runtime_identity},
-    restart_rules::{restart_cutoff_ms, restart_remaining_ms},
+    restart_rules::{
+        restart_reservation_retry, restart_stop_window, RestartReservationRetry, RestartStopWindow,
+    },
 };
 use layer2_core::sandbox::{
     lifecycle::ActiveOpLease,
@@ -19,8 +21,6 @@ use crate::sandbox::worker::fenced_timeout::{
     Outcome, RollbackCause, RESTART_AGENT_ROLLBACK_HEADROOM_MS,
 };
 
-const DEADLINE_SKEW_TOLERANCE_MS: i64 = 2_000;
-
 impl AgentWorker {
     pub(super) async fn reserve_and_run_restart_rollback(
         &self,
@@ -33,13 +33,19 @@ impl AgentWorker {
         let (mut outcome, mut rollback_lease) = store
             .reserve_scoped_restart_rollback_lease(agent, lease, Some(cause))
             .await?;
-        if outcome == TransitionOutcome::Superseded && cause == RollbackCause::Deadline {
+        let retry = |clock| {
+            restart_reservation_retry(
+                cause,
+                outcome == TransitionOutcome::Superseded,
+                lease.deadline_at_ms,
+                RESTART_AGENT_ROLLBACK_HEADROOM_MS,
+                clock,
+            )
+        };
+        if retry(None) == RestartReservationRetry::ReadStoreClock {
             let server_now = store.sandbox_phases("restarting").server_time_ms().await?;
-            let cutoff_ms =
-                restart_cutoff_ms(lease.deadline_at_ms, RESTART_AGENT_ROLLBACK_HEADROOM_MS);
-            let wait_ms = cutoff_ms.saturating_sub(server_now);
-            if wait_ms > 0 && wait_ms <= DEADLINE_SKEW_TOLERANCE_MS {
-                tokio::time::sleep(Duration::from_millis(wait_ms as u64 + 1)).await;
+            if let RestartReservationRetry::Wait(wait_ms) = retry(Some(server_now)) {
+                tokio::time::sleep(Duration::from_millis(wait_ms)).await;
                 (outcome, rollback_lease) = store
                     .reserve_scoped_restart_rollback_lease(agent, lease, Some(cause))
                     .await?;
@@ -113,12 +119,17 @@ impl AgentWorker {
             .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
             .ok_or(SandboxStoreError::Conflict)?;
         let current = confirmed_control_lease(tracked.as_deref(), lease)?;
-        let remaining = restart_remaining_ms(current.lease_until_ms, now_ms);
-        if remaining == 0 {
-            return Ok(Outcome::AwaitingQuiescence);
-        }
+        let timeout = match restart_stop_window(
+            current.lease_until_ms,
+            now_ms,
+            self.config.open_timeout.as_nanos(),
+        ) {
+            RestartStopWindow::AwaitQuiescence => return Ok(Outcome::AwaitingQuiescence),
+            RestartStopWindow::Custody(ms) => Duration::from_millis(ms),
+            RestartStopWindow::Configured => self.config.open_timeout,
+        };
         let reply = match tokio::time::timeout(
-            Duration::from_millis(remaining).min(self.config.open_timeout),
+            timeout,
             self.dependencies
                 .adapter
                 .stop_agent(&context.runtime, &request),

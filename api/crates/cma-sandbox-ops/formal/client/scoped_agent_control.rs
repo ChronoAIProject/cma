@@ -122,3 +122,34 @@ pub fn check_scoped_restart_route_rule(
 }
 
 }
+
+verus! {
+
+pub fn check_restart_reservation_retry_rule() {
+    use cma_operation_runner::fenced_timeout::RollbackCause;
+    use cma_sandbox_ops::agent_worker::restart_rules::{restart_reservation_retry, RestartReservationRetry};
+    let clock = restart_reservation_retry(RollbackCause::Deadline, true, 10_000, 4_000, None);
+    let effect_refused = restart_reservation_retry(RollbackCause::EffectRefused, true, 10_000, 4_000, None);
+    let current = restart_reservation_retry(RollbackCause::Deadline, false, 10_000, 4_000, None);
+    let exact = restart_reservation_retry(RollbackCause::Deadline, true, 10_000, 4_000, Some(6_000));
+    let early = restart_reservation_retry(RollbackCause::Deadline, true, 10_000, 4_000, Some(4_000));
+    let earlier = restart_reservation_retry(RollbackCause::Deadline, true, 10_000, 4_000, Some(3_999));
+    let last = restart_reservation_retry(RollbackCause::Deadline, true, 10_000, 4_000, Some(5_999));
+    let ghost expected = clock is ReadStoreClock && effect_refused is Return && current is Return
+        && exact is Return && early == RestartReservationRetry::Wait(2_001) && earlier is Return
+        && last == RestartReservationRetry::Wait(2);
+    assert(expected); // checks restart_reservation_retry_rule with check_restart_reservation_retry_rule in scoped_agent_control::restart_rollback_bounds_reservation_and_stop
+}
+
+pub fn check_restart_stop_window_rule() {
+    use cma_sandbox_ops::agent_worker::restart_rules::{restart_stop_window, RestartStopWindow};
+    let expired = restart_stop_window(101, 101, 0);
+    let exact = restart_stop_window(101, 100, 1_000_000);
+    let shorter = restart_stop_window(101, 100, 999_999);
+    let extreme = restart_stop_window(i64::MAX, i64::MIN, u128::MAX);
+    let ghost expected = expired is AwaitQuiescence && exact == RestartStopWindow::Custody(1)
+        && shorter is Configured && extreme == RestartStopWindow::Custody(i64::MAX as u64);
+    assert(expected); // checks restart_stop_window_rule with check_restart_stop_window_rule in scoped_agent_control::restart_rollback_bounds_reservation_and_stop
+}
+
+}

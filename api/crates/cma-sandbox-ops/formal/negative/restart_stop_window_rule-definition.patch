@@ -1,0 +1,7 @@
+--- a/src/agent_worker/restart_rules_spec.rs
++++ b/src/agent_worker/restart_rules_spec.rs
+@@ -76,3 +76,3 @@
+     } else if custody_ms * 1000000 <= configured_ns as int {
+-        result matches RestartStopWindow::Custody(ms) && ms as int == custody_ms
++        result is Configured || (result matches RestartStopWindow::Custody(ms) && ms as int == custody_ms)
+     } else {

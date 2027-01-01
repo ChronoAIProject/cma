@@ -42,4 +42,42 @@ pub open spec fn restart_stop_fence_rule(current: u64, result: Option<u64>) -> b
     }
 }
 
+pub open spec fn restart_reservation_retry_rule(
+    cause: cma_operation_runner::fenced_timeout::RollbackCause,
+    superseded: bool,
+    deadline_ms: i64,
+    headroom_ms: i64,
+    store_now_ms: Option<i64>,
+    result: RestartReservationRetry,
+) -> bool {
+    let candidate = deadline_ms as int - headroom_ms as int;
+    let cutoff = if candidate < i64::MIN as int { i64::MIN as int }
+        else if candidate > i64::MAX as int { i64::MAX as int } else { candidate };
+    let delay = cutoff - store_now_ms.unwrap() as int;
+    let retryable = superseded && cause is Deadline;
+    if !retryable {
+        result is Return
+    } else if store_now_ms.is_none() {
+        result is ReadStoreClock
+    } else if 0 < delay <= 2000 {
+        result matches RestartReservationRetry::Wait(ms) && ms as int == delay + 1
+    } else {
+        result is Return
+    }
+}
+
+pub open spec fn restart_stop_window_rule(
+    until_ms: i64, now_ms: i64, configured_ns: u128, result: RestartStopWindow,
+) -> bool {
+    let difference = until_ms as int - now_ms as int;
+    let custody_ms = if difference > i64::MAX as int { i64::MAX as int } else { difference };
+    if difference <= 0 {
+        result is AwaitQuiescence
+    } else if custody_ms * 1000000 <= configured_ns as int {
+        result matches RestartStopWindow::Custody(ms) && ms as int == custody_ms
+    } else {
+        result is Configured
+    }
+}
+
 }

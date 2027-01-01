@@ -86,3 +86,61 @@ pub fn restart_rollback_target_matches(
 pub fn restart_stop_fence(current: u64) -> Option<u64> {
     current.checked_add(1)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RestartReservationRetry {
+    Return,
+    ReadStoreClock,
+    Wait(u64),
+}
+
+// Rule — Only a superseded Deadline reservation observes the Store clock. Retry once after a positive skew of at most two seconds.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures restart_reservation_retry_rule(cause, superseded, deadline_ms, headroom_ms, store_now_ms, result)))]
+pub fn restart_reservation_retry(
+    cause: cma_operation_runner::fenced_timeout::RollbackCause,
+    superseded: bool,
+    deadline_ms: i64,
+    headroom_ms: i64,
+    store_now_ms: Option<i64>,
+) -> RestartReservationRetry {
+    if !superseded
+        || !matches!(
+            cause,
+            cma_operation_runner::fenced_timeout::RollbackCause::Deadline
+        )
+    {
+        return RestartReservationRetry::Return;
+    }
+    let Some(store_now_ms) = store_now_ms else {
+        return RestartReservationRetry::ReadStoreClock;
+    };
+    let cutoff = restart_cutoff_ms(deadline_ms, headroom_ms);
+    let remaining = restart_remaining_ms(cutoff, store_now_ms);
+    if remaining == 0 || remaining > 2_000 {
+        RestartReservationRetry::Return
+    } else {
+        RestartReservationRetry::Wait(remaining + 1)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RestartStopWindow {
+    AwaitQuiescence,
+    Custody(u64),
+    Configured,
+}
+
+// Rule — With no remaining custody send no Stop. Otherwise use the smaller of the current custody window and configured timeout.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures restart_stop_window_rule(until_ms, now_ms, configured_ns, result)))]
+pub fn restart_stop_window(until_ms: i64, now_ms: i64, configured_ns: u128) -> RestartStopWindow {
+    let remaining_ms = restart_remaining_ms(until_ms, now_ms);
+    if remaining_ms == 0 {
+        RestartStopWindow::AwaitQuiescence
+    } else if remaining_ms as u128 * 1_000_000 <= configured_ns {
+        RestartStopWindow::Custody(remaining_ms)
+    } else {
+        RestartStopWindow::Configured
+    }
+}
