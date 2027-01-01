@@ -103,7 +103,6 @@ pub fn entry_bytes() {
     proof {
         assert(options@ =~= seq![2usize, 5usize]);
         reveal_with_fuel(permission_option_prefix, 3);
-        permission_option_prefix_monotonic(options@, 0, options@.len());
     }
     assert(exact == Some(241) && overflow is None); // checks permission_entry_bytes_rule with permission_retention_policy::entry_bytes in permission_retention_policy::allocation_charges_complete_table_and_option_list
 }

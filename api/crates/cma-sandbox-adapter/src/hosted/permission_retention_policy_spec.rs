@@ -85,7 +85,10 @@ pub open spec fn permission_entry_bytes_rule(
         + permission_option_prefix(options, options.len());
     match total {
         Some(bytes) => bytes as int == size,
-        None => size > usize::MAX as int,
+        None => permission_entry_base_view(entry, id, call, slot, options.len()) > usize::MAX as int
+            || exists |count: nat| count <= options.len()
+                && permission_entry_base_view(entry, id, call, slot, options.len())
+                    + permission_option_prefix(options, count) > usize::MAX as int,
     }
 }
 

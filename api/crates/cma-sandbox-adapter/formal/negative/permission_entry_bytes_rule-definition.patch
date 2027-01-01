@@ -4,4 +4,4 @@
      match total {
 -        Some(bytes) => bytes as int == size,
 +        Some(bytes) => bytes as int <= size,
-         None => size > usize::MAX as int,
+         None => permission_entry_base_view(entry, id, call, slot, options.len()) > usize::MAX as int

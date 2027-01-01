@@ -137,22 +137,7 @@ pub fn permission_entry_bytes(
     options: &[usize],
 ) -> Option<usize> {
     #[cfg(verus_keep_ghost)]
-    ::vstd::prelude::proof_decl! {
-    proof fn permission_option_prefix_monotonic(options: Seq<usize>, from: nat, to: nat)
-        requires from <= to <= options.len(),
-        ensures permission_option_prefix(options, from) <= permission_option_prefix(options, to),
-        decreases to - from,
-    {
-        if from < to {
-            permission_option_prefix_monotonic(options, from, (to - 1) as nat);
-            assert(permission_option_prefix(options, to)
-                == permission_option_prefix(options, (to - 1) as nat) + options[to as int - 1]);
-        }
-    }
-    }
-    #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
-        permission_option_prefix_monotonic(options@, 0, options@.len());
         assert(permission_option_prefix(options@, 0) == 0);
         assert(options@.len() as int * slot as int >= 0) by (nonlinear_arith);
     }
@@ -174,10 +159,11 @@ pub fn permission_entry_bytes(
             assert(permission_option_prefix(options@, (index + 1) as nat)
                 == permission_option_prefix(options@, index as nat) + options@[index as int]);
             if next is None {
-                assert(permission_option_prefix(options@, options@.len())
-                    >= permission_option_prefix(options@, (index + 1) as nat)) by {
-                    permission_option_prefix_monotonic(options@, (index + 1) as nat, options@.len());
-                }
+                assert(permission_entry_base_view(entry, id, call, slot, options@.len())
+                    + permission_option_prefix(options@, (index + 1) as nat) > usize::MAX as int);
+                assert(exists |count: nat| count <= options@.len()
+                    && permission_entry_base_view(entry, id, call, slot, options@.len())
+                        + permission_option_prefix(options@, count) > usize::MAX as int);
             }
         }
         total = next?;
