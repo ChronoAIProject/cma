@@ -175,10 +175,9 @@ pub open spec fn lifecycle_snapshot_rule<L>(status: &str, claim: Option<L>, toke
     forall |row: StoredSnapshot<L>| #[trigger] snapshot_selected(guard, row) <==> row == snapshot_of(status, claim, token)
 }
 
-/// The two counters of a stored operation. A missing one is `None`.
+/// The counters of a stored operation by the name that the server reads. A missing one is `None`.
 pub ghost struct StoredCounters {
-    pub attempts: Option<int>,
-    pub fence: Option<int>,
+    pub count: spec_fn(Seq<char>) -> Option<int>,
 }
 
 pub open spec fn counted(counter: Option<int>, missing: int) -> int {
@@ -189,18 +188,21 @@ pub open spec fn larger(one: int, other: int) -> int {
     if one >= other { one } else { other }
 }
 
-/// The attempts and the fence after this step.
-pub open spec fn stepped(step: ClaimStep, source: FenceSource, row: StoredCounters) -> (int, int) {
-    let (attempts, fence) = (counted(row.attempts, step.missing as int), counted(row.fence, step.missing as int));
-    let prior = match source { FenceSource::Exact(fence) => fence as int, FenceSource::Imported => larger(fence, attempts) };
-    (attempts + step.attempts_by, prior + step.fence_by)
+/// The attempts and the fence after this step. Nothing but the step itself says how they are counted.
+pub open spec fn stepped(step: ClaimStep, row: StoredCounters) -> (int, int) {
+    let stored = |name: &'static str| counted((row.count)(name@), step.missing as int);
+    let prior = match step.prior {
+        PriorFence::Exact(fence) => fence as int,
+        PriorFence::LargerOf(one, other) => larger(stored(one), stored(other)),
+    };
+    (stored(step.attempts) + step.attempts_by, prior + step.fence_by)
 }
 
 pub open spec fn lifecycle_step_rule(source: FenceSource, step: ClaimStep) -> bool {
     &&& step.status@ == "running"@
-    &&& forall |row: StoredCounters| (#[trigger] stepped(step, source, row)) == (counted(row.attempts, 0) + 1, match source {
+    &&& forall |row: StoredCounters| (#[trigger] stepped(step, row)) == (counted((row.count)("$attempts"@), 0) + 1, match source {
         FenceSource::Exact(fence) => fence + 1,
-        FenceSource::Imported => larger(counted(row.fence, 0), counted(row.attempts, 0)) + 1,
+        FenceSource::Imported => larger(counted((row.count)("$op_lease.op_fence"@), 0), counted((row.count)("$attempts"@), 0)) + 1,
     })
 }
 

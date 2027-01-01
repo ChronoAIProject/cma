@@ -152,8 +152,11 @@ fn a_claim_counts_attempts_and_fence() {
     let exact = claim_step(FenceSource::Exact(7));
     let imported = claim_step(FenceSource::Imported);
     proof {
-        let (empty, behind) = (StoredCounters { attempts: None, fence: None }, StoredCounters { attempts: Some(4), fence: Some(2) });
-        assert(imported.status@ == "running"@ && stepped(exact, FenceSource::Exact(7), behind) == (5int, 8int) && stepped(imported, FenceSource::Imported, behind) == (5int, 5int) && stepped(imported, FenceSource::Imported, empty) == (1int, 1int)); // checks lifecycle_step_rule with lifecycle_claims_client::a_claim_counts_attempts_and_fence in lifecycle_claims::a_claim_counts_attempts_and_fence
+        reveal_strlit("$attempts"); reveal_strlit("$op_lease.op_fence");
+        let row = |attempts: Option<int>, fence: Option<int>| StoredCounters { count: |name: Seq<char>| if name == "$attempts"@ { attempts } else if name == "$op_lease.op_fence"@ { fence } else { None } };
+        let (empty, behind, ahead) = (row(None, None), row(Some(4), Some(2)), row(Some(4), Some(9)));
+        assert("$attempts"@ != "$op_lease.op_fence"@);
+        assert(imported.status@ == "running"@ && stepped(exact, behind) == (5int, 8int) && stepped(imported, behind) == (5int, 5int) && stepped(imported, ahead) == (5int, 10int) && stepped(imported, empty) == (1int, 1int)); // checks lifecycle_step_rule with lifecycle_claims_client::a_claim_counts_attempts_and_fence in lifecycle_claims::a_claim_counts_attempts_and_fence
     }
 }
 

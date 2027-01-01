@@ -1,7 +1,7 @@
 --- a/src/agent_lifecycle_operations/rules_spec.rs
 +++ b/src/agent_lifecycle_operations/rules_spec.rs
-@@ -197,3 +197,3 @@
-     &&& forall |row: StoredCounters| (#[trigger] stepped(step, source, row)) == (counted(row.attempts, 0) + 1, match source {
+@@ -203,3 +203,3 @@
+     &&& forall |row: StoredCounters| (#[trigger] stepped(step, row)) == (counted((row.count)("$attempts"@), 0) + 1, match source {
 -        FenceSource::Exact(fence) => fence + 1,
-+        FenceSource::Exact(_) => stepped(step, source, row).1,
-         FenceSource::Imported => larger(counted(row.fence, 0), counted(row.attempts, 0)) + 1,
++        FenceSource::Exact(_) => stepped(step, row).1,
+         FenceSource::Imported => larger(counted((row.count)("$op_lease.op_fence"@), 0), counted((row.count)("$attempts"@), 0)) + 1,

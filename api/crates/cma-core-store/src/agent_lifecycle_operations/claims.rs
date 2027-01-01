@@ -230,18 +230,18 @@ fn takeover_filter(previous: &LifecycleTakeover) -> Option<Document> {
 // formal: core — Give the operation to the new holder and count its fence. | BSON aggregation update | The holder is a literal and every other value comes from the server. The second stage writes the token from the fence of the first one. Also decided by agent_lifecycle_operations::rules::fence_source. | agent_lifecycle_operations::rules::claim_step
 fn claim_update(member: &str, source: FenceSource) -> Vec<Document> {
     let step = claim_step(source);
-    let prior = match source {
-        FenceSource::Exact(fence) => Bson::Int64(fence),
+    let stored = |counter: &str| doc! { "$ifNull": [counter, step.missing] };
+    let prior = match step.prior {
+        PriorFence::Exact(fence) => Bson::Int64(fence),
         // Retained documents may lack a fence. Preserve their attempts as the
         // lower bound when importing them into the fenced claim protocol.
-        FenceSource::Imported => Bson::Document(doc! { "$max": [
-            { "$ifNull": ["$op_lease.op_fence", step.missing] },
-            { "$ifNull": ["$attempts", step.missing] },
-        ] }),
+        PriorFence::LargerOf(one, other) => {
+            Bson::Document(doc! { "$max": [stored(one), stored(other)] })
+        }
     };
     vec![
         doc! { "$set": {
-            "attempts": { "$add": [{ "$ifNull": ["$attempts", step.missing] }, step.attempts_by] },
+            "attempts": { "$add": [stored(step.attempts), step.attempts_by] },
             "op_lease": {
                 "holder": { "$literal": member },
                 "member_bound": true,

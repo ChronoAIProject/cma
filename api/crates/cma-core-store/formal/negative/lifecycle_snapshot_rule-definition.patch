@@ -1,7 +1,7 @@
 --- a/src/agent_lifecycle_operations/rules_spec.rs
 +++ b/src/agent_lifecycle_operations/rules_spec.rs
-@@ -170,3 +170,3 @@
+@@ -174,3 +174,3 @@
  pub open spec fn lifecycle_snapshot_rule<L>(status: &str, claim: Option<L>, token: Option<&str>, guard: SnapshotGuard<'_, L>) -> bool {
 -    forall |row: StoredSnapshot<L>| #[trigger] snapshot_selected(guard, row) <==> row == snapshot_of(status, claim, token)
-+    forall |row: StoredSnapshot<L>| #[trigger] snapshot_selected(guard, row) <== row == snapshot_of(status, claim, token)
++    guard.status@ == status@ && guard.claim == claim
  }

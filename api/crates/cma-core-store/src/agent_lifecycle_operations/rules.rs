@@ -311,6 +311,14 @@ pub fn snapshot_guard<'a, L>(
     }
 }
 
+/// What the next fence is counted from. The names are the stored counters as the server reads them.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub enum PriorFence {
+    Exact(i64),
+    LargerOf(&'static str, &'static str),
+}
+
 /// How a claim counts the attempts and the fence of its operation.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug)]
@@ -319,18 +327,25 @@ pub struct ClaimStep {
     pub status: &'static str,
     /// What a missing counter stands for.
     pub missing: i64,
+    /// The stored counter of the attempts.
+    pub attempts: &'static str,
     pub attempts_by: i64,
+    pub prior: PriorFence,
     pub fence_by: i64,
 }
 
 // Rule — A claim runs its operation and counts one attempt and one fence. A missing counter counts as zero. The fence goes on from the compared one, or from the larger one of the stored fence and the stored attempts.
 #[cfg_attr(verus_keep_ghost, verus_spec(step => ensures lifecycle_step_rule(source, step)))]
 pub fn claim_step(source: FenceSource) -> ClaimStep {
-    let _ = source;
     ClaimStep {
         status: "running",
         missing: 0,
+        attempts: "$attempts",
         attempts_by: 1,
+        prior: match source {
+            FenceSource::Exact(fence) => PriorFence::Exact(fence),
+            FenceSource::Imported => PriorFence::LargerOf("$op_lease.op_fence", "$attempts"),
+        },
         fence_by: 1,
     }
 }
