@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_selection/rules.rs
++++ b/src/sandbox_storage/runtime_selection/rules.rs
+@@ -135,3 +135,3 @@
+         Some((Some(1), Some(recorded))) if recorded == deployment => MigrationReceipt::Recorded,
+-        Some(_) => MigrationReceipt::Invalid,
++        Some(_) => MigrationReceipt::Absent,
+     }

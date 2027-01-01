@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/rules.rs
++++ b/src/agent_log_storage/inactivity/rules.rs
+@@ -16,3 +16,3 @@
+     match sequence {
+-        Some(sequence) => sequence == head,
++        Some(sequence) => sequence <= head,
+         None => false,

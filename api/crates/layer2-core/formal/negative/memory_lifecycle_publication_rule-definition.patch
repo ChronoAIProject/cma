@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_fences_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_fences_spec.rs
+@@ -32,3 +32,3 @@
+ ) -> bool {
+-    ((result matches Some(step) && step is Pause) <==>
++    ((result matches Some(step) && step is Pause) ==>
+         (publication matches Some(step) && step is Pause) && (mode is Numbered || admitted_pause))

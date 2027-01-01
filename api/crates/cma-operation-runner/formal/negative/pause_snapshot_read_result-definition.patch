@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/pause_rules_spec.rs
++++ b/src/fenced_timeout/pause_rules_spec.rs
+@@ -190,3 +190,3 @@
+ ) -> bool {
+-    &&& (result == Err(PhaseBError::CustodyLost) <==> observed matches Ok(None))
++    &&& (result == Err(PhaseBError::CustodyLost) ==> observed matches Ok(None))
+     &&& (result == Err(PhaseBError::RetryAfter(retry_delay)) <==> observed is Err)

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules.rs
++++ b/src/agent_log_segment_reads/rules.rs
+@@ -129,3 +129,3 @@
+         Some(result) => {
+-            if exceeded(&result) {
++            if !exceeded(&result) {
+                 PreviewEnd::Exceeded

@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules_spec.rs
++++ b/src/stale_turns/evidence/rules_spec.rs
+@@ -109,3 +109,3 @@
+ pub open spec fn history_hold_rule(turn: u64, head: u64, maximum: u64, hold: Option<HoldReason>) -> bool {
+-    hold == if 0 <= head as int - turn as int && head as int - (turn as int) < maximum as int {
++    hold is Some ==> hold == if 0 <= head as int - turn as int && head as int - (turn as int) < maximum as int {
+         None

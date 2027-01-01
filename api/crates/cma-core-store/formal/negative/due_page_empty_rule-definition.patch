@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/due_page/rules_spec.rs
++++ b/src/workspace_worker_store/due_page/rules_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn due_page_empty_rule(after: Option<(&str, &str)>, known_empty: bool, ends: bool) -> bool {
+-    ends <==> known_empty && after is None
++    ends <==> known_empty
+ }

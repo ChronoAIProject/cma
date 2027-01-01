@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules_spec.rs
++++ b/src/stale_turns/settlement/rules_spec.rs
+@@ -34,3 +34,3 @@
+     let events = head - turn + 1;
+-    &&& (length is Some <==> 1 <= events <= limit)
++    &&& (length is Some ==> 1 <= events <= limit)
+     &&& (length is Some ==> length->0 == events)

@@ -1,6 +1,6 @@
 use super::*;
 use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
-use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::agent_log_segments::transaction_scope::{RetirementScope, TransactionScope};
 
 pub(in crate::store) struct PreparedRepositoryRetirement {
     sandbox: Sandbox,

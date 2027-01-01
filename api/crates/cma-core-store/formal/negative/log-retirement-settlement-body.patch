@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/retirement/rules.rs
++++ b/src/agent_log_segments/conversation/retirement/rules.rs
+@@ -138,3 +138,3 @@
+     } else {
+-        RetirementSettlement::Observed(revision as i64)
++        RetirementSettlement::Observed(0)
+     }

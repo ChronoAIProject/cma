@@ -1,0 +1,7 @@
+--- a/src/snapshot_batched_children/rules.rs
++++ b/src/snapshot_batched_children/rules.rs
+@@ -25,3 +25,3 @@
+         ChildEnvelope::Agent
+-    } else if tag == "oversized" {
++    } else if tag == "oversized-agent" {
+         ChildEnvelope::Oversized

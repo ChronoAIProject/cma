@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_store_page.rs
++++ b/src/agent_artifact_store_page.rs
+@@ -19,3 +19,3 @@
+     ArtifactStorePage {
+-        take: limit as usize + 1,
++        take: limit as usize,
+         cursor,

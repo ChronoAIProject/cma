@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture/rules_spec.rs
++++ b/src/agent_log_segments/capture/rules_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn capture_mode_rule(mode: CaptureMode, permitted: bool) -> bool {
+-    permitted == !(mode is Transaction)
++    permitted ==> !(mode is Transaction)
+ }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_log_tail/rules.rs
++++ b/src/sandbox_storage/retirement_log_tail/rules.rs
+@@ -92,3 +92,3 @@
+         && match head.checked_add(offset) {
+-            Some(predecessor) => predecessor.checked_add(1) == Some(sequence),
++            Some(predecessor) => predecessor.checked_add(2) == Some(sequence),
+             None => false,

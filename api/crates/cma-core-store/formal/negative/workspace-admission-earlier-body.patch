@@ -1,0 +1,7 @@
+--- a/src/workspace_admission/rules.rs
++++ b/src/workspace_admission/rules.rs
+@@ -129,3 +129,3 @@
+         (AdmissionKind::Manual, _) => EarlierAdmission::Skip,
+-        (_, AdmissionKind::Manual) => EarlierAdmission::Refuse,
++        (_, AdmissionKind::Manual) => EarlierAdmission::Read,
+         _ => EarlierAdmission::Read,

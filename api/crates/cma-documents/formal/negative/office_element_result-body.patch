@@ -1,0 +1,7 @@
+--- a/src/media_rules.rs
++++ b/src/media_rules.rs
+@@ -136,3 +136,3 @@
+         OfficeElement::Relationship
+-    } else if name.len() == 8 && byte_prefix(name, b"Override") {
++    } else if byte_prefix(name, b"Override") {
+         OfficeElement::Override

@@ -1,0 +1,7 @@
+--- a/src/workspace_numbered_renewal/rules.rs
++++ b/src/workspace_numbered_renewal/rules.rs
+@@ -167,3 +167,3 @@
+ pub fn live_claim() -> LiveClaim {
+-    let lease = server_time_test(StoredTime::Held);
++    let lease = server_time_test(StoredTime::Due);
+     #[cfg(verus_keep_ghost)]

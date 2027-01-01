@@ -1,5 +1,5 @@
 //! Real transaction roots must retain known-aborted WorkAuthority driver errors.
-use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::agent_log_segments::transaction_scope::{StoreScope, TransactionScope};
 use crate::store::sandbox_mongo::{
     commit_transaction, is_transient, CommitOutcome, MongoSandboxStore,
 };

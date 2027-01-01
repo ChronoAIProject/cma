@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules_spec.rs
++++ b/src/agent_log_segments/audit/rules_spec.rs
+@@ -115,3 +115,3 @@
+     first <= next && next - first < i64::MAX && expires >= 0 ==>
+-        due == ((next - first + 1) % 128 == 0 || now >= expires - 15_000)
++        due == ((next - first + 1) % 128 == 0 || now >= expires - 14_999)
+ }

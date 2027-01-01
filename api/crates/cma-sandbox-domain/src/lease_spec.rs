@@ -39,6 +39,20 @@ pub open spec fn lease_successor_rule(
     }
 }
 
+pub open spec fn lease_admission_successor_rule(
+    previous: Option<&ActiveOpLease>, staged: &ActiveOpLease, kind: MajorOpKind, result: bool,
+) -> bool {
+    let fields = lease_facts(staged);
+    let prior = match previous {
+        Some(lease) => Some((lease_facts(lease).0, lease_facts(lease).2)),
+        None => None,
+    };
+    result == (fields.5 >= 5_000 && fields.1 as u8 == kind as u8
+        && fields.3 is None && fields.7 is Executing
+        && rules::admission_terms_text(prior, fields.0, kind, fields.4,
+            (fields.5 as int - 5_000) as i64, Some((fields.2, fields.5, fields.6))))
+}
+
 pub open spec fn lease_renew_rule(incumbent: &ActiveOpLease, now: i64, result: Option<ActiveOpLease>) -> bool {
     let old = lease_facts(incumbent);
     match result {

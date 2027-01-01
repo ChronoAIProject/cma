@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/adoption/rules_spec.rs
++++ b/src/agent_log_segments/conversation/adoption/rules_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn adoption_step_rule(facts: AdoptionFacts, step: AdoptionStep) -> bool {
+-    &&& (step is Adopt <==> adoption_candidate(facts) && {
++    &&& (step is Adopt ==> adoption_candidate(facts) && {
+         ||| facts.selected && (facts.named || facts.pressed == Some(true))

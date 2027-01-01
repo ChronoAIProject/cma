@@ -1,0 +1,10 @@
+--- a/src/media_rules.rs
++++ b/src/media_rules.rs
+@@ -163,4 +163,7 @@
+         forall|j: int| 0 <= j < i ==> !uri_byte(#[trigger] path@[j]), decreases path.len() - i))]
+     while i < path.len() {
++        if path[i] == b'%' {
++            return true;
++        }
+         if matches!(path[i], b':' | b'?' | b'#' | b'%' | b'&') {
+             return false;

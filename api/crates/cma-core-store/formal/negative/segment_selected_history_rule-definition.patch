@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules_spec.rs
++++ b/src/agent_log_segment_reads/rules_spec.rs
+@@ -29,3 +29,3 @@
+         SelectedHistory::Conflict => head != expected,
+-        SelectedHistory::Legacy => head == expected && segmented is None,
++        SelectedHistory::Legacy => segmented is None,
+         SelectedHistory::Paged => head == expected && segmented is Some && head > maximum,

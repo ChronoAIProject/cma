@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/answer_rules_spec.rs
++++ b/src/agent_log_segments/answer_rules_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn answer_in_snapshot(sequence: u64, through: u64, accepted: bool) -> bool {
+-    accepted <==> 1 <= sequence <= through
++    accepted ==> 1 <= sequence <= through
+ }

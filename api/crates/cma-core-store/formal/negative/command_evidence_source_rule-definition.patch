@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/command_evidence/rules_spec.rs
++++ b/src/agent_log_segments/command_evidence/rules_spec.rs
+@@ -19,3 +19,3 @@
+         Ok(SourceRead::Legacy) => equal.ensures((stored, agent), true) && format.ensures((), Ok(SourceFormat::Legacy)),
+-        Ok(SourceRead::Certified) => equal.ensures((stored, agent), true) && format.ensures((), Ok(SourceFormat::Segmented)),
++        Ok(SourceRead::Certified) => format.ensures((), Ok(SourceFormat::Segmented)),
+         Err(error) => equal.ensures((stored, agent), true) && format.ensures((), Err(error)),

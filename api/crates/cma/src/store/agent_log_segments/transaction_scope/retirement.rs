@@ -34,30 +34,124 @@ use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxEventKind, Workspace};
 use layer2_core::WorkspaceId;
 use mongodb::bson::Document;
 
-impl<'session> TransactionScope<'session> {
-    /// Start a snapshot/majority transaction whose first command is a read
-    /// (`Parent::load_for_seal`). When a worker publication scope is active,
-    /// fall back to the full barrier and work fence before any write runs.
-    pub(in crate::store) async fn start_retirement(
-        session: &'session mut mongodb::ClientSession,
-    ) -> Result<Self, mongodb::error::Error> {
-        if crate::store::work_publication::is_scoped() {
-            return Self::start(session).await;
-        }
-        session
-            .start_transaction()
-            .read_concern(mongodb::options::ReadConcern::snapshot())
-            .write_concern(mongodb::options::WriteConcern::majority())
-            .await?;
-        Ok(Self {
-            identity: super::TransactionIdentity::new(session.id().clone()),
-            session,
-        })
-    }
+/// The parent, repository and reviewed writes of a retirement.
+pub(in crate::store) trait RetirementScope {
+    async fn exclusive_failed_bootstrap(
+        &mut self,
+        store: &MongoSandboxStore,
+        lease: &crate::store::LifecycleLease,
+        owner: &layer2_core::SubjectId,
+    ) -> Result<Option<(Sandbox, Option<String>)>, ApplyError>;
+
+    async fn check_operator_retirement(
+        &mut self,
+        store: &MongoSandboxStore,
+        expected: &Sandbox,
+    ) -> Result<(), ApplyError>;
+
+    async fn prepare_retirement_seal(
+        &mut self,
+        store: &MongoSandboxStore,
+        request: &RetireRequest<'_>,
+        reject_retained_transition: bool,
+    ) -> Result<ControlFlow<(RetirementOutcome, Sandbox), PendingSeal>, ApplyError>;
+
+    async fn prepare_retirement_seal_with_claim(
+        &mut self,
+        store: &MongoSandboxStore,
+        request: &RetireRequest<'_>,
+        reject_retained_transition: bool,
+        folded_claim: Option<&FoldedClaim<'_>>,
+    ) -> Result<PreparedSeal, ApplyError>;
+
+    async fn finish_retirement_seal(
+        &mut self,
+        store: &MongoSandboxStore,
+        prepared: PendingSeal,
+        inventory: RetirementInventory,
+    ) -> Result<(RetirementOutcome, Sandbox), ApplyError>;
+
+    async fn finish_retirement_seal_with_claim(
+        &mut self,
+        store: &MongoSandboxStore,
+        prepared: PendingSeal,
+        inventory: RetirementInventory,
+        folded_claim: Option<&FoldedClaim<'_>>,
+    ) -> Result<(RetirementOutcome, Sandbox, Option<Vec<u8>>), ApplyError>;
+
+    async fn capture_retirement_inventory(
+        &mut self,
+        store: &MongoSandboxStore,
+        previous: &Document,
+        origin: &Origin,
+        prefetch: Option<&mut RetirePrefetch>,
+    ) -> Result<RetirementInventory, ApplyError>;
+
+    async fn plan_retirement_workspaces(
+        &mut self,
+        store: &MongoSandboxStore,
+        origin: &Origin,
+        at: &str,
+        lease: &Document,
+        prefetched: Option<(Vec<Document>, Vec<Document>)>,
+        batch: &mut RetirementWriteBatch,
+    ) -> Result<Vec<WorkspaceId>, ApplyError>;
+
+    async fn disable_retirement_triggers(
+        &mut self,
+        store: &MongoSandboxStore,
+        origin: &Origin,
+        prefetched_bindings: Option<Vec<Document>>,
+    ) -> Result<Vec<UnbindTarget>, ApplyError>;
+
+    async fn stage_workspace_aggregate(
+        &mut self,
+        store: &MongoSandboxStore,
+        expected_revision: u64,
+        workspace: &Workspace,
+        event_at: &str,
+        event: &SandboxEventKind,
+    ) -> Result<(Workspace, SandboxEvent), ApplyError>;
+
+    async fn seal_operator_admission(
+        &mut self,
+        store: &MongoSandboxStore,
+        target: &crate::sandbox::native_retire::RetireTarget<'_>,
+        now_ms: i64,
+    ) -> Result<RetirementOutcome, ApplyError>;
+
+    async fn prepare_reviewed_retirement(
+        &mut self,
+        store: &MongoSandboxStore,
+        evidence: ReviewEvidence<'_>,
+    ) -> Result<ControlFlow<ReviewedRetirementResult, Sandbox>, MaintenanceError>;
+
+    async fn write_reviewed_retirement_receipt(
+        &mut self,
+        store: &MongoSandboxStore,
+        member: &ReviewedRetirementMember,
+        sandbox: Sandbox,
+        seal: RetirementReceipt,
+    ) -> Result<ReviewedRetirementResult, MaintenanceError>;
+
+    async fn prepare_repository_retirement(
+        &mut self,
+        store: &MongoSandboxStore,
+        before: &Workspace,
+        failed: &Workspace,
+        runtime: &RepositoryPreparationRuntime,
+        at: &str,
+    ) -> Result<Option<PreparedRepositoryRetirement>, ApplyError>;
+
+    async fn finish_repository_retirement(
+        &mut self,
+        store: &MongoSandboxStore,
+        prepared: PreparedRepositoryRetirement,
+    ) -> Result<(), ApplyError>;
 }
 
-impl TransactionScope<'_> {
-    pub(in crate::store) async fn exclusive_failed_bootstrap(
+impl RetirementScope for TransactionScope<'_> {
+    async fn exclusive_failed_bootstrap(
         &mut self,
         store: &MongoSandboxStore,
         lease: &crate::store::LifecycleLease,
@@ -65,33 +159,33 @@ impl TransactionScope<'_> {
     ) -> Result<Option<(Sandbox, Option<String>)>, ApplyError> {
         crate::store::sandbox_transactions::repository_failure::exclusive_failed_bootstrap(
             store,
-            self.session,
+            self.session(),
             lease,
             owner,
         )
         .await
     }
 
-    pub(in crate::store) async fn check_operator_retirement(
+    async fn check_operator_retirement(
         &mut self,
         store: &MongoSandboxStore,
         expected: &Sandbox,
     ) -> Result<(), ApplyError> {
         store
-            .check_operator_retirement(self.session, expected)
+            .check_operator_retirement(self.session(), expected)
             .await
     }
 
-    pub(in crate::store) async fn prepare_retirement_seal(
+    async fn prepare_retirement_seal(
         &mut self,
         store: &MongoSandboxStore,
         request: &RetireRequest<'_>,
         reject_retained_transition: bool,
     ) -> Result<ControlFlow<(RetirementOutcome, Sandbox), PendingSeal>, ApplyError> {
-        prepare_seal(store, self.session, request, reject_retained_transition).await
+        prepare_seal(store, self.session(), request, reject_retained_transition).await
     }
 
-    pub(in crate::store) async fn prepare_retirement_seal_with_claim(
+    async fn prepare_retirement_seal_with_claim(
         &mut self,
         store: &MongoSandboxStore,
         request: &RetireRequest<'_>,
@@ -100,7 +194,7 @@ impl TransactionScope<'_> {
     ) -> Result<PreparedSeal, ApplyError> {
         prepare_seal_with_claim(
             store,
-            self.session,
+            self.session(),
             request,
             reject_retained_transition,
             folded_claim,
@@ -108,36 +202,36 @@ impl TransactionScope<'_> {
         .await
     }
 
-    pub(in crate::store) async fn finish_retirement_seal(
+    async fn finish_retirement_seal(
         &mut self,
         store: &MongoSandboxStore,
         prepared: PendingSeal,
         inventory: RetirementInventory,
     ) -> Result<(RetirementOutcome, Sandbox), ApplyError> {
-        finish_seal(store, self.session, prepared, inventory).await
+        finish_seal(store, self.session(), prepared, inventory).await
     }
 
-    pub(in crate::store) async fn finish_retirement_seal_with_claim(
+    async fn finish_retirement_seal_with_claim(
         &mut self,
         store: &MongoSandboxStore,
         prepared: PendingSeal,
         inventory: RetirementInventory,
         folded_claim: Option<&FoldedClaim<'_>>,
     ) -> Result<(RetirementOutcome, Sandbox, Option<Vec<u8>>), ApplyError> {
-        finish_seal_with_claim(store, self.session, prepared, inventory, folded_claim).await
+        finish_seal_with_claim(store, self.session(), prepared, inventory, folded_claim).await
     }
 
-    pub(in crate::store) async fn capture_retirement_inventory(
+    async fn capture_retirement_inventory(
         &mut self,
         store: &MongoSandboxStore,
         previous: &Document,
         origin: &Origin,
         prefetch: Option<&mut RetirePrefetch>,
     ) -> Result<RetirementInventory, ApplyError> {
-        retirement_inventory(store, self.session, previous, origin, prefetch).await
+        retirement_inventory(store, self.session(), previous, origin, prefetch).await
     }
 
-    pub(in crate::store) async fn plan_retirement_workspaces(
+    async fn plan_retirement_workspaces(
         &mut self,
         store: &MongoSandboxStore,
         origin: &Origin,
@@ -146,11 +240,11 @@ impl TransactionScope<'_> {
         prefetched: Option<(Vec<Document>, Vec<Document>)>,
         batch: &mut RetirementWriteBatch,
     ) -> Result<Vec<WorkspaceId>, ApplyError> {
-        plan_workspaces_and_worktrees(store, self.session, origin, at, lease, prefetched, batch)
+        plan_workspaces_and_worktrees(store, self.session(), origin, at, lease, prefetched, batch)
             .await
     }
 
-    pub(in crate::store) async fn disable_retirement_triggers(
+    async fn disable_retirement_triggers(
         &mut self,
         store: &MongoSandboxStore,
         origin: &Origin,
@@ -158,7 +252,7 @@ impl TransactionScope<'_> {
     ) -> Result<Vec<UnbindTarget>, ApplyError> {
         crate::store::trigger_definitions::disable_owned_triggers(
             store,
-            self.session,
+            self.session(),
             &origin.sandbox_id,
             &origin.owner_id,
             prefetched_bindings,
@@ -170,7 +264,7 @@ impl TransactionScope<'_> {
         })
     }
 
-    pub(in crate::store) async fn stage_workspace_aggregate(
+    async fn stage_workspace_aggregate(
         &mut self,
         store: &MongoSandboxStore,
         expected_revision: u64,
@@ -180,7 +274,7 @@ impl TransactionScope<'_> {
     ) -> Result<(Workspace, SandboxEvent), ApplyError> {
         crate::store::sandbox_transactions::stage_workspace_aggregate(
             store,
-            self.session,
+            self.session(),
             expected_revision,
             workspace,
             event_at,
@@ -189,14 +283,14 @@ impl TransactionScope<'_> {
         .await
     }
 
-    pub(in crate::store) async fn seal_operator_admission(
+    async fn seal_operator_admission(
         &mut self,
         store: &MongoSandboxStore,
         target: &crate::sandbox::native_retire::RetireTarget<'_>,
         now_ms: i64,
     ) -> Result<RetirementOutcome, ApplyError> {
         use crate::store::sandbox_transactions::atomic_retire::operator_recovery::prepare;
-        let pending = match prepare(store, self.session, target, now_ms).await? {
+        let pending = match prepare(store, self.session(), target, now_ms).await? {
             ControlFlow::Break(receipt) => return Ok(RetirementOutcome::Replayed(receipt)),
             ControlFlow::Continue(pending) => pending,
         };
@@ -209,25 +303,25 @@ impl TransactionScope<'_> {
             .map(|(outcome, _)| outcome)
     }
 
-    pub(in crate::store) async fn prepare_reviewed_retirement(
+    async fn prepare_reviewed_retirement(
         &mut self,
         store: &MongoSandboxStore,
         evidence: ReviewEvidence<'_>,
     ) -> Result<ControlFlow<ReviewedRetirementResult, Sandbox>, MaintenanceError> {
-        prepare_reviewed_retirement(store, evidence, self.session).await
+        prepare_reviewed_retirement(store, evidence, self.session()).await
     }
 
-    pub(in crate::store) async fn write_reviewed_retirement_receipt(
+    async fn write_reviewed_retirement_receipt(
         &mut self,
         store: &MongoSandboxStore,
         member: &ReviewedRetirementMember,
         sandbox: Sandbox,
         seal: RetirementReceipt,
     ) -> Result<ReviewedRetirementResult, MaintenanceError> {
-        write_reviewed_retirement_receipt(store, member, sandbox, seal, self.session).await
+        write_reviewed_retirement_receipt(store, member, sandbox, seal, self.session()).await
     }
 
-    pub(in crate::store) async fn prepare_repository_retirement(
+    async fn prepare_repository_retirement(
         &mut self,
         store: &MongoSandboxStore,
         before: &Workspace,
@@ -235,14 +329,14 @@ impl TransactionScope<'_> {
         runtime: &RepositoryPreparationRuntime,
         at: &str,
     ) -> Result<Option<PreparedRepositoryRetirement>, ApplyError> {
-        prepare_repository_retirement(store, self.session, before, failed, runtime, at).await
+        prepare_repository_retirement(store, self.session(), before, failed, runtime, at).await
     }
 
-    pub(in crate::store) async fn finish_repository_retirement(
+    async fn finish_repository_retirement(
         &mut self,
         store: &MongoSandboxStore,
         prepared: PreparedRepositoryRetirement,
     ) -> Result<(), ApplyError> {
-        finish_repository_retirement(store, self.session, prepared).await
+        finish_repository_retirement(store, self.session(), prepared).await
     }
 }

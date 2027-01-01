@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_readback/rules.rs
++++ b/src/agent_log_segments/writer_readback/rules.rs
+@@ -18,3 +18,3 @@
+ ) -> Option<usize> {
+-    if offset < attempted.len() && equal(&attempted[offset], observed) {
++    if offset < attempted.len() {
+         Some(offset + 1)

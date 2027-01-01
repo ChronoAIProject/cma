@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/admission_replay/rules.rs
++++ b/src/sandbox_storage/admission_replay/rules.rs
+@@ -280,5 +280,5 @@
+         assert(jitter < 32) by(bit_vector) requires jitter == seed & 31;
+     }
+-    base + jitter
++    base
+ }
+ 

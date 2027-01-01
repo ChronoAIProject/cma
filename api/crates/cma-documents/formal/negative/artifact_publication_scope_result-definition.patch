@@ -1,0 +1,11 @@
+--- a/src/agent_artifact_authority_spec.rs
++++ b/src/agent_artifact_authority_spec.rs
+@@ -76,6 +76,4 @@
+ ) -> bool {
+-    let original = (authorized.sandbox@, authorized.owner.0, authorized.owner.1@,
+-        authorized.independently_isolated);
+-    let current = (observed.sandbox@, observed.owner.0, observed.owner.1@,
+-        observed.independently_isolated);
++    let original = (authorized.sandbox@, authorized.owner.1@, authorized.independently_isolated);
++    let current = (observed.sandbox@, observed.owner.1@, observed.independently_isolated);
+     result <==> current == original && crate::rules::option_text_result(observed.agent, authorized.agent, true)

@@ -64,6 +64,15 @@ pub open spec fn stored_cause_scope(cause: RollbackCause, ctx: &OperationContext
             && (lease_facts(&ctx.lease).1 is ProvisionSandbox || lease_facts(&ctx.lease).1 is ClaimPreparedSandbox))
 }
 
+pub open spec fn pause_cancellation_authority_result(
+    ctx: &OperationContext, cause: RollbackCause, key: &str,
+    evidence: &QuiescenceEvidence, accepted: bool,
+) -> bool {
+    accepted <==> lease_facts(&ctx.lease).1 is PauseSandbox
+        && stored_cause_scope(cause, ctx, true)
+        && quiescence_evidence_result(ctx, key, evidence, true)
+}
+
 pub open spec fn retry_is_confirmed(observed: Confirmed<()>, emit: bool) -> bool {
     emit <==> !(observed is StaleFence || observed is Superseded)
 }

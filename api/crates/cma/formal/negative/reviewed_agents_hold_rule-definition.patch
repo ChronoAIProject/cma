@@ -1,0 +1,7 @@
+--- a/src/store/sandbox_maintenance/reviewed_retirement/eligibility_rules_spec.rs
++++ b/src/store/sandbox_maintenance/reviewed_retirement/eligibility_rules_spec.rs
+@@ -66,3 +66,3 @@
+ pub open spec fn reviewed_agents_hold_rule(rows: &[AgentRow<'_>], cutoff: u64, holds: bool) -> bool {
+-    holds <==> exists |i: int| 0 <= i < rows@.len() && reviewed_agent_holds_rule(#[trigger] rows@[i], cutoff, true)
++    holds <==> exists |i: int| 0 <= i < rows@.len() && i < 1 && reviewed_agent_holds_rule(#[trigger] rows@[i], cutoff, true)
+ }

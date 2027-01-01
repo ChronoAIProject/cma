@@ -1,0 +1,14 @@
+--- a/src/sandbox_storage/reopen_receipt/rules_spec.rs
++++ b/src/sandbox_storage/reopen_receipt/rules_spec.rs
+@@ -84,9 +84,5 @@
+     let decoded = numeral_value(bytes, start, bytes.len() as int);
+-    value == if start < bytes.len() && 1 <= decoded <= u64::MAX
++    (value is Some) <==> (start < bytes.len() && 1 <= decoded <= u64::MAX
+         && (forall |i: int| start <= i < bytes.len() ==> decimal_digit(#[trigger] bytes[i]))
+-    {
+-        Some(decoded as u64)
+-    } else {
+-        None
+-    }
++    )
+ }

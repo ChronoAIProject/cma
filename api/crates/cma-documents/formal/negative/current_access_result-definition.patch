@@ -1,7 +1,8 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -883,3 +883,3 @@
- pub open spec fn bound_access_result(owner: Seq<char>, caller: &str, shares: Seq<DocumentShare>, links: Seq<StoredLink>, token: Option<&str>, result: Result<DocumentAccess,DocumentError>) -> bool {
--    if owner == caller@ { result == Ok(DocumentAccess::Owner) }
-+    if owner != caller@ { result == Ok(DocumentAccess::Owner) }
-     else {
+@@ -835,3 +835,4 @@
+ pub open spec fn current_access_result(owner: &str, caller: &str, shares: Seq<DocumentShare>, links: Seq<StoredLink>, token: Option<&str>, result: Result<DocumentAccess,DocumentError>) -> bool {
+-    bound_access_result(owner@, caller, shares, links, token, result)
++    bound_access_result(owner@, caller, shares, links, token, result)
++        || (owner@ != caller@ && result == Ok(DocumentAccess::Owner))
+ }

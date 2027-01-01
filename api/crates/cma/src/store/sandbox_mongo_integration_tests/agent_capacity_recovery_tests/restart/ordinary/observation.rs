@@ -197,7 +197,7 @@ pub(super) async fn assert_scoped_recovery(
             .admit_connection_retry(candidate, SystemTime::now())
             .await
             .unwrap(),
-        ConnectionRetryAdmission::Held
+        ConnectionRetryAdmission::PacedUntil(_)
     ));
     assert_eq!(
         store.get_agent(&agent.id).await.unwrap(),

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_selection/rules_spec.rs
++++ b/src/sandbox_storage/runtime_selection/rules_spec.rs
+@@ -26,3 +26,3 @@
+         AllocationRoute::Default => !holds_generation(runtime, high_water, generation) && generation >= highest_generation(high_water)
+-            && (backfill_pending ==> generation > highest_generation(high_water)),
++            && (true),
+     }

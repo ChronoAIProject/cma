@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_log_budget/rules_spec.rs
++++ b/src/sandbox_storage/inactivity_log_budget/rules_spec.rs
+@@ -39,3 +39,3 @@
+     } else if rows.unwrap() > 256 {
+-        verdict is Rows
++        verdict is Rows || verdict is Bytes
+     } else if bytes.unwrap() > 4194304 {

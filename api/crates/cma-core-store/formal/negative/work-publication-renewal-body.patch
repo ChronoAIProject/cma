@@ -1,0 +1,7 @@
+--- a/src/work_publication/rules.rs
++++ b/src/work_publication/rules.rs
+@@ -145,3 +145,3 @@
+     match (renewal.claimed, renewal.parent) {
+-        (Some(claimed), Some(_)) => renewal.claims == 1 && equal(claimed, renewal.renewed),
++        (Some(claimed), Some(_)) => renewal.claims != 1 || equal(claimed, renewal.renewed),
+         _ => false,

@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules.rs
++++ b/src/stale_turns/settlement/rules.rs
+@@ -257,3 +257,3 @@
+         SettlementTerm::Version,
+-        SettlementTerm::Revision,
++        SettlementTerm::Version,
+     ]
