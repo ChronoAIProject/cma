@@ -14,6 +14,7 @@ use tokio::task::AbortHandle;
 #[path = "live_agents/authority_port.rs"]
 mod authority;
 use authority::{fence_authority, validate_authority, AuthorityWatermark};
+#[path = "live_agents/budget_port.rs"]
 mod budget;
 #[cfg(test)]
 mod capacity_tests;

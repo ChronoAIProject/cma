@@ -79,6 +79,8 @@ pub mod live_authority;
 #[doc(hidden)]
 pub mod live_publication;
 /// Recovery of an exact live attachment and its pending command demand.
+pub mod live_budget_stop;
+pub mod live_budget_stop_policy;
 pub mod live_recovery;
 #[doc(hidden)]
 pub mod live_recovery_selection;

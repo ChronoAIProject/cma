@@ -3217,3 +3217,6 @@ mod relay_maintenance_policy;
 
 #[path = "boundary/sandbox_scheduler_rules.rs"]
 mod sandbox_scheduler_rules;
+
+#[path = "boundary/live_budget_stop_policy.rs"]
+mod live_budget_stop_policy;

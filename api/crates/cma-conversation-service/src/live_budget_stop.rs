@@ -1,24 +1,40 @@
-use std::sync::{Arc, Weak};
-use std::time::Duration;
+//! Drive the existing model-budget stop through the held live attachment.
 
-use layer2_core::budget::BudgetStop;
-use layer2_core::sandbox::AgentUpdateRecorder;
-use layer3_adapter::{
-    AdapterError, ConversationInput, ConversationInputGuard, ConversationInputSender,
+use crate::{
+    live_budget_stop_policy::{
+        budget_stop_current_input, budget_stop_observation, budget_stop_retained,
+        BudgetStopObservation, BudgetStopStamp,
+    },
+    live_recovery::LiveAgentAttachmentIdentity,
 };
+use layer2_core::{budget::BudgetStop, sandbox::AgentUpdateRecorder};
+use std::{future::Future, sync::Arc, time::Duration};
 
-use super::{LiveAgentAttachmentIdentity, LiveAgentRegistry};
-
-pub(super) struct BudgetMonitor(tokio::task::AbortHandle);
+pub struct BudgetMonitor(tokio::task::AbortHandle);
 
 impl Drop for BudgetMonitor {
+    // formal: no decision — Cancel the task owned by this monitor.
     fn drop(&mut self) {
         self.0.abort();
     }
 }
 
-pub(super) fn monitor(
-    registry: Weak<LiveAgentRegistry>,
+pub trait BudgetStopHost: Send + Sync + 'static {
+    type Input: Send;
+
+    fn current_input(&self, attachment: &LiveAgentAttachmentIdentity) -> Option<Self::Input>;
+    fn send_interrupt(
+        &self,
+        input: Self::Input,
+        attachment: LiveAgentAttachmentIdentity,
+        recorder: Arc<dyn AgentUpdateRecorder>,
+        stop: BudgetStop,
+    ) -> impl Future<Output = bool> + Send;
+}
+
+// formal: core — Check the original stop and sender before attempting the guarded runtime write. | live_budget_stop_policy::budget_stop_current_input
+pub fn monitor<H: BudgetStopHost>(
+    host: H,
     attachment: LiveAgentAttachmentIdentity,
     recorder: Arc<dyn AgentUpdateRecorder>,
 ) -> BudgetMonitor {
@@ -27,101 +43,80 @@ pub(super) fn monitor(
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             interval.tick().await;
-            let stop = match recorder
+            let observed = recorder
                 .budget_stop(&attachment.agent_id, attachment.runtime_generation)
-                .await
-            {
-                Ok(Some(stop))
-                    if stop.agent_id == attachment.agent_id
-                        && stop.runtime_generation == attachment.runtime_generation =>
-                {
-                    stop
-                }
-                Ok(Some(_)) => continue,
-                Ok(None) => continue,
-                Err(_) => {
-                    tracing::warn!("model budget stop observation is unavailable");
+                .await;
+            let stop = match budget_stop_observation(observed) {
+                BudgetStopObservation::Observed(stop) => stop,
+                BudgetStopObservation::Retry => continue,
+                BudgetStopObservation::Unavailable => {
+                    tracing::warn!(target: "cma::sandbox::live_agents::budget", "model budget stop observation is unavailable");
                     continue;
                 }
             };
-            let Some(input) = current_input(&registry, &attachment) else {
-                // Recovery may already record output while its command route
-                // awaits publication. The consumer owns and cancels this monitor.
+            let Some(input) = budget_stop_current_input(
+                attachment.agent_id.as_str(),
+                attachment.runtime_generation,
+                stop_stamp(&stop),
+                || host.current_input(&attachment),
+            ) else {
+                // Recovery can record output before its command route is published.
                 continue;
             };
-            let guard = Arc::new(BudgetInterruptGuard {
-                registry: registry.clone(),
-                attachment: attachment.clone(),
-                recorder: recorder.clone(),
-                stop,
-            });
-            // Confirmation means cancellation was sent, not that the turn ended.
-            // Only the runtime's terminal evidence allows durable settlement.
-            if !matches!(
-                input.send_guarded(ConversationInput::Cancel, guard).await,
-                layer3_adapter::ConversationSendOutcome::WriteConfirmed
-            ) {
-                tracing::warn!("model budget interruption awaits runtime confirmation");
+            // Confirmation is evidence of the send. Terminal evidence still controls settlement.
+            if !host
+                .send_interrupt(input, attachment.clone(), recorder.clone(), stop)
+                .await
+            {
+                tracing::warn!(target: "cma::sandbox::live_agents::budget", "model budget interruption awaits runtime confirmation");
             }
         }
     });
     BudgetMonitor(task.abort_handle())
 }
 
-fn current_input(
-    registry: &Weak<LiveAgentRegistry>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BudgetGuardRefusal {
+    AttachmentChanged,
+    Unavailable,
+    StopChanged,
+}
+
+// formal: core — Preserve the attachment-before-reread order and require the original complete stop. | live_budget_stop_policy::budget_stop_retained
+pub async fn check_interrupt(
     attachment: &LiveAgentAttachmentIdentity,
-) -> Option<ConversationInputSender> {
-    let registry = registry.upgrade()?;
-    let state = registry.lock();
-    state
-        .entries
-        .get(&attachment.agent_id)
-        .filter(|entry| {
-            entry.published
-                && entry.runtime_generation == attachment.runtime_generation
-                && entry.authority_fence == attachment.authority_fence
-                && entry.nonce == attachment.nonce
-                && entry.conversation_id == attachment.conversation_id
-        })
-        .and_then(|entry| entry.input.sender().cloned())
-}
-
-struct BudgetInterruptGuard {
-    registry: Weak<LiveAgentRegistry>,
-    attachment: LiveAgentAttachmentIdentity,
-    recorder: Arc<dyn AgentUpdateRecorder>,
-    stop: BudgetStop,
-}
-
-#[async_trait::async_trait]
-impl ConversationInputGuard for BudgetInterruptGuard {
-    async fn check(&self) -> layer3_adapter::Result<()> {
-        if self.stop.agent_id != self.attachment.agent_id
-            || self.stop.runtime_generation != self.attachment.runtime_generation
-            || current_input(&self.registry, &self.attachment).is_none()
-        {
-            return Err(AdapterError::Rejected(
-                "budget stop attachment changed".into(),
-            ));
-        }
-        let current = self
-            .recorder
-            .budget_stop(
-                &self.attachment.agent_id,
-                self.attachment.runtime_generation,
-            )
-            .await
-            .map_err(|_| {
-                AdapterError::InputAuthorityUnavailable("budget stop is unavailable".into())
-            })?;
-        if current.as_ref() != Some(&self.stop) {
-            return Err(AdapterError::Rejected("budget stop turn changed".into()));
-        }
+    recorder: &dyn AgentUpdateRecorder,
+    expected: &BudgetStop,
+    current_input: impl FnOnce() -> bool + Send,
+) -> Result<(), BudgetGuardRefusal> {
+    let expected = stop_stamp(expected);
+    if budget_stop_current_input(
+        attachment.agent_id.as_str(),
+        attachment.runtime_generation,
+        expected,
+        || current_input().then_some(()),
+    )
+    .is_none()
+    {
+        return Err(BudgetGuardRefusal::AttachmentChanged);
+    }
+    let observed = recorder
+        .budget_stop(&attachment.agent_id, attachment.runtime_generation)
+        .await
+        .map_err(|_| BudgetGuardRefusal::Unavailable)?;
+    if budget_stop_retained(expected, observed.as_ref().map(stop_stamp)) {
         Ok(())
+    } else {
+        Err(BudgetGuardRefusal::StopChanged)
     }
 }
 
-#[cfg(test)]
-#[path = "budget_tests.rs"]
-mod tests;
+// formal: no decision — Borrow the exact stop identifiers and fieldless reason discriminant.
+fn stop_stamp(stop: &BudgetStop) -> BudgetStopStamp<'_> {
+    BudgetStopStamp {
+        agent: stop.agent_id.as_str(),
+        generation: stop.runtime_generation,
+        turn: stop.turn_sequence,
+        reason: stop.reason as isize,
+    }
+}

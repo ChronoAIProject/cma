@@ -48,6 +48,45 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Run the held live attachment model-budget monitor and write guard."
+items = [
+    "live_budget_stop",
+    "live_budget_stop::BudgetMonitor",
+    "live_budget_stop::BudgetStopHost",
+    "live_budget_stop::BudgetStopHost::Input",
+    "live_budget_stop::BudgetStopHost::current_input",
+    "live_budget_stop::BudgetStopHost::send_interrupt",
+    "live_budget_stop::monitor",
+    "live_budget_stop::check_interrupt",
+    "live_budget_stop::BudgetGuardRefusal",
+    "live_budget_stop::BudgetGuardRefusal::AttachmentChanged",
+    "live_budget_stop::BudgetGuardRefusal::Unavailable",
+    "live_budget_stop::BudgetGuardRefusal::StopChanged",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the original Agent, Runtime, turn and budget stop reason."
+items = [
+    "live_budget_stop_policy",
+    "live_budget_stop_policy::budget_stop_scope",
+    "live_budget_stop_policy::budget_stop_retained",
+    "live_budget_stop_policy::budget_stop_observation",
+    "live_budget_stop_policy::budget_stop_current_input",
+    "live_budget_stop_policy::BudgetStopStamp",
+    "live_budget_stop_policy::BudgetStopStamp::agent",
+    "live_budget_stop_policy::BudgetStopStamp::generation",
+    "live_budget_stop_policy::BudgetStopStamp::turn",
+    "live_budget_stop_policy::BudgetStopStamp::reason",
+    "live_budget_stop_policy::BudgetStopObservation",
+    "live_budget_stop_policy::BudgetStopObservation::Observed",
+    "live_budget_stop_policy::BudgetStopObservation::Observed::0",
+    "live_budget_stop_policy::BudgetStopObservation::Retry",
+    "live_budget_stop_policy::BudgetStopObservation::Unavailable",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Drive the existing Sandbox control worker and supervised scheduler."
 items = [
     "sandbox_control_scheduler",

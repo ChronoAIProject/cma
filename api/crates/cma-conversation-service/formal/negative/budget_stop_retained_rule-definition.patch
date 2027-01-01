@@ -1,0 +1,8 @@
+--- a/src/live_budget_stop_policy_spec.rs
++++ b/src/live_budget_stop_policy_spec.rs
+@@ -14,4 +14,4 @@
+         && stop.generation == expected.generation
+         && stop.turn == expected.turn
+-        && stop.reason == expected.reason)
++        )
+ }

@@ -1,0 +1,8 @@
+--- a/src/live_budget_stop_policy.rs
++++ b/src/live_budget_stop_policy.rs
+@@ -18,4 +18,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(current => ensures budget_stop_scope_rule(agent, generation, stop, current)))]
+ pub fn budget_stop_scope(agent: &str, generation: u64, stop: BudgetStopStamp<'_>) -> bool {
+-    stop.agent == agent && stop.generation == generation
++    stop.agent == agent || stop.generation == generation
+ }

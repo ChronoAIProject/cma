@@ -1,0 +1,7 @@
+--- a/src/live_budget_stop_policy_spec.rs
++++ b/src/live_budget_stop_policy_spec.rs
+@@ -37,3 +37,3 @@
+     if budget_stop_scope_matches(agent, generation, stop) {
+-        read.ensures((), input)
++        input is None || read.ensures((), input)
+     } else {
