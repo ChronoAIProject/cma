@@ -219,7 +219,7 @@ async fn an_expired_witness_is_retired_in_one_transaction() {
         "last_seq": 9_i64, "record.conversation.last_seq": 9_i64,
         "work_lease_fence": 5_i64, "work_lease_holder": "work holder",
         "work_lease_expires_at": "1970-01-01T00:00:02Z",
-        "$expr": {"$not": [witness.lease_server_expression()]},
+        "$expr": witness.expired_server_expression(),
     };
     assert_eq!(update.get_document("q").unwrap(), &filter);
     let mut closed = witness.clone();

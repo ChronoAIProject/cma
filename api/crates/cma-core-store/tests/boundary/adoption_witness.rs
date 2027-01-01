@@ -362,13 +362,24 @@ fn the_server_checks_the_same_live_lease() {
     let agent = starting();
     let witness = admitted(&agent);
     let fence = i64::try_from(agent.operation_lease().unwrap().op_fence).unwrap();
-    assert_eq!(
-        witness.lease_server_expression(),
+    let live = doc! {"$and": [
+        {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+        {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
+    ]};
+    let expected = |clock: Document| {
         doc! {"$and": [
+            {"$in": [{"$type": "$op_lease.op_fence"}, ["long", "int"]]},
+            {"$eq": [{"$type": "$op_lease.phase"}, "string"]},
+            {"$in": [{"$type": "$op_lease.lease_until_ms"}, ["long", "int"]]},
+            {"$in": [{"$type": "$op_lease.deadline_at_ms"}, ["long", "int"]]},
             {"$eq": ["$op_lease.op_fence", fence]},
             {"$eq": ["$op_lease.phase", "executing"]},
-            {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-            {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
+            clock,
         ]}
+    };
+    assert_eq!(witness.lease_server_expression(), expected(live.clone()));
+    assert_eq!(
+        witness.expired_server_expression(),
+        expected(doc! {"$not": [live]})
     );
 }

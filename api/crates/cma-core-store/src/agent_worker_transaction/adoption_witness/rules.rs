@@ -332,3 +332,57 @@ pub fn claim_blocked(state: Option<State>, adoption: bool) -> bool {
         Some(State::Published) | None => false,
     }
 }
+
+/// A live lease permits publication. Its readable complement permits retirement.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeaseUse {
+    Publish,
+    Retire,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ServerLease {
+    pub fence: i64,
+    pub purpose: LeaseUse,
+}
+
+// Rule — A server check always carries the exact representable fence and the original purpose.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures adoption_server_lease_rule(fence, purpose, plan)))]
+pub fn server_lease(fence: u64, purpose: LeaseUse) -> Option<ServerLease> {
+    if fence > i64::MAX as u64 {
+        return None;
+    }
+    Some(ServerLease {
+        fence: fence as i64,
+        purpose,
+    })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct EffectFields<L> {
+    pub lease: Option<L>,
+    pub fence: u64,
+    pub revision: u64,
+    pub updated_at: String,
+}
+
+// Rule — The effect identity drops exactly the volatile lease, fence, revision and update time.
+#[cfg_attr(verus_keep_ghost, verus_spec(fields => ensures adoption_effect_fields_rule(&fields)))]
+pub fn canonical_effect<L>() -> EffectFields<L> {
+    EffectFields {
+        lease: None,
+        fence: 0,
+        revision: 0,
+        updated_at: String::new(),
+    }
+}
+
+// Rule — Only an admitted witness can change to published.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures adoption_published_state_rule(state, next)))]
+pub fn published_state(state: State) -> Option<State> {
+    match state {
+        State::Admitted => Some(State::Published),
+        State::Published | State::Retired => None,
+    }
+}

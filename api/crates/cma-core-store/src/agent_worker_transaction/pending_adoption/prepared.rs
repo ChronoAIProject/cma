@@ -15,7 +15,9 @@ use crate::{
         publication_admission::{fingerprint, PublicationIdentity},
         rollout_slots::rules::slot_fingerprint_matches,
     },
-    agent_worker_transaction::adoption_witness::{unresolved, State, Witness, FIELD},
+    agent_worker_transaction::adoption_witness::{
+        rules::published_state, unresolved, State, Witness, FIELD,
+    },
     core_store::CoreStore,
 };
 use layer2_core::{
@@ -82,15 +84,18 @@ impl Prepared {
 
 /// Hold the admitted witness under its live lease and publish it with the Agent.
 #[doc(hidden)]
-// formal: blocked — Select the admitted witness and write it as published. | BSON document builder | Only the state differs between both forms, and the server checks the lease. | adoption_prepared::a_publication_holds_its_witness_and_marks_it
+// formal: core — Only the admitted witness under its live lease can become published. | BSON document builder | Copy the witness and store the verified state in the same write. Also decided by agent_worker_transaction::adoption_witness::rules::server_lease. | agent_worker_transaction::adoption_witness::rules::published_state
 pub fn hold_witness(
     witness: &Witness,
     filter: &mut Document,
     fields: &mut Document,
 ) -> Result<(), ApplyError> {
+    let state = published_state(witness.state).ok_or_else(unresolved)?;
+    let mut publication = witness.clone();
+    publication.state = state;
     filter.insert(FIELD, witness.document()?);
     filter.insert("$expr", witness.lease_server_expression());
-    fields.insert(FIELD, published(witness).document()?);
+    fields.insert(FIELD, publication.document()?);
     Ok(())
 }
 

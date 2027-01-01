@@ -133,7 +133,7 @@ async fn retire(
     Ok(exactly_one_match(result.matched_count))
 }
 
-// formal: blocked — Select the Agent with this witness, its three positions and its ended lease. | BSON document builder | Every compared field is required, and the server checks that the lease has ended. | adoption_retirement::an_expired_witness_is_retired_in_one_transaction
+// formal: core — Select the Agent with this witness, its three positions and its ended lease. | BSON document builder | Pin the three positions, their mirrors and the readable lease's end on the server. | agent_worker_transaction::adoption_witness::rules::server_lease
 fn expired_source(
     current: &Agent,
     witness: &Witness,
@@ -147,6 +147,6 @@ fn expired_source(
         "last_seq": sequence, "record.conversation.last_seq": sequence,
         "work_lease_fence": fence, "work_lease_holder": &lease.holder,
         "work_lease_expires_at": &lease.expires_at,
-        "$expr": {"$not": [witness.lease_server_expression()]},
+        "$expr": witness.expired_server_expression(),
     })
 }
