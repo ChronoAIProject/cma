@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_stream_receiver_policy.rs
++++ b/src/agent_sandbox/runtime_stream_receiver_policy.rs
+@@ -107,3 +107,3 @@
+ ) -> bool {
+-    first.is_some() && (name == captured_name || second.is_some())
++    first.is_some()
+ }

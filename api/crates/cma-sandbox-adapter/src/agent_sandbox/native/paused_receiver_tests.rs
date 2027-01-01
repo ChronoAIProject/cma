@@ -2,6 +2,65 @@ use super::suspension::{retained, runtime};
 use super::*;
 
 #[tokio::test]
+async fn retired_receiver_requires_the_original_identity_and_both_named_reads() {
+    let (_, mut member, _) = retained(2, None);
+    let handle = runtime(&member);
+    let name = member["metadata"]["name"].as_str().unwrap().to_owned();
+    let binding = PodBinding {
+        sandbox_name: name.clone(),
+        sandbox_uid: "original-crd".into(),
+        pod_name: "captured-pod".into(),
+        pod_uid: "original-pod-uid".into(),
+        pod_ip: "192.0.2.1".parse().unwrap(),
+        runtime_generation: Some(2),
+        runtime_container_id: None,
+        runtime_restart_count: None,
+    };
+    let fixture = Fixture::start(vec![(200, member.clone())]).await;
+    assert!(matches!(
+        fixture.client.verify_retired_receiver_absent(&handle, &binding, "logical-sandbox", 3).await,
+        Err(AdapterError::Rejected(detail)) if detail == "Retirement binding differs from the captured receiver"
+    ));
+    assert!(matches!(
+        fixture.client.verify_retired_receiver_absent(&handle, &binding, "logical-sandbox", 2).await,
+        Err(AdapterError::Unavailable(detail)) if detail == "Retired Sandbox receiver absence is unconfirmed"
+    ));
+    assert_eq!(fixture.calls.lock().unwrap().len(), 1);
+
+    member["metadata"]["deletionTimestamp"] = json!("2026-12-31T02:00:00Z");
+    let pod = json!({"apiVersion": "v1", "kind": "Pod", "metadata": {
+        "name": "captured-pod", "namespace": "cma-test", "uid": "original-pod-uid"
+    }});
+    let fixture = Fixture::start(vec![
+        (200, member.clone()),
+        (404, missing()),
+        (200, pod.clone()),
+        (200, member.clone()),
+        (404, missing()),
+        (404, missing()),
+    ]).await;
+    assert!(matches!(
+        fixture.client.verify_retired_receiver_absent(&handle, &binding, "logical-sandbox", 2).await,
+        Err(AdapterError::Unavailable(detail)) if detail == "Retired Sandbox receiver absence is unconfirmed"
+    ));
+    assert!(fixture.client.verify_retired_receiver_absent(&handle, &binding, "logical-sandbox", 2)
+        .await.is_ok());
+    let calls = fixture.calls.lock().unwrap();
+    assert_eq!(calls.len(), 6);
+    for offset in [0, 3] {
+        assert!(calls[offset].0.contains(&format!("/sandboxes/{name}")));
+        assert!(calls[offset + 1].0.contains(&format!("/pods/{name}")));
+        assert!(calls[offset + 2].0.contains("/pods/captured-pod"));
+    }
+    drop(calls);
+
+    let fixture = Fixture::start(vec![(200, member), (200, pod)]).await;
+    assert!(fixture.client.verify_retired_receiver_absent(&handle, &binding, "logical-sandbox", 2)
+        .await.is_err());
+    assert_eq!(fixture.calls.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn revived_receiver_requires_absent_predecessor_and_one_owned_successor() {
     let (_, mut member, _) = retained(3, None);
     member["spec"]["operatingMode"] = json!("Running");

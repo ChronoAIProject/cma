@@ -1023,6 +1023,10 @@ items = [
     "runtime_stream_receiver::ReceiverSubject::name",
     "runtime_stream_receiver::ReceiverSubject::sandbox_id",
     "runtime_stream_receiver::ReceiverSubject::uid",
+    "runtime_stream_receiver_policy::retired_receiver_identity",
+    "runtime_stream_receiver_policy::retired_member_state",
+    "runtime_stream_receiver_policy::retired_pod_absence",
+    "runtime_stream_receiver_policy::retired_second_read_needed",
 ]
 
 [[package.metadata.cma.does]]

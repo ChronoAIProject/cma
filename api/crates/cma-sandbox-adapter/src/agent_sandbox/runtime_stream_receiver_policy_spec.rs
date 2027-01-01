@@ -39,4 +39,32 @@ pub open spec fn receiver_needs_second_absence_rule(member_name: &str, captured_
     result <==> member_name@ != captured_name@
 }
 
+pub open spec fn retired_receiver_identity_rule(
+    name: &str, uid: &str, captured_name: &str, captured_uid: &str, pod_uid: &str,
+    generation: u64, captured_generation: Option<u64>, result: bool,
+) -> bool {
+    result <==> name@ == captured_name@ && uid@ == captured_uid@ && pod_uid@.len() > 0
+        && generation != 0 && captured_generation == Some(generation)
+}
+
+pub open spec fn retired_member_state_rule(
+    actual_name: &str, name: &str, deleting: bool, sandbox: Option<&str>,
+    expected_sandbox: &str, result: bool,
+) -> bool {
+    result <==> actual_name@ == name@ && deleting && sandbox.is_some()
+        && sandbox.unwrap()@ == expected_sandbox@
+}
+
+pub open spec fn retired_pod_absence_rule(
+    name: &str, captured_name: &str, first: Option<&str>, second: Option<&str>, result: bool,
+) -> bool {
+    result <==> first.is_some() && (name@ == captured_name@ || second.is_some())
+}
+
+pub open spec fn retired_second_read_rule(
+    name: &str, captured_name: &str, first: Option<&str>, result: bool,
+) -> bool {
+    result <==> first.is_some() && name@ != captured_name@
+}
+
 }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_stream_receiver_policy_spec.rs
++++ b/src/agent_sandbox/runtime_stream_receiver_policy_spec.rs
+@@ -46,3 +46,3 @@
+     result <==> name@ == captured_name@ && uid@ == captured_uid@ && pod_uid@.len() > 0
+-        && generation != 0 && captured_generation == Some(generation)
++        && captured_generation.is_some()
+ }

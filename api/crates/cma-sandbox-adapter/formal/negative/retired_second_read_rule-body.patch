@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_stream_receiver_policy.rs
++++ b/src/agent_sandbox/runtime_stream_receiver_policy.rs
+@@ -112,3 +112,3 @@
+ pub fn retired_second_read_needed(name: &str, captured_name: &str, first: Option<&str>) -> bool {
+-    first.is_some() && receiver_needs_second_absence(name, captured_name)
++    receiver_needs_second_absence(name, captured_name)
+ }
