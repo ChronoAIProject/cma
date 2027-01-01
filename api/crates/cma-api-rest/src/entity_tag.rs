@@ -3,6 +3,82 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("entity_tag_spec.rs");
 
+#[cfg(verus_keep_ghost)]
+verus! {
+proof fn unique_finish(bytes: Seq<u8>, start: int, left: int, right: int)
+    requires entity_tag_closes(bytes, start, left), entity_tag_closes(bytes, start, right)
+    ensures left == right
+{
+    if left < right {
+        assert(bytes[left] == 34);
+        assert(entity_tag_payload(bytes, start, right));
+        assert(false);
+    }
+    if right < left {
+        assert(bytes[right] == 34);
+        assert(entity_tag_payload(bytes, start, left));
+        assert(false);
+    }
+}
+
+proof fn unique_ows_cut(bytes: Seq<u8>, a: int, b: int)
+    requires first_non_ows(bytes, a), first_non_ows(bytes, b)
+    ensures a == b
+{
+    if a < b {
+        assert(bytes.subrange(0, b)[a] == bytes[a]);
+        assert(ows(bytes.subrange(0, b)[a]));
+        assert(false);
+    }
+    if b < a {
+        assert(bytes.subrange(0, a)[b] == bytes[b]);
+        assert(ows(bytes.subrange(0, a)[b]));
+        assert(false);
+    }
+}
+
+proof fn parsed_member(
+    input: Seq<u8>,
+    tag: Seq<u8>,
+    residual: Seq<u8>,
+    remainder: Seq<u8>,
+    expected: Seq<u8>,
+)
+    requires
+        input.len() > 0 && !ows(input[0]) && input[0] != 44,
+        entity_tag_closes(input, entity_tag_start(input), entity_tag_start(input) + tag.len() - 1),
+        tag == input.subrange(entity_tag_start(input), entity_tag_start(input) + tag.len()),
+        residual == input.subrange(entity_tag_start(input) + tag.len(), input.len() as int),
+        leading_ows_rule(residual, remainder),
+    ensures
+        remainder.len() < input.len(),
+        list_match(input, expected) == if remainder.len() == 0 {
+            Some(tag == expected)
+        } else if remainder[0] == 44 {
+            list_match_or(tag == expected,
+                list_match(remainder.subrange(1, remainder.len() as int), expected))
+        } else {
+            None
+        },
+{
+    let start = entity_tag_start(input);
+    let end = start + tag.len() - 1;
+    assert(input[end] == 34);
+    let chosen_end = choose|finish: int| #[trigger] input[finish] == 34 && entity_tag_closes(input, start, finish);
+    unique_finish(input, start, end, chosen_end);
+
+    let cut = residual.len() - remainder.len();
+    assert(first_non_ows(residual, cut));
+    let chosen_cut = choose|offset: int| first_non_ows(residual, offset);
+    unique_ows_cut(residual, cut, chosen_cut);
+    reveal_with_fuel(list_match, 1);
+    if remainder.len() > 0 && remainder[0] == 44 {
+        assert(residual.subrange(cut + 1, residual.len() as int)
+            == remainder.subrange(1, remainder.len() as int));
+    }
+}
+}
+
 /// Parses one RFC 9110 entity tag. Returns the quoted opaque tag, with any
 /// leading `W/` removed, and all bytes following the closing quote.
 // Rule — Decode one quoted entity tag and its remainder, accepting only the exact weak prefix and allowed opaque bytes.
@@ -152,79 +228,6 @@ pub fn entity_tag_equal(a: &[u8], b: &[u8]) -> bool {
 pub fn parse_entity_tag_list(field: &[u8], expected: &[u8]) -> Option<bool> {
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
-        proof fn unique_finish(bytes: Seq<u8>, start: int, left: int, right: int)
-            requires entity_tag_closes(bytes, start, left), entity_tag_closes(bytes, start, right)
-            ensures left == right
-        {
-            if left < right {
-                assert(bytes[left] == 34);
-                assert(entity_tag_payload(bytes, start, right));
-                assert(false);
-            }
-            if right < left {
-                assert(bytes[right] == 34);
-                assert(entity_tag_payload(bytes, start, left));
-                assert(false);
-            }
-        }
-
-        proof fn unique_ows_cut(bytes: Seq<u8>, a: int, b: int)
-            requires first_non_ows(bytes, a), first_non_ows(bytes, b)
-            ensures a == b
-        {
-            if a < b {
-                assert(bytes.subrange(0, b)[a] == bytes[a]);
-                assert(ows(bytes.subrange(0, b)[a]));
-                assert(false);
-            }
-            if b < a {
-                assert(bytes.subrange(0, a)[b] == bytes[b]);
-                assert(ows(bytes.subrange(0, a)[b]));
-                assert(false);
-            }
-        }
-
-        proof fn parsed_member(
-            input: Seq<u8>,
-            tag: Seq<u8>,
-            residual: Seq<u8>,
-            remainder: Seq<u8>,
-            expected: Seq<u8>,
-        )
-            requires
-                input.len() > 0 && !ows(input[0]) && input[0] != 44,
-                entity_tag_closes(input, entity_tag_start(input), entity_tag_start(input) + tag.len() - 1),
-                tag == input.subrange(entity_tag_start(input), entity_tag_start(input) + tag.len()),
-                residual == input.subrange(entity_tag_start(input) + tag.len(), input.len() as int),
-                leading_ows_rule(residual, remainder),
-            ensures
-                remainder.len() < input.len(),
-                list_match(input, expected) == if remainder.len() == 0 {
-                    Some(tag == expected)
-                } else if remainder[0] == 44 {
-                    list_match_or(tag == expected,
-                        list_match(remainder.subrange(1, remainder.len() as int), expected))
-                } else {
-                    None
-                },
-        {
-            let start = entity_tag_start(input);
-            let end = start + tag.len() - 1;
-            assert(input[end] == 34);
-            let chosen_end = choose|finish: int| #[trigger] input[finish] == 34 && entity_tag_closes(input, start, finish);
-            unique_finish(input, start, end, chosen_end);
-
-            let cut = residual.len() - remainder.len();
-            assert(first_non_ows(residual, cut));
-            let chosen_cut = choose|offset: int| first_non_ows(residual, offset);
-            unique_ows_cut(residual, cut, chosen_cut);
-            reveal_with_fuel(list_match, 1);
-            if remainder.len() > 0 && remainder[0] == 44 {
-                assert(residual.subrange(cut + 1, residual.len() as int)
-                    == remainder.subrange(1, remainder.len() as int));
-            }
-        }
-
         proof fn list_ignores_leading_ows(
             prefix: Seq<u8>,
             field: Seq<u8>,
@@ -555,79 +558,6 @@ pub fn parse_entity_tag_list(field: &[u8], expected: &[u8]) -> Option<bool> {
         let member_matches = entity_tag_equal(tag, expected);
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
-            proof fn unique_finish(bytes: Seq<u8>, start: int, left: int, right: int)
-                requires entity_tag_closes(bytes, start, left), entity_tag_closes(bytes, start, right)
-                ensures left == right
-            {
-                if left < right {
-                    assert(bytes[left] == 34);
-                    assert(entity_tag_payload(bytes, start, right));
-                    assert(false);
-                }
-                if right < left {
-                    assert(bytes[right] == 34);
-                    assert(entity_tag_payload(bytes, start, left));
-                    assert(false);
-                }
-            }
-
-            proof fn unique_ows_cut(bytes: Seq<u8>, a: int, b: int)
-                requires first_non_ows(bytes, a), first_non_ows(bytes, b)
-                ensures a == b
-            {
-                if a < b {
-                    assert(bytes.subrange(0, b)[a] == bytes[a]);
-                    assert(ows(bytes.subrange(0, b)[a]));
-                    assert(false);
-                }
-                if b < a {
-                    assert(bytes.subrange(0, a)[b] == bytes[b]);
-                    assert(ows(bytes.subrange(0, a)[b]));
-                    assert(false);
-                }
-            }
-
-            proof fn parsed_member(
-                input: Seq<u8>,
-                tag: Seq<u8>,
-                residual: Seq<u8>,
-                remainder: Seq<u8>,
-                expected: Seq<u8>,
-            )
-                requires
-                    input.len() > 0 && !ows(input[0]) && input[0] != 44,
-                    entity_tag_closes(input, entity_tag_start(input), entity_tag_start(input) + tag.len() - 1),
-                    tag == input.subrange(entity_tag_start(input), entity_tag_start(input) + tag.len()),
-                    residual == input.subrange(entity_tag_start(input) + tag.len(), input.len() as int),
-                    leading_ows_rule(residual, remainder),
-                ensures
-                    remainder.len() < input.len(),
-                    list_match(input, expected) == if remainder.len() == 0 {
-                        Some(tag == expected)
-                    } else if remainder[0] == 44 {
-                        list_match_or(tag == expected,
-                            list_match(remainder.subrange(1, remainder.len() as int), expected))
-                    } else {
-                        None
-                    },
-            {
-                let start = entity_tag_start(input);
-                let end = start + tag.len() - 1;
-                assert(input[end] == 34);
-                let chosen_end = choose|finish: int| #[trigger] input[finish] == 34 && entity_tag_closes(input, start, finish);
-                unique_finish(input, start, end, chosen_end);
-
-                let cut = residual.len() - remainder.len();
-                assert(first_non_ows(residual, cut));
-                let chosen_cut = choose|offset: int| first_non_ows(residual, offset);
-                unique_ows_cut(residual, cut, chosen_cut);
-                reveal_with_fuel(list_match, 1);
-                if remainder.len() > 0 && remainder[0] == 44 {
-                    assert(residual.subrange(cut + 1, residual.len() as int)
-                        == remainder.subrange(1, remainder.len() as int));
-                }
-            }
-
             parsed_member(input@, tag@, residual@, remainder@, expected@);
         }
         matched |= member_matches;
