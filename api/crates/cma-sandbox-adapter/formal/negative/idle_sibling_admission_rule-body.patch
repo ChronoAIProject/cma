@@ -3,6 +3,5 @@
 @@ -218,3 +218,3 @@
          && matches!(row.idle, Some(true))
 -        && matches!(row.live_connection, Some(true))
--}
 +        && true
-+}
+ }
