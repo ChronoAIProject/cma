@@ -2233,10 +2233,15 @@ fn public_retained_journal_requires_the_exact_home() {
     );
 }
 
+#[path = "boundary/outbox_claim.rs"]
+mod outbox_claim;
 #[path = "boundary/outbox_debt.rs"]
 mod outbox_debt;
 #[path = "boundary/outbox_shared_values.rs"]
 mod outbox_shared_values;
+
+#[path = "boundary/outbox_stored_fields.rs"]
+mod outbox_stored_fields;
 
 #[path = "boundary/review_contracts.rs"]
 mod review_contracts;

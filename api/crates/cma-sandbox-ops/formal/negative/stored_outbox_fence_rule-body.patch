@@ -1,0 +1,7 @@
+--- a/src/outbox_stored_fields_rules.rs
++++ b/src/outbox_stored_fields_rules.rs
+@@ -20,3 +20,3 @@
+     match stored {
+-        Some(current) if current >= 0 => {
++        Some(current) => {
+             if current == expected {

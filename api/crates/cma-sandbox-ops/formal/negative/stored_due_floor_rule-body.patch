@@ -1,0 +1,7 @@
+--- a/src/outbox_stored_fields_rules.rs
++++ b/src/outbox_stored_fields_rules.rs
+@@ -146,3 +146,3 @@
+         StoredDue::Retry(due, error) => StoredDue::Retry(debt_retry_floor(due, floor), error),
+-        StoredDue::Defer(due, anchor) => StoredDue::Defer(debt_retry_floor(due, floor), anchor),
++        StoredDue::Defer(due, anchor) => StoredDue::Defer(due, anchor),
+         StoredDue::Unchanged(attempt) => StoredDue::Unchanged(attempt),

@@ -1,0 +1,7 @@
+--- a/src/outbox_stored_fields_rules.rs
++++ b/src/outbox_stored_fields_rules.rs
+@@ -125,3 +125,3 @@
+         if fields[index] != Some(true) {
+-            return false;
++            return fields[index].is_none();
+         }

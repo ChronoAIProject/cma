@@ -1,0 +1,11 @@
+--- a/src/outbox_claim_rules.rs
++++ b/src/outbox_claim_rules.rs
+@@ -30,7 +30,7 @@
+         }
+         index += 1;
+     }
+-    if limit > 32 {
++    if limit > 33 {
+         OutboxPage::TooLarge
+     } else if limit == 0 || index == 0 {
+         OutboxPage::Empty

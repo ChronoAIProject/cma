@@ -1,0 +1,8 @@
+--- a/src/outbox_stored_fields_rules_spec.rs
++++ b/src/outbox_stored_fields_rules_spec.rs
+@@ -72,4 +72,3 @@
+             new_due == if due >= floor { due } else { floor } && old == error,
+-        (StoredDue::Defer(due, old), StoredDue::Defer(new_due, anchor)) =>
+-            new_due == if due >= floor { due } else { floor } && old == anchor,
++        (StoredDue::Defer(_, old), StoredDue::Defer(_, anchor)) => old == anchor,
+         (StoredDue::Unchanged(old), StoredDue::Unchanged(output)) => old == output,
