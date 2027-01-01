@@ -287,6 +287,8 @@ async fn resize_checks_seed_after_healthy_pair_or_drift_only() {
 #[tokio::test]
 async fn discovery_refuses_metadata_spec_readiness_or_template_identity_drift() {
     for change in [
+        "definition_missing",
+        "definition_oversized",
         "definition",
         "definition_unknown",
         "digest",
@@ -302,6 +304,15 @@ async fn discovery_refuses_metadata_spec_readiness_or_template_identity_drift() 
         ready(&fixture, &pool.binding, 2);
         let mut row = fixture.row("sandboxwarmpools", &pool.binding.name);
         match change {
+            "definition_missing" => {
+                row["metadata"]["annotations"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove(DEFINITION_ANNOTATION);
+            }
+            "definition_oversized" => {
+                row["metadata"]["annotations"][DEFINITION_ANNOTATION] = json!(" ".repeat(131_073));
+            }
             "definition" => row["metadata"]["annotations"][DEFINITION_ANNOTATION] = json!("{}"),
             "definition_unknown" => {
                 let mut def: serde_json::Value = serde_json::from_str(
@@ -326,7 +337,20 @@ async fn discovery_refuses_metadata_spec_readiness_or_template_identity_drift() 
             _ => row["status"]["readyReplicas"] = json!(-1),
         }
         let dynamic: kube::api::DynamicObject = serde_json::from_value(row.clone()).unwrap();
-        assert!(fixture.client.discover(&dynamic).await.is_err(), "{change}");
+        let error = fixture.client.discover(&dynamic).await.unwrap_err();
+        match change {
+            "definition_missing" | "definition_oversized" => assert!(
+                matches!(error, crate::AdapterError::Rejected(message)
+                    if message == "native pool definition is missing or exceeds its bound"),
+                "{change}"
+            ),
+            "definition" | "definition_unknown" => assert!(
+                matches!(error, crate::AdapterError::Rejected(message)
+                    if message == "native pool definition is invalid"),
+                "{change}"
+            ),
+            _ => {}
+        }
         fixture
             .state
             .lock()

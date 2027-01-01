@@ -1997,6 +1997,9 @@ items = [
     "native_runtime_upgrade_policy::HISTORICAL_POLICY_VERSION",
     "native_runtime_upgrade_policy::RETAINED_CONTRACT_VERSION",
     "native_runtime_upgrade_policy::RuntimeUpgradeRequestCheck",
+    "native_runtime_upgrade_policy::RuntimeUpgradeRequestCheck::Refuse",
+    "native_runtime_upgrade_policy::RuntimeUpgradeRequestCheck::CompareOriginalRequest",
+    "native_runtime_upgrade_policy::RuntimeUpgradeRequestCheck::AcceptLaterGeneration",
     "native_runtime_upgrade_policy::runtime_upgrade_readback_matches",
     "native_runtime_upgrade_policy::runtime_upgrade_request_check",
     "native_runtime_upgrade_policy::runtime_upgrade_envelope_matches",
@@ -2022,6 +2025,12 @@ check = "exports"
 text = "Read a complete bounded native pool inventory on the original deployment snapshot."
 items = [
     "management_inventory", "management_inventory::PoolInventoryError",
+    "management_inventory::PoolInventoryError::Provider",
+    "management_inventory::PoolInventoryError::Provider::0",
+    "management_inventory::PoolInventoryError::Discovery",
+    "management_inventory::PoolInventoryError::Discovery::0",
+    "management_inventory::PoolInventoryError::Page",
+    "management_inventory::PoolInventoryError::Page::0",
     "management_inventory::INVENTORY_DISCOVERY_CONCURRENCY", "management_inventory::list_pool_inventory",
     "management_inventory_policy", "management_inventory_policy::pool_inventory_register_identity",
     "management_inventory_policy::pool_inventory_next_page",
@@ -2042,10 +2051,24 @@ check = "exports"
 text = "Update replicas on the original pool and verify provider readback."
 items = [
     "management_observation", "management_observation::PoolObservationError",
+    "management_observation::PoolObservationError::Provider",
+    "management_observation::PoolObservationError::Provider::0",
+    "management_observation::PoolObservationError::Verification",
+    "management_observation::PoolObservationError::Verification::0",
     "management_observation::ensure_pool_definition", "management_observation::create_pool_definition",
     "management_observation::verify_pool_spec_pair",
     "management_seed", "management_seed::PoolSeedError", "management_seed::verify_pool_seed",
+    "management_seed::PoolSeedError::Provider",
+    "management_seed::PoolSeedError::Provider::0",
+    "management_seed::PoolSeedError::Identity",
     "management_target", "management_target::PoolTargetError",
+    "management_target::PoolTargetError::InvalidTarget",
+    "management_target::PoolTargetError::Retiring",
+    "management_target::PoolTargetError::Verification",
+    "management_target::PoolTargetError::Verification::0",
+    "management_target::PoolTargetError::Provider",
+    "management_target::PoolTargetError::Provider::0",
+    "management_target::PoolTargetError::Replaced",
     "management_target::pool_retirement_markers", "management_target::apply_pool_target",
     "management_target_policy", "management_target_policy::pool_admission_is_open",
     "management_target_policy::pool_target_admission_allowed",
@@ -2056,6 +2079,9 @@ items = [
     "management_target_policy::pool_seed_matches",
     "management_target_policy::pool_create_readback",
     "management_target_policy::BoundPoolSpecError", "management_target_policy::bound_pool_spec_result",
+    "management_target_policy::BoundPoolSpecError::Verification",
+    "management_target_policy::BoundPoolSpecError::Verification::0",
+    "management_target_policy::BoundPoolSpecError::Retiring",
 ]
 
 [[package.metadata.cma.does]]
@@ -2067,5 +2093,9 @@ items = [
     "management_plan_policy::pool_retained_binding_matches",
     "management_plan_policy::pool_definition_fits",
     "management_definition", "management_definition::NativePoolDefinition", "management_definition::PoolDefinitionError",
+    "management_definition::PoolDefinitionError::MissingOrOversized",
+    "management_definition::PoolDefinitionError::Malformed",
+    "management_definition::NativePoolDefinition::spec",
+    "management_definition::NativePoolDefinition::pod_policy",
     "management_definition::encode_pool_definition", "management_definition::decode_pool_definition",
 ]
