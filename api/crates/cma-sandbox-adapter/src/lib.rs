@@ -268,3 +268,7 @@ pub use hosted::context_goal_policy as hosted_context_goal_policy;
 pub use hosted::retained_json_policy as hosted_retained_json_policy;
 pub use hosted::managed_context_policy as hosted_managed_context_policy;
 pub use hosted::context_goal as hosted_context_goal;
+
+pub use hosted::permission_retention_policy as hosted_permission_retention_policy;
+
+pub use hosted::{output_json_budget as hosted_output_json_budget, output_json_budget_policy as hosted_output_json_budget_policy};

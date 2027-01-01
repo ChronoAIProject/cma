@@ -54,7 +54,7 @@ pub(super) fn validate_ready(
         .transpose()?;
     if ready_uses_legacy_json_budget(json_budget, pools.is_some()) {
         super::super::output_json_budget::validate(text.as_bytes())
-            .map_err(|error| error.adapter_error())?;
+            .map_err(super::super::output_json_budget::adapter_error)?;
     }
     let ready: Ready = serde_json::from_str(&text).map_err(|_| {
         make(

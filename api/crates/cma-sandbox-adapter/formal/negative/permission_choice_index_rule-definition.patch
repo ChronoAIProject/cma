@@ -1,0 +1,7 @@
+--- a/src/hosted/permission_retention_policy_spec.rs
++++ b/src/hosted/permission_retention_policy_spec.rs
+@@ -32,3 +32,3 @@
+     match selected {
+-        None => forall |i: int| 0 <= i < rows.len() ==> permission_choice_rank_view(code, rows[i]) is None,
++        None => true,
+         Some(index) => index < rows.len() && permission_choice_rank_view(code, rows[index as int]) is Some

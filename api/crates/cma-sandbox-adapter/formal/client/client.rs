@@ -711,3 +711,7 @@ mod stale_turn_transport;
 mod context_goal_policy;
 mod retained_json_policy;
 mod managed_context_policy;
+
+mod permission_retention_policy;
+
+mod output_json_budget_policy;

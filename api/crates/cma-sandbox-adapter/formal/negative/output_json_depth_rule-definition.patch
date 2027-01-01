@@ -1,0 +1,7 @@
+--- a/src/hosted/output_json_budget_policy_spec.rs
++++ b/src/hosted/output_json_budget_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn output_json_depth_rule(depth: usize, limit: usize, allowed: bool) -> bool {
+-    allowed <==> depth <= limit
++    allowed <==> depth < limit
+ }

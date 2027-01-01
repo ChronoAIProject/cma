@@ -212,3 +212,34 @@ fn turn_scope_preserves_uncertain_retries_without_reusing_prior_permission() {
         "allow"
     );
 }
+
+#[test]
+fn actual_permission_reply_keeps_first_intent_and_preferred_choice() {
+    let options = [
+        PermissionOption::new("always", "Always", PermissionOptionKind::AllowAlways),
+        PermissionOption::new("reject", "Reject", PermissionOptionKind::RejectAlways),
+        PermissionOption::new("once", "Once", PermissionOptionKind::AllowOnce),
+        PermissionOption::new("deny", "Deny", PermissionOptionKind::RejectOnce),
+        PermissionOption::new("second", "Second", PermissionOptionKind::AllowOnce),
+    ];
+    let mut state = PermissionState::with_budget(Arc::new(Semaphore::new(PROCESS_BYTES)), 4, None).unwrap();
+    for (id, intent, expected) in [
+        (1, PermissionDecision::Allow, Some("once")),
+        (2, PermissionDecision::Deny, Some("deny")),
+        (3, PermissionDecision::Abort, None),
+    ] {
+        let call = serde_json::json!(id);
+        let entry = state.remember(&format!("{id:064x}"), &call, &options, false).unwrap();
+        assert!(entry.answer().is_none());
+        entry.select(intent);
+        entry.select(PermissionDecision::Allow);
+        let answer = entry.answer().unwrap();
+        assert_eq!(answer["id"], call);
+        let outcome = &answer["result"]["outcome"];
+        assert_eq!(outcome["optionId"].as_str(), expected);
+        assert_eq!(outcome["outcome"], if expected.is_some() { "selected" } else { "cancelled" });
+    }
+    let entry = state.remember(&format!("{:064x}", 4), &serde_json::json!(4), &options[..2], false).unwrap();
+    entry.select(PermissionDecision::Deny);
+    assert_eq!(entry.answer().unwrap()["result"]["outcome"]["optionId"], "reject");
+}

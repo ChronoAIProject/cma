@@ -1,0 +1,66 @@
+use cma_sandbox_adapter::hosted_permission_retention_policy::*;
+use vstd::prelude::*;
+
+verus! {
+
+pub fn intent(intent: PermissionIntent) {
+    let actual = permission_intent_code(intent);
+    let allow = permission_intent_code(PermissionIntent::Allow);
+    let deny = permission_intent_code(PermissionIntent::Deny);
+    let abort = permission_intent_code(PermissionIntent::Abort);
+    assert(actual == match intent { PermissionIntent::Allow => 1u8, PermissionIntent::Deny => 2u8, PermissionIntent::Abort => 3u8 } && allow == 1 && deny == 2 && abort == 3); // checks permission_intent_code_rule with permission_retention_policy::intent in permission_retention_policy::original_scope_selection_and_capacity
+}
+
+pub fn selected(code: u8) {
+    let result = permission_is_selected(code);
+    let pending = permission_is_selected(0);
+    let allow = permission_is_selected(1);
+    let abort = permission_is_selected(3);
+    assert(result == (code != 0) && !pending && allow && abort); // checks permission_selected_rule with permission_retention_policy::selected in permission_retention_policy::original_scope_selection_and_capacity
+}
+
+pub fn finish(active: bool, matching: Option<bool>) {
+    let actual = permission_finish_allowed(active, matching);
+    let inactive = permission_finish_allowed(false,None);
+    let foreign = permission_finish_allowed(true,Some(false));
+    let exact = permission_finish_allowed(true,Some(true));
+    assert(actual == (!active || matching == Some(true)) && inactive && !foreign && exact); // checks permission_finish_scope_rule with permission_retention_policy::finish in permission_retention_policy::original_scope_selection_and_capacity
+}
+
+pub fn capacity(entries: usize, limit: usize) {
+    let actual = permission_table_available(entries,limit);
+    let last = permission_table_available(127,128);
+    let full = permission_table_available(128,128);
+    assert(actual == (entries != limit) && last && !full); // checks permission_table_capacity_rule with permission_retention_policy::capacity in permission_retention_policy::original_scope_selection_and_capacity
+}
+
+pub fn choice_rank(code: u8, choice: PermissionChoice) {
+    use PermissionChoice::*;
+    let actual = permission_choice_rank(code,choice);
+    let allow_once = permission_choice_rank(1,AllowOnce);
+    let allow_always = permission_choice_rank(1,AllowAlways);
+    let deny_once = permission_choice_rank(2,RejectOnce);
+    let deny_always = permission_choice_rank(2,RejectAlways);
+    let cancelled = permission_choice_rank(3,AllowOnce);
+    let wrong = permission_choice_rank(1,RejectOnce);
+    let ghost expected = match (code,choice) { (1,AllowOnce)|(2,RejectOnce)=>Some(0u8), (1,AllowAlways)|(2,RejectAlways)=>Some(1u8), _=>None };
+    assert(actual == expected && allow_once == Some(0) && allow_always == Some(1) && deny_once == Some(0) && deny_always == Some(1) && cancelled is None && wrong is None); // checks permission_choice_rank_rule with permission_retention_policy::choice_rank in permission_retention_policy::permission_reply_prefers_once_then_first_matching_option
+}
+
+pub fn choice(code: u8, rows: &[PermissionChoice]) {
+    use PermissionChoice::*;
+    let actual = permission_choice_index(code,rows);
+    let allow = permission_choice_index(1,&[AllowAlways,RejectOnce,AllowOnce,AllowOnce]);
+    let deny = permission_choice_index(2,&[RejectAlways,AllowOnce,RejectOnce,RejectOnce]);
+    let cancelled = permission_choice_index(3,&[AllowOnce,RejectOnce]);
+    let missing = permission_choice_index(1,&[RejectOnce,Other]);
+    assert((match actual { // checks permission_choice_index_rule with permission_retention_policy::choice in permission_retention_policy::permission_reply_prefers_once_then_first_matching_option
+        None => forall |i: int| 0 <= i < rows@.len() ==> permission_choice_rank_view(code,rows@[i]) is None,
+        Some(index) => index < rows@.len() && permission_choice_rank_view(code,rows@[index as int]) is Some
+            && forall |i: int| 0 <= i < rows@.len() && permission_choice_rank_view(code,rows@[i]) is Some ==>
+                permission_choice_rank_view(code,rows@[index as int])->Some_0 < permission_choice_rank_view(code,rows@[i])->Some_0
+                || permission_choice_rank_view(code,rows@[index as int])->Some_0 == permission_choice_rank_view(code,rows@[i])->Some_0 && index <= i,
+    }) && allow == Some(2) && deny == Some(2) && cancelled is None && missing is None);
+}
+
+}

@@ -83,11 +83,7 @@ fn malformed_trailing_and_invalid_utf8_are_refused_without_payload_diagnostics()
     ] {
         assert_eq!(validate(value), Err(Refusal::InvalidJson));
     }
-    let message = Refusal::InvalidJson.adapter_error().to_string();
-    assert_eq!(
-        message,
-        crate::AdapterError::Rejected("runtime output JSON is malformed".into()).to_string()
-    );
+    assert_eq!(super::super::output_json_budget_policy::output_json_refusal_reason(Refusal::InvalidJson), "runtime output JSON is malformed");
 }
 
 #[test]

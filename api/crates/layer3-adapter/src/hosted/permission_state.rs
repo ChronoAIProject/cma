@@ -1,6 +1,10 @@
 //! Compact permission retention. Reservations cover requested storage, not RSS.
 
 use crate::ingress_budget::diagnostic::text;
+use cma_sandbox_adapter::hosted_permission_retention_policy::{
+    permission_choice_index, permission_finish_allowed, permission_intent_code, permission_is_selected,
+    permission_table_available, PermissionChoice, PermissionIntent,
+};
 use std::sync::{
     atomic::{AtomicU8, Ordering},
     Arc, OnceLock,
@@ -88,8 +92,10 @@ impl PermissionState {
         self.active_prompt = true;
     }
 
+    // formal: blocked — Complete only the original active prompt. | Existing prompt scope digest | Compare the actual stored scope and preserve the inactive branch before replacing the original scope. | hosted::permission_state::tests::turn_scope_preserves_uncertain_retries_without_reusing_prior_permission
     pub(super) fn complete_prompt(&mut self, id: &str) {
-        if self.active_prompt && self.scope != prompt_scope(id, true) {
+        let matching = self.active_prompt.then(|| self.scope == prompt_scope(id, true));
+        if !permission_finish_allowed(self.active_prompt, matching) {
             return;
         }
         // Keep old records owned, but never apply a prior turn's decision to a
@@ -114,10 +120,10 @@ impl PermissionState {
             serde_json::Value::Number(_) => 256,
             _ => return Err(invalid()),
         };
-        if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !cma_sandbox_adapter::hosted_provider_binding_state::native_binding_digest_allowed(id.as_bytes()) {
             return Err(invalid());
         }
-        if self.entries.len() == self.limit {
+        if !permission_table_available(self.entries.len(), self.limit) {
             return Err(capacity());
         }
         let bytes = size_of::<Entry>()
@@ -165,7 +171,7 @@ impl Entry {
         &self,
         policy: &crate::ingress_budget::IngressOwnershipPolicy,
     ) -> Result<Option<crate::ingress_budget::SharedOwned<serde_json::Value>>> {
-        if self.selected.load(Ordering::SeqCst) == 0 {
+        if !permission_is_selected(self.selected.load(Ordering::SeqCst)) {
             return Ok(None);
         }
         let storage =
@@ -175,34 +181,38 @@ impl Entry {
         })))
     }
 
+    // formal: blocked — Commit the first original permission intent once. | Atomic compare-and-exchange and typed decision | Project all three actual decisions and preserve the original first-writer rule, even when later choices disagree. | hosted::permission_state::tests::actual_permission_reply_keeps_first_intent_and_preferred_choice
     pub(super) fn select(&self, decision: PermissionDecision) {
-        let value = match decision {
-            PermissionDecision::Allow => 1,
-            PermissionDecision::Deny => 2,
-            PermissionDecision::Abort => 3,
+        let intent = match decision {
+            PermissionDecision::Allow => PermissionIntent::Allow,
+            PermissionDecision::Deny => PermissionIntent::Deny,
+            PermissionDecision::Abort => PermissionIntent::Abort,
         };
+        let value = permission_intent_code(intent);
         // The first durable intent wins even if its write is cancelled or uncertain.
         let _ = self
             .selected
             .compare_exchange(0, value, Ordering::SeqCst, Ordering::SeqCst);
     }
 
+    // formal: blocked — Return the original selected answer, or cancellation for an unavailable preference. | Atomic intent and ACP choice projection, Serde JSON | Forward the actual option tags to the checked complete priority scan, then preserve the original RPC id and choice. | hosted::permission_state::tests::actual_permission_reply_keeps_first_intent_and_preferred_choice
     pub(super) fn answer(&self) -> Option<serde_json::Value> {
-        let wanted: &[PermissionOptionKind] = match self.selected.load(Ordering::SeqCst) {
-            0 => return None,
-            1 => &[
-                PermissionOptionKind::AllowOnce,
-                PermissionOptionKind::AllowAlways,
-            ],
-            2 => &[
-                PermissionOptionKind::RejectOnce,
-                PermissionOptionKind::RejectAlways,
-            ],
-            _ => &[],
-        };
-        let choice = wanted
-            .iter()
-            .find_map(|kind| self.choices.iter().find(|choice| &choice.kind == kind));
+        let selected = self.selected.load(Ordering::SeqCst);
+        if !permission_is_selected(selected) {
+            return None;
+        }
+        let mut observed = [PermissionChoice::Other; cma_runtime_wire::hosted::permission_state::MAX_OPTIONS];
+        for (kind, choice) in observed.iter_mut().zip(self.choices.iter()) {
+            *kind = match choice.kind {
+                PermissionOptionKind::AllowOnce => PermissionChoice::AllowOnce,
+                PermissionOptionKind::AllowAlways => PermissionChoice::AllowAlways,
+                PermissionOptionKind::RejectOnce => PermissionChoice::RejectOnce,
+                PermissionOptionKind::RejectAlways => PermissionChoice::RejectAlways,
+                _ => PermissionChoice::Other,
+            };
+        }
+        let choice = permission_choice_index(selected, &observed[..self.choices.len()])
+            .map(|index| &self.choices[index]);
         let outcome = match choice {
             Some(choice) => serde_json::json!({"outcome":"selected", "optionId": &*choice.id}),
             None => serde_json::json!({"outcome":"cancelled"}),
@@ -228,6 +238,7 @@ pub(super) fn reply_plan() -> Result<crate::ingress_budget::AllocationPlan> {
     )
 }
 
+// formal: blocked — Validate the complete actual option roster. | ACP schema and borrowed option identifiers | Preserve the original maximum count and exact byte allowance for every option. | hosted::permission_state::tests::oversized_shapes_fail_without_spending_retention_capacity
 pub(super) fn validate(options: &[PermissionOption]) -> Result<()> {
     cma_runtime_wire::hosted::permission_state::validate(options).map_err(|_| invalid())
 }

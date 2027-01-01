@@ -1,0 +1,7 @@
+--- a/src/hosted/permission_retention_policy.rs
++++ b/src/hosted/permission_retention_policy.rs
+@@ -52,3 +52,3 @@
+     match (code, choice) {
+-        (1, AllowOnce) | (2, RejectOnce) => Some(0),
++        (1, AllowOnce) | (2, RejectOnce) => Some(1),
+         (1, AllowAlways) | (2, RejectAlways) => Some(1),

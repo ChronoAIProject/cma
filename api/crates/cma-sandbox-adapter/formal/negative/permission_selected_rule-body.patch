@@ -1,0 +1,7 @@
+--- a/src/hosted/permission_retention_policy.rs
++++ b/src/hosted/permission_retention_policy.rs
+@@ -25,3 +25,3 @@
+ pub fn permission_is_selected(code: u8) -> bool {
+-    code != 0
++    code > 1
+ }

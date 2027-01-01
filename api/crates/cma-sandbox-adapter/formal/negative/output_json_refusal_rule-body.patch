@@ -1,0 +1,7 @@
+--- a/src/hosted/output_json_budget_policy.rs
++++ b/src/hosted/output_json_budget_policy.rs
+@@ -42,3 +42,3 @@
+         Refusal::Depth => "runtime output JSON exceeds its nesting limit",
+-        Refusal::InvalidJson => "runtime output JSON is malformed",
++        Refusal::InvalidJson => "runtime output JSON exceeds its byte limit",
+         Refusal::PrivateKey => "runtime output JSON contains a reserved parser key",

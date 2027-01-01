@@ -6,38 +6,24 @@ const MAX_NODES: usize = 8192;
 const MAX_DEPTH: usize = 64;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Refusal {
-    Bytes,
-    Nodes,
-    Depth,
-    InvalidJson,
-    PrivateKey,
-}
+pub use super::output_json_budget_policy::Refusal;
+use super::output_json_budget_policy::{
+    output_json_depth_allowed, output_json_key_allowed, output_json_node_remaining,
+    output_json_payload_allowed,
+};
 
-impl Refusal {
-    pub(super) fn adapter_error(self) -> crate::AdapterError {
-        let reason = match self {
-            Self::Bytes => "runtime output JSON exceeds its byte limit",
-            Self::Nodes => "runtime output JSON exceeds its node limit",
-            Self::Depth => "runtime output JSON exceeds its nesting limit",
-            Self::InvalidJson => "runtime output JSON is malformed",
-            Self::PrivateKey => "runtime output JSON contains a reserved parser key",
-        };
-        crate::AdapterError::Rejected(crate::ingress_budget::diagnostic::text(reason))
-    }
-}
-
-pub(super) fn validate(payload: &[u8]) -> Result<(), Refusal> {
+// formal: no decision — Forward the checked borrowed parser and discard its shape.
+pub fn validate(payload: &[u8]) -> Result<(), Refusal> {
     inspect(payload).map(|_| ())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Shape {
+pub struct Shape {
     pub nodes: usize,
 }
 
-pub(super) fn inspect(payload: &[u8]) -> Result<Shape, Refusal> {
+// formal: no decision — Supply the original three limits to the borrowed parser.
+pub fn inspect(payload: &[u8]) -> Result<Shape, Refusal> {
     inspect_with_limits(payload, MAX_BYTES, MAX_NODES, MAX_DEPTH)
 }
 
@@ -51,13 +37,14 @@ fn validate_with_limits(
     inspect_with_limits(payload, max_bytes, max_nodes, max_depth).map(|_| ())
 }
 
+// formal: blocked — Check the original borrowed JSON payload without retaining a tree. | Serde parser and exact end-of-input | Apply the checked byte bound before constructing the walker and preserve its typed refusal. | hosted::output_json_budget::tests::nodes_include_every_key_value_and_container_at_the_exact_boundary
 fn inspect_with_limits(
     payload: &[u8],
     max_bytes: usize,
     max_nodes: usize,
     max_depth: usize,
 ) -> Result<Shape, Refusal> {
-    if payload.len() > max_bytes {
+    if !output_json_payload_allowed(payload.len(), max_bytes) {
         return Err(Refusal::Bytes);
     }
     let mut budget = Budget {
@@ -86,21 +73,24 @@ struct Budget {
 }
 
 impl Budget {
+    // formal: no decision — Retain the typed first walker refusal for the original parser error.
     fn refuse<E: de::Error>(&mut self, refusal: Refusal) -> E {
         self.refusal = Some(refusal);
         E::custom("runtime output JSON structure limit")
     }
 
+    // formal: blocked — Consume exactly one available node. | Serde visitor error | Use the checked decrement before recording an exhausted node budget. | hosted::output_json_budget::tests::shallow_amplification_is_rejected_before_owned_decoding
     fn node<E: de::Error>(&mut self) -> Result<(), E> {
-        if self.remaining == 0 {
+        let Some(remaining) = output_json_node_remaining(self.remaining) else {
             return Err(self.refuse(Refusal::Nodes));
-        }
-        self.remaining -= 1;
+        };
+        self.remaining = remaining;
         Ok(())
     }
 
+    // formal: blocked — Check the requested nesting depth. | Serde visitor error | Use the original checked depth comparison and preserve its typed refusal. | hosted::output_json_budget::tests::container_depth_is_bounded_below_the_parser_recursion_limit
     fn container<E: de::Error>(&mut self, depth: usize) -> Result<(), E> {
-        if depth > self.max_depth {
+        if !output_json_depth_allowed(depth, self.max_depth) {
             return Err(self.refuse(Refusal::Depth));
         }
         Ok(())
@@ -115,6 +105,7 @@ struct Node<'a> {
 impl<'de> DeserializeSeed<'de> for Node<'_> {
     type Value = ();
 
+    // formal: blocked — Visit every actual JSON node and key. | Serde DeserializeSeed | Debit the checked node allowance before allowing the decoder to consume its next value. | hosted::output_json_budget::tests::duplicate_keys_cannot_bypass_the_structural_budget
     fn deserialize<D: de::Deserializer<'de>>(self, decoder: D) -> Result<(), D::Error> {
         self.budget.node()?;
         decoder.deserialize_any(self)
@@ -124,29 +115,37 @@ impl<'de> DeserializeSeed<'de> for Node<'_> {
 impl<'de> Visitor<'de> for Node<'_> {
     type Value = ();
 
+    // formal: no decision — Forward the fixed Serde visitor behavior after the node charge.
     fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("a bounded JSON value")
     }
 
+    // formal: no decision — Forward the fixed Serde visitor behavior after the node charge.
     fn visit_unit<E: de::Error>(self) -> Result<(), E> {
         Ok(())
     }
+    // formal: no decision — Forward the fixed Serde visitor behavior after the node charge.
     fn visit_bool<E: de::Error>(self, _: bool) -> Result<(), E> {
         Ok(())
     }
+    // formal: no decision — Forward the fixed Serde visitor behavior after the node charge.
     fn visit_i64<E: de::Error>(self, _: i64) -> Result<(), E> {
         Ok(())
     }
+    // formal: no decision — Forward the fixed Serde visitor behavior after the node charge.
     fn visit_u64<E: de::Error>(self, _: u64) -> Result<(), E> {
         Ok(())
     }
+    // formal: no decision — Forward the fixed Serde visitor behavior after the node charge.
     fn visit_f64<E: de::Error>(self, _: f64) -> Result<(), E> {
         Ok(())
     }
+    // formal: no decision — Accept the already charged scalar string.
     fn visit_str<E: de::Error>(self, _: &str) -> Result<(), E> {
         Ok(())
     }
 
+    // formal: blocked — Visit the complete array at the checked depth. | Serde sequence cursor | Apply the depth check before visiting each original element and debit each node. | hosted::output_json_budget::tests::nodes_include_every_key_value_and_container_at_the_exact_boundary
     fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> Result<(), A::Error> {
         let depth = self.depth + 1;
         self.budget.container(depth)?;
@@ -160,6 +159,7 @@ impl<'de> Visitor<'de> for Node<'_> {
         Ok(())
     }
 
+    // formal: blocked — Visit every map key and value at the checked depth. | Serde map cursor | Apply the depth check before visiting each original key and value including duplicates. | hosted::output_json_budget::tests::duplicate_keys_cannot_bypass_the_structural_budget
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
         let depth = self.depth + 1;
         self.budget.container(depth)?;
@@ -185,6 +185,7 @@ struct Key<'a> {
 impl<'de> DeserializeSeed<'de> for Key<'_> {
     type Value = ();
 
+    // formal: blocked — Visit every actual JSON node and key. | Serde DeserializeSeed | Debit the checked node allowance before allowing the decoder to consume its next value. | hosted::output_json_budget::tests::duplicate_keys_cannot_bypass_the_structural_budget
     fn deserialize<D: de::Deserializer<'de>>(self, decoder: D) -> Result<(), D::Error> {
         self.budget.node()?;
         decoder.deserialize_str(KeyVisitor {
@@ -198,16 +199,15 @@ struct KeyVisitor<'a> {
 }
 impl Visitor<'_> for KeyVisitor<'_> {
     type Value = ();
+    // formal: no decision — Forward the fixed Serde visitor behavior after the node charge.
     fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("a JSON object key")
     }
+    // formal: blocked — Refuse only the exact two reserved parser keys. | Serde decoded key | Apply the checked key decision to the actual decoded string before consuming any embedded parser value. | hosted::output_json_budget::tests::embedded_parser_keys_cannot_bypass_the_opt_in_structural_budget
     fn visit_str<E: de::Error>(self, key: &str) -> Result<(), E> {
         // Value's raw_value/arbitrary_precision deserializers interpret these
         // keys as nested parsers. Refuse before they can bypass this node count.
-        if matches!(
-            key,
-            "$serde_json::private::RawValue" | "$serde_json::private::Number"
-        ) {
+        if !output_json_key_allowed(key) {
             return Err(self.budget.refuse(Refusal::PrivateKey));
         }
         Ok(())

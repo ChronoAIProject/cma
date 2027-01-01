@@ -102,6 +102,7 @@ mod managed_context;
 mod memory;
 #[path = "observation_retention_bridge.rs"]
 mod observation_retention;
+#[path = "output_json_budget_caller.rs"]
 mod output_json_budget;
 #[cfg(test)]
 mod owner_forwarding_tests;

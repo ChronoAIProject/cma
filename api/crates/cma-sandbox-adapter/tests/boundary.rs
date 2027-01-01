@@ -1178,3 +1178,9 @@ mod context_goal_policy;
 mod retained_json_policy;
 #[path = "boundary/managed_context_policy.rs"]
 mod managed_context_policy;
+
+#[path = "boundary/permission_retention_policy.rs"]
+mod permission_retention_policy;
+
+#[path = "boundary/output_json_budget_policy.rs"]
+mod output_json_budget_policy;

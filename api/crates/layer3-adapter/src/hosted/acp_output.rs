@@ -144,7 +144,7 @@ impl Bridge {
         }
         if self.output_json_budget && state.json_pools.is_none() {
             super::super::output_json_budget::validate(&bytes[HEADER_BYTES..])
-                .map_err(|error| error.adapter_error())?;
+                .map_err(super::super::output_json_budget::adapter_error)?;
         }
         if state.session.is_none() && state.queued_bytes.saturating_add(bytes.len()) > STARTUP_BYTES
         {

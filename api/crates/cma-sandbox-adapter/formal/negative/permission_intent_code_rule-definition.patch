@@ -1,0 +1,7 @@
+--- a/src/hosted/permission_retention_policy_spec.rs
++++ b/src/hosted/permission_retention_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn permission_intent_code_rule(intent: PermissionIntent, code: u8) -> bool {
+-    code == match intent { PermissionIntent::Allow => 1u8, PermissionIntent::Deny => 2u8, PermissionIntent::Abort => 3u8 }
++    code == 1u8
+ }

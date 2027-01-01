@@ -1,0 +1,7 @@
+--- a/src/hosted/permission_retention_policy.rs
++++ b/src/hosted/permission_retention_policy.rs
+@@ -35,3 +35,3 @@
+ pub fn permission_table_available(entries: usize, limit: usize) -> bool {
+-    entries != limit
++    entries <= limit
+ }

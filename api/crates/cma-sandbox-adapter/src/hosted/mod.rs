@@ -165,3 +165,8 @@ pub mod context_goal_policy;
 pub mod retained_json_policy;
 pub mod managed_context_policy;
 pub mod context_goal;
+
+pub mod permission_retention_policy;
+
+pub mod output_json_budget_policy;
+pub mod output_json_budget;

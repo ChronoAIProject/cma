@@ -1,0 +1,7 @@
+--- a/src/hosted/output_json_budget_policy.rs
++++ b/src/hosted/output_json_budget_policy.rs
+@@ -23,3 +23,3 @@
+ pub fn output_json_key_allowed(key: &str) -> bool {
+-    key != "$serde_json::private::RawValue" && key != "$serde_json::private::Number"
++    key != "$serde_json::private::Number"
+ }

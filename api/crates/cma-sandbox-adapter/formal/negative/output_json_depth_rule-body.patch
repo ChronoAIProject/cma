@@ -1,0 +1,7 @@
+--- a/src/hosted/output_json_budget_policy.rs
++++ b/src/hosted/output_json_budget_policy.rs
+@@ -18,3 +18,3 @@
+ pub fn output_json_depth_allowed(depth: usize, limit: usize) -> bool {
+-    depth <= limit
++    depth < limit
+ }

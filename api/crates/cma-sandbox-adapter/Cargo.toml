@@ -4335,3 +4335,13 @@ items = ["hosted_context_goal"]
 check = "exports"
 text = "Bind managed context authority to each original owned input and exact runtime receipt."
 items = ["hosted_managed_context_policy"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the original active permission scope and first preferred authorized option."
+items = ["hosted_permission_retention_policy"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bound the original borrowed JSON parser before constructing owned output."
+items = ["hosted_output_json_budget_policy", "hosted_output_json_budget"]
