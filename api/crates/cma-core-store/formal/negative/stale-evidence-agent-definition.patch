@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules_spec.rs
++++ b/src/stale_turns/evidence/rules_spec.rs
+@@ -71,3 +71,3 @@
+ pub open spec fn agent_hold_rule(turn: u64, generation: u64, agent: AgentEvidence, hold: Option<HoldReason>) -> bool {
+-    hold == if !(agent.response is InProgress && agent.delivery_allows_probe) {
++    hold is Some ==> hold == if !(agent.response is InProgress && agent.delivery_allows_probe) {
+         Some(HoldReason::DeliveryUncertain)

@@ -11,7 +11,10 @@ use mongodb::{
 };
 use serde::{Deserialize, Serialize};
 
+pub mod revive_readback_rules;
 pub mod rules;
+pub mod settlement_rules;
+pub mod transition_permit_rules;
 
 use rules::{
     dispatched_loss_rollback_matches, loss_rollback_evidence, loss_rollback_path,
@@ -229,6 +232,24 @@ pub fn provider_row_matches(
         read_counter(row.get("runtime_generation")),
         expected_attempt,
         expected_generation,
+    )
+}
+
+/// Qualify the decoded target and both counters from the same retained row.
+// formal: core — Project the BSON counters and use the caller's exact target comparator. | retained_provider_readback::revive_readback_rules::retained_row_matches
+pub fn provider_row_matches_target<T>(
+    row: &Document,
+    expected: (u32, u64),
+    stored: Option<T>,
+    requested: T,
+    same: impl FnOnce(T, T) -> bool,
+) -> bool {
+    revive_readback_rules::retained_row_matches(
+        (read_counter(row.get("op_attempt")), read_counter(row.get("runtime_generation"))),
+        expected,
+        stored,
+        requested,
+        same,
     )
 }
 

@@ -1,0 +1,7 @@
+--- a/src/workspace_admission/rules_spec.rs
++++ b/src/workspace_admission/rules_spec.rs
+@@ -111,3 +111,3 @@
+     &&& (live < maximum ==> refusal is None)
+-    &&& (live >= maximum ==> refusal == Some(if live > 255 { 255u8 } else { live as u8 }))
++    &&& (live >= maximum ==> refusal is Some)
+ }

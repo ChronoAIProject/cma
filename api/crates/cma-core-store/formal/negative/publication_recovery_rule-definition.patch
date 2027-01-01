@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/rules_spec.rs
++++ b/src/agent_log_segments/writer_commit/rules_spec.rs
+@@ -65,3 +65,3 @@
+     let kept = change.entries == 0 && change.worktree.0@ == change.worktree.1@ && change.status.0@ != change.status.1@;
+-    if preserved { kept && equal.ensures(change.conversation, true) } else { kept ==> equal.ensures(change.conversation, false) }
++    if preserved { equal.ensures(change.conversation, true) } else { kept ==> equal.ensures(change.conversation, false) }
+ }

@@ -6,6 +6,7 @@ pub(in crate::store) use super::restart_receipt::RecordedRestart;
 use super::{
     fence_control_lineage, load_control_snapshot, signed, ApplyError, DOCUMENT_SCHEMA_VERSION,
 };
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_log_integrity::{
         carry_integrity_for_revision, prepare_append, scan_complete_log_with_policy,
@@ -38,7 +39,7 @@ async fn legacy_summary(
     row: &Document,
     session: &mut ClientSession,
 ) -> Result<LogSummary, TransactionLogError> {
-    if let Some(summary) = trusted_summary_at_head(store, current, row, session)
+    if let Some(summary) = trusted_summary_at_head(store.logs(), current, row, session)
         .await?
         .filter(|summary| {
             summary
@@ -96,7 +97,7 @@ pub(in crate::store) async fn record_in_scope(
             .await?;
     }
     if read_format(row)?.is_some() {
-        let recorded = writer_commit::publish_existing(store, scope, input, update).await?;
+        let recorded = writer_commit::publish_existing(store.logs(), scope, input, update).await?;
         return Ok(Some(RecordedRestart::Segmented(Box::new(recorded))));
     }
     scope

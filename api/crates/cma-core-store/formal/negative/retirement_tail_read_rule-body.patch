@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_log_tail/rules.rs
++++ b/src/sandbox_storage/retirement_log_tail/rules.rs
+@@ -19,3 +19,3 @@
+     match (head, rows) {
+-        (0, 0) => TailRead::Empty,
++        (0, 0) => TailRead::Refuse,
+         (0, _) => TailRead::Refuse,

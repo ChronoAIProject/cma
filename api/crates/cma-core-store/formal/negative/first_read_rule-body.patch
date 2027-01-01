@@ -1,0 +1,9 @@
+--- a/src/transaction_terminal/publication_rules.rs
++++ b/src/transaction_terminal/publication_rules.rs
+@@ -16,5 +16,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(read => ensures first_read_rule(scoped, read)))]
+ pub fn first_read(scoped: bool) -> FirstRead {
+-    if scoped {
++    if !scoped {
+         FirstRead::Barrier
+     } else {

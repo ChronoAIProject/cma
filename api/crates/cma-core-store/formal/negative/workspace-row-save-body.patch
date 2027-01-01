@@ -1,0 +1,7 @@
+--- a/src/workspaces/rules.rs
++++ b/src/workspaces/rules.rs
+@@ -216,3 +216,3 @@
+     if matches!(save.status, WorkspaceStatus::Ready) {
+-        if save.owner != save.stored_owner || save.sandbox != save.stored_sandbox {
++        if save.owner != save.stored_owner || save.sandbox != save.sandbox {
+             return SaveRoute::Conflict;

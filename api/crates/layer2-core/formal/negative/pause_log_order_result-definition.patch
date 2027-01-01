@@ -1,0 +1,10 @@
+--- a/src/sandbox/store/memory/transactions/pause_logs_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_logs_spec.rs
+@@ -7,3 +7,6 @@
+ pub open spec fn pause_log_order_result<E>(interrupted: Option<E>, first_message: Option<E>, status: E, logs: Seq<E>) -> bool {
+-    logs == (optional_pause_event(interrupted) + optional_pause_event(first_message)).push(status)
++    let expected = optional_pause_event(interrupted) + optional_pause_event(first_message);
++    logs == expected.push(status)
++        || (interrupted is Some && first_message is Some
++            && logs == (optional_pause_event(first_message) + optional_pause_event(interrupted)).push(status))
+ }

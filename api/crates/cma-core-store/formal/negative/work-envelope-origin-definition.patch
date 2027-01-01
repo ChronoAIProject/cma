@@ -1,0 +1,6 @@
+--- a/src/work_schema/envelope/rules_spec.rs
++++ b/src/work_schema/envelope/rules_spec.rs
+@@ -28,3 +28,2 @@
+     &&& (origin is Machine <==> (value matches Some(text) && text@ == "managed_machine"@))
+-    &&& !(origin is Absent)
+ }

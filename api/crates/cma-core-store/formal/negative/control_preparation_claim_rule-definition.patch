@@ -1,0 +1,7 @@
+--- a/src/sandbox_control_storage/preparation/rules_spec.rs
++++ b/src/sandbox_control_storage/preparation/rules_spec.rs
+@@ -18,3 +18,3 @@
+         &&& plan.command.0@ == "_id"@ && plan.command.1@ == command@
+-        &&& plan.revision.0@ == "revision"@ && plan.revision.1 == 1
++        &&& plan.revision.0@ == "revision"@ && (plan.revision.1 == 1 || plan.revision.1 == 2)
+         &&& preparation_available_rule(plan.available)

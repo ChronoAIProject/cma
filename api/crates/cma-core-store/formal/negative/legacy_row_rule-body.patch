@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_proof/rules.rs
++++ b/src/agent_log_storage/legacy_proof/rules.rs
+@@ -302,3 +302,3 @@
+ pub fn unchanged_legacy<T>(unchanged: bool, format: Option<&T>) -> bool {
+-    unchanged && reads_legacy(format)
++    unchanged || reads_legacy(format)
+ }

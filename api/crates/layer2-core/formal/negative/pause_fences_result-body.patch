@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_fences.rs
++++ b/src/sandbox/store/memory/transactions/pause_fences.rs
+@@ -8,3 +8,3 @@
+ pub fn advance_pause_fences(operation: u64, work: u64) -> Option<(u64, u64)> {
+-    Some((operation.checked_add(1)?, work.checked_add(1)?))
++    Some((operation.checked_add(1)?, work.checked_add(2)?))
+ }

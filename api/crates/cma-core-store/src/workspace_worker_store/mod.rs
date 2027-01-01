@@ -1,5 +1,6 @@
 //! Snapshot reads and compare-and-set for scoped Workspace worker leases.
 
+pub mod due_page;
 pub mod scoped_evidence;
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::{error::Error, options::ReturnDocument, ClientSession, Collection, Cursor};
@@ -11,19 +12,13 @@ pub use lease_rules::{lease_fences, LeaseFences};
 // formal: core — Encode the proved due discovery query in BSON. | BSON Document | Emit the supplied shard, cutoffs and all three work branches. | workspace_worker_store::query_rules::due_lease
 pub fn due_lease_filter(schema_version: i64, shards: Vec<i32>, now: &str) -> Document {
     let query = query_rules::due_lease(schema_version, shards, now);
-    let lease = query.lease_options.map(|lease| match lease {
-        query_rules::LeaseExpiry::Unleased(field) => doc! {(field): Bson::Null},
-        query_rules::LeaseExpiry::Expired(field, comparison, through) => {
-            doc! {(field): {(comparison): through}}
-        }
-    });
     doc! {
         "document_schema_version": query.schema,
         "shard_id": { (query.shard_membership): query.shards },
         "work_pending": query.pending,
         "work_ready_at": { (query.cutoff_comparison): query.ready_through },
         (query.conjunction): [
-            {(query.alternative): Vec::from(lease)},
+            {(query.alternative): Vec::from(query.lease_options.map(encode_lease_expiry))},
             {(query.alternative): [
                 {"status": query.preparation.0, "op_lease.op_kind": query.preparation.1},
                 {"status": query.removal.0, "op_lease.op_kind": query.removal.1},
@@ -38,6 +33,16 @@ pub fn due_lease_filter(schema_version: i64, shards: Vec<i32>, now: &str) -> Doc
                 },
             ]},
         ],
+    }
+}
+
+// formal: blocked — Encode each proved lease alternative in BSON. | BSON Document | Decided by due_lease, which selects both alternatives. | workspace_worker_store::workspace_discovery_keeps_the_exact_due_and_first_preparation_filter
+fn encode_lease_expiry(expiry: query_rules::LeaseExpiry<'_>) -> Document {
+    match expiry {
+        query_rules::LeaseExpiry::Unleased(field) => doc! {(field): Bson::Null},
+        query_rules::LeaseExpiry::Expired(field, comparison, through) => {
+            doc! {(field): {(comparison): through}}
+        }
     }
 }
 

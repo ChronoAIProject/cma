@@ -1,0 +1,11 @@
+--- a/src/work_publication/rules.rs
++++ b/src/work_publication/rules.rs
+@@ -74,3 +74,7 @@
+     }
+-    held
++    claims.len() > 0
++        && match claims[claims.len() - 1] {
++            Some(claimed) => workspace_custody_is_claimed(claimed, observed),
++            None => false,
++        }
+ }

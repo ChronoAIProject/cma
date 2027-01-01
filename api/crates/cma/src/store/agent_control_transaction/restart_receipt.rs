@@ -39,7 +39,7 @@ impl RecordedRestart {
 
         let matches = match self {
             Self::Segmented(publication) => publication
-                .matches(store, session)
+                .matches(store.logs(), session)
                 .await
                 .map_err(store_error)?,
             Self::Legacy(entries) => {

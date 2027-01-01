@@ -307,3 +307,28 @@ fn agent_precheck_matches_full_application_without_changing_head_error_precedenc
         Err(SandboxStoreError::SequenceConflict)
     ));
 }
+
+#[test]
+fn every_stored_debt_of_an_agent_decides_whether_a_retirement_may_settle_it() {
+    let debts = |effects: &[AgentEffect]| {
+        let mut value = agent("agt_debts", "conversation", 1);
+        value.work.cleanup_debt = (effects.iter())
+            .map(|effect| AgentCleanupDebt {
+                effect: *effect,
+                operation_id: "operation".into(),
+                request_sha256: "b".repeat(64),
+            })
+            .collect();
+        value
+    };
+    use AgentEffect::*;
+    assert!(retirement_debt_is_local(&debts(&[])));
+    for local in [AddWorktree, MaterializeHome, OpenConversation] {
+        assert!(retirement_debt_is_local(&debts(&[local])));
+        for outside in [CloseProcess, RemoveHome, RemoveWorktree] {
+            for effects in [[local, outside], [outside, local]] {
+                assert!(!retirement_debt_is_local(&debts(&effects)), "{effects:?}");
+            }
+        }
+    }
+}

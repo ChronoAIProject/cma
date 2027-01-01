@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_precheck/rules_spec.rs
++++ b/src/sandbox_storage/inactivity_precheck/rules_spec.rs
+@@ -42,3 +42,3 @@
+         &&& ((class is Active) <==> (status is Active))
+-        &&& ((class is Pausing) <==> (status is Pausing))
++        &&& ((class is Pausing) ==> (status is Pausing))
+     }

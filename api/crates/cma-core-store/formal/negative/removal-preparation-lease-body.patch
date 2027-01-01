@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_preparation/rules.rs
++++ b/src/workspace_removal_preparation/rules.rs
+@@ -157,3 +157,3 @@
+         && match phase {
+-            None => true,
++            None => false,
+             Some(OpExecPhase::Executing) => false,

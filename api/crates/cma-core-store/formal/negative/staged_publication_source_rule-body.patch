@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_bootstrap/rules.rs
++++ b/src/agent_log_segments/writer_bootstrap/rules.rs
+@@ -23,3 +23,3 @@
+ ) -> bool {
+-    matches!(format, PointFormat::Legacy) && equal(staged, captured)
++    equal(staged, captured)
+ }

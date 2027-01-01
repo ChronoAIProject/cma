@@ -1,0 +1,7 @@
+--- a/src/snapshot_hierarchy/rules.rs
++++ b/src/snapshot_hierarchy/rules.rs
+@@ -35,3 +35,3 @@
+ pub fn snapshot_session_is_used(enabled: bool, target: HierarchyTarget) -> bool {
+-    enabled && !matches!(target, HierarchyTarget::Workspace)
++    enabled && !matches!(target, HierarchyTarget::Detail)
+ }

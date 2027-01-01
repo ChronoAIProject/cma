@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/pause_rules.rs
++++ b/src/fenced_timeout/pause_rules.rs
+@@ -323,3 +323,3 @@
+         Ok(Some(snapshot)) => Ok(snapshot),
+-        Ok(None) => Err(PhaseBError::CustodyLost),
++        Ok(None) => Err(PhaseBError::RetryAfter(retry_delay)),
+         Err(_) => Err(PhaseBError::RetryAfter(retry_delay)),

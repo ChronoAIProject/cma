@@ -1,0 +1,7 @@
+--- a/src/workspace_prepare_recovery/rules.rs
++++ b/src/workspace_prepare_recovery/rules.rs
+@@ -80,3 +80,3 @@
+ pub fn slots_are_counted(removed_at: StoredField) -> bool {
+-    matches!(removed_at, StoredField::Stored)
++    matches!(removed_at, StoredField::Null)
+ }

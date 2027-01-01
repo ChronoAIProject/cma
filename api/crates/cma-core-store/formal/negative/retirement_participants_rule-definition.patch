@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_child_fence/rules_spec.rs
++++ b/src/sandbox_storage/retirement_child_fence/rules_spec.rs
+@@ -14,3 +14,3 @@
+     ) -> bool {
+-        admitted <==> forall |i: int| 0 <= i < agents@.len() ==> retirement_participant_admitted(parent, owner, #[trigger] agents@[i])
++        admitted <==> forall |i: int| 0 <= i < agents@.len() && i < 1 ==> retirement_participant_admitted(parent, owner, #[trigger] agents@[i])
+     }

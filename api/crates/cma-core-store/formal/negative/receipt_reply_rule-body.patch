@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_cutover/rules.rs
++++ b/src/sandbox_storage/runtime_cutover/rules.rs
+@@ -72,3 +72,3 @@
+             duplicate,
+-        } if retryable || duplicate => ReceiptReply::Confirm,
++        } if retryable && duplicate => ReceiptReply::Confirm,
+         ReceiptWrite::Failed { .. } => ReceiptReply::Refused,

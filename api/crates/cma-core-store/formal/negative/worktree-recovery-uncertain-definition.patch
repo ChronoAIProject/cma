@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery/rules_spec.rs
++++ b/src/agent_worktree_recovery/rules_spec.rs
+@@ -25,3 +25,3 @@
+     &&& (next is Report <==> written is None)
+-    &&& (next is Untimed <==> written is Some && at is None)
++    &&& (next is Untimed ==> written is Some && at is None)
+     &&& (written is Some && at is Some ==> next == UncertainCommit::Prove { written: written->0, at: at->0 })

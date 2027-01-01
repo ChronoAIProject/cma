@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/terminal/rules_spec.rs
++++ b/src/agent_log_segments/terminal/rules_spec.rs
+@@ -47,3 +47,3 @@
+ pub open spec fn terminal_evidence_rule(facts: TerminalFacts, evidence: TerminalEvidence) -> bool {
+-    &&& (evidence is Exact <==> terminal_basis(facts) && facts.command is Same)
++    &&& (evidence is Exact ==> terminal_basis(facts) && facts.command is Same)
+     &&& (evidence is Corrupt <==> terminal_basis(facts) && facts.command is Other)

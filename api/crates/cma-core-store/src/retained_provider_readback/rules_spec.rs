@@ -1,4 +1,11 @@
 verus! {
+    /// A comparator cannot approve and refuse the same retained pair.
+    #[verifier::prophetic]
+    pub open spec fn retained_comparison_single_answer<T, F: FnOnce(T, T) -> bool>(
+        same: F, pair: (T, T),
+    ) -> bool {
+        !(same.ensures(pair, true) && same.ensures(pair, false))
+    }
     pub open spec fn retained_provider_counter_binding(
         attempt: StoredCounter,
         generation: StoredCounter,

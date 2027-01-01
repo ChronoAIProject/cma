@@ -1,0 +1,7 @@
+--- a/src/work_lease_update/rules_spec.rs
++++ b/src/work_lease_update/rules_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn acquisition_short_rule(protocol: Option<&str>, result: bool) -> bool {
+-    result <==> (protocol matches Some(name) && name@ == "renewed_v1"@)
++    result <==> (protocol matches Some(name) && (name@ == "renewed_v1"@ || name@ == "renewed_v2"@))
+ }

@@ -1,0 +1,7 @@
+--- a/src/workspace_operation_custody/rules_spec.rs
++++ b/src/workspace_operation_custody/rules_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn removal_settlement_rule(status: WorkspaceStatus, kind: MajorOpKind, settles: bool) -> bool {
+-    settles <==> status is Removing && kind is RemoveWorkspace
++    settles ==> status is Removing && kind is RemoveWorkspace
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_readback/rules.rs
++++ b/src/agent_log_segments/writer_readback/rules.rs
+@@ -93,3 +93,3 @@
+ pub fn recorded_time(entry: &str, receipt: &str) -> bool {
+-    entry == receipt
++    entry == entry
+ }

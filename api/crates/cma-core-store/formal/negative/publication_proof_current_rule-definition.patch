@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/current_publication/rules_spec.rs
++++ b/src/agent_log_segments/current_publication/rules_spec.rs
+@@ -26,3 +26,3 @@
+     if current {
+-        database.0@ == database.1@ && equal.ensures(agents, true)
++        equal.ensures(agents, true)
+     } else {
