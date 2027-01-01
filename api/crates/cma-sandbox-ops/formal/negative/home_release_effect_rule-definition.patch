@@ -1,0 +1,11 @@
+--- a/src/native_home_progress_rules_spec.rs
++++ b/src/native_home_progress_rules_spec.rs
+@@ -107,3 +107,5 @@
+-    &&& (effect is Complete <==> released)
+-    &&& (effect is CleanupPending <==> !released && native_cleaned == Some(false))
+-    &&& (effect is Remove <==> !released && native_cleaned != Some(false))
++    released || {
++        &&& (effect is Complete <==> released)
++        &&& (effect is CleanupPending <==> !released && native_cleaned == Some(false))
++        &&& (effect is Remove <==> !released && native_cleaned != Some(false))
++    }

@@ -82,4 +82,31 @@ pub open spec fn native_home_cleanup_committed_rule(
     result <==> retained is Some && same_runtime_authority_fields(retained.unwrap(), planned)
 }
 
+
+pub open spec fn home_progress_admission_rule(
+    released: bool, native: Option<(bool, bool)>, result: Result<(), HomeProgressRefusal>,
+) -> bool {
+    let retiring = native is Some && (native.unwrap().0 || native.unwrap().1);
+    &&& (result == Err(HomeProgressRefusal::Released) <==> released)
+    &&& (result == Err(HomeProgressRefusal::NativeRetiring) <==> !released && retiring)
+    &&& (result == Ok(()) <==> !released && !retiring)
+}
+
+pub open spec fn home_progress_effect_rule<Attachment>(
+    attachment: Option<Attachment>, native: bool, effect: HomeProgressEffect<Attachment>,
+) -> bool {
+    &&& (effect is Verify <==> attachment is Some)
+    &&& (effect matches HomeProgressEffect::Verify(value) ==> value == attachment.unwrap())
+    &&& (effect is AdvanceNative <==> attachment is None && native)
+    &&& (effect is Prepare <==> attachment is None && !native)
+}
+
+pub open spec fn home_release_effect_rule(
+    released: bool, native_cleaned: Option<bool>, effect: HomeReleaseEffect,
+) -> bool {
+    &&& (effect is Complete <==> released)
+    &&& (effect is CleanupPending <==> !released && native_cleaned == Some(false))
+    &&& (effect is Remove <==> !released && native_cleaned != Some(false))
+}
+
 }

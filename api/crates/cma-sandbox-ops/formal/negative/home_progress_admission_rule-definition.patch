@@ -1,0 +1,11 @@
+--- a/src/native_home_progress_rules_spec.rs
++++ b/src/native_home_progress_rules_spec.rs
+@@ -90,3 +90,5 @@
+-    &&& (result == Err(HomeProgressRefusal::Released) <==> released)
+-    &&& (result == Err(HomeProgressRefusal::NativeRetiring) <==> !released && retiring)
+-    &&& (result == Ok(()) <==> !released && !retiring)
++    released || {
++        &&& (result == Err(HomeProgressRefusal::Released) <==> released)
++        &&& (result == Err(HomeProgressRefusal::NativeRetiring) <==> !released && retiring)
++        &&& (result == Ok(()) <==> !released && !retiring)
++    }

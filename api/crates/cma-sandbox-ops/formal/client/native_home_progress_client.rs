@@ -86,4 +86,27 @@ pub fn check_native_home_cleanup_committed_rule() {
     assert(exact && !different && !missing); // checks native_home_cleanup_committed_rule with check_native_home_cleanup_committed_rule in native_claim_cadence::native_home_cleanup_rules
 }
 
+pub fn check_home_progress_admission_rule() {
+    let both = home_progress_admission(true, Some((true, true)));
+    let retired = home_progress_admission(false, Some((true, false)));
+    let planned = home_progress_admission(false, Some((false, true)));
+    let ready = home_progress_admission(false, Some((false, false)));
+    assert(both == Err(HomeProgressRefusal::Released) && retired == Err(HomeProgressRefusal::NativeRetiring) && planned == Err(HomeProgressRefusal::NativeRetiring) && ready == Ok(())); // checks home_progress_admission_rule with check_home_progress_admission_rule in native_claim_cadence::home_progress_admission_rule
+}
+
+pub fn check_home_progress_effect_rule(attachment: u64) {
+    let bound = home_progress_effect(Some(attachment), true);
+    let native = home_progress_effect::<u64>(None, true);
+    let ordinary = home_progress_effect::<u64>(None, false);
+    assert(bound == HomeProgressEffect::Verify(attachment) && native == HomeProgressEffect::AdvanceNative && ordinary == HomeProgressEffect::Prepare); // checks home_progress_effect_rule with check_home_progress_effect_rule in native_claim_cadence::home_progress_admission_rule
+}
+
+pub fn check_home_release_effect_rule() {
+    let released = home_release_effect(true, Some(false));
+    let pending = home_release_effect(false, Some(false));
+    let cleaned = home_release_effect(false, Some(true));
+    let ordinary = home_release_effect(false, None);
+    assert(released == HomeReleaseEffect::Complete && pending == HomeReleaseEffect::CleanupPending && cleaned == HomeReleaseEffect::Remove && ordinary == HomeReleaseEffect::Remove); // checks home_release_effect_rule with check_home_release_effect_rule in native_claim_cadence::home_release_effect_rule
+}
+
 }

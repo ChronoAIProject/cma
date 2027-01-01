@@ -1,0 +1,7 @@
+--- a/src/native_home_progress_rules_spec.rs
++++ b/src/native_home_progress_rules_spec.rs
+@@ -98,3 +98,3 @@
+     &&& (effect is Verify <==> attachment is Some)
+-    &&& (effect matches HomeProgressEffect::Verify(value) ==> value == attachment.unwrap())
++    &&& (effect matches HomeProgressEffect::Verify(value) ==> true)
+     &&& (effect is AdvanceNative <==> attachment is None && native)

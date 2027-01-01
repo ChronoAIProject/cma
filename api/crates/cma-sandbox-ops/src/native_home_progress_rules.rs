@@ -153,3 +153,67 @@ pub fn native_home_cleanup_committed(
         None => None,
     })
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum HomeProgressRefusal {
+    Released,
+    NativeRetiring,
+}
+
+// Rule — Refuse a released Home first, then a native Home with planned or completed cleanup.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures home_progress_admission_rule(released, native, result)))]
+pub fn home_progress_admission(
+    released: bool,
+    native: Option<(bool, bool)>,
+) -> Result<(), HomeProgressRefusal> {
+    if released {
+        Err(HomeProgressRefusal::Released)
+    } else {
+        match native {
+            Some((true, _) | (_, true)) => Err(HomeProgressRefusal::NativeRetiring),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum HomeProgressEffect<Attachment> {
+    Verify(Attachment),
+    AdvanceNative,
+    Prepare,
+}
+
+// Rule — Verify the original attachment if present, advance its native reservation otherwise, or prepare ordinary storage.
+#[cfg_attr(verus_keep_ghost, verus_spec(effect => ensures home_progress_effect_rule(attachment, native, effect)))]
+pub fn home_progress_effect<Attachment>(
+    attachment: Option<Attachment>,
+    native: bool,
+) -> HomeProgressEffect<Attachment> {
+    match attachment {
+        Some(attachment) => HomeProgressEffect::Verify(attachment),
+        None if native => HomeProgressEffect::AdvanceNative,
+        None => HomeProgressEffect::Prepare,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum HomeReleaseEffect {
+    Complete,
+    CleanupPending,
+    Remove,
+}
+
+// Rule — Released storage is complete. An unreleased Home may remove storage only after any native cleanup completes.
+#[cfg_attr(verus_keep_ghost, verus_spec(effect => ensures home_release_effect_rule(released, native_cleaned, effect)))]
+pub fn home_release_effect(released: bool, native_cleaned: Option<bool>) -> HomeReleaseEffect {
+    if released {
+        HomeReleaseEffect::Complete
+    } else if native_cleaned == Some(false) {
+        HomeReleaseEffect::CleanupPending
+    } else {
+        HomeReleaseEffect::Remove
+    }
+}

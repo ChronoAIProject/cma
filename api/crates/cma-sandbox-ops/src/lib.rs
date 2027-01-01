@@ -65,6 +65,7 @@ pub mod credential_provided_rules;
 pub mod funding;
 pub mod funding_rules;
 pub mod funding_wire_rules;
+pub mod home_progress;
 pub mod home_retirement;
 pub mod home_retirement_rules;
 pub mod lifecycle_admission_rules;

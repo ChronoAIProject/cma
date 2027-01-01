@@ -4,18 +4,23 @@ use std::sync::{
 };
 use std::time::Duration;
 
+use cma_sandbox_ops::home_progress::{next_home, release_home};
 use cma_sandbox_ops::native_home_progress::{
     next, next_cleanup, reserve, COLD_CREATE_ALLOCATION, INITIAL_CREATE_ASSIGNMENT,
 };
-use layer2_core::sandbox::{SandboxHome, SandboxNativePool};
+use layer2_core::{
+    sandbox::{SandboxHome, SandboxNativePool},
+    SandboxId,
+};
 use layer3_adapter::agent_sandbox::{
     NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolCleanup,
     NativePoolConfiguration, NativePoolControl, NativePoolMember, NativePoolSpec, NativePoolStatus,
 };
 use layer3_adapter::{
     AdapterCapabilities, AdapterError, AgentOpenRequest, ConversationChannel, ConversationUpdate,
-    HomeVolumeAttachment, HomeVolumeRequest, HomeVolumeScope, ResourceReading, Result,
-    RetainedAgentSettings, RuntimeHandle, RuntimeProvisionRequest, SandboxAdapter, SandboxSpec,
+    HomeVolumeAttachment, HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeScope, HomeVolumeStore,
+    ResourceReading, Result, RetainedAgentSettings, RuntimeHandle, RuntimeProvisionRequest,
+    SandboxAdapter, SandboxSpec,
 };
 
 use cma_sandbox_ops::native_home_progress_rules::*;
@@ -146,6 +151,8 @@ struct NativeHomeProvider {
     extension: NativePoolCleanup,
     calls: Mutex<Vec<&'static str>>,
     pending_once: AtomicBool,
+    volume_store: bool,
+    fail_remove: AtomicBool,
     reads: Mutex<Vec<tokio::time::Instant>>,
 }
 
@@ -214,6 +221,48 @@ impl SandboxAdapter for NativeHomeProvider {
     ) -> Result<Option<&dyn NativePoolControl>> {
         self.record("pool");
         Ok(Some(self))
+    }
+    fn home_volumes(&self) -> Option<&dyn HomeVolumeStore> {
+        self.record("store");
+        self.volume_store.then_some(self as &dyn HomeVolumeStore)
+    }
+}
+
+#[async_trait::async_trait]
+impl HomeVolumeStore for NativeHomeProvider {
+    async fn inventory(&self) -> Result<Vec<HomeVolumeAttachment>> {
+        panic!("Home progression does not read storage inventory")
+    }
+
+    async fn prepare(&self, _: &HomeVolumeRequest) -> Result<HomeVolumeReceipt> {
+        panic!("fixture uses the original native Home")
+    }
+
+    async fn verify(&self, attachment: &HomeVolumeAttachment) -> Result<()> {
+        self.record("verify");
+        assert_eq!(attachment, &self.attachment);
+        Ok(())
+    }
+
+    async fn remove_captures(&self, attachment: &HomeVolumeAttachment) -> Result<()> {
+        self.record("captures");
+        assert_eq!(attachment, &self.attachment);
+        Ok(())
+    }
+
+    async fn remove(
+        &self,
+        request: &HomeVolumeRequest,
+        receipt: Option<&HomeVolumeReceipt>,
+    ) -> Result<()> {
+        self.record("remove");
+        assert_eq!(request, &self.attachment.request);
+        assert_eq!(receipt, Some(&self.attachment.receipt));
+        if self.fail_remove.load(Ordering::SeqCst) {
+            Err(AdapterError::Unavailable("test remove failure".into()))
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -320,6 +369,8 @@ fn fixture() -> (SandboxHome, NativeHomeProvider) {
         },
         calls: Mutex::new(Vec::new()),
         pending_once: AtomicBool::new(false),
+        volume_store: true,
+        fail_remove: AtomicBool::new(false),
         reads: Mutex::new(Vec::new()),
     };
     let home = SandboxHome {
@@ -450,4 +501,122 @@ async fn native_home_assignment_keeps_scope_and_cadence() {
     let adopted = next(&provider, &assigned).await.unwrap().unwrap();
     assert_eq!(adopted.receipt, Some(provider.attachment.receipt));
     assert_eq!(provider.take_calls(), ["pool", "adopt"]);
+}
+
+#[test]
+fn home_progress_admission_rule() {
+    assert_eq!(
+        home_progress_admission(true, Some((true, true))),
+        Err(HomeProgressRefusal::Released)
+    );
+    assert_eq!(
+        home_progress_admission(false, Some((false, true))),
+        Err(HomeProgressRefusal::NativeRetiring)
+    );
+    assert_eq!(
+        home_progress_admission(false, Some((true, false))),
+        Err(HomeProgressRefusal::NativeRetiring)
+    );
+    assert_eq!(home_progress_admission(false, Some((false, false))), Ok(()));
+    assert_eq!(
+        home_progress_effect(Some(7), true),
+        HomeProgressEffect::Verify(7)
+    );
+    assert_eq!(
+        home_progress_effect::<u64>(None, true),
+        HomeProgressEffect::AdvanceNative
+    );
+    assert_eq!(
+        home_progress_effect::<u64>(None, false),
+        HomeProgressEffect::Prepare
+    );
+}
+
+#[test]
+fn home_release_effect_rule() {
+    assert_eq!(
+        home_release_effect(true, Some(false)),
+        HomeReleaseEffect::Complete
+    );
+    assert_eq!(
+        home_release_effect(false, Some(false)),
+        HomeReleaseEffect::CleanupPending
+    );
+    assert_eq!(
+        home_release_effect(false, Some(true)),
+        HomeReleaseEffect::Remove
+    );
+    assert_eq!(home_release_effect(false, None), HomeReleaseEffect::Remove);
+}
+
+#[tokio::test]
+async fn home_progress_preserves_store_resolution_order() {
+    let (mut home, mut provider) = fixture();
+    let owner = SandboxId(home.request.sandbox_id.clone());
+    assert_eq!(
+        next_home(&provider, &owner, None, None).await.unwrap(),
+        None
+    );
+    assert!(provider.take_calls().is_empty());
+
+    provider.volume_store = false;
+    let result = next_home(&provider, &owner, Some(&home), None).await;
+    assert!(
+        matches!(result, Err(AdapterError::Unsupported(message)) if message == "durable home storage is not configured")
+    );
+    assert_eq!(provider.take_calls(), ["store"]);
+
+    provider.volume_store = true;
+    home.receipt = Some(provider.attachment.receipt.clone());
+    assert_eq!(
+        next_home(&provider, &owner, Some(&home), None)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(provider.take_calls(), ["store", "verify"]);
+
+    home.receipt = None;
+    home.native_pool.as_mut().unwrap().cleanup = Some(provider.extension.clone());
+    let result = next_home(&provider, &owner, Some(&home), None).await;
+    assert!(
+        matches!(result, Err(AdapterError::Rejected(message)) if message == "native home is already retiring")
+    );
+    assert!(provider.take_calls().is_empty());
+
+    home.native_pool.as_mut().unwrap().cleaned = true;
+    home.released = true;
+    let result = next_home(&provider, &owner, Some(&home), None).await;
+    assert!(
+        matches!(result, Err(AdapterError::Rejected(message)) if message == "released home cannot be provisioned again")
+    );
+    assert!(provider.take_calls().is_empty());
+}
+
+#[tokio::test]
+async fn home_release_waits_for_cleanup_and_removes_captures_first() {
+    let (mut home, provider) = fixture();
+    home.receipt = Some(provider.attachment.receipt.clone());
+    let result = release_home(&provider, &mut home).await;
+    assert!(
+        matches!(result, Err(AdapterError::Rejected(message)) if message == "native claim and Pod cleanup must finish before home release")
+    );
+    assert!(provider.take_calls().is_empty());
+
+    let native = home.native_pool.as_mut().unwrap();
+    native.cleanup = Some(provider.extension.clone());
+    native.cleaned = true;
+    provider.fail_remove.store(true, Ordering::SeqCst);
+    assert!(
+        matches!(release_home(&provider, &mut home).await, Err(AdapterError::Unavailable(message)) if message == "test remove failure")
+    );
+    assert!(!home.released);
+    assert_eq!(provider.take_calls(), ["store", "captures", "remove"]);
+
+    provider.fail_remove.store(false, Ordering::SeqCst);
+    release_home(&provider, &mut home).await.unwrap();
+    assert!(home.released);
+    assert_eq!(provider.take_calls(), ["store", "captures", "remove"]);
+    release_home(&provider, &mut home).await.unwrap();
+    assert!(provider.take_calls().is_empty());
 }

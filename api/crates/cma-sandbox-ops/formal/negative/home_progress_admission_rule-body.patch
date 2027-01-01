@@ -1,0 +1,7 @@
+--- a/src/native_home_progress_rules.rs
++++ b/src/native_home_progress_rules.rs
+@@ -169,3 +169,3 @@
+ ) -> Result<(), HomeProgressRefusal> {
+-    if released {
++    if !released {
+         Err(HomeProgressRefusal::Released)

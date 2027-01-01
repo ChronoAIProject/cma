@@ -1,0 +1,7 @@
+--- a/src/native_home_progress_rules.rs
++++ b/src/native_home_progress_rules.rs
+@@ -213,3 +213,3 @@
+         HomeReleaseEffect::Complete
+-    } else if native_cleaned == Some(false) {
++    } else if native_cleaned == Some(true) {
+         HomeReleaseEffect::CleanupPending
