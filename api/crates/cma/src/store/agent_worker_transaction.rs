@@ -38,7 +38,6 @@ pub(super) mod prepared_open_ready;
 pub(super) use prepared_open_ready::{pin_startup_hierarchy, startup_hierarchy};
 pub(super) use publication_transaction::publish_startup_ready;
 pub(super) use rebuild_parents::{fence_startup_receiver, owner_fence, startup_custody};
-pub(super) mod segmented;
 #[cfg(test)]
 pub(crate) mod skill_result_test_support;
 pub(crate) mod startup_open;

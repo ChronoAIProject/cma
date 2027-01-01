@@ -228,6 +228,7 @@ fn provenance_error(error: ReadError) -> ApplyError {
     }
 }
 
+use cma_core_store::agent_worker_transaction::startup_write::{append_startup, StartupAppend};
 use cma_core_store::guarded::GuardedWriteError;
 
 pub(in crate::store) async fn write_startup_legacy(
@@ -239,14 +240,12 @@ pub(in crate::store) async fn write_startup_legacy(
     fields: mongodb::bson::Document,
     filter: mongodb::bson::Document,
 ) -> Result<cma_core_store::guarded::TransitionOutcome, GuardedWriteError> {
-    crate::store::agent_worker_transaction::segmented::write_startup_legacy(
-        store,
-        scope.session(),
+    let append = StartupAppend {
         current,
         next,
         logs,
         fields,
         filter,
-    )
-    .await
+    };
+    append_startup((store.logs(), store.core()), append, scope.session()).await
 }

@@ -1,5 +1,6 @@
 //! Bind the existing Agent and command writers to the caller's MongoDB session.
 use super::{ApplyError, MongoSandboxStore};
+use cma_core_store::agent_worker_transaction::startup_write::{append_startup, StartupAppend};
 use cma_core_store::create_rollback::{children, CreateStartup};
 use layer2_core::sandbox::agent_io::{AdmissionReceipt, CommandFailure};
 use layer2_core::sandbox::{
@@ -51,17 +52,16 @@ impl children::RollbackChildWrites for MongoSandboxStore {
         fields: Document,
         filter: Document,
     ) -> Result<(), ApplyError> {
-        let result = crate::store::agent_worker_transaction::segmented::write_startup_legacy(
-            self,
-            session,
+        let append = StartupAppend {
             current,
             next,
-            std::slice::from_ref(log),
+            logs: std::slice::from_ref(log),
             fields,
             filter,
-        )
-        .await
-        .map_err(guarded)?;
+        };
+        let result = append_startup((self.logs(), self.core()), append, session)
+            .await
+            .map_err(guarded)?;
         if result != TransitionOutcome::Applied {
             return Err(ApplyError::Domain(SandboxStoreError::Conflict));
         }
