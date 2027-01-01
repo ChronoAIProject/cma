@@ -114,7 +114,7 @@ pub use pools_store::target_bson_policy::{
     pool_target_durable_fence, pool_target_mode_from_label, pool_target_read_revision,
     pool_target_status_from_label, pool_target_write_revision,
 };
-pub use pools_store::sandbox_maintenance::runtime_activity::projection as runtime_activity_projection;
+pub use pools_store::sandbox_maintenance::runtime_activity::runtime_activity_projection;
 pub use pools_store::{PoolClaimDetachError, PoolsStore};
 pub use prepared_pass::{merge_cause, PreparedPassCause};
 pub use prepared_runtime_authority::{
