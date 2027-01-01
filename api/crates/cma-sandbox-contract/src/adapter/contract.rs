@@ -5,7 +5,7 @@ use super::*;
 pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
     /// Advertise only for a qualified runtime producer seal.
     // formal: no decision — Return the original absent capability.
-    fn stale_turn_producer(&self, _: &RuntimeHandle) -> Option<&F::StaleTurnProducer> {
+    fn stale_turn_producer(&self, _: &RuntimeHandle) -> Option<&F::StaleTurnProducer<'_>> {
         None
     }
     // formal: no decision — Return the original fixed provider refusal.
@@ -49,7 +49,7 @@ pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
     }
 
     // formal: no decision — Return the original absent capability.
-    fn browser(&self) -> Option<&F::Browser> {
+    fn browser(&self) -> Option<&F::Browser<'_>> {
         None
     }
     /// Optional provider proof and graceful recovery of unpublished runtimes.
@@ -90,7 +90,7 @@ pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
     }
     /// Optional durable storage authority; absence must never fall back to an empty home.
     // formal: no decision — Return the original absent capability.
-    fn home_volumes(&self) -> Option<&F::HomeStore> {
+    fn home_volumes(&self) -> Option<&F::HomeStore<'_>> {
         None
     }
     /// Persist home authority before allocation; retain runtime and storage policy on retry.
@@ -112,7 +112,7 @@ pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
         Ok(())
     }
     // formal: no decision — Return the original absent capability.
-    fn native_pools(&self) -> Option<&F::NativePools> {
+    fn native_pools(&self) -> Option<&F::NativePools<'_>> {
         None
     }
     /// Native Claims, Sandboxes, Pods and PVCs of any generation still attributed
@@ -131,7 +131,7 @@ pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
     fn native_pools_for_home(
         &self,
         _home: &HomeVolumeRequest,
-    ) -> Result<Option<&F::NativePools>> {
+    ) -> Result<Option<&F::NativePools<'_>>> {
         Ok(self.native_pools())
     }
     /// Select an eligible provider/pool before allocation; persist the returned binding.
@@ -251,7 +251,7 @@ pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
     async fn finalize_create_allocation(
         &self,
         _rollback: &CreateAllocationRollback<F::AllocationClaim>,
-        _journal: &F::AllocationRollbackJournal,
+        _journal: &F::AllocationRollbackJournal<'_>,
     ) -> Result<Option<F::AllocationFinality>> {
         Ok(None)
     }

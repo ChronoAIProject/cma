@@ -32,14 +32,14 @@ struct FixtureFamily;
 #[async_trait::async_trait]
 impl SandboxAdapterTypes for FixtureFamily {
     type ClaimRequest = ();
-    type HomeStore = ();
-    type NativePools = ();
+    type HomeStore<'a> = ();
+    type NativePools<'a> = ();
     type NativePoolBinding = ();
     type AllocationClaim = ();
-    type AllocationRollbackJournal = ();
+    type AllocationRollbackJournal<'a> = ();
     type AllocationFinality = ();
-    type Browser = ();
-    type StaleTurnProducer = ();
+    type Browser<'a> = ();
+    type StaleTurnProducer<'a> = ();
     type CapacityRecoveryConnection = ();
 
     async fn native_sandbox_census(_: &(), ids: &BTreeSet<String>) -> Result<Vec<String>> {
