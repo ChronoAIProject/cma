@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_interrupt/rules_spec.rs
++++ b/src/agent_commands/queued_interrupt/rules_spec.rs
+@@ -4,3 +4,3 @@
+             StoredPromotion::Without
+-        } else if !requested || !stored || same_source == Some(false) {
++        } else if !requested || same_source == Some(false) {
+             StoredPromotion::Conflict

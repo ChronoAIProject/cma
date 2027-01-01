@@ -1,4 +1,5 @@
 use crate::store::transaction_terminal::{GuardedSession, GuardedTerminal as _};
+use cma_core_store::agent_commands::queued_interrupt::retained_promotion;
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::agent_io::{
     AdmittedInterruptingMessage, AdmittedQueuedInterrupt, CommandLedgerError,
@@ -12,8 +13,6 @@ use crate::store::sandbox_mongo::{
     commit_transaction, is_confirmed_body_retry, start_read_first_transaction, CommitOutcome,
     MongoSandboxStore,
 };
-
-mod queued;
 
 enum Admission {
     Pair(Box<AdmittedInterruptingMessage>),
@@ -148,7 +147,7 @@ async fn apply(
         (Some(control), Some(message)) => {
             let binding = targeted_control::binding(control)?;
             request.replay_records(records::read(control)?, binding, records::read(message)?)?;
-            (true, queued::retained(control, queued)?)
+            (true, retained_promotion(control, queued)?)
         }
         (None, None) if rows.is_empty() => (
             false,
@@ -162,9 +161,12 @@ async fn apply(
     // Consume before reserving capacity. Both the release and the next two
     // orders use this transaction's lane, including any unrelated lease.
     let source = match (queued, &binding) {
-        (Some(intent), Some(binding)) => {
-            Some(queued::source(store, intent, binding, existing, session).await?)
-        }
+        (Some(intent), Some(binding)) => Some(
+            store
+                .core()
+                .promoted_source_in_session(store, intent, binding, existing, session)
+                .await?,
+        ),
         (None, None) => None,
         _ => return Err(CommandLedgerError::Corrupt.into()),
     };

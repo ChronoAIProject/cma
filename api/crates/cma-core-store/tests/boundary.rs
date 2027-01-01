@@ -1546,6 +1546,8 @@ mod agent_log_encoding;
 
 #[path = "boundary/legacy_evidence.rs"]
 mod legacy_evidence;
+#[path = "boundary/queued_interrupt.rs"]
+mod queued_interrupt;
 #[path = "boundary/command_startup.rs"]
 mod command_startup;
 #[path = "boundary/unfinished_settlement.rs"]

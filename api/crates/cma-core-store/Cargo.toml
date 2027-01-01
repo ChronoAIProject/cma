@@ -6765,3 +6765,26 @@ items = [
     "agent_commands::legacy_evidence::rules::prefix_step",
     "agent_commands::legacy_evidence::rules::suffix_continues",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Withdraw the queued message that an interruption puts behind the running turn."
+items = [
+    "agent_commands::queued_interrupt",
+    "agent_commands::queued_interrupt::CoreStore::promoted_source_in_session",
+    "agent_commands::queued_interrupt::retained_promotion",
+    "agent_commands::queued_interrupt::rules",
+    "agent_commands::queued_interrupt::rules::PromotedSource",
+    "agent_commands::queued_interrupt::rules::PromotedSource::Corrupt",
+    "agent_commands::queued_interrupt::rules::PromotedSource::NotFound",
+    "agent_commands::queued_interrupt::rules::PromotedSource::Return",
+    "agent_commands::queued_interrupt::rules::PromotedSource::Withdraw",
+    "agent_commands::queued_interrupt::rules::StoredPromotion",
+    "agent_commands::queued_interrupt::rules::StoredPromotion::Compare",
+    "agent_commands::queued_interrupt::rules::StoredPromotion::Conflict",
+    "agent_commands::queued_interrupt::rules::StoredPromotion::Keep",
+    "agent_commands::queued_interrupt::rules::StoredPromotion::Without",
+    "agent_commands::queued_interrupt::rules::promoted_source",
+    "agent_commands::queued_interrupt::rules::promotion_place_is_free",
+    "agent_commands::queued_interrupt::rules::stored_promotion",
+]

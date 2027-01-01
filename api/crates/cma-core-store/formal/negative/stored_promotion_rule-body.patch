@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_interrupt/rules.rs
++++ b/src/agent_commands/queued_interrupt/rules.rs
+@@ -27,3 +27,3 @@
+         (true, true, None) => StoredPromotion::Compare,
+-        (true, true, Some(true)) => StoredPromotion::Keep,
++        (true, true, Some(_)) => StoredPromotion::Keep,
+         _ => StoredPromotion::Conflict,

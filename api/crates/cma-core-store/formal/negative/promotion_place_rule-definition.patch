@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_interrupt/rules_spec.rs
++++ b/src/agent_commands/queued_interrupt/rules_spec.rs
+@@ -22,3 +22,3 @@
+     pub open spec fn promotion_place_rule(waiting: bool, free: bool) -> bool {
+-        free <==> !waiting
++        free ==> !waiting
+     }
