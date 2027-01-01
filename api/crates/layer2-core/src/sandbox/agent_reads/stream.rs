@@ -107,7 +107,7 @@ impl AgentEventStreamAuthorization {
             .map_or(deadline, |expires| expires.min(deadline))
     }
 
-    pub(in crate::sandbox) async fn bounded<T>(
+    pub async fn bounded<T>(
         &self,
         operation: impl Future<Output = Result<T, AgentReadError>>,
     ) -> Result<T, AgentReadError> {
@@ -298,7 +298,7 @@ impl AgentReadService {
         Ok(Some(subscription))
     }
 
-    pub(in crate::sandbox) async fn validate_observation_membership(
+    pub async fn validate_observation_membership(
         &self,
         authorization: &AgentEventStreamAuthorization,
     ) -> Result<(), AgentReadError> {
@@ -326,7 +326,7 @@ impl AgentReadService {
             .await
     }
 
-    pub(in crate::sandbox) async fn validate_observation_snapshot(
+    pub async fn validate_observation_snapshot(
         &self,
         authorization: &AgentEventStreamAuthorization,
         snapshot: &ResourceAccessSnapshot,

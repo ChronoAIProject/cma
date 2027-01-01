@@ -59,7 +59,15 @@ pub use agent_settings::AgentSettings;
 mod admission;
 mod admission_checkpoint;
 mod agent_failure_projection;
-pub mod agent_observation;
+pub mod agent_observation {
+    pub use super::agent_observation_port::{
+        unavailable, AgentObservationRefresh, AgentObservationStore, AgentObservationSubscription,
+        AgentObservationToken, ObservationMemo, ObservationMemoEncode, ObservationMemoUpdate,
+        ObservationOutput, ObservationPageLoad, ObservationReads, ObservationSourcePage,
+        ObservationSubscription, ObservedCommand,
+    };
+    pub use cma_conversation_domain::observation_cache::{MAX_CACHED_BYTES, MAX_PAGE_BYTES};
+}
 mod agent_observation_port;
 mod agent_operation_dispatch;
 #[doc(hidden)]
@@ -455,6 +463,9 @@ mod agent_model_tests;
 pub mod agent_operation_test_support;
 #[cfg(test)]
 mod agent_reads_tests;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod observer_read_test_support;
 #[cfg(test)]
 mod agent_service_tests;
 #[cfg(test)]

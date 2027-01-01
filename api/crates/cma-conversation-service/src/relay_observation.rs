@@ -32,12 +32,12 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
+use crate::agent_observation::{observation_scope, AgentObservationAuthority};
 use layer2_core::{
     agent_ownership::{Member, OwnershipError, OwnershipToken},
     resource_access::CallerContext,
     sandbox::{
         agent_io::{AgentCommandService, CommandAdmissionError},
-        agent_observation::{observation_scope, AgentObservationAuthority},
         AgentReadError, AgentReadService,
     },
     AgentId,

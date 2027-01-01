@@ -1,7 +1,7 @@
 use super::*;
 use crate::store::agent_observation::COLLECTION;
+use cma_conversation_service::agent_observation::{observation_scope, AgentObservationStore as _};
 use layer2_core::sandbox::{
-    agent_observation::{observation_scope, AgentObservationStore as _},
     AgentReadError,
 };
 

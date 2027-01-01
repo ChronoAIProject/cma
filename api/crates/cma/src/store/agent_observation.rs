@@ -1,3 +1,4 @@
+use cma_conversation_service::agent_observation::*;
 //! Read-only observation custody; never grants native or lifecycle effects.
 mod acquisition;
 mod lease;
@@ -9,7 +10,7 @@ use futures_util::TryStreamExt;
 use layer2_core::{
     agent_ownership::{Member, Membership, OwnershipCoordinator, PROTOCOL_VERSION},
     resource_access::ResourceAccessStore,
-    sandbox::{agent_observation::*, store::AgentStore, AgentReadError},
+    sandbox::{store::AgentStore, AgentReadError},
     AgentId,
 };
 use mongodb::{

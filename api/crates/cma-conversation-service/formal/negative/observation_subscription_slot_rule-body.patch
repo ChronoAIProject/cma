@@ -1,0 +1,7 @@
+--- a/src/observation_subscription_rules.rs
++++ b/src/observation_subscription_rules.rs
+@@ -64,3 +64,3 @@
+     };
+-    if !exists && agents >= MAX_OBSERVED_AGENTS {
++    if agents >= MAX_OBSERVED_AGENTS {
+         return SubscriptionSlot::Refused;

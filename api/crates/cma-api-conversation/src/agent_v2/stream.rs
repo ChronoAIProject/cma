@@ -251,7 +251,7 @@ impl Following {
             crate::durable_recovery::read(
                 true,
                 self.authorization.read_deadline(),
-                layer2_core::sandbox::agent_observation::durable_read_scope(window),
+                cma_conversation_service::agent_observation::durable_read_scope(window),
             )
             .await
             .ok_or(Error::Unavailable)??

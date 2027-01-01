@@ -1,13 +1,6 @@
 //! Expose the original observer through the lower read boundary.
 use super::*;
-use crate::sandbox::{
-    agent_observation_port::{
-        ObservationMemoUpdate, ObservationOutput, ObservationPageLoad, ObservationReads,
-        ObservationSourcePage,
-    },
-    store::SandboxStoreError,
-    Agent,
-};
+use layer2_core::sandbox::{store::SandboxStoreError, Agent};
 
 #[async_trait::async_trait]
 impl ObservationReads for AgentObservationService {
@@ -36,7 +29,7 @@ impl ObservationReads for AgentObservationService {
     async fn command(
         &self,
         authorization: &AgentEventStreamAuthorization,
-        response: &crate::ids::AgentResponseId,
+        response: &layer2_core::ids::AgentResponseId,
     ) -> Result<Arc<ObservedCommand>, AgentReadError> {
         AgentObservationService::command(self, authorization, response).await
     }

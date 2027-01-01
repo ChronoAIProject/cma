@@ -1,5 +1,8 @@
 use cma_conversation_domain::{allows_attachment_upload, is_attachment_write_link};
 
+#[path = "boundary/observation_cache.rs"]
+mod observation_cache;
+
 #[test]
 fn exact_accepted_write_link() {
     for (view_write, selected_revision, accepted_link, expected) in [

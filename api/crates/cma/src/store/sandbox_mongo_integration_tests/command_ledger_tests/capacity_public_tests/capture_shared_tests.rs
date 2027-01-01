@@ -2,9 +2,9 @@ use super::*;
 use crate::store::{
     agent_observation::MongoAgentObservation, agent_ownership::MongoAgentOwnership,
 };
+use cma_conversation_service::agent_observation::{observation_scope, AgentObservationService};
 use layer2_core::{
     agent_ownership::{Member, OwnershipCoordinator, HEARTBEAT_INTERVAL_MS, PROTOCOL_VERSION},
-    sandbox::agent_observation::{observation_scope, AgentObservationService},
 };
 
 pub(super) async fn observe(

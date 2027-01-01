@@ -1,0 +1,5 @@
+--- a/src/observation_renewal_rules.rs
++++ b/src/observation_renewal_rules.rs
+@@ -26,1 +26,1 @@
+-        (Some(Ordering::Less), Some(Ordering::Less)) => ObservationRenewal::Renew,
++        (Some(Ordering::Less), Some(Ordering::Less | Ordering::Equal)) => ObservationRenewal::Renew,

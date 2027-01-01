@@ -1,0 +1,7 @@
+--- a/src/observation_cache/rules_spec.rs
++++ b/src/observation_cache/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn cache_keys_equal_rule(left: &[u8], right: &[u8], equal: bool) -> bool {
+-    equal <==> left@ == right@
++    equal ==> left@ == right@
+ }

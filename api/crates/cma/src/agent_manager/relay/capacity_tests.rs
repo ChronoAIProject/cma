@@ -427,7 +427,7 @@ async fn observer_survives_initial_owner_election_and_resumes_live_delivery() {
 
 #[tokio::test]
 async fn expired_read_custody_cannot_spend_a_second_slot_or_fall_back_to_native_ownership() {
-    use layer2_core::sandbox::agent_observation::*;
+    use cma_conversation_service::agent_observation::*;
     let (_, instances) = cluster_with_capacity(
         1,
         crate::config::RelayCapacityConfig {

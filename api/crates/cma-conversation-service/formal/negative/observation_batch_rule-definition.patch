@@ -1,0 +1,7 @@
+--- a/src/observation_batch_rules_spec.rs
++++ b/src/observation_batch_rules_spec.rs
+@@ -12,3 +12,3 @@
+         Err(ObservationBatchFailure::Incomplete) =>
+-            observed matches Ok(Ok(records)) && records@.len() != expected,
++            observed matches Ok(Ok(_)),
+         Err(ObservationBatchFailure::StoreError) => observed matches Ok(Err(_)),

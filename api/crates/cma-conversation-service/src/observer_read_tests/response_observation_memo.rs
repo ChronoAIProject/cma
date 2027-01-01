@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::agent_observation::*;
+use crate::agent_observation::*;
 
 struct Facts {
     store: Arc<InMemorySandboxStore>,

@@ -1,46 +1,56 @@
-//! Only verified immutable source entries live here. Authorization and redaction
-//! are applied by each reader after retrieval, including cache hits.
-use super::*;
-use crate::sandbox::agent_observation_port::{ObservationMemo, ObservationSourcePage};
-use crate::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry};
-use std::{any::Any, collections::VecDeque};
+//! Byte-weighted storage of immutable, caller-verified Observation values.
 
-pub const MAX_CACHED_BYTES: usize = 64 * 1024 * 1024;
-pub const MAX_PAGE_BYTES: usize = 4 * 1024 * 1024;
-const MAX_PAGES: usize = 256;
+use std::{any::Any, collections::VecDeque, sync::Arc};
+
+pub mod rules;
+use rules::{cache_key_position, cache_needs_eviction};
+pub use rules::{MAX_CACHED_BYTES, MAX_PAGE_BYTES};
+
+/// Immutable values held under the caller's cache lock.
 #[derive(Default)]
-pub(super) struct Cache {
+pub struct Cache {
     pages: VecDeque<(Vec<u8>, Arc<dyn Any + Send + Sync>, usize)>,
     bytes: usize,
 }
+
 impl Cache {
-    pub(super) fn get<T: Any + Send + Sync>(&mut self, key: &[u8]) -> Option<Arc<T>> {
+    /// The accounted byte weight of the currently retained values.
+    // formal: no decision — Return the current stored weight.
+    pub fn weight(&self) -> usize {
+        self.bytes
+    }
+
+    // formal: core — Look up the exact byte key in queue order. | observation_cache::rules::cache_key_position
+    fn position(&self, key: &[u8]) -> Option<usize> {
+        let (front, back) = self.pages.as_slices();
+        cache_key_position(front, back, key)
+    }
+
+    /// A hit refreshes recency before the caller checks the payload type.
+    // formal: blocked — Promote the exact cache hit and clone its immutable payload. | VecDeque and Arc | The position rule chooses the exact hit. | observation_cache::lookup_refreshes_recency_even_with_the_wrong_type
+    pub fn get_erased(&mut self, key: &[u8]) -> Option<Arc<dyn Any + Send + Sync>> {
+        let index = self.position(key)?;
+        let entry = self.pages.remove(index)?;
+        let value = entry.1.clone();
+        self.pages.push_back(entry);
+        Some(value)
+    }
+
+    /// Read a cached value of the requested type.
+    // formal: blocked — Keep the original downcast after cache lookup and recency refresh. | Any and Arc | The position rule chooses the exact hit. | observation_cache::lookup_refreshes_recency_even_with_the_wrong_type
+    pub fn get<T: Any + Send + Sync>(&mut self, key: &[u8]) -> Option<Arc<T>> {
         self.get_erased(key)?.downcast().ok()
     }
 
-    pub(super) fn get_erased(&mut self, key: &[u8]) -> Option<ObservationMemo> {
-        let index = self.pages.iter().position(|entry| entry.0 == key)?;
-        let entry = self.pages.remove(index)?;
-        let result = entry.1.clone();
-        self.pages.push_back(entry);
-        Some(result)
-    }
-    pub(super) fn insert<T: Any + Send + Sync>(
-        &mut self,
-        key: Vec<u8>,
-        page: Arc<T>,
-        bytes: usize,
-    ) {
-        self.insert_erased(key, page, bytes);
-    }
-
-    pub(super) fn insert_erased(&mut self, key: Vec<u8>, page: ObservationMemo, bytes: usize) {
-        if let Some(index) = self.pages.iter().position(|entry| entry.0 == key) {
+    /// Replace the exact key, then remove oldest entries until this value fits.
+    // formal: blocked — Apply the checked key selection and eviction limit to the queue and subtract the actual weights of removed entries. | VecDeque and Arc | The queue supplies the original oldest entry and its weight. | observation_cache::eviction_respects_count_weight_and_replacement
+    pub fn insert(&mut self, key: Vec<u8>, page: Arc<dyn Any + Send + Sync>, bytes: usize) {
+        if let Some(index) = self.position(&key) {
             if let Some((_, _, size)) = self.pages.remove(index) {
                 self.bytes -= size;
             }
         }
-        while self.bytes + bytes > MAX_CACHED_BYTES || self.pages.len() >= MAX_PAGES {
+        while cache_needs_eviction(self.bytes, bytes, self.pages.len()) {
             let Some((_, _, size)) = self.pages.pop_front() else {
                 break;
             };
@@ -48,76 +58,6 @@ impl Cache {
         }
         self.bytes += bytes;
         self.pages.push_back((key, page, bytes));
-    }
-}
-
-impl AgentObservationService {
-    pub(in crate::sandbox) async fn source_page<F, Fut>(
-        &self,
-        agent: &Agent,
-        coordinates: (u64, u64, u16, bool),
-        load: F,
-    ) -> Result<ObservationSourcePage, SandboxStoreError>
-    where
-        F: FnOnce() -> Fut,
-        Fut: std::future::Future<Output = Result<Option<Vec<AgentLogEntry>>, SandboxStoreError>>,
-    {
-        let lane = self
-            .registry
-            .lock()
-            .unwrap()
-            .lanes
-            .get(agent.id.as_str())
-            .map(|lane| (lane.authority.clone(), lane.flight.clone()));
-        let Some((authority, flight)) = lane else {
-            return Ok(ObservationSourcePage::new(
-                load().await?.map(Arc::new),
-                None,
-            ));
-        };
-        let flight = flight.lock_owned().await;
-        if !self.store.ready() || !authority.current() {
-            return Err(SandboxStoreError::Unavailable("read custody ended".into()));
-        }
-        let generation = self.store.source_generation(agent).await?;
-        let key = generation.map(|generation| {
-            serde_json::to_vec(&(
-                1_u8,
-                &agent.id,
-                &agent.created_at,
-                agent.revision,
-                agent.conversation.runtime_generation,
-                agent.conversation.last_seq,
-                generation,
-                coordinates,
-            ))
-            .expect("source coordinates serialize")
-        });
-        if let Some(key) = &key {
-            if let Some(page) = self.cache.lock().unwrap().get(key) {
-                return Ok(ObservationSourcePage::new(Some(page), Some(flight)));
-            }
-        }
-        let Some(page) = load().await? else {
-            return Ok(ObservationSourcePage::new(None, Some(flight)));
-        };
-        let bytes = page
-            .iter()
-            .try_fold(0, |total, entry| {
-                serde_json::to_vec(entry).map(|value| total + value.len())
-            })
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let page = Arc::new(page);
-        if let Some(key) = key {
-            if bytes <= MAX_PAGE_BYTES
-                && page.len() <= 201
-                && authority.current()
-                && self.store.ready()
-            {
-                self.cache.lock().unwrap().insert(key, page.clone(), bytes);
-            }
-        }
-        Ok(ObservationSourcePage::new(Some(page), Some(flight)))
     }
 }
 
@@ -133,24 +73,5 @@ mod tests {
         assert_eq!(cache.pages.len(), 1);
         assert_eq!(*cache.get::<Vec<u64>>(&[1]).unwrap(), vec![9]);
         assert!(cache.get::<Vec<String>>(&[1]).is_none());
-    }
-    #[test]
-    fn cache_byte_budget_evicts_the_oldest_verified_payload() {
-        let page = Arc::new(vec![AgentLogEntry {
-            agent_id: AgentId("fixture".into()),
-            seq: 1,
-            appended_at: "2026-11-16T00:00:00Z".into(),
-            kind: crate::sandbox::AgentLogKind::AgentMessage {
-                content: "x".repeat(MAX_PAGE_BYTES - 1024),
-            },
-        }]);
-        let bytes = serde_json::to_vec(&page[0]).unwrap().len();
-        let mut cache = Cache::default();
-        for key in 0..17 {
-            cache.insert(vec![key], page.clone(), bytes);
-        }
-        assert!(cache.bytes <= MAX_CACHED_BYTES);
-        assert!(cache.get::<Vec<AgentLogEntry>>(&[0]).is_none());
-        assert_eq!(*cache.get::<Vec<AgentLogEntry>>(&[16]).unwrap(), *page);
     }
 }

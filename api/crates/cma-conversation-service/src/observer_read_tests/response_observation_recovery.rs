@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::agent_observation::*;
+use crate::agent_observation::*;
 use std::sync::atomic::AtomicBool;
 
 struct PlacementFacts {
@@ -82,7 +82,7 @@ async fn observed_pair() -> (
     Arc<AgentReadService>,
     Arc<ResourceAccessService>,
     ResourceSelector,
-    crate::resource_access::ResourceShare,
+    layer2_core::resource_access::ResourceShare,
     Arc<PlacementFacts>,
     Arc<AgentObservationAuthority>,
     AgentEventStreamAuthorization,

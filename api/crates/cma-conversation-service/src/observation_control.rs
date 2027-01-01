@@ -86,7 +86,7 @@ pub fn finite_agui_replay(request: &Request) -> bool {
     bounded_replay(first.as_deref(), second.as_deref())
 }
 
-pub use layer2_core::sandbox::agent_observation::durable_read_scope as durable;
+pub use crate::agent_observation::durable_read_scope as durable;
 
 // formal: core — Buffer only the indicated transport refusal and dispatch locally only for the exact observer response. | observation_control::observer_refusal
 pub async fn remote_fallback(

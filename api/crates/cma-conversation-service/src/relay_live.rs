@@ -101,7 +101,7 @@ impl<Host: LiveRelayHost> AgentLiveSource for LiveSource<Host> {
         match live_read_scope(id.as_str(), admitted.as_ref().map(AgentId::as_str)) {
             LiveReadScope::Refuse => return Err(AgentLiveError::Unavailable),
             LiveReadScope::CheckObservation => {
-                let observed = layer2_core::sandbox::agent_observation::observation_agent();
+                let observed = crate::agent_observation::observation_agent();
                 if !live_observation_scope(id.as_str(), observed.as_ref().map(AgentId::as_str)) {
                     return Err(AgentLiveError::Unavailable);
                 }

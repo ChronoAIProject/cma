@@ -1,0 +1,7 @@
+--- a/src/observation_cache/rules.rs
++++ b/src/observation_cache/rules.rs
+@@ -76,3 +76,3 @@
+ pub fn cache_needs_eviction(held: usize, added: usize, pages: usize) -> bool {
+-    held.saturating_add(added) > MAX_CACHED_BYTES || pages >= MAX_PAGES
++    held.saturating_add(added) > MAX_CACHED_BYTES || pages > MAX_PAGES
+ }

@@ -5,25 +5,8 @@ use sha2::{Digest as _, Sha256};
 #[path = "resource_access_tests/service_tests.rs"]
 mod service_tests;
 
-async fn fixture() -> (InMemorySandboxStore, ResourceTarget) {
-    let store = InMemorySandboxStore::default();
-    insert_hierarchy(
-        &store,
-        "agent",
-        "worktree",
-        "workspace",
-        "sandbox",
-        "owner",
-        AgentStatus::Starting,
-    )
-    .await;
-    (
-        store,
-        ResourceTarget::Agent {
-            agent_id: AgentId("agent".into()),
-        },
-    )
-}
+use crate::sandbox::observer_read_test_support::fixture;
+
 fn request(snapshot: &ResourceAccessSnapshot, key: &str, mode: ShareMode) -> ShareMutation {
     let selector = match &snapshot.lineage.agent {
         Some(agent) => ResourceSelector::Agent {

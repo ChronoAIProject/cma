@@ -56,14 +56,14 @@ pub async fn observe<T, E>(
         .await
 }
 
-pub(crate) fn phase(phase: &'static str) {
+pub fn phase(phase: &'static str) {
     let _ = TRACE.try_with(|trace| {
         trace.phase.set(phase);
         trace.timed_out.set(false);
     });
 }
 
-pub(crate) fn failed(error: &AgentReadError) {
+pub fn failed(error: &AgentReadError) {
     let _ = TRACE.try_with(|trace| {
         if trace.timed_out.get() {
             return;

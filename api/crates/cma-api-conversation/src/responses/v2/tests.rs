@@ -221,7 +221,7 @@ async fn fixture_with_events_and_standing(
 ) -> (
     Fixture,
     Option<(
-        Arc<layer2_core::sandbox::agent_observation::AgentObservationAuthority>,
+        Arc<cma_conversation_service::agent_observation::AgentObservationAuthority>,
         Arc<shared_tests::Facts>,
     )>,
 ) {
@@ -246,7 +246,7 @@ async fn fixture_with_read_dependencies(
 ) -> (
     Fixture,
     Option<(
-        Arc<layer2_core::sandbox::agent_observation::AgentObservationAuthority>,
+        Arc<cma_conversation_service::agent_observation::AgentObservationAuthority>,
         Arc<shared_tests::Facts>,
     )>,
 ) {
@@ -286,7 +286,7 @@ async fn fixture_with_read_dependencies(
             move |request: axum::extract::Request, next: axum::middleware::Next| {
                 let custody = custody.clone();
                 async move {
-                    layer2_core::sandbox::agent_observation::observation_scope(
+                    cma_conversation_service::agent_observation::observation_scope(
                         custody,
                         next.run(request),
                     )

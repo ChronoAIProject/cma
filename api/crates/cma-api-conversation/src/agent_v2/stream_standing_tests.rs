@@ -4,7 +4,7 @@ use super::*;
 async fn live_release_checks_each_account_once_per_frame() {
     use crate::observation_test_support::{attach, custody};
     use layer2_core::account_deletion::{AccountDeletionError, AccountStanding};
-    use layer2_core::sandbox::agent_observation::observation_scope;
+    use cma_conversation_service::agent_observation::observation_scope;
 
     #[derive(Default)]
     struct Reads(std::sync::Mutex<Vec<String>>);

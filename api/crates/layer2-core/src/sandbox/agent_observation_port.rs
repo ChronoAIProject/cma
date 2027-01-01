@@ -65,7 +65,7 @@ pub trait AgentObservationStore: Send + Sync {
 }
 
 // formal: no decision — Return the original unavailable shared-observation error.
-pub(super) fn unavailable() -> AgentReadError {
+pub fn unavailable() -> AgentReadError {
     AgentReadError::Unavailable(
         "shared observation unavailable; reconnect from acknowledged progress".into(),
     )

@@ -4,7 +4,7 @@ use crate::{
     rest::agents_tests::{authorized_conversation_fixture, insert_agent, seeded_agent},
 };
 use futures_util::StreamExt;
-use layer2_core::sandbox::agent_observation::observation_scope;
+use cma_conversation_service::agent_observation::observation_scope;
 use std::sync::atomic::Ordering;
 
 #[tokio::test]
@@ -165,7 +165,7 @@ async fn shared_owner_replay_fences_buffered_frames_after_deletion_or_read_timeo
 
 #[tokio::test]
 async fn capacity_control_fallback_replays_durable_history_with_fresh_authority() {
-    use layer2_core::sandbox::agent_observation::durable_read_scope;
+    use cma_conversation_service::agent_observation::durable_read_scope;
     let (state, store) = authorized_conversation_fixture().await;
     let mut state = state.with_bounded_replay(true);
     let agent = seeded_agent("agt_control_fallback", AgentStatus::Ready, 6, None);

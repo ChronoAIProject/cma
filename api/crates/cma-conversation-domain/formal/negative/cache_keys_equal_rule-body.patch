@@ -1,0 +1,7 @@
+--- a/src/observation_cache/rules.rs
++++ b/src/observation_cache/rules.rs
+@@ -26,3 +26,3 @@
+     while index < left.len() {
+-        if left[index] != right[index] {
++        if left[index] == right[index] {
+             return false;

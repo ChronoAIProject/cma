@@ -1,7 +1,7 @@
 use super::*;
 use axum::{body::Body, http::Request};
 use fixture::context;
-use layer2_core::sandbox::agent_observation::{observation_scope, AgentObservationAuthority};
+use cma_conversation_service::agent_observation::{observation_scope, AgentObservationAuthority};
 use tower::ServiceExt;
 
 struct Membership;

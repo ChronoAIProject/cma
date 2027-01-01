@@ -1,3 +1,13 @@
+#[path = "boundary/observation_command_rules.rs"]
+mod observation_command_rules;
+#[path = "boundary/observation_batch_rules.rs"]
+mod observation_batch_rules;
+#[path = "boundary/observation_refresh_rules.rs"]
+mod observation_refresh_rules;
+#[path = "boundary/observation_renewal_rules.rs"]
+mod observation_renewal_rules;
+#[path = "boundary/observation_subscription_rules.rs"]
+mod observation_subscription_rules;
 #[path = "boundary/first_message.rs"]
 mod first_message;
 #[path = "boundary/live_recovery_selection.rs"]

@@ -86,35 +86,7 @@ async fn projections_refuse_absent_frozen_grants_before_reading_runtime_state() 
     assert!(resources.seen.lock().unwrap().is_empty());
 }
 
-async fn replace_history(
-    store: &InMemorySandboxStore,
-    mut agent: Agent,
-    kinds: Vec<AgentLogKind>,
-    conversation_id: Option<&str>,
-    generation: Option<u64>,
-    active_turn: Option<u64>,
-) -> Agent {
-    agent.conversation.conversation_id = conversation_id.map(str::to_owned);
-    agent.conversation.runtime_generation = generation;
-    agent.conversation.active_turn = active_turn;
-    agent.conversation.last_seq = kinds.len() as u64 + 1;
-    agent.status = if active_turn.is_some() {
-        AgentStatus::Working
-    } else if conversation_id.is_some() {
-        AgentStatus::Ready
-    } else {
-        agent.status
-    };
-    agent.revision += 1;
-    store.save_agent(1, agent.clone()).await.unwrap();
-    for kind in kinds {
-        store
-            .append_agent_log(&agent.id, NOW.into(), kind)
-            .await
-            .unwrap();
-    }
-    agent
-}
+use super::observer_read_test_support::replace_history;
 
 #[tokio::test]
 async fn filtered_agent_pages_are_owner_scoped_bounded_and_cursor_stable() {

@@ -8,12 +8,12 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{sse::KeepAlive, IntoResponse, Response, Sse},
 };
+use cma_conversation_service::agent_observation::durable_read_scope;
 use futures_util::stream;
 use layer2_core::{
     sandbox::{
-        agent_observation::durable_read_scope, AgentEventStreamAuthorization, AgentLiveDelivery,
-        AgentLiveFragmentKind, AgentLiveSubscription, AgentLogEntry, AgentLogKind,
-        PendingAgentApprovals,
+        AgentEventStreamAuthorization, AgentLiveDelivery, AgentLiveFragmentKind,
+        AgentLiveSubscription, AgentLogEntry, AgentLogKind, PendingAgentApprovals,
     },
     AgentId, Caller,
 };

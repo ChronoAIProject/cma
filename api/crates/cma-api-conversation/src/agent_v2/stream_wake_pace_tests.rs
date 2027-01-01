@@ -3,13 +3,13 @@
 //! arrives before the stream finishes one catch-up cycle.
 use super::*;
 use crate::observation_test_support::{custody, Facts};
+use cma_conversation_service::agent_observation::{
+            observation_scope, AgentObservationRefresh, AgentObservationService,
+            AgentObservationStore, AgentObservationToken,
+        };
 use layer2_core::{
     resource_access::ResourceAccessSnapshot,
     sandbox::{
-        agent_observation::{
-            observation_scope, AgentObservationRefresh, AgentObservationService,
-            AgentObservationStore, AgentObservationToken,
-        },
         store::SandboxStoreError,
         Agent, AgentReadError, AgentUpdateRecorder, DurableAgentUpdateRecorder,
     },

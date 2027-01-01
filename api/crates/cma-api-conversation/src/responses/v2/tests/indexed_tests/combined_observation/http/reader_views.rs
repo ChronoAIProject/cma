@@ -1,6 +1,6 @@
 use super::*;
 use layer2_core::resource_access::{AgentShareAudience, CreateAgentShareLink};
-use layer2_core::sandbox::agent_observation::observation_scope;
+use cma_conversation_service::agent_observation::observation_scope;
 
 const ANSWER: &str = "fixture answer";
 const CALL: &str = "fixture-call";

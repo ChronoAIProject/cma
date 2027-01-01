@@ -3,7 +3,7 @@ use crate::{
     agent_manager::{relay::Relay, AgentManager},
     store::agent_observation::MongoAgentObservation,
 };
-use layer2_core::sandbox::agent_observation::AgentObservationService;
+use cma_conversation_service::agent_observation::AgentObservationService;
 
 pub(super) struct Observation(Option<(Arc<MongoAgentObservation>, Arc<AgentObservationService>)>);
 

@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::agent_observation::*;
+use crate::agent_observation::*;
 use std::sync::atomic::AtomicBool;
 
 type RefreshGate = (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
@@ -246,14 +246,16 @@ async fn observation_single_flight_eviction_and_cancelled_subscribers_preserve_r
     })
     .await;
     let loads = AtomicUsize::new(0);
-    let load = || async {
-        loads.fetch_add(1, Ordering::SeqCst);
-        tokio::task::yield_now().await;
-        Ok(Some(Vec::new()))
+    let load = || -> ObservationPageLoad<'_> {
+        Box::pin(async {
+            loads.fetch_add(1, Ordering::SeqCst);
+            tokio::task::yield_now().await;
+            Ok(Some(Vec::new()))
+        })
     };
     let requests = (0..100).map(|_| async {
         observation
-            .source_page(&agent, (0, 1, 1, true), load)
+            .source_page(&agent, (0, 1, 1, true), Box::new(load))
             .await
             .map(|_| ())
     });
@@ -264,12 +266,12 @@ async fn observation_single_flight_eviction_and_cancelled_subscribers_preserve_r
     assert_eq!(loads.load(Ordering::SeqCst), 1);
     for coordinate in 1..=256 {
         observation
-            .source_page(&agent, (coordinate, coordinate, 1, true), load)
+            .source_page(&agent, (coordinate, coordinate, 1, true), Box::new(load))
             .await
             .unwrap();
     }
     observation
-        .source_page(&agent, (0, 1, 1, true), load)
+        .source_page(&agent, (0, 1, 1, true), Box::new(load))
         .await
         .unwrap();
     assert_eq!(loads.load(Ordering::SeqCst), 258);
@@ -477,7 +479,7 @@ async fn observation_commit_hints_wake_before_the_periodic_slot_and_cancel_clean
     let agent = history(&store).await;
     let reads = service(store.clone()).with_resource_access(Arc::new(access));
     let (reads, observation, _) = observer(&reads, store.clone());
-    let updates = crate::sandbox::DurableAgentUpdateRecorder::new(store);
+    let updates = layer2_core::sandbox::DurableAgentUpdateRecorder::new(store);
     observation.install_hints(updates.clone()).unwrap();
     assert!(observation.install_hints(updates.clone()).is_err());
     let mut owner = reads
@@ -488,9 +490,9 @@ async fn observation_commit_hints_wake_before_the_periodic_slot_and_cancel_clean
         reads.observe_event_stream(&mut owner).unwrap().unwrap()
     })
     .await;
-    let native = crate::agent_ownership::Authority::new(
-        crate::agent_ownership::OwnershipToken {
-            protocol: crate::agent_ownership::PROTOCOL_VERSION,
+    let native = layer2_core::agent_ownership::Authority::new(
+        layer2_core::agent_ownership::OwnershipToken {
+            protocol: layer2_core::agent_ownership::PROTOCOL_VERSION,
             agent_id: agent.id.clone(),
             instance_id: "writer".into(),
             epoch: 1,

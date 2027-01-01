@@ -1,0 +1,7 @@
+--- a/src/observation_cache/rules.rs
++++ b/src/observation_cache/rules.rs
+@@ -66,3 +66,3 @@
+         if cache_keys_equal(&entry.0, key) {
+-            return Some(index);
++            return None;
+         }

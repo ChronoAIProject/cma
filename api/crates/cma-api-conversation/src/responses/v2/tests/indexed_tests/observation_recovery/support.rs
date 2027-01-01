@@ -1,10 +1,10 @@
 use super::*;
+use cma_conversation_service::agent_observation::*;
 use layer2_core::sandbox::{
     agent_io::{
         AdmittedAgentCommand, AgentCommandService, AgentCommandStore, CommandClaim,
         CommandDispatch, CommandLedgerError, CommandReservation, CommandReservationResult,
     },
-    agent_observation::*,
     store::AgentLogStore,
     AgentStopReason,
 };

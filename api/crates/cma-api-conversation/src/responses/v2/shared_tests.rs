@@ -1,5 +1,6 @@
 use super::*;
-use layer2_core::sandbox::{agent_observation::*, Agent, AgentReadError, AgentReadService};
+use cma_conversation_service::agent_observation::*;
+use layer2_core::sandbox::{Agent, AgentReadError, AgentReadService};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 pub(super) struct Facts {

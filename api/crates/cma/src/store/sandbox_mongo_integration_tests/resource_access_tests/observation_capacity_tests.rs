@@ -1,5 +1,5 @@
 use super::*;
-use layer2_core::sandbox::agent_observation::observation_scope;
+use cma_conversation_service::agent_observation::observation_scope;
 
 pub(super) async fn available(replicas: &[Server], expected: &[usize]) {
     tokio::time::timeout(Duration::from_secs(5), async {

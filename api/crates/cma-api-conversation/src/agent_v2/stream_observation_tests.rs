@@ -1,6 +1,6 @@
 use super::*;
 use crate::observation_test_support::{attach, custody};
-use layer2_core::sandbox::agent_observation::observation_scope;
+use cma_conversation_service::agent_observation::observation_scope;
 use std::sync::Mutex;
 
 #[tokio::test]

@@ -1,0 +1,7 @@
+--- a/src/observation_command_rules.rs
++++ b/src/observation_command_rules.rs
+@@ -10,3 +10,3 @@
+ pub fn response_read_id(id: &[u8]) -> bool {
+-    !id.is_empty() && id.len() <= 256
++    !id.is_empty() && id.len() < 256
+ }

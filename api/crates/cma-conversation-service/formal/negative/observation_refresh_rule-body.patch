@@ -1,0 +1,7 @@
+--- a/src/observation_refresh_rules.rs
++++ b/src/observation_refresh_rules.rs
+@@ -31,3 +31,3 @@
+         || original.3 != returned.3
+-        || !matches!(window, Ordering::Less)
++        || !matches!(window, Ordering::Less | Ordering::Equal)
+     {

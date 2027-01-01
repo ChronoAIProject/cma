@@ -112,7 +112,7 @@ async fn state(f: &IndexedFixture) -> (crate::responses::v2::ResponsesV2State, C
 async fn personal_durable_stream_uses_one_authority_read_per_buffered_frame() {
     use crate::responses::v2::{read_cycle::ObservationFailures, stream_pages};
     use futures_util::StreamExt;
-    use layer2_core::sandbox::agent_observation::durable_read_scope;
+    use cma_conversation_service::agent_observation::durable_read_scope;
 
     let mut kinds = beginning();
     kinds.extend([

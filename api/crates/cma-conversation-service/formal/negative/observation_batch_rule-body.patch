@@ -1,0 +1,7 @@
+--- a/src/observation_batch_rules.rs
++++ b/src/observation_batch_rules.rs
+@@ -24,3 +24,3 @@
+         Ok(Err(_)) => Err(ObservationBatchFailure::StoreError),
+-        Ok(Ok(records)) if records.len() == expected => Ok(records),
++        Ok(Ok(records)) if records.len() <= expected => Ok(records),
+         Ok(Ok(_)) => Err(ObservationBatchFailure::Incomplete),

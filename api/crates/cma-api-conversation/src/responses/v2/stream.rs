@@ -195,7 +195,7 @@ pub(super) async fn open(
     mut failures: ObservationFailures,
 ) -> Response {
     let shared = state.reads.shared_observation_enabled()
-        && layer2_core::sandbox::agent_observation::observation_agent().is_some();
+        && cma_conversation_service::agent_observation::observation_agent().is_some();
     if shared
         && known_bound == Some(true)
         && matches!(

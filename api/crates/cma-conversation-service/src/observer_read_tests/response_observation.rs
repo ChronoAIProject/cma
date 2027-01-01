@@ -1,6 +1,6 @@
 use super::*;
-use crate::sandbox::{AgentEventStreamAuthorization, AgentResponseObservation};
-use crate::sandbox::command_test_support::CountedAccess;
+use layer2_core::sandbox::{AgentEventStreamAuthorization, AgentResponseObservation};
+use layer2_core::sandbox::command_test_support::CountedAccess;
 #[path = "response_observation_log.rs"]
 mod log;
 use log::CountedLog;

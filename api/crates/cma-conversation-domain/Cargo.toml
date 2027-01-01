@@ -114,6 +114,26 @@ items = [
     "command_readiness::CommandReadiness::Reject",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain immutable Observation evidence by exact byte key, with the original count and byte limits."
+items = [
+    "observation_cache",
+    "observation_cache::Cache",
+    "observation_cache::Cache::weight",
+    "observation_cache::Cache::get",
+    "observation_cache::Cache::get_erased",
+    "observation_cache::Cache::insert",
+    "observation_cache::MAX_CACHED_BYTES",
+    "observation_cache::MAX_PAGE_BYTES",
+    "observation_cache::rules",
+    "observation_cache::rules::MAX_CACHED_BYTES",
+    "observation_cache::rules::MAX_PAGE_BYTES",
+    "observation_cache::rules::cache_keys_equal",
+    "observation_cache::rules::cache_key_position",
+    "observation_cache::rules::cache_needs_eviction",
+]
+
 [[package.metadata.cma.does_not]]
 check = "clippy"
 text = "Keep ambient observations and operations outside the conversation decisions."

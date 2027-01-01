@@ -1,13 +1,7 @@
 //! Immutable output evidence shares the source cache and per-Agent load lock.
 //! A cache hit supplies data only; callers still perform their own release fence.
 use super::*;
-use crate::sandbox::{
-    agent_observation_port::{
-        ObservationMemo, ObservationMemoEncode, ObservationMemoUpdate, ObservationOutput,
-    },
-    store::SandboxStoreError,
-    Agent,
-};
+use layer2_core::sandbox::{store::SandboxStoreError, Agent};
 
 type OutputGeneration = (Vec<u8>, uuid::Uuid);
 type GenerationReply = oneshot::Sender<OutputGeneration>;
@@ -51,7 +45,7 @@ impl GenerationWaiters {
     }
 }
 
-pub(in crate::sandbox) struct OutputFlight<'a> {
+pub(super) struct OutputFlight<'a> {
     service: &'a AgentObservationService,
     authority: Arc<AgentObservationAuthority>,
     key: Vec<u8>,
@@ -59,7 +53,7 @@ pub(in crate::sandbox) struct OutputFlight<'a> {
     _guard: tokio::sync::OwnedMutexGuard<()>,
 }
 impl AgentObservationService {
-    pub(in crate::sandbox) async fn output_flight(
+    pub(super) async fn output_flight(
         &self,
         agent: &Agent,
         turn: Option<u64>,
@@ -143,10 +137,10 @@ impl ObservationOutput for OutputFlight<'_> {
     fn identity(&self) -> Vec<u8> {
         self.key.clone()
     }
-    fn previous_window(&self) -> Option<Arc<crate::sandbox::store::AgentResponseLogWindow>> {
+    fn previous_window(&self) -> Option<Arc<layer2_core::sandbox::store::AgentResponseLogWindow>> {
         self.service.cache.lock().unwrap().get(&self.previous)
     }
-    fn remember_window(&self, window: crate::sandbox::store::AgentResponseLogWindow) {
+    fn remember_window(&self, window: layer2_core::sandbox::store::AgentResponseLogWindow) {
         let Ok(bytes) = serde_json::to_vec(&window) else {
             return;
         };
@@ -178,7 +172,7 @@ impl ObservationOutput for OutputFlight<'_> {
                 .cache
                 .lock()
                 .unwrap()
-                .insert_erased(self.key(coordinate), value, bytes);
+                .insert(self.key(coordinate), value, bytes);
         }
     }
 }
@@ -197,7 +191,7 @@ impl AgentObservationService {
         let mut cache = self.cache.lock().unwrap();
         let cached = cache.get_erased(&key);
         if let Some((value, bytes)) = update(cached, MAX_PAGE_BYTES) {
-            cache.insert_erased(key, value, bytes);
+            cache.insert(key, value, bytes);
         }
     }
 }

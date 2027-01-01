@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::store::SandboxWorkerStore;
+use layer2_core::sandbox::store::SandboxWorkerStore;
 
 #[tokio::test]
 async fn combined_fallback_release_fences_revocation_and_private_errors() {

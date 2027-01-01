@@ -1,0 +1,7 @@
+--- a/src/observation_subscription_rules.rs
++++ b/src/observation_subscription_rules.rs
+@@ -31,3 +31,3 @@
+ ) -> SubscriptionScope {
+-    if !matches!(live, Some(true)) || held_agent != requested_agent {
++    if !matches!(live, Some(true)) || held_agent == requested_agent {
+         return SubscriptionScope::Refused;

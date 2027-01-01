@@ -81,7 +81,7 @@ async fn replay_scenario(
         agui = agui.layer(from_fn(move |request: Request, next: Next| {
             let custody = custody.clone();
             async move {
-                layer2_core::sandbox::agent_observation::observation_scope(
+                cma_conversation_service::agent_observation::observation_scope(
                     custody,
                     next.run(request),
                 )

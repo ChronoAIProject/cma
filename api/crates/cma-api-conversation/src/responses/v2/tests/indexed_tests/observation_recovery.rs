@@ -1,6 +1,6 @@
 use super::*;
+use cma_conversation_service::agent_observation::{observation_scope, AgentObservationAuthority, AgentObservationToken};
 use layer2_core::sandbox::{
-    agent_observation::{observation_scope, AgentObservationAuthority, AgentObservationToken},
     AgentStatus,
 };
 

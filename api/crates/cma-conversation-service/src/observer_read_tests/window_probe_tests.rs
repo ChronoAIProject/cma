@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::store::{AgentReadQueryStore, Page, SandboxStoreError};
+use layer2_core::sandbox::store::{AgentReadQueryStore, Page, SandboxStoreError};
 
 struct Probe {
     inner: Arc<InMemorySandboxStore>,
@@ -368,7 +368,7 @@ async fn bounded_event_windows_stop_fetching_before_large_rows_fill_the_requeste
     );
     assert_eq!(probe.range_calls.load(Ordering::SeqCst), 1);
 
-    let observed = super::observation::with_unsubscribed_observation(&reads, probe.inner.clone());
+    let observed = super::observation_tests::with_unsubscribed_observation(&reads, probe.inner.clone());
     let next = observed
         .event_stream_window(&held, agent.conversation.last_seq, None, 200)
         .await

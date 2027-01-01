@@ -1,5 +1,5 @@
 use super::*;
-use layer2_core::sandbox::agent_observation::observation_scope;
+use cma_conversation_service::agent_observation::observation_scope;
 
 #[tokio::test]
 async fn shared_indexed_evidence_preserves_models_tools_usage_and_every_replay_id() {

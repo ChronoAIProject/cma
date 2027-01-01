@@ -1,19 +1,21 @@
 //! Current command records are batched only while requests are pending. Results
 //! are immutable receipt/state observations, never cached permission decisions.
 use super::*;
-use crate::ids::AgentResponseId;
+use crate::observation_batch_rules::observation_batch;
+use crate::observation_command_rules::response_read_id;
+use layer2_core::ids::AgentResponseId;
 
 pub(super) struct Request {
     pub id: AgentResponseId,
     pub reply: oneshot::Sender<Result<Arc<ObservedCommand>, AgentReadError>>,
 }
 impl AgentObservationService {
-    pub(in crate::sandbox) async fn command(
+    pub(super) async fn command(
         &self,
         authorization: &AgentEventStreamAuthorization,
         id: &AgentResponseId,
     ) -> Result<Arc<ObservedCommand>, AgentReadError> {
-        if id.as_str().is_empty() || id.as_str().len() > 256 {
+        if !response_read_id(id.as_str().as_bytes()) {
             return Err(AgentReadError::NotFound);
         }
         let (reply, receive) = oneshot::channel();
@@ -49,8 +51,8 @@ pub(super) async fn run(
         let ids: Vec<_> = ids.into_iter().collect();
         let records =
             tokio::time::timeout(Duration::from_secs(10), service.store.commands(&ids)).await;
-        let records = match records {
-            Ok(Ok(records)) if records.len() == ids.len() => ids
+        let records = match observation_batch(ids.len(), records) {
+            Ok(records) => ids
                 .into_iter()
                 .zip(records.into_iter().map(|record| record.map(Arc::new)))
                 .collect::<BTreeMap<_, _>>(),

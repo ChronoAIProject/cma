@@ -1,4 +1,6 @@
 use super::*;
+use crate::observation_batch_rules::{observation_batch, ObservationBatchFailure};
+use crate::observation_refresh_rules::{observation_refresh, ObservationRefresh, ObservationToken};
 
 const RELEASE_BATCH_WINDOW: Duration = Duration::from_millis(6);
 
@@ -59,7 +61,7 @@ async fn releases(service: Weak<AgentObservationService>, mut receive: mpsc::Rec
 async fn release(service: &AgentObservationService, cohort: Vec<Fence>) {
     let ids: std::collections::BTreeSet<_> = cohort
         .iter()
-        .map(|request| request.authorization.id.to_string())
+        .map(|request| request.authorization.observation_agent_id().to_string())
         .collect();
     let ids: Vec<_> = ids.into_iter().map(AgentId).collect();
     let authorities: Vec<_> = {
@@ -85,8 +87,8 @@ async fn release(service: &AgentObservationService, cohort: Vec<Fence>) {
     )
     .await;
     let result = tokio::time::timeout(Duration::from_secs(10), service.store.fresh(&tokens)).await;
-    let facts = match result {
-        Ok(Ok(facts)) if facts.len() == ids.len() => ids
+    let facts = match observation_batch(ids.len(), result) {
+        Ok(facts) => ids
             .into_iter()
             .zip(facts)
             .map(|(id, fact)| (id.to_string(), fact))
@@ -121,12 +123,12 @@ async fn release(service: &AgentObservationService, cohort: Vec<Fence>) {
                     .lock()
                     .unwrap()
                     .lanes
-                    .get(request.authorization.id.as_str())
+                    .get(request.authorization.observation_agent_id().as_str())
                     .is_some_and(|lane| {
                         lane.authority.current()
                             && request
                                 .authorization
-                                .observing
+                                .observation_subscriber_id()
                                 .and_then(|id| lane.subscribers.get(&id))
                                 .is_some_and(|subscriber| !subscriber.terminal)
                     })
@@ -135,7 +137,7 @@ async fn release(service: &AgentObservationService, cohort: Vec<Fence>) {
                 return Err(unavailable());
             }
             let snapshot = facts
-                .get(request.authorization.id.as_str())
+                .get(request.authorization.observation_agent_id().as_str())
                 .ok_or_else(unavailable)?
                 .as_ref()
                 .map_err(Clone::clone)?;
@@ -155,11 +157,11 @@ async fn release(service: &AgentObservationService, cohort: Vec<Fence>) {
                 .lock()
                 .unwrap()
                 .lanes
-                .get_mut(request.authorization.id.as_str())
+                .get_mut(request.authorization.observation_agent_id().as_str())
                 .and_then(|lane| {
                     request
                         .authorization
-                        .observing
+                        .observation_subscriber_id()
                         .and_then(|id| lane.subscribers.get_mut(&id))
                 })
             {
@@ -177,6 +179,16 @@ async fn release(service: &AgentObservationService, cohort: Vec<Fence>) {
         }
         let _ = request.reply.send(result);
     }
+}
+
+// formal: no decision — Borrow the exact Store observation token fields.
+fn refresh_token(token: &AgentObservationToken) -> ObservationToken<'_> {
+    (
+        token.agent_id.as_str(),
+        token.created_at.as_str(),
+        token.instance_id.as_str(),
+        token.epoch,
+    )
 }
 
 async fn periodic(service: &AgentObservationService, hint: bool) {
@@ -250,13 +262,13 @@ async fn periodic(service: &AgentObservationService, hint: bool) {
             }
         })
         .await;
-        let rows = match refreshed {
-            Ok(Ok(rows)) if rows.len() == tokens.len() => rows,
-            failure => {
+        let rows = match observation_batch(tokens.len(), refreshed) {
+            Ok(rows) => rows,
+            Err(failure) => {
                 let reason = match failure {
-                    Ok(Ok(_)) => "incomplete_cohort",
-                    Ok(Err(_)) => "store_error",
-                    Err(_) => "worker_deadline",
+                    ObservationBatchFailure::Incomplete => "incomplete_cohort",
+                    ObservationBatchFailure::StoreError => "store_error",
+                    ObservationBatchFailure::Deadline => "worker_deadline",
                 };
                 tracing::warn!(target: "cma.agent_observation", reason,
                     agents = cohort.len(), hint, "Revoking Agent observation cohort");
@@ -267,9 +279,16 @@ async fn periodic(service: &AgentObservationService, hint: bool) {
             }
         };
         for (authority, row) in cohort.iter().zip(rows) {
-            if row.token != authority.token
-                || row.until <= started
-                || authority.renew(row.until).is_err()
+            let original = refresh_token(&authority.token);
+            let returned = refresh_token(&row.token);
+            let window = started.cmp(&row.until);
+            if observation_refresh(original, returned, window, None) != ObservationRefresh::Renew {
+                fail(service, authority);
+                continue;
+            }
+            let renewed = authority.renew(row.until).is_ok();
+            if observation_refresh(original, returned, window, Some(renewed))
+                != ObservationRefresh::InspectSnapshot
             {
                 fail(service, authority);
                 continue;

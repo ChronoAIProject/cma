@@ -1,0 +1,72 @@
+//! Read custody and subscriber allocation for the shared Observer.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("observation_subscription_rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_OBSERVED_AGENTS: usize = 256;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_OBSERVERS: usize = 1024;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubscriptionScope {
+    Refused,
+    InspectIncarnation,
+    Allowed,
+}
+
+// Rule — Only a live scope for the same Agent may inspect the authorized incarnation.
+#[cfg_attr(verus_keep_ghost, verus_spec(scope =>
+    ensures observation_subscription_scope_rule(live, held_agent, held_created, requested_agent, requested_created, scope)
+))]
+pub fn observation_subscription_scope(
+    live: Option<bool>,
+    held_agent: &str,
+    held_created: &str,
+    requested_agent: &str,
+    requested_created: Option<Option<&str>>,
+) -> SubscriptionScope {
+    if !matches!(live, Some(true)) || held_agent != requested_agent {
+        return SubscriptionScope::Refused;
+    }
+    match requested_created {
+        None => SubscriptionScope::InspectIncarnation,
+        Some(Some(created)) if created == held_created => SubscriptionScope::Allowed,
+        Some(_) => SubscriptionScope::Refused,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubscriptionSlot {
+    Refused,
+    InspectLane,
+    Allocated(u64),
+}
+
+// Rule — A slot permits the exact successor only below the subscriber cap and with space for the lane.
+#[cfg_attr(verus_keep_ghost, verus_spec(slot =>
+    ensures observation_subscription_slot_rule(subscribers, lane, last_id, slot)
+))]
+pub fn observation_subscription_slot(
+    subscribers: usize,
+    lane: Option<(bool, usize)>,
+    last_id: u64,
+) -> SubscriptionSlot {
+    if subscribers >= MAX_OBSERVERS {
+        return SubscriptionSlot::Refused;
+    }
+    let Some((exists, agents)) = lane else {
+        return SubscriptionSlot::InspectLane;
+    };
+    if !exists && agents >= MAX_OBSERVED_AGENTS {
+        return SubscriptionSlot::Refused;
+    }
+    match last_id.checked_add(1) {
+        Some(id) => SubscriptionSlot::Allocated(id),
+        None => SubscriptionSlot::Refused,
+    }
+}

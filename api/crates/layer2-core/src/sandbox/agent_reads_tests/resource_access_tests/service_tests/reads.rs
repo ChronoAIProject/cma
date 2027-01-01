@@ -6,8 +6,6 @@ mod fences;
 mod history_tests;
 #[path = "reads/list.rs"]
 mod list;
-#[path = "reads/observation_tests.rs"]
-mod observation;
 #[path = "reads/fences/owner_orphan.rs"]
 mod owner_orphan;
 #[path = "reads/prefix.rs"]
@@ -24,63 +22,8 @@ mod stream;
 mod transcript_pages;
 #[path = "reads/window.rs"]
 mod window;
-#[path = "reads/window_probe_tests.rs"]
-mod window_probe_tests;
 
-async fn history(store: &InMemorySandboxStore) -> Agent {
-    let agent = store
-        .get_agent(&AgentId("agent".into()))
-        .await
-        .unwrap()
-        .unwrap();
-    replace_history(
-        store,
-        agent,
-        vec![
-            AgentLogKind::ConversationOpened {
-                conversation_id: "private-native-id".into(),
-                runtime_generation: 7,
-            },
-            AgentLogKind::TurnStarted {
-                model: None,
-                turn_sequence: 3,
-                origin_key: Some("private-origin".into()),
-            },
-            AgentLogKind::TurnMetadataSet {
-                turn_sequence: 3,
-                metadata: [("private".into(), "private-metadata".into())].into(),
-            },
-            AgentLogKind::OwnerMessage {
-                content: "Please review".into(),
-            },
-            AgentLogKind::AgentMessage {
-                content: "Review complete".into(),
-            },
-            AgentLogKind::SignInRequired {
-                url: "https://private-sign-in.test".into(),
-                code: Some("private-code".into()),
-                message: None,
-            },
-            AgentLogKind::Usage {
-                input_tokens: 5,
-                output_tokens: 8,
-                context_used: 13,
-                context_window: None,
-            },
-            AgentLogKind::TurnFailed {
-                turn_sequence: 3,
-                failure: TypedFailure {
-                    class: "runtime_failed".into(),
-                    detail: "private-host and private-path".into(),
-                },
-            },
-        ],
-        Some("private-native-id"),
-        Some(7),
-        None,
-    )
-    .await
-}
+use crate::sandbox::observer_read_test_support::history;
 
 #[tokio::test]
 async fn shared_detail_history_and_usage_preserve_records_and_personal_projections() {

@@ -1,8 +1,8 @@
 //! Shared-observation fixtures retain the real core release decisions.
+use cma_conversation_service::agent_observation::*;
 use layer2_core::{
     resource_access::{ResourceAccessSnapshot, ResourceAccessStore, ResourceTarget},
     sandbox::{
-        agent_observation::*,
         store::{InMemorySandboxStore, SandboxStoreError},
         Agent, AgentReadError, AgentReadService,
     },

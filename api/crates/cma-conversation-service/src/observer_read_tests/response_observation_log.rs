@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::store::{AgentReadQueryStore, Page};
+use layer2_core::sandbox::store::{AgentReadQueryStore, Page};
 
 pub(super) struct CountedLog {
     pub inner: Arc<InMemorySandboxStore>,

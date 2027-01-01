@@ -8,7 +8,7 @@ use crate::{
 };
 use futures_util::StreamExt;
 use layer2_core::agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION};
-use layer2_core::sandbox::agent_observation::AgentObservationService;
+use cma_conversation_service::agent_observation::AgentObservationService;
 use std::time::Duration;
 
 #[path = "observation_fixture.rs"]

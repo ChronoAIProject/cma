@@ -270,7 +270,7 @@ async fn replay_projection_failure_during_custody_loss_does_not_read_again() {
 }
 
 async fn check_indexed_handoff(answer: String, expected_error: Option<&'static str>) {
-    use layer2_core::sandbox::agent_observation::observation_scope;
+    use cma_conversation_service::agent_observation::observation_scope;
 
     let data = make({
         let mut kinds = beginning();

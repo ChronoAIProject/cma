@@ -4,6 +4,7 @@
 
 mod agent_io;
 mod agent_managed_context;
+pub mod agent_observation;
 mod agent_operation_dispatch;
 mod agent_operation_queue;
 mod agent_operation_service;
@@ -13,6 +14,8 @@ mod agent_operation_settlement;
 mod agent_preferences;
 #[cfg(test)]
 mod agent_reads_tests;
+#[cfg(test)]
+mod observer_read_tests;
 mod agent_settings;
 mod agent_settings_recovery;
 mod first_message_dispatch;
@@ -240,3 +243,14 @@ pub mod file_rename;
 pub mod file_rename_rules;
 
 pub mod outbound_wake_admission;
+
+#[doc(hidden)]
+pub mod observation_batch_rules;
+#[doc(hidden)]
+pub mod observation_command_rules;
+#[doc(hidden)]
+pub mod observation_refresh_rules;
+#[doc(hidden)]
+pub mod observation_renewal_rules;
+#[doc(hidden)]
+pub mod observation_subscription_rules;

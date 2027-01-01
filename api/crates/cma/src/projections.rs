@@ -51,7 +51,7 @@ pub(crate) struct AgentProjectionServices {
 impl AgentProjectionServices {
     pub(crate) fn with_observation(
         mut self,
-        observation: Arc<layer2_core::sandbox::agent_observation::AgentObservationService>,
+        observation: Arc<cma_conversation_service::agent_observation::AgentObservationService>,
     ) -> Self {
         self.reads = self.reads.with_observation(observation);
         self
