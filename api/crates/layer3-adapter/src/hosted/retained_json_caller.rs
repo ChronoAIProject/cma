@@ -81,7 +81,7 @@ impl JsonPools {
     }
 
     pub(super) fn admit(&self, payload: &[u8]) -> crate::Result<JsonAdmission> {
-        owner::admit::<AdmissionPort>(payload, &self.scratch, self.scratch_aggregate.as_ref(),
+        owner::reserve_json_tree::<AdmissionPort>(payload, &self.scratch, self.scratch_aggregate.as_ref(),
             &self.trees, self.aggregate.as_ref())
     }
 
