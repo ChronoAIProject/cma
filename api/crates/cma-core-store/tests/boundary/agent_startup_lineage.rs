@@ -1,7 +1,7 @@
 use super::{
     agent_startup_application::lineage_steps,
     agent_startup_projection::{expected, steps, StartedStore, AT, SETTLED},
-    agent_startup_reservation::{reserving, Reserving, PURGE},
+    agent_startup_reservation::{reserving, Looks, Reserving, PURGE},
     command_row_authority::command,
     scripted_server::{accepted, failure, found, matched, names, server, Commands},
 };
@@ -25,10 +25,7 @@ use layer2_core::{
     SubjectId,
 };
 use mongodb::bson::{doc, serialize_to_bson, Bson, Document};
-use std::{
-    sync::atomic::{AtomicUsize, Ordering},
-    time::Duration,
-};
+use std::time::Duration;
 use tokio::time::Instant;
 
 /// A startup that touched nothing yet, with its row and the parents that it finds.
@@ -110,14 +107,22 @@ async fn refuse(
     parents: Vec<StartupHierarchy>,
     current: usize,
 ) -> Refused {
+    refuse_under(&Looks::current(current), start, store, parents).await
+}
+
+async fn refuse_under(
+    looks: &Looks,
+    start: &Unopened,
+    store: &mut StartedStore,
+    parents: Vec<StartupHierarchy>,
+) -> Refused {
     store.entries = vec![start.start.created.clone()];
     store
         .parents
         .lock()
         .unwrap()
         .extend(parents.into_iter().rev());
-    let asked = AtomicUsize::new(0);
-    let scope_is_current = || asked.fetch_add(1, Ordering::SeqCst) < current;
+    let scope_is_current = || looks.look();
     let lent = lineage_steps();
     let refused = reject_lineage(
         store.logs(),
@@ -447,7 +452,8 @@ pub(super) fn command_named(id: &str) -> layer2_core::sandbox::agent_io::Admissi
 #[tokio::test]
 async fn a_refusal_is_committed_only_while_it_is_current() {
     let conflicts = |error: &u8| *error == 3;
-    let end = |written, live: bool, attempt| refusal_end(written, conflicts, || live, attempt, 5);
+    let end =
+        |written, live: bool, attempt| refusal_end(written, conflicts, attempt, 5).settle(|| live);
     assert_eq!(end(Ok(true), true, 0), RefusalEnd::Commit);
     assert_eq!(end(Ok(true), false, 0), RefusalEnd::Keep);
     assert_eq!(end(Ok(false), true, 0), RefusalEnd::Keep);
@@ -473,6 +479,30 @@ async fn a_refusal_is_committed_only_while_it_is_current() {
             last,
             "{current}"
         );
+    }
+
+    // A refusal that writes nothing or fails is not asked for again.
+    let (holds, failing) = (
+        || Server::holds(&start.row),
+        |update| Server {
+            update,
+            ..Server::holds(&start.row)
+        },
+    );
+    for (answers, unchanged, asked) in [
+        (holds(), false, 2),
+        (holds(), true, 1),
+        (failing(failure(8000, false)), false, 1),
+        (failing(failure(112, true)), false, 5),
+    ] {
+        let (mut store, commands) = answers.start().await;
+        let parents = (0..6).map(|_| match unchanged {
+            true => start.start.parents(),
+            false => foreign(&start),
+        });
+        let looks = Looks::current(usize::MAX);
+        let _ = refuse_under(&looks, &start, &mut store, parents.collect()).await;
+        assert_eq!(looks.count(), asked, "{:?}", names(&commands));
     }
 
     // A write conflict starts again only after a confirmed abort, and at most five times.

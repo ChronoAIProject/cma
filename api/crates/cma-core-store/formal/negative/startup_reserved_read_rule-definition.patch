@@ -1,7 +1,7 @@
 --- a/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
 +++ b/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
-@@ -127,3 +127,3 @@
-         Seen::Known(_) => answer == Some(None::<T>),
--        _ => answer is None,
-+        _ => !(answer is Some && answer->0 is Some),
+@@ -115,3 +115,3 @@
+         Seen::Known(_) => answer == ScopeAnswer::Final(Some(None::<T>)),
+-        _ => answer == ScopeAnswer::Final(None::<Option<T>>),
++        _ => answer is Final,
      }

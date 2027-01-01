@@ -11,5 +11,6 @@ pub mod parent;
 pub mod projection;
 pub mod purged_message;
 pub mod reservation;
+pub mod scope_answer;
 pub mod settlement;
 pub mod worktree_refusal;

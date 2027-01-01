@@ -1,7 +1,7 @@
 --- a/src/agent_log_segments/startup_failure/attempt/rules.rs
 +++ b/src/agent_log_segments/startup_failure/attempt/rules.rs
-@@ -292,3 +292,3 @@
+@@ -283,3 +283,3 @@
          Seen::Absent | Seen::Expired | Seen::Unconfirmed(None) => Ok(None),
 -        Seen::Unconfirmed(Some(error)) => Err(error),
 +        Seen::Unconfirmed(Some(_)) => Ok(None),
-     }
+     })

@@ -780,6 +780,7 @@ mod agent_startup_notice_client;
 mod agent_startup_parent_client;
 mod agent_startup_projection_client;
 mod agent_startup_refusal_client;
+mod agent_startup_scope_client;
 mod agent_startup_reservation_client;
 mod agent_startup_sign_in_client;
 

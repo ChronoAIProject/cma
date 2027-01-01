@@ -19,18 +19,18 @@ pub open spec fn startup_confirmed_value_rule<T>(confirmed: Confirmed<()>, value
 }
 
 #[verifier::prophetic]
-pub open spec fn startup_write_end_rule<T, D, E, F: FnOnce(&E) -> bool, C: FnOnce() -> bool>(
-    written: Result<Confirmed<T>, E>, transient: F, current: C, end: WriteEnd<T, D, E>,
+pub open spec fn startup_write_end_rule<T, D, E, F: FnOnce(&E) -> bool>(
+    written: Result<Confirmed<T>, E>, transient: F, end: ScopeAnswer<WriteEnd<T, D, E>>,
 ) -> bool {
     match written {
-        Ok(Confirmed::Applied(value)) => {
-            ||| end == WriteEnd::<T, D, E>::Commit(value) && current.ensures((), true)
-            ||| end == WriteEnd::<T, D, E>::Abort(Ok(Some(Settled::Lapsed))) && current.ensures((), false)
+        Ok(Confirmed::Applied(value)) => end == ScopeAnswer::IfCurrent {
+            current: WriteEnd::<T, D, E>::Commit(value),
+            lapsed: WriteEnd::<T, D, E>::Abort(Ok(Some(Settled::Lapsed))),
         },
-        Ok(refused) => end == WriteEnd::<T, D, E>::Abort(Ok(Some(Settled::Known(without_value(refused))))),
+        Ok(refused) => end == ScopeAnswer::Final(WriteEnd::<T, D, E>::Abort(Ok(Some(Settled::Known(without_value(refused)))))),
         Err(error) => {
-            ||| end == WriteEnd::<T, D, E>::Abort(Ok(None)) && transient.ensures((&error,), true)
-            ||| end == WriteEnd::<T, D, E>::Abort(Err(error)) && transient.ensures((&error,), false)
+            ||| end == ScopeAnswer::Final(WriteEnd::<T, D, E>::Abort(Ok(None))) && transient.ensures((&error,), true)
+            ||| end == ScopeAnswer::Final(WriteEnd::<T, D, E>::Abort(Err(error))) && transient.ensures((&error,), false)
         },
     }
 }
@@ -84,48 +84,36 @@ pub open spec fn startup_failed_answer_rule<D>(settled: Settled<(), D>, answer: 
     }
 }
 
-/// The answer to a stored write: it replays while the operation is current.
-#[verifier::prophetic]
-pub open spec fn replay_while_current<C: FnOnce() -> bool>(current: C, answer: Confirmed<()>) -> bool {
-    ||| answer == Confirmed::Replayed(()) && current.ensures((), true)
-    ||| answer is Superseded && current.ensures((), false)
-}
-
-#[verifier::prophetic]
-pub open spec fn startup_failed_read_rule<D, E, C: FnOnce() -> bool>(
-    seen: Seen<(), D>, commit_unknown: bool, current: C, unanswered: Unanswered<E>, answer: Result<Confirmed<()>, E>,
+/// A stored write replays while the operation is current. Every other answer is final.
+pub open spec fn startup_failed_read_rule<D, E>(
+    seen: Seen<(), D>, commit_unknown: bool, unanswered: Unanswered<E>, answer: ScopeAnswer<Result<Confirmed<()>, E>>,
 ) -> bool {
     let unconfirmed = Err::<Confirmed<()>, _>(unanswered.unconfirmed);
     match seen {
-        Seen::Stored(_) => answer is Ok && replay_while_current(current, answer->Ok_0),
-        Seen::Known(known) => answer == Ok::<_, E>(known),
-        Seen::Absent => answer == if commit_unknown { unconfirmed } else { Ok::<_, E>(Confirmed::Superseded) },
-        Seen::Expired => answer == if commit_unknown { unconfirmed } else { Err::<Confirmed<()>, _>(unanswered.conflict) },
-        Seen::Unconfirmed(_) => answer == unconfirmed,
+        Seen::Stored(_) => answer == ScopeAnswer::IfCurrent {
+            current: Ok::<_, E>(Confirmed::Replayed(())),
+            lapsed: Ok::<_, E>(Confirmed::Superseded),
+        },
+        Seen::Known(known) => answer == ScopeAnswer::Final(Ok::<_, E>(known)),
+        Seen::Absent => answer == ScopeAnswer::Final(if commit_unknown { unconfirmed } else { Ok::<_, E>(Confirmed::Superseded) }),
+        Seen::Expired => answer == ScopeAnswer::Final(if commit_unknown { unconfirmed } else { Err::<Confirmed<()>, _>(unanswered.conflict) }),
+        Seen::Unconfirmed(_) => answer == ScopeAnswer::Final(unconfirmed),
     }
 }
 
-#[verifier::prophetic]
-pub open spec fn startup_reserved_answer_rule<T, D, C: FnOnce() -> bool>(settled: Settled<T, D>, current: C, answer: Reserved<T>) -> bool {
+pub open spec fn startup_reserved_answer_rule<T, D>(settled: Settled<T, D>, answer: ScopeAnswer<Reserved<T>>) -> bool {
     match settled {
-        Settled::Committed(stored) => {
-            ||| answer == Reserved::Send(stored) && current.ensures((), true)
-            ||| answer is Nothing && current.ensures((), false)
-        },
-        Settled::Unknown(sent, _) => answer == Reserved::ReadBack(sent),
-        _ => answer is Nothing,
+        Settled::Committed(stored) => answer == ScopeAnswer::IfCurrent { current: Reserved::Send(stored), lapsed: Reserved::Nothing },
+        Settled::Unknown(sent, _) => answer == ScopeAnswer::Final(Reserved::ReadBack(sent)),
+        _ => answer == ScopeAnswer::Final(Reserved::<T>::Nothing),
     }
 }
 
-#[verifier::prophetic]
-pub open spec fn startup_reserved_read_rule<T, D, C: FnOnce() -> bool>(seen: Seen<T, D>, current: C, answer: Option<Option<T>>) -> bool {
+pub open spec fn startup_reserved_read_rule<T, D>(seen: Seen<T, D>, answer: ScopeAnswer<Option<Option<T>>>) -> bool {
     match seen {
-        Seen::Stored(stored) => {
-            ||| answer == Some(Some(stored)) && current.ensures((), true)
-            ||| answer == Some(None::<T>) && current.ensures((), false)
-        },
-        Seen::Known(_) => answer == Some(None::<T>),
-        _ => answer is None,
+        Seen::Stored(stored) => answer == ScopeAnswer::IfCurrent { current: Some(Some(stored)), lapsed: Some(None::<T>) },
+        Seen::Known(_) => answer == ScopeAnswer::Final(Some(None::<T>)),
+        _ => answer == ScopeAnswer::Final(None::<Option<T>>),
     }
 }
 
@@ -138,13 +126,15 @@ pub open spec fn startup_held_answer_rule<T, D>(settled: Settled<T, D>, answer: 
     }
 }
 
-#[verifier::prophetic]
-pub open spec fn startup_held_read_rule<D, C: FnOnce() -> bool>(seen: Seen<(), D>, current: C, answer: Result<Option<Confirmed<()>>, D>) -> bool {
+pub open spec fn startup_held_read_rule<D>(seen: Seen<(), D>, answer: ScopeAnswer<Result<Option<Confirmed<()>>, D>>) -> bool {
     match seen {
-        Seen::Stored(_) => answer is Ok && answer->Ok_0 is Some && replay_while_current(current, answer->Ok_0->0),
-        Seen::Known(known) => answer == Ok::<_, D>(Some(known)),
-        Seen::Unconfirmed(Some(error)) => answer == Err::<Option<Confirmed<()>>, D>(error),
-        _ => answer == Ok::<Option<Confirmed<()>>, D>(None),
+        Seen::Stored(_) => answer == ScopeAnswer::IfCurrent {
+            current: Ok::<_, D>(Some(Confirmed::Replayed(()))),
+            lapsed: Ok::<_, D>(Some(Confirmed::Superseded)),
+        },
+        Seen::Known(known) => answer == ScopeAnswer::Final(Ok::<_, D>(Some(known))),
+        Seen::Unconfirmed(Some(error)) => answer == ScopeAnswer::Final(Err::<Option<Confirmed<()>>, D>(error)),
+        _ => answer == ScopeAnswer::Final(Ok::<Option<Confirmed<()>>, D>(None)),
     }
 }
 

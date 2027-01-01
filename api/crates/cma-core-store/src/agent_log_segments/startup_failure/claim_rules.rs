@@ -5,6 +5,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("claim_rules_spec.rs");
 
+use crate::agent_log_segments::startup_failure::scope_answer::rules::ScopeAnswer;
 use cma_operation_runner::receiver::{ReceiverClaim, ReceiverQuiescence, ReceiverResource};
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind},
@@ -103,19 +104,24 @@ pub fn lease_clock(phase: OpExecPhase) -> LeaseClock {
     }
 }
 
-/// Only the running operation of the claim may hold its startup, and only while it is current.
+/// Only the running operation of the claim may hold its startup, and then only while it is current.
 #[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
     requires crate::rules::answers_one_result(same_lease), crate::rules::answers_one_result(claimed),
-        crate::rules::answers_one_result(current),
-    ensures startup_hold_admission_rule(phase, same_lease, claimed, current, admitted),
+    ensures startup_hold_admission_rule(phase, same_lease, claimed, admitted),
 ))]
 pub fn hold_admitted(
     phase: OpExecPhase,
     same_lease: impl FnOnce() -> bool,
     claimed: impl FnOnce() -> bool,
-    current: impl FnOnce() -> bool,
-) -> bool {
-    same_lease() && matches!(phase, OpExecPhase::Executing) && claimed() && current()
+) -> ScopeAnswer<bool> {
+    if same_lease() && matches!(phase, OpExecPhase::Executing) && claimed() {
+        ScopeAnswer::IfCurrent {
+            current: true,
+            lapsed: false,
+        }
+    } else {
+        ScopeAnswer::Final(false)
+    }
 }
 
 /// The parents of a starting Agent, with the fences that guard them.
@@ -135,8 +141,7 @@ pub struct StartupParents<'a, R, H, W, T> {
         crate::rules::answers_one_result_for(same.1, held.home, claimed.home),
         crate::rules::answers_one_result_for(same.2, held.workspace, claimed.workspace),
         crate::rules::answers_one_result_for(same.3, held.worktree, claimed.worktree),
-        crate::rules::answers_one_result(current),
-    ensures startup_parents_rule(held, claimed, same, current, admitted),
+    ensures startup_parents_rule(held, claimed, same, admitted),
 ))]
 pub fn parents_admit<R, H, W, T>(
     held: &StartupParents<'_, R, H, W, T>,
@@ -147,13 +152,19 @@ pub fn parents_admit<R, H, W, T>(
         impl FnOnce(&W, &W) -> bool,
         impl FnOnce(&T, &T) -> bool,
     ),
-    current: impl FnOnce() -> bool,
-) -> bool {
-    held.sandbox_fence == claimed.sandbox_fence
+) -> ScopeAnswer<bool> {
+    let unchanged = held.sandbox_fence == claimed.sandbox_fence
         && held.workspace_fence == claimed.workspace_fence
         && (same.0)(held.runtime, claimed.runtime)
         && (same.1)(held.home, claimed.home)
         && (same.2)(held.workspace, claimed.workspace)
-        && (same.3)(held.worktree, claimed.worktree)
-        && current()
+        && (same.3)(held.worktree, claimed.worktree);
+    if unchanged {
+        ScopeAnswer::IfCurrent {
+            current: true,
+            lapsed: false,
+        }
+    } else {
+        ScopeAnswer::Final(false)
+    }
 }

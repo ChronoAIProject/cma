@@ -9,6 +9,7 @@ use cma_core_store::{
             application::ParentHold,
             claim::{StartupCustody, StartupHierarchy},
             claim_rules::*,
+            scope_answer::{rules::chosen, ScopeAnswer},
         },
         transaction_scope::TransactionScope,
     },
@@ -222,11 +223,54 @@ pub(super) fn operation() -> (AgentStartupClaim, OperationContext) {
 fn only_the_running_operation_holds_its_startup() {
     let (yes, no) = (|| true, || false);
     let running = OpExecPhase::Executing;
-    assert!(hold_admitted(running, yes, yes, yes));
-    assert!(!hold_admitted(OpExecPhase::FencingRollback, yes, yes, yes));
-    assert!(!hold_admitted(running, no, yes, yes));
-    assert!(!hold_admitted(running, yes, no, yes));
-    assert!(!hold_admitted(running, yes, yes, no));
+    assert!(hold_admitted(running, yes, yes).settle(yes));
+    assert!(!hold_admitted(running, yes, yes).settle(no));
+    let refused = ScopeAnswer::Final(false);
+    assert_eq!(
+        hold_admitted(OpExecPhase::FencingRollback, yes, yes),
+        refused
+    );
+    assert_eq!(hold_admitted(running, no, yes), refused);
+    assert_eq!(hold_admitted(running, yes, no), refused);
+}
+
+#[test]
+fn an_operation_is_asked_once_and_last() {
+    assert_eq!((chosen(1, 2, true), chosen(1, 2, false)), (1, 2));
+    let unasked = || -> bool { panic!("a final answer does not ask") };
+    assert_eq!(ScopeAnswer::Final(1).settle(unasked), 1);
+    let asked = Cell::new(0);
+    let look = |current| {
+        let asked = &asked;
+        move || {
+            asked.set(asked.get() + 1);
+            current
+        }
+    };
+    let answer = ScopeAnswer::IfCurrent {
+        current: 1,
+        lapsed: 2,
+    };
+    assert_eq!((answer.settle(look(true)), asked.get()), (1, 1));
+    assert_eq!((answer.settle(look(false)), asked.get()), (2, 2));
+
+    // The operation ends while the last fact is compared.
+    let current = Cell::new(true);
+    let ends = || {
+        current.set(false);
+        true
+    };
+    let held = hold_admitted(OpExecPhase::Executing, || true, ends);
+    assert!(!held.settle(|| current.get()));
+    current.set(true);
+    let same = |held: &u64, claimed: &u64| held == claimed;
+    let last = |held: &u64, claimed: &u64| {
+        current.set(false);
+        held == claimed
+    };
+    let facts = [1, 2, 3, 4, 5, 6];
+    let kept = parents_admit(&rows(&facts), &rows(&facts), (same, same, same, last));
+    assert!(!kept.settle(|| current.get()));
 }
 
 #[test]
@@ -324,7 +368,7 @@ fn a_startup_writes_only_below_its_claimed_parents() {
         let admitted = |held: &[u64; 6], claimed: &[u64; 6], current: &dyn Fn() -> bool| {
             let equal = |held: &u64, claimed: &u64| held == claimed;
             let same = (equal, equal, equal, equal);
-            parents_admit(&rows(held), &rows(claimed), same, current)
+            parents_admit(&rows(held), &rows(claimed), same).settle(current)
         };
         let asked = Cell::new(false);
         let current = || {

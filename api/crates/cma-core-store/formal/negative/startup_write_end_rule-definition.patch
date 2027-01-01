@@ -1,7 +1,10 @@
 --- a/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
 +++ b/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
-@@ -26,3 +26,3 @@
-         Ok(Confirmed::Applied(value)) => {
--            ||| end == WriteEnd::<T, D, E>::Commit(value) && current.ensures((), true)
-+            ||| end == WriteEnd::<T, D, E>::Commit(value)
-             ||| end == WriteEnd::<T, D, E>::Abort(Ok(Some(Settled::Lapsed))) && current.ensures((), false)
+@@ -25,6 +25,3 @@
+     match written {
+-        Ok(Confirmed::Applied(value)) => end == ScopeAnswer::IfCurrent {
+-            current: WriteEnd::<T, D, E>::Commit(value),
+-            lapsed: WriteEnd::<T, D, E>::Abort(Ok(Some(Settled::Lapsed))),
+-        },
++        Ok(Confirmed::Applied(value)) => end is IfCurrent,
+         Ok(refused) => end == ScopeAnswer::Final(WriteEnd::<T, D, E>::Abort(Ok(Some(Settled::Known(without_value(refused)))))),

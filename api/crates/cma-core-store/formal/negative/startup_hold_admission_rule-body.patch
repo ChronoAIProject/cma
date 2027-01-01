@@ -1,7 +1,8 @@
 --- a/src/agent_log_segments/startup_failure/claim_rules.rs
 +++ b/src/agent_log_segments/startup_failure/claim_rules.rs
-@@ -116,3 +116,3 @@
- ) -> bool {
--    same_lease() && matches!(phase, OpExecPhase::Executing) && claimed() && current()
-+    same_lease() && matches!(phase, OpExecPhase::Executing) && claimed()
- }
+@@ -116,3 +116,4 @@
+ ) -> ScopeAnswer<bool> {
+-    if same_lease() && matches!(phase, OpExecPhase::Executing) && claimed() {
++    if same_lease() && matches!(phase, OpExecPhase::Executing) {
++        let _ = claimed();
+         ScopeAnswer::IfCurrent {

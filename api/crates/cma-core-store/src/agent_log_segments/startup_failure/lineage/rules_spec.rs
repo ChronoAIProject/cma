@@ -83,15 +83,15 @@ pub open spec fn startup_waiting_command_rule<R, F: FnOnce(&R, &R) -> bool>(
 }
 
 #[verifier::prophetic]
-pub open spec fn startup_refusal_end_rule<E, F: FnOnce(&E) -> bool, C: FnOnce() -> bool>(
-    written: Result<bool, E>, conflicting: F, current: C, attempt: usize, attempts: usize, end: RefusalEnd<E>,
+pub open spec fn startup_refusal_end_rule<E, F: FnOnce(&E) -> bool>(
+    written: Result<bool, E>, conflicting: F, attempt: usize, attempts: usize, end: ScopeAnswer<RefusalEnd<E>>,
 ) -> bool {
     match written {
-        Ok(true) => (end is Commit && current.ensures((), true)) || (end is Keep && current.ensures((), false)),
-        Ok(false) => end is Keep,
+        Ok(true) => end == ScopeAnswer::IfCurrent { current: RefusalEnd::<E>::Commit, lapsed: RefusalEnd::<E>::Keep },
+        Ok(false) => end == ScopeAnswer::Final(RefusalEnd::<E>::Keep),
         Err(error) => {
-            ||| end == RefusalEnd::Repeat(error) && attempt + 1 < attempts && conflicting.ensures((&error,), true)
-            ||| end == RefusalEnd::Fail(error) && (attempt + 1 >= attempts || conflicting.ensures((&error,), false))
+            ||| end == ScopeAnswer::Final(RefusalEnd::Repeat(error)) && attempt + 1 < attempts && conflicting.ensures((&error,), true)
+            ||| end == ScopeAnswer::Final(RefusalEnd::Fail(error)) && (attempt + 1 >= attempts || conflicting.ensures((&error,), false))
         },
     }
 }
