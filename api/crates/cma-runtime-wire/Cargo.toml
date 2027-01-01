@@ -2169,13 +2169,6 @@ items = [
 check = "exports"
 text = "Carry the original native Home allocation and snapshot records with their provider policy."
 items = [
-    "agent_sandbox::pool::claim",
-    "agent_sandbox::pool::claim::NativePoolClaim",
-    "agent_sandbox::pool::claim::NativePoolClaim::name",
-    "agent_sandbox::pool::claim::NativePoolClaim::request",
-    "agent_sandbox::pool::claim::NativePoolClaim::resource_version",
-    "agent_sandbox::pool::claim::NativePoolClaim::sandbox_name",
-    "agent_sandbox::pool::claim::NativePoolClaim::uid",
     "agent_sandbox::pool::home_origin::NativePoolHomeOrigin",
     "agent_sandbox::pool::home_origin::NativePoolHomeOrigin::claim",
     "agent_sandbox::pool::home_origin::NativePoolHomeOrigin::new",
