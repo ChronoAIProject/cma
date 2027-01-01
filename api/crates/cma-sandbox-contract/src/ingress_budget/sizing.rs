@@ -151,7 +151,7 @@ pub fn array_bytes<T>(capacity: usize) -> Result<usize> {
 }
 
 pub fn semaphore_storage_bytes() -> std::result::Result<usize, super::AdmissionRefusal> {
-    if !cfg!(any(target_os = "linux", target_vendor = "apple")) {
+    if !super::root_storage::SUPPORTS_PLATFORM_LAYOUT {
         return Err(super::AdmissionRefusal::InvalidPlan {
             phase: "unsupported class pool layout",
         });
@@ -163,7 +163,7 @@ pub fn semaphore_storage_bytes() -> std::result::Result<usize, super::AdmissionR
             size_of::<tokio::sync::Semaphore>(),
             2 * size_of::<usize>(),
             align_of::<tokio::sync::Semaphore>(),
-            super::root_storage::lazy_lock_bytes(),
+            super::root_storage::LAZY_LOCK_BYTES,
         ],
     )
     .map(AllocationPlan::requested_bytes)

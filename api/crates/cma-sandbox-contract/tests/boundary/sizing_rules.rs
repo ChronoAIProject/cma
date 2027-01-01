@@ -113,3 +113,22 @@ fn container_layout_uses_the_original_checked_counts() {
         Err(AdmissionRefusal::InvalidPlan { phase: "bounded channel layout" }),
     );
 }
+
+#[test]
+fn class_pool_storage_keeps_the_target_layout_and_refusal() {
+    use cma_sandbox_contract::ingress_budget::{sizing::semaphore_storage_bytes, AdmissionRefusal};
+    use tokio::sync::Semaphore;
+
+    let expected = if cfg!(any(target_os = "linux", target_vendor = "apple")) {
+        #[cfg(target_vendor = "apple")]
+        let lock_bytes = size_of::<libc::pthread_mutex_t>();
+        #[cfg(not(target_vendor = "apple"))]
+        let lock_bytes = 0;
+        Ok(size_of::<Semaphore>() + 2 * size_of::<usize>() + align_of::<Semaphore>() + lock_bytes)
+    } else {
+        Err(AdmissionRefusal::InvalidPlan {
+            phase: "unsupported class pool layout",
+        })
+    };
+    assert_eq!(semaphore_storage_bytes(), expected);
+}

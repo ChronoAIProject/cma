@@ -9,11 +9,6 @@ use super::{
     ReservationBundle,
 };
 
-#[cfg(target_vendor = "apple")]
-const WATCH_LOCK_BACKING_BYTES: usize = 9 * size_of::<libc::pthread_mutex_t>();
-#[cfg(not(target_vendor = "apple"))]
-const WATCH_LOCK_BACKING_BYTES: usize = 0;
-
 #[derive(Debug)]
 pub struct AdmittedWatchSender<T: Copy> {
     sender: watch::Sender<T>,
@@ -32,7 +27,7 @@ impl<T: Copy> AdmittedWatchSender<T> {
         // Tokio 1.53.3 Shared<T> includes eight receiver Notifies and one sender
         // Notify. Apple Notify mutexes lazily box pthread_mutex_t; Linux is inline.
         let bytes = watch_backing_bytes(
-            cfg!(any(target_os = "linux", target_vendor = "apple")),
+            super::root_storage::SUPPORTS_PLATFORM_LAYOUT,
             WatchLayout {
                 value_size: size_of::<RwLock<T>>(),
                 value_align: align_of::<RwLock<T>>(),
@@ -40,7 +35,7 @@ impl<T: Copy> AdmittedWatchSender<T> {
                 notify_align: align_of::<Notify>(),
                 word_size: size_of::<usize>(),
                 word_align: align_of::<usize>(),
-                lock_backing: WATCH_LOCK_BACKING_BYTES,
+                lock_backing: 9 * super::root_storage::LAZY_LOCK_BYTES,
                 reservation_size: size_of::<ReservationBundle>(),
                 reservation_align: align_of::<ReservationBundle>(),
             },
