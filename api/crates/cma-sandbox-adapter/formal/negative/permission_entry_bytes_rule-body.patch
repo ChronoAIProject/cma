@@ -1,6 +1,6 @@
 --- a/src/hosted/permission_retention_policy.rs
 +++ b/src/hosted/permission_retention_policy.rs
-@@ -171,3 +171,3 @@
+@@ -186,3 +186,3 @@
      }
 -    Some(total)
 +    total.checked_sub(1)

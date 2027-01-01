@@ -27,7 +27,7 @@ fn inbound_frames_use_actual_json_headers() {
 #[test]
 fn retained_locator_keeps_exact_original_refusals() {
     use inbound::LocatorRefusal::*;
-    let malformed = PermissionLocator::new("{".into());
+    let malformed = PermissionLocator::new("{");
     assert_eq!(inbound::restore_locator("wrong", &malformed, "session").err(),Some(Request));
     assert_eq!(inbound::restore_locator(&permission_id(&malformed), &malformed, "session").err(),Some(Encoding));
     let locator = |version,call| PermissionLocator::new(json!({

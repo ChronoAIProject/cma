@@ -200,15 +200,14 @@ fn admitted_message(
     value: &serde_json::Value,
     cursor: Option<u64>,
 ) -> crate::ingress_budget::SharedOwned<super::Message> {
-    let mut length = super::EncodedLength(0);
-    serde_json::to_writer(&mut length, value).unwrap();
+    let length = super::ingress_owner::wire_length(value).unwrap();
     policy
         .reserve(
             IngressClass::Data,
             AllocationPlan::new(
                 "synthetic admitted producer",
                 &[
-                    length.0 + 25,
+                    length + 25,
                     crate::ingress_budget::sizing::shared_owner_bytes::<super::Message>(),
                 ],
             )
@@ -216,7 +215,7 @@ fn admitted_message(
         )
         .unwrap()
         .initialize(|| {
-            let mut bytes = Vec::with_capacity(length.0 + 25);
+            let mut bytes = Vec::with_capacity(length + 25);
             if let Some(cursor) = cursor {
                 bytes.push(4);
                 bytes.extend_from_slice(uuid::Uuid::from_u128(1).as_bytes());

@@ -20,7 +20,7 @@ fn original_admitted_ingress_boundaries() {
     assert_eq!(terminal_diagnostic_size(usize::MAX),None);
     assert!(positive_attachment_count(1));
     assert!(!positive_attachment_count(0));
-    let quoted = json!({"text":"a\
+    let quoted = json!({"text": "a\"\né"});
 é"});
     assert_eq!(ingress::wire_length(&quoted).unwrap(),serde_json::to_vec(&quoted).unwrap().len());
     let maximum = json!("a".repeat(4194302));
