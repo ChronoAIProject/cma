@@ -1160,6 +1160,7 @@ mod credential_create_client;
 
 include!("startup_targets.rs");
 
+verus! {
 pub fn check_direct_update_attempt_rule() {
     let first = direct_update_attempt(0, false);
     assert(first == (1, true));
