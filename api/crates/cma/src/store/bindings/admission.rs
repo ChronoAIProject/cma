@@ -1,6 +1,6 @@
 use super::*;
 use crate::store::agent_admission::helper_error::HelperError;
-use layer2_core::sandbox::binding::BindingAdmissionFence;
+use layer2_core::sandbox::binding::{BindingAdmissionFence, BindingResourcePolicy};
 use layer2_core::sandbox::store::{AgentAdmission, SandboxAdmission, WorkspaceAdmission};
 use mongodb::ClientSession;
 

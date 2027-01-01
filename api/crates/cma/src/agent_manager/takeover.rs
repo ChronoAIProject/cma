@@ -1,5 +1,3 @@
-use layer2_core::agent_ownership::PROTOCOL_VERSION;
-use cma_operation_runner::routing::takeover_scope_contains;
 use crate::sandbox::worker::{
     credential_rotation::CredentialReceiverProof,
     fenced_timeout::{OperationContext, OperationResource, QuiescenceTarget},
