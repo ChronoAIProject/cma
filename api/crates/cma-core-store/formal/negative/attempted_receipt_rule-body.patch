@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/writer_reconcile_rules.rs
 +++ b/src/agent_log_segments/writer_reconcile_rules.rs
-@@ -179,3 +179,3 @@
+@@ -180,3 +180,3 @@
          let entry = &logs[offset];
 -        let sequence = receipt.first as i128 + offset as i128;
 +        let sequence = receipt.first as i128;

@@ -1,6 +1,6 @@
 --- a/src/segment_response_window/rules_spec.rs
 +++ b/src/segment_response_window/rules_spec.rs
-@@ -29,3 +29,3 @@
+@@ -38,3 +38,3 @@
          &&& ((result == WindowWitness::Verified) <==> (modelled_first == Some(turn)
 -            && (next_turn.is_none() || next_turn == last_turn)))
 +            && true))

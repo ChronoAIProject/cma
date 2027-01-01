@@ -1,6 +1,6 @@
 --- a/src/segment_indexed_capture/rules_spec.rs
 +++ b/src/segment_indexed_capture/rules_spec.rs
-@@ -39,3 +39,3 @@
+@@ -53,3 +53,3 @@
      ) -> bool {
 -        !regressed <==> original_revision <= captured_revision && original_through <= captured_through
 +        !regressed ==> original_revision <= captured_revision

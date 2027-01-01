@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/writer_reconcile_rules_spec.rs
 +++ b/src/agent_log_segments/writer_reconcile_rules_spec.rs
-@@ -84,3 +84,3 @@
+@@ -93,3 +93,3 @@
          && slot_fingerprint_rule(&expected.result, &actual.result, true)
 -        && optional_receipt_digest_rule(&expected.agent, &actual.agent, true))
 +    )

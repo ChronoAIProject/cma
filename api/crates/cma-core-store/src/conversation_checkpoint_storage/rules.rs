@@ -166,6 +166,7 @@ pub enum CheckpointCarry<C> {
 // Rule — Advance only the retained checkpoint. The resulting write uses its exact successor, including a clear.
 #[cfg_attr(verus_keep_ghost, verus_spec(plan =>
     requires stored matches Some(checkpoint) ==> advance.requires((checkpoint,)),
+        checkpoint_advance_answers_once(stored, advance),
     ensures checkpoint_carry_rule(stored, advance, plan)
 ))]
 pub fn checkpoint_carry<C>(
@@ -251,6 +252,7 @@ pub fn checkpoint_lookup<Row>(
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires decode_agent.requires((row,)),
         forall |agent: A| #[trigger] decode_agent.ensures((row,), Ok(agent)) ==> decode_checkpoint.requires((row,)),
+        snapshot_pair_answers_once(row, decode_agent, decode_checkpoint),
     ensures checkpoint_snapshot_pair_rule(row, decode_agent, decode_checkpoint, result)
 ))]
 pub fn checkpoint_snapshot_pair<'a, Row, A, C, E>(
@@ -293,6 +295,7 @@ pub fn reopened_output<T>(
 // Rule — Validate only a present checkpoint and preserve both the original value and the exact refusal.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires checkpoint matches Some(value) ==> validate.requires((&value,)),
+        read_validation_answers_once(checkpoint, validate),
     ensures checkpoint_read_validation_rule(checkpoint, validate, result)
 ))]
 pub fn validate_read_checkpoint<T, E>(
@@ -309,6 +312,7 @@ pub fn validate_read_checkpoint<T, E>(
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires validate.requires((checkpoint,)),
         validate.ensures((checkpoint,), Ok(())) ==> encode.requires((checkpoint,)),
+        write_encoding_answers_once(checkpoint, validate, encode),
     ensures checkpoint_write_encoding_rule(checkpoint, validate, encode, result)
 ))]
 pub fn encode_valid_checkpoint<'a, T, B, E>(
