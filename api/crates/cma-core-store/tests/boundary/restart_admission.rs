@@ -247,6 +247,7 @@ fn a_restart_needs_a_lease_a_time_and_a_fence() {
     let refused = |row: &Document, acceptance: &AgentRestartAcceptance, next: &Agent| {
         domain(custody(row, acceptance, &mut next.clone()))
     };
+    custody(&case.current.row, &acceptance, &mut next.clone()).unwrap();
     let mut row = case.current.row.clone();
     row.insert("op_lease", "unreadable");
     corrupt(refused(&row, &acceptance, &next));
