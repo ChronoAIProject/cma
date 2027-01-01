@@ -19,12 +19,13 @@ type ConnectionScope<'a> = (&'a MongoSandboxStore, &'a WorkScope<'a>);
 
 pub(crate) use cma_sandbox_ops::agent_worker::reconcile::sweep::ConnectionSweep;
 use cma_sandbox_ops::agent_worker::{
-    capacity_reconnect_rules::{capacity_reconnect_visit, CapacityReconnectVisit},
+    capacity_reconnect_rules::ReconnectAction,
     connection_demand_rules::{connection_demand, ConnectionDemand},
     reconcile::{
+        candidate::{reconcile_connection_candidate, ConnectionCandidatePort},
         driver::{self, ConnectionSweepPort},
         maintenance,
-        ownership::{qualify_connection_custody, defer_connection_ownership},
+        ownership::{defer_connection_ownership, qualify_connection_custody},
         sweep::{ConnectionVisitPort, ReconcileCounts},
     },
 };
@@ -118,7 +119,9 @@ impl AgentWorker {
             foreign_deadline,
             || self.skip_reconciliation_ownership(&candidate, &target),
             self.parked_for_reconciliation(connection_scope.0, &target),
-        ).await? else {
+        )
+        .await?
+        else {
             return Ok(());
         };
         let work = Box::pin(self.reconcile_candidate(candidate, &target, counts, connection_scope));
@@ -130,131 +133,26 @@ impl AgentWorker {
         }
     }
 
+    // formal: no decision — Bind the original candidate and retained effect adapters to the shared connection driver.
     async fn reconcile_candidate(
         &self,
-        candidate: layer2_core::sandbox::store::AgentConnectionRecoveryCandidate,
+        candidate: AgentConnectionRecoveryCandidate,
         target: &LiveAgentTarget,
         counts: &mut ReconcileCounts,
         connection_scope: ConnectionScope<'_>,
     ) -> Result<(), SandboxStoreError> {
-        let attached = execution_authority().is_some_and(|authority| {
-            self.dependencies
-                .registry
-                .owned_target_is_recording(target, &authority.token)
-        });
-        if attached {
-            self.clear_on_demand_attachment(&candidate.agent_id);
-            self.complete_attached_retirement(connection_scope.0, target)
-                .await?;
-            // The scan already validated this monotonic applied revision.
-            // Skip completed maintenance without rereading the entire Agent.
-            // Pending refreshes still reread and fence all mutable authority.
-            if self.config.managed_documents_enabled {
-                let migration = self
-                    .config
-                    .access_transport_migration
-                    .as_ref()
-                    .filter(|migration| migration.includes(candidate.agent_id.as_str()));
-                maintenance::maintain_attached_connection(
-                    &candidate,
-                    migration.map(|migration| (migration.revision, migration.origin.as_str())),
-                    counts,
-                    || async {
-                        let target = layer2_core::sandbox::AgentRuntimeTarget {
-                            agent_id: candidate.agent_id.clone(),
-                            conversation_id: candidate.conversation_id.clone(),
-                            runtime_generation: candidate.runtime_generation,
-                        };
-                        layer2_core::sandbox::AgentRuntimeRegistry::resolve(
-                            self.dependencies.registry.as_ref(),
-                            &target,
-                        )
-                        .await
-                        .ok()
-                        .map(|connection| connection.input)
-                    },
-                    |input| async move { input.managed_context_may_be_ready().await },
-                    |candidate, desired| self.maintenance.should_check(candidate, desired),
-                    |desired, origin| {
-                        let agent_id = &candidate.agent_id;
-                        async move {
-                            self.dependencies
-                                .operations
-                                .refresh_managed_context_at_origin(
-                                    agent_id,
-                                    desired,
-                                    cma_sandbox_ops::lifecycle_guidance::managed_v3(),
-                                    &[
-                                        cma_sandbox_ops::lifecycle_guidance::managed_v3().into(),
-                                        cma_sandbox_ops::lifecycle_guidance::managed_v2().into(),
-                                        cma_sandbox_ops::lifecycle_guidance::GITHUB_API_V1.into(),
-                                    ],
-                                    origin,
-                                )
-                                .await
-                        }
-                    },
-                )
-                .await;
-            }
-            return Ok(());
-        }
-        // The same sweep already validated the entire Agent. A paused,
-        // stopping or already scheduled candidate cannot be recovered
-        // by this observation. Changes remain visible on the next sweep.
-        if defer_connection_ownership(
-            &candidate,
-            false,
-            true,
-            self.config
-                .lazy_idle_attachments
-                .as_ref()
-                .map(|demand| move |id: &AgentId| demand.is_requested(id)),
-        ) {
-            counts.recovery_deferred += 1;
-            return Ok(());
-        }
-        if let Some(recovery) = self.capacity_restart.get() {
-            match recovery.route(&candidate.agent_id).await {
-                Ok(reply) => match capacity_reconnect_visit(reply, candidate.revision) {
-                    CapacityReconnectVisit::Attach => {}
-                    CapacityReconnectVisit::Scheduled => {
-                        counts.scheduled += 1;
-                        return Ok(());
-                    }
-                    CapacityReconnectVisit::Deferred => {
-                        counts.recovery_deferred += 1;
-                        return Ok(());
-                    }
-                },
-                Err(error) => {
-                    match error {
-                        RecoveryError::InvalidEvidence => {
-                            tracing::error!(agent_id = %candidate.agent_id, "Agent connection reconciliation refused invalid capacity recovery evidence")
-                        }
-                        RecoveryError::Unavailable => {
-                            tracing::warn!(agent_id = %candidate.agent_id, "Agent connection reconciliation capacity check unavailable")
-                        }
-                        error => {
-                            tracing::warn!(agent_id = %candidate.agent_id, %error, "Agent connection reconciliation deferred by capacity recovery")
-                        }
-                    }
-                    counts.recovery_deferred += 1;
-                    return Ok(());
-                }
-            }
-        }
-        let (store, scope) = connection_scope;
-        let candidate = ScopedCandidate {
-            shard_id: layer2_core::sandbox_shard_id(candidate.sandbox_id.as_str()),
-            sandbox_id: candidate.sandbox_id.clone(),
-            placement_revision: scope.placement_revision,
-            id: candidate,
-        };
-        if Box::pin(self.reconcile_retained_connection(store, scope, &candidate)).await? {
-            counts.scheduled += 1;
-        }
-        Ok(())
+        reconcile_connection_candidate(
+            &ConnectionCandidateEffects {
+                worker: self,
+                target,
+                connection_scope,
+            },
+            connection_scope.1,
+            candidate,
+            counts,
+            self.config.managed_documents_enabled,
+        )
+        .await
     }
 }
 
@@ -355,6 +253,130 @@ impl ConnectionSweepPort for ConnectionVisitEffects<'_, '_> {
             .dependencies
             .store
             .live_agent_connections_in(self.connection_scope.1, after.as_ref(), limit)
+            .await
+    }
+}
+
+struct ConnectionCandidateEffects<'worker, 'target, 'scope> {
+    worker: &'worker AgentWorker,
+    target: &'target LiveAgentTarget,
+    connection_scope: ConnectionScope<'scope>,
+}
+
+#[async_trait::async_trait]
+impl ConnectionCandidatePort for ConnectionCandidateEffects<'_, '_, '_> {
+    // formal: blocked — Observe the currently executing receiver in the original registry. | task local and registry | retained_connection::connection_candidate_keeps_maintenance_and_retained_recovery_disjoint
+    fn attached(&self) -> bool {
+        execution_authority().is_some_and(|authority| {
+            self.worker
+                .dependencies
+                .registry
+                .owned_target_is_recording(self.target, &authority.token)
+        })
+    }
+
+    // formal: no decision — Clear the demand observation for the same Agent.
+    fn clear_demand(&self, agent: &AgentId) {
+        self.worker.clear_on_demand_attachment(agent)
+    }
+
+    // formal: no decision — Project the optional on-demand registry to its presence.
+    fn demand_configured(&self) -> bool {
+        self.worker.config.lazy_idle_attachments.is_some()
+    }
+
+    // formal: blocked — Query demand for the actual selected Agent. | on-demand registry and clock | retained_connection::connection_candidate_keeps_maintenance_and_retained_recovery_disjoint
+    fn demand_requested(&self, agent: &AgentId) -> bool {
+        self.worker
+            .config
+            .lazy_idle_attachments
+            .as_ref()
+            .is_some_and(|demand| demand.is_requested(agent))
+    }
+
+    // formal: no decision — Bind the original concrete Store to the existing retirement confirmation.
+    async fn complete_attached_retirement(&self) -> Result<(), SandboxStoreError> {
+        self.worker
+            .complete_attached_retirement(self.connection_scope.0, self.target)
+            .await
+    }
+
+    // formal: blocked — Supply the unchanged configured migration selection and runtime/refresh observations. | registry, Store and provider futures | maintain_attached_connection | retained_connection::connection_maintenance_reads_runtime_before_throttle
+    async fn maintain(
+        &self,
+        candidate: &AgentConnectionRecoveryCandidate,
+        counts: &mut ReconcileCounts,
+    ) {
+        let migration = self
+            .worker
+            .config
+            .access_transport_migration
+            .as_ref()
+            .filter(|migration| migration.includes(candidate.agent_id.as_str()));
+        maintenance::maintain_attached_connection(
+            candidate,
+            migration.map(|migration| (migration.revision, migration.origin.as_str())),
+            counts,
+            || async {
+                let target = layer2_core::sandbox::AgentRuntimeTarget {
+                    agent_id: candidate.agent_id.clone(),
+                    conversation_id: candidate.conversation_id.clone(),
+                    runtime_generation: candidate.runtime_generation,
+                };
+                layer2_core::sandbox::AgentRuntimeRegistry::resolve(
+                    self.worker.dependencies.registry.as_ref(),
+                    &target,
+                )
+                .await
+                .ok()
+                .map(|connection| connection.input)
+            },
+            |input| async move { input.managed_context_may_be_ready().await },
+            |candidate, desired| self.worker.maintenance.should_check(candidate, desired),
+            |desired, origin| {
+                let agent_id = &candidate.agent_id;
+                async move {
+                    self.worker
+                        .dependencies
+                        .operations
+                        .refresh_managed_context_at_origin(
+                            agent_id,
+                            desired,
+                            cma_sandbox_ops::lifecycle_guidance::managed_v3(),
+                            &[
+                                cma_sandbox_ops::lifecycle_guidance::managed_v3().into(),
+                                cma_sandbox_ops::lifecycle_guidance::managed_v2().into(),
+                                cma_sandbox_ops::lifecycle_guidance::GITHUB_API_V1.into(),
+                            ],
+                            origin,
+                        )
+                        .await
+                }
+            },
+        )
+        .await;
+    }
+
+    // formal: blocked — Query the installed capacity recovery service with the original Agent. | recovery port | retained_connection::connection_candidate_keeps_maintenance_and_retained_recovery_disjoint
+    async fn capacity_reconnect(
+        &self,
+        agent: &AgentId,
+    ) -> Option<Result<ReconnectAction, RecoveryError>> {
+        let recovery = self.worker.capacity_restart.get()?;
+        Some(recovery.route(agent).await)
+    }
+
+    // formal: no decision — Forward the original routed candidate and its unchanged scope.
+    async fn attach_retained(
+        &self,
+        candidate: &ScopedCandidate<AgentConnectionRecoveryCandidate>,
+    ) -> Result<bool, SandboxStoreError> {
+        self.worker
+            .reconcile_retained_connection(
+                self.connection_scope.0,
+                self.connection_scope.1,
+                candidate,
+            )
             .await
     }
 }

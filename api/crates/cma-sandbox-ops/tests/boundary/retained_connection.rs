@@ -1881,3 +1881,174 @@ async fn connection_custody_keeps_original_before_park() {
     assert_eq!(counts.ownership_attempted, 1);
     assert_eq!(skip_reads.get(), 5);
 }
+
+#[tokio::test]
+async fn connection_candidate_keeps_maintenance_and_retained_recovery_disjoint() {
+    use std::sync::Mutex;
+
+    use cma_sandbox_ops::agent_worker::{
+        capacity_reconnect_rules::ReconnectAction,
+        reconcile::{
+            candidate::{reconcile_connection_candidate, ConnectionCandidatePort},
+            sweep::ReconcileCounts,
+        },
+    };
+    use layer2_core::{
+        agent_ownership::{ScopedCandidate, WorkScope},
+        sandbox::{
+            agent_capacity_recovery::{ports::RecoveryError, CapacityRecoveryDisposition},
+            store::{AgentConnectionRecoveryCandidate, SandboxStoreError},
+        },
+        AgentId, SandboxId,
+    };
+
+    #[derive(Default)]
+    struct Recorder {
+        attached: bool,
+        demand: Option<bool>,
+        invalid_retirement: bool,
+        capacity: Option<Result<ReconnectAction, RecoveryError>>,
+        calls: Mutex<Vec<&'static str>>,
+    }
+
+    impl Recorder {
+        fn record(&self, call: &'static str) {
+            self.calls.lock().unwrap().push(call);
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ConnectionCandidatePort for Recorder {
+        fn attached(&self) -> bool {
+            self.record("attached");
+            self.attached
+        }
+
+        fn clear_demand(&self, agent: &AgentId) {
+            assert_eq!(agent.as_str(), "original-agent");
+            self.record("clear");
+        }
+
+        fn demand_configured(&self) -> bool {
+            self.record("demand installed");
+            self.demand.is_some()
+        }
+
+        fn demand_requested(&self, agent: &AgentId) -> bool {
+            assert_eq!(agent.as_str(), "original-agent");
+            self.record("demand");
+            self.demand.unwrap()
+        }
+
+        async fn complete_attached_retirement(&self) -> Result<(), SandboxStoreError> {
+            self.record("retirement");
+            if self.invalid_retirement {
+                Err(SandboxStoreError::Unavailable("retirement".into()))
+            } else {
+                Ok(())
+            }
+        }
+
+        async fn maintain(&self, candidate: &AgentConnectionRecoveryCandidate, _: &mut ReconcileCounts) {
+            assert_eq!(candidate.agent_id.as_str(), "original-agent");
+            self.record("maintenance");
+        }
+
+        async fn capacity_reconnect(
+            &self, agent: &AgentId,
+        ) -> Option<Result<ReconnectAction, RecoveryError>> {
+            assert_eq!(agent.as_str(), "original-agent");
+            self.record("capacity");
+            self.capacity.clone()
+        }
+
+        async fn attach_retained(
+            &self, candidate: &ScopedCandidate<AgentConnectionRecoveryCandidate>,
+        ) -> Result<bool, SandboxStoreError> {
+            assert_eq!(candidate.sandbox_id.as_str(), "sandbox");
+            assert_eq!(candidate.id.agent_id.as_str(), "original-agent");
+            assert_eq!(candidate.id.conversation_id, "retained");
+            assert_eq!(candidate.id.runtime_generation, 3);
+            assert_eq!(candidate.placement_revision, 7);
+            assert_eq!(candidate.shard_id, layer2_core::sandbox_shard_id("sandbox"));
+            self.record("attach");
+            Ok(true)
+        }
+    }
+
+    let shard = layer2_core::sandbox_shard_id("sandbox");
+    let scope = WorkScope {
+        member_instance_id: "member",
+        protocol: 4,
+        placement_revision: 7,
+        buckets: &[shard],
+    };
+    let candidate = AgentConnectionRecoveryCandidate {
+        agent_id: AgentId("original-agent".into()),
+        sandbox_id: SandboxId("sandbox".into()),
+        conversation_id: "retained".into(),
+        runtime_generation: 3,
+        revision: 4,
+        recovery_eligible: true,
+        active_work: false,
+        managed_guidance_revision: 0,
+        managed_context_eligible: false,
+    };
+    let attached = Recorder { attached: true, ..Default::default() };
+    let mut counts = ReconcileCounts::default();
+    reconcile_connection_candidate(&attached, &scope, candidate.clone(), &mut counts, true)
+        .await.unwrap();
+    assert_eq!(attached.calls.into_inner().unwrap(), ["attached", "clear", "retirement", "maintenance"]);
+
+    let maintenance_disabled = Recorder { attached: true, ..Default::default() };
+    reconcile_connection_candidate(&maintenance_disabled, &scope, candidate.clone(), &mut counts, false)
+        .await.unwrap();
+    assert_eq!(maintenance_disabled.calls.into_inner().unwrap(), ["attached", "clear", "retirement"]);
+
+    let failed = Recorder { attached: true, invalid_retirement: true, ..Default::default() };
+    assert!(matches!(
+        reconcile_connection_candidate(&failed, &scope, candidate.clone(), &mut counts, true).await,
+        Err(SandboxStoreError::Unavailable(detail)) if detail == "retirement"
+    ));
+    assert_eq!(failed.calls.into_inner().unwrap(), ["attached", "clear", "retirement"]);
+
+    let idle = Recorder { demand: Some(false), ..Default::default() };
+    reconcile_connection_candidate(&idle, &scope, candidate.clone(), &mut counts, true)
+        .await.unwrap();
+    assert_eq!(idle.calls.into_inner().unwrap(), ["attached", "demand installed", "demand"]);
+    assert_eq!(counts.recovery_deferred, 1);
+
+    let ineligible = Recorder { demand: Some(true), ..Default::default() };
+    let mut paused = candidate.clone();
+    paused.recovery_eligible = false;
+    reconcile_connection_candidate(&ineligible, &scope, paused, &mut counts, true)
+        .await.unwrap();
+    assert_eq!(ineligible.calls.into_inner().unwrap(), ["attached", "demand installed"]);
+
+    for (reply, attach, scheduled) in [
+        (None, true, 1),
+        (Some(Ok(ReconnectAction::Ordinary { expected_revision: 4 })), true, 1),
+        (Some(Ok(ReconnectAction::Ordinary { expected_revision: 5 })), false, 0),
+        (Some(Ok(ReconnectAction::Recovered)), false, 1),
+        (Some(Ok(ReconnectAction::Deferred)), false, 0),
+        (Some(Err(RecoveryError::InvalidEvidence)), false, 0),
+        (Some(Err(RecoveryError::Unavailable)), false, 0),
+        (Some(Err(RecoveryError::Disabled)), false, 0),
+        (Some(Err(RecoveryError::Unauthorized)), false, 0),
+        (Some(Err(RecoveryError::Conflict)), false, 0),
+        (Some(Err(RecoveryError::WorkspaceCapacityFull { limit: 1, live: 1 })), false, 0),
+        (Some(Err(RecoveryError::Disposition(CapacityRecoveryDisposition::SourceChanged))), false, 0),
+    ] {
+        let recorder = Recorder { capacity: reply, ..Default::default() };
+        let mut counts = ReconcileCounts::default();
+        reconcile_connection_candidate(&recorder, &scope, candidate.clone(), &mut counts, true)
+            .await.unwrap();
+        let mut expected = vec!["attached", "demand installed", "capacity"];
+        if attach {
+            expected.push("attach");
+        }
+        assert_eq!(recorder.calls.into_inner().unwrap(), expected);
+        assert_eq!(counts.scheduled, scheduled);
+        assert_eq!(counts.recovery_deferred, 1 - scheduled as u64);
+    }
+}

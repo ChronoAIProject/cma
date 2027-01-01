@@ -58,6 +58,7 @@ pub mod agent_worker {
     pub mod settings_recovery;
     pub mod support;
     pub mod reconcile {
+        pub mod candidate;
         pub mod driver;
         pub mod maintenance;
         pub mod ownership;
