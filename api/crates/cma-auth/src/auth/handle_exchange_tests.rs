@@ -22,8 +22,11 @@ use std::{
     time::Duration,
 };
 
-const SUCCESS: &str =
-    r#"{"access_token":"fixture-renewed","token_type":"Bearer","expires_in":300}"#;
+const SUCCESS: &str = r#"{
+    "access_token":"fixture-renewed","token_type":"Bearer","expires_in":300,
+    "issued_token_type":"urn:ietf:params:oauth:token-type:access_token",
+    "refresh_token":null,"id_token":null,"scope":"openid profile email roles proxy"
+}"#;
 const ENDED: &str = r#"{"error":"invalid_grant","error_description":"fixture"}"#;
 const ISSUER: &str = "https://issuer.example.test";
 const BINDING: &str = "fixture-binding+id";
@@ -43,6 +46,10 @@ impl Drop for Fixture {
 
 impl Fixture {
     async fn new(replies: Vec<(u16, &str)>) -> Self {
+        Self::serve(replies, None).await
+    }
+
+    async fn serve(replies: Vec<(u16, &str)>, interrupted: Option<usize>) -> Self {
         let replies = replies
             .into_iter()
             .map(|(s, b)| (s, b.to_owned()))
@@ -55,11 +62,12 @@ impl Fixture {
             post({
                 let calls = calls.clone();
                 move |headers: HeaderMap, form: String| {
-                    let (status, body) = {
+                    let ((status, body), interrupt) = {
                         let mut calls = calls.lock().unwrap();
                         let index = calls.len();
                         calls.push((headers, form));
-                        replies.get(index).cloned().unwrap_or((500, String::new()))
+                        let reply = replies.get(index).cloned().unwrap_or((500, String::new()));
+                        (reply, interrupted == Some(index))
                     };
                     async move {
                         let mut headers = HeaderMap::new();
@@ -70,6 +78,16 @@ impl Fixture {
                         if status == 307 {
                             headers.insert(header::LOCATION, "/oauth/token".parse().unwrap());
                         }
+                        let body = if interrupt {
+                            use futures_util::{stream, StreamExt};
+                            let prefix = stream::once(async move { Ok(body) });
+                            axum::body::Body::from_stream(prefix.chain(stream::once(async {
+                                tokio::time::sleep(Duration::from_millis(10)).await;
+                                Err::<String, _>(std::io::Error::other("interrupted fixture"))
+                            })))
+                        } else {
+                            axum::body::Body::from(body)
+                        };
                         (StatusCode::from_u16(status).unwrap(), headers, body)
                     }
                 }
@@ -239,6 +257,14 @@ async fn unclear_binding_answers_preserve_custody_and_each_retry_has_a_new_proof
         (200, r#"{"access_token":"fixture","token_type":"Bearer"}"#),
         (
             200,
+            r#"{"access_token":"fixture","token_type":"Bearer","expires_in":300,"issued_token_type":"urn:ietf:params:oauth:token-type:id_token"}"#,
+        ),
+        (
+            400,
+            r#"{"error":"invalid_grant","issued_token_type":"unexpected"}"#,
+        ),
+        (
+            200,
             r#"{"access_token":"fixture","token_type":"Bearer","expires_in":300,"refresh_token":"extra"}"#,
         ),
     ];
@@ -281,6 +307,25 @@ async fn unclear_binding_answers_preserve_custody_and_each_retry_has_a_new_proof
     let (key, id) = f.check_request(failed.len());
     assert_eq!(key, f.check_request(0).0);
     assert!(identifiers.insert(id.as_str().unwrap().to_owned()));
+}
+
+#[tokio::test]
+async fn interrupted_response_with_a_complete_json_prefix_keeps_renewal_due() {
+    for reply in [(400, ENDED), (200, SUCCESS)] {
+        let f = Fixture::serve(vec![reply, (200, SUCCESS)], Some(0)).await;
+        let mut state = f.seed().await;
+        let initial = state.clone();
+        assert!(refresh_if_needed(&f.auth, &mut state).await.is_err());
+        let current = f.store.subject(&state.subject).await.unwrap().unwrap();
+        assert_eq!(current.access_handle, initial.access_handle);
+        assert_eq!(current.tokens, initial.tokens);
+        assert_eq!(current.token_generation, initial.token_generation);
+        assert!(current.refresh_lease.is_none() && due(&current));
+        assert_eq!(f.calls.lock().unwrap().len(), 1);
+        refresh_if_needed(&f.auth, &mut state).await.unwrap();
+        assert_eq!(state.token_generation, initial.token_generation + 1);
+        assert_ne!(f.check_request(0).1, f.check_request(1).1);
+    }
 }
 
 #[tokio::test]

@@ -211,6 +211,7 @@ async fn exchange(
 struct BindingResponse {
     access_token: Option<String>,
     token_type: Option<String>,
+    issued_token_type: Option<String>,
     expires_in: Option<u64>,
     refresh_token: Option<serde::de::IgnoredAny>,
     error: Option<String>,
@@ -248,6 +249,10 @@ async fn binding_response(
             .token_type
             .as_deref()
             .is_some_and(|t| t.eq_ignore_ascii_case("Bearer"))
+        && body
+            .issued_token_type
+            .as_deref()
+            .is_none_or(|t| t == "urn:ietf:params:oauth:token-type:access_token")
         && matches!(body.expires_in, Some(1..=300))
         && access.as_ref().is_some_and(|value| {
             !value.expose().is_empty() && value.expose().bytes().all(|b| b.is_ascii_graphic())
@@ -256,6 +261,7 @@ async fn binding_response(
         access.is_none()
             && body.refresh_token.is_none()
             && body.token_type.is_none()
+            && body.issued_token_type.is_none()
             && body.expires_in.is_none()
     });
     match handle_answer(status, code, token) {
