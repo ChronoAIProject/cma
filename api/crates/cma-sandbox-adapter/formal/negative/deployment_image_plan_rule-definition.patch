@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_route_policy_spec.rs
++++ b/src/hosted/deployment_route_policy_spec.rs
+@@ -36,3 +36,3 @@
+ ) -> bool {
+-    plan == if requested is Some && !image_validated {
++    plan == DeploymentImagePlan::RejectGeneration || plan == if requested is Some && !image_validated {
+         DeploymentImagePlan::Validate(requested->0)

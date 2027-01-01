@@ -24,7 +24,10 @@ pub const RUNTIME_IMAGE_METADATA: &str = "cma/image-sha256";
 pub const RUNTIME_CONTRACT_METADATA: &str = "cma/runtime-contract";
 
 pub use super::provider_identity::ProviderIdentity;
-use super::deployment_route_policy::{environment_entry, model_route, EnvironmentEntry, ModelRoute};
+use super::deployment_route_policy::{
+    deployment_environment, deployment_image_plan, deployment_managed_upstream, deployment_timeout,
+    environment_entry, model_route, DeploymentEnvironment, DeploymentImagePlan, EnvironmentEntry, ModelRoute,
+};
 use super::deployment_metadata_policy::{
     deployment_spec_admission, image_identity_matches,
     provider_metadata_admission, MetadataField, ProviderMetadataRefusal, DeploymentSpecAdmission,
@@ -88,7 +91,7 @@ fn service_credential_environment() -> [(String, String); 2] {
 
 impl DeploymentRef<'_> {
     /// Render one exact non-zero provider runtime generation.
-    // formal: open — Prove the complete rendered runtime admission, each environment field, optional overrides and ordered Home rendering. | hosted::deployment_route_policy::rendered_deployment_values
+    // formal: core — Render the selected runtime image and reserved environment with the checked deployment projections, and apply the original journal, override and Home effects in order. | hosted::deployment_route_policy::deployment_environment
     pub fn render_runtime<E>(
         &self,
         spec: &DeploymentSpecRef<'_>,
@@ -100,65 +103,42 @@ impl DeploymentRef<'_> {
         E: From<DeploymentError>,
     {
         validate_spec(spec)?;
-        let image_uri = spec
-            .runtime_image
-            .map(String::as_str)
-            .unwrap_or(self.image.uri.as_str());
-        if spec.runtime_image.is_some() {
-            validate_runtime_image(image_uri)?;
-        }
-        if !super::deployment_policy::positive_generation(generation) {
-            return Err(DeploymentError::Rejected(
+        let image = spec.runtime_image.map(String::as_str);
+        let default = self.image.uri.as_str();
+        let plan = match deployment_image_plan(image, default, false, generation) {
+            DeploymentImagePlan::Validate(image_uri) => {
+                validate_runtime_image(image_uri)?;
+                deployment_image_plan(image, default, true, generation)
+            }
+            plan => plan,
+        };
+        let image_uri = match plan {
+            DeploymentImagePlan::Use(image) => image,
+            DeploymentImagePlan::RejectGeneration => return Err(DeploymentError::Rejected(
                 "runtime generation must be non-zero".into(),
-            ).into());
-        }
+            ).into()),
+            DeploymentImagePlan::Validate(_) => unreachable!("the configured image was validated"),
+        };
 
-        let mut env = BTreeMap::from([
-            ("HOME".to_string(), spec.home_directory.clone()),
-            ("TERM".to_string(), "xterm-256color".to_string()),
-            (
-                "CHRONO_RUNTIME_CONTRACT".to_string(),
-                RUNTIME_CONTRACT_VERSION.to_string(),
-            ),
-            (
-                "CHRONO_RUNTIME_HOME".to_string(),
-                spec.home_directory.clone(),
-            ),
-            ("CHRONO_SANDBOX_ID".to_string(), spec.sandbox_id.clone()),
-            (
-                "CHRONO_RUNTIME_GENERATION".to_string(),
-                generation.to_string(),
-            ),
-            ("CHRONO_SANDBOX_REACHES".to_string(), spec.reaches.join(",")),
-            (
-                "CHRONO_UPSTREAM_BASE_URL".to_string(),
-                if spec.own_credential {
-                    String::new()
-                } else {
-                    scoped_model_base_url(
-                        &self.upstream_base_url,
-                        &self.platform_base_url,
-                        &spec.reaches,
-                    )
-                },
-            ),
-            (
-                "CHRONO_UPSTREAM_BIND".to_string(),
-                MODEL_PROXY_BIND.to_string(),
-            ),
-            (
-                "CHRONO_UPSTREAM_WIRE_API".to_string(),
-                self.upstream_wire_api.to_owned(),
-            ),
-            (
-                "CHRONO_PLATFORM_BASE_URL".to_string(),
-                self.platform_base_url.to_owned(),
-            ),
-            (
-                "CHRONO_PLATFORM_PROXY_BIND".to_string(),
-                NYXID_PROXY_BIND.to_string(),
-            ),
-        ]);
+        let generation = generation.to_string();
+        let reaches = spec.reaches.join(",");
+        let upstream = if deployment_managed_upstream(spec.own_credential) {
+            scoped_model_base_url(self.upstream_base_url, self.platform_base_url, spec.reaches)
+        } else {
+            String::new()
+        };
+        let mut env = BTreeMap::from(deployment_environment(DeploymentEnvironment {
+            home: spec.home_directory,
+            contract: RUNTIME_CONTRACT_VERSION,
+            sandbox: spec.sandbox_id,
+            generation: &generation,
+            reaches: &reaches,
+            upstream: &upstream,
+            upstream_bind: MODEL_PROXY_BIND,
+            wire_api: self.upstream_wire_api,
+            platform: self.platform_base_url,
+            platform_bind: NYXID_PROXY_BIND,
+        }).map(|(key, value)| (key.to_owned(), value.to_owned())));
         env.extend(service_credential_environment());
         if spec.has_home_volume {
             env.insert("TMPDIR".into(), super::hosted_home::TRANSFER_ROOT.into());
@@ -183,7 +163,7 @@ impl DeploymentRef<'_> {
             (SANDBOX_METADATA.to_string(), spec.sandbox_id.clone()),
             (
                 RUNTIME_GENERATION_METADATA.to_string(),
-                generation.to_string(),
+                generation,
             ),
             (RUNTIME_IMAGE_METADATA.to_string(), image_sha256(image_uri)),
             (
@@ -209,7 +189,7 @@ impl DeploymentRef<'_> {
                     format!("{}Mi", spec.capacity.memory_mib),
                 ),
             ]),
-            timeout: spec.timeout_seconds.or(self.default_timeout_seconds),
+            timeout: deployment_timeout(spec.timeout_seconds, self.default_timeout_seconds),
             metadata,
             volumes: Vec::new(),
         };

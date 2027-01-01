@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_route_policy.rs
++++ b/src/hosted/deployment_route_policy.rs
+@@ -145,3 +145,3 @@
+ pub fn deployment_managed_upstream(own_credential: bool) -> bool {
+-    !own_credential
++    own_credential
+ }

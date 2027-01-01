@@ -30,4 +30,39 @@ pub open spec fn environment_entry_rule(already_present: bool, name: Seq<u8>, va
     &&& (result == EnvironmentEntry::Invalid <==> !reserved && !valid)
     &&& (result == EnvironmentEntry::Allowed <==> !reserved && valid)
 }
+
+pub open spec fn deployment_image_plan_rule(
+    requested: Option<&str>, default: &str, image_validated: bool, generation: u64, plan: DeploymentImagePlan<'_>,
+) -> bool {
+    plan == if requested is Some && !image_validated {
+        DeploymentImagePlan::Validate(requested->0)
+    } else if generation == 0 {
+        DeploymentImagePlan::RejectGeneration
+    } else {
+        DeploymentImagePlan::Use(if requested is Some { requested->0 } else { default })
+    }
+}
+
+pub open spec fn deployment_environment_rule(values: DeploymentEnvironment<'_>, result: [(&'static str, &str); 12]) -> bool {
+    &&& result@[0] == ("HOME", values.home)
+    &&& result@[1] == ("TERM", "xterm-256color")
+    &&& result@[2] == ("CHRONO_RUNTIME_CONTRACT", values.contract)
+    &&& result@[3] == ("CHRONO_RUNTIME_HOME", values.home)
+    &&& result@[4] == ("CHRONO_SANDBOX_ID", values.sandbox)
+    &&& result@[5] == ("CHRONO_RUNTIME_GENERATION", values.generation)
+    &&& result@[6] == ("CHRONO_SANDBOX_REACHES", values.reaches)
+    &&& result@[7] == ("CHRONO_UPSTREAM_BASE_URL", values.upstream)
+    &&& result@[8] == ("CHRONO_UPSTREAM_BIND", values.upstream_bind)
+    &&& result@[9] == ("CHRONO_UPSTREAM_WIRE_API", values.wire_api)
+    &&& result@[10] == ("CHRONO_PLATFORM_BASE_URL", values.platform)
+    &&& result@[11] == ("CHRONO_PLATFORM_PROXY_BIND", values.platform_bind)
+}
+
+pub open spec fn deployment_managed_upstream_rule(own_credential: bool, result: bool) -> bool {
+    result <==> !own_credential
+}
+
+pub open spec fn deployment_timeout_rule(explicit: Option<u64>, default: Option<u64>, result: Option<u64>) -> bool {
+    result == if explicit is Some { explicit } else { default }
+}
 }
