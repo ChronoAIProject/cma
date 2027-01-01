@@ -1,8 +1,8 @@
 use cma_core_store::agent_capacity_recovery::{
     discovery::rules::{
-        agent_candidate, agent_lookup_accepted, agent_page_bytes, candidate_due,
-        candidate_identity, page_has_room, position_advances, seek_accepted, stream_fields,
-        CandidateRequest, CandidateRow, SeekPoint, Stream,
+        agent_candidate, agent_candidate_follows, agent_lookup_accepted, agent_page_bytes,
+        candidate_due, candidate_identity, page_has_room, position_advances, seek_accepted,
+        stream_fields, CandidateRequest, CandidateRow, SeekPoint, Stream,
     },
     presence::rules::collection_listed,
 };
@@ -153,4 +153,18 @@ fn each_query_is_measured_under_its_own_phase() {
 
     assert_eq!(query_phase(Stream::Admitted), Phase::AdmittedQuery);
     assert_eq!(query_phase(Stream::ExpiredLease), Phase::ExpiredQuery);
+}
+
+#[test]
+fn a_page_goes_on_only_with_the_next_request_of_its_agent() {
+    let (request, row) = stored();
+    let follows = |agent, previous: Option<&str>, key: &str| {
+        let previous = previous.map(str::as_bytes);
+        agent_candidate_follows(agent, &request, &row, previous, key.as_bytes())
+    };
+    assert!(follows("agent", None, "a"));
+    assert!(follows("agent", Some("a"), "b"));
+    assert!(!follows("agent", Some("b"), "a"));
+    assert!(!follows("agent", Some("b"), "b"));
+    assert!(!follows("another", Some("a"), "b"));
 }

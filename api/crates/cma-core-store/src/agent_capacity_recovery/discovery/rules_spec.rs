@@ -73,6 +73,15 @@ pub open spec fn recovery_agent_candidate_rule(agent: &str, request: &CandidateR
     }
 }
 
+pub open spec fn recovery_agent_order_rule(
+    agent: &str, request: &CandidateRequest, row: &CandidateRow, previous: Option<&[u8]>, key: &[u8], result: bool,
+) -> bool {
+    result <==> {
+        &&& recovery_agent_candidate_rule(agent, request, row, true)
+        &&& crate::agent_capacity_recovery::lineage_cursor::recovery_lineage_cursor_rule(previous, key, true)
+    }
+}
+
 pub open spec fn recovery_query_phase_rule(stream: Stream, phase: Phase) -> bool {
     phase == match stream {
         Stream::Admitted => Phase::AdmittedQuery,

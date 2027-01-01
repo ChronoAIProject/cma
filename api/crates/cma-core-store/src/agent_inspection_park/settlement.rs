@@ -42,7 +42,7 @@ pub struct ClaimedPark<'a, S> {
 }
 
 /// Confirm once, and repeat only what is known to have left nothing behind.
-// formal: core — Repeat a known abort within the attempts, and read an unknown commit back. | MongoDB driver, clock and the session and fence of the caller | The first attempt does not wait. Also decided by agent_inspection_park::settlement::rules::start_repeats, agent_inspection_park::settlement::rules::commit_step, agent_inspection_park::settlement::rules::read_back, sandbox_storage::retirement_receipt::rules::retirement_receipt_attempts. | agent_inspection_park::settlement::rules::applied_step
+// formal: core — Repeat a known abort within the attempts, and read an unknown commit back. | MongoDB driver, clock and the session and fence of the caller | The first attempt does not wait. A step and the result of another write cannot both occur, and the error is only forwarded. Also decided by agent_inspection_park::settlement::rules::start_repeats, agent_inspection_park::settlement::rules::commit_step, agent_inspection_park::settlement::rules::read_back, sandbox_storage::retirement_receipt::rules::retirement_receipt_attempts. | agent_inspection_park::settlement::rules::applied_step
 pub async fn settle_confirmation<S: Sync>(park: &ClaimedPark<'_, S>) -> Result<(), OwnershipError> {
     for attempt in retirement_receipt_attempts() {
         if attempt > 0 {

@@ -1,6 +1,7 @@
 //! Validate capacity recovery candidates and the order of their pages.
 
 use crate::agent_capacity_recovery::carrier_key::recovery_carrier_key_matches;
+use crate::agent_capacity_recovery::lineage_cursor::recovery_lineage_cursor_advances;
 use crate::agent_capacity_recovery::observations::rules::Phase;
 use crate::agent_log_segments::writer_projection::rows::compare_key_bytes;
 use std::cmp::Ordering;
@@ -167,4 +168,16 @@ pub fn agent_candidate(
             || row.phase == Some("attaching")
             || row.phase == Some("completed")
             || row.phase == Some("superseded"))
+}
+
+// Rule — A page of one Agent goes on only with a stored candidate of this Agent whose key follows the previous one.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_agent_order_rule(agent, request, row, previous, key, result)))]
+pub fn agent_candidate_follows(
+    agent: &str,
+    request: &CandidateRequest<'_>,
+    row: &CandidateRow<'_>,
+    previous: Option<&[u8]>,
+    key: &[u8],
+) -> bool {
+    agent_candidate(agent, request, row) && recovery_lineage_cursor_advances(previous, key)
 }

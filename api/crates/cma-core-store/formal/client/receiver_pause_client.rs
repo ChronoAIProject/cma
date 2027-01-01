@@ -339,4 +339,17 @@ fn a_pause_comes_before_a_revive_with_its_home_and_its_lease() {
     assert(both && !home && !named && !fence); // checks receiver_pause_before_rule with receiver_pause_client::a_pause_comes_before_a_revive_with_its_home_and_its_lease in receiver_pause::a_revive_follows_only_the_pause_that_it_names
 }
 
+fn a_revive_follows_the_lease_and_the_binding_of_its_pause() {
+    proof { reveal_strlit("operation"); reveal_strlit("other"); reveal_strlit("runtime"); reveal_strlit("image"); reveal_strlit("boot"); }
+    let lease = LeaseObservation { id: "operation", kind: MajorOpKind::PauseSandbox, fence: 9, owner: "member", until_ms: 1, deadline_ms: 2, phase: OpExecPhase::Executing, origin: 8 };
+    let digest: &[u8] = &[1u8, 2];
+    let binding = BoundRuntime { runtime: "runtime", version: "image", generation: Some(3), boot: Some("boot") };
+    let bound = ReceiptBinding { binding, receipt: Some(digest) };
+    let ended = pause_ended(&lease, "operation", 9, 3, "boot", digest, &bound);
+    let operation = pause_ended(&lease, "other", 9, 3, "boot", digest, &bound);
+    let replaced = pause_ended(&lease, "operation", 9, 4, "boot", digest, &bound);
+    let swapped = pause_ended(&lease, "operation", 3, 9, "boot", digest, &bound);
+    assert(ended && !operation && !replaced && !swapped); // checks receiver_pause_ended_rule with receiver_pause_client::a_revive_follows_the_lease_and_the_binding_of_its_pause in receiver_pause::a_revive_follows_the_lease_and_the_binding_of_its_pause
+}
+
 }

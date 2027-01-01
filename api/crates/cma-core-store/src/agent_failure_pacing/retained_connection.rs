@@ -186,7 +186,7 @@ fn lineage_intact(
 
 impl CoreStore {
     /// Qualify unnumbered recovery before attempting a retained receiver read.
-    // formal: core — Admit only the same eligible candidate under its own owner, and hold it until its marker ends. | MongoDB driver and Layer 2 types | Read the Agent, Sandbox, Workspace and Worktree in this order and capture their exact values. | agent_failure_pacing::retained_connection::rules::retry_held
+    // formal: core — Admit only the same eligible candidate under its own owner, and hold it until its marker ends. | MongoDB driver and Layer 2 types | Read the Agent, Sandbox, Workspace and Worktree in this order and capture their exact values. The retained inspection is read only where its rule applies, and its answer is only forwarded. Also decided by agent_failure_pacing::retained_connection::rules::retained_inspection_applies. | agent_failure_pacing::retained_connection::rules::retry_held
     pub async fn admit_connection_retry(
         &self,
         readers: RetryReaders,

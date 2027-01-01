@@ -1,4 +1,8 @@
-use cma_core_store::agent_failure_pacing::ownership::{discovery, hint_is_current, holds, FIELD};
+use cma_core_store::agent_failure_pacing::ownership::{
+    discovery, hint_is_current, holds,
+    rules::{hint_accepted, observation_named, HoldHint},
+    FIELD,
+};
 use layer2_core::sandbox::{lifecycle::SandboxStatus, Agent, AgentStatus, RuntimeBinding, Sandbox};
 use mongodb::bson::{doc, Bson, DateTime, Document};
 
@@ -371,4 +375,32 @@ fn a_reported_hint_names_only_its_fixed_fields() {
     assert_eq!(fields[0]["event"], "held");
     assert_eq!(fields[1]["event"], "unavailable");
     assert!(fields.iter().all(|line| line["phase"] == "challenge"));
+}
+
+#[test]
+fn a_hint_needs_its_values_its_observation_and_its_key() {
+    let hint = HoldHint {
+        version: 1,
+        classifier: 1,
+        owner_protocol: 1,
+        receiver_lease_ms: 10_000,
+        owner_epoch: 1,
+        claimed_revision: 1,
+        observed_at_ms: OBSERVED,
+        until_ms: UNTIL,
+    };
+    for bits in 0..8_u8 {
+        let [values, observation, key] = [1, 2, 4].map(|bit| bits & bit != 0);
+        let version = if values { 1 } else { 2 };
+        let hint = HoldHint { version, ..hint };
+        assert_eq!(
+            hint_accepted(&hint, 1, 10_000, observation, key),
+            bits == 7,
+            "{bits}"
+        );
+    }
+    let digits = "a".repeat(64);
+    assert!(observation_named(digits.as_bytes(), false));
+    assert!(observation_named(b"another", true));
+    assert!(!observation_named(b"another", false));
 }

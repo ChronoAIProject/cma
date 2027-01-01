@@ -117,4 +117,19 @@ fn each_stream_is_measured_under_its_own_phase() {
     assert(admitted == Phase::AdmittedQuery && expired == Phase::ExpiredQuery); // checks recovery_query_phase_rule with recovery_discovery_client::each_stream_is_measured_under_its_own_phase in recovery_discovery::each_query_is_measured_under_its_own_phase
 }
 
+fn a_page_goes_on_only_with_the_next_request_of_its_agent(earlier: &[u8], later: &[u8])
+    requires earlier@ == seq![97u8], later@ == seq![98u8],
+{
+    let (request, row) = stored();
+    let first = agent_candidate_follows("agent-a", &request, &row, None, earlier);
+    let next = agent_candidate_follows("agent-a", &request, &row, Some(earlier), later);
+    let back = agent_candidate_follows("agent-a", &request, &row, Some(later), earlier);
+    let foreign = agent_candidate_follows("agent-ab", &request, &row, Some(earlier), later);
+    proof {
+        reveal_strlit("agent-a"); reveal_strlit("agent-ab"); assert("agent-a"@.len() != "agent-ab"@.len());
+        assert(earlier@[0] < later@[0]);
+    }
+    assert(first && next && !back && !foreign); // checks recovery_agent_order_rule with recovery_discovery_client::a_page_goes_on_only_with_the_next_request_of_its_agent in recovery_discovery::a_page_goes_on_only_with_the_next_request_of_its_agent
+}
+
 }

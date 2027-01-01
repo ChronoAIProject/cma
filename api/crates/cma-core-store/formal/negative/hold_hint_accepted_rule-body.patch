@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/ownership/rules.rs
++++ b/src/agent_failure_pacing/ownership/rules.rs
+@@ -199,3 +199,3 @@
+ ) -> bool {
+-    hold_hint_valid(hint, owner_protocol, receiver_lease_ms) && observation && key
++    hold_hint_valid(hint, owner_protocol, receiver_lease_ms) && (observation || key)
+ }

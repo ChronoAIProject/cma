@@ -203,17 +203,20 @@ pub fn reuses_attempt(same_agent: bool, same_proof: bool, same_reader: bool) -> 
     same_agent && same_proof && same_reader
 }
 
-// Rule — The kept summary serves a bounded first failure or a repetition after a recent audit; every complete read names its reason.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures publication_read_rule(ordinary, first, repeat, recent, enabled, read, result)))]
-pub fn history_read(
+// Rule — The kept summary serves a bounded first failure or a repetition after a recent audit; every complete read names its reason. The audit is asked only for a bounded repetition.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires recent.requires(()), !(recent.ensures((), true) && recent.ensures((), false)),
+    ensures publication_read_rule(ordinary, first, repeat, recent, enabled, read, result),
+))]
+pub fn history_read<F: FnOnce() -> bool>(
     ordinary: bool,
     first: bool,
     repeat: bool,
-    recent: bool,
+    recent: F,
     enabled: bool,
     read: BoundedRead,
 ) -> HistoryRead {
-    if read.bounded && (first || repeat && recent) {
+    if read.bounded && (first || repeat && recent()) {
         HistoryRead::Kept
     } else if !ordinary || !repeat && !first {
         HistoryRead::Complete(ReadDecision::FullRequired)

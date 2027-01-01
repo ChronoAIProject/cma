@@ -417,6 +417,20 @@ pub fn pause_names(
         && stored_text(bound.binding.boot, boot)
 }
 
+// Rule — A Revive follows its kept Pause only when this Pause held the preceding lease and stopped exactly the replaced binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(ended => ensures receiver_pause_ended_rule(lease, operation, fence, generation, boot, receipt, bound, ended)))]
+pub fn pause_ended(
+    lease: &LeaseObservation<'_>,
+    operation: &str,
+    fence: u64,
+    generation: u64,
+    boot: &str,
+    receipt: &[u8],
+    bound: &ReceiptBinding<'_>,
+) -> bool {
+    pause_held(lease, operation, fence) && pause_names(generation, boot, receipt, bound)
+}
+
 // Rule — The stopped binding is the suspended one, or the kept one after the same runtime was started and suspended again.
 #[cfg_attr(verus_keep_ghost, verus_spec(stopped => ensures receiver_pause_stopped_rule(generation, boot, receipt, suspended, kept, stopped)))]
 pub fn stopped_binding(

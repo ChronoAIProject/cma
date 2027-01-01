@@ -42,6 +42,17 @@ pub open spec fn ready_skills_rule(named: Option<bool>, kept: bool) -> bool {
     kept <==> named != Some(false)
 }
 
+pub open spec fn ready_publication_rule<E>(
+    provenance: bool, attached: bool, leftover: bool, named: Option<Result<bool, E>>, kept: Result<bool, E>,
+) -> bool {
+    let settled = ready_settled_rule(provenance, attached, leftover, true);
+    match kept {
+        Ok(true) => settled && (named is None || named == Some(Ok::<bool, E>(true))),
+        Ok(false) => !settled || named == Some(Ok::<bool, E>(false)),
+        Err(error) => settled && named == Some(Err::<bool, E>(error)),
+    }
+}
+
 pub open spec fn ready_worktree_rule(
     parents: bool, status: WorktreeStatus, proved: bool, stored: bool, kept: bool,
 ) -> bool {

@@ -100,12 +100,14 @@ fn every_complete_read_names_its_reason() {
     let bounded = BoundedRead { selected: true, bounded: true };
     let excluded = BoundedRead { selected: false, bounded: false };
     let selected = BoundedRead { selected: true, bounded: false };
-    let first = history_read(true, true, false, false, true, bounded);
-    let recent = history_read(true, false, true, true, true, bounded);
-    let due = history_read(true, false, true, false, true, bounded);
-    let full = history_read(true, false, false, true, true, bounded);
-    let off = history_read(true, true, false, false, false, selected);
-    let other = history_read(true, true, false, false, true, excluded);
+    let yes = || -> (found: bool) ensures found { true };
+    let no = || -> (found: bool) ensures !found { false };
+    let first = history_read(true, true, false, no, true, bounded);
+    let recent = history_read(true, false, true, yes, true, bounded);
+    let due = history_read(true, false, true, no, true, bounded);
+    let full = history_read(true, false, false, yes, true, bounded);
+    let off = history_read(true, true, false, no, false, selected);
+    let other = history_read(true, true, false, no, true, excluded);
     assert(first is Kept && recent is Kept && due == HistoryRead::Complete(ReadDecision::AuditDue) && full == HistoryRead::Complete(ReadDecision::FullRequired) && off == HistoryRead::Complete(ReadDecision::FlagDisabled) && other == HistoryRead::Complete(ReadDecision::CohortExcluded)); // checks publication_read_rule with publication_history_client::every_complete_read_names_its_reason in publication_history::every_complete_read_names_its_reason
 }
 

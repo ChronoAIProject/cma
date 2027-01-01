@@ -1,0 +1,11 @@
+--- a/src/agent_receiver_pause/rules_spec.rs
++++ b/src/agent_receiver_pause/rules_spec.rs
+@@ -195,5 +195,5 @@
+ ) -> bool {
+-    ended <==> {
+-        &&& receiver_pause_lease_rule(lease, operation, fence, true)
+-        &&& receiver_pause_binding_rule(generation, boot, receipt, bound, true)
++    ended ==> {
++        ||| receiver_pause_lease_rule(lease, operation, fence, true)
++        ||| receiver_pause_binding_rule(generation, boot, receipt, bound, true)
+     }

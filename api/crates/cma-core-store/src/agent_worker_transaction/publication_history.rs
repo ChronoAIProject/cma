@@ -230,12 +230,11 @@ pub async fn read<S: CompleteLogReader<Caller = ScanCaller>>(
         }
     }
     cache.validated = None;
-    let recent = selected.bounded && !first && need.repeat && audits.recent(current);
     let planned = history_read(
         selection.ordinary,
         first,
         need.repeat,
-        recent,
+        || audits.recent(current),
         bounded_retries,
         selected,
     );

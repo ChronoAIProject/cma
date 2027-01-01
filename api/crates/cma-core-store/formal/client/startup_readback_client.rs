@@ -120,4 +120,14 @@ fn a_receipt_answers_one_claim_of_a_serving_agent() {
     assert(all && !foreign && !agent && !stopped && !reopened); // checks ready_answer_rule with startup_readback_client::a_receipt_answers_one_claim_of_a_serving_agent in startup_readback::a_receipt_of_another_claim_supersedes_this_one
 }
 
+fn a_publication_stands_with_its_skills() {
+    let settled = publication_kept::<u8>(true, true, false, Some(Ok(true)));
+    let older = publication_kept::<u8>(true, true, false, None);
+    let changed = publication_kept::<u8>(true, true, false, Some(Ok(false)));
+    let detached = publication_kept::<u8>(true, false, false, Some(Ok(true)));
+    let unread = publication_kept::<u8>(true, true, false, Some(Err(7u8)));
+    let hidden = publication_kept::<u8>(false, true, false, Some(Err(7u8)));
+    assert(settled == Ok::<bool, u8>(true) && older == Ok::<bool, u8>(true) && changed == Ok::<bool, u8>(false) && detached == Ok::<bool, u8>(false) && unread == Err::<bool, u8>(7u8) && hidden == Ok::<bool, u8>(false)); // checks ready_publication_rule with startup_readback_client::a_publication_stands_with_its_skills in startup_readback::a_publication_stands_with_its_skills
+}
+
 }

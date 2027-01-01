@@ -51,8 +51,9 @@ pub open spec fn publication_reuse_rule(same_agent: bool, same_proof: bool, same
     result == (same_agent && same_proof && same_reader)
 }
 
-pub open spec fn publication_read_rule(ordinary: bool, first: bool, repeat: bool, recent: bool, enabled: bool, read: BoundedRead, result: HistoryRead) -> bool {
-    let kept = read.bounded && (first || (repeat && recent));
+#[verifier::prophetic]
+pub open spec fn publication_read_rule<F: FnOnce() -> bool>(ordinary: bool, first: bool, repeat: bool, recent: F, enabled: bool, read: BoundedRead, result: HistoryRead) -> bool {
+    let kept = read.bounded && (first || (repeat && recent.ensures((), true)));
     let known = ordinary && (first || repeat);
     match result {
         HistoryRead::Kept => kept,

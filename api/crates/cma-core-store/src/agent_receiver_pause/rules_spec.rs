@@ -189,6 +189,16 @@ pub open spec fn receiver_pause_binding_rule(generation: u64, boot: &str, receip
     named <==> paused_binding(generation, boot, receipt, bound)
 }
 
+pub open spec fn receiver_pause_ended_rule(
+    lease: &LeaseObservation<'_>, operation: &str, fence: u64, generation: u64, boot: &str, receipt: &[u8],
+    bound: &ReceiptBinding<'_>, ended: bool,
+) -> bool {
+    ended <==> {
+        &&& receiver_pause_lease_rule(lease, operation, fence, true)
+        &&& receiver_pause_binding_rule(generation, boot, receipt, bound, true)
+    }
+}
+
 pub open spec fn receiver_pause_stopped_rule(generation: u64, boot: &str, receipt: &[u8], suspended: &ReceiptBinding<'_>, kept: Option<&ReceiptBinding<'_>>, stopped: Option<StoppedBinding>) -> bool {
     let restarted = {
         &&& suspended.binding.generation matches Some(current) && current > generation

@@ -674,7 +674,7 @@ fn a_revive_follows_only_the_pause_that_it_names() {
         (3, "first")
     );
     assert_eq!(proof.runtime.home_identity, identity(&case.parent));
-    assert!(proof.matches_pause_lease(&case.lease()));
+    assert!(proof.ended(&case.lease(), &binding(3, "first", "before")));
     assert!(proof.matches_predecessor(&case.lease(), &case.parent));
     assert_eq!(
         proof.stop_binding(&case.parent),
@@ -1102,5 +1102,30 @@ async fn each_lookup_reads_its_own_rows_from_a_majority() {
         assert_eq!(found.err(), Some(failure));
         let found = receiver_stop(&store, &READERS, "sbx", RUNTIME, 2).await;
         assert_eq!(found.err(), Some(failure));
+    }
+}
+
+#[test]
+fn a_revive_follows_the_lease_and_the_binding_of_its_pause() {
+    let case = paused();
+    let proof = RevivePauseProof::capture(&case.row, &case.parent).unwrap();
+    let (lease, stopped) = (case.lease(), binding(3, "first", "before"));
+    assert!(proof.ended(&lease, &stopped));
+    let leases: [(&str, fn(&mut ActiveOpLease)); 3] = [
+        ("operation", |lease| lease.op_id = "other".into()),
+        ("fence", |lease| lease.op_fence += 1),
+        ("kind", |lease| lease.op_kind = MajorOpKind::ReviveSandbox),
+    ];
+    for (name, change) in leases {
+        let mut lease = lease.clone();
+        change(&mut lease);
+        assert!(!proof.ended(&lease, &stopped), "{name}");
+    }
+    for (name, stopped) in [
+        ("generation", binding(4, "first", "before")),
+        ("boot", binding(3, "second", "before")),
+        ("version", binding(3, "first", "after")),
+    ] {
+        assert!(!proof.ended(&lease, &stopped), "{name}");
     }
 }
