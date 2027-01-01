@@ -28,6 +28,21 @@ draft = false
 check = "exports"
 text = "Own the shared evidence and outcomes of Sandbox outbox debts."
 items = [
+    "outbox_debt::CredentialTarget::Key::provider_identity",
+    "outbox_debt::CredentialTarget::Key::provider_key_id",
+    "outbox_debt::CredentialTarget::Mint::mint_op_id",
+    "outbox_debt::CredentialTarget::Mint::provider_identity",
+    "outbox_debt::CredentialTarget::Mint::request_digest",
+    "outbox_debt::DebtResource::Agent::0",
+    "outbox_debt::DebtResource::Sandbox::0",
+    "outbox_debt::DebtResource::Workspace::0",
+    "outbox_debt::ExpectedDebtGroup::Debts::debts",
+    "outbox_debt::ExpectedDebtGroup::NoEffect::evidence_id",
+    "outbox_debt::GuardOutcome::Applied::0",
+    "outbox_debt::GuardOutcome::Existing::0",
+    "outbox_debt::InsertOutcome::Existing::0",
+    "outbox_debt::RollbackClaimGuardState::Settled::evidence_id",
+    "outbox_debt::WriteDisposition::Applied::0",
     "outbox_debt",
     "outbox_debt::DebtResource",
     "outbox_debt::DebtResource::Sandbox",
@@ -1060,8 +1075,6 @@ items = [
     "home_recovery",
     "home_recovery::home_recovery_valid",
     "home_recovery::resume_notice_valid",
-    "home_recovery::retained_runtime",
-    "home_recovery::revive_holds_home",
 ]
 
 [[package.metadata.cma.does]]
@@ -1130,6 +1143,8 @@ items = [
 check = "exports"
 text = "Carry the exact request, stored receipt and replay outcome of Sandbox retirement."
 items = [
+    "retirement_seal::RetirementOutcome::Replayed::0",
+    "retirement_seal::RetirementOutcome::Sealed::0",
     "retirement_seal",
     "retirement_seal::RetireRequest",
     "retirement_seal::RetireRequest::sandbox_id",
