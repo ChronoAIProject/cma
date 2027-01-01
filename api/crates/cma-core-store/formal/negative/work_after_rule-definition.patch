@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules_spec.rs
++++ b/src/stale_turns/rules_spec.rs
+@@ -163,3 +163,3 @@
+         RowChange::Ask(id) => open_after_rule(approvals, id@, true, approvals_after) && tools_after == tools,
+-        RowChange::Answer(id) => open_after_rule(approvals, id@, false, approvals_after) && tools_after == tools,
++        RowChange::Answer(id) => tools_after == tools,
+     }
