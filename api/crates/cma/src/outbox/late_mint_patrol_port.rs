@@ -36,7 +36,7 @@ pub(super) async fn run_pass(
     bucket_is_current: &CurrentBucket<'_>,
     clock: fn() -> i64,
 ) -> Result<(), WriterError> {
-    late_mint_patrol::run_pass(
+    outbox_late_mint::run_pass(
         &PassPort { deps, clock },
         buckets,
         member,

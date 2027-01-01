@@ -14,6 +14,8 @@ use layer2_core::{
     SandboxId,
 };
 use mongodb::{bson::Document, Collection};
+#[cfg(test)]
+use std::future::Future;
 use tokio::{sync::watch, time::Instant};
 
 #[cfg(test)]

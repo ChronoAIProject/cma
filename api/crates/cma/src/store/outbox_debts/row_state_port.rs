@@ -24,12 +24,11 @@ use cma_core_store::outbox_debt_state::{
 };
 pub(super) use cma_core_store::outbox_debt_state::{GuardResolution, RetireLink};
 
-impl From<&Origin> for RetireLink {
-    fn from(origin: &Origin) -> Self {
-        Self {
-            op_id: origin.op_id.clone(),
-            fence: origin.op_fence,
-        }
+// formal: no decision — Copy the original operation ID and fence into the stored link.
+pub(super) fn retirement_link_from_origin(origin: &Origin) -> RetireLink {
+    RetireLink {
+        op_id: origin.op_id.clone(),
+        fence: origin.op_fence,
     }
 }
 
@@ -333,7 +332,7 @@ pub(super) fn linked_guard_matches(
         return Ok(false);
     }
     validate_state(source, CREDENTIAL, Some(&from))?;
-    let expected_link = RetireLink::from(&to);
+    let expected_link = retirement_link_from_origin(&to);
     let successor_key = string(successor, "_id")?;
     let linked = match guard_resolution(source)? {
         Some(GuardResolution::TransferredTo {

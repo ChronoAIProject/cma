@@ -582,7 +582,7 @@ mod mongo_tests {
                         test_schedule,
                     )
                     .await
-                    .map_err(Failure::from)
+                    .map_err(credential_effect_failure)
                 },
                 now_ms,
             )
@@ -683,7 +683,7 @@ mod mongo_tests {
                         test_schedule,
                     )
                     .await
-                    .map_err(Failure::from)
+                    .map_err(credential_effect_failure)
                 },
                 now_ms,
             )
@@ -742,7 +742,7 @@ mod mongo_tests {
                         test_schedule,
                     )
                     .await
-                    .map_err(Failure::from)
+                    .map_err(credential_effect_failure)
                 },
                 now_ms,
             )
@@ -837,7 +837,7 @@ mod mongo_tests {
                         test_schedule,
                     )
                     .await
-                    .map_err(Failure::from)
+                    .map_err(credential_effect_failure)
                 },
                 now_ms,
             )
@@ -904,7 +904,7 @@ mod mongo_tests {
                         test_schedule,
                     )
                     .await
-                    .map_err(Failure::from)
+                    .map_err(credential_effect_failure)
                 },
                 now_ms,
             )
@@ -992,7 +992,7 @@ mod mongo_tests {
                         test_schedule,
                     )
                     .await
-                    .map_err(Failure::from)
+                    .map_err(credential_effect_failure)
                 },
                 now_ms,
             )
@@ -1173,7 +1173,7 @@ mod mongo_tests {
                         schedule,
                     )
                     .await
-                    .map_err(Failure::from)
+                    .map_err(credential_effect_failure)
                 },
                 now_ms,
             )
@@ -1232,7 +1232,7 @@ mod mongo_tests {
                         schedule,
                     )
                     .await
-                    .map_err(Failure::from)
+                    .map_err(credential_effect_failure)
                 },
                 now_ms,
             )
@@ -1511,7 +1511,7 @@ mod mongo_tests {
                         short_schedule,
                     )
                     .await
-                    .map_err(Failure::from)
+                    .map_err(credential_effect_failure)
                 },
                 now_ms,
             )

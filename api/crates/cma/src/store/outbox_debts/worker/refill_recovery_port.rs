@@ -10,6 +10,7 @@ use cma_sandbox_ops::{
     outbox_refill_recovery::{recover_refills, RefillCandidate, RefillRecoveryPort},
     outbox_refill_rules::RefillPayload,
 };
+use futures_util::{stream::MapErr, TryStreamExt as _};
 use layer2_core::{
     agent_ownership::OwnershipStore as _, warm_pool::SYSTEM_WARM_POOL_OWNER_ID,
     CompensationDebtKind,
@@ -49,7 +50,7 @@ impl RefillRecoveryPort for RefillStore<'_> {
     type Filter = Document;
     type Registry = MongoAgentOwnership;
     type Row = Document;
-    type Rows = Cursor<Document>;
+    type Rows = MapErr<Cursor<Document>, fn(mongodb::error::Error) -> WriterError>;
     type Origin = Origin;
 
     // formal: no decision — Bind the original scoped query to MongoDB.
@@ -103,14 +104,10 @@ impl RefillRecoveryPort for RefillStore<'_> {
         mut filter: Document,
         departed: Vec<String>,
         limit: u16,
-    ) -> Result<Cursor<Document>, WriterError> {
+    ) -> Result<Self::Rows, WriterError> {
         filter.insert("refill_creator", doc! {"$in": departed});
-        Ok(self
-            .0
-            .rows
-            .find(filter)
-            .batch_size(u32::from(limit))
-            .await?)
+        let cursor = self.0.rows.find(filter).batch_size(u32::from(limit)).await?;
+        Ok(cursor.map_err(WriterError::from))
     }
 
     // formal: no decision — Project the same parsed debt candidate and original payload tag.

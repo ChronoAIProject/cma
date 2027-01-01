@@ -277,9 +277,13 @@ pub(crate) async fn finalize_retired_credential_custody(
         return Err(retirement_authority_error());
     }
     if let Some(authority) = authority {
-        authority
-            .validate(&debt.owner_id, &sandbox_id, targets)
-            .map_err(|_| retirement_authority_error())?;
+        crate::store::outbox_debts::validate_sealed_credential_authority(
+            authority,
+            &debt.owner_id,
+            &sandbox_id,
+            targets,
+        )
+        .map_err(|_| retirement_authority_error())?;
     }
     let issuance = database
         .collection::<Document>(issuance::COLLECTION)

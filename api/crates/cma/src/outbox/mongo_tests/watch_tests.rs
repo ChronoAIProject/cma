@@ -24,7 +24,7 @@ use crate::{
     outbox::{
         credential::{deliver_with_schedule, CredentialSettlement, QuiescenceSchedule},
         late_mint_patrol::{attempt_watch, attempt_watch_with_tuning, PatrolTuning},
-        worker::{CredentialEffects, Failure},
+        worker::{credential_effect_failure, CredentialEffects},
     },
     sandbox::OwnerTokenSource,
     store::outbox_debts::{
@@ -174,7 +174,7 @@ async fn d4_direct_mint_watch_tracks_multiple_mints_independently_across_restart
                     schedule,
                 )
                 .await
-                .map_err(Failure::from)
+                .map_err(credential_effect_failure)
             },
             now_ms,
         )

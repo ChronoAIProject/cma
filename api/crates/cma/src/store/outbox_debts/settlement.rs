@@ -1,5 +1,8 @@
 use super::retire_plan::{mint_projection, origin_identity};
-use super::row_state::{guard_resolution, linked_guard_matches, source_guard, validate_state};
+use super::row_state::{
+    guard_resolution, linked_guard_matches, retirement_link_from_origin, source_guard,
+    validate_state,
+};
 pub(super) use super::stored_identity::verify_stored_identity;
 use super::worker::kind;
 use super::writer::reference_matches_retirement;
@@ -201,7 +204,7 @@ impl OutboxDebtStore {
         };
         let original = guard.origin.reference(CREDENTIAL);
         let successor = retire.reference(CREDENTIAL);
-        let link = RetireLink::from(retire);
+        let link = retirement_link_from_origin(retire);
         let mint = prepared(&row)?.map(|identity| identity.target(guard.mint_key.as_str()));
         let stat = status(&row)?;
         let resolution = guard_resolution(&row)?;

@@ -1,4 +1,6 @@
 #[cfg(test)]
+use cma_sandbox_ops::outbox_pass::CLAIM_LIMIT;
+#[cfg(test)]
 use cma_sandbox_ops::outbox_rules::{
     outbox_remaining, outbox_retry_delay, outbox_settlement_elapsed,
 };
@@ -241,7 +243,7 @@ where
     F: FnMut(DebtCandidate) -> R,
     R: std::future::Future<Output = ()>,
 {
-    use cma_sandbox_ops::outbox_pass::{dispatch_due_candidates, CLAIM_LIMIT};
+    use cma_sandbox_ops::outbox_pass::dispatch_due_candidates;
     let rows = store.due_in(buckets, at_ms, CLAIM_LIMIT).await?;
     Ok(dispatch_due_candidates(rows, run).await)
 }
@@ -249,13 +251,12 @@ where
 pub(super) type Failure = cma_sandbox_ops::outbox_attempt::EffectFailure<AttemptError>;
 type DispatchOutcome = EffectOutcome<AttemptResult, WriteDisposition>;
 
-impl From<CredentialFailure> for Failure {
-    fn from(failure: CredentialFailure) -> Self {
-        match failure {
-            CredentialFailure::Retry(error) => Self::Retry(error),
-            CredentialFailure::Permanent(error) => Self::Permanent(error),
-            CredentialFailure::CustodyLost => Self::CustodyLost,
-        }
+// formal: no decision — Carry the original failure variant and error into the worker's effect type.
+pub(super) fn credential_effect_failure(failure: CredentialFailure) -> Failure {
+    match failure {
+        CredentialFailure::Retry(error) => Failure::Retry(error),
+        CredentialFailure::Permanent(error) => Failure::Permanent(error),
+        CredentialFailure::CustodyLost => Failure::CustodyLost,
     }
 }
 
@@ -421,7 +422,7 @@ async fn dispatch(
     match &row.payload {
         DebtPayload::Credentials(targets) => {
             let res = credential::deliver(creds, &deps.store, row, targets, current).await;
-            res.map_err(Failure::from).map(DispatchOutcome::Finish)
+            res.map_err(credential_effect_failure).map(DispatchOutcome::Finish)
         }
         DebtPayload::MigratedCredential {
             mint: Some(mint),
@@ -430,7 +431,7 @@ async fn dispatch(
         } if key_ids.is_empty() => {
             let targets = std::slice::from_ref(mint);
             let res = credential::deliver(creds, &deps.store, row, targets, current).await;
-            res.map_err(Failure::from).map(DispatchOutcome::Finish)
+            res.map_err(credential_effect_failure).map(DispatchOutcome::Finish)
         }
         DebtPayload::MigratedCredential { .. } => {
             Err(Failure::Retry(AttemptError::ProofUnavailable))

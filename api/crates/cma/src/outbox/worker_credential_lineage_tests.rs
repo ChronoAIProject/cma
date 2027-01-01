@@ -189,7 +189,7 @@ async fn malformed_credential_lineage_is_isolated_before_grant_or_provider_io() 
                         };
                         credential::deliver(Some(&effects), &store, &row, targets, &|| true)
                             .await
-                            .map_err(Failure::from)
+                            .map_err(credential_effect_failure)
                     },
                     now_ms,
                 )

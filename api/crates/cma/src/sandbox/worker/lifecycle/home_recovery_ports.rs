@@ -255,8 +255,8 @@ impl SandboxWorker {
                     adapter,
                     ctx,
                     &reservation,
-                    handle,
-                    observed,
+                    &handle,
+                    &observed,
                 )
                 .await
             },
