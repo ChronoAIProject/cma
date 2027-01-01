@@ -1,0 +1,7 @@
+--- a/src/outbox_row_state_rules_spec.rs
++++ b/src/outbox_row_state_rules_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn historical_mint_present_rule(operation: bool, provider: bool, digest: bool, present: bool) -> bool {
+-    !present <==> !operation && !provider && !digest
++    !operation && !provider && !digest ==> !present
+ }

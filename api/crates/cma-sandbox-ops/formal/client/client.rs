@@ -574,3 +574,5 @@ mod outbox_retire_plan_client;
 mod outbox_debt_settlement_client;
 
 mod outbox_debt_evidence_client;
+
+mod outbox_row_state_client;

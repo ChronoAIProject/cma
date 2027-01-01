@@ -1,0 +1,7 @@
+--- a/src/outbox_row_state_rules_spec.rs
++++ b/src/outbox_row_state_rules_spec.rs
+@@ -103,3 +103,3 @@
+ pub open spec fn row_mint_included_rule(mint: RetirementMintTarget<'_>, targets: &[Option<RetirementMintTarget<'_>>], included: bool) -> bool {
+-    included <==> (exists|i: int| 0 <= i < targets@.len() && row_target_is_original(mint, targets@[i]))
++    (exists|i: int| 0 <= i < targets@.len() && row_target_is_original(mint, targets@[i])) ==> included
+ }

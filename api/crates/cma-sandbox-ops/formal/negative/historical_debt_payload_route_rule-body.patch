@@ -1,0 +1,7 @@
+--- a/src/outbox_row_state_rules.rs
++++ b/src/outbox_row_state_rules.rs
+@@ -80,3 +80,3 @@
+         CompensationDebtKind::HomeStorageRelease => HistoricalDebtPayloadRoute::Home,
+-        CompensationDebtKind::ChannelUnbind => HistoricalDebtPayloadRoute::InvalidChannel,
++        CompensationDebtKind::ChannelUnbind => HistoricalDebtPayloadRoute::InvalidPoolClaim,
+         CompensationDebtKind::PoolClaimCleanup => HistoricalDebtPayloadRoute::InvalidPoolClaim,

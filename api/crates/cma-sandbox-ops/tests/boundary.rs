@@ -2333,3 +2333,6 @@ mod outbox_debt_settlement;
 
 #[path = "boundary/outbox_debt_evidence.rs"]
 mod outbox_debt_evidence;
+
+#[path = "boundary/outbox_row_state.rs"]
+mod outbox_row_state;
