@@ -14,7 +14,7 @@ sha2.workspace = true
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 agent-client-protocol-schema.workspace = true
 async-trait.workspace = true
-futures-util.workspace = true
+futures-util = { workspace = true, features = ["sink"] }
 http = "1"
 libc.workspace = true
 serde.workspace = true
