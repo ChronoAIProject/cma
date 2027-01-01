@@ -35,6 +35,12 @@ pub fn connection_page_valid(
     while index < rows.len() {
         let row = &rows[index];
         if !row.scoped || row.observed_sandbox != row.routed_sandbox {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!connection_row_in_scope(&rows@[index as int]));
+                assert(exists|i: int| 0 <= i < rows@.len()
+                    && !#[trigger] connection_row_in_scope(&rows@[i]));
+            }
             return false;
         }
         index += 1;
