@@ -1,0 +1,8 @@
+--- a/src/hosted/provider_link_policy.rs
++++ b/src/hosted/provider_link_policy.rs
+@@ -17,4 +17,3 @@
+ pub fn link_stamp_matches(current: LinkStamp, expected: LinkStamp) -> bool {
+-    current.runtime_epoch == expected.runtime_epoch
+-        && current.slot_epoch == expected.slot_epoch
++    current.slot_epoch == expected.slot_epoch
+         && (current.attachment.is_none() || current.attachment == expected.attachment)

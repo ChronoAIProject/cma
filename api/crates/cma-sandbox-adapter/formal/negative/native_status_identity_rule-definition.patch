@@ -1,0 +1,6 @@
+--- a/src/hosted/native_status_policy_spec.rs
++++ b/src/hosted/native_status_policy_spec.rs
+@@ -11,3 +11,2 @@
+     matches <==> bound_id is Some && bound_id->Some_0@ == sandbox_id@
+-        && bound_digest is Some && bound_digest->Some_0@ == request_digest@
+ }

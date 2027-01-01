@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_transport_impl.rs
++++ b/src/hosted/provider_transport_impl.rs
+@@ -12,3 +12,3 @@
+ pub fn hosted_status_lane(status_request: bool) -> NativeHttpLane {
+-    if status_request {
++    if !status_request {
+         NativeHttpLane::Status

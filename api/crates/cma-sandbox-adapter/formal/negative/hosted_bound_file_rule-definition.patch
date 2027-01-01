@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_transport_impl_spec.rs
++++ b/src/hosted/provider_transport_impl_spec.rs
+@@ -23,3 +23,3 @@
+ ) -> bool {
+-    matches <==> bound_runtime is Some && bound_runtime->Some_0@ == runtime@ && same_pod
++    matches <==> bound_runtime is Some && bound_runtime->Some_0@ == runtime@
+         && bound_sandbox is Some && bound_sandbox->Some_0@ == sandbox@

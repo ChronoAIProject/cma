@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_transport_impl_spec.rs
++++ b/src/hosted/provider_transport_impl_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn hosted_attached_conversation_rule(observed: Option<&str>, expected: &str, matches: bool) -> bool {
+-    matches <==> observed is Some && observed->Some_0@ == expected@
++    matches <==> observed is Some
+ }

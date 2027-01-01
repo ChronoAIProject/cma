@@ -11,7 +11,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 [features]
 qualification-hooks = []
 # Deterministic provider proofs for fixture backends in dependent crates.
-test-support = []
+test-support = ["cma-sandbox-adapter/test-support"]
 
 [dependencies]
 cma-runtime-wire = { path = "../cma-runtime-wire" }
@@ -50,6 +50,7 @@ url = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+cma-sandbox-adapter = { path = "../cma-sandbox-adapter", features = ["test-support"] }
 metrics-exporter-prometheus = { workspace = true }
 tracking-allocator = { version = "=0.4.0", default-features = false }
 flate2 = { workspace = true }
@@ -1633,9 +1634,6 @@ items = [
     "hosted::NYXID_PROXY_BASE_URL",
     "hosted::NativeRuntimeHydration",
     "hosted::NativeRuntimeTransport",
-    "hosted::NativeRuntimeTransport::Direct",
-    "hosted::NativeRuntimeTransport::KubernetesExec",
-    "hosted::NativeRuntimeTransport::KubernetesPortforward",
     "hosted::NativeStatusInspection",
     "hosted::NonexecutingRuntimeProof",
     "hosted::NumberedAccessToolOpen",

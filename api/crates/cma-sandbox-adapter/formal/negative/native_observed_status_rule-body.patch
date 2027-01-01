@@ -1,0 +1,7 @@
+--- a/src/hosted/native_transport/observation_policy.rs
++++ b/src/hosted/native_transport/observation_policy.rs
+@@ -7,3 +7,3 @@
+ pub fn observed_native_status(raw: u16) -> Option<u16> {
+-    if raw == 0 { None } else { Some(raw) }
++    if raw == 503 { None } else { Some(raw) }
+ }

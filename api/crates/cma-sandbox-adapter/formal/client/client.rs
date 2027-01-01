@@ -625,6 +625,12 @@ mod custody_key;
 mod custody_readback;
 
 mod provider_http;
+mod native_caller_witness_checks;
+mod native_http_observation_checks;
+mod native_status_checks;
+mod native_http_exchange_checks;
+mod hosted_link_checks;
+mod hosted_transport_policy_checks;
 
 mod pool_claim_admission;
 mod pool_model_records;

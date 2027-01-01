@@ -1,0 +1,7 @@
+--- a/src/hosted/native_transport/witness_policy_spec.rs
++++ b/src/hosted/native_transport/witness_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn witness_route_rule(post: bool, path: &str, route: Option<WitnessRoute>) -> bool {
+-    route == if post && path@ == "/runtime/workspaces/initialize"@ {
++    route == if path@ == "/runtime/workspaces/initialize"@ {
+         Some(WitnessRoute::Workspace)

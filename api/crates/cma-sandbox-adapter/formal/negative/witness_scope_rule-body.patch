@@ -1,0 +1,7 @@
+--- a/src/hosted/native_transport/witness_policy.rs
++++ b/src/hosted/native_transport/witness_policy.rs
+@@ -36,3 +36,3 @@
+     match route {
+-        WitnessRoute::Workspace => workspace,
++        WitnessRoute::Workspace => agent,
+         WitnessRoute::Agent => agent,

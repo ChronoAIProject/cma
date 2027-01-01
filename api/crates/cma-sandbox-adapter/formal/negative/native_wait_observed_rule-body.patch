@@ -1,0 +1,7 @@
+--- a/src/hosted/native_transport/observation_policy.rs
++++ b/src/hosted/native_transport/observation_policy.rs
+@@ -17,3 +17,3 @@
+ pub fn native_wait_observed(previous: bool, pending: bool) -> bool {
+-    previous || pending
++    pending
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_transport_impl_spec.rs
++++ b/src/hosted/provider_transport_impl_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn retained_attachment_authority_rule(fence: u64, absolute: bool, allowed: bool) -> bool {
+-    !allowed <==> fence == 0 || !absolute
++    !allowed <==> fence == 0
+ }
