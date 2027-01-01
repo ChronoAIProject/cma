@@ -278,3 +278,23 @@ fn component_allowance_preserves_both_arc_layouts() {
     assert_eq!(component_owner_capacity(u32::MAX as usize - 1, 1), Some(u32::MAX as usize));
     assert_eq!(component_owner_capacity(u32::MAX as usize, 1), None);
 }
+
+#[test]
+fn shared_owner_charge_includes_both_arcs() {
+    use cma_sandbox_contract::ingress_budget::{
+        sizing::shared_owner_bytes, sizing_rules::shared_owner_capacity, ReservationBundle,
+    };
+    use std::sync::atomic::AtomicUsize;
+
+    #[repr(C, align(2))]
+    struct ArcLayout<T> {
+        strong: AtomicUsize,
+        weak: AtomicUsize,
+        value: T,
+    }
+
+    let expected = size_of::<ArcLayout<[u8; 41]>>() + size_of::<ArcLayout<ReservationBundle>>();
+    assert_eq!(shared_owner_bytes::<[u8; 41]>(), expected);
+    assert_eq!(shared_owner_capacity(71, 53), 124);
+    assert_eq!(shared_owner_capacity(usize::MAX - 3, 3), usize::MAX);
+}

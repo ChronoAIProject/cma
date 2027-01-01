@@ -161,4 +161,9 @@ pub open spec fn component_owner_capacity_rule(
     }
 }
 
+
+pub open spec fn shared_owner_capacity_rule(payload: usize, reservation: usize, total: usize) -> bool {
+    total as int == payload as int + reservation as int
+}
+
 }

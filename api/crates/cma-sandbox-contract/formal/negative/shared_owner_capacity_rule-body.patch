@@ -1,0 +1,9 @@
+--- a/src/ingress_budget/sizing_rules.rs
++++ b/src/ingress_budget/sizing_rules.rs
+@@ -228,4 +228,4 @@
+ ))]
+ pub fn shared_owner_capacity(payload: usize, reservation: usize) -> usize {
+-    payload + reservation
+-}
++    payload
++}

@@ -3,7 +3,7 @@
 use super::sizing_rules::{
     allocation_total, array_capacity, channel_capacity, component_owner_capacity,
     initial_floors_fit, process_storage_capacity, same_class_bounds, scope_extension_storage,
-    semaphore_storage_capacity, with_process_floor,
+    semaphore_storage_capacity, shared_owner_capacity, with_process_floor,
 };
 use crate::{AdapterError, Result};
 use std::alloc::{Layout, LayoutError};
@@ -191,8 +191,12 @@ pub fn semaphore_storage_bytes() -> std::result::Result<usize, super::AdmissionR
 }
 
 /// Both Arc headers, the payload layout and the separately shared reservation.
+// formal: core — Add the exact payload and reservation Arc layouts. | Rust Layout | Both successful sizes fit in isize and their sum fits in usize. | ingress_budget::sizing_rules::shared_owner_capacity
 pub fn shared_owner_bytes<T>() -> usize {
-    shared_allocation_bytes::<T>() + shared_allocation_bytes::<super::ReservationBundle>()
+    shared_owner_capacity(
+        shared_allocation_bytes::<T>(),
+        shared_allocation_bytes::<super::ReservationBundle>(),
+    )
 }
 
 pub(crate) fn shared_allocation_bytes<T>() -> usize {

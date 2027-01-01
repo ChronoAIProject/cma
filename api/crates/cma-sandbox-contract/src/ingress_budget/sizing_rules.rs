@@ -220,3 +220,12 @@ pub fn component_owner_capacity(payload: usize, reservation: usize) -> Option<us
         None
     }
 }
+
+// Rule — Charge the complete payload and reservation Arc layouts together.
+#[cfg_attr(verus_keep_ghost, verus_spec(total =>
+    requires payload as int + reservation as int <= usize::MAX as int,
+    ensures shared_owner_capacity_rule(payload, reservation, total),
+))]
+pub fn shared_owner_capacity(payload: usize, reservation: usize) -> usize {
+    payload + reservation
+}
