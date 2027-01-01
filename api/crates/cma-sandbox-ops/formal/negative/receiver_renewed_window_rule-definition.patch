@@ -1,0 +1,6 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -87,3 +87,2 @@
+     &&& (*window is Some <==> renewed_receiver_identity_result(placed, pinned, renewed, true))
+-    &&& (*window matches Some(window) ==> receiver_renewed_deadline(&window) == deadline)
+ }

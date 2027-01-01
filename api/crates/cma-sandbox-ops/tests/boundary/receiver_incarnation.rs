@@ -1486,3 +1486,52 @@ fn confirmed_receiver_requires_the_exact_target_before_placement() {
         assert_eq!(observations.get(), 1);
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn renewed_receiver_reads_the_two_live_windows_in_order() {
+    use cma_operation_runner::receiver::{
+        ReceiverAcknowledgement, ReceiverIdentity, RetainedReceiver,
+    };
+    use cma_sandbox_ops::worker::receiver_acquisition::observe_renewed_receiver;
+    use std::{collections::VecDeque, time::Duration};
+    use tokio::time::Instant;
+
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let ack = |epoch| ReceiverAcknowledgement {
+        protocol: 1,
+        member: "member",
+        epoch,
+        sandbox: "sandbox",
+        receiver: RetainedReceiver {
+            generation: 3,
+            identity: ReceiverIdentity {
+                runtime: "runtime",
+                boot: "boot",
+                home: "home",
+            },
+        },
+    };
+    for (placed, epoch, previous, renewed, samples, expected) in [
+        (false, 2, 10, 11, &[][..], None),
+        (true, 3, 10, 11, &[][..], None),
+        (true, 2, 10, 11, &[10][..], None),
+        (true, 2, 10, 11, &[9, 11][..], None),
+        (true, 2, 10, 11, &[9, 10][..], Some(11)),
+        (true, 2, 10, 10, &[8, 9][..], Some(10)),
+    ] {
+        let mut samples: VecDeque<_> = samples.iter().copied().map(at).collect();
+        assert_eq!(
+            observe_renewed_receiver(
+                placed,
+                ack(2),
+                ack(epoch),
+                at(previous),
+                at(renewed),
+                || { samples.pop_front().unwrap() }
+            ),
+            expected.map(at),
+        );
+        assert!(samples.is_empty());
+    }
+}

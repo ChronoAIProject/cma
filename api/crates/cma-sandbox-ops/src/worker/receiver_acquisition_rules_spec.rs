@@ -1,4 +1,4 @@
-use cma_operation_runner::receiver::{checked_worker_receiver, revive_operation_renewal_result};
+use cma_operation_runner::receiver::{checked_worker_receiver, renewed_receiver_identity_result, revive_operation_renewal_result};
 use cma_runtime_wire::owner_protocol::sandbox_owner_token_result;
 use cma_sandbox_domain::lease::lease_facts;
 use cma_sandbox_domain::placement::bucket_assignment_result;
@@ -74,6 +74,18 @@ pub open spec fn confirmed_receiver_target_rule(
     &&& (route is Accept <==> actual == expected && placed == Some(true))
     &&& (route is CheckPlacement <==> actual == expected && placed is None)
     &&& (route is Refuse <==> actual != expected || placed == Some(false))
+}
+
+pub closed spec fn receiver_renewed_deadline<D>(window: &ReceiverRenewedWindow<D>) -> D {
+    window.deadline
+}
+
+pub open spec fn receiver_renewed_window_rule<D>(
+    placed: bool, pinned: ReceiverAcknowledgement<'_>, renewed: ReceiverAcknowledgement<'_>,
+    deadline: D, window: &Option<ReceiverRenewedWindow<D>>,
+) -> bool {
+    &&& (*window is Some <==> renewed_receiver_identity_result(placed, pinned, renewed, true))
+    &&& (*window matches Some(window) ==> receiver_renewed_deadline(&window) == deadline)
 }
 
 pub closed spec fn receiver_window_evidence<'a>(window: &ReceiverAuthorityWindow<'a>)

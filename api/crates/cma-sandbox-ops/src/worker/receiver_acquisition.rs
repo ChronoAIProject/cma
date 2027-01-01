@@ -9,9 +9,10 @@ use cma_operation_runner::{
     },
     receiver::{
         advance_receiver_server_time, provider_entry, provider_startup_window_ms,
-        receiver_grant_plan, receiver_rollback_plan, receiver_window_live, DisplacedClaimAction,
-        ProviderEntry, ReceiverGrantPlan, ReceiverGrantRefresh, ReceiverGrantStep,
-        ReceiverGrantWindow, ReceiverRollbackPlan, WorkerLeaseAcquisition, WorkerReclaim,
+        receiver_grant_plan, receiver_rollback_plan, receiver_window_live,
+        renewed_receiver_deadline, DisplacedClaimAction, ProviderEntry, ReceiverAcknowledgement,
+        ReceiverGrantPlan, ReceiverGrantRefresh, ReceiverGrantStep, ReceiverGrantWindow,
+        ReceiverRollbackPlan, WorkerLeaseAcquisition, WorkerReclaim,
     },
 };
 use cma_runtime_wire::owner_protocol::SANDBOX_RECEIVER_LEASE_MS;
@@ -30,10 +31,10 @@ use super::receiver_acquisition_rules::{
     confirmed_receiver_target, operation_grant_readback, provider_entry_outcome,
     provider_preparation, receiver_authority_live, receiver_authority_window, receiver_claim_gate,
     receiver_grant_clock_window, receiver_initial_renewal, receiver_operation_support,
-    receiver_provider_window, receiver_refresh_progress, receiver_rollback_entry,
-    reclaimed_receiver, refreshed_grant_readback, scoped_receiver_read, scoped_receiver_readback,
-    stopped_provider_observation, stopped_provider_window, ConfirmedReceiverTarget,
-    ObservedProviderEntry, OperationGrantRenewal, ProviderPreparation,
+    receiver_provider_window, receiver_refresh_progress, receiver_renewed_window,
+    receiver_rollback_entry, reclaimed_receiver, refreshed_grant_readback, scoped_receiver_read,
+    scoped_receiver_readback, stopped_provider_observation, stopped_provider_window,
+    ConfirmedReceiverTarget, ObservedProviderEntry, OperationGrantRenewal, ProviderPreparation,
     ReceiverAuthorityObservation, ReceiverClaimGate, ReceiverOperationAdmission,
     ReceiverRefreshProgress, ReceiverRollbackEntry, RefreshedGrantReadback, ScopedReceiverReadback,
 };
@@ -474,6 +475,24 @@ pub fn confirm_receiver_target(
         ),
         ConfirmedReceiverTarget::Accept => true,
     }
+}
+
+// formal: blocked — Read the prior deadline before the renewed deadline and only for matching custody. | monotonic clock observations | receiver_renewed_window, receiver_window_live, renewed_receiver_deadline | receiver_incarnation::renewed_receiver_reads_the_two_live_windows_in_order
+pub fn observe_renewed_receiver(
+    placed: bool,
+    pinned: ReceiverAcknowledgement<'_>,
+    renewed: ReceiverAcknowledgement<'_>,
+    previous: Instant,
+    current: Instant,
+    mut now: impl FnMut() -> Instant,
+) -> Option<Instant> {
+    let window = receiver_renewed_window(placed, pinned, renewed, current)?;
+    let previous = previous.saturating_duration_since(now()).as_nanos();
+    if !receiver_window_live(previous) {
+        return None;
+    }
+    let renewed = window.deadline.saturating_duration_since(now()).as_nanos();
+    renewed_receiver_deadline(previous, renewed, window.deadline)
 }
 
 // formal: blocked — Sample time only for the accepted token or undispatched Create proof. | monotonic time callback | receiver_authority_window, receiver_authority_live | receiver_incarnation::receiver_authority_requires_the_owner_window_and_exact_target

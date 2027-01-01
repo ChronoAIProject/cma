@@ -5,14 +5,16 @@ use cma_operation_runner::receiver::CachedReceiver;
 use cma_operation_runner::receiver::{
     receiver_epoch_requires_binding, receiver_renewal_plan, receiver_renewal_progress,
     receiver_scope_identity_matches, receiver_send_action, receiver_window_live,
-    renewed_receiver_deadline, renewed_receiver_matches, worker_claim_matches,
-    ReceiverAcknowledgement, ReceiverClaimPurpose, ReceiverIdentity, ReceiverRenewal,
-    ReceiverSendAction, ReceiverSendObservation, RetainedReceiver, WorkerReceiverAuthority,
+    worker_claim_matches, ReceiverAcknowledgement, ReceiverClaimPurpose, ReceiverIdentity,
+    ReceiverRenewal, ReceiverSendAction, ReceiverSendObservation, RetainedReceiver,
+    WorkerReceiverAuthority,
 };
 #[cfg(test)]
 use cma_sandbox_ops::worker::receiver_placement::while_placed;
 use cma_sandbox_ops::worker::{
-    receiver_acquisition::{authorize_receiver, confirm_receiver_target, read_scoped_receiver},
+    receiver_acquisition::{
+        authorize_receiver, confirm_receiver_target, observe_renewed_receiver, read_scoped_receiver,
+    },
     receiver_acquisition_rules::ReceiverAuthorityObservation,
     receiver_placement::{self, RENEWAL_GRANT_MIN_REMAINING},
     receiver_reuse::{self, CachedReceiverRequest},
@@ -460,33 +462,20 @@ pub(in crate::sandbox) async fn with_confirmed_sandbox_receiver<F: Future>(
     .await)
 }
 
-// formal: core — Project the exact wire acknowledgement and sample both live deadlines. | receiver::renewed_receiver_matches
+// formal: blocked — Forward the original wire acknowledgements and monotonic deadlines. | Tokio Instant | observe_renewed_receiver | sandbox::worker::scheduling::receiver_authority::tests::validate_renewed_receiver_rejects_mismatched_or_unplaced_authority
 fn validate_renewed_receiver(
     pinned: &ConfirmedSandboxReceiver,
     renewed: &ConfirmedSandboxReceiver,
     previous: Instant,
     placed: bool,
 ) -> Option<Instant> {
-    if !renewed_receiver_matches(
+    observe_renewed_receiver(
         placed,
         receiver_acknowledgement(pinned),
         receiver_acknowledgement(renewed),
-    ) {
-        return None;
-    }
-    let previous_remaining = previous
-        .saturating_duration_since(Instant::now())
-        .as_nanos();
-    if !receiver_window_live(previous_remaining) {
-        return None;
-    }
-    renewed_receiver_deadline(
-        previous_remaining,
-        renewed
-            .valid_until
-            .saturating_duration_since(Instant::now())
-            .as_nanos(),
+        previous,
         renewed.valid_until,
+        Instant::now,
     )
 }
 

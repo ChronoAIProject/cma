@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -181,3 +181,3 @@
+ ) -> Option<ReceiverRenewedWindow<Deadline>> {
+-    if renewed_receiver_matches(placed, pinned, renewed) {
++    if renewed_receiver_matches(true, pinned, renewed) {
+         Some(ReceiverRenewedWindow { deadline })

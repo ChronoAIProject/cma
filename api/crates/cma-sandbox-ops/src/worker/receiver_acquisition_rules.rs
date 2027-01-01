@@ -7,10 +7,11 @@ use cma_operation_runner::{
     },
     receiver::{
         advance_receiver_server_time, provider_startup_window_required, receiver_operation_renews,
-        receiver_scope_identity_matches, receiver_window_live, worker_receiver_authorizes,
-        worker_receiver_token, worker_unbound_create_authorizes, ProviderEntry, ReceiverClaim,
-        ReceiverGrantWindow, ReceiverIdentity, ReceiverQuiescence, ReceiverRollbackPlan,
-        RetainedReceiver, TakeoverTarget, WorkerReceiverAuthority, WorkerReceiverToken,
+        receiver_scope_identity_matches, receiver_window_live, renewed_receiver_matches,
+        worker_receiver_authorizes, worker_receiver_token, worker_unbound_create_authorizes,
+        ProviderEntry, ReceiverAcknowledgement, ReceiverClaim, ReceiverGrantWindow,
+        ReceiverIdentity, ReceiverQuiescence, ReceiverRollbackPlan, RetainedReceiver,
+        TakeoverTarget, WorkerReceiverAuthority, WorkerReceiverToken,
     },
 };
 use cma_sandbox_domain::{
@@ -162,6 +163,26 @@ pub fn confirmed_receiver_target(
         None => ConfirmedReceiverTarget::CheckPlacement,
         Some(true) => ConfirmedReceiverTarget::Accept,
         Some(false) => ConfirmedReceiverTarget::Refuse,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReceiverRenewedWindow<Deadline> {
+    pub(super) deadline: Deadline,
+}
+
+// Rule — Retain the original deadline only for a matching renewed acknowledgement under placement.
+#[cfg_attr(verus_keep_ghost, verus_spec(window => ensures receiver_renewed_window_rule(placed, pinned, renewed, deadline, &window)))]
+pub fn receiver_renewed_window<Deadline>(
+    placed: bool,
+    pinned: ReceiverAcknowledgement<'_>,
+    renewed: ReceiverAcknowledgement<'_>,
+    deadline: Deadline,
+) -> Option<ReceiverRenewedWindow<Deadline>> {
+    if renewed_receiver_matches(placed, pinned, renewed) {
+        Some(ReceiverRenewedWindow { deadline })
+    } else {
+        None
     }
 }
 
