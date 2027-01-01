@@ -13,12 +13,14 @@ mod adapter_error_client;
 mod custody_client;
 mod ingress_diagnostic_text_client;
 mod ingress_failure_client;
+mod sizing_rules_client;
 mod ingress_root_storage_client;
 mod native_authority_client;
 mod provider_finality_client;
 mod provider_receipts_client;
 mod provider_selection_client;
 mod runtime_output_ack_error_client;
+mod runtime_output_rules_client;
 
 verus! {
 

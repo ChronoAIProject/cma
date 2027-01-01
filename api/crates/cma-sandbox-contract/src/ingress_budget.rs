@@ -53,6 +53,7 @@ pub mod root_storage {
 }
 pub mod scope;
 pub mod sizing;
+pub mod sizing_rules;
 pub mod watch;
 
 pub use crate::conversation_channel::admitted::{

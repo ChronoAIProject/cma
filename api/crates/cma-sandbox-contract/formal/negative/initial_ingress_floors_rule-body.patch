@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/sizing_rules.rs
++++ b/src/ingress_budget/sizing_rules.rs
+@@ -16,3 +16,3 @@
+     };
+-    control > 0 && transformation > 0 && floors < total && total <= u32::MAX as usize
++    control > 0 && transformation > 0 && floors <= total && total <= u32::MAX as usize
+ }

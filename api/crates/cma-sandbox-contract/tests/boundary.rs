@@ -30,3 +30,9 @@ mod ingress_failure;
 
 #[path = "boundary/runtime_output_ack_error.rs"]
 mod runtime_output_ack_error;
+
+#[path = "boundary/sizing_rules.rs"]
+mod sizing_rules;
+
+#[path = "boundary/runtime_output_rules.rs"]
+mod runtime_output_rules;

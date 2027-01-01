@@ -11,6 +11,7 @@ use std::sync::Mutex;
 use tokio::sync::mpsc;
 
 use crate::runtime_output_ack_error::AckErrorDisposition;
+use crate::runtime_output_rules::{ack_copy_bytes, ack_identity_fits};
 pub use crate::runtime_output_ack_error::AdmittedAckError;
 
 // formal: core — Translate the exact acknowledgement disposition using the current diagnostic admission. | runtime_output_ack_error::AdmittedAckError::disposition
@@ -76,10 +77,11 @@ impl AdmittedAckSender {
     }
 
     fn send_admitted(&self, source: &RuntimeOutputSource) -> Result<(), AdmittedAckError> {
-        if source.stream_id.len() > 36
-            || source.native_conversation_id.len() > 1024
-            || source.payload_sha256.len() > 64
-        {
+        if !ack_identity_fits(
+            source.stream_id.len(),
+            source.native_conversation_id.len(),
+            source.payload_sha256.len(),
+        ) {
             return Err(AdmittedAckError::IdentityTooLarge);
         }
         let _enqueue = self
@@ -113,12 +115,9 @@ impl RuntimeOutputReceipt {
             &[36, 1024, 64, shared_owner_bytes::<RuntimeOutputSource>()],
         )?
         .requested_bytes();
-        let copies = capacity
-            .checked_add(1)
-            .and_then(|n| n.checked_mul(source))
-            .ok_or_else(|| {
-                crate::AdapterError::Rejected("acknowledgement layout overflow".into())
-            })?;
+        let copies = ack_copy_bytes(capacity, source).ok_or_else(|| {
+            crate::AdapterError::Rejected("acknowledgement layout overflow".into())
+        })?;
         AllocationPlan::new(
             "attachment acknowledgement control",
             &[

@@ -26,6 +26,7 @@ pub use cma_runtime_wire::prompt_identity::PromptIdentity;
 pub use error::{AdapterError, Result, RuntimeContractMismatch};
 pub mod runtime_output;
 pub mod runtime_output_ack_error;
+pub mod runtime_output_rules;
 pub mod runtime_output_update;
 pub use runtime_output::{RuntimeOutputReceipt, RuntimeOutputSource};
 pub use runtime_output_update::RuntimeOutputUpdate;

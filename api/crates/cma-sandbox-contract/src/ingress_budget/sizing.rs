@@ -1,5 +1,6 @@
 //! Checked requested-capacity manifests, separate from wire bytes and RSS.
 
+use super::sizing_rules::{initial_floors_fit, with_process_floor};
 use crate::{AdapterError, Result};
 use std::alloc::{Layout, LayoutError};
 use std::num::NonZeroUsize;
@@ -61,6 +62,7 @@ pub struct ClassBounds {
 }
 
 impl ClassBounds {
+    // formal: core — Observe the platform and original plans, then require the exact resident floors. | ingress_budget::sizing_rules::initial_floors_fit
     pub fn new(
         total: usize,
         concurrent_control: AllocationPlan,
@@ -76,11 +78,7 @@ impl ClassBounds {
             ],
         )?
         .requested_bytes();
-        let floors = control
-            .checked_add(transformation)
-            .and_then(|bytes| bytes.checked_add(metadata))
-            .ok_or_else(invalid)?;
-        if control == 0 || transformation == 0 || floors >= total || total > u32::MAX as usize {
+        if !initial_floors_fit(total, control, transformation, metadata) {
             return Err(invalid());
         }
         Ok(Self {
@@ -119,19 +117,12 @@ impl ClassBounds {
     }
 
     /// Process-static allocations precede admitted load and outlive attachments.
+    // formal: core — Preserve the original metadata and increase it only while both floors and data still fit. | ingress_budget::sizing_rules::with_process_floor
     pub fn with_process_storage(mut self, plan: AllocationPlan) -> Result<Self> {
-        let metadata = self
-            .metadata
-            .checked_add(plan.requested_bytes())
-            .ok_or_else(invalid)?;
-        let reserved = metadata
-            .checked_add(self.control)
-            .and_then(|bytes| bytes.checked_add(self.transformation))
-            .ok_or_else(invalid)?;
-        if reserved >= self.total {
-            return Err(invalid());
-        }
-        self.metadata = metadata;
+        self.metadata = with_process_floor(
+            self.total, self.control, self.transformation, self.metadata, plan.requested_bytes(),
+        )
+        .ok_or_else(invalid)?;
         Ok(self)
     }
 
