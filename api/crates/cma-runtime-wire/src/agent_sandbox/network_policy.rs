@@ -1,6 +1,9 @@
 //! Operator-owned Template policy. The controller owns selectors and NetworkPolicies.
 use k8s_openapi::api::networking::v1::{NetworkPolicyEgressRule, NetworkPolicyIngressRule, NetworkPolicyPeer, NetworkPolicyPort};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+#[cfg(not(verus_keep_ghost))]
+use serde::Deserialize;
+#[cfg(not(verus_keep_ghost))]
 use serde_json::Value;
 
 use super::network_policy_rules::*;
@@ -14,6 +17,7 @@ pub struct NativeTemplateNetworkPolicy {
 // Kubernetes rules contain only strings, integer ports and structural selectors.
 impl Eq for NativeTemplateNetworkPolicy {}
 
+#[cfg(not(verus_keep_ghost))]
 impl<'de> Deserialize<'de> for NativeTemplateNetworkPolicy {
     // formal: blocked — Decode the original typed Kubernetes rules and refuse its noncanonical raw fields. | Serde and Kubernetes generated value codec | Assert raw and encoded typed equality before exact policy validation. | network_policy::typed_policy_rejects_unknown_and_preserves_raw_order
     fn deserialize<D: serde::Deserializer<'de>>(
@@ -44,6 +48,7 @@ impl<'de> Deserialize<'de> for NativeTemplateNetworkPolicy {
 
 impl NativeTemplateNetworkPolicy {
     // formal: blocked — Enforce the original raw byte bound before decoding the actual policy. | Serde JSON | Apply the exact checked byte bound and keep both rejection diagnostics. | network_policy::typed_policy_rejects_unknown_and_preserves_raw_order
+    #[cfg(not(verus_keep_ghost))]
     pub fn parse(raw: &str) -> Result<Self> {
         if !network_policy_byte_count(raw.len()) {
             return Err(rejected("native Template network policy exceeds its bound"));
