@@ -517,6 +517,24 @@ pub fn cold_home_needs_reservation<Home>(existing: Option<&Home>) -> bool {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
+pub enum ColdHomeReservation<Reservation> {
+    Keep(Reservation),
+    Read,
+}
+
+// Rule — Reuse the exact previewed reservation; read again only without that preview.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures cold_home_reservation_rule(preview, action)))]
+pub fn cold_home_reservation<Reservation>(
+    preview: Option<Reservation>,
+) -> ColdHomeReservation<Reservation> {
+    match preview {
+        Some(original) => ColdHomeReservation::Keep(original),
+        None => ColdHomeReservation::Read,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum ColdHomeAdoption<Authority> {
     Publish(Authority),
     ReadClaim,

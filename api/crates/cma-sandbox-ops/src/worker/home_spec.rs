@@ -218,6 +218,13 @@ pub open spec fn cold_home_needs_reservation_rule<Home>(existing: Option<&Home>,
     reserve <==> existing is None
 }
 
+pub open spec fn cold_home_reservation_rule<Reservation>(
+    preview: Option<Reservation>, action: ColdHomeReservation<Reservation>,
+) -> bool {
+    &&& (action is Read <==> preview is None)
+    &&& (preview matches Some(original) ==> action == ColdHomeReservation::Keep(original))
+}
+
 pub open spec fn cold_home_adoption_rule<Authority>(
     observed: Option<Authority>, action: ColdHomeAdoption<Authority>,
 ) -> bool {

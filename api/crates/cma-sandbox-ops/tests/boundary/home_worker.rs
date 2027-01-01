@@ -1279,13 +1279,21 @@ fn cold_home_recovered_pool_and_scope_are_exact() {
 #[test]
 fn cold_home_publication_uses_the_original_observation() {
     use cma_sandbox_ops::worker::home::{
-        cold_home_adoption, cold_home_advance, cold_home_needs_reservation, ColdHomeAdoption,
-        ColdHomeAdvance,
+        cold_home_adoption, cold_home_advance, cold_home_needs_reservation, cold_home_reservation,
+        ColdHomeAdoption, ColdHomeAdvance, ColdHomeReservation,
     };
 
     let original = String::from("original Home");
     assert!(cold_home_needs_reservation(None::<&String>));
     assert!(!cold_home_needs_reservation(Some(&original)));
+    assert_eq!(
+        cold_home_reservation(Some((&original, true))),
+        ColdHomeReservation::Keep((&original, true))
+    );
+    assert_eq!(
+        cold_home_reservation(None::<&String>),
+        ColdHomeReservation::Read
+    );
     assert!(matches!(
         cold_home_adoption(None::<&String>),
         ColdHomeAdoption::ReadClaim

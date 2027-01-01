@@ -1,0 +1,7 @@
+--- a/src/worker/home_spec.rs
++++ b/src/worker/home_spec.rs
+@@ -224,3 +224,3 @@
+     &&& (action is Read <==> preview is None)
+-    &&& (preview matches Some(original) ==> action == ColdHomeReservation::Keep(original))
++    &&& (preview matches Some(original) ==> action is Keep)
+ }

@@ -26,13 +26,13 @@ use super::{
         cold_home_adoption, cold_home_advance, cold_home_entry, cold_home_execution,
         cold_home_guarded_pool, cold_home_machine_lane, cold_home_needs_reservation,
         cold_home_next, cold_home_pool_fallback, cold_home_pool_recovery, cold_home_readback,
-        cold_home_recover_pool, cold_home_release_guard, cold_home_runtime_evidence,
-        cold_home_scope_result, cold_home_warm_pool, confirm_cold_home_dispatch,
-        prepare_cold_home_runtime, retain_home_observation, select_cold_home_journal,
-        write_cold_home_progress, ColdHomeAdoption, ColdHomeAdvance, ColdHomeExecution,
-        ColdHomeNext, ColdHomePoolReadback, ColdHomePoolRecovery, ColdHomePoolSelection,
-        ColdHomePreparation, ColdHomeReleaseStage, ColdHomeRuntimeRefusal, ColdHomeWrite,
-        ColdHomeWriteRefusal,
+        cold_home_recover_pool, cold_home_release_guard, cold_home_reservation,
+        cold_home_runtime_evidence, cold_home_scope_result, cold_home_warm_pool,
+        confirm_cold_home_dispatch, prepare_cold_home_runtime, retain_home_observation,
+        select_cold_home_journal, write_cold_home_progress, ColdHomeAdoption, ColdHomeAdvance,
+        ColdHomeExecution, ColdHomeNext, ColdHomePoolReadback, ColdHomePoolRecovery,
+        ColdHomePoolSelection, ColdHomePreparation, ColdHomeReleaseStage, ColdHomeReservation,
+        ColdHomeRuntimeRefusal, ColdHomeWrite, ColdHomeWriteRefusal,
     },
     retry::{initial_home_recheck_enabled, initial_native_retry_class},
     retry_rules::relative_create_retry,
@@ -229,9 +229,9 @@ async fn bind_dispatched_cold_runtime(
             native_pool: None,
         };
         home.validate(&parent.id).map_err(|_| PhaseBError::Fatal)?;
-        let (mut request, requires_current_release) = match reservation {
-            Some(reserved) => reserved,
-            None => port.reservation(&parent).await?,
+        let (mut request, requires_current_release) = match cold_home_reservation(reservation) {
+            ColdHomeReservation::Keep(reserved) => reserved,
+            ColdHomeReservation::Read => port.reservation(&parent).await?,
         };
         request.native_canary_image = port.canary_image(&parent).await?;
         if let Some(v2) =

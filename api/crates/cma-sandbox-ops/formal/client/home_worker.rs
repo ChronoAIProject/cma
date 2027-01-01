@@ -2,6 +2,14 @@ use cma_sandbox_ops::worker::home::*;
 use std::cmp::Ordering;
 
 verus! {
+pub fn check_cold_home_reservation_rule(preview: Option<(u64, bool)>) {
+    let recorded = cold_home_reservation(Some((91u64, true)));
+    let unread = cold_home_reservation(None::<(u64, bool)>);
+    assert(recorded == ColdHomeReservation::Keep((91u64, true)) && unread is Read); // checks cold_home_reservation_rule with check_cold_home_reservation_rule in home_worker::cold_home_publication_uses_the_original_observation
+    let selected = cold_home_reservation(preview);
+    assert(preview matches Some(original) ==> selected == ColdHomeReservation::Keep(original));
+}
+
 pub fn check_cold_home_needs_reservation_rule(existing: Option<&u64>) {
     let absent = cold_home_needs_reservation(None::<&u64>);
     let present = cold_home_needs_reservation(Some(&77u64));

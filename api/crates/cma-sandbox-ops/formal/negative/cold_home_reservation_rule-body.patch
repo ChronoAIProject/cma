@@ -1,0 +1,7 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -530,3 +530,3 @@
+     match preview {
+-        Some(original) => ColdHomeReservation::Keep(original),
++        Some(_) => ColdHomeReservation::Read,
+         None => ColdHomeReservation::Read,
