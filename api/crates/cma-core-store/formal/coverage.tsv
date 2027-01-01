@@ -1388,7 +1388,7 @@ agent_tool_open_admission::tool_open_agent_qualified	agent_tool_open_admission.r
     ensures tool_open_agent_qualification_rule(facts, runtime_matches, allowed)
 ))]"	proved	Contract: tool_open_agent_qualification_rule	tool_open_agent_qualification_rule	agent_tool_open_admission_client::check_tool_open_agent_qualification	tool_open_agent_qualification_rule	proof	cma-core-store	agent_tool_open_admission::qualified_open_needs_both_digests_and_current_parents	deciding
 agent_tool_open_admission::tool_open_is_published	agent_tool_open_admission.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
-    requires open_matches ==> read_generations.requires(()),
+    requires open_matches ==> tool_open_generations_ready(read_generations),
     ensures tool_open_publication_rule(open_matches, read_generations, allowed)
 ))]"	proved	Contract: tool_open_publication_rule	tool_open_publication_rule	agent_tool_open_admission_client::check_tool_open_publication	tool_open_publication_rule	proof	cma-core-store	agent_tool_open_admission::published_open_needs_the_same_present_generation	deciding
 agent_tool_open_admission::tool_open_options_match	agent_tool_open_admission.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>

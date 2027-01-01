@@ -42,7 +42,7 @@ pub fn tool_open_options_match<'a, T>(
 
 /// Publication needs a matching Open and a present generation in both records.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
-    requires open_matches ==> read_generations.requires(()),
+    requires open_matches ==> tool_open_generations_ready(read_generations),
     ensures tool_open_publication_rule(open_matches, read_generations, allowed)
 ))]
 pub fn tool_open_is_published(

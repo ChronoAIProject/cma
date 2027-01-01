@@ -32,7 +32,7 @@ pub open spec fn tool_open_publication_rule<R: FnOnce() -> (Option<u64>, Option<
     open_matches: bool, read_generations: R, allowed: bool,
 ) -> bool {
     if open_matches {
-        exists |generations: (Option<u64>, Option<u64>)| #[trigger] read_generations.ensures((), generations)
+        tool_open_generations_ready(read_generations) && exists |generations: (Option<u64>, Option<u64>)| #[trigger] read_generations.ensures((), generations)
             && tool_open_generation_rule(generations.0, generations.1, allowed)
     } else {
         !allowed
@@ -139,6 +139,17 @@ pub open spec fn tool_open_dispatch_confirmed<E, D: FnOnce() -> Result<bool, E>>
     read_dispatch: D,
 ) -> bool {
     read_dispatch.ensures((), Ok(true))
+}
+
+#[verifier::prophetic]
+pub open spec fn tool_open_generations_ready<R: FnOnce() -> (Option<u64>, Option<u64>)>(
+    read_generations: R,
+) -> bool {
+    &&& read_generations.requires(())
+    &&& exists |answer: (Option<u64>, Option<u64>)| #[trigger] read_generations.ensures((), answer)
+    &&& forall |first: (Option<u64>, Option<u64>), second: (Option<u64>, Option<u64>)|
+        #[trigger] read_generations.ensures((), first) && #[trigger] read_generations.ensures((), second)
+            ==> first == second
 }
 
 }

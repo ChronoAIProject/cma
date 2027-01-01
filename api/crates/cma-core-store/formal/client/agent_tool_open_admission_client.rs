@@ -29,9 +29,23 @@ pub fn check_tool_open_options() {
 pub fn check_tool_open_publication() {
     let generations = || -> (out: (Option<u64>, Option<u64>))
         ensures out == (Some(15u64), Some(16u64)) { (Some(15), Some(16)) };
+    proof {
+        assert(generations.requires(()));
+        assert(generations.ensures((), (Some(15u64), Some(16u64))));
+        assert forall |first: (Option<u64>, Option<u64>), second: (Option<u64>, Option<u64>)|
+            #[trigger] generations.ensures((), first) && #[trigger] generations.ensures((), second)
+            implies first == second by {}
+    }
     let stale = tool_open_is_published(true, generations);
     let generations = || -> (out: (Option<u64>, Option<u64>))
         ensures out == (Some(16u64), Some(16u64)) { (Some(16), Some(16)) };
+    proof {
+        assert(generations.requires(()));
+        assert(generations.ensures((), (Some(16u64), Some(16u64))));
+        assert forall |first: (Option<u64>, Option<u64>), second: (Option<u64>, Option<u64>)|
+            #[trigger] generations.ensures((), first) && #[trigger] generations.ensures((), second)
+            implies first == second by {}
+    }
     let exact = tool_open_is_published(true, generations);
     let unavailable = || -> (out: (Option<u64>, Option<u64>))
         requires false { (None, None) };
