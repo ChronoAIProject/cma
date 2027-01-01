@@ -5501,6 +5501,8 @@ items = [
     "acp_calls::follows_output",
     "acp_calls::result",
     "acp_calls::wait",
+    "acp_calls::OutputProgress",
+    "acp_calls::OutputProgress::advanced",
     "acp_output",
     "acp_output::HEADER_BYTES",
     "acp_output::Position",

@@ -546,7 +546,13 @@ mod storage_custody {
     }
     #[tokio::test]
     async fn pending_response_outlives_progress_shutdown() {
-        use cma_sandbox_adapter::acp_calls::{wait, WaitError};
+        use cma_sandbox_adapter::acp_calls::{wait, OutputProgress, WaitError};
+        struct Closed;
+        impl OutputProgress for Closed {
+            fn advanced(&mut self) -> impl std::future::Future<Output = bool> + Send + '_ {
+                std::future::ready(false)
+            }
+        }
         use std::time::Duration;
         for method in ["initialize", "session/load", "session/resume"] {
             assert!(acp_calls::follows_output(method));
@@ -555,14 +561,14 @@ mod storage_custody {
         let result = wait(
             std::future::ready(Ok::<u8, ()>(3)),
             Duration::from_secs(60),
-            Some(async || false),
+            Some(Closed),
         )
         .await;
         assert_eq!(result, Ok(3));
         let result = wait(
             std::future::ready(Err::<u8, _>(())),
             Duration::from_secs(60),
-            Some(async || false),
+            Some(Closed),
         )
         .await;
         assert_eq!(result, Err(WaitError::Lost));

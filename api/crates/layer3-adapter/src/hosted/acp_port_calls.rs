@@ -7,6 +7,13 @@ use crate::hosted::retained_json::JsonFrame;
 use crate::ingress_budget::diagnostic::make;
 use crate::AdapterError;
 
+impl native::OutputProgress for crate::ingress_budget::observation::DeliveryWatchReceiver<u64> {
+    // formal: no decision — Await the original watch and project its success tag.
+    async fn advanced(&mut self) -> bool {
+        self.changed().await.is_ok()
+    }
+}
+
 struct RetainedLoad<'a>(&'a super::progress::ProgressSender<Option<tokio::time::Instant>>);
 
 impl Drop for RetainedLoad<'_> {
@@ -105,14 +112,7 @@ impl Bridge {
                     format_args!("{method} lost its answer"),
                 )
             };
-            let mut progress = progress;
-            native::wait(
-                waiting,
-                deadline,
-                progress
-                    .as_mut()
-                    .map(|progress| async move || progress.changed().await.is_ok()),
-            )
+            native::wait(waiting, deadline, progress)
             .await
             .map_err(|error| match error {
                 native::WaitError::Lost => lost(()),

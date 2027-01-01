@@ -13,11 +13,16 @@ pub fn follows_output(method: &str) -> bool {
     matches!(method, "initialize" | "session/load" | "session/resume")
 }
 
+/// The original durable output receiver owns the pending watch operation.
+pub trait OutputProgress: Send {
+    fn advanced(&mut self) -> impl Future<Output = bool> + Send + '_;
+}
+
 // formal: blocked — Reset the idle deadline only after successful durable progress. | Tokio timer and provider watch | Keep the existing outer sign-in deadline across watch shutdown and abandon only the idle timer. | acp_evidence_tests::pending_response_outlives_progress_shutdown
 pub async fn wait<T, E>(
     mut waiting: impl Future<Output = Result<T, E>> + Unpin,
     deadline: Duration,
-    progress: Option<impl AsyncFnMut() -> bool>,
+    progress: Option<impl OutputProgress>,
 ) -> Result<T, WaitError> {
     let Some(mut changed) = progress else {
         return tokio::time::timeout(deadline, waiting)
@@ -31,7 +36,7 @@ pub async fn wait<T, E>(
         tokio::select! {
             result=&mut waiting=>return result.map_err(|_|WaitError::Lost),
             _=&mut idle=>return Err(WaitError::Stalled),
-            advanced=changed()=>{
+            advanced=changed.advanced()=>{
                 if !advanced{return waiting.await.map_err(|_|WaitError::Lost);}
                 idle.as_mut().reset(tokio::time::Instant::now()+deadline);
             }
