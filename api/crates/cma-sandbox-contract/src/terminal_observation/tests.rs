@@ -1,5 +1,5 @@
 use super::*;
-use crate::conversation_output::{PromptResponse, TurnStopReason};
+use agent_client_protocol_schema::v1::{PromptResponse, StopReason as TurnStopReason};
 use crate::{PromptIdentity, RuntimeOutputReceipt, RuntimeOutputSource, RuntimeOutputUpdate};
 use std::sync::Arc;
 

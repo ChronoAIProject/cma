@@ -277,7 +277,7 @@ pub fn active() -> Option<&'static Observer> {
 #[cfg(test)]
 #[test]
 fn terminal_replay_requires_a_prompt_or_a_retained_source() {
-    use crate::conversation_output::{PromptResponse, TurnStopReason};
+    use agent_client_protocol_schema::v1::{PromptResponse, StopReason as TurnStopReason};
     use crate::{RuntimeOutputReceipt, RuntimeOutputSource, RuntimeOutputUpdate};
 
     let terminal = ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn));
