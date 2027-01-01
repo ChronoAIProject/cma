@@ -75,17 +75,10 @@ struct StoredStop {
     stop: RuntimeStop,
 }
 
-// formal: blocked — Preserve the committed physical Pause on matching pinned creations. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
-pub(in crate::store) async fn retain_pause(
-    store: &MongoSandboxStore,
-    session: &mut ClientSession,
-    parent: &Sandbox,
-    proof: RevivePauseProof,
-) -> Result<(), ApplyError> {
-    let binding = proof
-        .stop_binding(parent)
-        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-    let stop = RuntimeStop {
+// formal: blocked — Project the original binding and Home from the validated Pause receipt. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+fn paused_runtime(parent: &Sandbox, proof: RevivePauseProof) -> Option<RuntimeStop> {
+    let binding = proof.stop_binding(parent)?;
+    Some(RuntimeStop {
         sandbox: proof.runtime.sandbox_id.to_string(),
         runtime: RuntimeIdentity {
             runtime: binding.runtime_id.clone(),
@@ -94,7 +87,18 @@ pub(in crate::store) async fn retain_pause(
             home: proof.runtime.home_identity.clone(),
         },
         physical: PhysicalStop::Pause(proof),
-    };
+    })
+}
+
+// formal: blocked — Preserve the committed physical Pause on matching pinned creations. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+pub(in crate::store) async fn retain_pause(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    parent: &Sandbox,
+    proof: RevivePauseProof,
+) -> Result<(), ApplyError> {
+    let stop =
+        paused_runtime(parent, proof).ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
     retain_stop(store, session, parent, stop).await
 }
 
@@ -287,11 +291,10 @@ fn observe(
 // formal: blocked — Ask the native provider only for a successor on the pin's same retained Home and member. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
 async fn observe_replacement(
     row: &Document,
-    lease: &ActiveOpLease,
     parent: &Sandbox,
     adapter: &dyn layer3_adapter::SandboxAdapter,
     deployment: &str,
-) -> Result<Option<Document>, SandboxStoreError> {
+) -> Result<Option<RuntimeStop>, SandboxStoreError> {
     let Some(policy) = adapter.retained_startup_policy() else {
         return Ok(None);
     };
@@ -350,17 +353,10 @@ async fn observe_replacement(
     {
         return Ok(None);
     }
-    let stop = RuntimeStop {
+    Ok(Some(RuntimeStop {
         sandbox: parent.id.to_string(),
         runtime: target.runtime,
         physical: PhysicalStop::Replacement(observed),
-    };
-    Ok(Some(doc! {
-        "workspace": row.get_str("_id").map_err(corrupt)?,
-        "owner": parent.owner.as_str(),
-        "target": pin.clone(),
-        "originating_fence": signed(lease.originating_fence(), "Workspace originating fence").map_err(SandboxStoreError::Corrupt)?,
-        "stop": bson::serialize_to_bson(&stop).map_err(corrupt)?,
     }))
 }
 
@@ -385,13 +381,13 @@ pub(in crate::store) async fn reconcile(
     if !row.contains_key(EFFECT_TARGET) {
         return Ok(WorkspaceDisplacement::Continue);
     }
-    let parent = store
+    let parent_row = store
         .sandboxes
         .find_one(doc! {"_id": claimed.sandbox_id.as_str()})
         .await
         .map_err(unavailable)?
         .ok_or(SandboxStoreError::Conflict)?;
-    let parent = crate::store::sandboxes::read_sandbox(&parent)?;
+    let parent = crate::store::sandboxes::read_sandbox(&parent_row)?;
     let disposition = observe(&row, claimed, lease, &parent)?;
     match disposition {
         WorkspaceDisplacement::Continue => Ok(disposition),
@@ -400,20 +396,21 @@ pub(in crate::store) async fn reconcile(
             Ok(disposition)
         }
         WorkspaceDisplacement::WaitForStop => {
-            let Some(replacement) =
-                observe_replacement(&row, lease, &parent, adapter, deployment).await?
-            else {
+            let stopped = match RevivePauseProof::capture(&parent_row, &parent) {
+                Some(proof) => paused_runtime(&parent, proof),
+                None => observe_replacement(&row, &parent, adapter, deployment).await?,
+            };
+            let Some(stopped) = stopped else {
                 return Ok(disposition);
             };
-            publish(
-                store,
-                claimed,
-                lease,
-                filter,
-                at,
-                Some((&parent, replacement)),
-            )
-            .await?;
+            let proof = doc! {
+                "workspace": claimed.id.as_str(),
+                "owner": claimed.owner.as_str(),
+                "target": row.get_document(EFFECT_TARGET).map_err(corrupt)?.clone(),
+                "originating_fence": signed(lease.originating_fence(), "Workspace originating fence").map_err(SandboxStoreError::Corrupt)?,
+                "stop": bson::serialize_to_bson(&stopped).map_err(corrupt)?,
+            };
+            publish(store, claimed, lease, filter, at, Some((&parent, proof))).await?;
             Ok(WorkspaceDisplacement::SettleInterrupted)
         }
     }
@@ -426,7 +423,7 @@ async fn publish(
     lease: &ActiveOpLease,
     filter: Document,
     at: &str,
-    replacement: Option<(&Sandbox, Document)>,
+    fresh_stop: Option<(&Sandbox, Document)>,
 ) -> Result<(), SandboxStoreError> {
     let mut session = store.client.start_session().await.map_err(unavailable)?;
     start_transaction(&mut session).await.map_err(|error| {
@@ -436,7 +433,7 @@ async fn publish(
             .unwrap_or_else(|| unavailable(error))
     })?;
     let (workspace, receipt) =
-        match stage(store, &mut session, claimed, lease, filter, at, replacement).await {
+        match stage(store, &mut session, claimed, lease, filter, at, fresh_stop).await {
             Ok(staged) => staged,
             Err(error) => {
                 let _ = session.abort_guarded().await;
@@ -481,7 +478,7 @@ async fn stage(
     lease: &ActiveOpLease,
     filter: Document,
     at: &str,
-    replacement: Option<(&Sandbox, Document)>,
+    fresh_stop: Option<(&Sandbox, Document)>,
 ) -> Result<(Workspace, Document), ApplyError> {
     let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
     lock_sandbox(store, claimed.sandbox_id.as_str(), session).await?;
@@ -501,7 +498,7 @@ async fn stage(
         .map_err(ApplyError::Driver)?
         .ok_or_else(conflict)?;
     let persisted_stop = row.get(STOP).cloned();
-    if let Some((observed, proof)) = replacement {
+    if let Some((observed, proof)) = fresh_stop {
         if parent.revision != observed.revision
             || parent.runtime != observed.runtime
             || parent.lifecycle.home != observed.lifecycle.home
