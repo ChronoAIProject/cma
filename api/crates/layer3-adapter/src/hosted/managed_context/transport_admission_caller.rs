@@ -18,13 +18,11 @@ impl TransportAttachment for ToolTransport {
             |value| value.clone_admitted(policy),
             |value| value.belongs_to(policy),
             |value| value.belongs_to(policy),
-            || {
-                AdmissionRefusal::InvalidPlan {
-                    phase: "installed tool transport ownership",
-                }
-                .into()
+            || AdmissionRefusal::InvalidPlan {
+                phase: "installed tool transport ownership",
             },
         )
+        .map_err(AdmittedError::from)
     }
 }
 
