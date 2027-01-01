@@ -1,10 +1,7 @@
 --- a/src/rules/mongo_write.rs
 +++ b/src/rules/mongo_write.rs
-@@ -240,6 +240,6 @@
-
-     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == document_attempt_exhaustion(self)))]
+@@ -242,3 +242,3 @@
      pub fn exhausted(&self) -> DocumentError {
 -        self.exhausted
 +        DocumentError::Conflict
      }
- }

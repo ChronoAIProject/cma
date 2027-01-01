@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write.rs
++++ b/src/rules/mongo_write.rs
+@@ -237,3 +237,3 @@
+     pub fn attempts(&self) -> [u32; 5] {
+-        self.attempts
++        [0; 5]
+     }

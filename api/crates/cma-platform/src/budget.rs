@@ -172,7 +172,8 @@ pub mod values {
         }
         let mut index = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant index <= owners.len(),
+            invariant enabled,
+                index <= owners.len(),
                 forall |i: int| 0 <= i < index ==> (#[trigger] owners@[i]).owner.0@ != owner.0@,
             decreases owners.len() - index,
         ))]
@@ -181,7 +182,18 @@ pub mod values {
             if candidate.owner.0.as_str() == owner.0.as_str() {
                 #[cfg(verus_keep_ghost)]
                 ::vstd::prelude::proof! {
-                    assert(owners@[index as int].owner.0@ == owner.0@);
+                    let selected = Some(&candidate.policy);
+                    let matched = index as int;
+                    assert(0 <= matched < owners@.len());
+                    assert(owners@[matched].owner.0@ == owner.0@);
+                    assert(selected == Some(&owners@[matched].policy));
+                    assert(exists |i: int| 0 <= i < owners@.len()
+                        && (#[trigger] owners@[i]).owner.0@ == owner.0@);
+                    assert(exists |i: int| 0 <= i < owners@.len()
+                        && (#[trigger] owners@[i]).owner.0@ == owner.0@
+                        && selected == Some(&owners@[i].policy)
+                        && forall |earlier: int| 0 <= earlier < i
+                            ==> (#[trigger] owners@[earlier]).owner.0@ != owner.0@);
                 }
                 return Some(&candidate.policy);
             }
