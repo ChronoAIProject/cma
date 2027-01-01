@@ -74,4 +74,12 @@ pub open spec fn managed_prefix_selection_rule(rows: Seq<Option<usize>>, best: O
     }
 }
 
+pub open spec fn managed_goal_receipt_rule(fields: Option<usize>, version: bool, reported: Option<&str>, expected: &str, absent: bool, exact: bool) -> bool {
+    exact <==> fields == Some(3) && version && (reported matches Some(session) && session@ == expected@) && absent
+}
+
+pub open spec fn managed_goal_stable_rule(receipt: bool, status: Option<bool>, accepted: bool) -> bool {
+    accepted <==> receipt && status == Some(true)
+}
+
 }

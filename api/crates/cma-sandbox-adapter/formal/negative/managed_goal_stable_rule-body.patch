@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy.rs
++++ b/src/hosted/managed_context_policy.rs
+@@ -168,3 +168,3 @@
+ pub fn managed_goal_stable(receipt: bool, status: Option<bool>) -> bool {
+-    receipt && status == Some(true)
++    receipt
+ }

@@ -4,6 +4,7 @@ impl HostedContextRefresh {
     /// Reattachment need not replay an already acknowledged native goal snapshot.
     /// Read only the exact retained home, through the existing Pod/boot-fenced
     /// maintenance transport. Unknown schemas and any retained goal defer work.
+    // formal: blocked — Inspect only the exact retained native goal in the original runtime. | Provider command, Serde JSON and typed status read | Forward exact observed response fields to the checked receipt and recheck status only after it confirms absence. | hosted::managed_context::transport_goal_admission::tests::actual_bridge_transport_receipt_requires_owned_goal_absence_and_stable_status
     pub(in crate::hosted) async fn transport_goal_absent(
         &self,
         session: &str,
@@ -28,9 +29,9 @@ impl HostedContextRefresh {
             .run_recovery_command(&self.0.handle, &command)
             .await?;
         let result: serde_json::Value = serde_json::from_slice(&output).map_err(|_| refused())?;
-        if result != serde_json::json!({"version":1,"session":session,"goal_absent":true})
-            || self.status().await? != before
-        {
+        let exact = super::goal_receipt_matches(&result, session);
+        let unchanged = if exact { Some(self.status().await? == before) } else { None };
+        if !cma_sandbox_adapter::hosted_managed_context_policy::managed_goal_stable(exact, unchanged) {
             return Err(refused());
         }
         Ok(())

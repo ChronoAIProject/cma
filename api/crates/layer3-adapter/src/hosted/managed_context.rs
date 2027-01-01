@@ -286,6 +286,17 @@ impl HostedContextRefresh {
     }
 }
 
+// formal: blocked — Observe each raw goal receipt field. | Serde JSON | Forward the exact object size and raw version, session and absence observations to the checked goal receipt rule. | hosted::managed_context::transport_goal_admission::tests::actual_bridge_transport_receipt_requires_owned_goal_absence_and_stable_status
+fn goal_receipt_matches(result: &serde_json::Value, session: &str) -> bool {
+    cma_sandbox_adapter::hosted_managed_context_policy::managed_goal_receipt_matches(
+        result.as_object().map(|fields| fields.len()),
+        result.get("version") == Some(&serde_json::Value::from(1)),
+        result.get("session").and_then(serde_json::Value::as_str),
+        session,
+        result.get("goal_absent") == Some(&serde_json::Value::Bool(true)),
+    )
+}
+
 // formal: blocked — Replace only the original managed prefix while preserving every owner byte. | UTF-8 String allocation and assembly | Use the checked complete history, exact separator, longest match and replacement capacity before constructing the original output. | hosted::managed_context::tests::prefix_replacement_preserves_exact_owner_bytes_and_replay_does_not_duplicate
 fn replace_managed_prefix(
     original: &str,

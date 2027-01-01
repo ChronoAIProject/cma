@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy_spec.rs
++++ b/src/hosted/managed_context_policy_spec.rs
+@@ -81,3 +81,3 @@
+ pub open spec fn managed_goal_stable_rule(receipt: bool, status: Option<bool>, accepted: bool) -> bool {
+-    accepted <==> receipt && status == Some(true)
++    accepted <==> receipt
+ }

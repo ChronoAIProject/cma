@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy_spec.rs
++++ b/src/hosted/managed_context_policy_spec.rs
+@@ -77,3 +77,3 @@
+ pub open spec fn managed_goal_receipt_rule(fields: Option<usize>, version: bool, reported: Option<&str>, expected: &str, absent: bool, exact: bool) -> bool {
+-    exact <==> fields == Some(3) && version && (reported matches Some(session) && session@ == expected@) && absent
++    exact <==> version && (reported matches Some(session) && session@ == expected@) && absent
+ }

@@ -106,4 +106,24 @@ pub fn prefix_selection(rows: &[Option<usize>]) {
     }) && longest == Some(2) && tied == Some(2) && missing is None);
 }
 
+pub fn goal_receipt(fields: Option<usize>, version: bool, reported: Option<&str>, expected: &str, absent: bool) {
+    let actual = managed_goal_receipt_matches(fields, version, reported, expected, absent);
+    let accepted = managed_goal_receipt_matches(Some(3), true, Some("s"), "s", true);
+    let extra = managed_goal_receipt_matches(Some(4), true, Some("s"), "s", true);
+    let wrong_version = managed_goal_receipt_matches(Some(3), false, Some("s"), "s", true);
+    let missing_goal = managed_goal_receipt_matches(Some(3), true, Some("s"), "s", false);
+    proof { reveal_strlit("s"); reveal_strlit("other"); assert("s"@.len() == 1); assert("other"@.len() == 5); }
+    let foreign = managed_goal_receipt_matches(Some(3), true, Some("other"), "s", true);
+    assert(actual == (fields == Some(3) && version && (reported matches Some(session) && session@ == expected@) && absent) && accepted && !extra && !wrong_version && !missing_goal && !foreign); // checks managed_goal_receipt_rule with managed_context_policy::goal_receipt in managed_context_policy::goal_probe_requires_exact_response_and_unchanged_runtime
+}
+
+pub fn goal_stable(receipt: bool, status: Option<bool>) {
+    let actual = managed_goal_stable(receipt, status);
+    let accepted = managed_goal_stable(true,Some(true));
+    let missing = managed_goal_stable(true,None);
+    let moved = managed_goal_stable(true,Some(false));
+    let invalid = managed_goal_stable(false,Some(true));
+    assert(actual == (receipt && status == Some(true)) && accepted && !missing && !moved && !invalid); // checks managed_goal_stable_rule with managed_context_policy::goal_stable in managed_context_policy::goal_probe_requires_exact_response_and_unchanged_runtime
+}
+
 }

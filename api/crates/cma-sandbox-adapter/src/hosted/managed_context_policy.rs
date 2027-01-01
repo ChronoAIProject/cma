@@ -158,3 +158,13 @@ pub fn managed_prefix_selection(rows: &[Option<usize>]) -> Option<usize> {
     }
     best
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(exact => ensures managed_goal_receipt_rule(fields, version, reported, expected, absent, exact)))]
+pub fn managed_goal_receipt_matches(fields: Option<usize>, version: bool, reported: Option<&str>, expected: &str, absent: bool) -> bool {
+    fields == Some(3) && version && matches!(reported, Some(session) if session == expected) && absent
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures managed_goal_stable_rule(receipt, status, accepted)))]
+pub fn managed_goal_stable(receipt: bool, status: Option<bool>) -> bool {
+    receipt && status == Some(true)
+}

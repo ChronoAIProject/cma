@@ -141,10 +141,7 @@ impl HostedContextRefresh {
                         error
                     }
                 })?;
-                let valid = result.as_object().is_some_and(|fields| fields.len() == 3)
-                    && result.get("version") == Some(&serde_json::Value::from(1))
-                    && result.get("session").and_then(serde_json::Value::as_str) == Some(session)
-                    && result.get("goal_absent") == Some(&serde_json::Value::Bool(true));
+                let valid = super::goal_receipt_matches(&result, session);
                 if !valid {
                     return Ok(scope.initialize_owned(|| false));
                 }
@@ -155,7 +152,7 @@ impl HostedContextRefresh {
                 } else {
                     self.ready_status_admitted(&policy)?.await?
                 };
-                Ok(scope.initialize_owned(|| *after == *before))
+                Ok(scope.initialize_owned(|| cma_sandbox_adapter::hosted_managed_context_policy::managed_goal_stable(valid, Some(*after == *before))))
             },
         )
     }

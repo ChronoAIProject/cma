@@ -84,3 +84,19 @@ fn prefix_selection_checks_complete_roster_and_last_tie() {
     assert_eq!(managed_prefix_selection(&[Some(3),Some(1),Some(3)]),Some(2));
     assert_eq!(managed_prefix_selection(&[Some(3),Some(1),None]),Some(0));
 }
+
+#[test]
+fn goal_probe_requires_exact_response_and_unchanged_runtime() {
+    assert!(managed_goal_receipt_matches(Some(3),true,Some("s"),"s",true));
+    assert!(!managed_goal_receipt_matches(None,true,Some("s"),"s",true));
+    assert!(!managed_goal_receipt_matches(Some(4),true,Some("s"),"s",true));
+    assert!(!managed_goal_receipt_matches(Some(3),false,Some("s"),"s",true));
+    assert!(!managed_goal_receipt_matches(Some(3),true,None,"s",true));
+    assert!(!managed_goal_receipt_matches(Some(3),true,Some("other"),"s",true));
+    assert!(!managed_goal_receipt_matches(Some(3),true,Some("s"),"s",false));
+    for receipt in [false,true] {
+        for status in [None,Some(false),Some(true)] {
+            assert_eq!(managed_goal_stable(receipt,status),receipt && status==Some(true));
+        }
+    }
+}
