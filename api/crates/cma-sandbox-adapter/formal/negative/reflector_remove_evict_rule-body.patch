@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/reflector_watch_policy.rs
++++ b/src/agent_sandbox/pool/reflector_watch_policy.rs
+@@ -9,3 +9,3 @@
+ pub fn reflector_remove_evict(remembered: usize, already_present: bool) -> bool {
+-    remembered >= 256 && !already_present
++    remembered > 256 && !already_present
+ }

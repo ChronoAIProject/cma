@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/assignment_policy.rs
++++ b/src/agent_sandbox/assignment_policy.rs
+@@ -95,3 +95,3 @@
+ pub fn assignment_output_fits(bytes: usize, limit: usize) -> bool {
+-    bytes <= limit
++    bytes < limit
+ }

@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/sandbox_model_policy_spec.rs
++++ b/src/agent_sandbox/sandbox_model_policy_spec.rs
+@@ -89,4 +89,3 @@
+ ) -> bool {
+-    result <==> sandbox_pod_labels_match(expected, observed)
+-        && (exists |index: int| 0 <= index < owners.len()
++    result <==> (exists |index: int| 0 <= index < owners.len()
+             && sandbox_controller_ref(expected.3, expected.4, #[trigger] owners[index]))

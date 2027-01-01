@@ -63,3 +63,13 @@ pub mod native_runtime_proof;
 pub mod runtime_proof_policy;
 pub mod runtime_recovery;
 pub mod runtime_recovery_policy;
+
+pub mod assignment;
+pub mod assignment_policy;
+pub mod native_assignment;
+pub mod native_assignment_policy;
+
+pub mod funding;
+pub mod funding_policy;
+pub mod sandbox_model;
+pub mod sandbox_model_policy;

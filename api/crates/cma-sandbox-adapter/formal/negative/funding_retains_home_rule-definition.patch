@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/funding_policy_spec.rs
++++ b/src/agent_sandbox/funding_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn funding_retains_home_rule(policy: Option<&str>, result: bool) -> bool {
+-    result <==> policy.is_some() && policy.unwrap()@ == "Retain"@
++    result <==> policy.is_some()
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/reflector_cache_policy_spec.rs
++++ b/src/agent_sandbox/pool/reflector_cache_policy_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn reflector_synced_lookup_rule<T>(synced: bool, observed: Option<T>, result: Option<Option<T>>) -> bool {
+-    result == if synced { Some(observed) } else { None }
++    result == if !synced { Some(observed) } else { None }
+ }

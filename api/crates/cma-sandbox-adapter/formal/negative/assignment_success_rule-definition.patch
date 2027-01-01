@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/assignment_policy_spec.rs
++++ b/src/agent_sandbox/assignment_policy_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn assignment_success_rule(status: Option<&str>, result: bool) -> bool {
+-    result == match status { Some(value) => value@ == "Success"@, None => false }
++    result == match status { Some(value) => value@ != "Success"@, None => false }
+ }

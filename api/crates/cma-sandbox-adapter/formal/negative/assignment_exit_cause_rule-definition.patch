@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/assignment_policy_spec.rs
++++ b/src/agent_sandbox/assignment_policy_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn assignment_exit_cause_rule(reason: Option<&str>, result: bool) -> bool {
+-    result == match reason { Some(value) => value@ == "ExitCode"@, None => false }
++    result == match reason { Some(value) => value@ != "ExitCode"@, None => false }
+ }

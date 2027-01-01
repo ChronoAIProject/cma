@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/assignment_policy_spec.rs
++++ b/src/agent_sandbox/assignment_policy_spec.rs
+@@ -60,3 +60,3 @@
+ pub open spec fn assignment_refusal_input_rule(bytes: usize, result: bool) -> bool {
+-    result == (1 <= bytes <= STDERR_LIMIT)
++    result == (1 <= bytes < STDERR_LIMIT)
+ }

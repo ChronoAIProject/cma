@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/assignment_policy.rs
++++ b/src/agent_sandbox/assignment_policy.rs
+@@ -39,3 +39,2 @@
+         && assignment_label_matches(observed.1, expected.1)
+-        && assignment_label_matches(observed.2, expected.2)
+ }

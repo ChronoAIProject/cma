@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/assignment_policy_spec.rs
++++ b/src/agent_sandbox/assignment_policy_spec.rs
+@@ -21,4 +21,3 @@
+     result == (assignment_label_rule(observed.0, expected.0, true)
+-        && assignment_label_rule(observed.1, expected.1, true)
+-        && assignment_label_rule(observed.2, expected.2, true))
++        && assignment_label_rule(observed.1, expected.1, true))
+ }

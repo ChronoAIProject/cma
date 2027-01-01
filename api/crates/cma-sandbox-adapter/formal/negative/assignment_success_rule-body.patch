@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/assignment_policy.rs
++++ b/src/agent_sandbox/assignment_policy.rs
+@@ -44,3 +44,3 @@
+ pub fn assignment_success(status: Option<&str>) -> bool {
+-    matches!(status, Some(value) if value == "Success")
++    matches!(status, Some(value) if value != "Success")
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/reflector_cache_policy.rs
++++ b/src/agent_sandbox/pool/reflector_cache_policy.rs
+@@ -65,3 +65,3 @@
+ pub fn reflector_synced_lookup<T>(synced: bool, observed: Option<T>) -> Option<Option<T>> {
+-    if synced {
++    if !synced {
+         Some(observed)

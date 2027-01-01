@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/funding_policy_spec.rs
++++ b/src/agent_sandbox/funding_policy_spec.rs
+@@ -18,4 +18,4 @@
+     &&& (result is Expired <==> previous <= now)
+-    &&& (result is AlreadyCovered <==> previous > now && previous >= requested)
+-    &&& (result is Extend <==> previous > now && previous < requested)
++    &&& (result is AlreadyCovered <==> previous > now && previous > requested)
++    &&& (result is Extend <==> previous > now && previous <= requested)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/native_assignment_policy_spec.rs
++++ b/src/agent_sandbox/native_assignment_policy_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn native_assignment_can_deliver_rule(observed_match: Option<bool>, result: bool) -> bool {
+-    result <==> observed_match.is_none() || observed_match == Some(true)
++    result
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/funding_policy.rs
++++ b/src/agent_sandbox/funding_policy.rs
+@@ -13,3 +13,3 @@
+ pub fn funding_window(now: u64, until: u64) -> bool {
+-    until > now && until - now <= MAX_FUNDING_WINDOW_SECONDS
++    until > now && until - now < MAX_FUNDING_WINDOW_SECONDS
+ }

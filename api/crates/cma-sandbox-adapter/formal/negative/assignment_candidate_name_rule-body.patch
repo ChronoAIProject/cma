@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/assignment_policy.rs
++++ b/src/agent_sandbox/assignment_policy.rs
+@@ -91,3 +91,3 @@
+ pub fn assignment_candidate_name_matches(member_name: &str, candidate_name: &str) -> bool {
+-    member_name == candidate_name
++    member_name != candidate_name
+ }

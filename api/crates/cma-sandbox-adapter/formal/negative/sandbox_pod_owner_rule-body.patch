@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/sandbox_model_policy.rs
++++ b/src/agent_sandbox/sandbox_model_policy.rs
+@@ -82,3 +82,2 @@
+             && name == expected.3
+-            && uid == expected.4
+             && controller == Some(true)

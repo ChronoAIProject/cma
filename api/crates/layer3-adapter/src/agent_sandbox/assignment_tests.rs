@@ -29,6 +29,7 @@ enum Mode {
     LargeStderr,
     ReplacedPod,
     ChangedSpec,
+    ChangedAnnotation,
     PermanentRefusal {
         exit_code: i32,
         stderr: &'static str,
@@ -384,6 +385,9 @@ impl Fixture {
                     if after && matches!(mode, Mode::ChangedSpec) {
                         value["spec"]["service"] = json!(true);
                     }
+                    if after && matches!(mode, Mode::ChangedAnnotation) {
+                        value["metadata"]["annotations"]["cma/fixture-drift"] = json!("changed");
+                    }
                     value
                 };
                 let mut consumed = vec![0; length];
@@ -467,6 +471,7 @@ async fn exec_refuses_failed_missing_oversized_or_mismatched_receipts_and_identi
         Mode::LargeStderr,
         Mode::ReplacedPod,
         Mode::ChangedSpec,
+        Mode::ChangedAnnotation,
     ] {
         let fixture = Fixture::start(mode).await;
         let request = fixture.request();
@@ -478,7 +483,10 @@ async fn exec_refuses_failed_missing_oversized_or_mismatched_receipts_and_identi
                     "expected Unavailable, got {error:?}"
                 );
             }
-            Mode::WrongReceipt | Mode::ReplacedPod | Mode::ChangedSpec => {
+            Mode::WrongReceipt
+            | Mode::ReplacedPod
+            | Mode::ChangedSpec
+            | Mode::ChangedAnnotation => {
                 assert!(
                     matches!(error, crate::AdapterError::Rejected(_)),
                     "expected Rejected, got {error:?}"

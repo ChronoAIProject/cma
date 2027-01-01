@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/reflector_cache_policy.rs
++++ b/src/agent_sandbox/pool/reflector_cache_policy.rs
+@@ -14,3 +14,3 @@
+ pub fn reflector_cache_synced(pools: bool, templates: bool, policies: bool) -> bool {
+-    pools && templates && policies
++    pools && templates
+ }

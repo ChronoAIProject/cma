@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/native_assignment_policy.rs
++++ b/src/agent_sandbox/native_assignment_policy.rs
+@@ -9,3 +9,3 @@
+ pub fn native_assignment_fresh_proof(pool_image: bool) -> bool {
+-    !pool_image
++    pool_image
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/native_assignment_policy_spec.rs
++++ b/src/agent_sandbox/native_assignment_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn native_assignment_precedence_rule<P, E>(policy: Option<(P, bool)>, before: E, result: Result<P, E>) -> bool {
+-    result == match policy { Some((error, false)) => Ok(error), _ => Err(before) }
++    result == match policy { Some((error, _)) => Ok(error), _ => Err(before) }
+ }

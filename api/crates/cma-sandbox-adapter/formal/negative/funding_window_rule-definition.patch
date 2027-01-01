@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/funding_policy_spec.rs
++++ b/src/agent_sandbox/funding_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn funding_window_rule(now: u64, until: u64, result: bool) -> bool {
+-    result <==> now < until && (until as int) <= (now as int) + 330
++    result <==> now < until && (until as int) < (now as int) + 330
+ }

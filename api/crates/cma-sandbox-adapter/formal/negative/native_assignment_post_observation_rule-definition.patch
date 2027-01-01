@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/native_assignment_policy_spec.rs
++++ b/src/agent_sandbox/native_assignment_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn native_assignment_post_observation_rule(same_pod: bool, same_annotations: bool, same_spec: bool, result: bool) -> bool {
+-    result <==> same_pod && same_annotations && same_spec
++    result <==> same_pod && same_annotations
+ }

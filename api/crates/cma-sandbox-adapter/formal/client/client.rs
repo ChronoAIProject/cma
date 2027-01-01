@@ -670,3 +670,18 @@ mod retained_attachment_ready;
 mod provider_control_http;
 
 mod native_http_telemetry;
+
+#[path = "assignment_transport_client.rs"]
+mod assignment_transport;
+
+#[path = "native_assignment_client.rs"]
+mod native_assignment;
+
+#[path = "reflector_cache_client.rs"]
+mod reflector_cache;
+#[path = "reflector_watch_client.rs"]
+mod reflector_watch;
+
+mod native_funding;
+mod native_sandbox_model;
+mod native_pool_discovery;

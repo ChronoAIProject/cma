@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/sandbox_model_policy_spec.rs
++++ b/src/agent_sandbox/sandbox_model_policy_spec.rs
+@@ -17,3 +17,3 @@
+     let period = actual_period == Some(2) && desired_period == Some(1);
+-    let timeout = !actual_timeout_present && desired_timeout == Some(5);
++    let timeout = actual_timeout_present && desired_timeout == Some(5);
+     match result {

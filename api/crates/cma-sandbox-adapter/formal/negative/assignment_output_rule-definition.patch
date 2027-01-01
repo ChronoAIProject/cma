@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/assignment_policy_spec.rs
++++ b/src/agent_sandbox/assignment_policy_spec.rs
+@@ -64,3 +64,3 @@
+ pub open spec fn assignment_output_rule(bytes: usize, limit: usize, result: bool) -> bool {
+-    result == (bytes <= limit)
++    result == (bytes < limit)
+ }

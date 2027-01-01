@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/reflector_cache_policy.rs
++++ b/src/agent_sandbox/pool/reflector_cache_policy.rs
+@@ -58,3 +58,3 @@
+         WatchKind::WarmPool => (0, "sandboxwarmpool"),
+-        WatchKind::Template => (1, "sandboxtemplate"),
++        WatchKind::Template => (1, "sandboxwarmpool"),
+         WatchKind::NetworkPolicy => (2, "networkpolicy"),

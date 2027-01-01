@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/sandbox_model_policy_spec.rs
++++ b/src/agent_sandbox/sandbox_model_policy_spec.rs
+@@ -48,3 +48,3 @@
+ ) -> bool {
+-    result <==> generation > 0 && (exists |index: int| 0 <= index < conditions.len()
++    result <==> generation >= 0 && (exists |index: int| 0 <= index < conditions.len()
+         && sandbox_condition_matches(generation, #[trigger] conditions[index]))

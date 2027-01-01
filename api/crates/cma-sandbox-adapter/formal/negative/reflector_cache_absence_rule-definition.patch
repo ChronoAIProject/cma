@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/reflector_cache_policy_spec.rs
++++ b/src/agent_sandbox/pool/reflector_cache_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn reflector_cache_absence_rule(synced: bool, present: bool, result: bool) -> bool {
+-    result <==> synced && !present
++    result <==> !present
+ }

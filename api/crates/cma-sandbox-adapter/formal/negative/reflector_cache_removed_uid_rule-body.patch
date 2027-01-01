@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/pool/reflector_cache_policy.rs
++++ b/src/agent_sandbox/pool/reflector_cache_policy.rs
+@@ -37,4 +37,3 @@
+ ) -> bool {
+-    !present
+-        && matches!((observed, expected), (Some(observed), Some(expected)) if observed == expected)
++    matches!((observed, expected), (Some(observed), Some(expected)) if observed == expected)
+ }

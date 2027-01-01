@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/reflector_watch_policy_spec.rs
++++ b/src/agent_sandbox/pool/reflector_watch_policy_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn reflector_accept_watch_version_rule(observed: Option<&str>, result: Option<&str>) -> bool {
+-    result == if observed.is_some() && observed.unwrap()@.len() > 0 { observed } else { None }
++    result == if observed.is_some() { observed } else { None }
+ }

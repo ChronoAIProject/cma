@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/assignment_policy.rs
++++ b/src/agent_sandbox/assignment_policy.rs
+@@ -76,3 +76,3 @@
+ ) -> Option<TypedAssignmentRefusal> {
+-    if !matches!(error, Some(error) if !error.is_empty()) || matches!(refusal, Some(false)) {
++    if matches!(refusal, Some(false)) {
+         None

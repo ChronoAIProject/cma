@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/funding_policy.rs
++++ b/src/agent_sandbox/funding_policy.rs
+@@ -28,3 +28,3 @@
+ pub fn funding_policy_admission(policy: Option<&str>, null: bool) -> bool {
+-    null || funding_retains_home(policy)
++    null || policy.is_some()
+ }

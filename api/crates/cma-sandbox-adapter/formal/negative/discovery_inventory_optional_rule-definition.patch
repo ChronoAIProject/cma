@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/discovery_policy_spec.rs
++++ b/src/agent_sandbox/pool/discovery_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn discovery_inventory_optional_rule<T, E>(observed: Result<T, E>, result: Option<T>) -> bool {
+-    result == match observed { Ok(value) => Some(value), Err(_) => None }
++    result == None
+ }

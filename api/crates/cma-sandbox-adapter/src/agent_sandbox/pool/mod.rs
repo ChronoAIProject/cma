@@ -46,3 +46,9 @@ pub mod pool_claim_guard_policy;
 
 pub mod native_proof;
 pub mod native_proof_policy;
+
+pub mod reflector_cache;
+pub mod reflector_cache_policy;
+pub mod reflector_watch;
+pub mod reflector_watch_policy;
+pub mod discovery_policy;

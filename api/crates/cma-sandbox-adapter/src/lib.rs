@@ -224,3 +224,12 @@ pub use hosted::{provider_http as hosted_provider_http, provider_http_policy as 
 
 pub use hosted::{native_http_lane as hosted_native_http_lane, native_http_telemetry as hosted_native_http_telemetry,
     native_http_telemetry_policy as hosted_native_http_telemetry_policy};
+
+pub use agent_sandbox::{assignment, assignment_policy, native_assignment, native_assignment_policy};
+
+pub use agent_sandbox::pool::{reflector_cache, reflector_cache_policy};
+pub use agent_sandbox::pool::{reflector_watch, reflector_watch_policy};
+pub use agent_sandbox::pool::discovery_policy;
+
+pub use agent_sandbox::{funding, funding_policy};
+pub use agent_sandbox::{sandbox_model, sandbox_model_policy};

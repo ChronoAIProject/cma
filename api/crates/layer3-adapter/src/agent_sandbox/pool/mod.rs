@@ -4,6 +4,7 @@ use cma_sandbox_adapter::{
     management_seed::{verify_pool_seed, PoolSeedError},
     pool_association as association,
 };
+#[path = "claim_guard_caller.rs"]
 mod claim_guard;
 #[cfg(test)]
 mod claim_guard_tests;
@@ -32,7 +33,9 @@ pub(crate) use native_proof::NativeHomeRevision;
 mod binding_resources;
 mod management;
 mod model;
+#[path = "reflector_cache_caller.rs"]
 mod reflector_cache;
+#[path = "reflector_watch_caller.rs"]
 mod reflector_watch;
 mod static_netpol;
 pub use cma_sandbox_adapter::native_pool_pod_policy::NativeFsGroupChangePolicy;

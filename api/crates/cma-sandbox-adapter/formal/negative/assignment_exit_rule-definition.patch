@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/assignment_policy_spec.rs
++++ b/src/agent_sandbox/assignment_policy_spec.rs
+@@ -38,3 +38,3 @@
+         (Some(status), Some(reason), Some(code))
+-            if status@ == "Failure"@ && reason@ == "NonZeroExitCode"@ && 1 <= code <= 127 => Some(code),
++            if status@ == "Failure"@ && reason@ == "NonZeroExitCode"@ && 1 <= code < 127 => Some(code),
+         _ => None,

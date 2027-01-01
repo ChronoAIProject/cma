@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/assignment_policy.rs
++++ b/src/agent_sandbox/assignment_policy.rs
+@@ -96,3 +96,3 @@
+ pub fn assignment_receipt_keeps_authority(annotations_match: bool, spec_matches: bool) -> bool {
+-    annotations_match && spec_matches
++    spec_matches
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/discovery_policy.rs
++++ b/src/agent_sandbox/pool/discovery_policy.rs
+@@ -11,3 +11,3 @@
+     match observed {
+-        Ok(value) => Some(value),
++        Ok(_) => None,
+         Err(_) => None,

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/assignment_policy.rs
++++ b/src/agent_sandbox/assignment_policy.rs
+@@ -100,3 +100,3 @@
+ pub fn assignment_detail<'a>(stdout: &'a [u8], stderr: &'a [u8]) -> &'a [u8] {
+-    if stderr.is_empty() && !stdout.is_empty() {
++    if !stdout.is_empty() {
+         stdout

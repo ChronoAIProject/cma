@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/assignment_policy_spec.rs
++++ b/src/agent_sandbox/assignment_policy_spec.rs
+@@ -11,3 +11,3 @@
+         (Some(observed), Some(expected)) => observed@ == expected@,
+-        (None, None) => true,
++        (None, None) => false,
+         _ => false,

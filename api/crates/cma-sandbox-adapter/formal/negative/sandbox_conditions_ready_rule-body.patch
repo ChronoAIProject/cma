@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/sandbox_model_policy.rs
++++ b/src/agent_sandbox/sandbox_model_policy.rs
+@@ -52,3 +52,3 @@
+         {
+-            return true;
++            return index == 0;
+         }

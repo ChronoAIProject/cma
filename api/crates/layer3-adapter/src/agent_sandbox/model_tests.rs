@@ -1,6 +1,23 @@
 use super::*;
 
 #[test]
+fn legacy_probe_compatibility_continues_to_check_the_provider_fingerprint() {
+    let request = super::super::tests::request();
+    let config = super::super::tests::config();
+    let desired = desired(&config, &request, "fixture-control").unwrap();
+    let mut prior = desired.clone();
+    prior.data["spec"]["podTemplate"]["spec"]["containers"][0]["readinessProbe"]["periodSeconds"] =
+        json!(2);
+    let digest = spec_digest(&prior.data["spec"]).unwrap();
+    prior.annotations_mut().insert(SPEC_ANNOTATION.into(), digest);
+    assert!(spec_annotation_matches(&prior, &desired).unwrap());
+    prior.data["spec"]["podTemplate"]["spec"]["containers"][0]["name"] = json!("other");
+    let digest = spec_digest(&prior.data["spec"]).unwrap();
+    prior.annotations_mut().insert(SPEC_ANNOTATION.into(), digest);
+    assert!(!spec_annotation_matches(&prior, &desired).unwrap());
+}
+
+#[test]
 fn native_allocation_key_does_not_change_provider_spec_fingerprint() {
     let deployment = crate::hosted::HostedDeployment::default();
     let mut admitted = direct_native_provision_request();
