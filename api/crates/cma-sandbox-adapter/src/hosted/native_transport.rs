@@ -128,67 +128,69 @@ pub async fn track_wait<F: std::future::Future>(future: F, queued: &mut bool) ->
     .await
 }
 
-// formal: blocked — Classify the original hyper failure. | Provider transport and std Error sources | Preserve the existing error priority and reason. | receiver_settlement::tests::kube_dependency_statuses_preserve_terminal_and_unknown_evidence
+use cma_sandbox_contract::receiver_settlement::{
+    hyper_observation, io_failure, kube_observation, IoObservation, KubeObservation,
+};
+
+// formal: core — Give the exact Hyper observations to the checked precedence and defer source-chain classification until it asks. | cma_sandbox_contract::receiver_settlement::hyper_observation
 pub fn hyper_failure(error: &hyper::Error) -> SettlementFailure {
-    use SettlementFailure as Failure;
-    if error.is_parse() || error.is_user() {
-        Failure::Invalid
-    } else if error.is_timeout() {
-        Failure::Deadline
-    } else if error.is_closed() || error.is_incomplete_message() {
-        Failure::Unavailable
-    } else {
-        transport_failure(error)
-    }
+    hyper_observation(
+        error.is_parse(),
+        error.is_user(),
+        error.is_timeout(),
+        error.is_closed(),
+        error.is_incomplete_message(),
+    )
+    .unwrap_or_else(|| transport_failure(error))
 }
 
-// formal: blocked — Classify the original transport cause failure. | Provider transport and std Error sources | Preserve the existing error priority and reason. | receiver_settlement::tests::kube_dependency_statuses_preserve_terminal_and_unknown_evidence
+// formal: blocked — Read the original source chain and return its first classified I/O failure. | std Error projection | Supply each foreign I/O tag to cma_sandbox_contract::receiver_settlement::io_failure. | receiver_settlement::tests::unreachable_network_and_host_are_transient_but_unclassified_io_is_terminal
 pub fn transport_failure(
     error: &(dyn std::error::Error + 'static),
 ) -> SettlementFailure {
     use std::io::ErrorKind;
-    use SettlementFailure as Failure;
+
     let mut cause = Some(error);
     while let Some(error) = cause {
         if let Some(error) = error.downcast_ref::<std::io::Error>() {
-            match error.kind() {
-                ErrorKind::TimedOut => return Failure::Deadline,
-                ErrorKind::ConnectionRefused
-                | ErrorKind::ConnectionReset
-                | ErrorKind::ConnectionAborted
-                | ErrorKind::NetworkUnreachable
-                | ErrorKind::HostUnreachable
-                | ErrorKind::BrokenPipe
-                | ErrorKind::UnexpectedEof => return Failure::Unavailable,
-                _ => (),
+            let observed = match error.kind() {
+                ErrorKind::TimedOut => IoObservation::Timeout,
+                ErrorKind::ConnectionRefused => IoObservation::Refused,
+                ErrorKind::ConnectionReset => IoObservation::Reset,
+                ErrorKind::ConnectionAborted => IoObservation::Aborted,
+                ErrorKind::NetworkUnreachable => IoObservation::NetworkUnreachable,
+                ErrorKind::HostUnreachable => IoObservation::HostUnreachable,
+                ErrorKind::BrokenPipe => IoObservation::BrokenPipe,
+                ErrorKind::UnexpectedEof => IoObservation::UnexpectedEof,
+                _ => IoObservation::Other,
+            };
+            if let Some(failure) = io_failure(observed) {
+                return failure;
             }
         }
         cause = error.source();
     }
-    Failure::Unclassified
+    SettlementFailure::Unclassified
 }
 
-// formal: blocked — Classify the original Kubernetes failure. | Provider transport and std Error sources | Preserve the existing error priority and reason. | receiver_settlement::tests::kube_dependency_statuses_preserve_terminal_and_unknown_evidence
+// formal: blocked — Project each original Kubernetes error tag and delegate the raw status, Hyper failure or source chain. | kube and HTTP | cma_sandbox_contract::receiver_settlement::kube_observation owns the returned categories. | receiver_settlement::tests::kube_dependency_statuses_preserve_terminal_and_unknown_evidence
 pub fn kube_failure(error: &kube::Error) -> SettlementFailure {
     use kube::client::UpgradeConnectionError as Upgrade;
-    use SettlementFailure as Failure;
-    let status = match error {
-        kube::Error::Api(response) => response.code,
-        kube::Error::UpgradeConnection(Upgrade::ProtocolSwitch(status)) => status.as_u16(),
+
+    let observed = match error {
+        kube::Error::Api(response) => KubeObservation::Status(response.code),
+        kube::Error::UpgradeConnection(Upgrade::ProtocolSwitch(status)) => {
+            KubeObservation::Status(status.as_u16())
+        }
         kube::Error::HyperError(error)
         | kube::Error::UpgradeConnection(Upgrade::GetPendingUpgrade(error)) => {
             return hyper_failure(error);
         }
         kube::Error::SerdeError(_) | kube::Error::BuildRequest(_) | kube::Error::Auth(_) => {
-            return Failure::Invalid;
+            KubeObservation::InvalidRequest
         }
-        kube::Error::UpgradeConnection(_) => return Failure::IncompatibleProtocol,
+        kube::Error::UpgradeConnection(_) => KubeObservation::IncompatibleUpgrade,
         _ => return transport_failure(error),
     };
-    match status {
-        408 | 504 => Failure::Deadline,
-        429 | 502 | 503 => Failure::Unavailable,
-        400 | 401 | 403 | 405 | 409 | 422 => Failure::Invalid,
-        _ => Failure::Unclassified,
-    }
+    kube_observation(observed)
 }
