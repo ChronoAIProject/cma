@@ -5,6 +5,7 @@ use crate::store::agent_receiver_pause::pause_receipt_sha256;
 use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
 use crate::store::sandbox_mongo_integration_tests::released_runtime_revival_tests::retained_sandbox;
 use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::stage_pause;
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use std::time::SystemTime;
 
 #[tokio::test]
@@ -40,7 +41,11 @@ async fn exercise_replacement(runtime_loss: bool) {
         .run_one(&candidate.id, SystemTime::now())
         .await
         .unwrap());
-    assert_eq!(original_calls.lock().unwrap().len(), 1);
+    let originating_fence = {
+        let requests = original_calls.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        requests[0].provenance.as_ref().unwrap().originating_fence
+    };
     let original_row = store
         .workspaces
         .find_one(doc! {"_id": candidate.id.as_str()})
@@ -121,7 +126,10 @@ async fn exercise_replacement(runtime_loss: bool) {
     assert!(failed.operation_lease().is_none());
     assert!(failed.resolved_commit.is_none());
     assert!(replacement_calls.lock().unwrap().is_empty());
-    let old_lease = mongodb::bson::deserialize_from_document(original_lease.clone()).unwrap();
+    let old_lease: ActiveOpLease =
+        mongodb::bson::deserialize_from_document(original_lease.clone()).unwrap();
+    assert_eq!(old_lease.originating_fence(), originating_fence);
+    assert!(old_lease.op_fence > originating_fence);
     assert_eq!(
         store
             .publish_workspace_initialization(
@@ -166,7 +174,7 @@ async fn exercise_replacement(runtime_loss: bool) {
     );
     assert_eq!(
         captured.get_i64("originating_fence").unwrap(),
-        original_lease.get_i64("op_fence").unwrap()
+        i64::try_from(originating_fence).unwrap()
     );
     let events = store.sandbox_events(&parent.id, 0, 50).await.unwrap();
     assert_eq!(events.iter().filter(|event| matches!(&event.kind,
@@ -233,6 +241,16 @@ async fn runtime_loss_fixture(
         RuntimeTransitionPermit,
     };
 
+    // This Runtime was serving under an installed receiver owner before its loss.
+    let installed = store
+        .sandboxes
+        .update_one(
+            doc! {"_id": parent.id.as_str(), "owner_epoch": Bson::Null},
+            doc! {"$set": {"owner_epoch": 1_i64}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(installed.modified_count, 1);
     assert_eq!(
         store
             .recover_runtime_loss(SandboxRuntimeLossRequest {
@@ -249,13 +267,25 @@ async fn runtime_loss_fixture(
             .unwrap(),
         SandboxRuntimeLossOutcome::RecoveryScheduled
     );
-    let reviving = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
-    let ctx = store
+    let admitted = store
         .read_admitted_sandbox_operation(&parent.id, shard)
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(admitted.lease.owner_member, "unclaimed");
+    assert_eq!(admitted.owner_epoch, 1);
+    let Confirmed::Applied(ctx) = store
+        .sandbox_phases(SandboxStatus::Reviving.as_str())
+        .claim_unclaimed_operation(&admitted, "fixture-runtime-loss", admitted.owner_epoch + 1)
+        .await
+        .unwrap()
+    else {
+        panic!("the recovery worker did not acquire the admitted Revive");
+    };
+    assert_eq!(ctx.owner_epoch, 2);
+    assert_eq!(ctx.lease.op_id, admitted.lease.op_id);
+    let reviving = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     let source = parent.runtime.as_ref().unwrap();
     let home = parent
         .lifecycle
