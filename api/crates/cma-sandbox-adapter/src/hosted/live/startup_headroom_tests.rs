@@ -1,6 +1,6 @@
 use super::*;
 use crate::codex::{CodexAdapter, CodexSandboxSpec};
-use crate::hosted::{HostedMutation, HostedMutationReceipt};
+use crate::hosted_control_values::{HostedMutation, HostedMutationReceipt};
 
 fn assignment() -> Arc<Assignment> {
     let request = crate::hosted::HostedDeployment::default()
@@ -121,7 +121,7 @@ async fn startup_headroom_routes_every_selected_provider_through_codex() {
         let legacy: Arc<dyn HostedBackend> = if unknown {
             Arc::new(Unknown)
         } else {
-            Arc::new(crate::hosted::InMemoryHostedBackend::default())
+            Arc::new(crate::hosted::live::InMemoryHostedBackend::default())
         };
         let adapter = CodexAdapter::with_backend(
             RuntimeBackends {

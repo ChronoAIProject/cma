@@ -1,6 +1,6 @@
 //! Reuse only an acknowledged assignment to the same runtime container incarnation.
 use super::*;
-use crate::agent_sandbox::PodBinding;
+use crate::agent_sandbox::native::PodBinding;
 use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
@@ -11,7 +11,7 @@ pub(super) const MAX_ASSIGNMENTS: usize = 1024;
 pub(super) enum Readiness<'a> {
     Standard,
     Revive,
-    Upgrade(&'a crate::agent_sandbox::TargetStartupExpectation),
+    Upgrade(&'a crate::agent_sandbox::native::TargetStartupExpectation),
 }
 
 impl<'a> Readiness<'a> {
@@ -19,7 +19,7 @@ impl<'a> Readiness<'a> {
         self,
     ) -> (
         Duration,
-        Option<&'a crate::agent_sandbox::TargetStartupExpectation>,
+        Option<&'a crate::agent_sandbox::native::TargetStartupExpectation>,
     ) {
         match self {
             // Node provisioning, retained disk attachment and the pinned image
@@ -89,13 +89,13 @@ impl AgentSandboxBackend {
             match self.client.wait_ready_for_create(handle).await {
                 Ok(pod) => pod,
                 Err(AdapterError::NativeClaimNotReady(
-                    crate::agent_sandbox::NativeClaimGuardReason::CrashLoop,
+                    crate::agent_sandbox::native::NativeClaimGuardReason::CrashLoop,
                 )) if self.client.runtime_startup_breaker_enabled() => {
                     if let Some(hold) = self.observe_waiting_crash_for_handle(handle).await {
                         return Err(hold);
                     }
                     return Err(AdapterError::NativeClaimNotReady(
-                        crate::agent_sandbox::NativeClaimGuardReason::CrashLoop,
+                        crate::agent_sandbox::native::NativeClaimGuardReason::CrashLoop,
                     ));
                 }
                 Err(error) => return Err(error),
@@ -179,7 +179,7 @@ impl AgentSandboxBackend {
         request: &ProviderSandboxRequest,
         home: &HomeVolumeAttachment,
     ) -> Result<Option<RuntimeObservation>> {
-        let object = crate::reopen_diagnostics::measure(
+        let object = cma_sandbox_contract::reopen_diagnostics::measure(
             "pre_bind_graph",
             timed(
                 Stage::NativeIdentity,
@@ -192,7 +192,7 @@ impl AgentSandboxBackend {
             .await?;
         // Binding may wait or deliver bootstrap. Its earlier observation cannot
         // authorize the returned runtime after either boundary completes.
-        crate::reopen_diagnostics::measure(
+        cma_sandbox_contract::reopen_diagnostics::measure(
             "post_bind_refresh",
             timed(
                 Stage::NativeIdentity,
@@ -215,7 +215,7 @@ impl AgentSandboxBackend {
             // complete request. A receipt never replaces that current authority proof.
             self.check_startup_hold_before_wait(handle, request, Some(observed))
                 .await?;
-            let ready = crate::reopen_diagnostics::measure(
+            let ready = cma_sandbox_contract::reopen_diagnostics::measure(
                 "fallback_readiness",
                 timed(
                     Stage::NativeReadiness,
@@ -244,7 +244,7 @@ impl AgentSandboxBackend {
                     self.recover_startup_hold(handle, request, home, pod).await;
                 }
             }
-            crate::reopen_diagnostics::measure(
+            cma_sandbox_contract::reopen_diagnostics::measure(
                 "assignment_and_bind",
                 self.assign_and_bind(handle, &ready, request),
             )
@@ -259,7 +259,7 @@ impl AgentSandboxBackend {
         home: &HomeVolumeAttachment,
         pod: &PodBinding,
     ) {
-        let Some(incarnation) = crate::agent_sandbox::startup_incarnation(pod) else {
+        let Some(incarnation) = crate::agent_sandbox::native::startup_incarnation(pod) else {
             return;
         };
         if !self.startup_breaker.needs_recovery(handle, &incarnation)
@@ -342,8 +342,8 @@ impl AgentSandboxBackend {
             .wait_ready_for_target_generation(handle, timeout, target, resumed_generation)
             .await?
         {
-            crate::agent_sandbox::WaitReadyOutcome::Ready(ready) => Ok(ready),
-            crate::agent_sandbox::WaitReadyOutcome::TargetStartupExited(exit) => {
+            crate::agent_sandbox::native::WaitReadyOutcome::Ready(ready) => Ok(ready),
+            crate::agent_sandbox::native::WaitReadyOutcome::TargetStartupExited(exit) => {
                 tracing::warn!(
                     sandbox_uid = %exit.sandbox_uid,
                     pod_uid = %exit.pod_uid,
@@ -356,7 +356,7 @@ impl AgentSandboxBackend {
                 );
                 Err(AdapterError::RuntimeTargetStartupExited(exit))
             }
-            crate::agent_sandbox::WaitReadyOutcome::WaitingBlocked {
+            crate::agent_sandbox::native::WaitReadyOutcome::WaitingBlocked {
                 reason,
                 boot,
                 termination,
@@ -408,7 +408,7 @@ impl AgentSandboxBackend {
         }
         self.startup_breaker.reset_boot(handle, &boot);
         if let Some(pod) = &ready {
-            if let Some(current) = crate::agent_sandbox::startup_incarnation(pod) {
+            if let Some(current) = crate::agent_sandbox::native::startup_incarnation(pod) {
                 if let Some(delivered) = self.startup_breaker.evidence_needed(handle, &current) {
                     let evidence = self.client.startup_termination(pod).await?;
                     self.startup_breaker.observe(handle, &delivered, evidence);
@@ -430,11 +430,11 @@ impl AgentSandboxBackend {
             .then(|| super::super::deployment::provider_request_identity(request).ok())
             .flatten();
         let incarnation = enabled
-            .then(|| crate::agent_sandbox::startup_incarnation(pod))
+            .then(|| crate::agent_sandbox::native::startup_incarnation(pod))
             .flatten();
         if enabled {
             self.startup_breaker
-                .reset_boot(handle, crate::agent_sandbox::startup_boot_identity(pod));
+                .reset_boot(handle, crate::agent_sandbox::native::startup_boot_identity(pod));
             if let Some(current) = &incarnation {
                 if let Some(delivered) = self.startup_breaker.evidence_needed(handle, current) {
                     if let Some(evidence) = self.client.startup_termination(pod).await {

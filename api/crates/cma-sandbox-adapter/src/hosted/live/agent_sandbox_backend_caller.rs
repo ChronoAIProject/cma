@@ -1,18 +1,34 @@
 use super::{HostedAgentOpenSettings, HostedBackend, HostedControlTransport};
-use crate::binding_diagnostics::{adapter as timed, Stage};
-use crate::ingress_budget::{
+use cma_sandbox_contract::binding_diagnostics::{adapter as timed, Stage};
+use cma_sandbox_contract::ingress_budget::{
     AdmissionRefusal, AdmittedError, AdmittedOperation, IngressOwnershipPolicy, OwnedWork,
 };
 use crate::{
-    agent_sandbox::AgentSandboxClient,
+    agent_sandbox::native::AgentSandboxClient,
     provider::ProviderSandboxRequest,
-    wire::{RequestFrame, ResponseFrame},
-    *,
+    AdapterError, HomeVolumeAttachment, Result, RuntimeHandle,
+};
+use cma_runtime_wire::{
+    agent_filesystem::{AgentFileReadReceipt, AgentFileReadRequest},
+    runtime_status::{RuntimeStatus, RuntimeStatusRequest},
+    wire::{self, RequestFrame, ResponseFrame},
+    AgentSlot,
+};
+use cma_sandbox_contract::{
+    conversation_channel::ConversationChannel,
+    conversation_output::ConversationUpdate,
+    provider_finality::{RuntimeFinalityReceipt, RuntimeProvisionReceipt},
+    runtime::{RuntimeLifecycle, RuntimeTransitionAction},
+    runtime_retirement::RetirementPod,
 };
 use k8s_openapi::api::core::v1::Pod;
 use kube::{api::DynamicObject, ResourceExt};
 use std::sync::Arc;
 use tokio::sync::mpsc;
+
+type RuntimeInspection = cma_sandbox_contract::runtime::RuntimeInspection<RuntimeHandle, RuntimeStatus>;
+type RuntimeObservation = cma_sandbox_contract::runtime::RuntimeObservation<RuntimeHandle>;
+type RuntimeTransitionPermit = cma_sandbox_contract::runtime::RuntimeTransitionPermit<RuntimeHandle>;
 
 pub struct AgentSandboxBackend {
     client: AgentSandboxClient,
@@ -40,7 +56,7 @@ use context::observation;
 pub use context::NativeRuntimeHydration;
 pub use context::NativeStatusInspection;
 
-super::adapter::native_hosted_backend! {
+crate::native_hosted_backend! {
     fn stale_turn_producer(
         &self,
         _: &RuntimeHandle,
@@ -54,7 +70,7 @@ super::adapter::native_hosted_backend! {
     async fn read_sandbox_owner_watermark(
         &self,
         handle: &RuntimeHandle,
-        receiver: &crate::wire::v4::RuntimeIdentity,
+        receiver: &cma_runtime_wire::wire::v4::RuntimeIdentity,
     ) -> crate::Result<crate::owner_protocol::SandboxOwnerWatermark> {
         self.transport.read_sandbox_owner_watermark(handle, receiver).await
     }
@@ -62,8 +78,8 @@ super::adapter::native_hosted_backend! {
     async fn prepare_revive_receiver(
         &self,
         handle: &RuntimeHandle,
-        receiver: &crate::wire::v4::RuntimeIdentity,
-    ) -> crate::Result<Option<Box<dyn crate::PreparedReviveScope>>> {
+        receiver: &cma_runtime_wire::wire::v4::RuntimeIdentity,
+    ) -> crate::Result<Option<Box<dyn cma_sandbox_contract::revive_receiver::PreparedReviveScope>>> {
         self.transport.prepare_revive_receiver(handle, receiver).await
     }
 
@@ -102,7 +118,7 @@ super::adapter::native_hosted_backend! {
         request: &ProviderSandboxRequest,
         home: &HomeVolumeAttachment,
         boot_id: Option<&str>,
-    ) -> Result<crate::hosted::NativeRuntimeHydration> {
+    ) -> Result<crate::hosted::live::NativeRuntimeHydration> {
         self.hydrate_native_runtime(handle, request, home, boot_id).await
     }
 
@@ -110,7 +126,7 @@ super::adapter::native_hosted_backend! {
         &self,
         handle: &RuntimeHandle,
         home: &HomeVolumeAttachment,
-        hydration: &crate::hosted::NativeRuntimeHydration,
+        hydration: &crate::hosted::live::NativeRuntimeHydration,
         authority: &dyn crate::RetainedRuntimeAuthority,
         publish: &mut (dyn FnMut() + Send),
     ) -> Result<()> {
@@ -130,7 +146,7 @@ super::adapter::native_hosted_backend! {
         if self.client.pod_binding(handle).await? != hydration.pod {
             return Err(AdapterError::Rejected("bound Sandbox Pod changed before publication".into()));
         }
-        let identity = crate::hosted::deployment::provider_request_identity(&hydration.request)?;
+        let identity = crate::hosted::deployment_bridge::provider_request_identity(&hydration.request)?;
         let digest = crate::provider_request_digest(&hydration.request)?;
         self.transport.publish_native_runtime(handle, &identity.sandbox_id, &digest, &mut || {
             if hydration.boot_verified {
@@ -154,7 +170,7 @@ super::adapter::native_hosted_backend! {
         self.transport.open_desktop(handle).await
     }
 
-    fn native_pools(&self) -> Option<&dyn crate::agent_sandbox::NativePoolControl> {
+    fn native_pools(&self) -> Option<&dyn crate::agent_sandbox::native::NativePoolControl> {
         Some(self.client.warm_pools())
     }
     async fn select_native_pool(
@@ -162,7 +178,7 @@ super::adapter::native_hosted_backend! {
         request: &ProviderSandboxRequest,
         image: &crate::RuntimeImage,
         home: &crate::HomeVolumeRequest,
-    ) -> Result<Option<crate::agent_sandbox::NativePoolBinding>> {
+    ) -> Result<Option<crate::agent_sandbox::native::NativePoolBinding>> {
         self.client
             .warm_pools()
             .select_runtime(request, image, home)
@@ -173,7 +189,7 @@ super::adapter::native_hosted_backend! {
         request: &ProviderSandboxRequest,
         image: &crate::RuntimeImage,
         home: &crate::HomeVolumeRequest,
-    ) -> Result<crate::agent_sandbox::NativePoolBinding> {
+    ) -> Result<crate::agent_sandbox::native::NativePoolBinding> {
         self.client
             .warm_pools()
             .select_runtime_with_cold_policy(request, image, home, true)
@@ -236,7 +252,7 @@ super::adapter::native_hosted_backend! {
         request: &ProviderSandboxRequest,
         home: &crate::HomeVolumeAttachment,
         owner: &crate::owner_protocol::TransportOwner,
-    ) -> Result<crate::RetirementReceiverProbe> {
+    ) -> Result<cma_sandbox_contract::runtime_retirement::RetirementReceiverProbe> {
         self.transport
             .probe_retirement_receiver(handle, request, home, owner, None)
             .await
@@ -246,7 +262,7 @@ super::adapter::native_hosted_backend! {
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         home: &HomeVolumeAttachment,
-        receiver: &crate::receiver_failure::RetirementReceiver,
+        receiver: &cma_sandbox_contract::runtime_retirement::RetirementReceiver,
     ) -> Result<bool> {
         self.challenge_receiver(handle, request, home, receiver)
             .await
@@ -370,7 +386,7 @@ super::adapter::native_hosted_backend! {
     async fn runtime_termination(
         &self,
         handle: &RuntimeHandle,
-    ) -> Result<Option<crate::RuntimeTermination>> {
+    ) -> Result<Option<cma_sandbox_contract::runtime::RuntimeTermination>> {
         self.client.runtime_termination(handle).await
     }
 
@@ -421,7 +437,7 @@ super::adapter::native_hosted_backend! {
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         home: &HomeVolumeAttachment,
-        admission: &crate::InspectionAdmission,
+        admission: &cma_sandbox_contract::inspection_admission::InspectionAdmission,
     ) -> Result<Option<RuntimeInspection>> {
         self.inspect_native_context_after(handle, request, home, admission)
             .await
@@ -474,16 +490,16 @@ super::adapter::native_hosted_backend! {
     async fn read_open_agent_notice(
         &self,
         handle: &RuntimeHandle,
-        request: &crate::wire::v4::ReadOpenAgentNoticeRequest,
-    ) -> crate::Result<crate::wire::v4::ReadOpenAgentNoticeResponse> {
+        request: &cma_runtime_wire::wire::v4::ReadOpenAgentNoticeRequest,
+    ) -> crate::Result<cma_runtime_wire::wire::v4::ReadOpenAgentNoticeResponse> {
         self.transport.read_open_agent_notice(handle, request).await
     }
 
     async fn exchange_mutation(
         &self,
         handle: &RuntimeHandle,
-        request: &crate::hosted::HostedMutation,
-    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        request: &crate::hosted_control_values::HostedMutation,
+    ) -> crate::Result<crate::hosted_control_values::HostedMutationReceipt> {
         self.transport.exchange_mutation(handle, request).await
     }
 
@@ -513,7 +529,7 @@ super::adapter::native_hosted_backend! {
     async fn attach_agent(
         &self,
         handle: &RuntimeHandle,
-        slot: &crate::AgentSlot,
+        slot: &cma_runtime_wire::AgentSlot,
         authority_fence: u64,
         conversation_id: &str,
         cwd: &str,

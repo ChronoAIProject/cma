@@ -1,8 +1,9 @@
 //! The production Codex -> routing -> provider -> transport chain must export history.
 use super::*;
-use crate::agent_sandbox::AgentSandboxConfig;
+use crate::agent_sandbox::native::AgentSandboxConfig;
 use crate::codex::{CodexAdapter, CodexSandboxSpec};
-use crate::hosted::{HostedMutation, HostedMutationReceipt, ProviderHostedBackend};
+use crate::hosted::live::ProviderHostedBackend;
+use crate::hosted_control_values::{HostedMutation, HostedMutationReceipt};
 use crate::provider::SandboxClient;
 use std::sync::Mutex;
 

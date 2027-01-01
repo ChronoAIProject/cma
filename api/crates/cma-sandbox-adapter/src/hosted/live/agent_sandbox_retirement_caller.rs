@@ -1,5 +1,5 @@
 use super::*;
-use cma_sandbox_adapter::retirement_policy::{
+use crate::retirement_policy::{
     hosted_retirement_probe_result, retirement_route, RetirementReceiverFields, RetirementRoute,
 };
 
@@ -9,7 +9,7 @@ impl AgentSandboxBackend {
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         home: &HomeVolumeAttachment,
-        receiver: &crate::receiver_failure::RetirementReceiver,
+        receiver: &cma_sandbox_contract::runtime_retirement::RetirementReceiver,
     ) -> Result<bool> {
         let expected = retirement_receiver_fields(&receiver.pod);
         if matches!(retirement_route(Some(expected)), RetirementRoute::Uid) {
@@ -24,13 +24,13 @@ impl AgentSandboxBackend {
                 )
                 .await?;
             let result = match &response {
-                crate::RetirementReceiverProbe::Reachable(pod) => {
+                cma_sandbox_contract::runtime_retirement::RetirementReceiverProbe::Reachable(pod) => {
                     Some((retirement_receiver_fields(pod), false))
                 }
-                crate::RetirementReceiverProbe::Unreachable(pod) => {
+                cma_sandbox_contract::runtime_retirement::RetirementReceiverProbe::Unreachable(pod) => {
                     Some((retirement_receiver_fields(pod), true))
                 }
-                crate::RetirementReceiverProbe::Inconclusive => None,
+                cma_sandbox_contract::runtime_retirement::RetirementReceiverProbe::Inconclusive => None,
             };
             return hosted_retirement_probe_result(result, expected).ok_or_else(|| {
                 AdapterError::Unavailable("retirement receiver proof is unavailable".into())

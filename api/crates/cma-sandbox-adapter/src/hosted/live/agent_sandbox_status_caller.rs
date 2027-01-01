@@ -1,6 +1,6 @@
 //! A captured reply cannot outlive its native authority or process assignment.
 use super::*;
-use cma_sandbox_adapter::{
+use crate::{
     native_runtime_proof::{native_status_reply_is_current, native_status_target},
     runtime_proof_policy::{
         native_status_admission, native_status_requires_assignment, native_status_scope,
@@ -53,7 +53,7 @@ impl AgentSandboxBackend {
                 .ok_or_else(|| AdapterError::Unavailable("status runtime is absent".into()))?;
             let native_home = object
                 .annotations()
-                .contains_key(crate::agent_sandbox::NATIVE_HOME_ANNOTATION);
+                .contains_key(crate::agent_sandbox::native::NATIVE_HOME_ANNOTATION);
             if native_status_requires_assignment(prepared, native_home) {
                 return Err(AdapterError::Unavailable(
                     "native status requires a fresh acknowledged assignment".into(),
@@ -63,7 +63,7 @@ impl AgentSandboxBackend {
         let exchange = self.transport.exchange(handle, frame);
         let response = match &assigned {
             Some(assigned) => {
-                crate::agent_sandbox::relay_readiness_retry::bind(
+                crate::agent_sandbox::native::relay_readiness_retry::bind(
                     handle,
                     &assigned.pod,
                     &assigned.request,
@@ -76,8 +76,8 @@ impl AgentSandboxBackend {
             None => exchange.await?,
         };
         if let Some(assigned) = assigned {
-            crate::file_read_diagnostics::measure(
-                crate::file_read_diagnostics::Stage::StatusPostValidation,
+            cma_sandbox_contract::file_read_diagnostics::measure(
+                cma_sandbox_contract::file_read_diagnostics::Stage::StatusPostValidation,
                 timed(Stage::NativeIdentity, async {
                     let pod = if let Some(home) = &assigned.native_home {
                         let (proof, policy) = tokio::join!(

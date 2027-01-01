@@ -1,8 +1,8 @@
 //! Bound file reads to a verified native assignment while the Runtime checks its live home.
 use super::*;
-use crate::agent_sandbox::{NativeHomeRevision, NativeRuntimeProof};
-use crate::file_read_diagnostics::{measure, measure_by_result, Stage as ReadStage};
-use cma_sandbox_adapter::{
+use crate::agent_sandbox::native::{NativeHomeRevision, NativeRuntimeProof};
+use cma_sandbox_contract::file_read_diagnostics::{measure, measure_by_result, Stage as ReadStage};
+use crate::{
     native_file_read_policy::{
         native_file_read_cache_matches, native_file_read_eligible, native_file_read_legacy_refusal,
         native_file_read_receipt_matches,
@@ -207,7 +207,7 @@ impl AgentSandboxBackend {
                     return Ok(None);
                 }
                 assigned.file_read.lock().await.verified = None;
-                Err(crate::hosted::reply::failure_error(failure))
+                Err(crate::hosted::live::reply::failure_error(failure))
             }
             _ => Err(AdapterError::unexpected_reply("file read")),
         }

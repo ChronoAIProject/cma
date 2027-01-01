@@ -2,14 +2,14 @@ use super::{AgentSandboxBackend, ConversationChannel, ConversationUpdate};
 use tokio::sync::mpsc;
 
 #[async_trait::async_trait]
-impl crate::hosted::CapacityRecoveryNativeTransport for AgentSandboxBackend {
+impl crate::hosted::live::CapacityRecoveryNativeTransport for AgentSandboxBackend {
     async fn reattach_existing(
         &self,
-        request: &crate::agent_capacity_recovery::CapacityRecoveryRequest,
+        request: &cma_runtime_wire::agent_capacity_recovery::CapacityRecoveryRequest,
         updates: mpsc::Sender<ConversationUpdate>,
-    ) -> crate::agent_capacity_recovery::CapacityRecoveryResult<(
+    ) -> cma_runtime_wire::agent_capacity_recovery::CapacityRecoveryResult<(
         ConversationChannel,
-        crate::agent_capacity_recovery::CapacityRecoveryConfirmation,
+        cma_runtime_wire::agent_capacity_recovery::CapacityRecoveryConfirmation,
     )> {
         self.transport
             .reattach_existing_capacity_recovery(request, updates)
