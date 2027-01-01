@@ -33,6 +33,7 @@ pub open spec fn retained_control_output_rule(
         && (initial.0 is None || initial.0->Some_0@ =~= stream@)
         && (current.0 is None || current.0->Some_0@ =~= stream@)
         && (initial.1 != current.1 || output_strings_equal(initial.2, current.2))
+        && (acknowledged != initial.1 || acknowledged_digest is None || output_strings_equal(acknowledged_digest, initial.2))
         && (acknowledged != current.1 || acknowledged_digest is None || output_strings_equal(acknowledged_digest, current.2))
     )
 }

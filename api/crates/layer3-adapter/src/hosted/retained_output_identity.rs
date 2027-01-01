@@ -62,8 +62,11 @@ pub fn retained_control_output_covers(
         return false;
     }
     match acknowledged_digest {
-        Some(ack) if acknowledged == current_cursor => Some(ack) == current_digest,
-        _ => true,
+        Some(ack) => {
+            (acknowledged != initial_cursor || Some(ack) == initial_digest)
+                && (acknowledged != current_cursor || Some(ack) == current_digest)
+        }
+        None => true,
     }
 }
 

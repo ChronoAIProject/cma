@@ -25,7 +25,7 @@ struct AttachmentContext {
 
 tokio::task_local! {
     static ATTACHMENT_CONTEXT: AttachmentContext;
-    static RETAINED_CONTROL_OUTPUT: Option<RetainedControlCheck>;
+    static RETAINED_CONTROL_OUTPUT: Option<Arc<RetainedControlCheck>>;
     static MUTATION_HOME: (RuntimeHandle, String);
 }
 

@@ -1,8 +1,7 @@
 --- a/src/hosted/retained_output_identity.rs
 +++ b/src/hosted/retained_output_identity.rs
-@@ -44,5 +44,4 @@
-     if initial_cursor > current_cursor
-         || initial_cursor > observed
--        || acknowledged > current_cursor
-         || acknowledged > observed
-     {
+@@ -65,3 +65,3 @@
+         Some(ack) => {
+-            (acknowledged != initial_cursor || Some(ack) == initial_digest)
++            true
+                 && (acknowledged != current_cursor || Some(ack) == current_digest)

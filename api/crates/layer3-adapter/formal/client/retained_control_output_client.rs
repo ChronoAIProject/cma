@@ -9,11 +9,14 @@ fn archive_and_ack_cover_the_same_control_stream() {
     let fresh = (Some("stream"), 5, Some("later"));
     let advanced = retained_control_output_covers(original, fresh, "stream", 5, 6, Some("later"));
     let too_new = retained_control_output_covers(original, fresh, "stream", 6, 7, None);
+    let old_ack = retained_control_output_covers(original, fresh, "stream", 4, 6, Some("first"));
+    let tampered_old_ack = retained_control_output_covers(original, fresh, "stream", 4, 6, Some("wrong"));
+    let native = retained_control_output_covers(original, fresh, "stream", 5, 6, None);
     let foreign = retained_control_output_covers(original, fresh, "other", 4, 6, None);
     let changed = retained_control_output_covers(original, fresh, "stream", 5, 6, Some("wrong"));
     let short = retained_control_output_covers(original, fresh, "stream", 3, 3, None);
     let zero = retained_control_output_covers((None, 0, None), (None, 0, None), "stream", 0, 2, None);
-    assert(advanced && !too_new && !foreign && !changed && !short && zero); // checks retained_control_output_rule with archive_and_ack_cover_the_same_control_stream in hosted::hosted_control_transport::attachment_ready::tests::retained_control_output_must_cover_the_committed_cursor
+    assert(advanced && old_ack && native && !tampered_old_ack && !too_new && !foreign && !changed && !short && zero); // checks retained_control_output_rule with archive_and_ack_cover_the_same_control_stream in hosted::hosted_control_transport::attachment_ready::tests::retained_control_output_must_cover_the_committed_cursor
 }
 
 fn native_answer_has_the_same_pending_request() {

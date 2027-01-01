@@ -132,7 +132,14 @@ mod tests {
                 .unwrap(),
                 (stream, 6)
             );
+            assert!(validated_retained_boundary(
+                &ready(stream, 4, 6, Some(digest.clone())),
+                Some(stream)
+            )
+            .await
+            .is_ok());
             for bad in [
+                ready(stream, 4, 6, Some("c".repeat(64))),
                 ready(uuid::Uuid::new_v4(), 4, 5, Some(digest.clone())),
                 ready(stream, 6, 7, Some(digest.clone())),
                 ready(stream, 3, 3, Some(digest.clone())),
