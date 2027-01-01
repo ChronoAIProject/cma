@@ -1,18 +1,21 @@
-//! Serial, bounded preparation before an explicit cohort can use trusted reads.
+//! MongoDB and startup diagnostics for bounded Agent log preparation.
 use super::*;
 use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_conversation_service::agent_log_preparation::{self, prepare_cohort};
+use cma_conversation_service::cohort_preparation_rules::{
+    cohort_cas_result, cohort_checkpoint_result, cohort_commit_result, PreparationError,
+};
+#[cfg(test)]
 use std::time::Duration;
-use tokio::time::{timeout_at, Instant};
+use tokio::time::Instant;
 
 #[cfg(test)]
+#[path = "preparation/tests.rs"]
 mod tests;
 
-const COHORT_CAP: usize = 16;
-const AGENT_BUDGET: Duration = Duration::from_secs(10);
-const COHORT_BUDGET: Duration = Duration::from_secs(60);
-
 impl MongoSandboxStore {
+    // formal: core — Run the Service cohort scheduler with the existing Store preparation and admission effects. | cma_conversation_service::agent_log_preparation::prepare_cohort
     pub(crate) async fn prepare_bounded_admission(self, ids: &[AgentId]) -> Result<Self, String> {
         // No tasks are detached and no user request performs cohort preparation.
         // A timed-out session is dropped/aborted by the driver. An ambiguous
@@ -25,65 +28,29 @@ impl MongoSandboxStore {
     }
 }
 
+// formal: core — Apply the Service admission action and report the original missing-member event. | cma_conversation_service::agent_log_preparation::admit_prepared_agent
 fn admit_prepared_agent(
     admitted: &mut std::collections::BTreeSet<AgentId>,
     id: &AgentId,
     result: Result<(), PreparationError>,
 ) -> Result<(), String> {
-    match result {
-        Ok(()) => {
-            admitted.insert(id.clone());
-        }
-        Err(PreparationError::AgentMissing) => {
-            admitted.remove(id);
-            tracing::warn!(
-                target: "cma_startup",
-                parent: None,
-                phase = "agent_log_admission",
-                outcome = "skipped",
-                reason = "agent_missing",
-                agent_hash = %format_args!("{:x}", Sha256::digest(id.as_str())),
-                "Skipped a missing Agent during log admission preparation"
-            );
-        }
-        Err(PreparationError::Failed(message)) => return Err(message.into()),
-    }
-    Ok(())
+    agent_log_preparation::admit_prepared_agent(admitted, id, result, record_missing_agent)
 }
 
-async fn prepare_cohort<T>(
-    mut state: T,
-    ids: &[AgentId],
-    now: impl Fn() -> Instant,
-    mut prepare_agent: impl AsyncFnMut(&mut T, &AgentId) -> Result<(), String>,
-) -> Result<T, String> {
-    if ids.len() > COHORT_CAP {
-        return Err("Agent log admission cohort exceeds preparation budget".into());
-    }
-    timeout_at(now() + COHORT_BUDGET, async {
-        for id in ids {
-            timeout_at(now() + AGENT_BUDGET, prepare_agent(&mut state, id))
-                .await
-                .map_err(|_| "Agent log preparation timed out")??;
-        }
-        Ok(state)
-    })
-    .await
-    .map_err(|_| "Agent log cohort preparation exceeded 60 seconds")?
+// formal: no decision — Forward the original diagnostic with only the hashed Agent ID.
+fn record_missing_agent(id: &AgentId) {
+    tracing::warn!(
+        target: "cma_startup",
+        parent: None,
+        phase = "agent_log_admission",
+        outcome = "skipped",
+        reason = "agent_missing",
+        agent_hash = %format_args!("{:x}", Sha256::digest(id.as_str())),
+        "Skipped a missing Agent during log admission preparation"
+    );
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum PreparationError {
-    AgentMissing,
-    Failed(&'static str),
-}
-
-impl From<&'static str> for PreparationError {
-    fn from(message: &'static str) -> Self {
-        Self::Failed(message)
-    }
-}
-
+// formal: core — Project the MongoDB observations and hand off the checkpoint, exact matched count and commit disposition. First driver failure ends the attempt. | cma_conversation_service::cohort_preparation_rules::cohort_checkpoint_result | cma_conversation_service::cohort_preparation_rules::cohort_cas_result | cma_conversation_service::cohort_preparation_rules::cohort_commit_result
 pub(super) async fn prepare(
     store: &MongoSandboxStore,
     id: &AgentId,
@@ -124,11 +91,17 @@ pub(super) async fn prepare(
     )
     .await;
     let summary = result.map_err(|_| "preparation history validation failed")?;
-    let semantic = match audit_checkpoint(store, &agent, &entries, &mut session).await {
-        Ok(semantic) if semantic.valid => semantic,
-        _ => {
+    let observed = audit_checkpoint(store, &agent, &entries, &mut session)
+        .await
+        .map(|checkpoint| {
+            let valid = checkpoint.valid;
+            (checkpoint, valid)
+        });
+    let semantic = match cohort_checkpoint_result(observed) {
+        Ok(semantic) => semantic,
+        Err(error) => {
             let _ = session.abort_guarded().await;
-            return Err("preparation semantic checkpoint unavailable".into());
+            return Err(error);
         }
     };
     let integrity = integrity_document(&agent, &summary, agent.revision, semantic)
@@ -147,12 +120,10 @@ pub(super) async fn prepare(
         .session(&mut session)
         .await
         .map_err(|_| "preparation CAS unavailable")?;
-    if result.matched_count != 1 {
+    if let Err(error) = cohort_cas_result(result.matched_count) {
         let _ = session.abort_guarded().await;
-        return Err("preparation conflicted with an Agent writer".into());
+        return Err(error);
     }
-    match commit_transaction(&mut session).await {
-        CommitOutcome::Committed => Ok(()),
-        _ => Err("preparation commit unconfirmed; cohort remains disabled".into()),
-    }
+    let outcome = commit_transaction(&mut session).await;
+    cohort_commit_result(matches!(outcome, CommitOutcome::Committed))
 }

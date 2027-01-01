@@ -1,5 +1,6 @@
 use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use futures_util::TryStreamExt;
+use cma_conversation_service::AgentOperationService;
 mod admission_tests;
 mod audit_tests;
 mod budget_tests;

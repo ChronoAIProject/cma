@@ -1,0 +1,6 @@
+--- a/src/cohort_preparation_rules.rs
++++ b/src/cohort_preparation_rules.rs
+@@ -10,2 +10,2 @@
+ pub fn cohort_within_limit(count: usize) -> bool {
+-    count <= 16
++    count < 16

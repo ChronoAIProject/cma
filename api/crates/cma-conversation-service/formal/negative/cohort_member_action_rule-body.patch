@@ -1,0 +1,6 @@
+--- a/src/cohort_preparation_rules.rs
++++ b/src/cohort_preparation_rules.rs
+@@ -33,2 +33,2 @@
+         Ok(()) => CohortMemberAction::Insert,
+-        Err(PreparationError::AgentMissing) => CohortMemberAction::RemoveMissing,
++        Err(PreparationError::AgentMissing) => CohortMemberAction::Insert,

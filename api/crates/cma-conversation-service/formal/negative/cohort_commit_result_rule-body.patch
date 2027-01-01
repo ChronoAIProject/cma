@@ -1,0 +1,7 @@
+--- a/src/cohort_preparation_rules.rs
++++ b/src/cohort_preparation_rules.rs
+@@ -97,3 +97,3 @@
+ pub fn cohort_commit_result(confirmed: bool) -> Result<(), PreparationError> {
+-    if confirmed {
++    if !confirmed {
+         Ok(())

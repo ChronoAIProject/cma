@@ -99,3 +99,5 @@ mod live_budget_stop_policy_client;
 mod agent_schedule_rules_client;
 
 mod agent_log_fleet_policy_client;
+
+mod cohort_preparation_rules_client;

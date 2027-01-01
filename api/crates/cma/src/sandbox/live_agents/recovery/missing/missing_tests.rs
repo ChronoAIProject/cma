@@ -4,14 +4,17 @@ use layer2_core::profiles::{
     AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort,
 };
 use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
-use layer2_core::sandbox::store::{AgentStore, InMemorySandboxStore};
+use layer2_core::sandbox::store::{AgentConnectionRecoveryCandidate, AgentStore, InMemorySandboxStore};
 use layer2_core::sandbox::DurableAgentUpdateRecorder;
 use layer2_core::sandbox::{Agent, AgentOrigin, AgentStatus, AgentWorkState, ConversationState};
 use layer2_core::{
     AgentId, AgentProfileId, RuntimeCapabilities, SandboxId, SubjectId, WorkspaceId, WorktreeId,
 };
 use layer3_adapter::ConversationInputSender;
+use std::time::Duration;
 use tokio::sync::mpsc;
+
+const ON_DEMAND_ATTACHMENT_TTL: Duration = Duration::from_secs(120);
 
 struct FixedReconnect(Result<ReconnectAction, RecoveryError>);
 

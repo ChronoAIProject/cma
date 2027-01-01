@@ -290,5 +290,7 @@ async fn exercise_peer_refusals(
     assert_eq!(browser.provider_calls(), (before.0 + 2, before.1 + 2));
 }
 
+#[path = "browser_tests/catalogue.rs"]
 mod catalogue;
+#[path = "browser_tests/settings.rs"]
 mod settings;

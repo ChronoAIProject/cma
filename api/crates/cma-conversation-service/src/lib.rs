@@ -196,3 +196,6 @@ pub mod agent_schedule_rules;
 
 pub mod agent_log_fleet;
 pub mod agent_log_fleet_policy;
+
+pub mod agent_log_preparation;
+pub mod cohort_preparation_rules;

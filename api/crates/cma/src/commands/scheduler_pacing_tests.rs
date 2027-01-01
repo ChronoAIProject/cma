@@ -1,6 +1,8 @@
 use super::*;
 use cma_conversation_service::RECONCILE_AUDIT_INTERVAL;
 
+const CANCEL_WAKE_SPACING: Duration = Duration::from_millis(50);
+
 impl Probe {
     fn dispatched(&self, name: &str, current: bool, behavior: Behavior) -> AgentCommandId {
         let id = self.put(name, behavior);
