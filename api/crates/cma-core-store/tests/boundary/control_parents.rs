@@ -132,6 +132,25 @@ async fn a_control_reads_its_agent_and_then_every_parent() {
         Err(LineageError::Domain(AgentControlStoreError::Conflict))
     ));
     assert_eq!(reads, PARENTS[..1]);
+
+    for snapshot_read in [true, false] {
+        // Even when both the receipts and parent rows are unusable, a foreign
+        // target is refused before the receipts are decoded.
+        let mut damaged = rows(&agent, &sandbox);
+        damaged[0].as_mut().unwrap().insert(STOP_RECEIPT_FIELD, 7);
+        damaged[1] = None;
+        let (refused, reads) = load(damaged.clone(), &other, snapshot_read).await;
+        assert!(matches!(
+            refused,
+            Err(LineageError::Domain(AgentControlStoreError::Conflict))
+        ));
+        assert_eq!(reads, PARENTS[..1]);
+
+        // For the right target, damaged receipts win over the missing Worktree.
+        let (refused, reads) = load(damaged, &target, snapshot_read).await;
+        assert!(matches!(refused, Err(LineageError::ReceiptCorrupt(_))));
+        assert_eq!(reads, PARENTS[..1]);
+    }
 }
 
 #[tokio::test]

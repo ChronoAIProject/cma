@@ -377,10 +377,20 @@ async fn a_new_agent_starts_with_three_rows() {
         ("insert", "agents"),
         ("insert", "agent_log"),
     ];
-    for refused in [None, Some("worktrees"), Some("agents"), Some("agent_log")] {
+    let duplicate = 11000_i32;
+    let denied = 13_i32;
+    for (refused, code) in [
+        (None, 0),
+        (Some("worktrees"), duplicate),
+        (Some("agents"), duplicate),
+        (Some("agent_log"), duplicate),
+        (Some("worktrees"), denied),
+        (Some("agents"), denied),
+        (Some("agent_log"), denied),
+    ] {
         let (client, commands) = server(move |name, command| match name {
             "insert" if refused.is_some() && command.get_str(name).ok() == refused => {
-                let error = doc! {"index": 0, "code": 11000, "errmsg": "duplicate"};
+                let error = doc! {"index": 0, "code": code, "errmsg": "denied fixture insert"};
                 doc! {"ok": 1, "n": 0, "writeErrors": [error]}
             }
             "insert" => doc! {"ok": 1, "n": 1},
@@ -393,8 +403,17 @@ async fn a_new_agent_starts_with_three_rows() {
         let integrity = initial_integrity(&creation).unwrap();
         let first = Document::try_from(&integrity.documents[0]).unwrap();
         let proof = integrity.integrity.clone();
+        let worktree = worktree_document(&creation.worktree).unwrap();
         let written =
             insert_first_rows(&store, &request(), &mut creation, integrity, &mut session).await;
+        for command in commands
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c.contains_key("insert"))
+        {
+            assert_eq!(command.get_document("lsid").unwrap(), session.id());
+        }
         let Some(refused) = refused else {
             let rows = written.map_err(domain).unwrap();
             assert_eq!((rows.startup_fence, &rows.input), (1, &Bson::Null));
@@ -408,9 +427,10 @@ async fn a_new_agent_starts_with_three_rows() {
                 .filter(|command| command.contains_key("insert"))
                 .map(|command| command.get_array("documents").unwrap()[0].clone())
                 .collect();
-            let [_, agent, log] = sent.as_slice() else {
+            let [written_worktree, agent, log] = sent.as_slice() else {
                 panic!("three rows");
             };
+            assert_eq!(written_worktree.as_document(), Some(&worktree));
             let agent = agent.as_document().unwrap();
             assert_eq!(agent.get(ADMISSION_INPUT), Some(&Bson::Null));
             assert_eq!(
@@ -423,11 +443,14 @@ async fn a_new_agent_starts_with_three_rows() {
         };
         let at = all.iter().position(|(_, on)| *on == refused).unwrap();
         assert_eq!(steps(&commands), expected(&all[..=at]));
-        match (refused, written.err().unwrap()) {
-            ("worktrees", ApplyError::Domain(SandboxStoreError::Duplicate)) => {}
-            ("agents", ApplyError::AgentDuplicate) => {}
-            ("agent_log", ApplyError::Domain(SandboxStoreError::SequenceConflict)) => {}
-            (on, _) => panic!("{on} has another refusal"),
+        match (refused, code, written.err().unwrap()) {
+            ("worktrees", 11000, ApplyError::Domain(SandboxStoreError::Duplicate)) => {}
+            ("agents", 11000, ApplyError::AgentDuplicate) => {}
+            ("agent_log", 11000, ApplyError::Domain(SandboxStoreError::SequenceConflict)) => {}
+            (_, 13, ApplyError::Driver(error)) => {
+                assert!(error.to_string().contains("denied fixture insert"));
+            }
+            (on, _, error) => panic!("{on} has another refusal: {error:?}"),
         }
     }
 }

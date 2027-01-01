@@ -939,6 +939,29 @@ async fn a_refresh_answers_every_token() {
     let answered = refreshed.answer.unwrap().into_iter();
     assert_eq!(answered.map(|one| one.token).collect::<Vec<_>>(), asked);
 
+    // The row and map ordering may differ from the order passed to the reader.
+    let world = || World {
+        rows: vec![row("agt_1", ROUND, 9000), row("agt_2", ROUND, 6000)],
+        snapshots: |ids| {
+            Ok(vec![
+                Err(ResourceAccessStoreError::Conflict),
+                Ok(snapshot(&ids[1], CREATED)),
+            ])
+        },
+        ..World::default()
+    };
+    let asked = tokens(&["agt_2", "agt_1"]);
+    let refreshed = world().refresh(&asked).await;
+    assert_eq!(refreshed.asked, [["agt_2", "agt_1"]]);
+    let denied = "resource authorization changed".to_owned();
+    assert_eq!(
+        refreshed.answers(),
+        [(5, Some(denied.clone())), (8, Some("agt_1".to_owned()))]
+    );
+    let released = world().release(&asked).await;
+    assert_eq!(released.asked, [["agt_2", "agt_1"]]);
+    assert_eq!(released.answer, Ok(vec![denied, "agt_1".to_owned()]));
+
     // A process that is no member any more loses the whole cohort and writes nothing.
     let lost = World {
         rows: vec![row("agt_1", ROUND, 9000)],
