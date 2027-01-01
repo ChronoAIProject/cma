@@ -23,6 +23,15 @@ fn actual_mutex_keeps_backing_through_drop() {
     impl MutexBackingAdmission for Backing {
         type Policy = Arc<AtomicUsize>;
         type Error = ();
+        fn platform_bytes() -> Option<usize> {
+            if cfg!(target_vendor = "apple") {
+                Some(size_of::<libc::pthread_mutex_t>())
+            } else if cfg!(target_os = "linux") {
+                Some(0)
+            } else {
+                None
+            }
+        }
         fn reserve_backing(policy: &Self::Policy, _: usize) -> Result<Self,()> {
             policy.fetch_add(1,Ordering::SeqCst);
             Ok(Self(policy.clone()))

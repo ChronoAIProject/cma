@@ -73,18 +73,6 @@ pub open spec fn permission_option_prefix(options: Seq<usize>, count: nat) -> in
     }
 }
 
-pub proof fn permission_option_prefix_monotonic(options: Seq<usize>, from: nat, to: nat)
-    requires from <= to <= options.len(),
-    ensures permission_option_prefix(options, from) <= permission_option_prefix(options, to),
-    decreases to - from,
-{
-    if from < to {
-        permission_option_prefix_monotonic(options, from, (to - 1) as nat);
-        assert(permission_option_prefix(options, to)
-            == permission_option_prefix(options, (to - 1) as nat) + options[to as int - 1]);
-    }
-}
-
 pub open spec fn permission_entry_bytes_rule(
     entry: usize,
     id: usize,

@@ -128,6 +128,21 @@ pub fn permission_table_bytes(table: usize, slots: usize, slot: usize) -> Option
     table.checked_add(128)?.checked_add(slots.checked_mul(slot)?)
 }
 
+#[cfg(verus_keep_ghost)]
+::vstd::prelude::proof_decl! {
+pub proof fn permission_option_prefix_monotonic(options: Seq<usize>, from: nat, to: nat)
+    requires from <= to <= options.len(),
+    ensures permission_option_prefix(options, from) <= permission_option_prefix(options, to),
+    decreases to - from,
+{
+    if from < to {
+        permission_option_prefix_monotonic(options, from, (to - 1) as nat);
+        assert(permission_option_prefix(options, to)
+            == permission_option_prefix(options, (to - 1) as nat) + options[to as int - 1]);
+    }
+}
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(total => ensures permission_entry_bytes_rule(entry, id, call, slot, options@, total)))]
 pub fn permission_entry_bytes(
     entry: usize,
