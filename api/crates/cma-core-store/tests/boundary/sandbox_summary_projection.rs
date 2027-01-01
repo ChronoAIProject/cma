@@ -106,7 +106,8 @@ fn a_projected_sandbox_needs_every_part_of_its_row() {
         foreign.observed[field] = Some("other");
         assert!(!summary_row_accepted(foreign), "{field}");
     }
-    let changes: [(&str, fn(&mut SummaryRow<'_>)); 10] = [
+    type Change = fn(&mut SummaryRow<'_>);
+    let changes: [(&str, Change); 10] = [
         ("shape", |row| row.shape.has_name = false),
         ("rotating", |row| row.shape.status = SandboxStatus::Rotating),
         ("credential", |row| row.credential_valid = false),
