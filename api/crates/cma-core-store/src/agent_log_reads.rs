@@ -21,7 +21,7 @@ use layer2_core::{
 };
 use mongodb::{
     bson::{deserialize_from_slice, doc, Document, RawDocumentBuf},
-    options::ReadConcern,
+    options::{FindOptions, ReadConcern},
     ClientSession,
 };
 
@@ -266,10 +266,14 @@ pub async fn read_bounded<A: Sync, P: ReadPort>(
                 "$lte": signed(through, "window end").map_err(SandboxStoreError::Corrupt)?,
             },
         })
+        .with_options(
+            FindOptions::builder()
+                .read_concern(standalone_snapshot.then(ReadConcern::snapshot))
+                .build(),
+        )
         .sort(doc! { "seq": 1 })
         .limit(signed(count, "window count").map_err(SandboxStoreError::Corrupt)?)
         .batch_size(u32::try_from(count).map_err(|_| SandboxStoreError::SequenceConflict)?)
-        .read_concern(standalone_snapshot.then(ReadConcern::snapshot))
         .session(&mut *session)
         .await
         .map_err(unavailable)?;

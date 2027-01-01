@@ -7,7 +7,7 @@ use layer2_core::sandbox::{
 };
 use mongodb::{
     bson::{doc, Document},
-    options::ReadConcern,
+    options::{AggregateOptions, ReadConcern},
     ClientSession, Collection, SessionCursor,
 };
 
@@ -65,8 +65,12 @@ pub async fn read(
     let cursor = source
         .agents
         .aggregate(pipeline)
+        .with_options(
+            AggregateOptions::builder()
+                .read_concern(standalone_snapshot.then(ReadConcern::snapshot))
+                .build(),
+        )
         .batch_size(6)
-        .read_concern(standalone_snapshot.then(ReadConcern::snapshot))
         .session(&mut *session)
         .await?;
     read_rows(

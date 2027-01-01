@@ -13,7 +13,11 @@ use layer2_core::{
     ids::{AgentId, WorkspaceId, WorktreeId},
     sandbox::{store::SandboxStoreError, Agent, AgentLogEntry},
 };
-use mongodb::{bson::doc, options::ReadConcern, ClientSession};
+use mongodb::{
+    bson::doc,
+    options::{FindOneOptions, ReadConcern},
+    ClientSession,
+};
 
 pub struct ReadHead {
     pub last_seq: u64,
@@ -132,7 +136,11 @@ pub async fn read_head<A: Sync, P: ReadPort>(
     let row = store
         .agents
         .find_one(doc! {"_id":agent_id.as_str()})
-        .read_concern(standalone_snapshot.then(ReadConcern::snapshot))
+        .with_options(
+            FindOneOptions::builder()
+                .read_concern(standalone_snapshot.then(ReadConcern::snapshot))
+                .build(),
+        )
         .session(&mut *session)
         .await
         .map_err(unavailable)?;

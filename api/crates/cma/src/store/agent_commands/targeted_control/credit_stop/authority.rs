@@ -9,7 +9,7 @@ use layer2_core::sandbox::agent_io::{
 use layer2_core::{SandboxId, SubjectId};
 use mongodb::{
     bson::{doc, Document},
-    options::ReadConcern,
+    options::{FindOneOptions, ReadConcern},
     ClientSession,
 };
 use serde::Deserialize;
@@ -175,7 +175,11 @@ async fn read_in_session(
     let row = store
         .agent_commands
         .find_one(doc! { "_id": envelope.command_id.as_str() })
-        .read_concern(standalone_snapshot.then(ReadConcern::snapshot))
+        .with_options(
+            FindOneOptions::builder()
+                .read_concern(standalone_snapshot.then(ReadConcern::snapshot))
+                .build(),
+        )
         .session(&mut *session)
         .await?
         .ok_or(CommandLedgerError::StaleClaim)?;
@@ -221,7 +225,11 @@ async fn read_in_session(
     let source = store
         .agent_commands
         .find_one(doc! { "_id": binding.response_command_id.as_str() })
-        .read_concern(standalone_snapshot.then(ReadConcern::snapshot))
+        .with_options(
+            FindOneOptions::builder()
+                .read_concern(standalone_snapshot.then(ReadConcern::snapshot))
+                .build(),
+        )
         .session(&mut *session)
         .await?
         .ok_or(CommandLedgerError::Corrupt)?;
