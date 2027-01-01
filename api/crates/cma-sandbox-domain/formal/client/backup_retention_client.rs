@@ -40,7 +40,8 @@ pub fn check_backup_claim_authority(
     assert(admissible); // checks backup_claim_authority_rule as backup-claim-authority with check_backup_claim_authority in home_backup_cases::deletion_claim_refusal_precedence_and_independent_counter_limits
     let live = backup_claim_authority(true, 0, true, 8, 8);
     let wrong_fence = backup_claim_authority(true, 0, false, 8, 7);
-    assert(!live && !wrong_fence);
+    let pinned = backup_claim_authority(true, 1, false, 8, 8);
+    assert(!live && !wrong_fence && !pinned);
 }
 
 } // verus!
