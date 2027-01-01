@@ -19,7 +19,7 @@ use cma_core_store::{
 };
 use cma_kit_mongo::record_bson;
 use layer2_core::sandbox::{
-    lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
+    lifecycle::{MajorOpKind, OpExecPhase},
     store::SandboxStoreError,
     AgentStopReason,
 };
@@ -431,10 +431,8 @@ async fn the_source_of_a_running_restart_is_read_once() {
         assert!(conflict(source), "{name}");
         read_once(&peer, &filter, &fields);
     }
-    let other = ActiveOpLease {
-        op_id: "other-restart".into(),
-        ..lease.clone()
-    };
+    let mut other = lease.clone();
+    other.op_id = "other-restart".into();
     let peer = reading(Ok(Some(row.clone()))).await;
     assert!(conflict(running_source(&peer.store(), agent, &other).await));
 
