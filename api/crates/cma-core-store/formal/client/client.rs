@@ -901,3 +901,13 @@ mod writer_evidence_acceptance_client;
 mod writer_evidence_output_row_client;
 
 mod command_ledger_client;
+
+mod stop_receipt_client;
+
+mod restart_ready_finish_client;
+
+mod startup_failure_custody_client;
+
+mod command_custody_client;
+
+mod removed_checkout_client;

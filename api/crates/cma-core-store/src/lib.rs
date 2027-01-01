@@ -50,6 +50,7 @@ pub mod retained_provider_readback;
 pub mod retained_revive_agents;
 pub mod restart_acceptance_receipt;
 pub mod restart_ready_custody;
+pub mod restart_ready_finish;
 pub mod retirement_archive;
 pub mod rules;
 pub mod sandbox_colors;

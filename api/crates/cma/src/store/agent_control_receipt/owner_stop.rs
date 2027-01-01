@@ -6,12 +6,14 @@ use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
+use cma_core_store::sandbox_transactions::stop_receipt_rules::{
+    stop_receipt_kept, StopOperation, StoppedRuntime,
+};
 use cma_core_store::sandbox_transactions::stop_settlement::{
-    stop_effect_matches, stop_runtime_evidence_complete, StopAuthority, StopEffect,
-    StopWriteOverflow,
+    stop_effect_matches, StopAuthority, StopEffect, StopWriteOverflow,
 };
 use cma_core_store::sandbox_transactions::stop_settlement_query::{self, StopWriteIdentity};
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{
     AgentRuntimeLineage, AgentStopReceipt, SandboxStore, SandboxStoreError,
 };
@@ -79,6 +81,7 @@ pub(crate) struct OwnerStopAcknowledgement {
 }
 
 impl OwnerStopAcknowledgement {
+    // formal: blocked — Record the receipt of a Stop only for the operation that it answers. | cross-crate call | Core Store proves stop_receipt_kept. The comparison of the reply and the parse of the time stay here, and both are asked late. | store::sandbox_mongo_integration_tests::agent_worker_tests::publication_tests::owner_stop::owner_stop_settlement_fences_parents_and_retains_partial_output
     pub(crate) fn from_effect(
         agent: &Agent,
         lease: &ActiveOpLease,
@@ -93,16 +96,19 @@ impl OwnerStopAcknowledgement {
             return Err(SandboxStoreError::Conflict);
         };
         let runtime = &provenance.runtime;
-        if lease.op_kind != MajorOpKind::StopAgent
-            || lease.phase != OpExecPhase::Executing
-            || !matches_stop_effect(agent, lease, provenance, response)
-            || !stop_runtime_evidence_complete(
-                runtime.generation,
-                &runtime.boot_id,
-                &runtime.home_identity,
-            )
-            || layer2_core::seconds_from_rfc3339(&completed_at).is_none()
-        {
+        if !stop_receipt_kept(
+            StopOperation {
+                kind: lease.op_kind,
+                phase: lease.phase,
+            },
+            StoppedRuntime {
+                generation: runtime.generation,
+                boot: &runtime.boot_id,
+                home: &runtime.home_identity,
+            },
+            || matches_stop_effect(agent, lease, provenance, response),
+            || layer2_core::seconds_from_rfc3339(&completed_at),
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         Ok(Self {
@@ -349,6 +355,7 @@ pub(in crate::store) fn read_owner_stop_acknowledgement(
 mod tests {
     use super::*;
     use crate::store::agent_access_fixtures::{admission, sandbox, workspace};
+    use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
     use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity, StopAgentReceipt};
     use layer3_adapter::wire::FencedReceipt;
     use layer3_adapter::AgentSlot;

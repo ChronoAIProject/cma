@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_custody_rules.rs
++++ b/src/agent_commands/command_custody_rules.rs
+@@ -68,3 +68,3 @@
+ ) -> bool {
+-    !dispatched || ended || (parked() && !unchecked())
++    !dispatched || ended || parked() || !unchecked()
+ }

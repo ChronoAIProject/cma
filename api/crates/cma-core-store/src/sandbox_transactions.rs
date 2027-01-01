@@ -8,6 +8,8 @@ pub mod launch_repair_receipt;
 #[doc(hidden)]
 pub mod image_update_permit;
 #[doc(hidden)]
+pub mod stop_receipt_rules;
+#[doc(hidden)]
 pub mod stop_settlement;
 #[doc(hidden)]
 pub mod stop_settlement_query;

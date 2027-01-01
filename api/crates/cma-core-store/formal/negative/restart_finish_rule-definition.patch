@@ -1,0 +1,7 @@
+--- a/src/restart_ready_finish_spec.rs
++++ b/src/restart_ready_finish_spec.rs
+@@ -9,3 +9,3 @@
+     } else {
+-        !held
++        !held || guards.checkout
+     }
