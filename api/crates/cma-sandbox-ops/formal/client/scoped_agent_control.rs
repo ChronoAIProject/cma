@@ -256,3 +256,29 @@ pub fn check_scoped_stop_delete_budget_rule() {
 }
 
 }
+
+verus! {
+
+pub fn check_scoped_control_claim_route_rule() {
+    use cma_sandbox_domain::lease::MajorOpKind;
+
+    let stopping = AgentControlLineage {
+        owner: "owner", sandbox: "sandbox", workspace: "workspace", worktree: "tree", status: "stopping",
+    };
+    let stopped = AgentControlLineage {
+        owner: "owner", sandbox: "sandbox", workspace: "workspace", worktree: "tree", status: "restarting",
+    };
+    let foreign = AgentControlLineage {
+        owner: "other", sandbox: "sandbox", workspace: "workspace", worktree: "tree", status: "stopping",
+    };
+    let stop = scoped_control_claim_route(stopping, stopping, MajorOpKind::StopAgent);
+    let rollback = scoped_control_claim_route(stopped, stopped, MajorOpKind::RestartAgent);
+    let wrong = scoped_control_claim_route(stopping, stopping, MajorOpKind::DeleteAgent);
+    let unrelated = scoped_control_claim_route(stopping, stopping, MajorOpKind::StartAgent);
+    let moved = scoped_control_claim_route(foreign, stopping, MajorOpKind::StopAgent);
+    let ghost expected = stop is Continue && rollback is Continue && wrong is Superseded
+        && unrelated is Superseded && moved is Superseded;
+    assert(expected); // checks scoped_control_claim_route_rule with check_scoped_control_claim_route_rule in scoped_agent_control::stop_delete_dispatch_preserves_original_request_and_effect_order
+}
+
+}

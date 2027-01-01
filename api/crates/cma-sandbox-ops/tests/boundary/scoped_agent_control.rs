@@ -940,10 +940,13 @@ async fn stop_delete_dispatch_preserves_original_request_and_effect_order() {
     };
 
     use cma_operation_runner::fenced_timeout::{
-        ExecError, OperationContext, OperationResource, Outcome, QuiescenceTarget,
+        ExecError, OperationContext, OperationResource, Outcome, QuiescenceTarget, RollbackCause,
     };
-    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
     use cma_sandbox_ops::agent_worker::{
+        agent_control_dispatch::{
+            dispatch_agent_control, AgentControlClaim, AgentControlDispatchPort,
+        },
         scoped_stop_delete::{
             dispatch_scoped_stop_delete, ScopedStopDeletePort, ScopedStopDeleteTarget,
         },
@@ -952,7 +955,7 @@ async fn stop_delete_dispatch_preserves_original_request_and_effect_order() {
     use layer2_core::{
         agent_ownership::TrackedLifecycleLease,
         sandbox::{
-            store::SandboxStoreError, Agent, SandboxStatus, WorkspaceStatus, Worktree,
+            store::SandboxStoreError, Agent, AgentStatus, SandboxStatus, WorkspaceStatus, Worktree,
             WorktreeStatus,
         },
         AgentId,
@@ -968,6 +971,7 @@ async fn stop_delete_dispatch_preserves_original_request_and_effect_order() {
         clock: i64,
         expiry: i64,
         tracking_fails: bool,
+        observed: Option<Agent>,
     }
 
     impl ScopedStopDeletePort for Recorder {
@@ -1092,6 +1096,49 @@ async fn stop_delete_dispatch_preserves_original_request_and_effect_order() {
         }
     }
 
+    impl AgentControlDispatchPort for Recorder {
+        async fn read_agent(&self, id: &AgentId) -> Result<Option<Agent>, SandboxStoreError> {
+            assert_eq!(id.as_str(), "agent-original");
+            self.calls.lock().unwrap().push("read agent");
+            Ok(self.observed.clone())
+        }
+
+        async fn restart_rollback(
+            &self,
+            agent: &Agent,
+            lease: &ActiveOpLease,
+        ) -> Result<Outcome, SandboxStoreError> {
+            assert_eq!(agent.id.as_str(), "agent-original");
+            assert_eq!(lease.phase, OpExecPhase::FencingRollback);
+            self.calls.lock().unwrap().push("existing rollback");
+            Ok(Outcome::RolledBack)
+        }
+
+        async fn reserve_restart_rollback(
+            &self,
+            agent: &Agent,
+            lease: &ActiveOpLease,
+            cause: RollbackCause,
+        ) -> Result<Outcome, SandboxStoreError> {
+            assert_eq!(agent.id.as_str(), "agent-original");
+            assert_eq!(lease.deadline_at_ms, 4_100);
+            assert_eq!(cause, RollbackCause::Deadline);
+            self.calls.lock().unwrap().push("reserve rollback");
+            Ok(Outcome::RolledBack)
+        }
+
+        async fn restart(
+            &self,
+            agent: &Agent,
+            lease: &ActiveOpLease,
+        ) -> Result<Outcome, SandboxStoreError> {
+            assert_eq!(agent.id.as_str(), "agent-original");
+            assert_eq!(lease.phase, OpExecPhase::Executing);
+            self.calls.lock().unwrap().push("restart");
+            Ok(Outcome::Published)
+        }
+    }
+
     let (sandbox, process) = super::runtime_authority_fixture();
     let mut agent = super::retained_agent_fixture::agent_fixture();
     agent.sandbox_id = sandbox.id.clone();
@@ -1194,6 +1241,7 @@ async fn stop_delete_dispatch_preserves_original_request_and_effect_order() {
             clock: 100,
             expiry: if fault == "expired" { 100 } else { 110 },
             tracking_fails: fault == "tracking failure",
+            observed: None,
         };
         let pending = dispatch_scoped_stop_delete(
             &port,
@@ -1217,5 +1265,107 @@ async fn stop_delete_dispatch_preserves_original_request_and_effect_order() {
             None => assert!(matches!(result, Err(ExecError::MismatchedProof)), "{fault}"),
         }
         assert_eq!(*port.calls.lock().unwrap(), calls, "{fault}");
+    }
+
+    let mut restarting = agent.clone();
+    restarting.status = AgentStatus::Restarting;
+    let mut foreign = restarting.clone();
+    foreign.owner = layer2_core::SubjectId("displaced-owner".into());
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "restart".into(),
+        MajorOpKind::RestartAgent,
+        "member".into(),
+        1,
+    )
+    .unwrap();
+    lease.deadline_at_ms = 4_100;
+    let mut operation = OperationContext {
+        sandbox_id: sandbox.id.clone(),
+        resource: OperationResource::Agent(agent.id.to_string()),
+        lease,
+        owner_epoch: 1,
+        runtime_generation: 1,
+        attempt: 0,
+        quiescence_target: QuiescenceTarget::AgentSlot {
+            runtime_id: runtime.as_str().to_owned(),
+            boot_id: process.boot_id.clone(),
+            slot: agent.id.to_string(),
+            authority_fence: 1,
+        },
+    };
+    for (kind, observed, phase, clock, expected, calls) in [
+        (
+            "missing",
+            None,
+            OpExecPhase::Executing,
+            100,
+            Outcome::Superseded,
+            &["read agent"][..],
+        ),
+        (
+            "foreign",
+            Some(foreign),
+            OpExecPhase::Executing,
+            100,
+            Outcome::Superseded,
+            &["read agent"][..],
+        ),
+        (
+            "fencing",
+            Some(restarting.clone()),
+            OpExecPhase::FencingRollback,
+            100,
+            Outcome::RolledBack,
+            &["read agent", "existing rollback"][..],
+        ),
+        (
+            "before cutoff",
+            Some(restarting.clone()),
+            OpExecPhase::Executing,
+            99,
+            Outcome::Published,
+            &["read agent", "clock", "restart"][..],
+        ),
+        (
+            "at cutoff",
+            Some(restarting.clone()),
+            OpExecPhase::Executing,
+            100,
+            Outcome::RolledBack,
+            &["read agent", "clock", "reserve rollback"][..],
+        ),
+    ] {
+        operation.lease.phase = phase;
+        let port = Recorder {
+            context: AgentContext {
+                sandbox: sandbox.clone(),
+                workspace: workspace.clone(),
+                worktree: worktree.clone(),
+                runtime: runtime.clone(),
+                runtime_status: None,
+            },
+            calls: Mutex::new(vec![]),
+            clock,
+            expiry: 110,
+            tracking_fails: false,
+            observed,
+        };
+        let outcome = dispatch_agent_control(
+            &port,
+            AgentControlClaim {
+                operation: &operation,
+                status: AgentStatus::Restarting,
+                owner: &restarting.owner,
+                workspace: &restarting.workspace_id,
+                worktree_id: &restarting.worktree_id,
+                worktree: &original,
+                home_identity: &process.home_identity,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome, expected, "{kind}");
+        assert_eq!(*port.calls.lock().unwrap(), calls, "{kind}");
     }
 }

@@ -172,4 +172,20 @@ pub open spec fn scoped_stop_delete_budget_rule(
     }
 }
 
+pub open spec fn scoped_control_claim_route_rule(
+    current: AgentControlLineage<'_>,
+    claim: AgentControlLineage<'_>,
+    kind: cma_sandbox_domain::lease::MajorOpKind,
+    result: ScopedControlClaimRoute,
+) -> bool {
+    let operation = match kind {
+        cma_sandbox_domain::lease::MajorOpKind::StopAgent => Some(AgentControlKind::Stop),
+        cma_sandbox_domain::lease::MajorOpKind::RestartAgent => Some(AgentControlKind::Restart),
+        cma_sandbox_domain::lease::MajorOpKind::DeleteAgent => Some(AgentControlKind::Delete),
+        _ => None,
+    };
+    (result is Continue) <==> (operation matches Some(operation)
+        && scoped_agent_control_claim_rule(current, claim, operation, true))
+}
+
 }

@@ -1,0 +1,8 @@
+--- a/src/agent_worker/scoped_control_rules_spec.rs
++++ b/src/agent_worker/scoped_control_rules_spec.rs
+@@ -186,4 +186,3 @@
+     };
+-    (result is Continue) <==> (operation matches Some(operation)
+-        && scoped_agent_control_claim_rule(current, claim, operation, true))
++    (operation matches Some(operation) && scoped_agent_control_claim_rule(current, claim, operation, true)) ==> (result is Continue)
+ }

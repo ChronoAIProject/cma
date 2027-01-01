@@ -4,6 +4,7 @@ use vstd::prelude::*;
 include!("scoped_control_rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub struct AgentControlLineage<'a> {
     pub owner: &'a str,
     pub sandbox: &'a str,
@@ -336,5 +337,33 @@ pub fn scoped_stop_delete_budget(
         None
     } else {
         Some(remaining)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScopedControlClaimRoute {
+    Superseded,
+    Continue,
+}
+
+// Rule — Only the expected lifecycle status for the actual Stop, Restart or Delete operation, with the original complete lineage, can reach its effect.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_control_claim_route_rule(current, claim, kind, result)))]
+pub fn scoped_control_claim_route(
+    current: AgentControlLineage<'_>,
+    claim: AgentControlLineage<'_>,
+    kind: cma_sandbox_domain::lease::MajorOpKind,
+) -> ScopedControlClaimRoute {
+    use cma_sandbox_domain::lease::MajorOpKind;
+    let kind = match kind {
+        MajorOpKind::StopAgent => AgentControlKind::Stop,
+        MajorOpKind::RestartAgent => AgentControlKind::Restart,
+        MajorOpKind::DeleteAgent => AgentControlKind::Delete,
+        _ => AgentControlKind::Other,
+    };
+    if scoped_agent_control_claim_matches(current, claim, kind) {
+        ScopedControlClaimRoute::Continue
+    } else {
+        ScopedControlClaimRoute::Superseded
     }
 }

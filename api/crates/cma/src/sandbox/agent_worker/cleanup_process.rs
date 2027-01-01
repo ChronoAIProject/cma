@@ -26,15 +26,13 @@ use layer3_adapter::{
 };
 
 use cma_sandbox_ops::agent_worker::{
+    agent_control_dispatch::{dispatch_agent_control, AgentControlClaim, AgentControlDispatchPort},
     control_retry::{run_control_retry, ControlRetryConfig, ControlRetryPort},
     scoped_control_rules::{
-        scoped_agent_control_claim_matches, scoped_control_claim_read,
-        scoped_control_claim_runtime, scoped_control_confirmation, scoped_restart_route,
-        AgentControlKind, AgentControlLineage, ScopedAgentControlRoute, ScopedControlConfirmation,
+        scoped_control_claim_read, scoped_control_claim_runtime, scoped_control_confirmation,
+        ScopedControlConfirmation,
     },
-    scoped_stop_delete::{
-        dispatch_scoped_stop_delete, ScopedStopDeletePort, ScopedStopDeleteTarget,
-    },
+    scoped_stop_delete::{ScopedStopDeletePort, ScopedStopDeleteTarget},
 };
 
 struct StopAgentEffects<'a> {
@@ -179,109 +177,23 @@ impl DeleteAgentPort for DeleteAgentEffects<'_> {
 }
 
 impl AgentWorker {
+    // formal: blocked — Supply the original numbered claim to the Ops dispatcher. | application Store and Runner ports | scoped_control_claim_route, scoped_restart_route | scoped_agent_control::stop_delete_dispatch_preserves_original_request_and_effect_order
     pub(in crate::sandbox) async fn run_claimed_agent_control(
         &self,
         store: &crate::store::MongoSandboxStore,
         claim: &AgentOperationClaim,
-    ) -> Result<
-        crate::sandbox::worker::fenced_timeout::Outcome,
-        crate::sandbox::worker::fenced_timeout::ExecError,
-    > {
-        use crate::sandbox::worker::fenced_timeout::{
-            OperationContext, OperationResource, RollbackCause, RESTART_AGENT_ROLLBACK_HEADROOM_MS,
-        };
-        use layer2_core::sandbox::lifecycle::MajorOpKind;
-        let operation: &OperationContext = &claim.context;
-        let lease = &operation.lease;
-        let OperationResource::Agent(id) = &operation.resource else {
-            return Err(ExecError::MismatchedProof);
-        };
-        let id = layer2_core::AgentId(id.to_owned());
-        let Some(agent) = self.dependencies.store.get_agent(&id).await? else {
-            return Ok(Outcome::Superseded);
-        };
-        let kind = match lease.op_kind {
-            MajorOpKind::StopAgent => AgentControlKind::Stop,
-            MajorOpKind::RestartAgent => AgentControlKind::Restart,
-            MajorOpKind::DeleteAgent => AgentControlKind::Delete,
-            _ => AgentControlKind::Other,
-        };
-        if !scoped_agent_control_claim_matches(
-            AgentControlLineage {
-                owner: agent.owner.as_str(),
-                sandbox: agent.sandbox_id.as_str(),
-                workspace: agent.workspace_id.as_str(),
-                worktree: agent.worktree_id.as_str(),
-                status: agent.status.as_str(),
-            },
-            AgentControlLineage {
-                owner: claim.owner.as_str(),
-                sandbox: operation.sandbox_id.as_str(),
-                workspace: claim.workspace_id.as_str(),
-                worktree: claim.worktree_id.as_str(),
-                status: claim.status.as_str(),
-            },
-            kind,
-        ) {
-            return Ok(Outcome::Superseded);
-        }
-
-        let route = |now| {
-            scoped_restart_route(
-                lease.op_kind,
-                lease.phase,
-                now,
-                lease.deadline_at_ms,
-                RESTART_AGENT_ROLLBACK_HEADROOM_MS,
-            )
-        };
-        let first = route(None);
-        let next = if first == ScopedAgentControlRoute::ReadRestartClock {
-            let now_ms = std::time::SystemTime::now()
-                .duration_since(std::time::SystemTime::UNIX_EPOCH)
-                .ok()
-                .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
-                .ok_or(ExecError::InvalidDeadline)?;
-            route(Some(now_ms))
-        } else {
-            first
-        };
-        match next {
-            ScopedAgentControlRoute::ExistingRestartRollback => {
-                return constructed(|| self.run_scoped_restart_rollback(store, &agent, lease))
-                    .await
-                    .map_err(Into::into);
-            }
-            ScopedAgentControlRoute::ReserveRestartRollback => {
-                return constructed(|| {
-                    self.reserve_and_run_restart_rollback(
-                        store,
-                        &agent,
-                        lease,
-                        RollbackCause::Deadline,
-                        None,
-                    )
-                })
-                .await
-                .map_err(Into::into);
-            }
-            ScopedAgentControlRoute::Restart => {
-                return constructed(|| self.run_scoped_restart(store, &agent, lease))
-                    .await
-                    .map_err(Into::into);
-            }
-            ScopedAgentControlRoute::StopOrDelete => {}
-            ScopedAgentControlRoute::ReadRestartClock => return Err(ExecError::InvalidDeadline),
-        }
-
-        dispatch_scoped_stop_delete(
+    ) -> Result<Outcome, ExecError> {
+        dispatch_agent_control(
             &ScopedStopDeleteEffects {
                 worker: self,
                 store,
             },
-            ScopedStopDeleteTarget {
-                operation,
-                agent: &agent,
+            AgentControlClaim {
+                operation: &claim.context,
+                status: claim.status,
+                owner: &claim.owner,
+                workspace: &claim.workspace_id,
+                worktree_id: &claim.worktree_id,
                 worktree: &claim.worktree,
                 home_identity: &claim.home_identity,
             },
@@ -314,6 +226,49 @@ impl AgentWorker {
 struct ScopedStopDeleteEffects<'a> {
     worker: &'a AgentWorker,
     store: &'a crate::store::MongoSandboxStore,
+}
+
+impl AgentControlDispatchPort for ScopedStopDeleteEffects<'_> {
+    // formal: blocked — Read the original Agent from the existing worker Store. | Store future | scoped_agent_control::stop_delete_dispatch_preserves_original_request_and_effect_order
+    async fn read_agent(&self, id: &AgentId) -> Result<Option<Agent>, SandboxStoreError> {
+        self.worker.dependencies.store.get_agent(id).await
+    }
+
+    // formal: blocked — Run the same existing fencing rollback child under its original lease. | Runner future | scoped_restart_route | scoped_agent_control::stop_delete_dispatch_preserves_original_request_and_effect_order
+    async fn restart_rollback(
+        &self,
+        agent: &Agent,
+        lease: &ActiveOpLease,
+    ) -> Result<Outcome, SandboxStoreError> {
+        constructed(|| {
+            self.worker
+                .run_scoped_restart_rollback(self.store, agent, lease)
+        })
+        .await
+    }
+
+    // formal: blocked — Run the same numbered deadline rollback reservation child. | Store and Runner future | scoped_restart_route | scoped_agent_control::stop_delete_dispatch_preserves_original_request_and_effect_order
+    async fn reserve_restart_rollback(
+        &self,
+        agent: &Agent,
+        lease: &ActiveOpLease,
+        cause: cma_operation_runner::fenced_timeout::RollbackCause,
+    ) -> Result<Outcome, SandboxStoreError> {
+        constructed(|| {
+            self.worker
+                .reserve_and_run_restart_rollback(self.store, agent, lease, cause, None)
+        })
+        .await
+    }
+
+    // formal: blocked — Run the existing fresh Restart effect under the original admitted lease. | Store and provider future | scoped_restart_route | scoped_agent_control::stop_delete_dispatch_preserves_original_request_and_effect_order
+    async fn restart(
+        &self,
+        agent: &Agent,
+        lease: &ActiveOpLease,
+    ) -> Result<Outcome, SandboxStoreError> {
+        constructed(|| self.worker.run_scoped_restart(self.store, agent, lease)).await
+    }
 }
 
 impl ScopedStopDeletePort for ScopedStopDeleteEffects<'_> {
