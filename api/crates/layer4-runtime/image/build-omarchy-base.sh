@@ -42,7 +42,11 @@ test "$(pacman-conf --repo-list | paste -sd ' ')" = 'core extra multilib'
 for repository in core extra multilib; do
     test "$(pacman-conf --repo="$repository" Server)" = "file://$bundle/$repository/os/x86_64"
 done
-pacman -Syu --disable-sandbox --needed --noconfirm python gcc make patch perl linux-api-headers
+# Install the bundle's renewed Arch keyring first. The existing trusted
+# keyring verifies this transaction using the same required signatures.
+pacman -Sy --disable-sandbox --needed --noconfirm archlinux-keyring
+pacman-key --populate archlinux
+pacman -Su --disable-sandbox --needed --noconfirm python gcc make patch perl linux-api-headers
 # The Arch container omits files from the installed development headers.
 pacman -S --disable-sandbox --noconfirm glibc
 bash /tmp/build-arch-openssl-cli.sh /arch-openssl-cli /tmp/openssl-remove-benchmarks.patch /tmp/verify-openssl-cli-hardening.sh

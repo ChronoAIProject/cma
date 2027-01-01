@@ -47,10 +47,12 @@ ARG DEBIAN_SNAPSHOT=20261130T115028Z
 #     Re-pin Omarchy's own packages only to files its stable repository then
 #     serves. Record the earliest expiry of every key that signed a resolved
 #     package: a date stops building once one expires, because pacman checks
-#     expiry against the build's clock. For 2026/10/22 the first is packager
-#     subkey A85E811EB4CA2E08 at 2026-12-31T09:34:44Z.
-#  3. Land the lock, dispatch omarchy-package-bundle.yml on develop with the
-#     date, and pin the digest it prints in OMARCHY_PACKAGES_IMAGE.
+#     expiry against the build's clock. The signing-key record stores the
+#     exact lock's earliest expiry and the existing expiry workflow checks it.
+#  3. Land the candidate lock and signing-key record separately. Dispatch
+#     omarchy-package-bundle.yml on develop with that date, then pin its
+#     published digest here. Move those exact files to the active paths and
+#     remove the candidate files in the same change as the new pin.
 #  4. Rebuild linux/amd64. Exact version checks (openssl in
 #     build-arch-openssl-cli.sh, wlroots0.20 and aquamarine in
 #     build-graphics.sh, hyprland in build-hyprland.sh, the pip wheel in
@@ -62,9 +64,9 @@ ARG DEBIAN_SNAPSHOT=20261130T115028Z
 #     packages.
 #  6. Land it only with an independent review of both catalogs, which sets
 #     APPROVED_PACKAGE_EVIDENCE and APPROVED_OMARCHY_PACKAGE_EVIDENCE.
-ARG ARCH_SNAPSHOT=2026/10/22
+ARG ARCH_SNAPSHOT=2026/12/06
 # The bundle omarchy-package-bundle.yml built from that lock for ARCH_SNAPSHOT.
-ARG OMARCHY_PACKAGES_IMAGE=ghcr.io/chronoaiproject/cma-omarchy-packages@sha256:7bb92b39ed0b56a97f9a071e854b90cb1327ab1cacde931edc3fb907ceb550e6
+ARG OMARCHY_PACKAGES_IMAGE=ghcr.io/chronoaiproject/cma-omarchy-packages@sha256:b95e5a7ffab61f2347fbfc6570dff3fb109b59157ea9fb175429d05f96d05cff
 # CMA_MODEL_PROXY_PLACEHOLDER is supplied only in managed Agent launch plans,
 # not in the Sandbox environment, so existing runtime identities stay stable.
 # The sandbox provider schedules this image and starts the kernel-neutral Layer

@@ -1,6 +1,77 @@
+diff --git a/src/output/Monitor.cpp b/src/output/Monitor.cpp
+index 7775fca..99c9fd4 100644
+--- a/src/output/Monitor.cpp
++++ b/src/output/Monitor.cpp
+@@ -2592,6 +2592,8 @@ void CMonitorState::ensureBufferPresent() {
+     if (STATE.buffer) {
+         if (const auto params = STATE.buffer->dmabuf(); params.success && params.format == m_owner->m_drmFormat)
+             return;
++        if (const auto params = STATE.buffer->shm(); params.success && params.format == m_owner->m_drmFormat)
++            return;
+     }
+
+     // this is required for modesetting being possible and might be missing in case of first tests in the renderer
+diff --git a/src/pointer/PointerManager.cpp b/src/pointer/PointerManager.cpp
+index 54eb8cb..b190d9f 100644
+--- a/src/pointer/PointerManager.cpp
++++ b/src/pointer/PointerManager.cpp
+@@ -17,6 +17,7 @@
+ #include "../managers/input/InputManager.hpp"
+ #include "../render/Renderer.hpp"
+ #include "../render/OpenGL.hpp"
++#include "../render/gl/GLRenderbuffer.hpp"
+ #include "../desktop/state/FocusState.hpp"
+ #include "../managers/SeatManager.hpp"
+ #include "../helpers/time/Time.hpp"
+@@ -701,6 +702,10 @@ SP<Aquamarine::IBuffer> CPointerManager::renderHWCursorBuffer(SP<CPointerManager
+         return nullptr;
+     }
+
++    auto shmRenderbuffer = buf->shm().success ? dynamic_cast<Render::GL::CGLRenderbuffer*>(RBO.get()) : nullptr;
++    if (buf->shm().success && !shmRenderbuffer)
++        return nullptr;
++
+     // the cursor plane is blended after the FB is encoded into the output's colour space,
+     // so tag it - otherwise a raw sRGB cursor gets reinterpreted there, blinding on PQ
+     const auto FB = RBO->getFB();
+@@ -729,6 +734,8 @@ SP<Aquamarine::IBuffer> CPointerManager::renderHWCursorBuffer(SP<CPointerManager
+
+     finishing = true;
+     g_pHyprRenderer->endRender();
++    if (shmRenderbuffer)
++        shmRenderbuffer->copyToShm();
+
+     return buf;
+ }
+diff --git a/src/render/GLRenderer.cpp b/src/render/GLRenderer.cpp
+index 17d8c38..1be4f59 100644
+--- a/src/render/GLRenderer.cpp
++++ b/src/render/GLRenderer.cpp
+@@ -25,6 +25,7 @@
+ #include "Renderer.hpp"
+ #include "./gl/GLElementRenderer.hpp"
+ #include "./gl/GLFramebuffer.hpp"
++#include "./gl/GLRenderbuffer.hpp"
+ #include "./gl/GLTexture.hpp"
+ #include "./gl/blur/Factory.hpp"
+ #include "./gl/blur/Provider.hpp"
+@@ -135,6 +136,11 @@ SRenderResult CHyprGLRenderer::endRender(const std::function<void()>& renderingD
+         .finalDamage = m_context.m_data.damage,
+     };
+
++    // Finish the copy before releasing the buffer or handing it to the consumer.
++    if (mode != RENDER_MODE_TO_BUFFER_READ_ONLY && m_context.m_currentRenderbuffer && m_context.m_currentBuffer &&
++        m_context.m_currentBuffer->shm().success)
++        static_cast<CGLRenderbuffer*>(m_context.m_currentRenderbuffer.get())->copyToShm();
++
+     if (mode == RENDER_MODE_NORMAL)
+         PMONITOR->m_output->state->setBuffer(m_context.m_currentBuffer);
+
+diff --git a/src/render/OpenGL.cpp b/src/render/OpenGL.cpp
+index cb2801c..e301b8a 100644
 --- a/src/render/OpenGL.cpp
 +++ b/src/render/OpenGL.cpp
-@@ -158,7 +158,8 @@
+@@ -166,7 +166,8 @@ void CHyprOpenGLImpl::initEGL(bool gbm) {
 
      attrs.push_back(EGL_NONE);
 
@@ -10,7 +81,7 @@
      if (m_eglDisplay == EGL_NO_DISPLAY)
          RASSERT(false, "EGL: failed to create a platform display");
 
-@@ -330,7 +331,12 @@
+@@ -338,7 +339,12 @@ CHyprOpenGLImpl::CHyprOpenGLImpl() : m_drmFD(g_pCompositor->m_drmRenderNode.fd >
      RASSERT(eglBindAPI(EGL_OPENGL_ES_API) != EGL_FALSE, "Couldn't bind to EGL's opengl ES API. This means your gpu driver f'd up. This is not a hyprland issue.");
 
      bool success = false;
@@ -24,109 +95,62 @@
          m_eglDevice = eglDeviceFromDRMFD(m_drmFD);
 
          if (m_eglDevice != EGL_NO_DEVICE_EXT) {
---- a/src/output/Monitor.cpp
-+++ b/src/output/Monitor.cpp
-@@ -2644,6 +2644,8 @@
-     if (STATE.buffer) {
-         if (const auto params = STATE.buffer->dmabuf(); params.success && params.format == m_owner->m_drmFormat)
-             return;
-+        if (const auto params = STATE.buffer->shm(); params.success && params.format == m_owner->m_drmFormat)
-+            return;
-     }
-
-     // this is required for modesetting being possible and might be missing in case of first tests in the renderer
---- a/src/render/gl/GLRenderbuffer.hpp
-+++ b/src/render/gl/GLRenderbuffer.hpp
-@@ -16,5 +16,6 @@
-       private:
-         void*  m_image = nullptr;
-         GLuint m_rbo   = 0;
-+        bool m_shmBound = false;
-     };
- }
---- a/src/render/GLRenderer.cpp
-+++ b/src/render/GLRenderer.cpp
-@@ -102,6 +102,11 @@
-         g_pHyprRenderer->m_renderData.mouseZoomUseMouse = true;
-     }
-
-+    // SHM consumers can read immediately after commit or the completion callback.
-+    // Finish copying pixels while the current output buffer is still retained.
-+    if (m_currentRenderbuffer && m_currentBuffer && m_currentBuffer->shm().success)
-+        m_currentRenderbuffer->unbind();
-+
-     if (m_renderMode == RENDER_MODE_FULL_FAKE)
-         return;
-
---- a/src/pointer/PointerManager.cpp
-+++ b/src/pointer/PointerManager.cpp
-@@ -633,6 +633,10 @@
-     g_pHyprRenderer->draw(CTexPassElement::SRenderData{.tex = texture, .box = xbox}, damageRegion);
-
-     g_pHyprRenderer->endRender();
-+    // FULL_FAKE does not own this renderbuffer. Copy SHM pixels before the
-+    // cursor is submitted to its Wayland consumer.
-+    if (buf->shm().success)
-+        RBO->unbind();
-     g_pHyprRenderer->m_renderData.pMonitor.reset();
-
-     return buf;
+diff --git a/src/render/gl/GLRenderbuffer.cpp b/src/render/gl/GLRenderbuffer.cpp
+index efd0e73..6e876fa 100644
 --- a/src/render/gl/GLRenderbuffer.cpp
 +++ b/src/render/gl/GLRenderbuffer.cpp
-@@ -20,6 +20,9 @@
-     g_pHyprOpenGL->makeEGLCurrent();
-
-     if (m_framebuffer) {
-+        // A buffer's destroy notification can release its renderbuffer. Cleanup
-+        // must not read pixels into the already-destroyed SHM allocation.
-+        m_shmBound = false;
-         unbind();
-         m_framebuffer->release();
-     }
-@@ -32,6 +35,15 @@
- }
-
+@@ -32,7 +32,16 @@ CGLRenderbuffer::~CGLRenderbuffer() {
  CGLRenderbuffer::CGLRenderbuffer(SP<Aquamarine::IBuffer> buffer, uint32_t format) : IRenderbuffer(buffer, format) {
+     g_pHyprOpenGL->makeEGLCurrent();
+     CFramebufferBindingGuard bindings{g_pHyprOpenGL};
+-    auto                     dma = buffer->dmabuf();
 +    if (const auto shm = buffer->shm(); shm.success) {
 +        m_framebuffer = makeShared<CGLFramebuffer>();
 +        if (!m_framebuffer->alloc(buffer->size.x, buffer->size.y, shm.format))
 +            return;
-+        GLFB(m_framebuffer)->unbind();
 +        m_listeners.destroyBuffer = buffer->events.destroy.listen([this] { g_pHyprRenderer->onRenderbufferDestroy(this); });
 +        m_good = true;
 +        return;
 +    }
-     auto dma = buffer->dmabuf();
++
++    auto dma = buffer->dmabuf();
 
      m_image = g_pHyprOpenGL->createEGLImage(dma);
-@@ -68,8 +80,30 @@
- void CGLRenderbuffer::bind() {
-     g_pHyprOpenGL->makeEGLCurrent();
-     g_pHyprRenderer->bindFB(m_framebuffer);
-+    m_shmBound = m_hlBuffer && m_hlBuffer->shm().success;
- }
-
+     if (m_image == EGL_NO_IMAGE_KHR) {
+@@ -71,3 +80,24 @@ void CGLRenderbuffer::bind() {
  void CGLRenderbuffer::unbind() {
-+    if (m_shmBound) {
-+        m_shmBound = false;
-+        auto buffer = m_hlBuffer.lock();
-+        RASSERT(buffer, "CMA SHM output disappeared during rendering");
-+        const auto attrs = buffer->shm();
-+        auto [pixels, format, length] = buffer->beginDataPtr(0);
-+        RASSERT(pixels && attrs.stride == static_cast<int>(buffer->size.x) * 4 &&
-+                    length >= static_cast<size_t>(attrs.stride) * static_cast<size_t>(buffer->size.y), "Invalid CMA SHM output");
-+        GLint previous = 0, alignment = 0;
-+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previous);
-+        glGetIntegerv(GL_PACK_ALIGNMENT, &alignment);
-+        glBindFramebuffer(GL_READ_FRAMEBUFFER, GLFB(m_framebuffer)->getFBID());
-+        glPixelStorei(GL_PACK_ALIGNMENT, 4);
-+        // Match the compositor's existing SHM screenshot channel layout. The
-+        // render projection already uses output coordinates, so rows stay put.
-+        glReadPixels(0, 0, buffer->size.x, buffer->size.y, GL_BGRA_EXT, GL_UNSIGNED_BYTE, pixels);
-+        RASSERT(glGetError() == GL_NO_ERROR, "CMA SHM framebuffer readback failed");
-+        glPixelStorei(GL_PACK_ALIGNMENT, alignment);
-+        glBindFramebuffer(GL_READ_FRAMEBUFFER, previous);
-+        buffer->endDataPtr();
-+    }
      GLFB(m_framebuffer)->unbind();
  }
++
++void CGLRenderbuffer::copyToShm() {
++    auto buffer = m_hlBuffer.lock();
++    RASSERT(buffer, "CMA SHM output disappeared during rendering");
++    const auto attrs = buffer->shm();
++    auto [pixels, format, length] = buffer->beginDataPtr(0);
++    RASSERT(attrs.success && pixels && attrs.stride == static_cast<int>(buffer->size.x) * 4 &&
++                length >= static_cast<size_t>(attrs.stride) * static_cast<size_t>(buffer->size.y), "Invalid CMA SHM output");
++
++    g_pHyprOpenGL->makeEGLCurrent();
++    CFramebufferBindingGuard bindings{g_pHyprOpenGL};
++    g_pHyprOpenGL->bindFramebuffer(GL_READ_FRAMEBUFFER, GLFB(m_framebuffer)->getFBID());
++    GLint alignment = 0;
++    glGetIntegerv(GL_PACK_ALIGNMENT, &alignment);
++    glPixelStorei(GL_PACK_ALIGNMENT, 4);
++    // Match the compositor's SHM channel layout and keep output row order.
++    glReadPixels(0, 0, buffer->size.x, buffer->size.y, GL_BGRA_EXT, GL_UNSIGNED_BYTE, pixels);
++    RASSERT(glGetError() == GL_NO_ERROR, "CMA SHM framebuffer readback failed");
++    glPixelStorei(GL_PACK_ALIGNMENT, alignment);
++    buffer->endDataPtr();
++}
+diff --git a/src/render/gl/GLRenderbuffer.hpp b/src/render/gl/GLRenderbuffer.hpp
+index 4e60431..b23a06e 100644
+--- a/src/render/gl/GLRenderbuffer.hpp
++++ b/src/render/gl/GLRenderbuffer.hpp
+@@ -12,6 +12,7 @@ namespace Render::GL {
+
+         void bind() override;
+         void unbind() override;
++        void copyToShm();
+
+       private:
+         void*  m_image = nullptr;

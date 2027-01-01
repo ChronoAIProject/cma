@@ -13,13 +13,13 @@ from pathlib import Path
 DOCUMENTATION_EXAMPLES = (
     (
         "usr/include/pcap/pcap.h",
-        "cce0495dc7d3b8d070353868af32083275e78375247a10ef3a90d105f345532e",
+        "3ce9af81d7b6d480b2f05da91693c081a02c02ba99207e09fe5b1158e0277492",
         ("6045a2509d93e77dc96252b1ee2aedf99c0b4fc5648382624135b1a1f260fc53",),
         1,
     ),
     (
         "usr/share/gir-1.0/Gst-1.0.gir",
-        "f8320303e6fc5a084486227af3b27c9dde4148e05867a97c7ba38d6e5c6c0335",
+        "76d3bfddc124f809ca86cc76188f4657b0ef69b277d4aa3a04b986288a3a0a3b",
         ("5ccb4cb900cc5061f95d71042ad8a441bd02231e9416ddfd14a77e3919deeffb",),
         2,
     ),
@@ -36,7 +36,7 @@ DOCUMENTATION_EXAMPLES = (
 )
 # Python's bundled ensurepip wheel is never rewritten: it stays the signed
 # package member its pacman mtree records, and the image gate reviews its members.
-ENSUREPIP_WHEEL = "usr/lib/python3.14/ensurepip/_bundled/pip-26.2.1-py3-none-any.whl"
+ENSUREPIP_WHEEL = "usr/lib/python3.14/ensurepip/_bundled/pip-26.2.2-py3-none-any.whl"
 OBJECT_SIGNING_BUNDLE = "etc/ca-certificates/extracted/objsign-ca-bundle.pem"
 
 PORTAL_DESCRIPTIONS = (
