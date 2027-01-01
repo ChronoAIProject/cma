@@ -6,7 +6,7 @@ use tokio::time::{timeout, Instant, MissedTickBehavior};
 
 const RENEWAL_LIMIT: Duration = Duration::from_secs(2);
 
-// formal: blocked — Renew before polling work, keep the original heartbeat and prefer a renewal refusal when both futures complete. | Tokio clock, timeout and original MongoDB renewal | lifecycle_readiness::worker_renewal_precedes_work_and_wins_simultaneous_loss
+// formal: blocked — Tokio timers supervise the original MongoDB call before work and at each heartbeat, preferring renewal refusal when both futures complete. | lifecycle_readiness::worker_renewal_precedes_work_and_wins_simultaneous_loss
 pub async fn run_with_lifecycle_renewal<T, E, Renew, Work>(
     heartbeat: Duration,
     mut renew: impl FnMut() -> Renew,
