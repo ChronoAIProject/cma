@@ -1,47 +1,82 @@
-use super::*;
+//! Read a published response's candidate under the caller's transaction.
 
-/// The start row selects a candidate. The normal reconciler proves its dispatch,
-/// delivery and terminal from this same ownership-fenced publication transaction.
-pub(in crate::store) async fn settle_published_response(
-    store: &MongoSandboxStore,
-    previous: &layer2_core::sandbox::Agent,
+use std::future::Future;
+
+use layer2_core::{
+    ids::AgentCommandId,
+    sandbox::{
+        agent_io::{AdmittedAgentCommand, CommandLedgerError},
+        store::SandboxStoreError,
+    },
+    AgentId,
+};
+use mongodb::{
+    bson::{doc, Document},
+    ClientSession, Collection,
+};
+
+use crate::agent_log_codec::{log_id, read_entry};
+
+use super::{records, ApplyError};
+
+#[doc(hidden)]
+pub mod rules;
+
+use rules::{candidate_key, CandidateKey};
+
+// formal: core — Read the turn origin, then the exact command in the same publication session. | MongoDB driver | Bind the selected command to the publication Agent and keep the original decode error mapping. | agent_commands::published_response::rules::candidate_key
+pub async fn read(
+    logs: &Collection<Document>,
+    commands: &Collection<Document>,
+    agent: &AgentId,
     turn: u64,
-    publication: &ConversationReceipt,
     session: &mut ClientSession,
-) -> Result<(), ApplyError> {
-    use crate::store::agent_log::{log_id, read_entry};
-    let Some(start) = store
-        .agent_log
-        .find_one(doc! {"_id": log_id(&previous.id, turn)})
-        .session(&mut *session)
-        .await?
-    else {
-        return Ok(());
+    log_error: impl FnOnce(SandboxStoreError) -> CommandLedgerError,
+) -> Result<Option<(Document, AdmittedAgentCommand)>, ApplyError> {
+    let start_id = log_id(agent, turn);
+    let row = read_with(
+        session,
+        agent.as_str(),
+        |session| async {
+            let start = logs
+                .find_one(doc! { "_id": start_id })
+                .session(&mut *session)
+                .await?;
+            Ok((session, start))
+        },
+        |row| Ok::<_, ApplyError>(read_entry(row).map_err(log_error)?.originating_command()),
+        |session, key| async move {
+            Ok(commands
+                .find_one(doc! { "_id": key.origin.as_str(), "agent_id": key.agent })
+                .session(session)
+                .await?)
+        },
+    )
+    .await?;
+    row.map(|row| {
+        let command = records::read(&row)?;
+        Ok((row, command))
+    })
+    .transpose()
+}
+
+#[doc(hidden)]
+// formal: core — Ask for the derived command key only after a successful start read. | MongoDB BSON | Preserve the original read result and the caller's unchanged session. | agent_commands::published_response::rules::candidate_key
+pub async fn read_with<'a, Port, Error, Start, Source>(
+    port: Port,
+    agent: &'a str,
+    read_start: impl FnOnce(Port) -> Start,
+    decode: impl FnOnce(&Document) -> Result<Option<AgentCommandId>, Error>,
+    read_source: impl FnOnce(Port, CandidateKey<'a, AgentCommandId>) -> Source,
+) -> Result<Option<Document>, Error>
+where
+    Start: Future<Output = Result<(Port, Option<Document>), Error>>,
+    Source: Future<Output = Result<Option<Document>, Error>>,
+{
+    let (port, start) = read_start(port).await?;
+    let origin = start.as_ref().map(decode).transpose()?.flatten();
+    let Some(key) = candidate_key(origin, agent) else {
+        return Ok(None);
     };
-    let Some(id) = read_entry(&start)
-        .map_err(domain_error)?
-        .originating_command()
-    else {
-        return Ok(());
-    };
-    let Some(document) = store
-        .agent_commands
-        .find_one(doc! {"_id": id.as_str(), "agent_id": previous.id.as_str()})
-        .session(&mut *session)
-        .await?
-    else {
-        return Ok(());
-    };
-    let command = records::read(&document)?;
-    if command.is_published_response(previous, turn) {
-        Box::pin(reconcile_record(
-            store,
-            document,
-            command,
-            Some(publication),
-            session,
-        ))
-        .await?;
-    }
-    Ok(())
+    read_source(port, key).await
 }

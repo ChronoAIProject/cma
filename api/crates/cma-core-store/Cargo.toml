@@ -6306,6 +6306,20 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Find the exact published turn's originating command on the caller's transaction."
+items = [
+    "agent_commands::published_response",
+    "agent_commands::published_response::read",
+    "agent_commands::published_response::read_with",
+    "agent_commands::published_response::rules",
+    "agent_commands::published_response::rules::CandidateKey",
+    "agent_commands::published_response::rules::CandidateKey::agent",
+    "agent_commands::published_response::rules::CandidateKey::origin",
+    "agent_commands::published_response::rules::candidate_key",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Confirm an exact recorded reconciliation park on the causal client."
 items = ["agent_commands::reconciliation_park::confirmation::CoreStore::confirmed_reconciliation_block"]
 

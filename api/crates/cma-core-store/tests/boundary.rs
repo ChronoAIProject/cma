@@ -1549,3 +1549,6 @@ mod queued_resource_fences;
 
 #[path = "boundary/targeted_control_fences.rs"]
 mod targeted_control_fences;
+
+#[path = "boundary/published_response.rs"]
+mod published_response;

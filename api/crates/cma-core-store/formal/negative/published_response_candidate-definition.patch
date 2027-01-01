@@ -1,0 +1,7 @@
+--- a/src/agent_commands/published_response/rules_spec.rs
++++ b/src/agent_commands/published_response/rules_spec.rs
+@@ -6,3 +6,3 @@
+         &&& if let Some(key) = result {
+-            origin == Some(key.origin) && key.agent@ == agent@
++            origin == Some(key.origin)
+         } else {

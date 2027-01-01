@@ -20,9 +20,7 @@ use super::{lane_records, records, worker_apply, ApplyError};
 mod ended_interrupt;
 #[path = "reconcile_legacy.rs"]
 mod legacy;
-mod published_response;
 pub(super) use ended_interrupt::retire_ended_interrupt;
-pub(in crate::store) use published_response::settle_published_response;
 
 #[cfg(test)]
 pub(in crate::store) async fn apply(
@@ -509,4 +507,36 @@ pub(super) fn domain_error(error: SandboxStoreError) -> CommandLedgerError {
         SandboxStoreError::Corrupt(_) => CommandLedgerError::Corrupt,
         _ => CommandLedgerError::Unavailable,
     }
+}
+
+/// Read the command that started this turn on the original publication session.
+pub(in crate::store) async fn settle_published_response(
+    store: &MongoSandboxStore,
+    previous: &layer2_core::sandbox::Agent,
+    turn: u64,
+    publication: &ConversationReceipt,
+    session: &mut ClientSession,
+) -> Result<(), ApplyError> {
+    let candidate = cma_core_store::agent_commands::published_response::read(
+        &store.agent_log,
+        &store.agent_commands,
+        &previous.id,
+        turn,
+        session,
+        domain_error,
+    )
+    .await?;
+    if let Some((document, command)) =
+        candidate.filter(|(_, command)| command.is_published_response(previous, turn))
+    {
+        Box::pin(reconcile_record(
+            store,
+            document,
+            command,
+            Some(publication),
+            session,
+        ))
+        .await?;
+    }
+    Ok(())
 }
