@@ -1,0 +1,7 @@
+--- a/src/skill_rules_spec.rs
++++ b/src/skill_rules_spec.rs
+@@ -114,3 +114,3 @@
+ pub open spec fn ornn_roster_duplicate_rule(rows: &[OrnnReference<'_>], at: usize, result: bool) -> bool {
+-    result <==> ornn_roster_has_prior(rows@, at as int)
++    (result <==> ornn_roster_has_prior(rows@, at as int)) || (!result && at == 1)
+ }

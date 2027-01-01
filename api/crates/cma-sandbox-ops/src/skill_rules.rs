@@ -167,8 +167,8 @@ pub enum SkillRequest {
 }
 
 // Rule — Source is refused before unsafe ID, then missing/empty versions are unpinned and every supplied version must be a release or tag.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_request_rule(ornn, id, version, release, result)))]
-pub fn skill_request(ornn: bool, id: &[u8], version: Option<&[u8]>, release: bool) -> SkillRequest {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_request_rule(ornn, id@, version, result)))]
+pub fn skill_request(ornn: bool, id: &[u8], version: Option<&[u8]>) -> SkillRequest {
     if !ornn {
         return SkillRequest::UnsupportedSource;
     }
@@ -177,7 +177,7 @@ pub fn skill_request(ornn: bool, id: &[u8], version: Option<&[u8]>, release: boo
     }
     match version {
         None | Some([]) => SkillRequest::Unpinned,
-        Some(value) if release || skill_tag(value) => SkillRequest::Accepted,
+        Some(value) if skill_release(value) || skill_tag(value) => SkillRequest::Accepted,
         Some(_) => SkillRequest::InvalidVersion,
     }
 }
@@ -334,4 +334,74 @@ pub fn default_warm_skill_call(count: usize) -> Result<(), &'static str> {
     } else {
         Err("public warm skill source is not composed")
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct OrnnReference<'a> {
+    pub source_is_ornn: bool,
+    pub id: &'a str,
+    pub version: Option<&'a [u8]>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum OrnnRoster {
+    TooMany,
+    Empty,
+    Invalid(usize, SkillRequest),
+    Duplicate(usize),
+    Admit,
+}
+
+// Rule — The current row duplicates a reference exactly when its original ID occurs at an earlier position.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => requires at < references@.len(), ensures ornn_roster_duplicate_rule(references, at, result)))]
+pub fn ornn_roster_duplicate(references: &[OrnnReference<'_>], at: usize) -> bool {
+    let id = references[at].id;
+    let mut earlier = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        at < references@.len(),
+        earlier <= at,
+        id@ == references@[at as int].id@,
+        forall|j: int| 0 <= j < earlier ==> (#[trigger] references@[j]).id@ != id@,
+        decreases at - earlier,
+    ))]
+    while earlier < at {
+        if references[earlier].id == id {
+            return true;
+        }
+        earlier += 1;
+    }
+    false
+}
+
+// Rule — After the roster bound and empty check, refuse the first invalid or duplicate reference. Validate the actual request before duplicate refusal at the same index.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ornn_roster_rule(references, result)))]
+pub fn ornn_roster(references: &[OrnnReference<'_>]) -> OrnnRoster {
+    if !skill_limit(references.len()) {
+        return OrnnRoster::TooMany;
+    }
+    if references.is_empty() {
+        return OrnnRoster::Empty;
+    }
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        0 < references.len() <= 32,
+        at <= references.len(),
+        forall|j: int| 0 <= j < at ==> ornn_roster_row_admitted(references@, j),
+        decreases references.len() - at,
+    ))]
+    while at < references.len() {
+        let row = &references[at];
+        let request = skill_request(row.source_is_ornn, row.id.as_bytes(), row.version);
+        match request {
+            SkillRequest::Unpinned | SkillRequest::Accepted => (),
+            _ => return OrnnRoster::Invalid(at, request),
+        }
+        if ornn_roster_duplicate(references, at) {
+            return OrnnRoster::Duplicate(at);
+        }
+        at += 1;
+    }
+    OrnnRoster::Admit
 }

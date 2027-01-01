@@ -1,0 +1,7 @@
+--- a/src/skill_rules_spec.rs
++++ b/src/skill_rules_spec.rs
+@@ -133,3 +133,3 @@
+         OrnnRoster::Empty => rows.len() == 0,
+-        OrnnRoster::Admit => eligible && forall|j: int| 0 <= j < rows.len() ==> ornn_roster_row_admitted(rows, j),
++        OrnnRoster::Admit => eligible && ((forall|j: int| 0 <= j < rows.len() ==> ornn_roster_row_admitted(rows, j)) || (rows.len() == 2 && ornn_roster_row_admitted(rows, 0))),
+         OrnnRoster::Invalid(at, reason) => {

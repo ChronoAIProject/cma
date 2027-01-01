@@ -13,8 +13,8 @@ use cma_sandbox_ops::agent_skills::authority::{scoped_bearer, OrnnCredentialRead
 use cma_sandbox_ops::agent_skills::http::{bounded_body, classify_status, unavailable_at};
 use cma_sandbox_ops::agent_skills::response::{decode_ornn_material, validate_ornn_reply};
 use cma_sandbox_ops::agent_skills::{
-    invalid, parse_platform_origin, requested_version, skill_detail_url, skill_download_url,
-    unavailable, validate_material, MAX_REFERENCES,
+    admit_ornn_references, invalid, parse_platform_origin, requested_version, skill_detail_url,
+    skill_download_url, unavailable, validate_material,
 };
 pub(crate) use cma_sandbox_ops::agent_skills::{
     validate_skill_selection, AgentSkillResolutionError, AgentSkillResolver,
@@ -22,6 +22,8 @@ pub(crate) use cma_sandbox_ops::agent_skills::{
 
 #[cfg(test)]
 use cma_sandbox_ops::agent_skills::http::MAX_RESPONSE_BYTES;
+#[cfg(test)]
+use cma_sandbox_ops::agent_skills::MAX_REFERENCES;
 const LOOKUP_CONCURRENCY: usize = 4;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const RESOLUTION_TIMEOUT: Duration = Duration::from_secs(30);
@@ -133,20 +135,8 @@ impl AgentSkillResolver for OrnnAgentSkillResolver {
         sandbox: &Sandbox,
         references: &[SkillRef],
     ) -> Result<Vec<ResolvedAgentSkill>, AgentSkillResolutionError> {
-        if references.len() > MAX_REFERENCES {
-            return Err(AgentSkillResolutionError::Invalid(format!(
-                "a profile may reference at most {MAX_REFERENCES} skills"
-            )));
-        }
-        if references.is_empty() {
+        if !admit_ornn_references(references)? {
             return Ok(Vec::new());
-        }
-        let mut ids = std::collections::BTreeSet::new();
-        for (index, reference) in references.iter().enumerate() {
-            requested_version(reference, index)?;
-            if !ids.insert(reference.id.as_str()) {
-                return Err(invalid(index, "skill id duplicates another home entry"));
-            }
         }
         let resolution = async {
             let credentials = self.credentials.as_deref().map(CredentialRead);

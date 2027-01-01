@@ -69,12 +69,21 @@ pub fn requested_version(
     index: usize,
 ) -> Result<Option<&str>, AgentSkillResolutionError> {
     let version = reference.version.as_deref();
-    match skill_rules::skill_request(
+    let result = skill_rules::skill_request(
         matches!(reference.source, SkillSource::Ornn),
         reference.id.as_str().as_bytes(),
         version.map(str::as_bytes),
-        version.is_some_and(canonical_ornn_version),
-    ) {
+    );
+    requested_version_outcome(result, version, index)
+}
+
+// formal: core — Map the checked skill request result and retain the exact admitted version | skill_rules::skill_request
+fn requested_version_outcome(
+    result: SkillRequest,
+    version: Option<&str>,
+    index: usize,
+) -> Result<Option<&str>, AgentSkillResolutionError> {
+    match result {
         SkillRequest::UnsupportedSource => Err(invalid(index, "skill source is unsupported")),
         SkillRequest::UnsafeId => Err(invalid(index, "Ornn skill id is not a safe runtime name")),
         SkillRequest::InvalidVersion => Err(invalid(
@@ -83,6 +92,36 @@ pub fn requested_version(
         )),
         SkillRequest::Accepted => Ok(version),
         SkillRequest::Unpinned => Ok(None),
+    }
+}
+
+// formal: core — Project the original ordered references, forwarding the checked first refusal | skill_rules::ornn_roster
+pub fn admit_ornn_references(references: &[SkillRef]) -> Result<bool, AgentSkillResolutionError> {
+    let outcome = if skill_rules::skill_limit(references.len()) {
+        let rows = references
+            .iter()
+            .map(|reference| skill_rules::OrnnReference {
+                source_is_ornn: matches!(reference.source, SkillSource::Ornn),
+                id: reference.id.as_str(),
+                version: reference.version.as_deref().map(str::as_bytes),
+            })
+            .collect::<Vec<_>>();
+        skill_rules::ornn_roster(&rows)
+    } else {
+        skill_rules::OrnnRoster::TooMany
+    };
+    match outcome {
+        skill_rules::OrnnRoster::Empty => Ok(false),
+        skill_rules::OrnnRoster::Admit => Ok(true),
+        skill_rules::OrnnRoster::TooMany => Err(AgentSkillResolutionError::Invalid(format!(
+            "a profile may reference at most {MAX_REFERENCES} skills"
+        ))),
+        skill_rules::OrnnRoster::Invalid(index, reason) => {
+            requested_version_outcome(reason, None, index).map(|_| false)
+        }
+        skill_rules::OrnnRoster::Duplicate(index) => {
+            Err(invalid(index, "skill id duplicates another home entry"))
+        }
     }
 }
 

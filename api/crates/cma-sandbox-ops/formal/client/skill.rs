@@ -60,17 +60,17 @@ pub fn check_skill_name_rule() {
     let edge = skill_name(" a");
     assert(ordinary && !edge); // checks skill_name_rule with check_skill_name_rule in skill::skill_name_rule
 }
-pub fn check_skill_request_rule(id: &[u8], version: Option<&[u8]>, release: bool) {
-    let unsupported = skill_request(false, id, version, release);
+pub fn check_skill_request_rule(id: &[u8], version: Option<&[u8]>) {
+    let unsupported = skill_request(false, id, version);
     assert(unsupported is UnsupportedSource);
     let id = &[b'a'];
     let tag = &[b'@', b'a'];
     let bad = &[b'a'];
-    let accepted = skill_request(true, id, Some(tag), false);
+    let accepted = skill_request(true, id, Some(tag));
     assert(accepted is Accepted);
-    let refused = skill_request(true, id, Some(bad), false);
+    let refused = skill_request(true, id, Some(bad));
     assert(refused is InvalidVersion); // checks skill_request_rule with check_skill_request_rule in skill::skill_request_rule
-    let unpinned = skill_request(true, id, None, false);
+    let unpinned = skill_request(true, id, None);
     assert(unpinned is Unpinned);
 }
 pub fn check_skill_limit_rule(count: usize) {
@@ -166,4 +166,72 @@ pub fn check_default_warm_skill_call_rule(count: usize) {
     assert(singleton->Err_0@ == "public warm skill source is not composed"@);
     assert(observed is Err ==> observed->Err_0@ == "public warm skill source is not composed"@);
 }
+}
+
+verus! {
+
+pub fn check_ornn_roster_duplicate_rule(id: &str) {
+    let rows = [
+        OrnnReference { source_is_ornn: true, id, version: None },
+        OrnnReference { source_is_ornn: true, id, version: None },
+    ];
+    let duplicate = ornn_roster_duplicate(&rows, 1);
+    assert(duplicate); // checks ornn_roster_duplicate_rule with check_ornn_roster_duplicate_rule in skill::resolved_reference_roster_checks_every_entry_before_credentials
+    let first = ornn_roster_duplicate(&rows, 0);
+    assert(!first);
+}
+
+pub fn check_ornn_roster_rule() {
+    proof {
+        reveal_strlit("a");
+        assert("a"@ =~= seq!['a']);
+        is_ascii_spec_bytes("a");
+        assert("a".spec_bytes() =~= seq![b'a']);
+    }
+    let first = OrnnReference { source_is_ornn: true, id: "a", version: None };
+    let repeated = OrnnReference { source_is_ornn: true, id: "a", version: None };
+    let invalid_version = [b'@', b'9'];
+    let bad = OrnnReference { source_is_ornn: true, id: "a", version: Some(&invalid_version) };
+    let repeated_rows = [first, repeated];
+    let duplicated = ornn_roster(&repeated_rows);
+    proof {
+        assert(repeated_rows@.len() == 2);
+        assert(repeated_rows@[0] == first && repeated_rows@[1] == repeated);
+        assert(repeated_rows@[0].id@ == repeated_rows@[1].id@);
+        assert(exists|j: int| 0 <= j < 1 && (#[trigger] repeated_rows@[j]).id@ == repeated_rows@[1].id@) by {
+            assert(repeated_rows@[0].id@ == repeated_rows@[1].id@);
+        };
+        assert(ornn_roster_row_valid(repeated_rows@[0]));
+        assert(ornn_roster_row_valid(repeated_rows@[1]));
+        assert(!ornn_roster_row_admitted(repeated_rows@, 1));
+        assert(!(forall|j: int| 0 <= j < repeated_rows@.len() ==> ornn_roster_row_admitted(repeated_rows@, j))) by {
+            if forall|j: int| 0 <= j < repeated_rows@.len() ==> ornn_roster_row_admitted(repeated_rows@, j) {
+                assert(ornn_roster_row_admitted(repeated_rows@, 1));
+            }
+        };
+    }
+    assert(duplicated == OrnnRoster::Duplicate(1)); // checks ornn_roster_rule with check_ornn_roster_rule in skill::resolved_reference_roster_checks_every_entry_before_credentials
+    let malformed_rows = [first, bad];
+    let invalid = ornn_roster(&malformed_rows);
+    proof {
+        assert(malformed_rows@.len() == 2);
+        assert(malformed_rows@[0] == first && malformed_rows@[1] == bad);
+        assert(bad.version.unwrap()@ =~= seq![b'@', b'9']);
+        assert(exists|j: int| 0 <= j < 1 && (#[trigger] malformed_rows@[j]).id@ == malformed_rows@[1].id@) by {
+            assert(malformed_rows@[0].id@ == malformed_rows@[1].id@);
+        };
+        assert(ornn_roster_row_valid(malformed_rows@[0]));
+        assert(!ornn_roster_row_valid(malformed_rows@[1]));
+        assert(!ornn_roster_row_admitted(malformed_rows@, 1));
+        assert(!(forall|j: int| 0 <= j < malformed_rows@.len() ==> ornn_roster_row_admitted(malformed_rows@, j))) by {
+            if forall|j: int| 0 <= j < malformed_rows@.len() ==> ornn_roster_row_admitted(malformed_rows@, j) {
+                assert(ornn_roster_row_admitted(malformed_rows@, 1));
+            }
+        };
+    }
+    assert(invalid == OrnnRoster::Invalid(1, SkillRequest::InvalidVersion));
+    let empty = ornn_roster(&[]);
+    assert(empty == OrnnRoster::Empty);
+}
+
 }

@@ -90,7 +90,7 @@ fn skill_request_rule() {
         ))
     );
     assert_eq!(
-        skill_request(false, b"..", Some(b"bad"), false),
+        skill_request(false, b"..", Some(b"bad")),
         SkillRequest::UnsupportedSource
     );
 }
@@ -295,4 +295,44 @@ fn lineage_rule() {
     assert!(lineage_valid(facts));
     facts.worktree_agent = None;
     assert!(!lineage_valid(facts));
+}
+
+#[test]
+fn resolved_reference_roster_checks_every_entry_before_credentials() {
+    let entry = |id: String, version: Option<&str>| SkillRef {
+        id: SkillId(id),
+        source: SkillSource::Ornn,
+        version: version.map(str::to_owned),
+    };
+    let roster = (0..32)
+        .map(|position| entry(format!("skill-{position}"), None))
+        .collect::<Vec<_>>();
+    assert_eq!(admit_ornn_references(&[]), Ok(false));
+    assert_eq!(admit_ornn_references(&roster), Ok(true));
+    let mut oversized = roster;
+    oversized.push(entry("..".into(), Some("@9")));
+    assert_eq!(
+        admit_ornn_references(&oversized),
+        Err(AgentSkillResolutionError::Invalid(
+            "a profile may reference at most 32 skills".into(),
+        )),
+    );
+    let mut duplicate = [
+        entry("first".into(), Some("1.2")),
+        entry("second".into(), Some("@stable")),
+        entry("first".into(), Some("2.1")),
+    ];
+    assert_eq!(
+        admit_ornn_references(&duplicate),
+        Err(AgentSkillResolutionError::Invalid(
+            "skill reference 2: skill id duplicates another home entry".into(),
+        )),
+    );
+    duplicate[2].version = Some("@9".into());
+    assert_eq!(
+        admit_ornn_references(&duplicate),
+        Err(AgentSkillResolutionError::Invalid(
+            "skill reference 2: Ornn skill version is neither a literal release nor a supported dist-tag".into(),
+        )),
+    );
 }

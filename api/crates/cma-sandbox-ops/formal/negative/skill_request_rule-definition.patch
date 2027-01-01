@@ -1,5 +1,7 @@
 --- a/src/skill_rules_spec.rs
 +++ b/src/skill_rules_spec.rs
-@@ -40,1 +40,1 @@
--        SkillRequest::Accepted => ornn && id_valid(id@) && version.is_some() && version.unwrap()@.len() > 0 && (release || tag_valid(version.unwrap()@)),
-+        SkillRequest::Accepted => ornn && id_valid(id@) && version.is_some() && version.unwrap()@.len() > 0,
+@@ -63,3 +63,3 @@
+         SkillRequest::Unpinned => ornn && id_valid(id) && (version.is_none() || version.unwrap()@.len() == 0),
+-        SkillRequest::Accepted => ornn && id_valid(id) && version.is_some() && version.unwrap()@.len() > 0 && (literal_ornn_release(version.unwrap()@) || tag_valid(version.unwrap()@)),
++        SkillRequest::Accepted => ornn && id_valid(id) && version.is_some() && version.unwrap()@.len() > 0 && (literal_ornn_release(version.unwrap()@) || tag_valid(version.unwrap()@) || version.unwrap()@ == seq![b'a']),
+         SkillRequest::InvalidVersion => ornn && id_valid(id) && version.is_some() && version.unwrap()@.len() > 0 && !literal_ornn_release(version.unwrap()@) && !tag_valid(version.unwrap()@),

@@ -1,5 +1,7 @@
 --- a/src/skill_rules.rs
 +++ b/src/skill_rules.rs
-@@ -129,1 +129,1 @@
+@@ -180,3 +180,3 @@
+         Some(value) if skill_release(value) || skill_tag(value) => SkillRequest::Accepted,
 -        Some(_) => SkillRequest::InvalidVersion,
 +        Some(_) => SkillRequest::Accepted,
+     }

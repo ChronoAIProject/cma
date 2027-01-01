@@ -56,13 +56,13 @@ pub open spec fn skill_name_rule(name: &str, result: bool) -> bool {
     result <==> valid_ornn_name(name)
 }
 
-pub open spec fn skill_request_rule(ornn: bool, id: &[u8], version: Option<&[u8]>, release: bool, result: SkillRequest) -> bool {
+pub open spec fn skill_request_rule(ornn: bool, id: Seq<u8>, version: Option<&[u8]>, result: SkillRequest) -> bool {
     match result {
         SkillRequest::UnsupportedSource => !ornn,
-        SkillRequest::UnsafeId => ornn && !id_valid(id@),
-        SkillRequest::Unpinned => ornn && id_valid(id@) && (version.is_none() || version.unwrap()@.len() == 0),
-        SkillRequest::Accepted => ornn && id_valid(id@) && version.is_some() && version.unwrap()@.len() > 0 && (release || tag_valid(version.unwrap()@)),
-        SkillRequest::InvalidVersion => ornn && id_valid(id@) && version.is_some() && version.unwrap()@.len() > 0 && !release && !tag_valid(version.unwrap()@),
+        SkillRequest::UnsafeId => ornn && !id_valid(id),
+        SkillRequest::Unpinned => ornn && id_valid(id) && (version.is_none() || version.unwrap()@.len() == 0),
+        SkillRequest::Accepted => ornn && id_valid(id) && version.is_some() && version.unwrap()@.len() > 0 && (literal_ornn_release(version.unwrap()@) || tag_valid(version.unwrap()@)),
+        SkillRequest::InvalidVersion => ornn && id_valid(id) && version.is_some() && version.unwrap()@.len() > 0 && !literal_ornn_release(version.unwrap()@) && !tag_valid(version.unwrap()@),
     }
 }
 pub open spec fn skill_limit_rule(count: usize, result: bool) -> bool {
@@ -103,5 +103,44 @@ verus! {
 pub open spec fn default_warm_skill_call_rule(count: usize, result: Result<(), &str>) -> bool {
     (result is Ok <==> count == 0)
         && (result is Err ==> result->Err_0@ == "public warm skill source is not composed"@)
+}
+}
+
+verus! {
+pub open spec fn ornn_roster_has_prior(rows: Seq<OrnnReference<'_>>, at: int) -> bool {
+    exists|j: int| 0 <= j < at && (#[trigger] rows[j]).id@ == rows[at].id@
+}
+
+pub open spec fn ornn_roster_duplicate_rule(rows: &[OrnnReference<'_>], at: usize, result: bool) -> bool {
+    result <==> ornn_roster_has_prior(rows@, at as int)
+}
+
+pub open spec fn ornn_roster_row_valid(row: OrnnReference<'_>) -> bool {
+    row.source_is_ornn && id_valid(row.id.spec_bytes()) && (
+        row.version.is_none() || row.version.unwrap()@.len() == 0
+            || literal_ornn_release(row.version.unwrap()@) || tag_valid(row.version.unwrap()@))
+}
+
+pub open spec fn ornn_roster_row_admitted(rows: Seq<OrnnReference<'_>>, at: int) -> bool {
+    ornn_roster_row_valid(rows[at]) && !ornn_roster_has_prior(rows, at)
+}
+
+pub open spec fn ornn_roster_rule(rows: &[OrnnReference<'_>], result: OrnnRoster) -> bool {
+    let rows = rows@;
+    let eligible = 0 < rows.len() <= 32;
+    match result {
+        OrnnRoster::TooMany => rows.len() > 32,
+        OrnnRoster::Empty => rows.len() == 0,
+        OrnnRoster::Admit => eligible && forall|j: int| 0 <= j < rows.len() ==> ornn_roster_row_admitted(rows, j),
+        OrnnRoster::Invalid(at, reason) => {
+            let row = rows[at as int];
+            eligible && at < rows.len() && !ornn_roster_row_valid(row)
+                && skill_request_rule(row.source_is_ornn, row.id.spec_bytes(), row.version, reason)
+                && forall|j: int| 0 <= j < at ==> ornn_roster_row_admitted(rows, j)
+        },
+        OrnnRoster::Duplicate(at) => eligible && at < rows.len() && ornn_roster_row_valid(rows[at as int])
+            && ornn_roster_has_prior(rows, at as int)
+            && forall|j: int| 0 <= j < at ==> ornn_roster_row_admitted(rows, j),
+    }
 }
 }
