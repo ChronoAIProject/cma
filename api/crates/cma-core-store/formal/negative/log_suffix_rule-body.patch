@@ -1,0 +1,7 @@
+--- a/src/agent_commands/legacy_evidence/rules.rs
++++ b/src/agent_commands/legacy_evidence/rules.rs
+@@ -119,3 +119,3 @@
+         (Some(expected), Some(found)) => expected == found,
+-        (None, None) => true,
++        (None, _) => true,
+         _ => false,

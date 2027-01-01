@@ -1,0 +1,7 @@
+--- a/src/agent_commands/legacy_evidence/rules.rs
++++ b/src/agent_commands/legacy_evidence/rules.rs
+@@ -162,3 +162,3 @@
+ pub fn damage_blocks(corrupt: bool) -> bool {
+-    corrupt
++    !corrupt
+ }

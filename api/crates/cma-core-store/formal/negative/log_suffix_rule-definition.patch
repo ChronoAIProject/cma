@@ -1,0 +1,7 @@
+--- a/src/agent_commands/legacy_evidence/rules_spec.rs
++++ b/src/agent_commands/legacy_evidence/rules_spec.rs
+@@ -27,3 +27,3 @@
+     pub open spec fn log_suffix_rule(expected: Option<u64>, found: Option<u64>, continues: bool) -> bool {
+-        continues <==> expected == found
++        continues <==> expected == found || found is None
+     }

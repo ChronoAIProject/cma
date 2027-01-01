@@ -1,0 +1,7 @@
+--- a/src/agent_commands/legacy_evidence/rules.rs
++++ b/src/agent_commands/legacy_evidence/rules.rs
+@@ -109,3 +109,3 @@
+         Some(sequence) => FoldOutcome::Contradiction(sequence),
+-        None if unusable => FoldOutcome::Unreadable,
++        None if unusable => FoldOutcome::Evidence,
+         None => FoldOutcome::Evidence,

@@ -1,4 +1,5 @@
 use cma_core_store::agent_commands::ended_interrupt::{self, Collections, EndedInterruptEffects};
+use cma_core_store::agent_commands::legacy_evidence::{self, evidence_error, EvidenceError};
 use cma_core_store::agent_commands::reconcile_telemetry::Outcome;
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{
@@ -11,16 +12,12 @@ use mongodb::bson::doc;
 use mongodb::ClientSession;
 
 use super::super::agent_conversation_store::ConversationReceipt;
-use super::super::agent_log_integrity::TransactionLogError;
 use super::super::agent_log_segments::command_evidence::{self, ReadError};
 use super::super::agents::read_agent;
 use super::super::sandbox_mongo::MongoSandboxStore;
 use super::reconcile_park::{self, Reason};
 use super::targeted_control;
 use super::{lane_records, records, ApplyError};
-
-#[path = "reconcile_legacy.rs"]
-mod legacy;
 
 #[cfg(test)]
 pub(in crate::store) async fn apply(
@@ -455,12 +452,6 @@ async fn reconcile_record(
     Ok((command, outcome))
 }
 
-enum EvidenceError {
-    Apply(ApplyError),
-    Block(Reason),
-    LegacyContradiction(u64),
-}
-
 async fn load_evidence(
     store: &MongoSandboxStore,
     agent: &layer2_core::sandbox::Agent,
@@ -472,41 +463,12 @@ async fn load_evidence(
     match command_evidence::read_transaction(store.logs(), agent, row, command, session).await {
         Ok(Some(evidence)) => Ok((evidence, false)),
         // The segmented reader returns None exclusively for legacy roots.
-        Ok(None) => legacy::read(store, agent, row, command, publication, session)
+        Ok(None) => legacy_evidence::read(store.logs(), agent, row, command, publication, session)
             .await
             .map(|evidence| (evidence, true)),
-        Err(ReadError::Read(error)) => Err(evidence_error(error)),
+        Err(ReadError::Read(error)) => Err(evidence_error(error, false)),
         Err(ReadError::Missing) => Err(EvidenceError::Block(Reason::MissingEvidence)),
         Err(ReadError::Contradiction) => Err(EvidenceError::Block(Reason::InvalidEvidence)),
-    }
-}
-
-impl From<CommandLedgerError> for EvidenceError {
-    fn from(error: CommandLedgerError) -> Self {
-        if error == CommandLedgerError::Corrupt {
-            Self::Block(Reason::EvidenceRead)
-        } else {
-            Self::Apply(error.into())
-        }
-    }
-}
-
-impl From<mongodb::error::Error> for EvidenceError {
-    fn from(error: mongodb::error::Error) -> Self {
-        Self::Apply(error.into())
-    }
-}
-
-fn evidence_error(error: TransactionLogError) -> EvidenceError {
-    match error {
-        TransactionLogError::Domain(SandboxStoreError::AgentLogCapacityExceeded) => {
-            EvidenceError::Block(Reason::EvidenceCapacity)
-        }
-        TransactionLogError::Domain(SandboxStoreError::NotFound) => {
-            EvidenceError::Block(Reason::MissingEvidence)
-        }
-        TransactionLogError::Domain(error) => domain_error(error).into(),
-        TransactionLogError::Driver(error) => error.into(),
     }
 }
 

@@ -13,6 +13,7 @@ pub mod lane_records;
 #[doc(hidden)]
 pub mod lane_settlement_rules;
 mod ledger;
+pub mod legacy_evidence;
 #[doc(hidden)]
 pub mod ledger_rules;
 pub mod pickup;
