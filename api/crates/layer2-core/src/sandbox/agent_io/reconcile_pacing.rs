@@ -1,8 +1,9 @@
 //! Read-only scheduling hints. A hint never authorizes a state transition;
 //! reconciliation still validates the authoritative snapshot and complete log.
+pub use cma_sandbox_domain::command_ledger::CommandReconcileHead;
+
 use super::{AdmittedAgentCommand, AgentCommand, AgentResponseStatus};
-use crate::sandbox::{AgentOperationDelivery, AgentStatus};
-use crate::AgentId;
+use crate::sandbox::AgentOperationDelivery;
 
 pub const MAX_COMMAND_RECONCILE_HEADS: usize = 50;
 
@@ -15,17 +16,6 @@ pub(super) fn recheck_delay(
     } else {
         configured
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CommandReconcileHead {
-    pub agent_id: AgentId,
-    pub sandbox_id: Option<crate::SandboxId>,
-    pub last_seq: u64,
-    pub status: AgentStatus,
-    pub working_without_approval: bool,
-    pub runtime_generation: Option<u64>,
-    pub active_turn: Option<u64>,
 }
 
 impl AdmittedAgentCommand {
