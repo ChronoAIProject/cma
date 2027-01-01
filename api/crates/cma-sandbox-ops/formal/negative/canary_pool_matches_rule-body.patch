@@ -1,0 +1,5 @@
+--- a/src/home_retirement_rules.rs
++++ b/src/home_retirement_rules.rs
+@@ -44,1 +44,1 @@
+-        Some(Some((cold_canary, image_matches))) => cold_canary && image_matches,
++        Some(Some((_, image_matches))) => image_matches,
