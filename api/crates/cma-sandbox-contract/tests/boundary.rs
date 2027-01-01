@@ -43,3 +43,6 @@ mod home_snapshot_view;
 
 #[path = "boundary/home_volume.rs"]
 mod home_volume;
+
+#[path = "boundary/ingress_custody.rs"]
+mod ingress_custody;

@@ -25,6 +25,7 @@ pub mod home_routing;
 pub mod home_snapshot;
 pub mod home_snapshot_view;
 pub mod home_volume;
+pub mod ingress_budget;
 pub mod native_authority;
 pub mod owner_protocol;
 pub mod provider_finality;
