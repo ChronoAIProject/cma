@@ -1,6 +1,6 @@
 --- a/src/hosted/native_session_admission_policy.rs
 +++ b/src/hosted/native_session_admission_policy.rs
-@@ -165,3 +165,3 @@
+@@ -163,3 +163,3 @@
      }
 -    false
 +    true
