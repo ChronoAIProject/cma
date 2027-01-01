@@ -38,12 +38,8 @@ impl From<RuntimeRecoveryInspectionError> for AdapterError {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct NonexecutingRecoveryVerification {
-    pub source: RuntimeAdoptionRequest,
-    pub provider_plan: serde_json::Value,
-    pub provider_plan_sha256: String,
-}
+pub type NonexecutingRecoveryVerification =
+    cma_sandbox_contract::runtime_recovery::NonexecutingRecoveryVerification<RuntimeAdoptionRequest>;
 
 #[async_trait::async_trait]
 pub trait RuntimeRecovery: Send + Sync {

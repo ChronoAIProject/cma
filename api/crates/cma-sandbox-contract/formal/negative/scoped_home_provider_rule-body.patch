@@ -1,0 +1,7 @@
+--- a/src/home_routing.rs
++++ b/src/home_routing.rs
+@@ -17,3 +17,3 @@
+     if local_recognizes() {
+-        Some(false)
++        Some(true)
+     } else if native_recognizes() {

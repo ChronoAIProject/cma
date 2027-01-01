@@ -1,0 +1,7 @@
+--- a/src/home_inventory_spec.rs
++++ b/src/home_inventory_spec.rs
+@@ -38,3 +38,3 @@
+         &&& (disposition is SkipOverlap || disposition is OutsideRoute)
+-        &&& same_prior.ensures((), disposition is SkipOverlap)
++        &&& same_prior.ensures((), disposition is OutsideRoute)
+     } else {

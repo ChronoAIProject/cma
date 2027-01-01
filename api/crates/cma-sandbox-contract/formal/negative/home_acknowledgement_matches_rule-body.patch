@@ -1,0 +1,7 @@
+--- a/src/home_routing.rs
++++ b/src/home_routing.rs
+@@ -89,3 +89,3 @@
+ ) -> bool {
+-    same_original() && recorded_operation == expected_operation
++    same_original() || recorded_operation == expected_operation
+ }

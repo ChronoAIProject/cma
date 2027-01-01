@@ -4,96 +4,67 @@ use cma_sandbox_adapter::native_home_origin_policy::{
     home_origin_authority_matches, home_origin_coordinates_match, HomeOriginCoordinates,
 };
 use super::{
-    rejected, AgentSandboxConfig, NativePoolClaim, NativePoolPodPolicy, NativePoolSpec, Result,
+    rejected, AgentSandboxConfig, NativePoolClaimRequest, NativePoolPodPolicy, NativePoolSpec, Result,
 };
 use crate::{HomeVolumeRequest, RuntimeImage};
 pub use cma_runtime_wire::agent_sandbox::pool::home_origin::v2_claim_name;
-use serde::{Deserialize, Serialize};
 
-/// Physical identities frozen on the Claim and Sandbox before runtime admission.
-/// Legacy adoption also records this on the detached PVC; native VCT homes keep
-/// the controller owner chain and persist this authority in the home receipt.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NativePoolHomeOrigin {
-    pub claim: NativePoolClaim,
-    pub sandbox_uid: String,
-    pub pvc_uid: String,
+pub type NativePoolHomeOrigin =
+    cma_runtime_wire::agent_sandbox::pool::home_origin::NativePoolHomeOrigin<NativePoolClaimRequest>;
+
+// formal: blocked — Check the retained provider Home against its original allocation. | Layer 3 typed Home request, recorded digests and Runtime Wire DNS labels | Produce both exact Claim names before applying all coordinate and authority checks. | agent_sandbox::pool::home_origin::tests::native_origin_requires_original_coordinates_and_every_valid_uid
+pub(super) fn validate_native_home_origin(
+    origin: &NativePoolHomeOrigin,
+    namespace: &str,
+    controller: &str,
+    request: &HomeVolumeRequest,
+) -> Result<()> {
+    origin.claim.request.validate()?;
+    let pool = &origin.claim.request.pool;
+    let config_sha256 = policy_digest(namespace, controller, &pool.pod_policy, &pool.spec)?;
+    let legacy_claim_name = claim_name(
+        controller,
+        &request.sandbox_id,
+        origin.claim.request.runtime_generation,
+    )?;
+    let expected_v2_claim_name = v2_claim_name(
+        controller,
+        &request.sandbox_id,
+        origin.claim.request.runtime_generation,
+    );
+    let coordinates = HomeOriginCoordinates {
+        claim_name: &origin.claim.name,
+        resource_version: &origin.claim.resource_version,
+        pool_digest: &pool.config_sha256,
+        pool_name: &pool.name,
+        template_name: &pool.template_name,
+    };
+    let pool_name = format!("cma-pool-{}", &config_sha256[..48]);
+    let template_name = format!("cma-template-{}", &config_sha256[..48]);
+    let coordinates_match = home_origin_coordinates_match(
+        &coordinates,
+        (
+            &legacy_claim_name,
+            &expected_v2_claim_name,
+            &config_sha256,
+            &pool_name,
+            &template_name,
+        ),
+    );
+    use super::super::model::dns_label;
+    if !home_origin_authority_matches(
+        &origin.claim.request.home == request,
+        coordinates_match,
+        dns_label(&origin.claim.uid),
+        dns_label(&origin.sandbox_uid),
+        dns_label(&origin.pvc_uid),
+    ) {
+        return Err(rejected("native home origin does not match its allocation"));
+    }
+    origin.storage_reference()?;
+    Ok(())
 }
 
-impl NativePoolHomeOrigin {
-    /// Assemble the recorded identities for an already verified native home.
-    pub fn new(claim: NativePoolClaim, sandbox_identity: String, storage_identity: String) -> Self {
-        Self {
-            claim,
-            sandbox_uid: sandbox_identity,
-            pvc_uid: storage_identity,
-        }
-    }
-
-    // formal: blocked — Check the retained provider Home against its original allocation. | Layer 3 typed Home request, recorded digests and Runtime Wire DNS labels | Produce both exact Claim names before applying all coordinate and authority checks. | agent_sandbox::pool::home_origin::tests::native_origin_requires_original_coordinates_and_every_valid_uid
-    pub fn validate_for(
-        &self,
-        namespace: &str,
-        controller: &str,
-        request: &HomeVolumeRequest,
-    ) -> Result<()> {
-        self.claim.request.validate()?;
-        let pool = &self.claim.request.pool;
-        let config_sha256 = policy_digest(namespace, controller, &pool.pod_policy, &pool.spec)?;
-        let legacy_claim_name = claim_name(
-            controller,
-            &request.sandbox_id,
-            self.claim.request.runtime_generation,
-        )?;
-        let expected_v2_claim_name = v2_claim_name(
-            controller,
-            &request.sandbox_id,
-            self.claim.request.runtime_generation,
-        );
-        let coordinates = HomeOriginCoordinates {
-            claim_name: &self.claim.name,
-            resource_version: &self.claim.resource_version,
-            pool_digest: &pool.config_sha256,
-            pool_name: &pool.name,
-            template_name: &pool.template_name,
-        };
-        let pool_name = format!("cma-pool-{}", &config_sha256[..48]);
-        let template_name = format!("cma-template-{}", &config_sha256[..48]);
-        let coordinates_match = home_origin_coordinates_match(
-            &coordinates,
-            (
-                &legacy_claim_name,
-                &expected_v2_claim_name,
-                &config_sha256,
-                &pool_name,
-                &template_name,
-            ),
-        );
-        use super::super::model::dns_label;
-        if !home_origin_authority_matches(
-            &self.claim.request.home == request,
-            coordinates_match,
-            dns_label(&self.claim.uid),
-            dns_label(&self.sandbox_uid),
-            dns_label(&self.pvc_uid),
-        ) {
-            return Err(rejected("native home origin does not match its allocation"));
-        }
-        self.storage_reference()?;
-        Ok(())
-    }
-
-    pub fn storage_reference(&self) -> Result<String> {
-        let name = self
-            .claim
-            .sandbox_name
-            .as_deref()
-            .filter(|name| super::super::model::dns_label(name))
-            .ok_or_else(|| rejected("native home has no assigned Sandbox"))?;
-        Ok(format!("home-{name}"))
-    }
-}
 
 // formal: blocked — Admit an original recorded image through the checked label route. | Runtime contract admission and image manifest labels | Read the raw original contract and bootstrap labels, preserve historical refusal, and invoke the current contract when required. | agent_sandbox::pool::home_origin::tests::recorded_contract_three_requires_original_bootstrap_and_full_home_layout
 pub(super) fn validate_recorded_image(image: &RuntimeImage) -> Result<()> {

@@ -329,7 +329,7 @@ impl SandboxAdapter for HostedAdapter {
         {
             return self
                 .provision_exact(
-                    &request.released_spec(),
+                    &crate::hosted::deployment_request::released_spec(request),
                     request.generation,
                     request.funded_until,
                 )
@@ -337,7 +337,7 @@ impl SandboxAdapter for HostedAdapter {
         }
         let mut rendered = self.deployment.render_request(request)?;
         rendered.funded_until = request.funded_until;
-        self.provision_rendered(&request.released_spec(), rendered)
+        self.provision_rendered(&crate::hosted::deployment_request::released_spec(request), rendered)
             .await
     }
     async fn runtime_termination(

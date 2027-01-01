@@ -1,0 +1,7 @@
+--- a/src/home_routing.rs
++++ b/src/home_routing.rs
+@@ -16,3 +16,3 @@
+     match (local, native) {
+-        (None, None) => Err("no home storage authority is configured"),
++        (None, None) => Ok(()),
+         (Some(local), Some(native)) => {

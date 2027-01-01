@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/decision_rules.rs
++++ b/src/owner_protocol/decision_rules.rs
+@@ -151,3 +151,3 @@
+ pub fn end_negotiation(active: usize) -> Option<usize> {
+-    active.checked_sub(1)
++    active.checked_sub(0)
+ }

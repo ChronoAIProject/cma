@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_job/checks_spec.rs
++++ b/src/home_snapshot_job/checks_spec.rs
+@@ -61,3 +61,3 @@
+ ) -> bool {
+-    attempt > 0 && match parts {
++    match parts {
+         Some((repository, digest)) => {
