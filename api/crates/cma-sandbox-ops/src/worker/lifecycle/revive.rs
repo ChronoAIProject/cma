@@ -7,10 +7,10 @@ use layer2_core::sandbox::{Sandbox, SandboxStoreError};
 use layer3_adapter::RuntimeAdoptionRequest;
 
 pub use super::revive_rules::{
-    admits_successor, predecessor_controller_matches, predecessor_replacement_boot,
-    predecessor_store_refusal, revive_authority_matches, select_recorded_image,
-    stopped_predecessor_matches, PredecessorRefusal, PredecessorStoreFault, RetainedSource,
-    StoppedPredecessor,
+    admits_successor, predecessor_controller_matches, predecessor_current_boot,
+    predecessor_replacement_boot, predecessor_store_refusal, revive_authority_matches,
+    select_recorded_image, stopped_predecessor_matches, PredecessorRefusal, PredecessorStoreFault,
+    RetainedSource, StoppedPredecessor,
 };
 
 // formal: blocked — Carry the original provider request to the successor generation and rebuild its authorized service reaches. | Legacy RuntimeAdoptionRequest, Sandbox credential projection and iterator collection | The original request clone retains image and home. The typed source and successor decision is established before normal Revive dispatch. | worker_lifecycle::revive_successor_preserves_the_original_request

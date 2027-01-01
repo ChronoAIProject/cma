@@ -245,6 +245,7 @@ pub mod worker {
         mod reopen_refusal;
         pub mod reopen_rules;
         pub mod revive;
+        pub mod revive_predecessor;
         mod revive_rules;
         pub mod support;
         pub mod support_rules;

@@ -130,4 +130,11 @@ pub fn check_predecessor_replacement_boot_rule() {
     assert(exact && !same_boot && !other && !stopped); // checks predecessor_replacement_boot_rule with worker_lifecycle::check_predecessor_replacement_boot_rule in worker_lifecycle::predecessor_fallback_requires_original_uid_handle_and_new_boot
 }
 
+pub fn check_predecessor_current_boot_rule(boot: &str) {
+    let accepted = predecessor_current_boot(true, Some(boot));
+    let expired = predecessor_current_boot(false, Some(boot));
+    let missing = predecessor_current_boot(true, None);
+    assert(accepted == Some(boot) && expired == None && missing == None); // checks predecessor_current_boot_rule with worker_lifecycle::check_predecessor_current_boot_rule in revive_predecessor::stopped_revive_predecessor_keeps_original_custody_and_provider_order
+}
+
 }

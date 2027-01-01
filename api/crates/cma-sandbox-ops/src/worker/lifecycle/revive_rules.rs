@@ -118,3 +118,13 @@ pub fn predecessor_replacement_boot(
 ) -> bool {
     original_handle == observed_handle && running && observed_boot != original_boot
 }
+
+// Rule — Recover only a currently held predecessor and keep its exact recorded boot.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures predecessor_current_boot_rule(current, boot, selected)))]
+pub fn predecessor_current_boot(current: bool, boot: Option<&str>) -> Option<&str> {
+    if current {
+        boot
+    } else {
+        None
+    }
+}

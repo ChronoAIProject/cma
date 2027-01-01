@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/revive_rules.rs
++++ b/src/worker/lifecycle/revive_rules.rs
+@@ -125,1 +125,1 @@
+-    if current {
++    if !current {

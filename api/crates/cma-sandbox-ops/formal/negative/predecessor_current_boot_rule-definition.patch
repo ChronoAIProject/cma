@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/revive_spec.rs
++++ b/src/worker/lifecycle/revive_spec.rs
+@@ -50,1 +50,1 @@
+-    &&& (selected is Some ==> selected == boot)
++    &&& (selected is None || boot is Some)

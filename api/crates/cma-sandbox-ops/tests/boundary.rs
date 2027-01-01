@@ -2794,3 +2794,6 @@ mod outbox_debt_write;
 
 #[path = "boundary/outbox_debt_settlement.rs"]
 mod outbox_debt_settlement;
+
+#[path = "boundary/revive_predecessor.rs"]
+mod revive_predecessor;

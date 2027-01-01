@@ -20,8 +20,27 @@ use layer3_adapter::{
     RuntimeHandle, RuntimeProvisionRequest, RuntimeStatus, RuntimeTransitionAction,
 };
 
-#[path = "revive_predecessor.rs"]
-mod predecessor;
+impl SandboxWorker {
+    // formal: core — Bind the original retained Revive Store read and provider. | cma_sandbox_ops::worker::lifecycle::revive_predecessor::prove_stopped_without_revive_launch
+    pub(in crate::sandbox) async fn prove_stopped_without_revive_launch(
+        &self,
+        store: &MongoSandboxStore,
+        ctx: &OperationContext,
+        current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<
+        Option<layer3_adapter::RetainedStartupPolicyPredecessor>,
+        super::super::fenced_timeout::PhaseBError,
+    > {
+        cma_sandbox_ops::worker::lifecycle::revive_predecessor::prove_stopped_without_revive_launch(
+            self.dependencies.adapter.as_ref(),
+            &self.config.deployment_id,
+            ctx,
+            current,
+            || store.read_revive_unlaunched_source(ctx),
+        )
+        .await
+    }
+}
 
 struct ReviveEffects<'a> {
     worker: &'a SandboxWorker,

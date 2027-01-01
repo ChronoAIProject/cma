@@ -43,4 +43,11 @@ pub open spec fn predecessor_replacement_boot_rule(
     allowed <==> (observed_handle@ == original_handle@ && observed_boot@ != original_boot@ && running)
 }
 
+pub open spec fn predecessor_current_boot_rule(
+    current: bool, boot: Option<&str>, selected: Option<&str>,
+) -> bool {
+    &&& (selected is Some <==> current && boot is Some)
+    &&& (selected is Some ==> selected == boot)
+}
+
 }
