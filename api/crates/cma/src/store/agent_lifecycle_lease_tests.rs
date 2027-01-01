@@ -520,6 +520,13 @@ async fn a_claim_inside_a_list_authorizes_no_write() {
             .unwrap();
         let sealed = seal_child_admission(&f.db, "owner", &f.id, &lease.token, &mut session).await;
         assert_eq!(sealed.unwrap(), number == 0, "case {number}");
+        let held = f
+            .rows()
+            .find_one(filter.clone())
+            .session(&mut session)
+            .await;
+        let kept = held.unwrap().as_ref() == Some(&row);
+        assert_eq!(kept, number != 0, "case {number}");
         session.abort_transaction().await.unwrap();
 
         // The outcome of a claim does not name the owner, which the seal has judged above.
@@ -541,6 +548,13 @@ async fn a_claim_inside_a_list_authorizes_no_write() {
             number == 0 || row.get_array("owner").is_ok(),
             "case {number}"
         );
+        let held = f
+            .rows()
+            .find_one(filter.clone())
+            .session(&mut session)
+            .await;
+        let kept = held.unwrap().as_ref() == Some(&row);
+        assert_eq!(kept, !applied, "case {number}");
         session.abort_transaction().await.unwrap();
         let stored = f.rows().find_one(filter.clone()).await.unwrap();
         assert_eq!(stored, Some(row), "case {number}");

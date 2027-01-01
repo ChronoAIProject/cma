@@ -230,11 +230,11 @@ pub fn lost_claim(
             forall |i: int| 0 <= i < member ==> (#[trigger] live_members@[i])@ != holder@,
         decreases live_members.len() - member,
     ))]
-    while member < live_members.len() {
-        if live_members[member].as_str() == holder {
-            return false;
-        }
+    while member < live_members.len() && live_members[member].as_str() != holder {
         member += 1;
+    }
+    if member < live_members.len() {
+        return false;
     }
     if let Some(shard) = found.shard {
         let mut bucket = 0;

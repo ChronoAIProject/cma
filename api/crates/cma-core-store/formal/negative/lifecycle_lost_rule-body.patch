@@ -1,7 +1,7 @@
 --- a/src/agent_lifecycle_operations/rules.rs
 +++ b/src/agent_lifecycle_operations/rules.rs
-@@ -234,3 +234,3 @@
-         if live_members[member].as_str() == holder {
--            return false;
-+            return true;
-         }
+@@ -236,3 +236,3 @@
+     if member < live_members.len() {
+-        return false;
++        return true;
+     }

@@ -246,7 +246,9 @@ fn imported(scope: Document) -> Document {
     let mut filter = scope;
     filter.extend(doc! {
         "_id": "operation",
-        "document_schema_version": {"$eq": 1_i64, "$not": {"$type": "array"}},
+        "document_schema_version": {
+            "$eq": 1_i64, "$type": ["int", "long"], "$not": {"$type": "array"},
+        },
         "op_lease.op_fence": {"$not": {"$gte": i64::MAX}},
     });
     filter
@@ -550,7 +552,9 @@ async fn a_takeover_replaces_only_the_claim_that_was_read() {
                     {"$eq": ["$lease_token", {"$literal": "claim:old:member:3"}]},
                 ]},
                 "_id": "operation",
-                "document_schema_version": {"$eq": 1_i64, "$not": {"$type": "array"}},
+                "document_schema_version": {
+                    "$eq": 1_i64, "$type": ["int", "long"], "$not": {"$type": "array"},
+                },
             }
         );
     }
@@ -637,6 +641,13 @@ async fn a_claim_inside_a_list_is_never_replaced() {
         changed
     };
 
+    // The server compares 1.0 and 1 as equal numbers.
+    let versioned = |row: &Document| {
+        let mut changed = row.clone();
+        changed.insert("document_schema_version", 1.0);
+        changed
+    };
+
     // An ordinary claim of queued work, and of work whose lease was never set.
     let mut queued = claimed(3);
     queued.op_lease = None;
@@ -644,11 +655,13 @@ async fn a_claim_inside_a_list_is_never_replaced() {
     for status in ["queued", "running", "ready"] {
         queued.status = status.into();
         let exact = row(&queued);
-        for field in ["status", "document_schema_version"] {
-            let changed = listed(&exact, field);
+        let fields = ["status", "document_schema_version"];
+        let mut changes = fields.map(|field| listed(&exact, field)).to_vec();
+        changes.push(versioned(&exact));
+        for changed in changes {
             store(&changed).await;
             let claim = claims.claim_for_member("operation", "next", false).await;
-            assert_eq!(claim.unwrap(), None, "{status} {field}");
+            assert_eq!(claim.unwrap(), None, "{status} {changed}");
             assert_eq!(rows.find_one(doc! {}).await.unwrap(), Some(changed));
         }
         store(&exact).await;
@@ -688,6 +701,7 @@ async fn a_claim_inside_a_list_is_never_replaced() {
     let mut halved = exact.clone();
     halved.insert("shard_id", 7.0);
     changes.push(halved);
+    changes.push(versioned(&exact));
     for changed in changes {
         store(&changed).await;
         let claim = claims.take_over(&previous, "next").await;

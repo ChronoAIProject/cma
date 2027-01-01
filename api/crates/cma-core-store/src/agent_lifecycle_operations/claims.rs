@@ -399,7 +399,11 @@ impl<R: DeserializeOwned + Send + Sync + Unpin> OperationClaims<'_, R> {
         filter.insert("_id", id);
         filter.insert(
             "document_schema_version",
-            doc! { "$eq": DOCUMENT_SCHEMA_VERSION, "$not": { "$type": "array" } },
+            doc! {
+                "$eq": DOCUMENT_SCHEMA_VERSION,
+                "$type": ["int", "long"],
+                "$not": { "$type": "array" },
+            },
         );
         let source = fence_source(fence);
         if matches!(source, FenceSource::Imported) {
