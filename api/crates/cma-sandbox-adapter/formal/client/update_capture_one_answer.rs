@@ -3,7 +3,6 @@ use vstd::prelude::*;
 
 verus! {
 
-#[verifier::prophetic]
 /// The same inputs have one answer.
 proof fn hosted_relay_trace_target_has_one_answer<O, C, Call1: FnOnce() -> Option<C>>(
     observer: Option<O>, correlation: Call1, one: Option<(O, C)>, other: Option<(O, C)>,

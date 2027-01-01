@@ -3,7 +3,6 @@ use vstd::prelude::*;
 
 verus! {
 
-#[verifier::prophetic]
 /// The same inputs have one answer.
 proof fn provider_metadata_admission_has_one_answer<'a, Call0: Fn(MetadataField) -> Option<&'a str>>(
     lookup: Call0, one: Result<ProviderMetadataView<'a>, ProviderMetadataRefusal>, other: Result<ProviderMetadataView<'a>, ProviderMetadataRefusal>,

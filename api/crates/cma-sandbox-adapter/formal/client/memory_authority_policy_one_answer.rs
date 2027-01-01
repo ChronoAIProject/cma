@@ -3,7 +3,6 @@ use vstd::prelude::*;
 
 verus! {
 
-#[verifier::prophetic]
 /// The same inputs have one answer.
 proof fn prepared_slot_verification_has_one_answer<'a, Call5: FnOnce() -> Option<PreparedSlotOpen<'a>>>(
     authority: u64, runtime_fence: u64, workspace_fence: u64, slot_fence: u64, workspace_superseded: bool, observe: Call5, one: PreparedSlotVerification, other: PreparedSlotVerification,
@@ -18,7 +17,6 @@ proof fn prepared_slot_verification_has_one_answer<'a, Call5: FnOnce() -> Option
 {
 }
 
-#[verifier::prophetic]
 /// The same inputs have one answer.
 proof fn memory_credential_replacement_has_one_answer<Call2: FnOnce() -> bool>(
     previous: Option<u64>, current: Option<u64>, same_plan: Call2, one: MemoryCredentialReplacement, other: MemoryCredentialReplacement,
