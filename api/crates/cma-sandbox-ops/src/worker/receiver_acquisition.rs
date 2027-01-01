@@ -9,10 +9,10 @@ use cma_operation_runner::{
     },
     receiver::{
         advance_receiver_server_time, provider_entry, provider_startup_window_ms,
-        receiver_grant_plan, receiver_rollback_plan, receiver_window_live,
-        renewed_receiver_deadline, DisplacedClaimAction, ProviderEntry, ReceiverAcknowledgement,
-        ReceiverGrantPlan, ReceiverGrantRefresh, ReceiverGrantStep, ReceiverGrantWindow,
-        ReceiverRollbackPlan, WorkerLeaseAcquisition, WorkerReclaim,
+        receiver_grant_plan, receiver_renewal_progress, receiver_rollback_plan,
+        receiver_window_live, renewed_receiver_deadline, DisplacedClaimAction, ProviderEntry,
+        ReceiverAcknowledgement, ReceiverGrantPlan, ReceiverGrantRefresh, ReceiverGrantStep,
+        ReceiverGrantWindow, ReceiverRollbackPlan, WorkerLeaseAcquisition, WorkerReclaim,
     },
 };
 use cma_runtime_wire::owner_protocol::SANDBOX_RECEIVER_LEASE_MS;
@@ -122,6 +122,22 @@ where
         }
         WorkerLeaseAcquisition::Keep => Ok(Some((incumbent, Some(sample)))),
     }
+}
+
+// formal: blocked — Read placement progress only if the numbered Store lease has not advanced. | live routing and Tokio Instant | receiver_renewal_progress | receiver_incarnation::receiver_retry_observes_placement_only_without_store_progress
+pub fn observed_receiver_renewal_progress(
+    previous: i64,
+    refreshed: i64,
+    placement_until: Instant,
+    placement: impl FnOnce() -> Option<Instant>,
+) -> bool {
+    if receiver_renewal_progress(previous, refreshed, 0) {
+        return true;
+    }
+    let extension = placement().map_or(0, |until| {
+        until.saturating_duration_since(placement_until).as_nanos()
+    });
+    receiver_renewal_progress(previous, refreshed, extension)
 }
 
 // formal: blocked — Read the renewed placement only after refresh succeeds and report a strict deadline advance. | routing refresh future and Tokio Instant | receiver_window_live, receiver_grant_in_scope | receiver_placement::receiver_grant_refresh_keeps_exact_placement_expiry

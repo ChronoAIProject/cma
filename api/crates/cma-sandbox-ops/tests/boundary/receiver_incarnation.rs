@@ -1535,3 +1535,33 @@ async fn renewed_receiver_reads_the_two_live_windows_in_order() {
         assert!(samples.is_empty());
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn receiver_retry_observes_placement_only_without_store_progress() {
+    use cma_sandbox_ops::worker::receiver_acquisition::observed_receiver_renewal_progress;
+    use std::{cell::Cell, time::Duration};
+    use tokio::time::Instant;
+
+    let original = Instant::now() + Duration::from_secs(1);
+    assert!(observed_receiver_renewal_progress(10, 11, original, || {
+        panic!("an advanced Store lease sampled placement")
+    }));
+    for (after, current, expected) in [
+        (10, None, false),
+        (10, Some(original - Duration::from_nanos(1)), false),
+        (10, Some(original), false),
+        (9, Some(original), false),
+        (10, Some(original + Duration::from_nanos(1)), true),
+        (9, Some(original + Duration::from_nanos(1)), true),
+    ] {
+        let reads = Cell::new(0);
+        assert_eq!(
+            observed_receiver_renewal_progress(10, after, original, || {
+                reads.set(reads.get() + 1);
+                current
+            }),
+            expected,
+        );
+        assert_eq!(reads.get(), 1);
+    }
+}

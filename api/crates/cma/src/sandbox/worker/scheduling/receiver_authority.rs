@@ -3,16 +3,17 @@ use std::sync::Arc;
 
 use cma_operation_runner::receiver::CachedReceiver;
 use cma_operation_runner::receiver::{
-    receiver_epoch_requires_binding, receiver_renewal_plan, receiver_renewal_progress,
-    receiver_scope_identity_matches, receiver_send_action, worker_claim_matches,
-    ReceiverAcknowledgement, ReceiverClaimPurpose, ReceiverIdentity, ReceiverRenewal,
-    ReceiverSendAction, ReceiverSendObservation, RetainedReceiver, WorkerReceiverAuthority,
+    receiver_epoch_requires_binding, receiver_renewal_plan, receiver_scope_identity_matches,
+    receiver_send_action, worker_claim_matches, ReceiverAcknowledgement, ReceiverClaimPurpose,
+    ReceiverIdentity, ReceiverRenewal, ReceiverSendAction, ReceiverSendObservation,
+    RetainedReceiver, WorkerReceiverAuthority,
 };
 #[cfg(test)]
 use cma_sandbox_ops::worker::receiver_placement::while_placed;
 use cma_sandbox_ops::worker::{
     receiver_acquisition::{
-        authorize_receiver, confirm_receiver_target, observe_renewed_receiver, read_scoped_receiver,
+        authorize_receiver, confirm_receiver_target, observe_renewed_receiver,
+        observed_receiver_renewal_progress, read_scoped_receiver,
     },
     receiver_acquisition_rules::ReceiverAuthorityObservation,
     receiver_placement::{self, RENEWAL_GRANT_MIN_REMAINING},
@@ -362,19 +363,13 @@ impl ReceiverScope {
                             );
                         }
                     };
-                    let before = committed.lease.lease_until_ms;
-                    let after = refreshed.lease.lease_until_ms;
-                    if !receiver_renewal_progress(before, after, 0) {
-                        let extension = self.placement_deadline().map_or(0, |until| {
-                            until.saturating_duration_since(placement_until).as_nanos()
-                        });
-                        if !receiver_renewal_progress(before, after, extension) {
-                            return self.renewal_ended(
-                                receiver,
-                                "grant was not proved again",
-                                None,
-                            );
-                        }
+                    if !observed_receiver_renewal_progress(
+                        committed.lease.lease_until_ms,
+                        refreshed.lease.lease_until_ms,
+                        placement_until,
+                        || self.placement_deadline(),
+                    ) {
+                        return self.renewal_ended(receiver, "grant was not proved again", None);
                     }
                     retry = Some(refreshed);
                 }
