@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/diagnostic_text.rs
++++ b/src/ingress_budget/diagnostic_text.rs
+@@ -71,3 +71,3 @@
+     match formatted {
+-        Ok(text) => text,
++        Ok(_) => String::new(),
+         Err(_) => String::new(),

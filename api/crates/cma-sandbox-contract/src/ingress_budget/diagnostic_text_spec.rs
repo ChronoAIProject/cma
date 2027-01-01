@@ -18,4 +18,12 @@ pub open spec fn diagnostic_fit_rule(
     result <==> length as int + chunk as int <= capacity as int
 }
 
+
+pub open spec fn diagnostic_or_empty_rule<Error>(formatted: &Result<String, Error>, text: &String) -> bool {
+    match formatted {
+        Ok(original) => original@ == text@,
+        Err(_) => text@.len() == 0,
+    }
+}
+
 }

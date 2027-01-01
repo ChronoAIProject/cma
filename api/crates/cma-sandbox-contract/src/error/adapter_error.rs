@@ -214,7 +214,7 @@ impl AdapterError {
     }
 
     #[doc(hidden)]
-    // formal: blocked — Keep the rejected category when the diagnostic cannot be admitted. | Rust formatting and scoped diagnostic formatter | Preserve the original operation text or the empty rejection on refusal. | boundary::errors::scoped_adapter_error_preserves_the_existing_failure_on_format_refusal
+    // formal: core — Keep a rejected reply and the exact available diagnostic. | Rust formatting and scoped diagnostic formatter | Supply the original rejection constructor and format the unchanged operation message. | ingress_budget::diagnostic_text::diagnostic_or_empty
     pub fn unexpected_reply(operation: &str) -> Self {
         diagnostic::make_preserving_category(
             Self::Rejected,

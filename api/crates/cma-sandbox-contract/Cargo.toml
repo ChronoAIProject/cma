@@ -745,6 +745,7 @@ text = "Count the original formatting writes and bound the admitted diagnostic b
 items = [
     "ingress_budget::diagnostic_text",
     "ingress_budget::diagnostic_text::add_text_bytes",
+    "ingress_budget::diagnostic_text::diagnostic_or_empty",
     "ingress_budget::diagnostic_text::format_within_capacity",
     "ingress_budget::diagnostic_text::measure",
     "ingress_budget::diagnostic_text::text_chunk_fits",
