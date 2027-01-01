@@ -1,83 +1,9 @@
 //! Optional exact finality for an owner-admitted whole-runtime retirement.
-use crate::{AdapterError, Result, RuntimeAdoptionRequest, RuntimeProviderIncarnation};
+use crate::{Result, RuntimeAdoptionRequest};
 
-/// A fresh observation of an original allocation name and all Pods owned by its UID.
-/// Receipt-bound deletion has a separate acknowledgement contract.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RuntimeAllocationAbsence {
-    pub(crate) original: RuntimeProviderIncarnation,
-    pub(crate) runtime_version: String,
-    pub(crate) pods_version: String,
-}
-
-impl RuntimeAllocationAbsence {
-    pub fn original(&self) -> &RuntimeProviderIncarnation {
-        &self.original
-    }
-
-    pub fn observation_versions(&self) -> (&str, &str) {
-        (&self.runtime_version, &self.pods_version)
-    }
-}
-
-/// Provider identity of the receiver, excluding its address and credentials.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RetirementPod {
-    pub uid: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub container_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub restart_count: Option<i32>,
-}
-
-impl RetirementPod {
-    pub(crate) fn by_uid(uid: String) -> Self {
-        Self {
-            uid,
-            container_id: None,
-            restart_count: None,
-        }
-    }
-
-    pub fn is_uid_only(&self) -> bool {
-        self.container_id.is_none() && self.restart_count.is_none()
-    }
-}
-
-impl TryFrom<&crate::agent_sandbox::PodBinding> for RetirementPod {
-    type Error = AdapterError;
-
-    fn try_from(binding: &crate::agent_sandbox::PodBinding) -> Result<Self> {
-        let Some(container_id) = &binding.runtime_container_id else {
-            return Err(AdapterError::Unavailable(
-                "retirement receiver has no container identity".into(),
-            ));
-        };
-        let Some(restart_count) = binding.runtime_restart_count else {
-            return Err(AdapterError::Unavailable(
-                "retirement receiver has no container restart count".into(),
-            ));
-        };
-        if binding.pod_uid.is_empty() || container_id.is_empty() || restart_count < 0 {
-            return Err(AdapterError::Rejected(
-                "retirement receiver identity is invalid".into(),
-            ));
-        }
-        Ok(Self {
-            uid: binding.pod_uid.clone(),
-            container_id: Some(container_id.clone()),
-            restart_count: Some(restart_count),
-        })
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum RetirementReceiverProbe {
-    Reachable(RetirementPod),
-    Unreachable(RetirementPod),
-    Inconclusive,
-}
+pub use cma_sandbox_contract::runtime_retirement::{
+    RetirementPod, RetirementReceiverProbe, RuntimeAllocationAbsence,
+};
 
 #[async_trait::async_trait]
 pub trait RuntimeRetirement: Send + Sync {
@@ -120,4 +46,56 @@ pub trait RuntimeRetirement: Send + Sync {
     /// Evict idle local transport sessions (for example pooled Kubernetes exec streams)
     /// for `handle` without deleting the remote runtime or mutating its binding state.
     async fn release_idle_transport(&self, _handle: &crate::RuntimeHandle) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{agent_sandbox::PodBinding, AdapterError};
+
+    #[test]
+    fn retirement_pod_preserves_original_binding_and_refusal_order() {
+        let mut binding = PodBinding {
+            sandbox_name: "sandbox-fixture".into(),
+            sandbox_uid: "sandbox-uid".into(),
+            pod_name: "pod-fixture".into(),
+            pod_uid: "pod-uid".into(),
+            pod_ip: "192.0.2.8".parse().unwrap(),
+            runtime_generation: Some(45),
+            runtime_container_id: None,
+            runtime_restart_count: None,
+        };
+        assert_eq!(
+            RetirementPod::try_from(&binding).map_err(AdapterError::from),
+            Err(AdapterError::Unavailable(
+                "retirement receiver has no container identity".into(),
+            )),
+        );
+
+        binding.runtime_container_id = Some("container-fixture".into());
+        assert_eq!(
+            RetirementPod::try_from(&binding).map_err(AdapterError::from),
+            Err(AdapterError::Unavailable(
+                "retirement receiver has no container restart count".into(),
+            )),
+        );
+
+        binding.runtime_restart_count = Some(-1);
+        assert_eq!(
+            RetirementPod::try_from(&binding).map_err(AdapterError::from),
+            Err(AdapterError::Rejected(
+                "retirement receiver identity is invalid".into(),
+            )),
+        );
+
+        binding.runtime_restart_count = Some(3);
+        assert_eq!(
+            RetirementPod::try_from(&binding).map_err(AdapterError::from),
+            Ok(RetirementPod {
+                uid: "pod-uid".into(),
+                container_id: Some("container-fixture".into()),
+                restart_count: Some(3),
+            }),
+        );
+    }
 }

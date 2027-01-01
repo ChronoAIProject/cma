@@ -1,0 +1,7 @@
+--- a/src/workspace_removal/validation.rs
++++ b/src/workspace_removal/validation.rs
+@@ -36,3 +36,3 @@
+ pub fn supports_removal_protocol(version: u8) -> bool {
+-    version == super::WORKSPACE_REMOVAL_PROTOCOL
++    version == 0
+ }

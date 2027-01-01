@@ -32,3 +32,8 @@ mod tool_diff;
 
 #[path = "boundary/workspace_prepare_observation.rs"]
 mod workspace_prepare_observation;
+#[path = "boundary/workspace_removal.rs"]
+mod workspace_removal;
+
+#[path = "boundary/runtime_retirement.rs"]
+mod runtime_retirement;

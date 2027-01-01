@@ -843,3 +843,32 @@ fn file_read_diagnostic_outcome_labels_are_exact() {
     }
     assert_eq!(seen.len(), 3);
 }
+
+#[test]
+fn create_dispatch_requires_both_original_identity_fields() {
+    use cma_sandbox_contract::create_allocation::create_dispatch_matches;
+    assert!(create_dispatch_matches(
+        "sandbox-fixture",
+        9,
+        "sandbox-fixture",
+        9
+    ));
+    assert!(!create_dispatch_matches(
+        "sandbox-fixture",
+        9,
+        "Sandbox-fixture",
+        9
+    ));
+    assert!(!create_dispatch_matches(
+        "sandbox-fixture",
+        9,
+        "sandbox-fixture",
+        10
+    ));
+    assert!(!create_dispatch_matches(
+        "sandbox-fixture",
+        9,
+        "other-fixture",
+        10
+    ));
+}

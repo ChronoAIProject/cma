@@ -1,0 +1,7 @@
+--- a/src/runtime_retirement.rs
++++ b/src/runtime_retirement.rs
+@@ -80,3 +80,3 @@
+     pub fn is_uid_only(&self) -> bool {
+-        self.container_id.is_none() && self.restart_count.is_none()
++        self.container_id.is_none()
+     }

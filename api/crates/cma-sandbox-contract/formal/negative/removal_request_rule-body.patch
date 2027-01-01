@@ -1,0 +1,7 @@
+--- a/src/workspace_removal/validation.rs
++++ b/src/workspace_removal/validation.rs
+@@ -66,3 +66,3 @@
+         && workspace.len() == operation.len() - prefix.len() - suffix.len()
+-        && image_bytes_match_at(operation, 0, &prefix)
++        && !image_bytes_match_at(operation, 0, &prefix)
+         && image_bytes_match_at(operation, prefix.len(), workspace)

@@ -14,10 +14,12 @@ mod deliverable_output_client;
 mod file_read_diagnostics_client;
 mod tool_diff_client;
 mod workspace_prepare_observation_client;
+mod create_allocation_client;
 mod native_authority_client;
 mod provider_finality_client;
 mod provider_receipts_client;
 mod provider_selection_client;
+mod workspace_removal_client;
 
 verus! {
 
@@ -815,3 +817,4 @@ pub fn check_reported_tool_exit_code_literals() {
 mod metrics_export_client;
 
 mod inventory_cursor_client;
+mod runtime_retirement_client;

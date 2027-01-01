@@ -1,0 +1,7 @@
+--- a/src/workspace_removal/validation.rs
++++ b/src/workspace_removal/validation.rs
+@@ -86,3 +86,3 @@
+     same_workspace_writer(observed_writer, expected_writer)
+-        && same_removal_receipt(observed_receipt, expected_receipt)
++        || same_removal_receipt(observed_receipt, expected_receipt)
+ }

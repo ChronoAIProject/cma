@@ -1,0 +1,7 @@
+--- a/src/runtime_retirement_spec.rs
++++ b/src/runtime_retirement_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn retirement_pod_uid_only_rule(receiver: &RetirementPod) -> bool {
+-    receiver.container_id is None && receiver.restart_count is None
++    receiver.container_id is None || receiver.restart_count is None
+ }

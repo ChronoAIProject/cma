@@ -136,10 +136,10 @@ async fn binding_get_pins_uid_and_rejects_later_replacement_with_copied_labels_w
     ])
     .await;
     let original = fixture.original().await;
-    assert_eq!(original.incarnation.uid, "original-uid");
-    assert_eq!(original.incarnation.binding_resource_version, "11");
-    assert_eq!(original.pre_dispatch_list_version, "10");
-    assert_eq!(original.provider_response_sha256, "b".repeat(64));
+    assert_eq!(original.incarnation().uid(), "original-uid");
+    assert_eq!(original.incarnation().binding_resource_version(), "11");
+    assert_eq!(original.pre_dispatch_list_version(), "10");
+    assert_eq!(original.provider_response_sha256(), "b".repeat(64));
     fixture
         .reclaimer
         .require_bound_runtime(&original)
@@ -224,7 +224,7 @@ async fn binding_get_compares_encoded_hash_labels_to_canonical_request_metadata(
         )
         .await
         .unwrap();
-    assert_eq!(receipt.incarnation.uid, "original-uid");
+    assert_eq!(receipt.incarnation().uid(), "original-uid");
     fixture.finish().await;
 }
 
@@ -262,10 +262,10 @@ async fn finality_requires_acknowledged_uid_delete_and_complete_absence() {
         .finalize_bound_runtime(&original, "delete-1")
         .await
         .unwrap();
-    assert_eq!(proof.original, original);
-    assert_eq!(proof.delete_resource_version, "15");
-    assert_eq!(proof.absent_runtime_list_version, "20");
-    assert_eq!(proof.absent_owned_pods_list_version, "21");
+    assert_eq!(proof.original(), &original);
+    assert_eq!(proof.delete_resource_version(), "15");
+    assert_eq!(proof.absent_runtime_list_version(), "20");
+    assert_eq!(proof.absent_owned_pods_list_version(), "21");
     let requests = fixture.finish().await;
     let delete: Value =
         serde_json::from_str(requests[3].split_once("\r\n\r\n").unwrap().1).unwrap();
@@ -451,9 +451,9 @@ async fn receipted_delete_polls_original_uid_and_accepts_a_rebound_name_with_ver
         .finalize_bound_runtime(&original, "delete-1")
         .await
         .unwrap();
-    assert_eq!(receipt.original, original);
-    assert_eq!(receipt.absent_runtime_list_version, "20");
-    assert_eq!(receipt.absent_owned_pods_list_version, "21");
+    assert_eq!(receipt.original(), &original);
+    assert_eq!(receipt.absent_runtime_list_version(), "20");
+    assert_eq!(receipt.absent_owned_pods_list_version(), "21");
     let requests = fixture.finish().await;
     assert_eq!(requests.len(), 7);
     assert!(requests[3].starts_with("DELETE "));
@@ -515,8 +515,23 @@ async fn allocation_absence_rejects_changed_scope_before_any_absence_read() {
         Err(AdapterError::Rejected(detail))
             if detail == "allocation absence belongs to another provider scope"
     ));
-    let mut foreign_namespace = original.clone();
-    foreign_namespace.incarnation.namespace = "different".into();
+    let incarnation = original.incarnation();
+    let foreign_namespace = RuntimeProvisionReceipt::new(
+        original.operation_id().into(),
+        original.request_sha256().into(),
+        original.provider_response_sha256().into(),
+        original.handle().clone(),
+        crate::RuntimeProviderIncarnation::new(
+            incarnation.scope().clone(),
+            "different".into(),
+            incarnation.name().into(),
+            incarnation.uid().into(),
+            incarnation.generation(),
+            incarnation.binding_resource_version().into(),
+            incarnation.identity_sha256().into(),
+        ),
+        original.pre_dispatch_list_version().into(),
+    );
     assert!(matches!(
         fixture.reclaimer.observe_allocation_absence(&foreign_namespace).await,
         Err(AdapterError::Rejected(detail))
@@ -602,7 +617,7 @@ async fn dispatch_refuses_missing_or_mismatched_later_metadata() {
             )
             .await;
         if value == Some("exact") {
-            assert_eq!(result.unwrap().incarnation.uid, "original-uid");
+            assert_eq!(result.unwrap().incarnation().uid(), "original-uid");
         } else {
             assert!(matches!(
                 result,
