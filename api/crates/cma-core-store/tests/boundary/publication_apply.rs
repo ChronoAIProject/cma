@@ -30,6 +30,7 @@ use cma_core_store::{
     work_publication::FenceError,
     worktrees::worktree_document,
 };
+use cma_kit_mongo::record_bson;
 use layer2_core::sandbox::{
     agent_io::CommandLedgerError,
     store::{
@@ -104,12 +105,16 @@ fn stop() -> (Agent, AgentWorkMutation) {
     let (mut current, mut mutation) = retired_sandbox::stop(AgentStopReason::Owner);
     current.conversation.last_seq = 2;
     mutation.agent.conversation.last_seq = 3;
-    current.work.lease = Some(AgentWorkLease {
-        holder: mutation.holder.clone(),
-        fence: mutation.fence,
-        expires_at: "2100-01-01T00:00:00Z".into(),
-    });
+    current.work.lease = Some(work_lease(&mutation.holder, mutation.fence));
     (current, mutation)
+}
+
+fn work_lease(holder: &str, fence: u64) -> AgentWorkLease {
+    AgentWorkLease {
+        holder: holder.into(),
+        fence,
+        expires_at: "2100-01-01T00:00:00Z".into(),
+    }
 }
 
 fn step(mutation: &AgentWorkMutation) -> WorkStep<'_> {
@@ -170,6 +175,14 @@ struct Attempt {
     sent: Vec<String>,
 }
 
+/// The stored row of an Agent, with its operation beside the record.
+fn agent_row(agent: &Agent) -> Document {
+    let mut row = agent_document(agent).unwrap();
+    let lease = agent.operation_lease().unwrap();
+    row.insert("op_lease", record_bson(lease).unwrap());
+    row
+}
+
 /// What the peer stores before a step: the Agent with its entries, and how the Agent is read.
 struct Stored {
     agent: Agent,
@@ -204,7 +217,7 @@ async fn attempt_on(
     let checkpoint = AgentLogCheckpoint::from_entries(&current, &entries).unwrap();
     assert!(checkpoint.valid, "the log belongs to its Agent");
     let rows = [
-        ("find agents", agent_document(&current).unwrap()),
+        ("find agents", agent_row(&current)),
         (
             "find worktrees",
             worktree_document(&worktree(&current, "")).unwrap(),
@@ -449,12 +462,16 @@ async fn a_work_step_writes_in_its_order() {
 
 #[tokio::test]
 async fn a_repeated_close_writes_neither_an_entry_nor_an_event() {
-    let (agent, entries) = stopping();
+    let (mut agent, entries) = stopping();
+    agent.requested_stop_reason = Some(AgentStopReason::Owner);
+    agent.work.lease = Some(work_lease("member", 3));
+    let read = LINEAGE.agent;
+    // The step is planned from the Agent as its worker read it.
+    let agent = read(&agent_row(&agent)).unwrap();
     let mutation = repeated_failure(&agent, &entries[1]);
     let marker = entries[1].clone();
     let mut work = step(&mutation);
     work.repeated_marker = Some(&marker);
-    let read = LINEAGE.agent;
     let published = attempt_on(
         Stored {
             agent,
@@ -467,9 +484,10 @@ async fn a_repeated_close_writes_neither_an_entry_nor_an_event() {
     .await;
     // No Sandbox proves anything here, so none is read.
     let expected = [ORDER[0], ORDER[1], ORDER[2], ORDER[5]];
-    assert_eq!(published.sent, expected);
+    let sent = published.sent;
     let receipt = published.answer.map_err(|error| refusal(Err(error)));
-    let receipt = receipt.unwrap();
+    let receipt = receipt.unwrap_or_else(|error| panic!("{error} after {sent:?}"));
+    assert_eq!(sent, expected);
     assert!(receipt.logs.is_empty() && receipt.event.is_none() && receipt.worktree.is_none());
     assert_eq!(receipt.agent.work, mutation.agent.work);
 }
