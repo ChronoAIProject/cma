@@ -1,0 +1,10 @@
+--- a/src/agent_worker/connection_demand_rules_spec.rs
++++ b/src/agent_worker/connection_demand_rules_spec.rs
+@@ -9,2 +9,3 @@
+     let probe = !attached && !ineligible && !active && demand == Some(None);
++    demand != Some(Some(false)) ==> {
+     &&& (route is Skip <==> refusal)
+@@ -12,2 +13,3 @@
+     &&& (route is Retain <==> !refusal && !probe)
++    }
+ }

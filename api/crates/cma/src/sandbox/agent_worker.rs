@@ -556,18 +556,6 @@ impl AgentWorker {
             .await
     }
 
-    pub(super) fn defer_idle_ready(
-        &self,
-        candidate: &layer2_core::sandbox::store::AgentConnectionRecoveryCandidate,
-    ) -> bool {
-        self.config
-            .lazy_idle_attachments
-            .as_ref()
-            .is_some_and(|on_demand| {
-                !candidate.active_work && !on_demand.is_requested(&candidate.agent_id)
-            })
-    }
-
     pub(super) fn clear_on_demand_attachment(&self, agent_id: &AgentId) {
         if let Some(on_demand) = &self.config.lazy_idle_attachments {
             on_demand.clear(agent_id);

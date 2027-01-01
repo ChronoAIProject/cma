@@ -1723,3 +1723,5 @@ mod connection_sweep_owner_client;
 
 #[path = "connection_batch_client.rs"]
 mod connection_batch_client;
+
+mod connection_demand_client;

@@ -3,10 +3,12 @@
 use std::sync::Arc;
 
 use layer2_core::{
+    AgentId,
     agent_ownership::{AgentPlacementTarget, Authority, OwnershipCoordinator, WorkScope},
     sandbox::store::{AgentConnectionRecoveryCandidate, SandboxStoreError},
 };
 
+use crate::agent_worker::connection_demand_rules::{connection_demand, ConnectionDemand};
 use crate::agent_worker::connection_sweep_owner_rules::{
     connection_sweep_owner_matches, ConnectionSweepOwner,
 };
@@ -45,4 +47,36 @@ pub async fn acquire_connection_owner(
         return Err(SandboxStoreError::Conflict);
     }
     Ok(Some(authority))
+}
+
+// formal: blocked — Invoke the existing demand observation only for the exact idle candidate selected by the rule. | on-demand registry | connection_demand | retained_connection::connection_demand_reads_only_an_admitted_idle_agent
+pub fn defer_connection_ownership(
+    candidate: &AgentConnectionRecoveryCandidate,
+    attached: bool,
+    check_eligibility: bool,
+    demand: Option<impl FnOnce(&AgentId) -> bool>,
+) -> bool {
+    match connection_demand(
+        attached,
+        check_eligibility,
+        candidate.recovery_eligible,
+        candidate.active_work,
+        demand.as_ref().map(|_| None),
+    ) {
+        ConnectionDemand::Retain => false,
+        ConnectionDemand::Skip => true,
+        ConnectionDemand::ReadDemand => {
+            let read = demand.expect("the rule selects only a configured demand read");
+            matches!(
+                connection_demand(
+                    attached,
+                    check_eligibility,
+                    candidate.recovery_eligible,
+                    candidate.active_work,
+                    Some(Some(read(&candidate.agent_id))),
+                ),
+                ConnectionDemand::Skip
+            )
+        }
+    }
 }

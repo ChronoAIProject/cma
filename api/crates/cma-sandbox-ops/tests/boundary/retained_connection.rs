@@ -1190,3 +1190,41 @@ async fn connection_sweep_acquires_only_the_original_owner() {
         ));
     }
 }
+
+#[test]
+fn connection_demand_reads_only_an_admitted_idle_agent() {
+    use cma_sandbox_ops::agent_worker::reconcile::ownership::defer_connection_ownership;
+    use layer2_core::{sandbox::store::AgentConnectionRecoveryCandidate, AgentId, SandboxId};
+
+    let mut candidate = AgentConnectionRecoveryCandidate {
+        agent_id: AgentId("original-agent".into()),
+        sandbox_id: SandboxId("sandbox".into()),
+        conversation_id: "retained".into(),
+        runtime_generation: 3,
+        revision: 4,
+        recovery_eligible: false,
+        active_work: false,
+        managed_guidance_revision: 0,
+        managed_context_eligible: false,
+    };
+    let unread = |_: &AgentId| panic!("demand must remain unread");
+    assert!(!defer_connection_ownership(&candidate, true, true, Some(unread)));
+    assert!(defer_connection_ownership(&candidate, false, true, Some(unread)));
+    assert!(!defer_connection_ownership(
+        &candidate, false, false, None::<fn(&AgentId) -> bool>,
+    ));
+    let demanded = |id: &AgentId| {
+        assert_eq!(id.as_str(), "original-agent");
+        true
+    };
+    let idle = |id: &AgentId| {
+        assert_eq!(id.as_str(), "original-agent");
+        false
+    };
+    assert!(!defer_connection_ownership(&candidate, false, false, Some(demanded)));
+    candidate.recovery_eligible = true;
+    assert!(!defer_connection_ownership(&candidate, false, true, Some(demanded)));
+    assert!(defer_connection_ownership(&candidate, false, true, Some(idle)));
+    candidate.active_work = true;
+    assert!(!defer_connection_ownership(&candidate, false, true, Some(unread)));
+}

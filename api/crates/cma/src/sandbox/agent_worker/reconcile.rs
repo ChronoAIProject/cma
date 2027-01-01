@@ -26,7 +26,7 @@ use cma_sandbox_ops::agent_worker::{
         connection_slice_should_yield, connection_visit_cursor, start_connection_slice, StalledAdmissions,
     },
     startup_discovery_rules::startup_discovery_scope,
-    reconcile::{maintenance, ownership::acquire_connection_owner, page::read_connection_page, visits},
+    reconcile::{maintenance, ownership::{acquire_connection_owner, defer_connection_ownership}, page::read_connection_page, visits},
 };
 pub(super) use maintenance::MaintenanceChecks;
 
@@ -321,9 +321,15 @@ impl AgentWorker {
     ) -> bool {
         // Discovery proves recovery ineligibility for this observation. Only a
         // matching attachment can still need maintenance.
-        !self.dependencies.registry.target_is_attached(target)
-            && ((self.config.skip_ineligible_reconciliation && !candidate.recovery_eligible)
-                || self.defer_idle_ready(candidate))
+        let attached = self.dependencies.registry.target_is_attached(target);
+        defer_connection_ownership(
+            candidate,
+            attached,
+            self.config.skip_ineligible_reconciliation,
+            self.config.lazy_idle_attachments.as_ref().map(|demand| {
+                move |id: &AgentId| demand.is_requested(id)
+            }),
+        )
     }
 
     async fn reconcile_candidate_with_ownership(
@@ -480,7 +486,14 @@ impl AgentWorker {
         // The same sweep already validated the entire Agent. A paused,
         // stopping or already scheduled candidate cannot be recovered
         // by this observation. Changes remain visible on the next sweep.
-        if !candidate.recovery_eligible || self.defer_idle_ready(&candidate) {
+        if defer_connection_ownership(
+            &candidate,
+            false,
+            true,
+            self.config.lazy_idle_attachments.as_ref().map(|demand| {
+                move |id: &AgentId| demand.is_requested(id)
+            }),
+        ) {
             counts.recovery_deferred += 1;
             return Ok(());
         }

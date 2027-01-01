@@ -1,0 +1,7 @@
+--- a/src/agent_worker/connection_demand_rules.rs
++++ b/src/agent_worker/connection_demand_rules.rs
+@@ -32,3 +32,3 @@
+             Some(None) => ConnectionDemand::ReadDemand,
+-            Some(Some(false)) => ConnectionDemand::Skip,
++            Some(Some(false)) => ConnectionDemand::Retain,
+             None | Some(Some(true)) => ConnectionDemand::Retain,
