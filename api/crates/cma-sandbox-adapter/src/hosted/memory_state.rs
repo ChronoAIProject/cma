@@ -268,7 +268,12 @@ pub(super) fn require_credential(runtime: &MemoryRuntime) -> crate::Result<()> {
 
 pub(super) async fn check_authority(slot: Option<&AgentSlot>) -> crate::Result<()> {
     if let Some(authority) = crate::owner_protocol::current_authority() {
-        if !memory_owner_slot(&authority.owner().agent_id, slot.map(AgentSlot::as_str)) {
+        // Preserve the owner read only when there is a slot to compare.
+        let owner = slot.map(|_| authority.owner());
+        if !memory_owner_slot(
+            owner.as_ref().map(|owner| owner.agent_id.as_str()),
+            slot.map(AgentSlot::as_str),
+        ) {
             return Err(AdapterError::AccessRevoked);
         }
         authority.check().await?;

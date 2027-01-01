@@ -254,9 +254,9 @@ pub fn check_memory_safe_identity(hidden: &[u8], component: &[u8])
 }
 
 pub fn check_memory_owner_slot() {
-    let missing = memory_owner_slot("agent-1", None);
-    let different = memory_owner_slot("agent-1", Some("agent-2"));
-    let same = memory_owner_slot("agent-1", Some("agent-1"));
+    let missing = memory_owner_slot(None, None);
+    let different = memory_owner_slot(Some("agent-1"), Some("agent-2"));
+    let same = memory_owner_slot(Some("agent-1"), Some("agent-1"));
     assert(!missing && !different && same); // checks memory_owner_slot_rule with check_memory_owner_slot in memory_authority_policy::memory_identity_guards_preserve_original_fields
 }
 

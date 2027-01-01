@@ -229,9 +229,9 @@ fn memory_identity_guards_preserve_original_fields() {
     assert!(!memory_safe_identity(b".hidden"));
     assert!(memory_safe_identity(&[b'a'; 64]));
     assert!(!memory_safe_identity(&[b'a'; 65]));
-    assert!(memory_owner_slot("agent-1", Some("agent-1")));
-    assert!(!memory_owner_slot("agent-1", Some("agent-2")));
-    assert!(!memory_owner_slot("agent-1", None));
+    assert!(memory_owner_slot(Some("agent-1"), Some("agent-1")));
+    assert!(!memory_owner_slot(Some("agent-1"), Some("agent-2")));
+    assert!(!memory_owner_slot(None, None));
     assert!(memory_status_identity("s", 1, "h", "s", 1, "h"));
     assert!(!memory_status_identity("s", 1, "h", "other", 1, "h"));
     assert!(!memory_status_identity("s", 1, "h", "s", 2, "h"));

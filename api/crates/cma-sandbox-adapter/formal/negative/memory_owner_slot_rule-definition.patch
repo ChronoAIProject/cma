@@ -1,7 +1,7 @@
 --- a/src/hosted/memory_authority_policy_spec.rs
 +++ b/src/hosted/memory_authority_policy_spec.rs
 @@ -192,3 +192,3 @@
- pub open spec fn memory_owner_slot_rule(owner: &str, slot: Option<&str>, valid: bool) -> bool {
--    valid <==> (slot is Some && slot->0@ == owner@)
-+    valid ==> (slot is Some && slot->0@ == owner@)
+ pub open spec fn memory_owner_slot_rule(owner: Option<&str>, slot: Option<&str>, valid: bool) -> bool {
+-    valid <==> (owner is Some && slot is Some && slot->0@ == owner->0@)
++    valid ==> (owner is Some && slot is Some && slot->0@ == owner->0@)
  }

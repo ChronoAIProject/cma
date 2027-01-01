@@ -360,10 +360,10 @@ pub fn memory_safe_identity(value: &[u8]) -> bool {
 
 /// The current owner, when present, must refer to the exact requested Agent slot.
 #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures memory_owner_slot_rule(owner, slot, valid)))]
-pub fn memory_owner_slot(owner: &str, slot: Option<&str>) -> bool {
-    match slot {
-        Some(slot) => owner == slot,
-        None => false,
+pub fn memory_owner_slot(owner: Option<&str>, slot: Option<&str>) -> bool {
+    match (owner, slot) {
+        (Some(owner), Some(slot)) => owner == slot,
+        _ => false,
     }
 }
 

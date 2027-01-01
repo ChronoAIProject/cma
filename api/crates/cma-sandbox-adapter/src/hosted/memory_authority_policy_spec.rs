@@ -189,8 +189,8 @@ pub open spec fn memory_safe_identity_rule(value: Seq<u8>, valid: bool) -> bool 
     valid <==> value.len() <= 64 && (value.len() == 0 || value[0] != 46u8) && memory_safe_name_rule(value, true)
 }
 
-pub open spec fn memory_owner_slot_rule(owner: &str, slot: Option<&str>, valid: bool) -> bool {
-    valid <==> (slot is Some && slot->0@ == owner@)
+pub open spec fn memory_owner_slot_rule(owner: Option<&str>, slot: Option<&str>, valid: bool) -> bool {
+    valid <==> (owner is Some && slot is Some && slot->0@ == owner->0@)
 }
 
 pub open spec fn memory_status_identity_rule(
