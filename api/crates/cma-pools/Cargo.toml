@@ -1688,4 +1688,8 @@ items = [
     "canary_grant::CanaryGrantIdentity::descriptor_sha256", "canary_grant::CanaryGrantIdentity::policy_revision",
     "canary_grant::CanaryGrantRecord", "canary_grant::CanaryGrantRecord::identity",
     "canary_grant::CanaryGrantRecord::consent_sha256", "canary_grant::CanaryGrantRecord::state",
+    "canary_grant::CanaryGrantIssuance", "canary_grant::CanaryGrantIssuance::release_key",
+    "canary_grant::CanaryGrantIssuance::policy_revision", "canary_grant::CanaryGrantIssuance::consent_sha256",
+    "canary_grant::CanaryGrantIssuance::expires_at_ms", "canary_grant::canary_issuance_revision",
+    "canary_grant::canary_revision_successor",
 ]

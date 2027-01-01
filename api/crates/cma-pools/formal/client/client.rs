@@ -4,7 +4,7 @@ use cma_pools::member_custody::{create_receipt_belongs, install_matches_plan, ag
 use cma_sandbox_domain::{lease::MajorOpKind, status::{SandboxStatus, WorkspaceStatus}, OpExecPhase};
 use cma_pools::prepared_retirement::{cleanup_read_repeats, home_cleanup, retirement_gate, HomeCleanup, RetirementGate, RetiringHome};
 use cma_pools::lane_default::{first_image, retarget_keeps_operator, retarget_request_valid};
-use cma_pools::operator_write::{existing_pool_agrees, operator_replay, operator_request_complete, replaced_pool_agrees, resize_admitted, resize_selection, resize_start, selected_configuration_agrees, selected_size_valid, selection_step, OperatorReplay, OperatorRequest, ResizeSelection, ResizeStart, SelectionStep, ServingPool, StoredShape, StoredSize};
+use cma_pools::operator_write::{existing_pool_agrees, operator_replay, operator_request_complete, replaced_pool_agrees, resize_admitted, resize_selection, resize_start, selected_configuration_agrees, selected_size_valid, selection_step, OperatorReplay, OperatorRequest, ResizeSelection, ResizeStart, SelectionStep, ServingPool, StoredShape as OperatorStoredShape, StoredSize};
 use cma_pools::predecessor_retirement::{claim_absence_proved, cleanup_fields_kept, cleanup_identities_missing, cleanup_waits, detached_member_agrees, predecessor_guard, predecessor_owner_refusal, predecessor_refusal, predecessor_step, retirement_step, CleanupReceipt, DetachedMember, DetachedRow, EndedClaim, PredecessorGuard, PredecessorRefusal, PredecessorStep, RetirementDebt, RetirementStep};
 use cma_pools::spare_retirement::{RetiringSpare, StoredSpare, names_row, recount_spares, retirable_spare, retiring_spares, spare_may_go};
 use cma_pools::target_operation::{cold_target_initial_idle_ttl, cold_target_request_complete, cold_target_reusable, finished_request, observation_write, operation_names_complete, ColdTargetRequest, FinishedRequest};
@@ -117,7 +117,9 @@ use cma_pools::cold_provision::{cold_provision_owner, cold_target_needs_wake};
 use cma_pools::transaction_retry::{pool_retry_allowed, pool_retry_delay, PoolRetryDelay, PoolRetryJitter};
 
 use cma_pools::canary_grant::{
-    canonical_canary_digest, canary_grant_matches, CanaryGrantIdentity, CanaryGrantRecord, CanaryGrantState,
+    canonical_canary_digest, canary_grant_matches, canary_issuance_revision,
+    canary_revision_successor, CanaryGrantIdentity, CanaryGrantIssuance, CanaryGrantRecord,
+    CanaryGrantState,
 };
 
 verus! {
@@ -176,6 +178,25 @@ pub fn check_canary_grant_matches(grant: &CanaryGrantRecord<'_>)
     };
     let unavailable = canary_grant_matches(&revoked, &grant.identity);
     assert(accepted && !refused && !unavailable); // checks canary_grant_matches_rule as canary-grant-matches with check_canary_grant_matches in canary_grant::canary_consumption_requires_the_exact_issued_grant
+}
+
+pub fn check_canary_revision_successor(revision: i64) {
+    let ordinary = canary_revision_successor(4);
+    let full = canary_revision_successor(i64::MAX);
+    let incremented = canary_revision_successor(revision);
+    assert(ordinary == Some(5i64) && full is None && (revision < i64::MAX ==> (incremented matches Some(value) && value as int == revision as int + 1))); // checks canary_revision_successor_rule as canary-revision-successor with check_canary_revision_successor in canary_grant::canary_issuance_recovers_the_exact_original_revision
+}
+
+pub fn check_canary_issuance_revision(original: &CanaryGrantIssuance<'_>)
+    requires original.expires_at_ms == 50,
+{
+    let issued = canary_issuance_revision(original, 8, &CanaryGrantState::Issued, original, 7);
+    let revoked = canary_issuance_revision(original, 9, &CanaryGrantState::Revoked, original, 7);
+    let expired = CanaryGrantIssuance { expires_at_ms: 51, ..*original };
+    let changed = canary_issuance_revision(original, 8, &CanaryGrantState::Issued, &expired, 7);
+    let underflow = canary_issuance_revision(original, i64::MIN, &CanaryGrantState::Revoked, original, 7);
+    let unavailable = canary_issuance_revision(original, 8, &CanaryGrantState::Issued, original, i64::MAX);
+    assert(issued == Some(8i64) && revoked == Some(8i64) && changed is None && underflow is None && unavailable is None); // checks canary_issuance_revision_rule as canary-issuance-revision with check_canary_issuance_revision in canary_grant::canary_issuance_recovers_the_exact_original_revision
 }
 
 pub fn check_pool_admin_receipt_expiry(now: i64) {
@@ -2657,14 +2678,14 @@ pub fn check_selected_configuration(pool: &str, image: &str, other: &str, cpu: u
 pub fn check_existing_pool(target: &WarmPoolTarget, same: bool)
     requires target.lane_machine,
 {
-    let configured = existing_pool_agrees(WarmPoolLane::Machine, target, StoredShape::Configuration { same: true });
-    let other_lane = existing_pool_agrees(WarmPoolLane::Agent, target, StoredShape::Configuration { same: true });
-    let changed = existing_pool_agrees(WarmPoolLane::Machine, target, StoredShape::Configuration { same: false });
-    let bound = existing_pool_agrees(WarmPoolLane::Machine, target, StoredShape::Binding { same_digest: true, same_spec: true, same_policy: true });
-    let digest = existing_pool_agrees(WarmPoolLane::Machine, target, StoredShape::Binding { same_digest: false, same_spec: true, same_policy: same });
-    let spec_changed = existing_pool_agrees(WarmPoolLane::Machine, target, StoredShape::Binding { same_digest: true, same_spec: false, same_policy: same });
-    let policy = existing_pool_agrees(WarmPoolLane::Machine, target, StoredShape::Binding { same_digest: true, same_spec: same, same_policy: false });
-    let missing = existing_pool_agrees(WarmPoolLane::Machine, target, StoredShape::Missing);
+    let configured = existing_pool_agrees(WarmPoolLane::Machine, target, OperatorStoredShape::Configuration { same: true });
+    let other_lane = existing_pool_agrees(WarmPoolLane::Agent, target, OperatorStoredShape::Configuration { same: true });
+    let changed = existing_pool_agrees(WarmPoolLane::Machine, target, OperatorStoredShape::Configuration { same: false });
+    let bound = existing_pool_agrees(WarmPoolLane::Machine, target, OperatorStoredShape::Binding { same_digest: true, same_spec: true, same_policy: true });
+    let digest = existing_pool_agrees(WarmPoolLane::Machine, target, OperatorStoredShape::Binding { same_digest: false, same_spec: true, same_policy: same });
+    let spec_changed = existing_pool_agrees(WarmPoolLane::Machine, target, OperatorStoredShape::Binding { same_digest: true, same_spec: false, same_policy: same });
+    let policy = existing_pool_agrees(WarmPoolLane::Machine, target, OperatorStoredShape::Binding { same_digest: true, same_spec: same, same_policy: false });
+    let missing = existing_pool_agrees(WarmPoolLane::Machine, target, OperatorStoredShape::Missing);
     assert(configured == (target.status is Preparing || target.status is Active) && bound == configured && !other_lane && !changed && !digest && !spec_changed && !policy && !missing); // checks existing_pool_rule as existing-pool with check_existing_pool in operator_write::a_stored_target_is_selected_again_only_with_its_own_shape
 }
 pub fn check_replaced_pool(pool: &str, image: &str, other: &str)

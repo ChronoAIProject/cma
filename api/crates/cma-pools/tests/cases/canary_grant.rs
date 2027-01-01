@@ -1,5 +1,6 @@
 use cma_pools::canary_grant::{
-    canonical_canary_digest, canary_grant_matches, CanaryGrantIdentity, CanaryGrantRecord,
+    canonical_canary_digest, canary_grant_matches, canary_issuance_revision,
+    canary_revision_successor, CanaryGrantIdentity, CanaryGrantIssuance, CanaryGrantRecord,
     CanaryGrantState,
 };
 use mongodb::bson::{self, doc};
@@ -71,4 +72,34 @@ fn canary_grant_state_preserves_its_stored_tags_and_fields() {
         .unwrap(),
         CanaryGrantState::Issued,
     );
+}
+
+#[test]
+fn canary_issuance_recovers_the_exact_original_revision() {
+    let request = CanaryGrantIssuance {
+        release_key: "release",
+        policy_revision: 4,
+        consent_sha256: CONSENT,
+        expires_at_ms: 50,
+    };
+    let issued = CanaryGrantState::Issued;
+    let revoked = CanaryGrantState::Revoked;
+    let consumed = CanaryGrantState::Consumed { operation_id: "operation".into() };
+    assert_eq!(canary_issuance_revision(&request, 8, &issued, &request, 7), Some(8));
+    assert_eq!(canary_issuance_revision(&request, 9, &revoked, &request, 7), Some(8));
+    assert_eq!(canary_issuance_revision(&request, 9, &consumed, &request, 7), Some(8));
+    assert_eq!(canary_issuance_revision(&request, 9, &issued, &request, 7), None);
+    assert_eq!(canary_issuance_revision(&request, i64::MIN, &revoked, &request, 7), None);
+    assert_eq!(canary_issuance_revision(&request, 8, &issued, &request, i64::MAX), None);
+    for changed in [
+        CanaryGrantIssuance { release_key: "other", ..request },
+        CanaryGrantIssuance { policy_revision: 5, ..request },
+        CanaryGrantIssuance { consent_sha256: "", ..request },
+        CanaryGrantIssuance { expires_at_ms: 51, ..request },
+    ] {
+        assert_eq!(canary_issuance_revision(&request, 8, &issued, &changed, 7), None);
+    }
+    assert_eq!(canary_revision_successor(-1), Some(0));
+    assert_eq!(canary_revision_successor(i64::MAX - 1), Some(i64::MAX));
+    assert_eq!(canary_revision_successor(i64::MAX), None);
 }

@@ -69,3 +69,45 @@ pub fn canary_grant_matches(recorded: &CanaryGrantRecord<'_>, expected: &CanaryG
         && recorded.identity.policy_revision == expected.policy_revision
         && matches!(recorded.state, CanaryGrantState::Issued)
 }
+
+/// Request fields stored with issuance, including the exact BSON expiry in milliseconds.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct CanaryGrantIssuance<'a> {
+    pub release_key: &'a str,
+    pub policy_revision: i64,
+    pub consent_sha256: &'a str,
+    pub expires_at_ms: i64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures canary_revision_successor_rule(revision, next)))]
+pub fn canary_revision_successor(revision: i64) -> Option<i64> {
+    revision.checked_add(1)
+}
+
+/// Recover the issued revision of the exact request, even after consumption or revocation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures canary_issuance_revision_rule(stored, stored_revision, state, requested, expected_revision, result),
+))]
+pub fn canary_issuance_revision(
+    stored: &CanaryGrantIssuance<'_>,
+    stored_revision: i64,
+    state: &CanaryGrantState,
+    requested: &CanaryGrantIssuance<'_>,
+    expected_revision: i64,
+) -> Option<i64> {
+    let revision = match state {
+        CanaryGrantState::Issued => stored_revision,
+        _ => stored_revision.checked_sub(1)?,
+    };
+    if revision == canary_revision_successor(expected_revision)?
+        && stored.release_key == requested.release_key
+        && stored.policy_revision == requested.policy_revision
+        && stored.consent_sha256 == requested.consent_sha256
+        && stored.expires_at_ms == requested.expires_at_ms
+    {
+        Some(revision)
+    } else {
+        None
+    }
+}

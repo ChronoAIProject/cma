@@ -3,7 +3,8 @@
 use super::*;
 use crate::store::account_deletions;
 use cma_pools::canary_grant::{
-    canary_grant_matches, CanaryGrantIdentity, CanaryGrantRecord, CanaryGrantState,
+    canary_grant_matches, canary_revision_successor, CanaryGrantIdentity, CanaryGrantRecord,
+    CanaryGrantState,
 };
 
 pub(super) use cma_pools::canary_grant::canonical_canary_digest as canonical_sha256;
@@ -384,8 +385,9 @@ impl CanaryGrantSlot {
     }
 }
 
+// formal: core — Preserve the checked revision and the original Store refusal. | canary_grant::canary_revision_successor
 fn next_revision(revision: i64) -> Result<i64, CanaryWriteError> {
-    revision.checked_add(1).ok_or(CanaryWriteError::Refused)
+    canary_revision_successor(revision).ok_or(CanaryWriteError::Refused)
 }
 
 mod commands;

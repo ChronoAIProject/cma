@@ -1,5 +1,6 @@
 //! Issue and revoke bounded, owner-scoped runtime canary grants.
 use super::*;
+use cma_pools::canary_grant::{canary_issuance_revision, CanaryGrantIssuance};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 
 pub(crate) struct PrepareCanaryGrant {
@@ -29,21 +30,32 @@ pub(crate) struct RevokeCanaryGrant {
 const LANES: [CanaryLane; 2] = [CanaryLane::Agent, CanaryLane::DebianDesktop];
 
 impl CanaryGrantSlot {
+    // formal: blocked — Recover the original issued revision from the actual slot and request. | BSON DateTime and persisted slot clone | canary_issuance_revision checks both revisions, the actual stored state and all four request fields before constructing the same receipt. | store::agent_lifecycle_operations::canary_admission::writer_tests::canary_grant_receipt_and_revocation_survive_catalog_reassignment
     fn issuance_receipt(&self, request: &PrepareCanaryGrant) -> Option<Self> {
-        let revision = match self.state {
-            CanaryGrantState::Issued => self.revision,
-            _ => self.revision.checked_sub(1)?,
+        let stored = CanaryGrantIssuance {
+            release_key: &self.release_key,
+            policy_revision: self.policy_revision,
+            consent_sha256: &self.consent_sha256,
+            expires_at_ms: self.expires_at.timestamp_millis(),
         };
-        (revision == request.expected_revision.checked_add(1)?
-            && self.release_key == request.release_key
-            && self.policy_revision == request.policy_revision
-            && self.consent_sha256 == request.consent_sha256
-            && self.expires_at == request.expires_at)
-            .then(|| Self {
-                revision,
-                state: CanaryGrantState::Issued,
-                ..self.clone()
-            })
+        let requested = CanaryGrantIssuance {
+            release_key: &request.release_key,
+            policy_revision: request.policy_revision,
+            consent_sha256: &request.consent_sha256,
+            expires_at_ms: request.expires_at.timestamp_millis(),
+        };
+        let revision = canary_issuance_revision(
+            &stored,
+            self.revision,
+            &self.state,
+            &requested,
+            request.expected_revision,
+        )?;
+        Some(Self {
+            revision,
+            state: CanaryGrantState::Issued,
+            ..self.clone()
+        })
     }
 }
 

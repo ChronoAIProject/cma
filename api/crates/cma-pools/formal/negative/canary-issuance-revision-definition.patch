@@ -1,0 +1,7 @@
+--- a/src/canary_grant_spec.rs
++++ b/src/canary_grant_spec.rs
+@@ -44,3 +44,3 @@
+         && original == expected_revision as int + 1 && same_request;
+-    &&& (result is Some <==> matches)
++    &&& (result is Some ==> matches)
+     &&& (result matches Some(revision) ==> revision as int == original)
