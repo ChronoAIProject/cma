@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy.rs
++++ b/src/agent_sandbox/pool/management_target_policy.rs
+@@ -100,3 +100,3 @@
+     match (template, pool) {
+-        (Err(error), _) | (Ok(_), Err(error)) => Err(error),
++        (Err(_), Err(error)) | (Ok(_), Err(error)) | (Err(error), Ok(_)) => Err(error),
+         (Ok(template), Ok(pool)) => Ok((template, pool)),

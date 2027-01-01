@@ -84,4 +84,26 @@ pub open spec fn bound_pool_spec_result_rule<E>(
     }
 }
 
+pub open spec fn bound_pool_read_order_rule<T, P, E>(
+    template: Result<Option<T>, E>,
+    pool: Result<Option<P>, E>,
+    result: Result<(Option<T>, Option<P>), E>,
+) -> bool {
+    match template {
+        Err(error) => result == Err(error),
+        Ok(template) => match pool {
+            Err(error) => result == Err(error),
+            Ok(pool) => result == Ok((template, pool)),
+        },
+    }
+}
+
+pub open spec fn bound_surviving_pool_rule(
+    template_present: bool,
+    markers: (bool, bool),
+    result: bool,
+) -> bool {
+    !result <==> !template_present && (markers.0 || markers.1)
+}
+
 }

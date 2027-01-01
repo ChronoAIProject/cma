@@ -82,4 +82,21 @@ pub fn original_spec_error_yields_only_to_an_actual_retirement_marker() {
     assert(matching == Ok(()) && mismatch == Err(BoundPoolSpecError::Verification(5)) && ordinary == Err(BoundPoolSpecError::Retiring) && cold == Err(BoundPoolSpecError::Retiring)); // checks bound_pool_spec_result_rule with pool_management_target::original_spec_error_yields_only_to_an_actual_retirement_marker in pool_management_target::bound_pool_spec_verification_keeps_template_and_retirement_error_priority
 }
 
+pub fn bound_pool_reads_preserve_template_priority_and_exact_observations() {
+    let failed = bound_pool_read_result::<u32, u32, u32>(Err(429), Err(403));
+    let original_pool_error = bound_pool_read_result::<u32, u32, u32>(Ok(Some(2)), Err(403));
+    let both = bound_pool_read_result::<u32, u32, u32>(Ok(Some(2)), Ok(Some(3)));
+    let absent = bound_pool_read_result::<u32, u32, u32>(Ok(None), Ok(Some(3)));
+    let only_template = bound_pool_read_result::<u32, u32, u32>(Ok(Some(2)), Ok(None));
+    assert(failed == Err(429) && original_pool_error == Err(403) && both == Ok((Some(2), Some(3))) && absent == Ok((None, Some(3))) && only_template == Ok((Some(2), None))); // checks bound_pool_read_order_rule with pool_management_target::bound_pool_reads_preserve_template_priority_and_exact_observations in pool_management_target::bound_pool_read_checks_original_identity_and_error_order
+}
+
+pub fn surviving_pool_respects_both_retirement_markers_when_template_is_absent() {
+    let original_pair = bound_surviving_pool_allowed(true, (true, true));
+    let open = bound_surviving_pool_allowed(false, (false, false));
+    let retiring = bound_surviving_pool_allowed(false, (true, false));
+    let cold_retiring = bound_surviving_pool_allowed(false, (false, true));
+    assert(original_pair && open && !retiring && !cold_retiring); // checks bound_surviving_pool_rule with pool_management_target::surviving_pool_respects_both_retirement_markers_when_template_is_absent in pool_management_target::bound_pool_read_checks_original_identity_and_error_order
+}
+
 }

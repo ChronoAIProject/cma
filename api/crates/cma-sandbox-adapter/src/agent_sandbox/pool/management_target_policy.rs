@@ -91,3 +91,19 @@ pub fn bound_pool_spec_result<E>(
         Err(_) => Err(BoundPoolSpecError::Retiring),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bound_pool_read_order_rule(template, pool, result)))]
+pub fn bound_pool_read_result<T, P, E>(
+    template: Result<Option<T>, E>,
+    pool: Result<Option<P>, E>,
+) -> Result<(Option<T>, Option<P>), E> {
+    match (template, pool) {
+        (Err(error), _) | (Ok(_), Err(error)) => Err(error),
+        (Ok(template), Ok(pool)) => Ok((template, pool)),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bound_surviving_pool_rule(template_present, markers, result)))]
+pub fn bound_surviving_pool_allowed(template_present: bool, markers: (bool, bool)) -> bool {
+    template_present || pool_admission_is_open(markers.0, markers.1)
+}

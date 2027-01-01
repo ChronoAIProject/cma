@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
+@@ -105,3 +105,3 @@
+ ) -> bool {
+-    !result <==> !template_present && (markers.0 || markers.1)
++    !result <==> !template_present && markers.0
+ }

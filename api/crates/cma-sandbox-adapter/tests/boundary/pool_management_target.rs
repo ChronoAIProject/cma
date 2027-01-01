@@ -6,7 +6,8 @@ use std::{
 
 use cma_sandbox_adapter::{
     management_observation::{
-        create_pool_definition, ensure_pool_definition, verify_pool_spec_pair, PoolObservationError,
+        create_pool_definition, ensure_pool_definition, read_bound_pool_definitions,
+        verify_pool_spec_pair, BoundPoolReadError, PoolObservationError,
     },
     management_status::native_pool_target,
     management_target::{apply_pool_target, PoolTargetError},
@@ -17,7 +18,7 @@ use http::{Request, Response};
 use kube::{
     api::{ApiResource, DynamicObject, GroupVersionKind},
     client::Body,
-    Api, Client,
+    Api, Client, ResourceExt,
 };
 use serde_json::{json, Value};
 use tower::service_fn;
@@ -40,14 +41,29 @@ fn failure(code: u16, reason: &str) -> Value {
 type Requests = Arc<Mutex<Vec<(http::Method, Value)>>>;
 
 fn provider(replies: Vec<(u16, Value)>) -> (Api<DynamicObject>, Requests) {
+    named_provider("SandboxWarmPool", "original", replies)
+}
+
+fn named_provider(
+    kind: &str,
+    name: &str,
+    replies: Vec<(u16, Value)>,
+) -> (Api<DynamicObject>, Requests) {
+    let resource =
+        ApiResource::from_gvk(&GroupVersionKind::gvk("agents.x-k8s.io", "v1alpha1", kind));
+    let collection = format!(
+        "/apis/agents.x-k8s.io/v1alpha1/namespaces/native/{}",
+        resource.plural
+    );
+    let named = format!("{collection}/{name}");
     let recorded = Requests::default();
     let requests = recorded.clone();
     let replies = Arc::new(Mutex::new(VecDeque::from(replies)));
     let service = service_fn(move |request: Request<Body>| {
         let expected = if request.method() == http::Method::POST {
-            "/apis/agents.x-k8s.io/v1alpha1/namespaces/native/sandboxwarmpools"
+            collection.as_str()
         } else {
-            "/apis/agents.x-k8s.io/v1alpha1/namespaces/native/sandboxwarmpools/original"
+            named.as_str()
         };
         assert_eq!(request.uri().path(), expected);
         let (status, reply) = replies
@@ -74,11 +90,6 @@ fn provider(replies: Vec<(u16, Value)>) -> (Api<DynamicObject>, Requests) {
             )
         }
     });
-    let resource = ApiResource::from_gvk(&GroupVersionKind::gvk(
-        "agents.x-k8s.io",
-        "v1alpha1",
-        "SandboxWarmPool",
-    ));
     (
         Api::namespaced_with(Client::new(service, "native"), "native", &resource),
         recorded,
@@ -415,5 +426,131 @@ fn bound_pool_spec_verification_keeps_template_and_retirement_error_priority() {
             verify_pool_spec_pair(&template, &desired_template, &retiring, &desired_pool),
             Err(BoundPoolSpecError::Retiring)
         ));
+    }
+}
+
+#[tokio::test]
+async fn bound_pool_read_checks_original_identity_and_error_order() {
+    let mut desired_template = pool("original-template-uid", "2", 0);
+    desired_template.metadata.name = Some("original-template".into());
+    desired_template.types.as_mut().unwrap().kind = "SandboxTemplate".into();
+
+    for case in [
+        "both_failed",
+        "replaced_template",
+        "foreign_template",
+        "pool_failure",
+        "replaced_pool",
+        "invalid_target",
+        "retiring",
+        "cold_retiring",
+        "open_survivor",
+        "complete",
+    ] {
+        let mut template = desired_template.clone();
+        let mut observed = pool("original-pool-uid", "7", 2);
+        if case == "foreign_template" {
+            template.metadata.namespace = Some("foreign".into());
+        }
+        if case == "replaced_template" {
+            template.metadata.uid = Some("replacement".into());
+        }
+        if case == "replaced_pool" {
+            observed.metadata.uid = Some("replacement".into());
+        }
+        if case == "invalid_target" {
+            observed.data["spec"]["replicas"] = json!(1001);
+        }
+        if matches!(
+            case,
+            "retiring" | "cold_retiring" | "complete" | "invalid_target"
+        ) {
+            let marker = if case == "cold_retiring" {
+                "cma/native-cold-pool-retiring"
+            } else {
+                "cma/native-pool-retiring"
+            };
+            observed.metadata.annotations = Some([(marker.into(), String::new())].into());
+        }
+        let template_reply = match case {
+            "both_failed" => (429, failure(429, "template unavailable")),
+            "retiring" | "cold_retiring" | "open_survivor" => {
+                (404, failure(404, "NotFound"))
+            }
+            _ => (200, json!(template)),
+        };
+        let pool_reply = match case {
+            "both_failed" | "replaced_template" | "foreign_template" | "pool_failure" => {
+                (403, failure(403, "pool unavailable"))
+            }
+            _ => (200, json!(observed)),
+        };
+        let (templates, template_calls) =
+            named_provider("SandboxTemplate", "original-template", vec![template_reply]);
+        let (pools, pool_calls) = provider(vec![pool_reply]);
+        let mut renders = 0;
+        let result = read_bound_pool_definitions(
+            &templates,
+            &pools,
+            ("original-template", "original-template-uid"),
+            ("original", "original-pool-uid"),
+            &desired_template,
+            |expected_template, replicas| {
+                renders += 1;
+                assert_eq!(
+                    expected_template.uid().as_deref(),
+                    Some("original-template-uid")
+                );
+                assert_eq!(replicas, 2);
+                Ok::<_, ()>(pool("unused", "0", replicas))
+            },
+        )
+        .await;
+
+        match case {
+            "both_failed" => assert!(matches!(
+                result, Err(BoundPoolReadError::Provider(kube::Error::Api(error))) if error.code == 429
+            )),
+            "pool_failure" => assert!(matches!(
+                result, Err(BoundPoolReadError::Provider(kube::Error::Api(error))) if error.code == 403
+            )),
+            "replaced_template" | "replaced_pool" => {
+                assert!(matches!(result, Err(BoundPoolReadError::Replaced)))
+            }
+            "foreign_template" => assert!(matches!(
+                result,
+                Err(BoundPoolReadError::Verification(
+                    PoolVerificationError::Identity
+                ))
+            )),
+            "invalid_target" => assert!(matches!(result, Err(BoundPoolReadError::InvalidTarget))),
+            "retiring" | "cold_retiring" => {
+                assert!(matches!(result, Err(BoundPoolReadError::Retiring)))
+            }
+            _ => {
+                let verified = result.unwrap();
+                assert_eq!(verified.template.is_some(), case == "complete");
+                assert_eq!(
+                    verified.pool.unwrap().0.uid().as_deref(),
+                    Some("original-pool-uid")
+                );
+            }
+        }
+        assert_eq!(
+            renders,
+            usize::from(matches!(
+                case,
+                "retiring" | "cold_retiring" | "complete" | "open_survivor"
+            )),
+            "{case}"
+        );
+        assert_eq!(
+            *template_calls.lock().unwrap(),
+            [(http::Method::GET, Value::Null)]
+        );
+        assert_eq!(
+            *pool_calls.lock().unwrap(),
+            [(http::Method::GET, Value::Null)]
+        );
     }
 }

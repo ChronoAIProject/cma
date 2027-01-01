@@ -6,9 +6,13 @@ use kube::{
 };
 
 use super::{
+    management_status::native_pool_target,
     management_target::pool_retirement_markers,
-    management_target_policy::{bound_pool_spec_result, pool_create_readback, BoundPoolSpecError},
-    model_verify::{verify, verify_spec, PoolVerificationError},
+    management_target_policy::{
+        bound_pool_read_result, bound_pool_spec_result, bound_surviving_pool_allowed,
+        pool_create_readback, pool_target_uid_matches, BoundPoolSpecError,
+    },
+    model_verify::{verify, verify_identity, verify_spec, PoolVerificationError},
 };
 
 #[derive(Debug)]
@@ -67,4 +71,76 @@ pub fn verify_pool_spec_pair(
         (false, false)
     };
     bound_pool_spec_result(specs, retiring, cold_retiring)
+}
+
+#[derive(Debug)]
+pub enum BoundPoolReadError<E> {
+    Provider(kube::Error),
+    Replaced,
+    Verification(PoolVerificationError),
+    InvalidTarget,
+    Retiring,
+    Render(E),
+}
+
+pub struct BoundPoolDefinitions {
+    pub template: Option<DynamicObject>,
+    pub pool: Option<(DynamicObject, DynamicObject)>,
+}
+
+// formal: blocked — Read the two original Kubernetes definitions in parallel. | Kubernetes GET, typed identity comparison and rendered pool definition | Prefer the qualified template outcome. Check the retained pool UID and identity before examining the retirement markers if the template is missing. | pool_management_target::bound_pool_read_checks_original_identity_and_error_order
+pub async fn read_bound_pool_definitions<E>(
+    templates: &Api<DynamicObject>,
+    pools: &Api<DynamicObject>,
+    template: (&str, &str),
+    pool: (&str, &str),
+    desired_template: &DynamicObject,
+    render_pool: impl FnOnce(&DynamicObject, u32) -> Result<DynamicObject, E>,
+) -> Result<BoundPoolDefinitions, BoundPoolReadError<E>> {
+    let (observed_template, observed_pool) =
+        tokio::join!(templates.get_opt(template.0), pools.get_opt(pool.0));
+
+    let observed_template = observed_template
+        .map_err(BoundPoolReadError::Provider)
+        .and_then(|observed| {
+            if let Some(actual) = &observed {
+                if !pool_target_uid_matches(Some(template.1), actual.metadata.uid.as_deref()) {
+                    return Err(BoundPoolReadError::Replaced);
+                }
+                verify_identity(actual, desired_template)
+                    .map_err(BoundPoolReadError::Verification)?;
+            }
+            Ok(observed)
+        });
+    let (observed_template, observed_pool) = bound_pool_read_result(
+        observed_template,
+        observed_pool.map_err(BoundPoolReadError::Provider),
+    )?;
+
+    let pool = match observed_pool {
+        None => None,
+        Some(actual) => {
+            if !pool_target_uid_matches(Some(pool.1), actual.metadata.uid.as_deref()) {
+                return Err(BoundPoolReadError::Replaced);
+            }
+            // A retained UID can reconstruct an expected identity when its template is absent.
+            let mut expected_template = desired_template.clone();
+            expected_template.metadata.uid = Some(template.1.to_owned());
+            let target = native_pool_target(&actual).ok_or(BoundPoolReadError::InvalidTarget)?;
+            let desired =
+                render_pool(&expected_template, target).map_err(BoundPoolReadError::Render)?;
+            verify_identity(&actual, &desired).map_err(BoundPoolReadError::Verification)?;
+            if !bound_surviving_pool_allowed(
+                observed_template.is_some(),
+                pool_retirement_markers(&actual),
+            ) {
+                return Err(BoundPoolReadError::Retiring);
+            }
+            Some((actual, desired))
+        }
+    };
+    Ok(BoundPoolDefinitions {
+        template: observed_template,
+        pool,
+    })
 }

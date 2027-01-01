@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy.rs
++++ b/src/agent_sandbox/pool/management_target_policy.rs
+@@ -107,3 +107,3 @@
+ pub fn bound_surviving_pool_allowed(template_present: bool, markers: (bool, bool)) -> bool {
+-    template_present || pool_admission_is_open(markers.0, markers.1)
++    template_present || pool_admission_is_open(markers.0, false)
+ }
