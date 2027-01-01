@@ -7,8 +7,7 @@ use crate::provider::ProviderImage;
 use crate::provider::ProviderSandboxRequest;
 use crate::{AdapterError, RuntimeImage, SandboxSpec};
 use cma_runtime_wire::{
-    capabilities::{AdapterCapabilities, RUNTIME_CONTRACT_LABEL},
-    runtime_contract::RuntimeContract,
+    capabilities::{AdapterCapabilities, RuntimeContract, RUNTIME_CONTRACT_LABEL},
     runtime_versions::RUNTIME_CONTRACT_VERSION,
 };
 
@@ -73,7 +72,7 @@ impl HostedDeployment {
         Ok(request)
     }
 
-    // formal: core — Admit the actual image and label through Runtime Wire. | cma_runtime_wire::runtime_contract::RuntimeContract::admit
+    // formal: core — Admit the actual image and label through Runtime Wire. | cma_runtime_wire::capabilities::RuntimeContract::admit
     pub fn contract(&self) -> crate::Result<RuntimeContract> {
         RuntimeContract::admit(&self.image.uri, &self.image.labels).map_err(Into::into)
     }
