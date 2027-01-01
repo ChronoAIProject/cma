@@ -56,3 +56,21 @@ pub struct HomeSnapshotViewInventoryEntry<R> {
     pub request: R,
     pub receipt: HomeSnapshotViewReceipt,
 }
+
+impl<Request> HomeSnapshotViewSource for cma_runtime_wire::home_snapshot_export::HomeSnapshotExportRequest<Request>
+where
+    Request: cma_runtime_wire::home_snapshot_export::HomeSnapshotExportPolicy,
+    Request::Error: From<WireValueError>,
+{
+    type Error = Request::Error;
+
+    // formal: no decision — Forward the original export digest computation and exact refusal.
+    fn export_digest(&self) -> Result<String, Self::Error> {
+        self.computed_sha256()
+    }
+
+    // formal: no decision — Borrow the original snapshot disk reference.
+    fn source_storage_reference(&self) -> &str {
+        &self.snapshot.home.receipt.storage_reference
+    }
+}

@@ -1,0 +1,7 @@
+--- a/src/home_port_rules_spec.rs
++++ b/src/home_port_rules_spec.rs
+@@ -21,3 +21,3 @@
+     &&& native ==> result == scope
+-    &&& !native ==> result.is_none()
++    &&& !native ==> true
+ }

@@ -1,0 +1,6 @@
+--- a/src/home_snapshot_export/validation.rs
++++ b/src/home_snapshot_export/validation.rs
+@@ -38,3 +38,2 @@
+         && bytes.len() <= 64
+-        && bytes[0] != b'.'
+         && bytes.iter().all(

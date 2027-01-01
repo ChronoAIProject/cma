@@ -1,0 +1,6 @@
+--- a/src/home_snapshot_export/conversations_spec.rs
++++ b/src/home_snapshot_export/conversations_spec.rs
+@@ -54,3 +54,2 @@
+     &&& accepted ==> identities.len() <= 256
+-    &&& accepted ==> forall |i: int| 0 <= i < identities.len() ==> #[trigger] snapshot_conversation_at(identities, i)
+ }

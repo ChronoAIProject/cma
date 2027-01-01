@@ -1,0 +1,7 @@
+--- a/src/home_port_rules_spec.rs
++++ b/src/home_port_rules_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn selected_home_route_rule<T>(native: bool, local: Option<T>, hosted: Option<T>, result: Option<T>) -> bool {
+-    &&& native ==> result == hosted
++    &&& native ==> result == hosted || result == local
+     &&& !native ==> result == local

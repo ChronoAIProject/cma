@@ -1,0 +1,7 @@
+--- a/src/home_port_rules.rs
++++ b/src/home_port_rules.rs
+@@ -36,3 +36,3 @@
+ pub fn selected_home_route<T>(native: bool, local: Option<T>, hosted: Option<T>) -> Option<T> {
+-    if native { hosted } else { local }
++    if native { local } else { hosted }
+ }

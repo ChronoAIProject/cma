@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_export/validation.rs
++++ b/src/home_snapshot_export/validation.rs
+@@ -10,3 +10,3 @@
+ pub fn snapshot_export_capture(seconds: Option<i64>, ready: bool, generation: u64) -> Option<i64> {
+-    if ready && generation != 0 {
++    if ready {
+         seconds

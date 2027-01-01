@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_export/receipt_checks.rs
++++ b/src/home_snapshot_export/receipt_checks.rs
+@@ -62,3 +62,3 @@
+     ::vstd::prelude::proof! { assert(reference@ =~= expected); }
+-    true
++    false
+ }

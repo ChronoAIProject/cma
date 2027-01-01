@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_export/receipt_checks.rs
++++ b/src/home_snapshot_export/receipt_checks.rs
+@@ -16,3 +16,3 @@
+ ) -> bool {
+-    observed_request == expected_request && observed_epoch == expected_epoch && resumed
++    observed_request == expected_request && resumed
+ }
