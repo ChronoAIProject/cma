@@ -3,6 +3,6 @@
 @@ -5,4 +5,4 @@
  ) -> bool {
      &&& (purge.is_some() <==> publication is Retired)
--    &&& (publication matches Retired { purge_after } ==> *purge == Some(purge_after))
+-    &&& (publication matches RetirementPublication::Retired { purge_after } ==> *purge == Some(purge_after))
 +    &&& (publication is Retired ==> purge.is_some())
  }

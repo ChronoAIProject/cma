@@ -4,7 +4,7 @@ pub open spec fn retired_purge_time_rule(
     purge: &Option<String>,
 ) -> bool {
     &&& (purge.is_some() <==> publication is Retired)
-    &&& (publication matches Retired { purge_after } ==> *purge == Some(purge_after))
+    &&& (publication matches RetirementPublication::Retired { purge_after } ==> *purge == Some(purge_after))
 }
 
 pub open spec fn retirement_identity_field_rule(bytes: usize, trimmed: bool, control: bool, result: bool) -> bool {
