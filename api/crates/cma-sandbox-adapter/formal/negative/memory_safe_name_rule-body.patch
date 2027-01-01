@@ -1,7 +1,7 @@
 --- a/src/hosted/memory_authority_policy.rs
 +++ b/src/hosted/memory_authority_policy.rs
-@@ -335,3 +335,3 @@
-     if value.is_empty() || (value.len() == 1 && value[0] == b'.')
--        || (value.len() == 2 && value[0] == b'.' && value[1] == b'.') {
-+        || (value.len() == 2 && value[0] == b'.' && value[1] == b'/') {
-         return false;
+@@ -346,3 +346,3 @@
+         let byte = value[index];
+-        if !(byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')) {
++        if !(byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.')) {
+             return false;
