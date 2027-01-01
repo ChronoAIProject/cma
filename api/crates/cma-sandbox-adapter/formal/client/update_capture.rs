@@ -28,4 +28,23 @@ pub fn check_hosted_relay_entry() {
     let capture = hosted_relay_entry_observed(RelayMode::Capture);
     assert(ordinary && !legacy_capture && !capture); // checks hosted_relay_entry_rule with check_hosted_relay_entry in update_capture::capture_overflow_and_relay_mode_preserve_original_boundaries
 }
+
+pub fn check_hosted_relay_closure() {
+    let ordinary = hosted_relay_closure_observed(RelayMode::LegacyCapture);
+    let capture = hosted_relay_closure_observed(RelayMode::Capture);
+    assert(ordinary && !capture); // checks hosted_relay_closure_rule with check_hosted_relay_closure in update_capture::relay_route_and_observation_preserve_original_choices
+}
+
+pub fn check_hosted_relay_spawn() {
+    let bounded = hosted_relay_spawn_mode(true);
+    let legacy = hosted_relay_spawn_mode(false);
+    assert(bounded == RelayMode::Bounded && legacy == RelayMode::Legacy); // checks hosted_relay_spawn_rule with check_hosted_relay_spawn in update_capture::relay_route_and_observation_preserve_original_choices
+}
+
+pub fn check_hosted_relay_trace() {
+    let correlation = || -> (value: Option<u64>) ensures value == Some(31u64) { Some(31u64) };
+    let absent = hosted_relay_trace_target(None::<u64>, correlation);
+    let exact = hosted_relay_trace_target(Some(7u64), correlation);
+    assert(absent is None && exact == Some((7u64, 31u64))); // checks hosted_relay_trace_rule with check_hosted_relay_trace in update_capture::relay_route_and_observation_preserve_original_choices
+}
 }

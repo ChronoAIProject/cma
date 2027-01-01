@@ -15,7 +15,7 @@ use crate::ingress_budget::{
 use crate::terminal_observation::{self, Correlation, Details, Outcome, Stage};
 use crate::ConversationUpdate;
 use cma_sandbox_adapter::hosted_capture_offer;
-use cma_sandbox_adapter::update_capture_policy::{hosted_capture_read_allowed, hosted_relay_bounded, hosted_relay_entry_observed, RelayMode};
+use cma_sandbox_adapter::update_capture_policy::{hosted_capture_read_allowed, hosted_relay_bounded, hosted_relay_entry_observed, hosted_relay_closure_observed, hosted_relay_spawn_mode, hosted_relay_trace_target, RelayMode};
 
 const RELAY_CAPACITY: usize = 32;
 
@@ -79,6 +79,7 @@ impl CapturedUpdate {
 }
 
 impl UpdateRelay {
+    // formal: blocked — Reserve the original single capture allocation before constructing the shared captured value. | Ingress allocation and shared custody | Keep the actual two allocation sizes and reserve before constructing the value. | hosted::update_relay::ingress_tests::capture_transfers_one_effect_and_retains_its_own_capacity_through_last_handle
     pub(super) fn capture_admitted(
         policy: &IngressOwnershipPolicy,
     ) -> crate::Result<(Self, SharedCustody<CapturedUpdate>)> {
@@ -104,6 +105,7 @@ impl UpdateRelay {
     }
 
     /// Collect the domain effect of one frame without publishing before its receipt.
+    // formal: no decision — Create the original unbounded channel and its legacy capture ingress.
     pub(super) fn capture() -> (Self, mpsc::UnboundedReceiver<ConversationUpdate>) {
         let (ingress, receiver) = mpsc::unbounded_channel();
         (
@@ -119,15 +121,20 @@ impl UpdateRelay {
         hosted_relay_bounded(self.ingress.mode())
     }
 
+    // formal: core — Wait on the actual receiver only for a channel-backed relay. | hosted::update_capture_policy::hosted_relay_closure_observed
     pub(super) async fn closed(&self) {
+        if !hosted_relay_closure_observed(self.ingress.mode()) {
+            return std::future::pending().await;
+        }
         match &self.ingress {
             Ingress::Legacy(ingress) | Ingress::LegacyCapture(ingress) => ingress.closed().await,
             Ingress::Bounded(ingress) => ingress.closed().await,
             Ingress::Admitted { sender, .. } => sender.closed().await,
-            Ingress::Capture(_) => std::future::pending().await,
+            Ingress::Capture(_) => unreachable!("a single-frame capture has no receiver"),
         }
     }
 
+    // formal: blocked — Send on the selected actual ingress, preserving the reserved slot and the first captured update. | Tokio channels and mutex custody | Channel failure or poisoned capture follows the original error path; the actual capture and public observation decisions are checked. | hosted::update_relay::ingress_tests::capture_refuses_overflow_without_waiting_for_a_consumer
     pub(super) async fn send(&self, update: ConversationUpdate) {
         if hosted_relay_entry_observed(self.ingress.mode()) {
             trace_relay(&update, Stage::TerminalRelayEntered, Outcome::Pending);
@@ -170,6 +177,7 @@ mod tests;
 #[path = "update_relay_ingress_tests.rs"]
 mod ingress_tests;
 
+// formal: blocked — Reserve queue storage and forward admitted updates in order while the output remains open. | Tokio channels and shared allocation custody | Keep the original queue capacity, owner-scoped receiver, and send/error ordering. | hosted::update_relay::ingress_tests::admitted_relay_releases_queue_only_after_sender_and_cancelled_receiver_teardown
 pub(super) fn spawn_admitted(
     output: mpsc::Sender<ConversationUpdate>,
     policy: &IngressOwnershipPolicy,
@@ -218,11 +226,12 @@ pub(super) fn spawn_admitted(
     ))
 }
 
+// formal: core — Select the original configured bounded or legacy channel before spawning the owner-scoped forwarding task. | hosted::update_capture_policy::hosted_relay_spawn_mode
 pub(super) fn spawn(
     output: mpsc::Sender<ConversationUpdate>,
     bounded: bool,
 ) -> (UpdateRelay, tokio::task::JoinHandle<()>) {
-    if bounded {
+    if hosted_relay_spawn_mode(bounded) == RelayMode::Bounded {
         let (ingress, mut queued) = mpsc::channel(RELAY_CAPACITY);
         let task = spawn_owned(async move {
             loop {
@@ -261,6 +270,7 @@ pub(super) fn spawn(
     )
 }
 
+// formal: blocked — Capture the current owner before spawn and race the relay against its original biased revocation future. | Tokio task-local authority and select scheduling | Carry the exact captured authority and relay. | hosted::update_relay::tests::captured_owner_revocation_stops_bounded_and_legacy_relays
 fn spawn_owned(
     relay: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> tokio::task::JoinHandle<()> {
@@ -277,22 +287,21 @@ fn spawn_owned(
     })
 }
 
+// formal: core — Record only the actual active observer and exact retained terminal correlation. | hosted::update_capture_policy::hosted_relay_trace_target
 fn trace_relay(update: &ConversationUpdate, stage: Stage, outcome: Outcome) {
-    if let Some(observer) = terminal_observation::active() {
-        // Only an exact prompt or a native receipt can cross the relay by identity.
-        if let Some(correlation) = Correlation::retained_terminal(update) {
-            observer.record(
-                correlation,
-                stage,
-                Details {
-                    outcome,
-                    ..Details::default()
-                },
-            );
-        }
+    if let Some((observer, correlation)) = hosted_relay_trace_target(
+        terminal_observation::active(),
+        || Correlation::retained_terminal(update),
+    ) {
+        observer.record(
+            correlation,
+            stage,
+            Details { outcome, ..Details::default() },
+        );
     }
 }
 
+// formal: no decision — Record the original dequeue observation before forwarding the actual update.
 async fn forward(
     output: &mpsc::Sender<ConversationUpdate>,
     update: ConversationUpdate,

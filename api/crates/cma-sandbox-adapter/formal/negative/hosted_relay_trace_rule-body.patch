@@ -1,0 +1,7 @@
+--- a/src/hosted/update_capture_policy.rs
++++ b/src/hosted/update_capture_policy.rs
+@@ -70,3 +70,3 @@
+     let correlation = correlation()?;
+-    Some((observer, correlation))
++    None
+ }
