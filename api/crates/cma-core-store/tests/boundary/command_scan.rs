@@ -65,7 +65,7 @@ fn a_row_counts_up_to_the_frontier() {
 
 #[test]
 fn a_list_of_ids_is_ordered_after_its_cursor() {
-    let ids = [1, 2, 3].map(|n| AgentCommandId::parse(format!("acmd_{n:032}")).unwrap());
+    let ids = [1, 2, 3].map(|n| AgentCommandId(format!("acmd_{n:032}")));
     let check = |cursor: Option<&AgentCommandId>, items: &[&AgentCommandId], next| {
         let page = PageRequest::new(2, cursor.map(|id| id.to_string())).unwrap();
         let items: Vec<_> = items.iter().map(|id| (*id).clone()).collect();
