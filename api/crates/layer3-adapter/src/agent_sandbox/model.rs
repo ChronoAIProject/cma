@@ -7,11 +7,10 @@ use std::collections::BTreeMap;
 
 #[path = "model_pod_binding.rs"]
 mod pod_binding_impl;
-#[cfg(test)]
-pub(super) use pod_binding_impl::pod_started_binding;
 pub use pod_binding_impl::PodBinding;
 pub(super) use pod_binding_impl::{
-    is_resumed_native_vct_running, pod_binding, retirement_pod_binding, runtime_pod_binding,
+    is_resumed_native_vct_running, pod_binding, pod_started_binding, retirement_pod_binding,
+    runtime_pod_binding,
 };
 
 #[derive(Clone, PartialEq, Eq)]

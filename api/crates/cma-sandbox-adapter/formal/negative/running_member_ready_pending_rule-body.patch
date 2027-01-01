@@ -1,0 +1,11 @@
+--- a/src/create_readiness.rs
++++ b/src/create_readiness.rs
+@@ -27,7 +27,7 @@
+     };
+     runtime_started
+         && generation > 0
+-        && generation == observed_generation
++        && generation >= observed_generation
+         && kind == "Ready"
+         && status == "False"
+ }

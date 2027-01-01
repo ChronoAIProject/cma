@@ -1,0 +1,11 @@
+--- a/src/create_retry.rs
++++ b/src/create_retry.rs
+@@ -11,7 +11,7 @@
+ ))]
+ pub fn create_retry_delay_ms(attempt: u32, running_member_pending: bool) -> u64 {
+     if running_member_pending && attempt < 12 {
+-        return 250;
++        return 500;
+     }
+     match attempt {
+         0 => 250,

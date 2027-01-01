@@ -1,0 +1,16 @@
+--- a/src/create_retry_spec.rs
++++ b/src/create_retry_spec.rs
+@@ -10,6 +10,9 @@
+     } else {
+-        &&& (delay_ms == 250) == (attempt == 0)
+-        &&& (delay_ms == 500) == (attempt == 1)
+-        &&& (delay_ms == 1_000) == (attempt == 2)
+-        &&& (delay_ms == 2_000) == (attempt >= 3)
++        ||| (running_member_pending && delay_ms == 250)
++        ||| {
++            &&& (delay_ms == 250) == (attempt == 0)
++            &&& (delay_ms == 500) == (attempt == 1)
++            &&& (delay_ms == 1_000) == (attempt == 2)
++            &&& (delay_ms == 2_000) == (attempt >= 3)
++        }
+     }

@@ -5,6 +5,8 @@
 pub enum NativeClaimGuardReason {
     #[error("readiness deadline reached after a validated pending observation")]
     Pending,
+    #[error("native pool member is not ready after its owned runtime has started")]
+    RunningMemberPending,
     #[error("readiness deadline reached")]
     TimedOut,
     #[error("runtime pod is unschedulable")]

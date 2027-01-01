@@ -13,6 +13,21 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn check_running_member_ready_pending() {
+    use cma_sandbox_adapter::running_member_ready_pending;
+
+    let stale = running_member_ready_pending(Some(4), Some(3), Some("Ready"), Some("False"), true);
+    assert(!stale); // checks running_member_ready_pending_rule with check_running_member_ready_pending in running_member_requires_current_ready_false
+    let current = running_member_ready_pending(Some(4), Some(4), Some("Ready"), Some("False"), true);
+    assert(current);
+    let other = running_member_ready_pending(Some(4), Some(4), Some("Bound"), Some("False"), true);
+    assert(!other);
+    let ready = running_member_ready_pending(Some(4), Some(4), Some("Ready"), Some("True"), true);
+    assert(!ready);
+    let not_running = running_member_ready_pending(Some(4), Some(4), Some("Ready"), Some("False"), false);
+    assert(!not_running);
+}
+
 use cma_sandbox_adapter::{
     allocation_create_action, create_disposition, AllocationCreateAction, CreateDisposition,
     CreateEvidence, CreatePolicy,

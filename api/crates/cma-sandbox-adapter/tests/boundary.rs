@@ -541,3 +541,28 @@ fn native_pool_writes_keep_namespace_and_resource_boundaries() {
         assert_eq!(native_pool_write(&request), expected, "{uri}");
     }
 }
+#[test]
+fn running_member_requires_current_ready_false() {
+    use cma_sandbox_adapter::running_member_ready_pending;
+
+    assert!(running_member_ready_pending(
+        Some(4),
+        Some(4),
+        Some("Ready"),
+        Some("False"),
+        true
+    ));
+    for (generation, observed, kind, status, running) in [
+        (Some(4), Some(3), Some("Ready"), Some("False"), true),
+        (Some(4), None, Some("Ready"), Some("False"), true),
+        (Some(0), Some(0), Some("Ready"), Some("False"), true),
+        (Some(4), Some(4), Some("Bound"), Some("False"), true),
+        (Some(4), Some(4), Some("Ready"), Some("Unknown"), true),
+        (Some(4), Some(4), Some("Ready"), Some("True"), true),
+        (Some(4), Some(4), Some("Ready"), Some("False"), false),
+    ] {
+        assert!(!running_member_ready_pending(
+            generation, observed, kind, status, running
+        ));
+    }
+}

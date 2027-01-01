@@ -1931,6 +1931,7 @@ items = [
     "runtime_failure::NativeClaimGuardReason::Inactive",
     "runtime_failure::NativeClaimGuardReason::Pending",
     "runtime_failure::NativeClaimGuardReason::Restarting",
+    "runtime_failure::NativeClaimGuardReason::RunningMemberPending",
     "runtime_failure::NativeClaimGuardReason::TimedOut",
     "runtime_failure::NativeClaimGuardReason::Unschedulable",
     "runtime_failure::RuntimeCapacityReason",

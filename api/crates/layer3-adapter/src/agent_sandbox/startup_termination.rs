@@ -1,8 +1,8 @@
 //! Exact owned Pod evidence for startup failure detection. Identities retain the
 //! same unmodified containerID format used by model::pod_binding.
-use super::{model, AgentSandboxClient, NativePoolClaim, PodBinding};
+use super::{model, AgentSandboxClient, NativeClaimGuardReason, NativePoolClaim, PodBinding};
 use crate::runtime_startup::{StartupHistory, StartupIncarnation, StartupTermination};
-use crate::{RuntimeStartupFailure, RuntimeStartupFailureClass};
+use crate::{AdapterError, RuntimeStartupFailure, RuntimeStartupFailureClass};
 use k8s_openapi::api::core::v1::{ContainerStateTerminated, Pod};
 use kube::{api::DynamicObject, ResourceExt};
 
@@ -66,11 +66,12 @@ impl AgentSandboxClient {
         Some(pod)
     }
 
-    pub(super) async fn pre_bind_startup_failure(
+    // formal: core — Classify the same live member and exact owned Pod after the existing startup-failure check. | cma_sandbox_adapter::running_member_ready_pending
+    pub(super) async fn pre_bind_startup_observation(
         &self,
         claim: &NativePoolClaim,
         member: &DynamicObject,
-    ) -> Option<RuntimeStartupFailure> {
+    ) -> Option<AdapterError> {
         // Cold members use the Claim name. Adopted warm members retain their
         // pool-generated name, so their lifetime restart count has no baseline.
         let sandbox_name = member.metadata.name.as_deref()?;
@@ -110,15 +111,32 @@ impl AgentSandboxClient {
             if pod.metadata.creation_timestamp.as_ref()? < member_created {
                 return None;
             }
-            let failure = exhausted_startup_budget(&pod)?;
-            tracing::warn!(
-                sandbox_uid,
-                pod_uid,
-                starts = failure.consecutive,
-                failure_class = %failure.class,
-                "native runtime exhausted its startup budget before binding"
-            );
-            Some(failure)
+            if let Some(failure) = exhausted_startup_budget(&pod) {
+                tracing::warn!(
+                    sandbox_uid,
+                    pod_uid,
+                    starts = failure.consecutive,
+                    failure_class = %failure.class,
+                    "native runtime exhausted its startup budget before binding"
+                );
+                return Some(AdapterError::RuntimeStartupHold(failure));
+            }
+            let runtime_started = model::pod_started_binding(member, &pod).is_ok();
+            let conditions = member.data.pointer("/status/conditions")?.as_array()?;
+            for condition in conditions {
+                if cma_sandbox_adapter::running_member_ready_pending(
+                    member.metadata.generation,
+                    condition["observedGeneration"].as_i64(),
+                    condition["type"].as_str(),
+                    condition["status"].as_str(),
+                    runtime_started,
+                ) {
+                    return Some(AdapterError::NativeClaimNotReady(
+                        NativeClaimGuardReason::RunningMemberPending,
+                    ));
+                }
+            }
+            None
         })
         .await;
         // The ordinary readiness retry still owns a missing or incomplete proof.

@@ -2,6 +2,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod agent_lifecycle_profiles;
+pub mod create_retry;
 pub mod agent_worker {
     pub mod create_completion;
     pub mod reconcile {

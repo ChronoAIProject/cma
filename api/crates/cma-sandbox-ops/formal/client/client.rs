@@ -2,6 +2,22 @@ use cma_sandbox_ops::rules::*;
 use vstd::prelude::*;
 
 verus! {
+    pub fn check_create_retry_delay(attempt: u32, pending: bool) {
+        use cma_sandbox_ops::create_retry::create_retry_delay_ms;
+
+        let short = create_retry_delay_ms(11, true);
+        let exhausted = create_retry_delay_ms(12, true);
+        assert(short == 250);
+        let delay = create_retry_delay_ms(attempt, pending);
+        assert(pending && attempt < 12 ==> delay == 250);
+        assert(exhausted == 2_000 && (attempt >= 12 ==> delay == 2_000)); // checks create_retry_delay_rule with check_create_retry_delay in create_retry_budget_is_durable_and_bounded
+        assert(!pending && attempt == 1 ==> delay == 500);
+        assert(!pending && attempt == 2 ==> delay == 1_000);
+        assert(!pending && attempt >= 3 ==> delay == 2_000);
+    }
+}
+
+verus! {
 pub fn check_warm_path_rule() {
     let result = classify_runtime_facts(true, false, false, true, Some(7), 7);
     assert(result@ == "warm"@); // checks warm_path_rule with check_warm_path_rule in warm_path_rule

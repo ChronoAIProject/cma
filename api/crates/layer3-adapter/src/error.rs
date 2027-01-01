@@ -87,6 +87,26 @@ impl AdapterError {
         "Create provider request was not sent after three attempts";
     pub const CREATE_DISPATCH_REFUSED: &str = "provider refused the original Create POST";
 
+    // formal: blocked — Layer 3 AdapterError and Runtime Wire NativeClaimGuardReason bridge exercised through the CMA Cold Create caller. | sandbox::native_create::tests::cold_create_provider_failure_paces_only_the_running_pending_member
+    #[must_use]
+    pub fn is_native_create_running_member_pending(&self) -> bool {
+        use crate::agent_sandbox::NativeClaimGuardReason;
+
+        let Self::NativeClaimNotReady(reason) = self else {
+            return false;
+        };
+        match reason {
+            NativeClaimGuardReason::RunningMemberPending => true,
+            NativeClaimGuardReason::Pending
+            | NativeClaimGuardReason::TimedOut
+            | NativeClaimGuardReason::Unschedulable
+            | NativeClaimGuardReason::CrashLoop
+            | NativeClaimGuardReason::ContainerBlocked
+            | NativeClaimGuardReason::Restarting
+            | NativeClaimGuardReason::Inactive => false,
+        }
+    }
+
     /// Decode the authenticated v4 fence refusal without conflating other conflicts.
     pub fn from_v4_conflict(status: http::StatusCode, body: &[u8]) -> Option<Self> {
         if status != http::StatusCode::CONFLICT {

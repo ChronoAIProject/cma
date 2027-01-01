@@ -1,0 +1,11 @@
+--- a/src/create_readiness_spec.rs
++++ b/src/create_readiness_spec.rs
+@@ -8,7 +8,7 @@
+     runtime_started: bool,
+ ) -> bool {
+     &&& runtime_started
+-    &&& matches!(generation, Some(current) if current > 0 && observed_generation == Some(current))
++    &&& matches!(generation, Some(current) if current > 0 && observed_generation.is_some())
+     &&& match (condition_type, condition_status) {
+         (Some(kind), Some(status)) => kind@ == "Ready"@ && status@ == "False"@,
+         _ => false,

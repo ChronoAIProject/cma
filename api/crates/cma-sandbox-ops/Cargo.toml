@@ -49,6 +49,11 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Pace an admitted Sandbox Create from its durable retry count and native readiness observation."
+items = ["create_retry", "create_retry::create_retry_delay_ms"]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Own Sandbox operation support: binding-scoped startup holds, retained runtime inspection, recovery evidence, runtime mapping, receipts and worker telemetry."
 items = [
     "agent_worker",

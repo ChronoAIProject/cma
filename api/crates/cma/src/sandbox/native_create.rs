@@ -347,8 +347,28 @@ pub(super) fn retry(ctx: &OperationContext) -> PhaseBError {
     PhaseBError::RetryAfter(create_retry_delay(ctx.attempt))
 }
 
+// formal: core — Convert the ordinary Create retry plan into a Duration. | cma_sandbox_ops::create_retry::create_retry_delay_ms
 fn create_retry_delay(attempt: u32) -> Duration {
-    Duration::from_millis(250 << attempt.min(3))
+    Duration::from_millis(cma_sandbox_ops::create_retry::create_retry_delay_ms(
+        attempt, false,
+    ))
+}
+
+// formal: core — Pass the exact pre-bind observation and the durable attempt into the Create retry rule. | cma_sandbox_ops::create_retry::create_retry_delay_ms
+pub(super) fn cold_provision_failure(ctx: &OperationContext, error: AdapterError) -> PhaseBError {
+    let running_member_pending = error.is_native_create_running_member_pending();
+    if !running_member_pending {
+        return provider_failure(ctx, error);
+    }
+    let delay =
+        cma_sandbox_ops::create_retry::create_retry_delay_ms(ctx.attempt, running_member_pending);
+    tracing::debug!(
+        sandbox_id = ctx.sandbox_id.as_str(),
+        attempt = ctx.attempt,
+        delay_ms = delay,
+        "Create waiting for native member readiness after the runtime started"
+    );
+    PhaseBError::RetryAfter(Duration::from_millis(delay))
 }
 
 pub(in crate::sandbox) fn provider_failure(
@@ -453,6 +473,84 @@ mod tests {
     fn create_retry_delay_caps_at_two_seconds_across_takeover() {
         for (attempt, millis) in [(0, 250), (1, 500), (2, 1_000), (3, 2_000), (4, 2_000)] {
             assert_eq!(create_retry_delay(attempt), Duration::from_millis(millis));
+        }
+    }
+
+    #[test]
+    fn cold_create_provider_failure_paces_only_the_running_pending_member() {
+        use super::super::fenced_timeout::{OperationResource, QuiescenceTarget};
+        use layer3_adapter::agent_sandbox::NativeClaimGuardReason as Guard;
+        use layer3_adapter::{RuntimeStartupFailure, RuntimeStartupFailureClass};
+
+        let mut ctx = OperationContext {
+            sandbox_id: layer2_core::SandboxId("sbx-create-retry-fixture".into()),
+            resource: OperationResource::Sandbox,
+            lease: ActiveOpLease::successor(
+                None,
+                "create-retry-fixture".into(),
+                MajorOpKind::ProvisionSandbox,
+                "member-fixture".into(),
+                0,
+            )
+            .unwrap(),
+            owner_epoch: 1,
+            runtime_generation: 1,
+            attempt: 2,
+            quiescence_target: QuiescenceTarget::Allocation {
+                allocation_id: "allocation-fixture".into(),
+                claim: None,
+                controller: None,
+            },
+        };
+        let retryable = [
+            (
+                AdapterError::NativeClaimNotReady(Guard::RunningMemberPending),
+                250,
+            ),
+            (AdapterError::NativeClaimNotReady(Guard::Pending), 1_000),
+            (AdapterError::NativeClaimNotReady(Guard::TimedOut), 1_000),
+            (
+                AdapterError::NativeClaimNotReady(Guard::Unschedulable),
+                1_000,
+            ),
+            (AdapterError::NativeClaimNotReady(Guard::CrashLoop), 1_000),
+            (
+                AdapterError::NativeClaimNotReady(Guard::ContainerBlocked),
+                1_000,
+            ),
+            (AdapterError::NativeClaimNotReady(Guard::Restarting), 1_000),
+            (AdapterError::NativeClaimNotReady(Guard::Inactive), 1_000),
+            (AdapterError::Unavailable("fixture".into()), 1_000),
+        ];
+        for attempt in [2, 12] {
+            ctx.attempt = attempt;
+            for (error, delay_at_two) in &retryable {
+                let expected =
+                    Duration::from_millis(if attempt == 2 { *delay_at_two } else { 2_000 });
+                assert!(
+                    matches!(cold_provision_failure(&ctx, error.clone()),
+                    PhaseBError::RetryAfter(delay) if delay == expected),
+                    "{error:?} at attempt {attempt} did not use {expected:?}"
+                );
+            }
+            let stale = AdapterError::StaleFence { current_fence: 2 };
+            assert!(matches!(
+                cold_provision_failure(&ctx, stale),
+                PhaseBError::CustodyLost
+            ));
+            let exhausted = AdapterError::RuntimeStartupHold(RuntimeStartupFailure::new(
+                RuntimeStartupFailureClass::ExitedBeforeServing,
+                RuntimeStartupFailure::START_LIMIT,
+            ));
+            assert!(matches!(
+                cold_provision_failure(&ctx, exhausted),
+                PhaseBError::Fatal
+            ));
+            let rejected = AdapterError::Rejected("fixture".into());
+            assert!(matches!(
+                cold_provision_failure(&ctx, rejected),
+                PhaseBError::Fatal
+            ));
         }
     }
 }

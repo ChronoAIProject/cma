@@ -14,10 +14,14 @@ mod scopes;
 #[test]
 fn native_claim_readiness_keeps_all_exact_diagnostics() {
     use NativeClaimGuardReason::*;
-    let cases: [(NativeClaimGuardReason, &str); 7] = [
+    let cases: [(NativeClaimGuardReason, &str); 8] = [
         (
             Pending,
             "readiness deadline reached after a validated pending observation",
+        ),
+        (
+            RunningMemberPending,
+            "native pool member is not ready after its owned runtime has started",
         ),
         (TimedOut, "readiness deadline reached"),
         (Unschedulable, "runtime pod is unschedulable"),

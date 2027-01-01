@@ -333,13 +333,12 @@ impl AgentSandboxClient {
             return handle(&actual);
         }
         if !super::model::ready(&actual) {
-            let failure = if home.request.policy.is_native_vct() {
-                self.pre_bind_startup_failure(&current, &actual).await
+            let observation = if home.request.policy.is_native_vct() {
+                self.pre_bind_startup_observation(&current, &actual).await
             } else {
                 None
             };
-            return Err(failure
-                .map(crate::AdapterError::RuntimeStartupHold)
+            return Err(observation
                 .unwrap_or_else(|| unavailable("native pool member is not ready")));
         }
         if actual
