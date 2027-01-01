@@ -1,0 +1,7 @@
+--- a/src/workspace_worker/execution_rules.rs
++++ b/src/workspace_worker/execution_rules.rs
+@@ -101,3 +101,3 @@
+ pub fn workspace_claim_pins_execution(status: WorkspaceStatus) -> bool {
+-    matches!(status, WorkspaceStatus::Preparing)
++    matches!(status, WorkspaceStatus::Preparing | WorkspaceStatus::Removing)
+ }

@@ -95,3 +95,9 @@ pub fn workspace_dispatch_outcomes<E>(outcomes: &[Result<bool, E>]) -> (usize, O
     }
     (completed, first_error)
 }
+
+// Rule — Only the original Preparing phase pins the Workspace execution policy during claim execution.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_claim_execution_pin_rule(status, result)))]
+pub fn workspace_claim_pins_execution(status: WorkspaceStatus) -> bool {
+    matches!(status, WorkspaceStatus::Preparing)
+}

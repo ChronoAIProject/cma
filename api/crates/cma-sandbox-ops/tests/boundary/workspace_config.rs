@@ -362,3 +362,116 @@ async fn dispatch_keeps_the_page_order_and_the_first_store_error() {
         assert_eq!(calls.into_inner(), [9, 0, 1, 2, 3, 4]);
     }
 }
+
+#[test]
+fn renewable_store_diagnostic_retains_original_classes() {
+    use cma_sandbox_ops::workspace_worker::renewable_claim::workspace_store_result;
+    for (error, expected) in [
+        (None, "committed"),
+        (Some(SandboxStoreError::Conflict), "conflict"),
+        (
+            Some(SandboxStoreError::Unavailable("store".into())),
+            "unavailable",
+        ),
+        (Some(SandboxStoreError::NotFound), "not_found"),
+        (Some(SandboxStoreError::Corrupt("store".into())), "corrupt"),
+        (Some(SandboxStoreError::InvalidPage), "other"),
+    ] {
+        assert_eq!(workspace_store_result(error.as_ref()), expected);
+    }
+}
+
+#[tokio::test]
+async fn renewable_dispatch_pins_the_policy_under_the_original_claim() {
+    use cma_sandbox_ops::workspace_worker::{
+        execution_publication::publish_workspace_execution,
+        execution_rules::workspace_claim_pins_execution, renewable_claim::run_renewable_workspace,
+    };
+    use layer2_core::{
+        rfc3339_at,
+        sandbox::{
+            store::{InMemorySandboxStore, SandboxStore, WorkspaceStore, WorkspaceWorkerStore},
+            WorkspaceStatus,
+        },
+    };
+    use std::sync::Mutex;
+    use std::time::SystemTime;
+    use tokio::time::Instant;
+
+    for (status, expected) in [
+        (WorkspaceStatus::Preparing, true),
+        (WorkspaceStatus::Removing, false),
+        (WorkspaceStatus::Ready, false),
+        (WorkspaceStatus::Failed, false),
+        (WorkspaceStatus::Removed, false),
+    ] {
+        assert_eq!(workspace_claim_pins_execution(status), expected);
+    }
+
+    for dispatch in [false, true] {
+        let (mut parent, _) = runtime_authority_fixture();
+        parent.revision = 1;
+        let workspace = workspace_fixture(&parent);
+        let store = InMemorySandboxStore::default();
+        store.create_sandbox(parent).await.unwrap();
+        store.create_workspace(workspace.clone()).await.unwrap();
+        let now = SystemTime::now();
+        let started = Instant::now();
+        let claimed = store
+            .claim_workspace_work(
+                &workspace.id,
+                "original",
+                rfc3339_at(now),
+                rfc3339_at(now + Duration::from_secs(60)),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let execution = ProvisioningExecution {
+            command_timeout_seconds: 25,
+            total_timeout_seconds: 80,
+            clone_depth: 7,
+        };
+        let events = Mutex::new(Vec::new());
+        let ran = run_renewable_workspace(
+            &store,
+            claimed.clone(),
+            now,
+            started,
+            &|| dispatch,
+            |workspace| {
+                events.lock().unwrap().push("pin");
+                publish_workspace_execution(
+                    &store,
+                    workspace,
+                    "original",
+                    execution,
+                    |saved, error| {
+                        assert_eq!(saved.revision, claimed.revision + 1);
+                        assert!(error.is_none());
+                    },
+                )
+            },
+            |workspace, original_at| {
+                events.lock().unwrap().push("execute");
+                assert_eq!(workspace.work.execution, Some(execution));
+                assert_eq!(workspace.revision, claimed.revision + 1);
+                assert_eq!(original_at, now);
+                std::future::ready(Ok(()))
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(ran, dispatch);
+        assert_eq!(
+            *events.lock().unwrap(),
+            if dispatch {
+                &["pin", "execute"][..]
+            } else {
+                &[][..]
+            }
+        );
+        let saved = store.get_workspace(&workspace.id).await.unwrap().unwrap();
+        assert_eq!(saved.work.execution, dispatch.then_some(execution));
+    }
+}

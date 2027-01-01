@@ -5,8 +5,6 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-mod authority;
-
 use layer2_core::agent_ownership::{ScopedCandidate, ScopedCursor};
 use layer2_core::sandbox::store::{
     RepositoryPreparationRuntime, SandboxStoreError, WorkspaceLifecycleStore,
@@ -31,6 +29,7 @@ use cma_sandbox_ops::workspace_worker::{
     failure_settlement::{reschedule_workspace, settle_workspace_failure, FailureSettlement},
     observations,
     prepared_transfer::{publish_prepared_transfer, PreparedTransferFailure},
+    renewable_claim::{run_renewable_workspace, workspace_store_result},
     scoped_dispatch::{
         qualify_scoped_workspace_claim, read_scoped_workspace_candidates, run_scoped_workspace_page,
     },
@@ -292,10 +291,30 @@ impl WorkspaceWorker {
                     sandbox_id = %workspace.sandbox_id,
                     workspace_status = ?workspace.status,
                     claim_fence = workspace.work.lease.as_ref().map(|lease| lease.fence),
-                    store_result = authority::workspace_store_result(error),
+                    store_result = workspace_store_result(error),
                     "Workspace execution policy publication ended"
                 );
             },
+        )
+        .await
+    }
+
+    // formal: blocked — Bind the original Workspace policy and effect callbacks. | Workspace Store futures | workspace_claim_pins_execution | workspace_config::renewable_dispatch_pins_the_policy_under_the_original_claim
+    async fn run_renewable(
+        &self,
+        workspace: Workspace,
+        now: SystemTime,
+        claiming: tokio::time::Instant,
+        may_dispatch: &(dyn Fn() -> bool + Sync),
+    ) -> Result<bool, SandboxStoreError> {
+        run_renewable_workspace(
+            self.dependencies.store.as_ref(),
+            workspace,
+            now,
+            claiming,
+            may_dispatch,
+            |workspace| self.pin_execution(workspace),
+            |workspace, at| self.execute(workspace, at),
         )
         .await
     }

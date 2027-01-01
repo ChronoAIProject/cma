@@ -48,4 +48,8 @@ pub open spec fn workspace_dispatch_outcomes_rule<E>(
         && workspace_first_dispatch_error(outcomes@, outcomes@.len() as int, result.1)
 }
 
+pub open spec fn workspace_claim_execution_pin_rule(status: WorkspaceStatus, result: bool) -> bool {
+    result <==> status == WorkspaceStatus::Preparing
+}
+
 }

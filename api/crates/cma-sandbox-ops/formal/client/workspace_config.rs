@@ -88,4 +88,11 @@ pub fn check_workspace_dispatch_outcomes_rule<E>(outcomes: &[Result<bool, E>]) {
     assert(report == (2usize, Some(1usize)));
 }
 
+pub fn check_workspace_claim_execution_pin_rule(status: WorkspaceStatus) {
+    let actual = workspace_claim_pins_execution(status);
+    let preparing = workspace_claim_pins_execution(WorkspaceStatus::Preparing);
+    let removing = workspace_claim_pins_execution(WorkspaceStatus::Removing);
+    assert(preparing && !removing && (actual <==> status == WorkspaceStatus::Preparing)); // checks workspace_claim_execution_pin_rule with check_workspace_claim_execution_pin_rule in workspace_config::renewable_dispatch_pins_the_policy_under_the_original_claim
+}
+
 }
