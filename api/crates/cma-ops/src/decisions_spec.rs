@@ -166,7 +166,9 @@ pub open spec fn worker_registration_rule<P>(
     registration: WorkerRegistration,
 ) -> bool {
     let provider_ready = !enabled || provider is Some;
-    let identity_ready = cma_types::resource_access::has_non_whitespace(deployment@) && incarnation != 0;
+    let nonblank = exists |index: int| 0 <= index < deployment@.len()
+        && !(#[trigger] deployment@[index]).is_whitespace();
+    let identity_ready = nonblank && incarnation != 0;
     &&& (registration is Ready) == (provider_ready && identity_ready)
     &&& (registration is MissingProvider) == !provider_ready
     &&& (registration is InvalidIncarnation) == (provider_ready && !identity_ready)

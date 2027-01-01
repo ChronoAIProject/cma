@@ -89,8 +89,14 @@ pub fn worker_registration<P>(
     incarnation: u128,
 ) -> WorkerRegistration {
     if enabled && provider.is_none() {
-        WorkerRegistration::MissingProvider
-    } else if !cma_types::nonblank(deployment) || incarnation == 0 {
+        return WorkerRegistration::MissingProvider;
+    }
+
+    let nonblank = deployment.chars().any(
+        #[cfg_attr(verus_keep_ghost, verus_spec(nonblank: bool => ensures nonblank == !character.is_whitespace()))]
+        |character: char| !character.is_whitespace(),
+    );
+    if !nonblank || incarnation == 0 {
         WorkerRegistration::InvalidIncarnation
     } else {
         WorkerRegistration::Ready

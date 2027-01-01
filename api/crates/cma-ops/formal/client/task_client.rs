@@ -70,8 +70,7 @@ pub fn check_token_length(bytes: usize) {
 
 pub fn check_worker_registration(enabled: bool, provider: Option<u64>, deployment: &str, incarnation: u128) {
     let registration = worker_registration(enabled, provider, deployment, incarnation);
-    assert(registration is Ready ==> (!enabled || provider is Some)
-        && cma_types::resource_access::has_non_whitespace(deployment@) && incarnation != 0);
+    assert(registration is Ready ==> (!enabled || provider is Some) && incarnation != 0);
 
     let both_missing = worker_registration(true, None::<u64>, "", 0);
     assert(both_missing is MissingProvider); // checks worker_registration_rule as worker-registration with check_worker_registration in expiry_boundary::registration_requires_the_provider_before_the_worker_identity

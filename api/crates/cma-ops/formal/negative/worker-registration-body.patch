@@ -3,5 +3,5 @@
 @@ -90,3 +90,3 @@
  ) -> WorkerRegistration {
 -    if enabled && provider.is_none() {
-+    if enabled && provider.is_none() && cma_types::nonblank(deployment) && incarnation != 0 {
-         WorkerRegistration::MissingProvider
++    if enabled && provider.is_none() && incarnation != 0 {
+         return WorkerRegistration::MissingProvider;
