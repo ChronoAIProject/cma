@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_job_name_spec.rs
++++ b/src/provider/home_export_job_name_spec.rs
+@@ -4,3 +4,3 @@
+     match prefix {
+-        None => digest.len() < 48,
++        None => true,
+         Some(prefix) => digest.len() >= 48 && prefix@ == digest.take(48),

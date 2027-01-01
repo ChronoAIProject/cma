@@ -1009,3 +1009,6 @@ mod pool_management_plan;
 
 #[path = "boundary/monitoring_transport.rs"]
 mod monitoring_transport;
+
+#[path = "boundary/home_export_job_spec.rs"]
+mod home_export_job_spec;

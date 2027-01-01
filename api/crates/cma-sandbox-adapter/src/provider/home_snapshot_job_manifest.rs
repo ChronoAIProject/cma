@@ -1,28 +1,39 @@
 use k8s_openapi::api::core::v1::{Container, Pod};
 use serde_json::json;
 
-use crate::{AdapterError, HomeSnapshotExportJobRequest, Result};
+use super::home_export_job_name::home_export_job_prefix;
 
-pub(super) const LABEL: &str = "cma/home-export-managed-by";
-pub(super) const REQUEST: &str = "cma/home-export-request";
-pub(super) const DIGEST: &str = "cma/home-export-digest";
-pub(super) const INPUT: &str = "cma/home-export-input";
-pub(super) const OUTPUT: &str = "/var/lib/cma-export";
+pub const LABEL: &str = "cma/home-export-managed-by";
+pub const REQUEST: &str = "cma/home-export-request";
+pub const DIGEST: &str = "cma/home-export-digest";
+pub const INPUT: &str = "cma/home-export-input";
+pub const OUTPUT: &str = "/var/lib/cma-export";
 
-pub(super) fn name(request: &HomeSnapshotExportJobRequest) -> Result<String> {
-    Ok(format!("cma-export-{}", &request.computed_sha256()?[..48]))
+pub struct HomeExportJobInputs<'a> {
+    pub namespace: &'a str,
+    pub controller: &'a str,
+    pub image: &'a str,
+    pub digest: &'a str,
+    pub volume_reference: &'a str,
+    pub request_json: &'a str,
+    pub export_json: &'a str,
 }
 
-pub(super) fn desired(
-    namespace: &str,
-    controller: &str,
-    request: &HomeSnapshotExportJobRequest,
-) -> Result<Pod> {
-    request.validate()?;
-    super::super::identity::validate_scope(namespace, controller)?;
+#[derive(Debug)]
+pub struct InvalidExportPodSpec;
+
+// formal: core — Format the original Pod name from the checked 48-byte digest prefix. | provider::home_export_job_name::home_export_job_prefix
+pub fn export_pod_name(digest: &str) -> Option<String> {
+    let prefix = home_export_job_prefix(digest.as_bytes())?;
+    let prefix = std::str::from_utf8(prefix).ok()?;
+    Some(format!("cma-export-{prefix}"))
+}
+
+// formal: core — Build the original Kubernetes Pod using the proved name and the exact caller-supplied canonical annotations. | provider::home_export_job_name::home_export_job_prefix
+pub fn desired_export_pod(inputs: HomeExportJobInputs<'_>) -> Result<Pod, InvalidExportPodSpec> {
     let security = json!({"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]}});
     let export: Container = serde_json::from_value(json!({
-        "name":"export", "image":request.image, "imagePullPolicy":"IfNotPresent",
+        "name":"export", "image":inputs.image, "imagePullPolicy":"IfNotPresent",
         "command":["/usr/local/bin/layer4-runtime"],
         "args":["--export-home-snapshot","/var/run/cma-export/request.json",OUTPUT],
         "terminationMessagePath":"/dev/termination-log", "terminationMessagePolicy":"File",
@@ -35,25 +46,25 @@ pub(super) fn desired(
             {"name":"input","mountPath":"/var/run/cma-export","readOnly":true},
             {"name":"output","mountPath":OUTPUT}
         ]
-    })).map_err(|_| invalid())?;
+    })).map_err(|_| InvalidExportPodSpec)?;
     let transfer: Container = serde_json::from_value(json!({
-        "name":"transfer", "image":request.image, "imagePullPolicy":"IfNotPresent",
+        "name":"transfer", "image":inputs.image, "imagePullPolicy":"IfNotPresent",
         "command":["/bin/sleep"], "args":["infinity"],
         "terminationMessagePath":"/dev/termination-log", "terminationMessagePolicy":"File",
         "env":[{"name":"CMA_EXPORT_POD_UID","valueFrom":{"fieldRef":{"apiVersion":"v1","fieldPath":"metadata.uid"}}}],
         "securityContext":security,
         "resources":{"requests":{"cpu":"10m","memory":"32Mi"},"limits":{"cpu":"250m","memory":"128Mi"}},
         "volumeMounts":[{"name":"output","mountPath":OUTPUT,"readOnly":true}]
-    })).map_err(|_| invalid())?;
+    })).map_err(|_| InvalidExportPodSpec)?;
     serde_json::from_value(json!({
         "apiVersion":"v1", "kind":"Pod",
         "metadata":{
-            "name":name(request)?, "namespace":namespace,
-            "labels":{LABEL:controller,"app.kubernetes.io/name":"cma-snapshot-export"},
+            "name":export_pod_name(inputs.digest).ok_or(InvalidExportPodSpec)?, "namespace":inputs.namespace,
+            "labels":{LABEL:inputs.controller,"app.kubernetes.io/name":"cma-snapshot-export"},
             "annotations":{
-                REQUEST:serde_json::to_string(request).map_err(|_| invalid())?,
-                DIGEST:request.computed_sha256()?,
-                INPUT:serde_json::to_string(&request.export).map_err(|_| invalid())?
+                REQUEST:inputs.request_json,
+                DIGEST:inputs.digest,
+                INPUT:inputs.export_json
             }
         },
         "spec":{
@@ -64,16 +75,10 @@ pub(super) fn desired(
             "securityContext":{"runAsNonRoot":true,"runAsUser":10001,"runAsGroup":10001,"fsGroup":10001,"fsGroupChangePolicy":"OnRootMismatch","seccompProfile":{"type":"RuntimeDefault"}},
             "initContainers":[export], "containers":[transfer],
             "volumes":[
-                {"name":"snapshot","persistentVolumeClaim":{"claimName":request.view.volume_reference,"readOnly":true}},
+                {"name":"snapshot","persistentVolumeClaim":{"claimName":inputs.volume_reference,"readOnly":true}},
                 {"name":"input","downwardAPI":{"defaultMode":292,"items":[{"path":"request.json","fieldRef":{"apiVersion":"v1","fieldPath":format!("metadata.annotations['{INPUT}']")}}]}},
                 {"name":"output","emptyDir":{"sizeLimit":"17Gi"}}
             ]
         }
-    })).map_err(|_| invalid())
-}
-
-pub(super) fn invalid() -> AdapterError {
-    AdapterError::Rejected(
-        "snapshot exporter Pod identity or execution contract is inconsistent".into(),
-    )
+    })).map_err(|_| InvalidExportPodSpec)
 }

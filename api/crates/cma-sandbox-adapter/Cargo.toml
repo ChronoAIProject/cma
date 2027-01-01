@@ -2123,3 +2123,28 @@ items = [
     "monitoring_transport_policy::MonitoringBase::fragment", "monitoring_transport_policy::monitoring_base_allowed",
     "monitoring_transport_policy::monitoring_response_allowed", "monitoring_transport_policy::monitoring_chunk_fits",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Build the native Home snapshot exporter Pod with its exact canonical projected inputs."
+items = [
+    "home_export_job_name",
+    "home_export_job_name::home_export_job_prefix",
+    "home_snapshot_job_spec",
+    "home_snapshot_job_spec::DIGEST",
+    "home_snapshot_job_spec::INPUT",
+    "home_snapshot_job_spec::LABEL",
+    "home_snapshot_job_spec::OUTPUT",
+    "home_snapshot_job_spec::REQUEST",
+    "home_snapshot_job_spec::HomeExportJobInputs",
+    "home_snapshot_job_spec::HomeExportJobInputs::controller",
+    "home_snapshot_job_spec::HomeExportJobInputs::digest",
+    "home_snapshot_job_spec::HomeExportJobInputs::export_json",
+    "home_snapshot_job_spec::HomeExportJobInputs::image",
+    "home_snapshot_job_spec::HomeExportJobInputs::namespace",
+    "home_snapshot_job_spec::HomeExportJobInputs::request_json",
+    "home_snapshot_job_spec::HomeExportJobInputs::volume_reference",
+    "home_snapshot_job_spec::InvalidExportPodSpec",
+    "home_snapshot_job_spec::export_pod_name",
+    "home_snapshot_job_spec::desired_export_pod",
+]

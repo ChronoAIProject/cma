@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_job_name.rs
++++ b/src/provider/home_export_job_name.rs
+@@ -11,3 +11,3 @@
+     }
+-    Some(&digest[..48])
++    Some(&digest[..47])
+ }
