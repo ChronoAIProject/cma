@@ -256,10 +256,10 @@ pub enum LegacyWireEvidence {
 
 /// A retained wire envelope proves the original request only when both values match exactly.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires match envelope {
-        LegacyWireEnvelope::Present(stored) if uses_wire => read_fields.requires((stored,)),
-        _ => true,
-    },
+    requires creation_wire_readable(
+        envelope, uses_wire,
+        read_fields
+    ),
     ensures creation_legacy_wire(envelope, uses_wire, deployment, digest, read_fields, result)
 ))]
 pub fn legacy_wire_evidence<'a, T>(
