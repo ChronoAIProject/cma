@@ -110,6 +110,23 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Publish the observed answer deliverable status with its existing JSON labels."
+items = [
+    "DeliverableStatus",
+    "DeliverableStatus::Changed",
+    "DeliverableStatus::Denied",
+    "DeliverableStatus::Missing",
+    "DeliverableStatus::NotReady",
+    "DeliverableStatus::Ready",
+    "DeliverableStatus::TooLarge",
+    "DeliverableStatus::Unavailable",
+    "DeliverableStatus::Unchecked",
+    "DeliverableStatus::VersionChanged",
+    "deliverable_status_wire",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide whether a private message checkpoint still belongs to the Agent, and how it follows an update or a reconnect."
 items = [
     "message_checkpoint",

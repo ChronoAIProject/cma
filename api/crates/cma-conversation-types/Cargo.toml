@@ -204,8 +204,8 @@ text = "Admit an operation or call an agent provider."
 
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "Only the listed crates may depend directly on this crate."
-crates = ["layer2-core"]
+text = "Layer 2 uses the conversation records. Documents uses the deliverable resource identity."
+crates = ["cma-documents", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

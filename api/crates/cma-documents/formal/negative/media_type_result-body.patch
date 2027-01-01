@@ -1,0 +1,9 @@
+--- a/src/media_rules.rs
++++ b/src/media_rules.rs
+@@ -61,5 +61,5 @@
+             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+         }
+-        NativeFormat::Csv => "text/csv",
++        NativeFormat::Csv => "text/plain",
+         NativeFormat::Zip => "application/zip",
+         NativeFormat::Json => "application/json",

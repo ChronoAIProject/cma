@@ -1,5 +1,7 @@
 verus! {
 
+pub use baseline_review::baseline_prefix;
+
 pub open spec fn access_result(owner: bool, direct: Option<DocumentPermission>, link: Option<DocumentPermission>, result: Result<DocumentAccess, DocumentError>) -> bool {
     let comment = direct == Some(DocumentPermission::Comment) || link == Some(DocumentPermission::Comment);
     let read = direct == Some(DocumentPermission::Read) || link == Some(DocumentPermission::Read);
@@ -823,54 +825,6 @@ pub open spec fn revoke_grants_result(before: Seq<DocumentShare>, after: Seq<Doc
         && result == if after.len() < before.len() { Ok(()) } else { Err(DocumentError::NotFound) }
 }
 
-pub mod grant_proofs {
-use super::*;
-pub broadcast proof fn unchanged_filter(before: Seq<DocumentShare>, after: Seq<DocumentShare>, subject: &str, removed: bool)
-    requires #[trigger] remove_share_result(before, after, subject, removed)
-    ensures retained_grants(before, after, subject),
-        !removed ==> after == before.filter(|s: DocumentShare| s.subject@ != subject@),
-{
-    reveal_with_fuel(Seq::filter, 2);
-    let keep = |s: DocumentShare| s.subject@ != subject@;
-    if removed {
-        let i = choose|i:int| 0 <= i < before.len() && #[trigger] before[i].subject@ == subject@ && no_share(before, subject, i)
-            && after == before.remove(i);
-        let head = before.take(i);
-        let rest = before.skip(i+1);
-        let item = seq![before[i]];
-        assert(before =~= (head + item) + rest);
-        assert(after =~= head + rest);
-        Seq::filter_distributes_over_add(head, item, keep);
-        Seq::filter_distributes_over_add(head + item, rest, keep);
-        Seq::filter_distributes_over_add(head, rest, keep);
-        assert(item.last() == before[i]);
-        assert(item.drop_last() =~= Seq::empty());
-        assert(!keep(item.last()));
-        assert(item.filter(keep) =~= Seq::empty());
-        assert((head + item).filter(keep) =~= head.filter(keep));
-    } else {
-        assert(before == after);
-        assert(before.filter(keep) =~= before) by {
-            assert(forall|j:int| 0 <= j < before.len() ==> keep(#[trigger] before[j]));
-            all_retained(before, subject);
-        }
-    }
-}
-pub proof fn all_retained(rows: Seq<DocumentShare>, subject: &str)
-    requires no_share(rows, subject, rows.len() as int)
-    ensures rows.filter(|s:DocumentShare| s.subject@ != subject@) == rows
-    decreases rows.len()
-{
-    reveal(Seq::filter);
-    if rows.len() > 0 {
-        let prefix = rows.drop_last();
-        assert(no_share(prefix,subject,prefix.len() as int));
-        all_retained(prefix,subject);
-        assert(prefix.push(rows.last()) =~= rows);
-    }
-}
-}
-
 pub open spec fn replay_outcome_result(outcome: DocumentMutation, current: Result<DocumentAccess,DocumentError>, result: Result<DocumentMutation,DocumentError>) -> bool {
     result == match current {
         Err(error) => Err(error),
@@ -903,6 +857,33 @@ pub open spec fn grant_admission_result(caller: &str, subject: &str, erasing: bo
     (result == Ok(())) == (canonical && registered && !erasing)
         && (result == Err(DocumentError::InvalidShareRecipient)) == !canonical
         && (result == Err(DocumentError::ShareRecipientUnavailable)) == (canonical && (!registered || erasing))
+}
+pub open spec fn grant_subject_result(
+    caller: &str,
+    subject: &str,
+    result: Result<(), DocumentError>,
+) -> bool {
+    result == if recipient_text_result(subject, caller, true) {
+        Ok(())
+    } else {
+        Err(DocumentError::InvalidShareRecipient)
+    }
+}
+pub open spec fn grant_recipient_standing_result(
+    erasing: bool,
+    result: Result<(), DocumentError>,
+) -> bool {
+    result == if erasing { Err(DocumentError::ShareRecipientUnavailable) } else { Ok(()) }
+}
+pub open spec fn live_document_row_result<T>(
+    tombstone: Result<Option<T>, DocumentError>,
+    result: Result<bool, DocumentError>,
+) -> bool {
+    result == match tombstone {
+        Ok(None) => Ok(true),
+        Ok(Some(_)) => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 pub open spec fn recipient_selection_result<T>(hit: Option<T>, erasing: bool, result: Option<Option<T>>) -> bool {
     (result is None) == (hit is None)
@@ -1014,31 +995,6 @@ pub open spec fn bucket_retained(keys: Seq<String>, cursor: Option<&str>) -> Seq
             prior
         }
     }
-}
-
-pub mod bucket_proofs {
-use super::*;
-
-pub broadcast proof fn bucket_step(keys: Seq<String>, cursor: Option<&str>, end: int)
-    requires 0 <= end < keys.len()
-    ensures
-        #[trigger] bucket_retained(keys.take(end + 1), cursor)
-        == if bucket_eligible(keys[end], cursor)
-                && (bucket_retained(keys.take(end), cursor).len() == 0 || bucket_retained(keys.take(end), cursor).last()@ != keys[end]@) {
-            bucket_retained(keys.take(end), cursor).push(keys[end])
-        } else {
-            bucket_retained(keys.take(end), cursor)
-        },
-{
-    assert(keys.take(end + 1).drop_last() =~= keys.take(end));
-    assert(keys.take(end + 1).last() == keys[end]);
-}
-
-pub broadcast proof fn bucket_complete(keys: Seq<String>, cursor: Option<&str>)
-    ensures #[trigger] bucket_retained(keys.take(keys.len() as int), cursor) == bucket_retained(keys, cursor),
-{
-    assert(keys.take(keys.len() as int) =~= keys);
-}
 }
 
 pub open spec fn bucket_cursor_result(keys: Seq<String>, result: Option<&str>) -> bool {
@@ -1340,27 +1296,6 @@ pub open spec fn visible_rows<T>(rows: Seq<Option<T>>) -> Seq<T>
         }
     }
 }
-pub mod projection_proofs {
-use super::*;
-pub broadcast proof fn visible_complete<T>(rows: Seq<Option<T>>)
-    ensures #[trigger] visible_rows(rows.take(rows.len() as int)) == visible_rows(rows),
-{
-    assert(rows.take(rows.len() as int) =~= rows);
-}
-
-pub broadcast proof fn visible_step<T>(rows: Seq<Option<T>>, end: int)
-    requires 0 <= end < rows.len()
-    ensures #[trigger] visible_rows(rows.take(end + 1))
-        == match rows[end] {
-            Some(value) => visible_rows(rows.take(end)).push(value),
-            None => visible_rows(rows.take(end)),
-        },
-{
-    assert(rows.take(end + 1).drop_last() =~= rows.take(end));
-    assert(rows.take(end + 1).last() == rows[end]);
-}
-}
-
 pub open spec fn edit_action_result(command: &Command, checked: Result<(),DocumentError>, existing: Option<&str>, requested: &str, result: Result<EditAction,DocumentError>) -> bool {
     let admissible = checked is Ok && existing is None;
     let replay = checked is Ok && existing is Some && existing->Some_0@ == requested@;
@@ -1456,44 +1391,6 @@ pub open spec fn link_retained(before: Seq<StoredLink>, after: Seq<StoredLink>, 
     retained_links(before, id) == retained_links(after, id)
         && (before.len() == after.len() ==> before == after)
 }
-pub mod link_proofs {
-use super::*;
-pub broadcast proof fn removed_link(rows: Seq<StoredLink>, id: &str, at: int)
-    requires 0 <= at < rows.len(), rows[at].metadata.id@ == id@
-    ensures #[trigger] retained_links(rows.remove(at), id) == retained_links(rows, id)
-{
-    reveal_with_fuel(Seq::filter, 2);
-    let keep = |row:StoredLink| row.metadata.id@ != id@;
-    let head = rows.take(at);
-    let item = seq![rows[at]];
-    let rest = rows.skip(at+1);
-    assert(rows =~= (head + item) + rest);
-    assert(rows.remove(at) =~= head + rest);
-    Seq::filter_distributes_over_add(head, item, keep);
-    Seq::filter_distributes_over_add(head + item, rest, keep);
-    Seq::filter_distributes_over_add(head, rest, keep);
-    assert(item.last() == rows[at]);
-    assert(item.drop_last() =~= Seq::empty());
-    assert(!keep(item.last()));
-    assert(item.filter(keep) =~= Seq::empty());
-    assert((head + item).filter(keep) =~= head.filter(keep));
-}
-pub broadcast proof fn unchanged_link(rows: Seq<StoredLink>, id: &str)
-    requires #[trigger] link_prefix(rows, id, rows.len() as int)
-    ensures retained_links(rows, id) == rows
-    decreases rows.len()
-{
-    reveal(Seq::filter);
-    if rows.len() > 0 {
-        let prefix = rows.drop_last();
-        assert(link_prefix(prefix, id, prefix.len() as int));
-        unchanged_link(prefix, id);
-        assert(prefix.push(rows.last()) =~= rows);
-    }
-}
-
-}
-
 pub open spec fn retained_comments(rows: Seq<DocumentComment>, id: &str) -> Seq<DocumentComment> {
     rows.filter(|row:DocumentComment| row.id@ != id@)
 }
@@ -1514,46 +1411,6 @@ pub open spec fn comment_retained(before: Seq<DocumentComment>, after: Seq<Docum
     retained_comments(before, id) == retained_comments(after, id)
         && (before.len() == after.len() ==> before == after)
 }
-pub mod comment_proofs {
-use super::*;
-pub broadcast proof fn removed_comment(rows: Seq<DocumentComment>, id: &str, at: int)
-    requires 0 <= at < rows.len(), rows[at].id@ == id@
-    ensures #[trigger] retained_comments(rows.remove(at), id) == retained_comments(rows, id)
-{
-    reveal_with_fuel(Seq::filter, 2);
-    let keep = |row:DocumentComment| row.id@ != id@;
-    let head = rows.take(at);
-    let item = seq![rows[at]];
-    let rest = rows.skip(at+1);
-    assert(rows =~= (head + item) + rest);
-    assert(rows.remove(at) =~= head + rest);
-    Seq::filter_distributes_over_add(head, item, keep);
-    Seq::filter_distributes_over_add(head + item, rest, keep);
-    Seq::filter_distributes_over_add(head, rest, keep);
-    assert(item.last() == rows[at]);
-    assert(item.drop_last() =~= Seq::empty());
-    assert(!keep(item.last()));
-    assert(item.filter(keep) =~= Seq::empty());
-    assert((head + item).filter(keep) =~= head.filter(keep));
-}
-pub broadcast proof fn unchanged_comment(rows: Seq<DocumentComment>, id: &str)
-    requires #[trigger] comment_prefix(rows, id, rows.len() as int)
-    ensures retained_comments(rows, id) == rows
-    decreases rows.len()
-{
-    reveal(Seq::filter);
-    if rows.len() > 0 {
-        let prefix = rows.drop_last();
-        assert(comment_prefix(prefix, id, prefix.len() as int));
-        unchanged_comment(prefix, id);
-        assert(prefix.push(rows.last()) =~= rows);
-    }
-}
-
-}
-
-
-
 pub open spec fn confirmed_delete_result(error: bool, deleted: bool, actual: (&str,u64), requested: (&str,u64), version: u64, result: Result<(), DocumentError>) -> bool {
     let confirmed = !error && deleted && actual.0@ == requested.0@ && actual.1 == requested.1 && version == 2;
     result == if confirmed { Ok(()) } else { Err(DocumentError::Corrupt) }

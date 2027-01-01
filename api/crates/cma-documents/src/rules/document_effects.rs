@@ -22,11 +22,7 @@ pub fn deletion_id(id: &[u8]) -> Result<(), DocumentError> {
 /// A missing live owner row warrants one tombstone lookup. Other failures are final.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deletion_owner_read_result(read, result)))]
 pub fn deletion_owner_read<T>(read: Result<T, DocumentError>) -> Result<Option<T>, DocumentError> {
-    match read {
-        Ok(record) => Ok(Some(record)),
-        Err(DocumentError::NotFound) => Ok(None),
-        Err(error) => Err(error),
-    }
+    super::deletion_owner_lookup(read)
 }
 
 /// Validate a requested reclamation receipt before reading the tombstone.
@@ -41,10 +37,7 @@ pub fn quota_receipt_request(id: Option<&str>) -> Result<Option<&str>, DocumentE
 /// Only a retained tombstone can back a named reclamation receipt.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures quota_receipt_result(read, result)))]
 pub fn required_tombstone<T>(read: Option<T>) -> Result<T, DocumentError> {
-    match read {
-        Some(receipt) => Ok(receipt),
-        None => Err(DocumentError::NotFound),
-    }
+    super::deletion_owner_readback(Ok(read))
 }
 
 /// A configured quota port supplies the snapshot. An absent port leaves quota disabled.
@@ -100,9 +93,7 @@ pub fn fuzzy_recipient_standing<'a>(caller: &str, subject: &'a str) -> Option<(&
 /// Erasure takes precedence over directory configuration and lookup.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recipient_lookup_result(erasing, port, result)))]
 pub fn recipient_lookup<T>(erasing: bool, port: Option<T>) -> Result<T, DocumentError> {
-    if erasing {
-        return Err(DocumentError::ShareRecipientUnavailable);
-    }
+    super::grant_recipient_standing(erasing)?;
     super::directory_port(port)
 }
 

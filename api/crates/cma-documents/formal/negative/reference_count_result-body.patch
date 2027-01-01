@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -165,3 +165,3 @@
+ pub fn reference_count(count: usize) -> bool {
+-    count <= 32
++    count < 32
+ }
