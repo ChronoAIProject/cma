@@ -1,6 +1,6 @@
 --- a/src/mutation_guard.rs
 +++ b/src/mutation_guard.rs
-@@ -34,3 +34,3 @@
+@@ -92,3 +92,3 @@
      match (left, right) {
 -        (Some(left), Some(right)) => equal(left, right),
 +        (Some(left), Some(right)) => equal(left, left),
