@@ -164,3 +164,27 @@ pub fn live_skill_reply_matches(
 ) -> bool {
     fence == reported_fence && operation == reported_operation
 }
+
+#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LiveSkillRetry {
+    Retry,
+    CountPreparation,
+    PreparationExhausted,
+}
+
+// Rule — Only an upgrade without pinned material spends the durable preparation budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures live_skill_preparation_rule(latest, max_attempts, result)))]
+pub fn live_skill_preparation_retry(
+    latest: Option<(bool, bool, u32)>,
+    max_attempts: u32,
+) -> LiveSkillRetry {
+    let Some((true, false, used)) = latest else {
+        return LiveSkillRetry::Retry;
+    };
+    if used >= max_attempts.saturating_sub(1) {
+        LiveSkillRetry::PreparationExhausted
+    } else {
+        LiveSkillRetry::CountPreparation
+    }
+}

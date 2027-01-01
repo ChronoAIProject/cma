@@ -134,4 +134,13 @@ pub fn check_live_skill_reply_rule(fence: u64, reported_fence: u64, expected: &s
     assert(matches == (fence == reported_fence && expected@ == reported@)); // checks live_skill_reply_rule with check_live_skill_reply_rule in skill_publication::live_install_requires_the_exact_reply_envelope
 }
 
+pub fn check_live_skill_preparation_rule(used: u32, has_material: bool) {
+    let unpinned = live_skill_preparation_retry(Some((true, false, used)), 5);
+    assert(unpinned == if used >= 4 { LiveSkillRetry::PreparationExhausted } else { LiveSkillRetry::CountPreparation }); // checks live_skill_preparation_rule with check_live_skill_preparation_rule in skill_publication::live_installation_spends_only_unpinned_upgrade_preparation
+    let pinned = live_skill_preparation_retry(Some((true, has_material, used)), 5);
+    assert(has_material ==> pinned == LiveSkillRetry::Retry);
+    let legacy = live_skill_preparation_retry(Some((false, false, used)), 5);
+    assert(legacy == LiveSkillRetry::Retry);
+}
+
 }

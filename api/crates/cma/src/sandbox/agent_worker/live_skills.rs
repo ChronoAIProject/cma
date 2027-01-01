@@ -7,7 +7,8 @@ use cma_sandbox_ops::agent_worker::{
     skill_publication::current_skill_fence,
     skill_publication_rules::{
         live_skill_needs_restored, live_skill_origin_is_current, live_skill_parents_ready,
-        live_skill_release_matches, live_skill_reply_matches, live_skill_runtime,
+        live_skill_preparation_retry, live_skill_release_matches, live_skill_reply_matches,
+        live_skill_runtime, LiveSkillRetry,
     },
     skill_request,
 };
@@ -304,15 +305,14 @@ impl AgentWorker {
     async fn retry_skill(&self, agent: Agent, now: SystemTime) -> Result<(), SandboxStoreError> {
         // Lifecycle reconnection can reset worker attempts; the admitted skill
         // owns its preparation budget. Pinned material requires runtime evidence.
-        let preparing = agent
-            .work
-            .live_skills
-            .last()
-            .filter(|item| item.previous.is_some() && item.material.is_none());
-        if preparing.is_some_and(|item| {
-            item.preparation_retries
-                >= layer3_adapter::MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS - 1
-        }) {
+        let latest = agent.work.live_skills.last().map(|item| {
+            (item.previous.is_some(), item.material.is_some(), item.preparation_retries)
+        });
+        let retry = live_skill_preparation_retry(
+            latest,
+            layer3_adapter::MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS,
+        );
+        if retry == LiveSkillRetry::PreparationExhausted {
             let context = self
                 .context(&agent)
                 .await
@@ -337,7 +337,7 @@ impl AgentWorker {
             "agent_skill_installation_unavailable",
             "live skill installation requires retry",
         );
-        let count_preparation_retry = preparing.is_some();
+        let count_preparation_retry = retry == LiveSkillRetry::CountPreparation;
         self.schedule_skill_retry(agent, &failure, now, count_preparation_retry)
             .await
     }

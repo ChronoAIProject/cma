@@ -1,0 +1,7 @@
+--- a/src/agent_worker/skill_publication_rules.rs
++++ b/src/agent_worker/skill_publication_rules.rs
+@@ -184,3 +184,3 @@
+     };
+-    if used >= max_attempts.saturating_sub(1) {
++    if used > max_attempts.saturating_sub(1) {
+         LiveSkillRetry::PreparationExhausted

@@ -95,4 +95,15 @@ pub open spec fn live_skill_reply_rule(
     result <==> fence == reported_fence && operation@ == reported_operation@
 }
 
+pub open spec fn live_skill_preparation_rule(
+    latest: Option<(bool, bool, u32)>, max_attempts: u32, result: LiveSkillRetry,
+) -> bool {
+    match latest {
+        Some((true, false, used)) if used as int + 1 >= max_attempts as int =>
+            result == LiveSkillRetry::PreparationExhausted,
+        Some((true, false, _)) => result == LiveSkillRetry::CountPreparation,
+        _ => result == LiveSkillRetry::Retry,
+    }
+}
+
 }

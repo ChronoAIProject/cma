@@ -326,3 +326,16 @@ fn live_install_requires_the_exact_reply_envelope() {
     assert!(!live_skill_reply_matches(7, 6, "install", "install"));
     assert!(!live_skill_reply_matches(7, 7, "install", "foreign"));
 }
+
+#[test]
+fn live_installation_spends_only_unpinned_upgrade_preparation() {
+    use cma_sandbox_ops::agent_worker::skill_publication_rules::{
+        live_skill_preparation_retry, LiveSkillRetry,
+    };
+    let max = layer3_adapter::MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS;
+    assert_eq!(live_skill_preparation_retry(None, max), LiveSkillRetry::Retry);
+    assert_eq!(live_skill_preparation_retry(Some((false, false, u32::MAX)), max), LiveSkillRetry::Retry);
+    assert_eq!(live_skill_preparation_retry(Some((true, true, u32::MAX)), max), LiveSkillRetry::Retry);
+    assert_eq!(live_skill_preparation_retry(Some((true, false, max - 2)), max), LiveSkillRetry::CountPreparation);
+    assert_eq!(live_skill_preparation_retry(Some((true, false, max - 1)), max), LiveSkillRetry::PreparationExhausted);
+}
