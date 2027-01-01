@@ -1,6 +1,7 @@
 //! Records and accounting for the measured custody index.
 
 pub mod model;
+pub mod root_store;
 pub mod sharded_capacity;
 pub mod sharded_generation;
 

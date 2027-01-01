@@ -17,6 +17,7 @@ use super::sandbox_mongo::{
 use super::transaction_terminal::GuardedTerminal;
 
 pub(crate) mod command;
+#[path = "measured_capture/indexed/ports.rs"]
 mod indexed;
 pub(crate) mod ledger;
 mod preview;
@@ -34,22 +35,7 @@ pub(crate) enum Capture {
 
 pub(crate) use cma_usage::measured_index::CaptureError;
 
-enum TransactionError {
-    Store(CaptureError),
-    Driver(mongodb::error::Error),
-}
-
-impl From<CaptureError> for TransactionError {
-    fn from(error: CaptureError) -> Self {
-        Self::Store(error)
-    }
-}
-
-impl From<mongodb::error::Error> for TransactionError {
-    fn from(error: mongodb::error::Error) -> Self {
-        Self::Driver(error)
-    }
-}
+use cma_usage::measured_index::root_store::TransactionError;
 
 #[derive(Clone)]
 pub(crate) struct MeasuredCapture {

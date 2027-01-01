@@ -281,3 +281,73 @@ fn legacy_generation_preserves_inclusive_certificate_bound() {
         Err(CaptureError::Unavailable)
     ));
 }
+
+#[test]
+fn generation_decoder_and_manifest_authority_use_retained_inputs() {
+    use cma_usage::measured_index_root_rules::{
+        measured_index_legacy_root, measured_index_manifest_read, measured_index_manifest_write,
+        measured_index_ready_generation,
+        measured_index_root_error, measured_index_root_exists, measured_index_same_epoch,
+        measured_index_select_generation, IndexedGenerationRead, IndexedManifestRead,
+        IndexedManifestWrite, IndexedStoredRoot,
+    };
+
+    assert!(matches!(
+        measured_index_select_generation(Some(i64::MAX), Some(2)),
+        IndexedGenerationRead::Sharded(generation) if generation == i64::MAX as u64
+    ));
+    assert!(matches!(
+        measured_index_select_generation(Some(0), Some(1)),
+        IndexedGenerationRead::Legacy(0)
+    ));
+    for (generation, version) in [(Some(-1), Some(1)), (Some(3), Some(3)), (None, Some(2))] {
+        assert!(matches!(
+            measured_index_select_generation(generation, version),
+            IndexedGenerationRead::Corrupt
+        ));
+    }
+    assert!(measured_index_same_epoch(3, 3, "floor", "floor"));
+    assert!(!measured_index_same_epoch(3, 4, "floor", "floor"));
+    assert!(!measured_index_same_epoch(3, 3, "floor", "other"));
+    assert_eq!(measured_index_ready_generation(3, true), Some(3));
+    assert_eq!(measured_index_ready_generation(3, false), None);
+    assert_eq!(
+        measured_index_legacy_root(IndexedStoredRoot::<_, u64>::Legacy(3)),
+        Some(3)
+    );
+    assert_eq!(
+        measured_index_legacy_root(IndexedStoredRoot::<u64, _>::Sharded(3)),
+        None
+    );
+    assert!(matches!(
+        measured_index_manifest_write("manifest", 3, 2, Some("previous")),
+        IndexedManifestWrite::Replace { id: "manifest", generation: 3, version: 2, previous: "previous" }
+    ));
+    assert!(matches!(
+        measured_index_manifest_write("manifest", 3, 2, None),
+        IndexedManifestWrite::Insert
+    ));
+    assert!(matches!(
+        measured_index_manifest_read(Some(7u64), Some("digest")),
+        IndexedManifestRead::Open { row: 7, digest: "digest" }
+    ));
+    assert!(matches!(
+        measured_index_manifest_read::<u64>(None, None),
+        IndexedManifestRead::Empty
+    ));
+    assert!(matches!(
+        measured_index_manifest_read(Some(8u64), None),
+        IndexedManifestRead::Corrupt
+    ));
+    assert!(matches!(
+        measured_index_manifest_read::<u64>(None, Some("digest")),
+        IndexedManifestRead::Corrupt
+    ));
+    assert!(measured_index_root_exists(Some(&3)));
+    assert!(!measured_index_root_exists::<u64>(None));
+    assert_eq!(
+        measured_index_root_error(Some("retained"), "driver"),
+        "retained"
+    );
+    assert_eq!(measured_index_root_error(None, "driver"), "driver");
+}

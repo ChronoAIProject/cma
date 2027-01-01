@@ -1,0 +1,5 @@
+--- a/src/measured_index_root_rules_spec.rs
++++ b/src/measured_index_root_rules_spec.rs
+@@ -33,1 +33,1 @@
+-    &&& (root matches IndexedStoredRoot::Legacy(value) ==> legacy == Some(value))
++    &&& true
