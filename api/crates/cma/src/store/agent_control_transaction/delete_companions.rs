@@ -229,7 +229,7 @@ fn checkout_identity(tree: &Worktree) -> CheckoutIdentity<'_> {
     }
 }
 
-// formal: core — Match original and current checkout identity. | Domain Worktree | Borrow the two original records and compare every retained coordinate. | cma_core_store::delete_publication::checkout::same_checkout_identity
+// formal: blocked — Match original and current checkout identity. | cross-crate call | Core Store proves same_checkout_identity. This function borrows every compared field of the two records. | store::agent_control_transaction::delete_companions::tests::removed_ready_checkout_requires_consistent_original_conversation
 fn same_checkout(saved: &Worktree, current: &Worktree) -> bool {
     same_checkout_identity(checkout_identity(saved), checkout_identity(current))
 }

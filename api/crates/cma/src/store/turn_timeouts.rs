@@ -23,7 +23,7 @@ pub(crate) mod discovery;
 pub(in crate::store) mod floor;
 pub(in crate::store) mod purge;
 
-// formal: core — Apply the guarded commit result and confirm an unknown outcome through the original receipt read. | cma_core_store::turn_timeout_publication::rules::commit_action
+// formal: blocked — Apply the guarded commit result and confirm an unknown outcome through the original receipt read. | MongoDB driver | Core Store proves commit_action. This function owns the transaction and reads the receipt again after an unknown commit. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::turn_timeout_tests::turn_policy_uncertain_commit_reconciles_without_repeating_the_terminal
 pub(crate) async fn settle(
     store: &MongoSandboxStore,
     proof: &TurnTimeoutSettlement,
@@ -66,7 +66,7 @@ pub(crate) async fn settle(
     }
 }
 
-// formal: core — Keep the exact command check and use the qualified parent and competing-command selectors in the same session. | cma_core_store::turn_timeout_publication::parent_write
+// formal: blocked — Keep the exact command check and use the qualified parent and competing-command selectors in the same session. | MongoDB driver | Core Store builds the parent write and the competing-command selector. This function sends them in one session and compares the matched counts. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::turn_timeout_tests::turn_policy_terminal_loses_to_a_committed_result
 async fn apply(
     store: &MongoSandboxStore,
     proof: &TurnTimeoutSettlement,
@@ -129,7 +129,7 @@ async fn apply(
     Ok(())
 }
 
-// formal: core — Project the original checkpoint, Agent and optional dispatch sequence into the retained receipt. | cma_core_store::turn_timeout_publication::receipt_document
+// formal: blocked — Project the original checkpoint, Agent and optional dispatch sequence into the retained receipt. | cross-crate call | Core Store builds the receipt document. This function passes it the checkpoint, the Agent and the dispatch sequence of the proof. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::turn_timeout_tests::turn_policy_terminal_is_atomic_and_replays_after_restart
 fn receipt(proof: &TurnTimeoutSettlement) -> Result<Document, SandboxStoreError> {
     receipt_document(
         &proof.checkpoint().update_id,
@@ -144,7 +144,7 @@ fn receipt(proof: &TurnTimeoutSettlement) -> Result<Document, SandboxStoreError>
     )
 }
 
-// formal: core — Read the retained receipt before decoding and checking the original command status. | cma_core_store::turn_timeout_publication::receipt_matches
+// formal: blocked — Read the retained receipt before decoding and checking the original command status. | MongoDB driver | Core Store proves receipt_matches. This function reads the command row and compares its status after the receipt. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::turn_timeout_tests::turn_policy_terminal_is_atomic_and_replays_after_restart
 async fn confirmed(
     store: &MongoSandboxStore,
     proof: &TurnTimeoutSettlement,

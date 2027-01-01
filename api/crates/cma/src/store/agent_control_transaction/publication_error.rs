@@ -29,7 +29,7 @@ impl From<SandboxStoreError> for PublicationError {
 }
 
 impl PublicationError {
-    // formal: core — Carry the driver's original error and map the two control refusals. | control_publication_error::rules::control_failure
+    // formal: blocked — Carry the driver's original error and map the two control refusals. | cross-crate call | Core Store proves control_failure. This function names each error of the log transaction for it and renders the answer as an apply error. | store::agent_control_transaction::restart_publication::error::tests::control_refusals_and_storage_failures_keep_their_meaning
     pub(in crate::store) fn into_control(self) -> ApplyError {
         let publication = match self {
             Self::LegacyTurnUnsettled => Publication::LegacyTurnUnsettled,
@@ -52,7 +52,7 @@ impl PublicationError {
         }
     }
 
-    // formal: core — Preserve the log error exactly and map the two legacy refusals. | control_publication_error::rules::log_failure
+    // formal: blocked — Preserve the log error exactly and map the two legacy refusals. | cross-crate call | Core Store proves log_failure. This function names each refusal for it and renders the answer as a log error. | store::sandbox_mongo_integration_tests::agent_transaction_tests::capacity_tests::mongo::deletion_count_ceiling_accepts_exactly_and_refuses_one_over
     pub(in crate::store) fn into_log(self) -> TransactionLogError {
         let publication = match self {
             Self::LegacyTurnUnsettled => Publication::LegacyTurnUnsettled,
@@ -64,5 +64,42 @@ impl PublicationError {
             LogFailure::Conflict => SandboxStoreError::Conflict.into(),
             LogFailure::Unchanged(error) => error,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refusal(error: PublicationError) -> AgentControlStoreError {
+        match error.into_control() {
+            ApplyError::Domain(error) => error,
+            ApplyError::Driver(error) => panic!("unexpected driver error: {error}"),
+        }
+    }
+
+    #[test]
+    fn control_refusals_and_storage_failures_keep_their_meaning() {
+        assert_eq!(
+            refusal(PublicationError::LegacyTurnUnsettled),
+            AgentControlStoreError::RestartTurnUnsettled
+        );
+        assert_eq!(
+            refusal(PublicationError::LegacyConflict),
+            AgentControlStoreError::Conflict
+        );
+        assert_eq!(
+            refusal(SandboxStoreError::AgentLogCapacityExceeded.into()),
+            AgentControlStoreError::RestartTurnUnsettled
+        );
+        assert_eq!(
+            refusal(SandboxStoreError::NotFound.into()),
+            AgentControlStoreError::NotFound
+        );
+        let driver = TransactionLogError::Driver(mongodb::error::Error::custom("connection lost"));
+        assert!(matches!(
+            PublicationError::from(driver).into_control(),
+            ApplyError::Driver(error) if error.get_custom::<&str>() == Some(&"connection lost")
+        ));
     }
 }

@@ -95,7 +95,7 @@ fn retained_open(open: &OriginalOpenReceipt) -> OriginalOpenReceipt {
     )
 }
 
-// formal: core — Validate the format-2 carrier and restore only the captured Original Open receipt. | cma_core_store::agent_capacity_recovery::original_open::recovery_original_open_matches
+// formal: blocked — Validate the format-2 carrier and restore only the captured Original Open receipt. | BSON | Core Store proves the carrier size, format and Original Open rules. This function decodes the document between those checks. | store::agent_capacity_recovery::records::tests::startup::numbered_open_roundtrips_the_exact_publication_through_the_frozen_carrier
 fn decode(document: Document, current: &Agent) -> Result<StoredRecovery, SandboxStoreError> {
     let encoded_bytes = bson::serialize_to_vec(&document)
         .map_err(|_| invalid())?
@@ -187,7 +187,7 @@ pub(in crate::store) async fn insert(
     Ok(())
 }
 
-// formal: core — Bound the exact BSON bytes after producing and validating the retained carrier. | cma_core_store::agent_capacity_recovery::carrier_envelope::recovery_carrier_size_fits
+// formal: blocked — Bound the exact BSON bytes after producing and validating the retained carrier. | BSON | Core Store proves recovery_carrier_size_fits. This function validates the result, encodes the document and measures its bytes. | store::agent_capacity_recovery::records::tests::startup::numbered_open_roundtrips_the_exact_publication_through_the_frozen_carrier
 fn encode(stored: &StoredRecovery) -> Result<Document, SandboxStoreError> {
     let work = &stored.work;
     stored.result.validate(work)?;
@@ -213,7 +213,7 @@ fn invalid() -> SandboxStoreError {
 
 /// Replace only the exact prior carrier, in the same transaction as S4's sole
 /// Agent CAS/publication. A successful carrier update alone grants no authority.
-// formal: core — Check the original carrier authority and next coordinates before the same-session replacement. | cma_core_store::agent_capacity_recovery::carrier_replace::recovery_carrier_can_replace
+// formal: blocked — Check the original carrier authority and next coordinates before the same-session replacement. | MongoDB driver | Core Store proves recovery_carrier_can_replace. This function sends the filtered replacement in the caller transaction and requires one match. | store::sandbox_mongo_integration_tests::agent_capacity_recovery_tests::records::capacity_carrier_insert_and_replace_obey_commit_abort_and_exact_cas
 pub(in crate::store) async fn replace(
     store: &MongoSandboxStore,
     current: &StoredRecovery,

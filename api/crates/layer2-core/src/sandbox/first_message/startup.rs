@@ -43,7 +43,7 @@ impl FirstMessageRecord {
     }
     /// Close a never-dispatched creation input when conversation startup ends.
     /// This does not authorize retry on the failed Agent or invent a turn.
-    // formal: core — Validate the record, then retain, fail or refuse it by its state and attempt fields. | first message record without a verified export | A refused record stays unchanged. | cma_sandbox_domain::first_message_shape::first_message_startup_step
+    // formal: blocked — Validate the record, then retain, fail or refuse it by its state and attempt fields. | cross-crate call | Sandbox Domain proves the step of every state. This function validates the record first and leaves a refused record unchanged. | sandbox::agent_capacity_recovery::tests::first_message_outcome_survives_repeated_dry_runs_and_restart
     pub fn fail_startup(&mut self, at: String) -> Result<(), SandboxModelError> {
         self.validate()?;
         // A bound creation command can finish before startup does. Keep its
@@ -84,12 +84,12 @@ impl FirstMessageRecord {
             })
     }
 
-    // formal: core — Return the attempt answer for every attempt field of this record. | first message record without a verified export | The rule needs all eight fields empty. | cma_sandbox_domain::first_message_shape::first_message_unattempted
+    // formal: blocked — Return the attempt answer for every attempt field of this record. | cross-crate call | Sandbox Domain proves that all eight attempt fields are empty. This function returns that answer. | sandbox::agent_operation_tests::budget_recovery_tests::unattempted_first_message_budget_refusal_is_terminal_and_not_replayable
     fn unattempted(&self) -> bool {
         self.startup_decision().unattempted
     }
 
-    // formal: core — Pass the stored state as the state of the same name, with every attempt field and the terminal evidence, and return both answers. | first message record without a verified export | Each of the seven stored states has exactly one state in the rule. | cma_sandbox_domain::first_message_shape::first_message_startup_step
+    // formal: blocked — Pass the stored state as the state of the same name, with every attempt field and the terminal evidence, and return both answers. | cross-crate call | Sandbox Domain proves both answers. This function names each of the seven stored states and passes every field. | sandbox::agent_capacity_recovery::tests::first_message_outcome_survives_repeated_dry_runs_and_restart
     fn startup_decision(&self) -> StartupDecision {
         let record = FirstMessageShape {
             state: match self.state {

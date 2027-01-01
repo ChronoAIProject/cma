@@ -125,7 +125,7 @@ impl Removal<'_> {
         }
     }
 
-    // formal: core — Project the retained keys and check the actual owner scope in Access. | rules::owns_erasure_sandbox
+    // formal: blocked — Project the retained keys and check the actual owner scope in Access. | cross-crate call | Access proves owns_erasure_sandbox. This function passes it the retained keys, the subject and the Sandboxes of the erasure. | store::resource_access::execution::mongo_tests::direct_erasure::indexed_execution_erasure_preserves_foreign_grants_and_is_idempotent
     fn owns(&self, keys: &records::ErasureKeys) -> bool {
         let keys = keys.retained_keys();
         cma_access::execution_erasure::owns_erasure_sandbox(
@@ -135,7 +135,7 @@ impl Removal<'_> {
         )
     }
 
-    // formal: core — Project the retained keys and check the actual organization scope in Access. | rules::matches_erasure_actor
+    // formal: blocked — Project the retained keys and check the actual organization scope in Access. | cross-crate call | Access proves matches_erasure_actor. This function passes it the retained keys, the subject and the organization Sandboxes of the erasure. | store::resource_access::execution::mongo_tests::direct_erasure::indexed_execution_erasure_preserves_foreign_grants_and_is_idempotent
     fn actor(&self, keys: &records::ErasureKeys) -> bool {
         let keys = keys.retained_keys();
         cma_access::execution_erasure::matches_erasure_actor(
@@ -179,7 +179,7 @@ impl Removal<'_> {
         Ok(deleted)
     }
 
-    // formal: blocked — Read retained effects in ordinal order. | MongoDB async cursor and BSON | erasure_effect proves identity, sequence and settlement refusal in order. erasure_effects_complete proves the final count. | execution_erasure::erasure_checks_corruption_before_settlement_and_requires_the_full_count
+    // formal: blocked — Read retained effects in ordinal order. | MongoDB async cursor and BSON | erasure_effect proves identity, sequence and settlement refusal in order. erasure_effects_complete proves the final count. | store::resource_access::execution::mongo_tests::direct_erasure::independent_execution_erasure_waits_for_provider_settlement
     async fn require_settled_effects(
         &self,
         member: &ExecutionRecordV1,
@@ -480,7 +480,7 @@ fn read_attribution(row: &Document) -> Result<records::ErasureKeys, EraseError> 
     mongodb::bson::deserialize_from_document(document.clone()).map_err(|_| EraseError::Corrupt)
 }
 
-// formal: core — Compare the retained family scope using the decoded key projections. | rules::same_erasure_scope
+// formal: blocked — Compare the retained family scope using the decoded key projections. | cross-crate call | Access proves same_erasure_scope. This function passes it the retained keys of both records. | store::resource_access::execution::mongo_tests::direct_erasure::indexed_execution_erasure_preserves_foreign_grants_and_is_idempotent
 fn same_scope(left: &records::ErasureKeys, right: &records::ErasureKeys) -> bool {
     cma_access::execution_erasure::same_erasure_scope(&left.retained_keys(), &right.retained_keys())
 }

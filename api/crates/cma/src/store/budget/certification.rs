@@ -151,7 +151,7 @@ impl OriginalDebit {
     }
 }
 
-// formal: core — Use Jiff and time for the accounting day requested by booking_day_check, then apply BookingDayCheck::matches. | budget::stored_booking_day::BookingDayCheck::matches
+// formal: blocked — Use Jiff and time for the accounting day requested by booking_day_check, then apply BookingDayCheck::matches. | Jiff time zone rules | Usage proves booking_day_check and BookingDayCheck::matches. The time zone library supplies the accounting day between them. | store::budget::inventory::certification_tests::v2::canonical_reader_rejects_invalid_v2_state_and_identity
 fn valid_booking(record: &TurnRecord, debit: StoredDebit, expected_units: u64) -> bool {
     let Some(check) = booking_day_check(debit.units, expected_units, debit.at, debit.owner_day)
     else {
@@ -178,7 +178,7 @@ fn conflict(record: &TurnRecord, final_units: u64, debit: Option<&OriginalDebit>
     }
 }
 
-// formal: core — Resolve the planned accounting day through Jiff and time before comparing the signed correction. | budget::stored_applied::AppliedBooking::matches_correction
+// formal: blocked — Resolve the planned accounting day through Jiff and time before comparing the signed correction. | Jiff time zone rules | Usage proves applied_booking and AppliedBooking::matches_correction. The time zone library supplies the accounting day between them. | store::budget::inventory::certification_tests::v2::canonical_reader_preserves_each_v2_state
 fn applied(
     record: &TurnRecord,
     final_units: u64,

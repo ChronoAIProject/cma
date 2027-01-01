@@ -87,7 +87,7 @@ struct Budget {
     bytes: usize,
 }
 impl Budget {
-    // formal: core — Serialize the current row and apply the exact bounded budget step. | cma_core_store::agent_capacity_recovery::lineage_bounds::recovery_lineage_budget_step
+    // formal: blocked — Serialize the current row and apply the exact bounded budget step. | BSON | Core Store proves recovery_lineage_budget_step. This function measures the encoded row and keeps the returned count and total. | store::agent_capacity_recovery::lineage::tests::child_budget_spans_pages_and_refuses_before_accumulation
     fn record(&mut self, row: &Document) -> Result<(), SandboxStoreError> {
         let bytes = mongodb::bson::serialize_to_vec(row)
             .map_err(|_| SandboxStoreError::Conflict)?

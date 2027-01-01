@@ -26,7 +26,7 @@ pub(in crate::store) struct ResultBinding {
 }
 
 impl ResultBinding {
-    // formal: core — Bind the observed Agent to the original carrier request before encoding. | cma_core_store::agent_capacity_recovery::result_rules::recovery_identity_matches
+    // formal: blocked — Bind the observed Agent to the original carrier request before encoding. | cross-crate call | Core Store proves recovery_identity_matches. This function passes it the Agent and the request and returns Conflict on a mismatch. | store::agent_capacity_recovery::receipts::tests::capacity_recovery_receipt_rejects_foreign_incarnation_and_changed_current_result
     pub(super) fn new(
         agent: &Agent,
         work: &RecoveryWork,
@@ -60,7 +60,7 @@ impl ResultBinding {
         Ok(value)
     }
 
-    // formal: core — Check observed work and digest shape before stored result bounds and completion time. | cma_core_store::agent_capacity_recovery::result_rules::recovery_result_bounds_match
+    // formal: blocked — Check observed work and digest shape before stored result bounds and completion time. | cross-crate call | Core Store proves recovery_result_bounds_match and recovery_result_completion_matches. This function checks the digest type and length and the publication time. | store::agent_capacity_recovery::receipts::tests::capacity_recovery_receipt_rejects_carrier_and_publication_tampering
     pub(super) fn validate(&self, work: &RecoveryWork) -> Result<(), SandboxStoreError> {
         work.validate().map_err(|_| super::invalid())?;
         let valid_digest =
@@ -80,7 +80,7 @@ impl ResultBinding {
         Ok(())
     }
 
-    // formal: core — Apply retained result validation before calling the canonical digest codec. | cma_core_store::agent_capacity_recovery::result_rules::recovery_result_bounds_match
+    // formal: blocked — Apply retained result validation before calling the canonical digest codec. | canonical digest codec | The retained result is validated first. The codec then encodes the version label, this result and the work. | store::agent_capacity_recovery::receipts::tests::capacity_recovery_receipt_rejects_carrier_and_publication_tampering
     pub(in crate::store) fn digest(
         &self,
         work: &RecoveryWork,
@@ -89,7 +89,7 @@ impl ResultBinding {
         publication::result_digest(&("cma.capacity-recovery.result/v2", self, work))
     }
 
-    // formal: core — Apply the exact immutable publication coordinates after receipt and digest validation. | cma_core_store::agent_capacity_recovery::result_rules::recovery_result_publication_matches
+    // formal: blocked — Apply the exact immutable publication coordinates after receipt and digest validation. | cross-crate call | Core Store proves recovery_result_publication_matches. This function validates the receipt and compares its digest before the call. | store::agent_capacity_recovery::receipts::tests::capacity_recovery_receipt_rejects_carrier_and_publication_tampering
     pub(in crate::store) fn require_publication(
         &self,
         work: &RecoveryWork,
@@ -108,7 +108,7 @@ impl ResultBinding {
         Ok(())
     }
 
-    // formal: core — Apply the exact completion log rule before validating the original digest. | cma_core_store::agent_capacity_recovery::result_rules::recovery_result_log_matches
+    // formal: blocked — Apply the exact completion log rule before validating the original digest. | cross-crate call | Core Store proves recovery_result_log_matches. This function maps an empty batch, one status row or any other batch to its input. | store::agent_capacity_recovery::receipts::tests::capacity_recovery_completion_requires_exact_retained_status_event
     pub(in crate::store) fn require_logs(
         &self,
         work: &RecoveryWork,

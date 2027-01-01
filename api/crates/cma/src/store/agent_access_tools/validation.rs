@@ -141,7 +141,7 @@ fn request_identity(snapshot: &AgentProvenanceSnapshot, request: &AgentOpenReque
     Ok(())
 }
 
-// formal: blocked — Check initial enrollment before reading the live start fence. | std::time::SystemTime in live_start_fence | agent_tool_initial_candidate and agent_tool_enrollment_fence prove the pure checks. | agent_tool_authority::initial_tool_enrollment_requires_unpublished_start_fence
+// formal: blocked — Check initial enrollment before reading the live start fence. | std::time::SystemTime in live_start_fence | agent_tool_initial_candidate and agent_tool_enrollment_fence prove the pure checks. | store::agent_access_tools::tests::access_rollout_enrolls_only_initial_open_and_capability_parser_is_exact
 pub(super) fn new_agent(agent: &Agent) -> bool {
     agent_tool_initial_candidate(
         agent.status,

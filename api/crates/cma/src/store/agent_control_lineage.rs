@@ -21,7 +21,7 @@ use super::worktrees::read_worktree;
 
 const CONTROL_MARKER_FIELD: &str = "last_agent_control_operation";
 
-// formal: core — Match the retained runtime before asking the attachment codec for its Home identity. | restart_ready_custody::retained_runtime_binding_matches, restart_ready_custody::retained_runtime_home_matches
+// formal: blocked — Match the retained runtime before asking the attachment codec for its Home identity. | attachment codec | Core Store proves retained_runtime_binding_matches and retained_runtime_home_matches. This function reads the binding and calls the codec only after the first match. | store::sandbox_mongo_integration_tests::agent_transaction_tests::control_restart_tests::owner_restart_dispatch_is_durable_and_cannot_be_retargeted
 pub(super) fn matches_retained_runtime(sandbox: &Sandbox, retained: &AgentRuntimeLineage) -> bool {
     let binding = sandbox.runtime.as_ref();
     retained_runtime_binding_matches(
