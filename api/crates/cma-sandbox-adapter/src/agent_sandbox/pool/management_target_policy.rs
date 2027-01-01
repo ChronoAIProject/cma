@@ -47,3 +47,16 @@ pub fn pool_resize_checks_seed(
 ) -> bool {
     replicas > 0 && (resources_present || configuration_drift)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_seed_identity_rule(expected_uid, uid, deleting, format, ready, result)))]
+pub fn pool_seed_matches(
+    expected_uid: &str,
+    uid: Option<&str>,
+    deleting: bool,
+    format: Option<&str>,
+    ready: Option<bool>,
+) -> bool {
+    let uid_matches = matches!(uid, Some(uid) if uid == expected_uid);
+    let format_matches = matches!(format, Some(format) if format == "1");
+    uid_matches && !deleting && format_matches && matches!(ready, Some(true))
+}

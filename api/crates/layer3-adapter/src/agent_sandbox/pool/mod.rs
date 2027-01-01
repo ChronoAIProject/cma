@@ -1,5 +1,8 @@
 //! Native extension resources; pool members carry no tenant configuration.
-use cma_sandbox_adapter::pool_association as association;
+use cma_sandbox_adapter::{
+    management_seed::{verify_pool_seed, PoolSeedError},
+    pool_association as association,
+};
 mod claim_guard;
 #[cfg(test)]
 mod claim_guard_tests;
@@ -286,30 +289,24 @@ impl AgentSandboxPools {
         )
     }
 
+    // formal: blocked — Verify legacy snapshot Home through Adapter after the original policy validation. | Typed Home policy, Kubernetes GET and error conversion | Native VCT bypasses the legacy seed read. Preserve the exact refusal for unavailable or changed identity. | agent_sandbox::pool::tests::legacy_pool_seed_read_preserves_identity_and_provider_refusals
     async fn verify_seed(&self, policy: &HomeVolumePolicy) -> Result<()> {
         policy.validate()?;
         if policy.is_native_vct() {
             return Ok(());
         }
-        let seed = self
-            .seeds
-            .get(&policy.template_name)
-            .await
-            .map_err(api_error)?;
-        if seed.uid().as_deref() != Some(&policy.template_generation)
-            || seed.metadata.deletion_timestamp.is_some()
-            || seed
-                .annotations()
-                .get("cma/home-seed-format")
-                .map(String::as_str)
-                != Some("1")
-            || seed.data["status"]["readyToUse"] != true
-        {
-            return Err(rejected(
-                "native pool home seed is unavailable or changed identity",
-            ));
-        }
-        Ok(())
+        verify_pool_seed(
+            &self.seeds,
+            &policy.template_name,
+            &policy.template_generation,
+        )
+        .await
+        .map_err(|error| match error {
+            PoolSeedError::Provider(error) => api_error(error),
+            PoolSeedError::Identity => {
+                rejected("native pool home seed is unavailable or changed identity")
+            }
+        })
     }
 
     pub(crate) async fn verify_explicit_template_policy(

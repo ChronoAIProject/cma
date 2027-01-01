@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
+@@ -53,3 +53,3 @@
+         && !deleting && format is Some && format.unwrap()@ == "1"@
+-        && ready == Some(true)
++
+ }

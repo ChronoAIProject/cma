@@ -41,4 +41,17 @@ pub open spec fn pool_resize_check_seed_rule(
     !result <==> replicas == 0 || (!resources_present && !configuration_drift)
 }
 
+pub open spec fn pool_seed_identity_rule(
+    expected_uid: &str,
+    uid: Option<&str>,
+    deleting: bool,
+    format: Option<&str>,
+    ready: Option<bool>,
+    result: bool,
+) -> bool {
+    result <==> uid is Some && uid.unwrap()@ == expected_uid@
+        && !deleting && format is Some && format.unwrap()@ == "1"@
+        && ready == Some(true)
+}
+
 }

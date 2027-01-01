@@ -203,6 +203,58 @@ async fn pool_prewarms_independent_seeded_disks_without_tenant_identity_and_repl
 }
 
 #[tokio::test]
+async fn legacy_pool_seed_read_preserves_identity_and_provider_refusals() {
+    let fixture = Fixture::new().await;
+    let original = fixture.state.lock().unwrap().rows[seed_path()].clone();
+    for (field, value) in [
+        ("/metadata/uid", json!("replacement")),
+        ("/metadata/uid", json!(null)),
+        ("/metadata/deletionTimestamp", json!("2026-01-01T00:00:00Z")),
+        ("/metadata/annotations/cma~1home-seed-format", json!("2")),
+        ("/metadata/annotations", json!({})),
+        ("/status/readyToUse", json!(false)),
+        ("/status/readyToUse", json!("true")),
+        ("/status", json!({})),
+    ] {
+        let mut row = original.clone();
+        if field == "/metadata/deletionTimestamp" {
+            row["metadata"]["deletionTimestamp"] = value;
+        } else {
+            *row.pointer_mut(field).unwrap() = value;
+        }
+        let before = {
+            let mut state = fixture.state.lock().unwrap();
+            state.rows.insert(seed_path().into(), row);
+            state.calls.len()
+        };
+        assert_eq!(
+            fixture.client.configure(&spec(), 1).await.unwrap_err(),
+            rejected("native pool home seed is unavailable or changed identity"),
+            "{field}"
+        );
+        let state = fixture.state.lock().unwrap();
+        assert_eq!(
+            state.calls[before..],
+            [(format!("GET {}", seed_path()), json!(null))]
+        );
+    }
+    let before = {
+        let mut state = fixture.state.lock().unwrap();
+        state.rows.remove(seed_path());
+        state.calls.len()
+    };
+    assert_eq!(
+        fixture.client.configure(&spec(), 1).await.unwrap_err(),
+        unavailable("Kubernetes Sandbox operation failed")
+    );
+    let state = fixture.state.lock().unwrap();
+    assert_eq!(
+        state.calls[before..],
+        [(format!("GET {}", seed_path()), json!(null))]
+    );
+}
+
+#[tokio::test]
 async fn pool_refuses_unverified_images_seed_replacements_foreign_objects_and_spec_drift() {
     let fixture = Fixture::new().await;
     let mut invalid = spec();

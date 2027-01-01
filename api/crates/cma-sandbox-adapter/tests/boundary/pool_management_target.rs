@@ -274,3 +274,22 @@ fn resize_seed_check_requires_positive_target_and_relevant_resources() {
         assert_eq!(pool_resize_checks_seed(replicas, healthy, drift), expected);
     }
 }
+
+#[test]
+fn seed_rule_requires_original_live_ready_snapshot() {
+    for (uid, deleting, format, ready, expected) in [
+        (Some("uid"), false, Some("1"), Some(true), true),
+        (Some("other"), false, Some("1"), Some(true), false),
+        (None, false, Some("1"), Some(true), false),
+        (Some("uid"), true, Some("1"), Some(true), false),
+        (Some("uid"), false, Some("2"), Some(true), false),
+        (Some("uid"), false, None, Some(true), false),
+        (Some("uid"), false, Some("1"), Some(false), false),
+        (Some("uid"), false, Some("1"), None, false),
+    ] {
+        assert_eq!(
+            pool_seed_matches("uid", uid, deleting, format, ready),
+            expected
+        );
+    }
+}

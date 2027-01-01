@@ -54,4 +54,17 @@ pub fn resize_checks_seed_only_for_positive_target_and_relevant_resources() {
     let zero_drift = pool_resize_checks_seed(0, false, true);
     assert(healthy && drift && !other && !zero && !zero_drift); // checks pool_resize_check_seed_rule with pool_management_target::resize_checks_seed_only_for_positive_target_and_relevant_resources in pool_management_target::resize_seed_check_requires_positive_target_and_relevant_resources
 }
+pub fn seed_requires_exact_uid_format_and_true_ready() {
+    proof { reveal_strlit("uid"); reveal_strlit("other"); reveal_strlit("1"); reveal_strlit("2"); }
+    let exact = pool_seed_matches("uid", Some("uid"), false, Some("1"), Some(true));
+    let replaced = pool_seed_matches("uid", Some("other"), false, Some("1"), Some(true));
+    let no_uid = pool_seed_matches("uid", None, false, Some("1"), Some(true));
+    let deleting = pool_seed_matches("uid", Some("uid"), true, Some("1"), Some(true));
+    let changed_format = pool_seed_matches("uid", Some("uid"), false, Some("2"), Some(true));
+    let no_format = pool_seed_matches("uid", Some("uid"), false, None, Some(true));
+    let unready = pool_seed_matches("uid", Some("uid"), false, Some("1"), Some(false));
+    let bad_ready = pool_seed_matches("uid", Some("uid"), false, Some("1"), None);
+    assert(exact && !replaced && !no_uid && !deleting && !changed_format && !no_format && !unready && !bad_ready); // checks pool_seed_identity_rule with pool_management_target::seed_requires_exact_uid_format_and_true_ready in pool_management_target::seed_rule_requires_original_live_ready_snapshot
+}
+
 }
