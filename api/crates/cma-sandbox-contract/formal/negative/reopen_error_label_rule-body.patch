@@ -1,0 +1,7 @@
+--- a/src/reopen_diagnostics.rs
++++ b/src/reopen_diagnostics.rs
+@@ -161,3 +161,3 @@
+         NativePoolDefinitionAbsent { .. } => "native_pool_definition_absent",
+-        AccessRevoked => "access_revoked",
++        AccessRevoked => "unavailable",
+         SkillUpgradeRefused(_) => "skill_upgrade_refused",

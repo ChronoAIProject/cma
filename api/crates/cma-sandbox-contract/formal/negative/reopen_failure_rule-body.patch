@@ -1,0 +1,7 @@
+--- a/src/reopen_diagnostics.rs
++++ b/src/reopen_diagnostics.rs
+@@ -237,3 +237,3 @@
+ pub fn reopen_failure(outcome: &str) -> bool {
+-    outcome != "ok" && outcome != "cancelled"
++    outcome != "ok" || outcome != "cancelled"
+ }

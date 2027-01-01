@@ -1,0 +1,7 @@
+--- a/src/recovery_diagnostics_spec.rs
++++ b/src/recovery_diagnostics_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn recovery_admitted_rule(stage: Stage, reason: Reason) -> bool {
+-    stage is Admission && reason is Success
++    stage is Admission && reason is Success || stage is Proof
+ }

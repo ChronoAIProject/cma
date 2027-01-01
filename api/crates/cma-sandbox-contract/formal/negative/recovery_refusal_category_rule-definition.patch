@@ -1,0 +1,7 @@
+--- a/src/recovery_diagnostics_spec.rs
++++ b/src/recovery_diagnostics_spec.rs
+@@ -8,3 +8,3 @@
+ pub open spec fn recovery_refusal_category_rule(error: &crate::AdapterError, refusal: Reason, result: Reason) -> bool {
+-    &&& recovery_unavailable(error) ==> result == Reason::Unavailable
++    &&& recovery_unavailable(error) ==> (result == Reason::Unavailable || result == refusal)
+     &&& !recovery_unavailable(error) ==> result == refusal

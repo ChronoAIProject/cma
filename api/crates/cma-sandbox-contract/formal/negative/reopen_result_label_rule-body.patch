@@ -1,0 +1,7 @@
+--- a/src/reopen_diagnostics.rs
++++ b/src/reopen_diagnostics.rs
+@@ -134,3 +134,3 @@
+     match result {
+-        Ok(_) => "ok",
++        Ok(_) => "cancelled",
+         Err(error) => error_kind(error),

@@ -1,0 +1,7 @@
+--- a/src/recovery_diagnostics.rs
++++ b/src/recovery_diagnostics.rs
+@@ -84,3 +84,3 @@
+         | crate::AdapterError::TransactionCleanupCapacityExhausted
+-        | crate::AdapterError::AtCapacity(_) => Reason::Unavailable,
++        | crate::AdapterError::AtCapacity(_) => refusal,
+         _ => refusal,

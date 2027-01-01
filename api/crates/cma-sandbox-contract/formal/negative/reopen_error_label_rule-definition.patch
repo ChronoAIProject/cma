@@ -1,0 +1,7 @@
+--- a/src/reopen_diagnostics_spec.rs
++++ b/src/reopen_diagnostics_spec.rs
+@@ -20,3 +20,3 @@
+     &&& (error is NativePoolDefinitionAbsent) == (label@ == "native_pool_definition_absent"@)
+-    &&& (error is AccessRevoked) == (label@ == "access_revoked"@)
++    &&& (label@ == "access_revoked"@) ==> error is AccessRevoked
+     &&& (error is SkillUpgradeRefused) == (label@ == "skill_upgrade_refused"@)

@@ -104,10 +104,10 @@ use cma_runtime_wire::prepared_agent_status;
 use cma_runtime_wire::prompt_identity;
 #[path = "provider_receipt_exports.rs"]
 mod provider_finality;
-pub mod recovery_diagnostics;
+pub use cma_sandbox_contract::recovery_diagnostics;
 use cma_sandbox_contract::released_runtime;
 #[doc(hidden)]
-pub mod reopen_diagnostics;
+pub use cma_sandbox_contract::reopen_diagnostics;
 pub mod resource_execution_protocol {
     pub use cma_runtime_wire::resource_execution_protocol::{
         ExecutionCapabilities, ExecutionOperation, ReceiverChallengeV1, CONTROL_ROUTE_PREFIX,

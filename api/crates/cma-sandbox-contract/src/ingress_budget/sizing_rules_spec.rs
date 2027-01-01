@@ -17,24 +17,55 @@ pub open spec fn ingress_process_floor_rule(total: usize, control: usize, transf
     }
 }
 
-pub open spec fn allocation_size_prefix(allocations: Seq<usize>, end: nat) -> nat
-    decreases end
+pub open spec fn allocation_size_suffix(allocations: Seq<usize>, start: nat) -> nat
+    decreases allocations.len() - start
 {
-    if end == 0 || end > allocations.len() {
+    if start >= allocations.len() {
         0
     } else {
-        allocation_size_prefix(allocations, (end - 1) as nat)
-            + allocations[(end - 1) as int] as nat
+        allocations[start as int] as nat
+            + allocation_size_suffix(allocations, (start + 1) as nat)
     }
 }
 
 pub open spec fn ingress_allocation_total_rule(allocations: Seq<usize>, result: Option<usize>) -> bool {
-    let total = allocation_size_prefix(allocations, allocations.len());
+    let total = allocation_size_suffix(allocations, 0);
     if total <= u32::MAX as usize && total <= usize::MAX {
         result matches Some(bytes) && bytes as nat == total
     } else {
         result is None
     }
+}
+
+
+pub open spec fn available_capacity_rule(root: usize, class: Option<usize>, available: usize) -> bool {
+    match class {
+        Some(class) if class < root => available == class,
+        _ => available == root,
+    }
+}
+
+pub open spec fn data_capacity_rule(
+    total: usize,
+    control: usize,
+    transformation: usize,
+    metadata: usize,
+    available: usize,
+) -> bool {
+    available as int + control as int + transformation as int + metadata as int == total as int
+}
+
+
+pub open spec fn permit_count_rule(bytes: usize, count: Option<u32>) -> bool {
+    if bytes as int <= u32::MAX as int {
+        count matches Some(value) && value as int == bytes as int
+    } else {
+        count is None
+    }
+}
+
+pub open spec fn split_fits_rule(held: usize, requested: usize, fits: bool) -> bool {
+    fits <==> requested <= held
 }
 
 }

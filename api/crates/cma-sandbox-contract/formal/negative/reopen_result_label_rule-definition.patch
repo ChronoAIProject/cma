@@ -1,0 +1,7 @@
+--- a/src/reopen_diagnostics_spec.rs
++++ b/src/reopen_diagnostics_spec.rs
+@@ -35,3 +35,3 @@
+     match result {
+-        Ok(_) => label@ == "ok"@,
++        Ok(_) => label@ == "ok"@ || label@ == "cancelled"@,
+         Err(error) => reopen_error_label_rule(error, label),

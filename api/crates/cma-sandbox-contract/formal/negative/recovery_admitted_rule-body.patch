@@ -1,0 +1,7 @@
+--- a/src/recovery_diagnostics.rs
++++ b/src/recovery_diagnostics.rs
+@@ -183,3 +183,3 @@
+ pub fn recovery_admitted(stage: Stage, reason: Reason) -> bool {
+-    matches!(stage, Stage::Admission) && matches!(reason, Reason::Success)
++    matches!(stage, Stage::Admission) || matches!(reason, Reason::Success)
+ }

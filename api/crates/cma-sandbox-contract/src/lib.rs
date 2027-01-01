@@ -63,6 +63,8 @@ pub mod owner_protocol;
 pub mod provider_finality;
 pub mod provider_selection;
 pub mod receiver_failure;
+pub mod recovery_diagnostics;
+pub mod reopen_diagnostics;
 pub mod receiver_settlement;
 pub mod released_runtime;
 pub mod released_runtime_rules;
