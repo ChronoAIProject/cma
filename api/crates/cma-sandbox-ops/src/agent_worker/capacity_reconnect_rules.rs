@@ -67,3 +67,26 @@ pub fn capacity_reconnect_completion(reply: CapacityReconnectReply) -> Reconnect
         ReconnectAction::Deferred
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CapacityReconnectVisit {
+    Attach,
+    Scheduled,
+    Deferred,
+}
+
+/// Rule — Continue an ordinary attachment only at the original candidate
+/// revision. A recovered operation is already scheduled; all other answers defer.
+#[cfg_attr(verus_keep_ghost, verus_spec(visit => ensures capacity_reconnect_visit_rule(reply, revision, visit)))]
+pub fn capacity_reconnect_visit(reply: ReconnectAction, revision: u64) -> CapacityReconnectVisit {
+    match reply {
+        ReconnectAction::Ordinary { expected_revision } if expected_revision == revision => {
+            CapacityReconnectVisit::Attach
+        }
+        ReconnectAction::Recovered => CapacityReconnectVisit::Scheduled,
+        ReconnectAction::Ordinary { .. } | ReconnectAction::Deferred => {
+            CapacityReconnectVisit::Deferred
+        }
+    }
+}

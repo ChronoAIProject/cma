@@ -12,7 +12,7 @@ use layer2_core::sandbox::store::{
 };
 
 use super::connection_retry::RetainedRun;
-use super::{AgentWorker, ReconnectAction};
+use super::AgentWorker;
 use crate::sandbox::live_agents::LiveAgentTarget;
 use crate::store::MongoSandboxStore;
 use layer2_core::AgentId;
@@ -20,6 +20,7 @@ use layer2_core::AgentId;
 type ConnectionScope<'a> = (&'a MongoSandboxStore, &'a WorkScope<'a>);
 
 use cma_sandbox_ops::agent_worker::{
+    capacity_reconnect_rules::{capacity_reconnect_visit, CapacityReconnectVisit},
     connection_batch_rules::{connection_visit_batch, CONNECTION_SLICE_PAGE_SIZE},
     connection_maintenance_rules::{connection_maintenance, ConnectionMaintenance},
     connection_sweep_rules::{
@@ -499,16 +500,17 @@ impl AgentWorker {
         }
         if let Some(recovery) = self.capacity_restart.get() {
             match recovery.route(&candidate.agent_id).await {
-                Ok(ReconnectAction::Ordinary { expected_revision })
-                    if expected_revision == candidate.revision => {}
-                Ok(ReconnectAction::Recovered) => {
-                    counts.scheduled += 1;
-                    return Ok(());
-                }
-                Ok(ReconnectAction::Ordinary { .. } | ReconnectAction::Deferred) => {
-                    counts.recovery_deferred += 1;
-                    return Ok(());
-                }
+                Ok(reply) => match capacity_reconnect_visit(reply, candidate.revision) {
+                    CapacityReconnectVisit::Attach => {}
+                    CapacityReconnectVisit::Scheduled => {
+                        counts.scheduled += 1;
+                        return Ok(());
+                    }
+                    CapacityReconnectVisit::Deferred => {
+                        counts.recovery_deferred += 1;
+                        return Ok(());
+                    }
+                },
                 Err(error) => {
                     match error {
                         RecoveryError::InvalidEvidence => {

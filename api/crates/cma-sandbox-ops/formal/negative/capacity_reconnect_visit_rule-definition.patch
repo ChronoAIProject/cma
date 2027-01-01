@@ -1,0 +1,10 @@
+--- a/src/agent_worker/capacity_reconnect_rules_spec.rs
++++ b/src/agent_worker/capacity_reconnect_rules_spec.rs
+@@ -27,2 +27,3 @@
+ ) -> bool {
++    (!(reply is Ordinary) || reply == ReconnectAction::Ordinary { expected_revision: revision }) ==> {
+     &&& (visit is Attach <==> reply == ReconnectAction::Ordinary { expected_revision: revision })
+@@ -31,2 +32,3 @@
+         && reply != ReconnectAction::Ordinary { expected_revision: revision })
++    }
+ }

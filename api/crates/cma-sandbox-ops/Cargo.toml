@@ -5908,6 +5908,11 @@ items = [
     "agent_worker::capacity_reconnect_rules::ReconnectAction::Ordinary::expected_revision",
     "agent_worker::capacity_reconnect_rules::ReconnectAction::Recovered",
     "agent_worker::capacity_reconnect_rules::capacity_reconnect_completion",
+    "agent_worker::capacity_reconnect_rules::capacity_reconnect_visit",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectVisit",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectVisit::Attach",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectVisit::Scheduled",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectVisit::Deferred",
     "agent_worker::capacity_reconnect_rules::capacity_reconnect_plan",
 ]
 

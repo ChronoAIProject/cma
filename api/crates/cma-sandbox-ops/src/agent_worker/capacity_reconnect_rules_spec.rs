@@ -21,4 +21,14 @@ pub open spec fn capacity_reconnect_completion_rule(
         && (result == ReconnectAction::Deferred <==> reply != CapacityReconnectReply::RecordedCompleted)
 }
 
+
+pub open spec fn capacity_reconnect_visit_rule(
+    reply: ReconnectAction, revision: u64, visit: CapacityReconnectVisit,
+) -> bool {
+    &&& (visit is Attach <==> reply == ReconnectAction::Ordinary { expected_revision: revision })
+    &&& (visit is Scheduled <==> reply is Recovered)
+    &&& (visit is Deferred <==> !(reply is Recovered)
+        && reply != ReconnectAction::Ordinary { expected_revision: revision })
+}
+
 }

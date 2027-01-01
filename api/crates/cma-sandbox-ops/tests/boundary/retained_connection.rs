@@ -1228,3 +1228,20 @@ fn connection_demand_reads_only_an_admitted_idle_agent() {
     candidate.active_work = true;
     assert!(!defer_connection_ownership(&candidate, false, true, Some(unread)));
 }
+
+#[test]
+fn capacity_reconnect_binds_the_candidate_revision() {
+    use cma_sandbox_ops::agent_worker::capacity_reconnect_rules::{
+        capacity_reconnect_visit, CapacityReconnectVisit, ReconnectAction,
+    };
+
+    for (reply, visit) in [
+        (ReconnectAction::Ordinary { expected_revision: 7 }, CapacityReconnectVisit::Attach),
+        (ReconnectAction::Ordinary { expected_revision: 8 }, CapacityReconnectVisit::Deferred),
+        (ReconnectAction::Ordinary { expected_revision: 6 }, CapacityReconnectVisit::Deferred),
+        (ReconnectAction::Recovered, CapacityReconnectVisit::Scheduled),
+        (ReconnectAction::Deferred, CapacityReconnectVisit::Deferred),
+    ] {
+        assert_eq!(capacity_reconnect_visit(reply, 7), visit);
+    }
+}
