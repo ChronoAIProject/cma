@@ -3,10 +3,7 @@ use layer2_core::{
     ids::AgentCommandId,
     sandbox::{
         agent_io::{AdmittedAgentCommand, AgentResponseStatus, CommandDispatch},
-        store::{
-            open_send_rules::{awaits_proof, SendState},
-            AgentMessageSnapshot, StaleTurnSettlement,
-        },
+        store::{open_send_rules::SendState, AgentMessageSnapshot, StaleTurnSettlement},
         AgentOperationDelivery, AgentOperationKind, AgentStatus, Sandbox, SandboxStatus,
     },
     seconds_from_rfc3339, AgentId,
@@ -28,11 +25,13 @@ use crate::{
 };
 
 pub(super) mod progress;
+mod rules;
 use progress::Progress;
+use rules::{
+    hold_name, quiet_turn, unconfirmed_turn, CheckpointEvidence, OpenSend, TurnQuiet,
+    NO_PROGRESS_SECONDS, STOP_GRACE_SECONDS,
+};
 
-const NO_PROGRESS_SECONDS: u64 = 15 * 60;
-// This grace period only schedules a probe. Only the producer seal can end the turn.
-const STOP_GRACE_SECONDS: u64 = 15;
 pub(super) const MAX_DOCUMENT_BYTES: i64 = 128 * 1024;
 pub(super) const MAX_TURN_ROWS: u64 = progress::MAX_ROWS;
 
@@ -129,15 +128,20 @@ impl Candidate {
             .map_or(SendState::Closed, AgentOperationDelivery::send_state)
     }
 
-    pub(crate) fn early_hold(row: &Document, terminal_enabled: bool) -> Option<&'static str> {
-        if row.get_str("status").ok() == Some("waiting_action") {
-            return Some("approval_pending");
-        }
-        match Self::send_state(row) {
-            SendState::Received => None,
-            state if terminal_enabled && awaits_proof(state) => None,
-            _ => Some("delivery_uncertain"),
-        }
+    // formal: core — Hold a row before any investigation. Also decided by store::stale_turns::evidence::rules::hold_name. | store::stale_turns::evidence::rules::early_hold
+    pub(crate) fn early_hold(row: &Document, can_ask: bool) -> Option<&'static str> {
+        let send = open_send(Self::send_state(row));
+        rules::early_hold(row.get_str("status").ok(), send, can_ask).map(hold_name)
+    }
+}
+
+// formal: blocked — Name the state of a send for the rules. | Layer 2 send state | The type has no specification in this crate. | store::stale_turns::evidence::rules_tests::every_send_state_keeps_its_name
+fn open_send(state: SendState) -> OpenSend {
+    match state {
+        SendState::Fenced => OpenSend::Fenced,
+        SendState::Unclear => OpenSend::Unclear,
+        SendState::Received => OpenSend::Received,
+        SendState::Closed => OpenSend::Closed,
     }
 }
 
@@ -280,7 +284,7 @@ impl StaleTurnStore {
             .find_one(other_controls(
                 &candidate.agent,
                 candidate.interrupt.as_ref(),
-                (read_existing_seal && awaiting_input).then_some(candidate.turn),
+                unconfirmed_turn(read_existing_seal, awaiting_input, Some(candidate.turn)),
             ))
             .projection(doc! {"_id": 0, "found": {"$literal": true}})
             .read_concern(ReadConcern::snapshot())
@@ -361,26 +365,26 @@ impl StaleTurnStore {
             budget.charge_row(&row)?;
             progress.observe(&row)?;
         }
-        let writer_ended = agent
-            .conversation
-            .operation
-            .as_ref()
-            .is_some_and(|operation| operation.state == AgentOperationDelivery::RecoveryRequired);
         let age = match progress.finish(head, clock_seconds(now)) {
-            Ok(age)
-                if age >= NO_PROGRESS_SECONDS
-                    || candidate.interrupt.is_some()
-                    || ((age >= STOP_GRACE_SECONDS || writer_ended)
-                        && read_existing_seal
-                        && awaiting_input
-                        && checkpoint
-                            .as_ref()
-                            .is_some_and(|cp| cp.output.is_some() && cp.assembly.is_empty())) =>
-            {
-                age
-            }
-            Ok(_) => return Ok(Observation::Progressing),
+            Ok(age) => age,
             Err(reason) => return Ok(Observation::Hold(reason)),
+        };
+        let quiet = quiet_turn(
+            age,
+            candidate.interrupt.is_some(),
+            read_existing_seal,
+            awaiting_input,
+            conversation
+                .operation
+                .as_ref()
+                .map(|operation| open_send(operation.state.send_state())),
+            checkpoint.as_ref().map(|checkpoint| CheckpointEvidence {
+                assembling: !checkpoint.assembly.is_empty(),
+                sealed: checkpoint.output.is_some(),
+            }),
+        );
+        let TurnQuiet::Quiet { prewrite_only } = quiet else {
+            return Ok(Observation::Progressing);
         };
         Ok(Observation::Quiet {
             target: LiveAgentTarget {
@@ -390,7 +394,7 @@ impl StaleTurnStore {
             },
             age,
             evidence: Box::new(QuietTurn {
-                prewrite_only: age < NO_PROGRESS_SECONDS && candidate.interrupt.is_none(),
+                prewrite_only,
                 snapshot: AgentMessageSnapshot { agent, checkpoint },
                 parent,
                 command,
@@ -453,6 +457,10 @@ fn bounded_key(row: &Document, field: &str) -> Option<String> {
 fn clock_seconds(now: DateTime) -> u64 {
     u64::try_from(now.timestamp_millis().max(0)).unwrap_or(0) / 1000
 }
+
+#[cfg(test)]
+#[path = "evidence/rules_tests.rs"]
+mod rules_tests;
 
 #[cfg(test)]
 mod tests {
