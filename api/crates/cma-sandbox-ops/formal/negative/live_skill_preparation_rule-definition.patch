@@ -1,7 +1,9 @@
 --- a/src/agent_worker/skill_publication_rules_spec.rs
 +++ b/src/agent_worker/skill_publication_rules_spec.rs
-@@ -102,3 +102,3 @@
+@@ -102,5 +102,5 @@
          Some((true, false, used)) if used as int + 1 >= max_attempts as int =>
--            result == LiveSkillRetry::PreparationExhausted,
-+            result == LiveSkillRetry::PreparationExhausted || result == LiveSkillRetry::CountPreparation,
-         Some((true, false, _)) => result == LiveSkillRetry::CountPreparation,
+             result == LiveSkillRetry::PreparationExhausted,
+-        Some((true, false, used)) => result matches LiveSkillRetry::CountPreparation(next) && next as int == used as int + 1,
++        Some((true, false, used)) => result matches LiveSkillRetry::CountPreparation(next),
+         _ => result == LiveSkillRetry::Retry,
+     }

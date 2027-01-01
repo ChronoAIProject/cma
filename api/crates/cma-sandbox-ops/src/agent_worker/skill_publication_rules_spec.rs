@@ -101,7 +101,7 @@ pub open spec fn live_skill_preparation_rule(
     match latest {
         Some((true, false, used)) if used as int + 1 >= max_attempts as int =>
             result == LiveSkillRetry::PreparationExhausted,
-        Some((true, false, _)) => result == LiveSkillRetry::CountPreparation,
+        Some((true, false, used)) => result matches LiveSkillRetry::CountPreparation(next) && next as int == used as int + 1,
         _ => result == LiveSkillRetry::Retry,
     }
 }

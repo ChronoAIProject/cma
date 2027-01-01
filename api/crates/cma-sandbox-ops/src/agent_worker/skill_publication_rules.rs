@@ -169,7 +169,7 @@ pub fn live_skill_reply_matches(
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum LiveSkillRetry {
     Retry,
-    CountPreparation,
+    CountPreparation(u32),
     PreparationExhausted,
 }
 
@@ -185,7 +185,7 @@ pub fn live_skill_preparation_retry(
     if used >= max_attempts.saturating_sub(1) {
         LiveSkillRetry::PreparationExhausted
     } else {
-        LiveSkillRetry::CountPreparation
+        LiveSkillRetry::CountPreparation(used + 1)
     }
 }
 

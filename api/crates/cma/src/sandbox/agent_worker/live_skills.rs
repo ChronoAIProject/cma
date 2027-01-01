@@ -3,7 +3,9 @@ use super::{
     AgentWorker,
 };
 use cma_sandbox_ops::agent_worker::{
-    live_skill_mutation::{prepare_live_skill_mutation, prepare_live_skill_result},
+    live_skill_mutation::{
+        prepare_live_skill_mutation, prepare_live_skill_result, prepare_live_skill_retry,
+    },
     live_skill_publication::SkillPublication,
     live_skill_reply::{observe_live_skill_reply, upgrade_refusal, LiveSkillOutcome},
     skill_publication::current_skill_fence,
@@ -16,7 +18,6 @@ use cma_sandbox_ops::agent_worker::{
 };
 use layer2_core::{
     operation_keys::DeterministicKeyTree,
-    rfc3339_at,
     sandbox::store::{AgentSkillResultGuard, SandboxStoreError},
     sandbox::{Agent, AgentLogKind},
 };
@@ -263,7 +264,7 @@ impl AgentWorker {
     ) -> Result<(), SandboxStoreError> {
         // A live skill holds an independent work claim. Runtime backpressure
         // defers that claim without spending an upgrade preparation attempt.
-        self.schedule_skill_retry(agent, failure, now, false).await
+        self.schedule_skill_retry(agent, failure, now, None).await
     }
 
     async fn retry_skill(&self, agent: Agent, now: SystemTime) -> Result<(), SandboxStoreError> {
@@ -280,28 +281,31 @@ impl AgentWorker {
             latest,
             layer3_adapter::MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS,
         );
-        if retry == LiveSkillRetry::PreparationExhausted {
-            let context = self
-                .context(&agent)
-                .await
-                .map_err(|_| SandboxStoreError::Conflict)?;
-            let guard = AgentSkillResultGuard::capture(
-                &agent,
-                &context.sandbox,
-                &context.workspace,
-                &context.worktree,
-            )?;
-            let reason = layer3_adapter::AgentSkillUpgradeRefusal::PreparationExhausted;
-            return self
-                .finish_skill(agent, Some(&upgrade_refusal(reason)), &guard, now)
-                .await;
-        }
+        let preparation_retries = match retry {
+            LiveSkillRetry::Retry => None,
+            LiveSkillRetry::CountPreparation(next) => Some(next),
+            LiveSkillRetry::PreparationExhausted => {
+                let context = self
+                    .context(&agent)
+                    .await
+                    .map_err(|_| SandboxStoreError::Conflict)?;
+                let guard = AgentSkillResultGuard::capture(
+                    &agent,
+                    &context.sandbox,
+                    &context.workspace,
+                    &context.worktree,
+                )?;
+                let reason = layer3_adapter::AgentSkillUpgradeRefusal::PreparationExhausted;
+                return self
+                    .finish_skill(agent, Some(&upgrade_refusal(reason)), &guard, now)
+                    .await;
+            }
+        };
         let failure = super::support::WorkerFailure::retryable(
             "agent_skill_installation_unavailable",
             "live skill installation requires retry",
         );
-        let count_preparation_retry = retry == LiveSkillRetry::CountPreparation;
-        self.schedule_skill_retry(agent, &failure, now, count_preparation_retry)
+        self.schedule_skill_retry(agent, &failure, now, preparation_retries)
             .await
     }
 
@@ -310,7 +314,7 @@ impl AgentWorker {
         agent: Agent,
         failure: &super::support::WorkerFailure,
         now: SystemTime,
-        count_preparation_retry: bool,
+        preparation_retries: Option<u32>,
     ) -> Result<(), SandboxStoreError> {
         let decision = self.retry_decision(&agent, failure, self.config.retry_delay);
         let telemetry = self.config.work_retry_policy_enabled.then(|| {
@@ -321,19 +325,14 @@ impl AgentWorker {
                 now + decision.delay,
             )
         });
-        let mut next = agent.clone();
-        if count_preparation_retry {
-            next.work
-                .live_skills
-                .last_mut()
-                .expect("present")
-                .preparation_retries += 1;
-        }
-        let fence = self.skill_claim_fence(&agent, now)?;
-        next.work
-            .retry(&self.config.holder, fence, rfc3339_at(now + decision.delay))
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        self.commit_skill(agent, next, Vec::new(), now).await?;
+        let mutation = prepare_live_skill_retry(
+            &agent,
+            &self.config.holder,
+            now,
+            now + decision.delay,
+            preparation_retries,
+        )?;
+        self.dependencies.store.commit_agent_work(mutation).await?;
         if let Some(telemetry) = telemetry {
             telemetry.published();
         }

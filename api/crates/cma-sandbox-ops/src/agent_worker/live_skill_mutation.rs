@@ -76,3 +76,26 @@ pub fn prepare_live_skill_mutation(
         agent_logs: logs,
     })
 }
+
+// formal: blocked — Apply the supplied Skill preparation counter and original fenced retry. | Layer 2 AgentWorkState::retry and RFC3339 | current_skill_fence and prepare_live_skill_mutation bind the original custody and counters. | skill_publication::live_skill_retry_applies_the_proved_counter_and_original_fence
+pub fn prepare_live_skill_retry(
+    current: &Agent,
+    holder: &str,
+    now: SystemTime,
+    ready_at: SystemTime,
+    preparation_retries: Option<u32>,
+) -> Result<AgentWorkMutation, SandboxStoreError> {
+    let mut next = current.clone();
+    if let Some(attempts) = preparation_retries {
+        next.work
+            .live_skills
+            .last_mut()
+            .expect("present")
+            .preparation_retries = attempts;
+    }
+    let fence = current_skill_fence(current, holder, now).ok_or(SandboxStoreError::Conflict)?;
+    next.work
+        .retry(holder, fence, rfc3339_at(ready_at))
+        .map_err(|_| SandboxStoreError::Conflict)?;
+    prepare_live_skill_mutation(current, next, Vec::new(), holder, now)
+}

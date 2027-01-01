@@ -336,7 +336,7 @@ fn live_installation_spends_only_unpinned_upgrade_preparation() {
     assert_eq!(live_skill_preparation_retry(None, max), LiveSkillRetry::Retry);
     assert_eq!(live_skill_preparation_retry(Some((false, false, u32::MAX)), max), LiveSkillRetry::Retry);
     assert_eq!(live_skill_preparation_retry(Some((true, true, u32::MAX)), max), LiveSkillRetry::Retry);
-    assert_eq!(live_skill_preparation_retry(Some((true, false, max - 2)), max), LiveSkillRetry::CountPreparation);
+    assert_eq!(live_skill_preparation_retry(Some((true, false, max - 2)), max), LiveSkillRetry::CountPreparation(max - 1));
     assert_eq!(live_skill_preparation_retry(Some((true, false, max - 1)), max), LiveSkillRetry::PreparationExhausted);
 }
 
@@ -530,6 +530,37 @@ fn live_skill_terminal_keeps_error_and_write_identity() {
     agent.conversation.last_seq = u64::MAX;
     assert!(matches!(
         prepare_live_skill_result(&agent, "worker", None, now),
+        Err(SandboxStoreError::Conflict)
+    ));
+}
+
+#[test]
+fn live_skill_retry_applies_the_proved_counter_and_original_fence() {
+    use cma_sandbox_ops::agent_worker::live_skill_mutation::prepare_live_skill_retry;
+    use layer2_core::sandbox::store::SandboxStoreError;
+
+    let mut agent = pending_agent();
+    agent.revision = 11;
+    agent.conversation.last_seq = 13;
+    let skill = agent.work.live_skills.last_mut().unwrap();
+    skill.previous = skill.material.take();
+    skill.preparation_retries = 3;
+    let now = lease_deadline() - Duration::from_secs(2);
+    let ready_at = now + Duration::from_secs(10);
+    let retry = prepare_live_skill_retry(&agent, "worker", now, ready_at, Some(4)).unwrap();
+    assert_eq!(retry.fence, 7);
+    assert_eq!(retry.expected_agent_revision, 11);
+    assert_eq!(retry.agent.revision, 12);
+    assert_eq!(retry.agent.conversation.last_seq, 13);
+    assert_eq!(retry.agent.work.ready_at, "2026-09-05T00:00:38Z");
+    assert_eq!(retry.agent.work.live_skills.last().unwrap().preparation_retries, 4);
+    assert!(retry.agent.work.lease.is_none());
+    assert!(retry.agent_logs.is_empty());
+
+    let hold = prepare_live_skill_retry(&agent, "worker", now, ready_at, None).unwrap();
+    assert_eq!(hold.agent.work.live_skills.last().unwrap().preparation_retries, 3);
+    assert!(matches!(
+        prepare_live_skill_retry(&agent, "other", now, ready_at, Some(4)),
         Err(SandboxStoreError::Conflict)
     ));
 }
