@@ -1,8 +1,9 @@
 //! Audited durable ownership sources that outlive ordinary Sandbox purges.
 use super::super::ownership_rules::{
-    admit_history_row, history_field_action, history_parent_protection, history_root_read,
-    inventory_root_reads, match_history_row, retain_history_roots, HistoryAttribution,
-    HistoryAttributionRead, HistoryFieldAction, HistoryMatch, HistoryRootRead, RootProtection,
+    admit_history_row, history_field_action, history_page_roots, history_parent_protection,
+    history_root_read, inventory_root_reads, match_history_row, HistoryAttribution,
+    HistoryAttributionRead, HistoryFieldAction, HistoryMatch, HistoryPageRoots, HistoryPageRow,
+    HistoryRootRead, RootProtection,
 };
 use super::super::selectors::strings;
 use super::{Context, Error, Set, PAGE};
@@ -11,7 +12,8 @@ use mongodb::{
     bson::{doc, Document},
     Database,
 };
-use std::collections::{BTreeSet, HashSet};
+#[cfg(test)]
+use std::collections::BTreeSet;
 
 #[path = "history_activity.rs"]
 mod activity;
@@ -270,21 +272,19 @@ fn apply_history_row(
     context.bounds()
 }
 
-// formal: core — Query the union of projected Sandbox identities, then apply the historical parent verdict to each subject's checked attributed roots. | MongoDB and BSON | Submit every row's projected IDs and attribution evidence before checking either source's ownership records. | store::account_erasure::ownership_rules::retain_history_roots
+// formal: core — Use the checked historical page query set at both stores and the checked interest set for each subject. | MongoDB and BSON | Preserve the projected root identities and their subject order through both reads. | store::account_erasure::ownership_rules::history_page_roots
 async fn protect_parents(
     db: &Database,
     contexts: &mut [Context],
     read: &HistoryRootRead<'_>,
     rows: &[Document],
 ) -> Result<(), Error> {
-    let ids: BTreeSet<_> = rows
-        .iter()
-        .flat_map(|row| read.roots.iter().flat_map(move |path| strings(row, path)))
-        .collect();
+    let protection = historical_page_protection(contexts, read, rows);
+    let mut ids: Vec<_> = protection.query.into_iter().collect();
     if ids.is_empty() {
         return Ok(());
     }
-    let ids: Vec<_> = ids.into_iter().collect();
+    ids.sort_unstable();
     let [(policy_collection, policy_owner), (sandbox_collection, sandbox_owner)] =
         inventory_root_reads();
     let policies: Vec<_> =
@@ -301,8 +301,7 @@ async fn protect_parents(
             .await?
             .try_collect()
             .await?;
-    for context in contexts {
-        let interested = historical_roots_for_subject(context, read, rows);
+    for (context, interested) in contexts.iter_mut().zip(protection.interested) {
         for row in policies.iter().chain(&roots) {
             let Ok(id) = row.get_str("_id") else {
                 continue;
@@ -327,23 +326,23 @@ async fn protect_parents(
     Ok(())
 }
 
-// formal: core — Feed every historical row's measured attribution and complete projected lineage into the checked root set. | BSON and HashSet | Preserve one observation per page row and start with no retained roots. | store::account_erasure::ownership_rules::retain_history_roots
-fn historical_roots_for_subject(
-    context: &Context,
+// formal: core — Project one evidence row per MongoDB result and one attribution per subject. | BSON | Forward every observed root and preserve the original page and subject order. | store::account_erasure::ownership_rules::history_page_roots
+fn historical_page_protection(
+    contexts: &[Context],
     read: &HistoryRootRead<'_>,
     rows: &[Document],
-) -> HashSet<String> {
-    let mut interested = HashSet::new();
-    for row in rows {
-        let roots: Vec<_> = read
-            .roots
-            .iter()
-            .flat_map(|path| strings(row, path))
-            .collect();
-        let attribution = observe_history_match(context, row, &read.attribution);
-        retain_history_roots(&mut interested, attribution, &roots);
-    }
-    interested
+) -> HistoryPageRoots {
+    let page: Vec<_> = rows
+        .iter()
+        .map(|row| HistoryPageRow {
+            roots: read.roots.iter().flat_map(|path| strings(row, path)).collect(),
+            attributions: contexts
+                .iter()
+                .map(|context| observe_history_match(context, row, &read.attribution))
+                .collect(),
+        })
+        .collect();
+    history_page_roots(&page, contexts.len())
 }
 
 // formal: core — Bind the source's attribution plan to the observed subject strings or memberships in the current Sandbox inventory. | BSON and inventory sets | Forward every observed attribution to the matching rule. | store::account_erasure::ownership_rules::match_history_row
@@ -400,13 +399,37 @@ fn historical_roots_keep_all_matching_rows() {
     let attributed = history_root_read(&fields, &subject_paths);
     let cached = history_root_read(&fields, &[]);
     assert_eq!(
-        historical_roots_for_subject(&context, &attributed, &rows),
-        HashSet::from(["first", "stale", "cached", "tail"].map(str::to_owned)),
+        historical_page_protection(std::slice::from_ref(&context), &attributed, &rows).interested,
+        vec![std::collections::HashSet::from(["first", "stale", "cached", "tail"].map(str::to_owned))],
     );
     assert_eq!(
-        historical_roots_for_subject(&context, &cached, &rows),
-        HashSet::from(["stale", "cached", "tail"].map(str::to_owned)),
+        historical_page_protection(&[context], &cached, &rows).interested,
+        vec![std::collections::HashSet::from(["stale", "cached", "tail"].map(str::to_owned))],
     );
+}
+
+#[cfg(test)]
+#[test]
+fn historical_protection_uses_both_page_ends_and_keeps_a_shared_root() {
+    let mut rows = [
+        doc! {"actor":"other","sandbox_id":"unrelated","previous":"shared"},
+        doc! {"actor":"member","sandbox_id":"organization","previous":"shared"},
+    ];
+    let contexts = [
+        Context { subject: "member".into(), ..Context::default() },
+        Context { subject: "other".into(), ..Context::default() },
+    ];
+    let fields = [(Set::Sandboxes, "sandbox_id"), (Set::Sandboxes, "previous")];
+    let read = history_root_read(&fields, &["actor"]);
+    for _ in 0..2 {
+        let observed = historical_page_protection(&contexts, &read, &rows);
+        assert_eq!(observed.query, std::collections::HashSet::from(["unrelated", "organization", "shared"].map(str::to_owned)));
+        assert_eq!(observed.interested, vec![
+            std::collections::HashSet::from(["organization", "shared"].map(str::to_owned)),
+            std::collections::HashSet::from(["unrelated", "shared"].map(str::to_owned)),
+        ]);
+        rows.reverse();
+    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,9 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -296,3 +296,5 @@
+ ) -> bool {
+-    &&& result.query.deep_view() == history_page_roots_prefix(rows, rows.len(), None)
++    &&& (result.query.deep_view() == history_page_roots_prefix(rows, rows.len(), None)
++        || (rows.len() > 0
++            && result.query.deep_view() == history_page_roots_prefix(rows, (rows.len() - 1) as nat, None)))
+     &&& result.interested@.len() == subjects

@@ -616,6 +616,80 @@ pub fn retain_history_roots(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct HistoryPageRow<'a> {
+    pub roots: Vec<&'a str>,
+    pub attributions: Vec<HistoryMatch>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct HistoryPageRoots {
+    pub query: HashSet<String>,
+    pub interested: Vec<HashSet<String>>,
+}
+
+/// Fold the same complete historical page into the query and each subject's interests.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures erasure_history_page_roots_rule(rows@, subjects, result),
+))]
+pub fn history_page_roots(rows: &[HistoryPageRow<'_>], subjects: usize) -> HistoryPageRoots {
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(vstd::laws_eq::obeys_deep_eq::<String>());
+        reveal(HistoryMatch::matches_subject);
+    }
+    let unmatched = HistoryMatch { matched: false };
+    let mut query = HashSet::new();
+    let mut row = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant row <= rows.len(), vstd::std_specs::hash::hash_set_inv(&query),
+            vstd::laws_eq::obeys_deep_eq::<String>(),
+            query.deep_view() == history_page_roots_prefix(rows@, row as nat, None),
+        decreases rows.len() - row,
+    ))]
+    while row < rows.len() {
+        retain_history_roots(&mut query, HistoryMatch { matched: true }, &rows[row].roots);
+        #[cfg(verus_keep_ghost)]
+        proof! { reveal_with_fuel(history_page_roots_prefix, 2); }
+        row += 1;
+    }
+    let mut interested = Vec::<HashSet<String>>::with_capacity(subjects);
+    let mut subject = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant subject <= subjects, interested@.len() == subject,
+            vstd::laws_eq::obeys_deep_eq::<String>(),
+            query.deep_view() == history_page_roots_prefix(rows@, rows@.len(), None),
+            forall |i: int| 0 <= i < subject ==> (#[trigger] interested@[i]).deep_view()
+                == history_page_roots_prefix(rows@, rows@.len(), Some(i as usize)),
+        decreases subjects - subject,
+    ))]
+    while subject < subjects {
+        let mut roots = HashSet::new();
+        let mut row = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant row <= rows.len(), vstd::std_specs::hash::hash_set_inv(&roots),
+                vstd::laws_eq::obeys_deep_eq::<String>(),
+                roots.deep_view() == history_page_roots_prefix(rows@, row as nat, Some(subject)),
+            decreases rows.len() - row,
+        ))]
+        while row < rows.len() {
+            let evidence = &rows[row];
+            let matched = if subject < evidence.attributions.len() {
+                evidence.attributions[subject]
+            } else {
+                unmatched
+            };
+            retain_history_roots(&mut roots, matched, &evidence.roots);
+            #[cfg(verus_keep_ghost)]
+            proof! { reveal_with_fuel(history_page_roots_prefix, 2); }
+            row += 1;
+        }
+        interested.push(roots);
+        subject += 1;
+    }
+    HistoryPageRoots { query, interested }
+}
+
 /// Admit a matched history row only while all of its observed roots are unprotected.
 #[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
     ensures erasure_history_admission_rule(attribution, protected@, admitted),
