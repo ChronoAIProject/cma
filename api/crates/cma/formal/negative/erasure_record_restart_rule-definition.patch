@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/record_rules_spec.rs
++++ b/src/store/account_erasure/record_rules_spec.rs
+@@ -126,3 +126,3 @@
+     &&& scan.billing_checked == (cause is NamespaceChanged && billing_checked)
+-    &&& scan.rebuild_references == (cause is LateReference)
++    &&& (scan.rebuild_references ==> (cause is LateReference))
+ }

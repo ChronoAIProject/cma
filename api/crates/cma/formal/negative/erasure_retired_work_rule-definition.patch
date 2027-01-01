@@ -1,0 +1,9 @@
+--- a/src/store/account_erasure/guards/lease_rules_spec.rs
++++ b/src/store/account_erasure/guards/lease_rules_spec.rs
+@@ -25,5 +25,5 @@
+ ) -> bool {
+     let work_is_clear = expiry is None
+         || (expiry matches Some(Some(end)) && now matches Some(current) && end <= current);
+-    blocks <==> !(retired && work_is_clear)
++    !retired || (blocks <==> !work_is_clear)
+ }

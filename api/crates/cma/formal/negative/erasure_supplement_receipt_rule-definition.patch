@@ -1,0 +1,8 @@
+--- a/src/store/account_erasure/retirement_deferral/debt_rules_spec.rs
++++ b/src/store/account_erasure/retirement_deferral/debt_rules_spec.rs
+@@ -56,3 +56,4 @@
+ ) -> bool {
+-    &&& accepted == (settled && before.contains(key))
++    &&& (settled && before.contains(key)) ==> accepted
++    &&& accepted ==> settled
+     &&& after =~= (if accepted { before.remove(key) } else { before })

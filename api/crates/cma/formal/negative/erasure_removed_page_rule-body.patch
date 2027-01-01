@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/batch_rules.rs
++++ b/src/store/account_erasure/batch_rules.rs
+@@ -202,3 +202,3 @@
+         count: if removed == 0 { None } else { Some(removed) },
+-        read_remaining: removed != expected && remaining.is_none(),
++        read_remaining: removed < expected && remaining.is_none(),
+         retry: removed != expected && matches!(remaining, Some(count) if count > 0),

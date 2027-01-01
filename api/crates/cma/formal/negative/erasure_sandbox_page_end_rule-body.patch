@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/sandbox_claims/authority.rs
++++ b/src/store/account_erasure/sandbox_claims/authority.rs
+@@ -147,3 +147,3 @@
+         Ok(SandboxPage::Removed(count)) => SandboxPageEnd::Commit(count),
+-        Ok(SandboxPage::Deferred) => SandboxPageEnd::Commit(0),
++        Ok(SandboxPage::Deferred) => SandboxPageEnd::Abort(Ok(0)),
+         Ok(SandboxPage::Blocked) => SandboxPageEnd::Abort(Ok(0)),

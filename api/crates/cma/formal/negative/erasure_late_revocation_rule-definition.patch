@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/late_key_rules_spec.rs
++++ b/src/store/account_erasure/retirement_deferral/late_key_rules_spec.rs
+@@ -36,3 +36,3 @@
+         && (row.key matches Some(value) && value@ == key@);
+-    &&& (allowed is Some) == same_custody
++    &&& same_custody ==> (allowed is Some)
+     &&& match allowed {

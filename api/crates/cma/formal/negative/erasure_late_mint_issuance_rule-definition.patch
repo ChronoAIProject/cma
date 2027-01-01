@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/late_mint_rules_spec.rs
++++ b/src/store/account_erasure/retirement_deferral/late_mint_rules_spec.rs
+@@ -42,3 +42,3 @@
+     let admitted = state is Unknown && prepared is Some;
+-    &&& (chosen is Some) == admitted
++    &&& admitted ==> (chosen is Some)
+     &&& match (prepared, chosen) {

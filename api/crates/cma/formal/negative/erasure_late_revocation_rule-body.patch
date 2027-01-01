@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/late_key_rules.rs
++++ b/src/store/account_erasure/retirement_deferral/late_key_rules.rs
+@@ -73,3 +73,3 @@
+ ) -> Option<T> {
+-    if row.sandbox == Some(sandbox) && row.owner == Some(owner) && row.key == Some(key) {
++    if row.sandbox == Some(sandbox) && row.key == Some(key) {
+         Some(candidate)

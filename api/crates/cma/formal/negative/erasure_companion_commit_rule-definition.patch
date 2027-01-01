@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/batch_rules_spec.rs
++++ b/src/store/account_erasure/batch_rules_spec.rs
+@@ -22,3 +22,3 @@
+ ) -> bool {
+-    confirmed == if outcome is Committed { Some(removed) } else { None }
++    (outcome is Committed) ==> confirmed == Some(removed)
+ }

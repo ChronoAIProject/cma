@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/record_rules.rs
++++ b/src/store/account_erasure/record_rules.rs
+@@ -46,3 +46,3 @@
+     }
+-    if !qualified {
++    if qualified {
+         return ErasureClaimPlan::Unqualified;

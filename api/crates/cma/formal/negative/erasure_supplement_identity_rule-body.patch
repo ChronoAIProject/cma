@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/retirement_deferral/debt_rules.rs
++++ b/src/store/account_erasure/retirement_deferral/debt_rules.rs
+@@ -31,3 +31,2 @@
+         && debt.generation > 0
+-        && debt.captured_generation == Some(debt.generation)
+         && debt.shard == expected_shard

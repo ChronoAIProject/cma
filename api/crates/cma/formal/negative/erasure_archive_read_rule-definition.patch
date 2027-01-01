@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/sandbox_claims/archive_spec.rs
++++ b/src/store/account_erasure/sandbox_claims/archive_spec.rs
+@@ -5,7 +5,7 @@
+ }
+
+ pub open spec fn erasure_archive_read_rule<E>(result: Result<bool, E>, holds: bool) -> bool {
+-    !holds <==> result == Ok(false)
++    !holds ==> result == Ok(false)
+ }
+
+ }

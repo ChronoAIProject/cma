@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/guards/rules_spec.rs
++++ b/src/store/account_erasure/guards/rules_spec.rs
+@@ -6,3 +6,3 @@
+ ) -> bool {
+-    &&& windows is None ==> hold == Some(damaged)
++    &&& windows is None ==> hold is Some
+     &&& windows == Some(0usize) && !pending ==> hold is None

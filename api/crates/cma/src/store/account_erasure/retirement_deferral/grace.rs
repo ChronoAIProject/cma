@@ -6,7 +6,7 @@ use layer2_core::sandbox::{Sandbox, SandboxStatus};
 use layer2_core::SandboxId;
 use mongodb::bson::{doc, DateTime, Document};
 
-use super::{purge_due, PurgeError, PurgeOutcome};
+use super::{purge_due, purge_rules, PurgeError, PurgeOutcome};
 use crate::store::{
     sandbox_mongo::{
         commit_transaction, is_transient, start_transaction, CommitOutcome, MongoSandboxStore,
@@ -46,6 +46,7 @@ impl MongoSandboxStore {
         .await
     }
 
+    // formal: core — Require the proved purge admission and resolve an unknown commit only with observed absence. | MongoDB commit labels and bounded transaction attempts | Preserve the driver error and retry only a confirmed transient transaction. | store::account_erasure::retirement_deferral::purge_rules::unknown_purge_action
     pub(crate) async fn purge_sandbox_with_outcome(
         &self,
         id: &SandboxId,
@@ -56,11 +57,13 @@ impl MongoSandboxStore {
             .get_sandbox(id)
             .await?
             .ok_or(SandboxStoreError::NotFound)?;
-        if sandbox.revision != expected_revision
-            || sandbox.status != SandboxStatus::Retired
-            || !sandbox.credential.revoke_debt.is_empty()
-            || !purge_due(&sandbox, now)
-        {
+        if !purge_rules::purge_is_admitted(
+            expected_revision,
+            sandbox.revision,
+            sandbox.status == SandboxStatus::Retired,
+            sandbox.credential.revoke_debt.is_empty(),
+            purge_due(&sandbox, now),
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         let mut last_transient = None;
@@ -101,14 +104,21 @@ impl MongoSandboxStore {
                 CommitOutcome::Committed => return Ok(outcome),
                 CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
                 CommitOutcome::Unknown(error) => {
-                    return if outcome == PurgeOutcome::Purged
-                        && self.get_sandbox(id).await?.is_none()
-                    {
-                        Ok(PurgeOutcome::Purged)
-                    } else {
-                        Err(SandboxStoreError::Unavailable(format!(
-                            "sandbox purge commit remained unknown: {error}"
-                        )))
+                    let action = match purge_rules::unknown_purge_action(outcome, None) {
+                        purge_rules::UnknownPurgeAction::ReadSandbox => {
+                            let present = self.get_sandbox(id).await?.is_some();
+                            purge_rules::unknown_purge_action(outcome, Some(present))
+                        }
+                        action => action,
+                    };
+                    return match action {
+                        purge_rules::UnknownPurgeAction::Confirmed => Ok(PurgeOutcome::Purged),
+                        purge_rules::UnknownPurgeAction::Unresolved
+                        | purge_rules::UnknownPurgeAction::ReadSandbox => {
+                            Err(SandboxStoreError::Unavailable(format!(
+                                "sandbox purge commit remained unknown: {error}"
+                            )))
+                        }
                     };
                 }
                 CommitOutcome::Failed(error) => {
@@ -123,20 +133,21 @@ impl MongoSandboxStore {
     }
 }
 
+// formal: core — Use the checked owner, retired state and exact retained lease before constructing the due claim. | ActiveOpLease equality and BSON | Compare the complete decoded lease and write the returned deadline in the retained compare-and-set. | store::account_erasure::retirement_deferral::purge_rules::retired_claim_deadline
 pub(in crate::store) fn retired_purge_claim(
     sandbox: &Sandbox,
     retirement: &SealedRetirement,
     mut work: Document,
 ) -> Result<Option<Document>, SandboxStoreError> {
     let lease = &retirement.op_lease;
-    if sandbox.status != SandboxStatus::Retired
-        || sandbox.owner != retirement.owner
-        || sandbox.operation_lease() != Some(lease)
-        || lease.op_kind != MajorOpKind::RetireSandbox
-    {
-        return Ok(None);
-    }
-    let Some(purge_after) = sandbox.purge_after.as_deref() else {
+    let Some(purge_after) = purge_rules::retired_claim_deadline(
+        sandbox.status == SandboxStatus::Retired,
+        sandbox.owner.as_str(),
+        retirement.owner.as_str(),
+        sandbox.operation_lease() == Some(lease),
+        lease.op_kind == MajorOpKind::RetireSandbox,
+        sandbox.purge_after.as_deref(),
+    ) else {
         return Ok(None);
     };
     let deadline =

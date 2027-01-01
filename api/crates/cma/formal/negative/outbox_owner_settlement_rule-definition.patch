@@ -1,0 +1,9 @@
+--- a/src/store/outbox_debts/settlement/owner_gate_spec.rs
++++ b/src/store/outbox_debts/settlement/owner_gate_spec.rs
+@@ -1,5 +1,5 @@
+ verus! {
+ pub open spec fn outbox_owner_settlement_rule(no_missing: bool, no_unresolved: bool, closed: bool) -> bool {
+-    closed <==> (no_missing && no_unresolved)
++    closed ==> (no_missing && no_unresolved)
+ }
+ }

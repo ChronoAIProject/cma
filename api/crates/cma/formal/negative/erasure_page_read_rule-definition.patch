@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/record_rules_spec.rs
++++ b/src/store/account_erasure/record_rules_spec.rs
+@@ -113,3 +113,3 @@
+         PageRead::Inspect => !empty,
+-        PageRead::Advance => empty && complete,
++        PageRead::Advance => empty,
+         PageRead::Save => empty && !complete,

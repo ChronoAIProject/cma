@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/record_rules_spec.rs
++++ b/src/store/account_erasure/record_rules_spec.rs
+@@ -18,3 +18,3 @@
+         ErasureClaimPlan::Prepare => !enabled || (qualified && operations == Some(true)),
+-        ErasureClaimPlan::Unqualified => enabled && !qualified,
++        ErasureClaimPlan::Unqualified => enabled,
+         ErasureClaimPlan::ReadOperations => enabled && qualified && operations is None,

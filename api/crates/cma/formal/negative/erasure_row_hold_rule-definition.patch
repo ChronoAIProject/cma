@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/sandbox_claims/rules_spec.rs
++++ b/src/store/account_erasure/sandbox_claims/rules_spec.rs
+@@ -24,3 +24,3 @@
+             || ledger.ensures((), Ok(false)) && archive.ensures((), true),
+-        Ok(false) => ledger.ensures((), Ok(false)) && archive.ensures((), false),
++        Ok(false) => ledger.ensures((), Ok(false)),
+         Err(error) => ledger.ensures((), Err(error)),

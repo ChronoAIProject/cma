@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/batch_rules.rs
++++ b/src/store/account_erasure/batch_rules.rs
+@@ -27,3 +27,3 @@
+         owner_rule && (collection == "agent_message_feedback" || collection == "agent_suggestions");
+-    if protected && !author_can_erase {
++    if protected && author_can_erase {
+         return RowMembership::Excluded;

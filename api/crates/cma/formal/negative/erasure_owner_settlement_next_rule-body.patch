@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/guards/settlement_rules.rs
++++ b/src/store/account_erasure/guards/settlement_rules.rs
+@@ -49,7 +49,7 @@
+     if let Some(outcome @ (Removal::Blocked | Removal::Deferred)) = observed {
+         return OwnerSettlementNext::Finish(outcome);
+     }
+-    if unread == 0 {
++    if unread <= 1 {
+         OwnerSettlementNext::Finish(Removal::Ready)
+     } else {
+         OwnerSettlementNext::ReadSandbox

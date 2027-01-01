@@ -1,0 +1,8 @@
+--- a/src/store/account_erasure/retirement_deferral/purge_rules_spec.rs
++++ b/src/store/account_erasure/retirement_deferral/purge_rules_spec.rs
+@@ -14,4 +14,4 @@
+     expected: u64, revision: u64, retired: bool, debts_clear: bool, due: bool, admitted: bool,
+ ) -> bool {
+-    admitted <==> (retired && due && debts_clear && revision == expected)
++    admitted ==> (retired && due && debts_clear && revision == expected)
+ }

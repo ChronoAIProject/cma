@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/retirement_deferral/debt_rules_spec.rs
++++ b/src/store/account_erasure/retirement_deferral/debt_rules_spec.rs
+@@ -24,6 +24,6 @@
+ ) -> bool {
+-    accepted <==> match (id, debt_key) {
++    (match (id, debt_key) {
+         (Some(id), Some(key)) => id@ == expected@ && key@ == expected@,
+         _ => false,
+-    }
++    }) ==> accepted
+ }

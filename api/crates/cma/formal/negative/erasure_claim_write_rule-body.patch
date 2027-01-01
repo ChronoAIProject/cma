@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/sandbox_claims/authority.rs
++++ b/src/store/account_erasure/sandbox_claims/authority.rs
+@@ -67,7 +67,7 @@
+     }
+     match present {
+         None => ClaimWriteAction::ReadBack,
+-        Some(false) => ClaimWriteAction::Wait,
++        Some(false) => ClaimWriteAction::Confirmed,
+         Some(true) => ClaimWriteAction::Confirmed,
+     }
+ }

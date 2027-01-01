@@ -4,6 +4,10 @@ use super::worker::kind;
 use super::writer::reference_matches_retirement;
 use super::*;
 
+pub(super) mod owner_gate;
+#[cfg(test)]
+mod owner_gate_tests;
+
 mod payable_mint;
 
 fn read_payload(row: &Document) -> Result<&Document, WriterError> {

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/sandbox_claims/authority_spec.rs
++++ b/src/store/account_erasure/sandbox_claims/authority_spec.rs
+@@ -57,3 +57,3 @@
+         Ok(SandboxPage::Removed(count)) => end matches SandboxPageEnd::Commit(exact) && exact == count,
+-        Ok(SandboxPage::Deferred) => end matches SandboxPageEnd::Commit(exact) && exact == 0,
++        Ok(SandboxPage::Deferred) => true,
+         Ok(SandboxPage::Blocked) => end matches SandboxPageEnd::Abort(Ok(exact)) && exact == 0,

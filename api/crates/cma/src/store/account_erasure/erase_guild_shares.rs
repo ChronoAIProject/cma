@@ -1,11 +1,11 @@
 //! Erase Guild shares atomically with the deadline of what the workspaces
 //! were told of them, which names the share and outlives it.
-use super::Error;
+use super::{batch_rules::confirmed_removal, Error};
 use crate::store::durability::majority_collection;
 use crate::store::{
     guild_registrations,
     guild_shares::COLLECTION,
-    sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
+    sandbox_mongo::{commit_transaction, start_transaction},
     transaction_terminal::GuardedTerminal as _,
 };
 use mongodb::{
@@ -13,6 +13,7 @@ use mongodb::{
     Database,
 };
 
+// formal: core — Preserve the companion effects and release the returned delete count only after a confirmed commit. | MongoDB namespace and transaction | Only a fresh absence receipt permits a direct delete. A refused body aborts the same session. | store::account_erasure::batch_rules::confirmed_removal
 pub(in crate::store) async fn erase_guild_shares(
     db: &Database,
     ids: &[Bson],
@@ -46,13 +47,6 @@ pub(in crate::store) async fn erase_guild_shares(
             return Err(error);
         }
     };
-    if !matches!(
-        commit_transaction(&mut session).await,
-        CommitOutcome::Committed
-    ) {
-        return Err(Error::Store(
-            "Guild share erasure transaction outcome unresolved".into(),
-        ));
-    }
-    Ok(removed)
+    confirmed_removal(commit_transaction(&mut session).await, removed)
+        .ok_or_else(|| Error::Store("Guild share erasure transaction outcome unresolved".into()))
 }

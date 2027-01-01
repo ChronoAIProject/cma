@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/batch_rules.rs
++++ b/src/store/account_erasure/batch_rules.rs
+@@ -160,3 +160,3 @@
+     } else if collection == "sandboxes" {
+-        RemovalFilter::Sandbox
++        RemovalFilter::Identifiers
+     } else if collection == "sandbox_usage_events" {

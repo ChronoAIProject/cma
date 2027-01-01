@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/batch_rules_spec.rs
++++ b/src/store/account_erasure/batch_rules_spec.rs
+@@ -61,3 +61,3 @@
+         RedactionEffect::Retry => outcome is Conflict,
+-        RedactionEffect::Wait => outcome is Waiting,
++        RedactionEffect::Wait => outcome is Waiting || outcome is DrainRequired,
+         RedactionEffect::RestartDrain => outcome is DrainRequired,

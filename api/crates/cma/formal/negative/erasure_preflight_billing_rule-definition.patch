@@ -1,0 +1,16 @@
+--- a/src/store/account_erasure/guards/preflight_rules_spec.rs
++++ b/src/store/account_erasure/guards/preflight_rules_spec.rs
+@@ -3,7 +3,10 @@
+ pub open spec fn erasure_preflight_billing_rule(
+     checked: bool, no_sandboxes: bool, reads: BillingReads,
+ ) -> bool {
+-    &&& (reads is Skip) == checked
+-    &&& (reads is Usage) == (!checked && no_sandboxes)
+-    &&& (reads is LinkedThenUsage) == (!checked && !no_sandboxes)
++    if reads is Skip {
++        true
++    } else {
++        &&& (reads is Usage) == (!checked && no_sandboxes)
++        &&& (reads is LinkedThenUsage) == (!checked && !no_sandboxes)
++    }
+ }

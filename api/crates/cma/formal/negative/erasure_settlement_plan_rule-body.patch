@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/guards/settlement_rules.rs
++++ b/src/store/account_erasure/guards/settlement_rules.rs
+@@ -25,7 +25,7 @@
+ pub fn settlement_plan<E>(outcome: Result<Removal, E>) -> SettlementPlan<E> {
+     match outcome {
+         Ok(Removal::Ready) => SettlementPlan::Commit { settled: true },
+-        Ok(Removal::Deferred) => SettlementPlan::Commit { settled: false },
++        Ok(Removal::Deferred) => SettlementPlan::Commit { settled: true },
+         Ok(Removal::Blocked) => SettlementPlan::Abort { result: Ok(false) },
+         Err(error) => SettlementPlan::Abort { result: Err(error) },
+     }

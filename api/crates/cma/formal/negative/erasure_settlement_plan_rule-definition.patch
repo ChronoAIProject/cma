@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/guards/settlement_rules_spec.rs
++++ b/src/store/account_erasure/guards/settlement_rules_spec.rs
+@@ -6,7 +6,7 @@
+ ) -> bool {
+     match plan {
+         SettlementPlan::Commit { settled } =>
+-            outcome == Ok(if settled { Removal::Ready } else { Removal::Deferred }),
++            outcome == Ok(Removal::Ready) || outcome == Ok(Removal::Deferred),
+         SettlementPlan::Abort { result } => match result {
+             Ok(settled) => !settled && outcome == Ok(Removal::Blocked),
+             Err(error) => outcome == Err(error),

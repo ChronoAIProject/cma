@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/qualify_rules_spec.rs
++++ b/src/store/account_erasure/retirement_deferral/qualify_rules_spec.rs
+@@ -12,3 +12,3 @@
+             if allowed {
+-                scope matches RetirementScope::ReadSeal(lease) && lease == retained.lease
++                scope is Blocked || (scope matches RetirementScope::ReadSeal(lease) && lease == retained.lease)
+             } else {

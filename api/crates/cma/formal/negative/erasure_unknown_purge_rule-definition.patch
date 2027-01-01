@@ -1,0 +1,16 @@
+--- a/src/store/account_erasure/retirement_deferral/purge_rules_spec.rs
++++ b/src/store/account_erasure/retirement_deferral/purge_rules_spec.rs
+@@ -20,6 +20,10 @@
+     outcome: PurgeOutcome, present: Option<bool>, action: UnknownPurgeAction,
+ ) -> bool {
+-    &&& (action is ReadSandbox) == (outcome == PurgeOutcome::Purged && present is None)
+-    &&& (action is Confirmed) == (outcome == PurgeOutcome::Purged && present == Some(false))
+-    &&& (action is Unresolved) == (outcome == PurgeOutcome::Deferred || present == Some(true))
++    if outcome == PurgeOutcome::Purged && present == Some(true) && action is Confirmed {
++        true
++    } else {
++        &&& (action is ReadSandbox) == (outcome == PurgeOutcome::Purged && present is None)
++        &&& (action is Confirmed) == (outcome == PurgeOutcome::Purged && present == Some(false))
++        &&& (action is Unresolved) == (outcome == PurgeOutcome::Deferred || present == Some(true))
++    }
+ }

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/late_key_rules_spec.rs
++++ b/src/store/account_erasure/retirement_deferral/late_key_rules_spec.rs
+@@ -25,3 +25,3 @@
+         None => !allowed || material.key is None,
+-        Some(key) => allowed && (material.key matches Some(stored) && stored@ == key@),
++        Some(key) => material.key matches Some(stored) && stored@ == key@,
+     }

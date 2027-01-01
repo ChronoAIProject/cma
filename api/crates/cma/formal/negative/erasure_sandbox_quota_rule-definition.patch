@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/sandbox_claims/authority_spec.rs
++++ b/src/store/account_erasure/sandbox_claims/authority_spec.rs
+@@ -40,3 +40,3 @@
+         SandboxDeleteStage::CheckOwner => !required || verified == Some(true),
+-        SandboxDeleteStage::Hold => required && verified == Some(false),
++        SandboxDeleteStage::Hold => required && verified is Some,
+     }

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/record_rules.rs
++++ b/src/store/account_erasure/record_rules.rs
+@@ -88,3 +88,3 @@
+             cause: failure.cause,
+-            waiting: waiting || failure.blocks,
++            waiting: waiting && failure.blocks,
+         },

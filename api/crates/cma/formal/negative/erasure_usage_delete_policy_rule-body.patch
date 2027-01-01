@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/guards/usage_rules.rs
++++ b/src/store/account_erasure/guards/usage_rules.rs
+@@ -40,3 +40,3 @@
+     } else {
+-        UsageDeletePolicy::DeliveredOrUnclaimed
++        UsageDeletePolicy::Delivered
+     }

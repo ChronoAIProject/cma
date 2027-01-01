@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/record_rules.rs
++++ b/src/store/account_erasure/record_rules.rs
+@@ -172,3 +172,3 @@
+         RecordPrerequisite::Wait
+-    } else if !billing_checked {
++    } else if billing_checked {
+         RecordPrerequisite::ReadBilling

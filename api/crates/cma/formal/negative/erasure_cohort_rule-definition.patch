@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/record_rules_spec.rs
++++ b/src/store/account_erasure/record_rules_spec.rs
+@@ -8,3 +8,3 @@
+         ErasureCohort::Empty => targets == 0,
+-        ErasureCohort::Invalid => targets > 0 && !ready,
++        ErasureCohort::Invalid => targets > 0,
+         ErasureCohort::CheckQualification => targets > 0 && ready,

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/record_rules_spec.rs
++++ b/src/store/account_erasure/record_rules_spec.rs
+@@ -99,3 +99,3 @@
+     &&& progress.restart == !same
+-    &&& progress.prepare_indexes == !(same && indexes_ready)
++    &&& progress.prepare_indexes ==> !(same && indexes_ready)
+ }

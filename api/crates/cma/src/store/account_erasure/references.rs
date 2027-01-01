@@ -16,15 +16,7 @@ mod gates;
 #[path = "share_policy.rs"]
 mod share_policy;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Redaction {
-    Unchanged,
-    Deleted,
-    Updated,
-    Conflict,
-    Waiting,
-    DrainRequired,
-}
+pub(super) use super::batch_rules::Redaction;
 
 #[cfg(test)]
 pub(super) async fn redact(

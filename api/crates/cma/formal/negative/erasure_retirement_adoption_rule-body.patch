@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/qualify_rules.rs
++++ b/src/store/account_erasure/retirement_deferral/qualify_rules.rs
+@@ -72,3 +72,3 @@
+ ) -> AdoptionAction<E> {
+-    if !prepared {
++    if !prepared && receipt.is_some() {
+         return AdoptionAction::Blocked;

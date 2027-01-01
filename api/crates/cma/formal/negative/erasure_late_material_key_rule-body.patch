@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/retirement_deferral/late_key_rules.rs
++++ b/src/store/account_erasure/retirement_deferral/late_key_rules.rs
+@@ -45,3 +45,2 @@
+     if material.sandbox != Some(sandbox)
+-        || material.owner != Some(owner)
+         || material.generation != Some(generation)

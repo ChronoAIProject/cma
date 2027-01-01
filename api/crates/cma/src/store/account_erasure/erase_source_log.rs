@@ -1,9 +1,9 @@
 //! Invalidate a certified active tail atomically with deletion of its source.
-use super::Error;
+use super::{batch_rules::confirmed_removal, Error};
 use crate::store::durability::majority_collection;
 use crate::store::{
     agent_log_segments::active_proof::COLLECTION,
-    sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
+    sandbox_mongo::{commit_transaction, start_transaction},
     transaction_terminal::GuardedTerminal as _,
 };
 use mongodb::{
@@ -12,6 +12,7 @@ use mongodb::{
 };
 use std::collections::BTreeSet;
 
+// formal: core — Preserve the companion effects and release the returned delete count only after a confirmed commit. | MongoDB namespace and transaction | Only a fresh absence receipt permits a direct delete. A refused body aborts the same session. | store::account_erasure::batch_rules::confirmed_removal
 pub(in crate::store) async fn erase_source_log(
     db: &Database,
     rows: &[Document],
@@ -60,13 +61,6 @@ pub(in crate::store) async fn erase_source_log(
             return Err(error.into());
         }
     };
-    if !matches!(
-        commit_transaction(&mut session).await,
-        CommitOutcome::Committed
-    ) {
-        return Err(Error::Store(
-            "Agent log erasure transaction outcome unresolved".into(),
-        ));
-    }
-    Ok(removed)
+    confirmed_removal(commit_transaction(&mut session).await, removed)
+        .ok_or_else(|| Error::Store("Agent log erasure transaction outcome unresolved".into()))
 }

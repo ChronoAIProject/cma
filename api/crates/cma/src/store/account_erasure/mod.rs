@@ -8,6 +8,9 @@
     )
 )]
 mod barrier;
+mod batch_rules;
+#[cfg(test)]
+mod batch_rules_tests;
 mod batches;
 pub(crate) mod catalog;
 mod context;
@@ -24,6 +27,9 @@ mod optional;
 mod profile_refs;
 mod progress;
 pub(crate) mod qualification_record;
+mod record_rules;
+#[cfg(test)]
+mod record_rules_tests;
 mod records;
 mod references;
 mod resource_execution;

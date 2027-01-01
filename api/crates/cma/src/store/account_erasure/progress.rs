@@ -87,7 +87,7 @@ pub(super) fn prepare(
 ) {
     let digest = layer2_core::document_artifacts::digest(
         format!(
-            "account-record-effects-c2-qualified:{operations:?}:{:?}:{:?}:{}:{:?}{}{}",
+            "account-record-effects-c3-qualified:{operations:?}:{:?}:{:?}:{}:{:?}{}{}",
             options.allocation_rollups_enabled,
             options.agent_shared_observation,
             options.transaction_drain_minimum_secs,

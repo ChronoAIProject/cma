@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/sandbox_claims/authority.rs
++++ b/src/store/account_erasure/sandbox_claims/authority.rs
+@@ -19,7 +19,7 @@
+ ))]
+ pub fn claim_request(operation: Option<Option<&str>>, existing_claim: bool) -> ClaimRequest<'_> {
+     match operation {
+-        None if existing_claim => ClaimRequest::Wait,
++        None if existing_claim => ClaimRequest::Skip,
+         None => ClaimRequest::Skip,
+         Some(None) => ClaimRequest::Missing,
+         Some(Some(deletion)) => ClaimRequest::Read(deletion),

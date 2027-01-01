@@ -396,6 +396,55 @@ async fn indexed_history_batches_have_bounded_execution_stats() {
     db.drop().await.unwrap();
 }
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn a_usage_event_goes_only_with_a_boolean_delivery() {
+    let pending = || ErasureBlock::BillingSettlementPending;
+    let damaged = || ErasureBlock::CorruptRecord {
+        collection: "sandbox_usage_events".into(),
+    };
+    for (fields, enabled, reason) in [
+        (doc! {"billing_delivered":[true]}, true, damaged()),
+        (doc! {"billing_delivered":"true"}, true, damaged()),
+        (doc! {"billing_delivered":Bson::Null}, true, damaged()),
+        (doc! {}, true, pending()),
+        (
+            doc! {"billing_delivered":[true],"billing_claim":"claim"},
+            false,
+            damaged(),
+        ),
+        (
+            doc! {"billing_delivered":false,"billing_claim":[Bson::Null]},
+            false,
+            pending(),
+        ),
+    ] {
+        let db = database().await;
+        let mut event = doc! {"_id":"event","owner":"a"};
+        event.extend(fields);
+        put(&db, "sandbox_usage_events", event.clone()).await;
+        put(&db, "sandbox_usage", doc! {"_id":"usage","owner":"a"}).await;
+        let error = mode(&db, enabled)
+            .await
+            .expect_err("an event without a boolean delivery must stay");
+        let Error::Blocked(block) = &error else {
+            panic!("unexpected usage error for {event:?}: {error:?}");
+        };
+        assert_eq!(block.reason, reason, "{event:?}");
+        let events = db.collection::<Document>("sandbox_usage_events");
+        let retained = events.find_one(doc! {}).await.unwrap();
+        assert_eq!(retained, Some(event));
+        assert_eq!(count(&db, "sandbox_usage").await, 1);
+
+        let repaired = doc! {"$set":{"billing_delivered":true}};
+        events.update_one(doc! {}, repaired).await.unwrap();
+        let counts = mode(&db, enabled).await.unwrap();
+        assert_eq!(counts.get("sandbox_usage_events"), Some(&1));
+        assert_eq!(counts.get("sandbox_usage"), Some(&1));
+        db.drop().await.unwrap();
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn overlapping_usage_deletion_is_not_a_billing_block() {

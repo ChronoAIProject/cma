@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/debt_rules.rs
++++ b/src/store/account_erasure/retirement_deferral/debt_rules.rs
+@@ -180,3 +180,3 @@
+     }
+-    complete
++    !complete
+ }

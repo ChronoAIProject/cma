@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/late_mint_rules.rs
++++ b/src/store/account_erasure/retirement_deferral/late_mint_rules.rs
+@@ -24,3 +24,3 @@
+ ) -> bool {
+-    (row.status == "retiring" || row.status == "retired")
++    (row.status == "retiring" || row.status == "retired" || row.status == "active")
+         && row.sandbox == issuance_sandbox

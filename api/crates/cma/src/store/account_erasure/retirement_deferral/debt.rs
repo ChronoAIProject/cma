@@ -1,7 +1,6 @@
-use super::*;
+use super::{debt_rules, *};
 use crate::store::outbox_debts::{OutboxDebtStore, SealedCredentialAuthority, WriterError};
 use layer2_core::{SandboxId, SubjectId};
-use std::collections::BTreeSet;
 
 pub(in crate::store) const SUPPLEMENT: &str = "retirement_credential_supplement";
 
@@ -26,6 +25,7 @@ pub(super) fn supplemental_key(
 /// Validate the deterministic envelope before treating it as an ordinary
 /// credential effect. The caller also verifies the parent seal while claiming
 /// or settling the debt.
+// formal: core — Preserve the envelope refusal before checking both stored keys. | BSON | Decode the stored values and compare the exact source and payload documents. | store::account_erasure::retirement_deferral::debt_rules::supplemental_identity_matches
 pub(in crate::store) fn supplemental_debt_key(
     row: &Document,
 ) -> Result<Option<String>, WriterError> {
@@ -68,24 +68,34 @@ pub(in crate::store) fn supplemental_debt_key(
         .get_i64("shard_id")
         .or_else(|_| row.get_i32("shard_id").map(i64::from))
         .map_err(invalid)?;
-    if identity.len() != 3
-        || generation <= 0
-        || captured_generation != Some(generation)
-        || shard != i64::from(layer2_core::sandbox_shard_id(sandbox))
-        || fence <= 0
-        || row.get_str("resource_kind").ok() != Some("sandbox")
-        || row.get_str("resource_id").ok() != Some(sandbox)
-        || row.get_str("kind").ok() != Some(CompensationDebtKind::CredentialRevoke.as_str())
-        || row.get("source_guard") != Some(&Bson::Null)
-        || row.get_document("payload").ok() != Some(&doc! {"targets": [target_bson]})
-    {
+    let debt = debt_rules::SupplementalDebt {
+        field_count: identity.len(),
+        generation,
+        captured_generation,
+        shard,
+        fence,
+        resource_kind: row.get_str("resource_kind").ok(),
+        resource_id: row.get_str("resource_id").ok(),
+        debt_kind: row.get_str("kind").ok(),
+        null_source: row.get("source_guard") == Some(&Bson::Null),
+        exact_payload: row.get_document("payload").ok() == Some(&doc! {"targets": [target_bson]}),
+    };
+    if !debt_rules::supplemental_identity_matches(
+        &debt,
+        sandbox,
+        i64::from(layer2_core::sandbox_shard_id(sandbox)),
+    ) {
         return Err(WriterError::Invalid(
             "supplemental retirement credential identity",
         ));
     }
     let key = supplemental_key(sandbox, owner, op_id, fence, identity)
         .map_err(|_| WriterError::Invalid("supplemental retirement credential identity"))?;
-    if row.get_str("_id").ok() != Some(&key) || row.get_str("debt_key").ok() != Some(&key) {
+    if !debt_rules::supplemental_key_matches(
+        row.get_str("_id").ok(),
+        row.get_str("debt_key").ok(),
+        &key,
+    ) {
         return Err(WriterError::Invalid(
             "supplemental retirement credential key",
         ));
@@ -93,6 +103,7 @@ pub(in crate::store) fn supplemental_debt_key(
     Ok(Some(key))
 }
 
+// formal: core — Admit the exact distinct keys and consume each only after its receipt settles. | MongoDB | Keep the cursor and its receipt checks in the caller's session. | store::account_erasure::retirement_deferral::debt_rules::settle_supplement
 pub(super) async fn supplements_are_settled(
     db: &Database,
     session: &mut ClientSession,
@@ -102,14 +113,13 @@ pub(super) async fn supplements_are_settled(
     let keys = keys
         .as_array()
         .ok_or_else(|| invalid("supplemental retirement credential keys"))?;
-    let mut outstanding = keys
+    let key_text = keys
         .iter()
         .map(Bson::as_str)
-        .collect::<Option<BTreeSet<_>>>()
+        .collect::<Option<Vec<_>>>()
         .ok_or_else(|| invalid("supplemental retirement credential key"))?;
-    if outstanding.len() != keys.len() {
-        return Err(invalid("duplicate supplemental retirement credentials"));
-    }
+    let mut outstanding = debt_rules::supplement_outstanding(&key_text)
+        .ok_or_else(|| invalid("duplicate supplemental retirement credentials"))?;
     let receipt = &seal.receipt;
     let fence = i64::try_from(receipt.op_fence).map_err(|_| invalid("retirement seal fence"))?;
     let debts = majority_collection::<Document>(db, OUTBOX_DEBTS);
@@ -142,9 +152,9 @@ pub(super) async fn supplements_are_settled(
                 WriterError::Mongo(error) => ApplyError::Driver(error),
                 _ => invalid("supplemental retirement credential settlement"),
             })?;
-        if !valid_receipt || !outstanding.remove(key.as_str()) {
+        if !debt_rules::settle_supplement(&mut outstanding, &key, valid_receipt) {
             return Ok(false);
         }
     }
-    Ok(outstanding.is_empty())
+    Ok(debt_rules::supplements_complete(&outstanding))
 }

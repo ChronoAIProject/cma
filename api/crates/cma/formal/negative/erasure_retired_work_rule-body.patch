@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/guards/lease_rules.rs
++++ b/src/store/account_erasure/guards/lease_rules.rs
+@@ -52,7 +52,7 @@
+     }
+     match (expiry, now) {
+         (None, _) => false,
+-        (Some(Some(expiry)), Some(now)) => expiry > now,
++        (Some(Some(expiry)), Some(now)) => expiry >= now,
+         _ => true,
+     }
+ }

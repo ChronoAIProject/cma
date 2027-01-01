@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/record_rules.rs
++++ b/src/store/account_erasure/record_rules.rs
+@@ -334,3 +334,3 @@
+         confirm_page: same_pass && (selector.destructive || selector.reference),
+-        test_delete: selector.destructive,
++        test_delete: same_pass && selector.destructive,
+         attribute_hold: same_pass,

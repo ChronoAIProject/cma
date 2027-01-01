@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/guards/settlement_rules.rs
++++ b/src/store/account_erasure/guards/settlement_rules.rs
+@@ -124,3 +124,3 @@
+         DebtPageAfterRead::Empty
+-    } else if unread_linked > 0 {
++    } else if unread_linked == 0 {
+         DebtPageAfterRead::ReadLinked

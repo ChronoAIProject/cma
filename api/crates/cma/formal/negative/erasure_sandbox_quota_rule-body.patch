@@ -1,0 +1,8 @@
+--- a/src/store/account_erasure/sandbox_claims/authority.rs
++++ b/src/store/account_erasure/sandbox_claims/authority.rs
+@@ -95,4 +95,3 @@
+         || evidence.slot_released
+-        || evidence.receipt_present
+-        || evidence.origin_present;
++        || evidence.receipt_present;
+     if !required {

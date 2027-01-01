@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/record_rules.rs
++++ b/src/store/account_erasure/record_rules.rs
+@@ -304,3 +304,3 @@
+         selector: None,
+-        billing_after: if namespaces { billing_after } else { None },
++        billing_after,
+         billing_checked: namespaces && billing_checked,

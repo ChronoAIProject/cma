@@ -1,7 +1,7 @@
 //! Deterministic interleavings at the real driver's command boundary.
 use super::{tests::*, *};
 use mongodb::{
-    bson::{doc, Document},
+    bson::{doc, Bson, Document},
     event::{command::CommandEvent, EventHandler},
     options::ClientOptions,
     Client,
@@ -126,6 +126,42 @@ async fn late_billing_claim_preserves_delivery_and_usage_authority() {
     assert_eq!(count(&independent, "sandbox_usage_events").await, 1);
     assert_eq!(count(&independent, "sandbox_usage").await, 1);
     independent.drop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn a_billing_row_goes_only_as_it_was_read() {
+    for changed in [
+        doc! {"pending":[Bson::Null]},
+        doc! {"pending":Bson::Undefined},
+        doc! {"windows":[[]]},
+    ] {
+        let (db, independent, notice, release) =
+            intercepted("delete", "sandbox_billing_state").await;
+        put(
+            &independent,
+            "sandbox_billing_state",
+            doc! {"_id":"sbx_a","sandbox_id":"sbx_a","owner_id":"a","pending":null,"windows":[]},
+        )
+        .await;
+        let task = tokio::spawn(run(db));
+        tokio::time::timeout(std::time::Duration::from_secs(20), notice.notified())
+            .await
+            .unwrap();
+        independent
+            .collection::<Document>("sandbox_billing_state")
+            .update_one(doc! {"_id":"sbx_a"}, doc! {"$set":&changed})
+            .await
+            .unwrap();
+        release.send(()).unwrap();
+        let result = task.await.unwrap();
+        let Err(Error::Blocked(block)) = result else {
+            panic!("a changed billing row must stay after {changed:?}: {result:?}");
+        };
+        assert_eq!(block.reason, ErasureBlock::BillingSettlementPending);
+        assert_eq!(count(&independent, "sandbox_billing_state").await, 1);
+        independent.drop().await.unwrap();
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

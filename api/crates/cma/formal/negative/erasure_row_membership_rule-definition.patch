@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/batch_rules_spec.rs
++++ b/src/store/account_erasure/batch_rules_spec.rs
+@@ -15,3 +15,3 @@
+         RowMembership::Included => eligible && selected == Some(true),
+-        RowMembership::Excluded => !eligible || selected == Some(false),
++        RowMembership::Excluded => protected || !eligible || selected == Some(false),
+     }

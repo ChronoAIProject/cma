@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/guards/usage_rules_spec.rs
++++ b/src/store/account_erasure/guards/usage_rules_spec.rs
+@@ -12,3 +12,3 @@
+     } else if delivered is Some && delivered->0 is None {
+-        hold == Some(damaged)
++        hold is Some
+     } else {

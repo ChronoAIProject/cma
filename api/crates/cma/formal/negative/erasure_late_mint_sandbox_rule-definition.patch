@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/late_mint_rules_spec.rs
++++ b/src/store/account_erasure/retirement_deferral/late_mint_rules_spec.rs
+@@ -8,3 +8,3 @@
+     let may_retire = row.status@ == "retiring"@ || row.status@ == "retired"@;
+-    allowed <==> (owns && fenced && row.managed && may_retire)
++    (row.status@ == "active"@) || (allowed <==> (owns && fenced && row.managed && may_retire))
+ }
