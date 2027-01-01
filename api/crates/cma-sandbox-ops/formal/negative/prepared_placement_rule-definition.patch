@@ -1,0 +1,5 @@
+--- a/src/agent_worker/prepared_placement_rules_spec.rs
++++ b/src/agent_worker/prepared_placement_rules_spec.rs
+@@ -7,1 +7,1 @@
+-        Some((actual_agent, actual_sandbox)) => (actual_agent@, actual_sandbox@) == (agent@, sandbox@),
++        Some((actual_agent, _)) => actual_agent@ == agent@,

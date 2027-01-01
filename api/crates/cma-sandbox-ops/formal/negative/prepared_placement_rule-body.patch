@@ -1,0 +1,5 @@
+--- a/src/agent_worker/prepared_placement_rules.rs
++++ b/src/agent_worker/prepared_placement_rules.rs
+@@ -13,1 +13,1 @@
+-    matches!(observed, Some((actual_agent, actual_sandbox)) if actual_agent == agent && actual_sandbox == sandbox)
++    matches!(observed, Some((actual_agent, _)) if actual_agent == agent)

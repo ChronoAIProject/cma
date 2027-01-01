@@ -1,7 +1,11 @@
 //! Bind the prepared attachment driver to private Store and live registry effects.
 
 use cma_sandbox_ops::agent_worker::{
-    prepared_attachment::PreparedAttachmentPort, prepared_readback_rules::PreparedAttachmentFrame,
+    prepared_attachment::{attach_prepared_target, PreparedAttachmentPort},
+    prepared_connection::PreparedConnectionTarget,
+    prepared_connection_rules::PreparedConnectionIdentity,
+    prepared_readback_rules::PreparedAttachmentFrame,
+    prepared_ready::PreparedReadyPort,
 };
 use layer2_core::{
     agent_ownership::Authority,
@@ -13,7 +17,7 @@ use layer3_adapter::{
 };
 use tokio::sync::{mpsc, OwnedMutexGuard};
 
-use super::startup_support::records_attachment;
+use super::startup_support::{records_attachment, UPDATE_BUFFER};
 use super::AgentWorker;
 use crate::{
     sandbox::live_agents::LiveAgentTarget,
@@ -137,5 +141,48 @@ impl PreparedAttachmentPort for PreparedPorts<'_> {
         self.store
             .record_advisory_choice_restore(observation, restored)
             .await;
+    }
+}
+
+pub(super) struct PreparedReadyEffects<'a> {
+    pub worker: &'a AgentWorker,
+    pub store: &'a MongoSandboxStore,
+}
+
+impl PreparedReadyPort for PreparedReadyEffects<'_> {
+    // formal: blocked — Bind the original acquired authority and prepared identity to private attachment effects. | MongoDB and live registry | prepared_connection::prepared_attachment_records_the_original_effect_order
+    async fn attach(
+        &self,
+        authority: &Authority,
+        target: &PreparedConnectionTarget,
+        sandbox: &SandboxId,
+    ) -> Result<bool, SandboxStoreError> {
+        let target = LiveAgentTarget {
+            agent_id: target.agent_id.clone(),
+            conversation_id: target.conversation_id.clone(),
+            runtime_generation: target.runtime_generation,
+        };
+        let port = PreparedPorts {
+            worker: self.worker,
+            store: self.store,
+            authority,
+            target: &target,
+        };
+        let expected = PreparedConnectionIdentity {
+            sandbox: sandbox.as_str(),
+            conversation: &target.conversation_id,
+            generation: target.runtime_generation,
+        };
+        attach_prepared_target(&port, &target.agent_id, expected, UPDATE_BUFFER).await
+    }
+
+    // formal: blocked — Wake the original Agent through the command scheduler. | scheduler wake | prepared_connection::prepared_ready_wakes_after_confirmed_ownership
+    fn wake_agent(&self, agent: &AgentId) {
+        self.worker.wake_command_scheduler(agent);
+    }
+
+    // formal: blocked — Publish the original Sandbox notification through the Store. | MongoDB notifier | prepared_connection::prepared_ready_wakes_after_confirmed_ownership
+    fn notify_sandbox(&self, sandbox: &SandboxId) {
+        self.store.notify_prepared_agent_command_ready(sandbox);
     }
 }

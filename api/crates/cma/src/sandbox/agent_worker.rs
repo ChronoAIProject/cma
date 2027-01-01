@@ -34,6 +34,7 @@ mod cleanup {
 #[cfg(test)]
 pub(super) use cleanup_retry::same_cleanup_claim;
 use cma_sandbox_ops::agent_worker::cleanup_retry;
+#[path = "agent_worker/connection_composition.rs"]
 mod connection;
 mod prepared_connection_ports;
 use cma_sandbox_ops::agent_worker::connection_recovery_progress;
@@ -163,6 +164,12 @@ impl AgentWorkerConfig {
         hints: Option<Arc<dyn super::ownership_retry_hint::OwnershipRetryHints>>,
     ) -> Self {
         self.ownership_retry_hints = hints;
+        self
+    }
+
+    // formal: no decision — Store the supplied scheduling option.
+    pub(crate) fn with_parent_not_ready_pacing(mut self, enabled: bool) -> Self {
+        self.parent_not_ready_pacing_enabled = enabled;
         self
     }
 

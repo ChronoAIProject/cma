@@ -1703,3 +1703,5 @@ mod prepared_connection_client;
 mod prepared_readback_client;
 
 mod prepared_admission_client;
+
+mod prepared_placement_client;

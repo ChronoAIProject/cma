@@ -626,3 +626,116 @@ async fn prepared_attachment_records_the_original_effect_order() {
         assert_eq!(calls.into_inner().unwrap(), events);
     }
 }
+#[tokio::test(start_paused = true)]
+async fn prepared_ready_wakes_after_confirmed_ownership() {
+    use std::sync::{Arc, Mutex};
+
+    use cma_sandbox_ops::agent_worker::{
+        prepared_connection::PreparedConnectionTarget,
+        prepared_placement_rules::prepared_placement_matches,
+        prepared_ready::{attach_prepared_ready, PreparedReadyPort},
+    };
+    use layer2_core::{
+        agent_ownership::{
+            execution_authority, test_support::MemoryOwnershipStore, Authority, Member,
+            OwnershipCoordinator, PROTOCOL_VERSION,
+        },
+        sandbox::store::SandboxStoreError,
+        SandboxId,
+    };
+
+    #[derive(Default)]
+    struct Recorder(Mutex<Vec<String>>);
+
+    impl PreparedReadyPort for Recorder {
+        async fn attach(
+            &self,
+            authority: &Authority,
+            target: &PreparedConnectionTarget,
+            sandbox: &SandboxId,
+        ) -> Result<bool, SandboxStoreError> {
+            let installed = execution_authority().unwrap();
+            assert_eq!(installed.token, authority.token);
+            assert_eq!(installed.token.agent_id, target.agent_id);
+            assert_eq!(installed.placement_target().unwrap().sandbox_id, *sandbox);
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("attach {}", target.agent_id));
+            if target.conversation_id == "refused" {
+                Err(SandboxStoreError::Conflict)
+            } else {
+                Ok(false)
+            }
+        }
+
+        fn wake_agent(&self, agent: &AgentId) {
+            self.0.lock().unwrap().push(format!("wake {agent}"));
+        }
+
+        fn notify_sandbox(&self, sandbox: &SandboxId) {
+            self.0.lock().unwrap().push(format!("notify {sandbox}"));
+        }
+    }
+
+    assert!(prepared_placement_matches(
+        Some(("agent", "sandbox")),
+        "agent",
+        "sandbox"
+    ));
+    assert!(!prepared_placement_matches(
+        Some(("agent", "other")),
+        "agent",
+        "sandbox"
+    ));
+    assert!(!prepared_placement_matches(
+        Some(("other", "sandbox")),
+        "agent",
+        "sandbox"
+    ));
+    assert!(!prepared_placement_matches(None, "agent", "sandbox"));
+
+    let sandbox = SandboxId("original".into());
+    let original_targets =
+        ["reused", "refused", "displaced"].map(|name| PreparedConnectionTarget {
+            agent_id: AgentId(name.into()),
+            conversation_id: name.into(),
+            runtime_generation: 12,
+        });
+    let recorder = Recorder::default();
+    attach_prepared_ready(&recorder, None, &sandbox, &original_targets).await;
+    assert_eq!(*recorder.0.lock().unwrap(), ["notify original"]);
+
+    let store = Arc::new(MemoryOwnershipStore::default());
+    store.set_parent(original_targets[0].agent_id.clone(), sandbox.clone());
+    store.set_parent(original_targets[1].agent_id.clone(), sandbox.clone());
+    store.set_parent(
+        original_targets[2].agent_id.clone(),
+        SandboxId("other".into()),
+    );
+    let coordinator = OwnershipCoordinator::register(
+        store,
+        Member {
+            instance_id: "prepared-worker".into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://fixture.invalid".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 4,
+        },
+    )
+    .await
+    .unwrap();
+    recorder.0.lock().unwrap().clear();
+    attach_prepared_ready(&recorder, Some(&coordinator), &sandbox, &original_targets).await;
+    assert_eq!(
+        recorder.0.into_inner().unwrap(),
+        [
+            "attach reused",
+            "wake reused",
+            "attach refused",
+            "notify original"
+        ],
+    );
+}
