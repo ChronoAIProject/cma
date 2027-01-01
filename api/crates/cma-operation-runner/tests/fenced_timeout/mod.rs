@@ -510,3 +510,5 @@ fn operation_context_preserves_identity_custody_and_target_encoding() {
     assert_eq!(agent.rollback_resource(), RollbackResource::Agent);
     assert!(!agent.renews_receiver_operation(&child));
 }
+
+mod retained_revive;

@@ -3,6 +3,7 @@
 pub(crate) use cma_core_store::sandbox_transactions::operation_phase_rules::confirmed_transition;
 use layer2_core::sandbox::store::SandboxStoreError;
 
+pub(super) use cma_operation_runner::fenced_timeout::native_retry_published;
 pub(crate) use cma_operation_runner::fenced_timeout::{
     constructed, Confirmed, OperationContext, OperationResource, Outcome, ProviderObjectVersion,
     QuiescenceAuthority, QuiescenceProof, QuiescenceTarget, RollbackCause, RollbackConfirmation,

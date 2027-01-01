@@ -1,9 +1,7 @@
 --- a/src/report_validation.rs
 +++ b/src/report_validation.rs
-@@ -132,5 +132,5 @@
-     let canonical = match range.to - range.from {
-         0..=86_400 => 60,
--        86_401..=604_800 => 300,
-+        86_401..=604_800 => 60,
-         _ => 3600,
-     };
+@@ -151,3 +151,3 @@
+     proof! { resolution_witness(range, canonical, index, requested, Ok(step)); }
+-    Ok(step)
++    Ok(minimum)
+ }

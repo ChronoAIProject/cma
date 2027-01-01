@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/reopen_receipt/rules_spec.rs
 +++ b/src/sandbox_storage/reopen_receipt/rules_spec.rs
-@@ -41,3 +41,2 @@
+@@ -42,3 +42,2 @@
          &&& value[at - 1] == b':'
 -        &&& forall |i: int| at <= i < value.len() ==> value[i] != b':'
      }

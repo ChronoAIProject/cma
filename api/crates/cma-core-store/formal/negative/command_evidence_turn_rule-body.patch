@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/command_evidence/rules.rs
 +++ b/src/agent_log_segments/command_evidence/rules.rs
-@@ -96,3 +96,3 @@
+@@ -94,3 +94,3 @@
      let active_agrees = match active {
 -        Some(active) => (ended && active.turn != turn) || equal(active.facts, stored.facts),
 +        Some(active) => active.turn != turn || equal(active.facts, stored.facts),

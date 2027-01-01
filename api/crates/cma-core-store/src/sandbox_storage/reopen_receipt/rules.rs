@@ -21,6 +21,8 @@ pub struct ReceiptEnvelope<'a> {
     pub snapshot: &'a [u8],
     pub result: &'a [u8],
     pub accepted_at: Option<u64>,
+    /// Whether the operation that the receipt names has authority over this parent.
+    pub authorized: bool,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -60,7 +62,7 @@ pub fn stored_reopen_fence(stored: StoredFence) -> Result<Option<u64>, InvalidSt
     }
 }
 
-/// Authorize only version 1 evidence for this exact parent and a completed revision.
+/// Authorize only version 1 evidence for this exact parent, a completed revision and an operation with authority.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures reopen_envelope_rule(receipt, parent, allowed)))]
 pub fn reopen_envelope(receipt: ReceiptEnvelope<'_>, parent: ReceiptParent<'_>) -> bool {
     receipt.version == 1
@@ -72,6 +74,7 @@ pub fn reopen_envelope(receipt: ReceiptEnvelope<'_>, parent: ReceiptParent<'_>) 
         && lower_hex_64(receipt.snapshot)
         && lower_hex_64(receipt.result)
         && receipt.accepted_at.is_some()
+        && receipt.authorized
 }
 
 /// Locate the start of the numbered fence after the last colon beyond the prefix.

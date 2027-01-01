@@ -58,3 +58,64 @@ impl PublicationError {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refusal(error: PublicationError) -> AgentControlStoreError {
+        match error.into_control() {
+            ApplyError::Domain(error) => error,
+            ApplyError::Driver(error) => panic!("unexpected driver error: {error}"),
+        }
+    }
+
+    #[test]
+    fn control_refusals_and_storage_failures_keep_their_meaning() {
+        assert_eq!(
+            refusal(PublicationError::LegacyTurnUnsettled),
+            AgentControlStoreError::RestartTurnUnsettled
+        );
+        assert_eq!(
+            refusal(PublicationError::LegacyConflict),
+            AgentControlStoreError::Conflict
+        );
+        assert_eq!(
+            refusal(SandboxStoreError::AgentLogCapacityExceeded.into()),
+            AgentControlStoreError::RestartTurnUnsettled
+        );
+        assert_eq!(
+            refusal(SandboxStoreError::NotFound.into()),
+            AgentControlStoreError::NotFound
+        );
+        let driver = TransactionLogError::Driver(mongodb::error::Error::custom("connection lost"));
+        assert!(matches!(
+            PublicationError::from(driver).into_control(),
+            ApplyError::Driver(error) if error.get_custom::<&str>() == Some(&"connection lost")
+        ));
+
+        // The log keeps its own names for both refusals and its storage failures unchanged.
+        assert!(matches!(
+            PublicationError::LegacyTurnUnsettled.into_log(),
+            TransactionLogError::Domain(SandboxStoreError::SequenceConflict)
+        ));
+        assert!(matches!(
+            PublicationError::LegacyConflict.into_log(),
+            TransactionLogError::Domain(SandboxStoreError::Conflict)
+        ));
+        assert!(matches!(
+            PublicationError::from(SandboxStoreError::AgentLogCapacityExceeded).into_log(),
+            TransactionLogError::Domain(SandboxStoreError::AgentLogCapacityExceeded)
+        ));
+        assert!(matches!(
+            PublicationError::from(SandboxStoreError::Corrupt("log row".into())).into_log(),
+            TransactionLogError::Domain(SandboxStoreError::Corrupt(detail)) if detail == "log row"
+        ));
+        let driver = TransactionLogError::Driver(mongodb::error::Error::custom("connection lost"));
+        assert!(matches!(
+            PublicationError::from(driver).into_log(),
+            TransactionLogError::Driver(error)
+                if error.get_custom::<&str>() == Some(&"connection lost")
+        ));
+    }
+}

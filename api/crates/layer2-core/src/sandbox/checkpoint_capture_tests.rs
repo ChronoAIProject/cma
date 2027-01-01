@@ -2,10 +2,11 @@ use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::lifecycle_test_support::{agent, checkpoint, sandbox, NOW};
 use crate::sandbox::lifecycle_tests::lease;
 use crate::sandbox::store::{
-    checkpoint_capture::validate_checkpoint_capture_work, AgentLogStore, AgentStore,
-    AgentWorkerStore, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
-    SandboxLifecycleMutation, SandboxMutationGuard, SandboxStore, SandboxStoreError,
-    SandboxTransaction, SandboxTransactionStore, SandboxWorkerStore, WorkspaceStore,
+    checkpoint_capture::{profile_agents_pending, validate_checkpoint_capture_work},
+    AgentLogStore, AgentStore, AgentWorkerStore, SandboxLifecycleAgentScope,
+    SandboxLifecycleExecutionStore, SandboxLifecycleMutation, SandboxMutationGuard, SandboxStore,
+    SandboxStoreError, SandboxTransaction, SandboxTransactionStore, SandboxWorkerStore,
+    WorkspaceStore,
 };
 use crate::sandbox::*;
 
@@ -339,6 +340,28 @@ fn profile_capture_readiness_accepts_trigger_reuse_but_not_unrelated_agents() {
     child.workspace_id = crate::WorkspaceId("wks_other".into());
     assert!(!eligible(&child, &workspace));
     child.workspace_id = workspace.id.clone();
+    assert!(eligible(&child, &workspace));
+    // An Agent of another origin never fills the slot, even with a fitting key.
+    for origin in [
+        AgentOrigin::Manual,
+        AgentOrigin::Lifecycle {
+            operation_id: "op_profile".into(),
+        },
+    ] {
+        for key in [
+            child.creation_key.clone(),
+            crate::sandbox::agent::profile_agent_creation_key(&workspace.id, 0),
+        ] {
+            let mut unrelated = child.clone();
+            unrelated.origin = origin.clone();
+            unrelated.creation_key = key;
+            assert!(profile_agents_pending(
+                &workspace,
+                std::slice::from_ref(&unrelated)
+            ));
+            assert!(!eligible(&unrelated, &workspace));
+        }
+    }
     let mut duplicate = workspace.clone();
     duplicate
         .profile

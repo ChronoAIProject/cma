@@ -1,9 +1,7 @@
---- a/src/sandbox_transactions/launch_repair_readback/rules.rs
-+++ b/src/sandbox_transactions/launch_repair_readback/rules.rs
-@@ -105,5 +105,5 @@
-         (Some(false), _) => LaunchReservation::Refused,
-         (Some(true), true) => LaunchReservation::Retain,
--        (Some(true), false) => LaunchReservation::Renumber,
-+        (Some(true), false) => LaunchReservation::Retain,
-     }
+--- a/src/agent_commands/command_custody_rules.rs
++++ b/src/agent_commands/command_custody_rules.rs
+@@ -52,3 +52,3 @@
+     reservation.launch_guard == (reservation.requested && !stop)
+-        && !matches!(reservation.replacement, Some(true))
++        || !matches!(reservation.replacement, Some(true))
  }

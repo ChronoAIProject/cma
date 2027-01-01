@@ -1,6 +1,6 @@
 --- a/src/workspace_operation_custody/rules.rs
 +++ b/src/workspace_operation_custody/rules.rs
-@@ -70,3 +70,2 @@
-     matches!(removal.parent_status, SandboxStatus::Paused)
--        && removal.parent_runtime.is_none()
-         && removal.sandbox == removal.parent
+@@ -76,3 +76,2 @@
+         && matches!(removal.status, WorkspaceStatus::Removing)
+-        && matches!(removal.kind, MajorOpKind::RemoveWorkspace)
+ }

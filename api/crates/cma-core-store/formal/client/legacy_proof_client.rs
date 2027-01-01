@@ -1,3 +1,13 @@
+use cma_core_store::agent_log_storage::legacy_proof::rules::legacy_proof_start_rule;
+use cma_core_store::agent_log_storage::legacy_proof::rules::legacy_proof_start_answers_once;
+use cma_core_store::agent_log_storage::legacy_proof::rules::legacy_proof_quarantine_rule;
+use cma_core_store::agent_log_storage::legacy_proof::rules::legacy_proof_quarantine_answers_once;
+use cma_core_store::agent_log_storage::legacy_proof::rules::legacy_agent_unchanged_rule;
+use cma_core_store::agent_log_storage::legacy_proof::rules::legacy_agent_unchanged_answers_once;
+use cma_core_store::agent_log_storage::legacy_proof::rules::same_digest;
+use cma_core_store::agent_log_storage::legacy_proof::rules::legacy_same_digest_rule;
+use cma_core_store::agent_log_storage::legacy_proof::rules::ProofStart;
+use cma_core_store::agent_log_storage::legacy_proof::rules::ProofResult;
 use cma_core_store::agent_log_storage::legacy_proof::rules::*;
 use vstd::prelude::*;
 
@@ -171,37 +181,63 @@ pub fn a_legacy_row_belongs_to_the_unchanged_agent(format: u64) {
     assert(own && !changed && !segmented); // checks legacy_row_rule with legacy_proof_client::a_legacy_row_belongs_to_the_unchanged_agent in agent_log_legacy_proof::proof_choices_keep_their_order_and_scope
 }
 
-proof fn a_proof_start_has_one_answer<P, E, F: FnOnce() -> Result<Option<P>, E>>(
-    quarantined: bool, head: u64, parse: F, one: Result<ProofStart<P>, E>, other: Result<ProofStart<P>, E>,
+proof fn proof_start_returns_one_answer<P, E, F: FnOnce() -> Result<Option<P>, E>>(
+    quarantined: bool,
+    head: u64,
+    parse: F,
+    answer: Result<ProofStart<P>, E>,
+    alternative: Result<ProofStart<P>, E>,
 )
     requires
-        !quarantined ==> cma_core_store::rules::answers_one_result(parse),
-        legacy_proof_start_rule(quarantined, head, parse, one),
-        legacy_proof_start_rule(quarantined, head, parse, other),
-    ensures one == other,
+        legacy_proof_start_answers_once(quarantined, parse),
+        legacy_proof_start_rule(quarantined, head, parse, answer),
+        legacy_proof_start_rule(quarantined, head, parse, alternative),
+    ensures
+        answer == alternative,
 {
 }
 
-proof fn a_quarantine_has_one_answer<'a, C, F: Fn(&'a C, &'a C) -> bool>(
-    caller: &'a C, exception: &'a C, equal: F, result: ProofResult, one: bool, other: bool,
+proof fn quarantines_returns_one_answer<'a, C, F: Fn(&'a C, &'a C) -> bool>(
+    caller: &'a C,
+    exception: &'a C,
+    equal: F,
+    result: ProofResult,
+    answer: bool,
+    alternative: bool,
 )
     requires
-        result is Corrupt ==> cma_core_store::rules::answers_once_for(equal, caller, exception),
-        legacy_proof_quarantine_rule(caller, exception, equal, result, one),
-        legacy_proof_quarantine_rule(caller, exception, equal, result, other),
-    ensures one == other,
+        legacy_proof_quarantine_answers_once(caller, exception, equal, result),
+        legacy_proof_quarantine_rule(caller, exception, equal, result, answer),
+        legacy_proof_quarantine_rule(caller, exception, equal, result, alternative),
+    ensures
+        answer == alternative,
 {
 }
 
-proof fn an_unchanged_agent_has_one_answer<'a, A, F: Fn(&'a A, &'a A) -> bool>(
-    stored: &'a A, agent: &'a A, equal: F, one: bool, other: bool,
+proof fn agent_unchanged_returns_one_answer<'a, A, F: Fn(&'a A, &'a A) -> bool>(
+    stored: &'a A,
+    agent: &'a A,
+    equal: F,
+    answer: bool,
+    alternative: bool,
 )
     requires
-        cma_core_store::rules::answers_once_for(equal, stored, agent),
-        legacy_agent_unchanged_rule(stored, agent, equal, one),
-        legacy_agent_unchanged_rule(stored, agent, equal, other),
-    ensures one == other,
+        legacy_agent_unchanged_answers_once(stored, agent, equal),
+        legacy_agent_unchanged_rule(stored, agent, equal, answer),
+        legacy_agent_unchanged_rule(stored, agent, equal, alternative),
+    ensures
+        answer == alternative,
 {
+}
+
+pub fn equal_digests_agree_in_every_byte(left: &[u8], copy: &[u8], tail: &[u8], short: &[u8])
+    requires left@ == seq![1u8, 2u8], copy@ == seq![1u8, 2u8], tail@ == seq![1u8, 3u8], short@ == seq![1u8],
+{
+    let equal = same_digest(left, copy);
+    let last = same_digest(left, tail);
+    let cut = same_digest(left, short);
+    proof { assert(left@[1] != tail@[1]); assert(left@.len() != short@.len()); }
+    assert(equal && !last && !cut); // checks legacy_same_digest_rule with legacy_proof_client::equal_digests_agree_in_every_byte in agent_log_legacy_proof::a_stored_prefix_proves_only_its_own_agent_and_rows
 }
 
 }

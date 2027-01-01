@@ -1,8 +1,0 @@
---- a/src/transaction_terminal/publication_rules.rs
-+++ b/src/transaction_terminal/publication_rules.rs
-@@ -89,4 +89,4 @@
- #[cfg_attr(verus_keep_ghost, verus_spec(unknown => ensures commit_unknown_rule(reply, unknown)))]
- pub fn commit_is_unknown<T, E>(reply: &Result<T, CommitFailure<E>>) -> bool {
--    matches!(reply, Err(CommitFailure::Unknown(_)))
-+    reply.is_err()
- }

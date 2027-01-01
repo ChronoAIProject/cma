@@ -1,8 +1,8 @@
 use cma_core_store::segment_response_advance::{
     advance_result,
     rules::{
-        advance_proven, capture_check, capture_continuation, should_read, CaptureCheck,
-        CaptureContinuation, CaptureObservation,
+        advance_proven, capture_check, capture_continuation, head_incompatible, should_read,
+        CaptureCheck, CaptureContinuation, CaptureObservation,
     },
 };
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -51,6 +51,14 @@ fn only_trusted_potential_advances_read_history() {
     assert!(!should_read(false, true));
     assert!(!should_read(true, false));
     assert!(should_read(true, true));
+}
+
+#[test]
+fn a_changed_head_without_a_possible_advance_is_incompatible() {
+    assert!(head_incompatible(true, false));
+    assert!(!head_incompatible(true, true));
+    assert!(!head_incompatible(false, true));
+    assert!(!head_incompatible(false, false));
 }
 
 #[test]

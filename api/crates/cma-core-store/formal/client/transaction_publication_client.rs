@@ -1,5 +1,5 @@
 use cma_core_store::transaction_terminal::publication_rules::{
-    abort_confirmed, barrier_cleanup, commit_admission, commit_is_unknown, fence_cleanup, first_read,
+    abort_confirmed, barrier_cleanup, commit_admission, commit_notifies_observer, fence_cleanup, first_read,
     precommit_refusal, BarrierCleanup, CommitAdmission, FenceCleanup, FirstRead,
 };
 use cma_kit_mongo::transactions::CommitFailure;
@@ -40,11 +40,12 @@ verus! {
         assert(replied && discarded && !uncertain); // checks abort_confirmed_rule with transaction_publication_client::an_uncertain_abort_is_not_confirmed in transaction_publication::an_unanswered_abort_is_not_confirmed
     }
 
-    pub fn only_an_unknown_commit_is_counted(error: u64) {
-        let (applied, unknown) = (Ok::<(), CommitFailure<u64>>(()), Err::<(), _>(CommitFailure::Unknown(error)));
-        let (again, refused) = (Err::<(), _>(CommitFailure::Transient(error)), Err::<(), _>(CommitFailure::Failed(error)));
-        let (counted, done) = (commit_is_unknown(&unknown), commit_is_unknown(&applied));
-        let (repeated, failed) = (commit_is_unknown(&again), commit_is_unknown(&refused));
-        assert(counted && !done && !repeated && !failed); // checks commit_unknown_rule with transaction_publication_client::only_an_unknown_commit_is_counted in transaction_publication::only_an_unknown_commit_is_counted
+    pub fn only_an_unknown_attempt_notifies_the_observer(result: &Result<(), CommitFailure<u64>>) {
+        let notify = commit_notifies_observer(result);
+        let committed = commit_notifies_observer(&Ok::<(), CommitFailure<u64>>(()));
+        let unknown = commit_notifies_observer(&Err(CommitFailure::Unknown(7u64)));
+        let transient = commit_notifies_observer(&Err(CommitFailure::Transient(7u64)));
+        let refused = commit_notifies_observer(&Err(CommitFailure::Failed(7u64)));
+        assert((notify <==> (result matches Err(failure) && failure is Unknown)) && unknown && !committed && !transient && !refused); // checks commit_notifies_observer_rule with transaction_publication_client::only_an_unknown_attempt_notifies_the_observer in transaction_publication::only_unknown_commit_attempts_notify_once
     }
 }

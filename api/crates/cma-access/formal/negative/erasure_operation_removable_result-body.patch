@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3650,3 +3650,3 @@
+ ) -> Result<bool, E> {
+-    if erasure_operation_has_origin(operation, control) {
++    if !erasure_operation_has_origin(operation, control) {
+         scope()

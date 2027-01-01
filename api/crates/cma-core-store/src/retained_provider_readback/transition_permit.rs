@@ -6,8 +6,8 @@ use super::revive_readback::{
 use super::revive_readback_rules::{retained_target, RetainedTarget};
 use super::settlement::settle_retained_write;
 use super::transition_permit_rules::{
-    dispatch_open, retained_permit_request, retained_permit_route, stored_permit_use,
-    PermitGeneration, PermitPurpose, PermitRuntime, StoredPermitUse,
+    dispatch_open, qualified_permit_route, stored_permit_use, PermitGeneration, PermitPurpose,
+    PermitRuntime, StoredPermitUse,
 };
 use super::{
     check_pause_provider_source, check_provider_permit, permit_action, provider_image_matches,
@@ -19,7 +19,7 @@ use crate::sandbox_transactions::{corrupt, ApplyError};
 use crate::transaction_terminal::publication::start_transaction;
 use crate::work_schema::numbered_phase::operation_phase_filter;
 use crate::CoreStore;
-use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext, OperationResource};
+use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{RuntimeBinding, Sandbox};
@@ -130,7 +130,7 @@ impl CoreStore {
         .await
     }
 
-    // formal: blocked — Reserve or replay exactly one permit under the operation fence, the same Sandbox snapshot and an open deadline. | MongoDB session, BSON and Sandbox aggregate | Decided by retained_provider_readback::transition_permit_rules::retained_permit_route, retained_provider_readback::transition_permit_rules::retained_permit_request, retained_provider_readback::transition_permit_rules::dispatch_open, retained_provider_readback::transition_permit_rules::stored_permit_use, retained_provider_readback::rules::provider_permit_matches, retained_provider_readback::settlement_rules::staged_write and retained_provider_readback::settlement_rules::settled_commit. | retained_transition_permit::a_refused_permit_request_reads_no_row
+    // formal: blocked — Reserve or replay exactly one permit under the operation fence, the same Sandbox snapshot and an open deadline. | MongoDB session, BSON and Sandbox aggregate | Decided by retained_provider_readback::transition_permit_rules::qualified_permit_route, retained_provider_readback::transition_permit_rules::dispatch_open, retained_provider_readback::transition_permit_rules::stored_permit_use, retained_provider_readback::rules::provider_permit_matches, retained_provider_readback::settlement_rules::staged_write and retained_provider_readback::settlement_rules::settled_commit. | retained_transition_permit::a_refused_permit_request_reads_no_row
     async fn retained_permit(
         &self,
         records: &(impl RetainedReviveRecords + OperationCommitReadback),
@@ -139,23 +139,21 @@ impl CoreStore {
         proposed: Option<&RuntimeTransitionPermit>,
         purpose: PermitPurpose,
     ) -> Result<Confirmed<Option<RuntimeTransitionPermit>>, SandboxStoreError> {
-        let Some(route) = retained_permit_route(
+        let Some(route) = qualified_permit_route(
+            &ctx.resource,
+            ctx.sandbox_id.as_str(),
+            expected.id.as_str(),
             purpose,
+            proposed,
             ctx.lease.op_kind,
             ctx.lease.phase,
-            ctx.runtime_generation == expected.lifecycle.runtime_generation_high_water,
+            (
+                ctx.runtime_generation,
+                expected.lifecycle.runtime_generation_high_water,
+            ),
         ) else {
             return Ok(Confirmed::Superseded);
         };
-        if !retained_permit_request(
-            ctx.resource == OperationResource::Sandbox,
-            ctx.sandbox_id == expected.id,
-            purpose,
-            proposed.is_some(),
-            ctx.lease.phase,
-        ) {
-            return Ok(Confirmed::Superseded);
-        }
         let source = match route.source {
             PermitRuntime::Current => expected.runtime.as_ref(),
             PermitRuntime::Suspended => expected.lifecycle.suspended_runtime.as_deref(),
@@ -228,8 +226,9 @@ impl CoreStore {
             // The original forward mutation is immutable. After it is
             // fenced, rollback may observe a newer status version of
             // the same running successor. Validate both identities.
-            let same = proposed.map(|next| stored.as_ref() == Some(next));
-            match stored_permit_use(purpose, stored.is_some(), same) {
+            match stored_permit_use(purpose, stored.as_ref(), proposed, |current, next| {
+                current == next
+            }) {
                 StoredPermitUse::Replay => return Ok(Confirmed::Replayed(stored)),
                 StoredPermitUse::Reserve => {}
                 StoredPermitUse::Replace => {

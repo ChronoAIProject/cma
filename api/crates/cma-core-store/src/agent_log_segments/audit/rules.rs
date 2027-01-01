@@ -84,7 +84,7 @@ pub struct LogPosition<'a, H> {
 /// The next unit reads the captured log or a later state of the same incarnation. At an unchanged
 /// revision the whole head is equal.
 #[cfg_attr(verus_keep_ghost, verus_spec(follows =>
-    requires forall |left: &'a H, right: &'a H| #[trigger] equal.requires((left, right)),
+    requires agent_log_audit_snapshot_answers_once(current, captured, equal),
     ensures agent_log_audit_snapshot_rule(current, captured, equal, follows),
 ))]
 pub fn snapshot_follows<'a, H, F: Fn(&'a H, &'a H) -> bool>(
@@ -142,7 +142,7 @@ pub struct UnitBounds {
 /// A unit is the next seal, or the active tail once every seal is checked. It extends the checked
 /// prefix without a gap, under the digest that prefix ended with.
 #[cfg_attr(verus_keep_ghost, verus_spec(bounds =>
-    requires forall |left: &'a D, right: &'a D| #[trigger] equal.requires((left, right)),
+    requires agent_log_audit_bounds_answers_once(prefix, checked, head, seal, equal),
     ensures agent_log_audit_bounds_rule(prefix, checked, head, seal, maximum, equal, bounds),
 ))]
 pub fn unit_bounds<'a, D, F: Fn(&'a D, &'a D) -> bool>(
@@ -459,9 +459,7 @@ pub fn install_start(status: AuditStatus, expires: i64, staged: bool) -> Install
 
 /// Install only over the exact Agent and head that the audit captured.
 #[cfg_attr(verus_keep_ghost, verus_spec(current =>
-    requires
-        forall |left: &'a A, right: &'a A| #[trigger] same_agent.requires((left, right)),
-        forall |left: &'a H, right: &'a H| #[trigger] same_head.requires((left, right)),
+    requires agent_log_audit_install_current_answers_once(agents, heads, same_agent, same_head),
     ensures agent_log_audit_install_current_rule(agents, heads, same_agent, same_head, current),
 ))]
 pub fn install_current<'a, A, H, F: Fn(&'a A, &'a A) -> bool, G: Fn(&'a H, &'a H) -> bool>(

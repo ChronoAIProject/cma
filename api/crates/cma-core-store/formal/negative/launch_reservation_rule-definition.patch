@@ -1,9 +1,7 @@
---- a/src/sandbox_transactions/launch_repair_readback/rules_spec.rs
-+++ b/src/sandbox_transactions/launch_repair_readback/rules_spec.rs
-@@ -63,5 +63,5 @@
-         &&& ((reservation is Reserve) <==> (saved_pin_matches is None))
-         &&& ((reservation is Refused) <==> (saved_pin_matches == Some(false)))
--        &&& ((reservation is Retain) <==> (saved_pin_matches == Some(true) && same_keys))
-+        &&& ((reservation is Retain) <==> (saved_pin_matches == Some(true)))
-     }
- 
+--- a/src/agent_commands/command_custody_rules_spec.rs
++++ b/src/agent_commands/command_custody_rules_spec.rs
+@@ -27,3 +27,3 @@
+     };
+-    admitted <==> authorized && reservation.replacement != Some(true)
++    admitted ==> authorized || reservation.replacement != Some(true)
+ }

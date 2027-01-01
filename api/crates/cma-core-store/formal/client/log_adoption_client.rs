@@ -1,6 +1,6 @@
 use cma_core_store::agent_log_segments::conversation::adoption::rules::*;
-use cma_core_store::compared::rules::Compared;
-use cma_conversation_types::sandbox::agent_operation::AgentOperationKind;
+use cma_core_store::compared::rules::{one_answer, Compared};
+use cma_conversation_types::sandbox::AgentOperationKind;
 use vstd::prelude::*;
 
 verus! {
@@ -68,6 +68,19 @@ pub fn a_carried_checkpoint_describes_the_publication() {
     free = None;
     let none = checkpoint_fits(free);
     assert(none && exact && !agent && !entries); // checks adoption_checkpoint_rule as log-adoption-checkpoint with log_adoption_client::a_carried_checkpoint_describes_the_publication in agent_log_adoption::a_carried_checkpoint_describes_the_publication
+}
+
+/// The same carried checkpoint has one answer.
+proof fn a_carried_checkpoint_has_one_answer<'a, C, A, E: Fn(&'a C, &'a A) -> bool, L, F: Fn(&'a L, &'a L) -> bool>(
+    checkpoint: Option<CarriedCheckpoint<'a, C, A, E, L, F>>, one: bool, other: bool,
+)
+    requires
+        checkpoint matches Some(carried) ==> one_answer(carried.agent) && one_answer(carried.entries),
+        adoption_checkpoint_rule(checkpoint, one),
+        adoption_checkpoint_rule(checkpoint, other),
+    ensures
+        one == other,
+{
 }
 
 }

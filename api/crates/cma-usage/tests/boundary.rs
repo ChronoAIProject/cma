@@ -11,6 +11,7 @@ use cma_usage::{
 mod checkpoint_sweep;
 mod completeness_contract;
 mod report_query_validation;
+mod stored_certification;
 mod usage_compatibility;
 
 fn daily_policy() -> PlatformBudgetPolicy {
@@ -1217,3 +1218,5 @@ fn platform_evaluation_preserves_closure_order_and_revision_fences() {
     assert_eq!(ledger.settings_revision, 3);
     assert_eq!(ledger.evaluated_at, now);
 }
+
+mod retained_parent_view;

@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/current_publication/rules.rs
 +++ b/src/agent_log_segments/current_publication/rules.rs
-@@ -50,3 +50,3 @@
+@@ -52,3 +52,3 @@
  ) -> bool {
 -    database.0 == database.1 && equal(agents.0, agents.1)
 +    equal(agents.0, agents.1)

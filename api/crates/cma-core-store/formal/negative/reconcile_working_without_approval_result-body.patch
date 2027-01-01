@@ -1,6 +1,6 @@
 --- a/src/agent_commands/command_row_rules.rs
 +++ b/src/agent_commands/command_row_rules.rs
-@@ -316,3 +316,3 @@
+@@ -320,3 +320,3 @@
                  | ReconcileApprovalPolicy::Policy {
 -                    approval_present: false
 +                    approval_present: true

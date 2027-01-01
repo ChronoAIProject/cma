@@ -1,9 +1,7 @@
 --- a/src/retained_provider_readback/transition_permit_rules_spec.rs
 +++ b/src/retained_provider_readback/transition_permit_rules_spec.rs
-@@ -43,5 +43,5 @@
- 
+@@ -59,3 +59,3 @@
  pub open spec fn dispatch_open_rule(phase: OpExecPhase, open: bool) -> bool {
 -    open == (phase is Executing)
-+    open == (phase is FencingRollback)
++    open ==> phase is Executing
  }
- 

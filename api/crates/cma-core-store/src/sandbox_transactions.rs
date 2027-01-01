@@ -60,10 +60,13 @@ pub mod recovery_pause_rules;
 pub mod revive_command_settlement;
 #[doc(hidden)]
 pub mod revive_command_settlement_rules;
+pub mod stop_receipt_rules;
 #[doc(hidden)]
 pub mod stop_settlement;
 #[doc(hidden)]
 pub mod stop_settlement_query;
+#[doc(hidden)]
+pub mod pause_roster;
 mod workspace_ready;
 
 #[derive(Debug)]

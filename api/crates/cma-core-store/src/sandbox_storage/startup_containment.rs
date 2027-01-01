@@ -5,7 +5,7 @@ use mongodb::bson::{doc, Document};
 use mongodb::Collection;
 
 pub mod rules;
-use rules::{reservation_held, ReservationFailure};
+use rules::{legacy_warm_states, reservation_held, ReservationFailure};
 
 /// A malformed reservation is held during startup containment, never reclaimed.
 // formal: core — Hold and report a malformed reservation only while containment is on. | sandbox_storage::startup_containment::rules::reservation_held
@@ -31,16 +31,16 @@ pub fn hold_corrupt_reservation(
 /// The Warm Pool v2 migration converges every non-terminal legacy warm
 /// Sandbox row and refuses one that still owns a runtime or home. Until it
 /// has, such a row keeps holding its id so reconciliation never reclaims it.
-// formal: no decision — Report whether the literal live states match a row of this id.
+// formal: core — Check for the original Sandbox ID in either legacy warm state field. | MongoDB driver and BSON query | Render the same checked live-state list in both fields, then report whether the driver found a row. | sandbox_storage::startup_containment::rules::legacy_warm_states
 pub async fn legacy_warm_residue(
     warm_sandboxes: &Collection<Document>,
     id: &layer2_core::SandboxId,
 ) -> Result<bool, SandboxStoreError> {
-    const LIVE: [&str; 4] = ["preparing", "installing", "ready", "retiring"];
+    let states = legacy_warm_states();
     warm_sandboxes
         .find_one(doc! {
             "_id": id.as_str(),
-            "$or": [{"state": {"$in": LIVE}}, {"record.state": {"$in": LIVE}}],
+            "$or": [{"state": {"$in": states}}, {"record.state": {"$in": states}}],
         })
         .projection(doc! {"_id": 1})
         .await

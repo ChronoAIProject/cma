@@ -1,6 +1,6 @@
 --- a/src/agent_log_storage/legacy_proof/rules_spec.rs
 +++ b/src/agent_log_storage/legacy_proof/rules_spec.rs
-@@ -22,3 +22,3 @@
+@@ -29,3 +29,3 @@
  pub open spec fn legacy_zero_digest_rule(digest: &[u8], zero: bool) -> bool {
 -    zero == legacy_zero_digest(digest@)
 +    legacy_zero_digest(digest@) ==> zero

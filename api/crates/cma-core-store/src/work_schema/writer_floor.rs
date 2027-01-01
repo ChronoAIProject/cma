@@ -109,7 +109,7 @@ async fn verify_floor<'a>(
     }
 }
 
-// formal: no decision — Read one credential issuance by the identity index.
+// formal: blocked — Read one credential issuance by the identity index. | MongoDB driver | A failed read is unavailable and never an absent issuance. | startup_refuses_missing_downgraded_or_malformed_retained_floor
 async fn has_issuance(database: &mongodb::Database) -> Result<bool, StoreError> {
     let issuance = database
         .collection::<Document>("sandbox_credential_issuance")

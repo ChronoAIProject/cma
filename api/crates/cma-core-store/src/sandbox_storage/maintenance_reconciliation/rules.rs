@@ -13,7 +13,7 @@ pub fn maintenance_readback_query(sandbox: &str) -> (&'static str, &str) {
 
 /// Rule — Proceed with the original event only when the observed aggregate exactly matches the receipt.
 #[cfg_attr(verus_keep_ghost, verus_spec(confirm =>
-    requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+    requires maintenance_readback_answers(expected, observed, equal),
     ensures maintenance_readback_event_rule(expected, observed, event, equal, confirm)
 ))]
 pub fn maintenance_readback_event<'a, T, W, F: Fn(&'a T, &'a T) -> bool>(

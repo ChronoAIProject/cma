@@ -1,0 +1,6 @@
+--- a/src/deliverable_integrity.rs
++++ b/src/deliverable_integrity.rs
+@@ -28,3 +28,2 @@
+         && expected.size_bytes == observed.size_bytes
+-        && expected.sha256 == observed.sha256
+ }

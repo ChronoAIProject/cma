@@ -104,7 +104,7 @@ impl Sandbox {
         Ok(())
     }
 
-    // formal: core — Select the current binding before the suspended one. | cma_sandbox_domain::home_recovery::retained_runtime
+    // formal: blocked — Select the current binding before the suspended one. | cross-crate call | Pass the actual current and suspended bindings to cma_sandbox_domain::home_recovery::retained_runtime in that order. | sandbox::launch_service_tests::launch_revive_binds_created_and_reused_origins_and_uses_trigger_cause
     pub fn retained_runtime_binding(&self) -> Option<&RuntimeBinding> {
         retained_runtime(
             self.runtime.as_ref(),

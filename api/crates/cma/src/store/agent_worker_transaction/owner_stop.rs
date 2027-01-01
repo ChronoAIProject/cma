@@ -27,6 +27,7 @@ pub(super) const SETTLEMENT_STEPS: SettlementSteps<MongoSandboxStore> = Settleme
 impl MongoSandboxStore {
     /// The authenticated Stop effect runs before this transaction. Bind its
     /// receipt and terminal history to the current Agent, hierarchy and lease.
+    // formal: blocked — Settle a Stop under its lease, its unchanged parents and its runtime. | cross-crate call | Core Store proves stop_answered and stop_parents_kept. The reads and writes of the transaction stay here in their order. | store::sandbox_mongo_integration_tests::agent_worker_tests::publication_tests::owner_stop::owner_stop_settlement_fences_parents_and_retains_partial_output
     pub(crate) async fn settle_scoped_owner_stop(
         &self,
         agent: &Agent,

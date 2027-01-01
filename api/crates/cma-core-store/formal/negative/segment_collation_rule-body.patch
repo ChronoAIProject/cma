@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/schema/rules.rs
 +++ b/src/agent_log_segments/schema/rules.rs
-@@ -365,3 +365,3 @@
+@@ -356,3 +356,3 @@
          (None, None) => true,
 -        (None, Some(defined)) => simple(defined),
 +        (None, Some(_)) => false,

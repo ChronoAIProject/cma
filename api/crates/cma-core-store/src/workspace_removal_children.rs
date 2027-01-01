@@ -34,7 +34,7 @@ pub struct RemovalChildren {
 }
 
 impl RemovalChildren {
-    // formal: no decision — Store both ordered ID lists as the retained two-field BSON document.
+    // formal: blocked — Store both ordered ID lists as the retained two-field BSON document. | BSON Document | A later step compares exactly these arrays. | workspace_removal_children::the_victim_lists_are_sorted_and_complete
     pub fn identities(&self) -> Document {
         let (agents, worktrees) = self.victim_ids();
         doc! {"agents": agents, "worktrees": worktrees}
@@ -58,7 +58,7 @@ impl RemovalChildren {
         )
     }
 
-    // formal: no decision — Project both ordered ID lists. cma_operation_runner::removal::removal_victims_match decides whether they are the same.
+    // formal: blocked — Give both ordered ID lists of each side to cma_operation_runner::removal::removal_victims_match. | Layer 2 Agents and Worktrees | The Runner rule decides whether the victims are the same. | workspace_removal_children::the_victim_lists_are_sorted_and_complete
     pub fn matches_children(&self, admitted: &Self) -> bool {
         let (admitted_agents, admitted_worktrees) = admitted.victim_ids();
         let (observed_agents, observed_worktrees) = self.victim_ids();
@@ -74,7 +74,7 @@ impl RemovalChildren {
         )
     }
 
-    // formal: no decision — List every child ID in ascending order. The Worktree map already has that order.
+    // formal: blocked — List every child ID in ascending order. | Rust slice sort and BTreeMap keys | The Worktree map already has that order. | workspace_removal_children::the_victim_lists_are_sorted_and_complete
     fn victim_ids(&self) -> (Vec<&str>, Vec<&str>) {
         let mut agents: Vec<_> = self.agents.iter().map(|agent| agent.id.as_str()).collect();
         agents.sort_unstable();

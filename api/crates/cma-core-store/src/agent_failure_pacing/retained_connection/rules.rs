@@ -185,17 +185,28 @@ pub fn same_observation(stored: &RetryRevisions, observed: &RetryRevisions) -> b
         && stored.worktree == observed.worktree
 }
 
-// Rule — A marker of the same observation holds until its time, which is at most 300 seconds away.
+// Rule — A marker of the same observation holds until its time, which is at most 300 seconds away. The answer is that time.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_held_rule(stored, observed, now, result)))]
-pub fn retry_held(stored: Option<StoredRetry<'_>>, observed: &RetryRevisions, now: u64) -> bool {
+pub fn retry_held_until(
+    stored: Option<StoredRetry<'_>>,
+    observed: &RetryRevisions,
+    now: u64,
+) -> Option<u64> {
     match stored {
         Some(stored) => match stored.until {
             Some(until) => {
-                same_observation(&stored.revisions, observed) && until > now && until - now <= 300
+                if same_observation(&stored.revisions, observed)
+                    && until > now
+                    && until - now <= 300
+                {
+                    Some(until)
+                } else {
+                    None
+                }
             }
-            None => false,
+            None => None,
         },
-        None => false,
+        None => None,
     }
 }
 

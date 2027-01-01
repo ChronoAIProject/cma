@@ -3,5 +3,5 @@
 @@ -25,3 +25,3 @@
  ) -> bool {
 -    same_home(observed.home, expected.home)
-+    same_home(observed.home, observed.home)
++    (same_home(observed.home, expected.home) || expected.revision == observed.revision)
          && expected.owner == observed.owner

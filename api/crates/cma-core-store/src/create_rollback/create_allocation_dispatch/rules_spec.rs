@@ -290,4 +290,20 @@ verus! {
             },
         }
     }
+
+    #[verifier::prophetic]
+    pub open spec fn checkpoint_write_one_answer<'a, C, F: FnOnce(&'a Option<C>, &'a Option<C>) -> bool>(
+        expected: &CheckpointPost<'_>, observed: Option<(CheckpointPost<'_>, &'a Option<C>)>, prior: &'a Option<C>, same_cleanup: F,
+    ) -> bool {
+        match observed {
+            Some((_, found)) if retained_checkpoint_cleanup_rule(expected, observed, Some(found)) => {
+                &&& same_cleanup.requires((found, prior))
+                &&& exists |answer: bool| #[trigger] same_cleanup.ensures((found, prior), answer)
+                &&& forall |one: bool, other: bool|
+                    #[trigger] same_cleanup.ensures((found, prior), one) && #[trigger] same_cleanup.ensures((found, prior), other)
+                        ==> one == other
+            },
+            _ => true,
+        }
+    }
 }

@@ -142,11 +142,7 @@ impl CoreStore {
         status: SandboxStatus,
         evidence: Document,
     ) -> Result<Option<(Sandbox, Document)>, SandboxStoreError> {
-        let guard = retained_read_guard(
-            ctx.resource == OperationResource::Sandbox,
-            ctx.lease.op_kind == kind,
-            ctx.lease.phase,
-        );
+        let guard = retained_read_guard(&ctx.resource, ctx.lease.op_kind, kind, ctx.lease.phase);
         if matches!(guard, RetainedReadGuard::Refused) {
             return Ok(None);
         }
@@ -165,13 +161,13 @@ impl CoreStore {
             .get("op_quiescence_target")
             .cloned()
             .and_then(|value| bson::deserialize_from_bson::<QuiescenceTarget>(value).ok());
-        if !provider_row_matches(&row, ctx.attempt, ctx.runtime_generation)
-            || !stored_target_matches(
-                target.as_ref(),
-                &ctx.quiescence_target,
-                |recorded, requested| recorded == requested,
-            )
-        {
+        if !provider_row_matches_target(
+            &row,
+            (ctx.attempt, ctx.runtime_generation),
+            target.as_ref(),
+            &ctx.quiescence_target,
+            |recorded, requested| recorded == requested,
+        ) {
             return Ok(None);
         }
         let sandbox = records.decode_sandbox(&row)?;
@@ -213,8 +209,9 @@ impl CoreStore {
         ctx: &OperationContext,
     ) -> Result<Option<RetainedReviveInputs>, SandboxStoreError> {
         let guard = retained_read_guard(
-            ctx.resource == OperationResource::Sandbox,
-            ctx.lease.op_kind == MajorOpKind::ReviveSandbox,
+            &ctx.resource,
+            ctx.lease.op_kind,
+            MajorOpKind::ReviveSandbox,
             ctx.lease.phase,
         );
         if !matches!(guard, RetainedReadGuard::BeforeDeadline) {

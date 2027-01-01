@@ -1,4 +1,12 @@
 use cma_core_store::create_rollback::rules::{
+    detached_home_step_one_answer,
+    detached_home_step_rule,
+    detached_cleanup_admitted_one_answer,
+    detached_cleanup_rule,
+    home_cleanup_target_one_answer,
+    home_cleanup_target_rule,
+};
+use cma_core_store::create_rollback::rules::{
     compact_home_receipt_matches, detached_cleanup_admitted, detached_cleanup_member_matches,
     detached_home_route, detached_home_step, detached_stored_home, home_cleanup_target,
     ordinary_home_route, prepared_agent_lease_matches, startup_child_admitted,
@@ -249,12 +257,17 @@ verus! {
         let absent = detached_home_step(DetachedStoredHome::<u64>::Install, request, receipt,
             |_held: &u64, _wanted: u64| -> (same: bool) requires false, { true },
             |_held: &u64, _wanted: u8| -> (same: bool) requires false, { true });
-        let pending = detached_home_step(DetachedStoredHome::CheckRequest(home), request, receipt,
-            |held: &u64, wanted: u64| -> (same: bool) ensures same == (*held == wanted), { *held == wanted },
+        let compare_request = |held: &u64, wanted: u64| -> (same: bool)
+            ensures same == (*held == wanted), { *held == wanted };
+        let compare_receipt = |held: &u64, wanted: u8| -> (same: bool)
+            ensures same == (*held == wanted as u64), { *held == wanted as u64 };
+        assert(compare_request.ensures((&home, request), home == request));
+        assert(compare_receipt.ensures((&home, receipt), home == receipt as u64));
+        let pending = detached_home_step(DetachedStoredHome::CheckRequest(home), request, receipt, compare_request,
             |_held: &u64, _wanted: u8| -> (same: bool) requires false, { true });
         let bound = detached_home_step(DetachedStoredHome::CheckReceipt(home), request, receipt,
             |_held: &u64, _wanted: u64| -> (same: bool) requires false, { true },
-            |held: &u64, wanted: u8| -> (same: bool) ensures same == (*held == wanted as u64), { *held == wanted as u64 });
+            compare_receipt);
         let refused = detached_home_step(DetachedStoredHome::<u64>::Conflict, request, receipt,
             |_held: &u64, _wanted: u64| -> (same: bool) requires false, { true },
             |_held: &u64, _wanted: u8| -> (same: bool) requires false, { true });
@@ -271,15 +284,16 @@ verus! {
             members@[at as int].1@ == "uid-a"@,
     {
         let retained = ("sbx-a", "uid-a");
-        let listed = detached_cleanup_admitted(Some((7u64, members)), 7u64, retained,
-            |claim: u64, origin: u64| -> (same: bool) ensures same == (claim == origin), { claim == origin });
-        let other_claim = detached_cleanup_admitted(Some((8u64, members)), 7u64, retained,
-            |claim: u64, origin: u64| -> (same: bool) ensures same == (claim == origin), { claim == origin });
+        let compare_claim = |claim: u64, origin: u64| -> (same: bool)
+            ensures same == (claim == origin), { claim == origin };
+        assert(compare_claim.ensures((7u64, 7u64), true));
+        assert(compare_claim.ensures((8u64, 7u64), false));
+        let listed = detached_cleanup_admitted(Some((7u64, members)), 7u64, retained, compare_claim);
+        let other_claim = detached_cleanup_admitted(Some((8u64, members)), 7u64, retained, compare_claim);
         let missing = detached_cleanup_admitted(None::<(u64, &[(&str, &str)])>, 7u64, retained,
             |_claim: u64, _origin: u64| -> (same: bool) requires false, { true });
         let others = [("sbx-b", "uid-a"), ("sbx-a", "uid-b")];
-        let foreign = detached_cleanup_admitted(Some((7u64, &others)), 7u64, retained,
-            |claim: u64, origin: u64| -> (same: bool) ensures same == (claim == origin), { claim == origin });
+        let foreign = detached_cleanup_admitted(Some((7u64, &others)), 7u64, retained, compare_claim);
         proof {
             reveal_strlit("sbx-a");
             reveal_strlit("sbx-b");
@@ -299,10 +313,77 @@ verus! {
             |_cleanup: &u64, _native: &u8| -> (same: bool) requires false, { true });
         let without_pool = home_cleanup_target(Some(cleanup), None::<u8>,
             |_cleanup: &u64, _native: &u8| -> (same: bool) requires false, { true });
-        let target = home_cleanup_target(Some(cleanup), Some(native),
-            |cleanup: &u64, native: &u8| -> (same: bool) ensures same == (*cleanup == *native as u64), { *cleanup == *native as u64 });
-        let ghost exact = nothing == Ok::<Option<(u8, u64)>, ()>(None) && without_pool is Err
-            && (if cleanup == native as u64 { target == Ok::<Option<(u8, u64)>, ()>(Some((native, cleanup))) } else { target is Err });
+        let compare = |cleanup: &u64, native: &u8| -> (same: bool)
+            ensures same == (*cleanup == *native as u64), { *cleanup == *native as u64 };
+        assert(compare.ensures((&cleanup, &native), cleanup == native as u64));
+        let target = home_cleanup_target(Some(cleanup), Some(native), compare);
+        let ghost exact = nothing == Ok::<Option<(u8, u64)>, ()>(None)
+            && without_pool == Err::<Option<(u8, u64)>, ()>(())
+            && (if cleanup == native as u64 { target == Ok::<Option<(u8, u64)>, ()>(Some((native, cleanup))) } else { target == Err::<Option<(u8, u64)>, ()>(()) });
         assert(exact); // checks home_cleanup_target_rule with create_rollback_client::linked_home_cleanup_target in create_rollback::home_cleanup_is_recorded_only_for_the_same_request
     }
+
+proof fn detached_home_step_has_unique_result<H, Q, P, F: FnOnce(&H, Q) -> bool, G: FnOnce(&H, P) -> bool>(
+    stored: DetachedStoredHome<H>,
+    request: Q,
+    receipt: P,
+    same_request: F,
+    same_receipt: G,
+    one: DetachedHomeStep<H>,
+    other: DetachedHomeStep<H>,
+)
+    requires
+        detached_home_step_one_answer(stored, request, receipt, same_request, same_receipt),
+        detached_home_step_rule(stored, request, receipt, same_request, same_receipt, one),
+        detached_home_step_rule(stored, request, receipt, same_request, same_receipt, other),
+    ensures
+        one == other,
+{
+}
+
+proof fn detached_cleanup_admitted_has_unique_result<C, O, F: FnOnce(C, O) -> bool>(
+    cleanup: Option<(C, &[(&str, &str)])>,
+    origin: O,
+    retained: (&str, &str),
+    same_claim: F,
+    one: bool,
+    other: bool,
+)
+    requires
+        detached_cleanup_admitted_one_answer(cleanup, origin, same_claim),
+        detached_cleanup_rule(cleanup, origin, retained, same_claim, one),
+        detached_cleanup_rule(cleanup, origin, retained, same_claim, other),
+    ensures
+        one == other,
+{
+}
+
+proof fn home_cleanup_target_has_unique_result<C, N, F: FnOnce(&C, &N) -> bool>(
+    cleanup: Option<C>,
+    native: Option<N>,
+    same_request: F,
+    one: Result<Option<(N, C)>, ()>,
+    other: Result<Option<(N, C)>, ()>,
+)
+    requires
+        home_cleanup_target_one_answer(cleanup, native, same_request),
+        home_cleanup_target_rule(cleanup, native, same_request, one),
+        home_cleanup_target_rule(cleanup, native, same_request, other),
+    ensures
+        one == other,
+{
+    match (cleanup, native) {
+        (Some(recorded), Some(pool)) => {
+            let first = choose |same: bool|
+                #[trigger] same_request.ensures((&recorded, &pool), same)
+                    && if same { one == Ok::<Option<(N, C)>, ()>(Some((pool, recorded))) } else { one == Err::<Option<(N, C)>, ()>(()) };
+            let second = choose |same: bool|
+                #[trigger] same_request.ensures((&recorded, &pool), same)
+                    && if same { other == Ok::<Option<(N, C)>, ()>(Some((pool, recorded))) } else { other == Err::<Option<(N, C)>, ()>(()) };
+            assert(first == second);
+        },
+        _ => {},
+    }
+}
+
 }

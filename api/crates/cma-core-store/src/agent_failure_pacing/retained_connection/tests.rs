@@ -33,7 +33,7 @@ fn mutation(write: &ConnectionRetryWrite) -> &Document {
 fn a_repeated_refusal_keeps_the_stored_marker_format() {
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
     let refuse = |prior| {
-        let write = observation(prior)
+        let (write, until) = observation(prior)
             .refusal(
                 ConnectionRetryRefusal::RuntimeUnavailable,
                 now,
@@ -43,7 +43,10 @@ fn a_repeated_refusal_keeps_the_stored_marker_format() {
         assert_eq!(write.fence.agent, doc! {"_id": "agent"});
         assert!(write.committed.is_none() && write.owner().is_none());
         let set = mutation(&write).get_document("$set").unwrap();
-        set.get(FIELD).unwrap().clone()
+        let stored = set.get(FIELD).unwrap().clone();
+        let named = stored.as_document().unwrap().get_str("until").unwrap();
+        assert_eq!(until, named, "the writer names the hold that it stores");
+        stored
     };
     let marker = |attempts: i64, repeats: i64, until: &str| {
         Bson::Document(doc! {

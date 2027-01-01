@@ -11,6 +11,69 @@ verus! {
         assert(same && !released && (moved <==> other@ == claimed.owner@) && (taken <==> other@ == holder@)); // checks workspace_custody_rule as work-publication-custody with work_publication_client::only_the_claimed_custody_is_covered in work_publication::publication_rules_bind_claims_retries_and_fences
     }
 
+    pub fn any_claim_of_the_work_holds_the_workspace(held: WorkspaceCustody<'_>, holder: &str, other: &str, fence: u64)
+        requires other@ != held.owner@,
+    {
+        let held = WorkspaceCustody { lease: Some((holder, fence)), ..held };
+        let foreign = WorkspaceCustody { owner: other, ..held };
+        let none: &[Option<WorkspaceCustody<'_>>] = &[];
+        let one: &[Option<WorkspaceCustody<'_>>] = &[Some(held)];
+        let first: &[Option<WorkspaceCustody<'_>>] = &[Some(held), None, Some(foreign)];
+        let last: &[Option<WorkspaceCustody<'_>>] = &[None, Some(foreign), Some(held)];
+        let others: &[Option<WorkspaceCustody<'_>>] = &[Some(foreign), None];
+        let (empty, single) = (any_claim_holds_workspace(none, held), any_claim_holds_workspace(one, held));
+        let (leading, closing) = (any_claim_holds_workspace(first, held), any_claim_holds_workspace(last, held));
+        let free = any_claim_holds_workspace(others, held);
+        assert(claim_holds_workspace(one@[0], held) && claim_holds_workspace(first@[0], held) && claim_holds_workspace(last@[2], held));
+        assert(!empty && single && leading && closing && !free); // checks claimed_workspace_rule as work-publication-any-claim with work_publication_client::any_claim_of_the_work_holds_the_workspace in work_publication::every_claim_of_nested_work_bounds_a_workspace_write
+    }
+
+    fn is_earlier(left: &u64, right: &u64) -> (sooner: bool)
+        ensures sooner == (*left < *right),
+    {
+        *left < *right
+    }
+
+    pub fn the_shortest_of_all_deadlines_bounds_the_write(until: u64)
+        requires 2 <= until < u64::MAX,
+    {
+        let none: &[u64] = &[];
+        let one: &[u64] = &[until];
+        let first: &[u64] = &[until - 1, until, until + 1];
+        let middle: &[u64] = &[until, until - 1, until + 1];
+        let last: &[u64] = &[until + 1, until, until - 1];
+        let (empty, single) = (shortest_deadline(none, is_earlier), shortest_deadline(one, is_earlier));
+        let (leading, inner) = (shortest_deadline(first, is_earlier), shortest_deadline(middle, is_earlier));
+        let closing = shortest_deadline(last, is_earlier);
+        proof {
+            assert(deadline_before(is_earlier, first, 0, 1) && deadline_before(is_earlier, first, 0, 2) && deadline_before(is_earlier, middle, 1, 0) && deadline_before(is_earlier, middle, 1, 2));
+            assert(deadline_before(is_earlier, last, 2, 0) && deadline_before(is_earlier, last, 2, 1));
+        }
+        assert(empty is None && single == Some(&until) && *leading->Some_0 == until - 1 && *inner->Some_0 == until - 1 && *closing->Some_0 == until - 1); // checks shortest_deadline_rule as work-publication-deadline with work_publication_client::the_shortest_of_all_deadlines_bounds_the_write in work_publication::every_claim_of_nested_work_bounds_a_workspace_write
+    }
+
+    /// The same list has one shortest deadline.
+    proof fn a_list_has_one_shortest_deadline<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+        deadlines: &'a [T], earlier: F, one: Option<&'a T>, other: Option<&'a T>,
+    )
+        requires
+            deadline_order_answers(deadlines, earlier),
+            shortest_deadline_rule(deadlines, earlier, one),
+            shortest_deadline_rule(deadlines, earlier, other),
+        ensures
+            one == other,
+    {
+        if one is Some && other is Some {
+            let first = choose |at: int| 0 <= at < deadlines@.len() && *one->Some_0 == #[trigger] deadlines@[at] && deadline_leads(earlier, deadlines, at);
+            let second = choose |at: int| 0 <= at < deadlines@.len() && *other->Some_0 == #[trigger] deadlines@[at] && deadline_leads(earlier, deadlines, at);
+            if first < second {
+                assert(deadline_before(earlier, deadlines, second, first));
+            } else if second < first {
+                assert(deadline_before(earlier, deadlines, first, second));
+            }
+        }
+    }
+
     pub fn the_last_attempt_is_not_retried(attempt: usize) {
         let first = write_is_retried(0, 5, true);
         let last = write_is_retried(4, 5, true);
@@ -72,9 +135,22 @@ verus! {
         let later = Row { id: 1, revision: 5 };
         let exact = renewal_is_covered(&RenewalClaim { claims: 1, claimed: Some(&row), parent: Some(parent), renewed: &row }, same_row);
         let changed = renewal_is_covered(&RenewalClaim { claims: 1, claimed: Some(&row), parent: Some(parent), renewed: &later }, same_row);
-        let nested = renewal_is_covered(&RenewalClaim { claims: 2, claimed: Some(&row), parent: Some(parent), renewed: &row }, same_row);
-        let orphan = renewal_is_covered(&RenewalClaim { claims: 1, claimed: Some(&row), parent: None::<&u64>, renewed: &row }, same_row);
-        let sandbox = renewal_is_covered(&RenewalClaim { claims: 1, claimed: None, parent: Some(parent), renewed: &row }, same_row);
+        let nested = renewal_is_covered(&RenewalClaim { claims: 2, claimed: Some(&row), parent: Some(parent), renewed: &row }, |left: &Row, right: &Row| -> bool requires false, { true });
+        let orphan = renewal_is_covered(&RenewalClaim { claims: 1, claimed: Some(&row), parent: None::<&u64>, renewed: &row }, |left: &Row, right: &Row| -> bool requires false, { true });
+        let sandbox = renewal_is_covered(&RenewalClaim { claims: 1, claimed: None, parent: Some(parent), renewed: &row }, |left: &Row, right: &Row| -> bool requires false, { true });
         assert(exact && !nested && !orphan && !changed && !sandbox); // checks covered_renewal_rule as work-publication-renewal with work_publication_client::only_the_exact_workspace_reuses_the_parent_fence in work_publication::publication_rules_bind_claims_retries_and_fences
+    }
+
+    /// The same renewal has one answer.
+    proof fn a_renewal_has_one_answer<'a, T, P, F: Fn(&'a T, &'a T) -> bool>(
+        renewal: &RenewalClaim<'a, T, P>, equal: F, one: bool, other: bool,
+    )
+        requires
+            renewed_claim_answers(renewal, equal),
+            covered_renewal_rule(renewal, equal, one),
+            covered_renewal_rule(renewal, equal, other),
+        ensures
+            one == other,
+    {
     }
 }

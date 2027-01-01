@@ -1,6 +1,13 @@
 verus! {
 
 #[verifier::prophetic]
+pub open spec fn readback_attempted_row_answers_once<'a, E: 'a, F: Fn(&'a E, &'a E) -> bool>(
+    attempted: Seq<E>, offset: usize, observed: &'a E, equal: F,
+) -> bool {
+    offset < attempted.len() ==> crate::rules::answers_one_result_for(equal, &attempted[offset as int], observed)
+}
+
+#[verifier::prophetic]
 pub open spec fn readback_attempted_row_rule<'a, E: 'a, F: Fn(&'a E, &'a E) -> bool>(
     attempted: Seq<E>, offset: usize, observed: &'a E, equal: F, next: Option<usize>,
 ) -> bool {
@@ -13,6 +20,13 @@ pub open spec fn readback_attempted_row_rule<'a, E: 'a, F: Fn(&'a E, &'a E) -> b
 
 pub open spec fn readback_rows_settled_rule(visited: usize, expected: usize, settled: bool) -> bool {
     settled == (visited == expected)
+}
+
+#[verifier::prophetic]
+pub open spec fn readback_retained_source_answers_once<'a, A, F: Fn(&'a A, &'a A) -> bool>(
+    stored: &'a A, current: &'a A, equal: F,
+) -> bool {
+    crate::rules::answers_one_result_for(equal, stored, current)
 }
 
 #[verifier::prophetic]
@@ -37,6 +51,12 @@ pub open spec fn readback_retained_rows_rule(before: i64, through: i64, rows: Op
 
 pub open spec fn readback_recorded_time_rule(entry: &str, receipt: &str, same: bool) -> bool {
     same == (entry@ == receipt@)
+}
+
+/// Only the row of a segmented log is compared. The comparison then has one answer.
+#[verifier::prophetic]
+pub open spec fn readback_source_answers<E, F: FnOnce() -> Result<bool, E>>(legacy: bool, source: F) -> bool {
+    !legacy ==> crate::rules::answers_one_result(source)
 }
 
 #[verifier::prophetic]

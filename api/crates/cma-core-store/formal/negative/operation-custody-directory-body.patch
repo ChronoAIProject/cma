@@ -1,6 +1,6 @@
 --- a/src/workspace_operation_custody/rules.rs
 +++ b/src/workspace_operation_custody/rules.rs
-@@ -78,3 +78,3 @@
+@@ -82,3 +82,3 @@
  pub fn directory_is_admitted(name_is_valid: bool, path: &str, expected: &str) -> bool {
 -    name_is_valid && path == expected
 +    path == expected

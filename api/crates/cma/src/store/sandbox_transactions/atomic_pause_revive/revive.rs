@@ -1,3 +1,6 @@
+use cma_core_store::sandbox_custody_validation::{
+    allows_retained_revive_credential, ReviveCredentialCheck,
+};
 use crate::store::agent_commands::binding::REVIVE_TRIGGER_COMMAND;
 use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::agent_stop_runtime::{ReviveClosureEvidence, PAUSE_PROOF};
@@ -82,6 +85,7 @@ impl MongoSandboxStore {
             .await
     }
 
+    // formal: blocked — Confirm retained Revive credential custody before publication. | cross-crate call | cma-core-store proves allows_retained_revive_credential. MongoDB supplies the transaction and the credential store reads the retained material. | sandbox::worker_tests::native_suspension_tests::fenced_pause_revive::native_pause_resume_survives_lost_responses_and_each_control_plane_restart
     pub(crate) async fn publish_retained_revive(
         &self,
         ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
@@ -292,13 +296,17 @@ impl MongoSandboxStore {
                     .await
                     .map_err(|error| ApplyError::Domain(SandboxStoreError::Unavailable(error.to_string())))?
                     .ok_or_else(conflict)?;
-                if material.sandbox_id != current.id
-                    || material.owner != current.owner
-                    || material.source != current.credential.source
-                    || material.authority != *authority
-                    || !material.matches_source()
-                    || !material.matches_connection(&current)
-                    || next.credential.current.as_ref() != Some(authority)
+                if !allows_retained_revive_credential(
+                    (material.sandbox_id.as_str(), material.owner.as_str()),
+                    (current.id.as_str(), current.owner.as_str()),
+                    |check| match check {
+                        ReviveCredentialCheck::SourceIdentity => material.source == current.credential.source,
+                        ReviveCredentialCheck::AuthorityIdentity => material.authority == *authority,
+                        ReviveCredentialCheck::SourceMaterial => material.matches_source(),
+                        ReviveCredentialCheck::Connection => material.matches_connection(&current),
+                        ReviveCredentialCheck::NextAuthority => next.credential.current.as_ref() == Some(authority),
+                    },
+                )
                 {
                     return Err(conflict());
                 }

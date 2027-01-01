@@ -4,8 +4,8 @@ pub use background_decision::{
 };
 pub use background_reservation::{reservation_plan, reservation_release};
 pub use background_work_decision::{
-    background_due, pending_start, select_work_permit, wake_deadline, work_cancellation,
-    work_completion, work_millis, WorkAdmission,
+    background_due, pending_start, permit_selection_rule, select_work_permit, shared_permit_answers_once,
+    wake_deadline, work_cancellation, work_completion, work_millis, WorkAdmission,
 };
 pub use bundle_part::{bundle_part_number, part_value};
 pub use config::home_backup_subdomain::{label_segment, valid_dns_subdomain};
@@ -16,7 +16,9 @@ pub use feature_validation::{
 };
 pub use inventory_path::inventory_route_path;
 pub use migration_selection::{
-    migration_observation_update, migration_publication_refusal, rebind_migration_sources,
+    migration_callbacks_answer_once, migration_observation_update, migration_publication_refusal,
+    migration_rebind_answer_once, migration_source_accepted, migration_source_prefix,
+    migration_sources_rule, migration_validation_answer_once, rebind_migration_sources,
     select_migration_record, MigrationObservation, MigrationRecord, MigrationResolution,
 };
 pub use producer_oauth_decision::{
@@ -58,8 +60,9 @@ pub use observation_decision::{
 };
 
 pub use build_stamp_decision::{
-    build_git_version_valid, build_http_status, build_sha_valid, build_stamp_valid,
-    release_core_byte, release_core_valid, release_dots, release_suffix_valid, release_version_valid,
+    build_git_rule, build_git_version_valid, build_http_status, build_sha_rule, build_sha_valid,
+    build_stamp_text_valid, build_stamp_valid, release_core_byte, release_core_valid, release_dots,
+    release_stamp_text_rule, release_suffix_valid, release_version_valid,
 };
 
 pub use process_config_decision::{
@@ -67,25 +70,33 @@ pub use process_config_decision::{
     provider_relay_applies, repository_image_value, staging_environment, TokenKind,
 };
 
-pub use process_endpoint_decision::{https_endpoint_valid, oauth_resource_endpoint_valid, EndpointParts};
+pub use process_endpoint_decision::{
+    https_endpoint_valid, oauth_resource_endpoint_valid, process_https_endpoint_rule, EndpointParts,
+};
 
 pub use startup_timing_decision::{startup_phase_advances, startup_phase_drop, startup_phase_label, startup_scope_warns};
 
 pub use config::startup_schema::select_mode as select_startup_schema_mode;
 
 pub use process_admission_decision::{
-    admission_cohort_entries_valid, bot_father_plan, comma_count, lemma_comma_count_matches_multiset,
+    admission_cohort_entries_valid, bot_father_plan, comma_count,
     public_owner_limit, split_admission_cohort, BotFatherPlan,
 };
 
-pub use billing_config_decision::{funding_credentials, funding_producer_id, usage_api_path_valid, FundingCredentialPlan};
+pub use billing_config_decision::{
+    billing_target_valid, funding_credentials, funding_producer_id, usage_api_path_rule,
+    usage_api_path_valid, FundingCredentialPlan,
+};
 
 pub use gateway_config_decision::{
-    gateway_address_plan, gateway_api_path_valid, gateway_origin_end,
+    gateway_address_plan, gateway_api_path_valid, gateway_origin_end, gateway_origin_end_rule,
     gateway_public_api_base_valid, gateway_serialized_base_matches, GatewayAddressPlan,
 };
 
-pub use provider_relay_decision::{relay_binding_id_valid, relay_bindings_valid, relay_endpoints_valid};
+pub use provider_relay_decision::{
+    relay_binding_id_valid, relay_bindings_rule, relay_bindings_valid, relay_endpoint_rule,
+    relay_endpoints_valid, relay_target_valid,
+};
 
 pub use process_selector_decision::{audit_subject_valid, suggestion_target_separator};
 pub use domain_config_decision::{

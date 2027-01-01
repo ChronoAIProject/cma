@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules.rs
++++ b/src/startup_open_rules.rs
+@@ -384,3 +384,3 @@
+     match skills() {
+-        Ok(true) => Ok(target() && selection().is_ok()),
++        Ok(true) => Ok(target() || selection().is_ok()),
+         other => other,

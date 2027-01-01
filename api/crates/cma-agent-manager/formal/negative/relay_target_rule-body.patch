@@ -1,0 +1,5 @@
+--- a/src/provider_relay_decision.rs
++++ b/src/provider_relay_decision.rs
+@@ -166,1 +166,1 @@
+-        && relay_bindings_valid(bindings)
++

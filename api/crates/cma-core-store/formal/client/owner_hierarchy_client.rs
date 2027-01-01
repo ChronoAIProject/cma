@@ -21,6 +21,6 @@ verus! {
         let same = archive_is_the_completed_snapshot(completed, completed);
         let moved = archive_is_the_completed_snapshot(completed, ArchiveIdentity { object_reference: other, ..completed });
         let changed = archive_is_the_completed_snapshot(completed, ArchiveIdentity { sha256: other, ..completed });
-        assert(same && (moved <==> other@ == completed.object_reference@) && (changed <==> other@ == completed.sha256@)); // checks archive_identity_rule as owner-hierarchy-archive with owner_hierarchy_client::another_object_or_digest_is_not_delivered in owner_hierarchy::hierarchy_rules_keep_the_policy_and_archive_checks
+        assert(same && (moved <==> other@ == completed.object_reference@) && (changed <==> other@ == completed.sha256@)); // checks owner_archive_identity_rule as owner-hierarchy-archive with owner_hierarchy_client::another_object_or_digest_is_not_delivered in owner_hierarchy::hierarchy_rules_keep_the_policy_and_archive_checks
     }
 }

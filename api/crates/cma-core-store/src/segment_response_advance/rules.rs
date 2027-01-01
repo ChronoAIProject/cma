@@ -60,6 +60,12 @@ pub fn should_read(verified_prefix: bool, potentially_advanced: bool) -> bool {
     verified_prefix && potentially_advanced
 }
 
+// Rule — A changed head that the requested turn cannot explain is incompatible. An equal head never is.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == capture_incompatible_rule(changed, potentially_advanced)))]
+pub fn head_incompatible(changed: bool, potentially_advanced: bool) -> bool {
+    changed && !potentially_advanced
+}
+
 /// What a legacy capture observed after its cursor check.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -18,7 +18,11 @@ pub struct PauseAgentObservation<'a> {
 
 // Rule — Every stored Agent must match the Sandbox and owner, have no active turn or timeout, and be Starting, Paused or non-live.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_publication_cohort(sandbox, owner, agents@, result)))]
-pub fn can_publish_pause(sandbox: &str, owner: &str, agents: &[PauseAgentObservation<'_>]) -> bool {
+pub fn can_publish_pause(
+    sandbox: &str,
+    owner: &str,
+    agents: &[PauseAgentObservation<'_>],
+) -> bool {
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= agents.len(),

@@ -24,6 +24,14 @@ pub open spec fn writer_floor_record_rule(floor: WriterFloor, record: FloorRecor
     ))
 }
 
+/// Only a retained floor is compared. The comparison then has one answer.
+#[verifier::prophetic]
+pub open spec fn retained_floor_answers<'a, D, F: Fn(&'a D, &'a D) -> bool>(
+    retained: Option<&'a D>, expected: &'a D, equal: F,
+) -> bool {
+    retained matches Some(row) ==> crate::rules::answers_one_result_for(equal, row, expected)
+}
+
 #[verifier::prophetic]
 pub open spec fn writer_floor_startup_rule<'a, D, F: Fn(&'a D, &'a D) -> bool>(
     retained: Option<&'a D>, expected: &'a D, equal: F, state: StartupFloor,

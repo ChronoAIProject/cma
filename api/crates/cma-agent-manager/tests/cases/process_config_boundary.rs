@@ -173,6 +173,40 @@ fn gateway_and_relay_keep_exact_route_policies() {
         "CHRONO_CMAEG_PUBLIC_API_ALIASES allows at most eight exact bases",
     );
 
+    use cma_agent_manager::config::provider_tool_relay;
+    let origin = "https://gateway.example";
+    let source = "https://old.example/mcp";
+    let upstream = "https://gateway.example/event-gateway/mcp";
+    let first = "bnd_0123456789abcdef0123456789abcdef";
+    let second = "bnd_1123456789abcdef0123456789abcdef";
+    for (source, upstream, bindings, accepted) in [
+        (source, upstream, [second, first, second], true),
+        ("http://old.example/mcp", upstream, [first; 3], false),
+        (source, "https://other.example/event-gateway/mcp", [first; 3], false),
+        (source, upstream, [first, "bnd_bad", second], false),
+    ] {
+        let value = serde_json::json!({
+            "bindings": bindings,
+            "from_endpoint": source,
+            "upstream": upstream,
+        }).to_string();
+        let result = provider_tool_relay::parse(
+            &mut lookup(&[("CHRONO_PROVIDER_TOOL_RELAY", &value)]),
+            origin,
+        );
+        if accepted {
+            let accepted = result.unwrap().unwrap();
+            assert_eq!(accepted.from_endpoint, source);
+            assert_eq!(accepted.upstream, upstream);
+            assert_eq!(accepted.bindings, [first, second]);
+        } else {
+            assert_eq!(
+                result.unwrap_err(),
+                "CHRONO_PROVIDER_TOOL_RELAY requires exact binding IDs and one canonical gateway migration",
+            );
+        }
+    }
+
     let relay = cma_agent_manager::config::provider_tool_relay::ProviderToolRelay {
         bindings: vec!["bnd_one".into()],
         from_endpoint: "https://old.example/mcp".into(),
@@ -454,12 +488,39 @@ fn billing_configuration_preserves_credential_modes_and_paths() {
         ("CHRONO_USAGE_LAGO_PLAN_CODE", "fixture-plan"),
         ("CHRONO_USAGE_LAGO_API_KEY", "fixture-key"),
     ];
-    let selected = UsageBillingConfig::from_lookup(&mut lookup(&usage))
-        .unwrap()
-        .unwrap();
+    let mut reads = Vec::new();
+    let selected = UsageBillingConfig::from_lookup(&mut |key| {
+        reads.push(key.to_owned());
+        lookup(&usage)(key)
+    })
+    .unwrap()
+    .unwrap();
     assert_eq!(selected.api_url.path(), "/team/api/v1/");
-    usage[1].1 = "https://billing.example/team/api/v2";
-    assert!(UsageBillingConfig::from_lookup(&mut lookup(&usage)).is_err());
+    assert_eq!(
+        reads,
+        [
+            "CHRONO_USAGE_BILLING_ENABLED",
+            "CHRONO_USAGE_LAGO_API_URL",
+            "CHRONO_USAGE_LAGO_PLAN_CODE",
+            "CHRONO_USAGE_LAGO_API_KEY",
+        ],
+    );
+    for invalid in [
+        "http://billing.example/team/api/v1",
+        "https://billing.example/team/api/v2",
+    ] {
+        usage[1].1 = invalid;
+        reads.clear();
+        let refused = UsageBillingConfig::from_lookup(&mut |key| {
+            reads.push(key.to_owned());
+            lookup(&usage)(key)
+        });
+        assert_eq!(
+            refused.err().as_deref(),
+            Some("CHRONO_USAGE_LAGO_API_URL must be the complete HTTPS API base ending /api/v1"),
+        );
+        assert_eq!(reads, ["CHRONO_USAGE_BILLING_ENABLED", "CHRONO_USAGE_LAGO_API_URL"]);
+    }
 }
 
 #[test]

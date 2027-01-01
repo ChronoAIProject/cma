@@ -1,9 +1,7 @@
 --- a/src/sandbox_transactions/pause_source.rs
 +++ b/src/sandbox_transactions/pause_source.rs
-@@ -15,5 +15,5 @@
-     match (requested_at, eligible_at) {
+@@ -16,3 +16,3 @@
          (Some(requested_at), Some(eligible_at)) => {
 -            eligible_at <= requested_at && always_on != Some(true)
 +            eligible_at < requested_at && always_on != Some(true)
          }
-         _ => false,

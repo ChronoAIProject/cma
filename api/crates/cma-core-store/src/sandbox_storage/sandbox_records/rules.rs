@@ -96,10 +96,16 @@ pub fn work_hint_matches(stored: Option<bool>, claimed: bool) -> bool {
     }
 }
 
+/// Rule — Only a present ordinary-work lease sets the work hint and supplies its own expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(columns => ensures sandbox_work_columns_rule(lease_expiry, columns)))]
+pub fn sandbox_work_columns<T: Copy>(lease_expiry: Option<T>) -> (bool, Option<T>) {
+    (lease_expiry.is_some(), lease_expiry)
+}
+
 /// A Sandbox row is read only when its identity, generation, progress and work hint agree with the record.
 /// A row of another Sandbox is refused before its generation is read.
 #[cfg_attr(verus_keep_ghost, verus_spec(agrees =>
-    requires generation.requires(()),
+    requires sandbox_generation_answers(identity, generation),
     ensures sandbox_row_rule(identity, generation, progress, hint, agrees),
 ))]
 pub fn sandbox_row_agrees<E, F: FnOnce() -> Result<bool, E>>(

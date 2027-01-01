@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/sandbox_records/rules.rs
++++ b/src/sandbox_storage/sandbox_records/rules.rs
+@@ -101,3 +101,3 @@
+ pub fn sandbox_work_columns<T: Copy>(lease_expiry: Option<T>) -> (bool, Option<T>) {
+-    (lease_expiry.is_some(), lease_expiry)
++    (lease_expiry.is_some(), None)
+ }

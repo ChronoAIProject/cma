@@ -208,7 +208,7 @@ fn jitter(delay: Duration) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dependency_test_support::Peer;
+    use crate::document_storage::test_support::Peer;
     use serde_json::json;
 
     #[tokio::test]

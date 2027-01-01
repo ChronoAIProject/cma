@@ -701,6 +701,18 @@ pub open spec fn provider_membership_result(
 }
 
 #[verifier::prophetic]
+pub open spec fn stream_provider_answer<T, F: FnOnce(&T) -> bool>(
+    evidence: Result<T, MembershipError>, qualify: F,
+) -> bool {
+    evidence matches Ok(context) ==> {
+        &&& qualify.requires((&context,))
+        &&& forall |one: bool, other: bool|
+            #[trigger] qualify.ensures((&context,), one) && #[trigger] qualify.ensures((&context,), other)
+                ==> one == other
+    }
+}
+
+#[verifier::prophetic]
 pub open spec fn stream_provider_result<T, F: FnOnce(&T) -> bool>(
     evidence: Result<T, MembershipError>, qualify: F, out: Result<Option<T>, MembershipError>,
 ) -> bool {
@@ -750,6 +762,17 @@ pub open spec fn retained_inventory_ids<T>(
 ) -> bool {
     &&& out.len() == supplied.len()
     &&& forall |i: int| 0 <= i < supplied.len() ==> #[trigger] out[i].0@ == supplied[i].0.0@
+}
+
+#[verifier::prophetic]
+pub open spec fn standing_claim_answer<F: FnOnce() -> bool>(
+    retained: &SubjectId, requested: &SubjectId, swap: F,
+) -> bool {
+    retained.0@ == requested.0@ ==> {
+        &&& swap.requires(())
+        &&& forall |one: bool, other: bool| #[trigger] swap.ensures((), one) && #[trigger] swap.ensures((), other)
+            ==> one == other
+    }
 }
 
 #[verifier::prophetic]
@@ -1997,6 +2020,18 @@ pub open spec fn release_basis_match(
 }
 
 #[verifier::prophetic]
+pub open spec fn retained_recheck_answer<T, E, F: FnOnce() -> Result<(), E>>(
+    retained: Result<T, E>, recheck: F,
+) -> bool {
+    retained is Ok ==> {
+        &&& recheck.requires(())
+        &&& forall |one: Result<(), E>, other: Result<(), E>|
+            #[trigger] recheck.ensures((), one) && #[trigger] recheck.ensures((), other)
+                ==> one == other
+    }
+}
+
+#[verifier::prophetic]
 pub open spec fn retained_after_recheck<T, E, F: FnOnce() -> Result<(), E>>(
     retained: Result<T, E>, recheck: F, out: Result<T, E>,
 ) -> bool {
@@ -2047,6 +2082,76 @@ pub open spec fn authorized_scope_result<T, E>(
         Err(error) => out == Err(error),
         Ok(()) => out == Ok(read),
     }
+}
+
+pub open spec fn erasure_key_fields_result(fields: Seq<(&str, Option<&str>)>, out: bool) -> bool {
+    out <==> (erasure_key_count_result(fields.len() as usize, true)
+        && forall |i: int| 0 <= i < fields.len()
+            ==> erasure_key_field_result((#[trigger] fields[i]).0, fields[i].1, true))
+}
+
+pub open spec fn rollback_receipt_plan_result(plan: RollbackReceiptPlan) -> bool {
+    &&& plan.conditions@[0].0@ == "$ne"@ && plan.conditions@[0].1@ == "$record.lifecycle.runtime_update.request.failure"@
+    &&& plan.conditions@[1].0@ == "$eq"@ && plan.conditions@[1].1@ == "$record.lifecycle.runtime_update.request.failed_at"@
+    &&& plan.conditions@[2].0@ == "$eq"@ && plan.conditions@[2].1@ == "$record.lifecycle.runtime_update.request.completed_at"@
+    &&& plan.conditions@[3].0@ == "$eq"@ && plan.conditions@[3].1@ == "$record.lifecycle.runtime_update.request.cancelled_at"@
+    &&& plan.retained@[0]@ == "op_terminal_result"@
+    &&& plan.retained@[1]@ == "op_image_update_result"@
+    &&& plan.retained@[2]@ == "op_image_update_target"@
+    &&& plan.retained@[3]@ == "op_committed_phase"@
+}
+
+pub open spec fn stored_selector_plan_result(field: &str, expected: &str, plan: StoredSelectorPlan<'_>) -> bool {
+    &&& plan.list_test.0@ == "$isArray"@ && plan.list_test.1@ == field@
+    &&& plan.in_list.0@ == "$in"@
+    &&& plan.in_list.1@[0]@ == expected@ && plan.in_list.1@[1]@ == field@
+    &&& plan.single.0@ == "$eq"@
+    &&& plan.single.1@[0]@ == field@ && plan.single.1@[1]@ == expected@
+}
+
+pub open spec fn erasure_member_removable_result(
+    stored: &RetainedErasureKeys<'_>, family: &RetainedErasureKeys<'_>, barrier: Option<&str>,
+    operations: Seq<String>, out: bool,
+) -> bool {
+    out <==> (erasure_scope_result(stored, family, true)
+        && erasure_operation_observed_result(barrier, operations, true))
+}
+
+#[verifier::prophetic]
+pub open spec fn erasure_operation_removable_result<E, S: FnOnce() -> Result<bool, E>>(
+    operation: &RevocationKeyV1, control: &GrantFamilyKey, scope: S, out: Result<bool, E>,
+) -> bool {
+    if erasure_operation_origin_result(operation, control, true) {
+        scope.ensures((), out)
+    } else {
+        out == Ok::<bool, E>(false)
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn single_membership_current_result<F: FnOnce() -> bool>(single: bool, current: F, out: bool) -> bool {
+    if single {
+        current.ensures((), out)
+    } else {
+        !out
+    }
+}
+
+// The comparison with the clocks has one answer.
+#[verifier::prophetic]
+pub open spec fn single_current_answer<F: FnOnce() -> bool>(current: F) -> bool {
+    !(current.ensures((), true) && current.ensures((), false))
+}
+
+// The scope is read only behind the origin.
+pub open spec fn erasure_operation_scope_asked(operation: &RevocationKeyV1, control: &GrantFamilyKey) -> bool {
+    erasure_operation_origin_result(operation, control, true)
+}
+
+// The scope is read with one result.
+#[verifier::prophetic]
+pub open spec fn single_scope_answer<E, S: FnOnce() -> Result<bool, E>>(scope: S) -> bool {
+    forall |a: Result<bool, E>, b: Result<bool, E>| #[trigger] scope.ensures((), a) && #[trigger] scope.ensures((), b) ==> a == b
 }
 
 }

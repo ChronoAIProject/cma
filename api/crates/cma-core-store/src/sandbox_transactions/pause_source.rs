@@ -1,4 +1,4 @@
-//! Admission of a Pause that an inactivity cutoff requests.
+//! Identity required to recover the persisted Suspend permit for a Pause.
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -19,3 +19,7 @@ pub fn can_admit_inactivity_pause(
         _ => false,
     }
 }
+
+pub use crate::retained_provider_readback::rules::{
+    pause_source_authority_matches, PauseReplayTarget, RetainedPauseSource,
+};

@@ -34,7 +34,7 @@ pub use agent_response_log::{
 mod agent_log_publication;
 pub use agent_log_publication::AgentLogPublicationIdentity;
 mod sandbox_worker;
-pub use sandbox_worker::SandboxWorkerStore;
+pub use sandbox_worker::{NumberedPauseClaim, SandboxWorkerStore};
 mod work_authority;
 mod work_lease;
 mod work_snapshot;
@@ -362,6 +362,19 @@ struct WorkspaceDirectoryRemoval {
     paths: Vec<(String, String)>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MemoryPauseParking {
+    operation_id: String,
+    originating_fence: u64,
+    agents: Vec<(AgentId, u64)>,
+}
+
+#[derive(Clone)]
+struct MemoryPauseAuthority {
+    context: cma_operation_runner::fenced_timeout::OperationContext,
+    cause: Option<cma_operation_runner::fenced_timeout::RollbackCause>,
+}
+
 #[derive(Clone, Default)]
 struct State {
     admission_control: crate::admission::AdmissionControl,
@@ -403,6 +416,8 @@ struct State {
     admitted_runtime_releases: HashMap<SandboxId, layer3_adapter::ReleasedRuntime>,
     runtime_loss_images: HashMap<SandboxId, (String, String)>,
     sandboxes: HashMap<SandboxId, Sandbox>,
+    pause_parking: HashMap<SandboxId, MemoryPauseParking>,
+    pause_authority: HashMap<SandboxId, MemoryPauseAuthority>,
     sandbox_quotas: HashMap<SubjectId, crate::platform_service::SandboxQuotaOverride>,
     workspaces: HashMap<WorkspaceId, Workspace>,
     workspace_effects: HashMap<WorkspaceId, WorkspaceEffectState>,
@@ -414,6 +429,13 @@ struct State {
     sandbox_admissions:
         HashMap<(SubjectId, String, String), (SandboxId, SandboxAdmissionName, String)>,
     sandbox_events: HashMap<SandboxId, Vec<SandboxEvent>>,
+    pause_rollback_results: HashMap<
+        SandboxId,
+        (
+            cma_operation_runner::fenced_timeout::OperationContext,
+            cma_operation_runner::fenced_timeout::RollbackCause,
+        ),
+    >,
     agent_logs: HashMap<AgentId, Vec<AgentLogEntry>>,
     agent_message_checkpoints: HashMap<AgentId, AgentMessageCheckpoint>,
     agent_retained_output: HashMap<AgentId, AgentMessageCheckpoint>,
@@ -449,4 +471,22 @@ impl InMemorySandboxStore {
 
 mod admin_memory;
 mod hierarchy_memory;
+#[doc(hidden)]
+#[path = "store/memory/transactions/lifecycle_write.rs"]
+pub mod lifecycle_write;
 mod memory;
+#[doc(hidden)]
+#[path = "store/memory/transactions/pause_authority.rs"]
+pub mod pause_authority;
+#[doc(hidden)]
+#[path = "store/memory/transactions/pause_child.rs"]
+pub mod pause_child;
+#[doc(hidden)]
+#[path = "store/memory/transactions/pause_fences.rs"]
+pub mod pause_fences;
+#[doc(hidden)]
+#[path = "store/memory/transactions/pause_logs.rs"]
+pub mod pause_logs;
+#[doc(hidden)]
+#[path = "store/memory/transactions/pause_marker.rs"]
+pub mod pause_marker;

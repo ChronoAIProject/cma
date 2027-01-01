@@ -367,7 +367,7 @@ pub fn lease_column<'a>(document: &'a Document, field: &str) -> LeaseColumn<'a> 
     }
 }
 
-// formal: no decision — Encode the same row without its identity, log sequence and format fields.
+// formal: blocked — Encode the Agent without the fields that a replacement keeps. | BSON document | Remove the id, log sequence, format and title fields from the encoded row. | agent_log_writer_commit::an_unread_source_is_never_published
 pub fn agent_replacement_fields(agent: &Agent) -> Result<Document, SandboxStoreError> {
     let mut document = agent_document(agent)?;
     document.remove("_id");

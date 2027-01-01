@@ -40,7 +40,7 @@ verus! {
             ensures same <==> *left == *right,
         { left.revision == right.revision && left.commands == right.commands };
         let stored = AdmittedIdentity { id, owner, profile, profile_revision: 3, profile_digest: digest, name, path };
-        let same = admission_is_repeated(stored, stored, None::<ReservedWorkspace<Content>>, equal);
+        let same = admission_is_repeated(stored, stored, None::<ReservedWorkspace<Content>>, |left: &Content, right: &Content| -> bool requires false, { true });
         let renamed = admission_is_repeated(AdmittedIdentity { name: other, ..stored }, stored, None::<ReservedWorkspace<Content>>, equal);
         let foreign = admission_is_repeated(AdmittedIdentity { owner: other, ..stored }, stored, None::<ReservedWorkspace<Content>>, equal);
         let profiled = admission_is_repeated(AdmittedIdentity { profile: other, ..stored }, stored, None::<ReservedWorkspace<Content>>, equal);
@@ -48,7 +48,7 @@ verus! {
         let changed = admission_is_repeated(AdmittedIdentity { profile_digest: other, ..stored }, stored, None::<ReservedWorkspace<Content>>, equal);
         let reserved = admission_is_repeated(stored, stored, Some(ReservedWorkspace { id: id, stored: &first, requested: &first }), equal);
         let edited = admission_is_repeated(stored, stored, Some(ReservedWorkspace { id: id, stored: &second, requested: &first }), equal);
-        let replaced = admission_is_repeated(stored, stored, Some(ReservedWorkspace { id: other, stored: &first, requested: &first }), equal);
+        let replaced = admission_is_repeated(stored, stored, Some(ReservedWorkspace { id: other, stored: &first, requested: &first }), |left: &Content, right: &Content| -> bool requires false, { true });
         let moved = admission_is_repeated(AdmittedIdentity { path: other, ..stored }, stored, Some(ReservedWorkspace { id: id, stored: &first, requested: &first }), equal);
         let retitled = admission_is_repeated(AdmittedIdentity { name: other, ..stored }, stored, Some(ReservedWorkspace { id: id, stored: &first, requested: &first }), equal);
         assert(same && renamed && !foreign && !profiled && !revised && !changed && reserved && !edited && !replaced && !moved && !retitled); // checks repeated_admission_rule as workspace-admission-repeated with workspace_admission_client::another_profile_revision_is_no_repetition in workspace_admission::admission_rules_bind_the_origin_and_the_sandbox
@@ -135,7 +135,33 @@ verus! {
         { left.revision == right.revision && left.commands == right.commands };
         let exact = stored_workspace_is_exact(Some(&expected), &expected, equal);
         let other = stored_workspace_is_exact(Some(&changed), &expected, equal);
-        let missing = stored_workspace_is_exact(None, &expected, equal);
+        let missing = stored_workspace_is_exact(None, &expected, |left: &Content, right: &Content| -> bool requires false, { true });
         assert(exact && !other && !missing); // checks stored_workspace_rule as workspace-admission-stored with workspace_admission_client::a_changed_workspace_is_not_the_admitted_one in workspace_admission::an_admission_is_repeated_and_found_again_only_when_it_is_the_same
+    }
+
+    /// The same two admissions have one answer.
+    proof fn a_repetition_has_one_answer<'a, P, F: Fn(&'a P, &'a P) -> bool>(
+        stored: AdmittedIdentity<'_>, requested: AdmittedIdentity<'_>, reserved: Option<ReservedWorkspace<'a, P>>, same_profile: F, one: bool, other: bool,
+    )
+        requires
+            reserved_profile_answers(stored, requested, reserved, same_profile),
+            repeated_admission_rule(stored, requested, reserved, same_profile, one),
+            repeated_admission_rule(stored, requested, reserved, same_profile, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same stored Workspace has one answer.
+    proof fn a_stored_workspace_has_one_answer<'a, W, F: Fn(&'a W, &'a W) -> bool>(
+        stored: Option<&'a W>, expected: &'a W, equal: F, one: bool, other: bool,
+    )
+        requires
+            stored_workspace_answers(stored, expected, equal),
+            stored_workspace_rule(stored, expected, equal, one),
+            stored_workspace_rule(stored, expected, equal, other),
+        ensures
+            one == other,
+    {
     }
 }

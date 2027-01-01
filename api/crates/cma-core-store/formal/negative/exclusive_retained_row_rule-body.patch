@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/exclusive_sessions/rules.rs
 +++ b/src/sandbox_storage/exclusive_sessions/rules.rs
-@@ -112,3 +112,3 @@
+@@ -131,3 +131,3 @@
          Some(expiry) => exclusive_retained_reclaim(expiry, now),
 -        None => ExclusiveReclaim::Unknown,
 +        None => ExclusiveReclaim::Expired,

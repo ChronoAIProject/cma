@@ -1,9 +1,7 @@
 --- a/src/retained_provider_readback/transition_permit_rules_spec.rs
 +++ b/src/retained_provider_readback/transition_permit_rules_spec.rs
-@@ -50,5 +50,5 @@
- ) -> bool {
-     &&& (choice is Reserve) == (!stored && proposed_is_stored is Some)
--    &&& (choice is Replace) == (stored && purpose is ReviveRollback
-+    &&& (choice is Replace) == (stored && purpose is Forward
-         && proposed_is_stored == Some(false))
+@@ -70,3 +70,3 @@
+     &&& (choice is Replay) ==> proposed is None || (purpose is Forward && stored is Some)
+-        || (replacing && same.ensures((stored->0, proposed->0), true))
++        || replacing
  }

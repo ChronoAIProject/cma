@@ -10,7 +10,7 @@ use super::{
     RollbackAuthority, RollbackCauseKind, RollbackFinality, RollbackReceiver,
 };
 use super::{OperationContext, QuiescenceTarget};
-use cma_sandbox_domain::lease::OpExecPhase;
+use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
@@ -256,6 +256,19 @@ impl RollbackCause {
     }
 }
 
+// Rule — Only a Pause with an applicable cause and exact quiescence evidence may publish cancellation.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures pause_cancellation_authority_result(ctx, cause, key, evidence, accepted)))]
+pub fn pause_cancellation_authorized(
+    ctx: &OperationContext,
+    cause: RollbackCause,
+    key: &str,
+    evidence: &QuiescenceEvidence,
+) -> bool {
+    matches!(ctx.lease.observe().kind, MajorOpKind::PauseSandbox)
+        && cause.applies_to(ctx)
+        && quiescence_evidence_matches(ctx, key, evidence)
+}
+
 /// Rule — Only a durable rollback fence authorizes finality checks. Keep the cause returned by that fence, including on replay.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures rollback_fence_cause_result(observed, result)))]
 pub fn rollback_fence_cause(observed: Confirmed<RollbackCause>) -> Result<RollbackCause, Outcome> {
@@ -404,7 +417,7 @@ impl<'a, E: TimeoutError> FencedTimeoutGuard<'a, E> {
 
     /// C checks Executing in its guarded transaction. R checks FencingRollback
     /// and the proof under current custody in its guarded transaction.
-    // formal: blocked — Run the attempt until its deadline and carry out the selected action. | Tokio timer and async store and provider ports | Decided by fenced_timeout::phase_b_action, fenced_timeout::driver::refreshed_timeout_custody, fenced_timeout::driver::rollback_fence_cause and fenced_timeout::driver::rollback_finality_read. | fenced_timeout::driver::rollback_driver_awaits_fence_then_quiescence_then_readback_then_publication
+    // formal: blocked — Apply the selected deadline, fence, finality and publication steps in their proved order. | Tokio timer and async ports | The proved rules select each step. This function awaits the attempt, the store and the provider between them. | rollback_driver_awaits_fence_then_quiescence_then_readback_then_publication
     pub async fn run<T, R: RollbackConfirmation>(
         &self,
         ctx: &OperationContext,

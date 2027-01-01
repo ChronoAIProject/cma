@@ -1,6 +1,6 @@
 //! Settle one stale turn in one transaction, and confirm it by its receipt.
 
-use std::{collections::BTreeSet, time::Duration};
+use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use layer2_core::{
@@ -41,10 +41,10 @@ use cma_kit_mongo::{signed, transactions::is_transient};
 pub mod rules;
 use rules::{
     apply_answer, approval_step, budget_evidence, command_receipt_terms, event_confirms_receipt,
-    event_ends_turn, parent_fence_terms, receipt_is_of_this_proof, settled_revision,
-    settlement_owner_is_current, source_is_unsettled, term_path, turn_length, ApplyAnswer,
-    ApplyFailure, ApprovalStep, BudgetEvidence, SettlementOwner, SettlementTerm, SourceCommand,
-    StoredEvent, StoredReceipt,
+    every_approval_is_answered, parent_fence_terms, receipt_is_of_this_proof, settled_revision,
+    settlement_owner_is_current, source_is_unsettled, term_path, turn_end_position, turn_length,
+    ApplyAnswer, ApplyFailure, ApprovalEvent, ApprovalStep, BudgetEvidence, SettlementOwner,
+    SettlementTerm, SourceCommand, StoredEvent, StoredReceipt,
 };
 
 const RECEIPT: &str = "stale_turn_publication";
@@ -374,7 +374,7 @@ impl<C: Sync> SettlementStore<'_, C> {
         Ok(())
     }
 
-    // formal: core — Read the whole open turn and refuse a gap, an end or an open approval. | MongoDB transaction and BSON rows | The budget charges every row before it is read. Also decided by stale_turns::settlement::rules::turn_length. | stale_turns::settlement::rules::approval_step
+    // formal: core — Read the whole open turn and refuse a gap, an end or an open approval. | MongoDB transaction and BSON rows | The budget charges every row before it is read. Also decided by stale_turns::settlement::rules::turn_length, stale_turns::settlement::rules::approval_step. | stale_turns::settlement::rules::every_approval_is_answered
     async fn require_no_approvals(
         &self,
         proof: &StaleTurnSettlement,
@@ -404,7 +404,7 @@ impl<C: Sync> SettlementStore<'_, C> {
         if history.len() != length as usize {
             return Err(CONFLICT);
         }
-        let mut approvals = BTreeSet::new();
+        let mut approvals = Vec::new();
         for (offset, row) in history.iter().enumerate() {
             budget.charge_row(row).map_err(proof_read_error)?;
             let kind = row.get_str("kind").map_err(|_| CONFLICT)?;
@@ -412,17 +412,17 @@ impl<C: Sync> SettlementStore<'_, C> {
                 return Err(CONFLICT);
             }
             match approval_step(kind, offset) {
-                ApprovalStep::Open => {
-                    approvals.insert(row.get_str("approval").map_err(|_| CONFLICT)?);
-                }
-                ApprovalStep::Close => {
-                    approvals.remove(row.get_str("approval").map_err(|_| CONFLICT)?);
+                step @ (ApprovalStep::Open | ApprovalStep::Close) => {
+                    approvals.push(ApprovalEvent {
+                        step,
+                        approval: row.get_str("approval").map_err(|_| CONFLICT)?,
+                    })
                 }
                 ApprovalStep::Keep => {}
                 ApprovalStep::Refuse => return Err(CONFLICT),
             }
         }
-        if !approvals.is_empty() {
+        if !every_approval_is_answered(&approvals) {
             return Err(CONFLICT);
         }
         Ok(())
@@ -599,7 +599,7 @@ fn proof_read_error(error: ScanError) -> TransactionLogError {
     TransactionLogError::Domain(unavailable(error))
 }
 
-// formal: core — Find the event of the proof that ends its turn. | Domain event | The shared translation of the log codec names each event with its turn, and the first match is taken. | stale_turns::settlement::rules::event_ends_turn
+// formal: core — Find the event of the proof that ends its turn. | Domain event | The shared translation of the log codec names each event with its turn, and the rule gives the place of the first match. | stale_turns::settlement::rules::turn_end_position
 fn terminal_event(
     proof: &StaleTurnSettlement,
 ) -> Result<(u64, &AgentLogEntry), TransactionLogError> {
@@ -609,12 +609,15 @@ fn terminal_event(
         .conversation
         .active_turn
         .ok_or(CONFLICT)?;
-    for event in &proof.checkpoint().outcome.appended {
-        if event_ends_turn(log_event(&event.kind), turn, proof.interrupt().is_some()) {
-            return Ok((turn, event));
-        }
-    }
-    Err(CONFLICT)
+    let appended = &proof.checkpoint().outcome.appended;
+    let events: Vec<_> = appended
+        .iter()
+        .map(|event| log_event(&event.kind))
+        .collect();
+    turn_end_position(&events, turn, proof.interrupt().is_some())
+        .and_then(|at| appended.get(at))
+        .map(|event| (turn, event))
+        .ok_or(CONFLICT)
 }
 
 // formal: no decision — Answer a failure for which the read budget is no reason.

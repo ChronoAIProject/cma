@@ -13,7 +13,7 @@ pub struct Progress {
     pub to: u64,
 }
 impl ReportingStore {
-    // formal: blocked — MongoDB BSON lookup and decoding supply the retained record to report_progress_rules::progress_read. | report_progress_rules::progress_read
+    // formal: blocked — Read the saved progress of one reporting job. | MongoDB driver | progress_read decides the default. This function reads and decodes the record. | reporting_store_mongo::progress_is_fenced_by_its_holder_and_reads_back
     pub async fn progress(&self, key: &str) -> Result<Progress> {
         let record = self
             .collection(CONTROL)
@@ -24,7 +24,7 @@ impl ReportingStore {
             .map(|d| decode(&d));
         progress_read(record, Progress::default())
     }
-    // formal: blocked — MongoDB update result supplies the match count to report_progress_rules::progress_write. | report_progress_rules::progress_write
+    // formal: blocked — Save the progress of one reporting job for its holder. | MongoDB driver | progress_write decides from the matched count. This function sends the fenced update. | reporting_store_mongo::progress_is_fenced_by_its_holder_and_reads_back
     pub async fn save_progress(&self, key: &str, holder: &str, value: &Progress) -> Result<()> {
         let changed = self
             .collection(CONTROL)
@@ -37,7 +37,7 @@ impl ReportingStore {
             .matched_count;
         progress_write(changed)
     }
-    // formal: blocked — MongoDB BSON read supplies the signed timestamp to report_progress_rules::binding_timestamp. | report_progress_rules::binding_timestamp
+    // formal: blocked — Read the earliest binding time. | MongoDB driver | binding_timestamp decides the value. This function reads the first row in time order. | reporting_store_mongo::first_binding_time_is_the_earliest_and_absent_without_rows
     pub async fn first_binding_at(&self) -> Result<Option<u64>> {
         self.collection(metric_bindings::COLLECTION)
             .find_one(doc! {})

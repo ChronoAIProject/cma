@@ -1,18 +1,26 @@
 use cma_core_store::transaction_terminal::publication::{
     commit_observed, confirm_precommit_abort, publication_scope, start_read_first_transaction,
-    start_transaction_with_phase, CommitOutcome, PublicationFence, WorkFenceAbort,
+    start_transaction, start_transaction_with_phase, CommitOutcome, PublicationFence,
+    WorkFenceAbort,
 };
 use cma_core_store::transaction_terminal::publication_rules::{
-    barrier_cleanup, commit_admission, commit_is_unknown, fence_cleanup, first_read,
-    precommit_refusal, BarrierCleanup, CommitAdmission, FenceCleanup, FirstRead,
+    barrier_cleanup, commit_admission, fence_cleanup, first_read, precommit_refusal,
+    BarrierCleanup, CommitAdmission, FenceCleanup, FirstRead,
 };
-use cma_kit_mongo::transactions::{server_selection_failed, CommitFailure};
-use mongodb::{error::Error, options::ClientOptions, Client, ClientSession};
+use cma_kit_mongo::transactions::server_selection_failed;
+use mongodb::{
+    bson::{doc, Document},
+    error::Error,
+    options::ClientOptions,
+    Client, ClientSession,
+};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
 };
 use std::time::Duration;
+
+use super::played_server::{aborted, refused, sent, start, take, uncertain};
 
 #[derive(Default)]
 struct Fence(AtomicUsize);
@@ -120,21 +128,106 @@ async fn a_refused_commit_keeps_custody_until_its_abort_is_known() {
     assert_eq!(unknown, 0);
 }
 
-#[test]
-fn only_an_unknown_commit_is_counted() {
-    for (reply, unknown) in [
-        (Ok(()), false),
-        (Err(CommitFailure::Unknown("no reply")), true),
-        (Err(CommitFailure::Transient("again")), false),
-        (Err(CommitFailure::Failed("refused")), false),
-    ] {
-        assert_eq!(commit_is_unknown(&reply), unknown);
-    }
-}
-
 #[tokio::test]
 async fn an_unanswered_abort_is_not_confirmed() {
     let mut session = local_session().await;
     assert!(session.start_transaction().await.is_err());
     assert!(!confirm_precommit_abort(&mut session).await);
+}
+
+struct ObservedFence {
+    sessions: std::sync::Mutex<Vec<Document>>,
+    refuse: bool,
+}
+
+impl PublicationFence for ObservedFence {
+    fn fence<'a>(
+        &'a self,
+        session: &'a mut ClientSession,
+    ) -> futures_util::future::BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async move {
+            self.sessions.lock().unwrap().push(session.id().clone());
+            if self.refuse {
+                return Err(Error::custom("fixture fence refused"));
+            }
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_scoped_start_runs_the_original_fence_once() {
+    let (client, server) = start().await;
+    let mut ordinary = client.start_session().await.unwrap();
+    start_transaction(&mut ordinary).await.unwrap();
+    assert_eq!(sent(&server), ["aggregate"]);
+
+    for refuse in [false, true] {
+        let fence = Arc::new(ObservedFence {
+            sessions: std::sync::Mutex::new(Vec::new()),
+            refuse,
+        });
+        let mut session = client.start_session().await.unwrap();
+        let expected = session.id().clone();
+        let result = publication_scope(Arc::clone(&fence) as _, async {
+            start_transaction_with_phase(&mut session, WorkFenceAbort::BestEffort).await
+        })
+        .await;
+        let commands = take(&server);
+        assert_eq!(commands[0].get_document("lsid").unwrap(), &expected);
+        assert!(commands[0].contains_key("aggregate"));
+        assert_eq!(&*fence.sessions.lock().unwrap(), &[expected]);
+        if refuse {
+            let failure = result.err().unwrap();
+            assert_eq!(failure.phase, "work_fence");
+            assert_eq!(
+                failure.error.get_custom::<&'static str>(),
+                Some(&"fixture fence refused")
+            );
+            assert_eq!(commands.len(), 2);
+            assert!(commands[1].contains_key("abortTransaction"));
+            assert_eq!(commands[1].get("lsid"), commands[0].get("lsid"));
+        } else {
+            assert!(result.is_ok());
+            assert_eq!(commands.len(), 1);
+        }
+        // Settle the driver state before checking the next transaction's commands.
+        let _ = confirm_precommit_abort(&mut session).await;
+        take(&server);
+    }
+    let _ = confirm_precommit_abort(&mut ordinary).await;
+}
+
+#[tokio::test]
+async fn only_unknown_commit_attempts_notify_once() {
+    for (replies, expected, notices) in [
+        (vec![doc! {"ok": 1}], "committed", 0),
+        (vec![aborted()], "retry", 0),
+        (vec![refused()], "failed", 0),
+        (vec![uncertain(), doc! {"ok": 1}], "committed", 1),
+        (vec![uncertain(), uncertain(), refused()], "unknown", 2),
+    ] {
+        let (client, server) = start().await;
+        let mut session = client.start_session().await.unwrap();
+        start_transaction(&mut session).await.unwrap();
+        let expected_commits = replies.len();
+        server.lock().unwrap().commits.extend(replies);
+        let mut observed = 0;
+        let outcome = commit_observed(&mut session, || observed += 1).await;
+        let label = match outcome {
+            CommitOutcome::Committed => "committed",
+            CommitOutcome::Retry(_) => "retry",
+            CommitOutcome::Failed(_) => "failed",
+            CommitOutcome::Unknown(_) => "unknown",
+        };
+        assert_eq!(label, expected);
+        assert_eq!(observed, notices);
+        let commands = take(&server);
+        assert_eq!(commands.len(), expected_commits + 1);
+        for commit in &commands[1..] {
+            assert!(commit.contains_key("commitTransaction"));
+            assert_eq!(commit.get("txnNumber"), commands[0].get("txnNumber"));
+            assert_eq!(commit.get_document("lsid").unwrap(), session.id());
+        }
+    }
 }

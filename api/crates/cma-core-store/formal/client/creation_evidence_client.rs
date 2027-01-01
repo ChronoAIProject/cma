@@ -112,14 +112,19 @@ pub fn check_creation_owner_day_coverage(day: i64, seconds: u64) {
         reveal_strlit("completed");
         reveal_strlit("requested");
     }
-    let observed = retained_owner_day_coverage(day, Some("completed"),
-        || -> (output: Option<u64>) ensures output == Some(seconds), { Some(seconds) });
-    let equal_day = retained_owner_day_coverage(1, Some("completed"),
-        || -> (output: Option<u64>) ensures output == Some(172_799), { Some(172_799) });
-    let next_day = retained_owner_day_coverage(2, Some("completed"),
-        || -> (output: Option<u64>) ensures output == Some(172_799), { Some(172_799) });
-    let missing_time = retained_owner_day_coverage(2, Some("completed"),
-        || -> (output: Option<u64>) ensures output is None, { None });
+    let observe_seconds = || -> (output: Option<u64>)
+        ensures output == Some(seconds), { Some(seconds) };
+    let boundary_seconds = || -> (output: Option<u64>)
+        ensures output == Some(172_799), { Some(172_799) };
+    let absent_seconds = || -> (output: Option<u64>)
+        ensures output is None, { None };
+    assert(observe_seconds.ensures((), Some(seconds)));
+    assert(boundary_seconds.ensures((), Some(172_799u64)));
+    assert(absent_seconds.ensures((), None::<u64>));
+    let observed = retained_owner_day_coverage(day, Some("completed"), observe_seconds);
+    let equal_day = retained_owner_day_coverage(1, Some("completed"), boundary_seconds);
+    let next_day = retained_owner_day_coverage(2, Some("completed"), boundary_seconds);
+    let missing_time = retained_owner_day_coverage(2, Some("completed"), absent_seconds);
     let pending = retained_owner_day_coverage(2, Some("requested"),
         || -> Option<u64> requires false, { None });
     let missing_status = retained_owner_day_coverage(2, None,
@@ -183,14 +188,22 @@ pub fn check_creation_legacy_absence(status: &str) {
     }
     let saved = legacy_origin_absence(Some("sbx_a"),
         || -> Option<&str> requires false, { None });
-    let ready = legacy_origin_absence(None,
-        || -> (output: Option<&str>) ensures output == Some("ready"), { Some("ready") });
-    let failed = legacy_origin_absence(None,
-        || -> (output: Option<&str>) ensures output == Some("failed"), { Some("failed") });
-    let unreadable = legacy_origin_absence(None,
-        || -> (output: Option<&str>) ensures output is None, { None });
-    let actual = legacy_origin_absence(None,
-        || -> (output: Option<&str>) ensures output == Some(status), { Some(status) });
+    let ready_status = || -> (output: Option<&str>)
+        ensures output == Some("ready"), { Some("ready") };
+    let failed_status = || -> (output: Option<&str>)
+        ensures output == Some("failed"), { Some("failed") };
+    let absent_status = || -> (output: Option<&str>)
+        ensures output is None, { None };
+    let observed_status = || -> (output: Option<&str>)
+        ensures output == Some(status), { Some(status) };
+    assert(ready_status.ensures((), Some("ready")));
+    assert(failed_status.ensures((), Some("failed")));
+    assert(absent_status.ensures((), None::<&str>));
+    assert(observed_status.ensures((), Some(status)));
+    let ready = legacy_origin_absence(None, ready_status);
+    let failed = legacy_origin_absence(None, failed_status);
+    let unreadable = legacy_origin_absence(None, absent_status);
+    let actual = legacy_origin_absence(None, observed_status);
     let ghost live = status@ == "queued"@ || status@ == "running"@ || status@ == "ready"@
         || status@ == "waiting_for_connection"@;
     let ghost exact = saved == Some(false) && ready == Some(true) && failed == Some(false)
@@ -198,23 +211,29 @@ pub fn check_creation_legacy_absence(status: &str) {
     assert(exact); // checks creation_legacy_absence with creation_evidence_client::check_creation_legacy_absence in strand_c::retained_creation_absence_preserves_live_or_recovery
 }
 
-pub fn check_creation_legacy_wire(deployment: &str, digest: &str, observed_digest: &str) {
+pub fn check_creation_legacy_wire<'a>(deployment: &'a str, digest: &'a str, observed_digest: &'a str) {
     proof {
         reveal_strlit("deployment-a");
         reveal_strlit("deployment-b");
     }
-    let actual = legacy_wire_evidence(LegacyWireEnvelope::Present((Some(deployment), Some(observed_digest))),
-        true, deployment, digest,
-        |input: (Option<&str>, Option<&str>)| -> (out: (Option<&str>, Option<&str>)) ensures out == input, { input });
-    let exact = legacy_wire_evidence(LegacyWireEnvelope::Present((Some(deployment), Some(digest))),
-        true, deployment, digest,
-        |input: (Option<&str>, Option<&str>)| -> (out: (Option<&str>, Option<&str>)) ensures out == input, { input });
-    let wrong_deployment = legacy_wire_evidence(LegacyWireEnvelope::Present((Some("deployment-b"), None)),
-        true, "deployment-a", digest,
-        |input: (Option<&str>, Option<&str>)| -> (out: (Option<&str>, Option<&str>)) ensures out == input, { input });
-    let unreadable = legacy_wire_evidence(LegacyWireEnvelope::Present((Some(deployment), None)),
-        true, deployment, digest,
-        |input: (Option<&str>, Option<&str>)| -> (out: (Option<&str>, Option<&str>)) ensures out == input, { input });
+    let read_fields = |input: (Option<&'a str>, Option<&'a str>)| -> (out: (Option<&'a str>, Option<&'a str>))
+        ensures out == input, { input };
+    let observed = (Some(deployment), Some(observed_digest));
+    let matching = (Some(deployment), Some(digest));
+    let foreign = (Some("deployment-b"), None);
+    let missing_digest = (Some(deployment), None);
+    assert(read_fields.ensures((observed,), observed));
+    assert(read_fields.ensures((matching,), matching));
+    assert(read_fields.ensures((foreign,), foreign));
+    assert(read_fields.ensures((missing_digest,), missing_digest));
+    let actual = legacy_wire_evidence(LegacyWireEnvelope::Present(observed),
+        true, deployment, digest, read_fields);
+    let exact = legacy_wire_evidence(LegacyWireEnvelope::Present(matching),
+        true, deployment, digest, read_fields);
+    let wrong_deployment = legacy_wire_evidence(LegacyWireEnvelope::Present(foreign),
+        true, "deployment-a", digest, read_fields);
+    let unreadable = legacy_wire_evidence(LegacyWireEnvelope::Present(missing_digest),
+        true, deployment, digest, read_fields);
     let malformed = legacy_wire_evidence(LegacyWireEnvelope::<()>::Malformed, false, deployment, digest,
         |_: ()| -> (Option<&str>, Option<&str>) requires false, { (None, None) });
     let unsupported = legacy_wire_evidence(LegacyWireEnvelope::Present(()), false, deployment, digest,
@@ -251,6 +270,55 @@ pub fn check_creation_legacy_origin_lookup(owner: &str, operation: &str) {
         && plan.projection@[2]@ == "record.owner"@ && plan.projection@[3]@ == "record.origin"@
         && plan.include == 1;
     assert(exact); // checks creation_legacy_origin_lookup with creation_evidence_client::check_creation_legacy_origin_lookup in strand_c::retained_creation_origin_lookup_uses_exact_owner_and_operation
+}
+
+proof fn retained_owner_day_coverage_has_unique_result<F: FnOnce() -> Option<u64>>(
+    day: i64,
+    status: Option<&str>,
+    request_seconds: F,
+    one: Option<bool>,
+    other: Option<bool>,
+)
+    requires
+        retained_owner_day_coverage_one_answer(status, request_seconds),
+        creation_owner_day_coverage(day, status, request_seconds, one),
+        creation_owner_day_coverage(day, status, request_seconds, other),
+    ensures
+        one == other,
+{
+}
+
+proof fn legacy_origin_absence_has_unique_result<'a, F: FnOnce() -> Option<&'a str>>(
+    saved_sandbox: Option<&str>,
+    status: F,
+    one: Option<bool>,
+    other: Option<bool>,
+)
+    requires
+        legacy_origin_absence_one_answer(saved_sandbox, status),
+        creation_legacy_absence(saved_sandbox, status, one),
+        creation_legacy_absence(saved_sandbox, status, other),
+    ensures
+        one == other,
+{
+}
+
+proof fn legacy_wire_evidence_has_unique_result<'a, T, F: FnOnce(T) -> (Option<&'a str>, Option<&'a str>)>(
+    envelope: LegacyWireEnvelope<T>,
+    uses_wire: bool,
+    deployment: &str,
+    digest: &str,
+    read_fields: F,
+    one: LegacyWireEvidence,
+    other: LegacyWireEvidence,
+)
+    requires
+        legacy_wire_evidence_one_answer(envelope, uses_wire, read_fields),
+        creation_legacy_wire(envelope, uses_wire, deployment, digest, read_fields, one),
+        creation_legacy_wire(envelope, uses_wire, deployment, digest, read_fields, other),
+    ensures
+        one == other,
+{
 }
 
 }

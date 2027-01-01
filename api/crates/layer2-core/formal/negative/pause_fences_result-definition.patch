@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_fences_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_fences_spec.rs
+@@ -5,3 +5,3 @@
+         Some((next_operation, next_work)) =>
+-            next_operation as int == operation as int + 1 && next_work as int == work as int + 1,
++            next_operation as int == operation as int + 1 && next_work as int >= work as int + 1,
+         None => operation == u64::MAX || work == u64::MAX,

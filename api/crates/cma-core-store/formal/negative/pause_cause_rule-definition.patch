@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/inactivity_precheck/rules_spec.rs
 +++ b/src/sandbox_storage/inactivity_precheck/rules_spec.rs
-@@ -55,3 +55,3 @@
+@@ -61,3 +61,3 @@
      ) -> bool {
 -        fast_ineligible_rule(requested, cause is Inactivity || cause is OperatorInactivity, row, refuse)
 +        fast_ineligible_rule(requested, true, row, refuse)

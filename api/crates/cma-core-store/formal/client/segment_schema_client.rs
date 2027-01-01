@@ -1,3 +1,9 @@
+use cma_core_store::agent_log_segments::schema::rules::segment_index_step_rule;
+use cma_core_store::agent_log_segments::schema::rules::segment_index_step_answers_once;
+use cma_core_store::agent_log_segments::schema::rules::segment_index_inventory_rule;
+use cma_core_store::agent_log_segments::schema::rules::segment_index_inventory_answers_once;
+use cma_core_store::agent_log_segments::schema::rules::segment_collation_rule;
+use cma_core_store::agent_log_segments::schema::rules::segment_collation_answers_once;
 use cma_core_store::agent_log_segments::schema::rules::*;
 use vstd::prelude::*;
 
@@ -166,6 +172,164 @@ pub fn an_absent_collation_is_the_simple_one(simple: &u8, other: &u8)
     let equal = collations_match(Some(other), Some(other), is_simple, same_collation);
     let different = collations_match(Some(simple), Some(other), is_simple, same_collation);
     assert(absent && defined && !changed && !added && equal && !different); // checks segment_collation_rule with segment_schema_client::an_absent_collation_is_the_simple_one in agent_log_segment_schema::an_existing_index_is_kept_or_refused
+}
+
+proof fn index_inventory_accepted_returns_one_answer<'a, I: 'a, P: Fn(&'a I) -> bool, K: Fn(&'a I) -> bool>(
+    installed: Seq<I>,
+    primary: P,
+    known: K,
+    answer: bool,
+    alternative: bool,
+)
+    requires
+        segment_index_inventory_answers_once(installed, primary, known),
+        segment_index_inventory_rule(installed, primary, known, answer),
+        segment_index_inventory_rule(installed, primary, known, alternative),
+    ensures
+        answer == alternative,
+{
+    if answer != alternative {
+        assert(segment_index_inventory_rule(installed, primary, known, true));
+        assert(segment_index_inventory_rule(installed, primary, known, false));
+        let chosen = choose |k: int| 0 <= k < installed.len() && #[trigger] is_primary(installed, primary, k)
+            && forall |i: int| 0 <= i < installed.len() && i != k ==> #[trigger] is_known(installed, primary, known, i);
+        assert forall |i: int|
+            #![trigger is_primary(installed, primary, i)]
+            #![trigger is_foreign(installed, primary, known, i)]
+            #![trigger is_known(installed, primary, known, i)]
+            0 <= i < installed.len() implies
+            (is_primary(installed, primary, i) == (i == chosen))
+            && !is_foreign(installed, primary, known, i)
+            && (i == chosen ==> !is_known(installed, primary, known, i)) by {
+            let found = if chosen < i { Some(chosen as usize) } else { None };
+            assert forall |j: int| 0 <= j < i && found != Some(j as usize)
+                implies #[trigger] is_known(installed, primary, known, j) by {
+                assert(j != chosen);
+            }
+            assert(inventory_prefix(installed, primary, known, i, found));
+            assert(cma_core_store::rules::answers_one_result_to(primary, &installed[i]));
+            if i != chosen {
+                assert(is_known(installed, primary, known, i));
+                assert(cma_core_store::rules::answers_one_result_to(known, &installed[i]));
+            }
+        }
+        if exists |i: int| 0 <= i < installed.len() && #[trigger] is_foreign(installed, primary, known, i) {
+            let i = choose |i: int| 0 <= i < installed.len() && #[trigger] is_foreign(installed, primary, known, i);
+            assert(!is_foreign(installed, primary, known, i));
+        } else if exists |j: int, k: int| 0 <= j < k < installed.len()
+            && #[trigger] is_primary(installed, primary, j) && #[trigger] is_primary(installed, primary, k) {
+            let (j, k) = choose |j: int, k: int| 0 <= j < k < installed.len()
+                && #[trigger] is_primary(installed, primary, j) && #[trigger] is_primary(installed, primary, k);
+            assert(j == chosen && k == chosen);
+        } else {
+            assert(is_known(installed, primary, known, chosen));
+        }
+    }
+}
+
+proof fn index_step_returns_one_answer<'a, I: 'a, S: Fn(&'a I) -> (bool, bool), M: Fn(&'a I) -> bool>(
+    installed: Seq<I>,
+    same: S,
+    matches: M,
+    answer: IndexStep,
+    alternative: IndexStep,
+)
+    requires
+        segment_index_step_answers_once(installed, same, matches),
+        segment_index_step_rule(installed, same, matches, answer),
+        segment_index_step_rule(installed, same, matches, alternative),
+    ensures
+        answer == alternative,
+{
+    if answer != alternative {
+        let success = if answer is Refuse { alternative } else { answer };
+        let other = if answer is Refuse { answer } else { alternative };
+        assert(!(success is Refuse));
+        assert(segment_index_step_rule(installed, same, matches, success));
+        assert(segment_index_step_rule(installed, same, matches, other));
+        let chosen = if success is Installed {
+            Some(choose |k: int| 0 <= k < installed.len()
+                && #[trigger] index_related(installed, same, k) && matches.ensures((&installed[k],), true)
+                && forall |i: int| 0 <= i < installed.len() && i != k ==> #[trigger] is_unrelated(installed, same, i))
+        } else {
+            None
+        };
+        assert forall |i: int|
+            #![trigger index_related(installed, same, i)]
+            #![trigger is_unrelated(installed, same, i)]
+            #![trigger matches.ensures((&installed[i],), false)]
+            0 <= i < installed.len() implies
+            (index_related(installed, same, i) == (chosen == Some(i)))
+            && (chosen == Some(i) ==> !is_unrelated(installed, same, i))
+            && (chosen == Some(i) ==> !matches.ensures((&installed[i],), false)) by {
+            let found = match chosen {
+                Some(k) if k < i => Some(k as usize),
+                _ => None,
+            };
+            assert forall |j: int| 0 <= j < i && found != Some(j as usize)
+                implies #[trigger] is_unrelated(installed, same, j) by {
+                assert(chosen != Some(j));
+            }
+            assert(index_step_prefix(installed, same, matches, i, found));
+            assert(cma_core_store::rules::answers_one_result_to(same, &installed[i]));
+            if chosen == Some(i) {
+                assert(found is None);
+                assert(index_related(installed, same, i));
+                assert(cma_core_store::rules::answers_one_result_to(matches, &installed[i]));
+            } else {
+                assert(is_unrelated(installed, same, i));
+            }
+        }
+        if other is Refuse {
+            if exists |i: int| 0 <= i < installed.len() && #[trigger] index_related(installed, same, i)
+                && matches.ensures((&installed[i],), false) {
+                let i = choose |i: int| 0 <= i < installed.len() && #[trigger] index_related(installed, same, i)
+                    && matches.ensures((&installed[i],), false);
+                assert(chosen == Some(i));
+                assert(!matches.ensures((&installed[i],), false));
+            } else {
+                let (j, k) = choose |j: int, k: int| 0 <= j < k < installed.len()
+                    && #[trigger] index_related(installed, same, j) && #[trigger] index_related(installed, same, k);
+                assert(chosen == Some(j) && chosen == Some(k));
+            }
+        } else if other is Create {
+            assert(chosen is Some);
+            let i = chosen->0;
+            assert(!is_unrelated(installed, same, i));
+        } else {
+            assert(chosen is None);
+            let i = choose |i: int| 0 <= i < installed.len() && #[trigger] index_related(installed, same, i)
+                && matches.ensures((&installed[i],), true);
+            assert(!index_related(installed, same, i));
+        }
+    }
+}
+
+proof fn collations_match_returns_one_answer<'a, C, S: FnOnce(&'a C) -> bool, E: FnOnce(&'a C, &'a C) -> bool>(
+    installed: Option<&'a C>,
+    defined: Option<&'a C>,
+    simple: S,
+    equal: E,
+    answer: bool,
+    alternative: bool,
+)
+    requires
+        segment_collation_answers_once(installed, defined, simple, equal),
+        segment_collation_rule(installed, defined, simple, equal, answer),
+        segment_collation_rule(installed, defined, simple, equal, alternative),
+    ensures
+        answer == alternative,
+{
+}
+
+pub fn a_collection_is_listed_by_its_exact_name(names: &[String], first: &str, second: &str, absent: &str)
+    requires names@.len() == 2, names@[0]@ == first@, names@[1]@ == second@, first@ != second@, absent@ != first@, absent@ != second@,
+{
+    let head = has_collection(names, first);
+    let tail = has_collection(names, second);
+    let other = has_collection(names, absent);
+    proof { assert(names@[0]@ == first@); assert(names@[1]@ == second@); }
+    assert(head && tail && !other); // checks lists_name with segment_schema_client::a_collection_is_listed_by_its_exact_name in agent_log_segment_schema::an_inventory_is_complete_or_unused
 }
 
 }

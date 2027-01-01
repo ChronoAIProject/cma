@@ -1,8 +1,8 @@
 use cma_runtime_wire::agent_sandbox::model::dns_label_rule;
 use cma_sandbox_contract::home_receipt::{
-    assigned_sandbox_name, home_receipt_decision, home_storage_reference_matches, names_native_home,
-    native_receipt_result, receipt_names_allocation, HomeAllocation, HomeReceiptIdentity, HomeReceiptRefusal,
-    NativeHomeIdentity,
+    assigned_sandbox_name, home_receipt_decision, home_receipt_has_one_answer, home_receipt_rule,
+    home_storage_reference_matches, names_native_home, native_receipt_result, receipt_names_allocation,
+    HomeAllocation, HomeReceiptIdentity, HomeReceiptRefusal, NativeHomeIdentity,
 };
 use vstd::prelude::*;
 
@@ -33,12 +33,24 @@ pub fn check_home_receipt(
         None,
         unread,
     );
+    let legacy = home_receipt_decision(
+        HomeReceiptIdentity { volume_id: volume, request_sha256: digest, storage_reference: reference, storage_generation: generation },
+        HomeAllocation { request: requested, volume_id: expected.0, request_sha256: expected.1, native: false },
+        Some(NativeHomeIdentity { home: claimed, pvc_uid: pvc, sandbox_name: name }),
+        unread,
+    );
     let ghost named = receipt_names_allocation(receipt, allocation);
     let ghost exact = (!named ==> bound == Err(HomeReceiptRefusal::Allocation) && plain == bound)
         && (named && native_layout ==> bound == native_receipt_result(receipt, native, claimed == requested)
             && plain == Err(HomeReceiptRefusal::MissingAuthority))
-        && (named && !native_layout ==> bound == Err(HomeReceiptRefusal::LegacyAuthority) && plain == Ok(()));
+        && (named && !native_layout ==> bound == Err(HomeReceiptRefusal::LegacyAuthority) && plain == Ok(()))
+        && (named ==> legacy == Err(HomeReceiptRefusal::LegacyAuthority));
     assert(exact); // checks home_receipt_rule with home_receipt_client::check_home_receipt in boundary::home_receipt::a_receipt_names_its_own_volume_and_claim
+    let vague = |left: u64, right: u64| -> (same: bool) ensures true, { true };
+    proof {
+        assert(vague.ensures((claimed, requested), true) && vague.ensures((claimed, requested), false));
+        assert(named && native_layout ==> !home_receipt_has_one_answer(receipt, allocation, Some(native), vague));
+    }
 }
 
 pub fn check_assigned_sandbox(name: &str) {
@@ -54,6 +66,19 @@ pub fn check_home_storage_reference(name: &[u8], storage: &[u8]) {
     let matches = home_storage_reference_matches(Some(name), storage);
     let ghost exact = !absent && matches == names_native_home(name@, storage@);
     assert(exact); // checks home_storage_reference_rule with home_receipt_client::check_home_storage_reference in boundary::home_receipt::a_storage_reference_is_the_prefixed_sandbox_name
+}
+
+proof fn home_receipt_results_agree<H, F: FnOnce(H, H) -> bool>(
+    receipt: HomeReceiptIdentity<'_>, allocation: HomeAllocation<'_, H>,
+    native: Option<NativeHomeIdentity<'_, H>>, same_home: F,
+    first: Result<(), HomeReceiptRefusal>, second: Result<(), HomeReceiptRefusal>,
+)
+    requires
+        home_receipt_has_one_answer(receipt, allocation, native, same_home),
+        home_receipt_rule(receipt, allocation, native, same_home, first),
+        home_receipt_rule(receipt, allocation, native, same_home, second),
+    ensures first == second,
+{
 }
 
 }

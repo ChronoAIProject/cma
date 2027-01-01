@@ -176,17 +176,31 @@ verus! {
         assert(statuses@[0]@ == "queued"@ && statuses@[1]@ == "waiting_action"@); // checks claimable_status_list_rule with command_row_rules_client::claimable_status_list in command_row_authority::command_status_requires_matching_mirrors_and_preserves_write_order
     }
 
-    /// The same inputs have one answer.
-    proof fn command_exact_mirror_matches_has_one_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    /// The same two values have one answer.
+    proof fn an_exact_mirror_has_one_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(
         expected: Option<&'a T>, stored: Option<&'a T>, equal: F, one: bool, other: bool,
     )
         requires
-            forall |left: &'a T, right: &'a T| equal.requires((left, right)),
-            (expected is Some && stored is Some) ==> cma_core_store::rules::single_answer(equal, (expected->Some_0, stored->Some_0)),
+            exact_mirror_answers_once(expected, stored, equal),
             command_exact_mirror_result(expected, stored, equal, one),
             command_exact_mirror_result(expected, stored, equal, other),
         ensures
             one == other,
+    {
+    }
+
+    /// The same rows keep the same Sandbox ID, or both keep none.
+    proof fn a_reconciled_sandbox_has_one_answer<'a, F: Fn(&'a str) -> u16>(
+        outer: Option<&'a str>, nested: Option<&str>, shard: Option<u64>, shard_for: F,
+        one: Option<&str>, other: Option<&str>,
+    )
+        requires
+            sandbox_shard_answers_once(outer, nested, shard_for),
+            reconcile_sandbox_identity_result(outer, nested, shard, shard_for, one),
+            reconcile_sandbox_identity_result(outer, nested, shard, shard_for, other),
+        ensures
+            one is Some == other is Some,
+            one matches Some(kept) ==> other matches Some(also) && kept@ == also@,
     {
     }
 
@@ -203,21 +217,6 @@ verus! {
             command_mirrors_result(event, fields, projected, equal, other),
         ensures
             one == other,
-    {
-    }
-
-    /// The same inputs have one answer.
-    proof fn reconcile_sandbox_identity_has_one_answer<'a, F: Fn(&'a str) -> u16>(
-        outer: Option<&'a str>, nested: Option<&str>, shard: Option<u64>, shard_for: F, one: Option<&'a str>, other: Option<&'a str>,
-    )
-        requires
-            forall |id: &'a str| shard_for.requires((id,)),
-            outer is Some ==> one_shard_answer(shard_for, outer->Some_0),
-            reconcile_sandbox_identity_result(outer, nested, shard, shard_for, one),
-            reconcile_sandbox_identity_result(outer, nested, shard, shard_for, other),
-        ensures
-            one is Some <==> other is Some,
-            one is Some ==> one->Some_0@ == other->Some_0@,
     {
     }
 }

@@ -1,4 +1,7 @@
 use crate::store::agent_log_telemetry::ScanCaller;
+use cma_core_store::agent_commands::command_custody_rules::{
+    launch_reservation_admitted, LaunchReservation,
+};
 use layer2_core::sandbox::agent_io::{
     validate_command_reservation, validate_command_reservation_policy, AdmittedAgentCommand,
     AgentCommand, CommandLedgerError, CommandReservation, CommandReservationResult,
@@ -113,6 +116,7 @@ impl MongoSandboxStore {
     }
 }
 
+// formal: blocked — Reserve a command only under the guard that its launch authority needs. | cross-crate call | Core Store proves launch_reservation_admitted. This function names the guard and the commands. The reads and writes stay here in their order. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::guild_launch_tests::a_turn_begun_for_guild_takes_no_more_input_but_can_be_interrupted
 async fn apply_reservation(
     store: &MongoSandboxStore,
     request: &CommandReservation,
@@ -132,17 +136,20 @@ async fn apply_reservation(
         ReservationGuard::GuildLaunch(admission) => Some(admission),
         _ => None,
     };
-    let stop = matches!(
-        guard,
-        ReservationGuard::Control {
-            replacement: None,
-            queued: None,
-            ..
-        }
-    ) && request.envelope.command == AgentCommand::Interrupt;
-    if launch.is_some() != (request.envelope.has_guild_launch_authority() && !stop)
-        || replacement.is_some_and(|message| message.envelope.has_guild_launch_authority())
-    {
+    if !launch_reservation_admitted(LaunchReservation {
+        launch_guard: launch.is_some(),
+        control_guard: matches!(guard, ReservationGuard::Control { .. }),
+        queued_target: matches!(
+            guard,
+            ReservationGuard::Control {
+                queued: Some(_),
+                ..
+            }
+        ),
+        replacement: replacement.map(|message| message.envelope.has_guild_launch_authority()),
+        requested: request.envelope.has_guild_launch_authority(),
+        interrupt: request.envelope.command == AgentCommand::Interrupt,
+    }) {
         return Err(CommandLedgerError::NotAdmissible.into());
     }
     // A pair has one binding and one authorization snapshot, but the message

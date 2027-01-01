@@ -1,6 +1,6 @@
 --- a/src/workspace_operation_custody/rules_spec.rs
 +++ b/src/workspace_operation_custody/rules_spec.rs
-@@ -39,3 +39,3 @@
+@@ -41,3 +41,3 @@
  pub open spec fn removal_directory_rule(name_is_valid: bool, path: &str, expected: &str, admitted: bool) -> bool {
 -    admitted <==> name_is_valid && path@ == expected@
 +    admitted ==> name_is_valid && path@ == expected@

@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/exclusive_sessions/rules.rs
 +++ b/src/sandbox_storage/exclusive_sessions/rules.rs
-@@ -190,3 +190,6 @@
+@@ -218,3 +218,6 @@
      let seconds = issued_at_ms / 1000;
 -    seconds.checked_add(15)?.checked_mul(1000)
 +    match seconds.checked_add(15)?.checked_mul(1000) {

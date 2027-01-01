@@ -48,14 +48,14 @@ pub fn validate_receipt(
             snapshot: receipt.snapshot_sha256.as_bytes(),
             result: receipt.result_sha256.as_bytes(),
             accepted_at: layer2_core::seconds_from_rfc3339(&receipt.accepted.accepted_at),
+            authorized: receipt_has_operation_authority(receipt, parent, admitted),
         },
         ReceiptParent {
             sandbox: parent.id.as_str(),
             owner: parent.owner.as_str(),
             revision: parent.revision,
         },
-    ) || !receipt_has_operation_authority(receipt, parent, admitted)
-    {
+    ) {
         return Err(SandboxStoreError::Corrupt(
             "retained reopening receipt authority is invalid".into(),
         ));

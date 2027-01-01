@@ -1,9 +1,7 @@
 --- a/src/retained_provider_readback/transition_permit_rules_spec.rs
 +++ b/src/retained_provider_readback/transition_permit_rules_spec.rs
-@@ -25,5 +25,5 @@
-             false, "revive.resume"@, forward, PermitGeneration::Source)
+@@ -28,3 +28,3 @@
      } else if purpose is ReviveRollback && kind is ReviveSandbox
--        && phase is FencingRollback && newest_generation {
+-        && phase is FencingRollback && generation == high_water {
 +        && phase is FencingRollback {
          route is Some && permit_route_is(route->0, SandboxStatus::Reviving, PermitRuntime::Suspended,
-             true, "revive.rollback_suspend"@, "op_revive_rollback_suspend_permit"@,

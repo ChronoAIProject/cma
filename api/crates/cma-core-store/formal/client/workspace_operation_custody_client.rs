@@ -47,13 +47,15 @@ verus! {
     pub fn a_running_sandbox_settles_nothing_offline(parent: &str, owner: &str, other: &str, runtime: &str)
         requires other@ != parent@, other@ != owner@,
     {
-        let removal = OfflineRemoval { parent, parent_owner: owner, parent_status: SandboxStatus::Paused, parent_runtime: None, sandbox: parent, owner };
+        let removal = OfflineRemoval { parent, parent_owner: owner, parent_status: SandboxStatus::Paused, parent_runtime: None, sandbox: parent, owner, status: WorkspaceStatus::Removing, kind: MajorOpKind::RemoveWorkspace };
         let settles = offline_removal_can_settle(removal);
         let active = offline_removal_can_settle(OfflineRemoval { parent_status: SandboxStatus::Active, ..removal });
         let running = offline_removal_can_settle(OfflineRemoval { parent_runtime: Some(runtime), ..removal });
         let foreign = offline_removal_can_settle(OfflineRemoval { sandbox: other, ..removal });
         let unowned = offline_removal_can_settle(OfflineRemoval { owner: other, ..removal });
-        assert(settles && !active && !running && !foreign && !unowned); // checks offline_settlement_rule as operation-custody-offline with workspace_operation_custody_client::a_running_sandbox_settles_nothing_offline in workspace_operation_custody::custody_rules_bind_the_lease_and_the_paused_sandbox
+        let ended = offline_removal_can_settle(OfflineRemoval { status: WorkspaceStatus::Removed, ..removal });
+        let created = offline_removal_can_settle(OfflineRemoval { kind: MajorOpKind::CreateWorkspace, ..removal });
+        assert(settles && !active && !running && !foreign && !unowned && !ended && !created); // checks offline_settlement_rule as operation-custody-offline with workspace_operation_custody_client::a_running_sandbox_settles_nothing_offline in workspace_operation_custody::custody_rules_bind_the_lease_and_the_paused_sandbox
     }
 
     pub fn a_moved_directory_is_not_removed(path: &str, other: &str)

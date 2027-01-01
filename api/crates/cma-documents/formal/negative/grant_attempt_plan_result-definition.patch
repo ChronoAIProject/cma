@@ -1,6 +1,6 @@
 --- a/src/rules/mongo_write_spec.rs
 +++ b/src/rules/mongo_write_spec.rs
 @@ -127,3 +127,2 @@
-     &&& document_attempts_result(plan.schedule())
--    &&& plan.exhaustion() == DocumentError::Conflict
+     &&& document_attempts_result(document_attempt_schedule(&plan))
+-    &&& document_attempt_exhaustion(&plan) == DocumentError::Conflict
  }

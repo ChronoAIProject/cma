@@ -11,9 +11,13 @@ use vstd::prelude::*;
 use vstd::utf8::encode_utf8;
 
 include!("receiver_client.rs");
-include!("routing_client.rs");
+
 #[path = "pause_client.rs"]
 mod pause_client;
+
+#[path = "revive_client.rs"]
+mod revive_client;
+include!("routing_client.rs");
 
 verus! {
 
@@ -753,13 +757,14 @@ include!("workspace_client.rs");
 include!("workspace_attempt_client.rs");
 
 include!("removal_client.rs");
+include!("fenced_timeout_client.rs");
+include!("operation_context_client.rs");
+include!("fenced_driver_client.rs");
+
 #[path = "workspace_parent_client.rs"]
 mod workspace_parent_client;
 
 include!("agent_create_end_client.rs");
-include!("fenced_timeout_client.rs");
-include!("operation_context_client.rs");
-include!("fenced_driver_client.rs");
 
 include!("ownership_client.rs");
 

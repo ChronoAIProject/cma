@@ -76,4 +76,16 @@ pub fn a_permit_is_never_queued() {
     assert(queued && !held); // checks publication_queued_write_rule with writer_fields_client::a_permit_is_never_queued in agent_log_writer_commit::the_agent_write_is_bound_to_the_captured_row
 }
 
+pub fn a_log_field_starts_with_the_whole_prefix(own: &str, other: &str, short: &str)
+    requires own.spec_bytes() == seq![b'a', b'g', b'e', b'n', b't', b'_', b'l', b'o', b'g', b'_', b'x'],
+        other.spec_bytes() == seq![b'A', b'g', b'e', b'n', b't', b'_', b'l', b'o', b'g', b'_', b'x'],
+        short.spec_bytes() == seq![b'a', b'g', b'e', b'n', b't', b'_', b'l', b'o', b'g'],
+{
+    let whole = names_log_field(own);
+    let capital = names_log_field(other);
+    let cut = names_log_field(short);
+    proof { assert(LOG_FIELD_PREFIX@[0] == b'a'); assert(other.spec_bytes()[0] == b'A'); }
+    assert(whole && !capital && !cut); // checks log_field_prefix with writer_fields_client::a_log_field_starts_with_the_whole_prefix in agent_log_writer_commit::a_caller_never_writes_a_log_field
+}
+
 }

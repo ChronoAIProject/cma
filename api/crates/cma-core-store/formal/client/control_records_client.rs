@@ -1,4 +1,5 @@
-use cma_core_store::sandbox_control_storage::records::rules::{control_index_agrees, control_ledger_index_plan, control_record_index_plan, indexed_control_read, validated_control_write, ControlIndexKeys, IndexValue};
+use cma_core_store::sandbox_control_storage::records::rules::{control_index_agrees, control_ledger_index_plan, control_record_index_plan, every_control_index_agrees, indexed_control_read, validated_control_write, ControlIndexKeys, IndexValue, IndexedField};
+use cma_core_store::sandbox_control_storage::records::rules::{control_read_answers, control_write_answers, indexed_control_read_rule, indexed_field_agrees, validated_control_write_rule};
 use vstd::prelude::*;
 
 verus! {
@@ -10,7 +11,10 @@ verus! {
             |value: &u64| -> (document: Result<u64, u32>)
                 ensures document == if *value == 2 { Err(3) } else { Ok(*value) },
             { if *value == 2 { Err(3) } else { Ok(*value) } });
-        let ghost exact = (record == 0 ==> result == Err(1))
+        let refused = validated_control_write(&record,
+            |value: &u64| -> (verdict: Result<(), u32>) ensures verdict == Err(5), { Err(5) },
+            |value: &u64| -> (document: Result<u64, u32>) requires false, { Ok(*value) });
+        let ghost exact = refused == Err(5) && (record == 0 ==> result == Err(1))
             && (record == 2 ==> result == Err(3))
             && (record != 0 && record != 2 ==> result == Ok(record));
         assert(exact); // checks validated_control_write_rule with control_records_client::linked_validated_control_write in control_records::record_write_validates_before_encoding_the_same_row
@@ -43,6 +47,22 @@ verus! {
         let wrong_width = control_index_agrees("revision", IndexValue::Unusable, IndexValue::Signed(1));
         let record = control_index_agrees("record", IndexValue::Unusable, IndexValue::Unusable);
         assert(projected == (actual == intended) && accepted && !foreign && !wrong_width && record); // checks control_index_agrees_rule with control_records_client::linked_control_indexes in control_records::control_indexes_keep_exact_identity_and_bson_types
+    }
+
+    pub fn every_indexed_field_is_compared(stored: i64, decoded: i64)
+        requires stored != decoded,
+    {
+        proof { reveal_strlit("record"); reveal_strlit("revision"); assert("record"@.len() != "revision"@.len()); }
+        let (same, other) = (IndexValue::Signed(decoded), IndexValue::Signed(stored));
+        let none: &[IndexedField<'_>] = &[];
+        let one: &[IndexedField<'_>] = &[IndexedField { key: "revision", observed: same, expected: same }];
+        let foreign: &[IndexedField<'_>] = &[IndexedField { key: "revision", observed: other, expected: same }];
+        let first: &[IndexedField<'_>] = &[IndexedField { key: "revision", observed: other, expected: same }, IndexedField { key: "record", observed: IndexValue::Unusable, expected: IndexValue::Unusable }];
+        let last: &[IndexedField<'_>] = &[IndexedField { key: "record", observed: IndexValue::Unusable, expected: IndexValue::Unusable }, IndexedField { key: "revision", observed: other, expected: same }];
+        let (empty, single, refused) = (every_control_index_agrees(none), every_control_index_agrees(one), every_control_index_agrees(foreign));
+        let (leading, closing) = (every_control_index_agrees(first), every_control_index_agrees(last));
+        assert(!indexed_field_agrees(foreign@[0]) && !indexed_field_agrees(first@[0]) && !indexed_field_agrees(last@[1]));
+        assert(empty && single && !refused && !leading && !closing); // checks every_control_index_rule with control_records_client::every_indexed_field_is_compared in control_records::control_document_keeps_the_validated_record_and_its_indexed_copies
     }
 
     pub fn linked_control_ledger_index_plan() {
@@ -86,5 +106,31 @@ verus! {
             && plan.deadline.0@ == "queue_deadline"@ && plan.deadline.1@ == deadline@
             && plan.record@ == "record"@;
         assert(exact); // checks control_record_index_plan_rule with control_records_client::linked_control_record_index_plan in control_records::command_record_projection_keeps_exact_indexed_values
+    }
+
+    /// The same record has one result, an error included.
+    proof fn a_control_write_has_one_result<T, D, E, V: FnOnce(&T) -> Result<(), E>, F: FnOnce(&T) -> Result<D, E>>(
+        record: &T, validate: V, encode: F, one: Result<D, E>, other: Result<D, E>,
+    )
+        requires
+            control_write_answers(record, validate, encode),
+            validated_control_write_rule(record, validate, encode, one),
+            validated_control_write_rule(record, validate, encode, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same decoded record has one result, an error included.
+    proof fn a_control_read_has_one_result<T, E, F: FnOnce(&T) -> Result<bool, E>>(
+        decoded: Result<T, E>, compare: F, mismatch: E, one: Result<T, E>, other: Result<T, E>,
+    )
+        requires
+            control_read_answers(decoded, compare),
+            indexed_control_read_rule(decoded, compare, mismatch, one),
+            indexed_control_read_rule(decoded, compare, mismatch, other),
+        ensures
+            one == other,
+    {
     }
 }

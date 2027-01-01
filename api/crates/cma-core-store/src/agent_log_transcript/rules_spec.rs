@@ -9,6 +9,13 @@ pub open spec fn log_transcript_row_rule(
 }
 
 #[verifier::prophetic]
+pub open spec fn log_transcript_opening_answers_once<F: FnOnce() -> bool>(
+    first: Option<(u64, TranscriptRow)>, conversation: bool, opened: F,
+) -> bool {
+    first == Some((1u64, TranscriptRow::Created)) && conversation ==> crate::rules::answers_one_result(opened)
+}
+
+#[verifier::prophetic]
 pub open spec fn log_transcript_opening_rule<F: FnOnce() -> bool>(
     first: Option<(u64, TranscriptRow)>, conversation: bool, opened: F, complete: bool,
 ) -> bool {

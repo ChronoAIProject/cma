@@ -1,6 +1,6 @@
 --- a/src/retained_provider_readback/revive_readback_rules_spec.rs
 +++ b/src/retained_provider_readback/revive_readback_rules_spec.rs
-@@ -66,5 +66,5 @@
+@@ -68,5 +68,5 @@
      match stored {
          Some(recorded) => same.ensures((recorded, requested), matches),
 -        None => !matches,

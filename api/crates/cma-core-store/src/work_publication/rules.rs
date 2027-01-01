@@ -51,6 +51,98 @@ pub fn workspace_custody_is_claimed(
         && claimed.status == observed.status
 }
 
+// Rule — A Workspace write is under the work when any of its claims, at whatever place, holds this Workspace. The claim of a Sandbox is None.
+#[cfg_attr(verus_keep_ghost, verus_spec(held => ensures claimed_workspace_rule(claims, observed, held)))]
+pub fn any_claim_holds_workspace(
+    claims: &[Option<WorkspaceCustody<'_>>],
+    observed: WorkspaceCustody<'_>,
+) -> bool {
+    let mut held = false;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= claims.len(),
+            held == exists |i: int| 0 <= i < index && claim_holds_workspace(#[trigger] claims@[i], observed),
+        decreases claims.len() - index,
+    ))]
+    while index < claims.len() {
+        let here = match claims[index] {
+            Some(claimed) => workspace_custody_is_claimed(claimed, observed),
+            None => false,
+        };
+        held = held || here;
+        index += 1;
+    }
+    held
+}
+
+// Rule — The shortest deadline of all claims bounds a write, the first one among equals. Without a claim there is none.
+#[cfg_attr(verus_keep_ghost, verus_spec(shortest =>
+    requires deadline_order_answers(deadlines, earlier),
+    ensures shortest_deadline_rule(deadlines, earlier, shortest),
+))]
+pub fn shortest_deadline<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    deadlines: &'a [T],
+    earlier: F,
+) -> Option<&'a T> {
+    let count = deadlines.len();
+    if count == 0 {
+        return None;
+    }
+    let mut shortest = 0;
+    let mut index = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant count == deadlines.len(), shortest < index <= count, deadline_order_answers(deadlines, earlier),
+            forall |i: int| 0 <= i < index ==> !(#[trigger] deadline_before(earlier, deadlines, i, shortest as int)),
+            forall |i: int| 0 <= i < shortest ==> #[trigger] deadline_before(earlier, deadlines, shortest as int, i),
+        decreases count - index,
+    ))]
+    while index < count {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            let (left, right) = (&deadlines@[index as int], &deadlines@[shortest as int]);
+            assert(crate::rules::answers_one_result_for(earlier, left, right));
+        }
+        let sooner = earlier(&deadlines[index], &deadlines[shortest]);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            proof fn the_shorter_deadline_leads<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+                earlier: F, deadlines: &'a [T], shortest: int, index: int, sooner: bool,
+            )
+                requires
+                    0 <= shortest < index < deadlines@.len(),
+                    deadline_order_answers(deadlines, earlier),
+                    earlier.ensures((&deadlines@[index], &deadlines@[shortest]), sooner),
+                    forall |i: int| 0 <= i < index ==> !(#[trigger] deadline_before(earlier, deadlines, i, shortest)),
+                    forall |i: int| 0 <= i < shortest ==> #[trigger] deadline_before(earlier, deadlines, shortest, i),
+                ensures
+                    sooner ==> forall |i: int| 0 <= i <= index ==> !(#[trigger] deadline_before(earlier, deadlines, i, index)),
+                    sooner ==> forall |i: int| 0 <= i < index ==> #[trigger] deadline_before(earlier, deadlines, index, i),
+                    !sooner ==> forall |i: int| 0 <= i <= index ==> !(#[trigger] deadline_before(earlier, deadlines, i, shortest)),
+            {
+                assert(crate::rules::answers_one_result_for(earlier, &deadlines@[index], &deadlines@[shortest]));
+                assert(sooner == deadline_before(earlier, deadlines, index, shortest));
+                if sooner {
+                    assert forall |i: int| 0 <= i < index implies #[trigger] deadline_before(earlier, deadlines, index, i) by {
+                        assert(!deadline_before(earlier, deadlines, i, shortest));
+                    }
+                    assert forall |i: int| 0 <= i <= index implies !(#[trigger] deadline_before(earlier, deadlines, i, index)) by {
+                        if i < index {
+                            assert(deadline_before(earlier, deadlines, index, i));
+                        }
+                    }
+                }
+            }
+
+            the_shorter_deadline_leads(earlier, deadlines, shortest as int, index as int, sooner);
+        }
+        if sooner {
+            shortest = index;
+        }
+        index += 1;
+    }
+    Some(&deadlines[shortest])
+}
+
 // Rule — Only a write that MongoDB aborted is retried, and never after the last attempt.
 #[cfg_attr(verus_keep_ghost, verus_spec(retried => ensures write_retry_rule(attempt, attempts, aborted, retried)))]
 pub fn write_is_retried(attempt: usize, attempts: usize, aborted: bool) -> bool {
@@ -135,7 +227,7 @@ pub struct RenewalClaim<'a, T, P> {
 
 // Rule — A renewal reuses the parent fence only under exactly one claim, of the renewed Workspace itself, with a captured parent.
 #[cfg_attr(verus_keep_ghost, verus_spec(covered =>
-    requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+    requires renewed_claim_answers(renewal, equal),
     ensures covered_renewal_rule(renewal, equal, covered),
 ))]
 pub fn renewal_is_covered<'a, T, P, F: Fn(&'a T, &'a T) -> bool>(

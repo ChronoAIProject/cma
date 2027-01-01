@@ -1,9 +1,7 @@
 --- a/src/startup_open_rules.rs
 +++ b/src/startup_open_rules.rs
-@@ -335,4 +335,5 @@
-         index += 1;
-     }
--    same
-+    let count = selected.len();
-+    count == 0 || startup_skill_archive_matches(selected[count - 1], runtime[count - 1])
- }
+@@ -332,3 +332,3 @@
+         if !startup_skill_archive_matches(selected[index], runtime[index]) {
+-            return false;
++            return true;
+         }

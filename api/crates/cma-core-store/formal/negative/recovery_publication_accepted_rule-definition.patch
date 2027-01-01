@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/result_rules_spec.rs
++++ b/src/agent_capacity_recovery/result_rules_spec.rs
+@@ -59,3 +59,3 @@
+     exists |same: bool| #[trigger] equal.ensures((stored, computed), same)
+-        && result == (same && recovery_result_publication_result(facts, publication, phase, true))
++        && result == (same || recovery_result_publication_result(facts, publication, phase, true))
+ }

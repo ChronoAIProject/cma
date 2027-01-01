@@ -1,6 +1,7 @@
 //! Decide which provider permit a retained Pause or Revive may reserve or replay.
 
 use super::rules::PermitAction;
+use cma_operation_runner::fenced_timeout::OperationResource;
 use cma_sandbox_domain::{lease::MajorOpKind, status::SandboxStatus, OpExecPhase};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -42,12 +43,13 @@ pub struct RetainedPermitRoute {
 }
 
 /// Rule — Pause suspends the current runtime and Revive resumes the suspended one. Only the rollback of the newest Revive generation suspends it again.
-#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures retained_permit_route_rule(purpose, kind, phase, newest_generation, route)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures retained_permit_route_rule(purpose, kind, phase, generation, high_water, route)))]
 pub fn retained_permit_route(
     purpose: PermitPurpose,
     kind: MajorOpKind,
     phase: OpExecPhase,
-    newest_generation: bool,
+    generation: u64,
+    high_water: u64,
 ) -> Option<RetainedPermitRoute> {
     match (purpose, kind) {
         (PermitPurpose::Forward, MajorOpKind::PauseSandbox) => Some(RetainedPermitRoute {
@@ -67,7 +69,7 @@ pub fn retained_permit_route(
             generation: PermitGeneration::Source,
         }),
         (PermitPurpose::ReviveRollback, MajorOpKind::ReviveSandbox)
-            if matches!(phase, OpExecPhase::FencingRollback) && newest_generation =>
+            if matches!(phase, OpExecPhase::FencingRollback) && generation == high_water =>
         {
             Some(RetainedPermitRoute {
                 status: SandboxStatus::Reviving,
@@ -83,20 +85,43 @@ pub fn retained_permit_route(
 }
 
 /// Rule — Only the operation of this Sandbox may ask. A fenced operation can read its forward permit and cannot propose one.
-#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures retained_permit_request_rule(sandbox_operation, same_sandbox, purpose, proposes, phase, allowed)))]
-pub fn retained_permit_request(
-    sandbox_operation: bool,
-    same_sandbox: bool,
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures retained_permit_request_rule(resource, claimed, observed, purpose, proposed, phase, allowed)))]
+pub fn retained_permit_request<T>(
+    resource: &OperationResource,
+    claimed: &str,
+    observed: &str,
     purpose: PermitPurpose,
-    proposes: bool,
+    proposed: Option<&T>,
     phase: OpExecPhase,
 ) -> bool {
-    if !sandbox_operation || !same_sandbox {
+    if !matches!(resource, OperationResource::Sandbox) || claimed != observed {
         return false;
     }
     match (purpose, phase) {
-        (PermitPurpose::Forward, OpExecPhase::FencingRollback) => !proposes,
+        (PermitPurpose::Forward, OpExecPhase::FencingRollback) => proposed.is_none(),
         _ => true,
+    }
+}
+
+// Rule — Return the exact permit route only for a request that the current Sandbox operation allows.
+#[cfg_attr(verus_keep_ghost, verus_spec(route =>
+    ensures qualified_permit_route_rule(resource, claimed, observed, purpose, proposed, kind, phase, generations, route)
+))]
+pub fn qualified_permit_route<T>(
+    resource: &OperationResource,
+    claimed: &str,
+    observed: &str,
+    purpose: PermitPurpose,
+    proposed: Option<&T>,
+    kind: MajorOpKind,
+    phase: OpExecPhase,
+    generations: (u64, u64),
+) -> Option<RetainedPermitRoute> {
+    let route = retained_permit_route(purpose, kind, phase, generations.0, generations.1)?;
+    if retained_permit_request(resource, claimed, observed, purpose, proposed, phase) {
+        Some(route)
+    } else {
+        None
     }
 }
 
@@ -115,16 +140,28 @@ pub enum StoredPermitUse {
 }
 
 /// Rule — The first proposal is reserved. A stored forward permit never changes, and only a rollback can replace its own permit with a different one.
-#[cfg_attr(verus_keep_ghost, verus_spec(choice => ensures stored_permit_use_rule(purpose, stored, proposed_is_stored, choice)))]
-pub fn stored_permit_use(
+#[cfg_attr(verus_keep_ghost, verus_spec(choice =>
+    requires (stored, proposed) matches (Some(current), Some(next))
+        ==> (purpose is ReviveRollback ==> (same.requires((current, next))
+            && retained_comparison_single_answer(same, (current, next)))),
+    ensures stored_permit_use_rule(purpose, stored, proposed, same, choice)
+))]
+pub fn stored_permit_use<T>(
     purpose: PermitPurpose,
-    stored: bool,
-    proposed_is_stored: Option<bool>,
+    stored: Option<T>,
+    proposed: Option<T>,
+    same: impl FnOnce(T, T) -> bool,
 ) -> StoredPermitUse {
-    match (stored, purpose, proposed_is_stored) {
+    match (stored, purpose, proposed) {
         (_, _, None) => StoredPermitUse::Replay,
-        (false, _, Some(_)) => StoredPermitUse::Reserve,
-        (true, PermitPurpose::ReviveRollback, Some(false)) => StoredPermitUse::Replace,
-        (true, _, Some(_)) => StoredPermitUse::Replay,
+        (None, _, Some(_)) => StoredPermitUse::Reserve,
+        (Some(current), PermitPurpose::ReviveRollback, Some(next)) => {
+            if same(current, next) {
+                StoredPermitUse::Replay
+            } else {
+                StoredPermitUse::Replace
+            }
+        }
+        (Some(_), PermitPurpose::Forward, Some(_)) => StoredPermitUse::Replay,
     }
 }

@@ -1,0 +1,6 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -503,3 +503,2 @@
+         identities.push(id);
+-        references.push(reference);
+     }

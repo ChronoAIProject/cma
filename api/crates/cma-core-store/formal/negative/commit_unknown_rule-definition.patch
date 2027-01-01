@@ -1,9 +1,0 @@
---- a/src/transaction_terminal/publication_rules_spec.rs
-+++ b/src/transaction_terminal/publication_rules_spec.rs
-@@ -44,5 +44,5 @@
-     match *reply {
-         Err(CommitFailure::Unknown(_)) => unknown,
--        Err(CommitFailure::Transient(_)) | Err(CommitFailure::Failed(_)) | Ok(_) => !unknown,
-+        Err(CommitFailure::Transient(_)) | Err(CommitFailure::Failed(_)) | Ok(_) => true,
-     }
- }

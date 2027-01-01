@@ -244,6 +244,24 @@ pub fn provider_row_matches(
     )
 }
 
+/// Qualify the decoded target and both counters from the same retained row.
+// formal: core — Project the BSON counters and use the caller's exact target comparator. | retained_provider_readback::revive_readback_rules::retained_row_matches
+pub fn provider_row_matches_target<T>(
+    row: &Document,
+    expected: (u32, u64),
+    stored: Option<T>,
+    requested: T,
+    same: impl FnOnce(T, T) -> bool,
+) -> bool {
+    revive_readback_rules::retained_row_matches(
+        (read_counter(row.get("op_attempt")), read_counter(row.get("runtime_generation"))),
+        expected,
+        stored,
+        requested,
+        same,
+    )
+}
+
 // formal: blocked — Observe the driver BSON variant and preserve its full signed value. | BSON | The observed variant is judged by retained_provider_readback::rules::retained_provider_counters_match. | retained_provider_readback::retained_provider_readback_keeps_original_counter_shape
 fn read_counter(value: Option<&Bson>) -> StoredCounter {
     match value {
@@ -354,7 +372,7 @@ pub fn check_revive_provider_source(
 }
 
 /// Project the external runtime enum to the two verifier-visible permit actions.
-// formal: blocked — Carry the permitted transition into the permit check. | cma-sandbox-contract RuntimeTransitionAction | The enum has no verified export, so each variant is matched by name and the test covers both. | retained_provider_readback::each_runtime_transition_keeps_its_permit_action
+// formal: blocked — Carry the permitted transition into the permit check. | cross-crate state update | Each variant of the runtime contract is matched by name. Decided by retained_provider_readback::rules::provider_permit_matches. | retained_provider_readback::each_runtime_transition_keeps_its_permit_action
 pub fn permit_action(action: RuntimeTransitionAction) -> PermitAction {
     match action {
         RuntimeTransitionAction::Suspend => PermitAction::Suspend,

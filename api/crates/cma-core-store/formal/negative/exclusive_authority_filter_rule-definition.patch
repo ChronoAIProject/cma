@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/exclusive_sessions/rules_spec.rs
 +++ b/src/sandbox_storage/exclusive_sessions/rules_spec.rs
-@@ -59,3 +59,3 @@
+@@ -69,3 +69,3 @@
          &&& plan.runtime.0@ == "runtime_id"@ && plan.runtime.1@ == runtime@
 -        &&& plan.boot.0@ == "boot_id"@ && plan.boot.1 == boot
 +        &&& plan.boot.1 == boot

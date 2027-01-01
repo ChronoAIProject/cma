@@ -1,6 +1,6 @@
 --- a/src/work_publication/rules_spec.rs
 +++ b/src/work_publication/rules_spec.rs
-@@ -61,3 +61,3 @@
+@@ -72,3 +72,3 @@
          (Some(claimed), Some(_)) => if renewal.claims == 1 {
 -            equal.ensures((claimed, renewal.renewed), covered)
 +            (!covered || equal.ensures((claimed, renewal.renewed), covered))

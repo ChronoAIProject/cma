@@ -134,7 +134,7 @@ pub fn lock_path(term: LockTerm) -> &'static str {
 }
 
 // Rule — Sandbox and Workspace are fenced as they were read, and never while one of the two cleanups holds them.
-#[cfg_attr(verus_keep_ghost, verus_spec(terms => ensures recovery_parent_rule(terms)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(terms => ensures worktree_recovery_parent_rule(terms)))]
 pub fn parent_lock_terms() -> [LockTerm; 5] {
     [
         LockTerm::Id,
@@ -274,7 +274,7 @@ where
 
 // Rule — The Agent proves the recovery only together with both Worktrees. Each Worktree is read only after the evidence before it has held.
 #[cfg_attr(verus_keep_ghost, verus_spec(proved =>
-    requires retained.requires(()), successor.requires(()),
+    requires recovery_reads_answer(agent, retained, successor),
     ensures recovery_proof_rule(agent, retained, successor, proved),
 ))]
 pub fn recovery_is_proved<E, F, G>(agent: bool, retained: F, successor: G) -> Result<bool, E>

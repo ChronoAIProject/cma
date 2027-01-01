@@ -1,6 +1,6 @@
 --- a/src/workspace_admission/rules.rs
 +++ b/src/workspace_admission/rules.rs
-@@ -150,3 +150,3 @@
+@@ -178,3 +178,3 @@
  pub fn published_profile_is_read(origin: AdmissionKind) -> bool {
 -    !matches!(origin, AdmissionKind::Trigger)
 +    true

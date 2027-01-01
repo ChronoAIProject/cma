@@ -1,6 +1,6 @@
 --- a/src/retained_provider_readback/revive_readback_rules_spec.rs
 +++ b/src/retained_provider_readback/revive_readback_rules_spec.rs
-@@ -48,5 +48,5 @@
+@@ -50,5 +50,5 @@
                  && (match controller {
                      Some(version) => allocation.controller_uid matches Some(uid) && uid@ == version.uid@,
 -                    None => allocation.controller_uid is None,

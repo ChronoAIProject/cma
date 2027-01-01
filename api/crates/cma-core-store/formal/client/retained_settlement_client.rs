@@ -17,7 +17,7 @@ verus! {
             && fenced == StagedWrite::<u64, u8>::Abort(Ok(Confirmed::StaleFence))
             && superseded == StagedWrite::<u64, u8>::Abort(Ok(Confirmed::Superseded))
             && refused == StagedWrite::<u64, u8>::Abort(Err(error));
-        assert(exact); // checks staged_write_rule with retained_settlement_client::only_an_applied_write_commits in retained_transition_permit::only_an_applied_write_is_committed
+        assert(exact); // checks staged_write_rule with retained_settlement_client::only_an_applied_write_commits in retained_revive_readback::only_an_applied_write_is_committed
     }
 
     pub fn only_an_unknown_commit_is_read_back(error: u8) {
@@ -27,6 +27,6 @@ verus! {
         let failed = settled_commit(CommitResolution::Failed(error));
         let ghost exact = committed is Applied && unknown == SettledCommit::ReadBack(error)
             && retry == SettledCommit::Unavailable(error) && failed == SettledCommit::Unavailable(error);
-        assert(exact); // checks settled_commit_rule with retained_settlement_client::only_an_unknown_commit_is_read_back in retained_transition_permit::only_an_unknown_commit_is_read_back
+        assert(exact); // checks settled_commit_rule with retained_settlement_client::only_an_unknown_commit_is_read_back in retained_revive_readback::only_an_unknown_commit_is_read_back
     }
 }

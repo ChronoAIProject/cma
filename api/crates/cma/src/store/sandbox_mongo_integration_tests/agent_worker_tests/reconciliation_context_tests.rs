@@ -266,7 +266,7 @@ async fn hold_retained_connection(store: &MongoSandboxStore, agent: &Agent) {
         .unwrap());
     assert!(matches!(
         store.admit_connection_retry(&candidate, now).await.unwrap(),
-        ConnectionRetryAdmission::Held
+        ConnectionRetryAdmission::PacedUntil(_)
     ));
 }
 

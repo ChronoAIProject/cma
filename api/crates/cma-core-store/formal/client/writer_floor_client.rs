@@ -25,7 +25,7 @@ verus! {
         { left.id == right.id && left.protocol == right.protocol };
         let valid = startup_floor(Some(&expected), &expected, equal);
         let malformed = startup_floor(Some(&other), &expected, equal);
-        let missing = startup_floor(None, &expected, equal);
+        let missing = startup_floor(None, &expected, |left: &Row, right: &Row| -> bool requires false, { true });
         assert(valid is Accepted && malformed is Malformed && missing is CheckProtectedRows); // checks writer_floor_startup_rule as writer-floor-startup with writer_floor_client::only_an_absent_floor_needs_protected_rows in writer_floor::writer_floors_keep_exact_bson_and_classify_every_observation
     }
 
@@ -66,5 +66,18 @@ verus! {
         let absent = floor_is_kept(WriterFloor::Ordinary, false);
         let migration = floor_is_kept(WriterFloor::RuntimeMigration, true);
         assert(ordinary && image && machine && !absent && !migration); // checks writer_floor_kept_rule with writer_floor_client::a_migration_floor_is_always_written in writer_floor::writer_floor_retention_keeps_the_same_session_read_plan
+    }
+
+    /// The same retained floor has one state.
+    proof fn a_floor_has_one_state<'a, D, F: Fn(&'a D, &'a D) -> bool>(
+        retained: Option<&'a D>, expected: &'a D, equal: F, one: StartupFloor, other: StartupFloor,
+    )
+        requires
+            retained_floor_answers(retained, expected, equal),
+            writer_floor_startup_rule(retained, expected, equal, one),
+            writer_floor_startup_rule(retained, expected, equal, other),
+        ensures
+            one == other,
+    {
     }
 }

@@ -61,6 +61,12 @@ pub fn check_work_hint() {
     assert(claimed && old && idle && !lost && !missing); // checks work_hint_rule with sandbox_records_client::check_work_hint in sandbox_records::a_claimed_sandbox_needs_its_work_hint
 }
 
+pub fn check_sandbox_work_columns(at: &str) {
+    let vacant = sandbox_work_columns::<&str>(None);
+    let claimed = sandbox_work_columns(Some(at));
+    assert(!vacant.0 && vacant.1 is None && claimed.0 && claimed.1 == Some(at)); // checks sandbox_work_columns_rule with sandbox_records_client::check_sandbox_work_columns in sandbox_records::sandbox_row_indexes_the_exact_ordinary_work_lease
+}
+
 pub fn check_origin_key(key: &str) {
     let admitted = origin_key_admitted(key);
     let ghost visible = exists |i: int| 0 <= i < key@.len() && !(#[trigger] key@[i]).is_whitespace();
@@ -100,7 +106,7 @@ pub fn check_replacement_row(evidence: &u8) {
 
 fn check_sandbox_row() {
     let exact = sandbox_row_agrees(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, true, true);
-    let identity = sandbox_row_agrees(false, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, true, true);
+    let identity = sandbox_row_agrees(false, || -> (r: Result<bool, u8>) requires false { Ok(true) }, true, true);
     let generation = sandbox_row_agrees(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(false) { Ok(false) }, true, true);
     let unread = sandbox_row_agrees(true, || -> (r: Result<bool, u8>) ensures r == Err::<bool, u8>(7) { Err(7) }, true, true);
     let progress = sandbox_row_agrees(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, false, true);
@@ -114,6 +120,19 @@ fn check_admitted_profile() {
     let invalid = admitted_profile_agrees(true, false, true);
     let changed = admitted_profile_agrees(true, true, false);
     assert(exact && !other && !invalid && !changed); // checks admitted_profile_rule with sandbox_records_client::check_admitted_profile in joined_evidence::an_admitted_profile_needs_its_revision_content_and_digest
+}
+
+/// The same row has one answer, an error included.
+proof fn a_sandbox_row_has_one_answer<E, F: FnOnce() -> Result<bool, E>>(
+    identity: bool, generation: F, progress: bool, hint: bool, one: Result<bool, E>, other: Result<bool, E>,
+)
+    requires
+        sandbox_generation_answers(identity, generation),
+        sandbox_row_rule(identity, generation, progress, hint, one),
+        sandbox_row_rule(identity, generation, progress, hint, other),
+    ensures
+        one == other,
+{
 }
 
 }

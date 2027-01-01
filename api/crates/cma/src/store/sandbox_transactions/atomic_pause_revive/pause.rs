@@ -268,11 +268,8 @@ impl MongoSandboxStore {
             if !matches!(applied, Confirmed::Applied(())) {
                 return Ok(applied);
             }
-            crate::store::sandbox_usage::save::record_saved(
-                self, &mut session, &next, current.revision,
-            ).await?;
-            crate::store::sandbox_events::append_in_transaction(
-                self, &mut session, &next.id, next.updated_at, event,
+            crate::store::sandbox_events::append_after_revision_in_transaction(
+                self, &mut session, &next.id, next.updated_at, event, current.revision,
             ).await?;
             terminal = Some(write);
             Ok(Confirmed::Applied(()))

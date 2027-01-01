@@ -17,7 +17,7 @@ use cma_core_store::{
         TransactionLogError, FORMAT,
     },
     agent_log_storage::{publication_admission::rules::AdmissionKind, QUARANTINE_FIELD},
-    sandbox_storage::agent_records::agent_replacement_fields,
+    sandbox_storage::agent_records::{agent_document, agent_replacement_fields},
 };
 use cma_kit_mongo::transactions::CommitResolution;
 use layer2_core::sandbox::{
@@ -112,9 +112,19 @@ async fn an_unread_source_is_never_published() {
         capacity: AppendCapacity::Normal,
         result_digest: digest::binary(vec![5; 32]),
     };
+    let fields = agent_replacement_fields(&agent).unwrap();
+    let mut kept = agent_document(&agent).unwrap();
+    for field in ["_id", "last_seq", "document_schema_version"] {
+        assert!(kept.remove(field).is_some() && !fields.contains_key(field));
+    }
+    let kept: Document = kept
+        .into_iter()
+        .filter(|(name, _)| !name.starts_with("title"))
+        .collect();
+    assert_eq!(fields, kept);
     let update = AggregateUpdate {
         filter: doc! {},
-        fields: agent_replacement_fields(&agent).unwrap(),
+        fields,
     };
     let published = publish_existing(store.logs(), &mut scope, input, update).await;
     assert!(matches!(

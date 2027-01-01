@@ -11,7 +11,7 @@ use super::{
         recovery_receipt_step, ReceiptReadFailure,
     },
     records::{self, publication_values, result_phase, StoredRecovery},
-    result_rules::RecoveryIdentity,
+    result_rules::{recovery_identity_matches, RecoveryIdentity},
     source_receipt::{source_head, source_predecessor},
     worker::request_values,
 };
@@ -24,9 +24,11 @@ use crate::{
         publication::{self, Publication, PublicationIdentity},
         read_observation::ReadPort,
         transaction_scope::TransactionScope,
-        writer_commit::rules::stored_exactly,
         writer_reconcile::rules::ReceiptHead,
         Head, Seal, TransactionLogError,
+    },
+    agent_log_storage::{
+        publication_admission::fingerprint, rollout_slots::rules::slot_fingerprint_matches,
     },
     CoreStore,
 };
@@ -85,7 +87,7 @@ pub async fn read<A: Sync, P: ReadPort>(
 /// Call only with an original witness verified by `read` in this same scope.
 /// A later Completed result needs positive current publication evidence; a
 /// revision increase or matching incarnation alone never grants this proof.
-// formal: core — Select retained Agent validation or current publication readback from the original coordinates. | MongoDB driver and BSON | Compare the retained digest, or read the current publication and compare its position. Also decided by agent_capacity_recovery::current_result::current_result_publication_matches, agent_log_segments::writer_commit::rules::stored_exactly. | agent_capacity_recovery::current_result::current_result_action
+// formal: core — Select retained Agent validation or current publication readback from the original coordinates. | MongoDB driver and BSON | Compare the retained digest, or read the current publication and compare its position. Also decided by agent_capacity_recovery::current_result::current_result_publication_matches, agent_log_storage::rollout_slots::rules::slot_fingerprint_matches. | agent_capacity_recovery::current_result::current_result_action
 pub async fn require_current_result<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     current: &Agent,
@@ -128,13 +130,12 @@ pub fn same_result_position(current: &Agent, stored: &StoredRecovery) -> bool {
     )
 }
 
-// formal: core — Compare the retained digest with the whole observed Agent. | BSON and SHA-256 | Digest the Agent in the result domain. | agent_log_segments::writer_commit::rules::stored_exactly
+// formal: core — Compare the retained digest with the whole observed Agent. | BSON and SHA-256 | Digest the Agent in the result domain. | agent_log_storage::rollout_slots::rules::slot_fingerprint_matches
 fn same_digest(stored: &StoredRecovery, current: &Agent) -> Result<bool, SandboxStoreError> {
-    let observed = publication::result_digest(current)?;
-    Ok(stored_exactly(
-        Some(&observed),
-        &stored.result.agent_digest,
-        <Binary as PartialEq>::eq,
+    let computed = publication::result_digest(current)?;
+    Ok(slot_fingerprint_matches(
+        &fingerprint(&stored.result.agent_digest),
+        &fingerprint(&computed),
     ))
 }
 
@@ -155,7 +156,7 @@ fn retained_position(stored: &StoredRecovery) -> ResultPosition {
 }
 
 #[doc(hidden)]
-// formal: core — Apply the recovery publication source and continuity checks after verifying the original request and result. | Layer 2 work and BSON | Validate the work, the admission and the result before the identities. Also decided by agent_capacity_recovery::receipt_read::recovery_receipt_step and agent_capacity_recovery::receipt_binding::recovery_digest_kept. | agent_capacity_recovery::receipt_binding::recovery_receipt_bound
+// formal: core — Apply the recovery publication source and continuity checks after verifying the original request and result. | Layer 2 work and BSON | Validate the work, the admission and the result before the identities. Also decided by agent_capacity_recovery::result_rules::recovery_identity_matches, agent_capacity_recovery::receipt_read::recovery_receipt_step and agent_capacity_recovery::receipt_binding::recovery_digest_kept. | agent_capacity_recovery::receipt_binding::recovery_receipt_bound
 pub fn verify_binding(
     current: &Agent,
     stored: &StoredRecovery,
@@ -184,17 +185,23 @@ pub fn verify_binding(
         None => identity.key,
         Some(revision) => step_key(&identity.key, revision),
     };
+    let agent = RecoveryIdentity {
+        agent: current.id.as_str(),
+        key: &current.creation_key,
+        fingerprint: &current.creation_fingerprint,
+    };
+    let request = RecoveryIdentity {
+        agent: &latest.agent_id,
+        key: &work.request.creation_key,
+        fingerprint: &work.request.creation_fingerprint,
+    };
+    // The incarnation is hashed only for the original Agent.
+    if !recovery_identity_matches(agent, request) {
+        return Err(SandboxStoreError::Conflict);
+    }
     let binding = RecoveryBinding {
-        agent: RecoveryIdentity {
-            agent: current.id.as_str(),
-            key: &current.creation_key,
-            fingerprint: &current.creation_fingerprint,
-        },
-        request: RecoveryIdentity {
-            agent: &latest.agent_id,
-            key: &work.request.creation_key,
-            fingerprint: &work.request.creation_fingerprint,
-        },
+        agent,
+        request,
         incarnation: (&latest.incarnation, &incarnation(current)),
         key: (&latest.publication_key, &latest_key),
         admitted: publication_values(admitted),

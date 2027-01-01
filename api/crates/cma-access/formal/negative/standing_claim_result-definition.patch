@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -1,5 +1,5 @@
+@@ -780,5 +780,5 @@
      retained: &SubjectId, requested: &SubjectId, swap: F, out: bool,
  ) -> bool {
 -    &&& (retained.0@ != requested.0@ ==> !out)

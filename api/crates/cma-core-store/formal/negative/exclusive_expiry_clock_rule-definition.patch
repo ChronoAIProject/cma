@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/exclusive_sessions/rules_spec.rs
 +++ b/src/sandbox_storage/exclusive_sessions/rules_spec.rs
-@@ -91,3 +91,3 @@
+@@ -119,3 +119,3 @@
          let expires = (whole_seconds + 15) * 1000;
 -        &&& ((result is None) <==> !(i64::MIN as int <= expires <= i64::MAX as int))
 +        &&& (!(i64::MIN as int <= expires <= i64::MAX as int) ==> (result is None))

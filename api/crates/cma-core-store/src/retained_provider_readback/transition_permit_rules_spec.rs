@@ -1,3 +1,5 @@
+use super::rules::retained_comparison_single_answer;
+
 verus! {
 
 pub open spec fn permit_route_is(
@@ -13,7 +15,7 @@ pub open spec fn permit_route_is(
 }
 
 pub open spec fn retained_permit_route_rule(
-    purpose: PermitPurpose, kind: MajorOpKind, phase: OpExecPhase, newest_generation: bool,
+    purpose: PermitPurpose, kind: MajorOpKind, phase: OpExecPhase, generation: u64, high_water: u64,
     route: Option<RetainedPermitRoute>,
 ) -> bool {
     let forward = "op_runtime_transition_permit"@;
@@ -24,7 +26,7 @@ pub open spec fn retained_permit_route_rule(
         route is Some && permit_route_is(route->0, SandboxStatus::Reviving, PermitRuntime::Suspended,
             false, "revive.resume"@, forward, PermitGeneration::Source)
     } else if purpose is ReviveRollback && kind is ReviveSandbox
-        && phase is FencingRollback && newest_generation {
+        && phase is FencingRollback && generation == high_water {
         route is Some && permit_route_is(route->0, SandboxStatus::Reviving, PermitRuntime::Suspended,
             true, "revive.rollback_suspend"@, "op_revive_rollback_suspend_permit"@,
             PermitGeneration::Operation)
@@ -33,24 +35,40 @@ pub open spec fn retained_permit_route_rule(
     }
 }
 
-pub open spec fn retained_permit_request_rule(
-    sandbox_operation: bool, same_sandbox: bool, purpose: PermitPurpose, proposes: bool,
+pub open spec fn retained_permit_request_rule<T>(
+    resource: &OperationResource, claimed: &str, observed: &str, purpose: PermitPurpose, proposed: Option<&T>,
     phase: OpExecPhase, allowed: bool,
 ) -> bool {
-    allowed == (sandbox_operation && same_sandbox
-        && !(purpose is Forward && proposes && phase is FencingRollback))
+    allowed == (resource is Sandbox && claimed@ == observed@
+        && !(purpose is Forward && proposed is Some && phase is FencingRollback))
+}
+
+pub open spec fn qualified_permit_route_rule<T>(
+    resource: &OperationResource, claimed: &str, observed: &str, purpose: PermitPurpose,
+    proposed: Option<&T>, kind: MajorOpKind, phase: OpExecPhase, generations: (u64, u64),
+    route: Option<RetainedPermitRoute>,
+) -> bool {
+    let admitted = retained_permit_request_rule(resource, claimed, observed, purpose, proposed, phase, true);
+    if admitted {
+        retained_permit_route_rule(purpose, kind, phase, generations.0, generations.1, route)
+    } else {
+        route is None
+    }
 }
 
 pub open spec fn dispatch_open_rule(phase: OpExecPhase, open: bool) -> bool {
     open == (phase is Executing)
 }
 
-pub open spec fn stored_permit_use_rule(
-    purpose: PermitPurpose, stored: bool, proposed_is_stored: Option<bool>, choice: StoredPermitUse,
+#[verifier::prophetic]
+pub open spec fn stored_permit_use_rule<T, F: FnOnce(T, T) -> bool>(
+    purpose: PermitPurpose, stored: Option<T>, proposed: Option<T>, same: F, choice: StoredPermitUse,
 ) -> bool {
-    &&& (choice is Reserve) == (!stored && proposed_is_stored is Some)
-    &&& (choice is Replace) == (stored && purpose is ReviveRollback
-        && proposed_is_stored == Some(false))
+    let replacing = purpose is ReviveRollback && stored is Some && proposed is Some;
+    &&& (choice is Reserve) == (stored is None && proposed is Some)
+    &&& (choice is Replace) ==> replacing && same.ensures((stored->0, proposed->0), false)
+    &&& (choice is Replay) ==> proposed is None || (purpose is Forward && stored is Some)
+        || (replacing && same.ensures((stored->0, proposed->0), true))
 }
 
 } // verus!

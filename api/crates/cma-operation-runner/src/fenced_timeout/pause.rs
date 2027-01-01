@@ -8,8 +8,11 @@ use cma_sandbox_domain::{
 };
 
 use super::{
-    pause_rules::{pause_action, pause_fences, PauseAction},
-    OperationResource,
+    pause_rules::{
+        pause_action, pause_cancellation_after_fence, pause_cancellation_permit, pause_fences,
+        PauseAction, PauseCancellationInspection, PauseCancellationPermit,
+    },
+    Confirmed, OperationResource,
 };
 
 /// The exact claim and freshly read Sandbox coordinates for this attempt.
@@ -70,4 +73,28 @@ pub async fn suspend_retained<P: RetainedPausePort>(port: &P) -> Result<P::Final
     let finality = port.verify_suspended(&prepared).await?;
     port.settle_funding().await?;
     Ok(finality)
+}
+
+// formal: core — Inspect only after the proved permit and provider fence decisions. | fenced_timeout::pause_rules::pause_cancellation_permit
+pub async fn confirm_retained_cancellation<P, T, E, Fence, Inspect>(
+    observed: Confirmed<Option<P>>,
+    fence: impl FnOnce(P) -> Fence,
+    inspect: impl FnOnce() -> Inspect,
+) -> Result<Option<T>, E>
+where
+    Fence: Future<Output = Result<bool, E>>,
+    Inspect: Future<Output = Result<Option<T>, E>>,
+{
+    match pause_cancellation_permit(observed) {
+        PauseCancellationPermit::Refuse => return Ok(None),
+        PauseCancellationPermit::NoDispatch => {}
+        PauseCancellationPermit::Fence(permit) => {
+            if let PauseCancellationInspection::Wait =
+                pause_cancellation_after_fence(fence(permit).await)?
+            {
+                return Ok(None);
+            }
+        }
+    }
+    inspect().await
 }

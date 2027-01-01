@@ -1,0 +1,7 @@
+--- a/src/deliverable_read_target.rs
++++ b/src/deliverable_read_target.rs
+@@ -15,3 +15,3 @@
+     } else {
+-        Some(requested - 1)
++        Some(requested)
+     }

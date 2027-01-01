@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/reopen_receipt/rules.rs
 +++ b/src/sandbox_storage/reopen_receipt/rules.rs
-@@ -218,3 +218,3 @@
+@@ -221,3 +221,3 @@
      } else {
 -        Some(value)
 +        Some(value - 1)

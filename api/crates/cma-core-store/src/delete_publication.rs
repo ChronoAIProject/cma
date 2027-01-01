@@ -9,6 +9,7 @@ pub mod checkout;
 pub mod finality_record;
 pub mod finality_shape;
 pub mod offline_path;
+pub mod removed_checkout;
 pub mod retained_startup;
 
 /// Qualify the stored Agent predecessor before choosing a Delete finality source.

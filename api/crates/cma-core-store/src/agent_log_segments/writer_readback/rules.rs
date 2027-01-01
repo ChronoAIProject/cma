@@ -7,7 +7,7 @@ include!("rules_spec.rs");
 
 /// The next stored row must be exactly the next attempted entry.
 #[cfg_attr(verus_keep_ghost, verus_spec(next =>
-    requires forall |left: &'a E, right: &'a E| #[trigger] equal.requires((left, right)),
+    requires readback_attempted_row_answers_once(attempted@, offset, observed, equal),
     ensures readback_attempted_row_rule(attempted@, offset, observed, equal, next),
 ))]
 pub fn attempted_row<'a, E, F: Fn(&'a E, &'a E) -> bool>(
@@ -34,7 +34,7 @@ pub fn rows_settled(visited: usize, expected: usize) -> bool {
 /// A retained receipt belongs to exactly the Agent that is stored now.
 /// Each pair is the receipt's value and the current one.
 #[cfg_attr(verus_keep_ghost, verus_spec(owned =>
-    requires forall |left: &'a A, right: &'a A| #[trigger] equal.requires((left, right)),
+    requires readback_retained_source_answers_once(stored, current, equal),
     ensures readback_retained_source_rule(stored, current, equal, owner, incarnation, owned),
 ))]
 pub fn retained_source<'a, A, F: Fn(&'a A, &'a A) -> bool>(
@@ -49,7 +49,7 @@ pub fn retained_source<'a, A, F: Fn(&'a A, &'a A) -> bool>(
 
 /// A legacy log has no retained publication, so its row is not decoded for one.
 #[cfg_attr(verus_keep_ghost, verus_spec(applies =>
-    requires source.requires(()),
+    requires readback_source_answers(legacy, source),
     ensures readback_retained_log_rule(legacy, source, applies),
 ))]
 pub fn retained_log_applies<E, F: FnOnce() -> Result<bool, E>>(

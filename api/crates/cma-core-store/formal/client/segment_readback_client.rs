@@ -1,3 +1,7 @@
+use cma_core_store::agent_log_segments::writer_readback::rules::readback_retained_source_rule;
+use cma_core_store::agent_log_segments::writer_readback::rules::readback_retained_source_answers_once;
+use cma_core_store::agent_log_segments::writer_readback::rules::readback_attempted_row_rule;
+use cma_core_store::agent_log_segments::writer_readback::rules::readback_attempted_row_answers_once;
 use cma_core_store::agent_log_segments::writer_readback::rules::*;
 use vstd::prelude::*;
 
@@ -55,11 +59,59 @@ pub fn a_row_has_the_time_of_its_receipt(time: &str, later: &str)
 }
 
 fn a_legacy_log_retains_no_publication() {
-    let legacy = retained_log_applies(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) });
+    let legacy = retained_log_applies(true, || -> (r: Result<bool, u8>) requires false { Ok(true) });
     let own = retained_log_applies(false, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) });
     let other = retained_log_applies(false, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(false) { Ok(false) });
     let unread = retained_log_applies(false, || -> (r: Result<bool, u8>) ensures r == Err::<bool, u8>(7) { Err(7) });
     assert(legacy == Ok::<bool, u8>(false) && own == Ok::<bool, u8>(true) && other == Ok::<bool, u8>(false) && unread == Err::<bool, u8>(7)); // checks readback_retained_log_rule with segment_readback_client::a_legacy_log_retains_no_publication in joined_evidence::a_legacy_row_is_not_decoded_for_a_receipt
+}
+
+/// The same row has one answer, an error included.
+proof fn a_retained_log_has_one_answer<E, F: FnOnce() -> Result<bool, E>>(
+    legacy: bool, source: F, one: Result<bool, E>, other: Result<bool, E>,
+)
+    requires
+        readback_source_answers(legacy, source),
+        readback_retained_log_rule(legacy, source, one),
+        readback_retained_log_rule(legacy, source, other),
+    ensures
+        one == other,
+{
+}
+
+proof fn attempted_row_returns_one_answer<'a, E: 'a, F: Fn(&'a E, &'a E) -> bool>(
+    attempted: Seq<E>,
+    offset: usize,
+    observed: &'a E,
+    equal: F,
+    answer: Option<usize>,
+    alternative: Option<usize>,
+)
+    requires
+        readback_attempted_row_answers_once(attempted, offset, observed, equal),
+        readback_attempted_row_rule(attempted, offset, observed, equal, answer),
+        readback_attempted_row_rule(attempted, offset, observed, equal, alternative),
+    ensures
+        answer == alternative,
+{
+}
+
+proof fn retained_source_returns_one_answer<'a, A, F: Fn(&'a A, &'a A) -> bool>(
+    stored: &'a A,
+    current: &'a A,
+    equal: F,
+    owner: (&str, &str),
+    incarnation: (&str, &str),
+    answer: bool,
+    alternative: bool,
+)
+    requires
+        readback_retained_source_answers_once(stored, current, equal),
+        readback_retained_source_rule(stored, current, equal, owner, incarnation, answer),
+        readback_retained_source_rule(stored, current, equal, owner, incarnation, alternative),
+    ensures
+        answer == alternative,
+{
 }
 
 }

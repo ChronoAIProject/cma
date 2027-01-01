@@ -1,5 +1,5 @@
 use cma_operation_runner::fenced_timeout::{
-    refreshed_timeout_custody, rollback_fence_cause, rollback_finality_read,
+    pause_cancellation_authorized, refreshed_timeout_custody, rollback_fence_cause, rollback_finality_read,
     Outcome as TimeoutOutcome, RollbackCause,
 };
 
@@ -57,10 +57,10 @@ pub fn check_retry_confirmation() {
 }
 
 pub fn check_confirmed_timeout_outcome() {
-    let stale = Confirmed::<()>::StaleFence.resolve(Outcome::RetryScheduled);
-    assert(stale == Outcome::StaleFence); // checks confirmed_outcome with check_confirmed_timeout_outcome in fenced_timeout::driver::retry_wake_and_outcome_require_the_confirmed_write
-    let replayed = Confirmed::Replayed(()).resolve(Outcome::RolledBack);
-    assert(replayed == Outcome::RolledBack);
+    let stale = Confirmed::<()>::StaleFence.resolve(TimeoutOutcome::RetryScheduled);
+    assert(stale == TimeoutOutcome::StaleFence); // checks confirmed_outcome with check_confirmed_timeout_outcome in fenced_timeout::driver::retry_wake_and_outcome_require_the_confirmed_write
+    let replayed = Confirmed::Replayed(()).resolve(TimeoutOutcome::RolledBack);
+    assert(replayed == TimeoutOutcome::RolledBack);
 }
 
 pub fn check_credential_cause_scope(context: &OperationContext)
@@ -81,6 +81,13 @@ pub fn check_observed_provider_projection(record: ProviderObjectVersion) {
         (Some(record), Some((uid, version))) => (uid@, version@) == (record.uid@, record.resource_version@),
         _ => false,
     });
+}
+
+pub fn check_pause_cancellation_authority(context: &OperationContext, key: &str, evidence: &QuiescenceEvidence) {
+    let expired = pause_cancellation_authorized(context, RollbackCause::CreateCredentialExpiry, key, evidence);
+    let ordinary = pause_cancellation_authorized(context, RollbackCause::EffectRefused, key, evidence);
+    let proof = quiescence_evidence_matches(context, key, evidence);
+    assert(!expired && (ordinary <==> lease_facts(&context.lease).1 is PauseSandbox && proof)); // checks pause_cancellation_authority_result with check_pause_cancellation_authority in fenced_timeout::retained_pause::pause_cancellation_requires_its_kind_cause_and_evidence
 }
 
 pub fn check_raw_quiescence_evidence(context: &OperationContext, evidence: &QuiescenceEvidence)

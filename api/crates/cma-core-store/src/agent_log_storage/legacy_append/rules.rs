@@ -8,7 +8,7 @@ include!("rules_spec.rs");
 
 /// A changed head is repaired by the next append. Its stored proof is not even decoded.
 #[cfg_attr(verus_keep_ghost, verus_spec(candidate =>
-    requires parse.requires(()),
+    requires append_carry_source_answers_once(head, next_head, parse),
     ensures append_carry_source_rule(head, next_head, parse, candidate),
 ))]
 pub fn carry_source<P, E, F>(head: u64, next_head: u64, parse: F) -> Result<Option<P>, E>
@@ -39,9 +39,7 @@ pub struct CarriedAgent<'a, H, C> {
 
 /// A revision-only change carries the proof of exactly this head, history and conversation.
 #[cfg_attr(verus_keep_ghost, verus_spec(carried =>
-    requires
-        forall |left: &'a H, right: &'a H| #[trigger] same_history.requires((left, right)),
-        forall |left: &'a C, right: &'a C| #[trigger] same_conversation.requires((left, right)),
+    requires append_carry_proof_answers_once(&proof, &current, &next, same_history, same_conversation),
     ensures append_carry_proof_rule(&proof, &current, &next, same_history, same_conversation, carried),
 ))]
 pub fn carries_proof<'a, H, C, G, D>(
@@ -127,7 +125,7 @@ pub fn append_tip(head: u64, rows: u64, through: u64) -> AppendTip {
 
 /// The proof keeps the digest of the last appended row, or the retained one without a row.
 #[cfg_attr(verus_keep_ghost, verus_spec(digest =>
-    requires forall |row: &'a R| #[trigger] hash.requires((row,)),
+    requires append_digest_answers_once(last, hash),
     ensures append_digest_rule(last, retained, hash, digest),
 ))]
 pub fn append_digest<'a, R, D, F: Fn(&'a R) -> D>(last: Option<&'a R>, retained: D, hash: F) -> D {

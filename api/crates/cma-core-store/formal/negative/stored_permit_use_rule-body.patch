@@ -1,9 +1,9 @@
 --- a/src/retained_provider_readback/transition_permit_rules.rs
 +++ b/src/retained_provider_readback/transition_permit_rules.rs
-@@ -125,5 +125,5 @@
-         (_, _, None) => StoredPermitUse::Replay,
-         (false, _, Some(_)) => StoredPermitUse::Reserve,
--        (true, PermitPurpose::ReviveRollback, Some(false)) => StoredPermitUse::Replace,
-+        (true, PermitPurpose::Forward, Some(false)) => StoredPermitUse::Replace,
-         (true, _, Some(_)) => StoredPermitUse::Replay,
-     }
+@@ -157,5 +157,5 @@
+         (None, _, Some(_)) => StoredPermitUse::Reserve,
+         (Some(current), PermitPurpose::ReviveRollback, Some(next)) => {
+-            if same(current, next) {
++            if !same(current, next) {
+                 StoredPermitUse::Replay
+             } else {

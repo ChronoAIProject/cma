@@ -1,3 +1,10 @@
+use cma_core_store::agent_log_segments::audit::rules::agent_log_audit_snapshot_rule;
+use cma_core_store::agent_log_segments::audit::rules::agent_log_audit_snapshot_answers_once;
+use cma_core_store::agent_log_segments::audit::rules::agent_log_audit_install_current_rule;
+use cma_core_store::agent_log_segments::audit::rules::agent_log_audit_install_current_answers_once;
+use cma_core_store::agent_log_segments::audit::rules::agent_log_audit_bounds_rule;
+use cma_core_store::agent_log_segments::audit::rules::agent_log_audit_bounds_answers_once;
+use cma_core_store::agent_log_segments::audit::rules::UnitBounds;
 use cma_core_store::agent_log_segments::audit::progress_rules::AuditStatus;
 use cma_core_store::agent_log_segments::audit::rules::*;
 use cma_kit_mongo::transactions::CommitResolution;
@@ -232,6 +239,60 @@ pub fn an_extra_seal_refuses_every_unit(row: u8) {
     let extra_tail = seal_step(Some(&row), 4, 4);
     let extra_sealed = seal_step(Some(&row), 3, 4);
     assert(tail is Tail && sealed is Read && extra_tail is Refuse && extra_sealed is Refuse); // checks agent_log_audit_seal_step_rule with agent_log_audit_unit_client::an_extra_seal_refuses_every_unit in agent_log_audit_unit::one_unit_reads_exactly_its_own_rows
+}
+
+proof fn snapshot_follows_returns_one_answer<'a, H, F: Fn(&'a H, &'a H) -> bool>(
+    current: LogPosition<'a, H>,
+    captured: LogPosition<'a, H>,
+    equal: F,
+    answer: bool,
+    alternative: bool,
+)
+    requires
+        agent_log_audit_snapshot_answers_once(current, captured, equal),
+        agent_log_audit_snapshot_rule(current, captured, equal, answer),
+        agent_log_audit_snapshot_rule(current, captured, equal, alternative),
+    ensures
+        answer == alternative,
+{
+}
+
+proof fn unit_bounds_returns_one_answer<'a, D, F: Fn(&'a D, &'a D) -> bool>(
+    prefix: CheckedPrefix,
+    checked: &'a D,
+    head: UnitHead<'a, D>,
+    seal: Option<UnitSeal<'a, D>>,
+    maximum: i64,
+    equal: F,
+    answer: Option<UnitBounds>,
+    alternative: Option<UnitBounds>,
+)
+    requires
+        agent_log_audit_bounds_answers_once(prefix, checked, head, seal, equal),
+        agent_log_audit_bounds_rule(prefix, checked, head, seal, maximum, equal, answer),
+        agent_log_audit_bounds_rule(prefix, checked, head, seal, maximum, equal, alternative),
+    ensures
+        answer == alternative,
+{
+}
+
+proof fn install_current_returns_one_answer<
+    'a, A, H, F: Fn(&'a A, &'a A) -> bool, G: Fn(&'a H, &'a H) -> bool,
+>(
+    agents: (&'a A, &'a A),
+    heads: (&'a H, &'a H),
+    same_agent: F,
+    same_head: G,
+    answer: bool,
+    alternative: bool,
+)
+    requires
+        agent_log_audit_install_current_answers_once(agents, heads, same_agent, same_head),
+        agent_log_audit_install_current_rule(agents, heads, same_agent, same_head, answer),
+        agent_log_audit_install_current_rule(agents, heads, same_agent, same_head, alternative),
+    ensures
+        answer == alternative,
+{
 }
 
 }

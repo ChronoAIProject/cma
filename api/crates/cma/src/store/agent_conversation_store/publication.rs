@@ -1,6 +1,9 @@
 //! Conversation publication and capacity settlement share one atomic writer.
 use super::*;
 pub(in crate::store) use cma_core_store::agent_log_segments::conversation::ReplayAuthority;
+use cma_core_store::checkpoint_publication_replay::{
+    checkpoint_replay_action, CheckpointReplay, CheckpointReplayAction,
+};
 use layer2_core::agent_ownership::OwnershipToken;
 use layer2_core::sandbox::{store::AgentMessageCheckpoint, AgentStatus, AgentUpdateOutcome};
 use mongodb::bson::{Bson, Document, Timestamp};
@@ -373,6 +376,7 @@ pub(in crate::store) fn replay_at_anchor(
     replay(actual, next)
 }
 
+// formal: blocked — Qualify the publication or capacity checkpoint before replay. | cross-crate call | cma-core-store proves checkpoint_replay_action. CMA keeps snapshot reads and receipt reconciliation in the existing session. | store::agent_conversation_store::checkpoint_tests::failpoints::checkpoint_reanchor_reconciles_ambiguous_commit_without_replaying_the_old_anchor
 pub(super) async fn reconcile_checkpoint(
     store: &MongoSandboxStore,
     identity: (&AgentId, Option<&Agent>, Option<&OwnershipToken>),
@@ -415,9 +419,17 @@ pub(super) async fn reconcile_checkpoint(
         return Ok(None);
     }
     if let Some(receipt) = publication {
-        if actual.as_ref() != Some(next)
-            || !reconcile_conversation_snapshot(store, receipt, &mut session).await?
-        {
+        let action = checkpoint_replay_action(
+            actual.as_ref(),
+            next,
+            CheckpointReplay::Publication,
+            PartialEq::eq,
+            || Ok::<_, SandboxStoreError>(false),
+        )?;
+        if action != CheckpointReplayAction::ReadReceipt {
+            return Ok(None);
+        }
+        if !reconcile_conversation_snapshot(store, receipt, &mut session).await? {
             return Ok(None);
         }
     }
@@ -428,12 +440,23 @@ pub(super) async fn reconcile_checkpoint(
             agent: proof.mutation().agent.clone(),
             logs: proof.checkpoint().outcome.appended.clone(),
         };
-        if actual.as_ref() != Some(proof.checkpoint())
-            || !cma_core_store::conversation_capacity_prefix::matches(&row, proof)?
-            || (publication.is_none()
-                && !reconcile_conversation_snapshot(store, &receipt, &mut session).await?)
-        {
-            return Ok(None);
+        let action = checkpoint_replay_action(
+            actual.as_ref(),
+            proof.checkpoint(),
+            CheckpointReplay::Capacity {
+                publication_checked: publication.is_some(),
+            },
+            PartialEq::eq,
+            || cma_core_store::conversation_capacity_prefix::matches(&row, proof),
+        )?;
+        match action {
+            CheckpointReplayAction::Refuse => return Ok(None),
+            CheckpointReplayAction::ReadReceipt => {
+                if !reconcile_conversation_snapshot(store, &receipt, &mut session).await? {
+                    return Ok(None);
+                }
+            }
+            CheckpointReplayAction::Qualified => {}
         }
     }
     let outcome = replay_at_anchor(actual.as_ref(), next, require_anchor)?;

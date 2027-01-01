@@ -715,6 +715,15 @@ mod cleanup_admission;
 #[path = "boundary/legacy_receipts.rs"]
 mod legacy_receipts;
 
+#[path = "boundary/pause_suspend_source.rs"]
+mod pause_suspend_source;
+#[path = "boundary/pause_publication.rs"]
+mod pause_publication;
+#[path = "boundary/pause_store_intake.rs"]
+mod pause_store_intake;
+
+#[path = "boundary/retained_revive_readback.rs"]
+mod retained_revive_readback;
 #[path = "boundary/conversation_interrupt_timing.rs"]
 mod conversation_interrupt_timing;
 
@@ -1834,10 +1843,6 @@ mod lost_revive;
 mod operation_phase;
 #[path = "boundary/operator_retirement.rs"]
 mod operator_retirement;
-#[path = "boundary/pause_publication.rs"]
-mod pause_publication;
-#[path = "boundary/pause_suspend_source.rs"]
-mod pause_suspend_source;
 #[path = "boundary/phase_write.rs"]
 mod phase_write;
 #[path = "boundary/receiver_incarnation.rs"]
@@ -1846,8 +1851,6 @@ mod receiver_incarnation;
 mod reopen_refusal;
 #[path = "boundary/retained_revive_dispatch.rs"]
 mod retained_revive_dispatch;
-#[path = "boundary/retained_revive_readback.rs"]
-mod retained_revive_readback;
 #[path = "boundary/retained_transition_permit.rs"]
 mod retained_transition_permit;
 #[path = "boundary/revive_command_settlement.rs"]
@@ -1874,3 +1877,26 @@ mod trigger_first_message_projection;
 mod trigger_first_messages;
 #[path = "boundary/unanswered_reads.rs"]
 mod unanswered_reads;
+
+#[path = "boundary/stop_receipt.rs"]
+mod stop_receipt;
+
+#[path = "boundary/restart_ready_finish.rs"]
+mod restart_ready_finish;
+
+#[path = "boundary/startup_failure_custody.rs"]
+mod startup_failure_custody;
+
+#[path = "boundary/command_custody.rs"]
+mod command_custody;
+
+#[path = "boundary/removed_checkout.rs"]
+mod removed_checkout;
+
+#[path = "boundary/agent_tool_open_admission.rs"]
+mod agent_tool_open_admission;
+#[path = "boundary/checkpoint_publication_replay.rs"]
+mod checkpoint_publication_replay;
+
+#[path = "boundary/agent_tool_attachment_admission.rs"]
+mod agent_tool_attachment_admission;

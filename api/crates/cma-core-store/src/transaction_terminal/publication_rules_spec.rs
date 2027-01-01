@@ -38,13 +38,10 @@ pub open spec fn abort_confirmed_rule(
     confirmed == (acknowledged || already_aborted)
 }
 
-pub open spec fn commit_unknown_rule<T, E>(
-    reply: &Result<T, CommitFailure<E>>, unknown: bool,
+pub open spec fn commit_notifies_observer_rule<E>(
+    result: &Result<(), CommitFailure<E>>, notify: bool,
 ) -> bool {
-    match *reply {
-        Err(CommitFailure::Unknown(_)) => unknown,
-        Err(CommitFailure::Transient(_)) | Err(CommitFailure::Failed(_)) | Ok(_) => !unknown,
-    }
+    notify <==> (result matches Err(failure) && failure is Unknown)
 }
 
 }

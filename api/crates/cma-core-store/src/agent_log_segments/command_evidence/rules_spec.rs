@@ -1,6 +1,16 @@
 verus! {
 
 #[verifier::prophetic]
+pub open spec fn command_evidence_source_answers_once<
+    'a, A, E, F: Fn(&'a A, &'a A) -> bool, G: FnOnce() -> Result<SourceFormat, E>,
+>(
+    stored: &'a A, agent: &'a A, equal: F, format: G,
+) -> bool {
+    &&& crate::rules::answers_one_result_for(equal, stored, agent)
+    &&& (equal.ensures((stored, agent), true) ==> crate::rules::answers_one_result(format))
+}
+
+#[verifier::prophetic]
 pub open spec fn command_evidence_source_rule<
     'a, A, E, F: Fn(&'a A, &'a A) -> bool, G: FnOnce() -> Result<SourceFormat, E>,
 >(stored: &'a A, agent: &'a A, equal: F, format: G, read: Result<SourceRead, E>) -> bool {
@@ -24,6 +34,24 @@ pub open spec fn command_turn_agrees<'a, T, F: Fn(&'a T, &'a T) -> bool>(
     current: TurnRecord<'a, T>, stored: TurnRecord<'a, T>, equal: F, agrees: bool,
 ) -> bool {
     equal.ensures((current.facts, stored.facts), agrees)
+}
+
+#[verifier::prophetic]
+pub open spec fn command_evidence_turn_answers_once<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    turn: u64, stored: TurnRecord<'a, T>, ended: bool, active: Option<TurnRecord<'a, T>>, completed: Option<TurnRecord<'a, T>>, equal: F,
+) -> bool {
+    stored.turn == turn ==> {
+        &&& match active {
+            Some(record) if !ended || record.turn == turn =>
+                crate::rules::answers_one_result_for(equal, record.facts, stored.facts),
+            _ => true,
+        }
+        &&& match completed {
+            Some(record) if record.turn == turn =>
+                crate::rules::answers_one_result_for(equal, record.facts, stored.facts),
+            _ => true,
+        }
+    }
 }
 
 #[verifier::prophetic]

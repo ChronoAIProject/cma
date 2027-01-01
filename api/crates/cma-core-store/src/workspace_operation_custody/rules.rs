@@ -19,7 +19,7 @@ pub struct NumberedLease<'a> {
     pub origin: u64,
 }
 
-/// The Sandbox and the Workspace of a removal without a runtime.
+/// The Sandbox and the Workspace of a removal without a runtime, and its operation.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug)]
 pub struct OfflineRemoval<'a> {
@@ -30,6 +30,8 @@ pub struct OfflineRemoval<'a> {
     /// The Sandbox and the owner that the Workspace names.
     pub sandbox: &'a str,
     pub owner: &'a str,
+    pub status: WorkspaceStatus,
+    pub kind: MajorOpKind,
 }
 
 // Rule — A stored lease counts only for the expected operation, with an ID, an owner and a first fence that its fence has reached.
@@ -64,13 +66,15 @@ pub fn removal_can_settle(status: WorkspaceStatus, kind: MajorOpKind) -> bool {
     matches!(status, WorkspaceStatus::Removing) && matches!(kind, MajorOpKind::RemoveWorkspace)
 }
 
-// Rule — Without a runtime a removal is settled only under the Paused Sandbox that the Workspace names, and for its owner.
+// Rule — Without a runtime only a Workspace under removal is settled, under the Paused Sandbox that it names and for its owner.
 #[cfg_attr(verus_keep_ghost, verus_spec(settles => ensures offline_settlement_rule(removal, settles)))]
 pub fn offline_removal_can_settle(removal: OfflineRemoval<'_>) -> bool {
     matches!(removal.parent_status, SandboxStatus::Paused)
         && removal.parent_runtime.is_none()
         && removal.sandbox == removal.parent
         && removal.owner == removal.parent_owner
+        && matches!(removal.status, WorkspaceStatus::Removing)
+        && matches!(removal.kind, MajorOpKind::RemoveWorkspace)
 }
 
 // Rule — A directory is removed only at the path that belongs to a valid name.

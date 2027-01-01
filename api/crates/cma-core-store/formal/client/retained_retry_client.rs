@@ -80,14 +80,14 @@ fn one_changed_revision_is_another_observation() {
 fn a_marker_holds_at_most_five_minutes() {
     let observed = RetryRevisions { agent: 1, command_generation: 2, sandbox: 3, workspace: 4, worktree: 5 };
     let stored = StoredRetry { class: "a", revisions: observed, attempts: 1, repeats: 0, until: Some(400) };
-    let first = retry_held(Some(stored), &observed, 100);
-    let last = retry_held(Some(stored), &observed, 399);
-    let over = retry_held(Some(stored), &observed, 400);
-    let far = retry_held(Some(stored), &observed, 99);
-    let none = retry_held(None, &observed, 100);
-    let unread = retry_held(Some(StoredRetry { until: None, ..stored }), &observed, 100);
-    let moved = retry_held(Some(stored), &RetryRevisions { worktree: 6, ..observed }, 100);
-    assert(first && last && !over && !far && !none && !unread && !moved); // checks retry_held_rule with retained_retry_client::a_marker_holds_at_most_five_minutes in retained_retry::a_marker_holds_its_own_observation
+    let first = retry_held_until(Some(stored), &observed, 100);
+    let last = retry_held_until(Some(stored), &observed, 399);
+    let over = retry_held_until(Some(stored), &observed, 400);
+    let far = retry_held_until(Some(stored), &observed, 99);
+    let none = retry_held_until(None, &observed, 100);
+    let unread = retry_held_until(Some(StoredRetry { until: None, ..stored }), &observed, 100);
+    let moved = retry_held_until(Some(stored), &RetryRevisions { worktree: 6, ..observed }, 100);
+    assert(first == Some(400u64) && last == Some(400u64) && over is None && far is None && none is None && unread is None && moved is None); // checks retry_held_rule with retained_retry_client::a_marker_holds_at_most_five_minutes in retained_retry::a_marker_holds_its_own_observation
 }
 
 fn only_the_same_refusal_counts_on() {

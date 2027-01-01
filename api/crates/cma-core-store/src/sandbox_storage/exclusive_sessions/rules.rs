@@ -165,7 +165,7 @@ pub fn exclusive_authority_filter<'a>(
 
 /// A completed exact delete is idempotent; only a driver error uses the original refusal.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires observed.is_err() ==> unavailable.requires(()),
+    requires release_refusal_answers(observed, unavailable),
     ensures exclusive_release_result_rule(observed, unavailable, result)
 ))]
 pub fn exclusive_release_result<T, E, R>(
@@ -263,7 +263,7 @@ pub fn exclusive_authority_fields<'a>(
 
 /// Check the retained epoch before sampling the parent row's clock.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires (retained_epoch matches Some(value) && value >= 0) ==> clock.requires(()),
+    requires claim_clock_answers(retained_epoch, clock),
     ensures exclusive_claim_evidence_rule(retained_epoch, clock, result)
 ))]
 pub fn exclusive_claim_evidence(

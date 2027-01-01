@@ -1,3 +1,6 @@
+use cma_core_store::agent_log_transcript::rules::log_transcript_opening_rule;
+use cma_core_store::agent_log_transcript::rules::log_transcript_opening_answers_once;
+use cma_core_store::agent_log_transcript::rules::TranscriptRow;
 use cma_core_store::agent_log_transcript::rules::*;
 use vstd::prelude::*;
 
@@ -53,6 +56,22 @@ pub fn only_damage_or_a_full_read_falls_back() {
     let row = falls_back(RowRefusal::Exceeded, false);
     let other = falls_back(RowRefusal::Other, true);
     assert(corrupt && changed && full && !row && !other); // checks log_transcript_fallback_rule with agent_log_transcript_client::only_damage_or_a_full_read_falls_back in agent_log_legacy_transcript::a_legacy_transcript_needs_its_own_ordered_rows
+}
+
+proof fn transcript_opens_returns_one_answer<F: FnOnce() -> bool>(
+    first: Option<(u64, TranscriptRow)>,
+    conversation: bool,
+    opened: F,
+    answer: bool,
+    alternative: bool,
+)
+    requires
+        log_transcript_opening_answers_once(first, conversation, opened),
+        log_transcript_opening_rule(first, conversation, opened, answer),
+        log_transcript_opening_rule(first, conversation, opened, alternative),
+    ensures
+        answer == alternative,
+{
 }
 
 }

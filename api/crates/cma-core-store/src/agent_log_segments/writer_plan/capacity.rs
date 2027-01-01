@@ -23,7 +23,7 @@ pub enum AppendCapacity {
 
 impl AppendCapacity {
     // Rule — Ordinary publication gets the base budget. Stop and failure add the stop reserve. Deletion adds both reserves.
-    #[cfg_attr(verus_keep_ghost, verus_spec(budget => ensures publication_capacity(self, budget)))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures publication_capacity(self, result)))]
     pub fn limits(self) -> (u64, usize) {
         match self {
             Self::Normal => NORMAL,

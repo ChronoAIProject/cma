@@ -33,6 +33,8 @@ pub open spec fn offline_settlement_rule(removal: OfflineRemoval<'_>, settles: b
         &&& removal.parent_runtime is None
         &&& removal.sandbox@ == removal.parent@
         &&& removal.owner@ == removal.parent_owner@
+        &&& removal.status is Removing
+        &&& removal.kind is RemoveWorkspace
     }
 }
 

@@ -37,8 +37,8 @@ async fn failure_pacing_survives_restart_and_reduces_complete_scans() {
                     assert!(record(&store, &observed, seconds, REFUSAL).await);
                     attempts.push(seconds);
                 }
-                ConnectionRetryAdmission::Held => {}
-                ConnectionRetryAdmission::Superseded => {
+                ConnectionRetryAdmission::PacedUntil(_) => {}
+                ConnectionRetryAdmission::Superseded | ConnectionRetryAdmission::Held => {
                     panic!("unchanged Agent must remain eligible")
                 }
             }
@@ -98,7 +98,7 @@ async fn failure_pacing_does_not_starve_first_work_or_expired_fallback() {
     let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
     assert!(matches!(
         connection_retry_admission(&reopened, &held.id, 749).await,
-        ConnectionRetryAdmission::Held
+        ConnectionRetryAdmission::PacedUntil(_)
     ));
     assert!(matches!(
         connection_retry_admission(&reopened, &held.id, 750).await,

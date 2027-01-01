@@ -38,7 +38,7 @@ pub fn valid_legacy_timed_target(
 /// Validate the exact target before reading any supplied timestamp.
 #[allow(clippy::needless_as_bytes)]
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
-    requires legacy_target_rule(target) ==> time.requires(()),
+    requires timed_target_answers(target, time),
     ensures legacy_timed_target_rule(target, time, accepted)
 ))]
 pub fn legacy_target_and_time<T>(
@@ -82,5 +82,24 @@ pub fn legacy_session_write(
         LegacySessionWrite::ParentFence if count != 1 => Err(LegacyWriteRefusal::ParentConflict),
         LegacySessionWrite::Renew | LegacySessionWrite::Close => Ok(count == 1),
         LegacySessionWrite::ParentFence => Ok(false),
+    }
+}
+
+/// The two answers that the store gives for a refused session write.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LegacyRefusalAnswers<E> {
+    pub not_found: E,
+    pub conflict: E,
+}
+
+/// Rule — A missing session is not found, and a parent that no longer matches is a conflict.
+#[cfg_attr(verus_keep_ghost, verus_spec(answer => ensures legacy_refusal_answer_rule(refusal, answers, answer)))]
+pub fn legacy_refusal_answer<E>(
+    refusal: LegacyWriteRefusal,
+    answers: LegacyRefusalAnswers<E>,
+) -> E {
+    match refusal {
+        LegacyWriteRefusal::MissingSession => answers.not_found,
+        LegacyWriteRefusal::ParentConflict => answers.conflict,
     }
 }

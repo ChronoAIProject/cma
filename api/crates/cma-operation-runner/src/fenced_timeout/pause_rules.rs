@@ -1,8 +1,9 @@
 //! Pure selection of the retained Pause attempt and its receiver fences.
 
-use super::{OperationResource, PhaseBError};
+use super::{Confirmed, OperationResource, PhaseBError, QuiescenceTarget};
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
+    runtime_binding::{same_runtime_binding, RuntimeBinding},
     status::{AgentStatus, SandboxStatus},
 };
 
@@ -50,6 +51,18 @@ pub fn pause_action(
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_generation_result(binding, claimed, result)))]
 pub fn pause_generation(binding: Option<u64>, claimed: u64) -> bool {
     binding == Some(claimed)
+}
+
+// Rule — Pause cancellation uses exactly the observed runtime binding at the claimed generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures pause_cancellation_binding_result(runtime, claimed, selected)))]
+pub fn pause_cancellation_binding(
+    runtime: Option<&RuntimeBinding>,
+    claimed: u64,
+) -> Option<&RuntimeBinding> {
+    match runtime {
+        Some(binding) if pause_generation(binding.provision_generation, claimed) => Some(binding),
+        _ => None,
+    }
 }
 
 // Rule — A scoped receiver stays eligible for rollback only in the phase that qualified it.
@@ -104,6 +117,53 @@ pub fn pause_fences(roster: &[AgentStatus]) -> Vec<usize> {
         }
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
+            proof fn advance_pause_fences(
+                roster: Seq<AgentStatus>, index: usize, previous: Seq<usize>, selected: Seq<usize>,
+            )
+                requires
+                    index < roster.len(),
+                    pause_fences_prefix(roster, index as int, previous),
+                    selected == if roster[index as int] is Paused { previous.push(index) } else { previous },
+                ensures pause_fences_prefix(roster, index as int + 1, selected),
+            {
+                assert forall|position: int| 0 <= position < selected.len() implies
+                    (#[trigger] selected[position] < index + 1
+                        && roster[selected[position] as int] is Paused) by {
+                    if position < previous.len() {
+                        assert(selected[position] == previous[position]);
+                    } else {
+                        assert(selected[position] == index);
+                    }
+                };
+                assert forall|i: usize| (i as int) <= index implies
+                    (#[trigger] selected.contains(i) <==> roster[i as int] is Paused) by {
+                    if selected.contains(i) {
+                        let position = choose|p: int| 0 <= p < selected.len() && selected[p] == i;
+                        assert(roster[selected[position] as int] is Paused);
+                    }
+                    if roster[i as int] is Paused {
+                        let position = if i == index {
+                            previous.len() as int
+                        } else {
+                            assert(previous.contains(i));
+                            choose|p: int| 0 <= p < previous.len() && previous[p] == i
+                        };
+                        assert(0 <= position < selected.len() && selected[position] == i);
+                    }
+                };
+                assert forall|i: int| 0 < i < selected.len() implies
+                    selected[i - 1] < #[trigger] selected[i] by {
+                    if i < previous.len() {
+                        assert(selected[i - 1] == previous[i - 1]);
+                        assert(selected[i] == previous[i]);
+                    } else {
+                        assert(selected[i - 1] == previous[i - 1]);
+                        assert(selected[i] == index);
+                        assert(previous[i - 1] < index);
+                    }
+                };
+            }
+
             advance_pause_fences(roster@, index, previous, selected@);
         }
         index += 1;
@@ -213,4 +273,173 @@ pub fn pause_restore_plan<'a, R>(
         index += 1;
     }
     steps
+}
+
+/// Whether the provider has closed Suspend dispatch for cancellation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PauseCancellationInspection {
+    Inspect,
+    Wait,
+}
+
+// Rule — Inspect the original runtime only after a confirmed Suspend fence, and pass through the original provider error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_cancellation_after_fence_result(observed, result)))]
+pub fn pause_cancellation_after_fence<E>(
+    observed: Result<bool, E>,
+) -> Result<PauseCancellationInspection, E> {
+    match observed {
+        Ok(true) => Ok(PauseCancellationInspection::Inspect),
+        Ok(false) => Ok(PauseCancellationInspection::Wait),
+        Err(error) => Err(error),
+    }
+}
+
+/// Provider work permitted by the durable Suspend dispatch read.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PauseCancellationPermit<P> {
+    Refuse,
+    NoDispatch,
+    Fence(P),
+}
+
+// Rule — Only a confirmed Suspend dispatch read allows cancellation to inspect the runtime, and any retained permit must be fenced first.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures pause_cancellation_permit_result(observed, action)))]
+pub fn pause_cancellation_permit<P>(observed: Confirmed<Option<P>>) -> PauseCancellationPermit<P> {
+    match observed {
+        Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit)) => {
+            PauseCancellationPermit::Fence(permit)
+        }
+        Confirmed::Applied(None) | Confirmed::Replayed(None) => PauseCancellationPermit::NoDispatch,
+        Confirmed::StaleFence | Confirmed::Superseded => PauseCancellationPermit::Refuse,
+    }
+}
+
+/// The retained runtime fields of the locked Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct PauseCancellationRuntime<'a> {
+    pub id: &'a str,
+    pub boot: Option<&'a str>,
+    pub generation: Option<u64>,
+}
+
+/// The locked Sandbox about to publish the result of cancelling a Pause.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct PauseCancellationSnapshot<'a> {
+    pub sandbox: &'a str,
+    pub status: SandboxStatus,
+    pub runtime: Option<PauseCancellationRuntime<'a>>,
+    pub home: Option<&'a str>,
+}
+
+// Rule — Restore Active only for the Pausing Sandbox at the pinned retained runtime, boot, generation and Home, with a parsed publication time.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures pause_cancellation_snapshot_result(sandbox, generation, target, current, at, accepted),
+))]
+pub fn pause_cancellation_snapshot_matches(
+    sandbox: &str,
+    generation: u64,
+    target: &QuiescenceTarget,
+    current: &PauseCancellationSnapshot<'_>,
+    at: Option<u64>,
+) -> bool {
+    let QuiescenceTarget::RetainedRuntime {
+        runtime_id,
+        boot_id,
+        home_identity,
+    } = target
+    else {
+        return false;
+    };
+    let (Some(runtime), Some(home)) = (&current.runtime, current.home) else {
+        return false;
+    };
+
+    current.sandbox == sandbox
+        && matches!(current.status, SandboxStatus::Pausing)
+        && runtime.id == runtime_id.as_str()
+        && matches!(runtime.boot, Some(boot) if boot == boot_id.as_str())
+        && pause_generation(runtime.generation, generation)
+        && home == home_identity.as_str()
+        && at.is_some()
+}
+
+// Rule — Publish Pause only with the complete retained runtime receipt, its Home, a valid publication time and the observed in-flight lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures pause_publication_receipt_result(receipt, receipt_home, status, observed, observed_home, at, lease, admitted)))]
+pub fn pause_publication_receipt<'a, L>(
+    receipt: &RuntimeBinding,
+    receipt_home: &str,
+    status: SandboxStatus,
+    observed: Option<&RuntimeBinding>,
+    observed_home: Option<&str>,
+    at: Option<u64>,
+    lease: Option<&'a L>,
+) -> Option<&'a L> {
+    let (Some(observed), Some(home)) = (observed, observed_home) else {
+        return None;
+    };
+    if matches!(status, SandboxStatus::Pausing)
+        && same_runtime_binding(receipt, observed)
+        && receipt_home == home
+        && at.is_some()
+    {
+        lease
+    } else {
+        None
+    }
+}
+
+// Rule — Use the loaded Pause snapshot, report custody loss for an absent row, and retry a failed read with the supplied delay.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_snapshot_read_result(observed, retry_delay, result)))]
+pub fn pause_snapshot_read<T, E, Delay, Wake>(
+    observed: Result<Option<T>, E>,
+    retry_delay: Delay,
+) -> Result<T, PhaseBError<Delay, Wake>> {
+    match observed {
+        Ok(Some(snapshot)) => Ok(snapshot),
+        Ok(None) => Err(PhaseBError::CustodyLost),
+        Err(_) => Err(PhaseBError::RetryAfter(retry_delay)),
+    }
+}
+
+/// Which part of the retained Suspend source was absent.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PauseSuspendSourceError {
+    MissingRuntime,
+    MissingHome,
+}
+
+// Rule — Return the observed runtime and Home together, with missing runtime taking precedence over missing Home.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_suspend_source_result(runtime, home, result)))]
+pub fn pause_suspend_source<'a, H>(
+    runtime: Option<&'a RuntimeBinding>,
+    home: Option<&'a H>,
+) -> Result<(&'a RuntimeBinding, &'a H), PauseSuspendSourceError> {
+    let runtime = runtime.ok_or(PauseSuspendSourceError::MissingRuntime)?;
+    let home = home.ok_or(PauseSuspendSourceError::MissingHome)?;
+    Ok((runtime, home))
+}
+
+/// Suspension can be refused by the original Home validation or by a changed binding generation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PauseSuspendError<E> {
+    Home(E),
+    CustodyLost,
+}
+
+// Rule — Preserve the original Home validation error ahead of a missing or changed Pause generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_suspend_eligibility_result(home, generation, claimed, result)))]
+pub fn pause_suspend_eligibility<E>(
+    home: Result<(), E>,
+    generation: Option<u64>,
+    claimed: u64,
+) -> Result<(), PauseSuspendError<E>> {
+    match home {
+        Err(error) => Err(PauseSuspendError::Home(error)),
+        Ok(()) if pause_generation(generation, claimed) => Ok(()),
+        Ok(()) => Err(PauseSuspendError::CustodyLost),
+    }
 }

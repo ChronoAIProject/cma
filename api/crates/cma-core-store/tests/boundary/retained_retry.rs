@@ -1,7 +1,7 @@
 use cma_core_store::agent_failure_pacing::retained_connection::rules::{
     captured_field, marker_cleared, parent_fence_range, park_readback, refusal_owner_matches,
     requeued_review_continues, retained_inspection_applies, retained_observation,
-    retained_review_settled, retry_candidate_current, retry_held, retry_lineage_intact,
+    retained_review_settled, retry_candidate_current, retry_held_until, retry_lineage_intact,
     retry_owner_accepted, retry_parents_ready, retry_step, same_observation,
     unknown_retry_committed, CapturedField, ParkReadback, RequeuedReview, RetainedObservation,
     RetainedReview, RetryCandidate, RetryLineage, RetryOwner, RetryRevisions, RetryStep,
@@ -161,15 +161,20 @@ fn every_parent_names_the_same_chain() {
 
 #[test]
 fn a_marker_holds_its_own_observation() {
-    for (now, expected) in [(99, false), (100, true), (399, true), (400, false)] {
-        assert_eq!(retry_held(Some(STORED), &OBSERVED, now), expected, "{now}");
+    for (now, held) in [(99, false), (100, true), (399, true), (400, false)] {
+        let until = held.then_some(400);
+        assert_eq!(
+            retry_held_until(Some(STORED), &OBSERVED, now),
+            until,
+            "{now}"
+        );
     }
-    assert!(!retry_held(None, &OBSERVED, 100));
+    assert_eq!(retry_held_until(None, &OBSERVED, 100), None);
     let unread = StoredRetry {
         until: None,
         ..STORED
     };
-    assert!(!retry_held(Some(unread), &OBSERVED, 100));
+    assert_eq!(retry_held_until(Some(unread), &OBSERVED, 100), None);
     for changed in [
         RetryRevisions {
             agent: 9,
@@ -193,7 +198,11 @@ fn a_marker_holds_its_own_observation() {
         },
     ] {
         assert!(!same_observation(&changed, &OBSERVED), "{changed:?}");
-        assert!(!retry_held(Some(STORED), &changed, 100), "{changed:?}");
+        assert_eq!(
+            retry_held_until(Some(STORED), &changed, 100),
+            None,
+            "{changed:?}"
+        );
     }
 }
 

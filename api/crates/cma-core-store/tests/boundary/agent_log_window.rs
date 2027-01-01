@@ -1,6 +1,6 @@
 use super::{
     agent_log_legacy_proof::{agent_at, FixtureReads, LentStore},
-    played_server::{page as answer, Server},
+    played_server::{page as answer, refused, Server},
 };
 use cma_core_store::{
     agent_log_codec::log_document,
@@ -208,6 +208,23 @@ async fn a_public_window_refuses_before_its_snapshot() {
         refusal(read_response_head(store.logs(), &agent.id, &mut session).await),
         "unavailable"
     );
+}
+
+#[tokio::test]
+async fn an_absent_agent_is_not_found_by_its_response_reader() {
+    let (store, server) = LentStore::played(true).await;
+    let agent = agent_at(4);
+    let mut session = store.session().await;
+    let read = read_response_head(store.logs(), &agent.id, &mut session).await;
+    assert!(matches!(read, Err(SandboxStoreError::NotFound)));
+    let read = read_head(store.logs(), &agent.id, &mut session, None).await;
+    assert!(
+        matches!(read, Ok(None)),
+        "the shared reader only reports it"
+    );
+    server.lock().unwrap().find("agents", refused());
+    let read = read_response_head(store.logs(), &agent.id, &mut session).await;
+    assert_eq!(refusal(read), "unavailable");
 }
 
 #[test]

@@ -44,4 +44,10 @@ pub open spec fn recovery_digest_kept_rule<E, F: FnOnce() -> Result<bool, E>>(re
     }
 }
 
+// The digest is read with one result.
+#[verifier::prophetic]
+pub open spec fn single_digest_answer<E, F: FnOnce() -> Result<bool, E>>(digest: F) -> bool {
+    forall |a: Result<bool, E>, b: Result<bool, E>| #[trigger] digest.ensures((), a) && #[trigger] digest.ensures((), b) ==> a == b
+}
+
 }

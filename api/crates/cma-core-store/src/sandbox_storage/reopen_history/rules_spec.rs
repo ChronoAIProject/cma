@@ -117,6 +117,14 @@ pub open spec fn reopen_history_fence_rule(
     }
 }
 
+/// Only a stored receipt is compared. The comparison then has one answer.
+#[verifier::prophetic]
+pub open spec fn stored_receipt_answers<'a, T, Equal: Fn(&'a T, &'a T) -> bool>(
+    stored: Option<&'a T>, expected: &'a T, equal: Equal,
+) -> bool {
+    stored matches Some(row) ==> crate::rules::answers_one_result_for(equal, row, expected)
+}
+
 #[verifier::prophetic]
 pub open spec fn reopen_event_receipt_exact_rule<'a, T, Equal: Fn(&'a T, &'a T) -> bool>(
     stored: Option<&'a T>, expected: &'a T, equal: Equal, exact: bool,
@@ -124,6 +132,49 @@ pub open spec fn reopen_event_receipt_exact_rule<'a, T, Equal: Fn(&'a T, &'a T) 
     match stored {
         Some(row) => equal.ensures((row, expected), exact),
         None => !exact,
+    }
+}
+
+/// Only the evidence of the receipt's own kind is read. It then has one answer.
+#[verifier::prophetic]
+pub open spec fn receipt_evidence_answers<I, S, N: FnOnce(&I) -> Option<u64>, E: FnOnce(&S) -> u64>(
+    receipt: &Receipt<I, S>, numbered: N, event: E,
+) -> bool {
+    match *receipt {
+        Receipt::Idle(held) => crate::rules::answers_one_result_to(numbered, &held),
+        Receipt::Suspended(held) => crate::rules::answers_one_result_to(event, &held),
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn reopen_receipt_source_rule<I, S, N: FnOnce(&I) -> Option<u64>, E: FnOnce(&S) -> u64>(
+    receipt: &Receipt<I, S>, numbered: N, event: E, source: ReceiptSource,
+) -> bool {
+    match *receipt {
+        Receipt::Idle(held) => source matches ReceiptSource::Idle { numbered: fence } && numbered.ensures((&held,), fence),
+        Receipt::Suspended(held) => source matches ReceiptSource::Suspended { event: seq } && event.ensures((&held,), seq),
+    }
+}
+
+/// Only the receipt's own kind is released. It then has one answer.
+#[verifier::prophetic]
+pub open spec fn receipt_replay_answers<I, S, R, F: FnOnce(I) -> R, G: FnOnce(S) -> R>(
+    receipt: Receipt<I, S>, idle: F, suspended: G,
+) -> bool {
+    match receipt {
+        Receipt::Idle(held) => crate::rules::answers_one_result_to(idle, held),
+        Receipt::Suspended(held) => crate::rules::answers_one_result_to(suspended, held),
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn reopen_sourced_receipt_rule<I, S, R, N: FnOnce(&I) -> Option<u64>, E: FnOnce(&S) -> u64, F: FnOnce(I) -> R, G: FnOnce(S) -> R>(
+    receipt: Receipt<I, S>, numbered: N, event: E, idle: F, suspended: G, sourced: (ReceiptSource, R),
+) -> bool {
+    &&& reopen_receipt_source_rule(&receipt, numbered, event, sourced.0)
+    &&& match receipt {
+        Receipt::Idle(held) => idle.ensures((held,), sourced.1),
+        Receipt::Suspended(held) => suspended.ensures((held,), sourced.1),
     }
 }
 

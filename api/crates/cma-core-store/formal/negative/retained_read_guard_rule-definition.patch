@@ -1,9 +1,9 @@
 --- a/src/retained_provider_readback/revive_readback_rules_spec.rs
 +++ b/src/retained_provider_readback/revive_readback_rules_spec.rs
-@@ -8,5 +8,5 @@
+@@ -10,5 +10,5 @@
      match guard {
-         RetainedReadGuard::Refused => !(is_sandbox && same_kind),
--        RetainedReadGuard::BeforeDeadline => is_sandbox && same_kind && phase is Executing,
-+        RetainedReadGuard::BeforeDeadline => is_sandbox && phase is Executing,
-         RetainedReadGuard::PhaseOnly => is_sandbox && same_kind && phase is FencingRollback,
+         RetainedReadGuard::Refused => !(resource is Sandbox && observed as u8 == requested as u8),
+-        RetainedReadGuard::BeforeDeadline => resource is Sandbox && observed as u8 == requested as u8 && phase is Executing,
++        RetainedReadGuard::BeforeDeadline => resource is Sandbox && phase is Executing,
+         RetainedReadGuard::PhaseOnly => resource is Sandbox && observed as u8 == requested as u8 && phase is FencingRollback,
      }

@@ -61,6 +61,12 @@ verus! {
         &&& (event matches Some(value) ==> (created matches Some((_, original)) && value == original))
     }
 
+    /// Only a stored event is compared. The comparison then has one answer.
+    #[verifier::prophetic]
+    pub open spec fn stored_event_answers<E, F: FnOnce(&E, &E) -> bool>(stored: Option<&E>, expected: &E, same_event: F) -> bool {
+        stored matches Some(row) ==> crate::rules::answers_one_result_for(same_event, row, expected)
+    }
+
     #[verifier::prophetic]
     pub open spec fn admission_event_confirmation_rule<E, F: FnOnce(&E, &E) -> bool>(
         stored: Option<&E>, expected: &E, same_event: F, confirmed: bool,
@@ -68,6 +74,19 @@ verus! {
         match stored {
             None => !confirmed,
             Some(row) => same_event.ensures((row, expected), confirmed),
+        }
+    }
+
+    /// Only a stored Sandbox is compared, and the event only after an equal Sandbox. Each comparison has one answer.
+    #[verifier::prophetic]
+    pub open spec fn stored_rows_answer<S, E, F: FnOnce(&S, &S) -> bool, G: FnOnce(&E, &E) -> bool>(
+        stored_sandbox: Option<&S>, expected_sandbox: &S, same_sandbox: F,
+        stored_event: Option<&E>, expected_event: &E, same_event: G,
+    ) -> bool {
+        stored_sandbox matches Some(row) ==> {
+            &&& crate::rules::answers_one_result_for(same_sandbox, row, expected_sandbox)
+            &&& (same_sandbox.ensures((row, expected_sandbox), true)
+                ==> stored_event_answers(stored_event, expected_event, same_event))
         }
     }
 
@@ -84,12 +103,24 @@ verus! {
         }
     }
 
+    /// The driver error is a duplicate or not, with one answer.
+    #[verifier::prophetic]
+    pub open spec fn insert_failure_answers<E, F: FnOnce(&E) -> bool>(error: E, duplicate_key: F) -> bool {
+        crate::rules::answers_one_result_to(duplicate_key, &error)
+    }
+
     #[verifier::prophetic]
     pub open spec fn admission_insert_failure_rule<E, F: FnOnce(&E) -> bool>(
         error: E, duplicate_key: F, result: Result<(), E>,
     ) -> bool {
         exists |duplicate: bool| #[trigger] duplicate_key.ensures((&error,), duplicate)
             && result == if duplicate { Ok(()) } else { Err(error) }
+    }
+
+    /// Only a driver error is asked for a duplicate. It then has one answer.
+    #[verifier::prophetic]
+    pub open spec fn settings_failure_answers<E, F: FnOnce(&E) -> bool>(driver: Option<E>, duplicate_key: F) -> bool {
+        driver matches Some(error) ==> crate::rules::answers_one_result_to(duplicate_key, &error)
     }
 
     #[verifier::prophetic]
@@ -175,12 +206,12 @@ verus! {
             && reason@ == "manual origin has no replay identity"@))
     }
 
-    /// The decoder takes the selected row. Without one it is not asked.
+    /// The decoder takes the selected row and has one result for it. Without a row it is not asked.
     #[verifier::prophetic]
     pub open spec fn selected_row_decodes<T, R, E, F: FnOnce(T) -> Result<R, E>>(
         candidate: Result<Option<T>, AmbiguousOrigin>, decode: F,
     ) -> bool {
-        candidate matches Ok(Some(row)) ==> decode.requires((row,))
+        candidate matches Ok(Some(row)) ==> crate::rules::answers_one_result_to(decode, row)
     }
 
 }

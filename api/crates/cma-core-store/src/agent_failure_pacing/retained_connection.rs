@@ -34,6 +34,7 @@ const PARENT_FENCE: &str = "runtime_writer_claim_fence";
 pub enum ConnectionRetryAdmission {
     Superseded,
     Held,
+    PacedUntil(u64),
     Due(ConnectionRetryObservation),
 }
 
@@ -186,7 +187,7 @@ fn lineage_intact(
 
 impl CoreStore {
     /// Qualify unnumbered recovery before attempting a retained receiver read.
-    // formal: core — Admit only the same eligible candidate under its own owner, and hold it until its marker ends. | MongoDB driver and Layer 2 types | Read the Agent, Sandbox, Workspace and Worktree in this order and capture their exact values. The retained inspection is read only where its rule applies, and its answer is only forwarded. Also decided by agent_failure_pacing::retained_connection::rules::retained_inspection_applies. | agent_failure_pacing::retained_connection::rules::retry_held
+    // formal: core — Admit only the same eligible candidate under its own owner, and hold it until its marker ends. | MongoDB driver and Layer 2 types | Read the Agent, Sandbox, Workspace and Worktree in this order and capture their exact values. The retained inspection is read only where its rule applies, and its answer is only forwarded. Also decided by agent_failure_pacing::retained_connection::rules::retained_inspection_applies. | agent_failure_pacing::retained_connection::rules::retry_held_until
     pub async fn admit_connection_retry(
         &self,
         readers: RetryReaders,
@@ -195,7 +196,7 @@ impl CoreStore {
         now: SystemTime,
         parking: bool,
     ) -> Result<ConnectionRetryAdmission, SandboxStoreError> {
-        use ConnectionRetryAdmission::{Due, Held, Superseded};
+        use ConnectionRetryAdmission::{Due, PacedUntil, Superseded};
 
         if !rules::retry_owner_accepted(
             owner.as_ref().map(|token| token.agent_id.as_str()),
@@ -245,14 +246,14 @@ impl CoreStore {
         };
         let prior = row.get(FIELD).cloned();
         let marker = RetryMarker::read(prior.as_ref());
-        if rules::retry_held(
+        if let Some(until) = rules::retry_held_until(
             marker.as_ref().map(RetryMarker::stored),
             &revisions(&observed),
             now.duration_since(SystemTime::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_secs(),
         ) {
-            return Ok(Held);
+            return Ok(PacedUntil(until));
         }
         Ok(Due(ConnectionRetryObservation {
             fence: Box::new(RetryWriteFence {
@@ -350,14 +351,14 @@ impl CoreStore {
 }
 
 impl ConnectionRetryObservation {
-    /// Record a read-only refusal once against the captured observation.
+    /// Record a read-only refusal once against the captured observation, and name the exact end of its hold.
     // formal: core — Count on only the same refusal of the same observation, and double its delay. | BSON and timestamp format | Render both times and the marker. | agent_failure_pacing::retained_connection::rules::retry_step
     pub fn refusal(
         &self,
         class: ConnectionRetryRefusal,
         now: SystemTime,
         base: Duration,
-    ) -> Result<ConnectionRetryWrite, SandboxStoreError> {
+    ) -> Result<(ConnectionRetryWrite, String), SandboxStoreError> {
         let observed = &self.revisions;
         let previous = RetryMarker::read(self.prior.as_ref());
         let step = rules::retry_step(
@@ -383,9 +384,10 @@ impl ConnectionRetryObservation {
             ready_at: stamp(step.base)?,
             until: stamp(pacing_delay(step.base, step.repeats))?,
         };
+        let until = marker.until.clone();
         let marker = mongodb::bson::serialize_to_bson(&marker)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        Ok(self.write(doc! {"$set": {(FIELD): marker}}, None))
+        Ok((self.write(doc! {"$set": {(FIELD): marker}}, None), until))
     }
 
     /// Clear the captured retry marker after verifying the retained attachment.

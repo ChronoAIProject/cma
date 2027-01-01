@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/sandbox_records/rules_spec.rs
 +++ b/src/sandbox_storage/sandbox_records/rules_spec.rs
-@@ -104,3 +104,3 @@
+@@ -110,3 +110,3 @@
  pub open spec fn admitted_profile_rule(named: bool, valid: bool, digest: bool, agrees: bool) -> bool {
 -    agrees <==> named && valid && digest
 +    agrees ==> named && valid && digest

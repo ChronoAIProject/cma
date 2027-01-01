@@ -1,7 +1,7 @@
 use crate::compared::rules::{agree, one_answer};
 verus! {
 
-pub open spec fn terminal_message_rule(command: EndedCommand, fails: bool) -> bool {
+pub open spec fn log_terminal_message_rule(command: EndedCommand, fails: bool) -> bool {
     fails <==> {
         &&& command.terminal && !command.dispatched
         &&& command.first_message

@@ -82,6 +82,12 @@ verus! {
         }
     }
 
+    /// Only a driver error asks for the refusal. There is then one refusal.
+    #[verifier::prophetic]
+    pub open spec fn release_refusal_answers<T, E, R, F: FnOnce() -> R>(observed: Result<T, E>, unavailable: F) -> bool {
+        observed is Err ==> crate::rules::answers_one_result(unavailable)
+    }
+
     #[verifier::prophetic]
     pub open spec fn exclusive_release_result_rule<T, E, R, F: FnOnce() -> R>(
         observed: Result<T, E>, unavailable: F, result: Result<(), R>,
@@ -113,6 +119,12 @@ verus! {
         let expires = (whole_seconds + 15) * 1000;
         &&& ((result is None) <==> !(i64::MIN as int <= expires <= i64::MAX as int))
         &&& (result matches Some(millis) ==> millis as int == expires)
+    }
+
+    /// The clock is read only for a valid epoch. It then has one answer.
+    #[verifier::prophetic]
+    pub open spec fn claim_clock_answers<F: FnOnce() -> Option<i64>>(retained_epoch: Option<i64>, clock: F) -> bool {
+        (retained_epoch matches Some(epoch) && epoch >= 0) ==> crate::rules::answers_one_result(clock)
     }
 
     #[verifier::prophetic]

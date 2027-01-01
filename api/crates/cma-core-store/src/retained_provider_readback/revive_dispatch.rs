@@ -43,8 +43,9 @@ impl CoreStore {
         ctx: &OperationContext,
     ) -> Result<Option<ReviveBatchDispatch>, SandboxStoreError> {
         let guard = retained_read_guard(
-            ctx.resource == OperationResource::Sandbox,
-            ctx.lease.op_kind == MajorOpKind::ReviveSandbox,
+            &ctx.resource,
+            ctx.lease.op_kind,
+            MajorOpKind::ReviveSandbox,
             ctx.lease.phase,
         );
         if !matches!(guard, RetainedReadGuard::BeforeDeadline) {

@@ -9,6 +9,10 @@ use cma_core_store::sandbox_storage::admission_replay::rules::{
 use cma_core_store::sandbox_storage::admission_replay::rules::{
     stored_admission_metadata, AdmissionMetadata, StoredAdmissionFingerprint, StoredAdmissionName,
 };
+use cma_core_store::sandbox_storage::admission_replay::rules::{
+    admission_event_confirmation_rule, admission_insert_failure_rule, admission_row_confirmation_rule, admission_settings_failure_rule,
+    decode_unique_replay_rule, insert_failure_answers, selected_row_decodes, settings_failure_answers, stored_event_answers, stored_rows_answer,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -151,8 +155,11 @@ verus! {
         let missing_event = confirm_admission_rows(Some(&27u32), &27,
             |a: &u32, b: &u32| -> (same: bool) ensures same == (*a == *b), { *a == *b },
             None, &51u32, |_: &u32, _: &u32| -> bool requires false, { false });
+        let foreign = confirm_admission_rows(Some(&28u32), &27,
+            |a: &u32, b: &u32| -> (same: bool) ensures same == (*a == *b), { *a == *b },
+            Some(&51u32), &51, |_: &u32, _: &u32| -> bool requires false, { true });
         let ghost result = actual == (stored_sandbox == 27 && stored_event == 51)
-            && exact && !missing_event;
+            && exact && !missing_event && !foreign;
         assert(result); // checks admission_row_confirmation_rule with admission_replay_client::linked_confirm_admission_rows in admission_replay::unknown_admission_without_replay_requires_both_original_rows
     }
 
@@ -261,5 +268,70 @@ verus! {
         let ghost exact = kept == Ok(filter) && matched == Ok(37)
             && (manual matches Err(reason) && reason@ == "manual origin has no replay identity"@);
         assert(exact); // checks required_replay_filter_rule with admission_replay_client::linked_required_replay_filter in admission_replay::only_a_durable_origin_has_an_explicit_replay_filter
+    }
+
+    /// The same candidate has one result, an error included.
+    proof fn a_replay_has_one_result<T, R, E, F: FnOnce(T) -> Result<R, E>>(
+        candidate: Result<Option<T>, AmbiguousOrigin>, decode: F, one: Result<Option<R>, ReplayDecodeError<E>>, other: Result<Option<R>, ReplayDecodeError<E>>,
+    )
+        requires
+            selected_row_decodes(candidate, decode),
+            decode_unique_replay_rule(candidate, decode, one),
+            decode_unique_replay_rule(candidate, decode, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same driver error has one result.
+    proof fn an_insert_failure_has_one_result<E, F: FnOnce(&E) -> bool>(
+        error: E, duplicate_key: F, one: Result<(), E>, other: Result<(), E>,
+    )
+        requires
+            insert_failure_answers(error, duplicate_key),
+            admission_insert_failure_rule(error, duplicate_key, one),
+            admission_insert_failure_rule(error, duplicate_key, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same settings failure has one result.
+    proof fn a_settings_failure_has_one_result<E, F: FnOnce(&E) -> bool>(
+        driver: Option<E>, duplicate_key: F, one: AdmissionSettingsFailure<E>, other: AdmissionSettingsFailure<E>,
+    )
+        requires
+            settings_failure_answers(driver, duplicate_key),
+            admission_settings_failure_rule(driver, duplicate_key, one),
+            admission_settings_failure_rule(driver, duplicate_key, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same stored event has one answer.
+    proof fn an_event_has_one_confirmation<E, F: FnOnce(&E, &E) -> bool>(
+        stored: Option<&E>, expected: &E, same_event: F, one: bool, other: bool,
+    )
+        requires
+            stored_event_answers(stored, expected, same_event),
+            admission_event_confirmation_rule(stored, expected, same_event, one),
+            admission_event_confirmation_rule(stored, expected, same_event, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same two stored rows have one answer.
+    proof fn two_rows_have_one_confirmation<S, E, F: FnOnce(&S, &S) -> bool, G: FnOnce(&E, &E) -> bool>(
+        stored_sandbox: Option<&S>, expected_sandbox: &S, same_sandbox: F, stored_event: Option<&E>, expected_event: &E, same_event: G, one: bool, other: bool,
+    )
+        requires
+            stored_rows_answer(stored_sandbox, expected_sandbox, same_sandbox, stored_event, expected_event, same_event),
+            admission_row_confirmation_rule(stored_sandbox, expected_sandbox, same_sandbox, stored_event, expected_event, same_event, one),
+            admission_row_confirmation_rule(stored_sandbox, expected_sandbox, same_sandbox, stored_event, expected_event, same_event, other),
+        ensures
+            one == other,
+    {
     }
 }

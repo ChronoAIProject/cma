@@ -1,6 +1,6 @@
 --- a/src/workspace_operation_custody/rules.rs
 +++ b/src/workspace_operation_custody/rules.rs
-@@ -84,3 +84,3 @@
+@@ -88,3 +88,3 @@
  pub fn initial_lease_end(admitted_at_ms: i64) -> i64 {
 -    admitted_at_ms
 +    admitted_at_ms / 2

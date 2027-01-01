@@ -73,11 +73,24 @@ verus! {
 
     pub fn a_deleted_agent_is_accepted_only_settled() {
         use VictimAgentAdmission::{InconsistentLineage, Live, RequireSettledDelete};
-        let foreign = victim_verdict(false, Live, || -> (r: bool) ensures r { true });
-        let broken = victim_verdict(true, InconsistentLineage, || -> (r: bool) ensures r { true });
+        let foreign = victim_verdict(false, RequireSettledDelete, || -> (r: bool) requires false { true });
+        let broken = victim_verdict(true, InconsistentLineage, || -> (r: bool) requires false { true });
         let open = victim_verdict(true, RequireSettledDelete, || -> (r: bool) ensures !r { false });
         let settled = victim_verdict(true, RequireSettledDelete, || -> (r: bool) ensures r { true });
-        let live = victim_verdict(true, Live, || -> (r: bool) ensures !r { false });
+        let live = victim_verdict(true, Live, || -> (r: bool) requires false { false });
         assert(foreign is Foreign && broken is Foreign && open is Unsettled && settled is Accepted && live is Accepted); // checks victim_verdict_rule as workspace-removal-verdict with workspace_removal_children_client::a_deleted_agent_is_accepted_only_settled in joined_evidence::an_agent_of_a_removal_needs_its_scope_and_its_settled_delete
+    }
+
+    /// The same Agent with the same settled Delete has one verdict.
+    proof fn a_victim_has_one_verdict<F: FnOnce() -> bool>(
+        belongs: bool, admission: VictimAgentAdmission, settled: F, one: VictimVerdict, other: VictimVerdict,
+    )
+        requires
+            victim_settlement_answers(belongs, admission, settled),
+            victim_verdict_rule(belongs, admission, settled, one),
+            victim_verdict_rule(belongs, admission, settled, other),
+        ensures
+            one == other,
+    {
     }
 }

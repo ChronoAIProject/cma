@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/exclusive_sessions/rules_spec.rs
 +++ b/src/sandbox_storage/exclusive_sessions/rules_spec.rs
-@@ -36,3 +36,3 @@
+@@ -46,3 +46,3 @@
          &&& (result is Inserted) == (upsert matches Some(Some(id)) && id@ == session@)
 -        &&& (result is InspectRetained) == (upsert is None && matched == 1 && modified == 0)
 +        &&& (result is InspectRetained) ==> (upsert is None && matched == 1 && modified == 0)

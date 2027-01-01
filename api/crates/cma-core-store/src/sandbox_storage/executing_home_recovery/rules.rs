@@ -85,7 +85,7 @@ pub struct RecoveryAgentConflict;
 
 /// Confirm that the two stored generation observations belong to the current Agent.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires source matches Some((captured, _, _)) ==> same_agent.requires((captured, agent)),
+    requires captured_agent_answers(source, agent, same_agent),
     ensures recovery_agent_generations_rule(source, agent, same_agent, result)
 ))]
 pub fn recovery_agent_generations<T, SameAgent>(

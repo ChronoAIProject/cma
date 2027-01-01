@@ -70,4 +70,19 @@ verus! {
                 requires false, ensures result == (*stored == *target), { *stored == *target });
         assert(actual == Ok(current == *requested) && missing == Ok(false) && failed == Err(17)); // checks failed_admission_snapshot_rule with failed_admission_client::linked_failed_admission_snapshot in failed_admission::snapshot_admission_preserves_the_current_row_and_decoder_error
     }
+
+    /// The same row has one result, an error included.
+    proof fn a_snapshot_has_one_result<T, S, E, D: FnOnce(T) -> Result<S, E>, C: FnOnce(&S, &S) -> bool>(
+        row: Option<T>, requested: &S, decode: D, same: C, one: Result<bool, E>, other: Result<bool, E>,
+    )
+        requires
+            row matches Some(value) ==> one_snapshot_reading(decode, value),
+            forall |value: T, decoded: S| row == Some(value) && #[trigger] decode.ensures((value,), Ok(decoded))
+                ==> one_snapshot_answer(same, decoded, requested),
+            failed_admission_snapshot_rule(row, requested, decode, same, one),
+            failed_admission_snapshot_rule(row, requested, decode, same, other),
+        ensures
+            one == other,
+    {
+    }
 }

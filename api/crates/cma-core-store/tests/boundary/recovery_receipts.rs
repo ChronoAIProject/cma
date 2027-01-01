@@ -175,6 +175,74 @@ fn capacity_recovery_receipt_rejects_carrier_and_publication_tampering() {
 }
 
 #[test]
+fn capacity_recovery_compares_the_subtype_and_every_byte_of_a_retained_digest() {
+    let (current, stored, admitted, latest, log) = completed();
+    verify_binding(&current, &stored, &admitted, &latest).unwrap();
+    stored
+        .result
+        .require_logs(&stored.work, std::slice::from_ref(&log))
+        .unwrap();
+    let changed_byte: [fn(&mut Binary); 2] = [
+        |digest| digest.bytes[0] ^= 1,
+        |digest| digest.bytes[31] ^= 1,
+    ];
+    let changed_subtype: fn(&mut Binary) =
+        |digest| digest.subtype = BinarySubtype::UserDefined(0x80);
+    for change in changed_byte.into_iter().chain([changed_subtype]) {
+        let mut changed = stored.clone();
+        change(&mut changed.result.logs_digest);
+        assert!(changed
+            .result
+            .require_logs(&changed.work, std::slice::from_ref(&log))
+            .is_err());
+    }
+    for change in changed_byte {
+        let mut changed = stored.clone();
+        change(&mut changed.result.agent_digest);
+        // The publication names the changed result, so only the retained Agent digest can refuse it.
+        let published = receipt(&current, &changed);
+        assert!(matches!(
+            verify_binding(&current, &changed, &admitted, &published),
+            Err(SandboxStoreError::Conflict)
+        ));
+    }
+    let mut changed = stored;
+    changed_subtype(&mut changed.result.agent_digest);
+    assert!(verify_binding(&current, &changed, &admitted, &latest).is_err());
+}
+
+#[tokio::test]
+async fn capacity_recovery_retained_agent_digest_is_checked_before_activation() {
+    let (current, stored, ..) = completed();
+    assert!(same_result_position(&current, &stored));
+    let changes: [fn(&mut Binary); 4] = [
+        |_| {},
+        |digest| digest.bytes[0] ^= 1,
+        |digest| digest.bytes[31] ^= 1,
+        |digest| digest.subtype = BinarySubtype::UserDefined(0x80),
+    ];
+    let peer = Peer::start(|command| found(command, vec![])).await;
+    let mut session = peer.client.start_session().await.unwrap();
+    let mut scope = TransactionScope::start(&mut session).await.unwrap();
+    peer.sent();
+    let log = PeerLog::new(&peer);
+    for (index, change) in changes.into_iter().enumerate() {
+        let mut observed = stored.clone();
+        change(&mut observed.result.agent_digest);
+        let result = require_current_result(log.logs(), &current, &observed, &mut scope).await;
+        if index == 0 {
+            assert!(result.is_ok());
+        } else {
+            assert!(matches!(
+                result,
+                Err(TransactionLogError::Domain(SandboxStoreError::Conflict))
+            ));
+        }
+    }
+    assert!(peer.sent().is_empty(), "the retained Agent needs no read");
+}
+
+#[test]
 fn capacity_recovery_completion_requires_exact_retained_status_event() {
     let (_, stored, _, _, log) = completed();
     assert!(stored.result.require_logs(&stored.work, &[]).is_err());

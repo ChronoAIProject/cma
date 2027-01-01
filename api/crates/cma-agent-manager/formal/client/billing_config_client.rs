@@ -1,5 +1,6 @@
 use cma_agent_manager::{
-    funding_credentials, funding_producer_id, usage_api_path_valid, FundingCredentialPlan,
+    billing_target_valid, funding_credentials, funding_producer_id, process_https_endpoint_rule,
+    usage_api_path_rule, usage_api_path_valid, EndpointParts, FundingCredentialPlan,
 };
 use vstd::prelude::*;
 
@@ -56,4 +57,10 @@ pub fn check_usage_api_path(path: &[u8]) {
     assert(valid == expected); // checks usage_api_path_rule as usage_api_path_rule with billing_config_client::check_usage_api_path in process_config_boundary::billing_configuration_preserves_credential_modes_and_paths
     assert(good && !bad);
 }
+pub fn check_billing_target(parts: &EndpointParts<'_>, path: &[u8]) {
+    let accepted = billing_target_valid(parts, path);
+    let ghost expected = process_https_endpoint_rule(parts, true) && usage_api_path_rule(path@, true);
+    assert(accepted == expected); // checks billing_target_rule as billing_target_rule with billing_config_client::check_billing_target in process_config_boundary::billing_configuration_preserves_credential_modes_and_paths
+}
+
 }

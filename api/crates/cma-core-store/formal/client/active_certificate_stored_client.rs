@@ -1,3 +1,5 @@
+use cma_core_store::agent_log_segments::active_proof::stored_rules::active_certificate_carry_rule;
+use cma_core_store::agent_log_segments::active_proof::stored_rules::active_certificate_carry_answers_once;
 use cma_core_store::agent_log_segments::active_proof::stored_rules::{
     certificate_carry, readiness, required_grant, CertificateCarry, ClaimSide, Readiness,
 };
@@ -40,6 +42,23 @@ pub fn the_required_grant_names_every_original_action(database: &str) {
         && grant.actions@.len() == 5 && grant.actions@[0]@ == "find"@ && grant.actions@[1]@ == "insert"@
         && grant.actions@[2]@ == "update"@ && grant.actions@[3]@ == "remove"@ && grant.actions@[4]@ == "listIndexes"@;
     assert(exact); // checks active_certificate_grant_rule with active_certificate_stored_client::the_required_grant_names_every_original_action in active_certificate_prepare::stored_certificates_keep_the_original_claim_and_readiness_choices
+}
+
+proof fn certificate_carry_returns_one_answer<'a, C, F: Fn(&'a C, &'a C) -> bool>(
+    enabled: bool,
+    current: ClaimSide<'a, C>,
+    claimed: ClaimSide<'a, C>,
+    equal: F,
+    answer: Option<CertificateCarry>,
+    alternative: Option<CertificateCarry>,
+)
+    requires
+        active_certificate_carry_answers_once(enabled, current, claimed, equal),
+        active_certificate_carry_rule(enabled, current, claimed, equal, answer),
+        active_certificate_carry_rule(enabled, current, claimed, equal, alternative),
+    ensures
+        answer == alternative,
+{
 }
 
 }

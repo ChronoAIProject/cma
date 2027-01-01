@@ -417,7 +417,7 @@ impl Agent {
         self.transition(AgentStatus::Deleting, at, None)
     }
 
-    // formal: core — Write the failure of a starting Agent, then its next revision. | Agent aggregate without a verified export | next_agent_revision refuses the last revision after the failure was written, as before. | cma_sandbox_domain::agent_transition::admit_agent_failure
+    // formal: blocked — Write the failure of a starting Agent, then its next revision. | cross-crate call | Sandbox Domain proves admit_agent_failure and next_agent_revision. A last revision is refused after the failure was written, as before. | sandbox::agent_service_tests::control::agent_control_service_delete_refuses_a_ready_agent_until_stopped
     pub fn fail(&mut self, failure: TypedFailure, at: String) -> Result<(), SandboxModelError> {
         self.status = admit_agent_failure(self.status, &failure.class, &failure.detail)?;
         self.failure = Some(failure);

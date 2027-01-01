@@ -1,9 +1,12 @@
 //! Bounded witness for the exact published result, without retaining user input.
 //! This witness is untrusted until its digest matches the immutable Publication.
 use crate::agent_capacity_recovery::result_rules::{
-    recovery_identity_matches, recovery_result_bounds_match, recovery_result_completion_matches,
-    recovery_result_log_matches, recovery_result_publication_matches, RecoveryIdentity,
-    RecoveryLog, RecoveryLogBatch, RecoveryPublication, RecoveryResultFacts, ResultPhase,
+    recovery_identity_matches, recovery_publication_accepted, recovery_result_accepted,
+    recovery_result_log_matches, RecoveryIdentity, RecoveryLog, RecoveryLogBatch,
+    RecoveryPublication, RecoveryResultFacts, ResultPhase, RetainedDigest,
+};
+use crate::agent_log_storage::{
+    publication_admission::fingerprint, rollout_slots::rules::slot_fingerprint_matches,
 };
 use layer2_core::sandbox::{
     agent_capacity_recovery::state::{RecoveryPhase, RecoveryWork},
@@ -23,6 +26,14 @@ pub struct ResultBinding {
     pub agent_revision: u64,
     pub through_seq: u64,
     pub published_at: String,
+}
+
+// formal: blocked — Tell the rule whether a stored digest has the generic binary type and borrow its bytes. | BSON | Core Store proves recovery_result_accepted, which decides on both values. | recovery_result::recovery_result_requires_the_exact_completion_time
+fn retained_digest(digest: &Binary) -> RetainedDigest<'_> {
+    RetainedDigest {
+        generic: digest.subtype == BinarySubtype::Generic,
+        bytes: &digest.bytes,
+    }
 }
 
 impl ResultBinding {
@@ -60,52 +71,50 @@ impl ResultBinding {
         Ok(value)
     }
 
-    // formal: core — Check observed work and digest shape before stored result bounds and completion time. | BSON, digest and Layer 2 types | Observe the digest shape and parse the publication time. | agent_capacity_recovery::result_rules::recovery_result_bounds_match
+    // formal: core — Check observed work and digest shape before stored result bounds and completion time. | BSON, digest and Layer 2 types | Observe the shape of both digests and parse the publication time when it is asked. | agent_capacity_recovery::result_rules::recovery_result_accepted
     pub fn validate(&self, work: &RecoveryWork) -> Result<(), SandboxStoreError> {
         work.validate().map_err(|_| super::invalid())?;
-        let valid_digest =
-            |digest: &Binary| digest.subtype == BinarySubtype::Generic && digest.bytes.len() == 32;
-        if !valid_digest(&self.agent_digest)
-            || !valid_digest(&self.logs_digest)
-            || !recovery_result_bounds_match(self.facts(), work.request.failure_seq)
-            || layer2_core::seconds_from_rfc3339(&self.published_at).is_none()
-            || !recovery_result_completion_matches(
-                &self.published_at,
-                result_phase(work.phase),
-                work.completed_at.as_deref(),
-            )
-        {
+        if !recovery_result_accepted(
+            retained_digest(&self.agent_digest),
+            retained_digest(&self.logs_digest),
+            self.facts(),
+            work.request.failure_seq,
+            || layer2_core::seconds_from_rfc3339(&self.published_at),
+            result_phase(work.phase),
+            work.completed_at.as_deref(),
+        ) {
             return Err(super::invalid());
         }
         Ok(())
     }
 
-    // formal: core — Apply retained result validation before calling the canonical digest codec. | BSON, digest and Layer 2 types | Hash the versioned result and work. | agent_capacity_recovery::result_rules::recovery_result_bounds_match
+    // formal: core — Apply retained result validation before calling the canonical digest codec. | BSON, digest and Layer 2 types | Hash the versioned result and work. | agent_capacity_recovery::result_rules::recovery_result_accepted
     pub fn digest(&self, work: &RecoveryWork) -> Result<Binary, SandboxStoreError> {
         self.validate(work)?;
         publication::result_digest(&("cma.capacity-recovery.result/v2", self, work))
     }
 
-    // formal: core — Apply the exact immutable publication coordinates after receipt and digest validation. | BSON, digest and Layer 2 types | Validate the receipt, then project its coordinates. | agent_capacity_recovery::result_rules::recovery_result_publication_matches
+    // formal: core — Apply the exact immutable publication coordinates after receipt and digest validation. | BSON, digest and Layer 2 types | Validate the receipt, then project its coordinates. | agent_capacity_recovery::result_rules::recovery_publication_accepted
     pub fn require_publication(
         &self,
         work: &RecoveryWork,
         receipt: &Publication,
     ) -> Result<(), SandboxStoreError> {
         receipt.validate()?;
-        if receipt.result_digest != self.digest(work)?
-            || !recovery_result_publication_matches(
-                self.facts(),
-                publication_values(receipt),
-                result_phase(work.phase),
-            )
-        {
+        if !recovery_publication_accepted(
+            &receipt.result_digest,
+            &self.digest(work)?,
+            |stored, computed| stored == computed,
+            self.facts(),
+            publication_values(receipt),
+            result_phase(work.phase),
+        ) {
             return Err(super::invalid());
         }
         Ok(())
     }
 
-    // formal: core — Apply the exact completion log rule before validating the original digest. | BSON, digest and Layer 2 types | Project the single status entry, then hash the original entries. | agent_capacity_recovery::result_rules::recovery_result_log_matches
+    // formal: core — Apply the exact completion log rule before validating the original digest. | BSON, digest and Layer 2 types | Project the single status entry, then hash the original entries. Also decided by agent_log_storage::rollout_slots::rules::slot_fingerprint_matches. | agent_capacity_recovery::result_rules::recovery_result_log_matches
     pub fn require_logs(
         &self,
         work: &RecoveryWork,
@@ -134,7 +143,11 @@ impl ResultBinding {
             work.target.active_turn,
             observed,
         );
-        if !valid || self.logs_digest != publication::result_digest(&logs)? {
+        if !valid {
+            return Err(super::invalid());
+        }
+        let computed = publication::result_digest(&logs)?;
+        if !slot_fingerprint_matches(&fingerprint(&self.logs_digest), &fingerprint(&computed)) {
             return Err(super::invalid());
         }
         Ok(())

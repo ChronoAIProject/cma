@@ -53,6 +53,11 @@ pub open spec fn work_hint_rule(stored: Option<bool>, claimed: bool, matches: bo
     matches == (stored is Some && (claimed ==> stored->0))
 }
 
+pub open spec fn sandbox_work_columns_rule<T>(lease_expiry: Option<T>, columns: (bool, Option<T>)) -> bool {
+    &&& (columns.0 <==> lease_expiry is Some)
+    &&& columns.1 == lease_expiry
+}
+
 pub open spec fn control_character(scalar: char) -> bool {
     (scalar as u32) < 32 || 127 <= (scalar as u32) < 160
 }
@@ -87,6 +92,12 @@ pub open spec fn new_row_rule(
 
 pub open spec fn replacement_row_rule<E>(archive: Option<Option<&E>>, allowed: bool) -> bool {
     !allowed <==> archive == Some(None::<&E>)
+}
+
+/// The generation is read only from a row with the right identity. It then has one answer.
+#[verifier::prophetic]
+pub open spec fn sandbox_generation_answers<E, F: FnOnce() -> Result<bool, E>>(identity: bool, generation: F) -> bool {
+    identity ==> crate::rules::answers_one_result(generation)
 }
 
 #[verifier::prophetic]

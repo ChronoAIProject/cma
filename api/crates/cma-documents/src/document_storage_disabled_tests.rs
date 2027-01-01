@@ -1,6 +1,6 @@
 use super::failure_tests::{authorize, client_with_policy, key, operation};
 use super::*;
-use crate::dependency_test_support::{finish, Peer};
+use crate::document_storage::test_support::{finish, Peer};
 use serde_json::json;
 
 #[tokio::test]

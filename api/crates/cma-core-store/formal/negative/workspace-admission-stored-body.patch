@@ -3,5 +3,5 @@
 @@ -261,3 +261,3 @@
      match stored {
 -        Some(stored) => equal(stored, expected),
-+        Some(stored) => equal(stored, stored),
++        Some(stored) => !equal(stored, expected),
          None => false,

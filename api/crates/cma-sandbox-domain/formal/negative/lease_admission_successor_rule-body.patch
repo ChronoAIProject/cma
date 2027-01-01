@@ -1,0 +1,8 @@
+--- a/src/lease.rs
++++ b/src/lease.rs
+@@ -185,5 +185,4 @@
+         };
+         if admitted_at < 0
+-            || self.op_kind as u8 != kind as u8
+             || self.admitted_fence.is_some()
+             || !matches!(self.phase, OpExecPhase::Executing)

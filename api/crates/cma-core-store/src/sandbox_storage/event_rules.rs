@@ -84,7 +84,7 @@ pub struct SnapshotEventConflict;
 
 /// Confirm the exact retained event or report a conflicting sequence.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires stored matches Some(actual) ==> same_event.requires((&actual, expected)),
+    requires snapshot_event_answers(stored, expected, same_event),
     ensures snapshot_event_confirmation_rule(stored, expected, same_event, result)
 ))]
 pub fn confirm_snapshot_event<T>(

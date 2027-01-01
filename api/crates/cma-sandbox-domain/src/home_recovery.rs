@@ -60,9 +60,7 @@ pub fn claim_is_retained(released: bool, pool: Option<(bool, bool)>) -> bool {
 
 /// Rule — A pool record alone decides its claim, and only for its own request. Without a record the receipt decides.
 #[cfg_attr(verus_keep_ghost, verus_spec(claim =>
-    requires
-        pool matches Some((Some(held), request)) ==> same_request.requires((&held, request)),
-        pool is None ==> received.requires(()),
+    requires native_claim_has_one_answer(pool, same_request, received),
     ensures native_claim_rule(pool, same_request, received, claim)
 ))]
 pub fn native_claim_source<C, Q>(
@@ -117,9 +115,7 @@ pub fn retained_runtime<T>(current: Option<T>, suspended: Option<T>) -> Option<T
 
 /// Rule — Only the executing Revive that the Sandbox still holds may use the Home that it recorded.
 #[cfg_attr(verus_keep_ghost, verus_spec(held =>
-    requires
-        lease.0 matches Some(stored) ==> same_lease.requires((stored, lease.1)),
-        home.0 matches Some(stored) ==> same_home.requires((stored, home.1)),
+    requires revive_home_comparisons_one_answer(kind, phase, lease, home, same_lease, same_home),
     ensures revive_home_rule(kind, phase, lease, home, same_lease, same_home, held)
 ))]
 pub fn revive_holds_home<L, H>(

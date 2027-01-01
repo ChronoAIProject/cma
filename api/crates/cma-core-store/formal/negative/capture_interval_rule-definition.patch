@@ -1,6 +1,6 @@
 --- a/src/segment_indexed_capture/rules_spec.rs
 +++ b/src/segment_indexed_capture/rules_spec.rs
-@@ -19,3 +19,3 @@
+@@ -18,3 +18,3 @@
          match result {
 -            Some(interval) => interval.first as int == original as int + 1
 +            Some(interval) => interval.first >= original

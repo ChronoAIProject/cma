@@ -51,12 +51,13 @@ pub open spec fn retry_revisions_rule(stored: &RetryRevisions, observed: &RetryR
 }
 
 pub open spec fn retry_held_rule(
-    stored: Option<StoredRetry>, observed: &RetryRevisions, now: u64, result: bool,
+    stored: Option<StoredRetry>, observed: &RetryRevisions, now: u64, result: Option<u64>,
 ) -> bool {
-    result <==> {
+    let held = {
         &&& stored is Some && retry_revisions_rule(&stored->0.revisions, observed, true)
         &&& stored->0.until matches Some(until) && now < until && until - now <= 300
-    }
+    };
+    result == if held { stored->0.until } else { None::<u64> }
 }
 
 pub open spec fn retry_step_rule(

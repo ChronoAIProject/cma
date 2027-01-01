@@ -14,7 +14,7 @@ use mongodb::{error::Error, ClientSession};
 use super::command_timing::CommandTiming;
 use super::guarded::{GuardedTerminal as _, TerminalSession};
 use super::publication_rules::{
-    abort_confirmed, barrier_cleanup, commit_admission, commit_is_unknown, fence_cleanup,
+    abort_confirmed, barrier_cleanup, commit_admission, commit_notifies_observer, fence_cleanup,
     first_read, precommit_refusal, BarrierCleanup, CommitAdmission, FenceCleanup, FirstRead,
 };
 
@@ -36,7 +36,7 @@ pub async fn publication_scope<T>(
     FENCE.scope(fence, work).await
 }
 
-// formal: no decision — Forward to the fence of the current scope, if there is one.
+// formal: blocked — Forward the caller's session to the current fence once if scoped and retain its error. | tokio::task_local and MongoDB driver | The scope and session are runtime values. | transaction_publication::a_scoped_start_runs_the_original_fence_once
 async fn fence_current(session: &mut ClientSession) -> Result<(), Error> {
     if let Ok(fence) = FENCE.try_with(Arc::clone) {
         fence.fence(session).await?;
@@ -66,14 +66,14 @@ struct GuardedCommit<'a, F> {
 impl<F: FnMut() + Send> CommitOperation for GuardedCommit<'_, F> {
     type Error = Error;
 
-    // formal: core — Send one guarded commit and report an unknown result to the observer. | MongoDB driver | The Kit names the kind of a failed commit. | transaction_terminal::publication_rules::commit_is_unknown
+    // formal: core — Notify the observer once exactly when the guarded commit result is unknown. | MongoDB driver and observer | The guard supplies the actual result and the observer runs once on the proved selection. | transaction_terminal::publication_rules::commit_notifies_observer
     async fn commit(&mut self) -> Result<(), CommitFailure<Error>> {
         let result = self
             .session
             .commit_guarded()
             .await
             .map_err(CommitFailure::from);
-        if commit_is_unknown(&result) {
+        if commit_notifies_observer(&result) {
             (self.unknown)();
         }
         result

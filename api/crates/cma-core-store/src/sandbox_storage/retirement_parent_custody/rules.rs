@@ -32,9 +32,7 @@ pub fn settled_credential<R, A, D>(
 
 /// Rule — The next credential is the current one, or exactly the settled form of the current one.
 #[cfg_attr(verus_keep_ghost, verus_spec(preserved =>
-    requires
-        forall |left: &C, right: &C| #[trigger] equal.requires((left, right)),
-        settle.requires((current,)),
+    requires credential_answers(current, next, settle, equal),
     ensures credential_custody_rule(current, next, settle, equal, preserved)
 ))]
 pub fn credential_custody<C, S: FnOnce(&C) -> C, F: Fn(&C, &C) -> bool>(
@@ -56,10 +54,7 @@ pub struct ChangedCustody;
 
 /// Rule — Without an action every parent passes. An action must match both parents, and the save must retain the lifecycle and the credential custody.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires
-        forall |action: &A, parent: &P| #[trigger] matches.requires((action, parent)),
-        forall |left: &P, right: &P| #[trigger] same_lifecycle.requires((left, right)),
-        forall |left: &P, right: &P| #[trigger] keeps_credential.requires((left, right)),
+    requires parent_answers(action, current, next, matches, same_lifecycle, keeps_credential),
     ensures parent_custody_rule(action, current, next, matches, same_lifecycle, keeps_credential, result)
 ))]
 pub fn parent_custody<A, P, M, L, C>(

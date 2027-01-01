@@ -200,6 +200,29 @@ fn a_snapshot_accepts_only_a_renewal_of_its_lease() {
         !retained_snapshot_matches(&doc! {}, &expected, |_| Ok(changed.clone())).unwrap(),
         "every other stored field must be unchanged"
     );
+
+    use cma_core_store::retained_provider_readback::revive_readback_rules::compared_lease;
+
+    let admitted = revive_lease();
+    let mut current = admitted.clone();
+    current.lease_until_ms += 1;
+    assert_eq!(
+        compared_lease(Some(&admitted), Some(&current)),
+        Some(&current)
+    );
+    current.op_fence += 1;
+    assert_eq!(
+        compared_lease(Some(&admitted), Some(&current)),
+        Some(&admitted)
+    );
+    current = admitted.clone();
+    current.lease_until_ms -= 1;
+    assert_eq!(
+        compared_lease(Some(&admitted), Some(&current)),
+        Some(&admitted)
+    );
+    assert_eq!(compared_lease(Some(&admitted), None), Some(&admitted));
+    assert_eq!(compared_lease(None, Some(&current)), None);
 }
 
 #[test]
@@ -331,6 +354,8 @@ async fn a_target_of_another_operation_reads_no_row() {
         ("runtime-a", "boot-a", "home-a")
     );
     assert!(retained_target(MajorOpKind::UpdateSandboxImage, &target, 7).is_none());
+    assert!(retained_target(MajorOpKind::PauseSandbox, &allocation_target(), 7).is_none());
+    assert!(retained_target(MajorOpKind::ReviveSandbox, &runtime_target(), 7).is_none());
 }
 
 #[test]
@@ -346,7 +371,9 @@ fn a_row_needs_its_target_and_a_renewed_lease() {
         &requested,
         same
     ));
-    assert!(!stored_target_matches(None, &requested, same));
+    assert!(!stored_target_matches(None, &requested, |_, _| {
+        panic!("an unreadable target has nothing to compare")
+    }));
     assert!(!stored_target_matches(
         Some(&revive().quiescence_target),
         &requested,
@@ -377,4 +404,118 @@ fn a_row_needs_its_target_and_a_renewed_lease() {
             RetainedCustody::Superseded
         ));
     }
+}
+
+fn allocation_target() -> QuiescenceTarget {
+    QuiescenceTarget::Allocation {
+        allocation_id: "allocation-a".into(),
+        claim: None,
+        controller: None,
+    }
+}
+
+#[test]
+fn a_retained_row_needs_both_counters_and_its_target() {
+    use cma_core_store::retained_provider_readback::provider_row_matches_target;
+    use mongodb::bson::doc;
+
+    let row = doc! { "op_attempt": 2_i32, "runtime_generation": 7_i64 };
+    let target = runtime_target();
+    let same = |left: &QuiescenceTarget, right: &QuiescenceTarget| left == right;
+    assert!(provider_row_matches_target(
+        &row,
+        (2, 7),
+        Some(&target),
+        &target,
+        same
+    ));
+    assert!(!provider_row_matches_target(
+        &row,
+        (2, 7),
+        Some(&allocation_target()),
+        &target,
+        same,
+    ));
+    for expected in [(1, 7), (2, 8)] {
+        assert!(!provider_row_matches_target(
+            &row,
+            expected,
+            Some(&target),
+            &target,
+            |_, _| { panic!("a stale counter must stop before comparing the target") }
+        ));
+    }
+    assert!(!provider_row_matches_target(
+        &row,
+        (2, 7),
+        None,
+        &target,
+        |_, _| { panic!("an absent target must not be compared") }
+    ));
+}
+
+#[test]
+fn the_read_guard_requires_the_named_operation() {
+    use cma_core_store::retained_provider_readback::revive_readback_rules::{
+        retained_read_guard, RetainedReadGuard,
+    };
+
+    let sandbox = OperationResource::Sandbox;
+    let pause = MajorOpKind::PauseSandbox;
+    let revive = MajorOpKind::ReviveSandbox;
+    for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
+        for resource in [
+            OperationResource::Agent("agent-a".into()),
+            OperationResource::Workspace("workspace-a".into()),
+        ] {
+            assert!(matches!(
+                retained_read_guard(&resource, pause, pause, phase),
+                RetainedReadGuard::Refused
+            ));
+        }
+        assert!(matches!(
+            retained_read_guard(&sandbox, pause, revive, phase),
+            RetainedReadGuard::Refused
+        ));
+    }
+    assert!(matches!(
+        retained_read_guard(&sandbox, pause, pause, OpExecPhase::Executing),
+        RetainedReadGuard::BeforeDeadline
+    ));
+    assert!(matches!(
+        retained_read_guard(&sandbox, revive, revive, OpExecPhase::FencingRollback),
+        RetainedReadGuard::PhaseOnly
+    ));
+}
+
+#[test]
+fn a_permit_requires_both_the_route_and_request() {
+    use cma_core_store::retained_provider_readback::transition_permit_rules::{
+        qualified_permit_route, PermitPurpose,
+    };
+
+    let resource = OperationResource::Sandbox;
+    let select = |observed, purpose, proposed, kind, generations| {
+        qualified_permit_route(
+            &resource,
+            "sandbox-a",
+            observed,
+            purpose,
+            proposed,
+            kind,
+            OpExecPhase::FencingRollback,
+            generations,
+        )
+    };
+    let pause = MajorOpKind::PauseSandbox;
+    let revive = MajorOpKind::ReviveSandbox;
+    let forward = PermitPurpose::Forward;
+    let rollback = PermitPurpose::ReviveRollback;
+    let read = select("sandbox-a", forward, None, pause, (7, 7)).unwrap();
+    assert_eq!(read.effect, "pause.suspend");
+    assert!(select("sandbox-a", forward, Some(&7), pause, (7, 7)).is_none());
+    assert!(select("sandbox-b", forward, None, pause, (7, 7)).is_none());
+    assert!(select("sandbox-a", rollback, Some(&7), revive, (7, 8)).is_none());
+    let current = select("sandbox-a", rollback, Some(&8), revive, (8, 8)).unwrap();
+    assert_eq!(current.field, "op_revive_rollback_suspend_permit");
 }

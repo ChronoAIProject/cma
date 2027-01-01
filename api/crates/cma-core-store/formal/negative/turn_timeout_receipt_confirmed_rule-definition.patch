@@ -1,0 +1,7 @@
+--- a/src/turn_timeout_publication/rules_spec.rs
++++ b/src/turn_timeout_publication/rules_spec.rs
+@@ -79,3 +79,3 @@
+             #[trigger] status.ensures((), found)
+-                && result == (found matches Some(value) && value is Failed)
++                && result == (found matches Some(value) && value is Completed)
+     } else {

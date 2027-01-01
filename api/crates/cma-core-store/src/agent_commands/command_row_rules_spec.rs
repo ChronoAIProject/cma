@@ -88,6 +88,18 @@ pub open spec fn command_status_mirror_result(stored: Option<&str>, projected: &
     result <==> (stored matches Some(value) && value@ == projected@)
 }
 
+// Two values are compared only when both are there. The comparison then has one answer.
+#[verifier::prophetic]
+pub open spec fn exact_mirror_answers_once<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    expected: Option<&'a T>, stored: Option<&'a T>, equal: F,
+) -> bool {
+    match (expected, stored) {
+        (Some(left), Some(right)) => forall |one: bool, other: bool|
+            #[trigger] equal.ensures((left, right), one) && #[trigger] equal.ensures((left, right), other) ==> one == other,
+        _ => true,
+    }
+}
+
 #[verifier::prophetic]
 pub open spec fn command_exact_mirror_result<'a, T, F: Fn(&'a T, &'a T) -> bool>(
     expected: Option<&'a T>, stored: Option<&'a T>, equal: F, result: bool,
@@ -138,11 +150,16 @@ pub open spec fn reconcile_agent_id_result(id: &str, result: Option<&str>) -> bo
     }
 }
 
-/// The shard of this Sandbox has one answer.
+// The shard is asked only for a Sandbox ID that both rows name. That ID then has one shard.
 #[verifier::prophetic]
-pub open spec fn one_shard_answer<'a, F: Fn(&'a str) -> u16>(shard_for: F, id: &'a str) -> bool {
-    forall |one: u16, other: u16| #[trigger] shard_for.ensures((id,), one) && #[trigger] shard_for.ensures((id,), other)
-        ==> one == other
+pub open spec fn sandbox_shard_answers_once<'a, F: Fn(&'a str) -> u16>(
+    outer: Option<&'a str>, nested: Option<&str>, shard_for: F,
+) -> bool {
+    match (outer, nested) {
+        (Some(id), Some(parent)) => id@.len() > 0 && parent@ == id@ ==> forall |one: u16, other: u16|
+            #[trigger] shard_for.ensures((id,), one) && #[trigger] shard_for.ensures((id,), other) ==> one == other,
+        _ => true,
+    }
 }
 
 #[verifier::prophetic]

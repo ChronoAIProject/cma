@@ -32,7 +32,7 @@ pub fn field_base(name: &str) -> usize {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(own => ensures log_field_prefix(name.spec_bytes(), own)))]
-fn names_log_field(name: &str) -> bool {
+pub fn names_log_field(name: &str) -> bool {
     let bytes = name.as_bytes();
     let prefix = &LOG_FIELD_PREFIX;
     if bytes.len() < prefix.len() {

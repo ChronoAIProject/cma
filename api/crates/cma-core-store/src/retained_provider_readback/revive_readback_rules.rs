@@ -1,7 +1,10 @@
 //! Decide which retained operation row a readback may use.
 
-use super::rules::{PauseReplayTarget, ProviderClaimVersion, ReviveAllocation};
-use cma_operation_runner::fenced_timeout::QuiescenceTarget;
+use super::rules::{
+    retained_provider_counters_match, ProviderClaimVersion, ReviveAllocation, StoredCounter,
+};
+use crate::sandbox_transactions::pause_source::PauseReplayTarget;
+use cma_operation_runner::fenced_timeout::{OperationResource, QuiescenceTarget};
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind},
     status::WorktreeStatus,
@@ -21,13 +24,16 @@ pub enum RetainedReadGuard {
 }
 
 /// Rule — Only the named Sandbox operation is read, and execution also needs its deadline.
-#[cfg_attr(verus_keep_ghost, verus_spec(guard => ensures retained_read_guard_rule(is_sandbox, same_kind, phase, guard)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(guard =>
+    ensures retained_read_guard_rule(resource, observed, requested, phase, guard)
+))]
 pub fn retained_read_guard(
-    is_sandbox: bool,
-    same_kind: bool,
+    resource: &OperationResource,
+    observed: MajorOpKind,
+    requested: MajorOpKind,
     phase: OpExecPhase,
 ) -> RetainedReadGuard {
-    if !is_sandbox || !same_kind {
+    if !matches!(resource, OperationResource::Sandbox) || observed as u8 != requested as u8 {
         return RetainedReadGuard::Refused;
     }
     match phase {
@@ -124,7 +130,8 @@ pub fn retained_target(
 
 /// Rule — A row without a readable target, or with another one, is not the row of this operation.
 #[cfg_attr(verus_keep_ghost, verus_spec(matches =>
-    requires stored matches Some(recorded) ==> crate::rules::answers_one_result_for(same, recorded, requested),
+    requires stored matches Some(recorded) ==> (same.requires((recorded, requested))
+        && retained_comparison_single_answer(same, (recorded, requested))),
     ensures stored_target_rule(stored, requested, same, matches)
 ))]
 pub fn stored_target_matches<T>(
@@ -136,6 +143,25 @@ pub fn stored_target_matches<T>(
         Some(recorded) => same(recorded, requested),
         None => false,
     }
+}
+
+// Rule — Require the original attempt and generation before comparing the stored target with the requested one.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    requires stored matches Some(recorded) ==> (
+        retained_row_counters_current(counters, expected)
+        ==> (same.requires((recorded, requested))
+            && retained_comparison_single_answer(same, (recorded, requested)))),
+    ensures retained_row_binding(counters, expected, stored, requested, same, accepted)
+))]
+pub fn retained_row_matches<T>(
+    counters: (StoredCounter, StoredCounter),
+    expected: (u32, u64),
+    stored: Option<T>,
+    requested: T,
+    same: impl FnOnce(T, T) -> bool,
+) -> bool {
+    retained_provider_counters_match(counters.0, counters.1, expected.0, expected.1)
+        && stored_target_matches(stored, requested, same)
 }
 
 /// Whether the operation still holds the row that it reads.

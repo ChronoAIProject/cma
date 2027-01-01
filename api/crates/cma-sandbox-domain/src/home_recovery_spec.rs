@@ -32,6 +32,28 @@ pub open spec fn retained_claim_rule(released: bool, pool: Option<(bool, bool)>,
     !retained <==> released || (pool matches Some((cleaned, cleanup_started)) && (cleaned || cleanup_started))
 }
 
+/// A populated record compares its held claim. Without a record, the receipt supplies the entire optional claim.
+#[verifier::prophetic]
+pub open spec fn native_claim_has_one_answer<C, Q, F: FnOnce(&C, Q) -> bool, G: FnOnce() -> Option<C>>(
+    pool: Option<(Option<C>, Q)>, same_request: F, received: G,
+) -> bool {
+    match pool {
+        Some((Some(held), request)) => {
+            &&& same_request.requires((&held, request))
+            &&& (same_request.ensures((&held, request), true) || same_request.ensures((&held, request), false))
+            &&& !(same_request.ensures((&held, request), true) && same_request.ensures((&held, request), false))
+        },
+        Some((None, _)) => true,
+        None => {
+            &&& received.requires(())
+            &&& exists |answer: Option<C>| #[trigger] received.ensures((), answer)
+            &&& forall |first: Option<C>, second: Option<C>|
+                #[trigger] received.ensures((), first) && #[trigger] received.ensures((), second)
+                    ==> first == second
+        },
+    }
+}
+
 #[verifier::prophetic]
 pub open spec fn native_claim_rule<C, Q, F: FnOnce(&C, Q) -> bool, G: FnOnce() -> Option<C>>(
     pool: Option<(Option<C>, Q)>, same_request: F, received: G, claim: Option<C>,
@@ -73,6 +95,24 @@ pub open spec fn revive_home_rule<L, H, F: FnOnce(L, L) -> bool, G: FnOnce(H, H)
         && same_home.ensures((home.0->0, home.1), true)
     &&& !held ==> !present || same_lease.ensures((lease.0->0, lease.1), false)
         || same_home.ensures((home.0->0, home.1), false)
+}
+
+#[verifier::prophetic]
+pub open spec fn revive_home_comparisons_one_answer<L, H, F: FnOnce(L, L) -> bool, G: FnOnce(H, H) -> bool>(
+    kind: MajorOpKind, phase: OpExecPhase, lease: (Option<L>, L), home: (Option<H>, H),
+    same_lease: F, same_home: G,
+) -> bool {
+    if kind is ReviveSandbox && phase is Executing && lease.0 is Some && home.0 is Some {
+        let lease_pair = (lease.0->0, lease.1);
+        let home_pair = (home.0->0, home.1);
+        &&& same_lease.requires(lease_pair)
+        &&& !(same_lease.ensures(lease_pair, true) && same_lease.ensures(lease_pair, false))
+        &&& same_lease.ensures(lease_pair, true) ==> (
+            same_home.requires(home_pair)
+            && !(same_home.ensures(home_pair, true) && same_home.ensures(home_pair, false)))
+    } else {
+        true
+    }
 }
 
 } // verus!

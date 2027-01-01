@@ -80,7 +80,7 @@ verus! {
             other@ != read@(LockTerm::Id), other@ != read@(LockTerm::Version), other@ != read@(LockTerm::Revision),
     {
         let terms = parent_lock_terms();
-        assert(five_selected(terms, exact(read@, kept@), read@) && !five_selected(terms, changed(read@, kept@, LockTerm::Id, other@), read@) && !five_selected(terms, changed(read@, kept@, LockTerm::Version, other@), read@) && !five_selected(terms, changed(read@, kept@, LockTerm::Revision, other@), read@) && !five_selected(terms, marked(read@, kept@, "channel_reuse_cleanup_execution"@), read@) && !five_selected(terms, marked(read@, kept@, "owned_workspace_cleanup_admission_v1"@), read@)); // checks recovery_parent_rule as worktree-recovery-parent with agent_worktree_recovery_client::a_cleaned_parent_is_not_fenced in agent_worktree_recovery::each_row_is_selected_as_it_was_read
+        assert(five_selected(terms, exact(read@, kept@), read@) && !five_selected(terms, changed(read@, kept@, LockTerm::Id, other@), read@) && !five_selected(terms, changed(read@, kept@, LockTerm::Version, other@), read@) && !five_selected(terms, changed(read@, kept@, LockTerm::Revision, other@), read@) && !five_selected(terms, marked(read@, kept@, "channel_reuse_cleanup_execution"@), read@) && !five_selected(terms, marked(read@, kept@, "owned_workspace_cleanup_admission_v1"@), read@)); // checks worktree_recovery_parent_rule as worktree-recovery-parent with agent_worktree_recovery_client::a_cleaned_parent_is_not_fenced in agent_worktree_recovery::each_row_is_selected_as_it_was_read
     }
 
     pub fn the_worktree_of_another_agent_stays(read: Ghost<spec_fn(LockTerm) -> int>, other: Ghost<int>, kept: &str)
@@ -167,11 +167,24 @@ verus! {
 
     pub fn each_worktree_must_prove_the_recovery() {
         let proved = recovery_is_proved(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) });
-        let agent = recovery_is_proved(false, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) });
-        let retained = recovery_is_proved(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(false) { Ok(false) }, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) });
+        let agent = recovery_is_proved(false, || -> (r: Result<bool, u8>) requires false { Ok(true) }, || -> (r: Result<bool, u8>) requires false { Ok(true) });
+        let retained = recovery_is_proved(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(false) { Ok(false) }, || -> (r: Result<bool, u8>) requires false { Ok(true) });
         let successor = recovery_is_proved(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(false) { Ok(false) });
-        let unread = recovery_is_proved(true, || -> (r: Result<bool, u8>) ensures r == Err::<bool, u8>(7) { Err(7) }, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) });
+        let unread = recovery_is_proved(true, || -> (r: Result<bool, u8>) ensures r == Err::<bool, u8>(7) { Err(7) }, || -> (r: Result<bool, u8>) requires false { Ok(true) });
         let later = recovery_is_proved(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, || -> (r: Result<bool, u8>) ensures r == Err::<bool, u8>(8) { Err(8) });
         assert(proved == Ok::<bool, u8>(true) && agent == Ok::<bool, u8>(false) && retained == Ok::<bool, u8>(false) && successor == Ok::<bool, u8>(false) && unread == Err::<bool, u8>(7) && later == Err::<bool, u8>(8)); // checks recovery_proof_rule as worktree-recovery-proof with agent_worktree_recovery_client::each_worktree_must_prove_the_recovery in joined_evidence::a_recovery_needs_its_agent_and_both_worktrees
+    }
+
+    /// The same evidence has one answer, an error included.
+    proof fn a_recovery_has_one_answer<E, F: FnOnce() -> Result<bool, E>, G: FnOnce() -> Result<bool, E>>(
+        agent: bool, retained: F, successor: G, one: Result<bool, E>, other: Result<bool, E>,
+    )
+        requires
+            recovery_reads_answer(agent, retained, successor),
+            recovery_proof_rule(agent, retained, successor, one),
+            recovery_proof_rule(agent, retained, successor, other),
+        ensures
+            one == other,
+    {
     }
 }

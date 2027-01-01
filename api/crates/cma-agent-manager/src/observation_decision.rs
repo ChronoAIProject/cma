@@ -177,7 +177,7 @@ pub fn proc_status_fold(fields: &[(ProcStatusField, Option<u64>)]) -> ProcStatus
             ProcStatusField::Threads => memory.threads = value,
         }
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             let prefix = fields@.take(index as int);
             let updated = fields@.take(index + 1);
             assert(updated =~= prefix.push((field, value)));
@@ -189,6 +189,6 @@ pub fn proc_status_fold(fields: &[(ProcStatusField, Option<u64>)]) -> ProcStatus
         index += 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof! { assert(fields@.take(index as int) =~= fields@); }
+    ::vstd::prelude::proof! { assert(fields@.take(index as int) =~= fields@); }
     memory
 }

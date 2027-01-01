@@ -15,7 +15,7 @@ pub struct TombstoneParentFacts<'a, H> {
 
 /// `same_home` compares the two complete Homes.
 #[cfg_attr(verus_keep_ghost, verus_spec(matches =>
-    requires forall |left: &'a Option<H>, right: &'a Option<H>| #[trigger] same_home.requires((left, right)),
+    requires parent_home_answers(&expected, &observed, same_home),
     ensures tombstone_parent_rule(&expected, &observed, same_home, matches),
 ))]
 pub fn tombstone_parent_matches<'a, H, F: Fn(&'a Option<H>, &'a Option<H>) -> bool>(

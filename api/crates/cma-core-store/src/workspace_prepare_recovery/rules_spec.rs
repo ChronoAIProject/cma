@@ -34,7 +34,7 @@ pub open spec fn prepare_field_rule(null: Option<bool>, field: StoredField) -> b
     &&& (field is Stored <==> null == Some(false))
 }
 
-pub open spec fn recovery_count_rule(removed_at: StoredField, counted: bool) -> bool {
+pub open spec fn prepare_recovery_count_rule(removed_at: StoredField, counted: bool) -> bool {
     !counted <==> removed_at is Missing || removed_at is Null
 }
 

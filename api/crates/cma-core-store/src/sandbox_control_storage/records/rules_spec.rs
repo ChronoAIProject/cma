@@ -1,4 +1,14 @@
 verus! {
+    /// The record is validated once. Only a valid one is encoded, with one result.
+    #[verifier::prophetic]
+    pub open spec fn control_write_answers<T, D, E, V: FnOnce(&T) -> Result<(), E>, F: FnOnce(&T) -> Result<D, E>>(
+        record: &T, validate: V, encode: F,
+    ) -> bool {
+        &&& crate::rules::answers_one_result_to(validate, record)
+        &&& forall |checked: Result<(), E>| #[trigger] validate.ensures((record,), checked) && checked is Ok
+            ==> crate::rules::answers_one_result_to(encode, record)
+    }
+
     #[verifier::prophetic]
     pub open spec fn validated_control_write_rule<
         T, D, E, V: FnOnce(&T) -> Result<(), E>, F: FnOnce(&T) -> Result<D, E>,
@@ -8,6 +18,12 @@ verus! {
                 Err(error) => result == Err(error),
                 Ok(()) => encode.ensures((record,), result),
             }
+    }
+
+    /// Only a decoded record is compared. The comparison has one result, an error included.
+    #[verifier::prophetic]
+    pub open spec fn control_read_answers<T, E, F: FnOnce(&T) -> Result<bool, E>>(decoded: Result<T, E>, compare: F) -> bool {
+        decoded matches Ok(record) ==> crate::rules::answers_one_result_to(compare, &record)
     }
 
     #[verifier::prophetic]
@@ -37,6 +53,14 @@ verus! {
             || (observed matches IndexValue::Flag(flag)
                 && expected == IndexValue::Flag(flag))
         )
+    }
+
+    pub open spec fn indexed_field_agrees(field: IndexedField<'_>) -> bool {
+        control_index_agrees_rule(field.key, field.observed, field.expected, true)
+    }
+
+    pub open spec fn every_control_index_rule(fields: &[IndexedField<'_>], agree: bool) -> bool {
+        agree <==> forall |i: int| 0 <= i < fields@.len() ==> indexed_field_agrees(#[trigger] fields@[i])
     }
 
     pub open spec fn control_ledger_index_plan_rule(plan: [ControlLedgerIndex; 5]) -> bool {

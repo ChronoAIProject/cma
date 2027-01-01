@@ -6,9 +6,7 @@ include!("rules_spec.rs");
 
 /// Preserve the validation refusal or encode the same validated record.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires
-        validate.requires((record,)),
-        encode.requires((record,)),
+    requires control_write_answers(record, validate, encode),
     ensures validated_control_write_rule(record, validate, encode, result)
 ))]
 pub fn validated_control_write<T, D, E>(
@@ -22,7 +20,7 @@ pub fn validated_control_write<T, D, E>(
 
 /// Return the decoded record only after its validated indexed fields agree.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires decoded matches Ok(record) ==> compare.requires((&record,)),
+    requires control_read_answers(decoded, compare),
     ensures indexed_control_read_rule(decoded, compare, mismatch, result)
 ))]
 pub fn indexed_control_read<T, E>(
@@ -38,6 +36,7 @@ pub fn indexed_control_read<T, E>(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub enum IndexValue<'a> {
     Text(&'a str),
     Signed(i64),
@@ -57,6 +56,33 @@ pub fn control_index_agrees(key: &str, observed: IndexValue<'_>, expected: Index
         (IndexValue::Flag(left), IndexValue::Flag(right)) => left == right,
         _ => false,
     }
+}
+
+/// One indexed field as it is stored, beside the same field of the decoded record.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct IndexedField<'a> {
+    pub key: &'a str,
+    pub observed: IndexValue<'a>,
+    pub expected: IndexValue<'a>,
+}
+
+/// Accept a stored record only when every one of its indexed fields agrees, at whatever place it stands.
+#[cfg_attr(verus_keep_ghost, verus_spec(agree => ensures every_control_index_rule(fields, agree)))]
+pub fn every_control_index_agrees(fields: &[IndexedField<'_>]) -> bool {
+    let mut agree = true;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= fields.len(),
+            agree == forall |i: int| 0 <= i < index ==> indexed_field_agrees(#[trigger] fields@[i]),
+        decreases fields.len() - index,
+    ))]
+    while index < fields.len() {
+        let field = &fields[index];
+        let here = control_index_agrees(field.key, field.observed, field.expected);
+        agree = agree && here;
+        index += 1;
+    }
+    agree
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

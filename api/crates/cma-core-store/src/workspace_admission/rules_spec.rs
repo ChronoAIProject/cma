@@ -26,6 +26,21 @@ pub open spec fn same_owner_and_profile(stored: AdmittedIdentity<'_>, requested:
     &&& stored.profile_digest@ == requested.profile_digest@
 }
 
+/// The Profiles are compared only for a reserved Workspace whose other fields agree. The comparison then has one
+/// answer.
+#[verifier::prophetic]
+pub open spec fn reserved_profile_answers<'a, P, F: Fn(&'a P, &'a P) -> bool>(
+    stored: AdmittedIdentity<'_>, requested: AdmittedIdentity<'_>, reserved: Option<ReservedWorkspace<'a, P>>,
+    same_profile: F,
+) -> bool {
+    match reserved {
+        None => true,
+        Some(reserved) => same_owner_and_profile(stored, requested) && stored.id@ == reserved.id@
+            && stored.name@ == requested.name@ && stored.path@ == requested.path@
+            ==> crate::rules::answers_one_result_for(same_profile, reserved.stored, reserved.requested),
+    }
+}
+
 #[verifier::prophetic]
 pub open spec fn repeated_admission_rule<'a, P, F: Fn(&'a P, &'a P) -> bool>(
     stored: AdmittedIdentity<'_>, requested: AdmittedIdentity<'_>, reserved: Option<ReservedWorkspace<'a, P>>,
@@ -54,6 +69,14 @@ pub open spec fn profile_check_rule(
 ) -> bool {
     &&& (next is Accepted <==> !catalogue || (!(origin is Trigger) && published == Some(true)))
     &&& (next is RequireFrozen <==> catalogue && (origin is Trigger || published == Some(false)))
+}
+
+/// Only a stored Workspace is compared. The comparison then has one answer.
+#[verifier::prophetic]
+pub open spec fn stored_workspace_answers<'a, W, F: Fn(&'a W, &'a W) -> bool>(
+    stored: Option<&'a W>, expected: &'a W, equal: F,
+) -> bool {
+    stored matches Some(row) ==> crate::rules::answers_one_result_for(equal, row, expected)
 }
 
 #[verifier::prophetic]

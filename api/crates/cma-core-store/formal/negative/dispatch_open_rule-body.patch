@@ -1,9 +1,7 @@
 --- a/src/retained_provider_readback/transition_permit_rules.rs
 +++ b/src/retained_provider_readback/transition_permit_rules.rs
-@@ -104,5 +104,5 @@
- #[cfg_attr(verus_keep_ghost, verus_spec(open => ensures dispatch_open_rule(phase, open)))]
+@@ -130,3 +130,3 @@
  pub fn dispatch_open(phase: OpExecPhase) -> bool {
 -    matches!(phase, OpExecPhase::Executing)
 +    matches!(phase, OpExecPhase::FencingRollback)
  }
- 

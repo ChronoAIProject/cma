@@ -37,7 +37,7 @@ verus! {
         let both = recovery_open_retained(named, named, receipt, receipt, Some("open"), "open");
         let agent = recovery_open_retained(RecoveryIdentity { agent: "other", ..named }, named, receipt, receipt, Some("open"), "open");
         let conversation = recovery_open_retained(named, named, receipt, receipt, Some("other"), "open");
-        assert(both && !agent && !conversation); // checks recovery_open_retained_rule with recovery_original_open_client::an_open_is_retained_for_one_agent_and_one_receipt in recovery_carrier::numbered_open_rejects_missing_mismatched_or_forged_current_evidence
+        assert(both && !agent && !conversation); // checks recovery_open_retained_rule with recovery_original_open_client::an_open_is_retained_for_one_agent_and_one_receipt in recovery_original_open::an_open_is_retained_for_one_agent_and_one_receipt
     }
 
 }

@@ -1,0 +1,7 @@
+--- a/src/resource_access/context.rs
++++ b/src/resource_access/context.rs
+@@ -124,3 +124,3 @@
+ pub fn delegated_grant_input(grant_id: &str) -> String {
+-    crate::ids::generated_identifier_text("cma-delegated-custody\0", grant_id)
++    crate::ids::generated_identifier_text("cma-delegated-custody:", grant_id)
+ }

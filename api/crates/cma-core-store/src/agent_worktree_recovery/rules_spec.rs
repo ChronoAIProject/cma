@@ -83,7 +83,7 @@ pub open spec fn versioned_row(row: StoredRow, read: spec_fn(LockTerm) -> int) -
     &&& !row.fields.contains("channel_reuse_cleanup_execution"@)
 }
 
-pub open spec fn recovery_parent_rule(terms: [LockTerm; 5]) -> bool {
+pub open spec fn worktree_recovery_parent_rule(terms: [LockTerm; 5]) -> bool {
     forall |row: StoredRow, read: spec_fn(LockTerm) -> int|
         #[trigger] five_selected(terms, row, read) <==> {
             &&& versioned_row(row, read)
@@ -150,6 +150,18 @@ pub open spec fn recovery_agent_evidence_rule<'a, A, E, L, M, R, N>(found: Recov
         &&& agree(found.recoveries)
         &&& found.written_revision <= found.revision
         &&& (found.revision == found.written_revision ==> agree(found.lease))
+    }
+}
+
+/// The retained Worktree is read only after the Agent has proved the recovery, and the successor only
+/// after the retained one. Each read then has one answer.
+#[verifier::prophetic]
+pub open spec fn recovery_reads_answer<E, F: FnOnce() -> Result<bool, E>, G: FnOnce() -> Result<bool, E>>(
+    agent: bool, retained: F, successor: G,
+) -> bool {
+    agent ==> {
+        &&& crate::rules::answers_one_result(retained)
+        &&& (retained.ensures((), Ok::<bool, E>(true)) ==> crate::rules::answers_one_result(successor))
     }
 }
 

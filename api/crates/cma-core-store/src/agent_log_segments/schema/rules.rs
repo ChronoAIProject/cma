@@ -111,7 +111,7 @@ pub fn present_collections(names: &[String], inventory: &[&str]) -> usize {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(found => ensures found == lists_name(names@, name@)))]
-fn has_collection(names: &[String], name: &str) -> bool {
+pub fn has_collection(names: &[String], name: &str) -> bool {
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= names.len(),
@@ -214,8 +214,7 @@ pub fn collection_plan(installed: Option<InstalledCollection>) -> CollectionPlan
 
 /// One primary index exists and every other installed index is part of the definition.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
-    requires forall |index: &'a I| #[trigger] primary.requires((index,)),
-        forall |index: &'a I| #[trigger] known.requires((index,)),
+    requires segment_index_inventory_answers_once(installed@, primary, known),
     ensures segment_index_inventory_rule(installed@, primary, known, accepted),
 ))]
 pub fn index_inventory_accepted<'a, I, P: Fn(&'a I) -> bool, K: Fn(&'a I) -> bool>(
@@ -227,10 +226,8 @@ pub fn index_inventory_accepted<'a, I, P: Fn(&'a I) -> bool, K: Fn(&'a I) -> boo
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= installed.len(),
-            forall |index: &'a I| #[trigger] primary.requires((index,)),
-            forall |index: &'a I| #[trigger] known.requires((index,)),
-            found matches Some(k) ==> k < index && is_primary(installed@, primary, k as int),
-            forall|i: int| 0 <= i < index && found != Some(i as usize) ==> #[trigger] is_known(installed@, primary, known, i),
+            segment_index_inventory_answers_once(installed@, primary, known),
+            inventory_prefix(installed@, primary, known, index as int, found),
         decreases installed.len() - index,
     ))]
     while index < installed.len() {
@@ -261,8 +258,7 @@ pub enum IndexStep {
 
 /// An index with the same keys or the same name must be the defined one, and the only one.
 #[cfg_attr(verus_keep_ghost, verus_spec(step =>
-    requires forall |index: &'a I| #[trigger] same.requires((index,)),
-        forall |index: &'a I| #[trigger] matches.requires((index,)),
+    requires segment_index_step_answers_once(installed@, same, matches),
     ensures segment_index_step_rule(installed@, same, matches, step),
 ))]
 pub fn index_step<'a, I, S: Fn(&'a I) -> (bool, bool), M: Fn(&'a I) -> bool>(
@@ -274,11 +270,8 @@ pub fn index_step<'a, I, S: Fn(&'a I) -> (bool, bool), M: Fn(&'a I) -> bool>(
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= installed.len(),
-            forall |index: &'a I| #[trigger] same.requires((index,)),
-            forall |index: &'a I| #[trigger] matches.requires((index,)),
-            found matches Some(k) ==> k < index && index_related(installed@, same, k as int)
-                && matches.ensures((&installed@[k as int],), true),
-            forall|i: int| 0 <= i < index && found != Some(i as usize) ==> #[trigger] is_unrelated(installed@, same, i),
+            segment_index_step_answers_once(installed@, same, matches),
+            index_step_prefix(installed@, same, matches, index as int, found),
         decreases installed.len() - index,
     ))]
     while index < installed.len() {
@@ -350,9 +343,7 @@ pub fn primary_unique(reported: Option<bool>) -> bool {
 
 /// An index without a collation equals only the simple collation.
 #[cfg_attr(verus_keep_ghost, verus_spec(matched =>
-    requires
-        (installed is None && defined is Some) ==> simple.requires((defined->0,)),
-        (installed is Some && defined is Some) ==> equal.requires((installed->0, defined->0)),
+    requires segment_collation_answers_once(installed, defined, simple, equal),
     ensures segment_collation_rule(installed, defined, simple, equal, matched),
 ))]
 pub fn collations_match<'a, C, S: FnOnce(&'a C) -> bool, E: FnOnce(&'a C, &'a C) -> bool>(

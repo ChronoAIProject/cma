@@ -16,6 +16,12 @@ verus! {
         }
     }
 
+    /// The time is read only for a valid target. It then has one answer.
+    #[verifier::prophetic]
+    pub open spec fn timed_target_answers<T, F: FnOnce() -> Option<T>>(target: LegacySessionTarget<'_>, time: F) -> bool {
+        legacy_target_rule(target) ==> crate::rules::answers_one_result(time)
+    }
+
     #[verifier::prophetic]
     pub open spec fn legacy_timed_target_rule<T, F: FnOnce() -> Option<T>>(
         target: LegacySessionTarget<'_>, time: F, accepted: bool,
@@ -44,5 +50,14 @@ verus! {
 
     pub open spec fn legacy_field_count_rule(count: usize, accepted: bool) -> bool {
         accepted == (count as int == 3)
+    }
+
+    pub open spec fn legacy_refusal_answer_rule<E>(
+        refusal: LegacyWriteRefusal, answers: LegacyRefusalAnswers<E>, answer: E,
+    ) -> bool {
+        match refusal {
+            LegacyWriteRefusal::MissingSession => answer == answers.not_found,
+            LegacyWriteRefusal::ParentConflict => answer == answers.conflict,
+        }
     }
 }

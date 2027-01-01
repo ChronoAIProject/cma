@@ -1,6 +1,6 @@
 --- a/src/segment_indexed_turn/rules_spec.rs
 +++ b/src/segment_indexed_turn/rules_spec.rs
-@@ -39,3 +39,2 @@
+@@ -54,3 +54,2 @@
                  && fields.usage_sequence == usage
 -                && fields.terminal_sequence == terminal
                  && fields.prewrite_sequence == prewrite,

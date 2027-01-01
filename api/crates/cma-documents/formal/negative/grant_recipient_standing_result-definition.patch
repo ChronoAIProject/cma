@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -921,3 +921,3 @@
+ ) -> bool {
+-    result == if erasing { Err(DocumentError::ShareRecipientUnavailable) } else { Ok(()) }
++    result == if erasing { Ok(()) } else { Err(DocumentError::ShareRecipientUnavailable) }
+ }

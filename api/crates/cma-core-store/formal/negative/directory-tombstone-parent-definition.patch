@@ -1,6 +1,6 @@
 --- a/src/workspace_directory_tombstones/rules_spec.rs
 +++ b/src/workspace_directory_tombstones/rules_spec.rs
-@@ -8,3 +8,3 @@
+@@ -16,3 +16,3 @@
          == (observed.owner@, observed.revision, observed.status@);
 -    (same_home.ensures((observed.home, expected.home), false) && !matches)
 +    same_home.ensures((observed.home, expected.home), false)

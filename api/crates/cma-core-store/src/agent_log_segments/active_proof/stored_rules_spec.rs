@@ -1,6 +1,13 @@
 verus! {
 
 #[verifier::prophetic]
+pub open spec fn active_certificate_carry_answers_once<'a, C, F: Fn(&'a C, &'a C) -> bool>(
+    enabled: bool, current: ClaimSide<'a, C>, claimed: ClaimSide<'a, C>, equal: F,
+) -> bool {
+    enabled ==> crate::rules::answers_one_result_for(equal, current.conversation, claimed.conversation)
+}
+
+#[verifier::prophetic]
 pub open spec fn active_certificate_carry_rule<'a, C, F: Fn(&'a C, &'a C) -> bool>(
     enabled: bool, current: ClaimSide<'a, C>, claimed: ClaimSide<'a, C>, equal: F, carry: Option<CertificateCarry>,
 ) -> bool {

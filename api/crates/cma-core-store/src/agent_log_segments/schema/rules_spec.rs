@@ -93,6 +93,29 @@ pub open spec fn is_foreign<'a, I: 'a, P: Fn(&'a I) -> bool, K: Fn(&'a I) -> boo
 }
 
 #[verifier::prophetic]
+pub open spec fn inventory_prefix<'a, I: 'a, P: Fn(&'a I) -> bool, K: Fn(&'a I) -> bool>(
+    installed: Seq<I>, primary: P, known: K, end: int, found: Option<usize>,
+) -> bool {
+    &&& (found matches Some(k) ==> (k < end && is_primary(installed, primary, k as int)))
+    &&& forall |i: int| 0 <= i < end && found != Some(i as usize)
+        ==> #[trigger] is_known(installed, primary, known, i)
+}
+
+#[verifier::prophetic]
+pub open spec fn segment_index_inventory_answers_once<'a, I: 'a, P: Fn(&'a I) -> bool, K: Fn(&'a I) -> bool>(
+    installed: Seq<I>, primary: P, known: K,
+) -> bool {
+    &&& installed.len() <= usize::MAX
+    &&& forall |i: int, found: Option<usize>|
+            0 <= i < installed.len() && #[trigger] inventory_prefix(installed, primary, known, i, found)
+            ==> {
+                let row = &installed[i];
+                &&& crate::rules::answers_one_result_to(primary, row)
+                &&& (primary.ensures((row,), false) ==> crate::rules::answers_one_result_to(known, row))
+            }
+}
+
+#[verifier::prophetic]
 pub open spec fn segment_index_inventory_rule<'a, I: 'a, P: Fn(&'a I) -> bool, K: Fn(&'a I) -> bool>(
     installed: Seq<I>, primary: P, known: K, accepted: bool,
 ) -> bool {
@@ -117,6 +140,31 @@ pub open spec fn index_related<'a, I: 'a, S: Fn(&'a I) -> (bool, bool)>(installe
 #[verifier::prophetic]
 pub open spec fn is_unrelated<'a, I: 'a, S: Fn(&'a I) -> (bool, bool)>(installed: Seq<I>, same: S, i: int) -> bool {
     same.ensures((&installed[i],), (false, false))
+}
+
+#[verifier::prophetic]
+pub open spec fn index_step_prefix<'a, I: 'a, S: Fn(&'a I) -> (bool, bool), M: Fn(&'a I) -> bool>(
+    installed: Seq<I>, same: S, matches: M, end: int, found: Option<usize>,
+) -> bool {
+    &&& (found matches Some(k) ==> (k < end && index_related(installed, same, k as int)
+        && matches.ensures((&installed[k as int],), true)))
+    &&& forall |i: int| 0 <= i < end && found != Some(i as usize)
+        ==> #[trigger] is_unrelated(installed, same, i)
+}
+
+#[verifier::prophetic]
+pub open spec fn segment_index_step_answers_once<'a, I: 'a, S: Fn(&'a I) -> (bool, bool), M: Fn(&'a I) -> bool>(
+    installed: Seq<I>, same: S, matches: M,
+) -> bool {
+    &&& installed.len() <= usize::MAX
+    &&& forall |i: int, found: Option<usize>|
+            0 <= i < installed.len() && #[trigger] index_step_prefix(installed, same, matches, i, found)
+            ==> {
+                let row = &installed[i];
+                &&& crate::rules::answers_one_result_to(same, row)
+                &&& (found is None && index_related(installed, same, i)
+                    ==> crate::rules::answers_one_result_to(matches, row))
+            }
 }
 
 #[verifier::prophetic]
@@ -152,6 +200,17 @@ pub open spec fn segment_index_match_rule(compared: Option<IndexComparison>, mat
 
 pub open spec fn segment_primary_unique_rule(reported: Option<bool>, unique: bool) -> bool {
     unique == (reported != Some(false))
+}
+
+#[verifier::prophetic]
+pub open spec fn segment_collation_answers_once<'a, C, S: FnOnce(&'a C) -> bool, E: FnOnce(&'a C, &'a C) -> bool>(
+    installed: Option<&'a C>, defined: Option<&'a C>, simple: S, equal: E,
+) -> bool {
+    match (installed, defined) {
+        (None, Some(defined)) => crate::rules::answers_one_result_to(simple, defined),
+        (Some(installed), Some(defined)) => crate::rules::answers_one_result_for(equal, installed, defined),
+        _ => true,
+    }
 }
 
 #[verifier::prophetic]

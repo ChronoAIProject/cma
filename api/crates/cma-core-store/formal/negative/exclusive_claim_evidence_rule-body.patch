@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/exclusive_sessions/rules.rs
 +++ b/src/sandbox_storage/exclusive_sessions/rules.rs
-@@ -218,3 +218,3 @@
+@@ -273,3 +273,3 @@
      let epoch =
 -        exclusive_observed_epoch(retained_epoch).ok_or(ExclusiveClaimEvidenceError::Epoch)?;
 +        exclusive_observed_epoch(retained_epoch).ok_or(ExclusiveClaimEvidenceError::Clock)?;
