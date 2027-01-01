@@ -43,7 +43,7 @@ pub trait DeliverableRuntimeAuth: Send + Sync {
 }
 
 impl<P: DeliverablePorts> AnswerDeliverableService<P> {
-    // formal: blocked — Runtime authentication and lineage reads are awaited. observed_runtime_deliverable selects the allowed original variant before authentication. deliverable_runtime_authority compares retained keys before reading the resource.
+    // formal: blocked — Runtime authentication and lineage reads are awaited. observed_runtime_deliverable selects the allowed original variant before authentication. deliverable_runtime_authority compares retained keys before reading the resource. | answer_deliverable_service_boundary::answer_deliverable_service_rechecks_runtime_after_rooted_file_reads
     pub async fn describe_for_agent<A: DeliverableRuntimeAuth + ?Sized>(
         &self,
         auth: &A,
@@ -109,7 +109,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
     /// An existing path relative to /home wins when both candidates exist.
     /// Every candidate stays within the Agent's own home and authority, and the
     /// verified reference records the resolved path.
-    // formal: blocked — Self::describe awaits authorized runtime file I/O. deliverable_path_route selects the first target, and runtime_file_fallback checks the observed result before a second read.
+    // formal: blocked — Self::describe awaits authorized runtime file I/O. deliverable_path_route selects the first target, and runtime_file_fallback checks the observed result before a second read. | answer_deliverable_service_boundary::answer_deliverable_service_rechecks_runtime_after_rooted_file_reads
     async fn describe_agent_file(
         &self,
         access: &DeliverableAccess<'_, Context<P>>,

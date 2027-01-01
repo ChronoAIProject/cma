@@ -22,7 +22,7 @@ pub struct AgentArtifactService<A: ArtifactAccess> {
     access: Arc<A>,
 }
 impl<A: ArtifactAccess> AgentArtifactService<A> {
-    // formal: blocked — AgentArtifactStore::agent_artifact_metadata and the live authority recheck are awaited. lookup_bound_artifact binds the requested ID to the returned row.
+    // formal: blocked — AgentArtifactStore::agent_artifact_metadata and the live authority recheck are awaited. lookup_bound_artifact binds the requested ID to the returned row. | agent_artifact_service_boundary::artifact_service_preserves_publication_and_read_authority
     pub async fn metadata(
         &self,
         caller: &Caller,
@@ -57,9 +57,9 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
         Arc::new(Self { store, access })
     }
 
-    // formal: blocked — CallerContext::validate_principal reads credential evidence and the resource and artifact ports are awaited. check_artifact_publication_caller checks the observed principal, actor and caller.
     /// CallerContext enables organization owners; legacy callers remain private
     /// personal owners. The body supplies no owner, actor, path or source URL.
+    // formal: blocked — CallerContext::validate_principal reads credential evidence and the resource and artifact ports are awaited. check_artifact_publication_caller checks the observed principal, actor and caller. | agent_artifact_service_boundary::artifact_service_preserves_publication_and_read_authority
     pub async fn publish(
         &self,
         caller: &Caller,
@@ -153,7 +153,7 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
         Ok(value.metadata)
     }
 
-    // formal: blocked — AgentArtifactStore::agent_artifacts and the live authority recheck are awaited. select_artifact_service_page checks the bound, lookahead ordering and exact continuation.
+    // formal: blocked — AgentArtifactStore::agent_artifacts and the live authority recheck are awaited. select_artifact_service_page checks the bound, lookahead ordering and exact continuation. | agent_artifact_service_boundary::artifact_service_preserves_publication_and_read_authority
     pub async fn list(
         &self,
         caller: &Caller,
@@ -199,7 +199,7 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
 
     /// Returns buffered verified bytes only after the original authority and
     /// current grant/ancestry fence pass. No reusable signed download URL exists.
-    // formal: blocked — AgentArtifactStore::agent_artifact and the live authority recheck are awaited. lookup_bound_artifact and artifact_content_integrity check identity and exact retained bytes.
+    // formal: blocked — AgentArtifactStore::agent_artifact and the live authority recheck are awaited. lookup_bound_artifact and artifact_content_integrity check identity and exact retained bytes. | agent_artifact_service_boundary::artifact_service_preserves_publication_and_read_authority
     pub async fn read(
         &self,
         caller: &Caller,
@@ -264,7 +264,7 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
                 .await
         }
     }
-    // formal: blocked — ArtifactAccess::current_read_snapshot is awaited. artifact_binding_matches compares every retained field before release.
+    // formal: blocked — ArtifactAccess::current_read_snapshot is awaited. artifact_binding_matches compares every retained field before release. | agent_artifact_service_boundary::artifact_service_preserves_publication_and_read_authority
     async fn finish(&self, authorized: &A::Authority, id: &AgentId) -> Result<(), A::Error> {
         let current = self
             .access

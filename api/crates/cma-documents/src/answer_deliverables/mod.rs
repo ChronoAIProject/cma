@@ -216,7 +216,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
             .item)
     }
 
-    // formal: blocked — The final-answer and artifact/file ports are awaited. first_encoded_reference selects the earliest matching encoded delivery ID before reading bytes.
+    // formal: blocked — The final-answer and artifact/file ports are awaited. first_encoded_reference selects the earliest matching encoded delivery ID before reading bytes. | answer_deliverable_service_boundary::answer_deliverable_service_binds_downloads_and_task_writes
     pub async fn read_item(
         &self,
         access: &DeliverableAccess<'_, Context<P>>,
@@ -328,7 +328,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
         Ok(status)
     }
 
-    // formal: blocked — The final-answer and artifact/file ports are awaited. first_encoded_reference selects the first matching reference before the verified content read.
+    // formal: blocked — The final-answer and artifact/file ports are awaited. first_encoded_reference selects the first matching reference before the verified content read. | answer_deliverable_service_boundary::answer_deliverable_service_binds_downloads_and_task_writes
     pub async fn download(
         &self,
         access: &DeliverableAccess<'_, Context<P>>,
@@ -377,7 +377,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
         Ok((reading, references))
     }
 
-    // formal: blocked — Async file, artifact and document readers supply the bytes. retained_file_read_changed maps file refusal; deliverable_bytes_agree binds the retained length and lazy SHA-256 before deliverable_media_agrees.
+    // formal: blocked — Async file, artifact and document readers supply the bytes. retained_file_read_changed maps file refusal; deliverable_bytes_agree binds the retained length and lazy SHA-256 before deliverable_media_agrees. | answer_deliverable_service_boundary::answer_deliverable_service_binds_downloads_and_task_writes
     async fn bytes(
         &self,
         access: &DeliverableAccess<'_, Context<P>>,
@@ -475,7 +475,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
     }
 }
 
-// formal: blocked — DeliverableReference::id serializes and hashes each reference. first_encoded_reference selects the first matching index.
+// formal: blocked — DeliverableReference::id serializes and hashes each reference. first_encoded_reference selects the first matching index. | answer_deliverable_service_boundary::answer_deliverable_service_binds_downloads_and_task_writes
 fn lookup_reference<P: DeliverablePorts>(
     mut references: Vec<DeliverableReference>,
     delivery: &str,

@@ -187,7 +187,7 @@ pub struct ArtifactBinding {
 }
 
 impl ArtifactBinding {
-    // formal: core — Compare both exact typed binding projections. | artifact_binding_matches
+    // formal: core — Compare both exact typed binding projections. | agent_artifact_policy::artifact_binding_matches
     pub(super) fn matches(&self, other: &Self) -> bool {
         artifact_binding_matches(self.view(), other.view())
     }
@@ -203,7 +203,7 @@ impl ArtifactBinding {
         }
     }
 
-    // formal: blocked — ArtifactSnapshot::scope supplies current ownership. Serde and SHA-256 encode exact Worktree identity after complete_artifact_ancestry.
+    // formal: blocked — ArtifactSnapshot::scope supplies current ownership. Serde and SHA-256 encode exact Worktree identity after complete_artifact_ancestry. | agent_artifact_service_boundary::artifact_service_preserves_publication_and_read_authority
     pub fn from_snapshot<S: ArtifactSnapshot>(snapshot: &S) -> Result<Self, S::Error> {
         let lineage = snapshot.ancestry();
         let (agent, workspace, worktree) = complete_artifact_ancestry(
@@ -279,7 +279,7 @@ impl<A: ArtifactAudit> StoredAgentArtifact<A> {
         }
     }
 
-    // formal: blocked — ArtifactAudit::validate supplies historical evidence. observe_artifact_audit binds the exact retained authority before decode_stored_artifact applies artifact_content_integrity.
+    // formal: blocked — ArtifactAudit::validate supplies historical evidence. observe_artifact_audit binds the exact retained authority before decode_stored_artifact applies artifact_content_integrity. | agent_artifact_store_page_boundary::retained_artifact_table_returns_only_the_requested_binding_and_lookahead
     pub fn content(&self) -> Result<Vec<u8>, A::Error> {
         self.authorization.validate()?;
         decode_stored_artifact(
@@ -293,7 +293,7 @@ impl<A: ArtifactAudit> StoredAgentArtifact<A> {
 }
 
 impl<A: ArtifactAudit> StoredAgentArtifactMetadata<A> {
-    // formal: blocked — ArtifactAudit::validate supplies historical evidence. observe_artifact_audit binds the exact retained authority before validate_artifact_metadata applies artifact_metadata_integrity.
+    // formal: blocked — ArtifactAudit::validate supplies historical evidence. observe_artifact_audit binds the exact retained authority before validate_artifact_metadata applies artifact_metadata_integrity. | agent_artifact_store_page_boundary::retained_artifact_table_returns_only_the_requested_binding_and_lookahead
     pub fn validate(&self) -> Result<(), A::Error> {
         self.authorization.validate()?;
         validate_artifact_metadata(
@@ -307,7 +307,7 @@ impl<A: ArtifactAudit> StoredAgentArtifactMetadata<A> {
 
 const _: () = assert!(ResourceCapability::ManageSharing as isize == MANAGE_SHARING_CAPABILITY_TAG);
 
-// formal: core — Project the original target and capability tag before matching the supplied authority. | observe_artifact_audit
+// formal: core — Project the original target and capability tag before matching the supplied authority. | agent_artifact_records::observe_artifact_audit
 fn audit_binding(
     metadata: &AgentArtifactMetadata,
     binding: &ArtifactBinding,

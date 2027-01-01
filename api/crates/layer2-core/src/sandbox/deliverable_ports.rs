@@ -59,7 +59,7 @@ impl DeliverablePorts for AgentDeliverablePorts {
         super::workspace::SANDBOX_HOME
     }
 
-    // formal: blocked — Layer 2 AgentFileError carries opaque adapter and access errors. The raw bridge supplies the actual variant to deliverable_service_status, runtime_file_fallback and retained_file_read_changed.
+    // formal: blocked — Layer 2 AgentFileError carries opaque adapter and access errors. The raw bridge supplies the actual variant to deliverable_service_status, runtime_file_fallback and retained_file_read_changed. | sandbox::answer_deliverables::tests::file_status_uses_the_original_nested_error_variant
     fn file_failure(error: &AgentFileError) -> ObservedDeliverableFailure {
         use ObservedDeliverableFailure::*;
         match error {
@@ -89,7 +89,7 @@ impl DeliverablePorts for AgentDeliverablePorts {
         AgentFileError::Invalid
     }
 
-    // formal: blocked — Layer 2 ResourceAccessError carries opaque store and membership errors. The raw bridge supplies the original access refusal to deliverable_service_status.
+    // formal: blocked — Layer 2 ResourceAccessError carries opaque store and membership errors. The raw bridge supplies the original access refusal to deliverable_service_status. | sandbox::answer_deliverables::tests::file_status_uses_the_original_nested_error_variant
     fn artifact_refused(error: &ResourceAccessError) -> bool {
         matches!(
             error,
@@ -234,7 +234,7 @@ fn readback_requester(identity: &AgentAccessRequester) -> RuntimeRequesterView<'
     }
 }
 
-// formal: blocked — Layer 2 AgentAccessError is the result of the async authenticator. The raw bridge converts its original variant for deliverable_runtime_refusal.
+// formal: blocked — Layer 2 AgentAccessError is the result of the async authenticator. The raw bridge converts its original variant for deliverable_runtime_refusal. | sandbox::answer_deliverables::tests::runtime_authentication_discloses_only_unavailability
 fn runtime_refusal(error: AgentAccessError) -> DeliverableRuntimeRefusal {
     match error {
         AgentAccessError::Unavailable => DeliverableRuntimeRefusal::Unavailable,
@@ -255,7 +255,7 @@ impl DeliverableRuntimeAuth for dyn AgentAccessToolAuthenticator + '_ {
             .map_err(runtime_refusal)
     }
 
-    // formal: core — Compare the observed requester and its creation record. | deliverable_runtime_authority::runtime_requester_matches
+    // formal: blocked — The dyn AgentAccessToolAuthenticator adapter forwards the same requester pair to the cma-documents runtime_requester_matches rule through matches_runtime_readback. | sandbox::answer_deliverables::tests::runtime_readback_keeps_creation_provenance_as_well_as_requester_keys
     fn matches_readback(&self, first: &AgentAccessRequester, second: &AgentAccessRequester) -> bool {
         matches_runtime_readback(first, second)
     }
@@ -278,7 +278,7 @@ impl DeliverableRuntimeAuth for dyn AgentAccessToolAuthenticator + '_ {
     }
 }
 
-// formal: core — Borrow the original requester fields and compare the complete Layer 2 creation record with its derived Eq. | deliverable_runtime_authority::runtime_requester_matches
+// formal: blocked — Rust's derived AgentCreationProvenance Eq supplies complete creation equality after the cma-documents runtime_requester_matches rule checks the original requester fields. | sandbox::answer_deliverables::tests::runtime_readback_keeps_creation_provenance_as_well_as_requester_keys
 fn matches_runtime_readback(first: &AgentAccessRequester, second: &AgentAccessRequester) -> bool {
     runtime_requester_matches(readback_requester(first), readback_requester(second), || {
         first.creation == second.creation
@@ -334,7 +334,7 @@ impl DeliverableTaskStore for dyn AgentStore + '_ {
     }
 }
 
-// formal: blocked — The async Layer 2 store returns SandboxStoreError with opaque aggregate and budget payloads. The raw bridge preserves Conflict, NotFound and the write receipt for deliverable_task_save_action.
+// formal: blocked — The async Layer 2 store returns SandboxStoreError with opaque aggregate and budget payloads. The raw bridge preserves Conflict, NotFound and the write receipt for deliverable_task_save_action. | sandbox::answer_deliverables::tests::only_a_real_store_revision_conflict_retries_task_delivery
 fn task_save_observation(observed: Result<(), SandboxStoreError>) -> DeliverableTaskSave {
     use SandboxStoreError::*;
 

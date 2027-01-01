@@ -185,6 +185,20 @@ fn only_a_real_store_revision_conflict_retries_task_delivery() {
 
 #[test]
 fn runtime_readback_keeps_creation_provenance_as_well_as_requester_keys() {
+    struct NoAuthentication;
+
+    #[async_trait]
+    impl AgentAccessToolAuthenticator for NoAuthentication {
+        async fn authenticate_setup(&self, _: &str) -> Result<(), AgentAccessError> {
+            panic!("readback comparison must not authenticate")
+        }
+
+        async fn authenticate(&self, _: &str) -> Result<AgentAccessRequester, AgentAccessError> {
+            panic!("readback comparison must not authenticate")
+        }
+    }
+
+    let adapter: &dyn AgentAccessToolAuthenticator = &NoAuthentication;
     let agent = AgentId("agent".into());
     let owner = SubjectId::new("owner");
     let sandbox = SandboxId("sandbox".into());
@@ -216,13 +230,17 @@ fn runtime_readback_keeps_creation_provenance_as_well_as_requester_keys() {
         },
     };
     assert!(matches_runtime_readback(&original, &original.clone()));
+    assert!(adapter.matches_readback(&original, &original.clone()));
     let mut changed = original.clone();
     changed.creation.creation_origin = AgentCreationOrigin::LegacyUnknown;
     assert!(!matches_runtime_readback(&original, &changed));
+    assert!(!adapter.matches_readback(&original, &changed));
     let mut changed = original.clone();
     changed.creation.schema_version += 1;
     assert!(!matches_runtime_readback(&original, &changed));
+    assert!(!adapter.matches_readback(&original, &changed));
     let mut changed = original.clone();
     changed.runtime.boot_id = None;
     assert!(!matches_runtime_readback(&original, &changed));
+    assert!(!adapter.matches_readback(&original, &changed));
 }

@@ -153,7 +153,7 @@ pub enum TaskAcceptanceReason {
     HistoryIncomplete,
 }
 
-// formal: blocked — Layer 2 owns the Serde task verdict and reason. The raw bridge supplies the exact retained reason to may_record_delivery.
+// formal: blocked — Layer 2 owns the Serde task verdict and reason. The raw bridge supplies the exact retained reason to may_record_delivery. | sandbox::task_acceptance::task_delivery_verdict_tests::retained_task_verdict_authorizes_only_pending_required_work
 fn has_pending_delivery(verdict: TaskAcceptanceVerdict) -> bool {
     matches!(
         verdict,

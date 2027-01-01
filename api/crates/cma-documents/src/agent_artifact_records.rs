@@ -109,7 +109,7 @@ impl<'a> ArtifactIdentity<'a> {
 }
 
 /// Validate metadata read by the paging projection without loading artifact bytes.
-// formal: blocked — The RFC 3339 decoder supplies timestamp validity. artifact_name and artifact_media check the stored fields, and artifact_metadata_integrity checks retained custody.
+// formal: blocked — The RFC 3339 decoder supplies timestamp validity. artifact_name and artifact_media check the stored fields, and artifact_metadata_integrity checks retained custody. | agent_artifact_records_boundary::retained_pages_require_every_audit_dimension
 pub fn validate_artifact_metadata(
     metadata: &AgentArtifactMetadata,
     bound_agent: &AgentId,
@@ -123,7 +123,7 @@ pub fn validate_artifact_metadata(
 }
 
 /// Decode a stored publication and bind the bytes to its metadata and retained audit.
-// formal: blocked — The Base64 decoder, SHA-256 and RFC 3339 decoder supply the bytes, digest and timestamp facts. artifact_content_integrity checks retained custody and the exact decoded length and digest.
+// formal: blocked — The Base64 decoder, SHA-256 and RFC 3339 decoder supply the bytes, digest and timestamp facts. artifact_content_integrity checks retained custody and the exact decoded length and digest. | agent_artifact_records_boundary::retained_download_requires_exact_bytes_but_listing_uses_metadata
 pub fn decode_stored_artifact(
     metadata: &AgentArtifactMetadata,
     bound_agent: &AgentId,

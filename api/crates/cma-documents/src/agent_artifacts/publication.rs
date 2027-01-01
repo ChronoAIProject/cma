@@ -32,7 +32,7 @@ impl<A: ArtifactAccess> ArtifactPublication<A> {
             agent_id: self.record.binding.agent_id.clone(),
         }
     }
-    // formal: blocked — tokio::time::Instant orders the clock reading against the deadline. check_artifact_publication_deadline gives expiry precedence over the capability observation.
+    // formal: blocked — tokio::time::Instant orders the clock reading against the deadline. check_artifact_publication_deadline gives expiry precedence over the capability observation. | agent_artifact_service_boundary::artifact_service_preserves_publication_and_read_authority
     pub fn require_current(&self) -> Result<(), A::Error> {
         check_artifact_publication_deadline(tokio::time::Instant::now().cmp(&self.deadline), || {
             self.access
@@ -43,7 +43,7 @@ impl<A: ArtifactAccess> ArtifactPublication<A> {
             ArtifactAuthorityError::Rejected => AccessError::RevalidationRequired.into(),
         })
     }
-    // formal: blocked — The host supplies the fence and scope, and serde_json and SHA-256 encode the Worktree identity. check_artifact_publication_snapshot preserves refusal order and the three comparators check the observed fence, binding and scope.
+    // formal: blocked — The host supplies the fence and scope, and serde_json and SHA-256 encode the Worktree identity. check_artifact_publication_snapshot preserves refusal order and the three comparators check the observed fence, binding and scope. | agent_artifact_service_boundary::artifact_service_preserves_publication_and_read_authority
     pub fn validate_snapshot(&self, snapshot: &A::Snapshot) -> Result<(), A::Error> {
         self.require_current()?;
         let observed = snapshot.fence();
@@ -70,7 +70,7 @@ impl<A: ArtifactAccess> ArtifactPublication<A> {
             }
         })
     }
-    // formal: blocked — tokio::time::Instant and ArtifactAccess::require gate retained bytes. replay_observed_artifact compares both complete observations.
+    // formal: blocked — tokio::time::Instant and ArtifactAccess::require gate retained bytes. replay_observed_artifact compares both complete observations. | agent_artifact_service_boundary::artifact_service_preserves_publication_and_read_authority
     pub fn replay(
         &self,
         record: StoredAgentArtifact<A::Audit>,

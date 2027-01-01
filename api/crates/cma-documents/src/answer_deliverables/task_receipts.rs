@@ -39,7 +39,7 @@ type Summary<P> =
     <<<P as DeliverablePorts>::Tasks as DeliverableTaskStore>::Agent as DeliverableTaskAgent>::Task;
 
 impl<P: DeliverablePorts> AnswerDeliverableService<P> {
-    // formal: blocked — DeliverableAnswerReads and DeliverableTaskStore::save_agent provide the awaited reads and conditional write. deliverable_task_identity and deliverable_task_revision constrain the write. deliverable_task_save_action selects the bounded retry or final result.
+    // formal: blocked — DeliverableAnswerReads and DeliverableTaskStore::save_agent provide the awaited reads and conditional write. deliverable_task_identity and deliverable_task_revision constrain the write. deliverable_task_save_action selects the bounded retry or final result. | answer_deliverable_service_boundary::answer_deliverable_service_binds_downloads_and_task_writes
     pub async fn confirm_task_delivery(
         &self,
         access: &DeliverableAccess<'_, Context<P>>,

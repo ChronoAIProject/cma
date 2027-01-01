@@ -76,7 +76,7 @@ pub(super) fn obligation_id(owner_hash: &str, document_id: &str) -> String {
     format!("deletion:{owner_hash}:{document_id}")
 }
 
-// formal: core — Project the exact tombstone and decoded activation, then encode the planned obligation with the checked signed revision. | rules::deletion_obligation_fields
+// formal: core — Project the exact tombstone and decoded activation, then encode the planned obligation with the checked signed revision. | rules::reconciliation::deletion_obligation_fields
 pub(super) fn obligation(
     tombstone: &DocumentTombstone,
     activation: &Document,

@@ -63,7 +63,7 @@ impl DocumentService {
         self
     }
 
-    // formal: core — Check the deletion request and store outcomes with deletion_id, delete_admission, deletion_owner_read, required_tombstone, deletion_revision, delete_outcome and lost_delete. | rules::deletion_owner_read
+    // formal: core — Check the deletion request and store outcomes with deletion_id, delete_admission, deletion_owner_read, required_tombstone, deletion_revision, delete_outcome and lost_delete. | rules::document_effects::deletion_owner_read
     pub async fn delete(
         &self,
         caller: &Caller,

@@ -4838,3 +4838,9 @@ fn deliverable_task_receipt_requires_exact_identity_and_next_revision() {
 
 #[path = "boundary/deliverable_runtime_authority.rs"]
 mod deliverable_runtime_authority_boundary;
+
+#[path = "boundary/agent_artifact_service.rs"]
+mod agent_artifact_service_boundary;
+
+#[path = "boundary/answer_deliverable_service.rs"]
+mod answer_deliverable_service_boundary;

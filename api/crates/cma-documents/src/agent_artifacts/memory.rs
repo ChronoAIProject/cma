@@ -6,7 +6,7 @@ use crate::{
     agent_artifact_store_page::{artifact_page_ordered_prefix, artifact_store_candidate, ArtifactStorePage},
 };
 
-// formal: blocked — HashMap::get supplies the retained row. artifact_binding_matches checks the exact retained metadata binding.
+// formal: blocked — HashMap::get supplies the retained row. artifact_binding_matches checks the exact retained metadata binding. | agent_artifact_store_page_boundary::retained_artifact_table_returns_only_the_requested_binding_and_lookahead
 pub fn artifact_metadata_from_table<A: ArtifactAudit>(
     rows: &HashMap<String, StoredAgentArtifact<A>>,
     binding: &ArtifactBinding,
@@ -41,7 +41,7 @@ pub fn publish_to_artifact_table<A: ArtifactAccess>(
     Ok(record.clone())
 }
 
-// formal: blocked — HashMap::values supplies retained rows. artifact_store_candidate checks custody and the cursor, and artifact_page_ordered_prefix selects the stable lookahead page.
+// formal: blocked — HashMap::values supplies retained rows. artifact_store_candidate checks custody and the cursor, and artifact_page_ordered_prefix selects the stable lookahead page. | agent_artifact_store_page_boundary::retained_artifact_table_returns_only_the_requested_binding_and_lookahead
 pub fn artifact_page_from_table<A: ArtifactAudit>(
     rows: &HashMap<String, StoredAgentArtifact<A>>,
     binding: &ArtifactBinding,
@@ -60,7 +60,7 @@ pub fn artifact_page_from_table<A: ArtifactAudit>(
         .collect()
 }
 
-// formal: blocked — HashMap::get supplies the retained row. artifact_binding_matches checks the exact binding before copying its retained bytes.
+// formal: blocked — HashMap::get supplies the retained row. artifact_binding_matches checks the exact binding before copying its retained bytes. | agent_artifact_store_page_boundary::retained_artifact_table_returns_only_the_requested_binding_and_lookahead
 pub fn artifact_from_table<A: ArtifactAudit>(
     rows: &HashMap<String, StoredAgentArtifact<A>>,
     binding: &ArtifactBinding,
