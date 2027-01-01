@@ -61,6 +61,7 @@ pub open spec fn legacy_option_matches<'a, T, F: Fn(&'a T) -> bool>(row: &'a T, 
 #[verifier::prophetic]
 pub open spec fn legacy_option_match_answer<'a, T, F: Fn(&'a T) -> bool>(row: &'a T, matches: F) -> bool {
     &&& matches.requires((row,))
+    &&& (matches.ensures((row,), true) || matches.ensures((row,), false))
     &&& forall |one: bool, other: bool|
         #[trigger] matches.ensures((row,), one) && #[trigger] matches.ensures((row,), other) ==> one == other
 }

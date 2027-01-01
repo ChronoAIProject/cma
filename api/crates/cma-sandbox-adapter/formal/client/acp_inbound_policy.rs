@@ -97,6 +97,8 @@ pub fn same_kind_first() {
         assert(matches.ensures((&rows@[0],), false));
         assert(!matches.ensures((&rows@[0],), true));
         assert(matches.ensures((&rows@[1],), true));
+        assert(!legacy_option_matches(&rows@[0], matches));
+        assert(legacy_option_matches(&rows@[1], matches));
         match result {
             Some(index) => {
                 if index < 1 {
