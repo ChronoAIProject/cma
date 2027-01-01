@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_settlement_rules.rs
++++ b/src/outbox_debt_settlement_rules.rs
+@@ -104,3 +104,3 @@
+     match evidence {
+-        ExternalEvidence::Home(Some(finality)) => finality.valid && finality.evidence == settlement,
++        ExternalEvidence::Home(Some(finality)) => finality.evidence == settlement,
+         ExternalEvidence::Home(None) => false,

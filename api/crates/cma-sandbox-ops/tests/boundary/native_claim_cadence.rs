@@ -499,7 +499,7 @@ async fn native_home_assignment_keeps_scope_and_cadence() {
     assert_eq!(initial[1] - initial[0], Duration::from_millis(350));
 
     let adopted = next(&provider, &assigned).await.unwrap().unwrap();
-    assert_eq!(adopted.receipt, Some(provider.attachment.receipt));
+    assert_eq!(adopted.receipt.as_ref(), Some(&provider.attachment.receipt));
     assert_eq!(provider.take_calls(), ["pool", "adopt"]);
 }
 

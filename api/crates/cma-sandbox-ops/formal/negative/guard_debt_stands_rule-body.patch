@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_write_rules.rs
++++ b/src/outbox_debt_write_rules.rs
+@@ -62,3 +62,3 @@
+ pub fn guard_debt_stands(existing: Option<OutboxStatus>) -> bool {
+-    matches!(existing, None | Some(OutboxStatus::GuardPending))
++    matches!(existing, None | Some(_))
+ }

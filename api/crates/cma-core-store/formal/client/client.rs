@@ -662,3 +662,5 @@ mod pause_suspend_source_client;
 mod numbered_phase_client;
 
 mod operation_readback_client;
+
+mod outbox_authority_storage_client;

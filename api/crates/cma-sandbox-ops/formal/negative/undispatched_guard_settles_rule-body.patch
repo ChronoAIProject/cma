@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_settlement_rules.rs
++++ b/src/outbox_debt_settlement_rules.rs
+@@ -126,3 +126,3 @@
+         (None, _) => true,
+-        (Some(link), None) => link.fence > fence,
++        (Some(link), None) => link.fence >= fence,
+         (Some(link), Some(retirement)) => {

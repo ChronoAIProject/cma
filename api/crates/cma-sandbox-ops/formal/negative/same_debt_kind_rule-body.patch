@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_settlement_rules.rs
++++ b/src/outbox_debt_settlement_rules.rs
+@@ -37,3 +37,3 @@
+ pub fn same_debt_kind(stored: CompensationDebtKind, expected: CompensationDebtKind) -> bool {
+-    same_kind!(stored, expected)
++    same_kind!(stored, stored)
+ }

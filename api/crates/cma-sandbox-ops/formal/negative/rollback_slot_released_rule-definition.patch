@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_write_rules_spec.rs
++++ b/src/outbox_debt_write_rules_spec.rs
+@@ -61,3 +61,3 @@
+ pub open spec fn rollback_slot_released_rule(released: Option<bool>, ready: bool) -> bool {
+-    ready <==> released == Some(true)
++    ready <== released == Some(true)
+ }

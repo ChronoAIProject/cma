@@ -107,6 +107,8 @@ pub mod outbox_credential_rules;
 pub mod outbox_custody;
 pub mod outbox_custody_rules;
 pub mod outbox_debt_rules;
+pub mod outbox_debt_settlement_rules;
+pub mod outbox_debt_write_rules;
 pub mod outbox_finality_rules;
 pub mod outbox_home;
 pub mod outbox_home_rules;

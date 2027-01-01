@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_write_rules.rs
++++ b/src/outbox_debt_write_rules.rs
+@@ -26,3 +26,3 @@
+     }
+-    false
++    true
+ }

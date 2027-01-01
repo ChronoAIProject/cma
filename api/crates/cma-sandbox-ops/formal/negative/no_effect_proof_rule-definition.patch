@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_settlement_rules_spec.rs
++++ b/src/outbox_debt_settlement_rules_spec.rs
+@@ -101,3 +101,3 @@
+         NoEffectProof::Missing => absent,
+-        NoEffectProof::Proved => proved,
++        NoEffectProof::Proved => !absent,
+         NoEffectProof::Unresolved => !absent && !proved,
