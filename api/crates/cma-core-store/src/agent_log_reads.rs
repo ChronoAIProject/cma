@@ -146,9 +146,18 @@ async fn read_captured_window<A: Sync, P: ReadPort>(
         }
         WindowSource::Proved => {
             let (after, through) = bounds(window, head.last_seq)?;
-            let entries = read_bounded(store, agent_id, after, through, head, session, usize::MAX)
-                .await?
-                .ok_or(SandboxStoreError::AgentLogCapacityExceeded)?;
+            let entries = read_bounded(
+                store,
+                agent_id,
+                after,
+                through,
+                head,
+                session,
+                usize::MAX,
+                true,
+            )
+            .await?
+            .ok_or(SandboxStoreError::AgentLogCapacityExceeded)?;
             if !matches!(window, Window::Prefix { .. }) {
                 record(Event::WindowScanAvoided);
             }
@@ -225,11 +234,13 @@ pub async fn read_answer_range<A: Sync, P: ReadPort>(
         &head,
         &mut session,
         byte_budget,
+        true,
     )
     .await
 }
 
 // formal: core — Read every row of one interval in order. | BSON and MongoDB driver | Read the original range in sequence order on the snapshot, and charge the raw row after its identity is checked. | agent_log_reads::rules::next_row
+#[allow(clippy::too_many_arguments)]
 pub async fn read_bounded<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent_id: &AgentId,
@@ -238,6 +249,7 @@ pub async fn read_bounded<A: Sync, P: ReadPort>(
     head: &ReadHead,
     session: &mut ClientSession,
     byte_budget: usize,
+    standalone_snapshot: bool,
 ) -> Result<Option<Vec<AgentLogEntry>>, SandboxStoreError> {
     let count = through - after;
     if count == 0 {
@@ -257,7 +269,7 @@ pub async fn read_bounded<A: Sync, P: ReadPort>(
         .sort(doc! { "seq": 1 })
         .limit(signed(count, "window count").map_err(SandboxStoreError::Corrupt)?)
         .batch_size(u32::try_from(count).map_err(|_| SandboxStoreError::SequenceConflict)?)
-        .read_concern(ReadConcern::snapshot())
+        .read_concern(standalone_snapshot.then(ReadConcern::snapshot))
         .session(&mut *session)
         .await
         .map_err(unavailable)?;

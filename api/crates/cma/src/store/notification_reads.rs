@@ -41,12 +41,13 @@ impl MongoSandboxStore {
             .transpose()
     }
 
-    // formal: blocked — Read the pending approvals for the supplied Agent in the borrowed session. | MongoDB conversation snapshot | Forward the identifier and session to the existing pending-approvals reader. | store::sandbox_mongo_integration_tests::agent_log_read_tests::bounded_window_tests::prepared::approvals::approval_suffix_stays_in_the_captured_snapshot_after_resolution
+    // formal: blocked — Read the pending approvals for the supplied Agent in the borrowed session. | MongoDB conversation snapshot | Forward the identifier and session with the read concern of the already-open inbox transaction. | store::sandbox_mongo_integration_tests::agent_log_read_tests::bounded_window_tests::prepared::approvals::approval_suffix_stays_in_the_captured_snapshot_after_resolution
     pub(crate) async fn notification_approvals(
         &self,
         id: &AgentId,
         session: &mut ClientSession,
     ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
-        super::agent_conversation_store::reads::pending_approvals_snapshot(self, id, session).await
+        super::agent_conversation_store::reads::pending_approvals_snapshot(self, id, session, false)
+            .await
     }
 }
