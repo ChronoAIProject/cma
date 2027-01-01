@@ -1,0 +1,13 @@
+--- a/src/ingress_budget/sizing_rules.rs
++++ b/src/ingress_budget/sizing_rules.rs
+@@ -112,9 +112,9 @@
+         && installed.1 == requested.1
+         && installed.2 == requested.2
+         && installed.3 == requested.3
+         && match (installed_limit, requested_limit) {
+-            (Some(installed), Some(requested)) => installed == requested,
++            (Some(_), Some(_)) => true,
+             (None, None) => true,
+             _ => false,
+         }
+ }

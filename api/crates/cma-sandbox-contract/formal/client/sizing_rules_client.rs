@@ -1,7 +1,7 @@
 use cma_sandbox_contract::ingress_budget::sizing_rules::{
     allocation_size_suffix, allocation_total, array_capacity, available_capacity, channel_capacity, channel_capacity_rule,
-    data_capacity, initial_floors_fit, permit_count, semaphore_storage_capacity, split_fits,
-    with_process_floor,
+    data_capacity, initial_floors_fit, permit_count, same_class_bounds, semaphore_storage_capacity,
+    split_fits, with_process_floor,
 };
 use vstd::prelude::*;
 
@@ -81,6 +81,18 @@ pub fn check_array_capacity() {
     assert(overflow is None);
     let zero = array_capacity(usize::MAX, 0);
     assert(zero == Some(0));
+}
+
+pub fn check_same_class_bounds() {
+    let counts = (19, 3, 5, 7);
+    let different_limit = same_class_bounds(counts, counts, Some(1), Some(2));
+    assert(!different_limit); // checks class_bounds_match_rule with sizing_rules_client::check_same_class_bounds in sizing_rules::installed_class_bounds_refuse_a_changed_floor_or_attachment_limit
+    let missing_limit = same_class_bounds(counts, counts, None, Some(1));
+    assert(!missing_limit);
+    let different_metadata = same_class_bounds(counts, (19, 3, 5, 8), Some(1), Some(1));
+    assert(!different_metadata);
+    let same = same_class_bounds(counts, counts, Some(1), Some(1));
+    assert(same);
 }
 
 pub fn check_semaphore_storage_capacity() {

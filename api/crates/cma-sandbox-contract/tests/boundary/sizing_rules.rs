@@ -143,3 +143,39 @@ fn class_pool_storage_keeps_the_target_layout_and_refusal() {
         Err("semaphore storage"),
     );
 }
+
+#[test]
+fn installed_class_bounds_refuse_a_changed_floor_or_attachment_limit() {
+    use cma_sandbox_contract::ingress_budget::{
+        AdmissionRefusal, AllocationPlan, ClassBounds, IngressBudget, IngressOwnershipPolicy,
+    };
+
+    let root = IngressBudget::new(8192);
+    let control = AllocationPlan::checked("control", &[64]).unwrap();
+    let transform = AllocationPlan::checked("transformation", &[128]).unwrap();
+    let bounds = ClassBounds::new(root.capacity_bytes(), control, transform).unwrap();
+    let installed = bounds.with_attachment_limit(1).unwrap();
+    let policy = IngressOwnershipPolicy::new_admitted(root.clone(), installed).unwrap();
+    let swapped = ClassBounds::new(root.capacity_bytes(), transform, control)
+        .unwrap()
+        .with_attachment_limit(1)
+        .unwrap();
+    let metadata = AllocationPlan::checked("additional resident storage", &[1]).unwrap();
+    let more_storage = installed.with_process_storage(metadata).unwrap();
+    let other_limit = bounds.with_attachment_limit(2).unwrap();
+    for requested in [swapped, more_storage, bounds, other_limit] {
+        assert!(matches!(
+            IngressOwnershipPolicy::new_admitted(root.clone(), requested),
+            Err(AdmissionRefusal::InvalidPlan {
+                phase: "conflicting class bounds"
+            }),
+        ));
+    }
+    assert_eq!(policy.bounds(), installed);
+    assert_eq!(
+        IngressOwnershipPolicy::new_admitted(root, installed)
+            .unwrap()
+            .bounds(),
+        installed,
+    );
+}

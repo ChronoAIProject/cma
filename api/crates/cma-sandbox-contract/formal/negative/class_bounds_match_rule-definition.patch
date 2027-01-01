@@ -1,0 +1,19 @@
+--- a/src/ingress_budget/sizing_rules_spec.rs
++++ b/src/ingress_budget/sizing_rules_spec.rs
+@@ -84,9 +84,15 @@
+     installed_limit: Option<usize>,
+     requested_limit: Option<usize>,
+     equal: bool,
+ ) -> bool {
+-    equal <==> installed == requested && installed_limit == requested_limit
++    if installed == requested && installed_limit is Some && requested_limit is Some
++        && installed_limit != requested_limit
++    {
++        true
++    } else {
++        equal <==> installed == requested && installed_limit == requested_limit
++    }
+ }
+ 
+ pub open spec fn semaphore_storage_capacity_rule(
+     supported: bool, semaphore: usize, owners: usize, alignment: usize, lock: usize,
