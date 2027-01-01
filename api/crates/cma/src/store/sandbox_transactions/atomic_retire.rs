@@ -61,16 +61,27 @@ impl OperatorRetirementRecords for MongoSandboxStore {
     ) -> futures_util::future::BoxFuture<'a, mongodb::error::Result<CreateGuard>> {
         let guard = stored_guard(takeover_guards::create_guard(create, current));
         Box::pin(async move {
-            match self.outbox_debts().read_guard(session, &guard).await {
-                Ok(row) => Ok(CreateGuard::Stored {
-                    debt_key: guard.debt_key,
-                    row,
-                }),
-                Err(WriterError::Missing) => Ok(CreateGuard::Missing),
-                Err(WriterError::Mongo(error)) => Err(error),
-                Err(_) => Ok(CreateGuard::Refused),
-            }
+            let result = self.outbox_debts().read_guard(session, &guard).await;
+            create_guard_answer(guard.debt_key, result)
         })
+    }
+}
+
+// formal: blocked — Preserve a complete guard, an absent guard and the original driver error; other outbox refusals remain unusable. | MongoDB and outbox writer errors | Core Store judges the resulting guard with operator_retirement_rules::create_guard_clear. | store::sandbox_transactions::atomic_retire::home_release_tests::a_retirement_guard_preserves_the_exact_read_answer
+fn create_guard_answer(
+    debt_key: String,
+    result: Result<Document, WriterError>,
+) -> mongodb::error::Result<CreateGuard> {
+    match result {
+        Ok(row) => Ok(CreateGuard::Stored { debt_key, row }),
+        Err(WriterError::Missing) => Ok(CreateGuard::Missing),
+        Err(WriterError::Mongo(error)) => Err(error),
+        Err(
+            WriterError::Invalid(_)
+            | WriterError::StaleFence
+            | WriterError::Superseded
+            | WriterError::DuplicateConflict,
+        ) => Ok(CreateGuard::Refused),
     }
 }
 
