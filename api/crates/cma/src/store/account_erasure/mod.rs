@@ -36,6 +36,7 @@ mod record_rules;
 mod record_rules_tests;
 mod records;
 mod references;
+mod refresh_protection_rules;
 mod resource_execution;
 pub(in crate::store) mod retirement_deferral;
 pub(super) mod sandbox_claims;

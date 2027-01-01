@@ -9,6 +9,9 @@ use super::{
         LiveRefreshLineage, ProtectionSeed, RootId, RootProtection, RowProtection, SnapshotFailure,
         SnapshotObservation, SnapshotOwner,
     },
+    refresh_protection_rules::{
+        new_refresh_protection, record_refresh_protection, RefreshHold, RefreshProtectionFold,
+    },
     Error, Target,
 };
 use futures_util::TryStreamExt;
@@ -184,128 +187,14 @@ impl Context {
         )
         .await
     }
-    // formal: core — Apply each checked lineage path to all of its actual stored identities. | BSON | Preserve the checked path order and the existing protection effect. | store::account_erasure::ownership_rules::live_refresh_lineage
-    fn protect_refresh_paths(&mut self, row: &Document, paths: &[(Set, &str)]) {
-        for &(kind, path) in paths {
-            for id in super::selectors::strings(row, path) {
-                self.protect(kind, id);
-            }
-        }
-    }
-
     /// Revalidate known authority without repeating owner/history discovery.
-    // formal: open — Owner reads, lineage paths and final read inputs are checked. Prove that the complete refresh stream is reflected in the accumulated protection sets.
+    // formal: core — Finish the checked read fold before choosing live snapshots and personal follow-up reads. | MongoDB and BSON | The fold is applied before proceeding, including when a read returns an error. | store::account_erasure::refresh_protection_rules::record_refresh_protection
     pub async fn refresh(&mut self, db: &Database) -> Result<(), Error> {
-        let sources = refresh_sources();
-        for set in sources.live {
-            let ids = self.ids(set);
-            if ids.is_empty() {
-                continue;
-            }
-            let read = live_owner_read(set)
-                .ok_or_else(|| Error::InvalidRecord("inventory class").attribute(&self.subject))?;
-            for row in rows(db, read.collection, doc! {"_id":{"$in":ids}}, &self.subject).await? {
-                let owners = inventory::live_owners(&row, &read);
-                let protected = owner_protection(&self.subject, &owners, read.require_owner);
-                match live_refresh_lineage(protected) {
-                    LiveRefreshLineage::Protect(paths) => {
-                        if let Ok(id) = row.get_str("_id") {
-                            self.protect(set, id);
-                        }
-                        self.protect_refresh_paths(&row, &paths);
-                    }
-                    LiveRefreshLineage::DiscoverSandboxParents(paths) => {
-                        for path in paths {
-                            for id in super::selectors::strings(&row, path) {
-                                self.add(Set::Sandboxes, id)?;
-                            }
-                        }
-                    }
-                }
-            }
-            self.bounds()?;
-        }
-        // Sidecar ownership survives the aggregate's ordinary purge. It vetoes
-        // stale inventory exactly as a live root does.
-        for set in sources.sidecars {
-            let ids = self.ids(set);
-            if ids.is_empty() {
-                continue;
-            }
-            let read = sidecar_owner_read(set, &[]).ok_or_else(|| {
-                Error::InvalidRecord("inventory sidecar").attribute(&self.subject)
-            })?;
-            let requested: Vec<_> = ids.iter().map(String::as_str).collect();
-            let filter = inventory::sidecar_filter(&read.ids, &requested);
-            for row in rows(db, read.collection, filter, &self.subject).await? {
-                let owners = super::selectors::strings(&row, read.owner_path);
-                let protected = owner_protection(&self.subject, &owners, false);
-                if let Some(paths) = sidecar_refresh_lineage(protected) {
-                    for id in inventory::sidecar_keys(&row, &read.ids) {
-                        self.protect(set, id);
-                    }
-                    self.protect_refresh_paths(&row, &paths);
-                }
-            }
-        }
-        let candidates: BTreeSet<_> = self
-            .ids(Set::Sandboxes)
-            .into_iter()
-            .chain(
-                self.protected_sets
-                    .get(&Set::Sandboxes)
-                    .into_iter()
-                    .flatten()
-                    .cloned(),
-            )
-            .collect();
-        if !candidates.is_empty() {
-            let [(policy_collection, policy_owner), (sandbox_collection, sandbox_owner)] =
-                inventory_root_reads();
-            let ids: Vec<_> = candidates.into_iter().collect();
-            for row in rows(
-                db,
-                policy_collection,
-                doc! {"_id":{"$in":&ids}},
-                &self.subject,
-            )
-            .await?
-            {
-                let plan = root_protection(
-                    &self.subject,
-                    row.get_str("owner_kind").ok(),
-                    row.get_str(policy_owner).ok(),
-                );
-                if let Ok(id) = row.get_str("_id") {
-                    match plan {
-                        RootProtection::Organization => {
-                            self.organization_sandboxes.insert(id.into());
-                            self.protect(Set::Sandboxes, id);
-                        }
-                        RootProtection::Foreign => self.protect(Set::Sandboxes, id),
-                        RootProtection::Unprotected => {}
-                    }
-                }
-            }
-            // Classify projected identities first. Foreign organization payloads
-            // must never consume the deleting person's live snapshot budget.
-            let current = rows(
-                db,
-                sandbox_collection,
-                doc! {"_id":{"$in":&ids}},
-                &self.subject,
-            )
-            .await?;
-            for row in &current {
-                if matches!(
-                    root_protection(&self.subject, None, row.get_str(sandbox_owner).ok()),
-                    RootProtection::Foreign
-                ) {
-                    if let Ok(id) = row.get_str("_id") {
-                        self.protect(Set::Sandboxes, id);
-                    }
-                }
-            }
+        let current = {
+            let mut protection = RefreshProtection::new(self);
+            protection.read(db).await?
+        };
+        if let Some(current) = current {
             let personal = personal_snapshot_ids(&current, &self.protected);
             drop(current);
             self.sandboxes = live_snapshots(db, &personal, &self.subject).await?;
@@ -336,6 +225,197 @@ impl Context {
             }
         }
         self.bounds()
+    }
+}
+
+/// Applies all observed protections even if a read fails or refresh is cancelled.
+struct RefreshProtection<'a> {
+    context: &'a mut Context,
+    fold: RefreshProtectionFold,
+}
+
+impl<'a> RefreshProtection<'a> {
+    // formal: no decision — Begin the checked fold for the caller's account context.
+    fn new(context: &'a mut Context) -> Self {
+        Self {
+            context,
+            fold: new_refresh_protection(),
+        }
+    }
+
+    // formal: core — Submit the actual identity with its checked root-cache classification. | HashSet | Record the observation in the current fold. | store::account_erasure::refresh_protection_rules::record_refresh_protection
+    fn record(&mut self, set: Set, id: &str) {
+        record_refresh_protection(
+            &mut self.fold,
+            RefreshHold::Resource {
+                id,
+                cache_root: cache_protected_root(set),
+            },
+        );
+    }
+
+    // formal: core — Record every actual stored identity under the checked lineage path. | BSON | Preserve the path plan and pass every extracted ID to the protection fold. | store::account_erasure::refresh_protection_rules::record_refresh_protection
+    fn record_paths(&mut self, row: &Document, paths: &[(Set, &str)]) {
+        for &(kind, path) in paths {
+            for id in super::selectors::strings(row, path) {
+                self.record(kind, id);
+            }
+        }
+    }
+
+    // formal: core — Revalidate the current Sandbox inventory plus every cached or newly protected root. | BTreeSet | Query exactly the sorted union of their actual identities. | store::account_erasure::ownership_rules::cache_protected_root
+    fn revalidation_ids(&self) -> Vec<String> {
+        self.context
+            .sets
+            .get(&Set::Sandboxes)
+            .into_iter()
+            .flatten()
+            .chain(
+                self.context
+                    .protected_sets
+                    .get(&Set::Sandboxes)
+                    .into_iter()
+                    .flatten(),
+            )
+            .chain(self.fold.roots.iter())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .cloned()
+            .collect()
+    }
+
+    // formal: core — Submit every live, sidecar and Sandbox protection to the checked fold in read order. | MongoDB and BSON | Preserve the first error and use the observed ownership, projected lineage and actual stored IDs. | store::account_erasure::refresh_protection_rules::record_refresh_protection
+    async fn read(&mut self, db: &Database) -> Result<Option<Vec<Document>>, Error> {
+        let sources = refresh_sources();
+        for set in sources.live {
+            let ids = self.context.ids(set);
+            if ids.is_empty() {
+                continue;
+            }
+            let read = live_owner_read(set).ok_or_else(|| {
+                Error::InvalidRecord("inventory class").attribute(&self.context.subject)
+            })?;
+            for row in rows(
+                db,
+                read.collection,
+                doc! {"_id":{"$in":ids}},
+                &self.context.subject,
+            )
+            .await?
+            {
+                let owners = inventory::live_owners(&row, &read);
+                let protected =
+                    owner_protection(&self.context.subject, &owners, read.require_owner);
+                match live_refresh_lineage(protected) {
+                    LiveRefreshLineage::Protect(paths) => {
+                        if let Ok(id) = row.get_str("_id") {
+                            self.record(set, id);
+                        }
+                        self.record_paths(&row, &paths);
+                    }
+                    LiveRefreshLineage::DiscoverSandboxParents(paths) => {
+                        for path in paths {
+                            for id in super::selectors::strings(&row, path) {
+                                self.context.add(Set::Sandboxes, id)?;
+                            }
+                        }
+                    }
+                }
+            }
+            self.context.bounds()?;
+        }
+        // Sidecar ownership survives the aggregate's ordinary purge. It vetoes
+        // stale inventory exactly as a live root does.
+        for set in sources.sidecars {
+            let ids = self.context.ids(set);
+            if ids.is_empty() {
+                continue;
+            }
+            let read = sidecar_owner_read(set, &[]).ok_or_else(|| {
+                Error::InvalidRecord("inventory sidecar").attribute(&self.context.subject)
+            })?;
+            let requested: Vec<_> = ids.iter().map(String::as_str).collect();
+            let filter = inventory::sidecar_filter(&read.ids, &requested);
+            for row in rows(db, read.collection, filter, &self.context.subject).await? {
+                let owners = super::selectors::strings(&row, read.owner_path);
+                let protected = owner_protection(&self.context.subject, &owners, false);
+                if let Some(paths) = sidecar_refresh_lineage(protected) {
+                    for id in inventory::sidecar_keys(&row, &read.ids) {
+                        self.record(set, id);
+                    }
+                    self.record_paths(&row, &paths);
+                }
+            }
+        }
+        let ids = self.revalidation_ids();
+        if ids.is_empty() {
+            return Ok(None);
+        }
+        let [(policy_collection, policy_owner), (sandbox_collection, sandbox_owner)] =
+            inventory_root_reads();
+        for row in rows(
+            db,
+            policy_collection,
+            doc! {"_id":{"$in":&ids}},
+            &self.context.subject,
+        )
+        .await?
+        {
+            let plan = root_protection(
+                &self.context.subject,
+                row.get_str("owner_kind").ok(),
+                row.get_str(policy_owner).ok(),
+            );
+            if let Ok(id) = row.get_str("_id") {
+                match plan {
+                    RootProtection::Organization => {
+                        record_refresh_protection(
+                            &mut self.fold,
+                            RefreshHold::OrganizationSandbox(id),
+                        );
+                    }
+                    RootProtection::Foreign => self.record(Set::Sandboxes, id),
+                    RootProtection::Unprotected => {}
+                }
+            }
+        }
+        // Classify projected identities first. Foreign organization payloads
+        // must never consume the deleting person's live snapshot budget.
+        let current = rows(
+            db,
+            sandbox_collection,
+            doc! {"_id":{"$in":&ids}},
+            &self.context.subject,
+        )
+        .await?;
+        for row in &current {
+            if matches!(
+                root_protection(&self.context.subject, None, row.get_str(sandbox_owner).ok()),
+                RootProtection::Foreign
+            ) {
+                if let Ok(id) = row.get_str("_id") {
+                    self.record(Set::Sandboxes, id);
+                }
+            }
+        }
+        Ok(Some(current))
+    }
+}
+
+impl Drop for RefreshProtection<'_> {
+    // formal: core — Apply the accumulated protection sets to the saved context. | HashSet and BTreeSet | Union the exact sets and preserve an absent root-cache entry when the fold observed no root. | store::account_erasure::refresh_protection_rules::record_refresh_protection
+    fn drop(&mut self) {
+        self.context.protected.extend(self.fold.protected.drain());
+        self.context
+            .organization_sandboxes
+            .extend(self.fold.organizations.drain());
+        if !self.fold.roots.is_empty() {
+            self.context
+                .protected_sets
+                .entry(Set::Sandboxes)
+                .or_default()
+                .extend(self.fold.roots.drain());
+        }
     }
 }
 
@@ -443,6 +523,91 @@ pub(super) fn history_indexes() -> Vec<(&'static str, &'static str)> {
 
 #[cfg(test)]
 #[test]
+fn refresh_starts_without_new_protections() {
+    let mut context = Context::default();
+    let protection = RefreshProtection::new(&mut context);
+    assert!(protection.fold.protected.is_empty());
+    assert!(protection.fold.roots.is_empty());
+    assert!(protection.fold.organizations.is_empty());
+    drop(protection);
+    assert!(!context.protected_sets.contains_key(&Set::Sandboxes));
+}
+
+#[cfg(test)]
+#[test]
+fn refresh_protection_uses_new_roots_and_flushes_on_early_return() {
+    fn read_then_fail(context: &mut Context) -> Result<(), &'static str> {
+        let mut protection = RefreshProtection::new(context);
+        protection.record(Set::Agents, "live-agent");
+        protection.record(Set::Sandboxes, "sidecar-root");
+        assert_eq!(
+            protection.revalidation_ids(),
+            ["cached-root", "personal-root", "sidecar-root"],
+        );
+        record_refresh_protection(
+            &mut protection.fold,
+            RefreshHold::OrganizationSandbox("policy-root"),
+        );
+        protection.record(Set::Sandboxes, "last-foreign");
+        Err("later read failed")
+    }
+
+    let mut context = Context::default();
+    context.protect(Set::Sandboxes, "cached-root");
+    context
+        .sets
+        .entry(Set::Sandboxes)
+        .or_default()
+        .insert("personal-root".to_owned());
+    assert_eq!(read_then_fail(&mut context), Err("later read failed"));
+    assert_eq!(
+        context.protected,
+        BTreeSet::from([
+            "cached-root".into(),
+            "live-agent".into(),
+            "sidecar-root".into(),
+            "policy-root".into(),
+            "last-foreign".into(),
+        ]),
+    );
+    assert_eq!(
+        context.protected_sets[&Set::Sandboxes],
+        BTreeSet::from([
+            "cached-root".into(),
+            "sidecar-root".into(),
+            "policy-root".into(),
+            "last-foreign".into(),
+        ]),
+    );
+    assert_eq!(
+        context.organization_sandboxes,
+        BTreeSet::from(["policy-root".into()]),
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn cancelling_refresh_retains_observed_protection() {
+    use std::{
+        future::{pending, Future},
+        task::{Context as TaskContext, Waker},
+    };
+
+    let mut context = Context::default();
+    let mut read = Box::pin(async {
+        let mut protection = RefreshProtection::new(&mut context);
+        protection.record(Set::Sandboxes, "observed-root");
+        pending::<()>().await;
+    });
+    let mut task = TaskContext::from_waker(Waker::noop());
+    assert!(read.as_mut().poll(&mut task).is_pending());
+    drop(read);
+    assert_eq!(context.protected, BTreeSet::from(["observed-root".into()]));
+    assert_eq!(context.protected_sets[&Set::Sandboxes], context.protected);
+}
+
+#[cfg(test)]
+#[test]
 fn refresh_lineage_keeps_both_projected_sandbox_and_agent_paths() {
     let row = doc! {
         "sandbox_id": "outer-sandbox",
@@ -460,7 +625,7 @@ fn refresh_lineage_keeps_both_projected_sandbox_and_agent_paths() {
     let LiveRefreshLineage::Protect(live_paths) = live_refresh_lineage(true) else {
         panic!("Foreign live rows protect their lineage");
     };
-    live.protect_refresh_paths(&row, &live_paths);
+    RefreshProtection::new(&mut live).record_paths(&row, &live_paths);
     assert_eq!(
         live.protected,
         [
@@ -475,7 +640,8 @@ fn refresh_lineage_keeps_both_projected_sandbox_and_agent_paths() {
     );
 
     let mut sidecar = Context::default();
-    sidecar.protect_refresh_paths(&row, &sidecar_refresh_lineage(true).unwrap());
+    RefreshProtection::new(&mut sidecar)
+        .record_paths(&row, &sidecar_refresh_lineage(true).unwrap());
     assert_eq!(
         sidecar.protected,
         [

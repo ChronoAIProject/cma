@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/refresh_protection_rules.rs
++++ b/src/store/account_erasure/refresh_protection_rules.rs
+@@ -154,2 +154,4 @@
+     }
++    fold.protected = HashSet::new();
++    let _ = fold.protected.insert(id.to_owned());
+ }
