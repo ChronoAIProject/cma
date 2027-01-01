@@ -6,6 +6,7 @@ use vstd::prelude::*;
 verus! {
 
 pub fn checks_capture_fields() {
+    proof { reveal_strlit(""); reveal_strlit("saved"); reveal_strlit("3"); }
     let no_uid = reclaimer_capture_fields(Some(""), None, None, None::<u8>);
     let no_version = reclaimer_capture_fields(Some("saved"), Some(""), None, None::<u8>);
     let no_generation = reclaimer_capture_fields(Some("saved"), Some("3"), Some(0), None::<u8>);

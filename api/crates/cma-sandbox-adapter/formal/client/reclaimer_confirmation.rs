@@ -4,6 +4,7 @@ use vstd::prelude::*;
 verus! {
 
 pub fn checks_confirmation() {
+    proof { reveal_strlit(""); reveal_strlit("saved"); reveal_strlit("saved-new"); }
     let absent = reclaimer_confirmation("saved", None);
     let no_uid = reclaimer_confirmation("saved", Some(None));
     let empty_uid = reclaimer_confirmation("saved", Some(Some("")));

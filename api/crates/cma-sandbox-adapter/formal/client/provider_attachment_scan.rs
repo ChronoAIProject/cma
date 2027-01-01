@@ -15,11 +15,11 @@ pub fn first_matching_receipt() {
     assert(found == Some(2) && absent is None); // checks first_attachment_receipt_rule with provider_attachment_scan::first_matching_receipt in provider_attachment_scan::late_order_refusal_and_first_exact_receipt
 }
 
-pub fn exact_boot_id() {
-    let valid = attachment_boot_id_allowed(b"0123456789abcdef0123456789abcdef");
-    let uppercase = attachment_boot_id_allowed(b"0123456789abcdef0123456789abcdeF");
-    let length = attachment_boot_id_allowed(b"0123456789abcdef");
-    assert(valid && !uppercase && !length); // checks attachment_boot_id_rule with provider_attachment_scan::exact_boot_id in provider_attachment_scan::boot_id_checks_all_bytes
+pub fn exact_boot_id(bytes: &[u8]) {
+    let valid = attachment_boot_id_allowed(bytes);
+    assert(valid <==> bytes@.len() == 32 && forall |i: int| 0 <= i < bytes@.len() ==>
+        48 <= #[trigger] bytes@[i] <= 57 || 97 <= bytes@[i] <= 102); // checks attachment_boot_id_rule with provider_attachment_scan::exact_boot_id in provider_attachment_scan::boot_id_checks_all_bytes
+
 }
 
 }

@@ -11,6 +11,7 @@ pub fn configured_scheme() {
 }
 
 pub fn authority() {
+    proof { reveal_strlit(""); }
     let clean = endpoint_authority_allowed(true, "", false, false, false, false);
     let password = endpoint_authority_allowed(true, "", true, false, false, false);
     let query = endpoint_authority_allowed(true, "", false, true, false, false);
@@ -31,11 +32,22 @@ pub fn mutation_paths() {
     assert(path@ == "/runtime/agents/{slot}/purge"@ && slot is Some && slot->Some_0@ == "agent"@ && stop@ == "/runtime/control"@ && no_slot is None); // checks provider_mutation_path_rule with provider_endpoint_policy::mutation_paths in provider_endpoint::mutation_path_keeps_lane_and_exact_slot
 }
 
-pub fn advertised_scheme() {
-    let explicit = advertised_proxy(Some("HTtPs"), b"HTtPs://runtime.example");
-    let incomplete = advertised_proxy(None, b"hTtP:runtime.example");
-    let host = advertised_proxy(None, b"runtime.example");
-    assert(explicit == AdvertisedProxy::Explicit && incomplete == AdvertisedProxy::Refused && host == AdvertisedProxy::Relative); // checks advertised_proxy_rule with provider_endpoint_policy::advertised_scheme in provider_endpoint::proxy_preserves_scheme_and_rejects_authority_suffixes
+pub fn advertised_scheme(explicit: Option<&str>, bytes: &[u8]) {
+    use cma_sandbox_adapter::hosted_provider_endpoint_policy::ascii_http_prefix_rule;
+    use vstd::string::StringSliceAdditionalSpecFns;
+    let route = advertised_proxy(explicit, bytes);
+    assert(match explicit {
+        Some(scheme) => {
+            let raw = scheme.spec_bytes();
+            let is_http = raw.len() == 4 && ascii_http_prefix_rule(raw, b"http"@, true);
+            let is_https = raw.len() == 5 && ascii_http_prefix_rule(raw, b"https"@, true);
+            if is_http || is_https { route is Explicit } else { route is Refused }
+        },
+        None => {
+            let malformed = ascii_http_prefix_rule(bytes@, b"http:"@, true) || ascii_http_prefix_rule(bytes@, b"https:"@, true);
+            if malformed { route is Refused } else { route is Relative }
+        },
+    }); // checks advertised_proxy_rule with provider_endpoint_policy::advertised_scheme in provider_endpoint::proxy_preserves_scheme_and_rejects_authority_suffixes
 }
 
 pub fn receiver_precedence() {
@@ -59,11 +71,11 @@ pub fn derived_schemes() {
     assert(plain@ == "http"@ && secure@ == "https"@ && websocket@ == "ws"@ && secure_websocket@ == "wss"@); // checks endpoint_scheme_rule with provider_endpoint_policy::derived_schemes in provider_endpoint::proxy_preserves_scheme_and_rejects_authority_suffixes
 }
 
-pub fn exact_prefix() {
-    let good = ascii_http_prefix(b"HTTP:x", b"http:");
-    let short = ascii_http_prefix(b"HTT", b"http:");
-    let different = ascii_http_prefix(b"HTTX:x", b"http:");
-    assert(good && !short && !different); // checks ascii_http_prefix_rule with provider_endpoint_policy::exact_prefix in provider_endpoint::proxy_preserves_scheme_and_rejects_authority_suffixes
+pub fn exact_prefix(bytes: &[u8], prefix: &[u8]) {
+    let result = ascii_http_prefix(bytes, prefix);
+    assert(result <==> prefix@.len() <= bytes@.len() && forall |i: int| 0 <= i < prefix@.len() ==>
+        if 65 <= #[trigger] bytes@[i] <= 90 { bytes@[i] as int + 32 == prefix@[i] as int } else { bytes@[i] == prefix@[i] }); // checks ascii_http_prefix_rule with provider_endpoint_policy::exact_prefix in provider_endpoint::proxy_preserves_scheme_and_rejects_authority_suffixes
+
 }
 
 }

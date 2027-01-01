@@ -1,7 +1,6 @@
 use cma_sandbox_adapter::{
     hosted_provider_endpoint_policy::ProviderMutationRoute,
     hosted_provider_http_policy::*,
-    hosted_reply_policy::HostedFailureClass,
 };
 use vstd::prelude::*;
 
@@ -43,12 +42,12 @@ pub fn guarded_status() {
     assert(terminal && retryable && !other); // checks mutation_failure_status_rule with provider_control_http::guarded_status in provider_control_http::mutation_failure_uses_the_original_status_tag_and_retry_flag
 }
 
-pub fn guarded_disposition() {
-    let conflict = mutation_http_failure(400, "failure", "mutation_authority_conflict", "detail", false, false, None);
-    let wrong_flag = mutation_http_failure(400, "failure", "mutation_authority_conflict", "detail", true, false, None);
-    let wrong_tag = mutation_http_failure(400, "error", "mutation_authority_conflict", "detail", false, false, None);
-    let retry = mutation_http_failure(503, "failure", "in_progress", "detail", true, false, None);
-    assert(conflict == MutationFailureRoute::ExactConflict && wrong_flag == MutationFailureRoute::None && wrong_tag == MutationFailureRoute::None && retry == MutationFailureRoute::Classified(HostedFailureClass::Unavailable)); // checks mutation_http_failure_rule with provider_control_http::guarded_disposition in provider_control_http::mutation_failure_uses_the_original_status_tag_and_retry_flag
+pub fn guarded_disposition(tag: &str, code: &str, detail: &str, retryable: bool, skill: bool) {
+    let route = mutation_http_failure(400, tag, code, detail, retryable, skill, None);
+    let unavailable = mutation_http_failure(503, tag, code, detail, retryable, skill, None);
+    assert((tag@ != "failure"@ || retryable) ==> route is None); // checks mutation_http_failure_rule with provider_control_http::guarded_disposition in provider_control_http::mutation_failure_uses_the_original_status_tag_and_retry_flag
+    assert((tag@ != "failure"@ || !retryable) ==> unavailable is None);
+    assert(tag@ == "failure"@ && !retryable && (code@ == "mutation_authority_conflict"@ || code@ == "runtime_mutation_replay_mismatch"@) ==> route is ExactConflict);
 }
 
 pub fn discard_identity() {

@@ -1,22 +1,32 @@
 use cma_sandbox_adapter::hosted_provider_address_policy::*;
-use vstd::prelude::*;
+use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
 
 verus! {
 
-pub fn creator_text() {
-    let valid = provider_creator_allowed("team north");
-    let leading = provider_creator_allowed(" team");
-    let trailing = provider_creator_allowed("team ");
-    let empty = provider_creator_allowed("");
-    assert(valid && !leading && !trailing && !empty); // checks provider_creator_rule with provider_address_policy::creator_text in provider_address_policy::creator_uses_exact_byte_limit_and_scalars
+pub fn creator_text(value: &str) {
+    let valid = provider_creator_allowed(value);
+    assert(valid <==> {
+        &&& 1 <= value.spec_bytes().len() <= 256
+        &&& forall |i: int| 0 <= i < value@.len() ==> {
+            let code = (#[trigger] value@[i]) as u32;
+            32 <= code < 127 || code >= 160
+        }
+        &&& !value@[0].is_whitespace() && !value@[value@.len()-1].is_whitespace()
+    }); // checks provider_creator_rule with provider_address_policy::creator_text in provider_address_policy::creator_uses_exact_byte_limit_and_scalars
 }
 
-pub fn endpoint_text() {
-    let valid = provider_address_text_allowed("https://runtime.example/proxy");
-    let whitespace = provider_address_text_allowed("runtime.example/proxy\nother");
-    let protocol_relative = provider_address_text_allowed("//runtime.example");
-    let empty = provider_address_text_allowed("");
-    assert(valid && !whitespace && !protocol_relative && !empty); // checks provider_address_text_rule with provider_address_policy::endpoint_text in provider_address_policy::address_uses_exact_byte_limit_and_scalars
+pub fn endpoint_text(value: &str) {
+    let valid = provider_address_text_allowed(value);
+    let bytes = value.spec_bytes();
+    assert(valid <==> {
+        &&& 1 <= bytes.len() <= 2048
+        &&& !(bytes.len() >= 2 && bytes[0] == 47 && bytes[1] == 47)
+        &&& forall |i: int| 0 <= i < value@.len() ==> {
+            let scalar = #[trigger] value@[i];
+            let code = scalar as u32;
+            (32 <= code < 127 || code >= 160) && !scalar.is_whitespace()
+        }
+    }); // checks provider_address_text_rule with provider_address_policy::endpoint_text in provider_address_policy::address_uses_exact_byte_limit_and_scalars
 }
 
 }
