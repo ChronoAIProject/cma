@@ -1,8 +1,14 @@
-use cma::store::account_erasure::batch_rules::{confirmed_removal, redact_as_profile, redaction_effect, redaction_input, remaining_row, removal_route, removed_page, row_membership, Redaction, RedactionInput, RemainingRow};
+use cma::store::account_erasure::batch_rules::{abort_removal, confirmed_removal, redact_as_profile, redaction_effect, redaction_input, remaining_row, removal_route, removed_page, row_membership, Redaction, RedactionInput, RemainingRow};
 use cma_kit_mongo::transactions::CommitResolution;
 use vstd::prelude::*;
 
 verus! {
+
+fn a_staging_error_takes_the_abort_path() {
+    let refused = abort_removal(&Err::<(u64, u64), _>(17u8));
+    let staged = abort_removal(&Ok::<_, u8>((4u64, 7u64)));
+    assert(refused && !staged); // checks erasure_abort_removal_rule with a_staging_error_takes_the_abort_path in store::account_erasure::batch_rules_tests::execution_removal_preserves_the_staging_and_commit_results
+}
 
 fn a_protected_row_requires_authorship_and_exact_selection() {
     let note = row_membership("agent_message_feedback", true, true, None);
@@ -15,12 +21,15 @@ fn a_protected_row_requires_authorship_and_exact_selection() {
 }
 
 fn only_an_acknowledged_delete_releases_the_exact_count() {
-    let committed = confirmed_removal::<()>(CommitResolution::Committed, 9);
-    let empty = confirmed_removal::<()>(CommitResolution::Committed, 0);
+    let committed = confirmed_removal::<(), _>(CommitResolution::Committed, 9u64);
+    let empty = confirmed_removal::<(), _>(CommitResolution::Committed, 0u64);
     let unknown = confirmed_removal(CommitResolution::Unknown(()), 9);
     let retry = confirmed_removal(CommitResolution::Retry(()), 9);
     let failed = confirmed_removal(CommitResolution::Failed(()), 9);
-    assert(committed == Some(9) && empty == Some(0) && unknown is None && retry is None && failed is None); // checks erasure_companion_commit_rule with only_an_acknowledged_delete_releases_the_exact_count in store::account_erasure::batch_rules_tests::companion_erasure_publishes_only_the_acknowledged_delete_count
+    let counts = (4u64, 7u64);
+    let execution = confirmed_removal::<(), _>(CommitResolution::Committed, counts);
+    let uncertain = confirmed_removal(CommitResolution::Unknown(()), counts);
+    assert(committed == Some(9) && empty == Some(0) && unknown is None && retry is None && failed is None && execution == Some((4, 7)) && uncertain is None); // checks erasure_companion_commit_rule with only_an_acknowledged_delete_releases_the_exact_count in store::account_erasure::batch_rules_tests::companion_erasure_publishes_only_the_acknowledged_delete_count
 }
 
 fn a_content_redaction_cannot_reuse_the_preupdate_row() {

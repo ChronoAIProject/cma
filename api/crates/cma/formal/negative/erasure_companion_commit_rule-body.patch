@@ -1,6 +1,6 @@
 --- a/src/store/account_erasure/batch_rules.rs
 +++ b/src/store/account_erasure/batch_rules.rs
-@@ -43,3 +43,3 @@
+@@ -50,3 +50,3 @@
          CommitResolution::Committed => Some(removed),
 -        _ => None,
 +        _ => Some(removed),

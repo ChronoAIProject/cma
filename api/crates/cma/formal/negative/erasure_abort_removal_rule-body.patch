@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/batch_rules.rs
++++ b/src/store/account_erasure/batch_rules.rs
+@@ -41,3 +41,3 @@
+ pub fn abort_removal<T, E>(result: &Result<T, E>) -> bool {
+-    result.is_err()
++    result.is_ok()
+ }
