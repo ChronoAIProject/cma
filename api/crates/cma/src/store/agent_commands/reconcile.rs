@@ -3,7 +3,7 @@ use cma_core_store::agent_commands::reconcile_telemetry::Outcome;
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AgentResponseStatus, CommandAuthorizationAudit, CommandEvidence,
-    CommandLane, CommandLedgerError, TargetedControlBinding,
+    CommandLedgerError, TargetedControlBinding,
 };
 use layer2_core::sandbox::store::{AgentConversationMutation, SandboxStoreError};
 use layer2_core::sandbox::AgentOperationDelivery;
@@ -17,7 +17,7 @@ use super::super::agents::read_agent;
 use super::super::sandbox_mongo::MongoSandboxStore;
 use super::reconcile_park::{self, Reason};
 use super::targeted_control;
-use super::{lane_records, records, worker_apply, ApplyError};
+use super::{lane_records, records, ApplyError};
 
 #[path = "reconcile_legacy.rs"]
 mod legacy;
@@ -395,7 +395,7 @@ async fn reconcile_record(
         }
     }
     if source_deferred {
-        if !worker_apply::write_parent_fence(store, &agent, session).await? {
+        if !store.core().fence_present_parent(&agent, session).await? {
             return Err(CommandLedgerError::Conflict.into());
         }
         store
@@ -423,15 +423,26 @@ async fn reconcile_record(
         }
     }
     if written {
-        if !source_deferred && !worker_apply::fence_parent(store, Some(&agent), session).await? {
+        if !source_deferred
+            && !store
+                .core()
+                .fence_command_parent(Some(&agent), session)
+                .await?
+        {
             return Err(CommandLedgerError::Conflict.into());
         }
         // Cursor progress often leaves an already released lane unchanged.
         // The parent fence and command revision still guard the same transaction.
         if lane == original_lane {
-            worker_apply::write_command(store, &command, revision, session).await?;
+            store
+                .core()
+                .write_released_command(store, &command, revision, session)
+                .await?;
         } else {
-            worker_apply::write(store, &command, revision, &lane, session).await?;
+            store
+                .core()
+                .write_command_and_lane(store, &command, revision, &lane, session)
+                .await?;
         }
     }
     let outcome = if !written {
@@ -518,6 +529,7 @@ pub(super) async fn retire_ended_interrupt(
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
     ended_interrupt::retire(
+        store.core(),
         Collections {
             commands: &store.agent_commands,
             audits: &store.command_authorization_audits,
@@ -576,24 +588,6 @@ impl EndedInterruptEffects for MongoSandboxStore {
         row: &mongodb::bson::Document,
     ) -> Result<Option<TargetedControlBinding>, CommandLedgerError> {
         targeted_control::binding(row)
-    }
-
-    async fn fence_parent(
-        &self,
-        agent: &layer2_core::sandbox::Agent,
-        session: &mut ClientSession,
-    ) -> Result<bool, ApplyError> {
-        worker_apply::write_parent_fence(self, agent, session).await
-    }
-
-    async fn write(
-        &self,
-        command: &AdmittedAgentCommand,
-        expected_revision: u64,
-        lane: &CommandLane,
-        session: &mut ClientSession,
-    ) -> Result<(), ApplyError> {
-        worker_apply::write(self, command, expected_revision, lane, session).await
     }
 }
 

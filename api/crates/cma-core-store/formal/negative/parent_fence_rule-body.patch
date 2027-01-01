@@ -1,0 +1,7 @@
+--- a/src/agent_commands/worker_writes/rules.rs
++++ b/src/agent_commands/worker_writes/rules.rs
+@@ -142,3 +142,3 @@
+         (Some(1), _) => ParentFence::Held,
+-        (Some(_), None) => ParentFence::Find,
++        (Some(_), None) => ParentFence::Held,
+         (Some(_), Some(present)) => {

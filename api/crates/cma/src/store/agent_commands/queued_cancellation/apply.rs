@@ -8,7 +8,7 @@ use mongodb::{
     ClientSession,
 };
 
-use super::super::{audit, lane_records, records, worker_apply, ApplyError};
+use super::super::{audit, lane_records, records, ApplyError};
 use crate::store::sandbox_mongo::{record_bson, signed, MongoSandboxStore};
 
 pub(in crate::store) async fn apply(
@@ -84,7 +84,10 @@ pub(in crate::store) async fn apply(
     if request.target.expected_command_revision < response.revision {
         // A committed source write excludes older in-flight cancellation or
         // dispatch. The source revision can never return to the old intent.
-        store.core().fence_queued_cancellation_source_in_session(&response, session).await?;
+        store
+            .core()
+            .fence_queued_cancellation_source_in_session(&response, session)
+            .await?;
         super::fence_resources(store, &agent, &parent, None, session).await?;
         return Ok(QueuedCancellationOutcome::NotAdmitted);
     }
@@ -115,7 +118,10 @@ pub(in crate::store) async fn apply(
     let update = crate::store::cancel_output_revisions::withdrawal_update(&row, &agent, false)
         .ok_or(CommandLedgerError::Corrupt)?;
     super::fence_resources(store, &agent, &parent, Some(update), session).await?;
-    worker_apply::write(store, &result.response, revision, &lane, session).await?;
+    store
+        .core()
+        .write_command_and_lane(store, &result.response, revision, &lane, session)
+        .await?;
     if let Some(evidence) = &request.command.admission_audit {
         audit::append(
             store,

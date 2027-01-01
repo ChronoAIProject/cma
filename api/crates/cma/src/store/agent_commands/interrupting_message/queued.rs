@@ -6,7 +6,7 @@ use mongodb::{
     ClientSession,
 };
 
-use super::super::{lane_records, records, worker_apply, ApplyError};
+use super::super::{lane_records, records, ApplyError};
 use crate::store::{
     agents::read_agent,
     sandbox_mongo::{signed, MongoSandboxStore},
@@ -95,6 +95,9 @@ pub(super) async fn source(
     {
         return Err(CommandLedgerError::Conflict.into());
     }
-    worker_apply::write(store, &response, revision, &lane, session).await?;
+    store
+        .core()
+        .write_command_and_lane(store, &response, revision, &lane, session)
+        .await?;
     Ok(response)
 }

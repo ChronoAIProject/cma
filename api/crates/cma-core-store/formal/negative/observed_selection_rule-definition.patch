@@ -1,0 +1,7 @@
+--- a/src/agent_commands/worker_writes/rules_spec.rs
++++ b/src/agent_commands/worker_writes/rules_spec.rs
+@@ -26,3 +26,3 @@
+     ) -> bool {
+-        result <==> (observed matches Some(row) ==> row.id@ == selected.id@ && row.revision == selected.revision)
++        result ==> (observed matches Some(row) ==> row.id@ == selected.id@ && row.revision == selected.revision)
+     }

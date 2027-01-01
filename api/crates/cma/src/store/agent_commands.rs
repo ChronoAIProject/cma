@@ -63,7 +63,160 @@ mod startup;
 mod startup_tests;
 pub(in crate::store) mod targeted_control;
 pub(in crate::store) mod worker;
-pub(in crate::store) mod worker_apply;
+/// Worker writes for the callers that still live in this crate.
+pub(in crate::store) mod worker_apply {
+    use super::{audit, reconcile, reserve, worker::Change, ApplyError, MongoSandboxStore};
+    use crate::store::{agent_conversation_store::ApplyError as ConversationError, agents};
+    use cma_core_store::{
+        agent_commands::worker_writes::{CommandWriteEffects, HeldClaim},
+        sandbox_storage::agent_records::AgentRowRepairs,
+    };
+    use layer2_core::sandbox::{
+        agent_io::{
+            AdmittedAgentCommand, CommandAuthorizationAudit, CommandClaim, CommandLane,
+            CommandLedgerError,
+        },
+        Agent,
+    };
+    use mongodb::{
+        bson::Document, error::Error, options::WriteModel, results::VerboseBulkWriteResult,
+        ClientSession, Collection,
+    };
+
+    impl CommandWriteEffects for MongoSandboxStore {
+        fn agent_row_repairs(&self) -> AgentRowRepairs {
+            agents::REPAIRS
+        }
+
+        async fn release_unexecuted(
+            &self,
+            command: &AdmittedAgentCommand,
+            session: &mut ClientSession,
+        ) -> Result<(), ApplyError> {
+            crate::store::budget::release_unexecuted(self, command, session)
+                .await
+                .map_err(|error| match error {
+                    ConversationError::Driver(error) => ApplyError::Driver(error),
+                    _ => ApplyError::Domain(CommandLedgerError::Unavailable),
+                })
+        }
+
+        async fn ordered_writes(
+            &self,
+            models: Vec<WriteModel>,
+            session: &mut ClientSession,
+        ) -> Result<Option<VerboseBulkWriteResult>, Error> {
+            reserve::try_ordered_writes(self, models, session).await
+        }
+
+        fn audit_rows(&self) -> &Collection<Document> {
+            &self.command_authorization_audits
+        }
+
+        fn audit_document(
+            &self,
+            audit: &CommandAuthorizationAudit,
+        ) -> Result<Document, CommandLedgerError> {
+            audit::document(audit)
+        }
+    }
+
+    pub(in crate::store) async fn apply(
+        store: &MongoSandboxStore,
+        change: &Change,
+        session: &mut ClientSession,
+    ) -> Result<super::worker::TransactionResult, ApplyError> {
+        let core = store.core();
+        let (claim, now, held) = match change {
+            Change::Reconcile(id) => {
+                let (command, outcome) =
+                    layer2_core::diagnostic_context::DiagnosticContext::current()
+                        .with_phase("command_reconcile")
+                        .scope(reconcile::apply_observed(store, id, session))
+                        .await?;
+                return Ok((Some(command), Some(outcome)));
+            }
+            Change::Claim { request, observed } => {
+                let claimed = core
+                    .claim_next_command_in_session(store, request, observed.as_ref(), session)
+                    .await?;
+                return Ok((claimed, None));
+            }
+            Change::Renew {
+                claim,
+                now,
+                expires_at,
+            } => (claim, now, HeldClaim::Renew { expires_at }),
+            Change::Release { claim, now } => (claim, now, HeldClaim::Release),
+            Change::Reject { claim, now, code } => (claim, now, HeldClaim::Reject { code: *code }),
+        };
+        let command = core
+            .change_held_claim(store, claim, now, held, session)
+            .await?;
+        Ok((Some(command), None))
+    }
+
+    pub(super) async fn load_claim(
+        store: &MongoSandboxStore,
+        claim: &CommandClaim,
+        now: &str,
+        session: &mut ClientSession,
+    ) -> Result<(AdmittedAgentCommand, CommandLane, Document), ApplyError> {
+        store.core().load_claimed_command(claim, now, session).await
+    }
+
+    pub(super) async fn claim_interrupt(
+        store: &MongoSandboxStore,
+        agent: &Agent,
+        proposed: &CommandClaim,
+        observed: &AdmittedAgentCommand,
+        session: &mut ClientSession,
+    ) -> Result<(AdmittedAgentCommand, CommandLane, Document), ApplyError> {
+        store
+            .core()
+            .claim_observed_interrupt(agent, proposed, observed, session)
+            .await
+    }
+
+    pub(in crate::store) async fn write_interrupt(
+        store: &MongoSandboxStore,
+        command: &AdmittedAgentCommand,
+        expected_revision: u64,
+        lane: &CommandLane,
+        audit: &CommandAuthorizationAudit,
+        session: &mut ClientSession,
+    ) -> Result<(), ApplyError> {
+        store
+            .core()
+            .write_interrupt_dispatch(store, command, expected_revision, lane, audit, session)
+            .await
+    }
+
+    pub(in crate::store) async fn write(
+        store: &MongoSandboxStore,
+        command: &AdmittedAgentCommand,
+        expected_revision: u64,
+        lane: &CommandLane,
+        session: &mut ClientSession,
+    ) -> Result<(), ApplyError> {
+        store
+            .core()
+            .write_command_and_lane(store, command, expected_revision, lane, session)
+            .await
+    }
+
+    pub(super) async fn write_command(
+        store: &MongoSandboxStore,
+        command: &AdmittedAgentCommand,
+        expected_revision: u64,
+        session: &mut ClientSession,
+    ) -> Result<(), ApplyError> {
+        store
+            .core()
+            .write_released_command(store, command, expected_revision, session)
+            .await
+    }
+}
 
 pub(in crate::store) use cma_core_store::agent_commands::pickup::pending_interrupt_index;
 pub(super) use indexes::ensure_indexes;

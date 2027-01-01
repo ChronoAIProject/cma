@@ -195,7 +195,10 @@ async fn settle_interrupt(
             at: cutoff.appended_at.clone(),
         });
         if expected.is_some()
-            && !super::super::worker_apply::fence_parent(store, Some(previous), tx).await?
+            && !store
+                .core()
+                .fence_command_parent(Some(previous), tx)
+                .await?
         {
             return Err(CommandLedgerError::Conflict.into());
         }

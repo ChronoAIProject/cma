@@ -9,7 +9,7 @@ use layer2_core::{
             AdmittedAgentCommand, AgentActor, AgentAuthorizationRevision, AgentCommand,
             AgentCommandSource, AgentOwner, AgentResponseStatus, CommandAuthorizationAudit,
             CommandAuthorizationEffect, CommandDispatch, CommandEvidence, CommandFailure,
-            CommandFailureCode, CommandLane, CommandLedgerError, TargetedControlBinding,
+            CommandFailureCode, CommandLedgerError, TargetedControlBinding,
         },
         store::AgentConversationMutation,
         Agent, AgentLogKind, AgentOperationKind,
@@ -20,7 +20,10 @@ use mongodb::{
     ClientSession, Collection,
 };
 
-use super::{lane_records, reconciliation_park, records, ApplyError};
+use super::{
+    lane_records, reconciliation_park, records, worker_writes::CommandWriteEffects, ApplyError,
+};
+use crate::CoreStore;
 
 #[doc(hidden)]
 pub mod rules;
@@ -39,7 +42,7 @@ pub struct Collections<'a> {
     pub lanes: &'a Collection<Document>,
 }
 
-/// Application evidence and writes that share the caller's transaction.
+/// Application evidence that shares the caller's transaction.
 pub trait EndedInterruptEffects: Sync {
     fn read_audit(&self, row: &Document) -> Result<CommandAuthorizationAudit, CommandLedgerError>;
 
@@ -62,20 +65,6 @@ pub trait EndedInterruptEffects: Sync {
         &self,
         row: &Document,
     ) -> Result<Option<TargetedControlBinding>, CommandLedgerError>;
-
-    fn fence_parent<'a>(
-        &'a self,
-        agent: &'a Agent,
-        session: &'a mut ClientSession,
-    ) -> impl Future<Output = Result<bool, ApplyError>> + Send + 'a;
-
-    fn write<'a>(
-        &'a self,
-        command: &'a AdmittedAgentCommand,
-        expected_revision: u64,
-        lane: &'a CommandLane,
-        session: &'a mut ClientSession,
-    ) -> impl Future<Output = Result<(), ApplyError>> + Send + 'a;
 }
 
 /// One identity of a dispatch audit. Values of different identities never compare equal.
@@ -150,10 +139,11 @@ fn response_state(status: AgentResponseStatus) -> ResponseState {
 /// Called by the normal conversation writer after it has fenced the current
 /// owner. Only the exact expired Stop and the corresponding Agent operation
 /// may change. Its response and budget retain their own terminal evidence.
-// formal: core — Settle only the exact expired Stop of an ended turn, with its guarded dispatch audit and target. | MongoDB driver and persisted record codecs | Read each original row on the supplied session, apply its rule before the next read and keep the first refusal, then fence the parent and write the planned settlement. Also decided by agent_commands::ended_interrupt::rules::accepts_proposal, agent_commands::ended_interrupt::rules::sole_row, agent_commands::ended_interrupt::rules::retires_command, agent_commands::ended_interrupt::rules::audit_matches, agent_commands::ended_interrupt::rules::stop_target, agent_commands::ended_interrupt::rules::target_ended, agent_commands::ended_interrupt::rules::keeps_lease. | agent_commands::ended_interrupt::rules::retirement
-pub async fn retire(
+// formal: core — Settle only the exact expired Stop of an ended turn, with its guarded dispatch audit and target. | MongoDB driver and persisted record codecs | Read each original row on the supplied session, apply its rule before the next read and keep the first refusal; a second command row is read only after a first one, and its rule has both answers forward, then fence the parent and write the planned settlement. Also decided by agent_commands::ended_interrupt::rules::accepts_proposal, agent_commands::ended_interrupt::rules::sole_row, agent_commands::ended_interrupt::rules::retires_command, agent_commands::ended_interrupt::rules::audit_matches, agent_commands::ended_interrupt::rules::stop_target, agent_commands::ended_interrupt::rules::target_ended, agent_commands::ended_interrupt::rules::keeps_lease. | agent_commands::ended_interrupt::rules::retirement
+pub async fn retire<Effects: EndedInterruptEffects + CommandWriteEffects>(
+    core: &CoreStore,
     rows: Collections<'_>,
-    effects: &impl EndedInterruptEffects,
+    effects: &Effects,
     owned: bool,
     agent: &Agent,
     latest_turn: Option<u64>,
@@ -310,7 +300,7 @@ pub async fn retire(
     ) {
         return Err(Conflict.into());
     }
-    if !effects.fence_parent(agent, session).await? {
+    if !core.fence_present_parent(agent, session).await? {
         return Err(Conflict.into());
     }
     let settled = retirement(command.revision, terminal.appended_at.clone()).ok_or(Corrupt)?;
@@ -322,7 +312,6 @@ pub async fn retire(
     });
     command.work.lease = settled.command_lease;
     lane.lease = settled.lane_lease;
-    effects
-        .write(&command, settled.expected_revision, &lane, session)
+    core.write_command_and_lane(effects, &command, settled.expected_revision, &lane, session)
         .await
 }

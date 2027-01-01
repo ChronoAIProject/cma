@@ -14,7 +14,6 @@ use mongodb::{
     ClientSession,
 };
 
-use super::super::worker_apply;
 use super::super::{lane_records, records, ApplyError};
 use crate::store::agent_log_integrity::TransactionLogError;
 use crate::store::sandbox_mongo::{record_bson, signed, MongoSandboxStore};
@@ -312,7 +311,9 @@ impl MongoSandboxStore {
         let revision = control.revision;
         control.revision = revision.checked_add(1).ok_or(CommandLedgerError::Corrupt)?;
         control.work.lease = None;
-        worker_apply::write(self, control, revision, &lane, tx).await
+        self.core()
+            .write_command_and_lane(self, control, revision, &lane, tx)
+            .await
     }
 
     pub(super) async fn write_cancel_outcome(

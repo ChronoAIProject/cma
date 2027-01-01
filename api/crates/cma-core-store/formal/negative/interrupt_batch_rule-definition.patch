@@ -1,0 +1,7 @@
+--- a/src/agent_commands/worker_writes/rules_spec.rs
++++ b/src/agent_commands/worker_writes/rules_spec.rs
+@@ -68,3 +68,3 @@
+             Ok(()) => both && audited,
+-            Err(BatchRefusal::Corrupt) => both && !audited,
++            Err(BatchRefusal::Corrupt) => !audited,
+             Err(BatchRefusal::Conflict) => !both,

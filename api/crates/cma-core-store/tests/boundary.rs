@@ -1558,3 +1558,6 @@ mod unclaimed;
 
 #[path = "boundary/ended_interrupt.rs"]
 mod ended_interrupt;
+
+#[path = "boundary/worker_writes.rs"]
+mod worker_writes;

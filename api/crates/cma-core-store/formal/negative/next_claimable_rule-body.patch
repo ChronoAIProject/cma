@@ -1,0 +1,7 @@
+--- a/src/agent_commands/worker_writes/rules.rs
++++ b/src/agent_commands/worker_writes/rules.rs
+@@ -33,3 +33,3 @@
+         if !row.before_restart {
+-            held = held || row.holds_messages;
++            held = row.holds_messages;
+             if !(held && row.message) && row.ready {

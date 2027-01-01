@@ -1,0 +1,7 @@
+--- a/src/agent_commands/worker_writes/rules.rs
++++ b/src/agent_commands/worker_writes/rules.rs
+@@ -168,3 +168,3 @@
+     match (command, lane) {
+-        (Some(1), Some(1)) => {
++        (Some(1), Some(_)) => {
+             if audited {

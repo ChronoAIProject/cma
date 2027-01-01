@@ -23,7 +23,7 @@ pub(super) use cma_core_store::sandbox_storage::agent_records::{
 pub(super) mod save;
 
 /// Both repairs still have their owners in this crate.
-const REPAIRS: AgentRowRepairs = AgentRowRepairs {
+pub(super) const REPAIRS: AgentRowRepairs = AgentRowRepairs {
     bind_first_message: super::trigger_first_messages::hydrate,
     settle_purged_first_message:
         super::agent_log_segments::startup_failure::hydrate_purged_first_message,

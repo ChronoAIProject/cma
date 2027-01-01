@@ -8,7 +8,7 @@ use mongodb::{
 };
 
 use super::super::queued_cancellation;
-use super::super::{audit, lane_records, records, worker_apply, ApplyError};
+use super::super::{audit, lane_records, records, ApplyError};
 use crate::store::sandbox_mongo::{record_bson, MongoSandboxStore};
 
 pub(super) async fn apply(
@@ -35,13 +35,17 @@ pub(super) async fn apply(
             Ok::<_, CommandLedgerError>((record, binding))
         })
         .transpose()?;
-    let Some((agent, parent, _)) =
-        queued_cancellation::current_with_observation(store, &request.cancellation, session, |agent, parent| {
+    let Some((agent, parent, _)) = queued_cancellation::current_with_observation(
+        store,
+        &request.cancellation,
+        session,
+        |agent, parent| {
             request
                 .cancellation
                 .current_observation_matches(agent, parent)
-        })
-        .await?
+        },
+    )
+    .await?
     else {
         return Ok(QueuedInputOutcome::StaleObservation);
     };
@@ -72,7 +76,10 @@ pub(super) async fn apply(
     if request.cancellation.target.expected_command_revision < response.revision {
         // A committed source write excludes older in-flight cancellation or
         // dispatch. The source revision can never return to the old intent.
-        store.core().fence_queued_cancellation_source_in_session(&response, session).await?;
+        store
+            .core()
+            .fence_queued_cancellation_source_in_session(&response, session)
+            .await?;
         queued_cancellation::fence_resources(store, &agent, &parent, None, session).await?;
         return Ok(QueuedInputOutcome::NotAdmitted);
     }
@@ -103,7 +110,10 @@ pub(super) async fn apply(
     record.status = AgentResponseStatus::Completed;
     let result = request.bind(record, response)?;
     queued_cancellation::fence_resources(store, &agent, &parent, None, session).await?;
-    worker_apply::write(store, &result.response, revision, &lane, session).await?;
+    store
+        .core()
+        .write_command_and_lane(store, &result.response, revision, &lane, session)
+        .await?;
     if let Some(evidence) = &request.cancellation.command.admission_audit {
         audit::append(
             store,

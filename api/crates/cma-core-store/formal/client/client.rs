@@ -1020,3 +1020,4 @@ mod targeted_control_fences_client;
 mod published_response_client;
 mod unclaimed_client;
 mod ended_interrupt_client;
+mod worker_writes_client;

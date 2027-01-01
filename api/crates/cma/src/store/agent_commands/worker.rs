@@ -593,8 +593,11 @@ pub(in crate::store) async fn fence_refused_parent(
     agent: &layer2_core::AgentId,
     session: &mut ClientSession,
 ) -> Result<bool, ApplyError> {
-    let agent = super::worker_apply::load_agent(store, agent, session).await?;
-    super::worker_apply::fence_parent(store, agent.as_ref(), session).await
+    let core = store.core();
+    let agent = core
+        .load_command_agent(super::super::agents::REPAIRS, agent, session)
+        .await?;
+    core.fence_command_parent(agent.as_ref(), session).await
 }
 
 /// Release the unused budget reservation of a refused command, with the error
