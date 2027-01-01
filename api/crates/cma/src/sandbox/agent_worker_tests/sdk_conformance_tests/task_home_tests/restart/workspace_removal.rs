@@ -325,6 +325,21 @@ async fn exercise_workspace_removal(segmented: bool) {
     let working = harness.stored(&agent.id).await;
     let budget = OwnerStopBudgetFixture::reserve(&store, &working, turn).await;
 
+    // The shared Harness inserts an already-Active Sandbox. Numbered creation
+    // writes this routing field before a Workspace worker can claim its child.
+    let sandbox_id = harness.workspace.sandbox_id.as_str();
+    let routed = database
+        .collection::<mongodb::bson::Document>("sandboxes")
+        .update_one(
+            mongodb::bson::doc! {"_id": sandbox_id},
+            mongodb::bson::doc! {
+                "$set": {"shard_id": i32::from(layer2_core::sandbox_shard_id(sandbox_id))}
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(routed.matched_count, 1);
+
     let now = SystemTime::now();
     let removing = store
         .begin_workspace_removal(
