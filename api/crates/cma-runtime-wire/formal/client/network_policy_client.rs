@@ -32,7 +32,7 @@ pub fn network_policy_byte_append(current: usize, additional: usize) {
     let overflow = network_policy_byte_step(usize::MAX, 1);
     let exact = network_policy_byte_step(65_535, 1);
     let excess = network_policy_byte_step(65_535, 2);
-    let sum = current as int + additional as int;
+    let ghost sum = current as int + additional as int;
     assert(result.0 as int == if sum > usize::MAX as int { usize::MAX as int } else { sum } && result.1 == (sum <= 65_536) && overflow == (usize::MAX, false) && exact == (65_536, true) && excess == (65_537, false)); // checks network_policy_byte_step_rule with network_policy_client::network_policy_byte_append in network_policy::network_value_decisions_preserve_exact_bounds
 }
 
