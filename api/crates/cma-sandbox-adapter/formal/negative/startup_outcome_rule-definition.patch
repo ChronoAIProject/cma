@@ -1,0 +1,9 @@
+--- a/src/hosted/startup_timing_policy_spec.rs
++++ b/src/hosted/startup_timing_policy_spec.rs
+@@ -2,4 +2,4 @@
+ pub open spec fn startup_outcome_rule(result: Option<bool>, outcome: StartupOutcome) -> bool {
+-    &&& (outcome == StartupOutcome::Success <==> result == Some(true))
+-    &&& (outcome == StartupOutcome::Failure <==> result == Some(false))
++    &&& (result == Some(true) ==> outcome == StartupOutcome::Success)
++    &&& (outcome == StartupOutcome::Failure ==> result == Some(false))
+     &&& (outcome == StartupOutcome::Cancelled <==> result is None)

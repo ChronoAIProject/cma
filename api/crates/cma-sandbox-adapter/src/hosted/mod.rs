@@ -124,3 +124,6 @@ pub mod native_http_lane;
 #[path = "native_http_pool/telemetry.rs"]
 pub mod native_http_telemetry;
 pub mod native_http_telemetry_policy;
+
+pub mod startup_timing;
+pub mod startup_timing_policy;

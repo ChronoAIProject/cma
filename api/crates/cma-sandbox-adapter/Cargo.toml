@@ -1117,6 +1117,20 @@ items = [
     "native_home_store_policy::native_home_inventory_state",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the original payload-free startup and attachment correlation and completion observations."
+items = [
+    "startup_timing",
+    "startup_timing::with_operation", "startup_timing::attachment_id", "startup_timing::initialize_id",
+    "startup_timing::StartupTiming", "startup_timing::StartupTiming::new", "startup_timing::StartupTiming::for_agent",
+    "startup_timing::StartupTiming::completed", "startup_timing::StartupTiming::subphase",
+    "startup_timing_policy", "startup_timing_policy::StartupOutcome", "startup_timing_policy::StartupOutcome::Success",
+    "startup_timing_policy::StartupOutcome::Failure", "startup_timing_policy::StartupOutcome::Cancelled",
+    "startup_timing_policy::StartupOutcome::label", "startup_timing_policy::startup_outcome",
+    "startup_timing_policy::startup_cancelled",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, provider transport, request extensions, retry middleware and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."

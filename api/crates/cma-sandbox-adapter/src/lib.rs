@@ -233,3 +233,5 @@ pub use agent_sandbox::pool::discovery_policy;
 
 pub use agent_sandbox::{funding, funding_policy};
 pub use agent_sandbox::{sandbox_model, sandbox_model_policy};
+
+pub use hosted::{startup_timing, startup_timing_policy};

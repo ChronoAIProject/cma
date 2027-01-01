@@ -1,0 +1,7 @@
+--- a/src/hosted/startup_timing_policy.rs
++++ b/src/hosted/startup_timing_policy.rs
+@@ -38,3 +38,3 @@
+ pub fn startup_cancelled(finished: bool) -> bool {
+-    !finished
++    finished
+ }
