@@ -61,7 +61,7 @@ pub struct SnapshotStamp<'a, S> {
 
 /// Points of a snapshot are read only in the same session at the same pinned time.
 #[cfg_attr(verus_keep_ghost, verus_spec(same =>
-    requires forall |left: &'a S, right: &'a S| #[trigger] equal.requires((left, right)),
+    requires capture_snapshot_answers_once(mode, &captured, &current, equal),
     ensures capture_snapshot_rule(mode, &captured, &current, equal, same),
 ))]
 pub fn snapshot_matches<'a, S, F: Fn(&'a S, &'a S) -> bool>(

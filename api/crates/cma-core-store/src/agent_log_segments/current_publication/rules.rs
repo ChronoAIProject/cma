@@ -42,7 +42,7 @@ pub fn witness_step(newest: Option<i64>, observed: i64) -> WitnessStep {
 /// A proof serves only the database and the Agent it was captured from.
 /// Each pair is the captured value and the current one.
 #[cfg_attr(verus_keep_ghost, verus_spec(current =>
-    requires forall |left: &'a A, right: &'a A| #[trigger] equal.requires((left, right)),
+    requires publication_proof_current_answers_once(database, agents, equal),
     ensures publication_proof_current_rule(database, agents, equal, current),
 ))]
 pub fn proof_current<'a, A, F: Fn(&'a A, &'a A) -> bool>(

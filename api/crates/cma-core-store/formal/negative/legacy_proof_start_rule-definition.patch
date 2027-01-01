@@ -1,6 +1,6 @@
 --- a/src/agent_log_storage/legacy_proof/rules_spec.rs
 +++ b/src/agent_log_storage/legacy_proof/rules_spec.rs
-@@ -12,3 +12,3 @@
+@@ -19,3 +19,3 @@
          Ok(ProofStart::ProbeEmptyLog) => !quarantined && head == 0 && parse.ensures((), Ok(None)),
 -        Ok(ProofStart::Unproved) => !quarantined && head > 0 && parse.ensures((), Ok(None)),
 +        Ok(ProofStart::Unproved) => !quarantined && parse.ensures((), Ok(None)),

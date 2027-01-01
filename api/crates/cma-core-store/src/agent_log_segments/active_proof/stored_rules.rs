@@ -21,7 +21,7 @@ pub struct CertificateCarry {
 /// An unchanged conversation keeps the leaves read at the current revision for the claimed one.
 /// The caller supplies the equality of its own record type.
 #[cfg_attr(verus_keep_ghost, verus_spec(carry =>
-    requires forall |left: &'a C, right: &'a C| #[trigger] equal.requires((left, right)),
+    requires active_certificate_carry_answers_once(enabled, current, claimed, equal),
     ensures active_certificate_carry_rule(enabled, current, claimed, equal, carry),
 ))]
 pub fn certificate_carry<'a, C, F: Fn(&'a C, &'a C) -> bool>(

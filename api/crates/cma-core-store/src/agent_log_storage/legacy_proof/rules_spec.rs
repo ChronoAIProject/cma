@@ -3,6 +3,13 @@ verus! {
 use vstd::string::StringSliceAdditionalSpecFns;
 
 #[verifier::prophetic]
+pub open spec fn legacy_proof_start_answers_once<P, E, F: FnOnce() -> Result<Option<P>, E>>(
+    quarantined: bool, parse: F,
+) -> bool {
+    !quarantined ==> crate::rules::answers_one_result(parse)
+}
+
+#[verifier::prophetic]
 pub open spec fn legacy_proof_start_rule<P, E, F: FnOnce() -> Result<Option<P>, E>>(
     quarantined: bool, head: u64, parse: F, start: Result<ProofStart<P>, E>,
 ) -> bool {
@@ -101,6 +108,13 @@ pub open spec fn legacy_corruption_audit_rule(quarantined: bool, result: ProofRe
 }
 
 #[verifier::prophetic]
+pub open spec fn legacy_proof_quarantine_answers_once<'a, C, F: Fn(&'a C, &'a C) -> bool>(
+    caller: &'a C, exception: &'a C, equal: F, result: ProofResult,
+) -> bool {
+    result is Corrupt ==> crate::rules::answers_one_result_for(equal, caller, exception)
+}
+
+#[verifier::prophetic]
 pub open spec fn legacy_proof_quarantine_rule<'a, C, F: Fn(&'a C, &'a C) -> bool>(
     caller: &'a C, exception: &'a C, equal: F, result: ProofResult, quarantine: bool,
 ) -> bool {
@@ -119,6 +133,13 @@ pub open spec fn legacy_proof_disclosure_rule(bounded: bool, result: ProofResult
 
 pub open spec fn legacy_quarantine_note_rule(bounded: bool, quarantined: bool, noted: bool) -> bool {
     noted == (bounded && quarantined)
+}
+
+#[verifier::prophetic]
+pub open spec fn legacy_agent_unchanged_answers_once<'a, A, F: Fn(&'a A, &'a A) -> bool>(
+    stored: &'a A, agent: &'a A, equal: F,
+) -> bool {
+    crate::rules::answers_one_result_for(equal, stored, agent)
 }
 
 #[verifier::prophetic]

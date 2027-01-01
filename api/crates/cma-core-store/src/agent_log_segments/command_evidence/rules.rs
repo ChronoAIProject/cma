@@ -28,9 +28,7 @@ pub enum SourceRead {
 /// Evidence is certified only for the exact Agent of the supplied row, and only in segmented form.
 /// The format is read after the Agent agrees.
 #[cfg_attr(verus_keep_ghost, verus_spec(read =>
-    requires
-        forall |left: &'a A, right: &'a A| #[trigger] equal.requires((left, right)),
-        format.requires(()),
+    requires command_evidence_source_answers_once(stored, agent, equal, format),
     ensures command_evidence_source_rule(stored, agent, equal, format, read),
 ))]
 pub fn source_read<'a, A, E, F, G>(
@@ -79,7 +77,7 @@ pub struct TurnRecord<'a, T> {
 /// The stored turn is the requested one and equals every current record of that turn. A turn that
 /// has not ended is the active one.
 #[cfg_attr(verus_keep_ghost, verus_spec(current =>
-    requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+    requires command_evidence_turn_answers_once(turn, stored, ended, active, completed, equal),
     ensures command_evidence_turn_rule(turn, stored, ended, active, completed, equal, current),
 ))]
 pub fn turn_current<'a, T, F: Fn(&'a T, &'a T) -> bool>(

@@ -3,5 +3,5 @@
 @@ -21,3 +21,3 @@
  ) -> bool {
 -    permits(expected, current)
-+    permits(current, expected)
++    !permits(expected, current)
  }

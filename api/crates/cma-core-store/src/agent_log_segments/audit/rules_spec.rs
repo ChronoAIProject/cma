@@ -22,6 +22,14 @@ pub open spec fn audit_position_kept<H>(current: LogPosition<'_, H>, captured: L
 }
 
 #[verifier::prophetic]
+pub open spec fn agent_log_audit_snapshot_answers_once<'a, H, F: Fn(&'a H, &'a H) -> bool>(
+    current: LogPosition<'a, H>, captured: LogPosition<'a, H>, equal: F,
+) -> bool {
+    audit_position_kept(current, captured) && current.revision == captured.revision
+        ==> crate::rules::answers_one_result_for(equal, current.head, captured.head)
+}
+
+#[verifier::prophetic]
 pub open spec fn agent_log_audit_snapshot_rule<'a, H, F: Fn(&'a H, &'a H) -> bool>(
     current: LogPosition<'a, H>, captured: LogPosition<'a, H>, equal: F, follows: bool,
 ) -> bool {
@@ -49,6 +57,17 @@ pub open spec fn audit_unit_extends(prefix: CheckedPrefix, first: i64, last: i64
     &&& first == prefix.entries + 1
     &&& 0 <= last - prefix.entries <= maximum
     &&& last - prefix.entries <= i64::MAX
+}
+
+#[verifier::prophetic]
+pub open spec fn agent_log_audit_bounds_answers_once<'a, D, F: Fn(&'a D, &'a D) -> bool>(
+    prefix: CheckedPrefix, checked: &'a D, head: UnitHead<'a, D>, seal: Option<UnitSeal<'a, D>>, equal: F,
+) -> bool {
+    prefix.entries < i64::MAX ==> match seal {
+        Some(sealed) => audit_seal_continues(prefix, head, sealed)
+            ==> crate::rules::answers_one_result_for(equal, sealed.previous, checked),
+        None => prefix.next_ordinal == head.ordinal ==> crate::rules::answers_one_result_for(equal, head.previous, checked),
+    }
 }
 
 #[verifier::prophetic]
@@ -171,6 +190,16 @@ pub open spec fn agent_log_audit_install_start_rule(
 ) -> bool {
     &&& (start is Installed) == (status is Installed)
     &&& (start is Ready) == (status is Complete && expires == 0 && !staged)
+}
+
+#[verifier::prophetic]
+pub open spec fn agent_log_audit_install_current_answers_once<
+    'a, A, H, F: Fn(&'a A, &'a A) -> bool, G: Fn(&'a H, &'a H) -> bool,
+>(
+    agents: (&'a A, &'a A), heads: (&'a H, &'a H), same_agent: F, same_head: G,
+) -> bool {
+    &&& crate::rules::answers_one_result_for(same_agent, agents.0, agents.1)
+    &&& (same_agent.ensures(agents, true) ==> crate::rules::answers_one_result_for(same_head, heads.0, heads.1))
 }
 
 #[verifier::prophetic]

@@ -1,3 +1,5 @@
+use cma_core_store::agent_log_segments::capture::rules::capture_snapshot_rule;
+use cma_core_store::agent_log_segments::capture::rules::capture_snapshot_answers_once;
 use cma_core_store::agent_log_segments::capture::rules::*;
 use vstd::prelude::*;
 
@@ -84,6 +86,23 @@ pub fn an_empty_log_has_no_latest_row() {
     let empty = reads_latest(0);
     let first = reads_latest(1);
     assert(!empty && first); // checks capture_latest_rule with agent_log_capture_client::an_empty_log_has_no_latest_row in agent_log_capture::a_capture_reads_its_source_within_its_own_bounds
+}
+
+proof fn snapshot_matches_returns_one_answer<'a, S, F: Fn(&'a S, &'a S) -> bool>(
+    mode: CaptureMode,
+    captured: &SnapshotStamp<'a, S>,
+    current: &SnapshotStamp<'a, S>,
+    equal: F,
+    answer: bool,
+    alternative: bool,
+)
+    requires
+        capture_snapshot_answers_once(mode, captured, current, equal),
+        capture_snapshot_rule(mode, captured, current, equal, answer),
+        capture_snapshot_rule(mode, captured, current, equal, alternative),
+    ensures
+        answer == alternative,
+{
 }
 
 }

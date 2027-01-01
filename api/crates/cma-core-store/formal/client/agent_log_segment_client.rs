@@ -1,3 +1,13 @@
+use cma_core_store::agent_log_segment_reads::rules::segment_snapshot_admission_rule;
+use cma_core_store::agent_log_segment_reads::rules::segment_snapshot_admission_answers_once;
+use cma_core_store::agent_log_segment_reads::rules::segment_retained_row_rule;
+use cma_core_store::agent_log_segment_reads::rules::segment_retained_row_answers_once;
+use cma_core_store::agent_log_segment_reads::rules::segment_preview_end_rule;
+use cma_core_store::agent_log_segment_reads::rules::segment_preview_end_answers_once;
+use cma_core_store::agent_log_segment_reads::rules::segment_page_agent_rule;
+use cma_core_store::agent_log_segment_reads::rules::segment_page_agent_answers_once;
+use cma_core_store::agent_log_segment_reads::rules::PreviewEnd;
+use cma_core_store::agent_log_segment_reads::rules::PageAgent;
 use cma_core_store::agent_log_segment_reads::rules::*;
 use cma_core_store::agent_log_segments::{
     answer::rules::{MessageEvidence, MessageRole},
@@ -233,6 +243,70 @@ pub fn only_a_segmented_log_has_a_projection() {
     let segmented = usage_source(true);
     let legacy = usage_source(false);
     assert(segmented is Captured && legacy is Legacy); // checks segment_usage_source_rule with agent_log_segment_client::only_a_segmented_log_has_a_projection in agent_log_segment_reads::usage_comes_from_the_projection_of_a_segmented_log
+}
+
+proof fn admits_snapshot_returns_one_answer<'a, A, F: Fn(&'a A, &'a A) -> bool>(
+    expected: &'a A,
+    current: &'a A,
+    permits: F,
+    answer: bool,
+    alternative: bool,
+)
+    requires
+        segment_snapshot_admission_answers_once(expected, current, permits),
+        segment_snapshot_admission_rule(expected, current, permits, answer),
+        segment_snapshot_admission_rule(expected, current, permits, alternative),
+    ensures
+        answer == alternative,
+{
+}
+
+proof fn retains_row_returns_one_answer<F: FnOnce() -> bool>(
+    selected: bool,
+    done: F,
+    answer: bool,
+    alternative: bool,
+)
+    requires
+        segment_retained_row_answers_once(selected, done),
+        segment_retained_row_rule(selected, done, answer),
+        segment_retained_row_rule(selected, done, alternative),
+    ensures
+        answer == alternative,
+{
+}
+
+proof fn preview_end_returns_one_answer<R, F: Fn(&R) -> bool>(
+    result: Option<R>,
+    exceeded: F,
+    answer: PreviewEnd<R>,
+    alternative: PreviewEnd<R>,
+)
+    requires
+        segment_preview_end_answers_once(&result, exceeded),
+        segment_preview_end_rule(result, exceeded, answer),
+        segment_preview_end_rule(result, exceeded, alternative),
+    ensures
+        answer == alternative,
+{
+}
+
+proof fn page_agent_returns_one_answer<'a, A, F: Fn(&'a A, &'a A) -> bool, G: Fn(&'a A) -> u64>(
+    stored: &'a A,
+    authorized: &'a A,
+    equal: F,
+    last: G,
+    export: bool,
+    answer: PageAgent,
+    alternative: PageAgent,
+)
+    requires
+        segment_page_agent_answers_once(stored, authorized, equal, last, export),
+        segment_page_agent_rule(stored, authorized, equal, last, export, answer),
+        segment_page_agent_rule(stored, authorized, equal, last, export, alternative),
+    ensures
+        answer == alternative,
+{
 }
 
 }

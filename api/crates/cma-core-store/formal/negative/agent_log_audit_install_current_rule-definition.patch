@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/audit/rules_spec.rs
 +++ b/src/agent_log_segments/audit/rules_spec.rs
-@@ -180,3 +180,3 @@
+@@ -209,3 +209,3 @@
      if current {
 -        same_agent.ensures(agents, true) && same_head.ensures(heads, true)
 +        same_head.ensures(heads, true)

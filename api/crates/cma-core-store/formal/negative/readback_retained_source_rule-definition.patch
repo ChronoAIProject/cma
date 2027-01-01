@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/writer_readback/rules_spec.rs
 +++ b/src/agent_log_segments/writer_readback/rules_spec.rs
-@@ -23,3 +23,3 @@
+@@ -37,3 +37,3 @@
      if owned {
 -        named && equal.ensures((stored, current), true)
 +        named

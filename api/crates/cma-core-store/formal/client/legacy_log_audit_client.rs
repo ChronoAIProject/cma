@@ -1,10 +1,14 @@
+use cma_core_store::agent_log_storage::inactivity::audit::rules::log_audit_resume_rule;
+use cma_core_store::agent_log_storage::inactivity::audit::rules::log_audit_resume_answers_once;
+use cma_core_store::agent_log_storage::inactivity::audit::rules::log_audit_measured_rule;
+use cma_core_store::agent_log_storage::inactivity::audit::rules::log_audit_measured_answers_once;
 use cma_core_store::agent_log_storage::inactivity::audit::rules::*;
 use vstd::prelude::*;
 
 verus! {
 
 fn stored_now() -> (digest: Result<Option<[u8; 1]>, u8>)
-    ensures digest matches Ok(Some(found)) && found@.len() == 1 && found@[0] == 7,
+    ensures digest matches Ok(Some(found)) && found@ =~= seq![7u8],
 {
     Ok(Some([7]))
 }
@@ -173,6 +177,40 @@ pub fn stored_progress_keeps_its_history(own: &[u8], foreign: &[u8], tail: &[u8]
     let damaged = stored_audit_valid(&hashed, own, (2, 9), (15, 90));
     let certified = stored_audit_valid(&short, own, (2, 9), (15, 90));
     assert(kept && !exchanged && started && !damaged && !certified); // checks log_audit_progress_rule with legacy_log_audit_client::stored_progress_keeps_its_history in agent_log_legacy_audit::an_audit_reads_one_bounded_page_at_a_time
+}
+
+proof fn measured_row_returns_one_answer<'a, D, F: Fn(&'a D, &'a D) -> bool>(
+    size: usize,
+    measured: usize,
+    digests: Option<(&'a D, &'a D)>,
+    equal: F,
+    answer: bool,
+    alternative: bool,
+)
+    requires
+        log_audit_measured_answers_once(size, measured, digests, equal),
+        log_audit_measured_rule(size, measured, digests, equal, answer),
+        log_audit_measured_rule(size, measured, digests, equal, alternative),
+    ensures
+        answer == alternative,
+{
+}
+
+proof fn resumes_audit_returns_one_answer<const N: usize, E, F: FnOnce() -> Result<Option<[u8; N]>, E>>(
+    stored: (u64, u64),
+    current: (u64, u64),
+    tag: Option<&[u8; N]>,
+    digest: F,
+    answer: Result<bool, E>,
+    alternative: Result<bool, E>,
+)
+    requires
+        log_audit_resume_answers_once(stored, current, digest),
+        log_audit_resume_rule(stored, current, tag, digest, answer),
+        log_audit_resume_rule(stored, current, tag, digest, alternative),
+    ensures
+        answer == alternative,
+{
 }
 
 }

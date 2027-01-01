@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/active_proof/stored_rules_spec.rs
 +++ b/src/agent_log_segments/active_proof/stored_rules_spec.rs
-@@ -7,3 +7,3 @@
+@@ -14,3 +14,3 @@
      match carry {
 -        Some(plan) => enabled && equal.ensures((current.conversation, claimed.conversation), true)
 +        Some(plan) => enabled

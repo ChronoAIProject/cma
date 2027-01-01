@@ -3,6 +3,13 @@ use vstd::string::StringSliceAdditionalSpecFns;
 verus! {
 
 #[verifier::prophetic]
+pub open spec fn segment_snapshot_admission_answers_once<'a, A, F: Fn(&'a A, &'a A) -> bool>(
+    expected: &'a A, current: &'a A, permits: F,
+) -> bool {
+    crate::rules::answers_one_result_for(permits, expected, current)
+}
+
+#[verifier::prophetic]
 pub open spec fn segment_snapshot_admission_rule<'a, A, F: Fn(&'a A, &'a A) -> bool>(
     expected: &'a A, current: &'a A, permits: F, admitted: bool,
 ) -> bool {
@@ -34,6 +41,13 @@ pub open spec fn segment_selected_history_rule<H>(
 }
 
 #[verifier::prophetic]
+pub open spec fn segment_retained_row_answers_once<F: FnOnce() -> bool>(
+    selected: bool, done: F,
+) -> bool {
+    selected ==> crate::rules::answers_one_result(done)
+}
+
+#[verifier::prophetic]
 pub open spec fn segment_retained_row_rule<F: FnOnce() -> bool>(selected: bool, done: F, retained: bool) -> bool {
     if selected { done.ensures((), !retained) } else { !retained }
 }
@@ -44,6 +58,16 @@ pub open spec fn segment_page_row_rule(rows: usize, used: usize, size: usize, ma
         PageRow::Keep(charged) => charged == total && total <= maximum,
         PageRow::Exceeded => total > maximum && rows == 0,
         PageRow::Full => total > maximum && rows != 0,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn segment_preview_end_answers_once<R, F: Fn(&R) -> bool>(
+    result: &Option<R>, exceeded: F,
+) -> bool {
+    match result {
+        Some(value) => crate::rules::answers_one_result_to(exceeded, value),
+        None => true,
     }
 }
 
@@ -144,6 +168,17 @@ pub open spec fn segment_turn_allowance_rule(used: usize, turns: usize, maximum:
 pub open spec fn segment_page_watermark_rule(requested: Option<u64>, head: u64, export: bool, watermark: Option<u64>) -> bool {
     let through = if requested is Some { requested->0 } else { head };
     watermark == if through == head || (through < head && !export) { Some(through) } else { None }
+}
+
+#[verifier::prophetic]
+pub open spec fn segment_page_agent_answers_once<'a, A, F: Fn(&'a A, &'a A) -> bool, G: Fn(&'a A) -> u64>(
+    stored: &'a A, authorized: &'a A, equal: F, last: G, export: bool,
+) -> bool {
+    &&& crate::rules::answers_one_result_for(equal, stored, authorized)
+    &&& (!export && equal.ensures((stored, authorized), false) ==> {
+        &&& crate::rules::answers_one_result_to(last, stored)
+        &&& crate::rules::answers_one_result_to(last, authorized)
+    })
 }
 
 #[verifier::prophetic]
