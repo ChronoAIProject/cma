@@ -72,6 +72,17 @@ pub open spec fn pending_custody_rule(lease: &LeaseObservation<'_>, kind: Contro
     }
 }
 
+#[verifier::prophetic]
+pub open spec fn child_pending_rule<L, F: FnOnce(&L, &L) -> bool>(
+    lease: &LeaseObservation<'_>, kind: ControlKind, held: Option<&L>, stored: &L, same: F, result: bool,
+) -> bool {
+    result <==> {
+        &&& pending_custody_rule(lease, kind, true)
+        &&& held is Some
+        &&& same.ensures((held->0, stored), true)
+    }
+}
+
 pub open spec fn offline_delete_rule<R, H>(
     workspace_control: bool, runtime: Option<&R>, home: Option<&H>, result: bool,
 ) -> bool {

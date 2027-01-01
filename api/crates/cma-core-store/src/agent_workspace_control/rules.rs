@@ -152,6 +152,22 @@ pub fn pending_custody(lease: &LeaseObservation<'_>, kind: ControlKind) -> bool 
     same && matches!(lease.phase, OpExecPhase::Executing) && custody_named(lease)
 }
 
+// Rule — A pending control is held only when the stored operation runs it and the Agent carries exactly this operation. The Agent is compared last.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires forall |held: &L| #[trigger] same.requires((held, stored)),
+        forall |held: &L| !(#[trigger] same.ensures((held, stored), true) && same.ensures((held, stored), false)),
+    ensures child_pending_rule(lease, kind, held, stored, same, result),
+))]
+pub fn pending_held<L, F: FnOnce(&L, &L) -> bool>(
+    lease: &LeaseObservation<'_>,
+    kind: ControlKind,
+    held: Option<&L>,
+    stored: &L,
+    same: F,
+) -> bool {
+    pending_custody(lease, kind) && operation_current(held, stored, same)
+}
+
 // Rule — A Workspace removal settles a Delete offline only without a runtime and with an attached home.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures offline_delete_rule(workspace_control, runtime, home, result)))]
 pub fn offline_delete_allowed<R, H>(

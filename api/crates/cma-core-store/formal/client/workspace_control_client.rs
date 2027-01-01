@@ -82,6 +82,17 @@ fn a_running_control_executes_its_kind(id: &str, owner: &str)
     assert(exact && !foreign && !waiting); // checks pending_custody_rule with workspace_control_client::a_running_control_executes_its_kind in workspace_control::a_running_control_belongs_to_its_agent
 }
 
+fn a_pending_control_needs_its_kind_and_its_agent(id: &str, owner: &str)
+    requires id@.len() > 0, owner@.len() > 0,
+{
+    let lease = LeaseObservation { id, kind: MajorOpKind::DeleteAgent, fence: 5, owner, until_ms: 0, deadline_ms: 0, phase: OpExecPhase::Executing, origin: 5 };
+    let held = pending_held(&lease, ControlKind::Delete, Some(&5u64), &5u64, |a: &u64, b: &u64| -> (r: bool) ensures r == (*a == *b) { *a == *b });
+    let renewed = pending_held(&lease, ControlKind::Delete, Some(&6u64), &5u64, |a: &u64, b: &u64| -> (r: bool) ensures r == (*a == *b) { *a == *b });
+    let unheld = pending_held(&lease, ControlKind::Delete, None, &5u64, |a: &u64, b: &u64| -> (r: bool) ensures r == (*a == *b) { *a == *b });
+    let foreign = pending_held(&lease, ControlKind::Stop, Some(&5u64), &5u64, |a: &u64, b: &u64| -> (r: bool) ensures r == (*a == *b) { *a == *b });
+    assert(held && !renewed && !unheld && !foreign); // checks child_pending_rule with workspace_control_client::a_pending_control_needs_its_kind_and_its_agent in workspace_control::a_running_control_belongs_to_its_agent
+}
+
 fn an_offline_delete_has_a_home_and_no_runtime() {
     let ready = offline_delete_allowed::<u64, u64>(true, None, Some(&1));
     let bare = offline_delete_allowed::<u64, u64>(true, None, None);

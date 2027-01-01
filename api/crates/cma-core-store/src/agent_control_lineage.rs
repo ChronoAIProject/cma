@@ -20,9 +20,9 @@ pub mod fence;
 pub mod rules;
 pub mod snapshot;
 use rules::{
-    delete_operation_settled, deleted_row, finality_proved, journal_empty, no_witness,
-    parents_match, purge_proved, running_stop, startup_authority, target_refusal, EffectJournal,
-    ParentRows, PurgeReply, SettledOperation, StartupAuthority, StartupReservation, StoredSubject,
+    both_proved, delete_proved, deleted_row, no_effect_kept, parents_match, purge_proved,
+    running_stop, startup_authority, target_refusal, DeleteOperation, EffectJournal, ParentRows,
+    PurgeReply, SettledOperation, StartupAuthority, StartupReservation, StoredSubject,
     TargetRefusal, WorktreeRow,
 };
 
@@ -36,7 +36,7 @@ pub const EFFECT_WITNESSES: &[&str] = &[
     "owner_stop_acknowledgement",
 ];
 
-// formal: core — Report a work record without any retained effect. | Layer 2 Agent and BSON getters | Borrow the retained evidence, count both stored lists and ask the row for each witness. | agent_control_lineage::rules::journal_empty
+// formal: core — Report a work record without any retained effect. | Layer 2 Agent and BSON getters | Borrow the retained evidence, count both stored lists and ask the row for each witness. | agent_control_lineage::rules::no_effect_kept
 pub fn empty_effect_journal(row: &Document, agent: &Agent) -> bool {
     let work = row
         .get_document("record")
@@ -54,24 +54,29 @@ pub fn empty_effect_journal(row: &Document, agent: &Agent) -> bool {
         receipts: length("receipts"),
         debts: length("cleanup_debt"),
     };
-    journal_empty(&journal) && no_witness(EFFECT_WITNESSES, |field| row.contains_key(field))
+    no_effect_kept(&journal, EFFECT_WITNESSES, |field| row.contains_key(field))
 }
 
 /// Only the explicit lifecycle reservation and empty persisted journal prove
 /// absence. A borrowed runtime, missing binding, or unacknowledged Open does not.
-// formal: core — Report an Agent that never opened a runtime. | Layer 2 Agent | Layer 2 checks the Agent's own fields before the stored journal. | agent_control_lineage::rules::journal_empty
+// formal: core — Report an Agent that never opened a runtime. | Layer 2 Agent | Layer 2 checks the Agent's own fields before the stored journal. | agent_control_lineage::rules::both_proved
 pub fn no_open_record(row: &Document, agent: &Agent) -> bool {
-    agent.has_no_runtime_effects() && empty_effect_journal(row, agent)
+    both_proved(agent.has_no_runtime_effects(), || {
+        empty_effect_journal(row, agent)
+    })
 }
 
 /// Validate standalone Delete finality from the same snapshot as the Agent.
-// formal: core — Report a settled Delete from the row of its Agent. | BSON getters, Serde decoder and timestamp decoder | Read each compared field in its stored type; an unreadable operation, settlement or proof refuses. | agent_control_lineage::rules::delete_operation_settled
+// formal: core — Report a settled Delete from the row of its Agent. | BSON getters and timestamp decoder | Read each compared column in its stored type. The operation is read only from a deleted row of this Agent. Also decided by agent_control_lineage::rules::deleted_row. | agent_control_lineage::rules::both_proved
 pub fn has_settled_agent_delete(row: &Document, agent: &Agent) -> bool {
     let deleted = agent.deleted_at.as_deref();
     let seconds = deleted.and_then(layer2_core::seconds_from_rfc3339);
-    if !deleted_row(agent.status, seconds, &stored_subject(row), &subject(agent)) {
-        return false;
-    }
+    let deleted = deleted_row(agent.status, seconds, &stored_subject(row), &subject(agent));
+    both_proved(deleted, || delete_settled(row, agent))
+}
+
+// formal: core — Report the settled operation of a deleted row together with its finality. | BSON getters and Serde decoder | An unreadable operation, settlement or proof refuses. The form of the proof is read only after the operation matches. | agent_control_lineage::rules::delete_proved
+fn delete_settled(row: &Document, agent: &Agent) -> bool {
     let lease = row.get_document("op_lease").cloned().ok();
     let Some(lease) =
         lease.and_then(|lease| deserialize_from_document::<ActiveOpLease>(lease).ok())
@@ -84,14 +89,15 @@ pub fn has_settled_agent_delete(row: &Document, agent: &Agent) -> bool {
     ) else {
         return false;
     };
-    let stored_revision = row.get_i64("revision").ok();
-    delete_operation_settled(
-        &lease.observe(),
-        &settled_operation(settled),
-        stored_revision,
+    let operation = DeleteOperation {
+        lease: lease.observe(),
+        settled: settled_operation(settled),
+        revision: row.get_i64("revision").ok(),
+    };
+    delete_proved(
+        &operation,
         agent.revision,
-    ) && finality_proved(
-        stored_delete_finality_shape(proof),
+        || stored_delete_finality_shape(proof),
         || no_open_record(row, agent),
         || runtime_purged(proof, &lease, agent),
     )

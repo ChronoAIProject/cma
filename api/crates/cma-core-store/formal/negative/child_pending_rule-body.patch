@@ -1,0 +1,7 @@
+--- a/src/agent_workspace_control/rules.rs
++++ b/src/agent_workspace_control/rules.rs
+@@ -167,3 +167,3 @@
+ ) -> bool {
+-    pending_custody(lease, kind) && operation_current(held, stored, same)
++    pending_custody(lease, kind) || operation_current(held, stored, same)
+ }

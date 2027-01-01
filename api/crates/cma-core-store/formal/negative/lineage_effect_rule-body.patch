@@ -1,0 +1,7 @@
+--- a/src/agent_control_lineage/rules.rs
++++ b/src/agent_control_lineage/rules.rs
+@@ -242,3 +242,3 @@
+ ) -> bool {
+-    journal_empty(journal) && no_witness(names, stored)
++    journal_empty(journal) || no_witness(names, stored)
+ }
