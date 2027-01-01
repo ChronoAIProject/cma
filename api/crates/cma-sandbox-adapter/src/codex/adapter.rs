@@ -54,8 +54,11 @@ impl SandboxAdapter<crate::ConcreteSandboxAdapterTypes> for CodexAdapter {
         &self,
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
+        startup_receiver: bool,
     ) -> Result<SandboxOwnerChallenge> {
-        self.hosted.challenge_sandbox_owner(handle, owner).await
+        self.hosted
+            .challenge_sandbox_owner(handle, owner, startup_receiver)
+            .await
     }
 
     // formal: no decision — Forward confirm sandbox owner directly through the original Hosted Adapter interface.
