@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/sizing_rules.rs
++++ b/src/ingress_budget/sizing_rules.rs
+@@ -116,3 +116,3 @@
+     let queued_blocks = capacity / slots + partial;
+-    let blocks = queued_blocks.checked_add(2)?.checked_add(senders)?;
++    let blocks = queued_blocks.checked_add(1)?.checked_add(senders)?;
+     let block = slots.checked_mul(element_size)?.checked_add(header)?.checked_add(alignment)?;

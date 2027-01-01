@@ -68,4 +68,45 @@ pub open spec fn split_fits_rule(held: usize, requested: usize, fits: bool) -> b
     fits <==> requested <= held
 }
 
+
+pub open spec fn array_capacity_rule(count: usize, element_size: usize, bytes: Option<usize>) -> bool {
+    let total = count as int * element_size as int;
+    if total <= usize::MAX as int {
+        bytes matches Some(size) && size as int == total
+    } else {
+        bytes is None
+    }
+}
+
+pub open spec fn semaphore_storage_capacity_rule(
+    supported: bool, semaphore: usize, owners: usize, alignment: usize, lock: usize,
+    result: Result<usize, &'static str>,
+) -> bool {
+    let total = semaphore as int + owners as int + alignment as int + lock as int;
+    if !supported {
+        result matches Err(phase) && phase@ == "unsupported class pool layout"@
+    } else if total <= u32::MAX as int && total <= usize::MAX as int {
+        result matches Ok(bytes) && bytes as int == total
+    } else {
+        result matches Err(phase) && phase@ == "semaphore storage"@
+    }
+}
+
+pub open spec fn channel_capacity_rule(
+    capacity: usize, senders: usize, word_bits: u32, element_size: usize,
+    header: usize, alignment: usize, channel: usize, bytes: Option<usize>,
+) -> bool {
+    let slots = if word_bits == 64 { 32int } else { 16int };
+    let partial = if capacity as int % slots == 0 { 0int } else { 1int };
+    let queued = capacity as int / slots + partial;
+    let blocks = queued + 2 + senders as int;
+    let block = slots * element_size as int + header as int + alignment as int;
+    let total = blocks * block + channel as int;
+    if blocks <= usize::MAX as int && block <= usize::MAX as int && total <= usize::MAX as int {
+        bytes matches Some(size) && size as int == total
+    } else {
+        bytes is None
+    }
+}
+
 }

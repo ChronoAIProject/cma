@@ -1,0 +1,9 @@
+--- a/src/ingress_budget/sizing_rules_spec.rs
++++ b/src/ingress_budget/sizing_rules_spec.rs
+@@ -89,5 +89,5 @@
+     let total = blocks * block + channel as int;
+     if blocks <= usize::MAX as int && block <= usize::MAX as int && total <= usize::MAX as int {
+-        bytes matches Some(size) && size as int == total
++        bytes is Some
+     } else {
+         bytes is None

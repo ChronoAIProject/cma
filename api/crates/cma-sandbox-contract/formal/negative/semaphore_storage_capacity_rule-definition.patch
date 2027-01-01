@@ -1,0 +1,9 @@
+--- a/src/ingress_budget/sizing_rules_spec.rs
++++ b/src/ingress_budget/sizing_rules_spec.rs
+@@ -85,5 +85,5 @@
+     let total = semaphore as int + owners as int + alignment as int + lock as int;
+     if !supported {
+-        result matches Err(phase) && phase@ == "unsupported class pool layout"@
++        result is Err
+     } else if total <= u32::MAX as int && total <= usize::MAX as int {
+         result matches Ok(bytes) && bytes as int == total

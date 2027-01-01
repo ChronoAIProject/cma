@@ -3,7 +3,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::Mutex;
 
 use super::{AdmissionRefusal, AggregateReservation, AllocationPlan, ReservationBundle};
-use crate::ingress_budget::{IngressClass, IngressOwnershipPolicy};
+use crate::ingress_budget::{
+    root_storage::{LAZY_LOCK_BYTES, SUPPORTS_PLATFORM_LAYOUT},
+    IngressClass, IngressOwnershipPolicy,
+};
 
 #[derive(Default)]
 pub(super) struct Extensions {
@@ -27,7 +30,7 @@ impl Extensions {
         class: IngressClass,
         plan: AllocationPlan,
     ) -> Result<(), AdmissionRefusal> {
-        if !cfg!(any(target_os = "linux", target_vendor = "apple")) {
+        if !SUPPORTS_PLATFORM_LAYOUT {
             return Err(AdmissionRefusal::InvalidPlan {
                 phase: "unsupported scope extension platform layout",
             });
@@ -35,13 +38,9 @@ impl Extensions {
         // Tokio 1.53.3 releases the mutex through its semaphore's wait-list
         // lock. Rust 1.96.1 Apple locks lazily box one pthread_mutex_t. Charge
         // that backing conservatively per extension; Linux uses an inline futex.
-        #[cfg(target_vendor = "apple")]
-        let lock_backing = size_of::<libc::pthread_mutex_t>();
-        #[cfg(not(target_vendor = "apple"))]
-        let lock_backing = 0;
         let plan = AllocationPlan::checked(
             plan.phase(),
-            &[plan.requested_bytes(), size_of::<Node>(), lock_backing],
+            &[plan.requested_bytes(), size_of::<Node>(), LAZY_LOCK_BYTES],
         )?;
         let ReservationBundle { reservation, .. } = policy.admit(class, plan)?;
         // try_lock never constructs a waiter. Refusing a concurrent update
