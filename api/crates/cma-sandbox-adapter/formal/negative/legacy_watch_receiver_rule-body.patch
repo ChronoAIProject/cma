@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_watch_policy.rs
++++ b/src/hosted/acp_watch_policy.rs
+@@ -8,3 +8,3 @@
+ pub fn legacy_watch_receiver<T>(sender: Option<T>) -> Option<T> {
+-    sender
++    None
+ }

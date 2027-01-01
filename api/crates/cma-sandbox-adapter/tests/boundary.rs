@@ -1193,3 +1193,6 @@ mod acp_mutex_policy;
 
 #[path = "boundary/hosted_access_tests.rs"]
 mod hosted_access_tests;
+
+#[path = "boundary/acp_watch_policy.rs"]
+mod acp_watch_policy;

@@ -4394,3 +4394,8 @@ items = [
 check = "exports"
 text = "Retain the exact bounded ACP permission owner and original allocation receipts."
 items = ["hosted_permission_state"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep the original ACP progress watch and its admitted storage."
+items = ["hosted_acp_watch", "hosted_acp_watch_policy"]

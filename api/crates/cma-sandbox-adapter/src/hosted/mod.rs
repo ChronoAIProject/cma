@@ -202,3 +202,6 @@ pub mod adapter_sandbox;
 pub mod adapter_retained_policy;
 
 pub mod permission_state;
+
+pub mod acp_watch;
+pub mod acp_watch_policy;

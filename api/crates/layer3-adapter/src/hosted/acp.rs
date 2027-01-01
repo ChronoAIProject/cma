@@ -60,7 +60,7 @@ use declaration::validate_ready;
 #[path = "acp_ingress.rs"]
 pub(in crate::hosted) mod ingress;
 
-#[path = "acp_watch.rs"]
+#[path = "acp_watch_caller.rs"]
 mod progress;
 
 #[path = "acp_settings_admitted.rs"]
