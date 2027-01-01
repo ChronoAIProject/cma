@@ -135,4 +135,11 @@ proof fn a_sandbox_row_has_one_answer<E, F: FnOnce() -> Result<bool, E>>(
 {
 }
 
+pub fn a_refused_row_names_its_own_reason() {
+    let missing = new_row_refusal_text(NewRowRefusal::NeedsAdmission);
+    let damaged = new_row_refusal_text(NewRowRefusal::Fingerprint);
+    proof { reveal_strlit("origin-bound sandboxes require atomic admission"); reveal_strlit("sandbox admission fingerprint is invalid"); }
+    assert(missing@.len() == 47 && damaged@.len() == 40 && missing@[0] == 'o' && damaged@[0] == 's'); // checks new_row_refusal_rule with sandbox_records_client::a_refused_row_names_its_own_reason in sandbox_records::an_origin_needs_a_valid_admission
+}
+
 }

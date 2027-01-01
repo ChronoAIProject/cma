@@ -1,0 +1,9 @@
+--- a/src/agent_log_storage/inactivity/audit/rules_spec.rs
++++ b/src/agent_log_storage/inactivity/audit/rules_spec.rs
+@@ -165,5 +165,5 @@
+ pub open spec fn log_audit_start_rule<const N: usize>(current: (u64, u64), start: AuditStart<N>) -> bool {
+     &&& start.revision == current.0 && start.head == current.1
+-    &&& start.through == 0 && start.bytes == 0 && start.state is Pending
++    &&& start.bytes == 0 && !(start.state is Certified)
+     &&& forall |i: int| 0 <= i < N ==> #[trigger] start.tail@[i] == 0
+ }

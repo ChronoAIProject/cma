@@ -193,6 +193,17 @@ fn an_operation_without_agent_history_has_no_label() {
 }
 
 #[test]
+fn a_measured_time_stops_at_the_largest_counter() {
+    let largest = u128::from(u64::MAX);
+    for (elapsed, counted) in [(0, 0), (7, 7), (largest - 1, u64::MAX - 1)] {
+        assert_eq!(counted_micros(elapsed), counted);
+    }
+    for elapsed in [largest, largest + 1, u128::MAX] {
+        assert_eq!(counted_micros(elapsed), u64::MAX);
+    }
+}
+
+#[test]
 fn an_ended_scan_is_counted_once_under_its_outcome() {
     static ENDED: AtomicU64 = AtomicU64::new(0);
     for (ended, success) in [(1, false), (2, true)] {

@@ -213,4 +213,13 @@ proof fn resumes_audit_returns_one_answer<const N: usize, E, F: FnOnce() -> Resu
 {
 }
 
+pub fn a_new_audit_is_read_back_as_valid(revision: u64, head: u64, lineage: &[u8])
+    requires 0 < head <= 1000, lineage@.len() == 32,
+{
+    let start = audit_start::<32>((revision, head));
+    let stored = StoredAudit { revision: start.revision, head: start.head, through: start.through, bytes: start.bytes, lineage, tail: start.tail.as_slice(), state: start.state };
+    let valid = stored_audit_valid(&stored, lineage, (revision, head), (1000, 4096));
+    assert(valid && start.head == head && start.through == 0 && start.state is Pending); // checks log_audit_start_rule with legacy_log_audit_client::a_new_audit_is_read_back_as_valid in agent_log_legacy_audit::progress_follows_the_exact_stored_proof
+}
+
 }

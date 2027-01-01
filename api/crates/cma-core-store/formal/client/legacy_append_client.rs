@@ -167,4 +167,11 @@ proof fn append_digest_returns_one_answer<'a, R, D, F: Fn(&'a R) -> D>(
 {
 }
 
+pub fn a_stored_proof_ends_at_the_last_entry(entries: u64, bytes: usize, revision: u64, hash: u8, history: u8)
+    requires hash != history, revision != entries,
+{
+    let record = integrity_record(MeasuredLog { entries, bytes, hash }, revision, history);
+    assert(record.head_seq == entries && record.entry_count == entries && record.encoded_bytes == bytes && record.head_hash == hash && record.revision == revision && record.history == history); // checks append_integrity_rule with legacy_append_client::a_stored_proof_ends_at_the_last_entry in agent_log_legacy_append::an_integrity_record_keeps_every_measured_field
+}
+
 }

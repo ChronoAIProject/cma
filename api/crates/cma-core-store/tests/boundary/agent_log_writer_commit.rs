@@ -547,11 +547,9 @@ fn a_refused_staging_batch_keeps_its_kind() {
 
 #[test]
 fn a_log_envelope_keeps_its_planned_fields() {
-    let fields = |source, absent: fn(Option<Bson>) -> Option<Bson>| {
-        envelope_fields(&log_envelope(source, "incarnation", 8), absent)
-    };
-    let left_out = |value| value;
-    let named = |value: Option<Bson>| Some(value.unwrap_or(Bson::Null));
+    let fields = |source, place| envelope_fields(&log_envelope(source, "incarnation", 8), place);
+    let (left_out, named) = (FieldPlace::NextRow, FieldPlace::Guard);
+    let absent = doc! { "$exists": false };
     let segmented = doc! {
         "document_schema_version": 2_i64, "agent_log_format": "segmented_v1",
         "agent_log_incarnation": "incarnation", "agent_log_head_revision": 8_i64,
@@ -564,8 +562,8 @@ fn a_log_envelope_keeps_its_planned_fields() {
     assert_eq!(
         legacy,
         doc! {
-            "document_schema_version": 1_i64, "agent_log_format": Bson::Null,
-            "agent_log_incarnation": Bson::Null, "agent_log_head_revision": Bson::Null,
+            "document_schema_version": 1_i64, "agent_log_format": absent.clone(),
+            "agent_log_incarnation": absent.clone(), "agent_log_head_revision": absent,
         }
     );
     assert!(legacy.keys().eq(segmented.keys()), "the order stays");

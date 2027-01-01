@@ -19,7 +19,8 @@ use super::guarded::{
 use super::isolated_pool::{IsolatedClientEpoch, IsolatedClientPool};
 use super::quarantine_metrics::{CleanupTaskGuard, QuarantineMetrics, RetainedSession};
 use super::terminal_rules::{
-    kill_custody, quarantine_capacity, quarantine_cleanup, KillCustody, KillReply,
+    cleanup_permits, kill_custody, quarantine_capacity, quarantine_cleanup, CleanupPermits,
+    KillCustody, KillReply, QuarantineEnd,
 };
 
 /// Default upper bound on concurrently active quarantined sessions and
@@ -337,12 +338,19 @@ impl QuarantinedSession {
 
     /// Release caller permits immediately and quarantine `ClientSession` in one
     /// background `killSessions` task under its pre-reserved [`CleanupSlot`].
-    // formal: no decision — Free the admissions first, then start the one cleanup.
+    // formal: no decision — Turn off drop-time cleanup and start the one cleanup now.
     pub fn quarantine(&mut self) {
         self.armed = false;
-        let permit_id = first_permit_id(&self.permits);
-        self.permits.clear();
-        self.spawn_kill(Vec::new(), permit_id);
+        self.end_session(QuarantineEnd::Requested);
+    }
+
+    // formal: core — Free or hand over every admission, then start the one cleanup. | tokio semaphore permits | Read the number of the first admission before any is freed. Free before the cleanup starts. | transaction_terminal::terminal_rules::cleanup_permits
+    fn end_session(&mut self, end: QuarantineEnd) {
+        let permits = std::mem::take(&mut self.permits);
+        let permit_id = first_permit_id(&permits);
+        let CleanupPermits { released, carried } = cleanup_permits(end, permits);
+        drop(released);
+        self.spawn_kill(carried, permit_id);
     }
 
     // formal: core — Start one cleanup while session, epoch and slot are owned, and keep the identity only after an acknowledged kill. | tokio task and MongoDB driver | The task holds every part until the reply or deadline. kill_custody judges the reply. | transaction_terminal::terminal_rules::quarantine_cleanup
@@ -458,8 +466,6 @@ impl Drop for QuarantinedSession {
         if !self.armed {
             return;
         }
-        let permits = std::mem::take(&mut self.permits);
-        let permit_id = first_permit_id(&permits);
-        self.spawn_kill(permits, permit_id);
+        self.end_session(QuarantineEnd::Dropped);
     }
 }

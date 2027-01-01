@@ -5045,7 +5045,6 @@ items = [
     "work_schema::envelope::hydrate_sandbox_operation",
     "work_schema::envelope::version",
     "work_schema::envelope::sandbox_version",
-    "work_schema::envelope::SANDBOX_VERSIONS",
     "work_schema::envelope::versions",
     "work_schema::envelope::require",
     "work_schema::envelope::read",

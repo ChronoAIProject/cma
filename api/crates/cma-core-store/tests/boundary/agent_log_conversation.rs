@@ -7,6 +7,7 @@ use cma_core_store::{
     agent_log_segments::{
         conversation::{rules::*, *},
         incarnation,
+        publication::request_digest,
         writer_plan::AppendCapacity,
         writer_reconcile::rules::Outcome,
         TransactionLogError, FORMAT,
@@ -331,6 +332,19 @@ fn a_publication_is_named_by_its_whole_request() {
     assert_eq!(named.appended_at, NOW);
     let same = identity(&change, false, None).unwrap();
     assert_eq!(same.fingerprint, named.fingerprint);
+    // A stored fingerprint stays readable: the order of the digested fields is fixed.
+    let stored = (
+        &change.agent,
+        &change.agent_logs,
+        &change.command_claim,
+        change.expected_agent_revision,
+        change.expected_last_seq,
+        change.runtime_generation,
+        &change.appended_at,
+        false,
+        None::<&AgentMessageCheckpoint>,
+    );
+    assert_eq!(request_digest(&stored).unwrap(), named.fingerprint);
     let mut later = change.clone();
     later.appended_at = "2026-12-31T00:00:01Z".into();
     for other in [

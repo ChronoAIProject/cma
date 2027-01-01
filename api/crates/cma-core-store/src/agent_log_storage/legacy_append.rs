@@ -28,7 +28,8 @@ use mongodb::{
 pub mod rules;
 use rules::{
     admits_append, append_digest, append_row, append_tip, carries_proof, carry_source,
-    charge_append, reopen_fits, AppendTip, CarriedAgent, CarriedProof, RowCharge,
+    charge_append, integrity_record, reopen_fits, AppendTip, CarriedAgent, CarriedProof,
+    MeasuredLog, RowCharge,
 };
 
 pub const MAX_AGENT_LOG_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
@@ -62,20 +63,26 @@ pub fn empty_summary() -> LogSummary {
     LogSummary::default()
 }
 
-// formal: blocked — Store the caller's summary, revision and checkpoint in their original fields. | BSON | No choice here. agent_log_storage::metadata::rules::history_digest_input decides the identity. | agent_log_legacy_append::an_integrity_record_keeps_every_measured_field
+// formal: core — Store the caller's summary, revision and checkpoint in their original fields. | BSON and SHA-2 | Digest the history of the same Agent and copy the record. Also decided by agent_log_storage::metadata::rules::history_digest_input. | agent_log_storage::legacy_append::rules::integrity_record
 pub fn integrity_document(
     agent: &Agent,
     summary: &LogSummary,
     bound_agent_revision: u64,
     semantic: AgentLogCheckpoint,
 ) -> Result<Document, SandboxStoreError> {
+    let measured = MeasuredLog {
+        entries: summary.entry_count,
+        bytes: summary.encoded_bytes,
+        hash: summary.head_hash,
+    };
+    let record = integrity_record(measured, bound_agent_revision, history_identity(agent));
     LogIntegrity {
-        head_seq: summary.entry_count,
-        entry_count: summary.entry_count,
-        encoded_bytes: summary.encoded_bytes,
-        head_hash: summary.head_hash,
-        bound_agent_revision,
-        history_identity: history_identity(agent),
+        head_seq: record.head_seq,
+        entry_count: record.entry_count,
+        encoded_bytes: record.encoded_bytes,
+        head_hash: record.head_hash,
+        bound_agent_revision: record.revision,
+        history_identity: record.history,
         semantic,
     }
     .to_document()

@@ -281,3 +281,13 @@ pub fn saturated_total(total: u64, delta: u64) -> u64 {
         total + delta
     }
 }
+
+/// Rule — A measured time is counted in full up to the largest counter value.
+#[cfg_attr(verus_keep_ghost, verus_spec(counted => ensures scan_micros_rule(elapsed, counted)))]
+pub fn counted_micros(elapsed: u128) -> u64 {
+    if elapsed < u64::MAX as u128 {
+        elapsed as u64
+    } else {
+        u64::MAX
+    }
+}

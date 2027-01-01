@@ -15,6 +15,7 @@ use crate::agent_log_segments::{require_agent_version, validate_identity};
 use crate::agent_stop_evidence::rules::required_value;
 use crate::agent_title_state::{initial_title_fields, preserve_title_fields};
 use crate::create_rollback::{startup_operation_id, STARTUP_UNCLAIMED};
+use crate::workspace_operation_custody::rules::initial_lease_end;
 use crate::worktrees::rules::{classify_unmatched_write, WorktreeMiss};
 use crate::DOCUMENT_SCHEMA_VERSION;
 
@@ -138,7 +139,7 @@ pub fn agent_updated_at(agent: &Agent) -> &str {
     &agent.updated_at
 }
 
-// formal: core — Store the unclaimed startup lease, which expires when it is admitted. Without a lease it is a conflict. | Layer 2 lease and BSON encoder | The domain forms the lease, the clock gives its time. | agent_stop_evidence::rules::required_value
+// formal: core — Store the unclaimed startup lease, which expires when it is admitted. Without a lease it is a conflict. | Layer 2 lease and BSON encoder | The domain forms the lease, the clock gives its time. Also decided by workspace_operation_custody::rules::initial_lease_end. | agent_stop_evidence::rules::required_value
 pub fn insert_startup_lease(
     agent: &Agent,
     document: &mut Document,
@@ -153,7 +154,7 @@ pub fn insert_startup_lease(
         admitted_at_ms,
     );
     let mut lease = required_value(lease, SandboxStoreError::Conflict)?;
-    lease.lease_until_ms = admitted_at_ms;
+    lease.lease_until_ms = initial_lease_end(admitted_at_ms);
     document.insert(
         "op_lease",
         record_bson(&lease).map_err(SandboxStoreError::Corrupt)?,

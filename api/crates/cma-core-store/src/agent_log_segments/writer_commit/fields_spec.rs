@@ -97,4 +97,10 @@ pub open spec fn publication_queued_write_rule<P>(permit: Option<&P>, queued: bo
     queued == (permit is None)
 }
 
+pub open spec fn publication_field_term_rule<T>(place: FieldPlace, planned: Option<T>, term: FieldTerm<T>) -> bool {
+    &&& (planned matches Some(value) ==> term == FieldTerm::Value(value))
+    &&& (planned is None && place is NextRow ==> term is Omitted)
+    &&& (planned is None && place is Guard ==> term is MustBeAbsent)
+}
+
 }

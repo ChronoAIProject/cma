@@ -126,4 +126,15 @@ verus! {
         let phase = names_kind_and_phase(false, true);
         assert(both && !kind && !phase); // checks lease_fields_rule as work-envelope-lease-fields with work_envelope_client::a_lease_without_a_kind_or_phase_is_refused in joined_evidence::a_stored_lease_names_its_kind_and_its_phase
     }
+
+    pub fn a_query_finds_exactly_the_supported_rows(version: i64) {
+        let listed = listed_versions();
+        let supported = version_is_supported(Some(version));
+        proof {
+            assert(listed@[0] == 1 && listed@[1] == 3 && listed@[2] == 4 && listed@[3] == 5 && listed@[4] == 6 && listed@[5] == 7);
+            if supported { assert(exists |i: int| 0 <= i < 6 && listed@[i] == version); }
+        }
+        assert(supported <==> listed@.contains(version)); // checks listed_versions_rule as work-envelope-listed with work_envelope_client::a_query_finds_exactly_the_supported_rows in work_envelope::stored_versions_and_nested_filters_keep_both_integer_widths
+    }
+
 }

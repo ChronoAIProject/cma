@@ -178,7 +178,7 @@ pub(super) fn unknown_version_filter(collection: &str) -> Document {
     let versions = if collection == ACTIVITY {
         vec![ACTIVITY_SCHEMA_VERSION]
     } else if collection == "sandboxes" {
-        super::work_schema::SANDBOX_VERSIONS.to_vec()
+        super::work_schema::listed_versions().to_vec()
     } else if matches!(collection, "agents" | "agent_reuse_bindings" | "bots") {
         vec![1_i64, 2]
     } else if collection == "sandbox_credentials" {

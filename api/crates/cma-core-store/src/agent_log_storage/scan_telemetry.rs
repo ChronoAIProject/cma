@@ -19,7 +19,7 @@ pub use caller::ScanCaller;
 use caller::CALLERS;
 use cooperative_budget::{CooperativeBudget, Policy};
 use execution_sections::{Clock, MonotonicClock, SectionStats};
-use rules::{due_report, outcome_label, saturated_total, OutcomeLabel};
+use rules::{counted_micros, due_report, outcome_label, saturated_total, OutcomeLabel};
 
 #[derive(Default)]
 struct Totals {
@@ -105,7 +105,7 @@ impl<C: Clock> Scan<C> {
     }
 }
 impl<C: Clock> Drop for Scan<C> {
-    // formal: blocked — Record the work of this scan once, also after a failure or a cancellation. | metrics facade and tracing | No choice here. Decided by agent_log_storage::scan_telemetry::rules::outcome_label and agent_log_storage::scan_telemetry::rules::saturated_total. | agent_log_scan_telemetry::an_ended_scan_is_counted_once_under_its_outcome
+    // formal: blocked — Record the work of this scan once, also after a failure or a cancellation. | metrics facade and tracing | No choice here. Decided by agent_log_storage::scan_telemetry::rules::outcome_label, agent_log_storage::scan_telemetry::rules::counted_micros and agent_log_storage::scan_telemetry::rules::saturated_total. | agent_log_scan_telemetry::an_ended_scan_is_counted_once_under_its_outcome
     fn drop(&mut self) {
         let (execution, yields) = self.execution.finish();
         (self.counters.ended)(execution, yields);
@@ -127,7 +127,7 @@ impl<C: Clock> Drop for Scan<C> {
         add(&totals.bytes, self.bytes);
         add(
             &totals.duration_us,
-            self.started.elapsed().as_micros().min(u64::MAX as u128) as u64,
+            counted_micros(self.started.elapsed().as_micros()),
         );
         totals.changed.store(true, Ordering::Release);
     }

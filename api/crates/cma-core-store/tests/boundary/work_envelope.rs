@@ -194,11 +194,11 @@ fn envelope_rules_keep_every_version_marker_and_field() {
 
 #[test]
 fn stored_versions_and_nested_filters_keep_both_integer_widths() {
-    use cma_core_store::work_schema::envelope::{query, read, require, versions, SANDBOX_VERSIONS};
+    use cma_core_store::work_schema::envelope::{query, read, require, versions};
     use mongodb::bson::{doc, Bson, Document};
 
     for version in -1..=20 {
-        let supported = SANDBOX_VERSIONS.contains(&i64::from(version));
+        let supported = listed_versions().contains(&i64::from(version));
         assert_eq!(version_is_supported(Some(i64::from(version))), supported);
         for stored in [Bson::Int32(version), Bson::Int64(i64::from(version))] {
             let row = doc! { "document_schema_version": stored.clone() };

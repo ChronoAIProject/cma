@@ -78,4 +78,12 @@ pub fn a_segmented_replay_needs_its_receipt() {
     assert(quiet is Proved && unread is Open && legacy is Proved && segmented is Open && recorded is Proved && missing is Unproved); // checks conversation_receipt_rule as log-conversation-receipt with log_conversation_client::a_segmented_replay_needs_its_receipt in agent_log_conversation::a_segmented_replay_needs_its_receipt
 }
 
+pub fn a_publication_is_named_by_everything_it_asks_for(revision: u64, last_seq: u64, generation: u64, agent: u8, logs: u16, claim: u32, next: u8, at: &str)
+    requires revision != last_seq,
+{
+    let (key, fields) = publication_request(PublicationRequest { agent: &agent, logs: &logs, claim: &claim, revision, last_seq, generation, appended_at: at, capacity: true, checkpoint: Some(&next) });
+    let (_, plain) = publication_request(PublicationRequest { agent: &agent, logs: &logs, claim: &claim, revision, last_seq, generation, appended_at: at, capacity: false, checkpoint: None::<&u8> });
+    assert(key.0 == revision && key.1 == last_seq && *fields.0 == agent && *fields.1 == logs && *fields.2 == claim && fields.3 == revision && fields.4 == last_seq && fields.5 == generation && fields.6@ == at@ && fields.7 && fields.8 == Some(&next) && !plain.7 && plain.8 is None); // checks publication_request_rule as publication-request with log_conversation_client::a_publication_is_named_by_everything_it_asks_for in agent_log_conversation::a_publication_is_named_by_its_whole_request
+}
+
 }

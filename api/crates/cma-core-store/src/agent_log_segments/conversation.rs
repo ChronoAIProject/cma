@@ -46,9 +46,9 @@ pub mod retirement;
 #[doc(hidden)]
 pub mod rules;
 use rules::{
-    answers_replay, batch_capacity, capacity_answer, publication_open, replay_proof, source_plan,
-    text_was_finished, uses_segments, writer_fence, CapacityAnswer, CapacityProbe,
-    InstalledCheckpoint, ReplayFacts, ReplayProof, WriterFence,
+    answers_replay, batch_capacity, capacity_answer, publication_open, publication_request,
+    replay_proof, source_plan, text_was_finished, uses_segments, writer_fence, CapacityAnswer,
+    CapacityProbe, InstalledCheckpoint, PublicationRequest, ReplayFacts, ReplayProof, WriterFence,
 };
 
 type Applied<T> = Result<T, TransactionLogError>;
@@ -488,28 +488,26 @@ pub fn prepare_mutation<'a>(
 }
 
 /// The operation key and the digest of everything that the publication was asked to store.
-// formal: no decision — Name the publication by its expected Agent and digest the whole request.
+// formal: core — Name the publication by its expected Agent and digest the whole request. | Serde and SHA-256 | Write the two numbers of the rule into the key and digest its fields unchanged. | agent_log_segments::conversation::rules::publication_request
 pub fn identity(
     mutation: &AgentConversationMutation,
     capacity: bool,
     checkpoint: Option<&AgentMessageCheckpoint>,
 ) -> Result<PublicationIdentity, SandboxStoreError> {
+    let ((revision, last_seq), requested) = publication_request(PublicationRequest {
+        agent: &mutation.agent,
+        logs: &mutation.agent_logs,
+        claim: &mutation.command_claim,
+        revision: mutation.expected_agent_revision,
+        last_seq: mutation.expected_last_seq,
+        generation: mutation.runtime_generation,
+        appended_at: &mutation.appended_at,
+        capacity,
+        checkpoint,
+    });
     Ok(PublicationIdentity {
-        key: format!(
-            "conversation:{}:{}",
-            mutation.expected_agent_revision, mutation.expected_last_seq
-        ),
-        fingerprint: publication::request_digest(&(
-            &mutation.agent,
-            &mutation.agent_logs,
-            &mutation.command_claim,
-            mutation.expected_agent_revision,
-            mutation.expected_last_seq,
-            mutation.runtime_generation,
-            &mutation.appended_at,
-            capacity,
-            checkpoint,
-        ))?,
+        key: format!("conversation:{revision}:{last_seq}"),
+        fingerprint: publication::request_digest(&requested)?,
         appended_at: mutation.appended_at.clone(),
     })
 }

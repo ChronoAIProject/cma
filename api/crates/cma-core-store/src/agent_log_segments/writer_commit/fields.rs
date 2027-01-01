@@ -201,3 +201,29 @@ pub fn write_failure(unresolved: bool, duplicate: bool) -> WriteFailure {
 pub fn queues_writes<P>(permit: Option<&P>) -> bool {
     permit.is_none()
 }
+
+/// Where the four planned log fields are written.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FieldPlace {
+    NextRow,
+    Guard,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FieldTerm<T> {
+    Value(T),
+    Omitted,
+    MustBeAbsent,
+}
+
+/// Rule — A planned value is written as it is. Without one the next row has no field, and the guard requires that the stored row has none.
+#[cfg_attr(verus_keep_ghost, verus_spec(term => ensures publication_field_term_rule(place, planned, term)))]
+pub fn field_term<T>(place: FieldPlace, planned: Option<T>) -> FieldTerm<T> {
+    match (planned, place) {
+        (Some(value), _) => FieldTerm::Value(value),
+        (None, FieldPlace::NextRow) => FieldTerm::Omitted,
+        (None, FieldPlace::Guard) => FieldTerm::MustBeAbsent,
+    }
+}

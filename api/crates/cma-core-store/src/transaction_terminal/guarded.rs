@@ -34,7 +34,7 @@ use super::command_timing::CommandTiming;
 use super::quarantine;
 use super::terminal_rules::{
     admission_cleanup, admitted_permit, cleanup_covered, guard_arming, guard_release,
-    member_admitted, member_mismatched, MemberAdmission, SessionRelease,
+    member_admission, member_admitted, member_mismatched, MemberAdmission, SessionRelease,
 };
 use cma_kit_mongo::transactions::acknowledged_abort_reply;
 use mongodb::{
@@ -98,13 +98,13 @@ impl AdmittedScope {
         Self::describe(session_id, permits.iter().map(|permit| permit.as_ref()))
     }
 
-    // formal: no decision — Compare the session and look up the member in the admitted set.
+    // formal: core — Compare the session and look up the member in the admitted set. | BSON Document and BTreeMap | Count the admitted members and look up the exact name. | transaction_terminal::terminal_rules::member_admission
     fn evidence(&self, session: &Document, member: &str) -> MemberAdmission {
-        MemberAdmission {
-            same_session: self.session_id == *session,
-            any_member: !self.members.is_empty(),
-            this_member: self.members.contains_key(member),
-        }
+        member_admission(
+            self.session_id == *session,
+            self.members.len(),
+            self.members.contains_key(member),
+        )
     }
 }
 

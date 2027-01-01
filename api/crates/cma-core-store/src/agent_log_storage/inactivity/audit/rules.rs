@@ -265,3 +265,27 @@ pub fn measured_row<'a, D, F: Fn(&'a D, &'a D) -> bool>(
 pub fn audited_row(owner: &str, agent: &str, sequence: u64, expected: u64) -> bool {
     owner == agent && sequence == expected
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct AuditStart<const N: usize> {
+    pub revision: u64,
+    pub head: u64,
+    pub through: u64,
+    pub bytes: usize,
+    pub tail: [u8; N],
+    pub state: AuditState,
+}
+
+/// Rule — An audit starts before the first row of the observed revision and head, with no size, no digest and nothing certified.
+#[cfg_attr(verus_keep_ghost, verus_spec(start => ensures log_audit_start_rule(current, start)))]
+pub fn audit_start<const N: usize>(current: (u64, u64)) -> AuditStart<N> {
+    AuditStart {
+        revision: current.0,
+        head: current.1,
+        through: 0,
+        bytes: 0,
+        tail: [0; N],
+        state: AuditState::Pending,
+    }
+}

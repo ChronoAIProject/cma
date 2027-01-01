@@ -88,4 +88,12 @@ pub fn a_log_field_starts_with_the_whole_prefix(own: &str, other: &str, short: &
     assert(whole && !capital && !cut); // checks log_field_prefix with writer_fields_client::a_log_field_starts_with_the_whole_prefix in agent_log_writer_commit::a_caller_never_writes_a_log_field
 }
 
+pub fn a_missing_value_is_left_out_or_refused(value: u64) {
+    let written = field_term(FieldPlace::NextRow, Some(value));
+    let guarded = field_term(FieldPlace::Guard, Some(value));
+    let omitted = field_term(FieldPlace::NextRow, None::<u64>);
+    let refused = field_term(FieldPlace::Guard, None::<u64>);
+    assert(written == FieldTerm::Value(value) && guarded == FieldTerm::Value(value) && omitted is Omitted && refused is MustBeAbsent); // checks publication_field_term_rule with writer_fields_client::a_missing_value_is_left_out_or_refused in agent_log_writer_commit::a_log_envelope_keeps_its_planned_fields
+}
+
 }

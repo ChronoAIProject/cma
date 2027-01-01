@@ -145,3 +145,37 @@ pub const REOPEN_BYTES: usize = 524_288;
 pub fn reopen_fits(retained: (u64, usize), limits: (u64, usize)) -> bool {
     legacy_append_fits(retained, (REOPEN_ROWS, REOPEN_BYTES), limits)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MeasuredLog<H> {
+    pub entries: u64,
+    pub bytes: usize,
+    pub hash: H,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct IntegrityRecord<H> {
+    pub head_seq: u64,
+    pub entry_count: u64,
+    pub encoded_bytes: usize,
+    pub head_hash: H,
+    pub revision: u64,
+    pub history: H,
+}
+
+/// Rule — The proof of a whole log ends at its last entry and is bound to one revision and one history.
+#[cfg_attr(verus_keep_ghost, verus_spec(record => ensures append_integrity_rule(measured, revision, history, record)))]
+pub fn integrity_record<H>(
+    measured: MeasuredLog<H>,
+    revision: u64,
+    history: H,
+) -> IntegrityRecord<H> {
+    IntegrityRecord {
+        head_seq: measured.entries,
+        entry_count: measured.entries,
+        encoded_bytes: measured.bytes,
+        head_hash: measured.hash,
+        revision,
+        history,
+    }
+}

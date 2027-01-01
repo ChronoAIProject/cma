@@ -122,4 +122,8 @@ pub open spec fn scan_total_rule(total: u64, delta: u64, sum: u64) -> bool {
     sum == if total + delta > u64::MAX { u64::MAX as int } else { total + delta }
 }
 
+pub open spec fn scan_micros_rule(elapsed: u128, counted: u64) -> bool {
+    counted as int == if elapsed <= 0xffff_ffff_ffff_ffff { elapsed as int } else { 0xffff_ffff_ffff_ffff }
+}
+
 }

@@ -23,6 +23,7 @@ use super::{
     evidence::{other_controls, rules::unconfirmed_turn, MAX_DOCUMENT_BYTES, MAX_TURN_ROWS},
     positive, progress,
     proof_budget::ProofBudget,
+    rules::{point_row, PointRow},
     ScanError,
 };
 use crate::agent_commands::records;
@@ -575,23 +576,26 @@ pub fn command_receipt_filter(id: &str, revision: u64) -> Result<Document, Trans
     Ok(settlement_filter(&command_receipt_terms(), id, revision))
 }
 
-// formal: no decision — Read one row under the remaining proof budget.
+// formal: core — Read one row under the remaining proof budget. | MongoDB driver | Return the driver's failure first. Only a row that was returned is charged. | stale_turns::rules::point_row
 async fn read_scoped(
     scope: &mut TransactionScope<'_>,
     collection: &Collection<Document>,
     id: &str,
     budget: &mut ProofBudget,
 ) -> Result<Option<Document>, TransactionLogError> {
-    scope
+    let row = scope
         .find_projected(
             collection,
             doc! {"_id": id},
             budget.projection(MAX_DOCUMENT_BYTES),
         )
         .await
-        .map_err(TransactionLogError::Driver)?
-        .map(|row| budget.take_row(row).map_err(proof_read_error))
-        .transpose()
+        .map_err(TransactionLogError::Driver)?;
+    match point_row(Some(&*budget), row) {
+        PointRow::Missing => Ok(None),
+        PointRow::Charged(budget, row) => budget.take_row(row).map(Some).map_err(proof_read_error),
+        PointRow::Plain(_) => Err(proof_read_error(ScanError::Invalid)),
+    }
 }
 
 // formal: no decision — Report a failed budgeted read as unavailable.

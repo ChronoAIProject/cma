@@ -41,10 +41,10 @@ use mongodb::{
 #[doc(hidden)]
 pub mod rules;
 use rules::{
-    activity_proof, anchor_allowance, audit_page, audit_step, audited_position, audited_row,
-    finishes_audit, measured_row, next_size_row, page_interval, permits_audit, progress_saved,
-    reads_stored_proof, resumes_audit, stored_audit_valid, ActivityProof, AuditPage, AuditState,
-    AuditStep, StoredAudit,
+    activity_proof, anchor_allowance, audit_page, audit_start, audit_step, audited_position,
+    audited_row, finishes_audit, measured_row, next_size_row, page_interval, permits_audit,
+    progress_saved, reads_stored_proof, resumes_audit, stored_audit_valid, ActivityProof,
+    AuditPage, AuditState, AuditStep, StoredAudit,
 };
 
 const PAGE_BYTES: usize = 4 * 1024 * 1024;
@@ -57,16 +57,17 @@ pub type HeadActivity = fn(&Document, &Agent, &AgentLogEntry) -> SandboxAgentLog
 /// The filter that matches only this unchanged Agent row.
 pub type EnvelopeFilter = fn(&Agent, &Document) -> Result<Document, SandboxStoreError>;
 
-// formal: core — Start at zero with the identity of the observed Agent. | agent_log_storage::metadata::rules::history_digest_input
+// formal: core — Start at zero with the identity of the observed Agent. | SHA-2 | Digest the history of the same Agent and keep the caller's proof. Also decided by agent_log_storage::metadata::rules::history_digest_input. | agent_log_storage::inactivity::audit::rules::audit_start
 pub fn start_progress(agent: &Agent, integrity: Option<Digest>) -> Progress {
+    let start = audit_start((agent.revision, agent.conversation.last_seq));
     Progress {
-        revision: agent.revision,
-        head: agent.conversation.last_seq,
+        revision: start.revision,
+        head: start.head,
         lineage: history_identity(agent),
-        through: 0,
-        bytes: 0,
-        tail_hash: [0; HASH_BYTES],
-        state: Preparation::Pending,
+        through: start.through,
+        bytes: start.bytes,
+        tail_hash: start.tail,
+        state: start.state,
         integrity,
     }
 }

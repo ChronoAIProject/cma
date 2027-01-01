@@ -19,7 +19,7 @@ use rules::{
     WriterFields, ORDINARY_VERSION,
 };
 pub use rules::{
-    MANAGED_MACHINE_ORIGIN_VERSION, PREPARED_VERSION, RENEWED_VERSION,
+    listed_versions, MANAGED_MACHINE_ORIGIN_VERSION, PREPARED_VERSION, RENEWED_VERSION,
     RUNTIME_IMAGE_ORIGIN_VERSION, RUNTIME_MIGRATION_VERSION,
 };
 
@@ -179,18 +179,9 @@ pub fn sandbox_version(sandbox: &Sandbox) -> i64 {
     })
 }
 
-pub const SANDBOX_VERSIONS: [i64; 6] = [
-    ORDINARY_VERSION,
-    RENEWED_VERSION,
-    PREPARED_VERSION,
-    RUNTIME_MIGRATION_VERSION,
-    RUNTIME_IMAGE_ORIGIN_VERSION,
-    MANAGED_MACHINE_ORIGIN_VERSION,
-];
-
-// formal: no decision — Select every supported version.
+// formal: core — Select every supported version. | BSON Document | Encode the listed versions in their order. | work_schema::envelope::rules::listed_versions
 pub fn versions() -> Document {
-    doc! {"$in": SANDBOX_VERSIONS.to_vec()}
+    doc! {"$in": listed_versions().to_vec()}
 }
 
 // formal: core — Refuse a row whose version this reader does not know. | BSON Document | Read both integer widths as one number. | work_schema::envelope::rules::version_is_supported
