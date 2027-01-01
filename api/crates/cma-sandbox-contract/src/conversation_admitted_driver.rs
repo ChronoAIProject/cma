@@ -21,6 +21,7 @@ impl AdmittedConversationInputReceiver {
         }
     }
 
+    // formal: core — Form the exact reply from the original typed outcome after checking retained error ownership. | Tokio driver and counted ownership | Keep the original guard, invocation, reply and queue close order. | conversation_delivery_rules::delivery_route
     async fn drive<F, Fut>(&mut self, handler: &mut F)
     where
         F: FnMut(OwnedWork<ConversationInput>) -> Fut,
@@ -71,33 +72,27 @@ impl AdmittedConversationInputReceiver {
                 }
                 result => result,
             };
-            let refused = result.as_ref().err().is_some_and(|error| {
-                configuring
-                    && (matches!(error, AdmittedError::Unsupported(_))
-                        || matches!(error.as_adapter(), Some(AdapterError::Unsupported(_))))
-                    || refreshing
-                        && matches!(
-                            error.as_adapter(),
-                            Some(AdapterError::OperationIdentityConflict(_))
-                        )
-            });
-            let failed = result.is_err() && !refused;
-            let outcome = match result {
-                Err(error)
-                    if prompt
-                        && matches!(
-                            error.as_adapter(),
-                            Some(AdapterError::PromptNotWritten(_))
-                        ) =>
-                {
+            let status = match &result {
+                Ok(()) => HandlerResult::Written,
+                Err(AdmittedError::Unsupported(_)) => HandlerResult::Unsupported,
+                Err(error) => match error.as_adapter() {
+                    Some(AdapterError::Unsupported(_)) => HandlerResult::Unsupported,
+                    Some(AdapterError::OperationIdentityConflict(_)) => HandlerResult::IdentityConflict,
+                    Some(AdapterError::PromptNotWritten(_)) => HandlerResult::PromptNotWritten,
+                    _ => HandlerResult::Failure,
+                },
+            };
+            let route = delivery_route(configuring, refreshing, prompt, status);
+            let outcome = match (route, result) {
+                (DeliveryRoute::Written, Ok(())) => WriteConfirmed,
+                (DeliveryRoute::RefuseAndContinue | DeliveryRoute::RefuseAndClose, Err(error)) => {
                     PreWriteFailure(error)
                 }
-                Err(error) if refused => PreWriteFailure(error),
-                Ok(()) => WriteConfirmed,
-                Err(error) => Ambiguous(error),
+                (DeliveryRoute::AmbiguousAndClose, Err(error)) => Ambiguous(error),
+                _ => unreachable!("handler status is observed from the same result"),
             };
             pending.finish(outcome);
-            if failed {
+            if matches!(route, DeliveryRoute::RefuseAndClose | DeliveryRoute::AmbiguousAndClose) {
                 self.pending.close();
                 break;
             }

@@ -1,0 +1,7 @@
+--- a/src/conversation_delivery_rules.rs
++++ b/src/conversation_delivery_rules.rs
+@@ -36,3 +36,3 @@
+         HandlerResult::Unsupported if configuring => DeliveryRoute::RefuseAndContinue,
+-        HandlerResult::IdentityConflict if refreshing => DeliveryRoute::RefuseAndContinue,
++        HandlerResult::IdentityConflict if refreshing => DeliveryRoute::AmbiguousAndClose,
+         HandlerResult::PromptNotWritten if prompt => DeliveryRoute::RefuseAndClose,

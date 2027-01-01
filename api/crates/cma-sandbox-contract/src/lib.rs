@@ -22,6 +22,7 @@ pub mod codex {
 }
 pub mod conversation;
 pub mod conversation_channel;
+pub mod conversation_delivery_rules;
 pub mod conversation_output;
 use conversation::ConversationInput;
 use conversation_observation::{ConversationMetadata, ConversationUsage};

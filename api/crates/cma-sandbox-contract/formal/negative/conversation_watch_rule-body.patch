@@ -1,0 +1,7 @@
+--- a/src/conversation_delivery_rules.rs
++++ b/src/conversation_delivery_rules.rs
+@@ -46,3 +46,3 @@
+     match same_owner {
+-        None => !actual,
++        None => false,
+         Some(owned) => actual && owned,

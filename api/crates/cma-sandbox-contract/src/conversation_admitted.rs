@@ -138,6 +138,7 @@ impl AdmittedConversationInputSender {
 
     /// Watch values remain live. Each send observes the current version, just
     /// like a fresh subscription, without exporting a raw receiver.
+    // formal: core — Require the actual admitted progress and history receivers to own the sender's policy. | Counted watch owners | Check both shapes before reading either owner, then check progress before history. | conversation_delivery_rules::watch_allowed
     pub fn with_observation(
         mut self,
         observation: DeliveryObservation,
@@ -146,12 +147,14 @@ impl AdmittedConversationInputSender {
         let history = observation.admitted_history();
         if observation.progress.is_some() != progress.is_some()
             || observation.history.is_some() != history.is_some()
-            || progress
-                .as_ref()
-                .is_some_and(|value| !value.belongs_to(&self.policy))
-            || history
-                .as_ref()
-                .is_some_and(|value| !value.belongs_to(&self.policy))
+            || !crate::conversation_delivery_rules::watch_allowed(
+                observation.progress.is_some(),
+                progress.as_ref().map(|value| value.belongs_to(&self.policy)),
+            )
+            || !crate::conversation_delivery_rules::watch_allowed(
+                observation.history.is_some(),
+                history.as_ref().map(|value| value.belongs_to(&self.policy)),
+            )
         {
             return Err(AdmissionRefusal::InvalidPlan {
                 phase: "input observation ownership",

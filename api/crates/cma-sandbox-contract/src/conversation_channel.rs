@@ -9,6 +9,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use crate::ingress_budget::{observation::DeliveryWatchReceiver, DeliveryObservation};
+use crate::conversation_delivery_rules::{delivery_route, DeliveryRoute, HandlerResult};
 use crate::{AdapterError, ConversationInput};
 
 #[path = "conversation_admitted.rs"]
@@ -171,6 +172,7 @@ impl std::fmt::Debug for ConversationInputSender {
 
 impl ConversationInputSender {
     /// Spawn the single ordered writer for this conversation.
+    // formal: core — Observe the original handler result and send its exact reply before continuing or closing. | Tokio writer and delivery acknowledgement | Preserve the same deadline, queue and guard order. | conversation_delivery_rules::delivery_route
     pub fn spawn<F, Fut>(capacity: usize, mut handler: F) -> Self
     where
         F: FnMut(ConversationInput) -> Fut + Send + 'static,
@@ -204,22 +206,24 @@ impl ConversationInputSender {
                 let refreshing = matches!(input, RefreshContext { .. });
                 let prompt = matches!(input, Prompt(_) | RecoverablePrompt { .. });
                 let result = handler(input).await;
-                // These handlers reserve Unsupported for a definitive refusal
-                // before any runtime mutation; later failures are ambiguous.
-                let refused = configuring && matches!(result, Err(AdapterError::Unsupported(_)))
-                    || refreshing
-                        && matches!(result, Err(AdapterError::OperationIdentityConflict(_)));
-                let failed = result.is_err() && !refused;
-                let outcome = match result {
-                    Err(error @ AdapterError::PromptNotWritten(_)) if prompt => {
+                let status = match &result {
+                    Ok(()) => HandlerResult::Written,
+                    Err(AdapterError::Unsupported(_)) => HandlerResult::Unsupported,
+                    Err(AdapterError::OperationIdentityConflict(_)) => HandlerResult::IdentityConflict,
+                    Err(AdapterError::PromptNotWritten(_)) => HandlerResult::PromptNotWritten,
+                    Err(_) => HandlerResult::Failure,
+                };
+                let route = delivery_route(configuring, refreshing, prompt, status);
+                let outcome = match (route, result) {
+                    (DeliveryRoute::Written, Ok(())) => ConversationSendOutcome::WriteConfirmed,
+                    (DeliveryRoute::RefuseAndContinue | DeliveryRoute::RefuseAndClose, Err(error)) => {
                         ConversationSendOutcome::PreWriteFailure(error)
                     }
-                    Err(error) if refused => ConversationSendOutcome::PreWriteFailure(error),
-                    Ok(()) => ConversationSendOutcome::WriteConfirmed,
-                    Err(error) => ConversationSendOutcome::Ambiguous(error),
+                    (DeliveryRoute::AmbiguousAndClose, Err(error)) => ConversationSendOutcome::Ambiguous(error),
+                    _ => unreachable!("handler status is observed from the same result"),
                 };
                 let _ = request.delivered.send(outcome);
-                if failed {
+                if matches!(route, DeliveryRoute::RefuseAndClose | DeliveryRoute::AmbiguousAndClose) {
                     pending.close();
                     break;
                 }
