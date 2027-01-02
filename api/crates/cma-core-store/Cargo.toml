@@ -2490,6 +2490,8 @@ items = [
     "workspace_removal_child_finality::rules::ChildWorktree::agent",
     "workspace_removal_child_finality::rules::child_delete_path",
     "workspace_removal_child_finality::rules::historical_child_delete",
+    "workspace_removal_child_finality::rules::child_evidence",
+    "workspace_removal_child_finality::rules::qualified_child_delete_path",
 ]
 
 [[package.metadata.cma.does]]
@@ -7793,4 +7795,80 @@ items = [
     "operation_rules::delete_settlement_rules::DeleteClaimRetry::Use",
     "operation_rules::delete_settlement_rules::DeleteClaimRetry::Use::0",
     "operation_rules::delete_settlement_rules::delete_claim_attempt",
+    "operation_rules::delete_settlement_rules::DeleteUndispatched",
+    "operation_rules::delete_settlement_rules::DeleteUndispatched::agent_origin",
+    "operation_rules::delete_settlement_rules::DeleteUndispatched::arrays",
+    "operation_rules::delete_settlement_rules::DeleteUndispatched::markers",
+    "operation_rules::delete_settlement_rules::DeleteUndispatched::no_runtime_effects",
+    "operation_rules::delete_settlement_rules::DeleteUndispatched::parent_profiles",
+    "operation_rules::delete_settlement_rules::DeleteUndispatched::sandbox_origin",
+    "operation_rules::delete_settlement_rules::DeleteUndispatched::sandbox_status",
+    "operation_rules::delete_settlement_rules::DeleteUndispatched::workspace_profile",
+    "operation_rules::delete_settlement_rules::DeleteUndispatched::workspace_profile_revision",
+    "operation_rules::delete_settlement_rules::DeleteUndispatched::workspace_slot",
+    "operation_rules::delete_settlement_rules::DeleteUndispatched::worktree_status",
+    "operation_rules::delete_settlement_rules::delete_undispatched",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "The scoped RemoveWorkspace claim after the transaction decodes its incumbent."
+items = [
+    "operation_rules::workspace_claim_rules",
+    "operation_rules::workspace_claim_rules::WorkspaceRemovalClaim",
+    "operation_rules::workspace_claim_rules::WorkspaceRemovalClaim::request",
+    "operation_rules::workspace_claim_rules::WorkspaceRemovalClaim::revision",
+    "operation_rules::workspace_claim_rules::WorkspaceRemovalClaim::status",
+    "operation_rules::workspace_claim_rules::WorkspaceRemovalClaim::target_present",
+    "operation_rules::workspace_claim_rules::WorkspaceRemovalClaim::workspace",
+    "operation_rules::workspace_claim_rules::WorkspaceRemovalClaimError",
+    "operation_rules::workspace_claim_rules::WorkspaceRemovalClaimError::Conflict",
+    "operation_rules::workspace_claim_rules::WorkspaceRemovalClaimError::Decode",
+    "operation_rules::workspace_claim_rules::WorkspaceRemovalClaimError::Decode::0",
+    "operation_rules::workspace_claim_rules::workspace_removal_claim",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Transaction decisions for renewing ordinary and numbered Workspace custody."
+items = [
+    "operation_rules::workspace_renewal_rules",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalAction",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalAction::Abort",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalAction::Abort::0",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalAction::Commit",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalAction::Commit::0",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalAction::FenceParent",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalAction::Grant",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalAction::Grant::0",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalAction::ReadClaim",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalAction::RenewLegacyExpiry",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalAction::RenewLegacyExpiry::0",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalAction::RenewLegacyGrant",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalAction::RenewLegacyGrant::0",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalAction::RenewNumbered",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalAction::RenewNumbered::0",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalAction::RenewNumbered::1",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalAction::Retry",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalAction::Retry::0",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalAction::Unavailable",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalAction::Unavailable::0",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalAction::VerifyScopedAuthority",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalObservation",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalObservation::Claim",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalObservation::Claim::identity",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalObservation::Claim::numbered",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalObservation::Claim::short",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalObservation::Commit",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalObservation::Commit::grant",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalObservation::Commit::outcome",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalObservation::ParentCoverage",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalObservation::ParentCoverage::0",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalObservation::ParentFence",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalObservation::ParentFence::0",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalObservation::ScopedAuthority",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalObservation::ScopedAuthority::0",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalObservation::Write",
+    "operation_rules::workspace_renewal_rules::WorkspaceRenewalObservation::Write::0",
+    "operation_rules::workspace_renewal_rules::workspace_renewal_action",
 ]
