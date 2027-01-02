@@ -27,7 +27,7 @@ impl crate::RetainedStartupPolicyControl for HostedAdapter {
             .await
     }
 
-    // formal: blocked — Keep the Home and provider route admitted by the runtime adoption request. | retained_receiver::replacement_requires_a_single_owned_pod
+    // formal: blocked — Keep the Home and provider route admitted by the runtime adoption request. | agent_sandbox::pool::backend_tests::assignment_cache::native_proof_tests::retained_workspace_stop_checks_the_captured_pod_after_backend_restart
     async fn verify_retained_predecessor_absent(
         &self,
         request: &RuntimeAdoptionRequest,
@@ -43,7 +43,7 @@ impl crate::RetainedStartupPolicyControl for HostedAdapter {
             .await
     }
 
-    // formal: blocked — Route the admitted Home and replacement boot to the native provider. | retained_receiver::replacement_requires_a_single_owned_pod
+    // formal: blocked — Route the admitted Home and replacement boot to the native provider. | agent_sandbox::pool::backend_tests::assignment_cache::native_proof_tests::retained_workspace_stop_checks_the_captured_pod_after_backend_restart
     async fn observe_retained_replacement(
         &self,
         request: &RuntimeAdoptionRequest,

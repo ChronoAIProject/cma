@@ -172,22 +172,51 @@ async fn retained_workspace_stop_checks_the_captured_pod_after_backend_restart()
         native.clone(),
         fixture.transport.clone(),
     ));
+    let home_routes = Arc::new(
+        crate::RoutedHomeVolumes::new(
+            None,
+            Some((
+                Arc::new(
+                    NativeHomeVolumes::new(
+                        pool.kubernetes.clone(),
+                        pool.client.config.clone(),
+                        "fixture",
+                    )
+                    .unwrap(),
+                ),
+                home.request.policy.clone(),
+            )),
+        )
+        .unwrap(),
+    );
     let routes = RuntimeBackends {
         agent_sandbox: Some(restarted.clone()),
         opensandbox: None,
         allocate_agent_sandbox: false,
         routing: Arc::new(RetainedRoute),
-        home_routes: None,
+        home_routes: Some(home_routes.clone()),
     };
-    let stopped = routes
-        .inspect_retained_startup_policy(handle, previous, home)
+    let restarted_adapter = CodexAdapter::with_backend(
+        routes,
+        CodexSandboxSpec {
+            deployment: HostedDeployment {
+                image: super::super::super::tests::spec().image,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .with_home_volumes(home_routes);
+    let retained = restarted_adapter.retained_startup_policy().unwrap();
+    let stopped = retained
+        .inspect_retained_startup_policy(&fixture.adoption)
         .await
         .unwrap();
     let mut stale_revision = stopped.clone();
     stale_revision.resource_version.push_str("-stale");
     pool.state.lock().unwrap().calls.clear();
     assert!(matches!(
-        routes.verify_retained_predecessor_absent(handle, home, &stale_revision, &captured).await,
+        retained.verify_retained_predecessor_absent(&fixture.adoption, &stale_revision, &captured).await,
         Err(AdapterError::Unavailable(reason)) if reason == "Suspended predecessor authority changed"
     ));
     assert!(pool
@@ -207,7 +236,7 @@ async fn retained_workspace_stop_checks_the_captured_pod_after_backend_restart()
         state.rows.insert(ORPHAN.into(), orphan.clone());
     }
     assert!(matches!(
-        routes.verify_retained_predecessor_absent(handle, home, &stopped, &captured).await,
+        retained.verify_retained_predecessor_absent(&fixture.adoption, &stopped, &captured).await,
         Err(AdapterError::Unavailable(reason)) if reason == "retained predecessor still has an owned Pod"
     ));
     assert!(pool
@@ -218,8 +247,8 @@ async fn retained_workspace_stop_checks_the_captured_pod_after_backend_restart()
         .iter()
         .any(|(call, _)| call == &format!("GET {PODS}")));
     pool.state.lock().unwrap().rows.remove(ORPHAN).unwrap();
-    routes
-        .verify_retained_predecessor_absent(handle, home, &stopped, &captured)
+    retained
+        .verify_retained_predecessor_absent(&fixture.adoption, &stopped, &captured)
         .await
         .unwrap();
 
@@ -242,6 +271,8 @@ async fn retained_workspace_stop_checks_the_captured_pod_after_backend_restart()
         .await
         .unwrap();
     let new_boot = "b".repeat(32);
+    let next_adoption =
+        RuntimeAdoptionRequest::new(2, handle.clone(), fixture.adoption.spec.clone());
     *fixture.transport.boot_id.lock().unwrap() = new_boot.clone();
     pool.state
         .lock()
@@ -249,12 +280,12 @@ async fn retained_workspace_stop_checks_the_captured_pod_after_backend_restart()
         .rows
         .insert(ORPHAN.into(), orphan);
     assert!(matches!(
-        routes.observe_retained_replacement(handle, &next, home, &captured, &new_boot).await,
+        retained.observe_retained_replacement(&next_adoption, &captured, &new_boot).await,
         Err(AdapterError::Unavailable(reason)) if reason == "retained replacement is unconfirmed"
     ));
     pool.state.lock().unwrap().rows.remove(ORPHAN).unwrap();
-    let replacement = routes
-        .observe_retained_replacement(handle, &next, home, &captured, &new_boot)
+    let replacement = retained
+        .observe_retained_replacement(&next_adoption, &captured, &new_boot)
         .await
         .unwrap();
     assert_eq!(replacement.pod_uid, "successor-pod");
