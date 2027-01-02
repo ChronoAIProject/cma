@@ -515,6 +515,9 @@ mod reconciliation_telemetry_client;
 
 mod retained_reaches_client;
 
+#[path = "credential_replay_client.rs"]
+mod credential_replay;
+
 mod authority_client;
 
 mod suggestion_response_rules_client;
@@ -526,3 +529,5 @@ mod revive_acquisition;
 
 #[path = "sign_in_wake_client.rs"]
 mod sign_in_wake;
+
+mod credential_checks_client;

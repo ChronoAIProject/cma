@@ -1,0 +1,5 @@
+--- a/src/credential_endpoint_spec.rs
++++ b/src/credential_endpoint_spec.rs
+@@ -17,1 +17,1 @@
+-        valid == binding_tool_endpoint_valid(text)
++        valid ==> binding_tool_endpoint_valid(text)

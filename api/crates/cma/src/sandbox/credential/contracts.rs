@@ -16,61 +16,110 @@ pub(crate) struct CredentialMaterial {
 }
 
 impl CredentialMaterial {
+    // formal: no decision — Forward the original selection, route and repository observations to cma_sandbox_ops::credential_checks::credential_connection and execute its requested reads and answer.
     pub(crate) fn matches_connection(&self, sandbox: &Sandbox) -> bool {
-        let expected = sandbox.credential.selected_connection();
-        match (expected, &self.github_route) {
-            (None, None) => true,
-            (Some(selection), Some(route)) => {
-                selection.service.as_str() == crate::trigger::GITHUB_SERVICE
-                    && selection.connection_id == route.service_id
-                    && route.is_valid()
-                    && match (
-                        sandbox.credential.selected_repository_connection(),
-                        &route.repository_scope,
-                    ) {
-                        (None, None) => true,
-                        (Some(initial), Some(scope)) => {
-                            use layer2_core::sandbox::RepositoryCredentialRequirement as Need;
-                            scope.repository == initial.repository
-                                && matches!(
-                                    (initial.requirement, scope.required_scope),
-                                    (
-                                        Need::PublicRepositoryWrite,
-                                        layer3_adapter::GithubRepositoryScopeNeed::PublicRepo
-                                    ) | (
-                                        Need::PrivateRepositoryRead,
-                                        layer3_adapter::GithubRepositoryScopeNeed::Repo
-                                    )
-                                )
-                        }
-                        _ => false,
-                    }
+        use cma_sandbox_ops::credential_checks::{
+            credential_connection, ConnectionAction, ConnectionInputs, InitialConnection,
+        };
+        use layer2_core::sandbox::RepositoryCredentialRequirement as Need;
+        use layer3_adapter::GithubRepositoryScopeNeed as ScopeNeed;
+
+        let credential = &sandbox.credential;
+        let route = self.github_route.as_ref();
+        let input = ConnectionInputs {
+            github: crate::trigger::GITHUB_SERVICE,
+            revised: credential.service_scope.as_ref().map(|scope| {
+                scope
+                    .connection
+                    .as_ref()
+                    .map(|selection| (selection.service.as_str(), selection.connection_id.as_str()))
+            }),
+            initial: credential
+                .source
+                .initial_connection()
+                .map(|initial| InitialConnection {
+                    service: initial.selection.service.as_str(),
+                    id: &initial.selection.connection_id,
+                    repository: &initial.repository,
+                    public_write: matches!(initial.requirement, Need::PublicRepositoryWrite),
+                }),
+            route_id: route.map(|route| route.service_id.as_str()),
+        };
+        let mut valid_route = None;
+        let mut repository = None;
+        loop {
+            match credential_connection(input, valid_route, repository) {
+                ConnectionAction::Refuse => return false,
+                ConnectionAction::ValidateRoute => {
+                    valid_route = route.map(|route| route.is_valid());
+                }
+                ConnectionAction::ReadRepository => {
+                    repository = Some(route.and_then(|route| route.repository_scope.as_ref()).map(
+                        |scope| {
+                            (
+                                scope.repository.as_str(),
+                                matches!(scope.required_scope, ScopeNeed::PublicRepo),
+                            )
+                        },
+                    ));
+                }
+                ConnectionAction::Accept => return true,
             }
-            _ => false,
         }
     }
 
+    // formal: no decision — Forward the stored source, authority and observed binding, route and digest to cma_sandbox_ops::credential_checks::credential_source, and delegate the exact endpoint to cma_sandbox_domain::credential_endpoint::valid_binding_tool_endpoint.
     pub(crate) fn matches_source(&self) -> bool {
-        use layer2_core::sandbox::SandboxCredentialSource;
+        use cma_sandbox_ops::credential_checks::{
+            credential_source, BindingShape, SourceAction, SourceAuthority, SourceObservations,
+        };
         use sha2::{Digest, Sha256};
-        self.source.accepts(&self.authority)
-            && self
-                .github_route
-                .as_ref()
-                .is_none_or(|route| self.source.is_managed() && route.is_valid())
-            && match &self.source {
-                SandboxCredentialSource::Managed
-                | SandboxCredentialSource::ManagedConnection { .. } => true,
-                SandboxCredentialSource::Binding { .. } => {
-                    format!(
-                        "provided-{:x}",
+        let source = super::material_source(&self.source);
+        let authority = SourceAuthority {
+            provider_id: &self.authority.provider_key_id,
+            version: self.authority.provider_state_version,
+            expiry: &self.authority.expires_at,
+        };
+        let route = self.github_route.as_ref();
+        let mut binding = None;
+        let mut valid_route = None;
+        let mut digest: Option<String> = None;
+        loop {
+            match credential_source(
+                source,
+                authority,
+                route.is_some(),
+                SourceObservations {
+                    binding,
+                    valid_route,
+                    digest: digest.as_deref(),
+                },
+            ) {
+                SourceAction::Refuse => return false,
+                SourceAction::ReadBindingId(id) => {
+                    binding = Some(BindingShape {
+                        valid_id: layer2_core::sandbox::binding::valid_id(id, 1),
+                        endpoint_valid: None,
+                    });
+                }
+                SourceAction::ReadBindingEndpoint(endpoint) => {
+                    binding
+                        .as_mut()
+                        .expect("a binding ID was read first")
+                        .endpoint_valid = Some(
+                        layer2_core::sandbox::binding::valid_binding_tool_endpoint(endpoint),
+                    );
+                }
+                SourceAction::ValidateRoute => valid_route = route.map(|route| route.is_valid()),
+                SourceAction::DigestValue => {
+                    digest = Some(format!(
+                        "{:x}",
                         Sha256::digest(self.value.expose().as_bytes())
-                    ) == self.authority.provider_key_id
+                    ));
                 }
-                SandboxCredentialSource::Provided { key_sha256 } => {
-                    &format!("{:x}", Sha256::digest(self.value.expose().as_bytes())) == key_sha256
-                }
+                SourceAction::Accept => return true,
             }
+        }
     }
 }
 

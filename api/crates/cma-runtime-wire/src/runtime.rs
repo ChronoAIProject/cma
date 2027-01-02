@@ -147,15 +147,15 @@ pub struct GithubCredentialRoute {
 }
 
 impl GithubCredentialRoute {
-    // formal: core — Require both primary selectors, the optional repository scope and at most 32 admissible service routes. | URL boundary | Validate the optional scope through its URL adapter and use the proved selector and service rules. | runtime::route::other_services_valid
+    // formal: core — Require both primary selectors, a valid repository scope if present and valid alternatives. | URL boundary | Check the repository slug and parsed management URL against the same service ID. | runtime::route::credential_route_valid
     pub fn is_valid(&self) -> bool {
-        route::valid_proxy_selector(&self.service_id)
-            && route::valid_proxy_selector(&self.catalog_id)
-            && self
-                .repository_scope
-                .as_ref()
-                .is_none_or(|scope| scope.is_valid(&self.service_id))
-            && route::other_services_valid(&self.service_id, &self.catalog_id, &self.other_services)
+        route::credential_route_valid(
+            &self.service_id,
+            &self.catalog_id,
+            self.repository_scope.as_ref(),
+            &self.other_services,
+            GithubRepositoryScope::is_valid,
+        )
     }
 }
 
@@ -172,3 +172,7 @@ pub struct PlatformServiceRoute {
     )]
     pub catalog_id: Option<String>,
 }
+
+#[cfg(test)]
+#[path = "runtime/route_tests.rs"]
+mod route_tests;

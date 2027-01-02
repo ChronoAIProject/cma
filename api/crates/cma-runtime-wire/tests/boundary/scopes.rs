@@ -226,3 +226,47 @@ fn repository_scope_serde_preserves_variants_and_required_fields() {
         assert_eq!(error.to_string(), expected.to_string());
     }
 }
+
+#[test]
+fn credential_route_wire_bytes_are_stable() {
+    use cma_runtime_wire::runtime::{GithubCredentialRoute, PlatformServiceRoute};
+
+    let minimal = GithubCredentialRoute {
+        service_id: "git-1".into(),
+        catalog_id: "cat-1".into(),
+        other_services: vec![],
+        repository_scope: None,
+    };
+    let full = GithubCredentialRoute {
+        other_services: vec![PlatformServiceRoute {
+            service_id: "mail-1".into(),
+            slug: "mail".into(),
+            catalog_id: Some("mail-cat".into()),
+        }],
+        repository_scope: Some(GithubRepositoryScope {
+            repository: "owner/repo".into(),
+            required_scope: Repo,
+            manage_url: "https://example.invalid/keys/git-1".into(),
+        }),
+        ..minimal.clone()
+    };
+    for (route, bytes) in [
+        (minimal, r#"{"service_id":"git-1","catalog_id":"cat-1"}"#),
+        (
+            full,
+            concat!(
+                r#"{"service_id":"git-1","catalog_id":"cat-1","other_services":["#,
+                r#"{"service_id":"mail-1","slug":"mail","catalog_id":"mail-cat"}],"#,
+                r#""repository_scope":{"repository":"owner/repo","required_scope":"repo","#,
+                r#""manage_url":"https://example.invalid/keys/git-1"}}"#,
+            ),
+        ),
+    ] {
+        assert!(route.is_valid());
+        assert_eq!(serde_json::to_vec(&route).unwrap(), bytes.as_bytes());
+        assert_eq!(
+            serde_json::from_str::<GithubCredentialRoute>(bytes).unwrap(),
+            route
+        );
+    }
+}

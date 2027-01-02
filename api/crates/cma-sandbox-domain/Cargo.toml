@@ -26,6 +26,21 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Validate the retained binding destination and select the effective credential services."
+items = [
+    "credential_endpoint",
+    "credential_endpoint::valid_binding_tool_endpoint",
+    "credential_reaches",
+    "credential_reaches::EffectiveReachSource",
+    "credential_reaches::EffectiveReachSource::Scope",
+    "credential_reaches::EffectiveReachSource::Scope::0",
+    "credential_reaches::EffectiveReachSource::CanonicalUnion",
+    "credential_reaches::effective_reach_source",
+    "credential_reaches::canonical_reach_union",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Own the retained Ready receipt for opening the original Agent and Worktree."
 items = [
     "agent_startup_ready",
