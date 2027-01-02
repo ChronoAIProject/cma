@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write.rs
++++ b/src/rules/mongo_write.rs
+@@ -352,3 +352,3 @@
+     pub fn applied(self) -> bool {
+-        self.0
++        false
+     }

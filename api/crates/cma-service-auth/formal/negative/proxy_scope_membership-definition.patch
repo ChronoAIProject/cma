@@ -1,0 +1,7 @@
+--- a/src/evidence_spec.rs
++++ b/src/evidence_spec.rs
+@@ -2,3 +2,3 @@
+ pub open spec fn proxy_scope_membership(scopes: Seq<&str>) -> bool {
+-    exists |i: int| 0 <= i < scopes.len() && (#[trigger] scopes[i])@ == "proxy"@
++    exists |i: int| 0 <= i < scopes.len() && i + 1 == scopes.len() && (#[trigger] scopes[i])@ == "proxy"@
+ }

@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/retirement_parent_custody/rules.rs
++++ b/src/sandbox_storage/retirement_parent_custody/rules.rs
+@@ -146,3 +146,2 @@
+         && !home_history_covers(history, target, covers)
+-        && !home_history_covers(unpaid, target, same_target)
+ }

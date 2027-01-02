@@ -207,12 +207,12 @@ impl ScopePlan {
     }
 }
 
+// formal: core — Retain the exact set of authorized IDs. | BTreeSet | Materialize every accepted ID after the complete list passes the size, spelling and uniqueness checks. | rules::scope_key_ids_valid
 fn exact_ids(ids: &[String]) -> Option<BTreeSet<&str>> {
-    if ids.len() > 1000 || ids.iter().any(|id| !valid_provider_key_id(id)) {
+    if !crate::rules::scope_key_ids_valid(ids) {
         return None;
     }
-    let values: BTreeSet<_> = ids.iter().map(String::as_str).collect();
-    (values.len() == ids.len()).then_some(values)
+    Some(ids.iter().map(String::as_str).collect())
 }
 
 impl KeyIssuer {

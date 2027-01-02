@@ -1,0 +1,5 @@
+--- a/src/observed_owner_spec.rs
++++ b/src/observed_owner_spec.rs
+@@ -6,1 +6,1 @@
+-    if sample is Some && sample->Some_0.1 {
++    if sample is Some && sample->Some_0.0 == 0 && sample->Some_0.1 {

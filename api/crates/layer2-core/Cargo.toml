@@ -15064,6 +15064,8 @@ items = [
     "sandbox::prompt_start_rules::UnbegunPrompt::StaysQueued",
     "sandbox::prompt_start_rules::may_confirm",
     "sandbox::prompt_start_rules::unbegun_prompt",
+    "sandbox::completed_turn_rules",
+    "sandbox::completed_turn_rules::completed_turn",
     "sandbox::retirement_debt_rules",
     "sandbox::retirement_debt_rules::effect_is_retirement_local",
     "sandbox::retirement_debt_rules::every_effect_is_retirement_local",

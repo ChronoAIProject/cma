@@ -68,4 +68,14 @@ pub fn check_proxy_scope() {
     assert(exact && !prefixed && !uppercase); // checks proxy_scope_word as proxy-scope with evidence::check_proxy_scope in authority::introspection_refusal_order_and_expiry_boundaries
 }
 
+pub fn check_proxy_scope_list() {
+    use cma_service_auth::proxy_scope_present;
+    let empty = proxy_scope_present(&[]);
+    let single = proxy_scope_present(&["proxy"]);
+    let tail = proxy_scope_present(&["read", "Proxy", "proxy"]);
+    let head = proxy_scope_present(&["proxy", "Proxy", "proxy:read"]);
+    let bad = proxy_scope_present(&["read", "Proxy", "proxy:read"]);
+    assert(!empty && single && tail && head && !bad); // checks proxy_scope_membership with evidence::check_proxy_scope_list in authority::introspection_refusal_order_and_expiry_boundaries
+}
+
 }

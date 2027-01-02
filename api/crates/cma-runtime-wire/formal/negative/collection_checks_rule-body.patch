@@ -1,0 +1,5 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -277,1 +277,1 @@
+-        first && next() && last()
++        if !first { true } else { next() && last() }

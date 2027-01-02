@@ -1,7 +1,11 @@
 --- a/src/runtime_ledger_collection.rs
 +++ b/src/runtime_ledger_collection.rs
-@@ -556,3 +556,3 @@
+@@ -590,7 +590,7 @@
+             }
+             index += 1;
          }
 -        true
 +        false
      }
+
+     // Rule — Compare optional cursor text without normalizing it.
