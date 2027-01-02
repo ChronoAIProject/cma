@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -265,3 +265,3 @@
+ ) -> bool {
+-    !verify <==> same_native_authority
++    !verify ==> same_native_authority
+         && (observed matches Some(actual)

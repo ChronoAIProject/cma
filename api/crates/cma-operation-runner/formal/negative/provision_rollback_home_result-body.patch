@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -775,3 +775,3 @@
+         Some(home)
+-            if !detached && dispatched && !home.released && !home.native_claim && !home.receipt =>
++            if dispatched && !home.released && !home.native_claim && !home.receipt =>
+         {

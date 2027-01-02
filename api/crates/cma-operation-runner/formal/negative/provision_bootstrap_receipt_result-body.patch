@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -652,4 +652,3 @@
+     );
+-    if readback.fence != plan.fence
+-        || readback.operation != plan.operation
++    if readback.operation != plan.operation
+         || actual.workspace_id.as_str() != planned.workspace_id.as_str()

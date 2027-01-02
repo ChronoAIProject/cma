@@ -1,3 +1,6 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+use vstd::utf8::encode_utf8;
+
 verus! {
 
 pub open spec fn provision_sandbox_executes_result(
@@ -227,6 +230,184 @@ pub open spec fn provision_home_send_result<P, A, E>(
         ProvisionHomeSend::CustodyLost => grant matches Ok(None),
         ProvisionHomeSend::Refuse(refusal) => grant == Err(refusal),
     }
+}
+
+pub open spec fn provision_roster_result<C, R>(
+    observation: ProvisionRosterObservation<C, R>, action: ProvisionRosterAction<C, R>,
+) -> bool {
+    match action {
+        ProvisionRosterAction::Empty => observation matches ProvisionRosterObservation::Pins(count) && count == 0,
+        ProvisionRosterAction::ReadCapabilities => observation matches ProvisionRosterObservation::Pins(count) && count > 0,
+        ProvisionRosterAction::ReadRevisions(capabilities) =>
+            observation matches ProvisionRosterObservation::Capabilities(original, supported)
+                && supported && original == capabilities,
+        ProvisionRosterAction::Ready(capabilities, revisions) =>
+            observation matches ProvisionRosterObservation::Revisions(original, pinned)
+                && (original, pinned) == (capabilities, revisions),
+        ProvisionRosterAction::Retry => observation is Unavailable,
+        ProvisionRosterAction::Refuse => observation is Invalid
+            || (observation matches ProvisionRosterObservation::Capabilities(_, supported) && !supported),
+    }
+}
+
+pub open spec fn provision_runtime_boot_result(
+    binding: Option<&RuntimeBinding>, generation: u64, selected: Option<&str>,
+) -> bool {
+    let matching = binding matches Some(runtime) && runtime.provision_generation == Some(generation)
+        && runtime.boot_id is Some
+        && cma_sandbox_domain::runtime_binding::runtime_boot_id_shape_rule(runtime, runtime.boot_id is Some);
+    match selected {
+        Some(boot) => matching && (binding matches Some(runtime) && runtime.boot_id->0@ == boot@),
+        None => !matching,
+    }
+}
+
+pub open spec fn provision_home_ack_result(
+    observed: Option<ProvisionHomeReceipt<'_>>, acknowledged: ProvisionHomeReceipt<'_>,
+    same_native_authority: bool, verify: bool,
+) -> bool {
+    !verify <==> same_native_authority
+        && (observed matches Some(actual)
+            && (actual.volume@, actual.request_digest@, actual.storage_reference@, actual.storage_generation@)
+                == (acknowledged.volume@, acknowledged.request_digest@, acknowledged.storage_reference@, acknowledged.storage_generation@))
+}
+
+pub open spec fn provision_workspace_name_byte(byte: u8) -> bool {
+    48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122
+        || byte == b'.' || byte == b'_' || byte == b'-'
+}
+
+pub open spec fn provision_commit_byte(byte: u8) -> bool {
+    48 <= byte <= 57 || 97 <= byte <= 102
+}
+
+pub open spec fn provision_commit_bytes(bytes: Seq<u8>) -> bool {
+    (bytes.len() == 40 || bytes.len() == 64)
+        && forall|i: int| 0 <= i < bytes.len() ==> provision_commit_byte(#[trigger] bytes[i])
+}
+
+pub open spec fn provision_optional_commit(commit: Option<&str>) -> bool {
+    commit is None
+        || (commit matches Some(text) && provision_commit_bytes(text.spec_bytes()))
+}
+
+pub open spec fn provision_bootstrap_command(command: CommandReceipt, index: int) -> bool {
+    &&& command.index as int == index
+    &&& command.exit_code == 0
+    &&& cma_runtime_wire::provider_finality::provider_finality_digest_rule(encode_utf8(command.stdout_sha256@))
+    &&& cma_runtime_wire::provider_finality::provider_finality_digest_rule(encode_utf8(command.stderr_sha256@))
+}
+
+pub open spec fn provision_bootstrap_envelope(
+    plan: ProvisionBootstrapPlan<'_>, readback: ProvisionBootstrapReadback<'_>,
+) -> bool {
+    let name = encode_utf8(plan.workspace.name@);
+    let observed = readback.workspace;
+    let source = match &plan.workspace.source {
+        WorkspaceSource::RepositorySnapshot { .. } =>
+            observed.source_commit matches Some(commit) && provision_commit_bytes(encode_utf8(commit@)),
+        WorkspaceSource::PublicRepositorySnapshot { commit, .. } =>
+            observed.source_commit matches Some(source) && source@ == commit@
+                && provision_commit_bytes(encode_utf8(commit@)),
+        _ => observed.source_commit is None,
+    };
+    &&& (readback.fence, readback.operation@) == (plan.fence, plan.operation@)
+    &&& (observed.workspace_id@, observed.name@, observed.path@) == (plan.workspace.workspace_id@, plan.workspace.name@, plan.path@)
+    &&& 0 < name.len() <= 64 && name[0] != b'.'
+    &&& forall|i: int| 0 <= i < name.len() ==> provision_workspace_name_byte(#[trigger] name[i])
+    &&& provision_commit_bytes(encode_utf8(observed.resolved_commit@))
+    &&& source
+}
+
+pub open spec fn provision_bootstrap_wire(
+    plan: ProvisionBootstrapPlan<'_>, readback: ProvisionBootstrapReadback<'_>,
+) -> bool {
+    &&& provision_bootstrap_envelope(plan, readback)
+    &&& readback.commands@.len() == plan.command_count
+    &&& forall|i: int| 0 <= i < readback.commands@.len() ==> provision_bootstrap_command(#[trigger] readback.commands@[i], i)
+}
+
+pub open spec fn provision_bootstrap_pin(
+    plan: ProvisionBootstrapPlan<'_>, readback: ProvisionBootstrapReadback<'_>,
+) -> bool {
+    !(plan.workspace.source matches WorkspaceSource::RepositorySnapshot { reference: Some(pin), .. }
+        && readback.workspace.source_commit matches Some(actual)
+        && {
+            let expected = encode_utf8(pin@);
+            let observed = encode_utf8(actual@);
+            (expected.len() == 40 || expected.len() == 64)
+                && crate::workspace::hex_prefix(expected, expected.len() as int)
+                && (observed.len() != expected.len()
+                    || !crate::workspace::ascii_prefix(observed, expected, observed.len() as int))
+        })
+}
+
+pub open spec fn provision_bootstrap_receipt_result(
+    plan: ProvisionBootstrapPlan<'_>, readback: ProvisionBootstrapReadback<'_>,
+    result: Result<(), ProvisionBootstrapRefusal>,
+) -> bool {
+    let wire = provision_bootstrap_wire(plan, readback);
+    let pinned = provision_bootstrap_pin(plan, readback);
+    &&& (result == Err(ProvisionBootstrapRefusal::Wire)) <==> !wire
+    &&& (result == Err(ProvisionBootstrapRefusal::Startup)) <==> (wire && !pinned)
+    &&& (result == Ok(())) <==> (wire && pinned)
+}
+
+pub open spec fn provision_execution_matches(execution: Option<(u64, u64, u32)>, planned: u32) -> bool {
+    execution matches Some((_, _, depth)) && depth == planned
+}
+
+pub open spec fn provision_bootstrap_request_action_result<Target, Error>(
+    observed: ProvisionBootstrapRequestObservation<'_, Target, Error>,
+    action: ProvisionBootstrapRequestAction<'_, Target, Error>,
+) -> bool {
+    match action {
+        ProvisionBootstrapRequestAction::ReadBoot =>
+            observed matches ProvisionBootstrapRequestObservation::Entry(entry)
+                && provision_bootstrap_entry_result(entry, action is ReadBoot),
+        ProvisionBootstrapRequestAction::ReadHome(boot) =>
+            observed matches ProvisionBootstrapRequestObservation::Boot(Some(original))
+                && boot@ == original@,
+        ProvisionBootstrapRequestAction::ReadExecution(target, boot) =>
+            observed matches ProvisionBootstrapRequestObservation::Home(original, Ok(expected))
+                && (target, boot@) == (expected, original@),
+        ProvisionBootstrapRequestAction::Build(target, boot, command, total) =>
+            observed matches ProvisionBootstrapRequestObservation::Execution { target: expected, boot: original, admitted, planned_depth }
+                && provision_execution_matches(admitted, planned_depth)
+                && admitted matches Some((cmd, max, _))
+                && (target, boot@, command, total) == (expected, original@, cmd, max),
+        ProvisionBootstrapRequestAction::InvalidAuthority => match observed {
+            ProvisionBootstrapRequestObservation::Entry(entry) =>
+                provision_bootstrap_entry_result(entry, action is ReadBoot),
+            ProvisionBootstrapRequestObservation::Execution { admitted, planned_depth, .. } =>
+                !provision_execution_matches(admitted, planned_depth),
+            _ => observed matches ProvisionBootstrapRequestObservation::Boot(None),
+        },
+        ProvisionBootstrapRequestAction::Refuse(error) =>
+            observed matches ProvisionBootstrapRequestObservation::Home(_, Err(original)) && error == original,
+    }
+}
+
+pub open spec fn provision_rollback_home_result<Request>(
+    detached: bool, dispatched: bool, home: Option<ProvisionRollbackHome<Request>>, selected: Option<Request>,
+) -> bool {
+    let eligible = !detached && dispatched
+        && (home matches Some(original) && !original.released && !original.native_claim && !original.receipt);
+    &&& selected is Some <==> eligible
+    &&& selected matches Some(actual) ==> (home matches Some(original) && actual == original.request)
+}
+
+pub open spec fn provision_progress_write_result(
+    write: ProvisionProgressWrite, action: ProvisionProgressAction,
+) -> bool {
+    &&& action is Continue <==> write is Applied
+    &&& action is LoseCustody <==> write is StaleFence
+    &&& action is Retry <==> (write is Superseded || write is Unavailable)
+}
+
+pub open spec fn provision_progress_timestamp_result(retained: &str, sampled: &str, selected: &str) -> bool {
+    let precedes = crate::writer::lexically_before(sampled.spec_bytes(), retained.spec_bytes());
+    (precedes ==> selected@ == retained@) && (!precedes ==> selected@ == sampled@)
 }
 
 }

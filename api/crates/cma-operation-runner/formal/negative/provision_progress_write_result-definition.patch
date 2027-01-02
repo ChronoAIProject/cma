@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -403,4 +403,4 @@
+     &&& action is Continue <==> write is Applied
+-    &&& action is LoseCustody <==> write is StaleFence
+-    &&& action is Retry <==> (write is Superseded || write is Unavailable)
++    &&& action is LoseCustody ==> write is StaleFence
++    &&& (write is Superseded || write is Unavailable) ==> action is Retry
+ }

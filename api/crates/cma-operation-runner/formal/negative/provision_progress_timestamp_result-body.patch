@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -818,3 +818,3 @@
+     if numbered_expiry_first(retained.as_bytes(), sampled.as_bytes()) {
+-        retained
++        sampled
+     } else {

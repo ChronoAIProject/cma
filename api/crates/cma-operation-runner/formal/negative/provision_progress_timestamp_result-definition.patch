@@ -1,0 +1,12 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -409,5 +409,5 @@
+     let precedes = crate::writer::lexically_before(sampled.spec_bytes(), retained.spec_bytes());
+-    (precedes ==> selected@ == retained@) && (!precedes ==> selected@ == sampled@)
+-}
+-
+-}
++    precedes ==> selected@ == retained@
++}
++
++}
