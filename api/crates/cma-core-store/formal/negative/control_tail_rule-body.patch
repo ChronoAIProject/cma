@@ -1,0 +1,9 @@
+--- a/src/operation_rules/control_publication_rules.rs
++++ b/src/operation_rules/control_publication_rules.rs
+@@ -91,5 +91,5 @@
+     same: bool,
+ ) -> LegacyTail {
+-    if !integrity || !head {
++    if !integrity && !head {
+         return LegacyTail::NoMatch;
+     }

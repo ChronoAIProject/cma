@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_ready_rules.rs
++++ b/src/operation_rules/startup_ready_rules.rs
+@@ -58,5 +58,5 @@
+ ) -> ReadyPublicationStep<'a, State> {
+     match facts.source {
+-        None => return ReadyPublicationStep::ReadSource,
++        None => return ReadyPublicationStep::BuildState,
+         Some(Err(answer)) => return ReadyPublicationStep::ReturnSource(answer),
+         Some(Ok(())) => {}

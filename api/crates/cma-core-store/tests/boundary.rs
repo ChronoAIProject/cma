@@ -900,12 +900,6 @@ mod restart_ready_custody;
 #[path = "boundary/writer_evidence_key.rs"]
 mod writer_evidence_key;
 
-#[path = "boundary/displaced_lease_rules.rs"]
-mod displaced_lease_rules;
-#[path = "boundary/startup_claim_rules.rs"]
-mod startup_claim_rules;
-#[path = "boundary/startup_custody_rules.rs"]
-mod startup_custody_rules;
 #[path = "boundary/startup_open_rules.rs"]
 mod startup_open_rules;
 
@@ -1594,3 +1588,29 @@ mod legacy_prefix_admission;
 
 #[path = "boundary/retained_revive_dispatch.rs"]
 mod retained_revive_dispatch;
+#[path = "boundary/control_lineage_rules.rs"]
+mod control_lineage_rules;
+#[path = "boundary/control_publication_rules.rs"]
+mod control_publication_rules;
+#[path = "boundary/control_receipts_rules.rs"]
+mod control_receipts_rules;
+#[path = "boundary/displaced_lease_rules.rs"]
+mod displaced_lease_rules;
+#[path = "boundary/restart_pin_rules.rs"]
+mod restart_pin_rules;
+#[path = "boundary/restart_ready_rules.rs"]
+mod restart_ready_rules;
+#[path = "boundary/restart_rollback_rules.rs"]
+mod restart_rollback_rules;
+#[path = "boundary/startup_claim_rules.rs"]
+mod startup_claim_rules;
+#[path = "boundary/startup_custody_rules.rs"]
+mod startup_custody_rules;
+#[path = "boundary/startup_failure_rules.rs"]
+mod startup_failure_rules;
+#[path = "boundary/startup_notice_rules.rs"]
+mod startup_notice_rules;
+#[path = "boundary/startup_readback_rules.rs"]
+mod startup_readback_rules;
+#[path = "boundary/startup_ready_rules.rs"]
+mod startup_ready_rules;

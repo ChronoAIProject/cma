@@ -1,0 +1,9 @@
+--- a/src/operation_rules/control_receipts_rules_spec.rs
++++ b/src/operation_rules/control_receipts_rules_spec.rs
+@@ -11,5 +11,5 @@
+     match result {
+         ControlReceiptStep::Read(ControlReceiptField::Stop) => !checks.read_stop,
+-        ControlReceiptStep::Read(ControlReceiptField::Delete) => checks.read_stop && !checks.read_delete,
++        ControlReceiptStep::Read(ControlReceiptField::Delete) => !checks.read_delete,
+         ControlReceiptStep::CheckPredecessor => read_both && !checks.predecessor_verified,
+         ControlReceiptStep::CheckLineage => predecessor && checks.lineage is None,

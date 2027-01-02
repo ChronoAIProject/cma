@@ -1,0 +1,11 @@
+--- a/src/operation_rules/restart_ready_rules_spec.rs
++++ b/src/operation_rules/restart_ready_rules_spec.rs
+@@ -64,6 +64,6 @@
+     &&& (step is Read <==> found is None)
+     &&& (step is Unconfirmed <==> found == Some(false))
+-    &&& (step is VerifyHistory <==> found == Some(true) && !history_verified)
+-    &&& (step is Applied <==> found == Some(true) && history_verified)
++    &&& (step is VerifyHistory ==> found == Some(true) && !history_verified)
++    &&& (step is Applied ==> found == Some(true))
+     &&& (step matches ReadyReadback::Read { agent, status, operation, finality, attachment, dispatch } ==>
+         agent@ == witness.agent@ && status@ == "ready"@

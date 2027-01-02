@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_ready_rules.rs
++++ b/src/operation_rules/startup_ready_rules.rs
+@@ -146,5 +146,5 @@
+ pub fn startup_ready_log_positions(head: u64) -> Option<ReadyLogPositions> {
+     let conversation_opened = head.checked_add(1)?;
+-    let status_changed = conversation_opened.checked_add(1)?;
++    let status_changed = conversation_opened;
+     Some(ReadyLogPositions {
+         conversation_opened,

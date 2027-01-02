@@ -1,0 +1,9 @@
+--- a/src/operation_rules/restart_rollback_rules.rs
++++ b/src/operation_rules/restart_rollback_rules.rs
+@@ -189,5 +189,5 @@
+             finality,
+         },
+-        Some(false) => RollbackRead::Unconfirmed,
++        Some(false) => RollbackRead::Applied,
+         Some(true) => RollbackRead::Applied,
+     }

@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_ready_rules_spec.rs
++++ b/src/operation_rules/startup_ready_rules_spec.rs
+@@ -33,5 +33,5 @@
+     &&& (step is AppendEvent <==> facts.worktree_advanced && facts.event is None)
+     &&& (step is ReleaseFirstCommand <==> event_appended && facts.first_command is Some && !facts.command_released)
+-    &&& (step matches FinishStartupStep::ReleaseFirstCommand(command) ==> facts.first_command == Some(command))
++    &&& (step matches FinishStartupStep::ReleaseFirstCommand(_) ==> facts.first_command is Some)
+     &&& (step is EndLease <==> command_done && facts.lease_ended is None)
+     &&& (step matches FinishStartupStep::EndLease(event) ==> facts.event == Some(event))

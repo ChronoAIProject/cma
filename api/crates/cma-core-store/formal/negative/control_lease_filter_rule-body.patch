@@ -1,0 +1,9 @@
+--- a/src/operation_rules/control_publication_rules.rs
++++ b/src/operation_rules/control_publication_rules.rs
+@@ -52,5 +52,5 @@
+         held,
+         origin: ("op_lease.admitted_fence", origin),
+-        minimum: ("$gte", "$op_lease.lease_until_ms", input.expiry),
++        minimum: ("$gte", "$op_lease.lease_until_ms", 0),
+     })
+ }

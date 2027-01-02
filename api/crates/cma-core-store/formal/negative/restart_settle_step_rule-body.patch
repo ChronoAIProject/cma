@@ -1,0 +1,9 @@
+--- a/src/operation_rules/restart_ready_rules.rs
++++ b/src/operation_rules/restart_ready_rules.rs
+@@ -78,5 +78,5 @@
+     }
+     if !facts.lineage_fenced {
+-        return ReadyStep::FenceLineage;
++        return ReadyStep::FenceEffect;
+     }
+     match facts.settled {

@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_ready_rules.rs
++++ b/src/operation_rules/startup_ready_rules.rs
+@@ -122,5 +122,5 @@
+     if let Some(command) = facts.first_command {
+         if !facts.command_released {
+-            return FinishStartupStep::ReleaseFirstCommand(command);
++            return FinishStartupStep::EndLease(event);
+         }
+     }

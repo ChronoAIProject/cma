@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_notice_rules_spec.rs
++++ b/src/operation_rules/startup_notice_rules_spec.rs
+@@ -28,5 +28,5 @@
+                 };
+                 match (found, facts.entry) {
+-                    (None, _) => step is Refused,
++                    (None, _) => step is Refused || step is ReadLegacy,
+                     (Some(expected), None) => step matches NoticeLogStep::Inspect(entry) && *entry == expected,
+                     (Some(_), Some(entry)) => match entry.sign_in_kind {

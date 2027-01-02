@@ -1,0 +1,11 @@
+--- a/src/operation_rules/restart_ready_rules_spec.rs
++++ b/src/operation_rules/restart_ready_rules_spec.rs
+@@ -23,6 +23,6 @@
+     &&& (step is Record <==> matched && facts.history is None)
+     &&& (step is SequenceConflict <==> matched && facts.history == Some(None))
+-    &&& (step is FenceEffect <==> recorded && !facts.effect_fenced)
+-    &&& (step is FenceLineage <==> recorded && facts.effect_fenced && !facts.lineage_fenced)
++    &&& (step is FenceEffect ==> recorded && (!facts.effect_fenced || !facts.lineage_fenced))
++    &&& (step is FenceLineage ==> recorded && facts.effect_fenced && !facts.lineage_fenced)
+     &&& (step is Settle <==> fenced && facts.settled is None)
+     &&& (step is AppendEvent <==> written && !facts.event_written)

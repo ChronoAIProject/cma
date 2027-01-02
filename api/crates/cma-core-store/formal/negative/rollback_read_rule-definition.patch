@@ -1,0 +1,11 @@
+--- a/src/operation_rules/restart_rollback_rules_spec.rs
++++ b/src/operation_rules/restart_rollback_rules_spec.rs
+@@ -71,6 +71,6 @@
+ ) -> bool {
+     &&& (step is Read <==> found is None)
+-    &&& (step is Unconfirmed <==> found == Some(false))
+-    &&& (step is Applied <==> found == Some(true))
++    &&& (step is Unconfirmed ==> found == Some(false))
++    &&& (step is Applied ==> found is Some)
+     &&& (step matches RollbackRead::Read { agent: id, fence, status, operation: settled, finality: receipt } ==>
+         id@ == agent@ && fence == authority && status@ == "stopped"@

@@ -1,0 +1,9 @@
+--- a/src/operation_rules/restart_pin_rules.rs
++++ b/src/operation_rules/restart_pin_rules.rs
+@@ -222,5 +222,5 @@
+         && matches!(stored.resume, Some(id) if id == stored.conversation)
+         && stored.attachment_sealed
+-        && !matches!(stored.stream, Some(0))
++        && !matches!(stored.stream, Some(1))
+         && matches!(stored.computed_sha256, Some(digest) if digest == stored.payload_sha256)
+ }

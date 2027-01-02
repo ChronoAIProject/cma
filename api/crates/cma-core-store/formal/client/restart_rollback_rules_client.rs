@@ -1,0 +1,58 @@
+use cma_core_store::operation_rules::restart_rollback_rules::*;
+use vstd::prelude::*;
+
+verus! {
+
+pub fn check_guard_fields() {
+    let deadline = guard_fields(RollbackGuard::Deadline);
+    assert(deadline.cutoff is Some); // checks rollback_guard_fields_rule with restart_rollback_rules_client::check_guard_fields in restart_rollback_rules::rollback_guard_preserves_inclusive_deadline
+    assert(deadline.cutoff->Some_0.0@ == "$lte"@ && deadline.cutoff->Some_0.2 == 4_000);
+    let live = guard_fields(RollbackGuard::Live);
+    assert(live.cutoff is None && live.deadline_alternative is None);
+}
+
+pub fn check_reservation_update() {
+    let initial = reservation_update(true, 10, Some(100));
+    assert(initial matches ReservationUpdate::Write { until, .. } && until == 5_100); // checks rollback_reservation_update_rule with restart_rollback_rules_client::check_reservation_update in restart_rollback_rules::rollback_reservation_extends_only_initial_custody
+    let resumed = reservation_update(false, 10, Some(100));
+    assert(resumed matches ReservationUpdate::Write { until, extend, .. } && until == 10 && !extend);
+    let pending = reservation_update(true, 10, None);
+    assert(pending is ReadClock);
+}
+
+pub fn check_stopped_row() {
+    let row = stopped_row(7, 13, "at");
+    assert(row is Some && row->Some_0.authority == 13); // checks rollback_stopped_row_rule with restart_rollback_rules_client::check_stopped_row in restart_rollback_rules::rollback_stops_under_higher_authority
+    assert(row->Some_0.revision == 8 && row->Some_0.clear_debt);
+    let exhausted = stopped_row(u64::MAX, 13, "at");
+    assert(exhausted is None);
+}
+
+pub fn check_rollback() {
+    let missing = rollback_check(false, Some(Err(true)), None, None);
+    assert(missing is Conflict); // checks rollback_check_rule with restart_rollback_rules_client::check_rollback in restart_rollback_rules::rollback_refuses_missing_reservation_before_corrupt_acceptance
+    let corrupt = rollback_check(true, Some(Err(true)), None, None);
+    assert(corrupt is Corrupt);
+    let correct = rollback_check(true, Some(Ok(())), Some(true), Some(true));
+    assert(correct is Confirmed);
+}
+
+pub fn check_rollback_read() {
+    let lost = rollback_read("agent", 13, &1u8, &2u8, Some(false));
+    assert(lost is Unconfirmed); // checks rollback_read_rule with restart_rollback_rules_client::check_rollback_read in restart_rollback_rules::rollback_readback_requires_both_witnesses
+    let read = rollback_read("agent", 13, &1u8, &2u8, None);
+    assert(read matches RollbackRead::Read { fence, finality, .. } && fence == 13 && finality == &2u8);
+    let exact = rollback_read("agent", 13, &1u8, &2u8, Some(true));
+    assert(exact is Applied);
+}
+
+pub fn check_reservation_read() {
+    let missing = reservation_read("agent", 12, "op", &1u8, Some(true), None::<&u8>);
+    assert(missing is DecodeLease); // checks rollback_reservation_read_rule with restart_rollback_rules_client::check_reservation_read in restart_rollback_rules::rollback_reservation_returns_the_stored_lease
+    let held = reservation_read("agent", 12, "op", &1u8, Some(true), Some(&2u8));
+    assert(held == ReservationRead::<u8, u8>::Applied(&2u8));
+    let absent = reservation_read("agent", 12, "op", &1u8, Some(false), Some(&2u8));
+    assert(absent is Unconfirmed);
+}
+
+}

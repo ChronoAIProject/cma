@@ -1,0 +1,9 @@
+--- a/src/operation_rules/restart_pin_rules.rs
++++ b/src/operation_rules/restart_pin_rules.rs
+@@ -166,5 +166,5 @@
+         Some(PredecessorStanding::Consistent) => PredecessorStep::Consistent,
+         Some(PredecessorStanding::Present) => match active {
+-            None => PredecessorStep::ReadActive,
++            None => PredecessorStep::Consistent,
+             Some(false) => PredecessorStep::Refused,
+             Some(true) => PredecessorStep::Consistent,

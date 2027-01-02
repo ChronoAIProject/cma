@@ -1,0 +1,9 @@
+--- a/src/operation_rules/restart_pin_rules.rs
++++ b/src/operation_rules/restart_pin_rules.rs
+@@ -20,5 +20,5 @@
+ pub fn pin_clock(deadline: i64) -> Option<PinClock> {
+     Some(PinClock {
+-        cutoff: deadline.checked_sub(4_000)?,
++        cutoff: deadline.checked_sub(3_000)?,
+         lease_clock: "$$NOW",
+         lease_comparison: "$gt",

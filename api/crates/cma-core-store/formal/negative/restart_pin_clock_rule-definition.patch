@@ -1,0 +1,9 @@
+--- a/src/operation_rules/restart_pin_rules_spec.rs
++++ b/src/operation_rules/restart_pin_rules_spec.rs
+@@ -4,5 +4,5 @@
+     &&& (plan is None <==> deadline as int - 4_000 < i64::MIN as int)
+     &&& (plan matches Some(clock) ==> {
+-        &&& clock.cutoff as int + 4_000 == deadline as int
++        &&& clock.cutoff as int <= deadline as int
+         &&& clock.lease_clock@ == "$$NOW"@
+         &&& clock.lease_comparison@ == "$gt"@

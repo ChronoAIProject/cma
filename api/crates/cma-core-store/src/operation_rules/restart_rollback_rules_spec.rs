@@ -1,0 +1,94 @@
+verus! {
+
+pub open spec fn rollback_guard_fields_rule(guard: RollbackGuard, fields: GuardFields) -> bool {
+    &&& fields.expiry@ == "$op_lease.lease_until_ms"@
+    &&& fields.deadline@ == "$op_lease.deadline_at_ms"@
+    &&& fields.clock@ == "$$NOW"@
+    &&& fields.conversion@ == "$toLong"@
+    &&& fields.live@ == "$gt"@
+    &&& (fields.deadline_alternative is Some <==> guard is Deadline)
+    &&& (fields.deadline_alternative matches Some(op) ==> op@ == "$gte"@)
+    &&& (fields.cutoff is Some <==> guard is Deadline)
+    &&& (fields.cutoff matches Some((op, calculation, headroom)) ==>
+        op@ == "$lte"@ && calculation@ == "$subtract"@ && headroom == 4_000)
+}
+
+pub open spec fn rollback_reservation_update_rule(
+    initial: bool, expiry: i64, server: Option<i64>, plan: ReservationUpdate,
+) -> bool {
+    &&& (plan is ReadClock <==> initial && server is None)
+    &&& (plan matches ReservationUpdate::Write { phase, until, extend } ==> {
+        &&& phase@ == "fencing_rollback"@
+        &&& extend == initial
+        &&& (!initial ==> until == expiry)
+        &&& (initial && server is Some ==> {
+            &&& until >= expiry
+            &&& until as int >= server->Some_0 as int + 5_000 || until == i64::MAX
+            &&& until == expiry || until as int == server->Some_0 as int + 5_000
+                || until == i64::MAX && server->Some_0 as int + 5_000 > i64::MAX as int
+        })
+    })
+}
+
+pub open spec fn rollback_stopped_row_rule(
+    revision: u64, authority: u64, at: &str, row: Option<StoppedRow<'_>>,
+) -> bool {
+    &&& (row is None <==> revision == u64::MAX)
+    &&& (row matches Some(stopped) ==> {
+        &&& stopped.status@ == "stopped"@
+        &&& stopped.reason@ == "owner"@
+        &&& stopped.requested is None
+        &&& stopped.stopped_at@ == at@ && stopped.updated_at@ == at@
+        &&& stopped.authority == authority
+        &&& stopped.revision as int == revision as int + 1
+        &&& stopped.clear_debt
+        &&& stopped.unset@[0]@ == "control_restart_active_v1"@
+        &&& stopped.unset@[1]@ == "control_restart_dispatch_v1"@
+        &&& stopped.unset@[2]@ == "agent_restart_dispatch"@
+        &&& stopped.unset@[3]@ == "restart_rollback_reservation"@
+        &&& stopped.unset@[4]@ == "control_restart_stream_v1"@
+        &&& stopped.unset@[5]@ == "control_restart_relay_predecessor"@
+    })
+}
+
+pub open spec fn rollback_check_rule(
+    reserved: bool, acceptance: Option<Result<(), bool>>, source: Option<bool>,
+    stopped: Option<bool>, step: RollbackCheck,
+) -> bool {
+    let accepted = reserved && acceptance == Some(Ok(()));
+    let eligible = accepted && source == Some(true);
+    &&& (step is ReadAcceptance <==> reserved && acceptance is None)
+    &&& (step is Corrupt <==> reserved && acceptance == Some(Err(true)))
+    &&& (step is Conflict <==> !reserved || reserved && acceptance == Some(Err(false))
+        || accepted && source == Some(false) || eligible && stopped == Some(false))
+    &&& (step is CheckSource <==> accepted && source is None)
+    &&& (step is CheckStop <==> eligible && stopped is None)
+    &&& (step is Confirmed <==> eligible && stopped == Some(true))
+}
+
+pub open spec fn rollback_read_rule<T>(
+    agent: &str, authority: i64, operation: &T, finality: &T, found: Option<bool>, step: RollbackRead<'_, T>,
+) -> bool {
+    &&& (step is Read <==> found is None)
+    &&& (step is Unconfirmed <==> found == Some(false))
+    &&& (step is Applied <==> found == Some(true))
+    &&& (step matches RollbackRead::Read { agent: id, fence, status, operation: settled, finality: receipt } ==>
+        id@ == agent@ && fence == authority && status@ == "stopped"@
+        && settled == operation && receipt == finality)
+}
+
+pub open spec fn rollback_reservation_read_rule<T, L>(
+    agent: &str, fence: i64, operation: &str, reservation: &T,
+    found: Option<bool>, lease: Option<&L>, step: ReservationRead<'_, T, L>,
+) -> bool {
+    &&& (step is Read <==> found is None)
+    &&& (step is Unconfirmed <==> found == Some(false))
+    &&& (step is DecodeLease <==> found == Some(true) && lease is None)
+    &&& (step is Applied <==> found == Some(true) && lease is Some)
+    &&& (step matches ReservationRead::Applied(held) ==> lease == Some(held))
+    &&& (step matches ReservationRead::Read { agent: id, fence: writer, operation: op, phase, reservation: value } ==>
+        id@ == agent@ && writer == fence && op@ == operation@ && phase@ == "fencing_rollback"@
+        && value == reservation)
+}
+
+}

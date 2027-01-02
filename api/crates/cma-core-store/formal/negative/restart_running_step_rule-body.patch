@@ -1,0 +1,9 @@
+--- a/src/operation_rules/restart_ready_rules.rs
++++ b/src/operation_rules/restart_ready_rules.rs
+@@ -120,5 +120,5 @@
+ ) -> RunningStep {
+     if !source || !idle || !continues {
+-        return RunningStep::Superseded;
++        return RunningStep::Conflict;
+     }
+     let Some(lease) = lease else {

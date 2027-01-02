@@ -1,0 +1,11 @@
+--- a/src/operation_rules/restart_pin_rules_spec.rs
++++ b/src/operation_rules/restart_pin_rules_spec.rs
+@@ -53,6 +53,6 @@
+     &&& (step is ReadConsumedOperation <==> valid_stop && consumed is None)
+     &&& (step is CheckStanding <==> qualified && standing is None)
+-    &&& (step is ReadActive <==> current && active is None)
+-    &&& (step is Consistent <==> revision is None
++    &&& (step is ReadActive ==> current && active is None)
++    &&& (step is Consistent ==> revision is None || current && active is None
+         || qualified && standing == Some(PredecessorStanding::Consistent)
+         || current && active == Some(true))

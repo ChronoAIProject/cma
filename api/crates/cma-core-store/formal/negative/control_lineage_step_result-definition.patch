@@ -1,0 +1,9 @@
+--- a/src/operation_rules/control_lineage_rules_spec.rs
++++ b/src/operation_rules/control_lineage_rules_spec.rs
+@@ -42,5 +42,5 @@
+                 LineageParentFilter::Worktree { id, workspace, sandbox, agent } =>
+                     authorized && worktree_valid && observed.worktree_matches is None
+-                    && revision as int == input.worktree.revision as int && id@ == input.worktree.id@
++                    && revision as int == input.worktree.revision as int
+                     && workspace@ == input.agent_workspace@ && sandbox@ == input.agent_sandbox@
+                     && agent@ == input.agent@,

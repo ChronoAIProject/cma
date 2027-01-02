@@ -1,0 +1,9 @@
+--- a/src/operation_rules/control_receipts_rules.rs
++++ b/src/operation_rules/control_receipts_rules.rs
+@@ -85,5 +85,5 @@
+     match value {
+         None => ControlReceiptValue::Absent,
+-        Some(stored) => ControlReceiptValue::Decode(stored),
++        Some(_) => ControlReceiptValue::Absent,
+     }
+ }

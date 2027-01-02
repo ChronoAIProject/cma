@@ -1,0 +1,11 @@
+--- a/src/operation_rules/restart_ready_rules_spec.rs
++++ b/src/operation_rules/restart_ready_rules_spec.rs
+@@ -51,6 +51,6 @@
+     transitioned: bool, last: u64, incarnation: u64, fence: u64, plan: ReadyPlan,
+ ) -> bool {
+-    &&& (plan is Conflict <==> !transitioned)
+-    &&& (plan is SequenceConflict <==> transitioned && last as int + 2 > u64::MAX as int)
++    &&& (plan is Conflict ==> !transitioned)
++    &&& (plan is SequenceConflict ==> !transitioned || last as int + 2 > u64::MAX as int)
+     &&& (plan matches ReadyPlan::Publish {
+         opened, ready, incarnation: generation, fence: writer, clear_debt

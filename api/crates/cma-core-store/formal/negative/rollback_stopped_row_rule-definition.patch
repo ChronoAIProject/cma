@@ -1,0 +1,9 @@
+--- a/src/operation_rules/restart_rollback_rules_spec.rs
++++ b/src/operation_rules/restart_rollback_rules_spec.rs
+@@ -40,5 +40,5 @@
+         &&& stopped.requested is None
+         &&& stopped.stopped_at@ == at@ && stopped.updated_at@ == at@
+-        &&& stopped.authority == authority
++        &&& stopped.authority <= authority
+         &&& stopped.revision as int == revision as int + 1
+         &&& stopped.clear_debt

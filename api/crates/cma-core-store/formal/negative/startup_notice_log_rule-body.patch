@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_notice_rules.rs
++++ b/src/operation_rules/startup_notice_rules.rs
+@@ -51,5 +51,5 @@
+         return NoticeLogStep::Refused;
+     };
+-    if position <= 0 || position as u64 > facts.log_head {
++    if position <= 0 || position as u64 >= facts.log_head {
+         return NoticeLogStep::Refused;
+     }

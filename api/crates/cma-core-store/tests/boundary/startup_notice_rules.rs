@@ -1,0 +1,59 @@
+use cma_core_store::operation_rules::startup_notice_rules::*;
+
+#[test]
+fn notice_log_uses_only_the_first_exact_entry() {
+    use NoticeLogStep as Step;
+    let first = 41u16;
+    let entries = [first, 42];
+    let kind = 70u32;
+    let mut notice = NoticeLog {
+        expected_agent: "agent",
+        expected_digest: "digest",
+        witness_digest: Some("digest"),
+        witness_sequence: Some(8),
+        log_head: 8,
+        segmented: None,
+        legacy: None,
+        entry: None,
+        entry_digest: None,
+    };
+    for sequence in [None, Some(-1), Some(0), Some(9)] {
+        notice.witness_sequence = sequence;
+        assert_eq!(startup_notice_log_step(&notice), Step::Refused);
+    }
+    notice.witness_sequence = Some(8);
+    assert_eq!(
+        startup_notice_log_step(&notice),
+        Step::ReadSegments {
+            after: 7,
+            through: 8
+        }
+    );
+    notice.segmented = Some(None);
+    assert_eq!(startup_notice_log_step(&notice), Step::ReadLegacy(8));
+    notice.legacy = Some(Some(&first));
+    assert_eq!(startup_notice_log_step(&notice), Step::Inspect(&first));
+    notice.segmented = Some(Some(&[]));
+    assert_eq!(startup_notice_log_step(&notice), Step::Refused);
+    notice.segmented = Some(Some(&entries));
+    assert_eq!(startup_notice_log_step(&notice), Step::Inspect(&first));
+    notice.entry = Some(NoticeLogEntry {
+        agent: "agent",
+        sequence: 7,
+        sign_in_kind: Some(&kind),
+    });
+    assert_eq!(startup_notice_log_step(&notice), Step::Refused);
+    notice.entry.as_mut().unwrap().sequence = 8;
+    assert_eq!(startup_notice_log_step(&notice), Step::Digest(&kind));
+    notice.entry_digest = Some("different");
+    assert_eq!(startup_notice_log_step(&notice), Step::Refused);
+    notice.entry_digest = Some("digest");
+    assert_eq!(startup_notice_log_step(&notice), Step::Recorded);
+    notice.entry.as_mut().unwrap().agent = "other";
+    assert_eq!(startup_notice_log_step(&notice), Step::Refused);
+    notice.entry.as_mut().unwrap().agent = "agent";
+    notice.entry.as_mut().unwrap().sign_in_kind = None;
+    assert_eq!(startup_notice_log_step(&notice), Step::Refused);
+    notice.witness_digest = None;
+    assert_eq!(startup_notice_log_step(&notice), Step::Refused);
+}
