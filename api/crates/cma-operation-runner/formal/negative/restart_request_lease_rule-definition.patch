@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/control_helper_rules_spec.rs
++++ b/src/fenced_timeout/control_helper_rules_spec.rs
+@@ -163,3 +163,3 @@
+ ) -> bool {
+-    valid <==> kind is RestartAgent && phase is Executing && 0 < original <= writer
++    valid <==> kind is RestartAgent && phase is Executing && (original <= writer && (original > 0 || valid))
+ }

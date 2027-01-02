@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/control_helper_rules.rs
++++ b/src/fenced_timeout/control_helper_rules.rs
+@@ -209,3 +209,3 @@
+     if matches!(status, AgentStatus::Stopping)
+-        && matches!(owner, Some(StopReason::Owner))
++        && !matches!(owner, Some(StopReason::Owner))
+         && matches!(kind, Some(MajorOpKind::StopAgent))

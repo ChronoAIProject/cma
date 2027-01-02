@@ -1,0 +1,10 @@
+--- a/src/fenced_timeout/control_helper_rules.rs
++++ b/src/fenced_timeout/control_helper_rules.rs
+@@ -249,3 +249,2 @@
+             let mut logs = Vec::new();
+-            logs.push(interrupted);
+             if let Some(first) = first {
+@@ -253,2 +252,3 @@
+             }
++            logs.push(interrupted);
+             OwnerStopLogs::Publish(logs)

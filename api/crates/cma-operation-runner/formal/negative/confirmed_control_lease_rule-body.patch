@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/control_helper_rules.rs
++++ b/src/fenced_timeout/control_helper_rules.rs
+@@ -128,3 +128,3 @@
+         Some(Some(current)) if current.renews(original) => Some(current),
+-        Some(_) => None,
++        Some(_) => Some(original),
+     }

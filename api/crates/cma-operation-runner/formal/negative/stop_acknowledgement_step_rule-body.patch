@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/control_helper_rules.rs
++++ b/src/fenced_timeout/control_helper_rules.rs
+@@ -283,3 +283,3 @@
+         None => StopAcknowledgementStep::ReadConversation,
+-        Some(Some((original, trimmed))) if !trimmed.is_empty() => {
++        Some(Some((original, trimmed))) if trimmed.is_empty() => {
+             StopAcknowledgementStep::Retain(original)
