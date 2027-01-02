@@ -211,18 +211,51 @@ async fn managed_provisioning_keeps_the_image_admitted_at_home_reservation() {
     fixture.mongo.drop_database().await;
 }
 
+#[derive(Debug)]
+struct ObserveReleaseRefresh {
+    release: ControlledSource,
+    refreshed: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl ReleasedRuntimeSource for ObserveReleaseRefresh {
+    fn snapshot(&self) -> ReleasedRuntime {
+        self.release.snapshot()
+    }
+
+    fn require_current(
+        &self,
+        captured: &ReleasedRuntime,
+    ) -> Result<(), layer3_adapter::StaleReleasedRuntime> {
+        self.release.require_current(captured)
+    }
+
+    async fn refresh_after_stale(&self) {
+        self.refreshed
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn missed_refresh_is_rejected_before_any_stale_allocation() {
     let fixture = ColdFixture::open(Vec::new(), None).await;
     let first = release(1, 'a');
     let latest = release(2, 'b');
-    let source = Arc::new(ControlledSource::new(first.clone()));
-    source.miss_refresh(latest.clone());
+    let controlled = ControlledSource::new(first.clone());
+    controlled.miss_refresh(latest.clone());
+    let source = Arc::new(ObserveReleaseRefresh {
+        release: controlled,
+        refreshed: std::sync::atomic::AtomicUsize::new(0),
+    });
     let pools = recording_numbered_pools(&fixture.mongo.store, &[]);
     assert_eq!(
         run_release_create(&fixture, &fixture.context, pools.clone(), source.clone()).await,
         Outcome::RetryScheduled,
+    );
+    assert_eq!(
+        source.refreshed.load(std::sync::atomic::Ordering::SeqCst),
+        1
     );
     let refused = fixture.read().await;
     assert!(refused.lifecycle.home.is_none());
@@ -230,7 +263,7 @@ async fn missed_refresh_is_rejected_before_any_stale_allocation() {
     assert!(pools.claim.lock().unwrap().is_none());
     assert_eq!(*pools.calls.lock().unwrap(), ["select"]);
     assert_eq!(
-        source.take_calls(),
+        source.release.take_calls(),
         [Call::Snapshot(1), Call::RequireCurrent(1, false)],
     );
 
@@ -241,7 +274,7 @@ async fn missed_refresh_is_rejected_before_any_stale_allocation() {
     );
     assert_pin(&fixture.read().await, &latest);
     assert_eq!(
-        source.take_calls(),
+        source.release.take_calls(),
         [
             Call::Snapshot(2),
             Call::RequireCurrent(2, true),

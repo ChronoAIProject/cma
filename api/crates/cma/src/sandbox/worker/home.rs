@@ -6,6 +6,9 @@ use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use cma_operation_runner::fenced_timeout::provision_pre_post_rules::{
     provision_pre_post, DispatchAnswer, FundingClass, PrePostAction, PrePostObservation,
 };
+use cma_operation_runner::fenced_timeout::provision_reserved_home_release::{
+    provision_reserved_home_release, ReservedHomeAction, ReservedHomeObservation,
+};
 use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
     provision_allocation_action, provision_execution_entry, provision_home_merge,
     provision_home_recheck, provision_progress_write, provision_retained_warm_home,
@@ -121,7 +124,7 @@ impl SandboxWorker {
         }
     }
 
-    // formal: blocked — Execute the admitted cold Home and provider allocation effects. | Retained Home, Mongo acknowledgement, funding and provider transport | The image precedes live coverage, the exact journal or plain dispatch acknowledgement precedes placement, and only accepted placement sends the original provider request; the exact result reaches the existing Runtime bind. | sandbox::worker_tests::home_tests::preflight_takeover::failed_home_preflight_leaves_the_first_post_for_takeover
+    // formal: blocked — Execute the admitted cold Home and provider allocation effects. | Retained Home, Mongo acknowledgement, funding and provider transport | The image precedes live coverage, the exact journal or plain dispatch acknowledgement precedes placement, and only accepted placement sends the original provider request; the exact result reaches the existing Runtime bind. provision_reserved_home_release orders ordinary placement, reservation and release-qualified save, or refresh before retry. | sandbox::worker_tests::home_tests::preflight_takeover::failed_home_preflight_leaves_the_first_post_for_takeover, sandbox::worker_tests::native_pool_tests::release_admission::missed_refresh_is_rejected_before_any_stale_allocation
     async fn bind_dispatched_cold_runtime(
         &self,
         store: &MongoSandboxStore,
@@ -344,25 +347,46 @@ impl SandboxWorker {
                     }
                 }
             }
-            if parent.lifecycle.home.is_none() {
-                require_sandbox_provider_placement(ctx)?;
-                let home = crate::sandbox::home_native::reserve(adapter, &request, home)
-                    .await
-                    .map_err(|error| provider_failure(ctx, error))?;
-                let release = match (&self.config.released, &request.released) {
-                    (Some(source), Some(release))
-                        if requires_current_release && request.native_canary_image.is_none() =>
-                    {
-                        if source.require_current(release).is_err() {
-                            source.refresh_after_stale().await;
-                            return Err(retry(ctx));
+            // The ordinary reservation keeps placement, release validation and the durable write in that order.
+            let mut observed = ReservedHomeObservation::Start {
+                has_home: parent.lifecycle.home.is_some(),
+                request: home,
+            };
+            loop {
+                observed = match provision_reserved_home_release(observed) {
+                    ReservedHomeAction::Keep => break,
+                    ReservedHomeAction::CheckPlacement(home) => ReservedHomeObservation::Placement(
+                        home,
+                        require_sandbox_provider_placement(ctx),
+                    ),
+                    ReservedHomeAction::Reserve(home) => ReservedHomeObservation::Reserved {
+                        home: crate::sandbox::home_native::reserve(adapter, &request, home)
+                            .await
+                            .map_err(|error| provider_failure(ctx, error)),
+                        requires_current: requires_current_release,
+                        canary: request.native_canary_image.as_ref(),
+                        source: self.config.released.as_ref(),
+                        release: request.released.as_ref(),
+                    },
+                    ReservedHomeAction::CheckCurrent(home, source, release) => {
+                        ReservedHomeObservation::Current {
+                            home,
+                            source,
+                            release,
+                            result: source.require_current(release),
                         }
-                        Some(release)
                     }
-                    _ => None,
+                    ReservedHomeAction::Refresh(source) => {
+                        source.refresh_after_stale().await;
+                        return Err(retry(ctx));
+                    }
+                    ReservedHomeAction::Save(home, release) => {
+                        parent.lifecycle.home = Some(Box::new(home));
+                        save_progress(store, ctx, &mut parent, release).await?;
+                        break;
+                    }
+                    ReservedHomeAction::Refuse(error) => return Err(error),
                 };
-                parent.lifecycle.home = Some(Box::new(home));
-                save_progress(store, ctx, &mut parent, release).await?;
             }
         }
         while !home_bound {
