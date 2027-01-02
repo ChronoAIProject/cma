@@ -143,6 +143,15 @@ fn relay_successor_refuses_a_different_slot_or_stop_identity() {
         row
     };
     assert!(dispatch.matches(&agent, &lease));
+    let mut other_operation = dispatch.clone();
+    other_operation.operation_id = "other".into();
+    assert!(!other_operation.matches(&agent, &lease));
+    let mut other_sandbox = dispatch.clone();
+    other_sandbox.provenance.runtime.sandbox_id = "other-sandbox".into();
+    assert!(!other_sandbox.matches(&agent, &lease));
+    let mut other_conversation = agent.clone();
+    other_conversation.conversation.conversation_id = Some("other-conversation".into());
+    assert!(!dispatch.matches(&other_conversation, &lease));
     assert_eq!(
         crate::store::agents::read_agent(&stored_row(&dispatch, &acceptance, &predecessor))
             .unwrap(),
