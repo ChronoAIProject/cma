@@ -1,0 +1,82 @@
+use cma_operation_runner::fenced_timeout::provision_capture_prefix::{
+    provision_capture_legacy, provision_capture_prefix, CapturePrefixAction as Action,
+    CapturePrefixObservation as Observation, LegacyCaptureAction as LegacyAction,
+    LegacyCaptureObservation as LegacyObservation, ProvisionCaptureProvider as Provider,
+};
+use cma_sandbox_domain::lease::MajorOpKind;
+use vstd::prelude::*;
+
+verus! {
+
+pub fn check_provision_capture_prefix(parent: u64, authority: u32, cleanup: u16, proved: u8, error: i64) {
+    let detached = Provider::<u8, u8>::Detached(proved);
+    let journal = Provider::<u8, u8>::Journal(19);
+    let invalid = provision_capture_prefix::<u64, u32, u16, u8, u8, i64>(Observation::Proof(false));
+    let valid = provision_capture_prefix::<u64, u32, u16, u8, u8, i64>(Observation::Proof(true));
+    let parent_error = provision_capture_prefix::<u64, u32, u16, u8, u8, i64>(
+        Observation::Parent(MajorOpKind::ProvisionSandbox, Err(error), Some(&detached)),
+    );
+    let empty_parent = provision_capture_prefix::<u64, u32, u16, u8, u8, i64>(
+        Observation::Parent(MajorOpKind::ProvisionSandbox, Ok(None), None),
+    );
+    let cold = provision_capture_prefix::<u64, u32, u16, u8, u8, i64>(
+        Observation::Parent(MajorOpKind::ProvisionSandbox, Ok(Some(parent)), Some(&journal)),
+    );
+    let prepared = provision_capture_prefix::<u64, u32, u16, u8, u8, i64>(
+        Observation::Parent(MajorOpKind::ClaimPreparedSandbox, Ok(Some(parent)), Some(&journal)),
+    );
+    let prepared_detached = provision_capture_prefix::<u64, u32, u16, u8, u8, i64>(
+        Observation::Parent(MajorOpKind::ClaimPreparedSandbox, Ok(Some(parent)), Some(&detached)),
+    );
+    let detached_error = provision_capture_prefix::<u64, u32, u16, u8, u8, i64>(
+        Observation::Detached(parent, Err(error), false, Some(&journal)),
+    );
+    let gone = provision_capture_prefix::<u64, u32, u16, u8, u8, i64>(
+        Observation::Detached(parent, Ok(None), true, Some(&detached)),
+    );
+    let no_detached = provision_capture_prefix::<u64, u32, u16, u8, u8, i64>(
+        Observation::Detached(parent, Ok(None), true, None),
+    );
+    let no_checkpoint = provision_capture_prefix::<u64, u32, u16, u8, u8, i64>(
+        Observation::Detached(parent, Ok(Some((authority, None))), true, None),
+    );
+    let engine = provision_capture_prefix::<u64, u32, u16, u8, u8, i64>(
+        Observation::Detached(parent, Ok(Some((authority, Some(cleanup)))), true, Some(&detached)),
+    );
+    let legacy = provision_capture_prefix::<u64, u32, u16, u8, u8, i64>(
+        Observation::Detached(parent, Ok(Some((authority, Some(cleanup)))), false, Some(&journal)),
+    );
+    let bad = provision_capture_prefix::<u64, u32, u16, u8, u8, i64>(
+        Observation::Qualified(parent, authority, cleanup, false, Some(&detached)),
+    );
+    let wrong_provider = provision_capture_prefix::<u64, u32, u16, u8, u8, i64>(
+        Observation::Qualified(parent, authority, cleanup, true, Some(&journal)),
+    );
+    let compare = provision_capture_prefix::<u64, u32, u16, u8, u8, i64>(
+        Observation::Qualified(parent, authority, cleanup, true, Some(&detached)),
+    );
+    let direct = provision_capture_prefix::<u64, u32, u16, u8, u8, i64>(
+        Observation::Qualified(parent, authority, cleanup, true, None),
+    );
+    let changed = provision_capture_prefix::<u64, u32, u16, u8, u8, i64>(
+        Observation::Compared(parent, authority, cleanup, false),
+    );
+    let exact = provision_capture_prefix::<u64, u32, u16, u8, u8, i64>(
+        Observation::Compared(parent, authority, cleanup, true),
+    );
+    assert(invalid is MismatchedProof && valid is ReadParent && parent_error == Action::Refuse(error) && empty_parent is Pending && cold == Action::ReadDetached(parent) && prepared == Action::Captured(parent, None) && prepared_detached is Pending && detached_error == Action::Refuse(error) && gone is Pending && no_detached == Action::Captured(parent, None) && no_checkpoint is Pending && engine == Action::CheckEngine(parent, authority, cleanup, Some(&detached)) && legacy == Action::CheckLegacy(parent, authority, cleanup, Some(&journal)) && bad is Pending && wrong_provider is Pending && (compare matches Action::CompareDetached(p, d, c, q) && (p, d, c, *q) == (parent, authority, cleanup, proved)) && direct == Action::Captured(parent, Some((authority, cleanup))) && changed is Pending && exact == Action::Captured(parent, Some((authority, cleanup)))); // checks provision_capture_prefix_result with provision_capture_prefix_client::check_provision_capture_prefix in fenced_timeout::provision_capture_prefix::capture_reads_and_matches_original_detached_checkpoint
+}
+
+pub fn check_provision_capture_legacy(origin: u32, revision: u64) {
+    let same = provision_capture_legacy::<u32>(LegacyObservation::Revision(revision, revision));
+    let changed = provision_capture_legacy::<u32>(LegacyObservation::Revision(5, 6));
+    let absent = provision_capture_legacy::<u32>(LegacyObservation::Origin(None));
+    let present = provision_capture_legacy(LegacyObservation::Origin(Some(&origin)));
+    let bad_claim = provision_capture_legacy(LegacyObservation::Claim(&origin, false));
+    let claim = provision_capture_legacy(LegacyObservation::Claim(&origin, true));
+    let bad_member = provision_capture_legacy::<u32>(LegacyObservation::Member(false));
+    let member = provision_capture_legacy::<u32>(LegacyObservation::Member(true));
+    assert(same is ReadOrigin && changed is Refused && absent is Refused && (present matches LegacyAction::CompareClaim(actual) && *actual == origin) && bad_claim is Refused && (claim matches LegacyAction::CheckMember(actual) && *actual == origin) && bad_member is Refused && member is Accepted); // checks provision_capture_legacy_result with provision_capture_prefix_client::check_provision_capture_legacy in fenced_timeout::provision_capture_prefix::legacy_capture_checks_revision_claim_and_member_in_order
+}
+
+}

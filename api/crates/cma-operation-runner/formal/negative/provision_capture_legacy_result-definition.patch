@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_capture_prefix_spec.rs
++++ b/src/fenced_timeout/provision_capture_prefix_spec.rs
+@@ -72,3 +72,3 @@
+         LegacyCaptureObservation::Revision(expected, found) =>
+-            (expected == found && action is ReadOrigin) || (expected != found && action is Refused),
++            (expected == found && action is ReadOrigin) || expected != found,
+         LegacyCaptureObservation::Origin(Some(origin)) =>

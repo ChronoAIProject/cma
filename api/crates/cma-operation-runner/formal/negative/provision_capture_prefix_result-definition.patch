@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_capture_prefix_spec.rs
++++ b/src/fenced_timeout/provision_capture_prefix_spec.rs
+@@ -14,3 +14,3 @@
+         CapturePrefixObservation::Proof(matches_proof) =>
+-            (matches_proof && action is ReadParent) || (!matches_proof && action is MismatchedProof),
++            (matches_proof && action is ReadParent) || !matches_proof,
+         CapturePrefixObservation::Parent(kind, result, provider) => match result {
