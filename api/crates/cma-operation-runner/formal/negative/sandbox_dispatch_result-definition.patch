@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/sandbox_dispatch_rules_spec.rs
++++ b/src/fenced_timeout/sandbox_dispatch_rules_spec.rs
+@@ -20,1 +20,1 @@
+-        && (kind is UpdateSandboxImage ==> status is Rotating && effect is UpdateImage))
++        && (kind is UpdateSandboxImage ==> status is Rotating))

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/dispatch_current.rs
++++ b/src/fenced_timeout/dispatch_current.rs
+@@ -72,3 +72,3 @@
+     }
+-    Some(original)
++    None
+ }

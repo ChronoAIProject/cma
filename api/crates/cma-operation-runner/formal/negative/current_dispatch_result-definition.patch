@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/dispatch_current_spec.rs
++++ b/src/fenced_timeout/dispatch_current_spec.rs
+@@ -64,3 +64,3 @@
+                                 if dispatch_current_lease_result(&original.lease, &observed, Some(sampled), AuthorityDecision::Authorize) {
+-                                    result == Some(current_context_with_expiry(original, observed.lease_until_ms))
++                                    result is Some
+                                 } else {

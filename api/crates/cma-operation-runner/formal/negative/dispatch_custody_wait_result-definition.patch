@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/sandbox_dispatch_rules_spec.rs
++++ b/src/fenced_timeout/sandbox_dispatch_rules_spec.rs
+@@ -97,1 +97,1 @@
+-        CustodyWaitObservation::Registration { present } => (result is ReadLease <==> present) && (result is Pending <==> !present),
++        CustodyWaitObservation::Registration { present } => (result is ReadLease <==> present) && (result is Lost <==> !present),

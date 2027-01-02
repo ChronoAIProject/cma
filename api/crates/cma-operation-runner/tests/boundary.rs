@@ -304,3 +304,6 @@ mod remove_workspace_boundary;
 mod startup_rollback_rules;
 
 mod start_agent_rules;
+
+#[path = "boundary/dispatch_current.rs"]
+mod dispatch_current;

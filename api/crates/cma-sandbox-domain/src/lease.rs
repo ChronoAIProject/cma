@@ -374,3 +374,10 @@ fn stored_lease_fields_are_exhaustive_across_takeover() {
         }
     );
 }
+
+mod current_expiry;
+
+pub use current_expiry::current_lease_expiry;
+
+#[cfg(verus_keep_ghost)]
+pub use current_expiry::lease_with_current_expiry;

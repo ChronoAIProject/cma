@@ -1408,3 +1408,10 @@ items = [
     "lease::startup_custody::start_is_live",
     "lease::startup_custody::startup_custody",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify exact dispatch custody and its observed expiry."
+items = [
+    "lease::current_lease_expiry",
+]
