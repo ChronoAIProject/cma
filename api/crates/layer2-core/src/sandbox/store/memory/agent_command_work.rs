@@ -4,7 +4,7 @@ use cma_operation_runner::fenced_timeout::turn_claim_rules::{
     turn_queue_entry, TurnQueueAgent, TurnQueueFacts,
 };
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_lease_matches, turn_memory_bind, turn_memory_scan, turn_memory_work, turn_renewal, turn_selection,
+    turn_lease_matches, turn_memory_bind, turn_memory_scan, turn_memory_work, turn_reconcile_head, turn_renewal, turn_selection,
     MemoryBind, MemoryBindStep, MemoryScan, MemoryWork, MemoryWorkStep, Renewal, SelectedCommand,
 };
 
@@ -207,12 +207,11 @@ impl AgentCommandWorkerStore for InMemorySandboxStore {
                 sandbox_id: Some(agent.sandbox_id.clone()),
                 last_seq: agent.conversation.last_seq,
                 status: agent.status,
-                working_without_approval: agent.status == crate::sandbox::AgentStatus::Working
-                    && !agent
-                        .conversation
-                        .turn_timeout
-                        .as_ref()
-                        .is_some_and(|policy| policy.is_waiting_for_external_approval()),
+                working_without_approval: turn_reconcile_head(
+                    agent.status == AgentStatus::Working,
+                    agent.conversation.turn_timeout.as_ref()
+                        .map(|policy| policy.is_waiting_for_external_approval()),
+                ),
                 runtime_generation: agent.conversation.runtime_generation,
                 active_turn: agent.conversation.active_turn,
             })

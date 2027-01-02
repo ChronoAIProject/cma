@@ -38,6 +38,7 @@ pub(super) struct HarnessState {
     pub(super) renew_starts: Vec<Instant>,
     pub(super) reconciles: usize,
     reconcile_error: Option<CommandLedgerError>,
+    reconciliation_owner: Vec<Option<crate::agent_ownership::OwnershipToken>>,
     pub(super) releases: usize,
     read_unavailable: bool,
     joined_owners: bool,
@@ -113,6 +114,7 @@ impl ScriptedHarness {
                 renew_starts: Vec::new(),
                 reconciles: 0,
                 reconcile_error: None,
+                reconciliation_owner: Vec::new(),
                 releases: 0,
                 read_unavailable: false,
                 joined_owners: true,
@@ -232,6 +234,7 @@ impl AgentCommandWorkerStore for ScriptedHarness {
     ) -> Result<AdmittedAgentCommand, CommandLedgerError> {
         let mut s = self.state.lock().unwrap();
         s.reconciles += 1;
+        s.reconciliation_owner.push(crate::agent_ownership::execution_owner());
         if let Some(error) = s.reconcile_error.take() {
             return Err(error);
         }
@@ -378,7 +381,7 @@ async fn stale_continuation_reconciles_again_only_with_owner_custody() {
         let worker = AgentCommandWorker::with_recheck_delay(
             store.clone(), store.clone(), "worker".into(), secs(1),
         ).unwrap();
-        let worker = if configured {
+        let owner = if configured {
             let owner = OwnershipCoordinator::register(
                 Arc::new(MemoryOwnershipStore::at_fixed_time(1)),
                 Member {
@@ -391,10 +394,11 @@ async fn stale_continuation_reconciles_again_only_with_owner_custody() {
                     max_owned_agents: 1,
                 },
             ).await.unwrap();
-            worker.with_ownership(Some(owner))
+            Some(owner)
         } else {
-            worker
+            None
         };
+        let worker = worker.with_ownership(owner.clone());
         let command = {
             let mut state = store.state.lock().unwrap();
             state.reconcile_error = Some(error.clone());
@@ -432,12 +436,23 @@ async fn stale_continuation_reconciles_again_only_with_owner_custody() {
             command.clone()
         };
         let result = worker.reconcile_dispatched(&store.command_id(), &command).await;
+        let agent = &command.receipt.envelope.agent_id;
+        let current_owner = match &owner {
+            Some(owner) => owner.local(agent).await,
+            None => None,
+        };
         let state = store.state.lock().unwrap();
+        assert_eq!(state.reconciliation_owner.first(), Some(&None));
         if configured && continuation && error == CommandLedgerError::StaleClaim {
             assert_eq!(result, Ok(secs(1)));
             assert_eq!(state.reconciles, 2);
+            let current_owner = current_owner.unwrap();
+            assert!(current_owner.is_current());
+            assert_eq!(&current_owner.token.agent_id, agent);
+            assert_eq!(state.reconciliation_owner[1].as_ref(), Some(&current_owner.token));
         } else {
             assert_eq!(state.reconciles, 1);
+            assert!(current_owner.is_none());
             if error == CommandLedgerError::NotFound {
                 assert_eq!(result, Ok(Duration::ZERO));
             } else {
