@@ -1,0 +1,5 @@
+--- a/src/agent_model_validation.rs
++++ b/src/agent_model_validation.rs
+@@ -78,1 +78,1 @@
+-            AgentStatus::Stopped | AgentStatus::Deleted => ready_at.is_none(),
++            AgentStatus::Stopped | AgentStatus::Deleted => true,

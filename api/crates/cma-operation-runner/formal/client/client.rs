@@ -828,3 +828,6 @@ mod receiver_claim_rules;
 
 #[path = "receiver_custody_rules_client.rs"]
 mod receiver_custody_rules;
+
+#[path = "agent_model_validation_client.rs"]
+mod agent_model_validation_client;

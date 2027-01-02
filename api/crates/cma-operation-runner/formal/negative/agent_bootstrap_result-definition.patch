@@ -1,0 +1,5 @@
+--- a/src/agent_model_validation_spec.rs
++++ b/src/agent_model_validation_spec.rs
+@@ -107,1 +107,1 @@
+-    accepted <==> base.spec_bytes().len() != 0 || read.ensures((), true)
++    accepted ==> base.spec_bytes().len() != 0 || read.ensures((), true)

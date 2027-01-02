@@ -314,3 +314,5 @@ mod receiver_claim_rules;
 
 #[path = "boundary/receiver_custody_rules.rs"]
 mod receiver_custody_rules;
+
+mod agent_model_validation;
