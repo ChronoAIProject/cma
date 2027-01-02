@@ -7,7 +7,8 @@ use mongodb::bson::doc;
 use mongodb::ClientSession;
 
 use crate::store::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, signed, start_transaction, CommitOutcome,
+    commit_transaction, is_confirmed_body_retry, is_transient, signed, start_transaction,
+    CommitOutcome,
 };
 use crate::store::schema::DOCUMENT_SCHEMA_VERSION;
 
@@ -67,9 +68,7 @@ pub(super) async fn commit(
                 let _ = session.abort_guarded().await;
                 return Err(error);
             }
-            Err(AttemptError::Driver(error))
-                if is_transient(&error) || is_duplicate_key(&error) =>
-            {
+            Err(AttemptError::Driver(error)) if is_confirmed_body_retry(&error) => {
                 let _ = session.abort_guarded().await;
                 last_transient = Some(error.to_string());
                 continue;

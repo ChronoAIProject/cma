@@ -1,6 +1,6 @@
 use super::super::sandbox_events::TransactionEventError;
 use super::super::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, start_transaction, CommitOutcome,
+    commit_transaction, is_confirmed_body_retry, start_transaction, CommitOutcome,
     TRANSACTION_ATTEMPTS,
 };
 use super::{
@@ -25,9 +25,7 @@ impl CaptureStore {
                 Err(error) => {
                     let _ = session.abort_guarded().await;
                     match error {
-                        TransactionEventError::Driver(error)
-                            if is_transient(&error) || is_duplicate_key(&error) =>
-                        {
+                        TransactionEventError::Driver(error) if is_confirmed_body_retry(&error) => {
                             continue;
                         }
                         TransactionEventError::Driver(error) => return Err(unavailable(error)),
