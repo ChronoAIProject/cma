@@ -1,0 +1,8 @@
+--- a/src/sandbox_lifecycle_order_spec.rs
++++ b/src/sandbox_lifecycle_order_spec.rs
+@@ -26,3 +26,4 @@
+         Ok(()) => validation_result(stages, check, result),
+-        Err(error) => exists |stop: int| #[trigger] stage_refused(stages, check, stop, error),
++        Err(error) => (exists |stop: int| #[trigger] stage_refused(stages, check, stop, error))
++            || check.ensures((SandboxLifecycleStage::Pause,), Err(error)),
+     }

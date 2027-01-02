@@ -268,12 +268,14 @@ mod sandbox_credential_validation_client;
 
 mod sandbox_entry_validation_client;
 
+mod sandbox_lifecycle_order_client;
 mod sandbox_lifecycle_validation_client;
 
 mod sandbox_runtime_validation_client;
 
 mod sandbox_service_validation_client;
 
+mod validation_stage_order_client;
 mod sandbox_validation_order_client;
 mod sandbox_validation_client;
 

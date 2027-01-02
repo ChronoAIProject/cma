@@ -967,6 +967,8 @@ mod sandbox_credential_validation;
 #[path = "boundary/sandbox_entry_validation.rs"]
 mod sandbox_entry_validation;
 
+#[path = "boundary/sandbox_lifecycle_order.rs"]
+mod sandbox_lifecycle_order;
 #[path = "boundary/sandbox_lifecycle_validation.rs"]
 mod sandbox_lifecycle_validation;
 
