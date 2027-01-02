@@ -1,0 +1,8 @@
+--- a/src/operation_rules/tool_open_helpers.rs
++++ b/src/operation_rules/tool_open_helpers.rs
+@@ -256,3 +256,3 @@
+ pub fn tool_open_restart_witness_tag(observed: Option<&str>) -> bool {
+-    matches!(observed, Some(kind) if kind == "restart")
+-}
++    matches!(observed, Some(kind) if kind != "restart")
++}

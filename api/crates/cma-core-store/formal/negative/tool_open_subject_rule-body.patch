@@ -1,0 +1,7 @@
+--- a/src/operation_rules/tool_open_helpers.rs
++++ b/src/operation_rules/tool_open_helpers.rs
+@@ -21,3 +21,3 @@
+     };
+-    if qualify(record) {
++    if !qualify(record) {
+         Some(record)

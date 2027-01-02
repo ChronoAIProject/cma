@@ -1,0 +1,7 @@
+--- a/src/operation_rules/tool_open_helpers_spec.rs
++++ b/src/operation_rules/tool_open_helpers_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn tool_open_lineage_rule<E>(observed: Result<(), E>, valid: bool) -> bool {
+-    valid <==> (observed is Ok)
++    (observed is Ok ==> valid)
+ }

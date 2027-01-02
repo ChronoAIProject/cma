@@ -1,0 +1,7 @@
+--- a/src/operation_rules/tool_open_helpers_spec.rs
++++ b/src/operation_rules/tool_open_helpers_spec.rs
+@@ -21,3 +21,3 @@
+ ) -> bool {
+-    &&& (pair is None <==> agent is None || tree is None)
++    &&& (pair is Some ==> agent is Some && tree is Some)
+     &&& (pair matches Some((a, t)) ==> agent == Some(a) && tree == Some(t))

@@ -1,0 +1,7 @@
+--- a/src/operation_rules/tool_open_helpers.rs
++++ b/src/operation_rules/tool_open_helpers.rs
+@@ -210,3 +210,3 @@
+     matches!(tree, WorktreeStatus::Ready)
+-        && observed.fence == expected.fence
++        && observed.fence <= expected.fence
+         && observed.effect == expected.effect

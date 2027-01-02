@@ -1,0 +1,9 @@
+--- a/src/operation_rules/tool_open_helpers_spec.rs
++++ b/src/operation_rules/tool_open_helpers_spec.rs
+@@ -53,4 +53,4 @@
+     &&& (route matches SettledOpenRoute::Restart(record) ==> settlement == Some(record))
+-    &&& (route is Startup <==> !restart && inactive)
+-    &&& (route is Refuse <==> restart && settlement is None || !restart && !inactive)
++    &&& (route is Startup ==> (!restart && inactive) || (restart && settlement is None))
++    &&& (route is Refuse ==> restart && settlement is None || !restart && !inactive)
+ }

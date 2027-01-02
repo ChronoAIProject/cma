@@ -1,0 +1,7 @@
+--- a/src/operation_rules/tool_open_helpers.rs
++++ b/src/operation_rules/tool_open_helpers.rs
+@@ -35,3 +35,3 @@
+     match (agent, tree) {
+-        (Some(agent), Some(tree)) => Some((agent, tree)),
++        (Some(agent), Some(tree)) => None,
+         _ => None,

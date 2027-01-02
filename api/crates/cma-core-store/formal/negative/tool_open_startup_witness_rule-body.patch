@@ -1,0 +1,7 @@
+--- a/src/operation_rules/tool_open_helpers.rs
++++ b/src/operation_rules/tool_open_helpers.rs
+@@ -175,3 +175,3 @@
+         && witness.branch == expected.branch
+-        && witness.base_commit == expected.base_commit
++        && witness.base_commit != expected.base_commit
+ }

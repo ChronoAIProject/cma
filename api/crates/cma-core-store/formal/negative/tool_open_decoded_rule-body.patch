@@ -1,0 +1,7 @@
+--- a/src/operation_rules/tool_open_helpers.rs
++++ b/src/operation_rules/tool_open_helpers.rs
+@@ -50,3 +50,3 @@
+     match observed {
+-        Ok(record) => Some(record),
++        Ok(_) => None,
+         Err(_) => None,
