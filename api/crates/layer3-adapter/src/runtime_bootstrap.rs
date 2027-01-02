@@ -45,7 +45,7 @@ pub(crate) fn qualify_pool_image(image: &crate::RuntimeImage, recorded: bool) ->
         contract,
         bootstrap,
         current,
-        RUNTIME_BOOTSTRAP_VERSION_LABEL,
+        crate::runtime_versions::RUNTIME_BOOTSTRAP_VERSION_LABEL,
     ) {
         NativePoolImage::ContractMismatch => Err(crate::RuntimeContractMismatch {
             image: image.uri.clone(),
