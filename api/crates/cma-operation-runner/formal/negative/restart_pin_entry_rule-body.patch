@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/restart_store_rules.rs
++++ b/src/fenced_timeout/restart_store_rules.rs
+@@ -27,3 +27,2 @@
+         || agent != slot
+-        || attachment != slot
+     {

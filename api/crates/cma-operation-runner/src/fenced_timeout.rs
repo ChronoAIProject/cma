@@ -33,6 +33,7 @@ pub mod restart_dispatch_rules;
 pub mod create_home_store_rules;
 pub mod restart_rollback_rules;
 pub mod revive;
+pub mod restart_store_rules;
 pub mod revive_rules;
 
 pub use context::{
