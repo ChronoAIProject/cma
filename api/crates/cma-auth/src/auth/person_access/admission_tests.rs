@@ -28,7 +28,7 @@ async fn first_proxy_message_keeps_its_generation_until_the_handler_responds_eve
                 f.auth.clone(),
                 crate::auth::attach_subject,
             ));
-        let call = tokio::spawn(async move {
+        let mut call = tokio::spawn(async move {
             signed_post(
                 &app,
                 path,
@@ -38,9 +38,12 @@ async fn first_proxy_message_keeps_its_generation_until_the_handler_responds_eve
             .await
         });
         let owner = request().subject;
-        tokio::time::timeout(Duration::from_secs(5), gate.wait())
-            .await
-            .unwrap();
+        tokio::select! {
+            result = &mut call => panic!("message exited before admission with {}", result.unwrap().0),
+            reached = tokio::time::timeout(Duration::from_secs(5), gate.wait()) => {
+                reached.expect("message handler did not reach the admission barrier");
+            }
+        }
         // Yield to any spawned renewal while the handler still holds the first token.
         tokio::time::sleep(Duration::from_millis(50)).await;
         let initial = f.store.subject(&owner).await.unwrap().unwrap();

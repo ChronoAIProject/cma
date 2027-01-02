@@ -69,6 +69,18 @@ impl ObservedAuthStore {
 }
 #[async_trait::async_trait]
 impl AuthStore for ObservedAuthStore {
+    async fn insert_proxy_grant(
+        &self,
+        grant: crate::auth::nyxid_proxy::ProxyGrant,
+    ) -> Result<bool, StoreError> {
+        self.inner.insert_proxy_grant(grant).await
+    }
+    async fn proxy_grant(
+        &self,
+        id: &[u8; 32],
+    ) -> Result<Option<crate::auth::nyxid_proxy::ProxyGrant>, StoreError> {
+        self.inner.proxy_grant(id).await
+    }
     fn wake_waiting_creations(&self, owner: &SubjectId) {
         self.access_wakes.lock().unwrap().push(owner.clone());
     }
