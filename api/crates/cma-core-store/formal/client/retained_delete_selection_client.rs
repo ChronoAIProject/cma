@@ -15,7 +15,7 @@ pub fn selects_original_positions_of_every_removed_agent(input: &[RemovedAgentMa
         input@[4] is OtherDirectory,
 {
     let selected = removed_agent_positions(input);
-    assert(selected is Some);
+    assert(selected is Some); // checks selected_removed_agents with retained_delete_selection_client::selects_original_positions_of_every_removed_agent in retained_delete_selection::tests::selects_all_removed_agent_positions_or_refuses_the_batch
     let ghost positions = selected->Some_0@;
     proof {
         let first = choose|rank: int| 0 <= rank < positions.len() && #[trigger] positions[rank] == 1;
@@ -61,7 +61,7 @@ pub fn same_boot_replays_and_only_next_boot_gets_a_new_fence() {
     let foreign = retained_delete_fence(27, Some((33, false, false)));
     assert(first == Some(27));
     assert(retry == Some(33));
-    assert(next == Some(34));
+    assert(next == Some(34)); // checks retained_delete_fence_result with retained_delete_selection_client::same_boot_replays_and_only_next_boot_gets_a_new_fence in retained_delete_selection::tests::reserves_the_delete_fence_then_advances_between_boots
     assert(foreign == None);
 }
 
