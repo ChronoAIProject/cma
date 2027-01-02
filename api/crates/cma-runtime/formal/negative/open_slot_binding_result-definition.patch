@@ -1,0 +1,6 @@
+--- a/src/start_agent_open_spec.rs
++++ b/src/start_agent_open_spec.rs
+@@ -22,3 +22,2 @@
+     &&& (action is Reuse <==> reuse)
+-    &&& (action is Replace <==> replace)
+     &&& (action is Create <==> previous is None && cleanup_evidence is Some && !exact_cleanup)

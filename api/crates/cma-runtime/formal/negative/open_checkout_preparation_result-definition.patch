@@ -1,0 +1,6 @@
+--- a/src/start_agent_open_spec.rs
++++ b/src/start_agent_open_spec.rs
+@@ -41,3 +41,2 @@
+     &&& (action is Early <==> early)
+-    &&& (action matches OpenCheckoutPreparation::Early(plan) ==> Some(plan) == launch)
+     &&& (action is Stage <==> admitted && registered is None && !early)

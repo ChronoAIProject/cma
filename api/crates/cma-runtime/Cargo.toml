@@ -797,3 +797,41 @@ instead = ["cma-runtime-wire", "layer3-adapter"]
 check = "person"
 text = "Use layer2-core for durable domain policy and cma-codex-acp for Codex-specific conversation translation."
 instead = ["layer2-core", "cma-codex-acp"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select numbered Agent Open slot binding, checkout preparation, and Home spawn."
+items = [
+    "start_agent_open",
+    "start_agent_open::OpenCheckoutPreparation",
+    "start_agent_open::OpenCheckoutPreparation::CheckoutRefused",
+    "start_agent_open::OpenCheckoutPreparation::CheckoutRefused::0",
+    "start_agent_open::OpenCheckoutPreparation::Early",
+    "start_agent_open::OpenCheckoutPreparation::Early::0",
+    "start_agent_open::OpenCheckoutPreparation::Publish",
+    "start_agent_open::OpenCheckoutPreparation::ResumeCleanup",
+    "start_agent_open::OpenCheckoutPreparation::Stage",
+    "start_agent_open::OpenSlotBinding",
+    "start_agent_open::OpenSlotBinding::Create",
+    "start_agent_open::OpenSlotBinding::ReadCleanupEvidence",
+    "start_agent_open::OpenSlotBinding::Refuse",
+    "start_agent_open::OpenSlotBinding::Replace",
+    "start_agent_open::OpenSlotBinding::ResumeCleanup",
+    "start_agent_open::OpenSlotBinding::Reuse",
+    "start_agent_open::OpenSlotIdentity",
+    "start_agent_open::OpenSlotIdentity::operation",
+    "start_agent_open::OpenSlotIdentity::workspace",
+    "start_agent_open::OpenSlotIdentity::worktree",
+    "start_agent_open::OpenSlotIdentity::worktree_workspace",
+    "start_agent_open::OpenSpawnPlan",
+    "start_agent_open::OpenSpawnPlan::ClaimWriter",
+    "start_agent_open::OpenSpawnPlan::FreshHome",
+    "start_agent_open::OpenSpawnPlan::FreshHome::0",
+    "start_agent_open::RetainedOpenSlot",
+    "start_agent_open::RetainedOpenSlot::cleanup",
+    "start_agent_open::RetainedOpenSlot::identity",
+    "start_agent_open::RetainedOpenSlot::refused_fence",
+    "start_agent_open::open_checkout_preparation",
+    "start_agent_open::open_slot_binding",
+    "start_agent_open::open_spawn_plan",
+]

@@ -1,0 +1,7 @@
+--- a/src/start_agent_open.rs
++++ b/src/start_agent_open.rs
+@@ -126,3 +126,3 @@
+     match pending {
+-        Some(home) => OpenSpawnPlan::FreshHome(home),
++        Some(_) => OpenSpawnPlan::ClaimWriter,
+         None => OpenSpawnPlan::ClaimWriter,
