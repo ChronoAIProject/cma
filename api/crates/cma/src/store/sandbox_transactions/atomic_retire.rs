@@ -7,9 +7,9 @@ use cma_am_mongo_primitives::guarded::{
 };
 use cma_am_mongo_primitives::guarded_update;
 use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
-    retirement_finality_action, retirement_publication_source, retirement_seal_action,
-    retirement_terminal_action, retirement_write, RetirementFence, RetirementFinality,
-    RetirementFinalityAction, RetirementIdentity, RetirementPublicationSource,
+    origin_fence, retirement_finality_action, retirement_publication_source,
+    retirement_seal_action, retirement_terminal_action, retirement_write, RetirementFence,
+    RetirementFinality, RetirementFinalityAction, RetirementIdentity, RetirementPublicationSource,
     RetirementSealAction, RetirementSealObservation, RetirementSealPrefix,
     RetirementTerminalAction, RetirementTerminalStage,
 };
@@ -100,20 +100,22 @@ impl Parent {
     }
 }
 
+// formal: blocked — Decode the raw BSON admission fence and select the stored value or current fallback. | BSON types and integer conversion error | Preserve absence, null and negative refusals before calling the existing origin_fence rule. | retirement_origin_tests::only_an_absent_fence_uses_the_current_writer
 pub(in crate::store) fn retirement_origin_fence(
     row: &Document,
     lease: &ActiveOpLease,
 ) -> Result<u64, ApplyError> {
-    match row
+    let stored = match row
         .get_document("op_lease")
         .map_err(corrupt)?
         .get("admitted_fence")
     {
-        None => Ok(lease.op_fence),
-        Some(Bson::Int64(fence)) => u64::try_from(*fence).map_err(corrupt),
-        Some(Bson::Int32(fence)) => u64::try_from(*fence).map_err(corrupt),
-        Some(_) => Err(corrupt("retirement admission fence is invalid")),
-    }
+        None => None,
+        Some(Bson::Int64(fence)) => Some(u64::try_from(*fence).map_err(corrupt)?),
+        Some(Bson::Int32(fence)) => Some(u64::try_from(*fence).map_err(corrupt)?),
+        Some(_) => return Err(corrupt("retirement admission fence is invalid")),
+    };
+    Ok(origin_fence(stored, lease.op_fence))
 }
 
 impl Seal {
@@ -489,5 +491,53 @@ pub(in crate::store) fn guard_error(error: GuardedWriteError) -> ApplyError {
     match error {
         GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
         GuardedWriteError::Invalid(error) => corrupt(error),
+    }
+}
+
+#[cfg(test)]
+mod retirement_origin_tests {
+    use super::*;
+
+    #[test]
+    fn only_an_absent_fence_uses_the_current_writer() {
+        let original = ActiveOpLease::successor(
+            None,
+            "retirement".into(),
+            MajorOpKind::RetireSandbox,
+            "original-worker".into(),
+            1_000,
+        )
+        .unwrap();
+        let lease = original.take_over("new-worker".into(), 31_000).unwrap();
+        assert_eq!((lease.originating_fence(), lease.op_fence), (1, 2));
+        assert_eq!(
+            retirement_origin_fence(&doc! { "op_lease": {} }, &lease).unwrap(),
+            2
+        );
+        for (stored, expected) in [
+            (Bson::Int32(0), 0),
+            (Bson::Int32(1), 1),
+            (Bson::Int64(1), 1),
+        ] {
+            assert_eq!(
+                retirement_origin_fence(
+                    &doc! { "op_lease": { "admitted_fence": stored } },
+                    &lease,
+                )
+                .unwrap(),
+                expected
+            );
+        }
+        for value in [
+            Bson::Int32(-1),
+            Bson::Int64(-1),
+            Bson::Null,
+            Bson::String("1".into()),
+        ] {
+            assert!(matches!(
+                retirement_origin_fence(&doc! { "op_lease": { "admitted_fence": value } }, &lease,),
+                Err(ApplyError::Domain(SandboxStoreError::Corrupt(_)))
+            ));
+        }
     }
 }

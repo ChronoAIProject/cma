@@ -3,6 +3,8 @@
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
 use cma_sandbox_domain::status::SandboxStatus;
 
+pub use cma_sandbox_domain::lease::origin_fence;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
