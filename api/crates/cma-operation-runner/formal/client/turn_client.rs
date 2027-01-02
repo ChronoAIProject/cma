@@ -253,4 +253,28 @@ pub fn check_turn_approval_rollback(answer: bool, working: bool, waiting: bool, 
     assert(exact); // checks turn_approval_rollback_result with turn_client::check_turn_approval_rollback in fenced_timeout::turn::prewrite_rollback_restores_only_the_same_active_turn
 }
 
+pub fn check_turn_renew_step(remaining: u128, maximum: u128, reply: Option<RenewReply>) {
+    let step = turn_renew_step(remaining, maximum, reply);
+    let at_cutoff = turn_renew_step(0, 5, None);
+    let capped = turn_renew_step(2, 5, None);
+    let failed = turn_renew_step(2, 5, Some(RenewReply::Refused));
+    let timeout = turn_renew_step(2, 5, Some(RenewReply::TimedOut));
+    let ghost exact = (step is Stop <==> remaining == 0 && reply is None)
+        && (step matches RenewStep::Attempt(n) ==> reply is None && 0 < remaining && n <= remaining && n <= maximum)
+        && at_cutoff is Stop && (capped matches RenewStep::Attempt(n) && n == 2)
+        && failed is ClaimLost && timeout is ReadFailureTime;
+    assert(exact); // checks turn_renew_step_result with turn_client::check_turn_renew_step in fenced_timeout::turn::renewal_stops_at_the_confirmed_cutoff
+}
+
+pub fn check_turn_renew_retry(remaining: u128, interval: u128, failures: u32) {
+    let step = turn_renew_retry(remaining, interval, failures);
+    let stopped = turn_renew_retry(0, 7, u32::MAX);
+    let wait = turn_renew_retry(3, 7, 2);
+    let ghost exact = (step matches RenewRetry::Wait { failures: next, nanos } ==> nanos <= remaining && nanos <= interval
+        && (next as int == failures as int + 1 || next == u32::MAX))
+        && (stopped matches RenewRetry::Stop(n) && n == u32::MAX)
+        && (wait matches RenewRetry::Wait { failures: n, nanos } && n == 3 && nanos == 3);
+    assert(exact); // checks turn_renew_retry_result with turn_client::check_turn_renew_retry in fenced_timeout::turn::renewal_retry_cannot_extend_old_custody
+}
+
 }

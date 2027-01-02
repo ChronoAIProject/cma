@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -755,3 +755,3 @@
+ pub fn turn_renew_retry(remaining: u128, interval: u128, failures: u32) -> RenewRetry {
+-    let failures = failures.saturating_add(1);
++    let failures = failures.saturating_add(2);
+     if remaining == 0 {

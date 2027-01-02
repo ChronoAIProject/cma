@@ -224,4 +224,29 @@ pub open spec fn turn_approval_rollback_result(
     }
 }
 
+pub open spec fn turn_renew_step_result(
+    remaining: u128, maximum: u128, reply: Option<RenewReply>, step: RenewStep,
+) -> bool {
+    match step {
+        RenewStep::Attempt(n) => reply is None && remaining > 0 && n <= remaining && n <= maximum
+            && (n == remaining || n == maximum),
+        RenewStep::Stop => reply is None && remaining == 0,
+        RenewStep::ReadConfirmation => reply == Some(RenewReply::Confirmed),
+        RenewStep::ReadFailureTime => reply == Some(RenewReply::TimedOut)
+            || reply == Some(RenewReply::Unavailable),
+        RenewStep::ClaimLost => reply == Some(RenewReply::Refused),
+    }
+}
+
+pub open spec fn turn_renew_retry_result(
+    remaining: u128, interval: u128, previous: u32, step: RenewRetry,
+) -> bool {
+    let count = if previous < u32::MAX { previous as int + 1 } else { u32::MAX as int };
+    match step {
+        RenewRetry::Stop(failures) => remaining == 0 && failures as int == count,
+        RenewRetry::Wait { failures, nanos } => remaining > 0 && failures as int == count
+            && nanos <= interval && nanos <= remaining && (nanos == remaining || nanos == interval),
+    }
+}
+
 }

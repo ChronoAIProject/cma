@@ -706,3 +706,61 @@ pub fn turn_approval_rollback(
         ApprovalRollback::None
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenewReply {
+    Confirmed,
+    TimedOut,
+    Unavailable,
+    Refused,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenewStep {
+    Attempt(u128),
+    Stop,
+    ReadConfirmation,
+    ReadFailureTime,
+    ClaimLost,
+}
+
+// Rule — A lease can renew only before its confirmed cutoff. Only uncertain replies permit a retry.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_renew_step_result(remaining, maximum, reply, step),
+))]
+pub fn turn_renew_step(remaining: u128, maximum: u128, reply: Option<RenewReply>) -> RenewStep {
+    match reply {
+        None if remaining == 0 => RenewStep::Stop,
+        None if remaining < maximum => RenewStep::Attempt(remaining),
+        None => RenewStep::Attempt(maximum),
+        Some(RenewReply::Confirmed) => RenewStep::ReadConfirmation,
+        Some(RenewReply::TimedOut | RenewReply::Unavailable) => RenewStep::ReadFailureTime,
+        Some(RenewReply::Refused) => RenewStep::ClaimLost,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenewRetry {
+    Stop(u32),
+    Wait { failures: u32, nanos: u128 },
+}
+
+// Rule — Failed renewals do not move the cutoff. Count the failure and wait at most to that cutoff.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_renew_retry_result(remaining, interval, failures, step),
+))]
+pub fn turn_renew_retry(remaining: u128, interval: u128, failures: u32) -> RenewRetry {
+    let failures = failures.saturating_add(1);
+    if remaining == 0 {
+        return RenewRetry::Stop(failures);
+    }
+    let nanos = if remaining < interval {
+        remaining
+    } else {
+        interval
+    };
+    RenewRetry::Wait { failures, nanos }
+}

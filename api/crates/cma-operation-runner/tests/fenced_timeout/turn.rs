@@ -846,3 +846,45 @@ fn prewrite_rollback_restores_only_the_same_active_turn() {
         ApprovalRollback::None
     );
 }
+
+#[test]
+fn renewal_stops_at_the_confirmed_cutoff() {
+    use RenewStep::*;
+    assert_eq!(turn_renew_step(0, 5, None), Stop);
+    assert_eq!(turn_renew_step(2, 5, None), Attempt(2));
+    assert_eq!(turn_renew_step(8, 5, None), Attempt(5));
+    assert_eq!(
+        turn_renew_step(2, 5, Some(RenewReply::Confirmed)),
+        ReadConfirmation
+    );
+    assert_eq!(
+        turn_renew_step(2, 5, Some(RenewReply::TimedOut)),
+        ReadFailureTime
+    );
+    assert_eq!(
+        turn_renew_step(2, 5, Some(RenewReply::Unavailable)),
+        ReadFailureTime
+    );
+    assert_eq!(turn_renew_step(2, 5, Some(RenewReply::Refused)), ClaimLost);
+}
+
+#[test]
+fn renewal_retry_cannot_extend_old_custody() {
+    use RenewRetry::*;
+    assert_eq!(turn_renew_retry(0, 7, 1), Stop(2));
+    assert_eq!(turn_renew_retry(0, 7, u32::MAX), Stop(u32::MAX));
+    assert_eq!(
+        turn_renew_retry(3, 7, 2),
+        Wait {
+            failures: 3,
+            nanos: 3
+        }
+    );
+    assert_eq!(
+        turn_renew_retry(9, 7, 2),
+        Wait {
+            failures: 3,
+            nanos: 7
+        }
+    );
+}
