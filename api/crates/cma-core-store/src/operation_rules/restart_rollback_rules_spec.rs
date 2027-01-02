@@ -58,8 +58,8 @@ pub open spec fn rollback_check_rule(
     let accepted = reserved && (acceptance matches Some(Ok(_)));
     let eligible = accepted && (source matches Some(answer) && answer);
     &&& (step is ReadAcceptance <==> reserved && acceptance is None)
-    &&& (step is Corrupt <==> reserved && acceptance == Some(Err(true)))
-    &&& (step is Conflict <==> !reserved || reserved && acceptance == Some(Err(false))
+    &&& (step is Corrupt <==> reserved && (acceptance matches Some(Err(corrupt)) && corrupt))
+    &&& (step is Conflict <==> !reserved || reserved && (acceptance matches Some(Err(corrupt)) && !corrupt)
         || accepted && (source matches Some(answer) && !answer) || eligible && (stopped matches Some(answer) && !answer))
     &&& (step is CheckSource <==> accepted && source is None)
     &&& (step is CheckStop <==> eligible && stopped is None)
@@ -83,7 +83,8 @@ pub open spec fn rollback_reservation_comparison<'a, T, F: FnOnce(&'a T, &'a T) 
 ) -> bool {
     observed matches Some(Some(stored)) ==> {
         &&& same.requires((stored, reservation))
-        &&& !(same.ensures((stored, reservation), true) && same.ensures((stored, reservation), false))
+        &&& forall |answer: bool| #[trigger] same.ensures((stored, reservation), answer)
+            ==> !same.ensures((stored, reservation), !answer)
     }
 }
 

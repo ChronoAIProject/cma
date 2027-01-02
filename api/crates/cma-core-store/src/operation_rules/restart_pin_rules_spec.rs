@@ -85,8 +85,11 @@ pub open spec fn restart_pin_comparison<'row, P, T, F: FnOnce(&'row T, &'row T) 
     commit: PinCommit<'_, P>, expected: &'row T, observed: Option<Option<&'row T>>, same: F,
 ) -> bool {
     match (commit, observed) {
-        (PinCommit::Unknown(_), Some(Some(stored))) => same.requires((stored, expected))
-            && !(same.ensures((stored, expected), true) && same.ensures((stored, expected), false)),
+        (PinCommit::Unknown(_), Some(Some(stored))) => {
+            &&& same.requires((stored, expected))
+            &&& forall |answer: bool| #[trigger] same.ensures((stored, expected), answer)
+                ==> !same.ensures((stored, expected), !answer)
+        },
         _ => !(commit is Unknown) || observed is None || observed == Some(None),
     }
 }
