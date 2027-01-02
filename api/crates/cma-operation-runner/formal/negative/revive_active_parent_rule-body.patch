@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/revive_rules.rs
 +++ b/src/fenced_timeout/revive_rules.rs
-@@ -998,3 +998,3 @@
+@@ -1144,3 +1144,3 @@
          && credential_ready
 -        && at >= bound
 +        && at <= bound
