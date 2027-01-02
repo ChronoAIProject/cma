@@ -2,7 +2,7 @@ use cma_sandbox_domain::{
     sandbox_lifecycle_order::*,
     validation_stage_order::*,
 };
-use super::validation_stage_order_client::validation_stage_order_has_one_answer;
+use super::validation_stage_order_has_one_answer;
 use vstd::prelude::*;
 
 verus! {
