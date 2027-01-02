@@ -1,0 +1,12 @@
+--- a/src/fenced_timeout/receiver_authority_rules.rs
++++ b/src/fenced_timeout/receiver_authority_rules.rs
+@@ -235,5 +235,5 @@
+     match observed {
+-        Some(output) => ScopeCompletion::Complete(output),
+-        None => ScopeCompletion::PlacementEnded,
+-    }
+-}
++        Some(Some(output)) => ScopeCompletion::Complete(Some(output)),
++        Some(None) | None => ScopeCompletion::PlacementEnded,
++    }
++}

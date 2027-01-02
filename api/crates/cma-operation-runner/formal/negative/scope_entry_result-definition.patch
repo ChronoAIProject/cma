@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/receiver_authority_rules_spec.rs
++++ b/src/fenced_timeout/receiver_authority_rules_spec.rs
+@@ -74,4 +74,4 @@
+ pub open spec fn scope_entry_result(remaining_ns: u128, witness: Option<&str>, result: Option<Option<&str>>) -> bool {
+-    &&& (result is Some <==> remaining_ns > 0)
+-    &&& (remaining_ns > 0 ==> result == Some(witness))
++    &&& (result is Some <==> remaining_ns > 1)
++    &&& (remaining_ns > 1 ==> result == Some(witness))
+ }

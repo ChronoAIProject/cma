@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/receiver_authority_rules.rs
++++ b/src/fenced_timeout/receiver_authority_rules.rs
+@@ -158,3 +158,3 @@
+ ) -> AuthorityDecision {
+-    if expected_epoch == committed_epoch {
++    if expected_epoch <= committed_epoch {
+         return AuthorityDecision::Authorize;
