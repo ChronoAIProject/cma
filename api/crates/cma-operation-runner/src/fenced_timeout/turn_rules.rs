@@ -633,3 +633,76 @@ pub fn turn_memory_scan(
         Some(false) => MemoryScan::Skip,
     }
 }
+
+/// A fresh answer is charged only for its own dispatch. The pending list
+/// carries no clock, and the first matching request owns the answer.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApprovalAnswer {
+    Missing,
+    KeepWaiting(usize),
+    Resume(usize),
+}
+
+// Rule — Select the earliest exact approval, resuming work only for the last outstanding request.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_answer_result(pending, requested, step),
+))]
+pub fn turn_answer(pending: &[Option<&str>], requested: &str) -> ApprovalAnswer {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= pending.len(),
+            forall |i: int| 0 <= i < index ==> !#[trigger] turn_approval_at(pending@, requested, i),
+        decreases pending.len() - index,
+    ))]
+    while index < pending.len() {
+        if pending[index] == Some(requested) {
+            return if pending.len() == 1 {
+                ApprovalAnswer::Resume(index)
+            } else {
+                ApprovalAnswer::KeepWaiting(index)
+            };
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(!turn_approval_at(pending@, requested, index as int)); }
+        index += 1;
+    }
+    ApprovalAnswer::Missing
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApprovalRollback {
+    None,
+    RestoreStatus,
+    RestoreRequest,
+    RestoreRequestAndStatus,
+}
+
+// Rule — A failed prewrite restores only the original active turn and only its own pending evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_approval_rollback_result(answer, working, waiting, active, turn, step),
+))]
+pub fn turn_approval_rollback(
+    answer: bool,
+    working: bool,
+    waiting: bool,
+    active: Option<u64>,
+    turn: u64,
+) -> ApprovalRollback {
+    if active != Some(turn) {
+        return ApprovalRollback::None;
+    }
+    if working {
+        if answer {
+            ApprovalRollback::RestoreRequestAndStatus
+        } else {
+            ApprovalRollback::RestoreStatus
+        }
+    } else if answer && waiting {
+        ApprovalRollback::RestoreRequest
+    } else {
+        ApprovalRollback::None
+    }
+}

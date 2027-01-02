@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -219,3 +219,3 @@
+     match step {
+-        ApprovalRollback::None => !restore && !request,
++        ApprovalRollback::None => !restore || !request,
+         ApprovalRollback::RestoreStatus => restore && !request,

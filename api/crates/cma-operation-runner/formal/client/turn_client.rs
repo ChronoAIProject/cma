@@ -220,4 +220,37 @@ pub fn check_turn_memory_scan(held: bool, startup: bool, holds: bool, message: b
     assert(exact); // checks turn_memory_scan_result with turn_client::check_turn_memory_scan in fenced_timeout::turn::memory_holds_messages_while_selecting_controls
 }
 
+pub fn check_turn_answer(pending: &[Option<&str>], requested: &str) {
+    let step = turn_answer(pending, requested);
+    let single_rows = [Some(requested)];
+    let multiple_rows = [None, Some(requested), Some(requested)];
+    let absent_rows = [None];
+    let single = turn_answer(&single_rows, requested);
+    let multiple = turn_answer(&multiple_rows, requested);
+    let absent = turn_answer(&absent_rows, requested);
+    proof {
+        assert(turn_approval_at(single_rows@, requested, 0));
+        assert(turn_approval_at(multiple_rows@, requested, 1));
+    }
+    let ghost exact = (step matches ApprovalAnswer::Resume(i) ==> pending.len() == 1 && i == 0)
+        && (step matches ApprovalAnswer::KeepWaiting(i) ==> pending.len() > 1 && i < pending.len())
+        && (single matches ApprovalAnswer::Resume(i) && i == 0)
+        && (multiple matches ApprovalAnswer::KeepWaiting(i) && i == 1)
+        && absent is Missing;
+    assert(exact); // checks turn_answer_result with turn_client::check_turn_answer in fenced_timeout::turn::approval_answer_uses_first_pending_request_without_a_wait_timer
+}
+
+pub fn check_turn_approval_rollback(answer: bool, working: bool, waiting: bool, active: Option<u64>, turn: u64) {
+    let step = turn_approval_rollback(answer, working, waiting, active, turn);
+    let restore = turn_approval_rollback(true, true, false, Some(7), 7);
+    let request = turn_approval_rollback(true, false, true, Some(7), 7);
+    let cancel = turn_approval_rollback(false, true, false, Some(7), 7);
+    let moved = turn_approval_rollback(true, true, false, Some(8), 7);
+    let ghost exact = (step is RestoreRequestAndStatus <==> answer && working && active == Some(turn))
+        && (active != Some(turn) ==> step is None)
+        && restore is RestoreRequestAndStatus && request is RestoreRequest
+        && cancel is RestoreStatus && moved is None;
+    assert(exact); // checks turn_approval_rollback_result with turn_client::check_turn_approval_rollback in fenced_timeout::turn::prewrite_rollback_restores_only_the_same_active_turn
+}
+
 }

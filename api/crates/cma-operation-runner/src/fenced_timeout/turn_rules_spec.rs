@@ -187,4 +187,41 @@ pub open spec fn turn_memory_scan_result(
     }
 }
 
+pub open spec fn turn_approval_at(
+    pending: Seq<Option<&str>>, requested: &str, i: int,
+) -> bool {
+    0 <= i < pending.len() && (pending[i] matches Some(id) && id@ == requested@)
+}
+
+pub open spec fn first_approval(
+    pending: Seq<Option<&str>>, requested: &str, i: int,
+) -> bool {
+    turn_approval_at(pending, requested, i)
+        && forall |j: int| 0 <= j < i ==> !#[trigger] turn_approval_at(pending, requested, j)
+}
+
+pub open spec fn turn_answer_result(
+    pending: &[Option<&str>], requested: &str, step: ApprovalAnswer,
+) -> bool {
+    match step {
+        ApprovalAnswer::Missing => forall |i: int| 0 <= i < pending.len()
+            ==> !#[trigger] turn_approval_at(pending@, requested, i),
+        ApprovalAnswer::KeepWaiting(i) => pending.len() > 1 && first_approval(pending@, requested, i as int),
+        ApprovalAnswer::Resume(i) => pending.len() == 1 && first_approval(pending@, requested, i as int),
+    }
+}
+
+pub open spec fn turn_approval_rollback_result(
+    answer: bool, working: bool, waiting: bool, active: Option<u64>, turn: u64, step: ApprovalRollback,
+) -> bool {
+    let restore = active == Some(turn) && working;
+    let request = active == Some(turn) && answer && (working || waiting);
+    match step {
+        ApprovalRollback::None => !restore && !request,
+        ApprovalRollback::RestoreStatus => restore && !request,
+        ApprovalRollback::RestoreRequest => request && !restore,
+        ApprovalRollback::RestoreRequestAndStatus => request && restore,
+    }
+}
+
 }

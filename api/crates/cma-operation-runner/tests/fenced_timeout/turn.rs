@@ -803,3 +803,46 @@ fn memory_holds_messages_while_selecting_controls() {
         Select
     );
 }
+
+#[test]
+fn approval_answer_uses_first_pending_request_without_a_wait_timer() {
+    use ApprovalAnswer::*;
+    assert_eq!(turn_answer(&[], "a"), Missing);
+    assert_eq!(turn_answer(&[None], "a"), Missing);
+    assert_eq!(turn_answer(&[Some("b")], "a"), Missing);
+    assert_eq!(turn_answer(&[Some("a")], "a"), Resume(0));
+    assert_eq!(
+        turn_answer(&[Some("b"), Some("a"), Some("a")], "a"),
+        KeepWaiting(1)
+    );
+    assert_eq!(turn_answer(&[Some("a"), Some("b")], "a"), KeepWaiting(0));
+}
+
+#[test]
+fn prewrite_rollback_restores_only_the_same_active_turn() {
+    use ApprovalRollback::*;
+    assert_eq!(
+        turn_approval_rollback(true, true, false, Some(7), 7),
+        RestoreRequestAndStatus
+    );
+    assert_eq!(
+        turn_approval_rollback(true, false, true, Some(7), 7),
+        RestoreRequest
+    );
+    assert_eq!(
+        turn_approval_rollback(false, true, false, Some(7), 7),
+        RestoreStatus
+    );
+    assert_eq!(
+        turn_approval_rollback(false, false, true, Some(7), 7),
+        ApprovalRollback::None
+    );
+    assert_eq!(
+        turn_approval_rollback(true, true, false, Some(8), 7),
+        ApprovalRollback::None
+    );
+    assert_eq!(
+        turn_approval_rollback(true, true, false, Option::None, 7),
+        ApprovalRollback::None
+    );
+}
