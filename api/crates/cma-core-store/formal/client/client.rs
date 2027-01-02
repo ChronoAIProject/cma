@@ -1101,6 +1101,7 @@ mod event_reads_client;
 mod retirement_credential_marker_client;
 mod retirement_inventory_client;
 mod retirement_home_history_client;
+mod retirement_runtime_coverage_client;
 mod retirement_operator_client;
 mod retirement_seal_plan_client;
 mod runtime_selection_client;

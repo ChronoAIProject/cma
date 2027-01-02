@@ -4293,6 +4293,25 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Require historical coverage of the original runtime and provisioning obligations in order."
+items = [
+    "sandbox_storage::retirement_runtime_coverage",
+    "sandbox_storage::retirement_runtime_coverage::RetirementRuntimeEvidence",
+    "sandbox_storage::retirement_runtime_coverage::RetirementRuntimeEvidence::current",
+    "sandbox_storage::retirement_runtime_coverage::RetirementRuntimeEvidence::suspended",
+    "sandbox_storage::retirement_runtime_coverage::RetirementRuntimeEvidence::native_runtime_ids",
+    "sandbox_storage::retirement_runtime_coverage::RetirementRuntimeEvidence::provision",
+    "sandbox_storage::retirement_runtime_coverage::RetirementRuntimeEvidence::operation",
+    "sandbox_storage::retirement_runtime_coverage::RetirementRuntimeEvidence::reservation_generations",
+    "sandbox_storage::retirement_runtime_coverage::UncoveredRetirementRuntime",
+    "sandbox_storage::retirement_runtime_coverage::UncoveredRetirementRuntime::Current",
+    "sandbox_storage::retirement_runtime_coverage::UncoveredRetirementRuntime::Suspended",
+    "sandbox_storage::retirement_runtime_coverage::UncoveredRetirementRuntime::Provision",
+    "sandbox_storage::retirement_runtime_coverage::validate_retirement_runtime_coverage",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Select original retirement inventory, credential custody and outbox planning inputs."
 items = [
     "sandbox_storage::retirement_inventory",
