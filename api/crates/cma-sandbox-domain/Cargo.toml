@@ -26,6 +26,14 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Validate the optional retained binding endpoint."
+items = [
+    "credential_endpoint",
+    "credential_endpoint::valid_binding_tool_endpoint",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Validate stored service grants and owner scope revisions."
 items = [
     "sandbox_service_validation",
@@ -70,7 +78,6 @@ items = [
     "sandbox_credential_validation::RetirementCredential::generation",
     "sandbox_credential_validation::retirement_credential_route",
     "sandbox_credential_validation::retirement_credential_admission",
-    "sandbox_credential_validation::sandbox_tool_endpoint",
     "sandbox_credential_validation::sandbox_credential_source",
     "sandbox_credential_validation::supplied_credential_key",
     "sandbox_credential_validation::sandbox_credential_accepts",

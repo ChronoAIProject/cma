@@ -1,4 +1,4 @@
-use cma_types::has_control;
+use crate::credential_endpoint::binding_tool_endpoint_result;
 use cma_types::resource_access::{digest_rule, has_non_whitespace};
 use vstd::string::StringSliceAdditionalSpecFns;
 
@@ -22,17 +22,12 @@ pub open spec fn retirement_credential_admission_result(
     }
 }
 
-pub open spec fn sandbox_tool_endpoint_result(value: &str, valid: bool) -> bool {
-    valid <==> 1 <= value.spec_bytes().len() <= 4096 && !has_control(value@)
-        && forall |i: int| 0 <= i < value@.len() ==> !(#[trigger] value@[i]).is_whitespace()
-}
-
 pub open spec fn sandbox_credential_source_result(source: CredentialSource<'_>, valid: bool) -> bool {
     valid <==> (source is Managed)
         || (source matches CredentialSource::Provided(digest) && digest_rule(digest.spec_bytes()))
         || (source matches CredentialSource::Binding { identifier_valid, endpoint }
             && identifier_valid
-            && (endpoint is None || (endpoint matches Some(url) && sandbox_tool_endpoint_result(url, true))))
+            && binding_tool_endpoint_result(endpoint, true))
 }
 
 pub open spec fn supplied_prefix() -> Seq<u8> {

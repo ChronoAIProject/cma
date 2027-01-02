@@ -1,6 +1,6 @@
 --- a/src/sandbox_lifecycle_validation.rs
 +++ b/src/sandbox_lifecycle_validation.rs
-@@ -125,3 +125,3 @@
+@@ -124,3 +124,3 @@
          Some(lease) => match lease.kind {
 -            MajorOpKind::ReviveSandbox => interruption.is_some(),
 +            MajorOpKind::ReviveSandbox => interruption.is_none(),

@@ -17,6 +17,7 @@ pub mod capacity_recovery;
 pub mod command_ledger;
 pub mod command_parent;
 pub mod connection_scope;
+pub mod credential_endpoint;
 mod credential_prerequisite_error;
 mod error;
 mod execution_phase;

@@ -97,12 +97,6 @@ fn retirement_credential_requires_live_managed_operation_and_original_consent() 
 #[test]
 fn credential_sources_preserve_binding_and_provided_receipts() {
     let endpoint = "https://synthetic.invalid/tool";
-    assert!(sandbox_tool_endpoint(endpoint));
-    assert!(!sandbox_tool_endpoint(
-        "https://synthetic.invalid/a\u{2003}b"
-    ));
-    assert!(!sandbox_tool_endpoint("https://synthetic.invalid/a\0b"));
-    assert!(!sandbox_tool_endpoint(&"a".repeat(4097)));
     let bound = CredentialSource::Binding {
         identifier_valid: true,
         endpoint: Some(endpoint),

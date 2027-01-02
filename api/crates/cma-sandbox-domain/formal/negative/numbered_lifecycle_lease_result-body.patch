@@ -1,6 +1,6 @@
 --- a/src/sandbox_lifecycle_validation.rs
 +++ b/src/sandbox_lifecycle_validation.rs
-@@ -66,3 +66,3 @@
+@@ -65,3 +65,3 @@
          && lease.origin > 0
 -        && lease.origin <= lease.fence
 +        && lease.origin < lease.fence

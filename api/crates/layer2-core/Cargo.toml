@@ -4045,6 +4045,7 @@ items = [
     "sandbox::apply_suspended_reopen",
     "sandbox::apply_unpublished_runtime_recovery",
     "sandbox::binding",
+    "sandbox::binding::valid_binding_tool_endpoint",
     "sandbox::binding::BINDING_CONFORMANCE_LEVEL",
     "sandbox::binding::BindingAccessService",
     "sandbox::binding::BindingAccessService::authenticate",

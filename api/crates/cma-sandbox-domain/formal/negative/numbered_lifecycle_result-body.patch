@@ -1,6 +1,6 @@
 --- a/src/sandbox_lifecycle_validation.rs
 +++ b/src/sandbox_lifecycle_validation.rs
-@@ -46,3 +46,3 @@
+@@ -45,3 +45,3 @@
              Some(lease) => Ok(NumberedLifecycle::Required(lease)),
 -            None => Err(()),
 +            None => Ok(NumberedLifecycle::Outside(None)),

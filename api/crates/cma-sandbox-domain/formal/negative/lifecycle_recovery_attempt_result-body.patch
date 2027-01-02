@@ -1,6 +1,6 @@
 --- a/src/sandbox_lifecycle_validation.rs
 +++ b/src/sandbox_lifecycle_validation.rs
-@@ -93,3 +93,3 @@
+@@ -92,3 +92,3 @@
  ) -> bool {
 -    !attempted
 +    attempted

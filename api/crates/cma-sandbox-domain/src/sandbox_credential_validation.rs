@@ -1,9 +1,10 @@
 //! Validation of non-secret, durable Sandbox credential and retirement authority.
 
+use crate::credential_endpoint::valid_binding_tool_endpoint;
 use crate::lease::ActiveOpLease;
 use crate::status::SandboxStatus;
+use cma_types::nonblank;
 use cma_types::resource_access::digest_valid;
-use cma_types::{contains_control, nonblank};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -72,18 +73,6 @@ pub fn retirement_credential_admission(
     }
 }
 
-// Rule — A supplied binding endpoint is nonempty, bounded and contains no whitespace or control.
-#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures sandbox_tool_endpoint_result(value, valid)))]
-pub fn sandbox_tool_endpoint(value: &str) -> bool {
-    !value.as_bytes().is_empty()
-        && value.as_bytes().len() <= 4096
-        && !value.chars().any(
-            #[cfg_attr(verus_keep_ghost, verus_spec(space: bool => ensures space == c.is_whitespace()))]
-            |c: char| c.is_whitespace(),
-        )
-        && !contains_control(value)
-}
-
 // Rule — Validate the exact retained credential-source variant.
 #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures sandbox_credential_source_result(source, valid)))]
 pub fn sandbox_credential_source(source: CredentialSource<'_>) -> bool {
@@ -93,13 +82,7 @@ pub fn sandbox_credential_source(source: CredentialSource<'_>) -> bool {
         CredentialSource::Binding {
             identifier_valid,
             endpoint,
-        } => {
-            identifier_valid
-                && match endpoint {
-                    Some(endpoint) => sandbox_tool_endpoint(endpoint),
-                    None => true,
-                }
-        }
+        } => identifier_valid && valid_binding_tool_endpoint(endpoint),
     }
 }
 

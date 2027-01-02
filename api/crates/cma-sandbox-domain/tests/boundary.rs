@@ -5,6 +5,8 @@ use cma_sandbox_domain::status::{
 use cma_sandbox_domain::{SandboxCredentialPrerequisiteError, SandboxModelError};
 use serde_json::{from_value, json, to_value};
 
+#[path = "boundary/credential_endpoint_cases.rs"]
+mod credential_endpoint_cases;
 #[path = "boundary/sandbox_credential_validation.rs"]
 mod sandbox_credential_validation;
 #[path = "boundary/sandbox_lifecycle_validation.rs"]

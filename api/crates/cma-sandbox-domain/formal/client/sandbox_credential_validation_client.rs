@@ -25,11 +25,6 @@ pub fn check_retirement_credential_admission(
     assert(candidate_generation == Some(8u64) && previous == Some(8u64) && updated && candidate_scope == scope@ ==> valid);
 }
 
-pub fn check_sandbox_tool_endpoint(text: &str) {
-    let valid = sandbox_tool_endpoint(text);
-    assert(text.spec_bytes().len() > 4096 ==> !valid); // checks sandbox_tool_endpoint_result with check_sandbox_tool_endpoint in sandbox_credential_validation::credential_sources_preserve_binding_and_provided_receipts
-}
-
 pub fn check_sandbox_credential_source(source: CredentialSource<'_>) {
     let valid = sandbox_credential_source(source);
     assert(source is Managed ==> valid); // checks sandbox_credential_source_result with check_sandbox_credential_source in sandbox_credential_validation::credential_sources_preserve_binding_and_provided_receipts

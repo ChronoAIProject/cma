@@ -1,6 +1,6 @@
 --- a/src/sandbox_lifecycle_validation.rs
 +++ b/src/sandbox_lifecycle_validation.rs
-@@ -80,3 +80,3 @@
+@@ -79,3 +79,3 @@
  ) -> bool {
 -    matches!(home, Some((false, Some(_))))
 +    matches!(home, Some((_, Some(_))))

@@ -1,9 +1,0 @@
---- a/src/sandbox_credential_validation_spec.rs
-+++ b/src/sandbox_credential_validation_spec.rs
-@@ -25,4 +25,4 @@
- pub open spec fn sandbox_tool_endpoint_result(value: &str, valid: bool) -> bool {
--    valid <==> 1 <= value.spec_bytes().len() <= 4096 && !has_control(value@)
--        && forall |i: int| 0 <= i < value@.len() ==> !(#[trigger] value@[i]).is_whitespace()
-+    (1 <= value.spec_bytes().len() <= 4096 && !has_control(value@)
-+        && forall |i: int| 0 <= i < value@.len() ==> !(#[trigger] value@[i]).is_whitespace()) ==> valid
- }
