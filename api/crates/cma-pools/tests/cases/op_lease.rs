@@ -131,6 +131,31 @@ fn stored_operation_lease_reads_both_fences_and_refuses_wrong_shapes() {
             .originating_fence(),
         7
     );
+    let mut narrow = payload.clone();
+    narrow.insert("op_fence", 7_i32);
+    narrow.insert("admitted_fence", Bson::Null);
+    assert_eq!(
+        decode_pool_op_lease(&doc! {"op_lease": &narrow}),
+        Ok(Some(
+            mongodb::bson::deserialize_from_document::<PoolOpLease>(narrow).unwrap()
+        )),
+    );
+    for (field, value) in [
+        ("unexpected", Bson::Boolean(true)),
+        ("op_kind", Bson::from("ResizePool")),
+        ("phase", Bson::from("rollback")),
+        ("op_fence", Bson::Int64(-1)),
+    ] {
+        let mut malformed = payload.clone();
+        malformed.insert(field, value);
+        assert!(
+            mongodb::bson::deserialize_from_document::<PoolOpLease>(malformed.clone()).is_err()
+        );
+        assert_eq!(
+            decode_pool_op_lease(&doc! {"op_lease": malformed}),
+            Err(PoolOpLeaseFieldError("op_lease")),
+        );
+    }
     payload.insert("op_fence", "seven");
     assert_eq!(decode_pool_op_lease(&doc! {}), Ok(None));
     assert_eq!(

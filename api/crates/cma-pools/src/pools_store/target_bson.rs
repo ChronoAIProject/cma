@@ -38,7 +38,8 @@ pub struct PendingAdminSettlement {
 }
 
 /// Durable representation of a `warm_pool_targets_v2` row with reconciler observation fields.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct WarmPoolTargetDoc<ProviderConfiguration, ProviderBinding> {
     pub target: WarmPoolTarget,
     pub image: String,
@@ -46,7 +47,7 @@ pub struct WarmPoolTargetDoc<ProviderConfiguration, ProviderBinding> {
     pub binding: Option<ProviderBinding>,
     pub revision: u64,
     pub last_op_fence: u64,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub reconcile_requested: bool,
     pub pending_admin_settlement: Option<PendingAdminSettlement>,
     pub observed_ready_replicas: u32,
@@ -58,8 +59,9 @@ pub struct WarmPoolTargetDoc<ProviderConfiguration, ProviderBinding> {
 }
 
 /// Settled response receipt stored in `operation_claims.outcome` for admin warm-pool ops.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AdminSettledOutcome {
     pub pool_id: String,
     pub status_code: u16,

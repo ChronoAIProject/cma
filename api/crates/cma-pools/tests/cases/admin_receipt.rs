@@ -101,4 +101,30 @@ fn settled_pool_receipt_preserves_the_exact_response_and_expiry() {
         "superseded_by": "next-op",
     };
     assert_eq!(stored.to_vec().unwrap(), expected.to_vec().unwrap());
+    for (status, literal) in [
+        (WarmPoolStatus::Preparing, "preparing"),
+        (WarmPoolStatus::Active, "active"),
+        (WarmPoolStatus::Draining, "draining"),
+        (WarmPoolStatus::Removing, "removing"),
+        (WarmPoolStatus::Retired, "retired"),
+    ] {
+        let outcome = AdminSettledOutcome {
+            pool_id: "pool-1".into(),
+            status_code: 202,
+            status,
+            target_replicas: 3,
+            settled_at_ms: 10,
+        };
+        let wire = encode_settled_pool_admin_receipt(&outcome, 10, None).unwrap();
+        let Some(Bson::Binary(receipt)) = wire.get("outcome") else {
+            panic!("expected a binary JSON receipt");
+        };
+        assert_eq!(receipt.bytes, serde_json::to_vec(&outcome).unwrap());
+        assert_eq!(
+            serde_json::from_slice::<AdminSettledOutcome>(&receipt.bytes).unwrap(),
+            outcome
+        );
+        let fields: serde_json::Value = serde_json::from_slice(&receipt.bytes).unwrap();
+        assert_eq!(fields["status"], literal);
+    }
 }

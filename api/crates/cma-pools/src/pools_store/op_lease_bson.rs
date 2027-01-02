@@ -7,7 +7,7 @@ use mongodb::bson::{doc, Bson, Document};
 use super::op_lease_policy::{
     pool_op_kind_label, pool_op_lease_fences, pool_op_phase_label, PoolOpLeaseFieldError,
 };
-use crate::warm_pool::{PoolOpKind, PoolOpLease};
+use crate::warm_pool::{lease::PoolOpLeaseWire, PoolOpKind, PoolOpLease};
 
 /// Serialize the held lease, retaining a distinct originating fence.
 // formal: blocked — Render the original lease fields as BSON. | mongodb::bson::Document | pool_op_lease_fences chooses both signed fences and the first refusal. pool_op_kind_label and pool_op_phase_label name the exact strings. | op_lease::stored_operation_lease_payload_preserves_width_and_order
@@ -57,12 +57,13 @@ pub fn encode_pool_preempt_lease_template(
 }
 
 /// Read the original optional lease payload, including historical null and missing fields.
-// formal: blocked — Decode a stored lease using the existing domain Serde format. | mongodb::bson::Bson and serde::Deserialize | Read the same field and pass the whole document to the same decoder. | op_lease::stored_operation_lease_reads_both_fences_and_refuses_wrong_shapes
+// formal: blocked — Decode a stored lease using the existing domain Serde format. | mongodb::bson::Bson and serde::Deserialize | The remote wire decoder projects the same lease fields, kind, phase and originating fence. | op_lease::stored_operation_lease_reads_both_fences_and_refuses_wrong_shapes
 pub fn decode_pool_op_lease(raw: &Document) -> Result<Option<PoolOpLease>, PoolOpLeaseFieldError> {
     match raw.get("op_lease") {
         None | Some(Bson::Null) => Ok(None),
         Some(Bson::Document(document)) => {
-            mongodb::bson::deserialize_from_document(document.clone())
+            let wire = mongodb::bson::de::Deserializer::new(Bson::Document(document.clone()));
+            PoolOpLeaseWire::deserialize(wire)
                 .map(Some)
                 .map_err(|_| PoolOpLeaseFieldError("op_lease"))
         }

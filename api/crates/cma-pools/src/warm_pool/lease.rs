@@ -77,6 +77,42 @@ pub struct PoolOpLease {
     pub phase: OpExecPhase,
 }
 
+// These remote codecs retain the existing stored format when the proof build
+// uses the domain types without Serde derives.
+#[derive(Deserialize)]
+#[serde(remote = "PoolOpKind", rename_all = "snake_case")]
+enum PoolOpKindWire {
+    PrepareCandidate,
+    PromoteCandidate,
+    EnsureColdPool,
+    ResizePool,
+    DrainPool,
+    RetirePool,
+}
+
+#[derive(Deserialize)]
+#[serde(remote = "OpExecPhase", rename_all = "snake_case")]
+enum PoolOpPhaseWire {
+    Executing,
+    FencingRollback,
+}
+
+#[derive(Deserialize)]
+#[serde(remote = "PoolOpLease", deny_unknown_fields)]
+pub(crate) struct PoolOpLeaseWire {
+    op_id: String,
+    #[serde(with = "PoolOpKindWire")]
+    op_kind: PoolOpKind,
+    op_fence: u64,
+    #[serde(default)]
+    admitted_fence: Option<u64>,
+    owner_member: String,
+    lease_until_ms: i64,
+    deadline_at_ms: i64,
+    #[serde(with = "PoolOpPhaseWire")]
+    phase: OpExecPhase,
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const POOL_LEASE_MS: i64 = 5_000;
 

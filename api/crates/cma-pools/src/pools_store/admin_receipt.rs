@@ -5,6 +5,7 @@ use mongodb::{
     bson::{doc, spec::BinarySubtype, Binary, Bson, DateTime, Document},
     ClientSession, Collection,
 };
+use serde::Serialize;
 
 use super::{
     admin_receipt_policy::pool_admin_receipt_expires_at, target_bson::AdminSettledOutcome,
@@ -78,15 +79,31 @@ pub fn encode_accepted_pool_admin_receipt(
     claim
 }
 
+#[derive(Serialize)]
+#[serde(rename = "AdminSettledOutcome")]
+struct SettledPoolAdminReceiptWire<'a> {
+    pool_id: &'a str,
+    status_code: u16,
+    status: &'static str,
+    target_replicas: u32,
+    settled_at_ms: i64,
+}
+
 /// Records the final JSON receipt and its original expiry.
-// formal: blocked — Keep the original JSON fields, operator receipt state, expiry and optional supersession key. | serde_json and mongodb::bson::Document | pool_admin_receipt_expires_at fixes the exact deadline. | admin_receipt::settled_pool_receipt_preserves_the_exact_response_and_expiry
+// formal: blocked — Keep the original JSON fields, operator receipt state, expiry and optional supersession key. | serde_json and mongodb::bson::Document | WarmPoolStatus::as_str retains the original status label and pool_admin_receipt_expires_at fixes the deadline. | admin_receipt::settled_pool_receipt_preserves_the_exact_response_and_expiry
 pub fn encode_settled_pool_admin_receipt(
     outcome: &AdminSettledOutcome,
     now_ms: i64,
     superseded_by: Option<&str>,
 ) -> Result<Document, PoolAdminReceiptError> {
-    let bytes = serde_json::to_vec(outcome)
-        .map_err(|_| PoolAdminReceiptError::Invalid("settled_outcome_json"))?;
+    let bytes = serde_json::to_vec(&SettledPoolAdminReceiptWire {
+        pool_id: &outcome.pool_id,
+        status_code: outcome.status_code,
+        status: outcome.status.as_str(),
+        target_replicas: outcome.target_replicas,
+        settled_at_ms: outcome.settled_at_ms,
+    })
+    .map_err(|_| PoolAdminReceiptError::Invalid("settled_outcome_json"))?;
     let expires_at = DateTime::from_millis(pool_admin_receipt_expires_at(now_ms));
     let mut settled = doc! {
         "outcome": Binary { subtype: BinarySubtype::Generic, bytes },

@@ -18,7 +18,8 @@ use crate::warm_pool::{
 pub use super::pool_bson_fields::PoolBsonFieldError as PoolLaneReleaseError;
 
 /// Durable representation of a `lane_releases` row.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct LaneReleaseDoc {
     pub release: LaneRelease,
     pub candidate_target_replicas: Option<u32>,
