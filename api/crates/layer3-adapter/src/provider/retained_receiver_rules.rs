@@ -198,6 +198,35 @@ pub fn suspended_predecessor_member(
         && mode == "Suspended"
 }
 
+/// Identifies the retained Runtime on either side of a provider observation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RetainedRuntimeIdentity<'a> {
+    pub sandbox: &'a str,
+    pub runtime: &'a str,
+    pub generation: u64,
+    pub boot: &'a str,
+    pub home: &'a str,
+}
+
+/// Rule — An observed successor needs a later generation and different boot on the original Runtime and Home.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures retained_successor_rule(predecessor, successor, captured_pod, accepted)))]
+pub fn retained_successor(
+    predecessor: RetainedRuntimeIdentity<'_>,
+    successor: RetainedRuntimeIdentity<'_>,
+    captured_pod: &str,
+) -> bool {
+    predecessor.sandbox == successor.sandbox
+        && predecessor.runtime == successor.runtime
+        && predecessor.home == successor.home
+        && predecessor.generation > 0
+        && successor.generation > predecessor.generation
+        && !predecessor.boot.is_empty()
+        && !successor.boot.is_empty()
+        && predecessor.boot != successor.boot
+        && !captured_pod.is_empty()
+}
+
 /// Rule — A replacement must be newer and retain the same provider revision and Pod around the observation.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replacement_observation_rule(old_generation, new_generation, member_version, reread_version, pod_uid, reread_pod_uid, result)))]
 pub fn replacement_observation(

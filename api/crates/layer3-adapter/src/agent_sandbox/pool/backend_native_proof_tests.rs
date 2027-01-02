@@ -274,6 +274,21 @@ async fn retained_workspace_stop_checks_the_captured_pod_after_backend_restart()
     let next_adoption =
         RuntimeAdoptionRequest::new(2, handle.clone(), fixture.adoption.spec.clone());
     *fixture.transport.boot_id.lock().unwrap() = new_boot.clone();
+    let mut foreign_home = captured.clone();
+    foreign_home.home_identity.push_str("-foreign");
+    pool.state.lock().unwrap().calls.clear();
+    assert!(matches!(
+        retained.observe_retained_replacement(&next_adoption, &foreign_home, &new_boot).await,
+        Err(AdapterError::Unavailable(reason)) if reason == "retained replacement is unconfirmed"
+    ));
+    assert!(pool
+        .state
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .all(|(call, _)| call != &format!("GET {PODS}")));
+
     pool.state
         .lock()
         .unwrap()

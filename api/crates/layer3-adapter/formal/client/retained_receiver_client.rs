@@ -59,6 +59,20 @@ pub fn check_retained_pod_inventory() {
     assert(refused is None);
 }
 
+pub fn check_retained_successor() {
+    proof {
+        reveal_strlit("first"); reveal_strlit("second"); reveal_strlit("home");
+        reveal_strlit("foreign"); reveal_strlit("pod");
+    }
+    let first = RetainedRuntimeIdentity { sandbox: "sandbox", runtime: "handle", generation: 4, boot: "first", home: "home" };
+    let second = RetainedRuntimeIdentity { generation: 5, boot: "second", ..first };
+    let valid = retained_successor(first, second, "pod");
+    let moved = retained_successor(first, RetainedRuntimeIdentity { home: "foreign", ..second }, "pod");
+    assert(!moved); // checks retained_successor_rule with retained_receiver_client::check_retained_successor in retained_receiver::successor_requires_the_original_runtime_and_home
+    let reused = retained_successor(first, RetainedRuntimeIdentity { boot: "first", ..second }, "pod");
+    assert(valid && !reused);
+}
+
 pub fn check_replacement_observation() {
     proof { reveal_strlit("rev"); reveal_strlit("pod"); reveal_strlit("other"); }
     let admitted = replacement_observation(4, 5, "rev", "rev", "pod", "pod");

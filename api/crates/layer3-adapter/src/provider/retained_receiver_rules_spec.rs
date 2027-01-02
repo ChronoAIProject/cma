@@ -103,6 +103,20 @@ pub open spec fn suspended_predecessor_member_rule(
     }
 }
 
+pub open spec fn retained_successor_rule(
+    predecessor: RetainedRuntimeIdentity<'_>, successor: RetainedRuntimeIdentity<'_>,
+    captured_pod: &str, accepted: bool,
+) -> bool {
+    accepted <==> {
+        &&& (predecessor.sandbox@, predecessor.runtime@, predecessor.home@)
+            == (successor.sandbox@, successor.runtime@, successor.home@)
+        &&& 0 < predecessor.generation < successor.generation
+        &&& predecessor.boot@.len() > 0 && successor.boot@.len() > 0
+        &&& predecessor.boot@ != successor.boot@
+        &&& captured_pod@.len() > 0
+    }
+}
+
 pub open spec fn replacement_observation_rule(
     old_generation: u64, new_generation: u64,
     member_version: &str, reread_version: &str, pod_uid: &str, reread_pod_uid: &str,

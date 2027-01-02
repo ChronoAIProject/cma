@@ -205,3 +205,52 @@ fn replacement_requires_the_same_member_and_pod() {
     assert!(!replacement_observation(4, 5, "rev", "rev", "pod", "other"));
     assert!(!replacement_observation(4, 5, "", "", "pod", "pod"));
 }
+
+#[test]
+fn successor_requires_the_original_runtime_and_home() {
+    use layer3_adapter::provider::retained_receiver_rules::{
+        retained_successor, RetainedRuntimeIdentity,
+    };
+    let predecessor = RetainedRuntimeIdentity {
+        sandbox: "sandbox",
+        runtime: "handle",
+        generation: 4,
+        boot: "first",
+        home: "home",
+    };
+    let successor = RetainedRuntimeIdentity {
+        generation: 5,
+        boot: "second",
+        ..predecessor
+    };
+    assert!(retained_successor(predecessor, successor, "pod"));
+    for changed in [
+        RetainedRuntimeIdentity {
+            sandbox: "other",
+            ..successor
+        },
+        RetainedRuntimeIdentity {
+            runtime: "other",
+            ..successor
+        },
+        RetainedRuntimeIdentity {
+            home: "other",
+            ..successor
+        },
+        RetainedRuntimeIdentity {
+            generation: 4,
+            ..successor
+        },
+        RetainedRuntimeIdentity {
+            boot: "first",
+            ..successor
+        },
+        RetainedRuntimeIdentity {
+            boot: "",
+            ..successor
+        },
+    ] {
+        assert!(!retained_successor(predecessor, changed, "pod"));
+    }
+    assert!(!retained_successor(predecessor, successor, ""));
+}

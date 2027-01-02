@@ -1,6 +1,7 @@
 use super::AgentSandboxBackend;
 use crate::provider::retained_receiver_rules::{
     exact_owned_pod, replacement_observation, retained_pod_capture, retained_runtime_boot,
+    retained_successor, RetainedRuntimeIdentity,
 };
 use crate::{provider::ProviderSandboxRequest, AdapterError, Result, RuntimeHandle};
 use kube::ResourceExt as _;
@@ -128,16 +129,23 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
         let missing = || AdapterError::Unavailable("retained replacement is unconfirmed".into());
         let identity = crate::hosted::deployment::provider_request_identity(request)?;
         let home_identity = home.identity()?;
-        if current_boot.is_empty()
-            || captured.generation == 0
-            || identity.generation <= captured.generation
-            || captured.runtime_id != handle.as_str()
-            || captured.sandbox_id != identity.sandbox_id
-            || captured.home_identity != home_identity
-            || captured.boot_id.is_empty()
-            || captured.boot_id == current_boot
-            || captured.pod_uid.is_empty()
-        {
+        if !retained_successor(
+            RetainedRuntimeIdentity {
+                sandbox: &captured.sandbox_id,
+                runtime: &captured.runtime_id,
+                generation: captured.generation,
+                boot: &captured.boot_id,
+                home: &captured.home_identity,
+            },
+            RetainedRuntimeIdentity {
+                sandbox: &identity.sandbox_id,
+                runtime: handle.as_str(),
+                generation: identity.generation,
+                boot: current_boot,
+                home: &home_identity,
+            },
+            &captured.pod_uid,
+        ) {
             return Err(missing());
         }
         let before = self
