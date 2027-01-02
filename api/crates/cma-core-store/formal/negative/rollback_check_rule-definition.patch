@@ -3,9 +3,9 @@
 @@ -59,6 +59,6 @@
      let eligible = accepted && (source matches Some(answer) && answer);
      &&& (step is ReadAcceptance <==> reserved && acceptance is None)
--    &&& (step is Corrupt <==> reserved && acceptance == Some(Err(true)))
--    &&& (step is Conflict <==> !reserved || reserved && acceptance == Some(Err(false))
-+    &&& (step is Corrupt ==> acceptance == Some(Err(true)))
-+    &&& (step is Conflict ==> !reserved || reserved && acceptance == Some(Err(false))
+-    &&& (step is Corrupt <==> reserved && (acceptance matches Some(Err(corrupt)) && corrupt))
+-    &&& (step is Conflict <==> !reserved || reserved && (acceptance matches Some(Err(corrupt)) && !corrupt)
++    &&& (step is Corrupt ==> (acceptance matches Some(Err(corrupt)) && corrupt))
++    &&& (step is Conflict ==> !reserved || reserved && (acceptance matches Some(Err(corrupt)) && !corrupt)
          || accepted && (source matches Some(answer) && !answer) || eligible && (stopped matches Some(answer) && !answer))
      &&& (step is CheckSource <==> accepted && source is None)

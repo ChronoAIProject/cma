@@ -73,8 +73,12 @@ pub fn check_pin_confirmation() {
     let unconstrained = |a: &u8, b: &u8| -> (same: bool)
         ensures same ==> *a == *b
     { *a == *b };
+    let stored = &7u8;
+    let expected = &7u8;
+    assert(unconstrained.ensures((stored, expected), true));
+    assert(unconstrained.ensures((stored, expected), false));
     assert(!restart_pin_comparison(
-        PinCommit::Unknown(&1u8), &7u8, Some(Some(&7u8)), unconstrained,
+        PinCommit::Unknown(&1u8), expected, Some(Some(stored)), unconstrained,
     ));
 }
 

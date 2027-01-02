@@ -70,7 +70,11 @@ pub fn check_reservation_read() {
     let unconstrained = |a: &u8, b: &u8| -> (same: bool)
         ensures same ==> *a == *b
     { *a == *b };
-    assert(!rollback_reservation_comparison(&1u8, Some(Some(&1u8)), unconstrained));
+    let stored = &1u8;
+    let expected = &1u8;
+    assert(unconstrained.ensures((stored, expected), true));
+    assert(unconstrained.ensures((stored, expected), false));
+    assert(!rollback_reservation_comparison(expected, Some(Some(stored)), unconstrained));
 }
 
 pub fn check_rollback_evidence(expected: RollbackIdentity<'_>, observed: RollbackEvidence<'_>) {
