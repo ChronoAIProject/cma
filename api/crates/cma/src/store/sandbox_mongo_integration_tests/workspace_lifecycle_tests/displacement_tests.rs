@@ -267,6 +267,7 @@ async fn exercise_replacement(fixture: StopFixture) {
             store.clone(),
             &successor,
             observed,
+            &captured.pod_uid,
             matches!(fixture, StopFixture::ChangedParent),
         );
         (worker, requests, Some(reads))

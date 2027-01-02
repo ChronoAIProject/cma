@@ -346,6 +346,7 @@ mod reply_loss_fixture {
 
     struct Replacement {
         observed: RetainedRuntimeReplacement,
+        expected_predecessor_pod: String,
         change_parent: Option<(Arc<MongoSandboxStore>, Sandbox)>,
         reads: Arc<AtomicUsize>,
     }
@@ -364,7 +365,7 @@ mod reply_loss_fixture {
             assert_eq!(current_boot, self.observed.boot_id);
             assert_eq!(captured.member_uid, self.observed.member_uid);
             assert_eq!(captured.home_identity, self.observed.home_identity);
-            assert_ne!(captured.pod_uid, self.observed.pod_uid);
+            assert_eq!(captured.pod_uid, self.expected_predecessor_pod);
             self.reads.fetch_add(1, Ordering::SeqCst);
             if let Some((store, parent)) = &self.change_parent {
                 let mut updated = parent.clone();
@@ -539,12 +540,14 @@ mod reply_loss_fixture {
             store: Arc<MongoSandboxStore>,
             parent: &Sandbox,
             observed: RetainedRuntimeReplacement,
+            expected_predecessor_pod: &str,
             change_parent: bool,
         ) -> (Arc<Self>, RecordedRequests, Arc<AtomicUsize>) {
             let mut adapter = Self::initialize_reply_loss_runtime(parent);
             let reads = Arc::new(AtomicUsize::new(0));
             Arc::get_mut(&mut adapter).unwrap().replacement = Some(Replacement {
                 observed,
+                expected_predecessor_pod: expected_predecessor_pod.to_owned(),
                 change_parent: change_parent.then(|| (Arc::clone(&store), parent.clone())),
                 reads: Arc::clone(&reads),
             });
