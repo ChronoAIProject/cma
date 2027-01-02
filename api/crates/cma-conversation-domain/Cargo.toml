@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+cma-conversation-types = { workspace = true }
 cma-sandbox-domain = { workspace = true }
 cma-types = { workspace = true }
 serde = { workspace = true }
@@ -26,6 +27,22 @@ side = "agent-manager"
 layer = "conversation-domain"
 role = "domain"
 draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate retained edits and apply only the original message content replacement."
+items = [
+    "retained_queued_input",
+    "retained_queued_input::RetainedEdit",
+    "retained_queued_input::RetainedEdit::command_id",
+    "retained_queued_input::RetainedEdit::command_revision",
+    "retained_queued_input::RetainedEdit::schema_version",
+    "retained_queued_input::RetainedEdit::text",
+    "retained_queued_input::effective_queued_command",
+    "retained_queued_input::queued_command_tag",
+    "retained_queued_input::queued_status_tag",
+    "retained_queued_input::validate_retained_edit",
+]
 
 [[package.metadata.cma.does]]
 check = "exports"

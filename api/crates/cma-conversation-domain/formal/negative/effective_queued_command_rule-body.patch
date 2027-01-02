@@ -1,0 +1,5 @@
+--- a/src/retained_queued_input.rs
++++ b/src/retained_queued_input.rs
+@@ -93,1 +93,1 @@
+-    input.content = content;
++    input.content = { let _ = content; Vec::new() };

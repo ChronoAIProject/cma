@@ -1,0 +1,5 @@
+--- a/src/retained_queued_input.rs
++++ b/src/retained_queued_input.rs
+@@ -40,1 +40,1 @@
+-        AgentResponseStatus::WaitingAction => QueuedInputStatus::WaitingAction,
++        AgentResponseStatus::WaitingAction => QueuedInputStatus::InProgress,

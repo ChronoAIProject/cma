@@ -1,10 +1,12 @@
 use super::super::AgentInputPolicy as _;
 use super::super::{
-    AdmittedAgentCommand, AgentActor, AgentCommand, AgentInput, AgentResponseStatus,
-    CommandLedgerError, CommandStatusView, CommandWorkState, QueuedCancellationTarget,
+    AdmittedAgentCommand, AgentActor, AgentCommand, AgentInput, CommandLedgerError,
+    CommandStatusView, CommandWorkState, QueuedCancellationTarget,
 };
-use cma_conversation_domain::queued_input_rules::{
-    permits_queued_edit, QueuedInput, QueuedInputCommand, QueuedInputStatus,
+use cma_conversation_domain::queued_input_rules::{QueuedInput, permits_queued_edit};
+use cma_conversation_domain::retained_queued_input::{
+    RetainedEdit, effective_queued_command, queued_command_tag, queued_status_tag,
+    validate_retained_edit,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -18,56 +20,42 @@ pub struct QueuedInputRevision {
     pub text: String,
 }
 impl QueuedInputRevision {
-    pub fn validate(&self, source: &AdmittedAgentCommand) -> Result<(), CommandLedgerError> {
-        if self.schema_version != 1
-            || self.command_id != source.receipt.envelope.command_id
-            || self.command_revision < 2
-            || self.command_revision > source.revision
-            || !queued_input_editable_actor(source)
-        {
-            return Err(CommandLedgerError::Corrupt);
+    // formal: no decision — Borrow the complete retained edit for cma_conversation_domain::retained_queued_input::validate_retained_edit.
+    fn retained(&self) -> RetainedEdit<'_> {
+        RetainedEdit {
+            schema_version: self.schema_version,
+            command_id: &self.command_id,
+            command_revision: self.command_revision,
+            text: &self.text,
         }
-        AgentInput::text(&self.text)
-            .canonical()
-            .map_err(|_| CommandLedgerError::Corrupt)?;
-        Ok(())
+    }
+
+    // formal: no decision — Forward the actual edit and canonical result to cma_conversation_domain::retained_queued_input::validate_retained_edit and map its sole refusal to Corrupt.
+    pub fn validate(&self, source: &AdmittedAgentCommand) -> Result<(), CommandLedgerError> {
+        validate_retained_edit(
+            self.retained(),
+            &source.receipt.envelope.command_id,
+            source.revision,
+            || queued_input(source),
+            |text| AgentInput::text(text).canonical().map(|_| ()).map_err(|_| ()),
+        )
+        .map_err(|()| CommandLedgerError::Corrupt)
     }
 }
+// formal: no decision — Return cma_conversation_domain::queued_input_rules::permits_queued_edit on the original stored facts.
 pub fn queued_input_editable_actor(record: &AdmittedAgentCommand) -> bool {
     // Input admitted for Guild stays as Guild sent it.
     permits_queued_edit(queued_input(record))
 }
 
-// formal: blocked — Give each stored command its own name for the queued input rules. | AgentCommand carries the input, its metadata and Serde | The rules select the command by that name. | queued_input_facts::every_stored_command_actor_and_status_keeps_its_own_name
-fn queued_command(command: &AgentCommand) -> QueuedInputCommand {
-    match command {
-        AgentCommand::Message { .. } => QueuedInputCommand::Message,
-        AgentCommand::Steer { .. } => QueuedInputCommand::Steer,
-        AgentCommand::Interrupt => QueuedInputCommand::Interrupt,
-        AgentCommand::AnswerApproval { .. } => QueuedInputCommand::AnswerApproval,
-    }
-}
-
-// formal: blocked — Give each stored status its own name for the queued input rules. | AgentResponseStatus belongs to cma-conversation-types, which the rules do not import | The rules select the status by that name. | queued_input_facts::every_stored_command_actor_and_status_keeps_its_own_name
-fn queued_status(status: AgentResponseStatus) -> QueuedInputStatus {
-    match status {
-        AgentResponseStatus::Queued => QueuedInputStatus::Queued,
-        AgentResponseStatus::InProgress => QueuedInputStatus::InProgress,
-        AgentResponseStatus::WaitingAction => QueuedInputStatus::WaitingAction,
-        AgentResponseStatus::Completed => QueuedInputStatus::Completed,
-        AgentResponseStatus::Failed => QueuedInputStatus::Failed,
-        AgentResponseStatus::Cancelled => QueuedInputStatus::Cancelled,
-    }
-}
-
 /// Read the stored facts that decide cancellation and editing before dispatch.
-// formal: blocked — Read the stored facts of one admitted command and pass its actor unchanged. | AdmittedAgentCommand carries Serde records | The rules decide from these facts. | queued_input_facts::each_stored_fact_reaches_its_own_field
+// formal: no decision — Supply the stored fields and the exact tags from cma_conversation_domain::retained_queued_input::queued_command_tag and cma_conversation_domain::retained_queued_input::queued_status_tag to cma_conversation_domain::queued_input_rules::permits_queued_edit.
 pub fn queued_input(record: &AdmittedAgentCommand) -> QueuedInput<'_> {
     let envelope = &record.receipt.envelope;
     QueuedInput {
-        command: queued_command(&envelope.command),
+        command: queued_command_tag(&envelope.command),
         actor: &envelope.actor,
-        status: queued_status(record.status),
+        status: queued_status_tag(record.status),
         launch_grant: envelope.has_guild_launch_authority(),
         continuation: envelope.continuation.is_some(),
         external_event: envelope.external_event_key().is_some(),
@@ -79,16 +67,23 @@ pub fn queued_input(record: &AdmittedAgentCommand) -> QueuedInput<'_> {
     }
 }
 impl AdmittedAgentCommand {
+    // formal: no decision — Return the exact cma_conversation_domain::retained_queued_input::effective_queued_command answer and map its sole refusal to Corrupt.
     pub fn effective_command(&self) -> Result<AgentCommand, CommandLedgerError> {
-        let mut command = self.receipt.envelope.command.clone();
-        if let Some(revision) = &self.queued_input {
-            revision.validate(self)?;
-            let AgentCommand::Message { input, .. } = &mut command else {
-                return Err(CommandLedgerError::Corrupt);
-            };
-            input.content = AgentInput::text(&revision.text).content;
-        }
-        Ok(command)
+        let envelope = &self.receipt.envelope;
+        effective_queued_command(
+            envelope.command.clone(),
+            self.queued_input
+                .as_ref()
+                .map(QueuedInputRevision::retained),
+            &envelope.command_id,
+            self.revision,
+            || queued_input(self),
+            |text| {
+                let input = AgentInput::text(text);
+                input.canonical().map(|_| input.content).map_err(|_| ())
+            },
+        )
+        .map_err(|()| CommandLedgerError::Corrupt)
     }
 }
 #[derive(Debug, Clone)]
@@ -180,5 +175,144 @@ impl From<AdmittedQueuedInput> for QueuedInputStatusView {
             response: CommandStatusView::from_record(&value.response),
             binding: value.binding,
         }
+    }
+}
+
+#[cfg(test)]
+mod retained_edit_tests {
+    use super::*;
+    use crate::ids::AgentCommandId;
+    use crate::sandbox::agent_io::{
+        AGENT_IO_SCHEMA_VERSION, AdmissionReceipt, AgentAuthorizationRevision,
+        AgentCommandEnvelope, AgentCommandSource, AgentInputOrder, AgentOwner, AgentResponseStatus,
+        AgentSourceKind, GUILD_LAUNCH_AUTHORITY_PREFIX,
+    };
+    use crate::{AgentId, SubjectId};
+    use cma_conversation_types::sandbox::task_acceptance::{
+        TaskAcceptanceAction, TaskAcceptanceIntent,
+    };
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn retained_edit_uses_exact_receipt_and_only_replaces_message_content() {
+        let id = AgentCommandId("original".into());
+        let subject = SubjectId::new("owner");
+        let order = AgentInputOrder::AfterTurn {
+            turn_sequence: Some(7),
+        };
+        let metadata = BTreeMap::from([("purpose".into(), "review".into())]);
+        let task = TaskAcceptanceIntent {
+            version: 1,
+            action: TaskAcceptanceAction::Retry {
+                task_id: AgentCommandId("task".into()),
+                after_turn_sequence: 7,
+            },
+        };
+        let command = AgentCommand::Message {
+            input: AgentInput {
+                task_acceptance: Some(task.clone()),
+                ..AgentInput::text("original")
+            },
+            order,
+            metadata: metadata.clone(),
+        };
+        let mut source = AdmittedAgentCommand {
+            queued_input: None,
+            receipt: AdmissionReceipt {
+                envelope: AgentCommandEnvelope {
+                    continuation: None,
+                    schema_version: AGENT_IO_SCHEMA_VERSION,
+                    command_id: id.clone(),
+                    agent_id: AgentId("agent".into()),
+                    owner: AgentOwner::Person {
+                        subject: subject.clone(),
+                    },
+                    actor: AgentActor::Human { subject },
+                    source: AgentCommandSource {
+                        kind: AgentSourceKind::Api,
+                        reference: "client".into(),
+                    },
+                    correlation_id: "correlation".into(),
+                    request_fingerprint: "a".repeat(64),
+                    authorization: AgentAuthorizationRevision {
+                        replay_principal: None,
+                        authority_id: "personal-owner".into(),
+                        policy_revision: 1,
+                        grant_revision: None,
+                    },
+                    command: command.clone(),
+                },
+                response_id: None,
+                admitted_at: "2027-01-01T00:00:00Z".into(),
+                agent_order: 1,
+                event_cursor: 1,
+            },
+            key_sha256: "b".repeat(64),
+            queue_deadline: "2027-01-01T00:02:00Z".into(),
+            status: AgentResponseStatus::InProgress,
+            revision: 6,
+            target_turn: Some(8),
+            work: CommandWorkState::default(),
+        };
+        assert_eq!(source.effective_command(), Ok(command));
+        let text = " revised é\n";
+        let edit = QueuedInputRevision {
+            schema_version: 1,
+            command_id: id,
+            command_revision: 2,
+            text: text.into(),
+        };
+        let receipt = source.receipt.clone();
+        source.queued_input = Some(edit.clone());
+        assert_eq!(edit.validate(&source), Ok(()));
+        assert_eq!(
+            source.effective_command(),
+            Ok(AgentCommand::Message {
+                input: AgentInput {
+                    task_acceptance: Some(task),
+                    ..AgentInput::text(text)
+                },
+                order,
+                metadata,
+            })
+        );
+        assert_eq!(source.receipt, receipt);
+        for invalid in [
+            QueuedInputRevision {
+                schema_version: 2,
+                ..edit.clone()
+            },
+            QueuedInputRevision {
+                command_revision: 1,
+                ..edit.clone()
+            },
+            QueuedInputRevision {
+                command_revision: 7,
+                ..edit.clone()
+            },
+            QueuedInputRevision {
+                command_id: AgentCommandId("other".into()),
+                ..edit.clone()
+            },
+            QueuedInputRevision {
+                text: " \n".into(),
+                ..edit.clone()
+            },
+            QueuedInputRevision {
+                text: "x".repeat(crate::sandbox::MAX_AGENT_MESSAGE_BYTES + 1),
+                ..edit.clone()
+            },
+        ] {
+            assert_eq!(invalid.validate(&source), Err(CommandLedgerError::Corrupt));
+            source.queued_input = Some(invalid);
+            assert_eq!(source.effective_command(), Err(CommandLedgerError::Corrupt));
+        }
+        source.queued_input = Some(edit);
+        source.receipt.envelope.authorization.authority_id =
+            format!("{GUILD_LAUNCH_AUTHORITY_PREFIX}grant");
+        assert_eq!(source.effective_command(), Err(CommandLedgerError::Corrupt));
+        source.receipt = receipt;
+        source.receipt.envelope.command = AgentCommand::Interrupt;
+        assert_eq!(source.effective_command(), Err(CommandLedgerError::Corrupt));
     }
 }

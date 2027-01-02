@@ -1,0 +1,7 @@
+--- a/src/retained_queued_input_spec.rs
++++ b/src/retained_queued_input_spec.rs
+@@ -8,2 +8,2 @@
+-    &&& (command is Message) <==> (tag is Message)
+-    &&& (command is Steer) <==> (tag is Steer)
++    &&& (command is Message) ==> (tag is Message)
++    &&& (tag is Steer) ==> (command is Steer)

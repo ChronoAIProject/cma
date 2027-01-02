@@ -1,0 +1,5 @@
+--- a/src/retained_queued_input.rs
++++ b/src/retained_queued_input.rs
+@@ -61,1 +61,1 @@
+-        || edit.command_revision < 2
++        || edit.command_revision <= 2

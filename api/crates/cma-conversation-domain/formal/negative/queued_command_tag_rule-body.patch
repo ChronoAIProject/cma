@@ -1,0 +1,5 @@
+--- a/src/retained_queued_input.rs
++++ b/src/retained_queued_input.rs
+@@ -28,1 +28,1 @@
+-        AgentCommand::Steer { .. } => QueuedInputCommand::Steer,
++        AgentCommand::Steer { .. } => QueuedInputCommand::Message,

@@ -1,0 +1,5 @@
+--- a/src/retained_queued_input_spec.rs
++++ b/src/retained_queued_input_spec.rs
+@@ -70,1 +70,1 @@
+-        canonical.ensures((edit.text,), result)
++        result != Err(()) ==> canonical.ensures((edit.text,), result)

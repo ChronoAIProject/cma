@@ -1,0 +1,7 @@
+--- a/src/retained_queued_input_spec.rs
++++ b/src/retained_queued_input_spec.rs
+@@ -16,2 +16,2 @@
+-    &&& (status is InProgress) <==> (tag is InProgress)
+-    &&& (status is WaitingAction) <==> (tag is WaitingAction)
++    &&& (status is InProgress) ==> (tag is InProgress)
++    &&& (tag is WaitingAction) ==> (status is WaitingAction)

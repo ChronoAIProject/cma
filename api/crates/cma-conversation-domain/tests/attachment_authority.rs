@@ -33,6 +33,9 @@ mod published_text;
 #[path = "boundary/queued_input_rules.rs"]
 mod queued_input_rules;
 
+#[path = "boundary/retained_queued_input.rs"]
+mod retained_queued_input;
+
 #[path = "boundary/turn_fact_rules.rs"]
 mod turn_fact_rules;
 
