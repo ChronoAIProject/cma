@@ -274,12 +274,12 @@ fn a_probe_is_evidence_only_after_a_matched_write() {
 #[test]
 fn only_a_verified_selection_can_supply_repository_scope() {
     use KeyAction::*;
-    let select = |service, broker, need| {
+    let select = |effective, broker, initial| {
         key_access(Seen::Selection {
-            service,
+            effective,
+            initial,
             github: "api-github",
             broker,
-            need,
         })
     };
     for need in [
@@ -287,10 +287,20 @@ fn only_a_verified_selection_can_supply_repository_scope() {
         Some(RepositoryNeed::PrivateRead),
         Some(RepositoryNeed::PublicWrite),
     ] {
-        assert_eq!(select(None, false, need), Prepare);
-        assert_eq!(select(Some("other"), false, need), Unsupported);
-        assert_eq!(select(Some("api-github"), false, need), Unavailable);
-        assert_eq!(select(Some("api-github"), true, need), Verify(need));
+        let initial = need.map(|n| ("api-github", "first", n));
+        let same = Some(("api-github", "first"));
+        let next = Some(("api-github", "next"));
+        let other = need.map(|n| ("other", "first", n));
+        assert_eq!(select(None, false, initial), Prepare);
+        assert_eq!(select(None, true, initial), Prepare);
+        assert_eq!(
+            select(Some(("other", "first")), false, initial),
+            Unsupported
+        );
+        assert_eq!(select(same, false, initial), Unavailable);
+        assert_eq!(select(same, true, initial), Verify(need));
+        assert_eq!(select(next, true, initial), Verify(None));
+        assert_eq!(select(same, true, other), Verify(None));
     }
     for (refused, absent) in [(true, false), (false, true), (false, false)] {
         assert_eq!(

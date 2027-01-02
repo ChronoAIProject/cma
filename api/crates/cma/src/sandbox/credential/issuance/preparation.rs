@@ -40,7 +40,7 @@ fn unavailable() -> CredentialError {
     CredentialError::Unavailable("owner access check unavailable".into())
 }
 
-// formal: blocked — Read the switch before the receipt, then probe only on a miss and persist a positive answer before waiting. | async, MongoDB and HTTP | Decided by access_gap::key_access. | a_positive_probe_cannot_park_create_when_the_offer_write_fails
+// formal: blocked — Read the switch before the receipt, then probe only on a miss and persist a positive answer before waiting. | async, MongoDB and HTTP | Decided by access_gap::key_access and access_offer::offer_step. | a_positive_probe_cannot_park_create_when_the_offer_write_fails
 async fn confirmed_offer(
     grant: &IssuanceGrant<'_>,
     auth: Option<&crate::auth::AuthState>,
@@ -86,7 +86,7 @@ async fn confirmed_offer(
 }
 
 impl ManagedSandboxCredentials {
-    // formal: blocked — Read owner authority and consent before issuer preparation, renew once on refusal and check expired approval before reservation. | async, MongoDB and HTTP | Decided by access_gap::key_access and access_gap::key_step and maintenance_rules::issuer_http_refusal. | access_gap_preparation_renews_once_before_reservation_and_never_repeats_a_mint
+    // formal: blocked — Read owner authority and consent before issuer preparation, renew once on refusal and check expired approval before reservation. | async, MongoDB and HTTP | Decided by access_gap::key_access and access_gap::key_step and maintenance_rules::issuer_http_refusal and access_offer::offer_step and access_renewal::renewal_step and access_consent::review_services and access_consent::missing_names and auth::owner_renewal_rules::approval_bearer_route. | access_gap_preparation_renews_once_before_reservation_and_never_repeats_a_mint
     pub(super) async fn prepare_credential(
         &self,
         sandbox: &Sandbox,
@@ -245,13 +245,13 @@ impl ManagedSandboxCredentials {
                 _ => return Err(unavailable()),
             };
             renewed = true;
-            let next = auth
-                .ok_or_else(unavailable)?
+            let owner_auth = auth.ok_or_else(unavailable)?;
+            let next = owner_auth
                 .renew_refused_credential(&sandbox.owner, &token)
                 .await
                 .map_err(|_| CredentialError::Unavailable("owner renewal unavailable".into()))?;
             let action = key_access(Seen::Renewed {
-                off: auth.is_some_and(|auth| auth.key_access_off()),
+                off: owner_auth.key_access_off(),
                 original: original.is_some(),
                 live: next.is_some(),
                 confirmed,
@@ -295,7 +295,7 @@ impl ManagedSandboxCredentials {
         ))
     }
 
-    // formal: blocked — Verify the selected connection before issuer preparation and check the route before and after adding repository scope. | async, HTTP | Decided by access_gap::key_access. | a_refused_selected_connection_stops_before_scope_preparation_and_dispatch
+    // formal: blocked — Verify the selected connection before issuer preparation and check the route before and after adding repository scope. | async, HTTP | Decided by access_gap::key_access and runtime::GithubCredentialRoute::is_valid. | a_refused_selected_connection_stops_before_scope_preparation_and_dispatch
     async fn prepare_once(
         &self,
         sandbox: &Sandbox,
@@ -310,18 +310,24 @@ impl ManagedSandboxCredentials {
         use layer3_adapter::GithubRepositoryScopeNeed;
 
         let selection = sandbox.credential.selected_connection();
-        let initial = sandbox.credential.selected_repository_connection();
+        let initial = sandbox.credential.source.initial_connection();
         let action = key_access(Seen::Selection {
-            service: selection.map(|row| row.service.as_str()),
+            effective: selection.map(|row| (row.service.as_str(), row.connection_id.as_str())),
             github: GITHUB_SERVICE,
             broker: self.exact_connections.is_some(),
-            need: initial.map(|row| match row.requirement {
-                RepositoryCredentialRequirement::PublicRepositoryWrite => {
-                    RepositoryNeed::PublicWrite
-                }
-                RepositoryCredentialRequirement::PrivateRepositoryRead => {
-                    RepositoryNeed::PrivateRead
-                }
+            initial: initial.map(|row| {
+                (
+                    row.selection.service.as_str(),
+                    row.selection.connection_id.as_str(),
+                    match row.requirement {
+                        RepositoryCredentialRequirement::PublicRepositoryWrite => {
+                            RepositoryNeed::PublicWrite
+                        }
+                        RepositoryCredentialRequirement::PrivateRepositoryRead => {
+                            RepositoryNeed::PrivateRead
+                        }
+                    },
+                )
             }),
         });
         let (selection, broker, need) = match (action, selection, self.exact_connections.as_ref()) {
@@ -435,7 +441,7 @@ impl ManagedSandboxCredentials {
                     _ => return Err(unavailable().into()),
                 }
             }
-            (None, None) => {}
+            (None, _) => {}
             _ => return Err(unavailable().into()),
         }
         Ok((prepared, Some(route)))
