@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/control_helper_rules.rs
++++ b/src/fenced_timeout/control_helper_rules.rs
+@@ -412,3 +412,3 @@
+         None => return ClaimedRestartWork::QualifySource(acceptance, lease),
+-        Some(None) => return ClaimedRestartWork::Corrupt,
++        Some(None) => return ClaimedRestartWork::Conflict,
+         Some(Some(source)) => source,

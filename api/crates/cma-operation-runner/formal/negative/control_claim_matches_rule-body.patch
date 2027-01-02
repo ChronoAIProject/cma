@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/control_helper_rules.rs
++++ b/src/fenced_timeout/control_helper_rules.rs
+@@ -37,3 +37,3 @@
+             (AgentStatus::Stopping, MajorOpKind::StopAgent)
+-                | (AgentStatus::Restarting, MajorOpKind::RestartAgent)
++                | (AgentStatus::Stopping, MajorOpKind::RestartAgent)
+         )
