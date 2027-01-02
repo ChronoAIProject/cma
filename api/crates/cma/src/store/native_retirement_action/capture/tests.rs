@@ -457,3 +457,71 @@ fn migrated_slot_release_remains_anchored_to_the_original_counter() {
         assert!(slot_release_origin(&migrated, &receipt).is_err());
     }
 }
+
+#[test]
+fn slot_release_preserves_exact_origin_and_first_acknowledgement_error() {
+    use crate::sandbox::native_retire::RetirementReceipt;
+    use crate::store::native_retirement_action::transaction::slot_release_origin;
+    use crate::store::sandbox_transactions::ApplyError;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::sandbox::store::SandboxStoreError;
+
+    let accepted = origin();
+    let receipt = RetirementReceipt {
+        sandbox_id: accepted.sandbox_id,
+        owner: accepted.owner_id,
+        op_id: accepted.op_id,
+        op_fence: accepted.op_fence,
+        accepted_at_ms: 1_000,
+    };
+    let fresh = doc! { "op_id": &receipt.op_id, "op_fence": receipt.op_fence as i64 };
+    assert_eq!(slot_release_origin(&doc! {}, &receipt).unwrap(), fresh);
+    assert_eq!(
+        slot_release_origin(&doc! { "owner_slot_released": false }, &receipt).unwrap(),
+        fresh
+    );
+
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "original-provision".into(),
+        MajorOpKind::ProvisionSandbox,
+        "worker".into(),
+        1_000,
+    )
+    .unwrap();
+    lease.op_fence = 11;
+    let mut stored = bson::serialize_to_document(&lease).unwrap();
+    stored.insert("admitted_fence", 3_i64);
+    let mut parent = doc! {
+        "status": "failed",
+        "owner_slot_released": true,
+        "op_lease": stored,
+        "record": { "work": { "next_fence": 30_i64 } },
+    };
+    let legacy = doc! { "op_id": "original-provision", "op_fence": 3_i64 };
+    assert_eq!(slot_release_origin(&parent, &receipt).unwrap(), legacy);
+    parent.insert("status", "retiring");
+    parent.insert("owner_slot_release_origin", legacy.clone());
+    parent.insert(
+        "quota_release_acknowledgement",
+        doc! { "op_id": "another-operation", "origin_fence": Bson::Null },
+    );
+    let corrupt = |row: &Document| match slot_release_origin(row, &receipt) {
+        Err(ApplyError::Domain(SandboxStoreError::Corrupt(message))) => message,
+        _ => panic!("expected corrupt slot authority"),
+    };
+    assert_eq!(
+        corrupt(&parent),
+        "owner slot release authority is inconsistent"
+    );
+    parent.insert(
+        "quota_release_acknowledgement",
+        doc! { "op_id": "original-provision", "origin_fence": Bson::Null },
+    );
+    assert_eq!(corrupt(&parent), "invalid integer field origin_fence");
+    parent.insert(
+        "quota_release_acknowledgement",
+        doc! { "op_id": "original-provision", "origin_fence": 3_i32 },
+    );
+    assert_eq!(slot_release_origin(&parent, &receipt).unwrap(), legacy);
+}

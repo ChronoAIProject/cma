@@ -190,71 +190,103 @@ pub(super) async fn prior_pool_claim(
     Err(invalid())
 }
 
+// formal: open — Decode the exact selected origin with the existing BSON integer and lease decoders. Check the original acknowledgement before encoding the signed fence. | cma_core_store::retirement_slot_rules::retirement_slot_source
 pub(in crate::store) fn slot_release_origin(
     parent: &Document,
     fresh: &crate::sandbox::native_retire::RetirementReceipt,
 ) -> Result<Document, ApplyError> {
-    let invalid = || child_error("owner slot release authority is inconsistent");
-    let stored = parent.get("owner_slot_release_origin");
-    let acknowledged = parent.get("quota_release_acknowledgement");
-    let released = match parent.get("owner_slot_released") {
-        Some(Bson::Boolean(value)) => *value,
-        None => false,
-        _ => return Err(invalid()),
+    use cma_core_store::retirement_slot_rules::{
+        retirement_slot_ack, retirement_slot_lease_allowed, retirement_slot_operation_allowed,
+        retirement_slot_previous, retirement_slot_source, SlotField, SlotOperation,
+        SlotOriginSource,
     };
-    let (op_id, fence) = match (released, stored) {
-        (false, None) if acknowledged.is_none() => (Bson::from(&fresh.op_id), fresh.op_fence),
-        (true, Some(Bson::Document(origin))) => {
-            let op_id = origin
-                .get("op_id")
-                .filter(|value| valid_release_op(value))
-                .ok_or_else(invalid)?;
+
+    let invalid = || child_error("owner slot release authority is inconsistent");
+    let released = match parent.get("owner_slot_released") {
+        None => SlotField::Missing,
+        Some(Bson::Null) => SlotField::Null,
+        Some(Bson::Boolean(value)) => SlotField::Value(*value),
+        Some(_) => SlotField::WrongType,
+    };
+    let acknowledged = slot_document(parent.get("quota_release_acknowledgement"));
+    let selected = retirement_slot_source(
+        released,
+        slot_document(parent.get("owner_slot_release_origin")),
+        parent.contains_key("quota_release_acknowledgement"),
+        parent.get_str("status"),
+        slot_document(parent.get("op_lease")),
+    );
+    let (operation, fence) = match selected {
+        SlotOriginSource::Fresh => (Bson::from(&fresh.op_id), fresh.op_fence),
+        SlotOriginSource::Stored(origin) => {
+            let Some(op_id) = origin.get("op_id") else {
+                return Err(invalid());
+            };
+            if !retirement_slot_operation_allowed(slot_operation(Some(op_id))) {
+                return Err(invalid());
+            }
             (op_id.clone(), positive_integer(origin, "op_fence")?)
         }
-        (true, None) if parent.get_str("status").ok() == Some("failed") => {
-            if let Some(Bson::Document(_)) = parent.get("op_lease") {
-                let lease: ActiveOpLease =
-                    mongodb::bson::deserialize_from_bson(parent["op_lease"].clone())
-                        .map_err(child_error)?;
-                if !matches!(
-                    lease.op_kind,
-                    MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
-                ) {
-                    return Err(invalid());
-                }
-                let fence = super::retirement_origin_fence(parent, &lease)?;
-                (Bson::String(lease.op_id), fence)
-            } else {
-                let work = parent
-                    .get_document("record")
-                    .and_then(|row| row.get_document("work"))
+        SlotOriginSource::LegacyLease(stored) => {
+            let lease: ActiveOpLease =
+                mongodb::bson::deserialize_from_bson(Bson::Document(stored.clone()))
                     .map_err(child_error)?;
-                let fence = positive_integer(work, "next_fence")?
-                    .checked_sub(1)
-                    .filter(|fence| *fence > 0)
-                    .ok_or_else(invalid)?;
-                (Bson::Null, fence)
+            if !retirement_slot_lease_allowed(lease.op_kind) {
+                return Err(invalid());
             }
+            let fence = super::retirement_origin_fence(parent, &lease)?;
+            (Bson::String(lease.op_id), fence)
         }
-        _ => return Err(invalid()),
+        SlotOriginSource::LegacyCounter => {
+            let work = parent
+                .get_document("record")
+                .and_then(|record| record.get_document("work"))
+                .map_err(child_error)?;
+            let fence = retirement_slot_previous(positive_integer(work, "next_fence")?)
+                .ok_or_else(invalid)?;
+            (Bson::Null, fence)
+        }
+        SlotOriginSource::Refused => return Err(invalid()),
     };
-    if !valid_release_op(&op_id) || fence == 0 {
+    let ack = match acknowledged {
+        SlotField::Missing => SlotField::Missing,
+        SlotField::Null => SlotField::Null,
+        SlotField::WrongType => SlotField::WrongType,
+        SlotField::Value(row) => SlotField::Value((
+            slot_operation(row.get("op_id")),
+            positive_integer(row, "origin_fence"),
+        )),
+    };
+    if !retirement_slot_ack(slot_operation(Some(&operation)), fence, ack)? {
         return Err(invalid());
     }
-    if let Some(ack) = acknowledged {
-        let ack = ack.as_document().ok_or_else(invalid)?;
-        if ack.get("op_id") != Some(&op_id) || positive_integer(ack, "origin_fence")? != fence {
-            return Err(invalid());
-        }
-    }
-    Ok(doc! { "op_id": op_id, "op_fence": i64::try_from(fence).map_err(child_error)? })
+    Ok(doc! { "op_id": operation, "op_fence": i64::try_from(fence).map_err(child_error)? })
 }
 
-fn valid_release_op(value: &Bson) -> bool {
-    matches!(value, Bson::Null)
-        || value
-            .as_str()
-            .is_some_and(|id| !id.trim().is_empty() && !id.chars().any(char::is_control))
+// formal: no decision — Carry each document lookup's BSON shape as a distinct slot field.
+fn slot_document(
+    stored: Option<&Bson>,
+) -> cma_core_store::retirement_slot_rules::SlotField<&Document> {
+    use cma_core_store::retirement_slot_rules::SlotField;
+    match stored {
+        None => SlotField::Missing,
+        Some(Bson::Null) => SlotField::Null,
+        Some(Bson::Document(document)) => SlotField::Value(document),
+        Some(_) => SlotField::WrongType,
+    }
+}
+
+// formal: no decision — Carry each operation lookup's BSON shape as a distinct slot observation.
+fn slot_operation(
+    value: Option<&Bson>,
+) -> cma_core_store::retirement_slot_rules::SlotOperation<'_> {
+    use cma_core_store::retirement_slot_rules::SlotOperation;
+    match value {
+        None => SlotOperation::Missing,
+        Some(Bson::Null) => SlotOperation::Null,
+        Some(Bson::String(text)) => SlotOperation::Text(text),
+        Some(_) => SlotOperation::WrongType,
+    }
 }
 
 pub(super) struct ClosedHierarchy {
