@@ -90,3 +90,5 @@ pub use store::usage_reports::benchmark_ranked_projections;
 
 #[cfg(feature = "reporting")]
 pub use store::measured_receipt::{measured_receipt_at, MeasuredReceiptHistory};
+
+pub mod source_metric_wire;

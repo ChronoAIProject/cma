@@ -28,6 +28,18 @@
     {
       "caller": "cma_usage",
       "caller_kind": "lib",
+      "alias": "cma_sandbox_contract",
+      "package": "cma-sandbox-contract",
+      "version": "0.1.0",
+      "library": "cma_sandbox_contract",
+      "crate_types": [
+        "lib"
+      ],
+      "features": []
+    },
+    {
+      "caller": "cma_usage",
+      "caller_kind": "lib",
       "alias": "cma_platform",
       "package": "cma-platform",
       "version": "0.1.0",

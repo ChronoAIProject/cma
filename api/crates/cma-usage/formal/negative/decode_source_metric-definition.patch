@@ -1,0 +1,5 @@
+--- a/src/source_metric_wire_spec.rs
++++ b/src/source_metric_wire_spec.rs
+@@ -17,1 +17,1 @@
+-        SourceMetricWire::VolumeCapacity => metric is VolumeCapacity,
++        SourceMetricWire::VolumeCapacity => metric is VolumeCapacity || metric is VolumeUsed,

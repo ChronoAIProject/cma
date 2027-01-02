@@ -1262,3 +1262,5 @@ fn measured_binding_overlap_uses_the_whole_minute_cohort() {
         minute
     ));
 }
+
+mod source_metric_wire;

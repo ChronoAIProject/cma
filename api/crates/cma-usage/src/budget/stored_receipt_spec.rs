@@ -14,7 +14,7 @@ pub open spec fn stored_receipt_identity(receipt: StoredReceipt<'_>, parent: Sto
 pub open spec fn certified_units_rule(
     receipt: StoredReceipt<'_>, parent: StoredParent<'_>, result: Option<u64>,
 ) -> bool {
-    let value = crate::budget::valued_units(parent.policy, receipt.input_tokens, receipt.output_tokens);
+    let value = cma_platform::budget::valued_units(parent.policy, receipt.input_tokens, receipt.output_tokens);
     let admissible = stored_receipt_identity(receipt, parent) && value <= i64::MAX;
     match result {
         Some(units) => admissible && units == value,

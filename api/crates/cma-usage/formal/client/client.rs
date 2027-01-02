@@ -653,13 +653,14 @@ pub fn check_owner_policy_limits() {
 }
 
 pub fn check_model_limits() {
-    use cma_usage::budget::{validate_model, BudgetError};
+    use cma_platform::budget::request_model::validate_model;
+    use cma_usage::budget::BudgetError;
     let actual = validate_model("sample", 1_048_577, true);
     assert(actual == Err(BudgetError::InvalidPolicy));
 }
 
 pub fn check_fingerprint() {
-    use cma_usage::budget::valid_fingerprint;
+    use cma_platform::budget::request_model::valid_fingerprint;
     let mut bytes = Vec::new();
     bytes.push(b'G');
     let is_digest = valid_fingerprint(bytes.as_slice());
@@ -667,7 +668,8 @@ pub fn check_fingerprint() {
 }
 
 pub fn check_request_quote() {
-    use cma_usage::budget::{quote_validated, BudgetError, RequestModelPolicy};
+    use cma_platform::budget::request_model::quote_validated;
+    use cma_usage::budget::{BudgetError, RequestModelPolicy};
     let policy = example_policy();
     let model = RequestModelPolicy { model: String::new(), input_overhead_tokens: 4 };
     let actual = quote_validated(&model, &policy, "", 5, 0, "0123456789abcdefABCDEF01234567890123456789abcdefABCDEF0123456789");
@@ -921,3 +923,5 @@ mod receipt_query_plan_client;
 mod parent_view_rules_client;
 #[path = "credit_standing_client.rs"]
 mod credit_standing;
+
+mod source_metric_wire_client;

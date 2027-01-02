@@ -2496,3 +2496,17 @@ items = [
     "budget::parent_view_rules",
     "budget::parent_view_rules::stored_parent_view_is_valid",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve native measured evidence metric tags across the retained wire format."
+items = [
+    "source_metric_wire",
+    "source_metric_wire::SourceMetricWire",
+    "source_metric_wire::SourceMetricWire::CpuCounter",
+    "source_metric_wire::SourceMetricWire::VolumeCapacity",
+    "source_metric_wire::SourceMetricWire::VolumeUsed",
+    "source_metric_wire::SourceMetricWire::WorkingSet",
+    "source_metric_wire::decode_source_metric",
+    "source_metric_wire::encode_source_metric",
+]

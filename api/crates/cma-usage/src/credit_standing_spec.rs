@@ -28,7 +28,7 @@ pub open spec fn standing_response_rule(
 }
 
 pub open spec fn valid_answer(before: CreditStanding, incoming: StandingEvidence, now: u64) -> bool {
-    standing_revision_admitted_rule(before, incoming, true)
+    episode::standing_revision_admitted_rule(before, incoming, true)
         && incoming.observed_at_ms <= now < incoming.valid_until_ms
         && incoming.valid_until_ms as int - incoming.observed_at_ms as int <= 300_000
         && (incoming.state is NotBilled ==> !incoming.low)
