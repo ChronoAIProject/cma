@@ -54,10 +54,7 @@ pub open spec fn control_retry_digest_read_result<T, R, H>(
     let signed_sequence = sequence <= i64::MAX as u64;
     let exact = row matches Some(receipt)
         && (receipt.operation matches Some(id) && id@ == operation@)
-        && (match receipt.origin {
-            Some(stored) => origin as int == stored as int,
-            None => origin > i64::MAX as u64,
-        })
+        && (receipt.origin matches Some(stored) && origin as int == stored as int)
         && (receipt.sequence matches Some(stored) && sequence as int == stored as int);
     match result {
         RetryDigestRead::DoesNotMatch => !has_receipt || (signed_sequence && !exact),

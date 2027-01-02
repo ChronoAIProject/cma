@@ -35,7 +35,10 @@ pub fn check_control_retry_digest_read() {
     let exhausted = control_retry_digest_read("delete", 4, u64::MAX, Some(10u64), Some(RetainedRetryReceipt {
         row: 20u64, operation: Some("delete"), origin: Some(4), sequence: Some(7),
     }), Some(30u64));
-    assert((selected matches RetryDigestRead::Compare { tail: 10, row: 20, integrity: 30 }) && missing is DoesNotMatch && exhausted is SequenceCorrupt); // checks control_retry_digest_read_result with control_retry_rules_client::check_control_retry_digest_read in control_retry_rules::retry_digest_requires_an_exact_retained_receipt_and_history
+    let overflow_origin = control_retry_digest_read("delete", u64::MAX, 7, Some(10u64), Some(RetainedRetryReceipt {
+        row: 20u64, operation: Some("delete"), origin: None, sequence: Some(7),
+    }), Some(30u64));
+    assert((selected matches RetryDigestRead::Compare { tail: 10, row: 20, integrity: 30 }) && missing is DoesNotMatch && exhausted is SequenceCorrupt && overflow_origin is DoesNotMatch); // checks control_retry_digest_read_result with control_retry_rules_client::check_control_retry_digest_read in control_retry_rules::retry_digest_requires_an_exact_retained_receipt_and_history
 }
 
 
