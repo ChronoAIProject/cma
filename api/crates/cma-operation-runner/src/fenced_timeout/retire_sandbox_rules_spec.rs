@@ -103,8 +103,8 @@ pub open spec fn retirement_readback_result(
         && stored_purge_after is Some && stored_purge_after->0@ == purge_after@)
 }
 
-pub open spec fn retirement_seal_result(
-    observed: RetirementSealObservation<'_>,
+pub open spec fn retirement_seal_result<E>(
+    observed: RetirementSealObservation<'_, E>,
     action: RetirementSealAction,
 ) -> bool {
     let receipt = observed.prefix.receipt;
@@ -114,7 +114,7 @@ pub open spec fn retirement_seal_result(
         && observed.prefix.kind is RetireSandbox
         && 1 <= receipt.write_fence <= parent.write_fence;
     let bound_origin = observed.origin == Some(receipt.write_fence);
-    let released = observed.slot_released matches Some(Some(released)) && released;
+    let released = observed.slot_released matches Some(Ok(released)) && released;
     match action {
         RetirementSealAction::ReadOrigin => lineage && observed.origin is None,
         RetirementSealAction::ReadSlotRelease => lineage && bound_origin && observed.slot_released is None,

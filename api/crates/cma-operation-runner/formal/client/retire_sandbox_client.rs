@@ -119,19 +119,20 @@ pub fn check_retirement_readback(expected: RetirementIdentity<'_>, observed: Ret
 }
 
 
-pub fn check_retirement_seal(observed: RetirementSealObservation<'_>) {
+pub fn check_retirement_seal(observed: RetirementSealObservation<'_, u8>) {
     let action = retirement_seal_action(observed);
     let receipt = RetirementIdentity { sandbox: "s", owner: "owner", operation: "op", write_fence: 4 };
     let prefix = RetirementSealPrefix {
         receipt, parent: RetirementIdentity { write_fence: 9, ..receipt },
         kind: MajorOpKind::RetireSandbox,
     };
-    let exact = RetirementSealObservation { prefix, origin: Some(4), slot_released: Some(Some(true)) };
+    let exact = RetirementSealObservation { prefix, origin: Some(4), slot_released: Some(Ok(true)) };
     let accepted = retirement_seal_action(exact);
-    let no_release = retirement_seal_action(RetirementSealObservation { slot_released: Some(None), ..exact });
+    let no_release = retirement_seal_action(RetirementSealObservation { slot_released: Some(Err(1u8)), ..exact });
+    let wrong_type = retirement_seal_action(RetirementSealObservation { slot_released: Some(Err(2u8)), ..exact });
     let moved = retirement_seal_action(RetirementSealObservation { origin: Some(9), ..exact });
     let waiting = retirement_seal_action(RetirementSealObservation { origin: None, ..exact });
-    assert(accepted is ReadExpectedDebts && no_release is Refused && moved is Refused && waiting is ReadOrigin); // checks retirement_seal_result with retire_sandbox_client::check_retirement_seal in fenced_timeout::retire_sandbox::retirement_seal_preserves_origin_across_takeover
+    assert(accepted is ReadExpectedDebts && no_release is Refused && wrong_type is Refused && moved is Refused && waiting is ReadOrigin); // checks retirement_seal_result with retire_sandbox_client::check_retirement_seal in fenced_timeout::retire_sandbox::retirement_seal_preserves_origin_across_takeover
     let ghost receipt = observed.prefix.receipt;
     let ghost parent = observed.prefix.parent;
     let ghost same = observed.prefix.kind is RetireSandbox && receipt.sandbox@ == parent.sandbox@
@@ -140,7 +141,7 @@ pub fn check_retirement_seal(observed: RetirementSealObservation<'_>) {
     let ghost origin = observed.origin == Some(receipt.write_fence);
     assert((action is ReadOrigin) == (same && observed.origin is None));
     assert((action is ReadSlotRelease) == (same && origin && observed.slot_released is None));
-    assert((action is ReadExpectedDebts) == (same && origin && observed.slot_released == Some(Some(true))));
+    assert((action is ReadExpectedDebts) == (same && origin && observed.slot_released == Some(Ok(true))));
     assert((action is Refused) == !(action is ReadOrigin || action is ReadSlotRelease || action is ReadExpectedDebts));
 }
 
