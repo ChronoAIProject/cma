@@ -1,0 +1,10 @@
+--- a/src/fenced_timeout/provision_capture_prefix_spec.rs
++++ b/src/fenced_timeout/provision_capture_prefix_spec.rs
+@@ -98,5 +98,6 @@
+             action is Refused
+         },
+-        LegacyCaptureObservation::Claim(_, _, _) => action is Refused,
++        LegacyCaptureObservation::Claim(origin, _, _) => action is Refused
++            || (action matches LegacyCaptureAction::CheckMember(actual) && *actual == *origin),
+         LegacyCaptureObservation::Member(matches_member) =>
+             (matches_member && action is Accepted) || (!matches_member && action is Refused),

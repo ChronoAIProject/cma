@@ -21,6 +21,9 @@ mod create_prepared_client;
 #[path = "prepared_create_store_client.rs"]
 mod prepared_create_store_client;
 
+#[path = "provision_capture_prefix_client.rs"]
+mod provision_capture_prefix_client;
+
 #[path = "provision_sandbox_client.rs"]
 mod provision_sandbox_client;
 

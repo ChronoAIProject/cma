@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/provision_capture_prefix.rs
++++ b/src/fenced_timeout/provision_capture_prefix.rs
+@@ -154,4 +154,5 @@
+             }
+         }
++        Observation::Claim(origin, None, Some(_)) => Action::CheckMember(origin),
+         Observation::Member(true) => Action::Accepted,
+         Observation::Revision(_, _)
