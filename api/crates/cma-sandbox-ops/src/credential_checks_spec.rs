@@ -38,7 +38,11 @@ pub open spec fn credential_source_result(
                 && (result is Refuse <==> !observed.valid_route->0)
         }
     } else if source is Binding && observed.binding is None {
-        (result is ReadBinding) && (result->id) == source->id && (result->tool_endpoint) == source->tool_endpoint
+        match (source, result) {
+            (MaterialSource::Binding { id, tool_endpoint }, SourceAction::ReadBinding { id: read_id, tool_endpoint: read_endpoint }) =>
+                id == read_id && tool_endpoint == read_endpoint,
+            _ => !(source is Binding) && result is ReadBinding,
+        }
     } else {
         let admissible = supplied && match source {
             MaterialSource::Binding { .. } => {
