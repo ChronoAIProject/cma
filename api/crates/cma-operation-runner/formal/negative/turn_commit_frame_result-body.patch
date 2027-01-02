@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_rules.rs
++++ b/src/fenced_timeout/turn_delivery_rules.rs
+@@ -363,3 +363,3 @@
+         match current.checked_add(1) {
+-            Some(next) => Some(next),
++            Some(next) => Some(current),
+             None => return Err(TurnFrameRefusal::RevisionOverflow),
