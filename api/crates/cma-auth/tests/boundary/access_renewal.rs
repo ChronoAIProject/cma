@@ -189,16 +189,16 @@ fn only_the_live_holder_can_replace_the_generation() {
         LeaseUpdate::Lost
     );
     assert_eq!(
-        lease_update(true, true, true, false, (false, false), true, None),
-        LeaseUpdate::Lost
-    );
-    assert_eq!(
         lease_update(true, true, true, true, (false, true), true, None),
         LeaseUpdate::Exhausted
     );
     assert_eq!(
         lease_update(true, true, true, true, (true, false), false, None),
         LeaseUpdate::Exhausted
+    );
+    assert_eq!(
+        lease_update(true, true, true, false, (false, false), true, None),
+        LeaseUpdate::Lost
     );
 }
 

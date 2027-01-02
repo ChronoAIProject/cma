@@ -62,12 +62,12 @@ pub fn check_lease_update() {
     assert(answer5 is Lost);
     let answer6 = lease_update(true, true, false, true, (true, true), true, None);
     assert(answer6 is Lost);
-    let answer7 = lease_update(true, true, true, false, (false, false), true, None);
-    assert(answer7 is Lost);
-    let answer8 = lease_update(true, true, true, true, (false, true), true, None);
+    let answer7 = lease_update(true, true, true, true, (false, true), true, None);
+    assert(answer7 is Exhausted);
+    let answer8 = lease_update(true, true, true, true, (true, false), false, None);
     assert(answer8 is Exhausted);
-    let answer9 = lease_update(true, true, true, true, (true, false), false, None);
-    assert(answer9 is Exhausted); // checks lease_update_rule with access_renewal_client::check_lease_update in access_renewal::only_the_live_holder_can_replace_the_generation
+    let answer9 = lease_update(true, true, true, false, (false, false), true, None);
+    assert(answer9 is Lost); // checks lease_update_rule with access_renewal_client::check_lease_update in access_renewal::only_the_live_holder_can_replace_the_generation
 }
 
 pub fn check_verification_step() {
