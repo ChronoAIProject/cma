@@ -410,4 +410,33 @@ pub open spec fn provision_progress_timestamp_result(retained: &str, sampled: &s
     (precedes ==> selected@ == retained@) && (!precedes ==> selected@ == sampled@)
 }
 
+pub open spec fn provision_credential_result(
+    observed: ProvisionCredentialObservation<'_>, action: ProvisionCredentialAction,
+) -> bool {
+    let original = observed matches ProvisionCredentialObservation::Material { sandbox, owner, same_source, generation }
+        && (sandbox.0@, owner.0@) == (sandbox.1@, owner.1@) && same_source && generation == 1;
+    let source = observed matches ProvisionCredentialObservation::Source(allowed) && allowed;
+    let managed = observed matches ProvisionCredentialObservation::Connection(allowed, managed)
+        && allowed && managed;
+    let provided = observed matches ProvisionCredentialObservation::Connection(allowed, managed)
+        && allowed && !managed;
+    let parsed = observed matches ProvisionCredentialObservation::Expiry(Some(_), _);
+    let grant = observed matches ProvisionCredentialObservation::Grant { actual, expected: Some(expected), .. }
+        && actual@ == expected@;
+    let expiring = observed matches ProvisionCredentialObservation::Grant { expires, now, margin, .. }
+        && expires as int <= now as int + margin as int;
+    &&& action is ValidateSource <==> original
+    &&& action is ValidateConnection <==> source
+    &&& action is ReadExpiry <==> managed
+    &&& match action {
+        ProvisionCredentialAction::ReadGrant { expires, now } =>
+            observed matches ProvisionCredentialObservation::Expiry(Some(original_expiry), sampled)
+                && (expires, now) == (original_expiry, sampled),
+        _ => !parsed,
+    }
+    &&& action is Ready <==> (provided || (grant && !expiring))
+    &&& action is Expiring <==> (grant && expiring)
+    &&& action is Refuse <==> !(original || source || managed || provided || parsed || grant)
+}
+
 }

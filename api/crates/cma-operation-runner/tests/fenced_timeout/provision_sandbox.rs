@@ -1181,3 +1181,56 @@ fn provision_progress_preserves_ownership_and_never_regresses_time() {
     assert_eq!(provision_progress_timestamp(later, prior), later);
     assert_eq!(provision_progress_timestamp(prior, prior), prior);
 }
+
+#[test]
+fn provision_credential_keeps_grant_and_inclusive_expiry_refusals() {
+    use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+        provision_credential as next, ProvisionCredentialAction as Action,
+        ProvisionCredentialObservation as Observation,
+    };
+
+    assert_eq!(
+        next(Observation::Material {
+            sandbox: ("original", "another"),
+            owner: ("owner", "owner"),
+            same_source: true,
+            generation: 1,
+        }),
+        Action::Refuse
+    );
+    assert_eq!(
+        next(Observation::Material {
+            sandbox: ("original", "original"),
+            owner: ("owner", "owner"),
+            same_source: true,
+            generation: 1,
+        }),
+        Action::ValidateSource
+    );
+    assert_eq!(next(Observation::Source(false)), Action::Refuse);
+    assert_eq!(next(Observation::Connection(false, true)), Action::Refuse);
+    assert_eq!(next(Observation::Connection(true, false)), Action::Ready);
+    assert_eq!(next(Observation::Connection(true, true)), Action::ReadExpiry);
+    assert_eq!(next(Observation::Expiry(None, 5)), Action::Refuse);
+    assert_eq!(
+        next(Observation::Expiry(Some(35), 5)),
+        Action::ReadGrant { expires: 35, now: 5 }
+    );
+    let grant = |expires, now, expected| {
+        next(Observation::Grant {
+            expires,
+            now,
+            margin: 30,
+            actual: "original-grant",
+            expected,
+        })
+    };
+    assert_eq!(grant(35, 5, Some("another-grant")), Action::Refuse);
+    assert_eq!(grant(35, 5, None), Action::Refuse);
+    assert_eq!(grant(35, 5, Some("original-grant")), Action::Expiring);
+    assert_eq!(grant(36, 5, Some("original-grant")), Action::Ready);
+    assert_eq!(
+        grant(u64::MAX, u64::MAX - 1, Some("original-grant")),
+        Action::Expiring
+    );
+}

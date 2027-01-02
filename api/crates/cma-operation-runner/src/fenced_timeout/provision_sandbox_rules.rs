@@ -821,3 +821,66 @@ pub fn provision_progress_timestamp<'a>(retained: &'a str, sampled: &'a str) -> 
         sampled
     }
 }
+
+/// Ordered observations of the original Bootstrap credential material.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionCredentialObservation<'a> {
+    Material {
+        sandbox: (&'a str, &'a str),
+        owner: (&'a str, &'a str),
+        same_source: bool,
+        generation: u64,
+    },
+    Source(bool),
+    Connection(bool, bool),
+    Expiry(Option<u64>, u64),
+    Grant {
+        expires: u64,
+        now: u64,
+        margin: u64,
+        actual: &'a str,
+        expected: Option<&'a str>,
+    },
+}
+
+/// The next check, original refusal, or permission to deliver the credential.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProvisionCredentialAction {
+    ValidateSource,
+    ValidateConnection,
+    ReadExpiry,
+    ReadGrant { expires: u64, now: u64 },
+    Ready,
+    Refuse,
+    Expiring,
+}
+
+/// Rule — Qualify the original generation-one credential and connection. Managed delivery checks the original grant before the inclusive expiry margin.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provision_credential_result(observed, action)))]
+pub fn provision_credential(observed: ProvisionCredentialObservation<'_>) -> ProvisionCredentialAction {
+    use ProvisionCredentialAction as Action;
+    use ProvisionCredentialObservation as Observation;
+
+    match observed {
+        Observation::Material { sandbox, owner, same_source, generation }
+            if sandbox.0 == sandbox.1 && owner.0 == owner.1 && same_source && generation == 1 =>
+        {
+            Action::ValidateSource
+        }
+        Observation::Source(true) => Action::ValidateConnection,
+        Observation::Connection(true, true) => Action::ReadExpiry,
+        Observation::Connection(true, false) => Action::Ready,
+        Observation::Expiry(Some(expires), now) => Action::ReadGrant { expires, now },
+        Observation::Grant { expires, now, margin, actual, expected: Some(expected) }
+            if actual == expected =>
+        {
+            if expires <= now.saturating_add(margin) {
+                Action::Expiring
+            } else {
+                Action::Ready
+            }
+        }
+        _ => Action::Refuse,
+    }
+}

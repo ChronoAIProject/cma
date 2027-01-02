@@ -15,6 +15,7 @@ use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
     ProvisionRollbackHome, ProvisionRosterAction, ProvisionRosterObservation,
     provision_bootstrap_request_action, provision_rollback_home,
     provision_progress_timestamp, provision_progress_write, ProvisionProgressAction,
+    provision_credential, ProvisionCredentialAction, ProvisionCredentialObservation,
     ProvisionProgressWrite,
 };
 use cma_sandbox_domain::status::SandboxStatus;
@@ -333,6 +334,16 @@ pub fn check_provision_progress_timestamp(retained: &str, sampled: &str) {
     let output = provision_progress_timestamp(retained, sampled);
     let tie = provision_progress_timestamp(retained, retained);
     assert(tie@ == retained@ && (!cma_operation_runner::writer::lexically_before(sampled.spec_bytes(), retained.spec_bytes()) ==> output@ == sampled@)); // checks provision_progress_timestamp_result with provision_sandbox_client::check_provision_progress_timestamp in fenced_timeout::provision_sandbox::provision_progress_preserves_ownership_and_never_regresses_time
+}
+
+pub fn check_provision_credential(actual: &str, expected: &str) {
+    use ProvisionCredentialAction as Action;
+    use ProvisionCredentialObservation as Observation;
+    let bad_expiry = provision_credential(Observation::Expiry(None, 5));
+    let supplied = provision_credential(Observation::Connection(true, false));
+    let invalid = provision_credential(Observation::Grant { expires: 35, now: 5, margin: 30, actual, expected: None });
+    let bound = provision_credential(Observation::Grant { expires: 35, now: 5, margin: 30, actual, expected: Some(expected) });
+    assert(bad_expiry is Refuse && supplied == Action::Ready && invalid is Refuse && (actual@ == expected@ ==> bound is Expiring) && (actual@ != expected@ ==> bound is Refuse)); // checks provision_credential_result with provision_sandbox_client::check_provision_credential in fenced_timeout::provision_sandbox::provision_credential_keeps_grant_and_inclusive_expiry_refusals
 }
 
 }
