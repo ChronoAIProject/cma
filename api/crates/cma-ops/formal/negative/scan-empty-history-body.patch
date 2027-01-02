@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -392,2 +392,4 @@
+     }
++    let mut history = history;
++    history.insert(String::new());
+     history

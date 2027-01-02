@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -80,3 +80,3 @@
+ ) -> bool {
+-    after =~= before.union(accepted)
++    before.subset_of(after)
+ }
