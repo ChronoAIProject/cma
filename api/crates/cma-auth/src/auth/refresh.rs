@@ -25,8 +25,20 @@ pub async fn refresh_if_needed(
     if !due(state) || !auth.requires_credential() {
         return Ok(());
     }
+    renew_current(auth, state, false).await
+}
+
+// formal: core — Renew the observed generation under the existing lease and continue only with its retained handle. | person_access::ended_source
+pub(super) async fn renew_current(
+    auth: &AuthState,
+    state: &mut SubjectAuthState,
+    force: bool,
+) -> Result<(), StoreError> {
     let source = state.renewal();
-    refresh(auth, state, false).await?;
+    if force && source == crate::person_access::Renewal::Absent {
+        return Ok(());
+    }
+    refresh(auth, state, force).await?;
     if crate::person_access::ended_source(source, state.access_handle.is_some())
         == crate::person_access::EndedSource::UseHandle
         && state.renewal() == crate::person_access::Renewal::Handle
