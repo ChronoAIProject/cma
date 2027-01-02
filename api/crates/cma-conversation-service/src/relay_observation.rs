@@ -16,7 +16,7 @@ use crate::{
         observation_agent_id, observation_agent_source, observation_body_limit,
         observation_eligible, observation_personal_submit, observation_requires_caller,
         observation_resolved_agent, observation_snapshot_fallback, observation_specific_read_error,
-        observation_thread_id, observation_transfer_authority, ObservationAgentSource,
+        observation_transfer_authority, ObservationAgentSource,
         ObservationResolvedAgent,
     },
     observation_trace::{self as trace, Decision, OpenTrace},
@@ -219,14 +219,7 @@ pub fn agent(request: &Request, body: &[u8]) -> Result<AgentId, ()> {
                     .map(str::to_owned)
             }),
         ObservationAgentSource::AguiQuery => {
-            let url = reqwest::Url::parse(&format!("http://read.invalid{}", request.uri()))
-                .map_err(|_| ())?;
-            let ids: Vec<_> = url
-                .query_pairs()
-                .filter(|(key, _)| key == "thread_id")
-                .map(|(_, value)| value.into_owned())
-                .collect();
-            observation_thread_id(&ids).cloned()
+            crate::observation_control::read_unique_query_value(request.uri(), "thread_id")?
         }
         ObservationAgentSource::AgentEvents => path
             .strip_prefix("/api/v2/agents/")

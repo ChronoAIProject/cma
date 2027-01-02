@@ -1,0 +1,7 @@
+--- a/src/observation_query_policy_spec.rs
++++ b/src/observation_query_policy_spec.rs
+@@ -20,3 +20,3 @@
+         Some(_) => observation_unique_query_prefix(keys, keys.len() as int, requested, selected),
+-        None => !observation_single_query_match(keys, keys.len() as int, requested),
++        None => true,
+     }

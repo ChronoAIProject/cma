@@ -606,6 +606,8 @@ items = [
     "observation_route_policy::observation_response_surface",
     "observation_route_policy::observation_agent_source",
     "observation_route_policy::observation_thread_id",
+    "observation_query_policy",
+    "observation_query_policy::observation_unique_query_index",
     "observation_route_policy::observation_body_limit",
     "observation_route_policy::observation_transfer_authority",
     "observation_route_policy::observation_requires_caller",

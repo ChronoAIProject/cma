@@ -3330,3 +3330,6 @@ mod replay_identity;
 
 #[path = "boundary/command_status_rules.rs"]
 mod command_status_rules;
+
+#[path = "boundary/observation_query_policy.rs"]
+mod observation_query_policy;

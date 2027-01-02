@@ -47,6 +47,7 @@ pub fn observer_refusal(code: Option<&str>) -> bool {
     matches!(code, Some(reason) if reason == "relay_observer_capacity_exhausted")
 }
 
+use crate::observation_query_policy::observation_unique_query_index;
 use axum::{
     body::{to_bytes, Body},
     extract::Request,
@@ -67,23 +68,28 @@ pub fn approval_reply(request: &Request, body: &[u8]) -> bool {
     resume_items(items.map(Vec::len))
 }
 
-// formal: core — Keep query decoding at the URL boundary and preserve the first two matching values in wire order. | observation_control::bounded_replay
+// formal: core — Decode the sole exact follow value after the checked event request and require literal false. | observation_control::bounded_replay
 pub fn finite_agui_replay(request: &Request) -> bool {
     let method = request.method().as_str();
     let path = request.uri().path();
     if !events_route(method, path) {
         return false;
     }
-    let Ok(url) = reqwest::Url::parse(&format!("http://read.invalid{}", request.uri())) else {
+    let Ok(follow) = read_unique_query_value(request.uri(), "follow") else {
         return false;
     };
-    let mut follows = url
-        .query_pairs()
-        .filter(|(key, _)| follow_key(key))
-        .map(|(_, value)| value);
-    let first = follows.next();
-    let second = follows.next();
-    bounded_replay(first.as_deref(), second.as_deref())
+    bounded_replay(follow.as_deref(), None)
+}
+
+// formal: core — Observe the original decoded key sequence and return the value at its exact checked index. | observation_query_policy::observation_unique_query_index
+pub(crate) fn read_unique_query_value(uri: &axum::http::Uri, name: &str) -> Result<Option<String>, ()> {
+    let url = reqwest::Url::parse(&format!("http://read.invalid{uri}")).map_err(|_| ())?;
+    let mut pairs: Vec<_> = url.query_pairs().collect();
+    let index = {
+        let keys: Vec<&str> = pairs.iter().map(|(key, _)| key.as_ref()).collect();
+        observation_unique_query_index(&keys, name)
+    };
+    Ok(index.map(|index| pairs.swap_remove(index).1.into_owned()))
 }
 
 pub use crate::agent_observation::durable_read_scope as durable;

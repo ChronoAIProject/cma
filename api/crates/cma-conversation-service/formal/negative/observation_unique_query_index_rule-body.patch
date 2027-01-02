@@ -1,0 +1,7 @@
+--- a/src/observation_query_policy.rs
++++ b/src/observation_query_policy.rs
+@@ -29,3 +29,3 @@
+                 }
+-                return None;
++                return Some(index);
+             }

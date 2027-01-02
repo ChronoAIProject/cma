@@ -84,6 +84,8 @@ pub mod observation_trace;
 pub mod observation_control;
 pub mod observation_custody_policy;
 pub mod observation_route_policy;
+#[doc(hidden)]
+pub mod observation_query_policy;
 pub mod relay_observation;
 pub mod relay_maintenance;
 pub mod relay_maintenance_policy;
