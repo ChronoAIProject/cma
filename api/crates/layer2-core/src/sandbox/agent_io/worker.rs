@@ -696,7 +696,7 @@ impl AgentCommandWorker {
         ))
     }
 
-    // formal: blocked — Poll the lease before the timed runtime attempt. | Async biased select | turn_drive preserves the cutoff and renewal-first result. | sandbox::agent_io::worker::renew::renew_tests::definitive_claim_loss_errors_abort_execution_immediately
+    // formal: blocked — Poll the lease before the timed runtime attempt. | Async biased select | turn_drive preserves the cutoff and renewal-first result. | sandbox::agent_io::worker::renew::renew_cutoff_tests::simultaneous_claim_loss_beats_a_ready_successful_runtime_attempt
     async fn drive(
         &self,
         command: &AdmittedAgentCommand,
