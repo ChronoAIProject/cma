@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules_spec.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn legacy_log_tail_query_rule(fields: &[(&str, PrefetchQueryValue)]) -> bool {
+-        legacy_log_tail_fields(fields, 2)
++        legacy_log_tail_fields(fields, 2) || legacy_log_tail_fields(fields, 1)
+     }

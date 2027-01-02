@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules_spec.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules_spec.rs
+@@ -99,3 +99,3 @@
+         match stored {
+-            PrefetchAgentId::String(expected) => id == Some(expected),
++            PrefetchAgentId::String(expected) => id == Some(expected) || id is None,
+             PrefetchAgentId::Missing | PrefetchAgentId::WrongType => id is None,

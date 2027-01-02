@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules.rs
+@@ -182,3 +182,3 @@
+                             Array(&[
+-                                Text("turn:"),
++                                Text("agent:"),
+                                 Text("$$ag._id"),

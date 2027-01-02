@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules.rs
+@@ -90,3 +90,3 @@
+                 Document(&[("$sort", Document(&[("seq", Int(1))]))]),
+-                Document(&[("$limit", Long(2))]),
++                Document(&[("$limit", Long(1))]),
+             ]),

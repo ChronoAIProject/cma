@@ -6,6 +6,197 @@ use vstd::prelude::*;
 include!("rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum PrefetchQueryValue {
+    Text(&'static str),
+    Int(i32),
+    Long(i64),
+    MinKey,
+    MaxKey,
+    Document(&'static [(&'static str, Self)]),
+    Array(&'static [Self]),
+}
+
+/// Rule — Keep the exact legacy sequence bound, ascending scan and two-row limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(fields => ensures legacy_log_tail_query_rule(fields)))]
+pub fn legacy_log_tail_query() -> &'static [(&'static str, PrefetchQueryValue)] {
+    use PrefetchQueryValue::{Array, Document, Int, Long, MaxKey, MinKey, Text};
+
+    &[
+        ("localField", Text("_id")),
+        ("foreignField", Text("agent_id")),
+        (
+            "let",
+            Document(&[(
+                "min_seq",
+                Document(&[(
+                    "$cond",
+                    Array(&[
+                        Document(&[(
+                            "$or",
+                            Array(&[
+                                Document(&[(
+                                    "$ne",
+                                    Array(&[
+                                        Document(&[("$type", Text("$agent_log_format_v1"))]),
+                                        Text("missing"),
+                                    ]),
+                                )]),
+                                Document(&[(
+                                    "$not",
+                                    Array(&[Document(&[(
+                                        "$in",
+                                        Array(&[
+                                            Document(&[(
+                                                "$type",
+                                                Text("$agent_log_integrity_v1.head_seq"),
+                                            )]),
+                                            Array(&[Text("int"), Text("long")]),
+                                        ]),
+                                    )])]),
+                                )]),
+                                Document(&[(
+                                    "$lt",
+                                    Array(&[Text("$agent_log_integrity_v1.head_seq"), Long(0)]),
+                                )]),
+                            ]),
+                        )]),
+                        Document(&[("$literal", MaxKey)]),
+                        Document(&[(
+                            "$cond",
+                            Array(&[
+                                Document(&[(
+                                    "$gt",
+                                    Array(&[Text("$agent_log_integrity_v1.head_seq"), Long(0)]),
+                                )]),
+                                Text("$agent_log_integrity_v1.head_seq"),
+                                Document(&[("$literal", MinKey)]),
+                            ]),
+                        )]),
+                    ]),
+                )]),
+            )]),
+        ),
+        (
+            "pipeline",
+            Array(&[
+                Document(&[(
+                    "$match",
+                    Document(&[(
+                        "$expr",
+                        Document(&[("$gte", Array(&[Text("$seq"), Text("$$min_seq")]))]),
+                    )]),
+                )]),
+                Document(&[("$sort", Document(&[("seq", Int(1))]))]),
+                Document(&[("$limit", Long(2))]),
+            ]),
+        ),
+        ("as", Text("legacy_log_tail")),
+    ]
+}
+
+/// Rule — Collect string command IDs and string Agent IDs with an Int32 or
+/// Int64 turn, in that order, using their original key encodings.
+#[cfg_attr(verus_keep_ghost, verus_spec(fields => ensures budget_keys_query_rule(fields)))]
+pub fn budget_keys_query() -> &'static [(&'static str, PrefetchQueryValue)] {
+    use PrefetchQueryValue::{Array, Document, Text};
+
+    &[(
+        "$concatArrays",
+        Array(&[
+            Document(&[(
+                "$map",
+                Document(&[
+                    (
+                        "input",
+                        Document(&[(
+                            "$filter",
+                            Document(&[
+                                ("input", Text("$unfinished_commands")),
+                                ("as", Text("cmd")),
+                                (
+                                    "cond",
+                                    Document(&[(
+                                        "$eq",
+                                        Array(&[
+                                            Document(&[("$type", Text("$$cmd._id"))]),
+                                            Text("string"),
+                                        ]),
+                                    )]),
+                                ),
+                            ]),
+                        )]),
+                    ),
+                    ("as", Text("cmd")),
+                    (
+                        "in",
+                        Document(&[("$concat", Array(&[Text("command:"), Text("$$cmd._id")]))]),
+                    ),
+                ]),
+            )]),
+            Document(&[(
+                "$map",
+                Document(&[
+                    (
+                        "input",
+                        Document(&[(
+                            "$filter",
+                            Document(&[
+                                ("input", Text("$agents")),
+                                ("as", Text("ag")),
+                                (
+                                    "cond",
+                                    Document(&[(
+                                        "$and",
+                                        Array(&[
+                                            Document(&[(
+                                                "$eq",
+                                                Array(&[
+                                                    Document(&[("$type", Text("$$ag._id"))]),
+                                                    Text("string"),
+                                                ]),
+                                            )]),
+                                            Document(&[(
+                                                "$in",
+                                                Array(&[
+                                                    Document(&[(
+                                                        "$type",
+                                                        Text(
+                                                            "$$ag.record.conversation.active_turn",
+                                                        ),
+                                                    )]),
+                                                    Array(&[Text("int"), Text("long")]),
+                                                ]),
+                                            )]),
+                                        ]),
+                                    )]),
+                                ),
+                            ]),
+                        )]),
+                    ),
+                    ("as", Text("ag")),
+                    (
+                        "in",
+                        Document(&[(
+                            "$concat",
+                            Array(&[
+                                Text("turn:"),
+                                Text("$$ag._id"),
+                                Text(":"),
+                                Document(&[(
+                                    "$toString",
+                                    Text("$$ag.record.conversation.active_turn"),
+                                )]),
+                            ]),
+                        )]),
+                    ),
+                ]),
+            )]),
+        ]),
+    )]
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatchField {
     Agents,
@@ -45,6 +236,23 @@ pub enum MissingEvidence {
     AgentId,
     LogTails,
     Agents,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PrefetchAgentId<I> {
+    String(I),
+    Missing,
+    WrongType,
+}
+
+/// Rule — Preserve the exact string ID. Both absent and wrong-typed BSON
+/// enter the existing missing-ID refusal before the tail-evidence check.
+#[cfg_attr(verus_keep_ghost, verus_spec(id => ensures prefetch_agent_id_rule(stored, id)))]
+pub fn prefetch_agent_id<I>(stored: PrefetchAgentId<I>) -> Option<I> {
+    match stored {
+        PrefetchAgentId::String(id) => Some(id),
+        PrefetchAgentId::Missing | PrefetchAgentId::WrongType => None,
+    }
 }
 
 /// Rule — Each missing value is reported under its own stored field name.
