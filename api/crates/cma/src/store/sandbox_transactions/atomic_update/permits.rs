@@ -11,9 +11,10 @@ use cma_am_mongo_primitives::guarded::{
 };
 pub(crate) use cma_core_store::sandbox_transactions::image_update_permit::ImageUpdateEffect;
 use cma_operation_runner::fenced_timeout::image_update_rules::{
-    exact_permit, permit_generation, permit_source, plan_permit_change, validate_image_permit,
-    ImagePermitKind, LaterEffects, LaunchSource, PermitAnchorGenerations, PermitAuthority,
-    PermitChange, PermitEntry, PermitPin, PermitRevision, RefreshGuard, TransitionPin,
+    exact_permit, launch_source, permit_generation, permit_source, plan_permit_change,
+    validate_image_permit, ImagePermitKind, LaterEffects, LaunchSource, PermitAnchorGenerations,
+    PermitAuthority, PermitChange, PermitEntry, PermitPin, PermitRevision, PermitValidation,
+    RefreshGuard, TransitionPin,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer3_adapter::{RetainedStartupPolicyPredecessor, RuntimeTransitionPermit};
@@ -355,32 +356,38 @@ pub(super) fn validate_permit(
         .and_then(|receipt| receipt.native_authority.as_ref())
         .map(|authority| authority.sandbox_uid.as_str());
     let key = ctx.keys().supervisor_operation_key(effect.key());
-    let attachment = sandbox
-        .lifecycle
-        .home
-        .as_ref()
-        .and_then(|home| home.attachment());
-    let home = attachment.as_ref().map(|home| home.identity());
-    let identity = match &home {
-        None => Err(conflict()),
-        Some(Err(error)) => Err(corrupt(error.to_string())),
-        Some(Ok(identity)) => Ok(identity.as_str()),
-    };
-    validate_image_permit(
+    let plan = validate_image_permit(
         PermitAuthority {
             operation: key.as_str(),
             runtime: &target.original.runtime_id,
             action: effect.action(),
             uid,
-            target_generation: target.generation,
-            original_image: &target.original.runtime_version,
-            target_image: &target.target_image,
         },
         generation,
         permit.map(ImageUpdatePermit::pin),
-        identity,
         conflict(),
+    )?;
+    let PermitValidation::ReadHome { transition, source } = plan else {
+        return Ok(());
+    };
+    let identity = sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .and_then(|home| home.attachment())
+        .ok_or_else(conflict)?
+        .identity()
+        .map_err(|error| corrupt(error.to_string()))?;
+    launch_source(
+        transition,
+        source,
+        &identity,
+        target.generation,
+        &target.original.runtime_version,
+        &target.target_image,
     )
+    .then_some(())
+    .ok_or_else(conflict)
 }
 
 pub(super) fn reset_permits() -> Document {

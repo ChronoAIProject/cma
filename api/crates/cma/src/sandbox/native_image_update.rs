@@ -7,9 +7,10 @@ use cma_operation_runner::fenced_timeout::{
     image_update::{execute_image_update_target, ImageUpdateTargetPort},
     image_update_rules::{
         confirmed_image_permit, image_leg, original_suspend, prepared_image_permit,
-        prepared_predecessor, reuse_permit, stopped_provider, unpublished_source,
-        unpublished_suspend, ImageLeg, OriginalSuspend, PreparedImagePermit, StoppedProvider,
-        UnpublishedSource, UnpublishedSuspend,
+        prepared_predecessor, reuse_permit, stopped_home, stopped_provider,
+        unpublished_continuation, unpublished_suspend, ImageLeg, OriginalSuspend,
+        PreparedImagePermit, StoppedProvider, UnpublishedPermit, UnpublishedSource,
+        UnpublishedStep, UnpublishedSuspend,
     },
 };
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -314,22 +315,24 @@ impl NativeImageUpdate {
             };
         let predecessor = if action == RuntimeTransitionAction::Resume {
             let evidence = super::worker::stopped_sandbox_provider(ctx)?;
-            let identity = predecessor
-                .spec
-                .home_volume
-                .as_ref()
-                .and_then(|home| home.identity().ok());
             let scoped = stopped_provider(
                 predecessor.generation,
                 predecessor.expected_image.as_deref(),
-                identity.as_deref(),
                 evidence.as_ref().map(|proof| StoppedProvider {
                     source: proof,
                     generation: proof.generation,
                     image: &proof.image,
                     home: &proof.home_identity,
                 }),
-            );
+            )
+            .and_then(|source| {
+                let identity = predecessor
+                    .spec
+                    .home_volume
+                    .as_ref()
+                    .and_then(|home| home.identity().ok());
+                stopped_home(source, identity.as_deref())
+            });
             let observed = match scoped {
                 Some(proof) => proof.clone(),
                 None => self
@@ -453,12 +456,22 @@ impl NativeImageUpdate {
             suspended: current.lifecycle.suspended_runtime == sandbox.lifecycle.suspended_runtime,
             running: current.runtime.is_some(),
         });
-        if !unpublished_source(observed)
-            || self
-                .read_permit(ctx, effect)
-                .await?
-                .is_none_or(|stored| !stored.matches_permit(&permit))
-        {
+        let held = permit.pin();
+        if !matches!(
+            unpublished_continuation(observed, held, UnpublishedPermit::Pending),
+            UnpublishedStep::ReadPermit
+        ) {
+            return Err(PhaseBError::CustodyLost);
+        }
+        let current = self.read_permit(ctx, effect).await?;
+        let read = match current.as_ref() {
+            Some(stored) => UnpublishedPermit::Observed(stored.pin()),
+            None => UnpublishedPermit::Missing,
+        };
+        if !matches!(
+            unpublished_continuation(observed, held, read),
+            UnpublishedStep::Suspend
+        ) {
             return Err(PhaseBError::CustodyLost);
         }
         super::worker::require_sandbox_provider_placement(ctx)?;
