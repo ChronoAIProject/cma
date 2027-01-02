@@ -446,21 +446,22 @@ impl VerifiedReviveBatch {
     ) -> Result<SandboxLifecycleMutation, SandboxStoreError> {
         use layer2_core::sandbox::store::{SandboxLifecycleAgentScope, SandboxMutationGuard};
         use layer2_core::sandbox::{RuntimeBinding, SandboxEventKind};
+        use cma_operation_runner::fenced_timeout::revive_rules::{
+            revive_active_source, revive_credential_publication, ReviveCredentialPublication,
+        };
 
         let current = &self.sandbox;
-        let source = current
-            .lifecycle
-            .suspended_runtime
-            .as_ref()
-            .ok_or(SandboxStoreError::Conflict)?;
-        if layer2_core::seconds_from_rfc3339(at).is_none()
-            || current.status != SandboxStatus::Reviving
-            || source.runtime_id != self.handle.0
-            || current.lifecycle.runtime_generation_high_water != self.runtime.generation
-            || current.credential.pending.is_some()
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
+        let image = revive_active_source(
+            current.status,
+            current.lifecycle.suspended_runtime.as_deref().map(|binding| {
+                (binding.runtime_id.as_str(), binding.runtime_version.as_str())
+            }),
+            self.handle.as_str(),
+            (current.lifecycle.runtime_generation_high_water, self.runtime.generation),
+            layer2_core::seconds_from_rfc3339(at),
+            current.credential.pending.is_some(),
+        )
+        .ok_or(SandboxStoreError::Conflict)?;
         let agents = super::support::retained_reopen_agent_mutations(
             &self.verified,
             &self.agents,
@@ -473,23 +474,27 @@ impl VerifiedReviveBatch {
         let binding = RuntimeBinding {
             boot_id: Some(self.runtime.boot_id.clone()),
             runtime_id: self.handle.0.clone(),
-            runtime_version: source.runtime_version.clone(),
+            runtime_version: image.to_owned(),
             provision_generation: Some(self.runtime.generation),
             bound_at: at.to_owned(),
         };
         let mut next = current.clone();
         next.lifecycle.interruption = None;
-        if let Some(authority) = &self.renewed_credential {
-            if let Some(previous) = next.credential.current.take() {
-                if previous.provider_key_id == authority.provider_key_id {
-                    return Err(SandboxStoreError::Conflict);
+        let renewed_generation = match revive_credential_publication(
+            current.credential.current.as_ref().map(|authority| authority.provider_key_id.as_str()),
+            self.renewed_credential.as_ref().map(|authority| (authority.provider_key_id.as_str(), authority)),
+        ) {
+            ReviveCredentialPublication::Keep => None,
+            ReviveCredentialPublication::Refuse => return Err(SandboxStoreError::Conflict),
+            ReviveCredentialPublication::Install { authority, revoke } => {
+                if let Some(previous) = revoke {
+                    next.credential.queue_revoke(previous.to_owned(), at.to_owned());
                 }
-                next.credential
-                    .queue_revoke(previous.provider_key_id, at.to_owned());
+                next.credential.key_generation = authority.generation;
+                next.credential.current = Some(authority.clone());
+                Some(authority.generation)
             }
-            next.credential.key_generation = authority.generation;
-            next.credential.current = Some(authority.clone());
-        }
+        };
         next.credential.delivered = true;
         next.publish_same_image_revival(lease, binding, at.to_owned())
             .map_err(model_error)?;
@@ -500,10 +505,8 @@ impl VerifiedReviveBatch {
             },
             SandboxEventKind::Revived,
         ];
-        if let Some(authority) = &self.renewed_credential {
-            events.push(SandboxEventKind::CredentialChanged {
-                key_generation: authority.generation,
-            });
+        if let Some(key_generation) = renewed_generation {
+            events.push(SandboxEventKind::CredentialChanged { key_generation });
         }
         events.extend(
             agents

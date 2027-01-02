@@ -76,6 +76,43 @@ fn stopped_predecessor_requires_its_exact_provider_observation() {
 }
 
 #[test]
+fn revive_active_publication_refuses_every_changed_source() {
+    use cma_operation_runner::fenced_timeout::revive_rules::revive_active_source;
+    use cma_sandbox_domain::status::SandboxStatus::{Active, Reviving};
+
+    let source = Some(("runtime", "recorded-image"));
+    for (status, source, handle, generations, at, pending, expected) in [
+        (Reviving, source, "runtime", (8, 8), Some(1), false, Some("recorded-image")),
+        (Active, source, "runtime", (8, 8), Some(1), false, None),
+        (Reviving, None, "runtime", (8, 8), Some(1), false, None),
+        (Reviving, source, "another", (8, 8), Some(1), false, None),
+        (Reviving, source, "runtime", (8, 9), Some(1), false, None),
+        (Reviving, source, "runtime", (8, 8), None, false, None),
+        (Reviving, source, "runtime", (8, 8), Some(1), true, None),
+    ] {
+        assert_eq!(revive_active_source(status, source, handle, generations, at, pending), expected);
+    }
+}
+
+#[test]
+fn revive_active_publication_preserves_credential_revoke_evidence() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_credential_publication, ReviveCredentialPublication::{Install, Keep, Refuse},
+    };
+    let renewed = "the exact renewed authority";
+    assert_eq!(revive_credential_publication::<&str>(Some("old"), None), Keep);
+    assert_eq!(revive_credential_publication(Some("same"), Some(("same", renewed))), Refuse);
+    assert_eq!(
+        revive_credential_publication(Some("old"), Some(("new", renewed))),
+        Install { authority: renewed, revoke: Some("old") }
+    );
+    assert_eq!(
+        revive_credential_publication(None, Some(("new", renewed))),
+        Install { authority: renewed, revoke: None }
+    );
+}
+
+#[test]
 fn revive_publication_validates_every_participant_position() {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         revive_participant_roster_matches, ReviveParticipant,

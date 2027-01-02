@@ -782,6 +782,57 @@ pub fn revive_renewal_matches(stored: Option<u64>, dispatched: Option<u64>) -> b
     stored == dispatched
 }
 
+// Rule — Publish only the retained image at the admitted handle and generation on a valid Revive row.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures revive_active_source_rule(status, source, handle, generations, at, pending_credential, result),
+))]
+pub fn revive_active_source<'a>(
+    status: SandboxStatus,
+    source: Option<(&str, &'a str)>,
+    handle: &str,
+    generations: (u64, u64),
+    at: Option<u64>,
+    pending_credential: bool,
+) -> Option<&'a str> {
+    let Some((source_handle, image)) = source else {
+        return None;
+    };
+    if !matches!(status, SandboxStatus::Reviving)
+        || source_handle != handle
+        || generations.0 != generations.1
+        || at.is_none()
+        || pending_credential
+    {
+        return None;
+    }
+    Some(image)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReviveCredentialPublication<'a, A> {
+    Keep,
+    Refuse,
+    Install { authority: A, revoke: Option<&'a str> },
+}
+
+// Rule — An exact credential renewal may install a new key and queue the different prior key for revocation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures revive_credential_publication_rule(current, renewed, result),
+))]
+pub fn revive_credential_publication<'a, A>(
+    current: Option<&'a str>,
+    renewed: Option<(&str, A)>,
+) -> ReviveCredentialPublication<'a, A> {
+    let Some((renewed, authority)) = renewed else {
+        return ReviveCredentialPublication::Keep;
+    };
+    if matches!(current, Some(current) if current == renewed) {
+        return ReviveCredentialPublication::Refuse;
+    }
+    ReviveCredentialPublication::Install { authority, revoke: current }
+}
+
 // Rule — The original credential state and the pending renewal must both
 // survive the read that immediately precedes publication.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>

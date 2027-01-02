@@ -25,6 +25,31 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn revive_publication_keeps_the_original_image(image: &str) {
+    use cma_operation_runner::fenced_timeout::revive_rules::revive_active_source;
+
+    let admitted = revive_active_source(SandboxStatus::Reviving, Some(("runtime", image)), "runtime", (8, 8), Some(1), false);
+    let changed = revive_active_source(SandboxStatus::Reviving, Some(("runtime", image)), "runtime", (8, 9), Some(1), false);
+    let pending = revive_active_source(SandboxStatus::Reviving, Some(("runtime", image)), "runtime", (8, 8), Some(1), true);
+    let absent = revive_active_source(SandboxStatus::Reviving, None, "runtime", (8, 8), Some(1), false);
+    assert(admitted == Some(image) && changed is None && pending is None && absent is None); // checks revive_active_source_rule with revive_client::revive_publication_keeps_the_original_image in fenced_timeout::retained_revive::revive_active_publication_refuses_every_changed_source
+}
+
+pub fn revive_publication_installs_exact_renewed_authority(authority: u64) {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_credential_publication, ReviveCredentialPublication,
+    };
+
+    proof! { reveal_strlit("a"); reveal_strlit("b"); }
+    let kept = revive_credential_publication::<u64>(Some("a"), None);
+    let same = revive_credential_publication(Some("a"), Some(("a", authority)));
+    let changed = revive_credential_publication(Some("a"), Some(("b", authority)));
+    let empty = revive_credential_publication(None, Some(("b", authority)));
+    assert(kept is Keep && same is Refuse
+        && changed == (ReviveCredentialPublication::Install { authority, revoke: Some("a") })
+        && empty == (ReviveCredentialPublication::Install { authority, revoke: None })); // checks revive_credential_publication_rule with revive_client::revive_publication_installs_exact_renewed_authority in fenced_timeout::retained_revive::revive_active_publication_preserves_credential_revoke_evidence
+}
+
 pub fn revive_publication_checks_the_exact_participant_cursor(sequence: u64, current: u64) {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         revive_participant_matches, ReviveParticipant,

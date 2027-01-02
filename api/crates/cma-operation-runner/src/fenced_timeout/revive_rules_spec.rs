@@ -414,6 +414,29 @@ pub open spec fn revive_participant_matches_rule(
     accepted <==> revive_participant_relation(sandbox, planned, current)
 }
 
+pub open spec fn revive_active_source_rule(
+    status: SandboxStatus, source: Option<(&str, &str)>, handle: &str, generations: (u64, u64),
+    at: Option<u64>, pending_credential: bool, result: Option<&str>,
+) -> bool {
+    let admissible = status is Reviving && generations.0 == generations.1
+        && at is Some && !pending_credential;
+    if source matches Some((stored, image)) && admissible && stored@ == handle@ {
+        result == Some(image)
+    } else {
+        result is None
+    }
+}
+
+pub open spec fn revive_credential_publication_rule<A>(
+    current: Option<&str>, renewed: Option<(&str, A)>, result: ReviveCredentialPublication<A>,
+) -> bool {
+    match renewed {
+        None => result is Keep,
+        Some((new, _)) if (current matches Some(previous) && previous@ == new@) => result is Refuse,
+        Some((_, authority)) => result == (ReviveCredentialPublication::Install { authority, revoke: current }),
+    }
+}
+
 pub open spec fn revive_participant_roster_rule(
     sandbox: &str, paused_count: usize,
     positions: Seq<(ReviveParticipant, Option<(&str, ReviveParticipant)>)>, accepted: bool,
