@@ -9,6 +9,7 @@ mod access_offer_client;
 mod access_browser_client;
 #[path = "access_renewal_client.rs"]
 mod access_renewal_client;
+mod renewal_checks_client;
 #[path = "notification_credential_client.rs"]
 mod notification_credential_client;
 mod credit_hint_client;

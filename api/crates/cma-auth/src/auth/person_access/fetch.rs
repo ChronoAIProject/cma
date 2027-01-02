@@ -401,17 +401,13 @@ fn decode_binding(
     Some((reply, None))
 }
 
-// formal: blocked — Check the headers before reading and each chunk before buffering it. | async, HTTP | Decided by access_offer::offer_step. | auth::person_access::fetch::tests::a_refused_header_or_chunk_stops_before_the_next_read
+// formal: blocked — Check the headers before reading and each chunk before buffering it. | async, HTTP | Decided by access_offer::offer_step, access_renewal::exchange_step and renewal_checks::multipart_prefix. | auth::person_access::fetch::tests::a_refused_header_or_chunk_stops_before_the_next_read
 async fn bounded(mut response: Response) -> Result<Option<Zeroizing<Vec<u8>>>, reqwest::Error> {
     let headers = response.headers();
     let length = response.content_length();
     let range = headers.contains_key(header::CONTENT_RANGE);
     let link = headers.contains_key(header::LINK);
-    let multipart = headers.get(header::CONTENT_TYPE).is_some_and(|v| {
-        v.to_str()
-            .ok()
-            .is_none_or(|s| s.trim().to_ascii_lowercase().starts_with("multipart/"))
-    });
+    let multipart = crate::auth::refresh::multipart(headers);
     let fits = |buffered, incoming| {
         offer_step(OfferEvent::Buffer {
             renewal: false,

@@ -1,0 +1,7 @@
+--- a/src/renewal_checks.rs
++++ b/src/renewal_checks.rs
+@@ -80,3 +80,3 @@
+ pub fn lease_matches(incarnation: bool, generation: bool, holder: bool) -> bool {
+-    incarnation && generation && holder
++    incarnation && generation
+ }

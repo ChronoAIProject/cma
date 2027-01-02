@@ -1,0 +1,9 @@
+--- a/src/renewal_checks_spec.rs
++++ b/src/renewal_checks_spec.rs
+@@ -39,4 +39,5 @@
+             &&& result is CheckExpiry <==> same && live.is_none()
++            &&& ((!same || (live.is_some() && !live.unwrap())) ==> result is Changed)
+             &&& result is Retain <==> keep
+-            &&& result is Changed <==> !keep && (!same || live.is_some())
++            &&& result is Changed ==> !keep && (!same || live.is_some())
+         }

@@ -440,41 +440,9 @@ impl From<StoreError> for CustodyError {
     }
 }
 
-/// Keep confirmed credential changes distinct from an unreadable auth store.
-pub(super) async fn current_custody(
-    auth: &AuthState,
-    state: &SubjectAuthState,
-) -> Result<(), CustodyError> {
-    let tokens = state.tokens.as_ref().ok_or(CustodyError::Changed)?;
-    let current = auth
-        .store
-        .subject(&state.subject)
-        .await
-        .map_err(CustodyError::Store)?
-        .ok_or(CustodyError::Changed)?;
-    require_matching_custody(state, tokens, &current, false)
-}
-
-pub(super) fn require_matching_custody(
-    state: &SubjectAuthState,
-    tokens: &DurableSubjectTokens,
-    current: &SubjectAuthState,
-    exact_expiry: bool,
-) -> Result<(), CustodyError> {
-    let unchanged = current.subject == state.subject
-        && current.incarnation == state.incarnation
-        && current.token_generation == state.token_generation
-        && current.tokens.as_ref().is_some_and(|current_tokens| {
-            current_tokens.access_token == tokens.access_token
-                && current_tokens.expires_at > SystemTime::now()
-                && (!exact_expiry || current_tokens.expires_at == tokens.expires_at)
-        });
-    if !unchanged {
-        identity::verification_failure("cookie", "authority_changed", None);
-        return Err(CustodyError::Changed);
-    }
-    Ok(())
-}
+#[path = "cookie_custody.rs"]
+mod custody;
+pub(super) use custody::{current_custody, require_matching_custody};
 
 pub(super) fn check_evidence_lifetime(
     auth: &AuthState,

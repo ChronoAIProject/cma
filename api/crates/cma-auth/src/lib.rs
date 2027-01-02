@@ -26,6 +26,8 @@ pub mod access_publication;
 #[doc(hidden)]
 pub mod access_renewal;
 #[doc(hidden)]
+pub mod renewal_checks;
+#[doc(hidden)]
 pub mod access_request;
 #[doc(hidden)]
 pub mod access_retirement;

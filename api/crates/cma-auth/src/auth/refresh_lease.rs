@@ -2,10 +2,12 @@ use std::time::{Duration, SystemTime};
 
 use layer2_core::{Authorization, StoreError, SubjectId};
 
+use crate::access_renewal::{renewal_step, RenewalPoint, RenewalStep};
 use crate::auth::persistence::{
     next_auth_counter, DurableSubjectTokens, SubjectAuthState, SubjectRefreshLease,
 };
 use crate::auth::{token, AuthState};
+use crate::renewal_checks::{lease_matches, lease_step, LeasePoint, LeaseStep};
 
 const LEASE_LIFETIME: Duration = Duration::from_secs(45);
 const WAIT_LIMIT: Duration = Duration::from_secs(20);
@@ -39,6 +41,7 @@ pub(super) async fn read(
     Ok(state)
 }
 
+// formal: blocked — Reread before claiming, wait on a live lease or failed replacement and reread before retrying. | async, MongoDB | Decided by renewal_checks::lease_step, access_renewal::renewal_step, access_renewal::renewal_source, access_renewal::verification_step, fencing::SubjectFencing::validate and fencing::next_auth_counter. | auth::refresh::tests::a_contended_lease_waits_and_a_lost_write_reads_the_winner
 pub(super) async fn acquire(
     auth: &AuthState,
     observed: &SubjectAuthState,
@@ -48,22 +51,43 @@ pub(super) async fn acquire(
     tokio::time::timeout(WAIT_LIMIT, async {
         loop {
             let current = read(auth, &observed.subject).await?;
-            if changed(observed, &current) || (!first && !super::due(&current)) {
-                return Ok(Acquisition::Current(current));
+            let lease = current.refresh_lease.as_ref();
+            let inspect = |due, live| {
+                lease_step(LeasePoint::Row {
+                    incarnation: current.incarnation == observed.incarnation,
+                    generation: current.token_generation == observed.token_generation,
+                    first,
+                    due,
+                    tokens: current.tokens == observed.tokens,
+                    had_handle: observed.access_handle.is_some(),
+                    handle: current
+                        .access_handle
+                        .as_ref()
+                        .map(|handle| Some(handle) == observed.access_handle.as_ref()),
+                    lease: lease.map(|_| live),
+                })
+            };
+            let mut due = None;
+            let mut step = inspect(due, None);
+            if step == LeaseStep::CheckDue {
+                due = Some(super::due(&current));
+                step = inspect(due, None);
             }
-            if current.tokens != observed.tokens || current.access_handle != observed.access_handle
-            {
-                return Err(StoreError::Malformed(
-                    "subject tokens changed without a generation".into(),
-                ));
+            if step == LeaseStep::CheckExpiry {
+                step = inspect(due, lease.map(|row| row.expires_at > SystemTime::now()));
             }
-            if current
-                .refresh_lease
-                .as_ref()
-                .is_some_and(|lease| lease.expires_at > SystemTime::now())
-            {
-                tokio::time::sleep(POLL).await;
-                continue;
+            match step {
+                LeaseStep::Adopt => return Ok(Acquisition::Current(current)),
+                LeaseStep::Reject => {
+                    return Err(StoreError::Malformed(
+                        "subject tokens changed without a generation".into(),
+                    ))
+                }
+                LeaseStep::Write => {}
+                _ => {
+                    tokio::time::sleep(POLL).await;
+                    continue;
+                }
             }
             let holder = token::random_token();
             let mut next = current.clone();
@@ -72,11 +96,11 @@ pub(super) async fn acquire(
                 holder: holder.clone(),
                 expires_at: SystemTime::now() + LEASE_LIFETIME,
             });
-            if auth
+            let replaced = auth
                 .store
                 .replace_subject(&current.incarnation, current.revision, next.clone())
-                .await?
-            {
+                .await?;
+            if lease_step(LeasePoint::Written { replaced }) == LeaseStep::Owned {
                 return Ok(Acquisition::Owned(
                     Claim {
                         subject: current.subject,
@@ -94,30 +118,26 @@ pub(super) async fn acquire(
     .map_err(|_| StoreError::Unavailable("subject refresh is already leased".into()))?
 }
 
-pub(super) fn changed(observed: &SubjectAuthState, current: &SubjectAuthState) -> bool {
-    observed.incarnation != current.incarnation
-        || observed.token_generation != current.token_generation
-}
-
 impl Claim {
+    // formal: core — Compare the claim to the latest row without requiring an unexpired lease for release. | renewal_checks::lease_matches
     fn owns(&self, current: &SubjectAuthState) -> bool {
-        current.incarnation == self.incarnation
-            && current.token_generation == self.generation
-            && current
+        lease_matches(
+            current.incarnation == self.incarnation,
+            current.token_generation == self.generation,
+            current
                 .refresh_lease
                 .as_ref()
-                .is_some_and(|lease| lease.holder == self.holder)
+                .is_some_and(|lease| lease.holder == self.holder),
+        )
     }
 
-    // formal: blocked — Reread after exchange before conditionally replacing the latest revision, stopping on a read error. | async, MongoDB | Decided by access_renewal::lease_update and person_access::ended_source and fencing::next_auth_counter and access_renewal::renewal_step with access_renewal::renewal_source, person_access::complete_row and fencing::SubjectFencing::validate. | auth::person_access::tests::renewal_tests::a_failed_reread_cannot_install_the_providers_answer
+    // formal: blocked — Reread after exchange before conditionally replacing the latest revision, stopping on a read error. | async, MongoDB | Decided by access_renewal::lease_update with renewal_checks::lease_matches and person_access::ended_source and fencing::next_auth_counter and access_renewal::renewal_step with access_renewal::renewal_source, person_access::complete_row and fencing::SubjectFencing::validate. | auth::person_access::tests::renewal_tests::a_failed_reread_cannot_install_the_providers_answer
     pub(super) async fn finish(
         &self,
         auth: &AuthState,
         tokens: Option<DurableSubjectTokens>,
     ) -> Result<Option<SubjectAuthState>, StoreError> {
-        use crate::access_renewal::{
-            lease_update, renewal_step, LeaseUpdate, RenewalPoint, RenewalStep,
-        };
+        use crate::access_renewal::{lease_update, LeaseUpdate};
         use crate::person_access::{ended_source, EndedSource};
         for attempts in 0.. {
             if renewal_step(RenewalPoint::Conflict { attempts }) == RenewalStep::Propagate {
@@ -183,8 +203,12 @@ impl Claim {
         ))
     }
 
+    // formal: blocked — Check the current holder before release and reread on every failed replacement. | async, MongoDB | Decided by renewal_checks::lease_matches, access_renewal::renewal_step, access_renewal::verification_step, fencing::SubjectFencing::validate and fencing::next_auth_counter. | auth::refresh::tests::release_rereads_after_a_conflict_and_keeps_a_foreign_holder
     pub(super) async fn abandon(&self, auth: &AuthState) -> Result<(), StoreError> {
-        for _ in 0..32 {
+        for attempts in 0.. {
+            if renewal_step(RenewalPoint::Conflict { attempts }) == RenewalStep::Propagate {
+                break;
+            }
             let current = read(auth, &self.subject).await?;
             if !self.owns(&current) {
                 return Ok(());

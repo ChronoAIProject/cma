@@ -221,7 +221,9 @@ pub fn lease_update(
     issued: bool,
     handover: Option<bool>,
 ) -> LeaseUpdate {
-    if !incarnation || !generation || !holder || matches!(live, Some(false)) {
+    if !crate::renewal_checks::lease_matches(incarnation, generation, holder)
+        || matches!(live, Some(false))
+    {
         LeaseUpdate::Lost
     } else if live.is_none() {
         LeaseUpdate::CheckExpiry
