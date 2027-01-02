@@ -51,10 +51,10 @@ pub open spec fn home_validation_rule<E, Q: FnOnce() -> bool, T: FnOnce() -> boo
         } else if receipt is Some && !exact_native_storage(pool.assigned, receipt->0.storage) {
             result == Err(HomeValidationRefusal::Storage)
         } else {
-            result is Ok
+            result == Ok(())
         }
     } else {
-        result is Ok
+        result == Ok(())
     }
 }
 
@@ -116,7 +116,7 @@ pub open spec fn native_home_validation_rule<Q: FnOnce() -> bool, V: FnOnce() ->
     } else if cleanup is None && cleaned {
         result == Err(NativeHomeRefusal::MissingCleanup)
     } else {
-        result is Ok
+        result == Ok(())
     }
 }
 

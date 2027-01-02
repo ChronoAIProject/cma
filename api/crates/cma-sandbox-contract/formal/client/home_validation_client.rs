@@ -133,6 +133,52 @@ pub fn check_retirement_home_cleanup(
     assert(exact); // checks retirement_home_cleanup_rule with home_validation_client::check_retirement_home_cleanup in boundary::home_validation::retirement_selection_preserves_original_request_claim_and_member
 }
 
+pub proof fn validate_home_record_has_one_answer<E, Q: FnOnce() -> bool, T: FnOnce() -> bool,
+    N: FnOnce() -> Option<E>>(
+    request: Q, sandbox: (&str, &str), receipt: Option<HomeReceiptCheck<'_, T>>,
+    native: Option<NativeHomeCheck<'_, N>>, released: bool,
+    first: Result<(), HomeValidationRefusal<E>>, second: Result<(), HomeValidationRefusal<E>>,
+)
+    requires
+        home_checks_have_one_answer(request, receipt, native),
+        home_validation_rule(request, sandbox, receipt, native, released, first),
+        home_validation_rule(request, sandbox, receipt, native, released, second),
+    ensures first == second,
+{
+    if request.ensures((), true) && sandbox.0@ == sandbox.1@
+        && (receipt is None || receipt->0.validate.ensures((), true))
+        && native is Some && !native->0.validate.ensures((), None)
+    {
+        let check = native->0.validate;
+        let first_error = choose|error: E| check.ensures((), Some(error))
+            && first == Err(HomeValidationRefusal::Native(error));
+        let second_error = choose|error: E| check.ensures((), Some(error))
+            && second == Err(HomeValidationRefusal::Native(error));
+        home_check_has_one_result(check, Some(first_error), Some(second_error));
+        assert(first == Err(HomeValidationRefusal::Native(first_error)));
+        assert(second == Err(HomeValidationRefusal::Native(second_error)));
+    }
+}
+
+pub proof fn validate_native_home_record_has_one_answer<Q: FnOnce() -> bool, V: FnOnce() -> bool>(
+    request: Q, current: Vec<ClaimField<'_>>, homes: (&HomeVolumeRequest, &HomeVolumeRequest),
+    claim: Option<NativeClaimCheck<'_>>, cleanup: Option<NativeCleanupCheck<'_, V>>, cleaned: bool,
+    first: Result<(), NativeHomeRefusal>, second: Result<(), NativeHomeRefusal>,
+)
+    requires
+        native_checks_have_one_answer(request, cleanup),
+        native_home_validation_rule(request, current, homes, claim, cleanup, cleaned, first),
+        native_home_validation_rule(request, current, homes, claim, cleanup, cleaned, second),
+    ensures first == second,
+{
+}
+
+pub proof fn home_check_refuses_two_answers<A, F: FnOnce() -> A>(check: F, first: A, second: A)
+    requires first != second, check.ensures((), first), check.ensures((), second),
+    ensures !home_one_answer(check),
+{
+}
+
 pub proof fn home_check_has_one_result<A, F: FnOnce() -> A>(check: F, first: A, second: A)
     requires home_one_answer(check), check.ensures((), first), check.ensures((), second),
     ensures first == second,
