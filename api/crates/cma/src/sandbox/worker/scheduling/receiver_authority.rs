@@ -222,6 +222,7 @@ impl ReceiverScope {
         claim: &OperationContext,
         handle: &RuntimeHandle,
         identity: &RuntimeIdentity,
+        prepared_hooks: &PreparedReceiverHooks<'_>,
     ) -> Result<Option<(ConfirmedSandboxReceiver, OperationContext)>, SandboxStoreError> {
         if !worker_claim_matches(
             self.claim.receiver_claim(),
@@ -232,7 +233,7 @@ impl ReceiverScope {
         }
         use ReceiverConfirmationObservation as Observation;
         use ReceiverConfirmationPlan as Plan;
-        let prepared = layer3_adapter::hosted::has_prepared_revive_receiver();
+        let prepared = (prepared_hooks.is_prepared)();
         let mut observed = Observation::Prepared(prepared);
         loop {
             observed = match receiver_confirmation_plan(observed) {
@@ -387,16 +388,41 @@ pub(in crate::sandbox) fn stopped_sandbox_provider(
         .map_err(|_| PhaseBError::CustodyLost)
 }
 
+type ReceiverPlacementCheck = Box<dyn Fn() -> bool + Send>;
+
+struct PreparedReceiverHooks<'a> {
+    is_prepared: &'a (dyn Fn() -> bool + Sync),
+    bind_placement: &'a (dyn Fn(ReceiverPlacementCheck) + Sync),
+    arm_send: &'a (dyn Fn(Instant) + Sync),
+}
+
+const HOSTED_PREPARED_RECEIVER: PreparedReceiverHooks<'static> = PreparedReceiverHooks {
+    is_prepared: &layer3_adapter::hosted::has_prepared_revive_receiver,
+    bind_placement: &layer3_adapter::hosted::bind_prepared_revive_placement,
+    arm_send: &layer3_adapter::hosted::arm_prepared_revive_send,
+};
+
 /// Obtain current authority for a known boot immediately before a slotless send,
 /// and keep renewing the confirmed receiver lease at the same pinned owner and
 /// epoch while `effect` executes. Provisioning can replace the boot during the
 /// enclosing operation.
-// formal: blocked — Confirm an operation inside its receiver scope before polling an effect. | Tokio task local, async Store and provider | The scope plan orders the prepared placement hook, exact confirmation and send arm; the send guard controls the dispatch witness, renewal and effect. | sandbox::worker_tests::execution_tests::b2_mongo_contracts::cold_bootstrap_replays_one_claim_one_mint_one_install
+// formal: blocked — Confirm the scoped operation with the real hosted hooks before polling an effect. | Tokio task local, async Store and provider | Use the existing adapter scope and the exact ordered receiver plan. | sandbox::worker_tests::execution_tests::b2_mongo_contracts::cold_bootstrap_replays_one_claim_one_mint_one_install
 pub(in crate::sandbox) async fn with_confirmed_sandbox_receiver<F: Future>(
     claim: &OperationContext,
     handle: &RuntimeHandle,
     identity: &RuntimeIdentity,
     effect: F,
+) -> Result<Option<F::Output>, SandboxStoreError> {
+    with_receiver_hooks(claim, handle, identity, effect, &HOSTED_PREPARED_RECEIVER).await
+}
+
+// formal: blocked — Bind placement before confirming custody and arm the exact prepared receiver before its guarded send. | Tokio task local, async Store and provider | The scoped receiver plan controls both hooks and the send guard orders handle, placement, deadline and acceptance. Layer 3 prepared_revive_refreshes_warm_control_and_refuses_a_replaced_pod exercises concrete adapter placement, send arm and Pod replacement. | sandbox::worker::scheduling::receiver_authority::tests::prepared_scope_binds_before_read_and_arms_only_the_exact_confirmation
+async fn with_receiver_hooks<F: Future>(
+    claim: &OperationContext,
+    handle: &RuntimeHandle,
+    identity: &RuntimeIdentity,
+    effect: F,
+    prepared_hooks: &PreparedReceiverHooks<'_>,
 ) -> Result<Option<F::Output>, SandboxStoreError> {
     use ScopedReceiverObservation as Observation;
     use ScopedReceiverPlan as Plan;
@@ -405,7 +431,7 @@ pub(in crate::sandbox) async fn with_confirmed_sandbox_receiver<F: Future>(
         observed = match scoped_receiver_plan(observed) {
             Plan::ReadPrepared(scope) => Observation::Prepared {
                 scope,
-                prepared: layer3_adapter::hosted::has_prepared_revive_receiver(),
+                prepared: (prepared_hooks.is_prepared)(),
             },
             Plan::Confirm {
                 scope,
@@ -413,12 +439,12 @@ pub(in crate::sandbox) async fn with_confirmed_sandbox_receiver<F: Future>(
             } => {
                 if bind_placement {
                     let placed = scope.clone();
-                    layer3_adapter::hosted::bind_prepared_revive_placement(move || {
-                        placed.accepts_placement()
-                    });
+                    (prepared_hooks.bind_placement)(Box::new(move || placed.accepts_placement()));
                 }
                 Observation::Confirmed {
-                    observed: scope.confirm_receiver(claim, handle, identity).await,
+                    observed: scope
+                        .confirm_receiver(claim, handle, identity, prepared_hooks)
+                        .await,
                     scope,
                     prepared: bind_placement,
                 }
@@ -429,7 +455,7 @@ pub(in crate::sandbox) async fn with_confirmed_sandbox_receiver<F: Future>(
                 arm,
             } => {
                 if arm {
-                    layer3_adapter::hosted::arm_prepared_revive_send(receiver.valid_until);
+                    (prepared_hooks.arm_send)(receiver.valid_until);
                 }
                 break (scope, receiver, committed);
             }
