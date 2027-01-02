@@ -184,6 +184,26 @@ impl ServiceConnectionBroker for Broker {
     }
 }
 
+#[test]
+fn repository_probe_requires_a_broker_only_for_selected_repository() {
+    use cma_connections::prerequisite_rules::{repository_probe, MissingRepositoryBroker};
+
+    let repository = ("api-github", "fixture-connection");
+    let broker = "fixture-broker";
+    assert_eq!(
+        repository_probe::<_, &str>(Some(repository), None),
+        Err(MissingRepositoryBroker)
+    );
+    assert_eq!(
+        repository_probe::<(&str, &str), _>(None, Some(broker)),
+        Ok(None)
+    );
+    assert_eq!(
+        repository_probe(Some(repository), Some(broker)),
+        Ok(Some((repository, broker)))
+    );
+}
+
 #[tokio::test]
 async fn prerequisite_reports_only_missing_services_in_provider_order() {
     use layer2_core::sandbox::{
@@ -226,6 +246,18 @@ async fn prerequisite_reports_only_missing_services_in_provider_order() {
         prerequisite(vec![first.clone(), ready, first])
             .check_services(&owner, &expected)
             .await,
+        Err(SandboxCredentialPrerequisiteError::Unavailable(
+            "required connections could not be verified".into(),
+        ))
+    );
+    assert_eq!(
+        prerequisite(vec![
+            row("api-second", ServiceRequirementState::Inactive),
+            row("api-ready", ServiceRequirementState::Satisfied),
+            row("api-foreign", ServiceRequirementState::Missing),
+        ])
+        .check_services(&owner, &expected)
+        .await,
         Err(SandboxCredentialPrerequisiteError::Unavailable(
             "required connections could not be verified".into(),
         ))

@@ -1,0 +1,6 @@
+--- a/src/prerequisite_rules_spec.rs
++++ b/src/prerequisite_rules_spec.rs
+@@ -8,3 +8,2 @@
+         ==> result == Ok(Some((repository, available))))
+-    &&& (selected is Some && broker is None ==> result == Err(MissingRepositoryBroker))
+ }

@@ -6,6 +6,8 @@ use layer2_core::{
     ServiceId, SubjectId,
 };
 
+use crate::prerequisite_rules::repository_probe;
+
 pub struct ConnectionPrerequisite {
     identity: Arc<dyn SandboxCredentialPrerequisite>,
     connections: Arc<dyn ServiceConnectionBroker>,
@@ -59,10 +61,14 @@ impl SandboxCredentialPrerequisite for ConnectionPrerequisite {
             .profile
             .content
             .connection_services_for_grants(&reaches);
-        if let Some(initial) = sandbox.credential.selected_repository_connection() {
+        let repository = repository_probe(
+            sandbox.credential.selected_repository_connection(),
+            self.exact_github.as_ref(),
+        )
+        .map_err(|_| unavailable())?;
+        if let Some((initial, broker)) = repository {
             use crate::{github::GitHubRepositoryNeed, rules::RepositoryScopeRefusal};
             use layer2_core::sandbox::RepositoryCredentialRequirement;
-            let broker = self.exact_github.as_ref().ok_or_else(unavailable)?;
             let need = match initial.requirement {
                 RepositoryCredentialRequirement::PublicRepositoryWrite => {
                     GitHubRepositoryNeed::PublicRepositoryWrite
@@ -111,6 +117,7 @@ impl SandboxCredentialPrerequisite for ConnectionPrerequisite {
         self.identity.check(owner).await
     }
 
+    // formal: blocked — Read the owner authority and the exact service roster, then report missing connections in provider order. | authentication and connection provider | The original ordered sets feed same_ordered_services and prerequisite_rows_match. The original provider rows feed missing_prerequisites. | prerequisite_reports_only_missing_services_in_provider_order
     async fn check_services(
         &self,
         owner: &SubjectId,
@@ -138,15 +145,22 @@ impl SandboxCredentialPrerequisite for ConnectionPrerequisite {
                     "Sandbox connection prerequisite failed");
                 unavailable()
             })?;
-        let expected = services.iter().collect::<BTreeSet<_>>();
+        let expected = services
+            .iter()
+            .map(ServiceId::as_str)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
         let actual = requirements
             .iter()
-            .map(|requirement| &requirement.service)
-            .collect::<BTreeSet<_>>();
+            .map(|requirement| requirement.service.as_str())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
         if !crate::rules::prerequisite_rows_match(
             expected.len(),
             requirements.len(),
-            expected == actual,
+            crate::rules::same_ordered_services(&expected, &actual),
         ) {
             tracing::warn!(boundary = "service_connections", error_kind = "connection_set_mismatch",
                 owner_id = %owner.as_str().chars().take(128).collect::<String>(),
