@@ -1,0 +1,10 @@
+--- a/src/fenced_timeout/turn_delivery_publication.rs
++++ b/src/fenced_timeout/turn_delivery_publication.rs
+@@ -29,5 +29,5 @@
+     [
++        Some(TurnDeliveryEvent::Trigger),
++        restore,
+         Some(TurnDeliveryEvent::Operation),
+-        restore,
+-        Some(TurnDeliveryEvent::Trigger),
+     ]
