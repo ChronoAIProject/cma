@@ -180,14 +180,11 @@ pub(crate) fn canary_sandbox_content(
     )
 }
 
-pub(super) fn inline_sandbox_content(
+// formal: no decision — Share the inline profile's validated service scopes with the pre-admission review.
+pub(crate) fn inline_service_scopes(
     request: &AgentLifecycleCreateRequest,
-    runtime_image: Option<String>,
-    capacity: layer3_adapter::SandboxCapacity,
-    limits: layer2_core::sandbox::SandboxLimits,
     behavior: LifecycleBehavior,
-    workspace: Option<WorkspaceProfileRef>,
-) -> Result<SandboxProfileContent, AgentLifecycleProvisioningError> {
+) -> Result<Vec<layer2_core::ServiceId>, AgentLifecycleProvisioningError> {
     let profile = request.profile.clone().unwrap_or_default();
     let mut permissions = validation::services_for(&profile.permissions, behavior)?;
     if behavior != LifecycleBehavior::PublicRepository
@@ -200,11 +197,22 @@ pub(super) fn inline_sandbox_content(
     {
         permissions.push(layer2_core::ServiceId::new("api-github"));
     }
+    Ok(permissions)
+}
+
+pub(super) fn inline_sandbox_content(
+    request: &AgentLifecycleCreateRequest,
+    runtime_image: Option<String>,
+    capacity: layer3_adapter::SandboxCapacity,
+    limits: layer2_core::sandbox::SandboxLimits,
+    behavior: LifecycleBehavior,
+    workspace: Option<WorkspaceProfileRef>,
+) -> Result<SandboxProfileContent, AgentLifecycleProvisioningError> {
     Ok(SandboxProfileContent {
         runtime_image,
         cpu_millis: capacity.cpu_millis,
         memory_mib: capacity.memory_mib,
-        service_scopes: permissions,
+        service_scopes: inline_service_scopes(request, behavior)?,
         agent_provider: AgentProvider::Codex,
         model_access: ModelAccess::ChronoaiManaged,
         max_workspaces: limits.max_workspaces,

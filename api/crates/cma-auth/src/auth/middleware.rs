@@ -286,6 +286,7 @@ async fn attach_subject_inner(
             ),
             verified_proxy,
         );
+        access.attach(&auth, &mut request, &resolved);
         post_auth_input.access_opening = access.opening;
         let post_auth = match Box::pin(post_auth::verify(&auth, post_auth_input, &resolved)).await {
             Ok(evidence) => evidence,

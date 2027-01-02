@@ -32,6 +32,7 @@ use crate::{
 pub(super) async fn create(
     State(state): State<AgentConversationState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
+    personal: crate::rest::personal_services::Review,
     resource: Option<AuthenticatedResourceCaller>,
     headers: HeaderMap,
     body: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
@@ -66,6 +67,12 @@ pub(super) async fn create(
         Ok(agent) => agent,
         Err(error) => return read_failure(error, "conversation_not_found"),
     };
+    if let Some(response) = personal
+        .check(crate::rest::personal_services::Target::Message(&agent.id))
+        .await
+    {
+        return response;
+    }
     let watching = match state.watch(&agent.id).await {
         Ok(watching) => watching,
         Err(response) => return response,

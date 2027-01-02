@@ -38,7 +38,7 @@ impl OwnerTokenSource for ServiceAccessOwnerTokens {
             .map_err(|_| evidence_unavailable())?;
         Ok(Some(RetirementAuthorityVersion {
             grant: [0; 16],
-            scope: retirement_scope(&retirement_services(sandbox)),
+            scope: retirement_scope(&effective_credential_services(sandbox)),
             granted_at_ms: 0,
             token_generation: Some(generation),
         }))
@@ -53,7 +53,7 @@ impl OwnerTokenSource for ServiceAccessOwnerTokens {
         sandbox: &Sandbox,
         token: &SecretValue,
     ) -> Result<Option<RetirementAuthorityObservation>, CredentialError> {
-        let required = retirement_services(sandbox);
+        let required = effective_credential_services(sandbox);
         let observed = self
             .auth
             .retirement_authority_version(&sandbox.owner, token, &required)
@@ -214,11 +214,11 @@ pub(crate) fn issuance_connection_ref(
     let original = issuance.owner_authority?;
     let generation_floor = sandbox.credential.service_access_generation_floor();
     (issuance.generation > generation_floor
-        && original.scope == retirement_scope(&retirement_services(sandbox)))
+        && original.scope == retirement_scope(&effective_credential_services(sandbox)))
     .then(|| selected.connection_id.clone())
 }
 
-fn retirement_services(sandbox: &Sandbox) -> BTreeSet<ServiceId> {
+pub(crate) fn effective_credential_services(sandbox: &Sandbox) -> BTreeSet<ServiceId> {
     let selected = sandbox.credential.selected_connection();
     sandbox
         .credential

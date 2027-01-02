@@ -440,11 +440,10 @@ impl ControlPlaneComposition {
         let resource_routes = resource_routes.merge(usage_metrics.router());
         let tool_routes = agent_access.tool_routes.merge(provider_tool_routes);
         let tool_routes = routes::tools(tool_routes, &auth, config)?;
-        let resource_routes =
-            creation_outcomes::routes(resource_routes, creation_outcomes.as_deref());
+        let routes = creation_outcomes::routes(resource_routes, creation_outcomes.as_deref());
         observations.finish(&relay, &sandbox_lifecycle, &projections)?;
         let router = routes::compose(
-            resource_routes,
+            personal_services::routes(routes, config, &stores, &auth, &credential_authority),
             browser_connections,
             auth.clone(),
             recorder,

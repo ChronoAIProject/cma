@@ -27,6 +27,7 @@ pub struct RouteContract {
 
 pub enum IdentityMarker {
     Subject(SubjectId),
+    HandleOwner(SubjectId),
     BindingKey(String),
     Delegated(String),
     GuildSharePerson(SubjectId),

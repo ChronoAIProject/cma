@@ -29,9 +29,36 @@ pub(in crate::auth) struct AccessCall {
     pub opening: Option<OpeningAccountStanding>,
     pub refusal: Option<Response>,
     pub first_renewal: Option<SubjectAuthState>,
+    handle_owner: Option<SubjectId>,
 }
 
 impl AccessCall {
+    // formal: core — Only calls using a handle need a review of its service scope. | person_access::renewal
+    fn observe(&mut self, row: Option<&SubjectAuthState>) {
+        self.handle_owner = row
+            .filter(|row| row.renewal() == crate::person_access::Renewal::Handle)
+            .map(|row| row.subject.clone());
+    }
+
+    // formal: no decision — Project the verified owner into this request's service review.
+    pub(in crate::auth) fn attach(
+        &self,
+        auth: &AuthState,
+        request: &mut Request,
+        resolved: &RequestAuth,
+    ) {
+        if let Some(owner) = self
+            .handle_owner
+            .as_ref()
+            .filter(|owner| **owner == resolved.subject)
+        {
+            auth.http_projection.attach(
+                request.extensions_mut(),
+                crate::auth::http_projection::IdentityMarker::HandleOwner(owner.clone()),
+            );
+        }
+    }
+
     // formal: no decision — Decode matched route templates into the operation understood by the access rule.
     pub(in crate::auth) fn from_request(request: &Request) -> Self {
         let matched = request
@@ -110,6 +137,7 @@ impl AccessCall {
                 return Ok(());
             }
         }
+        self.observe(row.as_ref());
         self.acquire(
             auth,
             request,
@@ -132,7 +160,11 @@ impl AccessCall {
         forwarded_key: Option<String>,
         current: Option<&SubjectAuthState>,
     ) -> Result<Option<SubjectAuthState>, StoreError> {
-        if self.route.is_none() || stored(current) == StoredAccess::Working {
+        if self.route.is_none() {
+            return Ok(None);
+        }
+        self.observe(current);
+        if stored(current) == StoredAccess::Working {
             return Ok(None);
         }
         let caller = if identity.person {
@@ -217,6 +249,7 @@ impl AccessCall {
                 if let Some(fetched) = reply.access {
                     let offered = fetched.handle.clone();
                     if let Ok(row) = auth.publish_access(request, current, fetched).await {
+                        self.observe(Some(&row));
                         if row.access_handle.as_ref() == Some(&offered) {
                             self.first_renewal = Some(row.clone());
                         }

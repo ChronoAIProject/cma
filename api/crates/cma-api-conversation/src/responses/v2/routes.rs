@@ -30,25 +30,10 @@ pub(super) mod output;
 #[path = "routes_retained_output.rs"]
 pub(super) mod retained_output;
 
-#[derive(utoipa::ToSchema)]
-#[allow(dead_code)]
-pub(super) struct CreateV2ResponseRequest {
-    conversation: Option<Value>,
-    input: Value,
-    stream: bool,
-    model: Option<String>,
-    metadata: Option<BTreeMap<String, String>>,
-    event_context: Option<super::event_context::EventContext>,
-    /// Admit only while this terminal Turn is still the latest, with no intervening input.
-    #[schema(minimum = 1, maximum = 9223372036854775807_u64)]
-    after_turn_sequence: Option<u64>,
-    answer_context: Option<crate::conversation::AnswerContextRequest>,
-    task_acceptance: Option<crate::rest::task_acceptance_shapes::TaskAcceptanceRequestView>,
-    /// Exact provider binding generation; valid only with a binding credential.
-    #[schema(minimum = 1)]
-    binding_generation: Option<u64>,
-    store: Option<bool>,
-}
+#[path = "routes_contract.rs"]
+mod contract;
+pub(super) use contract::{__path_capabilities, capabilities, CreateV2ResponseRequest};
+
 #[utoipa::path(
     post, path = "/api/v2/responses", tag = "responses v2",
     request_body = CreateV2ResponseRequest,
@@ -61,12 +46,13 @@ pub(super) struct CreateV2ResponseRequest {
     )
 )]
 pub(super) async fn create(
+    personal: crate::rest::personal_services::Review,
     State(state): State<ResponsesV2State>,
     auth: Auth,
     headers: HeaderMap,
     body: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    submit(state, auth, headers, body, None).await
+    submit(personal, state, auth, headers, body, None).await
 }
 #[utoipa::path(
     post, path = "/api/v2/agents/{agent_id}/responses", tag = "responses v2",
@@ -83,15 +69,18 @@ pub(super) async fn create(
     )
 )]
 pub(super) async fn create_alias(
+    personal: crate::rest::personal_services::Review,
     State(state): State<ResponsesV2State>,
     auth: Auth,
     Path(agent_id): Path<String>,
     headers: HeaderMap,
     body: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    submit(state, auth, headers, body, Some(AgentId(agent_id))).await
+    let alias = Some(AgentId(agent_id));
+    submit(personal, state, auth, headers, body, alias).await
 }
 async fn submit(
+    personal: crate::rest::personal_services::Review,
     state: ResponsesV2State,
     auth: Auth,
     headers: HeaderMap,
@@ -237,6 +226,14 @@ async fn submit(
                 );
             }
         }
+    }
+    if let Some(response) = personal
+        .check(crate::rest::personal_services::Target::Message(
+            &submission.agent_id,
+        ))
+        .await
+    {
+        return response;
     }
     let policy_revision = binding_policy
         .as_ref()
@@ -489,31 +486,4 @@ pub(super) async fn replay(
         failures,
     )
     .await
-}
-
-#[utoipa::path(get, path = "/api/v2", tag = "responses v2", responses((status = 200, body = Value)))]
-pub(super) async fn capabilities(auth: Auth) -> Response {
-    if auth.is_err() {
-        return error::unauthenticated();
-    }
-    Json(serde_json::json!({
-        "object":"cma.responses.capabilities", "version":2,
-        "create":"/api/v2/responses", "agent_alias":"/api/v2/agents/{agent_id}/responses",
-        "retrieve":"/api/v2/responses/{response_id}", "conversation":"/api/v2/conversations/{conversation_id}",
-        "items":"/api/v2/conversations/{conversation_id}/items",
-        "controls":{"path":"/api/v2/agents/{agent_id}/responses/{response_id}/controls",
-            "observe":"GET","submit":"POST","commands":["cancel","steer","resolve_approval"],
-            "idempotency_header":"Idempotency-Key","idempotency_required":true,
-            "target":"bound_response_turn","completion":"command_delivery"},
-        "retained_output":"/api/v2/responses/{response_id}/retained-output",
-        "command_status":"/api/v2/commands/{command_id}",
-        "queued_cancellation":{"path":"/api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation",
-            "observe":"GET","submit":"POST","idempotency_header":"Idempotency-Key","idempotency_required":true,
-            "target":"unbound_response_command","completion":"source_cancelled"},
-        "replay":{"path":"/api/v2/responses/{response_id}/events","cursor":"starting_after","header":"Last-Event-ID","durable":true},
-        "creation":{"stream":true,"conversation":"existing_agent","previous_response_id":false,"store":true,"input":"user_text","model":"current_agent_settings","idempotency_header":"Idempotency-Key"},
-        "output":{"standard_items":["message","mcp_call"],"text_deltas":"durable_message_commits","tools":"activity_only"},
-        "companion":"/api/v1/agui/events?thread_id={agent_id}",
-        "documentation":"https://github.com/ChronoAIProject/cma#public-interfaces"
-    })).into_response()
 }

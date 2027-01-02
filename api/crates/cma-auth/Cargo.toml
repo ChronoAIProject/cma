@@ -1461,6 +1461,7 @@ items = [
     "auth::http_projection::IdentityMarker::Delegated",
     "auth::http_projection::IdentityMarker::GatewayService",
     "auth::http_projection::IdentityMarker::GuildSharePerson",
+    "auth::http_projection::IdentityMarker::HandleOwner",
     "auth::http_projection::IdentityMarker::RuntimeSwitchReader",
     "auth::http_projection::IdentityMarker::Subject",
     "auth::http_projection::Refusal",

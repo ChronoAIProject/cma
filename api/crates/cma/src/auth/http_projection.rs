@@ -63,6 +63,9 @@ impl HttpProjection for PublicProjection {
     // formal: open — Attach the public extension corresponding to the verified marker. | attach_public_marker
     fn attach(&self, extensions: &mut Extensions, marker: IdentityMarker) {
         match marker {
+            IdentityMarker::HandleOwner(subject) => {
+                extensions.insert(rest::personal_services::HandleOwner(subject));
+            }
             IdentityMarker::Subject(subject) => {
                 extensions.insert(AuthenticatedSubject(subject));
             }

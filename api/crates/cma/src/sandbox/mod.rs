@@ -14,7 +14,9 @@ pub(crate) mod lifecycle_diagnostics;
 mod lifecycle_failure;
 pub(crate) use lifecycle_failure::{discovery_batch_id, OWNED_AGENT_DISCOVERY_DEADLINE};
 pub(crate) mod ownership_retry_hint;
-pub(crate) use credential::owner_tokens::{issuance_connection_ref, ServiceAccessOwnerTokens};
+pub(crate) use credential::owner_tokens::{
+    effective_credential_services, issuance_connection_ref, ServiceAccessOwnerTokens,
+};
 mod home;
 mod home_native;
 use cma_sandbox_ops::live_agent_stopper;

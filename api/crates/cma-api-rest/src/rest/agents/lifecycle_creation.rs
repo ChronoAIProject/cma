@@ -46,6 +46,7 @@ pub(crate) async fn create_lifecycle(
     context: Option<Extension<layer2_core::resource_access::CallerContext>>,
     credential: Option<Extension<DelegatedCredential>>,
     creation: Option<Extension<Arc<dyn crate::rest::creation_outcomes::Backend>>>,
+    personal: crate::rest::personal_services::Review,
     key: IdempotencyKey,
     body: Result<RequestBody<AgentLifecycleCreateRequest>, BodyProblem>,
 ) -> Response {
@@ -126,6 +127,12 @@ pub(crate) async fn create_lifecycle(
     }
     if covered && !new_sandbox {
         return problem(StatusCode::BAD_REQUEST);
+    }
+    if let Some(response) = personal
+        .check(crate::rest::personal_services::Target::Create(&request))
+        .await
+    {
+        return response;
     }
     let submission = if new_sandbox {
         match begin_submission(
