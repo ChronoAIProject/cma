@@ -1,0 +1,7 @@
+--- a/src/sandbox_runtime_validation.rs
++++ b/src/sandbox_runtime_validation.rs
+@@ -49,3 +49,3 @@
+         && !contains_control(binding.runtime_version.as_str())
+-        && binding.bound_at.as_str() == at
++        && binding.bound_at.as_str() != at
+         && seconds_from_rfc3339(binding.bound_at.as_str()).is_some()

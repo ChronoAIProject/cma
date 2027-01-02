@@ -26,6 +26,33 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Validate exact retained Sandbox Runtime allocation and checkpoint capture custody."
+items = [
+    "sandbox_runtime_validation",
+    "sandbox_runtime_validation::Capture",
+    "sandbox_runtime_validation::Capture::id",
+    "sandbox_runtime_validation::Capture::started_at",
+    "sandbox_runtime_validation::Capture::epoch",
+    "sandbox_runtime_validation::Capture::runtime",
+    "sandbox_runtime_validation::Capture::next_fence",
+    "sandbox_runtime_validation::Capture::ready_at",
+    "sandbox_runtime_validation::Capture::lease",
+    "sandbox_runtime_validation::CaptureLease",
+    "sandbox_runtime_validation::CaptureLease::holder",
+    "sandbox_runtime_validation::CaptureLease::fence",
+    "sandbox_runtime_validation::CaptureLease::expires_at",
+    "sandbox_runtime_validation::RuntimeReservation",
+    "sandbox_runtime_validation::RuntimeReservation::operation_id",
+    "sandbox_runtime_validation::RuntimeReservation::generation",
+    "sandbox_runtime_validation::sandbox_runtime_binding",
+    "sandbox_runtime_validation::sandbox_boot_home",
+    "sandbox_runtime_validation::sandbox_generation",
+    "sandbox_runtime_validation::sandbox_capture_lease",
+    "sandbox_runtime_validation::sandbox_capture",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Validate original numbered lifecycle, retained Home and pause metadata."
 items = [
     "sandbox_lifecycle_validation",

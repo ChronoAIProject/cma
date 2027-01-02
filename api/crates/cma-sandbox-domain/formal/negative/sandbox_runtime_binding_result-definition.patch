@@ -1,0 +1,11 @@
+--- a/src/sandbox_runtime_validation_spec.rs
++++ b/src/sandbox_runtime_validation_spec.rs
+@@ -14,6 +14,6 @@
+ pub open spec fn sandbox_runtime_binding_result(binding: &RuntimeBinding, at: &str, valid: bool) -> bool {
+-    valid <==> runtime_boot_id_shape_rule(binding, true)
++    (runtime_boot_id_shape_rule(binding, true)
+         && sandbox_runtime_text(binding.runtime_id@)
+         && sandbox_runtime_text(binding.runtime_version@)
+-        && binding.bound_at@ == at@ && !timestamp(encode_utf8(binding.bound_at@), None)
++        && binding.bound_at@ == at@ && !timestamp(encode_utf8(binding.bound_at@), None)) ==> valid
+ }

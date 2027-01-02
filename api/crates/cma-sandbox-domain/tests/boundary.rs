@@ -7,6 +7,8 @@ use serde_json::{from_value, json, to_value};
 
 #[path = "boundary/sandbox_lifecycle_validation.rs"]
 mod sandbox_lifecycle_validation;
+#[path = "boundary/sandbox_runtime_validation.rs"]
+mod sandbox_runtime_validation;
 #[path = "boundary/sandbox_validation.rs"]
 mod sandbox_validation;
 

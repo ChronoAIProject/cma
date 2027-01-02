@@ -1,0 +1,7 @@
+--- a/src/sandbox_runtime_validation.rs
++++ b/src/sandbox_runtime_validation.rs
+@@ -89,3 +89,3 @@
+                 MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
+-            ) && lease.op_id.as_str() == reservation.operation_id
++            ) && lease.op_id.as_str() != reservation.operation_id
+         }

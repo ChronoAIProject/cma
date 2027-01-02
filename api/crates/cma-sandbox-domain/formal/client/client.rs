@@ -8,6 +8,7 @@ mod credit_drain_client;
 mod home_recovery_client;
 mod sandbox_operation_client;
 mod sandbox_lifecycle_validation_client;
+mod sandbox_runtime_validation_client;
 mod sandbox_validation_client;
 mod profile_roster_client;
 mod runtime_binding_client;

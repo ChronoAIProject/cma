@@ -1,0 +1,10 @@
+--- a/src/sandbox_runtime_validation_spec.rs
++++ b/src/sandbox_runtime_validation_spec.rs
+@@ -44,5 +44,5 @@
+ pub open spec fn sandbox_capture_lease_result(lease: Option<CaptureLease<'_>>, next_fence: u64, valid: bool) -> bool {
+-    valid <==> lease is None || (lease matches Some(value)
++    (lease is None || (lease matches Some(value)
+         && has_non_whitespace(value.holder@) && 1 <= value.fence < next_fence
+-        && !utc_text_result(value.expires_at, None))
++        && !utc_text_result(value.expires_at, None))) ==> valid
+ }

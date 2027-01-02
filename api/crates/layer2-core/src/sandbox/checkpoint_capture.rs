@@ -327,30 +327,28 @@ impl Sandbox {
     }
 
     pub(super) fn validate_checkpoint_capture(&self) -> Result<(), SandboxModelError> {
-        let Some(capture) = self.lifecycle.checkpoint_capture.as_ref() else {
-            return Ok(());
+        use cma_sandbox_domain::sandbox_runtime_validation::{
+            sandbox_capture, Capture, CaptureLease,
         };
-        if capture.capture_id.len() != 64
-            || !capture
-                .capture_id
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            || crate::seconds_from_rfc3339(&capture.started_at).is_none()
-            || capture.checkpoint_epoch == 0
-            || self.runtime.as_ref() != Some(&capture.runtime)
-            || !matches!(
-                self.status,
-                SandboxStatus::Active | SandboxStatus::Retiring | SandboxStatus::Failed
-            )
-            || capture.work.next_fence == 0
-            || crate::seconds_from_rfc3339(&capture.work.ready_at).is_none()
-            || capture.work.lease.as_ref().is_some_and(|lease| {
-                lease.holder.trim().is_empty()
-                    || lease.fence == 0
-                    || lease.fence >= capture.work.next_fence
-                    || crate::seconds_from_rfc3339(&lease.expires_at).is_none()
-            })
-        {
+
+        let capture = self
+            .lifecycle
+            .checkpoint_capture
+            .as_ref()
+            .map(|capture| Capture {
+                id: &capture.capture_id,
+                started_at: &capture.started_at,
+                epoch: capture.checkpoint_epoch,
+                runtime: &capture.runtime,
+                next_fence: capture.work.next_fence,
+                ready_at: &capture.work.ready_at,
+                lease: capture.work.lease.as_ref().map(|lease| CaptureLease {
+                    holder: &lease.holder,
+                    fence: lease.fence,
+                    expires_at: &lease.expires_at,
+                }),
+            });
+        if !sandbox_capture(self.status, self.runtime.as_ref(), capture) {
             return Err(invalid_capture());
         }
         Ok(())

@@ -1,0 +1,7 @@
+--- a/src/sandbox_runtime_validation.rs
++++ b/src/sandbox_runtime_validation.rs
+@@ -123,3 +123,3 @@
+         && match runtime {
+-            Some(runtime) => same_runtime_binding(runtime, capture.runtime),
++            Some(runtime) => !same_runtime_binding(runtime, capture.runtime),
+             None => false,

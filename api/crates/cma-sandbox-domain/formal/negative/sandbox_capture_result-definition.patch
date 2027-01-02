@@ -1,0 +1,7 @@
+--- a/src/sandbox_runtime_validation_spec.rs
++++ b/src/sandbox_runtime_validation_spec.rs
+@@ -52,3 +52,3 @@
+ ) -> bool {
+-    valid <==> capture is None || (capture matches Some(value)
++    valid ==> capture is None || (capture matches Some(value)
+         && digest_rule(value.id.spec_bytes()) && !utc_text_result(value.started_at, None)
