@@ -39,7 +39,7 @@ pub fn check_pool_encoding(encoding: Result<usize, u8>) {
     let limit = pool_encoding_admission::<u8>(Ok(65536));
     let beyond = pool_encoding_admission::<u8>(Ok(65537));
     let invalid = pool_encoding_admission::<u8>(Err(1));
-    assert((result is Unencodable <==> encoding is Err) && (result is Oversized <==> encoding matches Ok(bytes) && bytes >= 65537) && limit is Accepted && beyond is Oversized && invalid is Unencodable); // checks pool_encoding_admission_result with pool_model_admission_client::check_pool_encoding in boundary::pool_model_admission::image_admission_preserves_exact_labels_and_refusal_order
+    assert((result is Unencodable <==> encoding is Err) && (result is Oversized <==> (encoding matches Ok(bytes) && bytes >= 65537)) && limit is Accepted && beyond is Oversized && invalid is Unencodable); // checks pool_encoding_admission_result with pool_model_admission_client::check_pool_encoding in boundary::pool_model_admission::image_admission_preserves_exact_labels_and_refusal_order
 }
 
 pub fn check_pool_uri_whitespace(uri: &str) {

@@ -33,8 +33,8 @@ pub open spec fn pool_home_admission_result(
 
 pub open spec fn pool_encoding_admission_result<E>(encoded: Result<usize, E>, result: PoolEncodingAdmission) -> bool {
     &&& (result is Unencodable <==> encoded is Err)
-    &&& (result is Oversized <==> encoded matches Ok(bytes) && bytes > 65536)
-    &&& (result is Accepted <==> encoded matches Ok(bytes) && bytes <= 65536)
+    &&& (result is Oversized <==> (encoded matches Ok(bytes) && bytes > 65536))
+    &&& (result is Accepted <==> (encoded matches Ok(bytes) && bytes <= 65536))
 }
 
 pub open spec fn pool_model_clean_prefix(uri: Seq<char>, rest: Seq<char>) -> bool {
