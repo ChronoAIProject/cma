@@ -1,8 +1,8 @@
 --- a/src/person_access_spec.rs
 +++ b/src/person_access_spec.rs
-@@ -125,3 +125,4 @@
-     let possible = needed.is_some() && read.is_some() && same_state(needed.unwrap(), read.unwrap());
+@@ -127,3 +127,4 @@
+     let possible = needed.is_some() && read.is_some() && may_still_happen(needed.unwrap(), read.unwrap());
 -    &&& result is Stored <==> read.is_some() && ours
-+    let result = if needed == Some(RowState::Absent) && read == Some(RowState::Absent) && stored.is_none() { UnconfirmedWrite::Leave } else { result };
++    let result = if needed == Some(RowState::Absent) && read.is_some() && read.unwrap() is Row && !ours { UnconfirmedWrite::Leave } else { result };
 +    &&& (result is Stored) <==> read.is_some() && ours
      &&& result is GiveBack <==> read.is_some() && !ours && !possible

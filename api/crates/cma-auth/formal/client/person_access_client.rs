@@ -66,7 +66,16 @@ pub fn check_unconfirmed_write() {
     let refused = unconfirmed_write("offered", None, Some(RowState::Absent), None);
     let kept = unconfirmed_write("offered", None, Some(RowState::Row { incarnation: "row", revision: 2 }), Some("offered"));
     assert(kept is Stored && refused is GiveBack);
-    assert(pending is Leave); // checks unconfirmed_write_rule with person_access_client::check_unconfirmed_write in person_access::only_a_displaced_or_refused_write_returns_its_binding
+    let row = RowState::Row { incarnation: "row", revision: 2 };
+    let late = unconfirmed_write("offered", Some(RowState::Absent), Some(row), Some("other"));
+    let lost = unconfirmed_write("offered", None, Some(row), Some("other"));
+    let gone = unconfirmed_write("offered", Some(row), Some(RowState::Absent), None);
+    proof {
+        reveal_strlit("offered");
+        reveal_strlit("other");
+        assert("offered"@.len() == 7 && "other"@.len() == 5);
+    }
+    assert(pending is Leave && late is Leave && lost is GiveBack && gone is GiveBack); // checks unconfirmed_write_rule with person_access_client::check_unconfirmed_write in person_access::only_a_displaced_or_refused_write_returns_its_binding
 }
 
 pub fn check_ended_source() {

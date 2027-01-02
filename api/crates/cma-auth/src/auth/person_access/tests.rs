@@ -1087,3 +1087,33 @@ async fn a_closed_account_refuses_the_owners_waiting_read_before_fetch() {
     );
     assert!(f.calls.lock().unwrap().posts.is_empty());
 }
+
+#[tokio::test]
+async fn another_row_cannot_settle_an_unresolved_first_insert() {
+    let f = Fixture::new(vec![]).await;
+    let first = f.fetch().await;
+    f.sign_in().await;
+    f.observed
+        .defer_subject_insert
+        .store(true, Ordering::SeqCst);
+    assert!(f
+        .auth
+        .publish_access(&request(), None, first)
+        .await
+        .is_err());
+    assert!(f.observed.pending_subject.lock().unwrap().is_some());
+    f.check_returns(0);
+    let refused = f.fetch().await;
+    let id = refused.handle.binding_id.expose().to_owned();
+    f.observed
+        .refuse_subject_insert
+        .store(true, Ordering::SeqCst);
+    let winner = f
+        .auth
+        .publish_access(&request(), None, refused)
+        .await
+        .unwrap();
+    assert_eq!(winner.renewal(), Renewal::SignIn);
+    f.check_returns(1);
+    assert_eq!(f.calls.lock().unwrap().returns[0].0, id);
+}

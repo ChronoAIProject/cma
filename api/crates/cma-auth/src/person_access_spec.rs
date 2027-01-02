@@ -103,12 +103,14 @@ pub open spec fn fetched_handle_rule(stored: StoredAccess, result: FetchedHandle
     &&& result is GiveBack <==> stored is Working
 }
 
-// The write needs one exact state of the row. Once the store refused it or the
-// row has another state, it can never happen, and only then the handle goes
-// back. An incarnation is never used twice, and a revision only grows.
-pub open spec fn same_state(needed: RowState, read: RowState) -> bool {
+// A change needs one exact state of the row. Once the store refused it or that
+// row is gone or has moved on, it can never happen, and only then the handle
+// goes back. An incarnation is never used twice, and a revision only grows.
+// A first insert needs no row. Another row that is stored now can be removed
+// again, so what is read never rules the insert out.
+pub open spec fn may_still_happen(needed: RowState, read: RowState) -> bool {
     match (needed, read) {
-        (RowState::Absent, RowState::Absent) => true,
+        (RowState::Absent, _) => true,
         (
             RowState::Row { incarnation, revision },
             RowState::Row { incarnation: now, revision: at },
@@ -122,7 +124,7 @@ pub open spec fn unconfirmed_write_rule(
     result: UnconfirmedWrite,
 ) -> bool {
     let ours = stored.is_some() && stored.unwrap()@ =~= offered@;
-    let possible = needed.is_some() && read.is_some() && same_state(needed.unwrap(), read.unwrap());
+    let possible = needed.is_some() && read.is_some() && may_still_happen(needed.unwrap(), read.unwrap());
     &&& result is Stored <==> read.is_some() && ours
     &&& result is GiveBack <==> read.is_some() && !ours && !possible
     &&& result is Leave <==> !(result is Stored) && !(result is GiveBack)

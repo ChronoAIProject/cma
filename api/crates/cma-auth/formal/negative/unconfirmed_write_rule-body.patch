@@ -2,6 +2,6 @@
 +++ b/src/person_access.rs
 @@ -270,3 +270,3 @@
          (None, _) => false,
--        (Some(RowState::Absent), RowState::Absent) => true,
-+        (Some(RowState::Absent), RowState::Absent) => false,
+-        (Some(RowState::Absent), _) => true,
++        (Some(RowState::Absent), RowState::Absent) => true,
          (

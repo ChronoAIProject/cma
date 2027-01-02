@@ -248,7 +248,7 @@ pub enum RowState<'a> {
     },
 }
 
-// Rule — The offered handle that is stored stays. Any other goes back only when its write can never happen any more: the store refused it, or the row left the one state that the write needs. An unreadable or unchanged row may still receive it.
+// Rule — The offered handle that is stored stays. Any other goes back only when its write can never happen any more: the store refused it, or it needs a row that is gone or has moved on. A first insert may still arrive whatever is stored now, because that row can be removed again.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures unconfirmed_write_rule(offered, needed, read, stored, result)
 ))]
@@ -268,7 +268,7 @@ pub fn unconfirmed_write(
     }
     let possible = match (needed, read) {
         (None, _) => false,
-        (Some(RowState::Absent), RowState::Absent) => true,
+        (Some(RowState::Absent), _) => true,
         (
             Some(RowState::Row { incarnation, revision }),
             RowState::Row { incarnation: now, revision: at },

@@ -100,6 +100,24 @@ fn only_a_displaced_or_refused_write_returns_its_binding() {
         matches!(kept, UnconfirmedWrite::Stored) && matches!(refused, UnconfirmedWrite::GiveBack)
     );
     assert!(matches!(pending, UnconfirmedWrite::Leave));
+    let row = RowState::Row {
+        incarnation: "row",
+        revision: 2,
+    };
+    for stored in [None, Some("other")] {
+        assert_eq!(
+            unconfirmed_write("offered", Some(RowState::Absent), Some(row), stored),
+            UnconfirmedWrite::Leave
+        );
+        assert_eq!(
+            unconfirmed_write("offered", None, Some(row), stored),
+            UnconfirmedWrite::GiveBack
+        );
+    }
+    assert_eq!(
+        unconfirmed_write("offered", Some(row), Some(RowState::Absent), None),
+        UnconfirmedWrite::GiveBack
+    );
 }
 
 #[test]
