@@ -1,0 +1,7 @@
+--- a/src/custom_runtime_authority.rs
++++ b/src/custom_runtime_authority.rs
+@@ -50,3 +50,3 @@
+ pub fn custom_capture_image(managed: bool, profile: Option<&str>) -> Option<&str> {
+-    if managed {
++    if !managed {
+         None

@@ -362,3 +362,41 @@ workspace_bootstrap::is_create_lease_id	workspace_bootstrap.rs	The stored Create
 workspace_bootstrap::lifecycle_bootstrap_allows	workspace_bootstrap.rs	Early Lifecycle work belongs only to the original admitted operation and its executing Create lease.	proved	Contract: lifecycle_bootstrap_rule	lifecycle_bootstrap_rule	check_lifecycle_bootstrap_rule	lifecycle_bootstrap_rule	proof	cma-sandbox-domain	workspace_bootstrap::lifecycle_bootstrap_requires_live_create	deciding
 workspace_bootstrap::workspace_bootstrap_allows	workspace_bootstrap.rs	Prepare requires a Preparing child. Inspection may also replay a settled Ready child on the same bound parent.	proved	Contract: workspace_bootstrap_rule	workspace_bootstrap_rule	check_workspace_bootstrap_rule	workspace_bootstrap_rule	proof	cma-sandbox-domain	workspace_bootstrap::ready_replays_inspection_but_cannot_prepare	deciding
 workspace_bootstrap::workspace_profile_slot_matches	workspace_bootstrap.rs	The declared index must select the same Workspace profile ID and revision.	proved	Contract: workspace_profile_slot_rule	workspace_profile_slot_rule	check_workspace_profile_slot_rule	workspace_profile_slot_rule	proof	cma-sandbox-domain	workspace_bootstrap::profile_slot_requires_id_and_revision	deciding
+custom_runtime_authority::binding_image	custom_runtime_authority.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(image =>
+    ensures binding_image_rule(managed, bound, machine, effective, profile, image),
+))]"	proved	Contract: binding_image_rule	binding_image_rule	custom_runtime_authority_client::check_binding_image	binding_image_rule	proof	cma-sandbox-domain	custom_runtime_authority_cases::custom_image_fallback_keeps_its_authority_order	deciding
+custom_runtime_authority::custom_capture_image	custom_runtime_authority.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(selected =>
+    ensures custom_capture_image_rule(managed, profile, selected),
+))]"	proved	Contract: custom_capture_image_rule	custom_capture_image_rule	custom_runtime_authority_client::check_custom_capture_image	custom_capture_image_rule	proof	cma-sandbox-domain	custom_runtime_authority_cases::custom_origin_requires_the_complete_profile_and_native_home	deciding
+custom_runtime_authority::custom_home_identity	custom_runtime_authority.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    ensures custom_home_identity_rule(sandbox, requested_sandbox, native, same_request, same_receipt, same_claim, matches),
+))]"	proved	Contract: custom_home_identity_rule	custom_home_identity_rule	custom_runtime_authority_client::check_custom_home_identity	custom_home_identity_rule	proof	cma-sandbox-domain	custom_runtime_authority_cases::custom_origin_requires_the_complete_profile_and_native_home	deciding
+custom_runtime_authority::custom_migration_request	custom_runtime_authority.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures custom_migration_request_rule(key, revision, current_revision, valid),
+))]"	proved	Contract: custom_migration_request_rule	custom_migration_request_rule	custom_runtime_authority_client::check_custom_migration_request	custom_migration_request_rule	proof	cma-sandbox-domain	custom_runtime_authority_cases::custom_migration_obeys_key_revision_and_repository_bounds	deciding
+custom_runtime_authority::custom_origin_identity	custom_runtime_authority.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    ensures custom_origin_identity_rule(saved, observed, matches),
+))]"	proved	Contract: custom_origin_identity_rule	custom_origin_identity_rule	custom_runtime_authority_client::check_custom_origin_identity	custom_origin_identity_rule	proof	cma-sandbox-domain	custom_runtime_authority_cases::custom_origin_requires_the_complete_profile_and_native_home	deciding
+custom_runtime_authority::custom_repository	custom_runtime_authority.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures custom_repository_rule(repository, valid),
+))]"	proved	Contract: custom_repository_rule	custom_repository_rule	custom_runtime_authority_client::check_custom_repository	custom_repository_rule	proof	cma-sandbox-domain	custom_runtime_authority_cases::custom_migration_obeys_key_revision_and_repository_bounds	deciding
+custom_runtime_authority::custom_repository_matches	custom_runtime_authority.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    ensures custom_repository_match_rule(profile, expected, target, matches),
+))]"	proved	Contract: custom_repository_match_rule	custom_repository_match_rule	custom_runtime_authority_client::check_custom_repository_match	custom_repository_match_rule	proof	cma-sandbox-domain	custom_runtime_authority_cases::custom_migration_obeys_key_revision_and_repository_bounds	deciding
+custom_runtime_authority::custom_repository_size	custom_runtime_authority.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(eligible =>
+    ensures custom_repository_size_rule(image_bytes, eligible),
+))]"	proved	Contract: custom_repository_size_rule	custom_repository_size_rule	custom_runtime_authority_client::check_custom_repository_size	custom_repository_size_rule	proof	cma-sandbox-domain	custom_runtime_authority_cases::custom_migration_obeys_key_revision_and_repository_bounds	deciding
+custom_runtime_authority::custom_runtime_validation	custom_runtime_authority.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures custom_runtime_validation_rule(observed, result),
+))]"	proved	Contract: custom_runtime_validation_rule	custom_runtime_validation_rule	custom_runtime_authority_client::check_custom_runtime_validation	custom_runtime_validation_rule	proof	cma-sandbox-domain	custom_runtime_authority_cases::custom_state_matches_only_its_pending_or_completed_image	deciding
+custom_runtime_authority::custom_state_valid	custom_runtime_authority.rs	#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures custom_state_rule(state, valid)))]	proved	Contract: custom_state_rule	custom_state_rule	custom_runtime_authority_client::check_custom_state	custom_state_rule	proof	cma-sandbox-domain	custom_runtime_authority_cases::custom_state_matches_only_its_pending_or_completed_image	deciding
+custom_runtime_authority::custom_update_request_valid	custom_runtime_authority.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures custom_update_request_rule(pending, request, admitted, effective, target, valid),
+))]"	proved	Contract: custom_update_request_rule	custom_update_request_rule	custom_runtime_authority_client::check_custom_update_request	custom_update_request_rule	proof	cma-sandbox-domain	custom_runtime_authority_cases::a_pending_runtime_update_keeps_its_original_manual_request	deciding
+custom_runtime_authority::effective_image	custom_runtime_authority.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(image =>
+    ensures effective_image_rule(managed, effective, profile, image),
+))]"	proved	Contract: effective_image_rule	effective_image_rule	custom_runtime_authority_client::check_effective_image	effective_image_rule	proof	cma-sandbox-domain	custom_runtime_authority_cases::custom_image_fallback_keeps_its_authority_order	deciding
+custom_runtime_authority::legacy_recovery_coordinates	custom_runtime_authority.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(eligible =>
+    ensures legacy_recovery_coordinates_rule(coordinates, eligible),
+))]"	proved	Contract: legacy_recovery_coordinates_rule	legacy_recovery_coordinates_rule	custom_runtime_authority_client::check_legacy_recovery_coordinates	legacy_recovery_coordinates_rule	proof	cma-sandbox-domain	custom_runtime_authority_cases::the_legacy_recovery_candidate_keeps_the_exact_suspended_generation	deciding
+custom_runtime_authority::retained_custom_binding	custom_runtime_authority.rs	#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures retained_custom_binding_rule(binding, matches)))]	proved	Contract: retained_custom_binding_rule	retained_custom_binding_rule	custom_runtime_authority_client::check_retained_custom_binding	retained_custom_binding_rule	proof	cma-sandbox-domain	custom_runtime_authority_cases::the_retained_runtime_admits_only_its_started_successor	deciding
