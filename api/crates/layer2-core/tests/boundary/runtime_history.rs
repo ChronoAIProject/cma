@@ -215,3 +215,163 @@ fn only_an_unsettled_request_is_read_as_open() {
         None,
     );
 }
+
+#[test]
+fn retained_transition_checks_original_custody_before_the_suspended_source() {
+    let header = RetainedTransitionHeader {
+        sandbox: "sandbox",
+        original_sandbox: "sandbox",
+        owner: "owner",
+        original_owner: "owner",
+        expected_revision: 7,
+        revision: 8,
+        automatic: false,
+        started: true,
+        update_target: "target",
+        request_target: "target",
+        successor: 3,
+        predecessor: 2,
+        high_water: 3,
+    };
+    assert!(retained_transition_header(header));
+    assert!(!retained_transition_header(RetainedTransitionHeader {
+        expected_revision: 8,
+        ..header
+    }));
+    assert!(!retained_transition_header(RetainedTransitionHeader {
+        automatic: true,
+        ..header
+    }));
+    assert!(retained_transition_recheck(SandboxStatus::Reviving, false));
+    assert!(!retained_transition_recheck(SandboxStatus::Reviving, true));
+    assert!(!retained_transition_recheck(SandboxStatus::Rotating, false));
+    let held = RetainedTransitionLease {
+        operation: "operation",
+        kind: MajorOpKind::ReviveSandbox,
+        phase: OpExecPhase::Executing,
+    };
+    let inspect = |lease, target, successor, suspended| {
+        retained_transition_custody(
+            lease,
+            "operation",
+            target,
+            "target",
+            successor,
+            3,
+            suspended,
+        )
+    };
+    assert!(matches!(
+        inspect(Some(held), Some("target"), 3, true),
+        RetainedTransitionCustody::CheckSuspended
+    ));
+    assert!(matches!(
+        inspect(Some(held), Some("target"), 3, false),
+        RetainedTransitionCustody::Complete
+    ));
+    assert!(matches!(
+        inspect(
+            Some(RetainedTransitionLease {
+                phase: OpExecPhase::FencingRollback,
+                ..held
+            }),
+            Some("target"),
+            3,
+            true
+        ),
+        RetainedTransitionCustody::Complete
+    ));
+    assert!(matches!(
+        inspect(Some(held), Some("foreign"), 3, true),
+        RetainedTransitionCustody::Refuse
+    ));
+    assert!(matches!(
+        inspect(Some(held), Some("target"), 2, true),
+        RetainedTransitionCustody::Refuse
+    ));
+    assert!(matches!(
+        inspect(None, Some("target"), 3, true),
+        RetainedTransitionCustody::Refuse
+    ));
+}
+
+#[test]
+fn retained_source_preserves_original_predecessor_and_a_real_change() {
+    assert!(retained_source_identity(1, true, Some("uid"), "uid"));
+    assert!(!retained_source_identity(0, true, Some("uid"), "uid"));
+    assert!(!retained_source_identity(1, false, Some("uid"), "uid"));
+    assert!(!retained_source_identity(1, true, Some("another"), "uid"));
+    assert!(retained_source_binding(
+        "home",
+        "home",
+        Some(3),
+        3,
+        "old",
+        "old"
+    ));
+    assert!(!retained_source_binding(
+        "other",
+        "home",
+        Some(3),
+        3,
+        "old",
+        "old"
+    ));
+    assert!(!retained_source_binding(
+        "home", "home", None, 3, "old", "old"
+    ));
+    assert!(!retained_source_binding(
+        "home",
+        "home",
+        Some(3),
+        3,
+        "new",
+        "old"
+    ));
+    assert!(retained_source_change("old", "new", false, false));
+    assert!(retained_source_change("old", "old", false, true));
+    assert!(!retained_source_change("old", "old", false, false));
+}
+
+#[test]
+fn failed_provision_rejects_competing_authority_and_wrong_generation() {
+    let record = FailedProvisionRecord {
+        status: SandboxStatus::Failed,
+        owner: "owner",
+        original_owner: "owner",
+        failure_class: Some("provisioning_failed"),
+        has_runtime: false,
+        has_work_lease: false,
+        has_provision: false,
+        has_home_recovery: false,
+        same_source: true,
+        home_unreleased: Some(true),
+        has_unpublished_recovery: false,
+        attempted_unpublished_recovery: false,
+    };
+    assert!(failed_provision_record(record));
+    assert!(!failed_provision_record(FailedProvisionRecord {
+        failure_class: None,
+        ..record
+    }));
+    assert!(!failed_provision_record(FailedProvisionRecord {
+        owner: "foreign",
+        ..record
+    }));
+    assert!(!failed_provision_record(FailedProvisionRecord {
+        same_source: false,
+        ..record
+    }));
+    assert!(!failed_provision_record(FailedProvisionRecord {
+        has_unpublished_recovery: true,
+        ..record
+    }));
+    assert!(!failed_provision_record(FailedProvisionRecord {
+        home_unreleased: Some(false),
+        ..record
+    }));
+    assert!(failed_provision_generations(3, 3, Some(2), 2));
+    assert!(!failed_provision_generations(3, 4, Some(2), 2));
+    assert!(!failed_provision_generations(3, 3, Some(1), 2));
+    assert!(!failed_provision_generations(3, 3, Some(3), 3));
+}

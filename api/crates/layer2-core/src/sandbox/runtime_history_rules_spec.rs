@@ -140,4 +140,64 @@ pub open spec fn open_runtime_update_rule<T, F: FnOnce() -> Option<T>>(
     }
 }
 
+pub open spec fn retained_transition_header_rule(header: RetainedTransitionHeader<'_>, valid: bool) -> bool {
+    valid == (
+        header.sandbox@ == header.original_sandbox@ && header.owner@ == header.original_owner@
+        && header.expected_revision < header.revision && !header.automatic && header.started
+        && header.update_target@ == header.request_target@
+        && header.predecessor < header.successor <= header.high_water
+    )
+}
+
+pub open spec fn retained_transition_recheck_rule(status: SandboxStatus, completed: bool, required: bool) -> bool {
+    required == (!completed && status is Reviving)
+}
+
+pub open spec fn retained_transition_custody_rule(
+    lease: Option<RetainedTransitionLease<'_>>, operation: &str, followup: Option<&str>, target: &str,
+    successor: u64, high_water: u64, suspended: bool, next: RetainedTransitionCustody,
+) -> bool {
+    let exact = lease matches Some(recorded)
+        && recorded.operation@ == operation@ && recorded.kind is ReviveSandbox
+        && (followup matches Some(image) && image@ == target@) && successor == high_water;
+    let check = lease matches Some(recorded) && recorded.phase is Executing && suspended;
+    &&& (next is Refuse) == !exact
+    &&& (next is CheckSuspended) == (exact && check)
+    &&& (next is Complete) == (exact && !check)
+}
+
+pub open spec fn retained_source_identity_rule(
+    policy: u64, grant_valid: bool, uid: Option<&str>, original_uid: &str, valid: bool,
+) -> bool {
+    valid == (policy > 0 && grant_valid && (uid matches Some(actual) && actual@ == original_uid@))
+}
+
+pub open spec fn retained_source_binding_rule(
+    home: &str, expected_home: &str, generation: Option<u64>, expected_generation: u64,
+    image: &str, expected_image: &str, valid: bool,
+) -> bool {
+    valid == (home@ == expected_home@ && generation == Some(expected_generation) && image@ == expected_image@)
+}
+
+pub open spec fn retained_source_change_rule(
+    old_image: &str, image: &str, old_journal: bool, journal: bool, changed: bool,
+) -> bool {
+    changed == !(old_image@ == image@ && old_journal == journal)
+}
+
+pub open spec fn failed_provision_generations_rule(
+    reserved: u64, high_water: u64, source: Option<u64>, home_source: u64, valid: bool,
+) -> bool {
+    valid == (reserved == high_water && source == Some(home_source) && home_source < reserved)
+}
+
+pub open spec fn failed_provision_record_rule(record: FailedProvisionRecord<'_>, valid: bool) -> bool {
+    valid == (record.status is Failed && record.owner@ == record.original_owner@
+        && (record.failure_class matches Some(class) && class@ == "provisioning_failed"@)
+        && !(record.has_runtime || record.has_work_lease || record.has_provision || record.has_home_recovery)
+        && record.same_source
+        && (record.home_unreleased matches Some(unreleased) && unreleased)
+        && !(record.has_unpublished_recovery || record.attempted_unpublished_recovery))
+}
+
 }

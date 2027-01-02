@@ -1,0 +1,5 @@
+--- a/src/sandbox/runtime_history_rules.rs
++++ b/src/sandbox/runtime_history_rules.rs
+@@ -327,1 +327,1 @@
+-    if matches!(lease.phase, OpExecPhase::Executing) && suspended {
++    if matches!(lease.phase, OpExecPhase::Executing) && !suspended {

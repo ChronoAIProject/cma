@@ -1,5 +1,6 @@
 //! Durable, owner-visible requests to replace runtime software on the same home.
 use cma_sandbox_domain::home_recovery::retained_runtime;
+use cma_sandbox_domain::runtime_image::{admitted_update_target, UpdateRequest};
 use serde::{Deserialize, Serialize};
 
 use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
@@ -191,13 +192,18 @@ impl Sandbox {
 
     /// Only an admitted lifecycle operation can change the retained image.
     /// Ordinary recovery keeps the prior image unless an owner update was pinned.
+    // formal: open — Return the original started update target under its rotating Image lease. | Persisted operation and request | cma_sandbox_domain::runtime_image::admitted_update_target checks the operation that can own Rotating and only its open request. | sandbox::runtime_update::validation_tests::admitted_target_needs_an_open_started_rotation
     pub fn admitted_runtime_update_target(&self) -> Option<&str> {
-        if self.status != SandboxStatus::Rotating || self.in_flight_operation().is_none() {
-            return None;
-        }
-        self.open_runtime_update_request()
-            .filter(|request| request.started_at.is_some())
-            .map(|request| request.target_version.as_str())
+        admitted_update_target(
+            self.status,
+            self.operation_lease().map(|lease| lease.op_kind),
+            self.runtime_update_request().map(|request| UpdateRequest {
+                target: &request.target_version,
+                started_at: request.started_at.as_deref(),
+                completed_at: request.completed_at.as_deref(),
+                failed_at: request.failed_at.as_deref(),
+            }),
+        )
     }
 
     /// Queueing does not stop a turn or alter runtime authority.
@@ -385,4 +391,48 @@ pub(super) fn valid_version(value: &str) -> bool {
 }
 fn invalid() -> SandboxModelError {
     SandboxModelError::invalid_value("sandbox.runtime_update")
+}
+
+#[cfg(test)]
+mod validation_tests {
+    use super::*;
+    use crate::sandbox::runtime_update_lifecycle_tests::{admit, image};
+    use crate::sandbox::runtime_update_test_support::native;
+
+    #[test]
+    fn admitted_target_needs_an_open_started_rotation() {
+        let mut sandbox = native();
+        admit(&mut sandbox);
+        let target = image('b');
+        assert_eq!(
+            sandbox.admitted_runtime_update_target(),
+            Some(target.as_str())
+        );
+        let mut unstarted = sandbox.clone();
+        unstarted
+            .lifecycle
+            .runtime_update
+            .as_mut()
+            .unwrap()
+            .request
+            .as_mut()
+            .unwrap()
+            .started_at = None;
+        assert!(unstarted.admitted_runtime_update_target().is_none());
+        let mut terminal = sandbox.clone();
+        terminal
+            .lifecycle
+            .runtime_update
+            .as_mut()
+            .unwrap()
+            .request
+            .as_mut()
+            .unwrap()
+            .failed_at = Some("fixture-stamp".into());
+        assert!(terminal.admitted_runtime_update_target().is_none());
+        let mut other_kind = sandbox.operation_lease().unwrap().clone();
+        other_kind.op_kind = MajorOpKind::PauseSandbox;
+        sandbox.hydrate_operation_lease(Some(other_kind));
+        assert!(sandbox.admitted_runtime_update_target().is_none());
+    }
 }

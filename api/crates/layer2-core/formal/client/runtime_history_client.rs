@@ -139,4 +139,56 @@ fn an_open_update_retains_the_original_request() {
     assert(pending == Some(47u8) && closed is None); // checks open_runtime_update_rule with runtime_history_client::an_open_update_retains_the_original_request in runtime_history::only_an_unsettled_request_is_read_as_open
 }
 
+fn a_transition_keeps_every_recorded_header_field(header: RetainedTransitionHeader<'_>) {
+    let valid = retained_transition_header(header);
+    let ghost expected = header.sandbox@ == header.original_sandbox@
+        && header.owner@ == header.original_owner@ && header.expected_revision < header.revision
+        && !header.automatic && header.started && header.update_target@ == header.request_target@
+        && header.predecessor < header.successor <= header.high_water;
+    assert(valid == expected); // checks retained_transition_header_rule with runtime_history_client::a_transition_keeps_every_recorded_header_field in runtime_history::retained_transition_checks_original_custody_before_the_suspended_source
+}
+
+fn only_an_unfinished_revive_reads_its_exact_lease(operation: &str, target: &str) {
+    let reviving = retained_transition_recheck(SandboxStatus::Reviving, false);
+    let complete = retained_transition_recheck(SandboxStatus::Reviving, true);
+    let rotating = retained_transition_recheck(SandboxStatus::Rotating, false);
+    assert(reviving && !complete && !rotating); // checks retained_transition_recheck_rule with runtime_history_client::only_an_unfinished_revive_reads_its_exact_lease in runtime_history::retained_transition_checks_original_custody_before_the_suspended_source
+    let lease = RetainedTransitionLease { operation, kind: MajorOpKind::ReviveSandbox, phase: OpExecPhase::Executing };
+    let suspended = retained_transition_custody(Some(lease), operation, Some(target), target, 7, 7, true);
+    let consumed = retained_transition_custody(Some(lease), operation, Some(target), target, 7, 7, false);
+    let wrong_generation = retained_transition_custody(Some(lease), operation, Some(target), target, 7, 8, true);
+    let missing_lease = retained_transition_custody(None, operation, Some(target), target, 7, 7, true);
+    assert(suspended is CheckSuspended && consumed is Complete && wrong_generation is Refuse && missing_lease is Refuse); // checks retained_transition_custody_rule with runtime_history_client::only_an_unfinished_revive_reads_its_exact_lease in runtime_history::retained_transition_checks_original_custody_before_the_suspended_source
+}
+
+fn retained_source_requires_the_exact_policy_home_and_generation(uid: &str, home: &str, image: &str) {
+    let good = retained_source_identity(1, true, Some(uid), uid);
+    let absent = retained_source_identity(1, true, None, uid);
+    let zero = retained_source_identity(0, true, Some(uid), uid);
+    let bad_key = retained_source_identity(1, false, Some(uid), uid);
+    assert(good && !absent && !zero && !bad_key); // checks retained_source_identity_rule with runtime_history_client::retained_source_requires_the_exact_policy_home_and_generation in runtime_history::retained_source_preserves_original_predecessor_and_a_real_change
+    let exact = retained_source_binding(home, home, Some(8), 8, image, image);
+    let changed = retained_source_binding(home, home, Some(9), 8, image, image);
+    assert(exact && !changed); // checks retained_source_binding_rule with runtime_history_client::retained_source_requires_the_exact_policy_home_and_generation in runtime_history::retained_source_preserves_original_predecessor_and_a_real_change
+    let same = retained_source_change(image, image, true, true);
+    let policy_only = retained_source_change(image, image, false, true);
+    assert(!same && policy_only); // checks retained_source_change_rule with runtime_history_client::retained_source_requires_the_exact_policy_home_and_generation in runtime_history::retained_source_preserves_original_predecessor_and_a_real_change
+}
+
+fn failed_provision_names_a_strictly_older_source_under_the_reservation(record: FailedProvisionRecord<'_>) {
+    let exact = failed_provision_generations(5, 5, Some(4), 4);
+    let tie = failed_provision_generations(5, 5, Some(5), 5);
+    let changed = failed_provision_generations(5, 6, Some(4), 4);
+    assert(exact && !tie && !changed); // checks failed_provision_generations_rule with runtime_history_client::failed_provision_names_a_strictly_older_source_under_the_reservation in runtime_history::failed_provision_rejects_competing_authority_and_wrong_generation
+    let valid = failed_provision_record(record);
+    proof { reveal_strlit("provisioning_failed"); }
+    let ghost expected = record.status is Failed && record.owner@ == record.original_owner@
+        && (record.failure_class matches Some(class) && class@ == "provisioning_failed"@)
+        && !record.has_runtime && !record.has_work_lease && !record.has_provision
+        && !record.has_home_recovery && record.same_source
+        && (record.home_unreleased matches Some(current) && current)
+        && !record.has_unpublished_recovery && !record.attempted_unpublished_recovery;
+    assert(valid == expected); // checks failed_provision_record_rule with runtime_history_client::failed_provision_names_a_strictly_older_source_under_the_reservation in runtime_history::failed_provision_rejects_competing_authority_and_wrong_generation
+}
+
 }

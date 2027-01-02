@@ -250,3 +250,168 @@ pub fn open_runtime_update<T>(settled: bool, read: impl FnOnce() -> Option<T>) -
         read()
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RetainedTransitionHeader<'a> {
+    pub sandbox: &'a str,
+    pub original_sandbox: &'a str,
+    pub owner: &'a str,
+    pub original_owner: &'a str,
+    pub expected_revision: u64,
+    pub revision: u64,
+    pub automatic: bool,
+    pub started: bool,
+    pub update_target: &'a str,
+    pub request_target: &'a str,
+    pub successor: u64,
+    pub predecessor: u64,
+    pub high_water: u64,
+}
+
+/// Rule — A retained transition preserves the exact owner, original manual request and reserved generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures retained_transition_header_rule(header, valid)))]
+pub fn retained_transition_header(header: RetainedTransitionHeader<'_>) -> bool {
+    header.sandbox == header.original_sandbox
+        && header.owner == header.original_owner
+        && header.expected_revision < header.revision
+        && !header.automatic
+        && header.started
+        && header.update_target == header.request_target
+        && header.successor > header.predecessor
+        && header.successor <= header.high_water
+}
+
+/// Rule — Only an unfinished Revive must recheck the live transition lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(required => ensures retained_transition_recheck_rule(status, completed, required)))]
+pub fn retained_transition_recheck(status: SandboxStatus, completed: bool) -> bool {
+    matches!(status, SandboxStatus::Reviving) && !completed
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RetainedTransitionCustody {
+    Refuse,
+    Complete,
+    CheckSuspended,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RetainedTransitionLease<'a> {
+    pub operation: &'a str,
+    pub kind: MajorOpKind,
+    pub phase: OpExecPhase,
+}
+
+/// Rule — An unfinished Revive requires exact live custody and checks the predecessor only while it remains suspended in execution.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures retained_transition_custody_rule(lease, operation, followup, target, successor, high_water, suspended, next)))]
+pub fn retained_transition_custody(
+    lease: Option<RetainedTransitionLease<'_>>,
+    operation: &str,
+    followup: Option<&str>,
+    target: &str,
+    successor: u64,
+    high_water: u64,
+    suspended: bool,
+) -> RetainedTransitionCustody {
+    let Some(lease) = lease else {
+        return RetainedTransitionCustody::Refuse;
+    };
+    if lease.operation != operation
+        || !matches!(lease.kind, MajorOpKind::ReviveSandbox)
+        || !matches!(followup, Some(image) if image == target)
+        || successor != high_water
+    {
+        return RetainedTransitionCustody::Refuse;
+    }
+    if matches!(lease.phase, OpExecPhase::Executing) && suspended {
+        RetainedTransitionCustody::CheckSuspended
+    } else {
+        RetainedTransitionCustody::Complete
+    }
+}
+
+/// Rule — The retained source must request a numbered policy, a valid grant and the exact recorded native UID.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures retained_source_identity_rule(policy, grant_valid, uid, original_uid, valid)))]
+pub fn retained_source_identity(
+    policy: u64,
+    grant_valid: bool,
+    uid: Option<&str>,
+    original_uid: &str,
+) -> bool {
+    policy != 0 && grant_valid && matches!(uid, Some(actual) if actual == original_uid)
+}
+
+/// Rule — The predecessor keeps its exact Home, runtime generation and image.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures retained_source_binding_rule(home, expected_home, generation, expected_generation, image, expected_image, valid)))]
+pub fn retained_source_binding(
+    home: &str,
+    expected_home: &str,
+    generation: Option<u64>,
+    expected_generation: u64,
+    image: &str,
+    expected_image: &str,
+) -> bool {
+    home == expected_home
+        && matches!(generation, Some(value) if value == expected_generation)
+        && image == expected_image
+}
+
+/// Rule — A retained transition changes its exact image or its journal recovery policy.
+#[cfg_attr(verus_keep_ghost, verus_spec(changed => ensures retained_source_change_rule(old_image, image, old_journal, journal, changed)))]
+pub fn retained_source_change(
+    old_image: &str,
+    image: &str,
+    old_journal: bool,
+    journal: bool,
+) -> bool {
+    old_image != image || old_journal != journal
+}
+
+/// Rule — A failed provision must preserve the retired source below the exact high-water reservation.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures failed_provision_generations_rule(reserved, high_water, source, home_source, valid)))]
+pub fn failed_provision_generations(
+    reserved: u64,
+    high_water: u64,
+    source: Option<u64>,
+    home_source: u64,
+) -> bool {
+    reserved == high_water
+        && matches!(source, Some(value) if value == home_source)
+        && home_source < reserved
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct FailedProvisionRecord<'a> {
+    pub status: SandboxStatus,
+    pub owner: &'a str,
+    pub original_owner: &'a str,
+    pub failure_class: Option<&'a str>,
+    pub has_runtime: bool,
+    pub has_work_lease: bool,
+    pub has_provision: bool,
+    pub has_home_recovery: bool,
+    pub same_source: bool,
+    pub home_unreleased: Option<bool>,
+    pub has_unpublished_recovery: bool,
+    pub attempted_unpublished_recovery: bool,
+}
+
+/// Rule — Only a retained failed allocation with no live or competing recovery authority can carry the record.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures failed_provision_record_rule(record, valid)))]
+pub fn failed_provision_record(record: FailedProvisionRecord<'_>) -> bool {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { reveal_strlit("provisioning_failed"); }
+    matches!(record.status, SandboxStatus::Failed)
+        && record.owner == record.original_owner
+        && matches!(record.failure_class, Some(class) if class == "provisioning_failed")
+        && !record.has_runtime
+        && !record.has_work_lease
+        && !record.has_provision
+        && !record.has_home_recovery
+        && record.same_source
+        && matches!(record.home_unreleased, Some(true))
+        && !record.has_unpublished_recovery
+        && !record.attempted_unpublished_recovery
+}
