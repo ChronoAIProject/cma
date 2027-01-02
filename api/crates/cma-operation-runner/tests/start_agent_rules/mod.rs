@@ -1313,32 +1313,59 @@ fn startup_candidate_binds_exact_slot_sandbox_and_member() {
         },
     };
     assert!(startup_claim_candidate(
-        &context, "agent", &sandbox, "member", "owner", "tree"
+        &context, "agent", &sandbox, "member", 3, "owner", "tree"
     ));
     assert!(!startup_claim_candidate(
         &context,
         "agent",
         &sandbox,
         "wrong member",
+        3,
         "owner",
         "tree"
     ));
     assert!(!startup_claim_candidate(
-        &context, "agent", &sandbox, "member", "", "tree"
+        &context, "agent", &sandbox, "member", 3, "", "tree"
     ));
     assert!(!startup_claim_candidate(
-        &context, "agent", &sandbox, "member", "owner", ""
+        &context, "agent", &sandbox, "member", 3, "owner", ""
     ));
     assert!(!startup_claim_candidate(
         &context,
         "agent",
         &SandboxId("other".into()),
         "member",
+        3,
         "owner",
         "tree"
     ));
+    assert!(!startup_claim_candidate(
+        &context, "agent", &sandbox, "member", 4, "owner", "tree"
+    ));
+    context.resource = OperationResource::Agent("other".into());
+    assert!(!startup_claim_candidate(
+        &context, "agent", &sandbox, "member", 3, "owner", "tree"
+    ));
     context.resource = OperationResource::Workspace("agent".into());
     assert!(!startup_claim_candidate(
-        &context, "agent", &sandbox, "member", "owner", "tree"
+        &context, "agent", &sandbox, "member", 3, "owner", "tree"
+    ));
+    context.resource = OperationResource::Agent("agent".into());
+    context.quiescence_target = QuiescenceTarget::Allocation {
+        allocation_id: "allocation".into(),
+        claim: None,
+        controller: None,
+    };
+    assert!(!startup_claim_candidate(
+        &context, "agent", &sandbox, "member", 3, "owner", "tree"
+    ));
+    context.quiescence_target = QuiescenceTarget::AgentSlot {
+        runtime_id: "runtime".into(),
+        boot_id: "boot".into(),
+        slot: "other".into(),
+        authority_fence: 5,
+    };
+    assert!(!startup_claim_candidate(
+        &context, "agent", &sandbox, "member", 3, "owner", "tree"
     ));
 }

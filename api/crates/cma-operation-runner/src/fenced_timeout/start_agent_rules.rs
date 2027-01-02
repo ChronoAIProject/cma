@@ -868,19 +868,21 @@ pub fn startup_effect_scope<Stop>(
     scope_current && stopped.is_none() && matches!(watch, Some((now, until)) if now < until)
 }
 
-// Rule — The discovered Agent must name the actual Agent slot under the assigned member, expected Sandbox and nonempty owner and Worktree.
-#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures startup_claim_candidate_result(context, agent, sandbox, member, owner, worktree, matches)))]
+// Rule — The discovered Agent must name the exact slot, Sandbox, member and owner epoch with a nonempty owner and Worktree.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures startup_claim_candidate_result(context, agent, sandbox, member, owner_epoch, owner, worktree, matches)))]
 pub fn startup_claim_candidate(
     context: &OperationContext,
     agent: &str,
     sandbox: &SandboxId,
     member: &str,
+    owner_epoch: u64,
     owner: &str,
     worktree: &str,
 ) -> bool {
     matches!(&context.resource, OperationResource::Agent(id) if id.as_str() == agent)
         && context.sandbox_id.as_str() == sandbox.as_str()
         && context.lease.observe().owner == member
+        && context.owner_epoch == owner_epoch
         && !owner.is_empty()
         && !worktree.is_empty()
         && matches!(&context.quiescence_target, QuiescenceTarget::AgentSlot { slot, .. } if slot.as_str() == agent)

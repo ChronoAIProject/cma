@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -135,4 +135,3 @@
+@@ -152,4 +152,3 @@
          && expected.workspace == submitted.workspace
          && expected.worktree == submitted.worktree
 -        && expected.base_commit == submitted.base_commit

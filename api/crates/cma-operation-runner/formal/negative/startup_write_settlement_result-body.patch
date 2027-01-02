@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -870,2 +870,2 @@
+@@ -826,2 +826,2 @@
 -        StartupTransaction::Unknown((_, Some(witness)), _) => {
 -            StartupWriteSettlement::Readback(witness)
 +        StartupTransaction::Unknown((_, Some(_)), error) => {

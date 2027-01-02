@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -35,3 +35,3 @@
+@@ -43,3 +43,3 @@
      match kind {
 -        MajorOpKind::StartAgent => matches!(status, AgentStatus::Starting),
 +        MajorOpKind::StartAgent => matches!(status, AgentStatus::Starting | AgentStatus::Ready),

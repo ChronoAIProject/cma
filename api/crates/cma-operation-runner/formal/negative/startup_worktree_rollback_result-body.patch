@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/startup_rollback_rules.rs
 +++ b/src/fenced_timeout/startup_rollback_rules.rs
-@@ -822,1 +822,1 @@
+@@ -55,1 +55,1 @@
 -        matches!(phase, OpExecPhase::FencingRollback),
 +        matches!(phase, OpExecPhase::Executing),

@@ -1,5 +1,5 @@
 use cma_operation_runner::fenced_timeout::{
-    start_agent_rules::*, Confirmed, OperationContext, Outcome as TimeoutOutcome,
+    start_agent_rules::*, Confirmed, OperationContext, OperationResource, Outcome as TimeoutOutcome,
     PhaseBError as StartupPhaseError, QuiescenceTarget, RollbackCause,
 };
 use cma_operation_runner::ownership::{OwnerIdentity, OwnerIdentity as RoutingAgentOwner};
@@ -695,7 +695,7 @@ pub fn check_startup_write_settlement(
     assert(lost_reply == StartupWriteSettlement::Readback(91)); // checks startup_write_settlement_result with check_startup_write_settlement in start_agent_rules::lost_startup_commit_uses_only_its_own_witness
     let no_evidence = startup_write_settlement(StartupTransaction::<(Confirmed<u16>, Option<u32>), u8>::Unknown((Confirmed::Superseded, None), 3));
     assert(no_evidence == StartupWriteSettlement::DriverError(3));
-    assert(result matches StartupWriteSettlement::Readback(witness) ==> original is Unknown && original->Unknown_0.1 == Some(witness));
+    assert(result matches StartupWriteSettlement::Readback(witness) ==> original matches StartupTransaction::Unknown((_, Some(exact)), _) && exact == witness);
 }
 
 pub fn check_startup_purge_completion(observed: Option<Confirmed<u32>>) {
@@ -717,13 +717,18 @@ pub fn check_startup_effect_scope(current: bool, stopped: Option<&u8>, watch: Op
     assert(live);
 }
 
-pub fn check_startup_claim_candidate(context: &OperationContext, agent: &str, sandbox: &SandboxId, member: &str, owner: &str, worktree: &str) {
-    let accepted = startup_claim_candidate(context, agent, sandbox, member, owner, worktree);
-    let empty_owner = startup_claim_candidate(context, agent, sandbox, member, "", worktree);
+pub fn check_startup_claim_candidate(context: &OperationContext, agent: &str, sandbox: &SandboxId, member: &str, owner_epoch: u64, owner: &str, worktree: &str) {
+    let accepted = startup_claim_candidate(context, agent, sandbox, member, owner_epoch, owner, worktree);
+    let empty_owner = startup_claim_candidate(context, agent, sandbox, member, owner_epoch, "", worktree);
     proof { reveal_strlit(""); }
     assert(!empty_owner); // checks startup_claim_candidate_result with check_startup_claim_candidate in start_agent_rules::startup_candidate_binds_exact_slot_sandbox_and_member
-    assert(accepted ==> owner@.len() > 0 && worktree@.len() > 0 && context.sandbox_id.0@ == sandbox.0@);
-    assert(accepted ==> context.quiescence_target matches QuiescenceTarget::AgentSlot { slot, .. } && slot@ == agent@);
+    let resource = context.resource matches OperationResource::Agent(id) && id@ == agent@;
+    let slot = context.quiescence_target matches QuiescenceTarget::AgentSlot { slot, .. } && slot@ == agent@;
+    let member_matches = cma_sandbox_domain::lease::lease_facts(&context.lease).4 == member@;
+    let lineage = resource && slot && member_matches && context.sandbox_id.0@ == sandbox.0@
+        && context.owner_epoch == owner_epoch;
+    assert(accepted ==> lineage && owner@.len() > 0 && worktree@.len() > 0);
+    assert(lineage && owner@.len() > 0 && worktree@.len() > 0 ==> accepted);
 }
 
 }

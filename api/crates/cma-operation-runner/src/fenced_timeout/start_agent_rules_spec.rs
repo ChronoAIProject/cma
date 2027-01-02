@@ -371,12 +371,12 @@ pub open spec fn startup_write_settlement_result<Value, Witness, Error>(
 ) -> bool {
     &&& (result is Deadline <==> attempt is Deadline)
     &&& (result is Settled <==> attempt is Settled)
-    &&& (result matches StartupWriteSettlement::Settled(answer) ==> attempt->Settled_0.0 == answer)
-    &&& (result is Readback <==> (attempt is Unknown && attempt->Unknown_0.1 is Some))
-    &&& (result matches StartupWriteSettlement::Readback(witness) ==> attempt->Unknown_0.1 == Some(witness))
+    &&& (result matches StartupWriteSettlement::Settled(answer) ==> attempt matches StartupTransaction::Settled((original, _)) && answer == original)
+    &&& (result is Readback <==> attempt matches StartupTransaction::Unknown((_, Some(_)), _))
+    &&& (result matches StartupWriteSettlement::Readback(witness) ==> attempt matches StartupTransaction::Unknown((_, Some(original)), _) && witness == original)
     &&& (result matches StartupWriteSettlement::DriverError(error) ==>
         attempt == StartupTransaction::Exhausted(error)
-        || (attempt is Unknown && attempt->Unknown_0.1 is None && attempt->Unknown_1 == error))
+        || (attempt matches StartupTransaction::Unknown((_, None), original) && original == error))
 }
 
 pub open spec fn startup_purge_completion_result<Proof>(
@@ -400,12 +400,13 @@ pub open spec fn startup_effect_scope_result<Stop>(
 
 pub open spec fn startup_claim_candidate_result(
     context: &OperationContext, agent: &str, sandbox: &SandboxId, member: &str,
-    owner: &str, worktree: &str, matches: bool,
+    owner_epoch: u64, owner: &str, worktree: &str, matches: bool,
 ) -> bool {
     let resource = context.resource matches OperationResource::Agent(id) && id@ == agent@;
     let target = context.quiescence_target matches QuiescenceTarget::AgentSlot { slot, .. } && slot@ == agent@;
     let lease = cma_sandbox_domain::lease::lease_facts(&context.lease);
     matches <==> resource && target && context.sandbox_id.0@ == sandbox.0@ && lease.4 == member@
+        && context.owner_epoch == owner_epoch
         && owner@.len() != 0 && worktree@.len() != 0
 }
 

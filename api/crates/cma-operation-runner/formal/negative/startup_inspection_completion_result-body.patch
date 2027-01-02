@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -230,5 +230,5 @@
+@@ -247,5 +247,5 @@
  ) -> StartupInspectionCompletion {
      let record_startup = matches!(lease.phase, OpExecPhase::Executing);
 -    let confirm_handoff = reply.is_ok() && startup_inspection_needs_confirmation(lease);

@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -213,3 +213,3 @@
+@@ -230,3 +230,3 @@
  pub fn startup_inspection_needs_confirmation(lease: LeaseObservation<'_>) -> bool {
 -    matches!(lease.phase, OpExecPhase::Executing) && startup_lease_is_successor(&lease)
 +    matches!(lease.phase, OpExecPhase::Executing) && lease.fence >= lease.origin

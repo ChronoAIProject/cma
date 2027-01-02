@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -68,3 +68,3 @@
- pub fn agent_stop_workspace(status: Option<WorkspaceStatus>) -> bool {
--    matches!(status, Some(WorkspaceStatus::Ready | WorkspaceStatus::Removing))
-+    matches!(status, Some(WorkspaceStatus::Ready))
- }
+@@ -79,2 +79,2 @@
+-        Some(WorkspaceStatus::Ready | WorkspaceStatus::Removing)
+-    )
++        Some(WorkspaceStatus::Ready)
++    )

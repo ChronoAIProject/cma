@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -76,3 +76,3 @@
+@@ -87,3 +87,3 @@
          Some(generation) => generation.checked_add(1),
 -        None => Some(1),
 +        None => Some(2),

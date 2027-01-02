@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -339,3 +339,4 @@
+@@ -356,3 +356,4 @@
      match outcome {
 -        Outcome::StaleFence | Outcome::Superseded => true,
 -        Outcome::Published

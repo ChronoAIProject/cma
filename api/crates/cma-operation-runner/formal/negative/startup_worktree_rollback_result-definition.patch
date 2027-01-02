@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/startup_rollback_rules_spec.rs
 +++ b/src/fenced_timeout/startup_rollback_rules_spec.rs
-@@ -388,4 +388,4 @@
+@@ -23,4 +23,4 @@
          && (forall |i: int| 0 <= i < 64 ==> startup_hex_digit(#[trigger] request_digest@[i]));
 -    accepted <==> admits_worktree_refusal && expected_effect@ == effect_key@
 -        && digest_is_well_formed && detail@.len() != 0
