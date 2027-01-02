@@ -1,0 +1,7 @@
+--- a/src/retirement_slot_rules.rs
++++ b/src/retirement_slot_rules.rs
+@@ -84,3 +84,3 @@
+         kind,
+-        MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
++        MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox | MajorOpKind::RetireSandbox
+     )

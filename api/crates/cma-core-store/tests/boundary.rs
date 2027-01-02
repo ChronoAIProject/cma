@@ -58,6 +58,8 @@ mod sandbox_records;
 mod retirement_bulk;
 #[path = "boundary/retirement_log_tail.rs"]
 mod retirement_log_tail;
+#[path = "boundary/retirement_slot.rs"]
+mod retirement_slot;
 #[path = "boundary/retirement_child_status.rs"]
 mod retirement_child_status;
 #[path = "boundary/sandbox_transaction_validation.rs"]

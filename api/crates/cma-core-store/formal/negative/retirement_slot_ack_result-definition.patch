@@ -1,0 +1,7 @@
+--- a/src/retirement_slot_rules_spec.rs
++++ b/src/retirement_slot_rules_spec.rs
+@@ -62,3 +62,3 @@
+         match ack {
+-            SlotField::Missing => *answer == Ok(true),
++            SlotField::Missing => *answer is Ok,
+             SlotField::Value((stored, witness)) if retirement_same_slot_operation(operation, *stored) =>

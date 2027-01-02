@@ -1,0 +1,7 @@
+--- a/src/retirement_slot_rules.rs
++++ b/src/retirement_slot_rules.rs
+@@ -114,3 +114,3 @@
+     match ack {
+-        SlotField::Missing => Ok(true),
++        SlotField::Missing => Ok(false),
+         SlotField::Value((observed, result)) => {
