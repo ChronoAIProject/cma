@@ -84,3 +84,23 @@ pub fn stop_wait_ms(
         None
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StopContinuation<L, Receipt, E> {
+    Settle { lease: L, receipt: Receipt },
+    Refuse(E),
+    AwaitingQuiescence,
+}
+
+// Rule — Only a validated receipt authorizes settlement under the exact confirmed lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures stop_validation_result(lease, receipt, plan)))]
+pub fn stop_validation<L, Receipt, E>(
+    lease: L,
+    receipt: Result<Receipt, E>,
+) -> StopContinuation<L, Receipt, E> {
+    match receipt {
+        Ok(receipt) => StopContinuation::Settle { lease, receipt },
+        Err(error) => StopContinuation::Refuse(error),
+    }
+}

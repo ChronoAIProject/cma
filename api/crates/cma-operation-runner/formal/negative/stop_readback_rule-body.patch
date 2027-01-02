@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/stop_settlement_rules.rs
++++ b/src/fenced_timeout/stop_settlement_rules.rs
+@@ -270,3 +270,4 @@
+         Some(Some(stored)) if same(stored, expected) => StopReadback::Applied,
+-        Some(_) => StopReadback::Unconfirmed,
++        Some(Some(_)) => StopReadback::Applied,
++        Some(None) => StopReadback::Unconfirmed,
+     }

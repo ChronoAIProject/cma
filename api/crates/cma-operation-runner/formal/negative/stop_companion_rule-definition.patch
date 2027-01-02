@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/stop_settlement_rules_spec.rs
++++ b/src/fenced_timeout/stop_settlement_rules_spec.rs
+@@ -69,4 +69,4 @@
+     &&& (step is FailWorktree <==> creating && failed is None)
+-    &&& (step is AppendEvent <==> !creating || (failed matches Some(answer) && answer))
+-    &&& (step is Superseded <==> creating && (failed matches Some(answer) && !answer))
++    &&& (step is AppendEvent ==> !creating || failed is Some)
++    &&& (step is Superseded ==> creating && (failed matches Some(answer) && !answer))
+ }

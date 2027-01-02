@@ -1,0 +1,14 @@
+--- a/src/fenced_timeout/stop_settlement_rules_spec.rs
++++ b/src/fenced_timeout/stop_settlement_rules_spec.rs
+@@ -44,8 +44,8 @@
+         || receipt && facts.companions == Some(StopFence::Stale))
+-    &&& (step is Superseded <==> facts.fence == StopFence::Superseded
++    &&& (step is Superseded ==> facts.fence == StopFence::Superseded
+         || current && (facts.parents matches Some(answer) && !answer) || parents && facts.guarded_row == Some(None)
+-        || matched && facts.history == Some(StopPublication::Conflict)
++        || matched && (facts.history == Some(StopPublication::Conflict) || facts.history == Some(StopPublication::MissingHistory))
+         || remove && facts.removed == Some(StopFence::Superseded)
+         || receipt && facts.companions == Some(StopFence::Superseded))
+-    &&& (step is SequenceConflict <==> matched && facts.history == Some(StopPublication::MissingHistory))
++    &&& (step is SequenceConflict ==> matched && facts.history == Some(StopPublication::MissingHistory))
+     &&& (step is Settled <==> receipt && facts.companions == Some(StopFence::Current))

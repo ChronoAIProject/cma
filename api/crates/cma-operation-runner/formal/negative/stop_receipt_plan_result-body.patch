@@ -1,7 +1,8 @@
 --- a/src/fenced_timeout/stop_settlement_rules.rs
 +++ b/src/fenced_timeout/stop_settlement_rules.rs
-@@ -52,3 +52,3 @@
-     match reason {
--        Some(StopReason::Owner) if conversation.is_some() => {
-+        Some(StopReason::Owner | StopReason::BindingRetired) if conversation.is_some() => {
+@@ -53,2 +53,5 @@
+         Some(StopReason::Owner) if conversation.is_some() => {
++            StopReceiptPlan::KeepOwnerAcknowledgement
++        }
++        Some(StopReason::BindingRetired) if conversation.is_some() => {
              StopReceiptPlan::KeepOwnerAcknowledgement
