@@ -15,7 +15,7 @@ pub fn check_cold_publication_receipt(
     let wrong_fence = cold_publication_receipt_matches(MajorOpKind::ProvisionSandbox, 9, "initial", 8, "initial");
     let wrong_kind = cold_publication_receipt_matches(MajorOpKind::ClaimPreparedSandbox, 9, "initial", 9, "initial");
     let ghost authorized = kind is ProvisionSandbox && returned == current && reply@ == original@;
-    assert((result <==> authorized) && selected && !wrong_key && !wrong_fence && !wrong_kind); // checks cold_publication_receipt_result with check_cold_publication_receipt in fenced_timeout::provision_store::bootstrap_receipt_keeps_the_original_key_and_current_fence
+    assert((result <==> authorized) && selected && !wrong_key && !wrong_fence && !wrong_kind); // checks cold_publication_receipt_result with provision_store_client::check_cold_publication_receipt in fenced_timeout::provision_store::bootstrap_receipt_keeps_the_original_key_and_current_fence
 }
 
 pub fn check_cold_home_replay(marker: ColdHomeMarker, acknowledgement: ColdHomeAck) {
@@ -27,7 +27,7 @@ pub fn check_cold_home_replay(marker: ColdHomeMarker, acknowledgement: ColdHomeA
     let verify = cold_home_replay(ColdHomeMarker::SingleSend, ColdHomeAck::Decoded);
     let accepted = cold_home_replay(ColdHomeMarker::SingleSend, ColdHomeAck::Qualified(true));
     let refused = cold_home_replay(ColdHomeMarker::SingleSend, ColdHomeAck::Qualified(false));
-    assert((route is Accept <==> fully_qualified) && observe is Observe && decode is Decode && legacy is Conflict && verify is VerifyOriginal && accepted is Accept && refused is Conflict); // checks cold_home_replay_result with check_cold_home_replay in fenced_timeout::provision_store::home_replay_decodes_before_refusing_legacy_acknowledgements
+    assert((route is Accept <==> fully_qualified) && observe is Observe && decode is Decode && legacy is Conflict && verify is VerifyOriginal && accepted is Accept && refused is Conflict); // checks cold_home_replay_result with provision_store_client::check_cold_home_replay in fenced_timeout::provision_store::home_replay_decodes_before_refusing_legacy_acknowledgements
 }
 
 }

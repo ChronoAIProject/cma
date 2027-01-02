@@ -19,7 +19,7 @@ pub fn check_create_forward_revision(
     let overflow = create_forward_revision("sandbox", "sandbox", OpExecPhase::Executing, SandboxStatus::Provisioning, 1, u64::MAX);
     let wrong_generation = create_forward_revision("sandbox", "sandbox", OpExecPhase::Executing, SandboxStatus::Provisioning, 2, 40);
     let ghost eligible = actual@ == expected@ && phase is Executing && status is Provisioning && generation == 1 && revision < u64::MAX;
-    assert((result is Some <==> eligible) && (result matches Some(next) ==> next as int == revision as int + 1) && selected == Some(u64::MAX) && overflow is None && wrong_generation is None); // checks create_forward_revision_result with check_create_forward_revision in fenced_timeout::create_terminal_store::forward_revision_is_checked_under_the_original_parent
+    assert((result is Some <==> eligible) && (result matches Some(next) ==> next as int == revision as int + 1) && selected == Some(u64::MAX) && overflow is None && wrong_generation is None); // checks create_forward_revision_result with create_terminal_store_client::check_create_forward_revision in fenced_timeout::create_terminal_store::forward_revision_is_checked_under_the_original_parent
 }
 
 pub fn check_create_reservation_recovery(
@@ -42,7 +42,7 @@ pub fn check_create_reservation_recovery(
     let prior = create_reservation_recovery(now, before, Some(false));
     let wrong_deadline = create_reservation_recovery(now, CreatePublicationAttempt { deadline_ms: 30_001, ..before }, Some(false));
     let tied_other_holder = create_reservation_recovery(now, CreatePublicationAttempt { fence: 2, ..before }, None);
-    assert((done is Recover ==> (inspected is CheckRunning && current.operation@ == earlier.operation@ && current.deadline_ms == earlier.deadline_ms)) && !(busy is Recover) && prior is Recover && wrong_deadline is Withhold && tied_other_holder is Withhold); // checks create_reservation_recovery_result with check_create_reservation_recovery in fenced_timeout::create_terminal_store::reservation_recovery_requires_current_or_older_custody_and_the_original_operation
+    assert((done is Recover ==> (inspected is CheckRunning && current.operation@ == earlier.operation@ && current.deadline_ms == earlier.deadline_ms)) && !(busy is Recover) && prior is Recover && wrong_deadline is Withhold && tied_other_holder is Withhold); // checks create_reservation_recovery_result with create_terminal_store_client::check_create_reservation_recovery in fenced_timeout::create_terminal_store::reservation_recovery_requires_current_or_older_custody_and_the_original_operation
 }
 
 pub fn check_create_slot_release_origin(
@@ -54,7 +54,7 @@ pub fn check_create_slot_release_origin(
     let original = create_slot_release_origin(&OperationResource::Sandbox, MajorOpKind::ProvisionSandbox, OpExecPhase::FencingRollback, "create", 17, 18);
     let invalid = create_slot_release_origin(&OperationResource::Sandbox, MajorOpKind::ClaimPreparedSandbox, OpExecPhase::FencingRollback, "create", 19, 18);
     let executing = create_slot_release_origin(&OperationResource::Sandbox, MajorOpKind::ClaimPreparedSandbox, OpExecPhase::Executing, "create", 17, 18);
-    assert((result matches Some(identity) ==> identity.0@ == operation@ && identity.1 == admitted && admitted <= current) && (original matches Some(identity) && identity.0@ == "create"@ && identity.1 == 17) && invalid is None && executing is None); // checks create_slot_release_origin_result with check_create_slot_release_origin in fenced_timeout::create_terminal_store::rollback_releases_only_the_original_create_slot
+    assert((result matches Some(identity) ==> identity.0@ == operation@ && identity.1 == admitted && admitted <= current) && (original matches Some(identity) && identity.0@ == "create"@ && identity.1 == 17) && invalid is None && executing is None); // checks create_slot_release_origin_result with create_terminal_store_client::check_create_slot_release_origin in fenced_timeout::create_terminal_store::rollback_releases_only_the_original_create_slot
 }
 
 pub fn check_create_publication_retry(attempt: usize, limit: usize, deadline: i64, now_ms: i64) {
@@ -63,7 +63,7 @@ pub fn check_create_publication_retry(attempt: usize, limit: usize, deadline: i6
     let equal = create_publication_retry(2, 3, 31_000, CreateRetryObservation::BeforeSleep { now_ms: 30_980, delay_ms: 20 });
     let equal_wake = create_publication_retry(2, 3, 31_000, CreateRetryObservation::AfterSleep { now_ms: 31_000 });
     let last = create_publication_retry(3, 3, 31_000, CreateRetryObservation::BeforeDelay);
-    assert((wake is Retry <==> (attempt < limit && now_ms < deadline)) && before is Sleep && equal is Stop && equal_wake is Stop && last is Stop); // checks create_publication_retry_result with check_create_publication_retry in fenced_timeout::create_terminal_store::contention_retry_stops_at_the_original_deadline
+    assert((wake is Retry <==> (attempt < limit && now_ms < deadline)) && before is Sleep && equal is Stop && equal_wake is Stop && last is Stop); // checks create_publication_retry_result with create_terminal_store_client::check_create_publication_retry in fenced_timeout::create_terminal_store::contention_retry_stops_at_the_original_deadline
 }
 
 pub fn check_create_replay_start(requested: i64, observed: Option<i64>) {
@@ -71,7 +71,7 @@ pub fn check_create_replay_start(requested: i64, observed: Option<i64>) {
     let missing = create_replay_start(18, None);
     let next_writer = create_replay_start(18, Some(19));
     let exact = create_replay_start(18, Some(18));
-    assert((selected is ReadReceipt <==> observed == Some(requested)) && missing is Superseded && next_writer is StaleFence && exact is ReadReceipt); // checks create_replay_start_result with check_create_replay_start in fenced_timeout::create_terminal_store::terminal_readback_refuses_another_writer_before_receipt_lookup
+    assert((selected is ReadReceipt <==> observed == Some(requested)) && missing is Superseded && next_writer is StaleFence && exact is ReadReceipt); // checks create_replay_start_result with create_terminal_store_client::check_create_replay_start in fenced_timeout::create_terminal_store::terminal_readback_refuses_another_writer_before_receipt_lookup
 }
 
 pub fn check_create_replay_outcome(
@@ -86,7 +86,7 @@ pub fn check_create_replay_outcome(
     let wrong_fence = create_replay_outcome(observed, CreateReplayRead::Match { lease: observed, terminal_fence: Some(17) });
     let held = create_replay_outcome(observed, CreateReplayRead::Miss { terminal_fence: None, holds_reservation: true });
     let superseded = create_replay_outcome(observed, CreateReplayRead::Miss { terminal_fence: Some(18), holds_reservation: true });
-    assert((selected is Replayed <==> agrees) && replay is Replayed && wrong_fence is Corrupt && held is Withheld && superseded is Superseded); // checks create_replay_outcome_result with check_create_replay_outcome in fenced_timeout::create_terminal_store::terminal_readback_binds_the_second_read_and_retains_an_unsettled_session
+    assert((selected is Replayed <==> agrees) && replay is Replayed && wrong_fence is Corrupt && held is Withheld && superseded is Superseded); // checks create_replay_outcome_result with create_terminal_store_client::check_create_replay_outcome in fenced_timeout::create_terminal_store::terminal_readback_binds_the_second_read_and_retains_an_unsettled_session
 }
 
 pub fn check_create_publication_timestamp(observed: Option<Result<&str, u8>>) {
@@ -94,7 +94,7 @@ pub fn check_create_publication_timestamp(observed: Option<Result<&str, u8>>) {
     let replay = create_publication_timestamp::<u8>("proposed", Some(Ok("original")));
     let missing = create_publication_timestamp::<u8>("proposed", None);
     let corrupt = create_publication_timestamp("proposed", Some(Err(31u8)));
-    assert((observed matches Some(saved) ==> selected == saved) && replay == Ok("original") && missing == Ok("proposed") && corrupt == Err(31u8)); // checks create_publication_timestamp_result with check_create_publication_timestamp in fenced_timeout::create_terminal_store::publication_time_comes_from_the_original_terminal
+    assert((observed matches Some(saved) ==> selected == saved) && replay == Ok("original") && missing == Ok("proposed") && corrupt == Err(31u8)); // checks create_publication_timestamp_result with create_terminal_store_client::check_create_publication_timestamp in fenced_timeout::create_terminal_store::publication_time_comes_from_the_original_terminal
 }
 
 pub fn check_create_rollback_startup(startup: Option<u64>) {
@@ -102,7 +102,7 @@ pub fn check_create_rollback_startup(startup: Option<u64>) {
     let accepted = create_rollback_startup("parent", "parent", SandboxStatus::Provisioning, MajorOpKind::ClaimPreparedSandbox, Some(73u64));
     let missing = create_rollback_startup::<u64>("parent", "parent", SandboxStatus::Provisioning, MajorOpKind::ClaimPreparedSandbox, None);
     let foreign = create_rollback_startup("parent", "parent", SandboxStatus::Provisioning, MajorOpKind::ProvisionSandbox, Some(73u64));
-    assert((prepared is Some <==> startup is Some) && accepted == Some(Some(73u64)) && missing is None && foreign is None); // checks create_rollback_startup_result with check_create_rollback_startup in fenced_timeout::create_terminal_store::rollback_requires_the_original_prepared_startup_witness
+    assert((prepared is Some <==> startup is Some) && accepted == Some(Some(73u64)) && missing is None && foreign is None); // checks create_rollback_startup_result with create_terminal_store_client::check_create_rollback_startup in fenced_timeout::create_terminal_store::rollback_requires_the_original_prepared_startup_witness
 }
 
 }

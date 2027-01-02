@@ -23,7 +23,7 @@ pub fn check_prepared_publication_receipt(
         MajorOpKind::ProvisionSandbox, 18, "admitted-key", 18, "admitted-key",
     );
     let ghost expected = kind is ClaimPreparedSandbox && returned == current && reply@ == original@;
-    assert((result <==> expected) && accepted && !old_fence && !wrong_key && !wrong_kind); // checks prepared_publication_receipt_result with check_prepared_publication_receipt in fenced_timeout::prepared_create_store::publication_keeps_the_original_key_under_current_custody
+    assert((result <==> expected) && accepted && !old_fence && !wrong_key && !wrong_kind); // checks prepared_publication_receipt_result with prepared_create_store_client::check_prepared_publication_receipt in fenced_timeout::prepared_create_store::publication_keeps_the_original_key_under_current_custody
 }
 
 pub fn check_prepared_rollback_read(kind: MajorOpKind, phase: OpExecPhase) {
@@ -31,7 +31,7 @@ pub fn check_prepared_rollback_read(kind: MajorOpKind, phase: OpExecPhase) {
     let prepared = prepared_rollback_read_allowed(MajorOpKind::ClaimPreparedSandbox, OpExecPhase::FencingRollback);
     let executing = prepared_rollback_read_allowed(MajorOpKind::ClaimPreparedSandbox, OpExecPhase::Executing);
     let cold = prepared_rollback_read_allowed(MajorOpKind::ProvisionSandbox, OpExecPhase::FencingRollback);
-    assert((result <==> (kind is ClaimPreparedSandbox && phase is FencingRollback)) && prepared && !executing && !cold); // checks prepared_rollback_read_result with check_prepared_rollback_read in fenced_timeout::prepared_create_store::rollback_read_requires_the_prepared_rollback_phase
+    assert((result <==> (kind is ClaimPreparedSandbox && phase is FencingRollback)) && prepared && !executing && !cold); // checks prepared_rollback_read_result with prepared_create_store_client::check_prepared_rollback_read in fenced_timeout::prepared_create_store::rollback_read_requires_the_prepared_rollback_phase
 }
 
 }

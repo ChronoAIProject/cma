@@ -18,7 +18,8 @@ mod pause_client;
 #[path = "create_prepared_client.rs"]
 mod create_prepared_client;
 
-include!("prepared_create_store_client.rs");
+#[path = "prepared_create_store_client.rs"]
+mod prepared_create_store_client;
 
 #[path = "provision_sandbox_client.rs"]
 mod provision_sandbox_client;
@@ -32,7 +33,8 @@ mod delete_agent_client;
 #[path = "turn_client.rs"]
 mod turn_client;
 
-include!("create_terminal_store_client.rs");
+#[path = "create_terminal_store_client.rs"]
+mod create_terminal_store_client;
 
 #[path = "start_agent_rules_client.rs"]
 mod start_agent_rules_client;
@@ -40,7 +42,8 @@ mod start_agent_rules_client;
 #[path = "remove_workspace_client.rs"]
 mod remove_workspace_client;
 
-include!("provision_store_client.rs");
+#[path = "provision_store_client.rs"]
+mod provision_store_client;
 
 #[path = "stop_agent_client.rs"]
 mod stop_agent_client;
@@ -69,7 +72,8 @@ mod startup_rollback_rules_client;
 #[path = "restart_dispatch_client.rs"]
 mod restart_dispatch_client;
 
-include!("create_home_store_client.rs");
+#[path = "create_home_store_client.rs"]
+mod create_home_store_client;
 
 #[path = "restart_rollback_client.rs"]
 mod restart_rollback_client;

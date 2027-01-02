@@ -20,7 +20,7 @@ pub fn check_create_home_release(
     let retained = create_home_release::<u64, u64, u64>(MajorOpKind::ClaimPreparedSandbox, false, None, Some((54, Some(73))));
     let ghost keep_native = native matches CreateHomeRelease::Storage { receipt, allocation, uid }
         && receipt == 41 && allocation@ == "member"@ && uid@ == "member-uid"@;
-    assert((result is Dispatched <==> owed) && pending is Dispatched && refused is MissingAuthority && keep_native && (retained matches CreateHomeRelease::RetainedCleanup(cleanup) && cleanup == 73)); // checks create_home_release_result with check_create_home_release in fenced_timeout::create_home_store::rollback_retains_the_exact_home_debt_in_each_route
+    assert((result is Dispatched <==> owed) && pending is Dispatched && refused is MissingAuthority && keep_native && (retained matches CreateHomeRelease::RetainedCleanup(cleanup) && cleanup == 73)); // checks create_home_release_result with create_home_store_client::check_create_home_release in fenced_timeout::create_home_store::rollback_retains_the_exact_home_debt_in_each_route
 }
 
 }
