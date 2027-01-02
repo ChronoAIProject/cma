@@ -109,7 +109,7 @@ impl MongoSandboxStore {
             .is_some())
     }
 
-    pub(super) async fn confirm_lifecycle_command(
+    pub(in crate::store::sandbox_controls::atomic_pause_revive) async fn confirm_lifecycle_command(
         &self,
         session: &ClientSession,
         receipt: super::LifecycleCommandReceipt,

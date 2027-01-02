@@ -14,6 +14,7 @@ use mongodb::{
     ClientSession,
 };
 
+use crate::credit_standing::CreditPreflight;
 use crate::sandbox_storage::signed;
 use crate::work_schema::envelope::query;
 use crate::workspace_admission_retry::ApplyError;
@@ -123,6 +124,7 @@ pub async fn apply_admission<P: AdmissionPort>(
     admission: &WorkspaceAdmission,
     catalogue: bool,
     lifecycle: Option<(&str, &str)>,
+    credit: Option<&CreditPreflight>,
     session: &mut ClientSession,
 ) -> Result<AdmissionReceipt, ApplyError> {
     port.admit_binding(admission, session).await?;
@@ -201,6 +203,7 @@ pub async fn apply_admission<P: AdmissionPort>(
             ))
         };
     }
+    port.check_parent_credit(session, &sandbox, credit).await?;
     if let Some((operation, token)) = lifecycle {
         if !origin_belongs(candidate, &sandbox, operation) {
             return Err(ApplyError::Domain(

@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -223,3 +223,3 @@
+ ) -> Result<AdminPreview, SendError> {
+-    if committed {
++    if !committed {
+         Ok(reply)

@@ -1,0 +1,7 @@
+--- a/src/inbox.rs
++++ b/src/inbox.rs
+@@ -113,3 +113,3 @@
+ ) -> Option<u64> {
+-    advance_read_through(subject.0, prior, requested, committed)
++    advance_read_through(subject.0, prior, requested, u64::MAX)
+ }

@@ -17,6 +17,7 @@ use crate::store::agent_log_segments::transaction_scope::{
 };
 use cma_core_store::sandbox_transaction_validation::validate_transaction;
 pub(crate) use cma_core_store::sandbox_transactions::ApplyError;
+use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::sandbox::store::{SandboxStoreError, SandboxTransaction, SandboxTransactionStore};
 use layer2_core::sandbox::{SandboxEvent, SandboxEventKind, Workspace, WorkspaceStatus};
 use mongodb::bson::{doc, Timestamp};
@@ -205,6 +206,7 @@ async fn apply_transaction(
     store: &MongoSandboxStore,
     mut scope: TransactionScope<'_>,
     transaction: &SandboxTransaction,
+    credit: Option<&CreditPreflight>,
 ) -> Result<Receipt, ApplyError> {
     scope
         .fence_ordinary_work(store)
@@ -260,6 +262,7 @@ async fn apply_transaction(
                 sandbox,
                 event_at,
                 event,
+                credit,
             )
             .await
         }

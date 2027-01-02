@@ -37,6 +37,7 @@ use crate::{
         carry_fields, finish_published_text, read as read_checkpoint, Publication,
     },
     conversation_terminal_text::rules::next_sequence,
+    notice_publication::{AgentNoticeBefore, NoticePublication, NoticePublicationSink},
     sandbox_storage::agent_records::agent_replacement_fields,
 };
 
@@ -186,6 +187,7 @@ pub struct ConversationWork<'c, S, P> {
     pub retain_turn_timeout: RetainTurnTimeout<S>,
     pub sequence_interrupt: SequenceInterrupt,
     pub publish_unsegmented: PublishUnsegmented<S>,
+    pub notice_publication: Option<&'c dyn NoticePublicationSink>,
     pub segments: SegmentWork<S>,
 }
 
@@ -290,7 +292,12 @@ pub async fn apply<A: Sync, P: ReadPort>(
         InstalledCheckpoint::Live => Some(Publication::Live(required()?)),
         InstalledCheckpoint::Settlement => Some(Publication::Settlement(required()?)),
     };
-    if !uses_segments(read_format(&row)?.is_some(), adoption.is_some()) {
+    let before = work.notice_publication.map(|_| AgentNoticeBefore {
+        id: current.id.clone(),
+        owner: current.owner.clone(),
+        status: current.status,
+    });
+    let receipt = if !uses_segments(read_format(&row)?.is_some(), adoption.is_some()) {
         let publication = UnsegmentedPublication {
             conversation: plan.conversation,
             observed: (current, row),
@@ -299,18 +306,33 @@ pub async fn apply<A: Sync, P: ReadPort>(
             checkpoint: installed,
             finishes_text: checkpoint.is_none(),
         };
-        return (work.publish_unsegmented)(store.application, publication, scope.session()).await;
+        (work.publish_unsegmented)(store.application, publication, scope.session())
+            .await?
+    } else {
+        Box::pin(apply_segmented(
+            work,
+            mutation,
+            capacity,
+            checkpoint,
+            adoption,
+            scope,
+            (row, current, installed),
+        ))
+        .await?
+    };
+    if let (Some(sink), Some(before)) = (work.notice_publication, before) {
+        sink.stage(
+            scope.session(),
+            NoticePublication::AgentLogs {
+                before,
+                after: &receipt.agent,
+                new_entries: &receipt.logs,
+            },
+        )
+        .await
+        .map_err(TransactionLogError::Driver)?;
     }
-    Box::pin(apply_segmented(
-        work,
-        mutation,
-        capacity,
-        checkpoint,
-        adoption,
-        scope,
-        (row, current, installed),
-    ))
-    .await
+    Ok(receipt)
 }
 
 // Keep the two format implementations in separate futures. A legacy call must

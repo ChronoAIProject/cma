@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -33,3 +33,3 @@
+     &&& same_audience(audience, result.1)
+-    &&& (audience is Direct ==> result.0@ == "direct"@)
++    &&& (audience is Direct ==> (result.0@ == "direct"@ || result.0@ == "broadcast"@))
+     &&& (audience is Broadcast ==> result.0@ == "broadcast"@)

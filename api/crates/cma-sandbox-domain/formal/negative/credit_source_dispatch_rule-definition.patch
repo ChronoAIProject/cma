@@ -1,0 +1,7 @@
+--- a/src/owner_pause/source_terminal_spec.rs
++++ b/src/owner_pause/source_terminal_spec.rs
+@@ -8,3 +8,3 @@
+ ) -> bool {
+-    accepted <==> (dispatch_generation matches Some(generation)
++    accepted ==> (dispatch_generation matches Some(generation)
+         && generation == expected_generation && terminal)

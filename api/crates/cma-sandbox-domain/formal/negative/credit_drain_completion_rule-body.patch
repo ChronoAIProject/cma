@@ -1,0 +1,9 @@
+--- a/src/owner_pause/drain.rs
++++ b/src/owner_pause/drain.rs
+@@ -24,5 +24,5 @@
+         decreases original.len() - index,
+     ))]
+-    while index < pending.len() {
++    while index < pending.len() && index == 0 {
+         #[cfg(verus_keep_ghost)]
+         ::vstd::prelude::proof! { assert(pending@[index as int] == original[index as int]); }

@@ -1,0 +1,9 @@
+--- a/src/triggers/resource_copy.rs
++++ b/src/triggers/resource_copy.rs
+@@ -32,5 +32,5 @@
+ pub fn approval_copy_owned(subject: &str, observed: Option<(&str, bool)>) -> bool {
+     match observed {
+-        Some((owner, deleted)) => owner == subject && !deleted,
++        Some((_owner, deleted)) => !deleted,
+         None => false,
+     }

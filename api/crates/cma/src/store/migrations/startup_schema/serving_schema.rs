@@ -32,6 +32,14 @@ pub(super) async fn load(db: &Database) -> Result<Plan> {
             )
             .await
             .map_err(|_| "declare serving namespaces")?;
+            for (name, indexes) in cma_notifications::store::notification_indexes() {
+                schema::ensure_collections(db, &[name]).await
+                    .map_err(|_| "declare notification collection")?;
+                if !indexes.is_empty() {
+                    schema::startup_indexes(&db.collection::<Document>(name), indexes)
+                        .await.map_err(|_| "declare notification indexes")?;
+                }
+            }
             // The v1 manifest hashes its catalog. Build this index through
             // serving preparation so existing v1 receipts remain valid.
             schema::startup_indexes(
@@ -134,10 +142,23 @@ pub(super) struct Requirements {
     pub(super) cold_pool_retirement: bool,
     pub(super) warm_pool_v2: bool,
     pub(super) account_deletion: bool,
+    pub(super) notifications: bool,
 }
 
 impl Requirements {
     fn requires(self, collection: &str) -> bool {
+        let notices = cma_notifications::rules::notification_schema();
+        let state = cma_notifications::rules::notification_state_schema();
+        if [
+            notices.items,
+            notices.commands,
+            state.read_state,
+            state.receipts,
+        ]
+        .contains(&collection)
+        {
+            return self.notifications;
+        }
         match collection {
             allocation_buckets::COLLECTION => self.allocation_buckets,
             agent_observation::COLLECTION => self.shared_observation,

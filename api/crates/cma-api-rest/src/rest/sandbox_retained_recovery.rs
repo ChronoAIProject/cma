@@ -49,6 +49,7 @@ pub(super) async fn inspect(
         .await
         .map_err(|error| match error {
             RetainedRecoveryError::Forbidden => HierarchyProblem::Forbidden,
+            RetainedRecoveryError::CreditRestricted => HierarchyProblem::CreditRestricted,
             RetainedRecoveryError::NotFound => HierarchyProblem::SandboxNotFound,
             RetainedRecoveryError::Unavailable => HierarchyProblem::Unavailable,
         })?;

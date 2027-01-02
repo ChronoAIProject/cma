@@ -9,6 +9,7 @@ export type AppRoute =
   | { readonly kind: 'home' }
   | { readonly kind: 'agent_manager' }
   | { readonly kind: 'artifacts' }
+  | { readonly kind: 'notifications'; readonly notificationId?: string }
   | { readonly kind: 'document'; readonly documentId: string }
   | { readonly kind: 'event_gateway' }
   | { readonly kind: 'docs'; readonly view?: DocsView }
@@ -93,6 +94,8 @@ export function parseRoute(pathname: string): AppRoute {
         return { kind: 'event_gateway' };
       case 'artifacts':
         return { kind: 'artifacts' };
+      case 'notifications':
+        return { kind: 'notifications' };
       case 'docs':
         return { kind: 'docs' };
       case 'agent-manager':
@@ -122,6 +125,7 @@ export function parseRoute(pathname: string): AppRoute {
   if (path.length === 2) {
     const [resource = '', id = ''] = path;
     if (resource === 'account' && id === 'deletion') return { kind: 'account_deletion' };
+    if (resource === 'notifications') return { kind: 'notifications', notificationId: id };
     if (resource === 'settings' && (id === 'general' || id === 'usage')) return { kind: 'usage' };
     if (resource === 'docs') {
       const view = docsView(`/docs/${id}`);
@@ -184,6 +188,10 @@ export function routePath(route: AppRoute): string {
       return '/event-gateway';
     case 'artifacts':
       return '/artifacts';
+    case 'notifications':
+      return route.notificationId
+        ? `/notifications/${segment(route.notificationId)}`
+        : '/notifications';
     case 'document':
       return `/artifacts/${segment(route.documentId)}`;
     case 'docs':

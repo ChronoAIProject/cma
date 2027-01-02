@@ -2,6 +2,7 @@ import { SandboxCapacityPanel } from '../sandbox/SandboxCapacityPanel';
 import { useContext, useEffect, useId, useRef, useState } from 'react';
 import { SandboxFundingContext } from '../data/sandboxStanding';
 import { SandboxFundingNotice } from '../usage/SandboxFundingNotice';
+import { CreditTopUpAction } from '../usage/CreditTopUpAction';
 import type { TaskHomeChecks, TaskHomeWithCapacity } from './TaskHome.types';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
@@ -143,6 +144,8 @@ export function TaskHomeContent({
     lifecycle.failure,
     intent?.receipt ? retryTaskStatus : lifecycle.connection ? continueTask : recoverTask,
   );
+  const creditRecoveryPage =
+    lifecycle.failure?.kind === 'limit' ? lifecycle.failure.creditRecoveryPage : undefined;
   const agent = useLifecycleAgent(
     client,
     operation,
@@ -373,6 +376,7 @@ export function TaskHomeContent({
         resolvedCommit={agent?.workspace.resolvedCommit}
         recovery={
           <>
+            <CreditTopUpAction page={creditRecoveryPage} />
             {intent && !intent.receipt && !lifecycle.connection ? (
               <Button
                 variant="outline"
@@ -481,7 +485,13 @@ export function TaskHomeContent({
           ) : null}
         </Alert>
       ) : failure && !intent ? (
-        <TaskCreationFailure message={failure} restoreFocus={lifecycle.failure?.kind === 'quota'} />
+        <>
+          <TaskCreationFailure
+            message={failure}
+            restoreFocus={lifecycle.failure?.kind === 'quota'}
+          />
+          <CreditTopUpAction page={creditRecoveryPage} />
+        </>
       ) : null}
       {connections.error ? (
         <p className="task-home__alert" role="alert">

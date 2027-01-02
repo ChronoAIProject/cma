@@ -1,0 +1,7 @@
+--- a/src/rest/notifications.rs
++++ b/src/rest/notifications.rs
+@@ -429,3 +429,3 @@
+     match value {
+-        LinkBody::Sandbox(id) => NotificationLink::Sandbox(SandboxId(id)),
++        LinkBody::Sandbox(id) => NotificationLink::Agent(AgentId(id)),
+         LinkBody::Agent(id) => NotificationLink::Agent(AgentId(id)),

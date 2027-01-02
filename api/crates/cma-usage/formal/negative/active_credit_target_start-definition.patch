@@ -1,0 +1,7 @@
+--- a/src/credit_active_sweep_spec.rs
++++ b/src/credit_active_sweep_spec.rs
+@@ -40,3 +40,3 @@
+ pub open spec fn credit_target_scan_start_rule(scan: &CreditTargetScan) -> bool {
+-    scanned_count(scan) == 0 && scanned_tail(scan).is_none()
++    scanned_count(scan) <= 1 && scanned_tail(scan).is_none()
+ }

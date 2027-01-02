@@ -143,6 +143,29 @@ pub(super) async fn validate_and_fence(
             }
         }
     }
+    if mutation.command_claim.is_none()
+        && !mutation
+            .agent
+            .conversation
+            .operation
+            .as_ref()
+            .is_some_and(|op| {
+                op.intent.kind() == AgentOperationKind::Interrupt
+                    && matches!(
+                        mutation.agent_logs.as_slice(),
+                        [AgentLogKind::OperationDeliveryChanged {
+                            operation: AgentOperationKind::Interrupt,
+                            ..
+                        }]
+                    )
+            })
+    {
+        store
+            .check_cached_credit(session, &parent)
+            .await
+            .map_err(ApplyError::Driver)?
+            .map_err(ApplyError::Domain)?;
+    }
     let expected_revision = parent.revision;
     let mut fields = None;
     if parent

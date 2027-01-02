@@ -1,0 +1,5 @@
+--- a/src/credit_standing/episode_spec.rs
++++ b/src/credit_standing/episode_spec.rs
+@@ -18,1 +18,1 @@
+-            || incoming.restricted_since_revision.unwrap() > previous.revision
++            || incoming.restricted_since_revision.unwrap() != previous.revision

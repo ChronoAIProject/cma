@@ -1,0 +1,7 @@
+--- a/src/owner_pause/interrupt_reservation_spec.rs
++++ b/src/owner_pause/interrupt_reservation_spec.rs
+@@ -33,3 +33,3 @@
+ ) -> bool {
+-    accepted <==> (saved.is_none()
++    accepted ==> (saved.is_none()
+         || (saved matches Some((id, key)) && (id@, key@) == (command@, response@)))

@@ -61,6 +61,17 @@ pub(super) async fn connect(
             .with_launch_admission_policy(config.features.launch_admission_policy()),
     );
     let mut sandbox_model = (*stores.sandbox_model).clone();
+    if crate::config::notifications_storage_required(&config.features) {
+        cma_notifications::store::NotificationCommitOrder::new(&stores.runtime_switch_database())
+            .prepare()
+            .await
+            .map_err(|error| format!("notification commit order is not ready: {error}"))?;
+    }
+    if config.features.automatic_notifications {
+        sandbox_model = sandbox_model.with_notice_publication(Arc::new(
+            super::notifications::Publisher::open(&stores.runtime_switch_database()).await?,
+        ));
+    }
     sandbox_model.missing_runtime_stop_enabled = config.features.native_retirement_finality_enabled;
     sandbox_model.suggestion_control = config.runtime.suggestion_control.clone().map(|target| {
         crate::store::suggestion_control::SuggestionControl::new(&sandbox_model, target)

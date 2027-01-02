@@ -1,0 +1,7 @@
+--- a/src/inbox.rs
++++ b/src/inbox.rs
+@@ -20,3 +20,3 @@
+     pub fn subject(&self) -> &'a str {
+-        self.0
++        ""
+     }

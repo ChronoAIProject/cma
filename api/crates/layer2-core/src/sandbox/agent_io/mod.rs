@@ -101,7 +101,9 @@ pub use event::{
     AgentEphemeralEvent, AgentEvent, AgentEventKind, AgentMessageRole, AGENT_IO_SCHEMA_VERSION,
 };
 pub use evidence::{CertifiedCommandSource, CommandEvidence};
-pub use execution_authority::{CommandExecutionAuthorization, CommandExecutionFence};
+pub use execution_authority::{
+    CommandExecutionAuthorization, CommandExecutionFence, CreditInterruptReservation,
+};
 pub use input::{AgentAttachmentReference, AgentContent, AgentInput, AgentInputPolicy};
 mod preparation_diagnostics;
 pub(super) use preparation_diagnostics::InterruptTiming;
