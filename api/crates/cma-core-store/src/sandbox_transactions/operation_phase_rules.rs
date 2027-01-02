@@ -259,12 +259,6 @@ pub fn retry_admission(ready_at_ms: i64, deadline_at_ms: i64, attempt: u32) -> R
     }
 }
 
-/// Rule — Refreshed custody serves the same attempt only under its own fence.
-#[cfg_attr(verus_keep_ghost, verus_spec(serves => ensures refreshed_fence_rule(current, held, serves)))]
-pub fn refreshed_fence(current: u64, held: u64) -> bool {
-    current == held
-}
-
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum RecordedCauseRefusal<E> {
