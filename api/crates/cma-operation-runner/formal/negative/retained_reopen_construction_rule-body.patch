@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -1523,3 +1523,3 @@
+                     key,
+-                    write_fence,
++                    write_fence: originating_fence,
+                     originating_fence,

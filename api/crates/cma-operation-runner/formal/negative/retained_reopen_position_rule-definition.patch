@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -504,4 +504,4 @@
+         && id@.len() > 0;
+-    allowed <==> parents.0@ == parents.1@ && status is Paused && position.id@ == planned.0@
+-        && exact_conversation && new_slot
++    (parents.0@ == parents.1@ && status is Paused && position.id@ == planned.0@
++        && exact_conversation && new_slot) ==> allowed
+ }

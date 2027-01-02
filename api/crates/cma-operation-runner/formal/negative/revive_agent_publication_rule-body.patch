@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -88,3 +88,3 @@
+             generation,
+-            sequence: agent.sequence.checked_add(2),
++            sequence: agent.sequence.checked_add(1),
+         },

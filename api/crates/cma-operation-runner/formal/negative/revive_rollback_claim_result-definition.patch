@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/revive_rules_spec.rs
 +++ b/src/fenced_timeout/revive_rules_spec.rs
-@@ -49,3 +49,3 @@
-     };
+@@ -228,3 +228,3 @@
+         || (claim.restore matches Some((owner, confirmed)) && confirmed && owner@ != claim.operation@);
 -    result <==> (current && allowed_restore)
 +    (result <==> (current && allowed_restore)) || (result && claim.generation > claim.high_water)
  }
