@@ -74,7 +74,7 @@ impl RetainedReopenBatch {
         let receipt = validate_reopen_batch_receipt(&self.request, response);
         match retained_reopen_verify(ReopenVerification::Receipt(receipt)) {
             ReopenVerificationStep::Pair => {}
-            ReopenVerificationStep::Receipt(error) => return Err(error),
+            ReopenVerificationStep::Receipt(error) => return Err(error.into()),
             _ => unreachable!("the Wire response has just been verified"),
         }
         let pairs = retained_reopen_pairs(&self.positions, &response.receipt.agents);
