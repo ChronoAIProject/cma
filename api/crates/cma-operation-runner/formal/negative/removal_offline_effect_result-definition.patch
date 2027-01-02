@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_store_spec.rs
++++ b/src/fenced_timeout/remove_workspace_store_spec.rs
+@@ -26,1 +26,1 @@
+-    (status is Removing ==> result == effect) && (!(status is Removing) ==> result is None)
++    (status is Removing ==> (result == effect || result is None)) && (!(status is Removing) ==> result is None)
