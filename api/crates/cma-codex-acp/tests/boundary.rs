@@ -1092,3 +1092,25 @@ fn session_init_and_current_instance_are_checked() {
     assert!(same_session_instance(17, 17));
     assert!(!same_session_instance(17, 18));
 }
+
+#[test]
+fn exact_prompt_stop_uses_the_original_key_and_cancellation_state() {
+    use cma_codex_acp::{plan_exact_prompt_stop, ExactPromptStop};
+
+    use ExactPromptStop::{Cancel, Hold, Seal};
+    for (stored, requested, pending, bound, cancelled, expected) in [
+        (Some("first"), "first", true, false, false, Cancel),
+        (Some("next"), "first", true, false, false, Hold),
+        (Some("first"), "first", true, false, true, Hold),
+        (Some("first"), "first", false, false, false, Hold),
+        (None, "first", true, false, false, Hold),
+        (Some("first"), "first", true, true, false, Seal),
+        (Some("first"), "first", true, true, true, Seal),
+        (Some("next"), "first", true, true, false, Hold),
+    ] {
+        assert_eq!(
+            plan_exact_prompt_stop(stored, requested, pending, bound, cancelled),
+            expected,
+        );
+    }
+}

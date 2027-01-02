@@ -57,7 +57,9 @@ pub use session_rules::{
     session_probe, InitPhase, ProviderRequest, ReleasedCloseFence, SessionAccess, SessionConfig,
     SessionProbeFields,
 };
-pub use stop_plan::{matching_fence, plan_stop, FenceTarget, StopPlan};
+pub use stop_plan::{
+    matching_fence, plan_exact_prompt_stop, plan_stop, ExactPromptStop, FenceTarget, StopPlan,
+};
 pub use wire_ids::{is_valid_digest, is_valid_dispatch_key, is_valid_receipt};
 
 #[cfg(verus_keep_ghost)]

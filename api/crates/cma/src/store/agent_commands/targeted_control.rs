@@ -116,7 +116,7 @@ pub(super) fn validate_retained_cancel(
     Ok(())
 }
 
-// formal: blocked — Read the retained cancellation receipt and check the original Runtime generation before binding a dispatch. | BSON | The same generation rule accepts a missing legacy sidecar or an exact current generation. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::plain_stop_tests::plain_stop_keeps_the_admitted_response_and_turn
+// formal: blocked — Read the retained cancellation receipt and check the original Runtime generation before binding a dispatch. | BSON | The same generation rule accepts a missing legacy sidecar or an exact current generation. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::plain_stop_tests::replacement_generation_cannot_receive_the_pending_stop
 pub(super) fn validate_cancel_dispatch(
     row: &Document,
     command: &AdmittedAgentCommand,

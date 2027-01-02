@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex as StdMutex};
 
+use cma_codex_acp::{plan_exact_prompt_stop, ExactPromptStop};
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
 
@@ -35,7 +36,6 @@ struct ActivePrompt {
     request_id: RpcId,
     session_id: String,
     turn_id: Option<String>,
-    can_seal: bool,
     cancelled: bool,
     projection_failed: bool,
     last_error: Option<String>,
@@ -166,14 +166,12 @@ impl PromptManager {
         client: &RpcPeer,
         session_id: &str,
         turn_id: &str,
-        can_seal: bool,
     ) -> bool {
         let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
         let Some(active) = guard.get_mut(session_id) else {
             return false;
         };
         active.turn_id = Some(turn_id.to_owned());
-        active.can_seal = can_seal;
         for event in active.buffer.bind(session_id, turn_id) {
             Self::deliver_event(client, active, &event);
         }
@@ -190,12 +188,23 @@ impl PromptManager {
         active.turn_id.clone()
     }
 
-    pub fn stop_target_for(&self, session_id: &str) -> Option<String> {
-        let guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        let active = guard.get(session_id)?;
-        (active.can_seal && active.completion.is_some())
-            .then(|| active.turn_id.clone())
-            .flatten()
+    // formal: blocked — Look up and mark the exact prompt under one mutex. | Standard mutex and prompt state | The proved plan uses the original request key and actual sealing binding. | tests::cancel_tests::exact_stop_ignores_replays_and_other_prompts
+    pub fn take_exact_stop(&self, session_id: &str, key: &str) -> (ExactPromptStop, Option<String>) {
+        let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(active) = guard.get_mut(session_id) else {
+            return (ExactPromptStop::Hold, None);
+        };
+        let plan = plan_exact_prompt_stop(
+            active.request_id.as_str(),
+            key,
+            active.completion.is_some(),
+            self.stop_coordinator.has_binding(session_id),
+            active.cancelled,
+        );
+        if plan == ExactPromptStop::Cancel {
+            active.cancelled = true;
+        }
+        (plan, active.turn_id.clone())
     }
 
     pub fn fail_all(&self, reason: &str) {
@@ -242,7 +251,6 @@ pub fn handle_prompt(state: Arc<BridgeState>, id: RpcId, params: Value) {
                 request_id: id.clone(),
                 session_id: session_id.clone(),
                 turn_id: None,
-                can_seal: false,
                 cancelled: false,
                 projection_failed: false,
                 last_error: None,
@@ -383,7 +391,7 @@ async fn run_prompt(
         bound_turn_id = Some(turn_id.clone());
         if state
             .prompts
-            .bind_turn(&state.client, session_id, &turn_id, collab_mode != "plan")
+            .bind_turn(&state.client, session_id, &turn_id)
         {
             codex.interrupt_turn(session_id, &turn_id);
         }

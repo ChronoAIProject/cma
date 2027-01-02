@@ -5,7 +5,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const commandPlan = { commands: [], timeout_s: 30, total_timeout_s: 60, output_limit: 4096 };
 const operationId = label => createHash('sha256').update(label).digest('hex');
 
-function supervisorFixture(origin, sandboxId) {
+function supervisorFixture(origin, sandboxId, headers = {}) {
   const runtime = { sandbox_id: sandboxId, generation: 1, home_identity: randomBytes(32).toString('base64url') };
   let bootNumber = 0;
   async function ready() {
@@ -18,7 +18,7 @@ function supervisorFixture(origin, sandboxId) {
         assert(boot.length > 0 && boot !== runtime.boot_id, 'expected a new supervisor boot');
         runtime.boot_id = boot;
         bootNumber++;
-        return;
+        return boot;
       } catch (error) {
         if (attempt === 60) throw error;
         await delay(100);
@@ -30,7 +30,7 @@ function supervisorFixture(origin, sandboxId) {
   }
   async function post(path, body, status = 200) {
     const response = await fetch(origin + path, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body),
       signal: AbortSignal.timeout(30000), redirect: 'error',
     });
     const result = await response.json();

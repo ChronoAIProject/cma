@@ -33,6 +33,35 @@ pub fn plan_stop<'a>(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ExactPromptStop {
+    Hold,
+    Seal,
+    Cancel,
+}
+
+// Rule — Stop only the live prompt with the exact request key and claim ordinary cancellation once if it has no sealing binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures exact_prompt_stop_rule(stored_key, requested_key, pending, bound, cancelled, result)))]
+pub fn plan_exact_prompt_stop(
+    stored_key: Option<&str>,
+    requested_key: &str,
+    pending: bool,
+    bound: bool,
+    cancelled: bool,
+) -> ExactPromptStop {
+    if !pending || !matches!(stored_key, Some(stored) if stored == requested_key) {
+        return ExactPromptStop::Hold;
+    }
+    if bound {
+        ExactPromptStop::Seal
+    } else if cancelled {
+        ExactPromptStop::Hold
+    } else {
+        ExactPromptStop::Cancel
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct FenceTarget<'a> {
     pub turn: &'a str,
     pub incarnation: &'a str,

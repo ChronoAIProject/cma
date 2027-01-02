@@ -41,6 +41,7 @@ pub(super) fn spawn_writer_with_diagnostics(
                     Err(_) => {
                         if let Some(stop) = &input.stop {
                             stop.discarded.store(true, Ordering::Release);
+                            tracing::info!("exact prompt stop dropped before bridge write");
                         }
                         continue;
                     }
@@ -55,6 +56,7 @@ pub(super) fn spawn_writer_with_diagnostics(
                         .is_some_and(|deadline| deadline <= tokio::time::Instant::now())
                 {
                     stop.discarded.store(true, Ordering::Release);
+                    tracing::info!("exact prompt stop dropped before bridge write");
                     continue;
                 }
             }
@@ -76,6 +78,9 @@ pub(super) fn spawn_writer_with_diagnostics(
                     }),
                 None => write.await,
             };
+            if input.stop.is_some() {
+                tracing::info!(written = result.is_ok(), "exact prompt stop bridge write");
+            }
             if result.is_err() {
                 break;
             }

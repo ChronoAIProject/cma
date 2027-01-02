@@ -107,6 +107,22 @@ pub fn stop_only_records_the_first_matching_receipt() {
     assert(same == StopPlan::Pending);
 }
 
+pub fn exact_prompt_stop_preserves_one_prompt(key: &str, other: &str)
+    requires key@ != other@,
+{
+    use cma_codex_acp::{plan_exact_prompt_stop, ExactPromptStop};
+    let matching = plan_exact_prompt_stop(Some(key), key, true, false, false);
+    let foreign = plan_exact_prompt_stop(Some(key), other, true, false, false);
+    let repeated = plan_exact_prompt_stop(Some(key), key, true, false, true);
+    let ended = plan_exact_prompt_stop(Some(key), key, false, false, false);
+    let absent = plan_exact_prompt_stop(None, key, true, false, false);
+    let bound = plan_exact_prompt_stop(Some(key), key, true, true, true);
+    assert(foreign == ExactPromptStop::Hold); // checks exact_prompt_stop_rule as exact-prompt-stop with exact_prompt_stop_preserves_one_prompt in exact_prompt_stop_uses_the_original_key_and_cancellation_state
+    assert(matching == ExactPromptStop::Cancel && repeated == ExactPromptStop::Hold);
+    assert(ended == ExactPromptStop::Hold && absent == ExactPromptStop::Hold);
+    assert(bound == ExactPromptStop::Seal);
+}
+
 pub fn only_the_matching_unconsumed_fence_returns_a_receipt() {
     use cma_codex_acp::{matching_fence, FenceTarget};
     let mismatch = matching_fence(

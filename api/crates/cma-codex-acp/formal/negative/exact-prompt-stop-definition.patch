@@ -1,0 +1,13 @@
+--- a/src/stop_plan_spec.rs
++++ b/src/stop_plan_spec.rs
+@@ -29,7 +29,6 @@
+ ) -> bool {
+-    let exact = pending && stored_key.is_some() && stored_key->Some_0@ == requested_key@;
+     match result {
+-        ExactPromptStop::Hold => !exact || (!bound && cancelled),
+-        ExactPromptStop::Seal => exact && bound,
+-        ExactPromptStop::Cancel => exact && !bound && !cancelled,
++        ExactPromptStop::Hold => !pending || (!bound && cancelled),
++        ExactPromptStop::Seal => pending && bound,
++        ExactPromptStop::Cancel => pending && !bound && !cancelled,
+     }

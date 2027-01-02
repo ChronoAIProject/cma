@@ -78,10 +78,7 @@ pub(crate) async fn run_stdio<R, W>(
             Ok(RpcMessage::Notification { method, params })
                 if method == "cma/codex/stop-exact-turn" =>
             {
-                let st = Arc::clone(&state);
-                tokio::spawn(async move {
-                    handle_stop_exact_turn(&st, &params).await;
-                });
+                handle_stop_exact_turn(&state, &params);
             }
             Ok(RpcMessage::Notification { .. }) => {}
             Ok(RpcMessage::Request { id, method, params }) if method == "session/prompt" => {

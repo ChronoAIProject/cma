@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex as StdMutex};
 
 use cma_codex_acp::{
     matches_bound_turn, matching_fence, plan_stop, prompt_frame_size, push_prompt_frame,
-    route_observed_prompt, BufferedPrompt, FenceTarget, PromptBufferBytes, PromptRoute, StopPlan,
-    SESSION_METHODS,
+    route_observed_prompt, BufferedPrompt, ExactPromptStop, FenceTarget, PromptBufferBytes,
+    PromptRoute, StopPlan, SESSION_METHODS,
 };
 use serde_json::{json, Value};
 
@@ -187,6 +187,14 @@ impl StopCoordinator {
                 fenced: false,
             },
         );
+    }
+
+    // formal: blocked — Look up whether the current session has a native sealing binding. | Standard mutex and map | take_exact_stop reads the binding while holding the active prompt. | tests::cancel_tests::a_confirmed_cancel_keeps_exact_stop_available_and_scoped_to_its_turn
+    pub(super) fn has_binding(&self, thread_id: &str) -> bool {
+        self.turns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(thread_id)
     }
 
     pub fn release(&self, thread_id: &str, turn_id: &str) {
@@ -432,10 +440,8 @@ pub async fn handle_steer(
     Ok(json!({ "injected": true, "sessionId": session_id }))
 }
 
-pub async fn handle_stop_exact_turn(
-    state: &std::sync::Arc<crate::session::BridgeState>,
-    params: &Value,
-) {
+// formal: blocked — Read the exact Stop frame and dispatch the prompt manager's decision to Codex. | Serde JSON, Tokio and native RPC | The prompt state rule chooses sealing or ordinary cancellation before the native call. | tests::cancel_tests::exact_stop_without_seal_uses_native_interrupt
+pub fn handle_stop_exact_turn(state: &Arc<crate::session::BridgeState>, params: &Value) {
     let (Some(sid), Some(key), Some(receipt)) = (
         params.get("sessionId").and_then(Value::as_str),
         params.get("dispatchKey").and_then(Value::as_str),
@@ -443,14 +449,33 @@ pub async fn handle_stop_exact_turn(
     ) else {
         return;
     };
-    let Some(turn_id) = state.prompts.stop_target_for(sid) else {
+    if !is_valid_receipt(receipt) {
+        return;
+    }
+    // Claim the prompt in input order and pass only its captured turn to the native call.
+    let (plan, turn_id) = state.prompts.take_exact_stop(sid, key);
+    if plan == ExactPromptStop::Hold {
+        return;
+    }
+    let Some(turn_id) = turn_id else {
+        eprintln!("exact prompt stop recorded before turn start");
         return;
     };
-    if let Ok(codex) = state.require_codex().await {
-        let _ = state
-            .prompts
-            .stop_coordinator()
-            .stop(&codex, sid, &turn_id, key, receipt)
-            .await;
-    }
+    let state = Arc::clone(state);
+    let (sid, key, receipt) = (sid.to_owned(), key.to_owned(), receipt.to_owned());
+    tokio::spawn(async move {
+        let Ok(codex) = state.require_codex().await else {
+            return;
+        };
+        if plan == ExactPromptStop::Seal {
+            let _ = state
+                .prompts
+                .stop_coordinator()
+                .stop(&codex, &sid, &turn_id, &key, &receipt)
+                .await;
+        } else {
+            codex.interrupt_turn(&sid, &turn_id);
+            eprintln!("exact prompt stop requested native interrupt");
+        }
+    });
 }

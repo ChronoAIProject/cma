@@ -35,6 +35,13 @@ fn prompt(h: &TestHarness, sid: &Value, key: &str) {
     }));
 }
 
+fn exact_stop(h: &TestHarness, sid: &Value, key: &str) {
+    h.send_raw(&json!({
+        "jsonrpc": "2.0", "method": "cma/codex/stop-exact-turn",
+        "params": {"sessionId": sid, "dispatchKey": key, "receipt": "a".repeat(64)}
+    }));
+}
+
 fn cancel(h: &TestHarness, sid: &Value) {
     h.send_raw(&json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":sid}}));
 }
@@ -139,16 +146,15 @@ async fn late_interrupt_reply_does_not_resolve_the_next_request() {
 }
 
 #[tokio::test]
-async fn unsupported_seals_keep_the_original_prompt_until_a_native_terminal() {
+async fn exact_stop_without_seal_uses_native_interrupt() {
     let (h, sid) = session(false).await;
+    h.mock.lock().unwrap().emit_pre_ack_delta = Some("first turn bound".into());
     let key = format!("cma-prompt-v1-{}", "c".repeat(64));
     prompt(&h, &sid, &key);
-    wait_calls(&h, "turn/start", 1).await;
-    h.send_raw(
-        &json!({"jsonrpc":"2.0","method":"cma/codex/stop-exact-turn",
-        "params":{"sessionId":sid,"dispatchKey":key,"receipt":"a".repeat(64)}}),
-    );
-    cancel(&h, &sid);
+    h.wait_for(|f| f["params"]["update"]["content"]["text"] == "first turn bound")
+        .await;
+    exact_stop(&h, &sid, &key);
+    wait_calls(&h, "turn/interrupt", 1).await;
     let result = h.wait_for(|f| f["id"] == key).await;
     assert_eq!(result["result"]["stopReason"], "cancelled");
     assert_eq!(calls(&h, "turn/interrupt"), 1);
@@ -159,6 +165,66 @@ async fn unsupported_seals_keep_the_original_prompt_until_a_native_terminal() {
         .await
         .iter()
         .any(|f| f["method"] == "cma/codex/turn-stop-fence"));
+}
+
+#[tokio::test]
+async fn exact_stop_ignores_replays_and_other_prompts() {
+    let (h, sid) = session(false).await;
+    let (release_ack, hold_ack) = tokio::sync::watch::channel(false);
+    {
+        let mut mock = h.mock.lock().unwrap();
+        mock.hold_interrupt = true;
+        mock.hold_turn_ack = Some(hold_ack);
+    }
+    let first = format!("cma-prompt-v1-{}", "a".repeat(64));
+    let second = format!("cma-prompt-v1-{}", "b".repeat(64));
+
+    prompt(&h, &sid, &first);
+    wait_calls(&h, "turn/start", 1).await;
+    exact_stop(&h, &sid, &second);
+    exact_stop(&h, &sid, &first);
+    exact_stop(&h, &sid, &first);
+    let support = json!({"action": "support"});
+    let barrier = h
+        .call_with_id(json!(998), "cma/steer", support.clone())
+        .await;
+    assert_eq!(barrier["result"]["supported"], true);
+    assert_eq!(calls(&h, "turn/interrupt"), 0);
+    release_ack.send(true).unwrap();
+    wait_calls(&h, "turn/interrupt", 1).await;
+    h.send_codex_notif(
+        "turn/completed",
+        json!({"threadId":sid,"turn":{"id":"turn-1","status":"interrupted"}}),
+    );
+    assert_eq!(
+        h.wait_for(|f| f["id"] == first).await["result"]["stopReason"],
+        "cancelled"
+    );
+
+    h.mock.lock().unwrap().emit_pre_ack_delta = Some("second turn bound".into());
+    prompt(&h, &sid, &second);
+    h.wait_for(|f| f["params"]["update"]["content"]["text"] == "second turn bound")
+        .await;
+    exact_stop(&h, &sid, &first);
+    // A request through the same input loop observes that the stale Stop has been read.
+    let reply = h.call_with_id(json!(999), "cma/steer", support).await;
+    assert_eq!(reply["result"]["supported"], true);
+    h.send_codex_notif(
+        "turn/completed",
+        json!({"threadId":sid,"turn":{"id":"turn-2","status":"completed"}}),
+    );
+    assert_eq!(
+        h.wait_for(|f| f["id"] == second).await["result"]["stopReason"],
+        "end_turn"
+    );
+    let interruptions: Vec<_> = h
+        .codex_calls()
+        .into_iter()
+        .filter(|(method, _)| method == "turn/interrupt")
+        .map(|(_, params)| params)
+        .collect();
+    assert_eq!(interruptions, [json!({"threadId":sid,"turnId":"turn-1"})]);
+    assert_eq!(calls(&h, "turn/stopAndSeal"), 0);
 }
 
 #[tokio::test]

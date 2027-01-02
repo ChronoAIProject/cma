@@ -92,7 +92,8 @@ items = [
 check = "exports"
 text = "Admit a stop for the bound native turn and preserve its first receipt."
 items = ["plan_stop", "StopPlan", "StopPlan::Hold", "StopPlan::Pending", "StopPlan::Dispatch", "StopPlan::Dispatch::0",
-    "matching_fence", "FenceTarget", "FenceTarget::turn", "FenceTarget::incarnation", "FenceTarget::sequence"]
+    "matching_fence", "FenceTarget", "FenceTarget::turn", "FenceTarget::incarnation", "FenceTarget::sequence",
+    "plan_exact_prompt_stop", "ExactPromptStop", "ExactPromptStop::Hold", "ExactPromptStop::Seal", "ExactPromptStop::Cancel"]
 
 [[package.metadata.cma.does]]
 check = "exports"

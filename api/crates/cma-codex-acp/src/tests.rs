@@ -35,6 +35,7 @@ struct MockCodexState {
     stop_capability: Option<Value>,
     next_turn: u64,
     hold_turn: bool,
+    hold_turn_ack: Option<tokio::sync::watch::Receiver<bool>>,
     hold_interrupt: bool,
     omit_interrupt_reply: bool,
     fail_turn: Option<String>,
@@ -62,6 +63,7 @@ impl Default for MockCodexState {
             stop_capability: None,
             next_turn: 0,
             hold_turn: false,
+            hold_turn_ack: None,
             hold_interrupt: false,
             omit_interrupt_reply: false,
             fail_turn: None,
@@ -508,7 +510,20 @@ fn spawn_mock_codex(
                         Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
                         Err(err) => json!({ "jsonrpc": "2.0", "id": id, "error": err }),
                     };
-                    let _ = tx.send(frame.to_string());
+                    let turn_ack = if method == "turn/start" {
+                        state.lock().unwrap().hold_turn_ack.take()
+                    } else {
+                        None
+                    };
+                    if let Some(mut gate) = turn_ack {
+                        let tx = tx.clone();
+                        tokio::spawn(async move {
+                            let _ = gate.wait_for(|released| *released).await;
+                            let _ = tx.send(frame.to_string());
+                        });
+                    } else {
+                        let _ = tx.send(frame.to_string());
+                    }
                 }
                 RpcMessage::Response { id, result, error } => {
                     state.lock().unwrap().calls.push((
