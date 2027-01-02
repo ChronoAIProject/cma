@@ -141,6 +141,21 @@ text = "Use CoreStore for Agent command and lane records, bounded ledger reads, 
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Qualify the original outbox settlement evidence and the same-session pool debt cursor used by retirement."
+items = [
+    "outbox_settlement_rules",
+    "outbox_settlement_rules::ReferenceSettlementStage",
+    "outbox_settlement_rules::ReferenceSettlementAction",
+    "outbox_settlement_rules::SettlementAuthority",
+    "outbox_settlement_rules::PoolDebtCursorObservation",
+    "outbox_settlement_rules::PoolDebtCursorAction",
+    "outbox_settlement_rules::reference_settlement_action",
+    "outbox_settlement_rules::transferred_debt_authority",
+    "outbox_settlement_rules::retirement_pool_debt_cursor",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Qualify the stored attempt, runtime generation and retained target before reading provider custody."
 items = [
     "retained_delete_selection",
