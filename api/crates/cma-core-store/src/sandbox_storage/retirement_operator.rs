@@ -118,5 +118,5 @@ pub fn operator_admission_event_matches(
     predecessor: SandboxStatus,
 ) -> bool {
     sandbox == original
-        && matches!(change, Some((from, SandboxStatus::Retiring)) if from == predecessor)
+        && matches!(change, Some((from, SandboxStatus::Retiring)) if from as u8 == predecessor as u8)
 }

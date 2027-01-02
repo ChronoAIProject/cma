@@ -4,4 +4,4 @@
  ) -> bool {
 -    sandbox == original
 +    sandbox == sandbox
-         && matches!(change, Some((from, SandboxStatus::Retiring)) if from == predecessor)
+         && matches!(change, Some((from, SandboxStatus::Retiring)) if from as u8 == predecessor as u8)
