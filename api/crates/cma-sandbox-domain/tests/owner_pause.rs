@@ -714,3 +714,74 @@ fn credit_pause_requires_every_reply_to_settle_in_order() {
     );
     assert_eq!(credit_drain_completion::<u64>(vec![]), Some(vec![]));
 }
+
+#[test]
+fn credit_pause_drain_observes_each_original_slot() {
+    use cma_sandbox_domain::owner_pause::drain_agent::{
+        credit_pause_drain_agent, CreditPauseAgentFacts, CreditPauseOperationState as Operation,
+        CreditPauseSkillState as Skill, FirstMessageDelivery as First,
+    };
+    use cma_sandbox_domain::status::AgentStatus;
+
+    let facts = CreditPauseAgentFacts {
+        status: AgentStatus::Paused,
+        turn: None,
+        timeout: false,
+        operation_lease: false,
+        cleanup_count: 0,
+        cleanup_not_before: None,
+        latest_skill: Some(Skill::Failed),
+        requested_stop: false,
+        operation: Some(Operation::WriteConfirmed),
+        first_message: Some(First::Queued),
+    };
+    assert!(credit_pause_drain_agent(&facts));
+    assert!(credit_pause_drain_agent(&CreditPauseAgentFacts {
+        first_message: Some(First::Failed),
+        ..facts
+    }));
+    for fact in [
+        CreditPauseAgentFacts {
+            first_message: Some(First::WriteConfirmed),
+            ..facts
+        },
+        CreditPauseAgentFacts {
+            operation: Some(Operation::RecoveryRequired),
+            ..facts
+        },
+        CreditPauseAgentFacts {
+            latest_skill: Some(Skill::Pending),
+            ..facts
+        },
+        CreditPauseAgentFacts {
+            operation_lease: true,
+            ..facts
+        },
+        CreditPauseAgentFacts {
+            cleanup_count: 1,
+            ..facts
+        },
+        CreditPauseAgentFacts {
+            cleanup_not_before: Some(""),
+            ..facts
+        },
+        CreditPauseAgentFacts {
+            timeout: true,
+            ..facts
+        },
+        CreditPauseAgentFacts {
+            requested_stop: true,
+            ..facts
+        },
+        CreditPauseAgentFacts {
+            turn: Some(0),
+            ..facts
+        },
+        CreditPauseAgentFacts {
+            status: AgentStatus::Stopped,
+            ..facts
+        },
+    ] {
+        assert!(!credit_pause_drain_agent(&fact));
+    }
+}

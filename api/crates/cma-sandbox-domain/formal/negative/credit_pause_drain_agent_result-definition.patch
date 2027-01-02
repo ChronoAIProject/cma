@@ -1,0 +1,7 @@
+--- a/src/owner_pause/drain_agent_spec.rs
++++ b/src/owner_pause/drain_agent_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn credit_pause_drain_agent_result(facts: &CreditPauseAgentFacts<'_>, ready: bool) -> bool {
+-    ready <==> {
++    ready ==> {
+         &&& (facts.status is Ready || facts.status is Paused)
