@@ -183,7 +183,9 @@ pub(super) async fn park(
                     Ok(Some(id)) => match commit_transaction(&mut session).await {
                         CommitOutcome::Committed => Ok(Some(Ok(Some(id)))),
                         CommitOutcome::Retry(_) => Ok(None),
-                        CommitOutcome::Unknown(error) => Ok(Some(Err((id, error)))),
+                        CommitOutcome::Unknown(error) => {
+                            Ok(Some(Err((id, error, session.operation_time()))))
+                        }
                         CommitOutcome::Failed(error) => Err(ownership_unavailable(error)),
                     },
                     outcome => {
@@ -206,16 +208,21 @@ pub(super) async fn park(
             match step {
                 None => continue,
                 Some(Ok(done)) => return Ok(done),
-                Some(Err((id, error))) => {
+                Some(Err((id, error, operation_time))) => {
                     let mut exact = agent_filter.clone();
                     exact.insert(format!("{FIELD}.id"), &id);
-                    let matches = store
-                        .agents
-                        .find_one(exact)
-                        .projection(doc! {"_id": 1})
-                        .await
-                        .map_err(ownership_unavailable)?
-                        .is_some();
+                    let matches = cma_kit_mongo::guarded::read_after_unknown_commit(
+                        &store.client,
+                        &store.agents,
+                        operation_time,
+                        exact,
+                        std::time::Duration::from_millis(
+                            layer2_core::agent_ownership::STORE_DEADLINE_MS,
+                        ),
+                    )
+                    .await
+                    .map_err(ownership_unavailable)?
+                    .is_some();
                     return match ownership.check(owner).await {
                         Err(OwnershipError::Stale) => Ok(None),
                         Err(error) => Err(error),

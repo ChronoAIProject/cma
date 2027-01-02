@@ -9,6 +9,7 @@ use crate::store::sandbox_mongo::start_read_first_transaction;
 use crate::store::transaction_terminal::{
     with_member_permit, AdmittedTransaction, GuardedSession, GuardedTerminal as _,
 };
+use cma_kit_mongo::guarded::start_unknown_commit_causal_session;
 use layer2_core::agent_ownership::STORE_DEADLINE_MS;
 use mongodb::options::{ReadConcern, ReadPreference};
 use std::time::Duration;
@@ -59,7 +60,7 @@ impl MongoAgentOwnership {
                 self.lifecycle_renewal_attempt(member, claims, &mut session),
             )
             .await;
-            let (work, uncertain) = match outcome {
+            let (work, readback) = match outcome {
                 // Every predicate names a distinct resource and the exact live
                 // incumbent. A full match plus majority commit proves every write.
                 Ok((CommitOutcome::Committed, work, true)) => {
@@ -69,8 +70,15 @@ impl MongoAgentOwnership {
                         .map(|(_, after)| after)
                         .collect())
                 }
-                Ok((CommitOutcome::Committed, work, false)) => (work, false),
-                Ok((CommitOutcome::Unknown(_), work, _)) => (work, true),
+                Ok((CommitOutcome::Committed, work, false)) => (work, None),
+                Ok((CommitOutcome::Unknown(_), work, _)) => {
+                    let readback =
+                        start_unknown_commit_causal_session(&self.client, session.operation_time())
+                            .await
+                            .map_err(unavailable)?
+                            .ok_or_else(unconfirmed_renewal)?;
+                    (work, Some(readback))
+                }
                 Ok((CommitOutcome::Retry(error), _, _))
                 | Err(RenewalAttemptError::Driver(error))
                     if known_aborted(&error) =>
@@ -87,7 +95,7 @@ impl MongoAgentOwnership {
             };
             // An uncertain commit can only be resolved by the existing exact
             // majority readback, never another write attempt.
-            return self.confirm_lifecycle_renewal(work, uncertain).await;
+            return self.confirm_lifecycle_renewal(work, readback).await;
         }
     }
 
@@ -131,7 +139,7 @@ impl MongoAgentOwnership {
     async fn confirm_lifecycle_renewal(
         &self,
         work: LifecycleRenewalSets<'_>,
-        uncertain: bool,
+        mut readback: Option<ClientSession>,
     ) -> Result<Vec<LifecycleLeaseClaim>, OwnershipError> {
         let mut confirmed = Vec::new();
         for (resource, candidates) in work {
@@ -140,16 +148,24 @@ impl MongoAgentOwnership {
                 .collection::<Document>(lifecycle_coll(resource));
             let predicate =
                 lifecycle_set_filter(resource, candidates.iter().map(|(_, after)| after))?;
-            let rows = collection
+            let find = collection
                 .find(predicate)
                 .projection(doc! {"_id": 1})
                 .read_concern(ReadConcern::majority())
-                .selection_criteria(ReadPreference::Primary.into())
-                .await
-                .map_err(unavailable)?
-                .try_collect::<Vec<_>>()
-                .await
-                .map_err(unavailable)?;
+                .selection_criteria(ReadPreference::Primary.into());
+            let rows = match &mut readback {
+                Some(session) => {
+                    let mut cursor = find.session(&mut *session).await.map_err(unavailable)?;
+                    cursor.stream(session).try_collect::<Vec<_>>().await
+                }
+                None => {
+                    find.await
+                        .map_err(unavailable)?
+                        .try_collect::<Vec<_>>()
+                        .await
+                }
+            }
+            .map_err(unavailable)?;
             let ids: std::collections::BTreeSet<_> = rows
                 .iter()
                 .map(|row| row.get_str("_id").map_err(invalid))
@@ -158,10 +174,8 @@ impl MongoAgentOwnership {
                 ids.contains(after.resource_id.as_str()).then_some(after)
             }));
         }
-        if uncertain && confirmed.is_empty() {
-            return Err(unavailable(
-                "lifecycle lease renewal outcome remains unknown",
-            ));
+        if readback.is_some() && confirmed.is_empty() {
+            return Err(unconfirmed_renewal());
         }
         Ok(confirmed)
     }
@@ -233,4 +247,9 @@ impl MongoAgentOwnership {
         }
         Ok((work, matched, now_ms))
     }
+}
+
+// formal: no decision — Construct the original error for an unconfirmed lifecycle renewal.
+fn unconfirmed_renewal() -> OwnershipError {
+    unavailable("lifecycle lease renewal outcome remains unknown")
 }
