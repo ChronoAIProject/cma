@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_readback_rules.rs
++++ b/src/operation_rules/startup_readback_rules.rs
+@@ -368,5 +368,5 @@
+         || !matches!(status, cma_sandbox_domain::status::WorktreeStatus::Ready)
+         || worktree.path != expected.path
+-        || worktree.branch != expected.branch
++        || worktree.branch.is_empty()
+         || worktree.base_commit != expected.base_commit
+     {

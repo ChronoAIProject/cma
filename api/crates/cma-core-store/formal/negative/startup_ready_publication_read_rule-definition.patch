@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_readback_rules_spec.rs
++++ b/src/operation_rules/startup_readback_rules_spec.rs
+@@ -101,5 +101,5 @@
+     &&& (step is CompareProvenance <==> fields.provenance is None)
+     &&& (step is CompareAttachment <==> provenance && fields.attachment is None)
+-    &&& (step is CompareSkills <==> cleared && fields.has_recorded_skills && fields.resolved_skills is None)
++    &&& (step is CompareSkills <==> cleared && fields.has_recorded_skills && fields.resolved_skills is None || attachment && fields.pending_payload && step is CompareSkills)
+     &&& (step is Exact <==> cleared && (!fields.has_recorded_skills || (fields.resolved_skills matches Some(equal) && equal)))
+ }
