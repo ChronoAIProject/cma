@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/remove_workspace_rules.rs
 +++ b/src/fenced_timeout/remove_workspace_rules.rs
-@@ -302,1 +302,1 @@
+@@ -291,1 +291,1 @@
 -        RemovalPrePin::Owner(None) => RemovalPrePinAction::RetryOwner,
 +        RemovalPrePin::Owner(None) => RemovalPrePinAction::RescheduleChildren,

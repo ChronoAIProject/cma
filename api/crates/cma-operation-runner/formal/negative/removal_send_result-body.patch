@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/remove_workspace_rules.rs
 +++ b/src/fenced_timeout/remove_workspace_rules.rs
-@@ -171,1 +171,1 @@
+@@ -160,1 +160,1 @@
 -        (OpExecPhase::FencingRollback, _) => RemovalSend::Probe(5),
 +        (OpExecPhase::FencingRollback, _) => RemovalSend::Probe(6),

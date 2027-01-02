@@ -40,10 +40,11 @@ enum Call {
 struct RecordingPort {
     calls: Arc<Mutex<Vec<Call>>>,
     phase: OpExecPhase,
-    parents: Mutex<Vec<Option<SandboxStatus>>>,
+    parents: Mutex<Vec<Result<Option<SandboxStatus>, &'static str>>>,
     budgets: Mutex<Vec<Option<Duration>>>,
     offline_result: bool,
     children_ready: bool,
+    inspection: Result<&'static str, &'static str>,
     owner_available: bool,
     sending: Arc<Notify>,
     publishing: Arc<Notify>,
@@ -72,7 +73,7 @@ impl RemoveWorkspacePort for RecordingPort {
 
     async fn read_parent(&self) -> Result<Option<Self::Parent>, Self::Error> {
         self.record(Call::ReadParent);
-        Ok(self.parents.lock().unwrap().remove(0))
+        self.parents.lock().unwrap().remove(0)
     }
 
     fn parent_fields<'a>(&self, parent: &'a Self::Parent) -> RemovalParent<'a> {
@@ -132,7 +133,7 @@ impl RemoveWorkspacePort for RecordingPort {
 
     async fn inspect(&self) -> Result<Self::Runtime, Self::InspectionError> {
         self.record(Call::Inspect);
-        Ok("pinned-runtime")
+        self.inspection
     }
 
     fn request(
@@ -219,7 +220,7 @@ impl RemoveWorkspacePort for RecordingPort {
         self.record(Call::Retry(match reason {
             RemovalRetry::FinalityPending => "finality",
             RemovalRetry::OwnerUnconfirmed => "owner",
-            RemovalRetry::Unavailable(error) => error,
+            RemovalRetry::Inspection(error) | RemovalRetry::Unavailable(error) => error,
             _ => "unexpected retry",
         }));
         Ok(())
@@ -256,10 +257,11 @@ fn port(phase: OpExecPhase, budgets: Vec<Option<Duration>>) -> RecordingPort {
     RecordingPort {
         calls: Arc::new(Mutex::new(Vec::new())),
         phase,
-        parents: Mutex::new(vec![Some(SandboxStatus::Active)]),
+        parents: Mutex::new(vec![Ok(Some(SandboxStatus::Active))]),
         budgets: Mutex::new(budgets),
         offline_result: false,
         children_ready: true,
+        inspection: Ok("pinned-runtime"),
         owner_available: true,
         sending: Arc::new(Notify::new()),
         publishing: Arc::new(Notify::new()),
@@ -341,7 +343,7 @@ async fn unavailable_reply_rechecks_offline_and_stale_reply_does_not() {
         port.parents
             .lock()
             .unwrap()
-            .push(Some(SandboxStatus::Paused));
+            .push(Ok(Some(SandboxStatus::Paused)));
         let calls = port.calls.clone();
         let (tx, rx) = oneshot::channel();
         *port.receive.lock().unwrap() = Some(rx);
@@ -411,7 +413,7 @@ async fn expired_forward_budget_fences_before_retry_and_sends_nothing() {
 #[tokio::test]
 async fn settled_offline_parent_finishes_before_any_authority_read() {
     let mut port = port(OpExecPhase::Executing, vec![]);
-    *port.parents.lock().unwrap() = vec![Some(SandboxStatus::Retired)];
+    *port.parents.lock().unwrap() = vec![Ok(Some(SandboxStatus::Retired))];
     port.offline_result = true;
     let calls = port.calls.clone();
     assert_eq!(run_remove_workspace(&port).await, Ok(()));
@@ -465,7 +467,7 @@ async fn lost_reply_preserves_the_retry_after_missing_or_unsettled_offline_paren
         ),
     ] {
         let port = port(OpExecPhase::FencingRollback, vec![]);
-        port.parents.lock().unwrap().push(parent);
+        port.parents.lock().unwrap().push(Ok(parent));
         let calls = port.calls.clone();
         let (tx, rx) = oneshot::channel();
         *port.receive.lock().unwrap() = Some(rx);
@@ -475,4 +477,34 @@ async fn lost_reply_preserves_the_retry_after_missing_or_unsettled_offline_paren
         assert_eq!(calls[9], Call::Send(Duration::from_secs(5)));
         assert_eq!(calls[10..], tail);
     }
+}
+
+#[tokio::test]
+async fn initial_missing_and_failed_reads_end_before_offline_or_authority() {
+    for (initial, expected) in [(Ok(None), Err("missing")), (Err("store"), Err("store"))] {
+        let port = port(OpExecPhase::Executing, vec![]);
+        *port.parents.lock().unwrap() = vec![initial];
+        let calls = port.calls.clone();
+        assert_eq!(run_remove_workspace(&port).await, expected);
+        assert_eq!(*calls.lock().unwrap(), [Call::ReadParent]);
+    }
+}
+
+#[tokio::test]
+async fn inspection_failure_retries_before_request() {
+    let mut port = port(OpExecPhase::Executing, vec![Some(Duration::from_secs(3))]);
+    port.inspection = Err("inspection refused");
+    assert_eq!(run_remove_workspace(&port).await, Ok(()));
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        [
+            Call::ReadParent,
+            Call::ParentAuthority,
+            Call::Claim,
+            Call::Sample,
+            Call::Advance,
+            Call::Inspect,
+            Call::Retry("inspection refused"),
+        ]
+    );
 }

@@ -4,8 +4,8 @@ use crate::writer::{publication_target_matches, PublicationTarget};
 use cma_runtime_wire::fenced::{ReplyEvidence, RequestIdentity};
 use cma_runtime_wire::wire::v4::{RemoveWorkspacePayloadWithSlots, RemoveWorkspaceReceipt};
 use cma_sandbox_domain::{
-    lease::{MajorOpKind, OpExecPhase},
-    status::{SandboxStatus, WorkspaceStatus},
+    lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
+    status::{AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus},
 };
 use cma_types::content_digest::order::sort_entries;
 
@@ -55,17 +55,6 @@ pub fn removal_reply<S, E>(
         RemovalReply::StaleFence => RemovalReplyAction::Conflict,
         RemovalReply::Unavailable(error) => RemovalReplyAction::TryOffline(error),
     }
-}
-
-/// Rule — The offline writer may be tried for an owned Paused or Retired parent.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_offline_result(status, parent_owner, workspace_owner, result)))]
-pub fn removal_offline_eligible(
-    status: SandboxStatus,
-    parent_owner: &str,
-    workspace_owner: &str,
-) -> bool {
-    matches!(status, SandboxStatus::Paused | SandboxStatus::Retired)
-        && parent_owner == workspace_owner
 }
 
 /// The outcome of the current Workspace work authority read.
@@ -303,12 +292,17 @@ pub fn removal_pre_pin<T>(observed: RemovalPrePin<T>) -> RemovalPrePinAction<T> 
     }
 }
 
-/// Rule — A fresh absent parent cannot offer offline settlement. A present
-/// parent can offer it only under the same owner while Paused or Retired.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_offline_offer_result(parent, workspace_owner, result)))]
-pub fn removal_offline_offer(parent: Option<RemovalParent<'_>>, workspace_owner: &str) -> bool {
+/// Rule — The offline writer may be tried only for an observed, owned Paused
+/// or Retired parent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_offline_result(parent, workspace_owner, result)))]
+pub fn removal_offline_eligible(parent: Option<RemovalParent<'_>>, workspace_owner: &str) -> bool {
     match parent {
-        Some(parent) => removal_offline_eligible(parent.status, parent.owner, workspace_owner),
+        Some(parent) => {
+            matches!(
+                parent.status,
+                SandboxStatus::Paused | SandboxStatus::Retired
+            ) && parent.owner == workspace_owner
+        }
         None => false,
     }
 }
@@ -437,5 +431,321 @@ pub fn memory_removal_child_terminal(
                 && worktree_revision == tree.revision
                 && terminal_seq == agent.terminal_seq
         }
+    }
+}
+
+/// The outcome of the first store read in a removal attempt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Eq, PartialEq)]
+pub enum RemovalParentRead<Parent, Error> {
+    Present(Parent),
+    Missing,
+    Unavailable(Error),
+}
+
+/// Rule — Preserve the store error first. An absent successful read refuses
+/// the attempt as missing. An observed parent advances unchanged.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_initial_parent_result(observed, result)))]
+pub fn removal_initial_parent<Parent, Error>(
+    observed: Result<Option<Parent>, Error>,
+) -> RemovalParentRead<Parent, Error> {
+    match observed {
+        Ok(Some(parent)) => RemovalParentRead::Present(parent),
+        Ok(None) => RemovalParentRead::Missing,
+        Err(error) => RemovalParentRead::Unavailable(error),
+    }
+}
+
+/// Rule — A failed work authority read wins before any parent comparison.
+/// Successful comparison authorizes the current parent only if none changed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_authority_observation_result(observed, result)))]
+pub fn removal_authority_observation<E>(observed: Result<bool, E>) -> RemovalAuthority {
+    match observed {
+        Err(_) => RemovalAuthority::Expired,
+        Ok(true) => RemovalAuthority::ParentChanged,
+        Ok(false) => RemovalAuthority::Current,
+    }
+}
+
+/// The exact parent coordinates and removal phase observed under the state lock.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MemoryRemovalCascade<'a> {
+    pub status: SandboxStatus,
+    pub sandbox: &'a str,
+    pub owner: &'a str,
+    pub workspace_sandbox: &'a str,
+    pub workspace_owner: &'a str,
+    pub capturing: bool,
+    pub parent_unchanged: bool,
+    pub phase: OpExecPhase,
+    pub kind: MajorOpKind,
+    pub now_ms: i64,
+    pub deadline_ms: i64,
+    pub target_present: bool,
+}
+
+/// Rule — Only the exact locked Active parent can advance this removal. Forward
+/// custody must be inside the deadline. Rollback must already have a target.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures memory_removal_cascade_result(&observed, result)))]
+pub fn memory_removal_may_advance(observed: MemoryRemovalCascade<'_>) -> bool {
+    let eligible_phase = match observed.phase {
+        OpExecPhase::Executing => observed.now_ms < observed.deadline_ms,
+        OpExecPhase::FencingRollback => observed.target_present,
+    };
+    eligible_phase
+        && matches!(observed.kind, MajorOpKind::RemoveWorkspace)
+        && matches!(observed.status, SandboxStatus::Active)
+        && observed.sandbox == observed.workspace_sandbox
+        && observed.owner == observed.workspace_owner
+        && !observed.capturing
+        && observed.parent_unchanged
+}
+
+/// What can follow a qualified offline parent and the validated admitted set.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Eq, PartialEq)]
+pub enum MemoryRemovalOffline {
+    Refuse,
+    Wait,
+    FinishRetired,
+    SettleRetained,
+}
+
+/// Rule — A verified Retired parent requires terminal children. An offline
+/// retained parent may settle pending children only during forward execution.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures memory_removal_offline_result(status, phase, stopped, terminal, eligible_children, result)))]
+pub fn memory_removal_offline(
+    status: SandboxStatus,
+    phase: OpExecPhase,
+    stopped: bool,
+    terminal: bool,
+    eligible_children: bool,
+) -> MemoryRemovalOffline {
+    match status {
+        SandboxStatus::Retired if stopped && terminal => MemoryRemovalOffline::FinishRetired,
+        SandboxStatus::Retired => MemoryRemovalOffline::Refuse,
+        SandboxStatus::Paused
+            if stopped
+                && eligible_children
+                && (terminal || matches!(phase, OpExecPhase::Executing)) =>
+        {
+            MemoryRemovalOffline::SettleRetained
+        }
+        SandboxStatus::Paused => MemoryRemovalOffline::Wait,
+        _ => MemoryRemovalOffline::Refuse,
+    }
+}
+
+/// The first refusal in assembling a removal request.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Eq, PartialEq)]
+pub enum RemovalRequestError<E> {
+    Ineligible,
+    Provenance(E),
+    ChildInventory,
+}
+
+/// Rule — Qualify the removal before resolving provenance. Preserve its exact
+/// error, and collect and validate the child inventory only after it succeeds.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires removal_request_reads_ready(status, kind, provenance, children),
+    ensures removal_request_plan_result(status, kind, scope, provenance, children, result),
+))]
+pub fn plan_removal_request<'a, P, E>(
+    status: WorkspaceStatus,
+    kind: MajorOpKind,
+    scope: RemovalChildScope<'a>,
+    provenance: impl FnOnce() -> Result<P, E>,
+    children: impl FnOnce() -> Vec<(&'a str, RemovalChildScope<'a>)>,
+) -> Result<(P, Vec<(&'a str, RemovalChildScope<'a>)>), RemovalRequestError<E>> {
+    if !removal_request_eligible(status, kind) {
+        return Err(RemovalRequestError::Ineligible);
+    }
+    let observed_provenance = match provenance() {
+        Ok(provenance) => provenance,
+        Err(error) => return Err(RemovalRequestError::Provenance(error)),
+    };
+    let mut inventory = children();
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { let ghost original = inventory; }
+    if !order_removal_children(scope, &mut inventory) {
+        return Err(RemovalRequestError::ChildInventory);
+    }
+    Ok((observed_provenance, inventory))
+}
+
+use super::remove_workspace::RemovalRetry;
+
+/// Rule — Build only from the inspected runtime. On refusal carry the exact
+/// inspection error to the existing retry before any request is constructed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_inspection_result(observed, result)))]
+pub fn removal_inspection<Runtime, Inspection, Receive>(
+    observed: Result<Runtime, Inspection>,
+) -> Result<Runtime, RemovalRetry<Inspection, Receive>> {
+    match observed {
+        Ok(runtime) => Ok(runtime),
+        Err(error) => Err(RemovalRetry::Inspection(error)),
+    }
+}
+
+/// Rule — Only the removal of this parent's Workspace can enter the terminal
+/// transaction. The Executing cutoff is strict. The rollback probe uses the
+/// retained target and may publish after that cutoff.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures removal_publication_entry_result(status, lease, now_ms, workspace_sandbox, workspace_owner, parent_sandbox, parent_owner, result),
+))]
+pub fn removal_publication_entry(
+    status: WorkspaceStatus,
+    lease: &ActiveOpLease,
+    now_ms: i64,
+    workspace_sandbox: &str,
+    workspace_owner: &str,
+    parent_sandbox: &str,
+    parent_owner: &str,
+) -> bool {
+    let lease = lease.observe();
+    removal_request_eligible(status, lease.kind)
+        && !removal_fence_expired(lease.phase, now_ms, lease.deadline_ms)
+        && workspace_sandbox == parent_sandbox
+        && workspace_owner == parent_owner
+}
+
+/// Rule — Read the stored roster only after all actual victim rows qualify as
+/// terminal. Both ordered ID lists must exactly match the admitted roster.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires removal_publication_victim_reader_ready(agents@, worktrees@, read_admitted),
+    ensures removal_publication_victims_result(agents@, worktrees@, read_admitted, result),
+))]
+pub fn removal_publication_victims<'a>(
+    agents: &[(&'a str, AgentStatus)],
+    worktrees: &[(&'a str, WorktreeStatus)],
+    read_admitted: impl FnOnce() -> Option<(Vec<&'a str>, Vec<&'a str>)>,
+) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= agents.len(),
+        forall |i: int| 0 <= i < index ==> (#[trigger] agents@[i]).1 is Deleted,
+        decreases agents.len() - index,
+    ))]
+    while index < agents.len() {
+        if !matches!(agents[index].1, AgentStatus::Deleted) {
+            return false;
+        }
+        index += 1;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= worktrees.len(),
+        forall |i: int| 0 <= i < agents@.len() ==> (#[trigger] agents@[i]).1 is Deleted,
+        forall |i: int| 0 <= i < index ==> (#[trigger] worktrees@[i]).1 is Removed,
+        decreases worktrees.len() - index,
+    ))]
+    while index < worktrees.len() {
+        if !matches!(worktrees[index].1, WorktreeStatus::Removed) {
+            return false;
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(removal_victim_rows_terminal(agents@, worktrees@));
+    }
+    let Some((admitted_agents, admitted_worktrees)) = read_admitted() else {
+        return false;
+    };
+    let mut agent_ids = Vec::with_capacity(agents.len());
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= agents.len(), agent_ids@.len() == index,
+        forall |i: int| 0 <= i < index ==> #[trigger] agent_ids@[i] == agents@[i].0,
+        decreases agents.len() - index,
+    ))]
+    while index < agents.len() {
+        agent_ids.push(agents[index].0);
+        index += 1;
+    }
+    let mut worktree_ids = Vec::with_capacity(worktrees.len());
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= worktrees.len(), worktree_ids@.len() == index, agent_ids@.len() == agents@.len(),
+        forall |i: int| 0 <= i < agents@.len() ==> #[trigger] agent_ids@[i] == agents@[i].0,
+        forall |i: int| 0 <= i < index ==> #[trigger] worktree_ids@[i] == worktrees@[i].0,
+        decreases worktrees.len() - index,
+    ))]
+    while index < worktrees.len() {
+        worktree_ids.push(worktrees[index].0);
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(agent_ids@ =~= agents@.map_values(|row: (&str, AgentStatus)| row.0));
+        assert(worktree_ids@ =~= worktrees@.map_values(|row: (&str, WorktreeStatus)| row.0));
+        assert(read_admitted.ensures((), Some((admitted_agents, admitted_worktrees))));
+    }
+    removal_victims_match(
+        RemovalVictims {
+            agents: &admitted_agents,
+            worktrees: &admitted_worktrees,
+        },
+        RemovalVictims {
+            agents: &agent_ids,
+            worktrees: &worktree_ids,
+        },
+    )
+}
+
+/// Facts from the locked parent used to qualify a claimed offline removal.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MemoryRemovalOfflineParent<'a> {
+    pub status: SandboxStatus,
+    pub has_runtime: bool,
+    pub has_in_flight_operation: bool,
+    pub has_reserved_runtime: bool,
+    pub has_capture: bool,
+    pub archive_pending: bool,
+    pub has_home_attachment: bool,
+    pub lease: Option<&'a ActiveOpLease>,
+    pub retired_at: Option<&'a str>,
+}
+
+/// Rule — Refuse a parent with pending physical work. A paused parent needs
+/// its exact retained-home fence. Retirement needs its timestamp and a valid
+/// retired row, checked only after the physical guards and timestamp pass.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires memory_removal_retirement_check_ready(&parent, validate_retired),
+    ensures memory_removal_parent_stopped_result(&parent, validate_retired, result),
+))]
+pub fn memory_removal_parent_stopped(
+    parent: MemoryRemovalOfflineParent<'_>,
+    validate_retired: impl FnOnce() -> bool,
+) -> bool {
+    if parent.has_runtime
+        || parent.has_in_flight_operation
+        || parent.has_reserved_runtime
+        || parent.has_capture
+        || parent.archive_pending
+    {
+        return false;
+    }
+    match parent.status {
+        SandboxStatus::Paused => {
+            let Some(lease) = parent.lease else {
+                return false;
+            };
+            let lease = lease.observe();
+            parent.has_home_attachment
+                && matches!(
+                    lease.kind,
+                    MajorOpKind::PauseSandbox
+                        | MajorOpKind::ReviveSandbox
+                        | MajorOpKind::UpdateSandboxImage
+                )
+                && !lease.id.is_empty()
+                && !lease.owner.is_empty()
+                && lease.origin > 0
+                && lease.origin <= lease.fence
+        }
+        SandboxStatus::Retired => parent.retired_at.is_some() && validate_retired(),
+        _ => false,
     }
 }
