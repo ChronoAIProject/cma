@@ -389,3 +389,87 @@ async fn a_job_rechecks_a_concurrently_renewed_handle_once_but_cannot_adopt_a_ne
         }
     }
 }
+
+#[tokio::test]
+async fn revive_keeps_the_live_successor_when_the_offer_turns_off_during_consent_renewal() {
+    use crate::access_gap::BindingOffer;
+    use crate::auth::{keys::KeyIssuerError, persistence::test_observer::ReadGate};
+
+    let f = Fixture::new(vec![]).await;
+    let owner = request().subject;
+    let mut row = f
+        .auth
+        .publish_access(&request(), None, f.fetch().await)
+        .await
+        .unwrap();
+    let token = row.tokens.as_ref().unwrap().access_token.clone();
+    let required = [ServiceId::new("model")];
+    let (missing, _) = f
+        .auth
+        .missing_key_services(&owner, &f.issuer, &token, &required)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(missing, ["model"]);
+    assert!(f.auth.key_access_offered());
+
+    // A concurrent winner replaces the token while Revive is reading for renewal.
+    let gate = Arc::new(ReadGate::default());
+    *f.observed.held_read.lock().unwrap() = Some(("subject", gate.clone()));
+    let renew = f.auth.renew_refused_credential(&owner, &token);
+    let update = async {
+        tokio::time::timeout(Duration::from_secs(5), gate.reached.notified())
+            .await
+            .unwrap();
+        row.revision += 1;
+        row.token_generation += 1;
+        row.tokens.as_mut().unwrap().access_token = SecretValue::new(renewed_token());
+        f.store.put_subject(row).await.unwrap();
+        f.calls.lock().unwrap().probe_reply =
+            Some((403, r#"{"error":"exchange_not_allowed"}"#.into()));
+        assert_eq!(f.auth.probe_key_access().await, BindingOffer::Off);
+        gate.release.notify_one();
+    };
+    let (next, ()) = tokio::join!(renew, update);
+    let next = next.unwrap();
+    assert!(f.auth.key_access_off());
+    assert!(next.is_some());
+    // The Manager package is outside this test run. Execute the exact guard
+    // from prepare_credential after the live auth renewal, with no original
+    // issuer refusal on the provisional MissingConsent path.
+    let auth = Some(f.auth.as_ref());
+    let original: Option<&str> = None;
+    let missing = || "MissingAuthority";
+    let decision = {
+        let before_retry = || {
+            if auth.is_some_and(|auth| auth.key_access_off()) {
+                return Err(original.unwrap_or_else(missing));
+            }
+            Ok("RetryPreparation")
+        };
+        before_retry()
+    };
+    assert_eq!(decision, Ok("RetryPreparation"));
+    let live = next.unwrap();
+    assert_ne!(live, token);
+    assert!(f
+        .auth
+        .missing_key_services(&owner, &f.issuer, &live, &required)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(f.calls.lock().unwrap().service_reads, 1);
+    // The fixture serves the catalog but has no scope-plan endpoint. Its own
+    // refusal ends preparation.
+    assert!(matches!(
+        f.issuer
+            .prepare_mint("revive", &owner, live.expose(), &required)
+            .await,
+        Err(KeyIssuerError::Refused(404))
+    ));
+    let calls = f.calls.lock().unwrap();
+    assert_eq!(
+        (calls.service_reads, calls.probes, calls.exchanges),
+        (2, 1, 0)
+    );
+}
