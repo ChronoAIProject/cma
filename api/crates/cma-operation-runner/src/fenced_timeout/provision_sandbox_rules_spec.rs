@@ -215,4 +215,18 @@ pub open spec fn provision_allocation_action_result<R, E>(
     }
 }
 
+pub open spec fn provision_home_send_result<P, A, E>(
+    preparation: P, grant: Result<Option<ProvisionHomeGrant<A>>, E>, action: ProvisionHomeSend<P, A, E>,
+) -> bool {
+    match action {
+        ProvisionHomeSend::Finish(plan) => grant matches Ok(Some(ProvisionHomeGrant::First)) && plan == preparation,
+        ProvisionHomeSend::Observe(plan) => grant matches Ok(Some(ProvisionHomeGrant::Observe)) && plan == preparation,
+        ProvisionHomeSend::ReadAcknowledged(plan, ack) =>
+            grant matches Ok(Some(ProvisionHomeGrant::Accepted(original)))
+                && (plan, ack) == (preparation, original),
+        ProvisionHomeSend::CustodyLost => grant matches Ok(None),
+        ProvisionHomeSend::Refuse(refusal) => grant == Err(refusal),
+    }
+}
+
 }

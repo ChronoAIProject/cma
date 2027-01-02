@@ -1,7 +1,7 @@
 use cma_sandbox_contract::native_pool::NativePoolMember;
 use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
-    provision_allocation_action, provision_bootstrap_entry, provision_checkpoint_member, provision_checkpoint_member_match, provision_clone_depth, provision_forward_action, provision_home_inventory, provision_home_inventory_match, provision_home_readback, provision_rollback_dispatch, provision_rollback_entry,
-    provision_sandbox_executes, provision_uses_issuer, ProvisionBootstrapAuthority, ProvisionCredentialSource, ProvisionHomeMode, ProvisionHomeReadback, ProvisionHomeRequest, ProvisionHomeSelection,
+    provision_allocation_action, provision_bootstrap_entry, provision_checkpoint_member, provision_checkpoint_member_match, provision_clone_depth, provision_forward_action, provision_home_inventory, provision_home_inventory_match, provision_home_readback, provision_home_send, provision_rollback_dispatch, provision_rollback_entry,
+    provision_sandbox_executes, provision_uses_issuer, ProvisionBootstrapAuthority, ProvisionCredentialSource, ProvisionHomeMode, ProvisionHomeGrant, ProvisionHomeReadback, ProvisionHomeRequest, ProvisionHomeSend, ProvisionHomeSelection,
     ProvisionAllocationAction, ProvisionAllocationObservation, ProvisionJournalWrite,
     ProvisionBootstrap, ProvisionForwardAction, ProvisionForwardObservation, ProvisionWorkspace,
     ProvisionRollbackAction as Action, ProvisionRollbackObservation,
@@ -224,6 +224,14 @@ pub fn check_provision_allocation_action(reservation: u64, error: u64) {
         Observed::JournalWrite(Some(11), ProvisionJournalWrite::Unavailable(error)),
     );
     assert((journal matches Action::ConfirmPlain(Some(original)) && original == reservation) && (applied matches Action::BindPlain(Some(11))) && (denied matches Action::Refuse(actual) && actual == error)); // checks provision_allocation_action_result with provision_sandbox_client::check_provision_allocation_action in fenced_timeout::provision_sandbox::provision_allocation_route_preserves_the_original_preview
+}
+
+pub fn check_provision_home_send(plan: u64, acknowledgement: u64, error: u64) {
+    let granted = provision_home_send::<u64, u64, u64>(plan, Ok(Some(ProvisionHomeGrant::First)));
+    let observed = provision_home_send::<u64, u64, u64>(17, Ok(Some(ProvisionHomeGrant::Observe)));
+    let read = provision_home_send::<u64, u64, u64>(plan, Ok(Some(ProvisionHomeGrant::Accepted(acknowledgement))));
+    let uncertain = provision_home_send::<u64, u64, u64>(plan, Err(error));
+    assert((granted matches ProvisionHomeSend::Finish(original) && original == plan) && (observed matches ProvisionHomeSend::Observe(17)) && (read matches ProvisionHomeSend::ReadAcknowledged(original, ack) && original == plan && ack == acknowledgement) && (uncertain matches ProvisionHomeSend::Refuse(actual) && actual == error)); // checks provision_home_send_result with provision_sandbox_client::check_provision_home_send in fenced_timeout::provision_sandbox::provision_home_send_requires_this_invocations_fresh_grant
 }
 
 }

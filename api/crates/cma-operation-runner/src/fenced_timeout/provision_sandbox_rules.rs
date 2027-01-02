@@ -463,3 +463,38 @@ pub fn provision_allocation_action<R, E>(
         | Observation::PlainWrite(_, Err(error)) => Action::Refuse(error),
     }
 }
+
+/// Authority recorded by the guarded Home writer independently of compute dispatch.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionHomeGrant<A> {
+    First,
+    Observe,
+    Accepted(A),
+}
+
+/// The only effect allowed by the current Home dispatch result.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionHomeSend<P, A, E> {
+    Finish(P),
+    Observe(P),
+    ReadAcknowledged(P, A),
+    CustodyLost,
+    Refuse(E),
+}
+
+/// Rule — Only the invocation holding a fresh Home grant can complete the planned POST. Replay uses the exact existing acknowledgement or observes only.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provision_home_send_result(preparation, grant, action)))]
+pub fn provision_home_send<P, A, E>(
+    preparation: P,
+    grant: Result<Option<ProvisionHomeGrant<A>>, E>,
+) -> ProvisionHomeSend<P, A, E> {
+    match grant {
+        Ok(Some(ProvisionHomeGrant::First)) => ProvisionHomeSend::Finish(preparation),
+        Ok(Some(ProvisionHomeGrant::Observe)) => ProvisionHomeSend::Observe(preparation),
+        Ok(Some(ProvisionHomeGrant::Accepted(ack))) => {
+            ProvisionHomeSend::ReadAcknowledged(preparation, ack)
+        }
+        Ok(None) => ProvisionHomeSend::CustodyLost,
+        Err(error) => ProvisionHomeSend::Refuse(error),
+    }
+}

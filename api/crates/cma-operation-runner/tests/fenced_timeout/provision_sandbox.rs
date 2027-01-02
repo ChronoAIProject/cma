@@ -8,10 +8,10 @@ use cma_operation_runner::fenced_timeout::{
     },
     provision_sandbox_rules::{
         provision_allocation_action, provision_bootstrap_entry, provision_checkpoint_member,
-        provision_home_inventory, provision_home_readback, ProvisionAllocationAction,
-        ProvisionAllocationObservation, ProvisionBootstrapAuthority, ProvisionCredentialSource,
-        ProvisionHomeMode, ProvisionHomeReadback, ProvisionHomeRequest, ProvisionHomeSelection,
-        ProvisionJournalWrite,
+        provision_home_inventory, provision_home_readback, provision_home_send,
+        ProvisionAllocationAction, ProvisionAllocationObservation, ProvisionBootstrapAuthority,
+        ProvisionCredentialSource, ProvisionHomeGrant, ProvisionHomeMode, ProvisionHomeReadback,
+        ProvisionHomeRequest, ProvisionHomeSelection, ProvisionHomeSend, ProvisionJournalWrite,
     },
     PhaseBAction, PhaseBError,
 };
@@ -860,5 +860,29 @@ fn provision_allocation_route_preserves_the_original_preview() {
             Err("lost-reply")
         )),
         Action::Refuse("lost-reply")
+    ));
+}
+
+#[test]
+fn provision_home_send_requires_this_invocations_fresh_grant() {
+    use ProvisionHomeGrant as Grant;
+    use ProvisionHomeSend as Send;
+    let send = provision_home_send::<&str, &str, &str>;
+    assert!(matches!(
+        send("original-plan", Ok(Some(Grant::First))),
+        Send::Finish("original-plan")
+    ));
+    assert!(matches!(
+        send("original-plan", Ok(Some(Grant::Observe))),
+        Send::Observe("original-plan")
+    ));
+    assert!(matches!(
+        send("original-plan", Ok(Some(Grant::Accepted("original-ack")))),
+        Send::ReadAcknowledged("original-plan", "original-ack")
+    ));
+    assert!(matches!(send("original-plan", Ok(None)), Send::CustodyLost));
+    assert!(matches!(
+        send("original-plan", Err("uncertain-write")),
+        Send::Refuse("uncertain-write")
     ));
 }
