@@ -423,8 +423,8 @@ pub fn check_turn_bind_input(input: BindInput) {
     let ghost exact = (step is Message || step is MessageWithMetadata ==> input matches BindInput::Message {
         ready, has_turn, undelivered, first_permits, targeted, sequence, turn,
         after, latest, second_log, metadata,
-    } && ready && !has_turn && !undelivered && first_permits == Some(true) && !targeted
-        && turn as int == sequence as int + 1 && second_log == Some(true) && (after is None || after == latest)
+    } && ready && !has_turn && !undelivered && (first_permits matches Some(allowed) && allowed) && !targeted
+        && turn as int == sequence as int + 1 && (second_log matches Some(log) && log) && (after is None || after == latest)
         && (step is MessageWithMetadata <==> metadata))
         && busy is Conflict && stale is Conflict && missing is Conflict && bad is NotAdmissible;
     assert(exact); // checks turn_bind_input_result with turn_client::check_turn_bind_input in fenced_timeout::turn::binding_requires_a_vacant_turn_and_the_expected_log

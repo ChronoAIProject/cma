@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/turn_rules.rs
 +++ b/src/fenced_timeout/turn_rules.rs
-@@ -1552,3 +1552,3 @@
+@@ -1556,3 +1556,3 @@
                  && lane.claim.fence == command.claim.fence
 -                && lane.expires_at == command.expires_at
 +                && lane.expires_at != command.expires_at

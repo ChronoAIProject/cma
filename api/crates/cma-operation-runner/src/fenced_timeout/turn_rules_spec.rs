@@ -383,9 +383,9 @@ pub open spec fn turn_bind_input_result(input: BindInput, step: BindInputStep) -
             after, latest, second_log, metadata,
         } => {
             let idle = ready && !has_turn && !undelivered;
-            let vacant = idle && first_permits == Some(true) && !targeted;
+            let vacant = idle && (first_permits matches Some(allowed) && allowed) && !targeted;
             let next = turn as int == sequence as int + 1 && (after is None || after == latest);
-            let starts = next && second_log == Some(true);
+            let starts = next && (second_log matches Some(exact) && exact);
             match step {
                 BindInputStep::CheckFirst => idle && first_permits is None,
                 BindInputStep::CheckSecond => vacant && next && second_log is None,
@@ -394,7 +394,7 @@ pub open spec fn turn_bind_input_result(input: BindInput, step: BindInputStep) -
                 BindInputStep::MessageWithMetadata => vacant && starts && metadata,
                 _ => step is Conflict && (!idle
                     || (first_permits is Some && (!vacant || (sequence < u64::MAX
-                        && (!next || second_log == Some(false)))))),
+                        && (!next || (second_log matches Some(exact) && !exact)))))),
             }
         }
         BindInput::Answer { resolved } => (step is Answer && resolved) || (step is Conflict && !resolved),
@@ -404,8 +404,8 @@ pub open spec fn turn_bind_input_result(input: BindInput, step: BindInputStep) -
 
 pub open spec fn turn_memory_work_result(work: MemoryWork, step: MemoryWorkStep) -> bool {
     match work {
-        MemoryWork::Lane { live } => (step is Scan && live == Some(false))
-            || (step is Skip && (live is None || live == Some(true))),
+        MemoryWork::Lane { live } => (step is Scan && (live matches Some(held) && !held))
+            || (step is Skip && (live is None || (live matches Some(held) && held))),
         MemoryWork::Mutation { same_lease } => (step is Update && same_lease)
             || (step is Corrupt && !same_lease),
         MemoryWork::Release { revision } => (step matches MemoryWorkStep::Release(next)
