@@ -32,6 +32,11 @@ pub open spec fn agent_delete_claim_park_rule<T>(
         observed matches DeleteClaimPark::Retry(original) && marker == original)
 }
 
+pub open spec fn agent_delete_empty_journal(markers: Seq<bool>, arrays: Seq<Option<usize>>) -> bool {
+    (forall |i: int| 0 <= i < markers.len() ==> !#[trigger] markers[i])
+        && (forall |i: int| 0 <= i < arrays.len() ==> #[trigger] arrays[i] == Some(0usize))
+}
+
 pub open spec fn agent_delete_undispatched_rule(
     snapshot: DeleteUndispatched<'_>, eligible: bool,
 ) -> bool {
@@ -40,10 +45,7 @@ pub open spec fn agent_delete_undispatched_rule(
         && (snapshot.parent_profiles@[index as int].id.0@,
             snapshot.parent_profiles@[index as int].revision)
             == (snapshot.workspace_profile@, snapshot.workspace_profile_revision);
-    let empty_journal =
-        (forall |i: int| 0 <= i < snapshot.markers@.len() ==> !#[trigger] snapshot.markers@[i])
-        && (forall |i: int| 0 <= i < snapshot.arrays@.len()
-            ==> #[trigger] snapshot.arrays@[i] == Some(0usize));
+    let empty_journal = agent_delete_empty_journal(snapshot.markers@, snapshot.arrays@);
     eligible == (
         (snapshot.agent_origin matches Some(agent)
             && (snapshot.sandbox_origin matches Some(parent) && agent@ == parent@))
@@ -158,7 +160,8 @@ pub open spec fn agent_delete_paused_evidence_rule(
                 None => action is ReadJournal,
             }
         },
-        DeletePausedEvidence::Journal { no_open, workspace_control } => {
+        DeletePausedEvidence::Journal { no_runtime_effects, markers, arrays, workspace_control } => {
+            let no_open = no_runtime_effects && agent_delete_empty_journal(markers@, arrays@);
             &&& (action is WithoutKey <==> no_open)
             &&& (action is CheckManualException <==> !no_open && workspace_control)
             &&& (action is Conflict <==> !no_open && !workspace_control)

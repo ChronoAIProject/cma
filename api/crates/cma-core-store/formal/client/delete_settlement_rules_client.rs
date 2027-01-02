@@ -116,12 +116,27 @@ pub fn paused_delete_uses_exact_ready_then_pinned_open() {
     let exact_ready = delete_paused_evidence(DeletePausedEvidence::Materialization { ready, pinned, target });
     let exact_open = delete_paused_evidence(DeletePausedEvidence::Materialization { ready: wrong_ready, pinned, target });
     let neither = delete_paused_evidence(DeletePausedEvidence::Materialization { ready: wrong_ready, pinned: wrong_pinned, target });
-    let journal = delete_paused_evidence(DeletePausedEvidence::Journal { no_open: true, workspace_control: false });
-    let missing_proof = delete_paused_evidence(DeletePausedEvidence::Journal { no_open: false, workspace_control: false });
-    let workspace = delete_paused_evidence(DeletePausedEvidence::Journal { no_open: false, workspace_control: true });
+    let journal = delete_paused_evidence(DeletePausedEvidence::Journal {
+        no_runtime_effects: true, markers: &[false], arrays: &[Some(0), Some(0)], workspace_control: false,
+    });
+    let missing_proof = delete_paused_evidence(DeletePausedEvidence::Journal {
+        no_runtime_effects: false, markers: &[false], arrays: &[Some(0), Some(0)], workspace_control: false,
+    });
+    let missing_array = delete_paused_evidence(DeletePausedEvidence::Journal {
+        no_runtime_effects: true, markers: &[false], arrays: &[Some(0), None], workspace_control: false,
+    });
+    let nonempty_array = delete_paused_evidence(DeletePausedEvidence::Journal {
+        no_runtime_effects: true, markers: &[false], arrays: &[Some(0), Some(1)], workspace_control: false,
+    });
+    let retained_marker = delete_paused_evidence(DeletePausedEvidence::Journal {
+        no_runtime_effects: true, markers: &[true], arrays: &[Some(0), Some(0)], workspace_control: false,
+    });
+    let workspace = delete_paused_evidence(DeletePausedEvidence::Journal {
+        no_runtime_effects: true, markers: &[false], arrays: &[Some(0), None], workspace_control: true,
+    });
     let manual = delete_paused_evidence(DeletePausedEvidence::ManualException(true));
     let automatic = delete_paused_evidence(DeletePausedEvidence::ManualException(false));
-    assert(missing is Conflict && zero is Conflict && (fence matches DeletePausedAction::ReadMaterialization(n) && n == 7) && (exact_ready matches DeletePausedAction::UseKey(key) && key@ == "ready-key"@) && (exact_open matches DeletePausedAction::UseKey(key) && key@ == "open-key"@) && neither is ReadJournal && journal is WithoutKey && missing_proof is Conflict && workspace is CheckManualException && manual is WithoutKey && automatic is Conflict); // checks agent_delete_paused_evidence_rule with delete_settlement_rules_client::paused_delete_uses_exact_ready_then_pinned_open in delete_settlement_rules::paused_delete_uses_exact_ready_then_pinned_open
+    assert(missing is Conflict && zero is Conflict && (fence matches DeletePausedAction::ReadMaterialization(n) && n == 7) && (exact_ready matches DeletePausedAction::UseKey(key) && key@ == "ready-key"@) && (exact_open matches DeletePausedAction::UseKey(key) && key@ == "open-key"@) && neither is ReadJournal && journal is WithoutKey && missing_proof is Conflict && missing_array is Conflict && nonempty_array is Conflict && retained_marker is Conflict && workspace is CheckManualException && manual is WithoutKey && automatic is Conflict); // checks agent_delete_paused_evidence_rule with delete_settlement_rules_client::paused_delete_uses_exact_ready_then_pinned_open in delete_settlement_rules::paused_delete_uses_exact_ready_then_pinned_open
 }
 
 } // verus!

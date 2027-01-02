@@ -341,7 +341,9 @@ pub enum DeletePausedEvidence<'a> {
         target: DeletePausedTarget<'a>,
     },
     Journal {
-        no_open: bool,
+        no_runtime_effects: bool,
+        markers: &'a [bool],
+        arrays: &'a [Option<usize>],
         workspace_control: bool,
     },
     ManualException(bool),
@@ -387,16 +389,21 @@ pub fn delete_paused_evidence(observed: DeletePausedEvidence<'_>) -> DeletePause
             }
             DeletePausedAction::ReadJournal
         }
-        DeletePausedEvidence::Journal { no_open: true, .. }
-        | DeletePausedEvidence::ManualException(true) => DeletePausedAction::WithoutKey,
         DeletePausedEvidence::Journal {
-            no_open: false,
-            workspace_control: true,
-        } => DeletePausedAction::CheckManualException,
-        DeletePausedEvidence::Journal {
-            no_open: false,
-            workspace_control: false,
+            no_runtime_effects,
+            markers,
+            arrays,
+            workspace_control,
+        } => {
+            if no_runtime_effects && effect_journal_is_empty(markers, arrays) {
+                DeletePausedAction::WithoutKey
+            } else if workspace_control {
+                DeletePausedAction::CheckManualException
+            } else {
+                DeletePausedAction::Conflict
+            }
         }
-        | DeletePausedEvidence::ManualException(false) => DeletePausedAction::Conflict,
+        DeletePausedEvidence::ManualException(true) => DeletePausedAction::WithoutKey,
+        DeletePausedEvidence::ManualException(false) => DeletePausedAction::Conflict,
     }
 }

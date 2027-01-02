@@ -400,27 +400,33 @@ fn paused_delete_uses_exact_ready_then_pinned_open() {
             DeletePausedAction::ReadJournal
         ));
     }
-    assert!(matches!(
+    let journal = |no_runtime_effects, markers, arrays, workspace_control| {
         delete_paused_evidence(DeletePausedEvidence::Journal {
-            no_open: true,
-            workspace_control: false
-        }),
+            no_runtime_effects,
+            markers,
+            arrays,
+            workspace_control,
+        })
+    };
+    assert!(matches!(
+        journal(true, &[false], &[Some(0), Some(0)], false),
         DeletePausedAction::WithoutKey
     ));
-    assert!(matches!(
-        delete_paused_evidence(DeletePausedEvidence::Journal {
-            no_open: false,
-            workspace_control: false
-        }),
-        DeletePausedAction::Conflict
-    ));
-    assert!(matches!(
-        delete_paused_evidence(DeletePausedEvidence::Journal {
-            no_open: false,
-            workspace_control: true
-        }),
-        DeletePausedAction::CheckManualException
-    ));
+    for (no_runtime_effects, markers, arrays) in [
+        (false, &[false][..], &[Some(0), Some(0)][..]),
+        (true, &[true][..], &[Some(0), Some(0)][..]),
+        (true, &[false][..], &[Some(0), None][..]),
+        (true, &[false][..], &[Some(0), Some(1)][..]),
+    ] {
+        assert!(matches!(
+            journal(no_runtime_effects, markers, arrays, false),
+            DeletePausedAction::Conflict
+        ));
+        assert!(matches!(
+            journal(no_runtime_effects, markers, arrays, true),
+            DeletePausedAction::CheckManualException
+        ));
+    }
     assert!(matches!(
         delete_paused_evidence(DeletePausedEvidence::ManualException(true)),
         DeletePausedAction::WithoutKey
