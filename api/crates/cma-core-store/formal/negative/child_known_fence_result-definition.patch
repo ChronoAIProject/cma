@@ -1,0 +1,7 @@
+--- a/src/retirement_child_rules_spec.rs
++++ b/src/retirement_child_rules_spec.rs
+@@ -7,3 +7,3 @@
+     match observed {
+-        Some(None) => result == Some(None),
++        Some(None) => result == Some(None) || result == Some(Some(0)),
+         Some(Some(fence)) if fence >= 0 => exists|number: u64|

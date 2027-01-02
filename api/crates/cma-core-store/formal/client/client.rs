@@ -1184,3 +1184,4 @@ mod phase_write_client;
 mod receiver_incarnation_client;
 
 mod operation_completion_client;
+mod retirement_child_status_client;

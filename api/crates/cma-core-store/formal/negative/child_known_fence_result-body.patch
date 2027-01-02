@@ -1,0 +1,7 @@
+--- a/src/retirement_child_rules.rs
++++ b/src/retirement_child_rules.rs
+@@ -15,3 +15,3 @@
+     match observed {
+-        Some(None) => Some(None),
++        Some(None) => Some(Some(0)),
+         Some(Some(fence)) if stored_fence_is_valid(Some(fence)) => Some(Some(fence as u64)),
