@@ -4,4 +4,4 @@
          None => return DispatchCredit::ReadParent,
 -        Some(None) => return DispatchCredit::MissingParent,
 +        Some(None) => return DispatchCredit::OwnerConflict,
-         Some(Some(parent_owner)) if owner != parent_owner => return DispatchCredit::OwnerConflict,
+         Some(Some(parent_owner)) => parent_owner,

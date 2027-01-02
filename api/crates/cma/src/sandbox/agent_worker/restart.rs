@@ -6,6 +6,15 @@ use super::{
 };
 use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 use crate::sandbox::worker::fenced_timeout::RESTART_AGENT_ROLLBACK_HEADROOM_MS;
+pub(super) use cma_operation_runner::fenced_timeout::restart_agent_rules::CustodyLoss;
+use cma_operation_runner::fenced_timeout::{
+    restart_agent::{finish_restart, RestartCompletion},
+    restart_agent_rules::{
+        restart_attachment_step, restart_generation, restart_observation, restart_recovery,
+        restart_timer, RestartAction, RestartAttachmentStep, RestartObservation, RestartPending,
+        RestartReady, RestartRecovery, RestartTimer,
+    },
+};
 use layer2_core::agent_ownership::{LifecycleLeaseClaim, LifecycleResource, TrackedLifecycleLease};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
@@ -25,12 +34,6 @@ use layer3_adapter::{
 };
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum CustodyLoss {
-    Withdrawn,
-    Expired,
-}
 
 impl AgentWorker {
     pub(super) fn track_control_lease(
@@ -212,6 +215,7 @@ fn restart_execution_cutoff_ms(lease: &ActiveOpLease) -> i64 {
         .saturating_sub(RESTART_AGENT_ROLLBACK_HEADROOM_MS)
 }
 
+#[cfg(test)]
 fn restart_deadline_remaining(lease: &ActiveOpLease, now_ms: i64) -> Duration {
     let remaining = restart_execution_cutoff_ms(lease).saturating_sub(now_ms);
     Duration::from_millis(u64::try_from(remaining).unwrap_or_default())
@@ -250,6 +254,21 @@ pub(super) async fn wait_for_control_custody_loss(
             }
             () = tokio::time::sleep(Duration::from_millis(remaining as u64)) => {}
         }
+    }
+}
+
+// formal: blocked — Prefer a ready timer, then custody loss, then the provider reply. | async | Observe Tokio's biased polls with simultaneous readiness. | sandbox::agent_worker::restart::tests::restart_race_prefers_timer_then_custody
+async fn restart_effect_race<R, E>(
+    timeout: impl std::future::Future<Output = ()>,
+    timer: RestartObservation<R, E>,
+    custody: impl std::future::Future<Output = CustodyLoss>,
+    effect: impl std::future::Future<Output = RestartObservation<R, E>>,
+) -> RestartObservation<R, E> {
+    tokio::select! {
+        biased;
+        () = timeout => timer,
+        loss = custody => RestartObservation::Custody(loss),
+        observed = effect => observed,
     }
 }
 
@@ -309,12 +328,20 @@ impl AgentWorker {
         };
         let request = dispatch.request();
         let now_ms = current_time_ms()?;
-        if now_ms >= cutoff_ms {
-            return rollback_inline(RollbackCause::Deadline, tracked_lease).await;
-        }
-        let remaining_to_cutoff = restart_deadline_remaining(lease, now_ms);
-        let bounded_by_cutoff = remaining_to_cutoff <= self.config.open_timeout;
-        let deadline_timeout = remaining_to_cutoff.min(self.config.open_timeout);
+        let (deadline_timeout, timer) = match restart_timer(
+            lease.deadline_at_ms,
+            now_ms,
+            self.config.open_timeout.as_nanos(),
+        ) {
+            RestartTimer::Rollback => {
+                return rollback_inline(RollbackCause::Deadline, tracked_lease).await;
+            }
+            RestartTimer::Cutoff { remaining_ms } => (
+                Duration::from_millis(remaining_ms),
+                RestartObservation::CutoffTimer,
+            ),
+            RestartTimer::OpenTimeout => (self.config.open_timeout, RestartObservation::OpenTimer),
+        };
         let (updates, receiver) = tokio::sync::mpsc::channel(256);
         let effect = async {
             if !self.runtime_is_pinned(&context, source.runtime()).await {
@@ -333,76 +360,100 @@ impl AgentWorker {
             .await
         };
         let wall_clock = || current_time_ms().unwrap_or(i64::MAX);
-        let (acknowledgement, channel) = tokio::select! {
-            biased;
-            () = tokio::time::sleep(deadline_timeout) => {
-                let reached_deadline = bounded_by_cutoff || current_time_ms()? >= cutoff_ms;
+        let observed = restart_effect_race(
+            tokio::time::sleep(deadline_timeout),
+            timer,
+            wait_for_control_custody_loss(tracked_lease.as_deref(), lease, &wall_clock),
+            async {
+                match effect.await {
+                    Ok(result) => RestartObservation::Attached(result),
+                    Err(AdapterError::StaleFence { .. }) => RestartObservation::StaleFence,
+                    Err(AdapterError::AccessRevoked) => RestartObservation::AccessRevoked,
+                    Err(error) => RestartObservation::Failed(error),
+                }
+            },
+        )
+        .await;
+        let (acknowledgement, channel) = match restart_observation(observed) {
+            RestartAction::Continue(result) => result,
+            RestartAction::StaleFence => return Ok(Outcome::StaleFence),
+            RestartAction::Superseded => return Ok(Outcome::Superseded),
+            RestartAction::Rollback => {
                 tracing::warn!(
                     agent_id = %agent.id,
                     operation_id = %lease.op_id,
                     op_fence = lease.op_fence,
-                    reached_deadline,
+                    reached_deadline = true,
                     "RestartAgent attempt timed out"
                 );
-                if reached_deadline {
-                    return rollback_inline(RollbackCause::Deadline, tracked_lease).await;
-                }
-                return Ok(Outcome::RetryScheduled);
+                return rollback_inline(RollbackCause::Deadline, tracked_lease).await;
             }
-            custody = wait_for_control_custody_loss(tracked_lease.as_deref(), lease, &wall_clock) => {
-                if current_time_ms()? >= cutoff_ms {
-                    tracing::warn!(
+            RestartAction::SampleClock(pending) => {
+                let recovery = restart_recovery(&pending, cutoff_ms, current_time_ms())?;
+                let reached_deadline = recovery == RestartRecovery::Rollback;
+                match pending {
+                    RestartPending::OpenTimer => tracing::warn!(
+                        agent_id = %agent.id,
+                        operation_id = %lease.op_id,
+                        op_fence = lease.op_fence,
+                        reached_deadline,
+                        "RestartAgent attempt timed out"
+                    ),
+                    RestartPending::Custody(_) if reached_deadline => tracing::warn!(
                         agent_id = %agent.id,
                         operation_id = %lease.op_id,
                         op_fence = lease.op_fence,
                         "RestartAgent custody ended at deadline; rolling back inline"
-                    );
-                    return rollback_inline(RollbackCause::Deadline, tracked_lease).await;
-                }
-                tracing::warn!(
-                    agent_id = %agent.id,
-                    operation_id = %lease.op_id,
-                    op_fence = lease.op_fence,
-                    withdrawn = custody == CustodyLoss::Withdrawn,
-                    "RestartAgent worker lease lost before deadline"
-                );
-                return Ok(match custody {
-                    CustodyLoss::Withdrawn => Outcome::StaleFence,
-                    CustodyLoss::Expired => Outcome::RetryScheduled,
-                });
-            }
-            result = effect => match result {
-                Ok(result) => result,
-                Err(AdapterError::StaleFence { .. }) => return Ok(Outcome::StaleFence),
-                Err(AdapterError::AccessRevoked) => return Ok(Outcome::Superseded),
-                Err(error) => {
-                    let reached_deadline = current_time_ms()? >= cutoff_ms;
-                    tracing::warn!(
+                    ),
+                    RestartPending::Custody(custody) => tracing::warn!(
+                        agent_id = %agent.id,
+                        operation_id = %lease.op_id,
+                        op_fence = lease.op_fence,
+                        withdrawn = custody == CustodyLoss::Withdrawn,
+                        "RestartAgent worker lease lost before deadline"
+                    ),
+                    RestartPending::Failed(error) => tracing::warn!(
                         agent_id = %agent.id,
                         operation_id = %lease.op_id,
                         op_fence = lease.op_fence,
                         reached_deadline,
                         error = %error,
                         "RestartAgent effect failed"
-                    );
-                    if reached_deadline {
-                        return rollback_inline(RollbackCause::Deadline, tracked_lease).await;
-                    }
-                    return Ok(Outcome::RetryScheduled);
+                    ),
                 }
-            },
+                return match recovery {
+                    RestartRecovery::Rollback => {
+                        rollback_inline(RollbackCause::Deadline, tracked_lease).await
+                    }
+                    RestartRecovery::StaleFence => Ok(Outcome::StaleFence),
+                    RestartRecovery::Retry => Ok(Outcome::RetryScheduled),
+                };
+            }
         };
-        let generation = agent
-            .conversation
-            .runtime_generation
-            .and_then(|generation| generation.checked_add(1))
-            .ok_or(SandboxStoreError::Conflict)?;
-        let offered =
-            super::support::runtime_capabilities(self.dependencies.adapter.capabilities());
-        if offered.require(agent.capabilities.iter()).is_err() {
-            return rollback_inline(RollbackCause::EffectRefused, tracked_lease).await;
-        }
-        let ready_lease = confirmed_control_lease(tracked_lease.as_deref(), lease)?;
+        let generation = restart_generation(agent.conversation.runtime_generation);
+        let mut capability = None;
+        let mut custody = None;
+        let (generation, ready_lease) = loop {
+            match restart_attachment_step(generation, capability, custody.take()) {
+                RestartAttachmentStep::GenerationConflict => {
+                    return Err(SandboxStoreError::Conflict)
+                }
+                RestartAttachmentStep::CheckCapability => {
+                    let offered = super::support::runtime_capabilities(
+                        self.dependencies.adapter.capabilities(),
+                    );
+                    capability = Some(offered.require(agent.capabilities.iter()).is_ok());
+                }
+                RestartAttachmentStep::ReserveRollback => {
+                    return rollback_inline(RollbackCause::EffectRefused, tracked_lease).await;
+                }
+                RestartAttachmentStep::ReadCustody => {
+                    custody = Some(confirmed_control_lease(tracked_lease.as_deref(), lease));
+                }
+                RestartAttachmentStep::RefuseCustody(error) => return Err(error),
+                RestartAttachmentStep::Stage { generation, lease } => break (generation, lease),
+            }
+        };
         let restored_choices = channel.input.restored_choices();
         let attachment = self
             .dependencies
@@ -427,39 +478,69 @@ impl AgentWorker {
                 &layer2_core::now_rfc3339(),
             )
             .await;
-        let outcome = match state {
-            Ok(TransitionOutcome::Applied) => {
-                if self
-                    .dependencies
-                    .registry
-                    .publish_and_activate(&attachment)
-                    .is_err()
-                {
-                    self.dependencies
-                        .registry
-                        .recover_lost_publication(&attachment)
-                        .await;
-                } else {
-                    store
-                        .record_restart_choices(agent, &dispatch, lease.op_fence, restored_choices)
-                        .await;
-                }
-                return Ok(Outcome::Published);
-            }
-            Ok(TransitionOutcome::StaleFence) => Ok(Outcome::StaleFence),
-            Ok(TransitionOutcome::Superseded) => Ok(Outcome::Superseded),
-            Err(error) => Err(error),
+        let write = match state {
+            Ok(TransitionOutcome::Applied) => RestartReady::Applied,
+            Ok(TransitionOutcome::StaleFence) => RestartReady::StaleFence,
+            Ok(TransitionOutcome::Superseded) => RestartReady::Superseded,
+            Err(error) => RestartReady::Failed(error),
         };
-        self.dependencies.registry.rollback(&attachment);
-        if matches!(outcome, Ok(Outcome::Superseded)) && current_time_ms()? >= cutoff_ms {
-            return rollback_inline(RollbackCause::Deadline, tracked_lease).await;
+        let registry = &self.dependencies.registry;
+        let completion = finish_restart(
+            write,
+            cutoff_ms,
+            || registry.rollback(&attachment),
+            current_time_ms,
+            || registry.publish_and_activate(&attachment),
+            || registry.recover_lost_publication(&attachment),
+            || store.record_restart_choices(agent, &dispatch, lease.op_fence, restored_choices),
+        )
+        .await?;
+        match completion {
+            RestartCompletion::Published => Ok(Outcome::Published),
+            RestartCompletion::Superseded => Ok(Outcome::Superseded),
+            RestartCompletion::StaleFence => Ok(Outcome::StaleFence),
+            RestartCompletion::RollbackAtCutoff => {
+                rollback_inline(RollbackCause::Deadline, tracked_lease).await
+            }
         }
-        outcome
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn restart_race_prefers_timer_then_custody() {
+        use std::future::{pending, ready};
+
+        let timer = RestartObservation::CutoffTimer;
+        let custody = CustodyLoss::Withdrawn;
+        let reply = RestartObservation::<u8, u8>::Attached(7);
+        assert_eq!(
+            restart_effect_race(ready(()), timer, ready(custody), ready(reply)).await,
+            RestartObservation::CutoffTimer,
+        );
+        assert_eq!(
+            restart_effect_race(
+                pending(),
+                RestartObservation::OpenTimer,
+                ready(custody),
+                ready(RestartObservation::<u8, u8>::Attached(7)),
+            )
+            .await,
+            RestartObservation::Custody(custody),
+        );
+        assert_eq!(
+            restart_effect_race(
+                pending(),
+                RestartObservation::OpenTimer,
+                pending(),
+                ready(RestartObservation::<u8, u8>::Attached(7)),
+            )
+            .await,
+            RestartObservation::Attached(7),
+        );
+    }
+
     use super::*;
 
     #[test]

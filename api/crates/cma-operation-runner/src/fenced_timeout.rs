@@ -430,3 +430,5 @@ pub mod create_workspace_claim_creation;
 pub mod create_workspace_claim_entry;
 pub mod create_workspace_memory_terminal;
 pub mod create_workspace_memory_creation;
+
+pub mod restart_store_rules;

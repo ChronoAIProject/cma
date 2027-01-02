@@ -13,9 +13,16 @@ use crate::store::{
     sandbox_mongo::record_bson,
     transaction_terminal::with_member_permit,
 };
+use cma_core_store::operation_rules::restart_pin_rules::{
+    restart_open_ledger, restart_open_matches, restart_record_step, restart_work_entry,
+    RestartOpen, RestartOpenDebt, RestartRecordStep,
+};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::{
-    store::{AgentControlTarget, AgentRestartAcceptance, AgentRestartDispatch, AgentRestartWork},
+    store::{
+        AgentControlTarget, AgentRestartAcceptance, AgentRestartDispatch, AgentRestartSource,
+        AgentRestartWork,
+    },
     AgentCleanupDebt, AgentStatus, AgentWorkReceipt, SandboxStatus, WorkspaceStatus,
 };
 use layer3_adapter::{AgentOpenRequest, AgentProcessAction};
@@ -24,7 +31,9 @@ use mongodb::{
     options::ReadConcern,
 };
 
-use super::restart::{qualified_restart_source, ACTIVE_RESTART_FIELD};
+use super::restart::{
+    qualified_claimed_restart_source, qualified_restart_source, ACTIVE_RESTART_FIELD,
+};
 use super::restart_receipt::decode_recorded_open;
 pub(in crate::store) use super::restart_receipt::load_restart_connection;
 
@@ -325,43 +334,118 @@ pub(in crate::store) fn read_work(
     row: &Document,
     agent: &Agent,
 ) -> Result<AgentRestartWork, SandboxStoreError> {
-    if agent.status != AgentStatus::Restarting || agent.requested_stop_reason.is_some() {
+    read_work_with_source(row, agent, qualified_restart_source)
+}
+
+pub(in crate::store) fn read_claimed_work(
+    row: &Document,
+    agent: &Agent,
+) -> Result<AgentRestartWork, SandboxStoreError> {
+    read_work_with_source(row, agent, qualified_claimed_restart_source)
+}
+
+type RestartSourceReader = for<'a> fn(
+    &Document,
+    &Agent,
+    &ActiveOpLease,
+    &'a AgentRestartAcceptance,
+) -> Option<&'a AgentRestartSource>;
+
+fn read_work_with_source(
+    row: &Document,
+    agent: &Agent,
+    qualify_source: RestartSourceReader,
+) -> Result<AgentRestartWork, SandboxStoreError> {
+    if !restart_work_entry(
+        agent.status == AgentStatus::Restarting,
+        agent.requested_stop_reason.is_some(),
+    ) {
         return Err(SandboxStoreError::Conflict);
     }
-    read_restart_record(row, agent)
+    read_restart_record_with_source(row, agent, qualify_source)
 }
 
 pub(super) fn read_restart_record(
     row: &Document,
     agent: &Agent,
 ) -> Result<AgentRestartWork, SandboxStoreError> {
+    read_restart_record_with_source(row, agent, qualified_restart_source)
+}
+
+fn read_restart_record_with_source(
+    row: &Document,
+    agent: &Agent,
+    qualify_source: RestartSourceReader,
+) -> Result<AgentRestartWork, SandboxStoreError> {
     let invalid =
         || SandboxStoreError::Corrupt("stored restart and its Agent work disagree".into());
-    let acceptance: AgentRestartAcceptance = mongodb::bson::deserialize_from_bson(
-        row.get(ACTIVE_RESTART_FIELD).ok_or_else(invalid)?.clone(),
-    )
-    .map_err(|_| invalid())?;
-    let lease: ActiveOpLease =
-        mongodb::bson::deserialize_from_bson(row.get("op_lease").ok_or_else(invalid)?.clone())
-            .map_err(|_| invalid())?;
-    let source = qualified_restart_source(row, agent, &lease, &acceptance).ok_or_else(invalid)?;
-    let dispatched_open: Option<AgentOpenRequest> = row
-        .get(DISPATCH_FIELD)
-        .map(|value| decode_recorded_open(value, agent, Some(source.runtime())))
-        .transpose()?;
-    match &dispatched_open {
-        Some(open)
-            if valid_open(agent, &acceptance, open)
-                && matches!(agent.work.cleanup_debt.as_slice(), [debt]
-                if debt.is_open()
-                && debt.operation_id == open.operation_id && debt.request_sha256 == open.request_sha256)
-                && !agent
-                    .work
-                    .receipts
-                    .iter()
-                    .any(AgentWorkReceipt::is_process_effect) => {}
-        None if agent.work.cleanup_debt.is_empty() => {}
+    let acceptance = match restart_record_step(true, None, None, None, false, None) {
+        RestartRecordStep::ReadAcceptance => {
+            row.get(ACTIVE_RESTART_FIELD).cloned().and_then(|value| {
+                mongodb::bson::deserialize_from_bson::<AgentRestartAcceptance>(value).ok()
+            })
+        }
+        _ => None,
+    };
+    let lease =
+        match restart_record_step(true, Some(acceptance.is_some()), None, None, false, None) {
+            RestartRecordStep::ReadLease => row.get("op_lease").cloned().and_then(|value| {
+                mongodb::bson::deserialize_from_bson::<ActiveOpLease>(value).ok()
+            }),
+            _ => None,
+        };
+    let (Some(acceptance), Some(lease)) = (acceptance, lease) else {
+        return Err(invalid());
+    };
+    let source = match restart_record_step(true, Some(true), Some(true), None, false, None) {
+        RestartRecordStep::CheckSource => qualify_source(row, agent, &lease, &acceptance),
+        _ => None,
+    };
+    let dispatched_open = match restart_record_step(
+        true,
+        Some(true),
+        Some(true),
+        Some(source.is_some()),
+        false,
+        None,
+    ) {
+        RestartRecordStep::DecodeOpen => {
+            let source = source.ok_or_else(invalid)?;
+            row.get(DISPATCH_FIELD)
+                .map(|value| decode_recorded_open(value, agent, Some(source.runtime())))
+                .transpose()?
+        }
         _ => return Err(invalid()),
+    };
+    let source = source.ok_or_else(invalid)?;
+    let debt = agent.work.cleanup_debt.first().map(|debt| RestartOpenDebt {
+        open: debt.is_open(),
+        operation: &debt.operation_id,
+        digest: &debt.request_sha256,
+    });
+    let ledger = match restart_record_step(true, Some(true), Some(true), Some(true), true, None) {
+        RestartRecordStep::CheckLedger => restart_open_ledger(
+            agent.id.as_str(),
+            acceptance.next_incarnation,
+            &source.conversation_id,
+            dispatched_open
+                .as_ref()
+                .map(|open| open_coordinates(agent, open)),
+            agent.work.cleanup_debt.len(),
+            debt,
+            agent
+                .work
+                .receipts
+                .iter()
+                .any(AgentWorkReceipt::is_process_effect),
+        ),
+        _ => false,
+    };
+    if !matches!(
+        restart_record_step(true, Some(true), Some(true), Some(true), true, Some(ledger)),
+        RestartRecordStep::Stored
+    ) {
+        return Err(invalid());
     }
     Ok(AgentRestartWork {
         acceptance,
@@ -370,15 +454,27 @@ pub(super) fn read_restart_record(
     })
 }
 
+fn open_coordinates<'a>(agent: &Agent, open: &'a AgentOpenRequest) -> RestartOpen<'a> {
+    RestartOpen {
+        operation: &open.operation_id,
+        incarnation: AgentProcessAction::Open.incarnation(agent.id.as_str(), &open.operation_id),
+        slot: open.options.slot.as_str(),
+        sealed: open.has_valid_sha256(),
+        resume: open.resume_conversation.as_deref(),
+        digest: &open.request_sha256,
+    }
+}
+
 fn valid_open(agent: &Agent, acceptance: &AgentRestartAcceptance, open: &AgentOpenRequest) -> bool {
-    acceptance.next_incarnation > 1
-        && AgentProcessAction::Open.incarnation(agent.id.as_str(), &open.operation_id)
-            == Some(acceptance.next_incarnation)
-        && open.options.slot.as_str() == agent.id.as_str()
-        && open.has_valid_sha256()
-        && acceptance.source.as_ref().is_some_and(|source| {
-            open.resume_conversation.as_ref() == Some(&source.conversation_id)
-        })
+    restart_open_matches(
+        agent.id.as_str(),
+        acceptance.next_incarnation,
+        acceptance
+            .source
+            .as_ref()
+            .map(|source| source.conversation_id.as_str()),
+        open_coordinates(agent, open),
+    )
 }
 
 async fn reconcile(

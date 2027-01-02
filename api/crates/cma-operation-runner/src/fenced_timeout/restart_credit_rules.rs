@@ -30,15 +30,23 @@ pub fn dispatch_credit<E>(
     if repeated || !standing {
         return DispatchCredit::Proceed;
     }
-    match parent {
+    let parent_owner = match parent {
         None => return DispatchCredit::ReadParent,
         Some(None) => return DispatchCredit::MissingParent,
-        Some(Some(parent_owner)) if owner != parent_owner => return DispatchCredit::OwnerConflict,
-        Some(Some(_)) => {}
+        Some(Some(parent_owner)) => parent_owner,
+    };
+    if owner != parent_owner {
+        return DispatchCredit::OwnerConflict;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(!repeated && standing);
+        assert(parent == Some(Some(parent_owner)));
+        assert(parent_owner@ == owner@);
     }
     match credit {
         None => DispatchCredit::CheckStanding,
         Some(Err(error)) => DispatchCredit::Refused(error),
-        Some(Ok(())) => DispatchCredit::Proceed,
+        Some(Ok(_)) => DispatchCredit::Proceed,
     }
 }

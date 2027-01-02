@@ -8,10 +8,24 @@ use crate::store::{
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
+use cma_core_store::operation_rules::restart_pin_rules::{
+    pin_confirmation, pin_effect, pin_identity, PinCommit, PinConfirmation, PinEffect, PinIdentity,
+    StoredPin,
+};
+use cma_operation_runner::fenced_timeout::restart_credit_rules::{dispatch_credit, DispatchCredit};
+use cma_operation_runner::fenced_timeout::restart_dispatch_rules::{
+    dispatch_step, DispatchFacts, DispatchStep,
+};
+use cma_operation_runner::fenced_timeout::restart_store_rules::{
+    restart_pin_entry, restart_pin_provenance, restart_pin_runtime, RestartPinProvenance,
+    RestartPinRuntime,
+};
 use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, SandboxStatus, WorkspaceStatus};
-use layer3_adapter::wire::v4::{MutationProvenance, RestartAgentPayload, RestartAgentRequest};
+use layer3_adapter::wire::v4::{
+    MutationProvenance, RestartAgentPayload, RestartAgentRequest, RuntimeIdentity,
+};
 use layer3_adapter::AgentOpenRequest;
-use mongodb::bson::Document;
+use mongodb::bson::{Bson, Document};
 use serde::{Deserialize, Serialize};
 
 pub(in crate::store) const PINNED_RESTART_DISPATCH: &str = "agent_restart_dispatch";
@@ -42,32 +56,76 @@ impl PinnedRestartDispatch {
         )
     }
 
+    // formal: blocked — Compare the original pin identity using the retained attachment seal and payload digest. | SHA-256 | Observe the exact retained payload and attachment, then pass the identities to the Core Store rule. | store::sandbox_mongo_integration_tests::agent_transaction_tests::control_restart_tests::pin_tests::restart_pin_lost_commit_requires_raw_current_fence_and_no_predecessor_stream
     pub(super) fn matches(&self, agent: &Agent, lease: &ActiveOpLease) -> bool {
-        let conversation_id: &str = self.payload.agent.conversation_id.0.as_ref();
-        self.operation_id == lease.op_id
-            && self.write_fence >= lease.originating_fence()
-            && self.write_fence <= lease.op_fence
-            && self.provenance.originating_fence == lease.originating_fence()
-            && self.provenance.runtime.sandbox_id == agent.sandbox_id.as_str()
-            && self.provenance.workspace_id.as_deref() == Some(agent.workspace_id.as_str())
-            && self.payload.agent.agent_id.as_str() == agent.id.as_str()
-            && Some(conversation_id) == agent.conversation.conversation_id.as_deref()
-            && self.payload.rt_op_id
-                == lease
-                    .effect_keys(agent.id.as_str())
-                    .supervisor_operation_key("restart_agent")
-                    .as_str()
-            && self.attachment.operation_id == self.payload.rt_op_id
-            && self.attachment.options.slot == self.payload.agent.agent_id
-            && self.attachment.resume_conversation.as_deref() == Some(conversation_id)
-            && self.attachment.has_valid_sha256()
-            && self.stream_id.is_none_or(|id| !id.is_nil())
-            && layer2_core::profiles::content_digest(&self.payload)
-                .is_ok_and(|digest| digest == self.payload_sha256)
+        let effect = lease
+            .effect_keys(agent.id.as_str())
+            .supervisor_operation_key("restart_agent");
+        let digest = layer2_core::profiles::content_digest(&self.payload).ok();
+        pin_identity(
+            PinIdentity {
+                operation: &lease.op_id,
+                origin: lease.originating_fence(),
+                writer: lease.op_fence,
+                sandbox: agent.sandbox_id.as_str(),
+                workspace: agent.workspace_id.as_str(),
+                agent: agent.id.as_str(),
+                conversation: agent.conversation.conversation_id.as_deref(),
+                effect: effect.as_str(),
+            },
+            StoredPin {
+                operation: &self.operation_id,
+                write_fence: self.write_fence,
+                provenance_fence: self.provenance.originating_fence,
+                sandbox: &self.provenance.runtime.sandbox_id,
+                workspace: self.provenance.workspace_id.as_deref(),
+                slot: self.payload.agent.agent_id.as_str(),
+                conversation: self.payload.agent.conversation_id.0.as_ref(),
+                effect: &self.payload.rt_op_id,
+                attachment_key: &self.attachment.operation_id,
+                attachment_slot: self.attachment.options.slot.as_str(),
+                resume: self.attachment.resume_conversation.as_deref(),
+                attachment_sealed: self.attachment.has_valid_sha256(),
+                stream: self.stream_id.map(|id| id.as_u128()),
+                payload_sha256: &self.payload_sha256,
+                computed_sha256: digest.as_deref(),
+            },
+        )
+    }
+}
+
+// formal: no decision — Borrow the four original coordinates of the recorded runtime.
+fn restart_pin_target(runtime: &RuntimeIdentity) -> RestartPinRuntime<'_> {
+    let RuntimeIdentity {
+        sandbox_id,
+        generation,
+        home_identity,
+        boot_id,
+    } = runtime;
+    RestartPinRuntime {
+        sandbox: sandbox_id,
+        generation: *generation,
+        home: home_identity,
+        boot: boot_id,
+    }
+}
+
+// formal: no decision — Borrow the original runtime, fence and optional Workspace.
+fn restart_pin_origin(provenance: &MutationProvenance) -> RestartPinProvenance<'_> {
+    let MutationProvenance {
+        originating_fence,
+        runtime,
+        workspace_id,
+    } = provenance;
+    RestartPinProvenance {
+        originating_fence: *originating_fence,
+        runtime: restart_pin_target(runtime),
+        workspace: workspace_id.as_deref(),
     }
 }
 
 impl MongoSandboxStore {
+    // formal: blocked — Pin and confirm the original Restart dispatch under live write custody. | async MongoDB transaction and BSON | Execute the checked pin and credit actions in one session and observe the exact written BSON under majority custody after an uncertain commit. | store::sandbox_mongo_integration_tests::agent_transaction_tests::control_restart_tests::pin_tests::restart_pin_lost_commit_requires_raw_current_fence_and_no_predecessor_stream
     pub(crate) async fn pin_scoped_restart_dispatch(
         &self,
         agent: &Agent,
@@ -75,18 +133,18 @@ impl MongoSandboxStore {
         request: RestartAgentRequest,
         attachment: AgentOpenRequest,
     ) -> Result<Option<PinnedRestartDispatch>, SandboxStoreError> {
-        use layer2_core::sandbox::lifecycle::OpExecPhase;
-
         let fail = |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
-        if lease.op_kind != MajorOpKind::RestartAgent
-            || lease.phase != OpExecPhase::Executing
-            || request.authority_fence != lease.op_fence
-            || request.request.agent.agent_id.as_str() != agent.id.as_str()
-            || attachment.options.slot != request.request.agent.agent_id
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let provenance = request.provenance.ok_or(SandboxStoreError::Conflict)?;
+        let provenance = restart_pin_entry(
+            lease.op_kind,
+            lease.phase,
+            lease.op_fence,
+            request.authority_fence,
+            agent.id.as_str(),
+            request.request.agent.agent_id.as_str(),
+            attachment.options.slot.as_str(),
+            request.provenance.as_ref(),
+        )
+        .ok_or(SandboxStoreError::Conflict)?;
         let completion = self
             .run_agent_control_transaction(
                 &agent.id,
@@ -98,17 +156,26 @@ impl MongoSandboxStore {
                     lease,
                     &request.request,
                     &attachment,
-                    &provenance,
+                    provenance,
                 ),
                 |&(store, agent, lease, request, attachment, provenance), scope| {
                     Box::pin(async move {
                         let tx = scope.release();
-                        if check_fence(&store.agents, tx, agent.id.as_str(), lease.op_fence).await?
-                            != FenceCheck::Current
-                        {
+                        let mut facts = DispatchFacts::<Document, Bson, PinnedRestartDispatch> {
+                            fence: None, owner_fenced: false, row: None, runtime: None,
+                            stored: None, credit: None, pin: None, matches: None, written: None,
+                        };
+                        if let DispatchStep::CheckFence = dispatch_step(&facts) {
+                            facts.fence = Some(check_fence(
+                                &store.agents, tx, agent.id.as_str(), lease.op_fence,
+                            ).await? == FenceCheck::Current);
+                        }
+                        if let DispatchStep::FenceOwner = dispatch_step(&facts) {
+                            store.fence_agent_effect_transaction(&agent.id, tx).await?;
+                            facts.owner_fenced = true;
+                        } else {
                             return Ok(Body::Unchanged(None));
                         }
-                        store.fence_agent_effect_transaction(&agent.id, tx).await?;
                         let revision = signed(agent.revision, "Restart Agent revision")
                             .map_err(SandboxStoreError::Corrupt)?;
                         let cutoff = doc! {"$subtract": ["$op_lease.deadline_at_ms", RESTART_AGENT_ROLLBACK_HEADROOM_MS]};
@@ -123,17 +190,14 @@ impl MongoSandboxStore {
                             {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
                             {"$gt": [cutoff, {"$toLong": "$$NOW"}]},
                         ]});
-                        let Some(row) = store
-                            .agents
-                            .find_one(custody.clone())
-                            .session(&mut *tx)
-                            .await?
-                        else {
+                        let row = store.agents.find_one(custody.clone()).session(&mut *tx).await?;
+                        facts.row = Some(row.as_ref());
+                        let DispatchStep::CheckRuntime(row) = dispatch_step(&facts) else {
                             return Ok(Body::Unchanged(None));
                         };
                         let work =
-                            crate::store::agent_control_transaction::restart_dispatch::read_work(
-                                &row, agent,
+                            crate::store::agent_control_transaction::restart_dispatch::read_claimed_work(
+                                row, agent,
                             )?;
                         let source = work
                             .acceptance
@@ -141,29 +205,58 @@ impl MongoSandboxStore {
                             .as_ref()
                             .ok_or(SandboxStoreError::Conflict)?;
                         let runtime = source.runtime();
-                        if provenance.runtime.sandbox_id != runtime.sandbox_id.as_str()
-                            || provenance.runtime.generation != runtime.generation
-                            || provenance.runtime.home_identity != runtime.home_identity
-                            || provenance.runtime.boot_id != runtime.boot_id
-                        {
+                        facts.runtime = Some(restart_pin_runtime(
+                            restart_pin_target(&provenance.runtime),
+                            RestartPinRuntime {
+                                sandbox: runtime.sandbox_id.as_str(),
+                                generation: runtime.generation,
+                                home: &runtime.home_identity,
+                                boot: &runtime.boot_id,
+                            },
+                        ));
+                        if matches!(dispatch_step(&facts), DispatchStep::Conflict) {
                             return Err(SandboxStoreError::Conflict.into());
                         }
-                        let existing = row.get(PINNED_RESTART_DISPATCH);
-                        if existing.is_none() && store.credit_standing().is_some() {
-                            let parent_row = store.sandboxes.find_one(doc! {"_id": agent.sandbox_id.as_str()})
-                                .session(&mut *tx).await?.ok_or(SandboxStoreError::NotFound)?;
-                            let parent = crate::store::sandboxes::read_sandbox(&parent_row)?;
-                            if parent.owner != agent.owner {
-                                return Err(SandboxStoreError::Conflict.into());
+                        facts.stored = row.get(PINNED_RESTART_DISPATCH);
+                        if matches!(dispatch_step(&facts), DispatchStep::CheckCredit) {
+                            let standing = store.credit_standing().is_some();
+                            let mut parent: Option<Option<layer2_core::sandbox::Sandbox>> = None;
+                            let mut credit = None;
+                            loop {
+                                match dispatch_credit(
+                                    facts.stored.is_some(),
+                                    standing,
+                                    agent.owner.as_str(),
+                                    parent.as_ref().map(|observation| {
+                                        observation.as_ref().map(|sandbox| sandbox.owner.as_str())
+                                    }),
+                                    credit.take(),
+                                ) {
+                                    DispatchCredit::Proceed => break,
+                                    DispatchCredit::ReadParent => {
+                                        let row = store.sandboxes.find_one(doc! {"_id": agent.sandbox_id.as_str()})
+                                            .session(&mut *tx).await?;
+                                        parent = Some(row.as_ref().map(crate::store::sandboxes::read_sandbox).transpose()?);
+                                    }
+                                    DispatchCredit::CheckStanding => {
+                                        let Some(Some(parent)) = parent.as_ref() else {
+                                            return Err(SandboxStoreError::Conflict.into());
+                                        };
+                                        credit = Some(store.check_cached_credit(tx, parent).await?);
+                                    }
+                                    DispatchCredit::MissingParent => return Err(SandboxStoreError::NotFound.into()),
+                                    DispatchCredit::OwnerConflict => return Err(SandboxStoreError::Conflict.into()),
+                                    DispatchCredit::Refused(error) => return Err(error.into()),
+                                }
                             }
-                            store.check_cached_credit(tx, &parent).await??;
+                            facts.credit = Some(true);
                         }
-                        let mut pinned = match existing {
-                            Some(value) => mongodb::bson::deserialize_from_bson::<
+                        let mut pinned = match dispatch_step(&facts) {
+                            DispatchStep::Decode(value) => mongodb::bson::deserialize_from_bson::<
                                 PinnedRestartDispatch,
                             >(value.clone())
                             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
-                            None => PinnedRestartDispatch {
+                            DispatchStep::Create => PinnedRestartDispatch {
                                 operation_id: lease.op_id.clone(),
                                 write_fence: lease.op_fence,
                                 payload_sha256: layer2_core::profiles::content_digest(&request)
@@ -175,14 +268,33 @@ impl MongoSandboxStore {
                                 attachment: attachment.clone(),
                                 stream_id: None,
                             },
+                            _ => return Err(SandboxStoreError::Conflict.into()),
                         };
-                        if pinned.provenance != *provenance || !pinned.matches(agent, lease) {
+                        facts.matches = Some(
+                            restart_pin_provenance(
+                                restart_pin_origin(&pinned.provenance),
+                                restart_pin_origin(provenance),
+                            ) && pinned.matches(agent, lease),
+                        );
+                        let ready = dispatch_step(&DispatchFacts {
+                            pin: Some(&pinned),
+                            ..facts
+                        });
+                        let DispatchStep::Write(_) = ready else {
                             return Err(SandboxStoreError::Conflict.into());
-                        }
-                        pinned.write_fence = lease.op_fence;
+                        };
+                        let PinEffect::Confirm { fence, stream } = pin_effect(
+                            facts.runtime == Some(true),
+                            facts.stored,
+                            facts.matches,
+                            lease.op_fence,
+                        ) else {
+                            return Err(SandboxStoreError::Conflict.into());
+                        };
+                        pinned.write_fence = fence;
                         // Restart opens a new conversation incarnation with a fresh output stream.
                         // Clear predecessor streams also held by dispatches pinned before this change.
-                        pinned.stream_id = None;
+                        pinned.stream_id = stream.map(uuid::Uuid::from_u128);
                         let stored = record_bson(&pinned).map_err(SandboxStoreError::Corrupt)?;
                         let mut predicate: Document = custody.clone();
                         predicate.remove("_id");
@@ -199,36 +311,53 @@ impl MongoSandboxStore {
                             }},
                         )
                         .await?;
-                        if result != TransitionOutcome::Applied {
-                            return Ok(Body::Unchanged(None));
+                        match dispatch_step(&DispatchFacts {
+                            pin: Some(&pinned),
+                            written: Some(result == TransitionOutcome::Applied),
+                            ..facts
+                        }) {
+                            DispatchStep::Pinned(_) => Ok(Body::Write((pinned, custody, stored))),
+                            _ => Ok(Body::Unchanged(None)),
                         }
-                        Ok(Body::Write((pinned, custody, stored)))
                     })
                 },
             )
             .await?;
         match completion {
             Completion::Unchanged(result) => Ok(result),
-            Completion::Committed((pinned, _, _)) => Ok(Some(pinned)),
+            Completion::Committed((pin, _, stored)) => Ok(matches!(
+                pin_confirmation(PinCommit::Committed(&pin), &stored, None, Bson::eq),
+                PinConfirmation::Dispatch(_),
+            )
+            .then_some(pin)),
             Completion::Unknown {
-                write: (pinned, custody, stored),
+                write: (pin, mut custody, stored),
                 error,
                 ..
             } => {
-                let mut filter = custody;
-                filter.insert(PINNED_RESTART_DISPATCH, stored);
-                if self
+                if !matches!(
+                    pin_confirmation(PinCommit::Unknown(&pin), &stored, None, Bson::eq),
+                    PinConfirmation::ReadMajority(_)
+                ) {
+                    return Err(fail(error));
+                }
+                custody.insert(PINNED_RESTART_DISPATCH, stored.clone());
+                let row = self
                     .agents
-                    .find_one(filter)
-                    .projection(doc! {"_id": 1})
+                    .find_one(custody)
+                    .projection(doc! {(PINNED_RESTART_DISPATCH): 1})
                     .read_concern(ReadConcern::majority())
                     .await
-                    .map_err(fail)?
-                    .is_some()
+                    .map_err(fail)?;
+                // The query retains the original server-time custody guard. Check
+                // the raw pin too, since document equality can match array elements.
+                let observed = row
+                    .as_ref()
+                    .and_then(|row| row.get(PINNED_RESTART_DISPATCH));
+                match pin_confirmation(PinCommit::Unknown(&pin), &stored, Some(observed), Bson::eq)
                 {
-                    Ok(Some(pinned))
-                } else {
-                    Err(fail(error))
+                    PinConfirmation::Dispatch(_) => Ok(Some(pin)),
+                    _ => Err(fail(error)),
                 }
             }
         }

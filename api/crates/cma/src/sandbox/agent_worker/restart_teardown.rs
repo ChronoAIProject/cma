@@ -17,7 +17,7 @@ use crate::sandbox::worker::fenced_timeout::{
     Outcome, RollbackCause, RESTART_AGENT_ROLLBACK_HEADROOM_MS,
 };
 
-const DEADLINE_SKEW_TOLERANCE_MS: i64 = 2_000;
+use cma_operation_runner::fenced_timeout::restart_agent_rules::restart_skew_ms;
 
 pub(super) fn runtime_identity(value: &AgentRuntimeLineage) -> RuntimeIdentity {
     RuntimeIdentity {
@@ -45,9 +45,8 @@ impl AgentWorker {
             let cutoff_ms = lease
                 .deadline_at_ms
                 .saturating_sub(RESTART_AGENT_ROLLBACK_HEADROOM_MS);
-            let wait_ms = cutoff_ms.saturating_sub(server_now);
-            if wait_ms > 0 && wait_ms <= DEADLINE_SKEW_TOLERANCE_MS {
-                tokio::time::sleep(Duration::from_millis(wait_ms as u64 + 1)).await;
+            if let Some(wait_ms) = restart_skew_ms(cutoff_ms, server_now) {
+                tokio::time::sleep(Duration::from_millis(wait_ms)).await;
                 (outcome, rollback_lease) = store
                     .reserve_scoped_restart_rollback_lease(agent, lease, Some(cause))
                     .await?;
@@ -127,9 +126,10 @@ impl AgentWorker {
                 TransitionOutcome::Superseded => return Ok(Outcome::Superseded),
             }
         }
-        let authority_fence = lease
-            .op_fence
-            .checked_add(1)
+        let authority_fence =
+            cma_operation_runner::fenced_timeout::restart_custody_rules::restart_rollback_fence(
+                lease.op_fence,
+            )
             .ok_or(SandboxStoreError::Conflict)?;
         let request = FencedRequest::new_v4(
             authority_fence,

@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/restart_store_rules.rs
++++ b/src/fenced_timeout/restart_store_rules.rs
+@@ -67,3 +67,2 @@
+     left.originating_fence == right.originating_fence
+-        && restart_pin_runtime(left.runtime, right.runtime)
+         && match (left.workspace, right.workspace) {

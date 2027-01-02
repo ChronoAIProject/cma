@@ -363,6 +363,13 @@ impl MongoSandboxStore {
         use cma_am_mongo_primitives::guarded::{
             check_fence, lifecycle_admission_filter, FenceCheck, TransitionOutcome,
         };
+        use cma_core_store::operation_rules::restart_rollback_rules::{
+            rollback_evidence, rollback_read, stopped_row, RollbackEvidence, RollbackIdentity,
+            RollbackRead, RollbackRuntime,
+        };
+        use cma_operation_runner::fenced_timeout::restart_rollback_rules::{
+            rollback_step, RollbackFacts, RollbackFence, RollbackStep,
+        };
         use layer2_core::sandbox::{
             lifecycle::{MajorOpKind, OpExecPhase},
             store::{AgentControlTarget, AgentRestartAcceptance},
@@ -392,20 +399,28 @@ impl MongoSandboxStore {
                     let &(store, agent, lease, acknowledgement, at, provenance, response) = inputs;
                     Box::pin(async move {
                         let tx = scope.release();
-                        match check_fence(&store.agents, tx, agent.id.as_str(), lease.op_fence)
-                            .await
-                            ?
-                        {
-                            FenceCheck::Current => {}
-                            FenceCheck::StaleFence => return Ok(Body::Unchanged(TransitionOutcome::StaleFence)),
-                            FenceCheck::Superseded => return Ok(Body::Unchanged(TransitionOutcome::Superseded)),
+                        let fence = match check_fence(
+                            &store.agents, tx, agent.id.as_str(), lease.op_fence,
+                        ).await? {
+                            FenceCheck::Current => RollbackFence::Current,
+                            FenceCheck::StaleFence => RollbackFence::Stale,
+                            FenceCheck::Superseded => RollbackFence::Superseded,
+                        };
+                        let mut facts = RollbackFacts::<Document, Document> {
+                            fence: Some(fence), owner_fenced: false, current: None, confirmed: None,
+                            lineage_fenced: false, stopped: None, written: None, event_written: false,
+                        };
+                        match rollback_step(&facts) {
+                            RollbackStep::FenceOwner => store.fence_agent_effect_transaction(&agent.id, tx).await?,
+                            RollbackStep::Stale => return Ok(Body::Unchanged(TransitionOutcome::StaleFence)),
+                            _ => return Ok(Body::Unchanged(TransitionOutcome::Superseded)),
                         }
-                        store.fence_agent_effect_transaction(&agent.id, tx)
-                            .await?;
+                        facts.owner_fenced = true;
                         let current = load_control_snapshot(store, &AgentControlTarget::from(agent), tx, false)
                             .await
                             .map_err(rollback_lineage_error)?;
-                        if !super::same_agent_with_renewed_lease(&current.agent, agent, lease) {
+                        facts.current = Some(super::same_agent_with_renewed_lease(&current.agent, agent, lease));
+                        if !matches!(rollback_step(&facts), RollbackStep::ConfirmStop) {
                             return Ok(Body::Unchanged(TransitionOutcome::Superseded));
                         }
                         let reservation = current
@@ -428,45 +443,67 @@ impl MongoSandboxStore {
                         let fence = signed(lease.op_fence, "Restart fence").map_err(SandboxStoreError::Corrupt)?;
                         let authority = signed(response.authority_fence, "Restart receiver authority")
                             .map_err(SandboxStoreError::Corrupt)?;
-                        if active.operation_id != lease.op_id
-                            || reservation.get_str("operation_id").ok() != Some(lease.op_id.as_str())
-                            || reservation.get_str("action_key").ok() != Some(key.as_str())
-                            || reservation.get_i64("write_fence").ok() != Some(fence)
-                            || reservation.get_i64("authority_fence").ok() != Some(authority)
-                            || response.authority_fence <= lease.op_fence
-                            || response.receipt.live_processes != 0
-                            || response.receipt.slot.as_str() != agent.id.as_str()
-                            || response.receipt.rt_op_id != key.as_str()
-                            || provenance.originating_fence != original
-                            || provenance.workspace_id.as_deref() != Some(agent.workspace_id.as_str())
-                            || provenance.runtime.sandbox_id != source.runtime().sandbox_id.as_str()
-                            || provenance.runtime.generation != source.runtime().generation
-                            || provenance.runtime.boot_id != source.runtime().boot_id
-                            || provenance.runtime.home_identity != source.runtime().home_identity
-                            || !matches_retained_runtime(&current.sandbox, source.runtime())
-                            || current.worktree.revision != source.worktree_revision
-                            || agent.conversation.conversation_id.as_deref()
-                                != Some(source.conversation_id.as_str())
-                        {
+                        let runtime = source.runtime();
+                        let expected = RollbackIdentity {
+                            operation: &lease.op_id,
+                            effect: key.as_str(),
+                            agent: agent.id.as_str(),
+                            workspace: agent.workspace_id.as_str(),
+                            original, writer: lease.op_fence, signed_writer: fence, signed_authority: authority,
+                            runtime: RollbackRuntime {
+                                sandbox: runtime.sandbox_id.as_str(), generation: runtime.generation,
+                                boot: &runtime.boot_id, home: &runtime.home_identity,
+                            },
+                            worktree: source.worktree_revision,
+                            conversation: &source.conversation_id,
+                        };
+                        let observed = RollbackEvidence {
+                            active_operation: &active.operation_id,
+                            reserved_operation: reservation.get_str("operation_id").ok(),
+                            reserved_effect: reservation.get_str("action_key").ok(),
+                            reserved_writer: reservation.get_i64("write_fence").ok(),
+                            reserved_authority: reservation.get_i64("authority_fence").ok(),
+                            authority: response.authority_fence,
+                            live: response.receipt.live_processes,
+                            slot: response.receipt.slot.as_str(),
+                            effect: &response.receipt.rt_op_id,
+                            original: provenance.originating_fence,
+                            workspace: provenance.workspace_id.as_deref(),
+                            runtime: RollbackRuntime {
+                                sandbox: &provenance.runtime.sandbox_id,
+                                generation: provenance.runtime.generation,
+                                boot: &provenance.runtime.boot_id,
+                                home: &provenance.runtime.home_identity,
+                            },
+                            retained_runtime: matches_retained_runtime(&current.sandbox, runtime),
+                            worktree: current.worktree.revision,
+                            conversation: agent.conversation.conversation_id.as_deref(),
+                        };
+                        if !rollback_evidence(expected, observed) {
                             return Err(SandboxStoreError::Conflict.into());
                         }
-                        fence_control_lineage(store, &current, &lease.op_id, tx)
-                            .await
-                            .map_err(rollback_lineage_error)?;
+                        facts.confirmed = Some(reservation);
+                        if matches!(rollback_step(&facts), RollbackStep::FenceParents) {
+                            fence_control_lineage(store, &current, &lease.op_id, tx)
+                                .await
+                                .map_err(rollback_lineage_error)?;
+                            facts.lineage_fenced = true;
+                        }
 
+                        let plan = stopped_row(agent.revision, response.authority_fence, at)
+                            .ok_or(SandboxStoreError::Conflict)?;
                         let mut stopped = agent.clone();
                         stopped.status = AgentStatus::Stopped;
                         stopped.stop_reason = Some(AgentStopReason::Owner);
                         stopped.requested_stop_reason = None;
-                        stopped.stopped_at = Some(at.into());
-                        stopped.updated_at = at.into();
-                        stopped.work.settle(at.into());
-                        stopped.hydrate_operation_fence(response.authority_fence);
-                        stopped.work.cleanup_debt.clear();
-                        stopped.revision = stopped
-                            .revision
-                            .checked_add(1)
-                            .ok_or(SandboxStoreError::Conflict)?;
+                        stopped.stopped_at = Some(plan.stopped_at.into());
+                        stopped.updated_at = plan.updated_at.into();
+                        stopped.work.settle(plan.updated_at.into());
+                        stopped.hydrate_operation_fence(plan.authority);
+                        if plan.clear_debt {
+                            stopped.work.cleanup_debt.clear();
+                        }
+                        stopped.revision = plan.revision;
                         let mut fields = agent_replacement_fields(&stopped)?;
                         carry_integrity_for_revision(&current.row, agent, &stopped, &mut fields)?;
                         let settled = doc! {
@@ -505,15 +542,18 @@ impl MongoSandboxStore {
                             "restarting",
                             predicate,
                         )?;
-                        let result = store.agents.update_one(filter, doc! {"$set": fields, "$unset": {
-                                (super::restart::ACTIVE_RESTART_FIELD): "",
-                                (super::restart_dispatch::DISPATCH_FIELD): "",
-                                (super::restart::plan::PINNED_RESTART_DISPATCH): "",
-                                RESTART_ROLLBACK_RESERVATION: "", (super::restart::plan::ACTIVE_RESTART_STREAM): "",
-                                (super::restart::plan::ACTIVE_RESTART_RELAY_PREDECESSOR): "",
-                            }},
-                        ).session(&mut *tx).await?;
-                        if result.matched_count != 1 {
+                        let mut unset = Document::new();
+                        for field in plan.unset {
+                            unset.insert(field, "");
+                        }
+                        let update = doc! {"$set": fields, "$unset": unset};
+                        facts.stopped = Some(&update);
+                        let RollbackStep::Write(update) = rollback_step(&facts) else {
+                            return Err(SandboxStoreError::Conflict.into());
+                        };
+                        let result = store.agents.update_one(filter, update.clone()).session(&mut *tx).await?;
+                        facts.written = Some(result.matched_count == 1);
+                        if !matches!(rollback_step(&facts), RollbackStep::AppendEvent) {
                             return Ok(Body::Unchanged(TransitionOutcome::Superseded));
                         }
                         use crate::store::sandbox_events::{append_in_transaction, TransactionEventError};
@@ -533,6 +573,10 @@ impl MongoSandboxStore {
                             TransactionEventError::Domain(error) => error.into(),
                             TransactionEventError::Driver(error) => BodyError::from(error),
                         })?;
+                        facts.event_written = true;
+                        if !matches!(rollback_step(&facts), RollbackStep::Settled(_)) {
+                            return Err(SandboxStoreError::Conflict.into());
+                        }
                         Ok(Body::Write((authority, settled, witness)))
                     })
                 },
@@ -545,17 +589,32 @@ impl MongoSandboxStore {
                 write: (authority, settled, witness),
                 ..
             } => {
-                let found = self.agents.find_one(doc! {
-                    "_id": agent.id.as_str(), "status": "stopped",
-                    "op_lease.op_fence": authority,
-                    "agent_settled_operation": settled, "agent_restart_rollback_finality": witness,
-                }).read_concern(ReadConcern::majority()).await.map_err(rollback_db_error)?;
-                if found.is_some() {
-                    Ok(TransitionOutcome::Applied)
-                } else {
-                    Err(SandboxStoreError::Unavailable(
+                let RollbackRead::Read {
+                    agent,
+                    fence,
+                    status,
+                    operation,
+                    finality,
+                } = rollback_read(agent.id.as_str(), authority, &settled, &witness, None)
+                else {
+                    return Err(SandboxStoreError::Conflict);
+                };
+                let found = self
+                    .agents
+                    .find_one(doc! {
+                        "_id": agent, "status": status,
+                        "op_lease.op_fence": fence,
+                        "agent_settled_operation": operation.clone(),
+                        "agent_restart_rollback_finality": finality.clone(),
+                    })
+                    .read_concern(ReadConcern::majority())
+                    .await
+                    .map_err(rollback_db_error)?;
+                match rollback_read(agent, fence, operation, finality, Some(found.is_some())) {
+                    RollbackRead::Applied => Ok(TransitionOutcome::Applied),
+                    _ => Err(SandboxStoreError::Unavailable(
                         "Restart rollback settlement is unconfirmed".into(),
-                    ))
+                    )),
                 }
             }
         }

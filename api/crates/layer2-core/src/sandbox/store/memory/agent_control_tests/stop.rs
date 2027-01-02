@@ -7,6 +7,45 @@ use layer3_adapter::wire::v4::{StopAgentReceipt, StopAgentResponse};
 use std::time::SystemTime;
 
 #[tokio::test]
+async fn memory_restart_refuses_without_changing_the_stopped_agent() {
+    use crate::sandbox::store::AgentRestartRequest;
+    use crate::{Authorization, Caller, Capability, OperationClaim};
+    use std::time::Duration;
+
+    let store = ready_store(1).await;
+    let creation = created(
+        store
+            .admit_agent(admission("restart-refusal"))
+            .await
+            .unwrap(),
+    );
+    let stopped = terminal_agent(creation.agent, AgentStatus::Stopped);
+    replace_agent(&store, stopped.clone());
+    let request = AgentRestartRequest {
+        target: AgentControlTarget::from(&stopped),
+        caller: Caller::new(
+            stopped.owner.clone(),
+            Authorization::new([Capability::UseOwnSandboxes]),
+        ),
+        claim: OperationClaim::new(
+            stopped.owner.clone(),
+            format!("agent:owner-restart:{}", stopped.id),
+            "restart-refusal",
+            [1; 32],
+            SystemTime::UNIX_EPOCH,
+            Duration::ZERO,
+        ),
+        observed_process: None,
+        requested_at: MINUTE.into(),
+    };
+    assert_eq!(
+        store.schedule_agent_restart(request).await.unwrap_err(),
+        AgentControlStoreError::Conflict
+    );
+    assert_eq!(store.get_agent(&stopped.id).await.unwrap(), Some(stopped));
+}
+
+#[tokio::test]
 async fn agent_control_stop_admits_active_children_without_publishing_terminal_state() {
     for status in [
         AgentStatus::Starting,

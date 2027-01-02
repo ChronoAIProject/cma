@@ -242,10 +242,10 @@ impl MongoProviderToolSource {
         fence: u64,
         session: &mut ClientSession,
     ) -> transaction::Result<bool> {
-        use crate::store::agent_control_transaction::restart_dispatch::read_work;
+        use crate::store::agent_control_transaction::restart_dispatch::read_claimed_work;
 
         let agent = crate::store::agents::read_agent(row).map_err(unavailable)?;
-        let work = read_work(row, &agent).map_err(unavailable)?;
+        let work = read_claimed_work(row, &agent).map_err(unavailable)?;
         let source = work.acceptance.source.as_ref().ok_or_else(refused)?;
         let current: PinnedRestartDispatch = read_witness(row, PINNED_RESTART_DISPATCH)?;
         let current_time = mongodb::bson::DateTime::now().timestamp_millis();

@@ -11,7 +11,7 @@ use crate::store::{
                 PinnedRestartDispatch, ACTIVE_RESTART_RELAY_PREDECESSOR, ACTIVE_RESTART_STREAM,
                 PINNED_RESTART_DISPATCH, SETTLED_RESTART_DISPATCH,
             },
-            qualified_restart_source, ACTIVE_RESTART_FIELD,
+            qualified_claimed_restart_source, ACTIVE_RESTART_FIELD,
         },
         restart_dispatch::{read_work, DISPATCH_FIELD},
         restart_live_lease_expression,
@@ -160,6 +160,12 @@ impl MongoSandboxStore {
         use cma_am_mongo_primitives::guarded::{
             lifecycle_admission_filter, transition_with_fence_where, FenceCheck, TransitionOutcome,
         };
+        use cma_core_store::operation_rules::restart_ready_rules::{
+            ready_hierarchy, ready_plan, ready_readback, ready_receipt, ready_snapshot, ready_step,
+            running_step, ReadyAuthority, ReadyDispatch, ReadyFacts, ReadyFence, ReadyHierarchy,
+            ReadyLease, ReadyPlan, ReadyReadback, ReadyReceipt, ReadySnapshot, ReadyStep,
+            ReadyWitness, RunningStep,
+        };
         use layer2_core::sandbox::{
             lifecycle::{MajorOpKind, OpExecPhase},
             store::AgentRestartAcceptance,
@@ -182,25 +188,51 @@ impl MongoSandboxStore {
                 LineageError::ReceiptCorrupt(detail) => SandboxStoreError::Corrupt(detail).into(),
             }
         };
-        if lease.op_kind != MajorOpKind::RestartAgent
-            || lease.phase != OpExecPhase::Executing
-            || lease.op_fence == 0
-            || response.authority_fence != lease.op_fence
-            || response.receipt.reopened.agent_id.as_str() != agent.id.as_str()
-            || response.receipt.rt_op_id
-                != lease
-                    .effect_keys(agent.id.as_str())
-                    .supervisor_operation_key("restart_agent")
-                    .as_str()
-            || provenance.originating_fence != lease.originating_fence()
-            || provenance.workspace_id.as_deref() != Some(agent.workspace_id.as_str())
-            || dispatch.operation_id != lease.op_id
-            || dispatch.write_fence != lease.op_fence
-            || dispatch.provenance != *provenance
-            || dispatch.payload.rt_op_id != response.receipt.rt_op_id
-            || attachment.operation_id != response.receipt.rt_op_id
-            || !attachment.has_valid_sha256()
-        {
+        let expected_effect = lease
+            .effect_keys(agent.id.as_str())
+            .supervisor_operation_key("restart_agent");
+        let receipt_runtime = &provenance.runtime;
+        let dispatch_runtime = &dispatch.provenance.runtime;
+        if !ready_receipt(
+            ReadyAuthority {
+                restart: lease.op_kind == MajorOpKind::RestartAgent,
+                executing: lease.phase == OpExecPhase::Executing,
+                writer: lease.op_fence,
+                original: lease.originating_fence(),
+                agent: agent.id.as_str(),
+                workspace: agent.workspace_id.as_str(),
+                operation: &lease.op_id,
+                effect: expected_effect.as_str(),
+            },
+            ReadyReceipt {
+                writer: response.authority_fence,
+                original: provenance.originating_fence,
+                workspace: provenance.workspace_id.as_deref(),
+                agent: response.receipt.reopened.agent_id.as_str(),
+                effect: &response.receipt.rt_op_id,
+                runtime: (
+                    &receipt_runtime.sandbox_id,
+                    receipt_runtime.generation,
+                    &receipt_runtime.boot_id,
+                    &receipt_runtime.home_identity,
+                ),
+            },
+            ReadyDispatch {
+                operation: &dispatch.operation_id,
+                writer: dispatch.write_fence,
+                original: dispatch.provenance.originating_fence,
+                workspace: dispatch.provenance.workspace_id.as_deref(),
+                runtime: (
+                    &dispatch_runtime.sandbox_id,
+                    dispatch_runtime.generation,
+                    &dispatch_runtime.boot_id,
+                    &dispatch_runtime.home_identity,
+                ),
+                effect: &dispatch.payload.rt_op_id,
+                attachment_effect: &attachment.operation_id,
+                attachment_sealed: attachment.has_valid_sha256(),
+            },
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
 
@@ -213,19 +245,27 @@ impl MongoSandboxStore {
                 |inputs, mut scope| {
                     let &(store, agent, lease, dispatch, at, provenance, response, attachment, stored_error, acknowledgement) = inputs;
                     Box::pin(async move {
-                        match scope
-                            .check_lifecycle_fence(&store.agents, agent.id.as_str(), lease.op_fence)
-                            .await
-                            ?
-                        {
-                            FenceCheck::Current => {}
-                            FenceCheck::StaleFence => return Ok(Body::Unchanged(TransitionOutcome::StaleFence)),
-                            FenceCheck::Superseded => return Ok(Body::Unchanged(TransitionOutcome::Superseded)),
-                        }
-                        let snapshot = scope
-                            .control_snapshot(store, &AgentControlTarget::from(agent))
-                            .await
-                            .map_err(stored_error)?;
+                        let current_fence = scope.check_lifecycle_fence(
+                            &store.agents, agent.id.as_str(), lease.op_fence,
+                        ).await?;
+                        let fence = match current_fence {
+                            FenceCheck::Current => ReadyFence::Current,
+                            FenceCheck::StaleFence => ReadyFence::Stale,
+                            FenceCheck::Superseded => ReadyFence::Superseded,
+                        };
+                        let mut facts = ReadyFacts::<AgentRestartAcceptance, (), RecordedRestart> {
+                            fence: Some(fence), running: None, prepared: None, matched: None,
+                            history: None, effect_fenced: false, lineage_fenced: false,
+                            settled: None, event_written: false,
+                        };
+                        let snapshot = match ready_step(&facts) {
+                            ReadyStep::ReadRunning => scope
+                                .control_snapshot(store, &AgentControlTarget::from(agent))
+                                .await
+                                .map_err(stored_error)?,
+                            ReadyStep::Stale => return Ok(Body::Unchanged(TransitionOutcome::StaleFence)),
+                            _ => return Ok(Body::Unchanged(TransitionOutcome::Superseded)),
+                        };
                         let raw = snapshot
                             .row
                             .get(ACTIVE_RESTART_FIELD)
@@ -235,32 +275,36 @@ impl MongoSandboxStore {
                         let accepted: AgentRestartAcceptance = mongodb::bson::deserialize_from_bson(raw.clone())
                             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
                         let Some(source) =
-                            qualified_restart_source(&snapshot.row, &snapshot.agent, lease, &accepted)
+                            qualified_claimed_restart_source(&snapshot.row, &snapshot.agent, lease, &accepted)
                         else {
                             return Ok(Body::Unchanged(TransitionOutcome::Superseded));
                         };
                         let reopened_conversation: &str = response.receipt.reopened.conversation_id.0.as_ref();
-                        if !crate::store::agent_control_transaction::same_agent_with_renewed_lease(
-                            &snapshot.agent,
-                            agent,
-                            lease,
-                        )
-                            || snapshot.agent.requested_stop_reason.is_some()
-                            || snapshot.agent.conversation.active_turn.is_some()
-                            || snapshot.worktree.revision != source.worktree_revision
-                            || snapshot.sandbox.status != SandboxStatus::Active
-                            || !matches_retained_runtime(&snapshot.sandbox, source.runtime())
-                            || snapshot.workspace.status != WorkspaceStatus::Ready
-                            || snapshot.worktree.status != WorktreeStatus::Ready
-                            || provenance.runtime.sandbox_id != source.runtime().sandbox_id.as_str()
-                            || provenance.runtime.generation != source.runtime().generation
-                            || provenance.runtime.boot_id != source.runtime().boot_id
-                            || provenance.runtime.home_identity != source.runtime().home_identity
-                            || reopened_conversation != source.conversation_id
-                            || snapshot.agent.conversation.conversation_id.as_deref() != Some(reopened_conversation)
-                            || attachment.resume_conversation.as_deref() != Some(source.conversation_id.as_str())
-                            || snapshot.row.get(PINNED_RESTART_DISPATCH) != Some(&pinned)
-                        {
+                        let runtime = source.runtime();
+                        let hierarchy = ready_hierarchy(ReadyHierarchy {
+                            renewed_agent: crate::store::agent_control_transaction::same_agent_with_renewed_lease(
+                                &snapshot.agent, agent, lease,
+                            ),
+                            stop_requested: snapshot.agent.requested_stop_reason.is_some(),
+                            active_turn: snapshot.agent.conversation.active_turn.is_some(),
+                            worktree: snapshot.worktree.revision,
+                            source_worktree: source.worktree_revision,
+                            sandbox_active: snapshot.sandbox.status == SandboxStatus::Active,
+                            retained_runtime: matches_retained_runtime(&snapshot.sandbox, runtime),
+                            workspace_ready: snapshot.workspace.status == WorkspaceStatus::Ready,
+                            worktree_ready: snapshot.worktree.status == WorktreeStatus::Ready,
+                            provenance: (
+                                &provenance.runtime.sandbox_id, provenance.runtime.generation,
+                                &provenance.runtime.boot_id, &provenance.runtime.home_identity,
+                            ),
+                            runtime: (runtime.sandbox_id.as_str(), runtime.generation, &runtime.boot_id, &runtime.home_identity),
+                            reopened: reopened_conversation,
+                            source_conversation: &source.conversation_id,
+                            current_conversation: snapshot.agent.conversation.conversation_id.as_deref(),
+                            resume: attachment.resume_conversation.as_deref(),
+                            pinned: snapshot.row.get(PINNED_RESTART_DISPATCH) == Some(&pinned),
+                        });
+                        if !matches!(running_step(true, hierarchy, hierarchy, None), RunningStep::ReadLease) {
                             return Ok(Body::Unchanged(TransitionOutcome::Superseded));
                         }
                         let persisted: layer2_core::sandbox::lifecycle::ActiveOpLease =
@@ -272,34 +316,41 @@ impl MongoSandboxStore {
                                     .ok_or(SandboxStoreError::Conflict)?,
                             )
                             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-                        if !persisted.renews(lease)
-                            || snapshot.agent.operation_fence() > lease.op_fence
-                            || layer2_core::seconds_from_rfc3339(at)
-                                .zip(layer2_core::seconds_from_rfc3339(
-                                    &snapshot.agent.updated_at,
-                                ))
-                                .is_none_or(|(published, updated)| published < updated)
-                        {
+                        let held = ReadyLease {
+                            renewed: persisted.renews(lease),
+                            held: snapshot.agent.operation_fence(),
+                            fence: lease.op_fence,
+                            updated: layer2_core::seconds_from_rfc3339(&snapshot.agent.updated_at),
+                            published: layer2_core::seconds_from_rfc3339(at),
+                        };
+                        if !matches!(running_step(true, hierarchy, hierarchy, Some(held)), RunningStep::Running) {
                             return Err(SandboxStoreError::Conflict.into());
                         }
+                        facts.running = Some(Some(&accepted));
+                        let ReadyStep::Prepare(accepted) = ready_step(&facts) else {
+                            return Err(SandboxStoreError::Conflict.into());
+                        };
                         let mut ready = snapshot.agent.clone();
-                        ready
-                            .transition(AgentStatus::Ready, at.into(), None)
-                            .map_err(|_| SandboxStoreError::Conflict)?;
+                        let transitioned = ready.transition(AgentStatus::Ready, at.into(), None).is_ok();
+                        let (opened, last, incarnation, writer, clear_debt) =
+                            match ready_plan(transitioned, agent.conversation.last_seq, accepted.next_incarnation, lease.op_fence) {
+                                ReadyPlan::Conflict => return Err(SandboxStoreError::Conflict.into()),
+                                ReadyPlan::SequenceConflict => return Err(SandboxStoreError::SequenceConflict.into()),
+                                ReadyPlan::Publish { opened, ready, incarnation, fence, clear_debt } =>
+                                    (opened, ready, incarnation, fence, clear_debt),
+                            };
                         ready.ready_at = Some(at.into());
-                        ready.hydrate_operation_fence(lease.op_fence);
-                        ready.work.cleanup_debt.clear();
+                        ready.hydrate_operation_fence(writer);
+                        if clear_debt {
+                            ready.work.cleanup_debt.clear();
+                        }
                         ready.work.settle(at.into());
-                        ready.conversation.runtime_generation = Some(accepted.next_incarnation);
-                        ready.conversation.last_seq = agent
-                            .conversation
-                            .last_seq
-                            .checked_add(2)
-                            .ok_or(SandboxStoreError::SequenceConflict)?;
+                        ready.conversation.runtime_generation = Some(incarnation);
+                        ready.conversation.last_seq = last;
                         let logs = [
                             AgentLogEntry {
                                 agent_id: agent.id.clone(),
-                                seq: ready.conversation.last_seq - 1,
+                                seq: opened,
                                 appended_at: at.into(),
                                 kind: AgentLogKind::ConversationOpened {
                                     conversation_id: reopened_conversation.to_owned(),
@@ -378,12 +429,15 @@ impl MongoSandboxStore {
                             AgentStatus::Restarting.as_str(),
                             predicate,
                         )?;
-                        if scope
+                        let prepared = ();
+                        facts.prepared = Some(&prepared);
+                        let ReadyStep::MatchRow(_) = ready_step(&facts) else {
+                            return Err(SandboxStoreError::Conflict.into());
+                        };
+                        facts.matched = Some(scope
                             .find_projected(&store.agents, filter.clone(), doc! {"_id": 1})
-                            .await
-                            ?
-                            .is_none()
-                        {
+                            .await?.is_some());
+                        if !matches!(ready_step(&facts), ReadyStep::Record(_)) {
                             return Ok(Body::Unchanged(TransitionOutcome::Superseded));
                         }
                         let operation = PublicationIdentity {
@@ -394,7 +448,7 @@ impl MongoSandboxStore {
                             fingerprint: publication::request_digest(&pinned)?,
                             appended_at: at.into(),
                         };
-                        let (history, tx) = restart_publication::record(
+                        let (history, tx) = restart_publication::record_numbered(
                             store,
                             scope,
                             &snapshot.row,
@@ -413,13 +467,20 @@ impl MongoSandboxStore {
                             RestartWriteError::Domain(error) => restart_history_error(error).into(),
                             RestartWriteError::Driver(error) => BodyError::from(error),
                         })?;
-                        let history: RecordedRestart = history.ok_or(SandboxStoreError::SequenceConflict)?;
-                        store.fence_agent_effect_transaction(&agent.id, tx)
-                            .await
-                            ?;
-                        fence_restart_lineage(store, &snapshot, &lease.op_id, tx)
-                            .await
-                            .map_err(stored_error)?;
+                        facts.history = Some(history.as_ref());
+                        if !matches!(ready_step(&facts), ReadyStep::FenceEffect) {
+                            return Err(SandboxStoreError::SequenceConflict.into());
+                        }
+                        store.fence_agent_effect_transaction(&agent.id, tx).await?;
+                        facts.effect_fenced = true;
+                        if matches!(ready_step(&facts), ReadyStep::FenceLineage) {
+                            fence_restart_lineage(store, &snapshot, &lease.op_id, tx)
+                                .await.map_err(stored_error)?;
+                            facts.lineage_fenced = true;
+                        }
+                        if !matches!(ready_step(&facts), ReadyStep::Settle(_)) {
+                            return Err(SandboxStoreError::Conflict.into());
+                        }
                         let removed = transition_with_fence_where(
                             &store.agents,
                             tx,
@@ -438,7 +499,12 @@ impl MongoSandboxStore {
                         )
                         .await
                         ?;
-                        if removed != TransitionOutcome::Applied {
+                        facts.settled = Some(match removed {
+                            TransitionOutcome::Applied => ReadyFence::Current,
+                            TransitionOutcome::StaleFence => ReadyFence::Stale,
+                            TransitionOutcome::Superseded => ReadyFence::Superseded,
+                        });
+                        if !matches!(ready_step(&facts), ReadyStep::AppendEvent) {
                             return Ok(Body::Unchanged(removed));
                         }
                         append_in_transaction(
@@ -457,7 +523,12 @@ impl MongoSandboxStore {
                             TransactionEventError::Domain(error) => error.into(),
                             TransactionEventError::Driver(error) => BodyError::from(error),
                         })?;
-                                Ok(Body::Write((settled, receipt, runtime_attachment, pinned, history)))
+                        facts.event_written = true;
+                        if !matches!(ready_step(&facts), ReadyStep::Published(_, _)) {
+                            return Err(SandboxStoreError::Conflict.into());
+                        }
+                        let history = history.ok_or(SandboxStoreError::SequenceConflict)?;
+                        Ok(Body::Write((settled, receipt, runtime_attachment, pinned, history)))
                     })
                 },
             )
@@ -470,7 +541,10 @@ impl MongoSandboxStore {
                 error,
                 operation_time,
             } => {
-                let operation_time = operation_time.ok_or_else(|| fail(error))?;
+                let operation_time = match ready_snapshot(operation_time) {
+                    ReadySnapshot::ReadAt(time) => time,
+                    ReadySnapshot::Unconfirmed => return Err(fail(error)),
+                };
                 let mut read = self
                     .client
                     .start_session()
@@ -478,28 +552,60 @@ impl MongoSandboxStore {
                     .snapshot_time(operation_time)
                     .await
                     .map_err(fail)?;
-                let exact = self
-                    .agents
-                    .find_one(doc! {
-                        "_id": agent.id.as_str(), "status": "ready",
-                        "agent_settled_operation": settled, "agent_restart_finality": receipt,
-                        "runtime_attachment": runtime_attachment,
-                        SETTLED_RESTART_DISPATCH: pinned,
-                    })
-                    .session(&mut read)
-                    .read_concern(mongodb::options::ReadConcern::snapshot())
-                    .await
-                    .map_err(fail)?;
-                if exact.is_some() {
-                    history
-                        .verify(self, &mut read)
-                        .await
-                        .map_err(restart_history_error)?;
-                    Ok(TransitionOutcome::Applied)
-                } else {
-                    Err(SandboxStoreError::Unavailable(
-                        "Restart Ready publication is unconfirmed".into(),
-                    ))
+                let operation = mongodb::bson::Bson::Document(settled);
+                let attachment = mongodb::bson::Bson::Document(runtime_attachment);
+                let mut found = None;
+                let mut checked_history = false;
+                loop {
+                    match ready_readback(
+                        ReadyWitness {
+                            agent: agent.id.as_str(),
+                            operation: &operation,
+                            finality: &receipt,
+                            attachment: &attachment,
+                            dispatch: &pinned,
+                        },
+                        found,
+                        checked_history,
+                    ) {
+                        ReadyReadback::Read {
+                            agent,
+                            status,
+                            operation,
+                            finality,
+                            attachment,
+                            dispatch,
+                        } => {
+                            found = Some(
+                                self.agents
+                                    .find_one(doc! {
+                                        "_id": agent, "status": status,
+                                        "agent_settled_operation": operation.clone(),
+                                        "agent_restart_finality": finality.clone(),
+                                        "runtime_attachment": attachment.clone(),
+                                        SETTLED_RESTART_DISPATCH: dispatch.clone(),
+                                    })
+                                    .session(&mut read)
+                                    .read_concern(mongodb::options::ReadConcern::snapshot())
+                                    .await
+                                    .map_err(fail)?
+                                    .is_some(),
+                            );
+                        }
+                        ReadyReadback::VerifyHistory => {
+                            history
+                                .verify(self, &mut read)
+                                .await
+                                .map_err(restart_history_error)?;
+                            checked_history = true;
+                        }
+                        ReadyReadback::Applied => return Ok(TransitionOutcome::Applied),
+                        ReadyReadback::Unconfirmed => {
+                            return Err(SandboxStoreError::Unavailable(
+                                "Restart Ready publication is unconfirmed".into(),
+                            ))
+                        }
+                    }
                 }
             }
         }

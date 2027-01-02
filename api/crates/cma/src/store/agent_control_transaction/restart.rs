@@ -530,7 +530,7 @@ impl MongoSandboxStore {
                 .clone(),
         )
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        qualified_restart_source(&row, agent, lease, &acceptance)
+        qualified_claimed_restart_source(&row, agent, lease, &acceptance)
             .cloned()
             .ok_or(SandboxStoreError::Conflict)
     }
@@ -576,6 +576,63 @@ pub(in crate::store) fn qualified_restart_source<'acceptance>(
         && stop.operation_id == acceptance.predecessor_stop_operation
         && stop.originating_fence > 0
         && stop.originating_fence < originating_fence
+        && matches_restart_predecessor(row, acceptance))
+    .then_some(source)
+}
+
+pub(in crate::store) fn qualified_claimed_restart_source<'acceptance>(
+    row: &mongodb::bson::Document,
+    agent: &Agent,
+    lease: &ActiveOpLease,
+    acceptance: &'acceptance AgentRestartAcceptance,
+) -> Option<&'acceptance AgentRestartSource> {
+    use cma_operation_runner::fenced_timeout::restart_custody_rules::{
+        restart_source_matches, RestartAcceptance, RestartRuntime, RestartSource,
+    };
+    use layer2_core::sandbox::store::AgentRuntimeLineage;
+
+    fn runtime(lineage: &AgentRuntimeLineage) -> RestartRuntime<'_> {
+        RestartRuntime {
+            sandbox: lineage.sandbox_id.as_str(),
+            generation: lineage.generation,
+            home: &lineage.home_identity,
+            boot: &lineage.boot_id,
+        }
+    }
+
+    let source = acceptance.source.as_ref()?;
+    let stop = &source.stop;
+    let current = RestartSource {
+        agent: agent.id.as_str(),
+        workspace: agent.workspace_id.as_str(),
+        worktree: agent.worktree_id.as_str(),
+        sandbox: agent.sandbox_id.as_str(),
+        conversation: agent.conversation.conversation_id.as_deref(),
+        revision: agent.revision,
+        generation: agent.conversation.runtime_generation,
+        operation: &lease.op_id,
+        original_fence: lease.originating_fence(),
+        write_fence: lease.op_fence,
+    };
+    let accepted = RestartAcceptance {
+        agent: acceptance.agent_id.as_str(),
+        worktree: acceptance.worktree_id.as_str(),
+        operation: &acceptance.operation_id,
+        revision: acceptance.revision,
+        next_incarnation: acceptance.next_incarnation,
+        conversation: &source.conversation_id,
+        predecessor: &acceptance.predecessor_stop_operation,
+        stop_agent: stop.agent_id.as_str(),
+        stop_workspace: stop.workspace_id.as_str(),
+        stop_operation: &stop.operation_id,
+        stop_fence: stop.originating_fence,
+        stopped_runtime: runtime(&stop.runtime),
+        qualified_runtime: source.qualified_runtime.as_ref().map(runtime),
+    };
+    (agent.status == AgentStatus::Restarting
+        && lease.op_kind == MajorOpKind::RestartAgent
+        && restart_source_matches(current, accepted)
+        && !source.conversation_id.trim().is_empty()
         && matches_restart_predecessor(row, acceptance))
     .then_some(source)
 }

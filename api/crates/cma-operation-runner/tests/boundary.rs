@@ -339,3 +339,6 @@ mod create_workspace_claim_creation;
 mod create_workspace_claim_entry;
 mod create_workspace_memory_terminal;
 mod create_workspace_memory_creation;
+
+#[path = "boundary/restart_store.rs"]
+mod restart_store;

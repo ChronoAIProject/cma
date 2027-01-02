@@ -10,7 +10,9 @@ use std::time::{Duration, SystemTime};
 
 mod cancellation;
 pub(in crate::store::sandbox_mongo_integration_tests) mod first_message_stop;
+mod pin_tests;
 mod publication_tests;
+mod reservation_tests;
 mod retiring_runtime;
 mod retiring_runtime_capture;
 mod retiring_runtime_missing;

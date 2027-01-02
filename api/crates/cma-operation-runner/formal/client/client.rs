@@ -932,3 +932,5 @@ mod create_workspace_claim_entry_client;
 mod create_workspace_memory_terminal_client;
 #[path = "create_workspace_memory_creation_client.rs"]
 mod create_workspace_memory_creation_client;
+
+mod restart_store_client;

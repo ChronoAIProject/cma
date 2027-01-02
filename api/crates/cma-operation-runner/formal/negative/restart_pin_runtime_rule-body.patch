@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/restart_store_rules.rs
++++ b/src/fenced_timeout/restart_store_rules.rs
+@@ -49,3 +49,2 @@
+         && left.home == right.home
+-        && left.boot == right.boot
+ }
