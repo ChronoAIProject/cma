@@ -50,6 +50,19 @@ pub open spec fn revive_boot_result(
     )
 }
 
+pub open spec fn revive_successor_result<E>(
+    status: Result<(), E>, predecessor: Option<&str>, dispatched: Option<&str>,
+    observed: ReviveBoot, result: Result<(), ReviveSuccessorRefusal<E>>,
+) -> bool {
+    match status {
+        Err(error) => result == Err(ReviveSuccessorRefusal::Status(error)),
+        Ok(()) => {
+            let boot = revive_boot_result(predecessor, dispatched, observed, true);
+            (boot && result == Ok(())) || (!boot && result == Err(ReviveSuccessorRefusal::Boot))
+        },
+    }
+}
+
 pub open spec fn revive_payload_receiver_result(
     observed: ReviveReceiverIdentity, planned: Option<ReviveReceiverIdentity>, accepted: bool,
 ) -> bool {

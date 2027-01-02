@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -204,3 +204,3 @@
+     if let Err(error) = status {
+-        return Err(ReviveSuccessorRefusal::Status(error));
++        return Err(ReviveSuccessorRefusal::Boot);
+     }

@@ -25,6 +25,19 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn revive_successor_preserves_wire_refusal(error: u8, observed: ReviveBoot<'_>) {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        qualify_revive_successor, ReviveSuccessorRefusal,
+    };
+
+    let refused = qualify_revive_successor(Err(error), Some(observed.id), None, observed);
+    assert(refused == Err(ReviveSuccessorRefusal::Status(error))); // checks revive_successor_result with revive_client::revive_successor_preserves_wire_refusal in fenced_timeout::retained_revive::revive_status_refusal_precedes_the_successor_boot_check
+    let accepted = qualify_revive_successor::<u8>(Ok(()), None, None, observed);
+    assert((accepted is Ok) <==> (observed.installation_ready && !observed.restore_pending));
+    let old_boot = qualify_revive_successor::<u8>(Ok(()), Some(observed.id), None, observed);
+    assert(old_boot == Err(ReviveSuccessorRefusal::Boot));
+}
+
 pub fn revive_dispatch_requires_the_exact_payload_receiver<'a>(
     observed: cma_operation_runner::fenced_timeout::revive_rules::ReviveReceiverIdentity<'a>,
     planned: Option<cma_operation_runner::fenced_timeout::revive_rules::ReviveReceiverIdentity<'a>>,

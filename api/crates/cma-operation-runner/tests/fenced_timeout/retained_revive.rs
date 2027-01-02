@@ -230,6 +230,37 @@ fn only_pause_and_revive_completions_need_forward_write_custody() {
 }
 
 #[test]
+fn revive_status_refusal_precedes_the_successor_boot_check() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        qualify_revive_successor, ReviveSuccessorRefusal,
+    };
+
+    let observed = ReviveBoot {
+        id: "observed",
+        installation_ready: true,
+        restore_pending: false,
+    };
+    for dispatched in [None, Some("different")] {
+        assert_eq!(
+            qualify_revive_successor(Err("invalid provider status"), None, dispatched, observed),
+            Err(ReviveSuccessorRefusal::Status("invalid provider status"))
+        );
+    }
+    assert_eq!(
+        qualify_revive_successor::<&str>(Ok(()), Some("predecessor"), Some("observed"), observed),
+        Ok(())
+    );
+    assert_eq!(
+        qualify_revive_successor::<&str>(Ok(()), Some("predecessor"), Some("different"), observed),
+        Err(ReviveSuccessorRefusal::Boot)
+    );
+    assert_eq!(
+        qualify_revive_successor::<&str>(Ok(()), Some("observed"), None, observed),
+        Err(ReviveSuccessorRefusal::Boot)
+    );
+}
+
+#[test]
 fn revive_keeps_the_exact_successor_boot() {
     let ready = ReviveBoot {
         id: "successor",

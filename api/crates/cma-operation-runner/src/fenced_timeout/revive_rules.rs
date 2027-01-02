@@ -185,6 +185,32 @@ pub fn revive_boot_allowed(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReviveSuccessorRefusal<E> {
+    Status(E),
+    Boot,
+}
+
+// Rule — Keep the exact status refusal before checking the admitted successor boot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures revive_successor_result(status, predecessor, dispatched, observed, result),
+))]
+pub fn qualify_revive_successor<E>(
+    status: Result<(), E>,
+    predecessor: Option<&str>,
+    dispatched: Option<&str>,
+    observed: ReviveBoot<'_>,
+) -> Result<(), ReviveSuccessorRefusal<E>> {
+    if let Err(error) = status {
+        return Err(ReviveSuccessorRefusal::Status(error));
+    }
+    if !revive_boot_allowed(predecessor, dispatched, observed) {
+        return Err(ReviveSuccessorRefusal::Boot);
+    }
+    Ok(())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct ReviveReceiverIdentity<'a> {
     pub sandbox: &'a str,

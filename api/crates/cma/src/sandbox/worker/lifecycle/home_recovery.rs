@@ -2,9 +2,10 @@ use cma_core_store::retained_provider_readback::ReviveBatchDispatch;
 use cma_operation_runner::fenced_timeout::{
     revive::{resume_retained, RetainedRevivePort},
     revive_rules::{
-        resume_needs_stopped_predecessor, retained_home_resume_permit_matches,
-        revive_boot_allowed, revive_inspection_route, revive_payload_receiver_matches, ReviveBoot,
-        ReviveInspection, ReviveInspectionRoute, ReviveReceiverIdentity,
+        qualify_revive_successor, resume_needs_stopped_predecessor,
+        retained_home_resume_permit_matches, revive_inspection_route,
+        revive_payload_receiver_matches, ReviveBoot, ReviveInspection, ReviveInspectionRoute,
+        ReviveReceiverIdentity, ReviveSuccessorRefusal,
     },
 };
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -200,20 +201,19 @@ impl RetainedRevivePort for RetainedReviveEffects<'_> {
         Ok((handle, status))
     }
 
-    // formal: core — Validate the provider status then compare its actual boot and readiness. | fenced_timeout::revive_rules::revive_boot_allowed
+    // formal: core — Pass the Wire validation result and the same status's boot and readiness to the final successor decision. | fenced_timeout::revive_rules::qualify_revive_successor
     fn verify_successor(
         &self,
         dispatch: Option<&Self::Dispatch>,
         (handle, status): Self::Receipt,
     ) -> Result<Self::Receipt, Self::Error> {
-        status
-            .validate_for(&layer3_adapter::RuntimeStatusRequest {
-                sandbox_id: self.sandbox.id.to_string(),
-                generation: self.ctx.runtime_generation,
-                home_identity: self.home_identity.to_owned(),
-            })
-            .map_err(AdapterError::from)?;
-        if !revive_boot_allowed(
+        let validated = status.validate_for(&layer3_adapter::RuntimeStatusRequest {
+            sandbox_id: self.sandbox.id.to_string(),
+            generation: self.ctx.runtime_generation,
+            home_identity: self.home_identity.to_owned(),
+        });
+        qualify_revive_successor(
+            validated,
             self.previous_boot,
             dispatch.map(|record| record.boot_id.as_str()),
             ReviveBoot {
@@ -221,11 +221,13 @@ impl RetainedRevivePort for RetainedReviveEffects<'_> {
                 installation_ready: status.installation_ready,
                 restore_pending: status.restore_pending,
             },
-        ) {
-            return Err(AdapterError::Rejected(
-                "Op 7 successor boot did not confirm the retained home".into(),
-            ).into());
-        }
+        )
+        .map_err(|refusal| match refusal {
+            ReviveSuccessorRefusal::Status(error) => AdapterError::from(error),
+            ReviveSuccessorRefusal::Boot => {
+                AdapterError::Rejected("Op 7 successor boot did not confirm the retained home".into())
+            }
+        })?;
         Ok((handle, status))
     }
 }
