@@ -1,0 +1,7 @@
+--- a/src/access_request.rs
++++ b/src/access_request.rs
+@@ -351,3 +351,3 @@
+         } => {
+-            if unverified || resource || !token || !verifier {
++            if unverified || !token || !verifier {
+                 Deny

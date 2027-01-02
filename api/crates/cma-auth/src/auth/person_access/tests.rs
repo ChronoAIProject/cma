@@ -7,6 +7,9 @@ mod availability_tests;
 #[path = "offer_tests.rs"]
 mod offer_tests;
 
+#[path = "request_order_tests.rs"]
+mod request_order_tests;
+
 #[path = "press_tests.rs"]
 mod press_tests;
 
@@ -81,6 +84,7 @@ struct Calls {
     held_verification: Option<Arc<crate::auth::persistence::test_observer::ReadGate>>,
     verification_reads: usize,
     introspections: usize,
+    introspection_override: Option<Value>,
     sign_in_reads: usize,
     probes: usize,
     probe_reply: Option<(u16, String)>,
@@ -256,7 +260,9 @@ impl Fixture {
                 (refusal.unwrap_or(StatusCode::OK), axum::Json(json!({"sub":"owner", "permissions":["cma:sandbox:use"]})))
             }
         })).route("/introspect", post(move |body: String| {
-            introspect.lock().unwrap().introspections += 1;
+            let mut calls = introspect.lock().unwrap();
+            calls.introspections += 1;
+            let override_body = calls.introspection_override.clone();
             async move {
             let mut response = json!({"sub":"owner","active":true,"permissions":["cma:sandbox:use"],
                 "scope":"proxy","token_type":"access","resource":[RESOURCE],
@@ -272,7 +278,7 @@ impl Fixture {
                 response["jti"] = json!("fixture-agent");
                 response.as_object_mut().unwrap().remove("resource");
             }
-            axum::Json(response)
+            axum::Json(override_body.unwrap_or(response))
         }}));
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let store = Arc::new(MemoryAuthStore::default());

@@ -18,22 +18,29 @@ use std::{
 
 use super::fetch::{ask, Evidence};
 use crate::{
-    access_gap::{press_step, PressStep},
+    access_request::{
+        press_action, request_step, PressAction as Action, PressEvent as Event, RequestEvent,
+        RequestStep,
+    },
     auth::{
         http_projection::IdentityMarker, middleware::identity_failure, nyxid_proxy::jwt, refresh,
         AuthState, RequestAuth,
     },
-    person_access::{FetchAnswer, Renewal},
+    person_access::{AccountState, Renewal},
     SubjectAuthState,
 };
 
-// formal: no decision — Dispatch only the bodyless operation registered on the public router.
+// formal: core — Match the signed press independently of the ordinary offer gate. | access_request::request_step
 pub(in crate::auth) fn matches(request: &Request) -> bool {
-    request.method() == axum::http::Method::POST
-        && request
+    request_step(RequestEvent::Route {
+        method: request.method().as_str(),
+        path: request
             .extensions()
             .get::<MatchedPath>()
-            .is_some_and(|path| path.as_str() == "/api/v1/nyxid-access")
+            .map_or("", MatchedPath::as_str),
+        offered: false,
+        has_id: false,
+    }) == RequestStep::Press
 }
 
 // formal: no decision — Project a fixed problem without provider fields or credentials.
@@ -43,7 +50,7 @@ fn problem(status: StatusCode, code: &'static str, title: &'static str) -> Respo
         "title":code.replace('_', " "),"detail":title,"status":status.as_u16(),"code":code}))).into_response()
 }
 
-// formal: no decision — Only the successful access receipt reaches the handler.
+// formal: blocked — Reconcile before dispatching the empty request with both receipts and set private caching on either result. | async, HTTP | Decided by access_request::press_action. | auth::person_access::tests::request_order_tests::a_new_press_dispatches_both_receipts_and_an_empty_body_only_after_publication
 pub(in crate::auth) async fn attach(
     auth: Arc<AuthState>,
     request: Request,
@@ -51,15 +58,17 @@ pub(in crate::auth) async fn attach(
     renewal: &mut Option<SubjectAuthState>,
 ) -> Response {
     let (mut parts, body) = request.into_parts();
-    let mut response = match reconcile(&auth, &parts.headers, body, renewal).await {
-        Ok(owner) => {
+    let result = reconcile(&auth, &parts.headers, body, renewal).await;
+    let mut response = match (press_action(Event::Dispatch(result.is_ok())), result) {
+        (Action::Attach, Ok(owner)) => {
             auth.http_projection
                 .attach(&mut parts.extensions, IdentityMarker::Subject(owner));
             auth.http_projection
                 .attach(&mut parts.extensions, IdentityMarker::AccessReady);
             next.run(Request::from_parts(parts, Body::empty())).await
         }
-        Err(response) => response,
+        (Action::ReturnRefusal, Err(response)) => response,
+        _ => identity_failure(),
     };
     response.headers_mut().insert(
         header::CACHE_CONTROL,
@@ -74,7 +83,21 @@ async fn wake(auth: &AuthState, owner: &SubjectId) {
     auth.notify_sandbox_renewals(owner).await;
 }
 
-// formal: core — A signed, present person alone can reconcile access. Repeats use the same renewal lease. | access_gap::press_step
+// formal: core — Only an open account can proceed past a mark or an opening check. | access_request::press_action
+fn checked<T, E>(auth: &AuthState, answer: Result<Option<T>, E>) -> Result<T, Response> {
+    let state = match &answer {
+        Ok(Some(_)) => AccountState::Open,
+        Ok(None) => AccountState::Closed,
+        Err(_) => AccountState::Unread,
+    };
+    match (press_action(Event::Standing(state)), answer) {
+        (Action::Check, Ok(Some(receipt))) => Ok(receipt),
+        (Action::Closed, _) => Err(auth.deletion_problem()),
+        _ => Err(identity_failure()),
+    }
+}
+
+// formal: blocked — Check the session and account before renewal and confirm standing again after the mark before a binding request. | async, HTTP and MongoDB | Decided by access_request::press_action. | auth::person_access::tests::request_order_tests::both_acquisition_paths_check_standing_after_the_mark_and_before_the_post
 async fn reconcile(
     auth: &Arc<AuthState>,
     headers: &axum::http::HeaderMap,
@@ -88,119 +111,130 @@ async fn reconcile(
             "A signed personal NyxID session is required.",
         )
     };
-    if auth.rejects_unverified_proxy_headers(headers)
-        || headers.contains_key(crate::auth::resource_request::HEADER)
-    {
-        return Err(denied());
-    }
-    let token = jwt::identity_token(headers)
+    let token = jwt::identity_token(headers).ok().flatten();
+    let verifier = auth.identity_proxy.as_ref();
+    let action = press_action(Event::Headers {
+        unverified: auth.rejects_unverified_proxy_headers(headers),
+        resource: headers.contains_key(crate::auth::resource_request::HEADER),
+        token: token.is_some(),
+        verifier: verifier.is_some(),
+        provider: auth.requires_credential(),
+        off: auth.access_offer.off(),
+    });
+    let (token, verifier, seconds) = match (action, token, verifier) {
+        (Action::EmptyBody(seconds), Some(token), Some(verifier)) => (token, verifier, seconds),
+        (Action::Deny, _, _) => return Err(denied()),
+        _ => return Err(identity_failure()),
+    };
+    let size = tokio::time::timeout(Duration::from_secs(seconds), to_bytes(body, 0))
+        .await
         .ok()
-        .flatten()
-        .ok_or_else(denied)?;
-    let verifier = auth.identity_proxy.as_ref().ok_or_else(denied)?;
-    if !auth.requires_credential() || auth.access_offer.off() {
-        return Err(identity_failure());
-    }
-    if !matches!(tokio::time::timeout(Duration::from_secs(2), to_bytes(body, 0)).await, Ok(Ok(bytes)) if bytes.is_empty())
-    {
+        .and_then(Result::ok)
+        .map(|bytes| bytes.len());
+    if press_action(Event::Body(size)) == Action::InvalidBody {
         return Err(problem(
             StatusCode::BAD_REQUEST,
             "invalid_request",
             "This request must have an empty body.",
         ));
     }
-    let identity = verifier.verify_session(token).await.map_err(|e| match e {
-        jwt::VerifyError::Rejected(_) => denied(),
-        _ => identity_failure(),
-    })?;
-    let step = |row: Option<&SubjectAuthState>, attempted| {
-        press_step(
-            identity.person,
-            identity.has_owner_session,
-            !auth.access_offer.off(),
-            row.is_some_and(|r| r.usable_tokens(SystemTime::now()).is_some()),
-            row.is_some_and(|r| r.renewal() != Renewal::Absent),
-            attempted,
-        )
+    let verified = verifier.verify_session(token).await;
+    let action = press_action(Event::Identity {
+        rejected: matches!(&verified, Err(jwt::VerifyError::Rejected(_))),
+        verified: verified.is_ok(),
+        person: verified.as_ref().is_ok_and(|v| v.person),
+        session: verified.as_ref().is_ok_and(|v| v.has_owner_session),
+    });
+    let identity = match (action, verified) {
+        (Action::Check, Ok(identity)) => identity,
+        (Action::Deny, _) => return Err(denied()),
+        _ => return Err(identity_failure()),
     };
-    if step(None, false) == PressStep::Refuse {
-        return Err(denied());
-    }
     let owner = SubjectId::new(identity.subject.clone());
-    let _opening = OpeningAccountStanding::check(&auth.standing, &owner)
-        .await
-        .map_err(|_| identity_failure())?
-        .ok_or_else(|| auth.deletion_problem())?;
-    let mut current = auth
-        .store
-        .subject(&owner)
-        .await
-        .map_err(|_| identity_failure())?;
-    if current
-        .as_ref()
-        .is_some_and(|r| r.subject != owner || r.validate().is_err())
-    {
-        return Err(identity_failure());
-    }
+    let _opening = checked(
+        auth,
+        OpeningAccountStanding::check(&auth.standing, &owner).await,
+    )?;
+    let read = auth.store.subject(&owner).await;
+    let row = read.as_ref().ok().and_then(Option::as_ref);
+    let action = press_action(Event::Row {
+        failed: read.is_err(),
+        same_owner: row.is_none_or(|r| r.subject == owner),
+        valid: row.is_none_or(|r| r.validate().is_ok()),
+    });
+    let mut current = match (action, read) {
+        (Action::Check, Ok(row)) => row,
+        _ => return Err(identity_failure()),
+    };
     let mut attempted = false;
     loop {
-        match step(current.as_ref(), attempted) {
-            PressStep::Refuse => return Err(denied()),
-            PressStep::Unavailable => return Err(identity_failure()),
-            PressStep::Renew => {
+        let row = current.as_ref();
+        match press_action(Event::Access {
+            off: auth.access_offer.off(),
+            working: row.is_some_and(|r| r.usable_tokens(SystemTime::now()).is_some()),
+            renewable: row.is_some_and(|r| r.renewal() != Renewal::Absent),
+            attempted,
+        }) {
+            Action::Renew => {
                 let row = current.as_mut().ok_or_else(identity_failure)?;
                 refresh::renew_current(auth, row, true)
                     .await
                     .map_err(|_| identity_failure())?;
                 attempted = true;
             }
-            PressStep::Wake => {
-                let row = current.as_ref().ok_or_else(identity_failure)?;
-                // A short token without a renewal source must still pass live verification.
-                if !attempted {
-                    let verified = crate::auth::cookie_authorization::request_for_browser_cookie(
-                        auth,
-                        &owner,
-                        row.clone(),
-                    )
-                    .await
-                    .map_err(|_| identity_failure())?;
-                    if verified.and_then(|r| r.delegated_credential).is_none() {
-                        return Err(identity_failure());
-                    }
+            Action::VerifyLive => {
+                let row = row.ok_or_else(identity_failure)?;
+                let verified = crate::auth::cookie_authorization::request_for_browser_cookie(
+                    auth,
+                    &owner,
+                    row.clone(),
+                )
+                .await
+                .ok()
+                .flatten()
+                .and_then(|r| r.delegated_credential);
+                if press_action(Event::Live(verified.is_some())) != Action::Wake {
+                    return Err(identity_failure());
                 }
                 wake(auth, &owner).await;
                 return Ok(owner);
             }
-            PressStep::Fetch => break,
+            Action::Wake => {
+                wake(auth, &owner).await;
+                return Ok(owner);
+            }
+            Action::CheckProof => break,
+            _ => return Err(identity_failure()),
         }
     }
-    if identity.expires_at <= SystemTime::now() {
+    if press_action(Event::Proof(identity.expires_at > SystemTime::now())) != Action::Mark {
         return Err(denied());
     }
-    // Take the mark first, then read the standing again. Only an account that
-    // is open after the mark can receive the access it asks for.
-    let mark = auth
-        .store
-        .access_mark(&owner)
-        .await
-        .map_err(|_| identity_failure())?
-        .ok_or_else(|| auth.deletion_problem())?;
-    let _marked = OpeningAccountStanding::check(&auth.standing, &owner)
-        .await
-        .map_err(|_| identity_failure())?
-        .ok_or_else(|| auth.deletion_problem())?;
+    let mark = checked(auth, auth.store.access_mark(&owner).await)?;
+    let _marked = checked(
+        auth,
+        OpeningAccountStanding::check(&auth.standing, &owner).await,
+    )?;
     let reply = ask(auth, &owner, Evidence::Identity(token), mark).await;
-    let Some(fetched) = reply.access else {
-        return Err(match reply.answer {
-            FetchAnswer::AccountClosed => auth.deletion_problem(),
-            FetchAnswer::PersonNeeded | FetchAnswer::ConsentNeeded => problem(
+    let action = press_action(Event::Reply {
+        present: reply.access.is_some(),
+        answer: reply.answer,
+        retry: reply.retry_after,
+    });
+    let fetched = match (action, reply.access) {
+        (Action::Publish, Some(fetched)) => fetched,
+        (Action::Closed, _) => return Err(auth.deletion_problem()),
+        (Action::AccessRequired, _) => {
+            return Err(problem(
                 StatusCode::FORBIDDEN,
                 "nyxid_access_required",
                 "NyxID has not granted access.",
-            ),
-            _ => crate::auth::middleware::identity_failure_after(reply.retry_after.unwrap_or(3)),
-        });
+            ))
+        }
+        (Action::Retry(seconds), _) => {
+            return Err(crate::auth::middleware::identity_failure_after(seconds))
+        }
+        _ => return Err(identity_failure()),
     };
     let request = RequestAuth {
         approval_origin: ApprovalOrigin::Person,
@@ -219,13 +253,13 @@ async fn reconcile(
         .publish_access(&request, current.as_ref(), fetched)
         .await
         .map_err(|_| identity_failure())?;
-    if row.usable_tokens(SystemTime::now()).is_none() {
-        return Err(identity_failure());
-    }
-    if row.access_handle.as_ref() == Some(&offered) {
-        *renewal = Some(row);
-    } else {
-        wake(auth, &owner).await;
+    match press_action(Event::Published {
+        usable: row.usable_tokens(SystemTime::now()).is_some(),
+        same_handle: row.access_handle.as_ref() == Some(&offered),
+    }) {
+        Action::QueueRenewal => *renewal = Some(row),
+        Action::Wake => wake(auth, &owner).await,
+        _ => return Err(identity_failure()),
     }
     Ok(owner)
 }

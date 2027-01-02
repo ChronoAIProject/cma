@@ -85,7 +85,7 @@ pub(super) async fn request_for_bearer_use(
     request_for_routed_bearer(auth, token, usage, None).await
 }
 
-// formal: core — Offer only this route's verified caller and credential to the access rule. | person_access::access_step
+// formal: blocked — Verify the bearer before passing active evidence to routed access. | async, HTTP | Decided by access_request::request_step. | auth::person_access::tests::request_order_tests::an_offer_cannot_turn_an_inactive_or_rejected_bearer_into_an_exchange
 pub(super) async fn request_for_routed_bearer(
     auth: &AuthState,
     token: String,
@@ -93,49 +93,60 @@ pub(super) async fn request_for_routed_bearer(
     access: Option<&mut super::person_access::AccessCall>,
 ) -> Result<Option<RequestAuth>, StoreError> {
     let verification = super::bearer_authorization::verify_request(auth, &token, usage).await;
-    match verification {
+    use crate::access_request::{request_step, RequestEvent, RequestStep, Verification};
+    let evidence = match &verification {
         Ok(verified) => match &verified.permissions {
-            permissions::PermissionEvidence::Active(permission_names) => {
-                let request = RequestAuth {
-                    binding: None,
-                    credential_source:
-                        layer2_core::resource_access::CredentialSource::Independent {
-                            expires_at: verified.api_expires_at,
-                        },
-                    subject: verified.subject.clone(),
-                    authorization: crate::permissions::capabilities_from_permissions(
-                        permission_names.iter().cloned(),
-                    ),
-                    profile: verified.profile.clone(),
-                    approval_origin: approval_origin(&token, verified.agent_key_id.clone()),
-                    delegated_credential: Some(token),
-                    asserted_person: false,
-                };
-                if let Some(access) = access {
-                    access.bearer(auth, &request, &verified.subject).await?;
-                }
-                Ok(Some(request))
-            }
-            permissions::PermissionEvidence::Inactive => Ok(None),
+            permissions::PermissionEvidence::Active(_) => Verification::Active,
+            permissions::PermissionEvidence::Inactive => Verification::Rejected,
         },
         Err(ProviderVerificationError::Rejected(error)) => {
             tracing::debug!(error = %error, "bearer credential was not accepted");
-            Ok(None)
+            Verification::Rejected
         }
+        Err(ProviderVerificationError::Unavailable(_)) => Verification::Unavailable,
         Err(
-            error @ (ProviderVerificationError::Transient(_)
+            ProviderVerificationError::Transient(_)
             | ProviderVerificationError::RateLimited(_)
-            | ProviderVerificationError::Incomplete { .. }),
-        ) => {
+            | ProviderVerificationError::Incomplete { .. },
+        ) => Verification::Retryable,
+    };
+    match (request_step(RequestEvent::Verified(evidence)), verification) {
+        (RequestStep::Proceed, Ok(verified)) => {
+            let permissions::PermissionEvidence::Active(permission_names) = &verified.permissions
+            else {
+                return Err(super::identity_retry::unavailable());
+            };
+            let request = RequestAuth {
+                binding: None,
+                credential_source: layer2_core::resource_access::CredentialSource::Independent {
+                    expires_at: verified.api_expires_at,
+                },
+                subject: verified.subject.clone(),
+                authorization: crate::permissions::capabilities_from_permissions(
+                    permission_names.iter().cloned(),
+                ),
+                profile: verified.profile.clone(),
+                approval_origin: approval_origin(&token, verified.agent_key_id.clone()),
+                delegated_credential: Some(token),
+                asserted_person: false,
+            };
+            if let Some(access) = access {
+                access.bearer(auth, &request, &verified.subject).await?;
+            }
+            Ok(Some(request))
+        }
+        (RequestStep::Skip, _) => Ok(None),
+        (RequestStep::RetryVerification, Err(error)) => {
             error.record_unavailable();
             Err(super::identity_retry::unavailable())
         }
-        Err(error @ ProviderVerificationError::Unavailable(_)) => {
+        (RequestStep::Unavailable, Err(error)) => {
             error.record_unavailable();
             Err(StoreError::Unavailable(
                 "bearer authorization could not be verified".into(),
             ))
         }
+        _ => Err(super::identity_retry::unavailable()),
     }
 }
 

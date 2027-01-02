@@ -1,0 +1,7 @@
+--- a/src/access_request_spec.rs
++++ b/src/access_request_spec.rs
+@@ -109,3 +109,3 @@
+             let valid = !unverified && !resource && token && verifier;
+-            &&& result is Deny <==> !valid
++            &&& result is Deny ==> !valid
+             &&& result is Unavailable <==> valid && (!provider || off)

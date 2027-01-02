@@ -7,6 +7,9 @@ mod account_access;
 #[path = "boundary/access_gap.rs"]
 mod access_gap;
 
+#[path = "boundary/access_request.rs"]
+mod access_request;
+
 #[path = "boundary/person_access.rs"]
 mod person_access;
 
