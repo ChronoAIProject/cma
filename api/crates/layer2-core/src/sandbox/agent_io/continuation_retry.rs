@@ -73,7 +73,7 @@ impl AdmittedAgentCommand {
             limit: MAX_DEFERRED_ATTEMPTS,
             dispatch: self.work.dispatch.is_some(),
         };
-        let selection = DeferredWrite::<_, CommandDispatch>::Decision {
+        let selection: DeferredWrite<'_, _, CommandDispatch> = DeferredWrite::Decision {
             action: turn_deferred(source),
             codes: DeferredRefusals {
                 revoked: CommandFailureCode::AuthorityRevoked,
@@ -95,7 +95,7 @@ impl AdmittedAgentCommand {
         let DeferredWritePlan::ReadFailure(dispatch) = turn_deferred_write(taken) else {
             return Err(CommandLedgerError::Corrupt);
         };
-        let attempt = DeferredWrite::<CommandFailureCode, _>::Attempt {
+        let attempt: DeferredWrite<'_, CommandFailureCode, _> = DeferredWrite::Attempt {
             dispatch,
             failure: crate::seconds_from_rfc3339(at),
             original_time: at,
