@@ -8,11 +8,89 @@ use layer2_core::sandbox::{
     SandboxStatus,
 };
 use layer2_core::DeterministicKeyTree;
+use mongodb::{
+    event::{command::CommandEvent, EventHandler},
+    options::ClientOptions,
+    Client, ClientSession,
+};
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
+
+use crate::sandbox::native_retire::{RetireTarget, RetirementPublication};
+
+#[derive(Default)]
+struct PoolDebtReads {
+    pending: BTreeSet<i32>,
+    batches: Vec<Vec<(String, String)>>,
+}
+
+async fn observed_pool_debt_client() -> (Client, Arc<Mutex<PoolDebtReads>>) {
+    let reads = Arc::new(Mutex::new(PoolDebtReads::default()));
+    let observed = Arc::clone(&reads);
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let mut options = ClientOptions::parse(uri).await.unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        let mut observed = observed.lock().unwrap();
+        match event {
+            CommandEvent::Started(event)
+                if event.command.get_str("find").ok() == Some("outbox_debts")
+                    && event.command.get_document("filter").is_ok_and(|filter| {
+                        filter.len() == 3
+                            && filter.get_str("kind").ok() == Some("pool_claim_cleanup")
+                            && filter.get_str("sandbox_id").ok() == Some("sbx_pool_claim_preempt")
+                            && filter.get_str("owner_id").is_ok()
+                    }) =>
+            {
+                observed.pending.insert(event.request_id);
+            }
+            CommandEvent::Succeeded(event) if observed.pending.remove(&event.request_id) => {
+                let first_batch = event
+                    .reply
+                    .get_document("cursor")
+                    .unwrap()
+                    .get_array("firstBatch")
+                    .unwrap();
+                observed.batches.push(
+                    first_batch
+                        .iter()
+                        .map(|row| {
+                            let row = row.as_document().unwrap();
+                            (
+                                row.get_str("_id").unwrap().into(),
+                                row.get_str("status").unwrap().into(),
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            _ => {}
+        }
+    }));
+    (Client::with_options(options).unwrap(), reads)
+}
+
+async fn publish_pool_retirement(
+    store: &MongoSandboxStore,
+    tx: &mut ClientSession,
+    target: &RetireTarget<'_>,
+    now_ms: i64,
+) -> RetirementPublication {
+    crate::store::sandbox_transactions::atomic_retire::publish_in_transaction(
+        store,
+        tx,
+        target,
+        now_ms,
+        std::time::Duration::from_secs(60),
+    )
+    .await
+    .unwrap()
+}
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retirement_preempts_guard_pending_pool_claim_and_preserves_adopted_receipt() {
-    let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
+    let (client, reads) = observed_pool_debt_client().await;
+    let (database, store) = MongoSandboxStore::open_routed_retirement_fixture_on(&client).await;
     let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
     let debts = database.collection::<Document>("outbox_debts");
     let writer = store.outbox_debts();
@@ -105,53 +183,106 @@ async fn retirement_preempts_guard_pending_pool_claim_and_preserves_adopted_rece
     assert_eq!(activated.get_str("op_id").unwrap(), preempt_lease.op_id);
     assert_eq!(activated.get_i64("op_fence").unwrap(), 1);
 
-    let target = crate::sandbox::native_retire::RetireTarget {
+    // Another eligible cleanup row has its own original operation and debt key.
+    // The driver receipt tells us which row this unsorted query delivered first.
+    let second_origin = Origin {
+        op_id: "provision-prior-pool-claim".into(),
+        ..preempt_prior.clone()
+    };
+    let second_payload = PoolClaimCleanupPayload {
+        claim_key: second_origin.key_tree().pool_claim_lease_key().to_string(),
+        ..preempt_payload
+    };
+    start_transaction(&mut tx).await.unwrap();
+    let (second_key, _) = writer
+        .insert_pool_claim_guard(&mut tx, &second_origin, &second_payload, now_ms)
+        .await
+        .unwrap();
+    writer
+        .activate_pool_claim_guard_on_abort(&mut tx, &second_key, None, now_ms)
+        .await
+        .unwrap();
+    tx.commit_transaction().await.unwrap();
+
+    let target = RetireTarget {
         sandbox_id: &preempted.id,
         owner: &preempted.owner,
         op_id: &preempt_receipt.op_id,
         write_fence: preempt_receipt.op_fence,
     };
     start_transaction(&mut tx).await.unwrap();
-    let pending_pub = crate::store::sandbox_transactions::atomic_retire::publish_in_transaction(
-        &store,
-        &mut tx,
-        &target,
-        now_ms,
-        std::time::Duration::from_secs(60),
-    )
-    .await
-    .unwrap();
-    tx.abort_transaction().await.unwrap();
     assert_eq!(
-        pending_pub,
-        crate::sandbox::native_retire::RetirementPublication::Pending
+        publish_pool_retirement(&store, &mut tx, &target, now_ms).await,
+        RetirementPublication::Pending
+    );
+    tx.abort_transaction().await.unwrap();
+    let batches = std::mem::take(&mut reads.lock().unwrap().batches);
+    let [batch] = batches.as_slice() else {
+        panic!("expected one publication pool debt query");
+    };
+    let [(first, first_status), (later, later_status)] = batch.as_slice() else {
+        panic!("expected both original pool debt rows");
+    };
+    assert_eq!(
+        BTreeSet::from([first, later]),
+        BTreeSet::from([&preempt_debt_key, &second_key])
+    );
+    assert_eq!(
+        (first_status.as_str(), later_status.as_str()),
+        ("pending", "pending")
     );
 
-    debts
-        .update_one(
-            doc! { "_id": &preempt_debt_key },
-            doc! { "$set": {
-                "status": "settled",
-                "settlement": { "at_ms": now_ms, "evidence_id": "k8s-claim-absent:preempt-claim:uid:u1" },
-            } },
-        )
+    let settled_fields = doc! { "$set": {
+        "status": "settled",
+        "settlement": { "at_ms": now_ms, "evidence_id": "k8s-claim-absent:preempt-claim:uid:u1" },
+    } };
+    let update = debts
+        .update_one(doc! { "_id": first }, settled_fields.clone())
         .await
         .unwrap();
+    assert_eq!(update.matched_count, 1);
+
     start_transaction(&mut tx).await.unwrap();
-    let retired_pub = crate::store::sandbox_transactions::atomic_retire::publish_in_transaction(
-        &store,
-        &mut tx,
-        &target,
-        now_ms,
-        std::time::Duration::from_secs(60),
-    )
-    .await
-    .unwrap();
+    assert_eq!(
+        publish_pool_retirement(&store, &mut tx, &target, now_ms).await,
+        RetirementPublication::Pending
+    );
+    tx.abort_transaction().await.unwrap();
+    assert_eq!(
+        std::mem::take(&mut reads.lock().unwrap().batches),
+        [vec![
+            (first.clone(), "settled".into()),
+            (later.clone(), "pending".into())
+        ]]
+    );
+    assert_eq!(
+        store
+            .get_sandbox(&preempted.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        SandboxStatus::Retiring
+    );
+
+    let update = debts
+        .update_one(doc! { "_id": later }, settled_fields)
+        .await
+        .unwrap();
+    assert_eq!(update.matched_count, 1);
+    start_transaction(&mut tx).await.unwrap();
+    let retired_pub = publish_pool_retirement(&store, &mut tx, &target, now_ms).await;
     tx.commit_transaction().await.unwrap();
-    assert!(matches!(
-        retired_pub,
-        crate::sandbox::native_retire::RetirementPublication::Retired { .. }
-    ));
+    assert!(matches!(retired_pub, RetirementPublication::Retired { .. }));
+    assert_eq!(
+        store
+            .get_sandbox(&preempted.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        SandboxStatus::Retired
+    );
 
     // Part 2: Corrupt debt and adopted detached Home authority preservation.
     let mut parent =

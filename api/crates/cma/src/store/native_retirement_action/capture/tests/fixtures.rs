@@ -170,9 +170,15 @@ impl MongoSandboxStore {
         let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
             .expect("CHRONO_TEST_MONGODB_URI must point at a disposable replica set");
         let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+        Self::open_routed_retirement_fixture_on(&client).await
+    }
+
+    pub(super) async fn open_routed_retirement_fixture_on(
+        client: &mongodb::Client,
+    ) -> (mongodb::Database, Self) {
         let database = client.database(&format!("cma_b5_routes_{}", uuid::Uuid::new_v4().simple()));
         crate::store::migrations::prepare_bindings_for_test(&database).await;
-        let store = Self::open(&client, database.name()).await.unwrap();
+        let store = Self::open(client, database.name()).await.unwrap();
         (database, store)
     }
 
