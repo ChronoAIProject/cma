@@ -9,6 +9,7 @@ use crate::store::sandbox_mongo::start_read_first_transaction;
 use crate::store::transaction_terminal::{
     with_member_permit, AdmittedTransaction, GuardedSession, GuardedTerminal as _,
 };
+use cma_core_store::operation_rules::lifecycle_renewal_rules::{renewal_readback, RenewalCommit};
 use cma_kit_mongo::guarded::start_unknown_commit_causal_session;
 use layer2_core::agent_ownership::STORE_DEADLINE_MS;
 use mongodb::options::{ReadConcern, ReadPreference};
@@ -60,7 +61,7 @@ impl MongoAgentOwnership {
                 self.lifecycle_renewal_attempt(member, claims, &mut session),
             )
             .await;
-            let (work, readback) = match outcome {
+            let (work, mode, readback) = match outcome {
                 // Every predicate names a distinct resource and the exact live
                 // incumbent. A full match plus majority commit proves every write.
                 Ok((CommitOutcome::Committed, work, true)) => {
@@ -70,14 +71,16 @@ impl MongoAgentOwnership {
                         .map(|(_, after)| after)
                         .collect())
                 }
-                Ok((CommitOutcome::Committed, work, false)) => (work, None),
+                Ok((CommitOutcome::Committed, work, false)) => {
+                    (work, RenewalCommit::AcknowledgedPartial, None)
+                }
                 Ok((CommitOutcome::Unknown(_), work, _)) => {
                     let readback =
                         start_unknown_commit_causal_session(&self.client, session.operation_time())
                             .await
                             .map_err(unavailable)?
                             .ok_or_else(unconfirmed_renewal)?;
-                    (work, Some(readback))
+                    (work, RenewalCommit::Unknown, Some(readback))
                 }
                 Ok((CommitOutcome::Retry(error), _, _))
                 | Err(RenewalAttemptError::Driver(error))
@@ -95,7 +98,7 @@ impl MongoAgentOwnership {
             };
             // An uncertain commit can only be resolved by the existing exact
             // majority readback, never another write attempt.
-            return self.confirm_lifecycle_renewal(work, readback).await;
+            return self.confirm_lifecycle_renewal(work, mode, readback).await;
         }
     }
 
@@ -136,9 +139,11 @@ impl MongoAgentOwnership {
         }
     }
 
+    // formal: no decision — Read the exact postimages and pass the original observed list to cma_core_store::operation_rules::lifecycle_renewal_rules::renewal_readback.
     async fn confirm_lifecycle_renewal(
         &self,
         work: LifecycleRenewalSets<'_>,
+        mode: RenewalCommit,
         mut readback: Option<ClientSession>,
     ) -> Result<Vec<LifecycleLeaseClaim>, OwnershipError> {
         let mut confirmed = Vec::new();
@@ -174,9 +179,7 @@ impl MongoAgentOwnership {
                 ids.contains(after.resource_id.as_str()).then_some(after)
             }));
         }
-        if readback.is_some() && confirmed.is_empty() {
-            return Err(unconfirmed_renewal());
-        }
+        renewal_readback(mode, &confirmed, unconfirmed_renewal())?;
         Ok(confirmed)
     }
 
