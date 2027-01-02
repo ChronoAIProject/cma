@@ -284,7 +284,7 @@ pub(super) fn live_login_matches(
 }
 
 // formal: core — Convert the observed time difference to nanoseconds before applying expiry. | rules::browser_expiry_is_live
-fn expiry_is_live(expires_at: SystemTime, now: SystemTime) -> bool {
+pub(super) fn expiry_is_live(expires_at: SystemTime, now: SystemTime) -> bool {
     crate::rules::browser_expiry_is_live(
         expires_at
             .duration_since(now)

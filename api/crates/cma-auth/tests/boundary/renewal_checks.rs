@@ -356,3 +356,61 @@ fn the_media_type_begins_with_the_whole_prefix_after_horizontal_space() {
         }
     }
 }
+
+#[test]
+fn lease_and_cookie_stop_being_live_at_the_exact_deadline() {
+    use cma_auth::access_renewal::{lease_update, LeaseUpdate};
+    use cma_auth::rules::browser_expiry_is_live;
+    for (remaining, claim, finish, custody) in [
+        (
+            None,
+            LeaseStep::Write,
+            LeaseUpdate::Lost,
+            CustodyStep::Changed,
+        ),
+        (
+            Some(0),
+            LeaseStep::Write,
+            LeaseUpdate::Lost,
+            CustodyStep::Changed,
+        ),
+        (
+            Some(1),
+            LeaseStep::Wait,
+            LeaseUpdate::Install,
+            CustodyStep::Retain,
+        ),
+    ] {
+        let live = Some(browser_expiry_is_live(remaining));
+        assert_eq!(
+            lease_step(LeasePoint::Row {
+                incarnation: true,
+                generation: true,
+                first: true,
+                due: None,
+                tokens: true,
+                had_handle: false,
+                handle: None,
+                lease: Some(live),
+            }),
+            claim
+        );
+        assert_eq!(
+            lease_update(true, true, true, live, (true, true), true, None),
+            finish
+        );
+        for exact in [false, true] {
+            assert_eq!(
+                custody_step(CustodyPoint::Row {
+                    owner: true,
+                    incarnation: true,
+                    generation: true,
+                    token: Some((true, true)),
+                    exact,
+                    live,
+                }),
+                custody
+            );
+        }
+    }
+}

@@ -6,7 +6,7 @@ use crate::access_renewal::{renewal_step, RenewalPoint, RenewalStep};
 use crate::auth::persistence::{
     next_auth_counter, DurableSubjectTokens, SubjectAuthState, SubjectRefreshLease,
 };
-use crate::auth::{token, AuthState};
+use crate::auth::{browser_session::expiry_is_live, token, AuthState};
 use crate::renewal_checks::{lease_matches, lease_step, LeasePoint, LeaseStep};
 
 const LEASE_LIFETIME: Duration = Duration::from_secs(45);
@@ -41,7 +41,7 @@ pub(super) async fn read(
     Ok(state)
 }
 
-// formal: blocked — Reread before claiming, wait on a live lease or failed replacement and reread before retrying. | async, MongoDB | Decided by renewal_checks::lease_step, access_renewal::renewal_step, access_renewal::renewal_source, access_renewal::verification_step, fencing::SubjectFencing::validate and fencing::next_auth_counter. | auth::refresh::tests::a_contended_lease_waits_and_a_lost_write_reads_the_winner
+// formal: blocked — Reread before claiming, wait on a live lease or failed replacement and reread before retrying. | async, MongoDB | Decided by renewal_checks::lease_step, rules::browser_expiry_is_live, access_renewal::renewal_step, access_renewal::renewal_source, access_renewal::verification_step, fencing::SubjectFencing::validate and fencing::next_auth_counter. | auth::refresh::tests::a_contended_lease_waits_and_a_lost_write_reads_the_winner
 pub(super) async fn acquire(
     auth: &AuthState,
     observed: &SubjectAuthState,
@@ -74,7 +74,10 @@ pub(super) async fn acquire(
                 step = inspect(due, None);
             }
             if step == LeaseStep::CheckExpiry {
-                step = inspect(due, lease.map(|row| row.expires_at > SystemTime::now()));
+                step = inspect(
+                    due,
+                    lease.map(|row| expiry_is_live(row.expires_at, SystemTime::now())),
+                );
             }
             match step {
                 LeaseStep::Adopt => return Ok(Acquisition::Current(current)),
@@ -131,7 +134,7 @@ impl Claim {
         )
     }
 
-    // formal: blocked — Reread after exchange before conditionally replacing the latest revision, stopping on a read error. | async, MongoDB | Decided by access_renewal::lease_update with renewal_checks::lease_matches and person_access::ended_source and fencing::next_auth_counter and access_renewal::renewal_step with access_renewal::renewal_source, person_access::complete_row and fencing::SubjectFencing::validate. | auth::person_access::tests::renewal_tests::a_failed_reread_cannot_install_the_providers_answer
+    // formal: blocked — Reread after exchange before conditionally replacing the latest revision, stopping on a read error. | async, MongoDB | Decided by access_renewal::lease_update with renewal_checks::lease_matches and rules::browser_expiry_is_live and person_access::ended_source and fencing::next_auth_counter and access_renewal::renewal_step with access_renewal::renewal_source, person_access::complete_row and fencing::SubjectFencing::validate. | auth::person_access::tests::renewal_tests::a_failed_reread_cannot_install_the_providers_answer
     pub(super) async fn finish(
         &self,
         auth: &AuthState,
@@ -162,7 +165,8 @@ impl Claim {
             if check(None) != LeaseUpdate::CheckExpiry {
                 return Ok(None);
             }
-            let live = lease.is_some_and(|lease| lease.expires_at > SystemTime::now());
+            let live =
+                lease.is_some_and(|lease| expiry_is_live(lease.expires_at, SystemTime::now()));
             let update = check(Some(live));
             // Preserve the latest grants and display state across a renewal.
             let mut next = current.clone();

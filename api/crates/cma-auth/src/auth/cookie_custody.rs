@@ -2,6 +2,7 @@
 use super::{
     identity, AuthState, CustodyError, DurableSubjectTokens, SubjectAuthState, SystemTime,
 };
+use crate::auth::browser_session::expiry_is_live;
 use crate::renewal_checks::{custody_step, CustodyPoint, CustodyStep};
 
 // formal: blocked — Read the current subject only for a selected token and preserve store failures before checking custody. | async, MongoDB | Decided by renewal_checks::custody_step. | auth::refresh::tests::custody_reads_only_after_selection_and_preserves_store_failure
@@ -19,7 +20,7 @@ pub(in crate::auth) async fn current_custody(
     require_matching_custody(state, tokens, current.as_ref(), false)
 }
 
-// formal: core — Check the owner, incarnation, generation and token before sampling liveness, then enforce the requested expiry mode. | renewal_checks::custody_step
+// formal: blocked — Sample the clock only for matching custody and record the authority change only for a changed row. | SystemTime::now and identity::verification_failure | Decided by renewal_checks::custody_step and rules::browser_expiry_is_live. | auth::refresh::tests::custody_reads_only_after_selection_and_preserves_store_failure
 pub(in crate::auth) fn require_matching_custody<'a>(
     state: &SubjectAuthState,
     tokens: &DurableSubjectTokens,
@@ -47,7 +48,9 @@ pub(in crate::auth) fn require_matching_custody<'a>(
         })
     };
     let answer = match inspect(None) {
-        CustodyStep::CheckExpiry => inspect(stored.map(|t| t.expires_at > SystemTime::now())),
+        CustodyStep::CheckExpiry => {
+            inspect(stored.map(|t| expiry_is_live(t.expires_at, SystemTime::now())))
+        }
         other => other,
     };
     match answer {
