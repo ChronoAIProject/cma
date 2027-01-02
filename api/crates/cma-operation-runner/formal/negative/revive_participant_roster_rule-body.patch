@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -181,3 +181,3 @@
+         }
+-        index += 1;
++        return true;
+     }

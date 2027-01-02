@@ -25,6 +25,69 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn revive_publication_checks_the_exact_participant_cursor(sequence: u64, current: u64) {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_participant_matches, ReviveParticipant,
+    };
+
+    let planned = ReviveParticipant {
+        id: "agent", owner: "owner", workspace: "workspace", worktree: "worktree",
+        revision: 2, conversation: Some("conversation"), sequence, generation: Some(8),
+    };
+    let actual = revive_participant_matches(
+        "sandbox", planned, Some(("sandbox", ReviveParticipant { sequence: current, ..planned })),
+    );
+    assert(actual <==> sequence == current); // checks revive_participant_matches_rule with revive_client::revive_publication_checks_the_exact_participant_cursor in fenced_timeout::retained_revive::revive_publication_validates_every_participant_position
+}
+
+pub fn revive_publication_checks_the_final_participant_and_count() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_participant_roster_matches, ReviveParticipant,
+    };
+
+    let planned = ReviveParticipant {
+        id: "agent", owner: "owner", workspace: "workspace", worktree: "worktree",
+        revision: 2, conversation: Some("conversation"), sequence: 7, generation: Some(8),
+    };
+    let matched = (planned, Some(("sandbox", planned)));
+    let found = revive_participant_roster_matches("sandbox", 2, &[matched, matched]);
+    let wrong_count = revive_participant_roster_matches("sandbox", 1, &[matched, matched]);
+    let missing_last = revive_participant_roster_matches("sandbox", 2, &[matched, (planned, None)]);
+    assert(found && !wrong_count && !missing_last); // checks revive_participant_roster_rule with revive_client::revive_publication_checks_the_final_participant_and_count in fenced_timeout::retained_revive::revive_publication_validates_every_participant_position
+}
+
+pub fn revive_attachment_preserves_the_whole_agent_order(first: &u64, second: &u64) {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_reopened_roster, revive_reopened_roster_prefix,
+    };
+
+    proof! {
+        reveal_strlit("a");
+        reveal_strlit("b");
+        reveal_strlit("c");
+    }
+    let attached = revive_reopened_roster(
+        &["b", "c", "a", "b"],
+        &[("a", Some(first)), ("c", None), ("c", Some(second)), ("b", Some(second))],
+    );
+    reveal_with_fuel(revive_reopened_roster_prefix, 5);
+    assert(attached@ =~= seq![(0usize, second), (2usize, first), (3usize, second)]); // checks revive_reopened_roster_rule with revive_client::revive_attachment_preserves_the_whole_agent_order in fenced_timeout::retained_revive::revive_attachment_keeps_all_reopened_agents_in_the_original_order
+}
+
+pub fn revive_attachment_uses_the_first_receipt(first: &u64, second: &u64) {
+    use cma_operation_runner::fenced_timeout::revive_rules::revive_reopened_slot;
+
+    proof! {
+        reveal_strlit("a");
+        reveal_strlit("b");
+    }
+    let lost = revive_reopened_slot(&[("a", None), ("a", Some(second))], "a");
+    let exact = revive_reopened_slot(&[("a", Some(first)), ("a", Some(second))], "a");
+    let later = revive_reopened_slot(&[("b", Some(first)), ("a", Some(second))], "a");
+    let absent = revive_reopened_slot(&[("b", Some(first))], "a");
+    assert(lost is None && exact == Some(first) && later == Some(second) && absent is None); // checks revive_reopened_slot_rule with revive_client::revive_attachment_uses_the_first_receipt in fenced_timeout::retained_revive::revive_attachment_refuses_a_fault_on_the_first_matching_agent
+}
+
 pub fn revive_rollback_selects_runtime_before_home(binding: u64, home: u64) {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         select_revive_rollback_source, ReviveRollbackSourceDecision,

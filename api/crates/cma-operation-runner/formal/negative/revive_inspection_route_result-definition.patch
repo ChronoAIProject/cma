@@ -1,9 +1,9 @@
 --- a/src/fenced_timeout/revive_rules_spec.rs
 +++ b/src/fenced_timeout/revive_rules_spec.rs
-@@ -115,4 +115,4 @@
-                 ReviveInspectionRoute::Refuse => !qualified,
+@@ -126,4 +126,4 @@
+             &&& (match result {
 -                ReviveInspectionRoute::UseObserved(handle, observed) =>
--                    qualified && handle == inspection.handle && status == Some(observed),
+-                    handle == inspection.handle && status == Some(observed),
 +                ReviveInspectionRoute::UseObserved(handle, _) =>
-+                    qualified && handle == inspection.handle && status is Some,
++                    handle == inspection.handle && status is Some,
                  ReviveInspectionRoute::ReadStatus(handle) =>

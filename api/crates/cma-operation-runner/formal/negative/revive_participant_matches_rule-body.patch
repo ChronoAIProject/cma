@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -147,3 +147,2 @@
+         }
+-        && current.sequence == planned.sequence
+         && current.generation == planned.generation

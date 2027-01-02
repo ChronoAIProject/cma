@@ -56,10 +56,8 @@ pub open spec fn revive_successor_result<E>(
 ) -> bool {
     match status {
         Err(error) => result == Err(ReviveSuccessorRefusal::Status(error)),
-        Ok(()) => {
-            let boot = revive_boot_result(predecessor, dispatched, observed, true);
-            (boot && result == Ok(())) || (!boot && result == Err(ReviveSuccessorRefusal::Boot))
-        },
+        Ok(()) => revive_boot_result(predecessor, dispatched, observed, result is Ok)
+            && (result is Ok || result == Err(ReviveSuccessorRefusal::Boot)),
     }
 }
 
@@ -120,17 +118,18 @@ pub open spec fn revive_inspection_route_result<S>(
     match inspected {
         None => result is Unobserved,
         Some((inspection, status)) => {
-            let qualified = revive_inspection_matches_result(
-                retained, dispatched, sandbox, generation, inspection, true,
-            );
-            match result {
-                ReviveInspectionRoute::Unobserved => false,
-                ReviveInspectionRoute::Refuse => !qualified,
+            let accepted = result is UseObserved || result is ReadStatus;
+            &&& !(result is Unobserved)
+            &&& revive_inspection_matches_result(
+                retained, dispatched, sandbox, generation, inspection, accepted,
+            )
+            &&& (match result {
                 ReviveInspectionRoute::UseObserved(handle, observed) =>
-                    qualified && handle == inspection.handle && status == Some(observed),
+                    handle == inspection.handle && status == Some(observed),
                 ReviveInspectionRoute::ReadStatus(handle) =>
-                    qualified && handle == inspection.handle && status is None,
-            }
+                    handle == inspection.handle && status is None,
+                _ => result is Refuse,
+            })
         },
     }
 }
@@ -191,16 +190,13 @@ pub open spec fn revive_rollback_source_result<B, H>(
     claim: ReviveRollbackClaim, binding: Option<B>, home: Option<H>,
     result: ReviveRollbackSourceDecision<B, H>,
 ) -> bool {
-    if revive_rollback_claim_result(claim, true) {
-        match (binding, home) {
+    &&& revive_rollback_claim_result(claim, !(result is Yield))
+    &&& (result is Yield || match (binding, home) {
             (None, _) => result is MissingRuntime,
             (Some(_), None) => result is MissingHome,
             (Some(binding), Some(home)) =>
                 result == ReviveRollbackSourceDecision::Stop { binding, home },
-        }
-    } else {
-        result is Yield
-    }
+        })
 }
 
 pub open spec fn forward_publication_result(
@@ -385,6 +381,74 @@ pub open spec fn revive_attachment_presence_rule(
     status: AgentStatus, present: bool, accepted: bool,
 ) -> bool {
     accepted <==> ((status is Ready) == present)
+}
+
+pub open spec fn revive_reopened_slot_rule<S>(
+    receipts: Seq<(&str, Option<&S>)>, requested: &str, selected: Option<&S>,
+) -> bool {
+    ||| exists|i: int| 0 <= i < receipts.len()
+        && (#[trigger] receipts[i]).0@ == requested@
+        && (forall|previous: int| 0 <= previous < i ==> (#[trigger] receipts[previous]).0@ != requested@)
+        && selected == receipts[i].1
+    ||| selected is None && (forall|i: int| 0 <= i < receipts.len() ==> (#[trigger] receipts[i]).0@ != requested@)
+}
+
+pub open spec fn revive_participant_relation(
+    sandbox: &str, planned: ReviveParticipant,
+    current: Option<(&str, ReviveParticipant)>,
+) -> bool {
+    current matches Some((parent, row))
+        && parent@ == sandbox@
+        && (row.id@, row.owner@, row.workspace@, row.worktree@)
+            == (planned.id@, planned.owner@, planned.workspace@, planned.worktree@)
+        && (row.revision, row.sequence, row.generation)
+            == (planned.revision, planned.sequence, planned.generation)
+        && (row.conversation matches Some(actual)
+            && planned.conversation matches Some(expected) && actual@ == expected@)
+}
+
+pub open spec fn revive_participant_matches_rule(
+    sandbox: &str, planned: ReviveParticipant,
+    current: Option<(&str, ReviveParticipant)>, accepted: bool,
+) -> bool {
+    accepted <==> revive_participant_relation(sandbox, planned, current)
+}
+
+pub open spec fn revive_participant_roster_rule(
+    sandbox: &str, paused_count: usize,
+    positions: Seq<(ReviveParticipant, Option<(&str, ReviveParticipant)>)>, accepted: bool,
+) -> bool {
+    accepted <==> (paused_count == positions.len()
+        && forall|i: int| 0 <= i < positions.len() ==>
+            revive_participant_relation(sandbox, (#[trigger] positions[i]).0, positions[i].1))
+}
+
+pub open spec fn revive_reopened_roster_prefix<S>(
+    agents: Seq<&str>, receipts: Seq<(&str, Option<&S>)>, end: int,
+    selected: Seq<(usize, &S)>,
+) -> bool
+    recommends 0 <= end <= agents.len()
+    decreases end,
+{
+    if end <= 0 {
+        selected.len() == 0
+    } else {
+        let index = end - 1;
+        if selected.len() > 0 && selected.last().0 == index {
+            revive_reopened_slot_rule(receipts, agents[index], Some(selected.last().1))
+                && revive_reopened_roster_prefix(agents, receipts, index, selected.drop_last())
+        } else {
+            revive_reopened_slot_rule(receipts, agents[index], None)
+                && revive_reopened_roster_prefix(agents, receipts, index, selected)
+        }
+    }
+}
+
+pub open spec fn revive_reopened_roster_rule<S>(
+    agents: Seq<&str>, receipts: Seq<(&str, Option<&S>)>, selected: Seq<(usize, &S)>,
+) -> bool {
+    &&& revive_reopened_roster_prefix(agents, receipts, agents.len() as int, selected)
+    &&& forall|i: int| 0 <= i < selected.len() ==> (#[trigger] selected[i]).0 < agents.len()
 }
 
 }

@@ -4,4 +4,4 @@
      match status {
 -        Err(error) => result == Err(ReviveSuccessorRefusal::Status(error)),
 +        Err(_) => result matches Err(ReviveSuccessorRefusal::Status(_)),
-         Ok(()) => {
+         Ok(()) => revive_boot_result(predecessor, dispatched, observed, result is Ok)

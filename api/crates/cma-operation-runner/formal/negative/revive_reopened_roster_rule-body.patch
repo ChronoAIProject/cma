@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -184,2 +184,3 @@
+         index += 1;
++        return selected;
+     }

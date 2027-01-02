@@ -76,6 +76,87 @@ fn stopped_predecessor_requires_its_exact_provider_observation() {
 }
 
 #[test]
+fn revive_publication_validates_every_participant_position() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_participant_roster_matches, ReviveParticipant,
+    };
+
+    let planned = ReviveParticipant {
+        id: "agent",
+        owner: "owner",
+        workspace: "workspace",
+        worktree: "worktree",
+        revision: 2,
+        conversation: Some("conversation"),
+        sequence: 7,
+        generation: Some(8),
+    };
+    let matched = (planned, Some(("sandbox", planned)));
+    assert!(revive_participant_roster_matches("sandbox", 2, &[matched, matched]));
+    assert!(revive_participant_roster_matches("sandbox", 0, &[]));
+    assert!(!revive_participant_roster_matches("sandbox", 1, &[matched, matched]));
+    assert!(!revive_participant_roster_matches("sandbox", 2, &[matched, (planned, None)]));
+    assert!(!revive_participant_roster_matches(
+        "sandbox", 2, &[matched, (planned, Some(("different-sandbox", planned)))],
+    ));
+    for changed in [
+        ReviveParticipant { id: "different", ..planned },
+        ReviveParticipant { owner: "different", ..planned },
+        ReviveParticipant { workspace: "different", ..planned },
+        ReviveParticipant { worktree: "different", ..planned },
+        ReviveParticipant { revision: 3, ..planned },
+        ReviveParticipant { conversation: None, ..planned },
+        ReviveParticipant { conversation: Some("different"), ..planned },
+        ReviveParticipant { sequence: 8, ..planned },
+        ReviveParticipant { generation: Some(9), ..planned },
+    ] {
+        assert!(!revive_participant_roster_matches(
+            "sandbox", 2, &[matched, (planned, Some(("sandbox", changed)))],
+        ));
+    }
+}
+
+#[test]
+fn revive_attachment_keeps_all_reopened_agents_in_the_original_order() {
+    use cma_operation_runner::fenced_timeout::revive_rules::revive_reopened_roster;
+
+    let receipts = [
+        ("a", Some(&10)),
+        ("c", None),
+        ("c", Some(&20)),
+        ("b", Some(&20)),
+    ];
+    assert_eq!(
+        revive_reopened_roster(&["b", "c", "a", "b"], &receipts),
+        [(0, &20), (2, &10), (3, &20)]
+    );
+    assert!(revive_reopened_roster(&["c", "missing"], &receipts).is_empty());
+}
+
+#[test]
+fn revive_attachment_refuses_a_fault_on_the_first_matching_agent() {
+    use cma_operation_runner::fenced_timeout::revive_rules::revive_reopened_slot;
+
+    let first = String::from("first receipt");
+    let second = String::from("second receipt");
+    assert_eq!(
+        revive_reopened_slot(&[("first", None), ("first", Some(&second))], "first"),
+        None
+    );
+    assert!(std::ptr::eq(
+        revive_reopened_slot(&[("first", Some(&first)), ("first", Some(&second))], "first")
+            .unwrap(),
+        &first
+    ));
+    assert!(std::ptr::eq(
+        revive_reopened_slot(&[("other", Some(&first)), ("first", Some(&second))], "first")
+            .unwrap(),
+        &second
+    ));
+    assert_eq!(revive_reopened_slot(&[("other", Some(&first))], "first"), None);
+}
+
+#[test]
 fn revive_attachment_presence_follows_ready_status() {
     use cma_operation_runner::fenced_timeout::revive_rules::revive_attachment_presence_matches;
     use cma_sandbox_domain::status::AgentStatus::{Failed, Ready};
