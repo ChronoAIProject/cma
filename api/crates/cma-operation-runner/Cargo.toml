@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+cma-conversation-types.workspace = true
 cma-operation.workspace = true
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 cma-sandbox-contract = { path = "../cma-sandbox-contract" }
@@ -5436,4 +5437,11 @@ items = [
     "fenced_timeout::turn_worker_rules",
     "fenced_timeout::turn_worker_rules::turn_prepare_delay",
     "fenced_timeout::turn_worker_rules::turn_prompt_cooldown",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Share the exact typed Turn worker queue priority."
+items = [
+    "fenced_timeout::turn_worker_rules::turn_queue_priority",
 ]

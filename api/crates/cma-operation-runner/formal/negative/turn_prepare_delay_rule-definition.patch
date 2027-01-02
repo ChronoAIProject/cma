@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/turn_worker_rules_spec.rs
 +++ b/src/fenced_timeout/turn_worker_rules_spec.rs
-@@ -59,1 +59,1 @@
+@@ -75,1 +75,1 @@
 -        result == fast
 +        result == fast || result != fast

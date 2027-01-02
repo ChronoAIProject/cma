@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/turn_worker_rules.rs
 +++ b/src/fenced_timeout/turn_worker_rules.rs
-@@ -51,1 +51,1 @@
--        priority,
+@@ -73,1 +73,1 @@
+-        priority: turn_queue_priority(command, admission).0,
 +        priority: 0,
