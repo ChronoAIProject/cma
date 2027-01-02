@@ -269,6 +269,7 @@ pub enum TurnSettlement<C> {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct TurnReadback<'a> {
+    pub same_receipt: bool,
     pub expected_key: &'a str,
     pub key: &'a str,
     pub expected_turn: Option<u64>,
@@ -291,7 +292,7 @@ pub fn turn_settlement<C: Copy>(
     read: TurnReadback<'_>,
     attempt: TurnAttempt<C>,
 ) -> TurnSettlement<C> {
-    if read.expected_key != read.key || read.expected_turn != read.turn {
+    if !read.same_receipt || read.expected_key != read.key || read.expected_turn != read.turn {
         return TurnSettlement::Corrupt;
     }
     if read.terminal {

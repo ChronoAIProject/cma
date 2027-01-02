@@ -100,7 +100,7 @@ pub fn check_turn_settlement(read: TurnReadback<'_>, attempt: TurnAttempt<u64>) 
     let selected = turn_settlement(read, attempt);
     let claim = TurnClaim { agent: "a", command: "i", holder: "h", fence: 3 };
     let observed = TurnReadback {
-        expected_key: "k", key: "k", expected_turn: Some(2), turn: Some(2), terminal: false,
+        same_receipt: true, expected_key: "k", key: "k", expected_turn: Some(2), turn: Some(2), terminal: false,
         dispatch: None, claim: Some(claim), lease: Some((claim, Some(105))), now: Some(105),
         deadline: Some(105), unchanged_record: true, queued: true,
     };
@@ -110,7 +110,7 @@ pub fn check_turn_settlement(read: TurnReadback<'_>, attempt: TurnAttempt<u64>) 
     let lost = turn_settlement(TurnReadback { dispatch: Some(7), ..observed }, TurnAttempt::<u64>::Retry);
     let terminal = turn_settlement(TurnReadback { terminal: true, dispatch: Some(7), ..observed }, TurnAttempt::<u64>::Retry);
     let mismatch = turn_settlement(TurnReadback { turn: Some(3), ..observed }, TurnAttempt::<u64>::Retry);
-    let ghost exact = (read.key@ == read.expected_key@ && read.turn == read.expected_turn
+    let ghost exact = (read.same_receipt && read.key@ == read.expected_key@ && read.turn == read.expected_turn
         && read.dispatch is Some ==> (selected is Terminal <==> read.terminal)
             && (selected is Reconcile <==> !read.terminal))
         && (selected is Release || selected is ReleaseForAttachment ==> read.dispatch is None

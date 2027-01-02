@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/turn_rules.rs
 +++ b/src/fenced_timeout/turn_rules.rs
-@@ -299,3 +299,3 @@
+@@ -300,3 +300,3 @@
      }
 -    if read.dispatch.is_some() {
 +    if read.dispatch.is_none() {

@@ -67,7 +67,7 @@ pub open spec fn turn_bind_result(proposed: ProposedBind<'_>, step: BindDecision
 pub open spec fn turn_settlement_result<C>(
     read: TurnReadback<'_>, attempt: TurnAttempt<C>, step: TurnSettlement<C>,
 ) -> bool {
-    let exact = read.key@ == read.expected_key@ && read.turn == read.expected_turn;
+    let exact = read.same_receipt && read.key@ == read.expected_key@ && read.turn == read.expected_turn;
     let unbound = exact && !read.terminal && read.dispatch is None;
     let inline = unbound && read.claim is None;
     let unchanged = inline && read.unchanged_record;

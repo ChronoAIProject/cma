@@ -322,6 +322,7 @@ fn lost_reply_and_takeover_preserve_dispatch_and_custody() {
         fence: 3,
     };
     let read = TurnReadback {
+        same_receipt: true,
         expected_key: "key",
         key: "key",
         expected_turn: Some(2),
@@ -336,6 +337,16 @@ fn lost_reply_and_takeover_preserve_dispatch_and_custody() {
         queued: true,
     };
     let retry = TurnAttempt::<u64>::Retry;
+    assert_eq!(
+        turn_settlement(
+            TurnReadback {
+                same_receipt: false,
+                ..read
+            },
+            retry
+        ),
+        Corrupt
+    );
     assert_eq!(turn_settlement(read, retry), TimeoutUnclaimed);
     assert_eq!(
         turn_settlement(
