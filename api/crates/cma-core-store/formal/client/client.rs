@@ -1188,3 +1188,5 @@ mod retirement_child_status_client;
 
 mod control_context_rules_client;
 mod restart_predecessor_rules_client;
+
+mod workspace_repository_failure_rules_client;

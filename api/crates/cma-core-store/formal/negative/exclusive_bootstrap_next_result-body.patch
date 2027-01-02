@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
+@@ -857,3 +857,3 @@
+         }
+-        Observation::OtherAuthority(Ok(false)) => Next::ReadSiblingAgent,
++        Observation::OtherAuthority(Ok(false)) => Next::Retire,
+         Observation::SiblingAgent(Ok(None)) => Next::ReadSiblingWorktree,

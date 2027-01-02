@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
+@@ -605,3 +605,3 @@
+ pub fn seal_is_new(answer: SealAnswer<'_>) -> bool {
+-    matches!(answer, SealAnswer::Sealed)
++    matches!(answer, SealAnswer::Sealed | SealAnswer::Replayed)
+ }

@@ -1650,3 +1650,6 @@ mod control_context_rules;
 
 #[path = "boundary/restart_predecessor_rules.rs"]
 mod restart_predecessor_rules;
+
+#[path = "boundary/workspace_repository_failure_rules.rs"]
+mod workspace_repository_failure_rules;

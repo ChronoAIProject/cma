@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
+@@ -899,3 +899,3 @@
+             attempt: observed.attempt,
+-            is_valid: matches!(observed.validation, Ok(_)),
++            is_valid: matches!(observed.validation, Err(_)),
+             code: observed.code,

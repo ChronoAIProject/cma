@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
+@@ -182,3 +182,3 @@
+ ) -> bool {
+-    unsent <==> first is Some && {
++    unsent ==> first is Some && {
+         let first = first->0;

@@ -1,0 +1,6 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
+@@ -211,3 +211,2 @@
+     &&& children is Some <==> own
+-    &&& own ==> children->0 == (bootstrap.sandbox_id->0, bootstrap.agent_id->0)
+ }

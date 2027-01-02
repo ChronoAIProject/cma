@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
+@@ -98,4 +98,3 @@
+ pub fn initial_preparation_failed(failed: FailedPreparation<'_>) -> bool {
+-    is_repository_failure(failed.class)
+-        && matches!(failed.before, WorkspaceStatus::Preparing)
++    matches!(failed.before, WorkspaceStatus::Preparing)
+         && failed.is_initial

@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
+@@ -611,3 +611,3 @@
+ pub fn failure_is_published(outcome: RepositoryPublicationOutcome) -> bool {
+-    matches!(outcome, RepositoryPublicationOutcome::Applied)
++    !matches!(outcome, RepositoryPublicationOutcome::StaleFence)
+ }

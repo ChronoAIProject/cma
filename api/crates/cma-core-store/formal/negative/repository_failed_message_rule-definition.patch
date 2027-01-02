@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules_spec.rs
+@@ -439,3 +439,3 @@
+     match observed {
+-        Some(observed) => (message matches Some(message) && message.state == observed.state && message.attempt == observed.attempt && (message.is_valid <==> observed.validation is Ok) && message.code == observed.code),
++        Some(observed) => (message matches Some(message) && message.state == observed.state && message.attempt == observed.attempt && (message.is_valid ==> observed.validation is Ok) && message.code == observed.code),
+         None => message is None,
