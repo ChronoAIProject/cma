@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/start_agent_enrollment_spec.rs
++++ b/src/fenced_timeout/start_agent_enrollment_spec.rs
+@@ -31,3 +31,2 @@
+     &&& (step is CheckFence <==> identity_matches && agent is Some && fence is None)
+-    &&& (step matches StartupRetainedToolStep::CheckFence(observed) ==> agent == Some(observed))
+     &&& (step is Accept <==> identity_matches && agent is Some && (fence matches Some(fence) && fence))

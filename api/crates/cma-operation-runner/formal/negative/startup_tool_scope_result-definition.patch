@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/start_agent_enrollment_spec.rs
++++ b/src/fenced_timeout/start_agent_enrollment_spec.rs
+@@ -14,3 +14,2 @@
+     &&& (step is ReadCredential <==> created && (lineage matches Some(valid) && valid))
+-    &&& (step is ReadCredential ==> step == StartupToolScopeStep::ReadCredential(observed_parents, observed_creation))
+     &&& (step is Refuse <==> parents is None
