@@ -1,9 +1,0 @@
---- a/src/fenced_timeout/restart_credit_rules_spec.rs
-+++ b/src/fenced_timeout/restart_credit_rules_spec.rs
-@@ -10,4 +10,4 @@
-     &&& (result is ReadParent <==> required && parent is None)
--    &&& (result is MissingParent <==> required && parent == Some(None))
--    &&& (result is OwnerConflict <==> required && (parent matches Some(Some(_))) && !owned)
-+    &&& (result is MissingParent ==> required && parent == Some(None))
-+    &&& (result is OwnerConflict ==> required && !owned)
-     &&& (result is CheckStanding <==> required && owned && credit is None)

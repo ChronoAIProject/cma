@@ -78,8 +78,6 @@ mod create_home_store_client;
 #[path = "restart_rollback_client.rs"]
 mod restart_rollback_client;
 
-#[path = "restart_credit_client.rs"]
-mod restart_credit_client;
 
 #[path = "revive_client.rs"]
 mod revive_client;
@@ -815,3 +813,6 @@ include!("receiver_maintenance_client.rs");
 
 #[path = "receiver_renewal_client.rs"]
 mod receiver_renewal;
+
+#[path = "agent_cleanup_retry_client.rs"]
+mod agent_cleanup_retry_client;

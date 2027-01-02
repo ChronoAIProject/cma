@@ -1,0 +1,7 @@
+--- a/src/delete_publication/terminal_receipt.rs
++++ b/src/delete_publication/terminal_receipt.rs
+@@ -73,3 +73,3 @@
+         && matches!(marker.operation, Some(id) if id == lease.id)
+-        && marker.write_fence == Some(lease.fence as i64)
++        && marker.write_fence == Some(lease.origin as i64)
+         && marker.settled_revision == Some(revision as i64)

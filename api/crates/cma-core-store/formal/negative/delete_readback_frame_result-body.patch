@@ -1,0 +1,7 @@
+--- a/src/delete_publication/terminal_receipt.rs
++++ b/src/delete_publication/terminal_receipt.rs
+@@ -166,3 +166,3 @@
+         subject,
+-        status: AgentStatus::Deleted,
++        status: AgentStatus::Deleting,
+         revision,

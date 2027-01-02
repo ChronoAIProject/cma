@@ -1,0 +1,7 @@
+--- a/src/operation_rules/control_retry_rules.rs
++++ b/src/operation_rules/control_retry_rules.rs
+@@ -90,3 +90,3 @@
+     if retained {
+-        RetryCapacityPlan::RestoreTail(tail_sequence)
++        RetryCapacityPlan::Keep
+     } else {

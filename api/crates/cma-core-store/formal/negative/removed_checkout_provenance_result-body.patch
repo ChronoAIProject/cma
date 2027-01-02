@@ -1,0 +1,7 @@
+--- a/src/delete_publication/removed_checkout.rs
++++ b/src/delete_publication/removed_checkout.rs
+@@ -129,3 +129,3 @@
+ ) -> bool {
+-    observed.origin_fence == 1
++    observed.origin_fence == 2
+         && observed.sandbox == sandbox

@@ -1,0 +1,7 @@
+--- a/src/delete_publication/offline_path_spec.rs
++++ b/src/delete_publication/offline_path_spec.rs
+@@ -38,3 +38,3 @@
+     &&& (result matches OfflineDeletePaths::AgentHomeAndWorktree { key, path: kept_path } ==>
+-        (worktree_key matches Some((_, original)) && key == original) && kept_path@ == path@)
++        (worktree_key matches Some((_, original)) && key == key) && kept_path@ == path@)
+ }
