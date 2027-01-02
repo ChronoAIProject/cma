@@ -1,4 +1,5 @@
 use cma_core_store::agent_commands::command_review::rules::*;
+use cma_core_store::stored_value::StoredValue;
 use vstd::prelude::*;
 
 verus! {
@@ -12,15 +13,17 @@ verus! {
         }
     }
 
-    fn operation(saved: Option<i64>, live: Option<u64>) {
-        let foreign = exact_operation(Some(7), Some(8));
-        assert(!foreign); // checks review_operation_rule with command_review_projection_client::operation in command_review_projection::marker_must_name_the_exact_dispatched_operation
-        let exact = exact_operation(Some(7), Some(7));
-        assert(exact);
-        if exact_operation(saved, live) {
-            assert(saved.is_some() && live.is_some());
-            assert(saved.unwrap() as int == live.unwrap() as int);
-        }
+    fn operation(saved: StoredValue<i64>, live: Option<u64>) {
+        let result = exact_operation(saved, live);
+        let foreign = exact_operation(StoredValue::Present(7), Some(8));
+        let exact = exact_operation(StoredValue::Present(7), Some(7));
+        let absent = exact_operation(StoredValue::Absent, Some(7));
+        let malformed = exact_operation(StoredValue::Malformed, Some(7));
+        let ghost same = saved matches StoredValue::Present(order) && live matches Some(actual)
+            && order as int == actual as int;
+        let ghost witnessed = result == (if saved is Malformed { Err(()) } else { Ok(same) })
+            && foreign == Ok(false) && exact == Ok(true) && absent == Ok(false) && malformed == Err(());
+        assert(witnessed); // checks review_operation_rule with command_review_projection_client::operation in command_review_projection::marker_must_name_the_exact_dispatched_operation
     }
 
     fn resume_cursor(scanned: usize, limit: usize, last: Option<u64>) {

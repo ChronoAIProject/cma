@@ -1,3 +1,5 @@
+use crate::stored_value::StoredValue;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -10,12 +12,13 @@ pub fn eligible(terminal: bool, dispatched: bool, marked: bool) -> bool {
     !terminal && dispatched && marked
 }
 
-// Rule — A scope-qualified parked marker must identify the command's exact dispatched operation.
+// Rule — Only the exact stored operation can enter review. Malformed evidence refuses the page.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures review_operation_rule(parked, dispatched, result)))]
-pub fn exact_operation(parked: Option<i64>, dispatched: Option<u64>) -> bool {
+pub fn exact_operation(parked: StoredValue<i64>, dispatched: Option<u64>) -> Result<bool, ()> {
     match (parked, dispatched) {
-        (Some(parked), Some(dispatched)) => parked >= 0 && parked as u64 == dispatched,
-        _ => false,
+        (StoredValue::Malformed, _) => Err(()),
+        (StoredValue::Present(parked), Some(dispatched)) => Ok(parked >= 0 && parked as u64 == dispatched),
+        _ => Ok(false),
     }
 }
 

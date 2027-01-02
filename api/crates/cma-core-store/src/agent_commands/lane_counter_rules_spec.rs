@@ -5,9 +5,12 @@ pub open spec fn lane_scope_rule(expected: &str, stored: Option<&str>, accepted:
 }
 
 pub open spec fn invalid_lane_counters_rule(
-    order: Option<i64>, fence: Option<i64>, invalid: bool,
+    order: StoredValue<i64>, fence: StoredValue<i64>, result: Result<bool, ()>,
 ) -> bool {
-    invalid == ((order matches Some(value) && value <= 0) || (fence matches Some(value) && value <= 0))
+    let malformed = order is Malformed || fence is Malformed;
+    let nonpositive = (order matches StoredValue::Present(value) && value <= 0)
+        || (fence matches StoredValue::Present(value) && value <= 0);
+    (malformed && result == Err(())) || (!malformed && result == Ok(nonpositive))
 }
 
 pub open spec fn lane_counters_rule(

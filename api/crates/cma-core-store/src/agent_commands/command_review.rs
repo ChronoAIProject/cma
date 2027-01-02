@@ -16,7 +16,10 @@ use mongodb::{
 
 use super::command_review_bounds::review_page_bounds;
 use super::{reconciliation_park, records};
-use crate::CoreStore;
+use crate::{
+    stored_value::{self, StoredNull, StoredValue},
+    CoreStore,
+};
 
 #[doc(hidden)]
 pub mod rules;
@@ -113,14 +116,13 @@ impl CoreStore {
     }
 }
 
-// formal: core — Select a decoded row only when it requires review, and keep its order either way. | Typed record and BSON | Decode first, then ask for the marked operation of an eligible command only. | agent_commands::command_review::rules::eligible
+// formal: core — Select a decoded row only when it requires review, and keep its order either way. | Typed record and BSON | Decode first, refuse malformed review evidence and include only the exact eligible operation. | agent_commands::command_review::rules::eligible
 fn review_row(row: &Document) -> Result<(u64, Option<AdmittedAgentCommand>), CommandLedgerError> {
     let record = records::read(row)?;
     let order = record.receipt.agent_order;
-    if !command_requires_review(&record, row) {
-        return Ok((order, None));
-    }
-    Ok((order, exact_operation(&record, row).then_some(record)))
+    let eligible = command_requires_review(&record, row);
+    let exact = exact_operation(&record, row)?;
+    Ok((order, (eligible && exact).then_some(record)))
 }
 
 // formal: core — Review only an active, dispatched command marked for inspection. | Typed record and BSON | Use the response terminal rule and the current persisted disposition. | agent_commands::command_review::rules::eligible
@@ -156,15 +158,21 @@ fn inspected_rows(rows: &[Document], limit: usize) -> &[Document] {
 }
 
 // formal: core — Require the persisted marker and command dispatch to name the same operation. | BSON Document | Read the original signed marker and exact observed dispatch. | agent_commands::command_review::rules::exact_operation
-fn exact_operation(record: &AdmittedAgentCommand, row: &Document) -> bool {
-    let parked = row
-        .get_document(RECONCILIATION_MARKER)
-        .ok()
-        .and_then(|marker| marker.get_i64("operation_sequence").ok());
+fn exact_operation(
+    record: &AdmittedAgentCommand,
+    row: &Document,
+) -> Result<bool, CommandLedgerError> {
+    let parked = match stored_value::document(row.get(RECONCILIATION_MARKER), StoredNull::IsMalformed) {
+        StoredValue::Absent => StoredValue::Absent,
+        StoredValue::Present(marker) => {
+            stored_value::int64(marker.get("operation_sequence"), StoredNull::IsMalformed)
+        }
+        StoredValue::Malformed => StoredValue::Malformed,
+    };
     let dispatched = record
         .work
         .dispatch
         .as_ref()
         .map(|dispatch| dispatch.operation_sequence);
-    rules::exact_operation(parked, dispatched)
+    rules::exact_operation(parked, dispatched).map_err(|()| CommandLedgerError::Corrupt)
 }

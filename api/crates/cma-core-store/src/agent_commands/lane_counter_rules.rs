@@ -1,5 +1,7 @@
 //! Decode the retained command-lane counters and qualify its lease.
 
+use crate::stored_value::StoredValue;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -23,8 +25,14 @@ pub fn lane_scope_matches(expected: &str, stored: Option<&str>) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(invalid =>
     ensures invalid_lane_counters_rule(order, fence, invalid)
 ))]
-pub fn invalid_lane_counters(order: Option<i64>, fence: Option<i64>) -> bool {
-    matches!(order, Some(order) if order < 1) || matches!(fence, Some(fence) if fence < 1)
+pub fn invalid_lane_counters(
+    order: StoredValue<i64>, fence: StoredValue<i64>,
+) -> Result<bool, ()> {
+    if matches!(order, StoredValue::Malformed) || matches!(fence, StoredValue::Malformed) {
+        return Err(());
+    }
+    Ok(matches!(order, StoredValue::Present(order) if order < 1)
+        || matches!(fence, StoredValue::Present(fence) if fence < 1))
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>

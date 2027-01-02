@@ -10,14 +10,18 @@ use super::lane_counter_rules::{
     StoredLaneFence,
 };
 use super::lane_settlement_rules::allows_destructive_settlement;
-use crate::DOCUMENT_SCHEMA_VERSION;
+use crate::{
+    stored_value::{self, StoredNull},
+    DOCUMENT_SCHEMA_VERSION,
+};
 
-// formal: core — Report any nonpositive stored Int64 counter. | BSON | Observe the two original Int64 fields without coercing their BSON types. | agent_commands::lane_counter_rules::invalid_lane_counters
-pub fn invalid_counters(document: &Document) -> bool {
+// formal: core — Report nonpositive counters and refuse a malformed counter before parking. | BSON | Pass both original fields through the shared Int64 reader. | agent_commands::lane_counter_rules::invalid_lane_counters
+pub fn invalid_counters(document: &Document) -> Result<bool, CommandLedgerError> {
     invalid_lane_counters(
-        document.get_i64("last_order").ok(),
-        document.get_i64("next_fence").ok(),
+        stored_value::int64(document.get("last_order"), StoredNull::IsMalformed),
+        stored_value::int64(document.get("next_fence"), StoredNull::IsMalformed),
     )
+    .map_err(|()| CommandLedgerError::Corrupt)
 }
 
 // formal: core — Decode the lane of exactly this Agent. | BSON | Check the schema, then the stored Agent identity, before reading the counters and the retained lease. | agent_commands::lane_counter_rules::lane_scope_matches
