@@ -1,6 +1,6 @@
 --- a/src/operation_rules/control_claim_receipt_rules.rs
 +++ b/src/operation_rules/control_claim_receipt_rules.rs
-@@ -73,3 +73,2 @@
-             && revision as i64 == receipt.scheduled_revision)
--        && receipt.kind == receipt.field
+@@ -111,3 +111,2 @@
+         && successor_matches
+-        && kind_matches
          && status

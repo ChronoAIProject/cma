@@ -54,24 +54,62 @@ pub struct ClaimedReceiptShape<'a> {
 pub fn claimed_receipt_shape(receipt: ClaimedReceiptShape<'_>) -> bool {
     let status = match receipt.kind {
         ControlReceiptField::Stop => receipt.source_status.is_live(),
-        ControlReceiptField::Delete => matches!(
-            classify_request(
-                AdmissionState {
-                    sandbox: SandboxStatus::Paused,
-                    in_flight_update_target: None,
-                    has_working_agent: false
-                },
-                AdmissionRequest::DeleteAgent(receipt.source_status),
-            ),
-            AdmissionDecision::Admit | AdmissionDecision::Preempt
-        ),
+        ControlReceiptField::Delete => {
+            let state = AdmissionState {
+                sandbox: SandboxStatus::Paused,
+                in_flight_update_target: None,
+                has_working_agent: false,
+            };
+            let request = AdmissionRequest::DeleteAgent(receipt.source_status);
+            let decision = classify_request(state, request);
+            let admitted = matches!(decision, AdmissionDecision::Admit | AdmissionDecision::Preempt);
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(cma_sandbox_domain::admission::admission_result(state, request, decision));
+                assert(admitted == !(receipt.source_status is Deleting || receipt.source_status is Deleted)) by {
+                    match receipt.source_status {
+                        AgentStatus::Starting => {},
+                        AgentStatus::Ready => {},
+                        AgentStatus::Working => {},
+                        AgentStatus::WaitingApproval => {},
+                        AgentStatus::Paused => {},
+                        AgentStatus::Stopping => {},
+                        AgentStatus::Stopped => {},
+                        AgentStatus::Restarting => {},
+                        AgentStatus::Deleting => {},
+                        AgentStatus::Failed => {},
+                        AgentStatus::Deleted => {},
+                    }
+                }
+            }
+            admitted
+        }
     };
     let successor = receipt.source_revision.checked_add(1);
+    let successor_matches = matches!(successor, Some(revision) if revision <= i64::MAX as u64
+        && revision as i64 == receipt.scheduled_revision);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(successor_matches == (receipt.source_revision as int + 1 == receipt.scheduled_revision as int)) by {
+            if let Some(revision) = successor {
+                assert(revision as int == receipt.source_revision as int + 1);
+                if revision <= i64::MAX as u64 {
+                    assert((revision as i64) as int == revision as int);
+                }
+            } else {
+                assert(receipt.source_revision == u64::MAX);
+            }
+        }
+    }
+    let kind_matches = matches!(
+        (receipt.kind, receipt.field),
+        (ControlReceiptField::Stop, ControlReceiptField::Stop)
+            | (ControlReceiptField::Delete, ControlReceiptField::Delete)
+    );
     receipt.schema == receipt.expected_schema
         && control_operation_id(receipt.operation)
-        && matches!(successor, Some(revision) if revision <= i64::MAX as u64
-            && revision as i64 == receipt.scheduled_revision)
-        && receipt.kind == receipt.field
+        && successor_matches
+        && kind_matches
         && status
 }
 

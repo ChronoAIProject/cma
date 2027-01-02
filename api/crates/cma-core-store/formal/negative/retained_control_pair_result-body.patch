@@ -1,6 +1,6 @@
 --- a/src/operation_rules/control_claim_receipt_rules.rs
 +++ b/src/operation_rules/control_claim_receipt_rules.rs
-@@ -197,3 +197,3 @@
+@@ -235,3 +235,3 @@
          RetainedReceiptCheck::Lineage => {
 -            retained_control_lineage(stop, agent) && retained_control_lineage(delete, agent)
 +            retained_control_lineage(stop, agent)
