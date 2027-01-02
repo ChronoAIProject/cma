@@ -964,4 +964,30 @@ pub open spec fn turn_interrupt_evidence_result(evidence: InterruptEvidence<'_>,
                 || (!missed && status == Some(FinishStatus::InProgress)),
     }
 }
+
+pub open spec fn turn_deferred_result(source: DeferredSource, action: DeferredAction) -> bool {
+    match source {
+        DeferredSource::Remaining { retry, now } => {
+            let waiting = retry matches Some(end) && now matches Some(at) && at < end;
+            action matches DeferredAction::Wait(seconds)
+                && (waiting ==> seconds as int == retry.unwrap() as int - now.unwrap() as int)
+                && (!waiting ==> seconds == 0)
+        }
+        DeferredSource::Retry { allowed, clock, stopping, ready, active, attempts, limit, dispatch } => {
+            let expired = clock.now matches Some(at) && clock.deadline matches Some(end) && at >= end;
+            let available = !stopping && ready && active is None;
+            let eligible = allowed && !expired && available && attempts < limit;
+            (action is Revoked && !allowed)
+                || (action is Expired && allowed && expired)
+                || (action is AgentUnavailable && allowed && !expired && !available)
+                || (action is AuthorityUnavailable && allowed && !expired && available && attempts >= limit)
+                || (action is Corrupt && eligible && !dispatch)
+                || (action matches DeferredAction::Requeue(delay) && eligible && dispatch
+                    && (attempts == 0 ==> delay == 2) && (attempts == 1 ==> delay == 4)
+                    && (attempts == 2 ==> delay == 8) && (attempts == 3 ==> delay == 16)
+                    && (attempts == 4 ==> delay == 32) && (attempts == 5 ==> delay == 64)
+                    && (attempts == 6 ==> delay == 128) && (attempts >= 7 ==> delay == 256))
+        }
+    }
+}
 }

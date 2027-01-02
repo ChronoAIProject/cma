@@ -2950,3 +2950,71 @@ pub fn turn_interrupt_evidence(evidence: InterruptEvidence<'_>) -> bool {
                 (true, Some(FinishStatus::Completed)) | (false, Some(FinishStatus::InProgress))),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum DeferredSource {
+    Remaining { retry: Option<u64>, now: Option<u64> },
+    Retry {
+        allowed: bool,
+        clock: TurnClock,
+        stopping: bool,
+        ready: bool,
+        active: Option<u64>,
+        attempts: usize,
+        limit: usize,
+        dispatch: bool,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeferredAction {
+    Wait(u64),
+    Revoked,
+    Expired,
+    AgentUnavailable,
+    AuthorityUnavailable,
+    Corrupt,
+    Requeue(u64),
+}
+
+// Rule — Preserve the first refusal and the original bounded backoff for a deferred source.
+#[cfg_attr(verus_keep_ghost, verus_spec(action =>
+    ensures turn_deferred_result(source, action),
+))]
+pub fn turn_deferred(source: DeferredSource) -> DeferredAction {
+    use DeferredAction::*;
+    match source {
+        DeferredSource::Remaining { retry, now } => {
+            match (retry, now) {
+                (Some(until), Some(at)) if until > at => Wait(until - at),
+                _ => Wait(0),
+            }
+        }
+        DeferredSource::Retry { allowed, clock, stopping, ready, active, attempts, limit, dispatch } => {
+            if !allowed {
+                Revoked
+            } else if matches!((clock.now, clock.deadline), (Some(at), Some(end)) if at >= end) {
+                Expired
+            } else if stopping || !ready || active.is_some() {
+                AgentUnavailable
+            } else if attempts >= limit {
+                AuthorityUnavailable
+            } else if !dispatch {
+                Corrupt
+            } else {
+                Requeue(match attempts {
+                    0 => 2,
+                    1 => 4,
+                    2 => 8,
+                    3 => 16,
+                    4 => 32,
+                    5 => 64,
+                    6 => 128,
+                    _ => 256,
+                })
+            }
+        }
+    }
+}

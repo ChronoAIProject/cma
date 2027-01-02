@@ -1468,4 +1468,44 @@ pub fn check_turn_interrupt_evidence(evidence: InterruptEvidence<'_>) {
     }) && missed && !active && !late && confirmed && pending && !wrong && !absent && at_cutoff && !before;
     assert(exact); // checks turn_interrupt_evidence_result with turn_client::check_turn_interrupt_evidence in fenced_timeout::turn::interrupt_cutoff_requires_the_original_write_and_expired_lease
 }
+
+pub fn check_turn_deferred(attempts: usize) {
+    use DeferredAction::*;
+    use DeferredSource::*;
+    let live = TurnClock { now: Some(9), deadline: Some(10) };
+    let expired = TurnClock { now: Some(10), deadline: Some(10) };
+    let revoked = turn_deferred(Retry {
+        allowed: false, clock: expired, stopping: true, ready: false, active: Some(1),
+        attempts: 256, limit: 256, dispatch: false,
+    });
+    let timeout = turn_deferred(Retry {
+        allowed: true, clock: expired, stopping: true, ready: false, active: Some(1),
+        attempts: 256, limit: 256, dispatch: false,
+    });
+    let stopped = turn_deferred(Retry {
+        allowed: true, clock: live, stopping: true, ready: true, active: None,
+        attempts: 256, limit: 256, dispatch: false,
+    });
+    let full = turn_deferred(Retry {
+        allowed: true, clock: live, stopping: false, ready: true, active: None,
+        attempts: 256, limit: 256, dispatch: false,
+    });
+    let missing = turn_deferred(Retry {
+        allowed: true, clock: live, stopping: false, ready: true, active: None,
+        attempts: 0, limit: 256, dispatch: false,
+    });
+    let next = turn_deferred(Retry {
+        allowed: true, clock: live, stopping: false, ready: true, active: None,
+        attempts, limit: 256, dispatch: true,
+    });
+    let fresh = turn_deferred(Remaining { retry: Some(10), now: Some(9) });
+    let due = turn_deferred(Remaining { retry: Some(10), now: Some(10) });
+    let absent = turn_deferred(Remaining { retry: Some(10), now: None });
+    let ghost exact = revoked is Revoked && timeout is Expired && stopped is AgentUnavailable
+        && full is AuthorityUnavailable && missing is Corrupt && fresh == Wait(1)
+        && due == Wait(0) && absent == Wait(0)
+        && (attempts == 0 ==> next == Requeue(2)) && (attempts == 6 ==> next == Requeue(128))
+        && (7 <= attempts < 256 ==> next == Requeue(256)) && (attempts >= 256 ==> next is AuthorityUnavailable);
+    assert(exact); // checks turn_deferred_result with turn_client::check_turn_deferred in fenced_timeout::turn::deferred_source_keeps_first_refusal_and_bounded_retry_delay
+}
 }

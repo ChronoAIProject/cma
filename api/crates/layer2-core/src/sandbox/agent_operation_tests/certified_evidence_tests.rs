@@ -558,6 +558,19 @@ async fn certified_deferred_retry_requires_original_detail_adjacency_and_live_au
             command.work.deferred_attempts.len(),
             usize::from(fault == 0)
         );
+        if fault == 0 {
+            let attempt = &command.work.deferred_attempts[0];
+            assert_eq!(attempt.dispatch, *case.command.work.dispatch.as_ref().unwrap());
+            assert_eq!(attempt.failed_at, case.log.last().unwrap().appended_at);
+            assert_eq!(attempt.failure_cursor, case.agent.conversation.last_seq);
+            assert_eq!(command.continuation_retry_delay(&attempt.failed_at), std::time::Duration::from_secs(2));
+            assert_eq!(command.continuation_retry_delay(&attempt.retry_after), std::time::Duration::ZERO);
+            assert_eq!(command.continuation_retry_delay("invalid"), std::time::Duration::ZERO);
+            assert!(command.work.lease.is_none());
+            assert!(command.work.dispatch.is_none());
+            assert!(command.work.failure.is_none());
+            assert!(command.work.observation.is_none());
+        }
         if fault == 3 {
             assert_eq!(
                 command.work.failure.unwrap().code,

@@ -1,5 +1,8 @@
 //! Retry only an exact durable proof that the ordered writer performed no IO.
 use super::*;
+use cma_operation_runner::fenced_timeout::turn_rules::{
+    turn_deferred, DeferredAction, DeferredSource, TurnClock,
+};
 use serde::{Deserialize, Serialize};
 
 pub const SOURCE_DEFERRED_FAILURE: &str = "input_authority_unavailable_before_write";
@@ -33,16 +36,21 @@ pub(in crate::sandbox) fn deferred_detail(
     .expect("typed continuation proof")
 }
 impl AdmittedAgentCommand {
+    // formal: blocked — Read the original retry timestamp and compute remaining wait. | Parsed wall times | turn_deferred preserves absent, malformed and due timestamps as zero. | sandbox::agent_operation_tests::command_evidence_tests::certified_evidence_tests::certified_deferred_retry_requires_original_detail_adjacency_and_live_authority
     pub fn continuation_retry_delay(&self, now: &str) -> std::time::Duration {
-        let delay = self
-            .work
-            .deferred_attempts
-            .last()
-            .and_then(|attempt| crate::seconds_from_rfc3339(&attempt.retry_after))
-            .zip(crate::seconds_from_rfc3339(now))
-            .map_or(0, |(until, now)| until.saturating_sub(now));
-        std::time::Duration::from_secs(delay)
+        let retry = self.work.deferred_attempts.last()
+            .and_then(|attempt| crate::seconds_from_rfc3339(&attempt.retry_after));
+        let action = turn_deferred(DeferredSource::Remaining {
+            retry,
+            now: crate::seconds_from_rfc3339(now),
+        });
+        let DeferredAction::Wait(seconds) = action else {
+            unreachable!("remaining delay only selects a wait");
+        };
+        std::time::Duration::from_secs(seconds)
     }
+
+    // formal: blocked — Keep the first refusal or requeue the exact prewrite attempt. | Agent and command snapshot, sampled clock and retained dispatch | turn_deferred selects refusal and backoff before the original timestamp and mutation. | sandbox::agent_operation_tests::command_evidence_tests::certified_evidence_tests::certified_deferred_retry_requires_original_detail_adjacency_and_live_authority
     pub(super) fn defer_source_attempt(
         &mut self,
         agent: &crate::sandbox::Agent,
@@ -51,32 +59,35 @@ impl AdmittedAgentCommand {
         at: &str,
     ) -> Result<(), CommandLedgerError> {
         let now = crate::now_rfc3339();
-        let refusal = if !allowed {
-            Some(CommandFailureCode::AuthorityRevoked)
-        } else if self.queue_expired(&now) {
-            Some(CommandFailureCode::QueueTimeout)
-        } else if agent.requested_stop_reason.is_some()
-            || agent.status != crate::sandbox::AgentStatus::Ready
-            || agent.conversation.active_turn.is_some()
-        {
-            Some(CommandFailureCode::AgentUnavailable)
-        } else if self.work.deferred_attempts.len() >= MAX_DEFERRED_ATTEMPTS {
-            Some(CommandFailureCode::AuthorityUnavailable)
-        } else {
-            None
+        let source = DeferredSource::Retry {
+            allowed,
+            clock: TurnClock {
+                now: crate::seconds_from_rfc3339(&now),
+                deadline: crate::seconds_from_rfc3339(&self.queue_deadline),
+            },
+            stopping: agent.requested_stop_reason.is_some(),
+            ready: agent.status == crate::sandbox::AgentStatus::Ready,
+            active: agent.conversation.active_turn,
+            attempts: self.work.deferred_attempts.len(),
+            limit: MAX_DEFERRED_ATTEMPTS,
+            dispatch: self.work.dispatch.is_some(),
         };
-        if let Some(code) = refusal {
-            self.work.failure = Some(CommandFailure { code, at: now });
-            return Ok(());
-        }
-        let dispatch = self
-            .work
-            .dispatch
-            .take()
-            .ok_or(CommandLedgerError::Corrupt)?;
-        let delay = 2_u64
-            .pow((self.work.deferred_attempts.len() as u32 + 1).min(8))
-            .min(300);
+        let delay = match turn_deferred(source) {
+            DeferredAction::Requeue(delay) => delay,
+            DeferredAction::Corrupt | DeferredAction::Wait(_) => return Err(CommandLedgerError::Corrupt),
+            refusal => {
+                let code = match refusal {
+                    DeferredAction::Revoked => CommandFailureCode::AuthorityRevoked,
+                    DeferredAction::Expired => CommandFailureCode::QueueTimeout,
+                    DeferredAction::AgentUnavailable => CommandFailureCode::AgentUnavailable,
+                    DeferredAction::AuthorityUnavailable => CommandFailureCode::AuthorityUnavailable,
+                    _ => return Err(CommandLedgerError::Corrupt),
+                };
+                self.work.failure = Some(CommandFailure { code, at: now });
+                return Ok(());
+            }
+        };
+        let dispatch = self.work.dispatch.take().ok_or(CommandLedgerError::Corrupt)?;
         let failed = crate::seconds_from_rfc3339(at).ok_or(CommandLedgerError::Corrupt)?;
         self.work.deferred_attempts.push(DeferredCommandAttempt {
             dispatch,

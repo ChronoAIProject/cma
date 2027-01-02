@@ -1846,3 +1846,31 @@ fn interrupt_cutoff_requires_the_original_write_and_expired_lease() {
     assert!(turn_interrupt_evidence(Verified { missed: false, status: Some(FinishStatus::InProgress) }));
     assert!(!turn_interrupt_evidence(Verified { missed: true, status: Some(FinishStatus::InProgress) }));
 }
+
+#[test]
+fn deferred_source_keeps_first_refusal_and_bounded_retry_delay() {
+    use DeferredAction::*;
+    use DeferredSource::*;
+    let retry = |allowed, now, stopping, ready, active, attempts, dispatch| turn_deferred(Retry {
+        allowed, clock: TurnClock { now, deadline: Some(10) }, stopping, ready, active,
+        attempts, limit: 256, dispatch,
+    });
+    assert_eq!(retry(false, Some(10), true, false, Some(4), 256, false), Revoked);
+    assert_eq!(retry(true, Some(10), true, false, Some(4), 256, false), Expired);
+    assert_eq!(retry(true, Some(9), true, true, None, 256, false), AgentUnavailable);
+    assert_eq!(retry(true, Some(9), false, false, None, 256, false), AgentUnavailable);
+    assert_eq!(retry(true, Some(9), false, true, Some(4), 256, false), AgentUnavailable);
+    assert_eq!(retry(true, Some(9), false, true, None, 256, false), AuthorityUnavailable);
+    assert_eq!(retry(true, Some(9), false, true, None, 0, false), Corrupt);
+    for attempts in 0..256 {
+        let expected = 2_u64.pow((attempts as u32 + 1).min(8)).min(300);
+        assert_eq!(retry(true, Some(9), false, true, None, attempts, true), Requeue(expected));
+    }
+    assert_eq!(retry(true, None, false, true, None, 0, true), Requeue(2));
+    for (retry, now, expected) in [
+        (Some(10), Some(9), 1), (Some(10), Some(10), 0), (Some(10), Some(11), 0),
+        (None, Some(10), 0), (Some(10), None, 0),
+    ] {
+        assert_eq!(turn_deferred(Remaining { retry, now }), Wait(expected));
+    }
+}
