@@ -7,6 +7,12 @@ mod hosted_observation;
 #[path = "boundary/retained_native_identity.rs"]
 mod retained_native_identity;
 
+#[path = "boundary/pool_model_admission.rs"]
+mod pool_model_admission;
+
+#[path = "boundary/template_network_admission.rs"]
+mod template_network_admission;
+
 #[path = "boundary/released_runtime.rs"]
 mod released_runtime;
 

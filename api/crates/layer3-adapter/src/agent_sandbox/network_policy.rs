@@ -1,10 +1,84 @@
 //! Operator-owned Template policy. The controller owns selectors and NetworkPolicies.
-use k8s_openapi::api::networking::v1::{NetworkPolicyEgressRule, NetworkPolicyIngressRule};
+use k8s_openapi::api::networking::v1::{
+    NetworkPolicyEgressRule, NetworkPolicyIngressRule, NetworkPolicyPeer, NetworkPolicyPort,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::rejected;
 use crate::Result;
+use cma_sandbox_adapter::template_network_admission::{
+    network_block, network_bytes, network_count, network_entries_valid, network_exclusion,
+    network_optional_list, network_parsed_address, network_peer_selectors_allowed, network_port,
+    network_writer_bytes, NetworkPort, NetworkRange,
+};
+
+// formal: no decision — Borrow ipnet's original host and inclusive address interval.
+fn addresses(network: ipnet::IpNet) -> NetworkRange {
+    match network {
+        ipnet::IpNet::V4(net) => NetworkRange {
+            ipv6: false,
+            address: net.addr().to_bits().into(),
+            first: net.network().to_bits().into(),
+            last: net.broadcast().to_bits().into(),
+        },
+        ipnet::IpNet::V6(net) => NetworkRange {
+            ipv6: true,
+            address: net.addr().to_bits(),
+            first: net.network().to_bits(),
+            last: net.broadcast().to_bits(),
+        },
+    }
+}
+
+// formal: no decision — Read the typed Kubernetes peer once and apply the original ipnet observation through cma_sandbox_adapter::template_network_admission.
+fn peer_allowed(peer: &NetworkPolicyPeer) -> bool {
+    network_entries_valid(peer.ip_block.as_slice(), |block| {
+        if !network_peer_selectors_allowed(
+            peer.namespace_selector.is_some(),
+            peer.pod_selector.is_some(),
+        ) {
+            return false;
+        }
+        let Some(network) = network_parsed_address(block.cidr.parse::<ipnet::IpNet>()) else {
+            return false;
+        };
+        let range = addresses(network);
+        let exclusions = network_optional_list(block.except.as_deref());
+        network_block(&block.cidr, &network.to_string(), range)
+            && network_count(exclusions.len())
+            && network_entries_valid(exclusions, |raw| {
+                let Some(excluded) = network_parsed_address(raw.parse::<ipnet::IpNet>()) else {
+                    return false;
+                };
+                let child = addresses(excluded);
+                // ipnet parses the original addresses and supplies inclusive same-family bounds.
+                network_block(raw, &excluded.to_string(), child) && network_exclusion(range, child)
+            })
+    })
+}
+
+// formal: no decision — Project the original Kubernetes port tag and forward it to cma_sandbox_adapter::template_network_admission::network_port.
+fn port_allowed(port: &NetworkPolicyPort) -> bool {
+    use k8s_openapi::apimachinery::pkg::util::intstr::IntOrString;
+
+    let observed = match &port.port {
+        Some(IntOrString::Int(number)) => NetworkPort::Number(*number),
+        Some(IntOrString::String(name)) => NetworkPort::Named(name),
+        None => NetworkPort::Any,
+    };
+    network_port(port.protocol.as_deref(), observed, port.end_port)
+}
+
+// formal: no decision — Supply the original rows to cma_sandbox_adapter::template_network_admission::network_entries_valid after their two size checks.
+fn rule_allowed(peers: Option<&[NetworkPolicyPeer]>, ports: Option<&[NetworkPolicyPort]>) -> bool {
+    let peers = network_optional_list(peers);
+    let ports = network_optional_list(ports);
+    network_count(peers.len())
+        && network_count(ports.len())
+        && network_entries_valid(peers, peer_allowed)
+        && network_entries_valid(ports, port_allowed)
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct NativeTemplateNetworkPolicy {
@@ -42,8 +116,9 @@ impl<'de> Deserialize<'de> for NativeTemplateNetworkPolicy {
 }
 
 impl NativeTemplateNetworkPolicy {
+    // formal: blocked — Decode the original Kubernetes policy through Serde after the byte bound. | serde_json and k8s-openapi | cma_sandbox_adapter::template_network_admission::network_bytes checks the original input length. | agent_sandbox::network_policy::tests::native_template_policy_byte_and_list_limits
     pub fn parse(raw: &str) -> Result<Self> {
-        if raw.len() > 64 * 1024 {
+        if network_bytes(0, raw.len()).is_none() {
             return Err(rejected("native Template network policy exceeds its bound"));
         }
         serde_json::from_str(raw).map_err(|_| rejected("invalid native Template network policy"))
@@ -76,18 +151,22 @@ impl NativeTemplateNetworkPolicy {
         crate::provider_request_digest(&("cma-static-netpol-v1", self))
     }
 
+    // formal: no decision — Traverse the original Serde, Kubernetes and ipnet values with cma_sandbox_adapter::template_network_admission rules for byte and list bounds, peers, exclusions and ports.
     pub(crate) fn validate(&self) -> Result<()> {
         struct ByteCounter {
             len: usize,
             limit: usize,
         }
         impl std::io::Write for ByteCounter {
+            // formal: no decision — Use cma_sandbox_adapter::template_network_admission::network_writer_bytes for the updated count and the original oversized result.
             fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-                self.len = self.len.saturating_add(buf.len());
-                if self.len > self.limit {
-                    return Err(std::io::Error::other("oversized"));
+                let (total, fits) = network_writer_bytes(self.len, buf.len(), self.limit);
+                self.len = total;
+                if fits {
+                    Ok(buf.len())
+                } else {
+                    Err(std::io::Error::other("oversized"))
                 }
-                Ok(buf.len())
             }
             fn flush(&mut self) -> std::io::Result<()> {
                 Ok(())
@@ -98,72 +177,23 @@ impl NativeTemplateNetworkPolicy {
             len: 0,
             limit: 64 * 1024,
         };
-        if self.ingress.len() > 64
-            || self.egress.len() > 64
+        if !network_count(self.ingress.len())
+            || !network_count(self.egress.len())
             || serde_json::to_writer(&mut counter, self).is_err()
         {
             return Err(invalid());
         }
-        for (peers, ports) in self
-            .ingress
-            .iter()
-            .map(|r| (&r.from, &r.ports))
-            .chain(self.egress.iter().map(|r| (&r.to, &r.ports)))
-        {
-            if peers.as_ref().is_some_and(|v| v.len() > 64)
-                || ports.as_ref().is_some_and(|v| v.len() > 64)
-            {
-                return Err(invalid());
-            }
-            for peer in peers.iter().flatten() {
-                if let Some(block) = &peer.ip_block {
-                    if peer.namespace_selector.is_some() || peer.pod_selector.is_some() {
-                        return Err(invalid());
-                    }
-                    let network = block.cidr.parse::<ipnet::IpNet>().map_err(|_| invalid())?;
-                    if network.to_string() != block.cidr
-                        || network.trunc() != network
-                        || block.except.as_ref().is_some_and(|v| v.len() > 64)
-                    {
-                        return Err(invalid());
-                    }
-                    for raw in block.except.iter().flatten() {
-                        let excluded = raw.parse::<ipnet::IpNet>().map_err(|_| invalid())?;
-                        if excluded.to_string() != *raw
-                            || excluded.trunc() != excluded
-                            || !network.contains(&excluded)
-                            || excluded == network
-                        {
-                            return Err(invalid());
-                        }
-                    }
-                }
-            }
-            for port in ports.iter().flatten() {
-                if port
-                    .protocol
-                    .as_deref()
-                    .is_some_and(|p| !matches!(p, "TCP" | "UDP" | "SCTP"))
-                {
-                    return Err(invalid());
-                }
-                let number = match &port.port {
-                    Some(k8s_openapi::apimachinery::pkg::util::intstr::IntOrString::Int(n))
-                        if (1..=65535).contains(n) =>
-                    {
-                        Some(*n)
-                    }
-                    None => None,
-                    _ => return Err(invalid()),
-                };
-                if port
-                    .end_port
-                    .is_some_and(|end| number.is_none_or(|begin| end < begin || end > 65535))
-                {
-                    return Err(invalid());
-                }
-            }
+        if !network_entries_valid(&self.ingress, |rule| {
+            rule_allowed(rule.from.as_deref(), rule.ports.as_deref())
+        }) || !network_entries_valid(&self.egress, |rule| {
+            rule_allowed(rule.to.as_deref(), rule.ports.as_deref())
+        }) {
+            return Err(invalid());
         }
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "network_policy_tests.rs"]
+mod tests;

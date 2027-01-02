@@ -1,0 +1,5 @@
+--- a/src/pool_model_admission.rs
++++ b/src/pool_model_admission.rs
+@@ -82,1 +82,1 @@
+-        Ok(bytes) if bytes > 64 * 1024 => PoolEncodingAdmission::Oversized,
++        Ok(bytes) if bytes >= 64 * 1024 => PoolEncodingAdmission::Oversized,

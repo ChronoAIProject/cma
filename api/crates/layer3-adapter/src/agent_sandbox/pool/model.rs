@@ -1,3 +1,8 @@
+use cma_sandbox_adapter::pool_model_admission::{
+    pool_claim_admission_allowed, pool_encoding_admission, pool_home_admission,
+    pool_image_admission, PoolClaimAdmission, PoolEncodingAdmission, PoolHomeAdmission,
+    PoolImageAdmission,
+};
 use kube::{api::DynamicObject, ResourceExt};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -56,47 +61,51 @@ impl NativePoolSpec {
         self.validate_with(crate::runtime_bootstrap::admit_pool_image)
     }
 
+    // formal: no decision — Preserve Runtime and Home refusals, then apply cma_sandbox_adapter::pool_model_admission::{pool_home_admission, pool_encoding_admission, pool_image_admission} to the original layout, serialized size and image fields.
     pub(super) fn validate_with(&self, admit_image: fn(&RuntimeImage) -> Result<()>) -> Result<()> {
         admit_image(&self.image)?;
         self.home.validate()?;
-        if self.cold_canary && !(self.home.is_native_vct() && self.home.mounts_full_home()) {
-            return Err(rejected(
-                "runtime canary pools require native full-home allocation",
-            ));
-        }
-        if self.home.mounts_full_home()
-            && self
-                .image
+        match pool_home_admission(
+            self.cold_canary,
+            self.home.mode,
+            self.image
                 .labels
                 .get(crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL)
-                .map(String::as_str)
-                != Some(crate::runtime_versions::RUNTIME_HOME_LAYOUT_VERSION)
-        {
-            return Err(rejected("image does not support full /home initialization"));
+                .map(String::as_str),
+            crate::runtime_versions::RUNTIME_HOME_LAYOUT_VERSION,
+        ) {
+            PoolHomeAdmission::CanaryNeedsFullHome => {
+                return Err(rejected(
+                    "runtime canary pools require native full-home allocation",
+                ))
+            }
+            PoolHomeAdmission::MissingFullHomeLabel => {
+                return Err(rejected("image does not support full /home initialization"))
+            }
+            PoolHomeAdmission::Accepted => {}
         }
-        if serde_json::to_vec(self)
-            .map_err(|_| rejected("invalid native pool configuration"))?
-            .len()
-            > 64 * 1024
-        {
-            return Err(rejected("native pool configuration exceeds its bound"));
+        match pool_encoding_admission(serde_json::to_vec(self).map(|bytes| bytes.len())) {
+            PoolEncodingAdmission::Unencodable => {
+                return Err(rejected("invalid native pool configuration"))
+            }
+            PoolEncodingAdmission::Oversized => {
+                return Err(rejected("native pool configuration exceeds its bound"))
+            }
+            PoolEncodingAdmission::Accepted => {}
         }
-        let Some((name, digest)) = self.image.uri.rsplit_once("@sha256:") else {
-            return Err(rejected("pool image must be pinned by digest"));
-        };
-        if name.is_empty()
-            || !crate::provider_finality::digest(digest)
-            || self.image.uri.len() > 2048
-            || self.image.uri.chars().any(char::is_whitespace)
-            || !(1..=1_048_576).contains(&self.cpu_millis)
-            || !(1..=1_048_576).contains(&self.memory_mib)
-            || !super::super::model::dns_label(&self.home.storage_class)
-            || (!self.home.is_native_vct()
-                && !super::super::model::dns_label(&self.home.template_name))
-        {
-            return Err(rejected("invalid native warm pool configuration"));
+        match pool_image_admission(
+            &self.image.uri,
+            self.image.uri.rsplit_once("@sha256:"),
+            self.cpu_millis,
+            self.memory_mib,
+            &self.home,
+        ) {
+            PoolImageAdmission::Unpinned => Err(rejected("pool image must be pinned by digest")),
+            PoolImageAdmission::InvalidSpec => {
+                Err(rejected("invalid native warm pool configuration"))
+            }
+            PoolImageAdmission::Accepted => Ok(()),
         }
-        Ok(())
     }
 }
 
@@ -139,6 +148,7 @@ pub struct NativePoolClaimRequest {
 }
 
 impl NativePoolClaimRequest {
+    // formal: no decision — Validate the original spec, network policy and Home, then pass the original Claim fields to cma_sandbox_adapter::pool_model_admission::pool_claim_admission_allowed.
     pub fn validate(&self) -> Result<()> {
         self.pool
             .spec
@@ -147,31 +157,22 @@ impl NativePoolClaimRequest {
             policy.validate()?;
         }
         self.home.validate()?;
-        if self.runtime_generation == 0
-            || self.home.policy != self.pool.spec.home
-            || !crate::provider_finality::digest(&self.pool.config_sha256)
-            || !super::super::model::dns_label(&self.pool.pod_policy.service_account)
-            || self
-                .pool
-                .pod_policy
-                .runtime_class
-                .as_ref()
-                .is_some_and(|v| !super::super::model::dns_label(v))
-            || self
-                .pool
-                .pod_policy
-                .image_pull_secrets
-                .iter()
-                .any(|v| !super::super::model::dns_label(v))
-            || [
+        let pod = &self.pool.pod_policy;
+        if !pool_claim_admission_allowed(PoolClaimAdmission {
+            generation: self.runtime_generation,
+            request_home: &self.home.policy,
+            template_home: &self.pool.spec.home,
+            config_digest: &self.pool.config_sha256,
+            service_account: &pod.service_account,
+            runtime_class: pod.runtime_class.as_deref(),
+            pull_secrets: &pod.image_pull_secrets,
+            resource_labels: &[
                 &self.pool.name,
                 &self.pool.uid,
                 &self.pool.template_name,
                 &self.pool.template_uid,
-            ]
-            .into_iter()
-            .any(|v| !super::super::model::dns_label(v))
-        {
+            ],
+        }) {
             return Err(rejected("invalid native pool claim authority"));
         }
         Ok(())

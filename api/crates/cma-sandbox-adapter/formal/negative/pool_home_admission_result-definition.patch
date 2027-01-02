@@ -1,0 +1,10 @@
+--- a/src/pool_model_admission_spec.rs
++++ b/src/pool_model_admission_spec.rs
+@@ -29,3 +29,4 @@
+-    &&& (result is CanaryNeedsFullHome <==> canary && !full)
+-    &&& (result is MissingFullHomeLabel <==> full && !supported)
+-    &&& (result is Accepted <==> (full && supported) || (!full && !canary))
++    ||| (result is Accepted && canary && !full)
++    ||| ((result is CanaryNeedsFullHome <==> canary && !full)
++        && (result is MissingFullHomeLabel <==> full && !supported)
++        && (result is Accepted <==> (full && supported) || (!full && !canary)))

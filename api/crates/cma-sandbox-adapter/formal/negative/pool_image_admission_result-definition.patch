@@ -1,0 +1,6 @@
+--- a/src/pool_model_admission_spec.rs
++++ b/src/pool_model_admission_spec.rs
+@@ -62,2 +62,1 @@
+-    &&& (result is InvalidSpec <==> pinned is Some && !spec)
+-    &&& (result is Accepted <==> spec)
++    &&& (result is InvalidSpec ==> pinned is Some && !spec)

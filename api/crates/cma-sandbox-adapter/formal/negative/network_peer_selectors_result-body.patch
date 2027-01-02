@@ -1,0 +1,5 @@
+--- a/src/template_network_admission.rs
++++ b/src/template_network_admission.rs
+@@ -74,1 +74,1 @@
+-    !namespace && !pod
++    !namespace || !pod

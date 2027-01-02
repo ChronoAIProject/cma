@@ -87,28 +87,29 @@ impl NativePoolHomeOrigin {
     }
 }
 
+// formal: no decision — Read the original manifest labels and follow cma_sandbox_adapter::pool_model_admission::recorded_pool_admission.
 pub(super) fn validate_recorded_image(image: &RuntimeImage) -> Result<()> {
     use crate::runtime_bootstrap::{admit_pool_image, RUNTIME_BOOTSTRAP_LABEL};
+    use cma_sandbox_adapter::pool_model_admission::{
+        recorded_pool_admission, RecordedPoolAdmission,
+    };
 
-    if image
-        .labels
-        .get(crate::RUNTIME_CONTRACT_LABEL)
-        .map(String::as_str)
-        != Some("3")
-    {
-        return admit_pool_image(image);
-    }
-    if image
-        .labels
-        .get(RUNTIME_BOOTSTRAP_LABEL)
-        .map(String::as_str)
-        != Some("1")
-    {
-        return Err(rejected(
+    match recorded_pool_admission(
+        image
+            .labels
+            .get(crate::RUNTIME_CONTRACT_LABEL)
+            .map(String::as_str),
+        image
+            .labels
+            .get(RUNTIME_BOOTSTRAP_LABEL)
+            .map(String::as_str),
+    ) {
+        RecordedPoolAdmission::CheckCurrent => admit_pool_image(image),
+        RecordedPoolAdmission::Accept => Ok(()),
+        RecordedPoolAdmission::Refuse => Err(rejected(
             "recorded image does not support runtime pool assignment",
-        ));
+        )),
     }
-    Ok(())
 }
 
 pub(super) fn digest(config: &AgentSandboxConfig, spec: &NativePoolSpec) -> Result<String> {
