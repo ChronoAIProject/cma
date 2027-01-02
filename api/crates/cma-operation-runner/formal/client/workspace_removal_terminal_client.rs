@@ -45,12 +45,59 @@ verus! {
         assert(verdict is Corrupt); // checks memory_removal_roster_result as memory_removal_roster_result with workspace_removal_terminal_client::claimed_roster_distinguishes_corruption_from_drift in workspace_removal_terminal::claimed_roster_distinguishes_corruption_from_drift
     }
 
+    pub fn claimed_roster_requires_both_ordered_lists_and_both_links(
+        scope: RemovalChildScope<'_>, agent_id: &str, worktree_id: &str, other: &str,
+    )
+        requires other@ != agent_id@, other@ != worktree_id@,
+    {
+        let agent = ObservedRemovalAgent {
+            id: agent_id,
+            scope,
+            status: AgentStatus::Deleted,
+            worktree: Some(RemovalAgentLink { workspace: scope.workspace_id, agent: Some(agent_id) }),
+        };
+        let worktree = ObservedRemovalWorktree {
+            id: worktree_id,
+            scope,
+            expects_agent: true,
+            agent: Some(RemovalWorktreeLink { workspace: scope.workspace_id, worktree: worktree_id }),
+        };
+        let expected = RemovalVictims { agents: &[agent_id], worktrees: &[worktree_id] };
+        let missing = RemovalVictims { agents: &[], worktrees: &[worktree_id] };
+        let wrong_id = RemovalVictims { agents: &[other], worktrees: &[worktree_id] };
+        let deleted_unlinked = ObservedRemovalAgent {
+            id: agent_id, scope, status: AgentStatus::Deleted, worktree: None,
+        };
+        let live_unlinked = ObservedRemovalAgent {
+            id: agent_id, scope, status: AgentStatus::Stopped, worktree: None,
+        };
+        let wrong_backlink = ObservedRemovalWorktree {
+            id: worktree_id,
+            scope,
+            expects_agent: true,
+            agent: Some(RemovalWorktreeLink { workspace: scope.workspace_id, worktree: other }),
+        };
+        let exact = memory_removal_roster(scope, expected, &[agent], &[worktree]);
+        let drift = memory_removal_roster(scope, missing, &[agent], &[worktree]);
+        let changed = memory_removal_roster(scope, wrong_id, &[agent], &[worktree]);
+        let deleted = memory_removal_roster(scope, expected, &[deleted_unlinked], &[worktree]);
+        let live = memory_removal_roster(scope, missing, &[live_unlinked], &[worktree]);
+        let reverse = memory_removal_roster(scope, expected, &[agent], &[wrong_backlink]);
+        assert(exact is Matched);
+        assert(drift is Conflict && changed is Conflict);
+        assert(deleted is Conflict && reverse is Conflict);
+        assert(live is Corrupt);
+    }
+
     pub fn roster_gate_requires_exact_terminal_evidence() {
         let waiting = memory_removal_evidence(MemoryRemovalRoster::Matched, None);
         let wrong = memory_removal_evidence(MemoryRemovalRoster::Conflict, Some(true));
         let corrupt = memory_removal_evidence(MemoryRemovalRoster::Corrupt, Some(true));
         let terminal = memory_removal_evidence(MemoryRemovalRoster::Matched, Some(true));
         let missing = memory_removal_evidence(MemoryRemovalRoster::Matched, Some(false));
+        let wrong_before_read = memory_removal_evidence(MemoryRemovalRoster::Conflict, None);
+        let corrupt_before_read = memory_removal_evidence(MemoryRemovalRoster::Corrupt, None);
+        assert(wrong_before_read is Conflict && corrupt_before_read is Corrupt);
         assert(waiting is Read && wrong is Conflict && corrupt is Corrupt && terminal is Accepted && missing is Conflict); // checks memory_removal_evidence_result as memory_removal_evidence_result with workspace_removal_terminal_client::roster_gate_requires_exact_terminal_evidence in workspace_removal_terminal::roster_gate_requires_exact_terminal_evidence
     }
 
@@ -62,6 +109,8 @@ verus! {
 
     pub fn validation_reads_only_the_deleted_agents() {
         let live = memory_removal_agent_evidence(AgentStatus::Stopped, None);
+        let irrelevant = memory_removal_agent_evidence(AgentStatus::Stopped, Some(false));
+        assert(irrelevant is Accepted);
         let deleted = memory_removal_agent_evidence(AgentStatus::Deleted, None);
         let refused = memory_removal_agent_evidence(AgentStatus::Deleted, Some(false));
         let accepted = memory_removal_agent_evidence(AgentStatus::Deleted, Some(true));
@@ -72,6 +121,11 @@ verus! {
         let removed = MemoryOfflineWorktree { status: WorktreeStatus::Removed, linked_agent: None };
         let live = MemoryOfflineWorktree { status: WorktreeStatus::Ready, linked_agent: Some(AgentStatus::Stopped) };
         let deleted = MemoryOfflineWorktree { status: WorktreeStatus::Ready, linked_agent: Some(AgentStatus::Deleted) };
+        let orphan = MemoryOfflineWorktree { status: WorktreeStatus::Ready, linked_agent: None };
+        let empty = memory_offline_children(&[]);
+        let eligible = memory_offline_children(&[removed, live]);
+        let unlinked = memory_offline_children(&[removed, orphan]);
+        assert(empty && eligible && !unlinked);
         let result = memory_offline_children(&[removed, live, deleted]);
         assert(!result); // checks memory_offline_children_result as memory_offline_children_result with workspace_removal_terminal_client::offline_roster_needs_the_last_worktree in workspace_removal_terminal::offline_roster_needs_the_last_worktree
     }
@@ -80,6 +134,8 @@ verus! {
         use MemoryRetainedObservation as Seen;
         let paused = memory_retained_action(Seen::Parent { status: SandboxStatus::Paused, stopped: true });
         let retired = memory_retained_action(Seen::Parent { status: SandboxStatus::Retired, stopped: true });
+        let pending = memory_retained_action(Seen::Parent { status: SandboxStatus::Paused, stopped: false });
+        assert(pending is SkipOfflineChildren);
         let terminal = memory_retained_action(Seen::Initial { terminal: true });
         let initial = memory_retained_action(Seen::Initial { terminal: false });
         let deleted = memory_retained_action(Seen::Child(AgentStatus::Deleted));
