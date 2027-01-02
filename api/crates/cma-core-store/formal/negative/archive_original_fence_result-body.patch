@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/seal_rules.rs
++++ b/src/retirement_archive/seal_rules.rs
+@@ -107,3 +107,3 @@
+     if kind == MajorOpKind::RetireSandbox
+-        && phase == OpExecPhase::Executing
++        && (phase == OpExecPhase::Executing || phase == OpExecPhase::FencingRollback)
+         && current > 0
