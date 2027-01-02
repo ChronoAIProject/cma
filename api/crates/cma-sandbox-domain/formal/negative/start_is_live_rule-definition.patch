@@ -1,9 +1,9 @@
 --- a/src/lease/startup_custody_spec.rs
 +++ b/src/lease/startup_custody_spec.rs
-@@ -28,5 +28,5 @@
- pub open spec fn is_live_start(stored: &ActiveOpLease, recovery: bool, now_ms: i64) -> bool {
-     let row = lease_facts(stored);
--    now_ms < row.5 && (!recovery ==> row.7 is Executing && now_ms < row.6)
-+    now_ms < row.5 && (!recovery ==> row.7 is Executing)
+@@ -32,5 +32,5 @@
+ 
+ pub open spec fn start_is_live_rule(stored: &ActiveOpLease, recovery: bool, now_ms: i64, live: bool) -> bool {
+-    live == is_live_start(stored, recovery, now_ms)
++    is_live_start(stored, recovery, now_ms) ==> live
  }
  
