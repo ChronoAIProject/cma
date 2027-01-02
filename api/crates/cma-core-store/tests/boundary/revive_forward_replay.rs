@@ -10,6 +10,7 @@ fn the_forward_replay_needs_both_scalar_digests() {
     assert!(revive_forward_replay_row_matches(&row, "dispatch", "receipt"));
     assert!(!revive_forward_replay_row_matches(&row, "other", "receipt"));
     assert!(!revive_forward_replay_row_matches(&row, "dispatch", "other"));
+    assert!(!revive_forward_replay_row_matches(&row, "receipt", "dispatch"));
 
     for (field, value) in [
         ("op_revive_dispatch", Bson::Array(vec![doc! {"payload_sha256": "dispatch"}.into()])),

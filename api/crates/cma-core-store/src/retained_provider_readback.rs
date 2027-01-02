@@ -16,6 +16,7 @@ pub mod revive_forward_replay;
 pub mod revive_readback_rules;
 pub mod rules;
 pub mod settlement_rules;
+pub mod source_rules;
 pub mod transition_permit_rules;
 
 use rules::{
@@ -399,12 +400,17 @@ pub fn read_forward_provider_permit(
     row: &Document,
     expected: &ExpectedProviderPermit<'_>,
 ) -> Result<RuntimeTransitionPermit, SandboxStoreError> {
-    let permit = bson::deserialize_from_document(
-        row.get_document("op_runtime_transition_permit")
-            .map_err(|_| SandboxStoreError::Conflict)?
-            .clone(),
-    )
-    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let permit = decode_forward_provider_permit(row)?;
     check_provider_permit(&permit, expected)?;
     Ok(permit)
+}
+
+// formal: no decision — Pass the exact document read and decoder to cma_core_store::retained_provider_readback::source_rules::decode_forward_permit_observation. | BSON and Serde codecs | Native case retained_provider_readback::retained_forward_permit_binds_provider_authority
+fn decode_forward_provider_permit(row: &Document) -> Result<RuntimeTransitionPermit, SandboxStoreError> {
+    source_rules::decode_forward_permit_observation(
+        row.get_document("op_runtime_transition_permit"),
+        SandboxStoreError::Conflict,
+        |document| bson::deserialize_from_document(document.clone())
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string())),
+    )
 }
