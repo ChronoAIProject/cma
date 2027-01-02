@@ -1,0 +1,7 @@
+--- a/src/home_validation_spec.rs
++++ b/src/home_validation_spec.rs
+@@ -49,3 +49,3 @@
+         } else if released && !pool.cleaned {
+-            result == Err(HomeValidationRefusal::Release)
++            result is Err
+         } else if receipt is Some && !exact_native_storage(pool.assigned, receipt->0.storage) {

@@ -1,0 +1,6 @@
+--- a/src/home_validation_spec.rs
++++ b/src/home_validation_spec.rs
+@@ -136,3 +136,2 @@
+             &&& result->Ok_0.sandbox_uid@ == origin.sandbox_uid@
+-            &&& result->Ok_0.pvc_uid@ == origin.pvc_uid@
+         },

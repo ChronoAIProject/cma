@@ -385,6 +385,7 @@ items = [
     "HomeSnapshotViewStore::prepare_view",
     "HomeSnapshotViewStore::remove_view",
     "HomeSnapshotViewStore::view_inventory",
+    "home_validation",
     "HomeVolumeAttachment",
     "HomeVolumeAttachment::identity",
     "HomeVolumeAttachment::receipt",

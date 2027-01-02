@@ -12,6 +12,9 @@ use layer3_adapter::{
     agent_sandbox::{
         retained_native_claim_fields, retained_native_cleanup_observation, retained_native_request_fields,
     },
+    home_validation::{
+        HomeReceiptCheck, HomeValidationRefusal, NativeHomeCheck, validate_home_record,
+    },
     observe_prepared_volume_receipt, HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt,
     HomeVolumeRequest,
 };
@@ -77,31 +80,30 @@ impl SandboxHome {
         Ok(home)
     }
 
+    // formal: open — Provider request and receipt validation and model error mapping remain synchronous boundaries. | layer3_adapter::home_validation::validate_home_record proves the order and exact storage identity. | home_validation::home_validation_keeps_first_error_and_exact_storage
     pub fn validate(&self, id: &SandboxId) -> Result<(), SandboxModelError> {
-        self.request.validate().map_err(|_| invalid())?;
-        if self.request.sandbox_id != id.as_str() {
-            return Err(invalid());
-        }
-        if let Some(receipt) = &self.receipt {
-            receipt.validate_for(&self.request).map_err(|_| invalid())?;
-        }
-        if let Some(native) = &self.native_pool {
-            native.validate_for(&self.request)?;
-            if self.released && !native.cleaned {
-                return Err(invalid());
-            }
-            if let Some(receipt) = &self.receipt {
-                let name = native
+        validate_home_record(
+            || self.request.validate().is_ok(),
+            (self.request.sandbox_id.as_str(), id.as_str()),
+            self.receipt.as_ref().map(|receipt| HomeReceiptCheck {
+                validate: move || receipt.validate_for(&self.request).is_ok(),
+                storage: receipt.storage_reference.as_bytes(),
+            }),
+            self.native_pool.as_deref().map(|native| NativeHomeCheck {
+                validate: move || native.validate_for(&self.request).err(),
+                cleaned: native.cleaned,
+                assigned: native
                     .claim
                     .as_ref()
-                    .and_then(|claim| claim.sandbox_name.as_ref())
-                    .ok_or_else(invalid)?;
-                if receipt.storage_reference != format!("home-{name}") {
-                    return Err(invalid());
-                }
-            }
-        }
-        Ok(())
+                    .and_then(|claim| claim.sandbox_name.as_deref())
+                    .map(str::as_bytes),
+            }),
+            self.released,
+        )
+        .map_err(|refusal| match refusal {
+            HomeValidationRefusal::Native(error) => error,
+            _ => invalid(),
+        })
     }
 
     pub fn bind(&mut self, receipt: HomeVolumeReceipt) -> Result<(), SandboxModelError> {
