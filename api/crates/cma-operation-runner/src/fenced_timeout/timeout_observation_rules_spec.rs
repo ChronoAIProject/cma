@@ -17,13 +17,13 @@ pub open spec fn custody_clock_rule<E>(
     result: CustodyClock,
 ) -> bool {
     &&& (result is LookAgain <==> now is Err)
-    &&& (result is Expired <==> now matches Ok(sample) && sample >= deadline)
-    &&& (result matches CustodyClock::Wait(ms) ==> now matches Ok(sample) && sample < deadline
+    &&& (result is Expired <==> (now matches Ok(sample) && sample >= deadline))
+    &&& (result matches CustodyClock::Wait(ms) ==> (now matches Ok(sample) && sample < deadline
         && ms as int == if deadline as int - sample as int > i64::MAX as int {
             i64::MAX as int
         } else {
             deadline as int - sample as int
-        })
+        }))
 }
 
 } // verus!
