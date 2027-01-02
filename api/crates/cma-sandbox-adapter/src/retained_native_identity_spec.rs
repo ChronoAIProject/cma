@@ -30,16 +30,13 @@ pub open spec fn retained_member_identity(member: NativePoolMember) -> (Seq<char
 
 pub open spec fn retained_cleanup_equal(left: RetainedCleanup<'_>, right: RetainedCleanup<'_>) -> bool {
     &&& same_native_claim_fields(left.request, right.request)
-    &&& match (left.recorded, right.recorded) {
-        (None, None) => true,
-        (Some(a), Some(b)) => same_native_claim_fields(a, b),
-        _ => false,
-    }
+    &&& (left.recorded is Some) == (right.recorded is Some)
+    &&& ((left.recorded matches Some(a) && right.recorded matches Some(b))
+        ==> same_native_claim_fields(a, b))
     &&& left.members@.len() == right.members@.len()
     &&& forall|i: int| 0 <= i < left.members@.len() ==>
         retained_member_identity(#[trigger] left.members@[i]) == retained_member_identity(right.members@[i])
 }
-
 
 pub open spec fn retained_cleanup_identity(left: RetainedCleanup<'_>, right: RetainedCleanup<'_>, result: bool) -> bool {
     result == retained_cleanup_equal(left, right)

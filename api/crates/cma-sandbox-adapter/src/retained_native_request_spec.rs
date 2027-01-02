@@ -55,10 +55,7 @@ pub open spec fn native_request_fields_rule(
 }
 
 pub open spec fn policy_text(field: ClaimField<'_>, expected: Seq<char>) -> bool {
-    match field {
-        Text(value) => value@ == expected,
-        _ => false,
-    }
+    field matches Text(value) && value@ == expected
 }
 
 pub open spec fn native_policy_projection_rule(
