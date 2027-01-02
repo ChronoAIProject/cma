@@ -111,3 +111,11 @@ pub fn delete_purge_matches(
         && matches!(authority.boot, Some(boot) if boot == provenance.boot)
         && matches!(authority.home, Some(home) if home == provenance.home)
 }
+
+pub mod terminal;
+
+pub mod terminal_receipt;
+
+pub mod receipt_route;
+
+pub mod claim_terminal;

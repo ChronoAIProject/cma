@@ -1,0 +1,7 @@
+--- a/src/delete_publication/terminal_receipt_spec.rs
++++ b/src/delete_publication/terminal_receipt_spec.rs
+@@ -52,3 +52,3 @@
+         evidence matches DeleteReceiptEvidence::Purged { fence: _, slot: _, operation }
+-            && key@ == operation@)
++            && key@ == key@)
+ }

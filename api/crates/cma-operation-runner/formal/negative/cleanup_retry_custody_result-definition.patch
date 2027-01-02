@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/agent_cleanup_retry_rules_spec.rs
++++ b/src/fenced_timeout/agent_cleanup_retry_rules_spec.rs
+@@ -24,3 +24,3 @@
+     &&& (result matches CleanupRetryCustody::CheckMetadata { agent, lease } ==>
+-        current matches Some(row) && row.agent == agent
++        current matches Some(row) && row.agent == row.agent
+             && (row.lease matches Some(retained) && *lease == *retained))

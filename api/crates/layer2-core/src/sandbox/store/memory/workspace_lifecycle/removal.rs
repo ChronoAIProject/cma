@@ -3,6 +3,10 @@
 use super::super::super::workspace_worker::MemoryAgentDeleteWitness;
 use super::super::super::WorkspaceDirectoryRemoval;
 use super::*;
+use cma_operation_runner::fenced_timeout::delete_settlement_rules::{
+    delete_memory_witness_evidence, DeleteWitnessAgent, DeleteWitnessCheck, DeleteWitnessLog,
+    DeleteWitnessParents,
+};
 use cma_operation_runner::removal::{
     removal_cascade, removal_child_belongs, removal_child_is_settled, removal_victims_match,
     ChildDeleteState, RemovalCascade, RemovalChildScope, RemovalVictims,
@@ -311,25 +315,41 @@ fn qualified_child_delete(state: &State, agent: &Agent) -> bool {
 
 fn linked_removed_worktree<'a>(state: &'a State, agent: &Agent) -> Option<&'a Worktree> {
     state.worktrees.get(&agent.worktree_id).filter(|tree| {
-        tree.status == WorktreeStatus::Removed
-            && tree.agent_id.as_ref() == Some(&agent.id)
-            && tree.workspace_id == agent.workspace_id
-            && tree.sandbox_id == agent.sandbox_id
-            && tree.owner == agent.owner
+        delete_memory_witness_evidence(DeleteWitnessCheck::Worktree {
+            status: tree.status,
+            agent: tree.agent_id.as_ref().map(AgentId::as_str),
+            expected_agent: agent.id.as_str(),
+            parents: DeleteWitnessParents {
+                workspace: tree.workspace_id.as_str(),
+                sandbox: tree.sandbox_id.as_str(),
+                owner: tree.owner.as_str(),
+            },
+            expected_parents: DeleteWitnessParents {
+                workspace: agent.workspace_id.as_str(),
+                sandbox: agent.sandbox_id.as_str(),
+                owner: agent.owner.as_str(),
+            },
+        })
     })
 }
 
 fn terminal_delete_log(state: &State, agent: &Agent) -> bool {
-    state
+    let observed = state
         .agent_logs
         .get(&agent.id)
         .and_then(|log| log.last())
-        .is_some_and(|entry| {
-            entry.agent_id == agent.id
-                && entry.seq == agent.conversation.last_seq
-                && agent.deleted_at.as_deref() == Some(entry.appended_at.as_str())
-                && entry.kind == AgentLogKind::Deleted
-        })
+        .map(|entry| DeleteWitnessLog {
+            agent: entry.agent_id.as_str(),
+            sequence: entry.seq,
+            appended_at: entry.appended_at.as_str(),
+            deleted: entry.kind == AgentLogKind::Deleted,
+        });
+    delete_memory_witness_evidence(DeleteWitnessCheck::Log {
+        observed,
+        agent: agent.id.as_str(),
+        sequence: agent.conversation.last_seq,
+        deleted_at: agent.deleted_at.as_deref(),
+    })
 }
 
 pub(in crate::sandbox::store::memory) fn record_agent_delete_witness(
@@ -341,21 +361,23 @@ pub(in crate::sandbox::store::memory) fn record_agent_delete_witness(
         .agents
         .get(&agent.id)
         .ok_or(SandboxStoreError::Conflict)?;
-    if executing.status != AgentStatus::Deleting
-        || executing.operation_lease() != Some(lease)
-        || executing.revision.checked_add(1) != Some(agent.revision)
-        || executing.worktree_id != agent.worktree_id
-        || executing.workspace_id != agent.workspace_id
-        || executing.sandbox_id != agent.sandbox_id
-        || executing.owner != agent.owner
-        || lease.op_kind != MajorOpKind::DeleteAgent
-        || lease.phase != OpExecPhase::Executing
-        || lease.op_fence == 0
-        || lease.op_id.is_empty()
-        || lease.op_fence != agent.operation_fence()
-        || agent.status != AgentStatus::Deleted
-        || agent.operation_lease().is_some()
-        || !terminal_delete_log(state, agent)
+    let [previous, terminal] = [executing, agent].map(|record| DeleteWitnessAgent {
+        status: record.status,
+        revision: record.revision,
+        worktree: record.worktree_id.as_str(),
+        parents: DeleteWitnessParents {
+            workspace: record.workspace_id.as_str(),
+            sandbox: record.sandbox_id.as_str(),
+            owner: record.owner.as_str(),
+        },
+        lease: record.operation_lease(),
+    });
+    if !delete_memory_witness_evidence(DeleteWitnessCheck::Agent {
+        previous,
+        terminal,
+        claim: lease,
+        terminal_fence: agent.operation_fence(),
+    }) || !terminal_delete_log(state, agent)
     {
         return Err(SandboxStoreError::Conflict);
     }

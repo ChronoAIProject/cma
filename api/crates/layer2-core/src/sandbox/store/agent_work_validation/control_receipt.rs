@@ -2,6 +2,14 @@ use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::{
     Agent, AgentLogKind, AgentStatus, AgentStopReason, SandboxEventKind, Worktree, WorktreeStatus,
 };
+use cma_operation_runner::fenced_timeout::{
+    delete_agent_rules::terminal::{DeleteWorktreePublication, delete_worktree_publication},
+    delete_settlement_rules::{
+        DeleteMemoryCustody, DeleteMemoryLineage, DeleteMemoryReceipt, DeleteMemoryRefusal,
+        delete_memory_custody, delete_memory_projection, delete_memory_receipt,
+        delete_memory_sequence,
+    },
+};
 use layer3_adapter::wire::v4::{PurgeAgentSlotResponse, StopAgentResponse};
 
 use super::super::{AgentWorkMutation, SandboxStoreError, VersionedWorktree};
@@ -96,22 +104,52 @@ impl AgentWorkMutation {
         actual_last_seq: u64,
         response: &PurgeAgentSlotResponse,
     ) -> Result<(), SandboxStoreError> {
-        let lease = self.control_lease(
-            current,
-            worktree,
-            actual_last_seq,
-            AgentStatus::Deleting,
-            MajorOpKind::DeleteAgent,
-        )?;
-        if response.authority_fence != lease.op_fence
-            || response.receipt.slot.as_str() != current.id.as_str()
-            || response.receipt.rt_op_id
-                != lease
-                    .effect_keys(current.id.as_str())
-                    .supervisor_operation_key("purge_agent_slot")
-                    .as_str()
-            || current.conversation.active_turn.is_some()
-        {
+        let lease = delete_memory_custody(DeleteMemoryCustody {
+            recorded_seq: current.conversation.last_seq,
+            actual_seq: actual_last_seq,
+            appended: stamp(&self.appended_at).ok(),
+            updated: stamp(&current.updated_at).ok(),
+            status: current.status,
+            revision: current.revision,
+            expected_revision: self.expected_agent_revision,
+            fence: self.fence,
+            recorded_fence: current.operation_fence(),
+            holder: &self.holder,
+            expected: DeleteMemoryLineage {
+                agent: Some(current.id.as_str()),
+                worktree: current.worktree_id.as_str(),
+                workspace: current.workspace_id.as_str(),
+                sandbox: current.sandbox_id.as_str(),
+                owner: current.owner.as_str(),
+            },
+            worktree: DeleteMemoryLineage {
+                agent: worktree.agent_id.as_ref().map(|agent| agent.as_str()),
+                worktree: worktree.id.as_str(),
+                workspace: worktree.workspace_id.as_str(),
+                sandbox: worktree.sandbox_id.as_str(),
+                owner: worktree.owner.as_str(),
+            },
+            worktree_revision: worktree.revision,
+            lease: current.operation_lease(),
+        })
+        .map_err(|refusal| match refusal {
+            DeleteMemoryRefusal::Sequence => SandboxStoreError::SequenceConflict,
+            DeleteMemoryRefusal::Conflict => SandboxStoreError::Conflict,
+        })?;
+        let original_operation = lease
+            .effect_keys(current.id.as_str())
+            .supervisor_operation_key("purge_agent_slot");
+        if !delete_memory_receipt(
+            DeleteMemoryReceipt {
+                authority_fence: response.authority_fence,
+                slot: response.receipt.slot.as_str(),
+                operation: &response.receipt.rt_op_id,
+                active_turn: current.conversation.active_turn,
+            },
+            lease.op_fence,
+            current.id.as_str(),
+            original_operation.as_str(),
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         let mut next = current.clone();
@@ -119,28 +157,48 @@ impl AgentWorkMutation {
         next.work.settle(self.appended_at.clone());
         next.transition(AgentStatus::Deleted, self.appended_at.clone(), None)
             .map_err(|_| SandboxStoreError::Conflict)?;
-        let tree = if worktree.status == WorktreeStatus::Removed {
-            None
-        } else {
-            let mut removed = worktree.clone();
-            removed.status = WorktreeStatus::Removed;
-            removed.revision = removed
-                .revision
-                .checked_add(1)
-                .ok_or(SandboxStoreError::Conflict)?;
-            Some(VersionedWorktree {
-                expected_revision: worktree.revision,
-                worktree: removed,
-            })
+        let tree = match delete_worktree_publication(worktree.status, worktree.revision) {
+            DeleteWorktreePublication::AlreadyRemoved => None,
+            DeleteWorktreePublication::RevisionExhausted => {
+                return Err(SandboxStoreError::Conflict);
+            }
+            DeleteWorktreePublication::Remove { revision } => {
+                let mut removed = worktree.clone();
+                removed.status = WorktreeStatus::Removed;
+                removed.revision = revision;
+                Some(VersionedWorktree {
+                    expected_revision: worktree.revision,
+                    worktree: removed,
+                })
+            }
         };
-        self.validate_control_projection(
-            next,
-            tree.as_ref(),
-            vec![AgentLogKind::Deleted],
-            SandboxEventKind::AgentDeleted {
-                agent_id: current.id.clone(),
-            },
-        )
+        next.conversation.last_seq = delete_memory_sequence(next.conversation.last_seq)
+            .ok_or(SandboxStoreError::SequenceConflict)?;
+        let event = SandboxEventKind::AgentDeleted {
+            agent_id: current.id.clone(),
+        };
+        let logs = [AgentLogKind::Deleted];
+        let projected = (
+            &next,
+            logs.as_slice(),
+            Some(&event),
+            tree.as_ref()
+                .map(|row| (row.expected_revision, &row.worktree)),
+        );
+        let proposed = (
+            &self.agent,
+            self.agent_logs.as_slice(),
+            self.sandbox_event.as_ref(),
+            self.worktree
+                .as_ref()
+                .map(|row| (row.expected_revision, &row.worktree)),
+        );
+        if !delete_memory_projection(&proposed, &projected, PartialEq::eq, |projection| {
+            projection.0.validate_conversation().is_ok()
+        }) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        Ok(())
     }
 
     fn control_lease<'a>(

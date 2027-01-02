@@ -103,3 +103,165 @@ pub fn removed_checkout_opened(
         && same_checkout_identity(ready.identity, now.identity);
     received && opened && created && published
 }
+
+/// The original startup provenance from the retained Worktree's Open.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RemovedCheckoutProvenance<'a> {
+    pub origin_fence: u64,
+    pub sandbox: &'a str,
+    pub generation: u64,
+    pub boot: &'a str,
+    pub home: &'a str,
+    pub workspace: Option<&'a str>,
+}
+
+/// Rule — The retained Open must identify the first startup and the exact
+/// Sandbox, Workspace and Home with a recorded runtime generation and boot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    removed_checkout_provenance_result(observed, sandbox, workspace, home, result),
+))]
+pub fn removed_checkout_provenance_matches(
+    observed: RemovedCheckoutProvenance<'_>,
+    sandbox: &str,
+    workspace: &str,
+    home: &str,
+) -> bool {
+    observed.origin_fence == 1
+        && observed.sandbox == sandbox
+        && observed.generation > 0
+        && !observed.boot.is_empty()
+        && observed.home == home
+        && matches!(observed.workspace, Some(retained) if retained == workspace)
+}
+
+/// The retained Worktree fields needed before decoding any startup receipt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RemovedCheckoutIdentity<'a> {
+    pub slot_number: Option<u64>,
+    pub path: &'a str,
+    pub expected_path: &'a str,
+    pub branch: &'a str,
+    pub original_branch: &'a str,
+    pub key: Option<(&'a [u8], &'a str)>,
+    pub runtime_attachment: bool,
+    pub base_commit: &'a str,
+    pub workspace_commit: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RemovedCheckoutIdentityAction<'a> {
+    Refuse,
+    VerifyNoOpen,
+    ReadStartup(&'a str),
+}
+
+/// Rule — Check the exact checkout first. A keyless checkout needs an empty
+/// journal and the original branch. A keyed checkout needs its pinned commit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    removed_checkout_identity_result(observation, result),
+))]
+pub fn removed_checkout_identity(
+    observation: RemovedCheckoutIdentity<'_>,
+) -> RemovedCheckoutIdentityAction<'_> {
+    if !matches!(observation.slot_number, Some(number) if number > 0)
+        || observation.path != observation.expected_path
+    {
+        return RemovedCheckoutIdentityAction::Refuse;
+    }
+    match observation.key {
+        None if observation.branch == observation.original_branch
+            && !observation.runtime_attachment =>
+        {
+            RemovedCheckoutIdentityAction::VerifyNoOpen
+        }
+        Some((bytes, key))
+            if crate::rules::lower_hex_64(bytes)
+                && !observation.base_commit.is_empty()
+                && matches!(observation.workspace_commit, Some(commit) if commit == observation.base_commit) =>
+        {
+            RemovedCheckoutIdentityAction::ReadStartup(key)
+        }
+        _ => RemovedCheckoutIdentityAction::Refuse,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RemovedCheckoutStartupRead {
+    Refuse,
+    ReadyReceipt,
+    PendingOpen,
+}
+
+/// Rule — Read only the receipt of the original startup. When the Ready field
+/// exists it wins, including when decoding it later fails.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    removed_checkout_startup_read_result(startup_operation, expected_key, observed_key, ready_field, result),
+))]
+pub fn removed_checkout_startup_read(
+    startup_operation: &str,
+    expected_key: &str,
+    observed_key: &str,
+    ready_field: bool,
+) -> RemovedCheckoutStartupRead {
+    if startup_operation.is_empty() || expected_key != observed_key {
+        RemovedCheckoutStartupRead::Refuse
+    } else if ready_field {
+        RemovedCheckoutStartupRead::ReadyReceipt
+    } else {
+        RemovedCheckoutStartupRead::PendingOpen
+    }
+}
+
+/// Identity carried by a pending Open request and by its stored checkout.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct PendingCheckoutIdentity<'a> {
+    pub effect: &'a str,
+    pub agent: &'a str,
+    pub workspace: &'a str,
+    pub worktree: &'a str,
+    pub commit: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PendingCheckoutAction<'a> {
+    Refuse,
+    ReadProvenance,
+    VerifyStoredDigest(&'a str),
+}
+
+/// Rule — A pending Open must name the exact effect and checkout. If the
+/// Agent retained an Open receipt, require its effect and bind its digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    pending_removed_checkout_result(observed, expected, branch, original_branch, opened_branch, receipt, result),
+))]
+pub fn pending_removed_checkout<'a>(
+    observed: PendingCheckoutIdentity<'_>,
+    expected: PendingCheckoutIdentity<'_>,
+    branch: &str,
+    original_branch: &str,
+    opened_branch: &str,
+    receipt: Option<(&str, &'a str)>,
+) -> PendingCheckoutAction<'a> {
+    if observed.effect != expected.effect
+        || observed.agent != expected.agent
+        || observed.workspace != expected.workspace
+        || observed.worktree != expected.worktree
+        || observed.commit != expected.commit
+        || (branch != original_branch && branch != opened_branch)
+    {
+        return PendingCheckoutAction::Refuse;
+    }
+    match receipt {
+        None => PendingCheckoutAction::ReadProvenance,
+        Some((effect, digest)) if effect == expected.effect => {
+            PendingCheckoutAction::VerifyStoredDigest(digest)
+        }
+        Some(_) => PendingCheckoutAction::Refuse,
+    }
+}

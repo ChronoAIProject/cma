@@ -261,11 +261,51 @@ async fn agent_control_delete_keeps_logs_through_scheduling_and_terminal_publica
         Some(claimed.clone())
     );
     assert_eq!(store.agent_log(&claimed.id, 0, 10).await.unwrap().len(), 1);
-    assert!(!store
-        .lock()
-        .agent_delete_witnesses
-        .contains_key(&claimed.id));
+    assert!(
+        !store
+            .lock()
+            .agent_delete_witnesses
+            .contains_key(&claimed.id)
+    );
+    let mut wrong_slot = receipt.clone();
+    wrong_slot.receipt.slot = layer3_adapter::AgentSlot::new("another-agent");
+    let mut wrong_operation = receipt.clone();
+    wrong_operation.receipt.rt_op_id.push_str("-successor");
+    let mut wrong_event = mutation.clone();
+    wrong_event.sandbox_event = None;
+    let mut wrong_worktree = mutation.clone();
+    wrong_worktree.worktree.as_mut().unwrap().expected_revision += 1;
+    let mut duplicate_log = mutation.clone();
+    duplicate_log.agent_logs.push(AgentLogKind::Deleted);
+    for (proposed, received) in [
+        (mutation.clone(), &wrong_slot),
+        (mutation.clone(), &wrong_operation),
+        (wrong_event, &receipt),
+        (wrong_worktree, &receipt),
+        (duplicate_log, &receipt),
+    ] {
+        assert_eq!(
+            store.commit_agent_delete(proposed, received),
+            Err(SandboxStoreError::Conflict)
+        );
+    }
+    {
+        let state = store.lock();
+        assert_eq!(state.agents.get(&claimed.id), Some(&claimed));
+        assert_eq!(
+            state.worktrees.get(&claimed.worktree_id),
+            Some(&creation.worktree)
+        );
+        assert_eq!(state.agent_logs[&claimed.id].len(), 1);
+        assert!(!state.agent_delete_witnesses.contains_key(&claimed.id));
+    }
+    let replay = mutation.clone();
     store.commit_agent_delete(mutation, &receipt).unwrap();
+
+    assert_eq!(
+        store.commit_agent_delete(replay, &receipt),
+        Err(SandboxStoreError::Conflict)
+    );
 
     let logs = store.agent_log(&deleted.id, 0, 10).await.unwrap();
     assert_eq!(logs.len(), 2);

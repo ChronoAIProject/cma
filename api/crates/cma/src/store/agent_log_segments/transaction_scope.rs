@@ -3,6 +3,7 @@ use cma_core_store::agent_log_segments::transaction_scope as scope;
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::{bson::Document, Collection};
 
+use crate::store::agent_control_transaction::delete::AgentDeleteLineage;
 use crate::store::agent_log_integrity::TransactionLogError;
 
 pub(in crate::store) mod create_publication;
@@ -170,6 +171,7 @@ pub(in crate::store) trait StoreScope {
         lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
         tombstones: Option<(u64, Vec<crate::store::workspace_removal::IncarnationPath>)>,
         at: &str,
+        lineage: AgentDeleteLineage,
     ) -> Result<(), SandboxStoreError>;
 
     async fn settle_agent_control_admission(
@@ -423,6 +425,7 @@ impl StoreScope for TransactionScope<'_> {
         lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
         tombstones: Option<(u64, Vec<crate::store::workspace_removal::IncarnationPath>)>,
         at: &str,
+        lineage: AgentDeleteLineage,
     ) -> Result<(), SandboxStoreError> {
         crate::store::agent_control_transaction::delete::settle_delete_companions(
             store,
@@ -431,6 +434,7 @@ impl StoreScope for TransactionScope<'_> {
             lease,
             tombstones,
             at,
+            lineage,
         )
         .await
     }

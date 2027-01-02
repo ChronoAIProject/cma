@@ -19,6 +19,9 @@ use super::work_claim_authority::without_ledger_maintenance;
 use super::workspaces::read_workspace;
 use super::worktrees::read_worktree;
 
+#[path = "agent_control_claim_lineage.rs"]
+mod claimed;
+
 const CONTROL_MARKER_FIELD: &str = "last_agent_control_operation";
 
 // formal: blocked — Match the retained runtime before asking the attachment codec for its Home identity. | attachment codec | Core Store proves retained_runtime_matches and retained_runtime_home_matches. This function reads the binding and calls the codec only after the first match. | store::sandbox_mongo_integration_tests::agent_transaction_tests::control_restart_tests::owner_restart_dispatch_is_durable_and_cannot_be_retargeted
@@ -57,20 +60,40 @@ pub(super) async fn read_settled_agent_delete(
     operation_time: mongodb::bson::Timestamp,
     history: &super::agent_control_transaction::restart_publication::RecordedRestart,
 ) -> Result<bool, SandboxStoreError> {
-    let revision = previous
-        .revision
-        .checked_add(1)
-        .ok_or(SandboxStoreError::Conflict)?;
+    use cma_core_store::delete_publication::terminal_receipt::{
+        delete_readback_frame, DeleteReadback, DeleteReceiptIdentity,
+    };
+
+    let frame = match delete_readback_frame(
+        previous.revision,
+        DeleteReceiptIdentity {
+            agent: previous.id.as_str(),
+            owner: previous.owner.as_str(),
+            sandbox: previous.sandbox_id.as_str(),
+            workspace: previous.workspace_id.as_str(),
+            worktree: previous.worktree_id.as_str(),
+        },
+        lease,
+        finality,
+    ) {
+        DeleteReadback::RevisionExhausted => return Err(SandboxStoreError::Conflict),
+        DeleteReadback::RevisionOutsideBson => {
+            return Err(SandboxStoreError::Corrupt(
+                "Agent Delete revision exceeds the BSON integer range".into(),
+            ))
+        }
+        DeleteReadback::Read(frame) => frame,
+    };
     let filter = doc! {"$and": [doc! {
-        "_id": previous.id.as_str(),
-        "owner": previous.owner.as_str(),
-        "sandbox_id": previous.sandbox_id.as_str(),
-        "workspace_id": previous.workspace_id.as_str(),
-        "worktree_id": previous.worktree_id.as_str(),
-        "status": "deleted",
-        "revision": signed(revision, "Agent Delete revision").map_err(SandboxStoreError::Corrupt)?,
-        "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
-    }, finality]};
+        "_id": frame.subject.agent,
+        "owner": frame.subject.owner,
+        "sandbox_id": frame.subject.sandbox,
+        "workspace_id": frame.subject.workspace,
+        "worktree_id": frame.subject.worktree,
+        "status": frame.status.as_str(),
+        "revision": frame.revision,
+        "op_lease": record_bson(frame.lease).map_err(SandboxStoreError::Corrupt)?,
+    }, frame.finality]};
     let mut session = store
         .client
         .start_session()
@@ -88,7 +111,9 @@ pub(super) async fn read_settled_agent_delete(
     let Some(row) = row else {
         return Ok(false);
     };
-    if !has_settled_agent_delete(&row, &read_agent(&row)?) {
+    if !super::agent_control_transaction::delete::claimed_delete_receipt_matches(
+        &row, &read_agent(&row)?,
+    ) {
         return Ok(false);
     }
     history
@@ -383,7 +408,16 @@ pub(super) async fn fence_control_claim_lineage(
     operation_id: &str,
     session: &mut mongodb::ClientSession,
 ) -> Result<(), LineageError> {
-    fence_lineage(store, snapshot, operation_id, session, false, true).await
+    claimed::fence_numbered_lineage(store, snapshot, operation_id, session, true).await
+}
+
+pub(super) async fn fence_claimed_control_lineage(
+    store: &MongoSandboxStore,
+    snapshot: &ControlSnapshot,
+    operation_id: &str,
+    session: &mut mongodb::ClientSession,
+) -> Result<(), LineageError> {
+    claimed::fence_numbered_lineage(store, snapshot, operation_id, session, false).await
 }
 
 pub(super) async fn fence_restart_lineage(

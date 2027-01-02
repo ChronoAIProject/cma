@@ -1,15 +1,23 @@
 //! Atomic Mongo scheduling for owner-authorized agent stop and deletion.
 
 use crate::store::agent_log_segments::transaction_scope::StoreScope;
+use cma_core_store::operation_rules::delete_settlement_rules::{
+    DeleteClaimAttempt, DeleteClaimError, DeleteClaimGate, DeleteClaimOwner, DeleteClaimPark,
+    DeleteClaimParkWrite, DeleteClaimRetry, delete_claim_attempt, delete_claim_gate,
+    delete_claim_park,
+};
+use cma_operation_runner::fenced_timeout::delete_settlement_rules::{
+    DeleteLeaseWrite, delete_lease_write,
+};
 use layer2_core::sandbox::store::{
     AgentControlResult, AgentControlStore, AgentControlStoreError, AgentControlTarget,
     AgentDeleteRequest, AgentStopRequest, SandboxStoreError,
 };
-use layer2_core::sandbox::{lifecycle::ActiveOpLease, Agent, AgentStatus};
-use mongodb::bson::{doc, serialize_to_bson, Bson, Document};
+use layer2_core::sandbox::{Agent, AgentStatus, lifecycle::ActiveOpLease};
+use mongodb::bson::{Bson, Document, doc, serialize_to_bson};
 
 use super::agent_control_transaction::{schedule_delete, schedule_stop};
-use super::agent_inspection_park::{self, ClaimPark, CLAIM_PROOF, FIELD};
+use super::agent_inspection_park::{self, CLAIM_PROOF, ClaimPark, FIELD};
 use super::sandbox_mongo::MongoSandboxStore;
 
 #[async_trait::async_trait]
@@ -66,8 +74,15 @@ impl MongoSandboxStore {
         SandboxStoreError,
     > {
         use futures_util::TryStreamExt as _;
-        use layer2_core::agent_ownership::{ScopedCandidate, PROTOCOL_VERSION};
-        if limit == 0 || scope.buckets.is_empty() || scope.protocol != PROTOCOL_VERSION {
+        use layer2_core::agent_ownership::{PROTOCOL_VERSION, ScopedCandidate};
+        if !delete_claim_gate(
+            DeleteClaimGate::Scan {
+                limit,
+                buckets: scope.buckets.len(),
+                protocol: scope.protocol,
+            },
+            PROTOCOL_VERSION,
+        ) {
             return Ok(Vec::new());
         }
         let mut filter = control_status_filter();
@@ -131,68 +146,106 @@ impl MongoSandboxStore {
         SandboxStoreError,
     > {
         use super::agent_log_segments::transaction_scope::TransactionScope;
-        use super::agent_ownership::admission::{store_deadline, AdmittedOpenError};
-        use super::sandbox_mongo::{is_transient, TRANSACTION_ATTEMPTS};
-        use crate::store::transaction_terminal::{with_member_permit, GuardedTerminal as _};
-        use layer2_core::agent_ownership::{execution_owner, PROTOCOL_VERSION};
+        use super::agent_ownership::admission::{AdmittedOpenError, store_deadline};
+        use super::sandbox_mongo::{TRANSACTION_ATTEMPTS, is_transient};
+        use crate::store::transaction_terminal::{GuardedTerminal as _, with_member_permit};
+        use layer2_core::agent_ownership::{PROTOCOL_VERSION, execution_owner};
 
-        if !scope.accepts(candidate) || scope.protocol != PROTOCOL_VERSION {
+        if !delete_claim_gate(
+            DeleteClaimGate::Candidate {
+                in_scope: scope.accepts(candidate),
+                protocol: scope.protocol,
+            },
+            PROTOCOL_VERSION,
+        ) {
             return Ok(None);
         }
-        let Some(owner) = execution_owner().filter(|owner| {
-            owner.agent_id == candidate.id
-                && owner.instance_id == scope.member_instance_id
-                && owner.protocol == scope.protocol
-                && owner.epoch > 0
-        }) else {
+        let owner = execution_owner();
+        if !delete_claim_gate(
+            DeleteClaimGate::Owner {
+                observed: owner.as_ref().map(|owner| DeleteClaimOwner {
+                    agent: owner.agent_id.as_str(),
+                    member: owner.instance_id.as_str(),
+                    protocol: owner.protocol,
+                    epoch: owner.epoch,
+                }),
+                agent: candidate.id.as_str(),
+                member: scope.member_instance_id,
+                protocol: scope.protocol,
+            },
+            PROTOCOL_VERSION,
+        ) {
             return Ok(None);
-        };
+        }
+        let Some(owner) = owner else { return Ok(None) };
         for attempt in 0..TRANSACTION_ATTEMPTS {
             super::contention::backoff(attempt).await;
-            let (mut tx, admission) = match self
+            let open = self
                 .open_admitted_session(
                     Some(owner.instance_id.as_str()),
                     store_deadline(),
                     "agent_control_claim",
                 )
                 .await
-            {
-                Ok(opened) => opened,
-                Err(AdmittedOpenError::Timeout) => {
-                    return Err(SandboxStoreError::Unavailable(
-                        "member write admission deadline exceeded".into(),
-                    ))
-                }
-                Err(AdmittedOpenError::Driver(error)) if is_transient(&error) => continue,
-                Err(AdmittedOpenError::Driver(error)) => return Err(scoped_unavailable(error)),
+                .map_err(|error| match error {
+                    AdmittedOpenError::Timeout => {
+                        DeleteClaimError::Terminal(SandboxStoreError::Unavailable(
+                            "member write admission deadline exceeded".into(),
+                        ))
+                    }
+                    AdmittedOpenError::Driver(error) if is_transient(&error) => {
+                        DeleteClaimError::Transient
+                    }
+                    AdmittedOpenError::Driver(error) => {
+                        DeleteClaimError::Terminal(scoped_unavailable(error))
+                    }
+                });
+            let (mut tx, admission) = match delete_claim_attempt(DeleteClaimAttempt::Open(open)) {
+                DeleteClaimRetry::Use(opened) => opened,
+                DeleteClaimRetry::Retry => continue,
+                DeleteClaimRetry::Fail(error) => return Err(error),
+                _ => return Err(SandboxStoreError::Conflict),
             };
             let claimed = with_member_permit(admission, async {
-                let mut transaction = match TransactionScope::start(&mut tx).await {
-                    Ok(scope) => scope,
-                    Err(error) if is_transient(&error) => return Ok(None),
-                    Err(error) => return Err(scoped_unavailable(error)),
+                let begin = TransactionScope::start(&mut tx).await.map_err(|error| {
+                    if is_transient(&error) {
+                        DeleteClaimError::Transient
+                    } else {
+                        DeleteClaimError::Terminal(scoped_unavailable(error))
+                    }
+                });
+                let mut transaction = match delete_claim_attempt(DeleteClaimAttempt::Begin(begin)) {
+                    DeleteClaimRetry::Use(scope) => scope,
+                    DeleteClaimRetry::Retry => return Ok(None),
+                    DeleteClaimRetry::Fail(error) => return Err(error),
+                    _ => return Err(SandboxStoreError::Conflict),
                 };
-                let staged = match Box::pin(transaction.stage_agent_control_claim(
+                let stage = Box::pin(transaction.stage_agent_control_claim(
                     self,
                     candidate,
                     scope.member_instance_id,
                     now,
                 ))
                 .await
-                {
-                    Ok(Some(staged)) => staged,
-                    Ok(None) => {
+                .map_err(|error| match error {
+                    StageControlError::Transient => DeleteClaimError::Transient,
+                    StageControlError::Store(error) => DeleteClaimError::Terminal(error),
+                });
+                let staged = match delete_claim_attempt(DeleteClaimAttempt::Stage(stage)) {
+                    DeleteClaimRetry::Use(staged) => staged,
+                    DeleteClaimRetry::AbortEmpty => {
                         tx.abort_guarded().await.map_err(scoped_unavailable)?;
                         return Ok(Some(None));
                     }
-                    Err(StageControlError::Transient) => {
+                    DeleteClaimRetry::AbortRetry => {
                         let _ = tx.abort_guarded().await;
                         return Ok(None);
                     }
-                    Err(StageControlError::Store(error)) => {
+                    DeleteClaimRetry::AbortError(error) => {
                         let _ = tx.abort_guarded().await;
                         return Err(error);
                     }
+                    _ => return Err(SandboxStoreError::Conflict),
                 };
                 Box::pin(
                     super::agent_control_transaction::undispatched::finish_claim(
@@ -209,8 +262,11 @@ impl MongoSandboxStore {
                 .map(Some)
             })
             .await?;
-            if let Some(result) = claimed {
-                return Ok(result);
+            match delete_claim_attempt::<_, SandboxStoreError>(DeleteClaimAttempt::Finish(claimed))
+            {
+                DeleteClaimRetry::Use(result) => return Ok(result),
+                DeleteClaimRetry::Retry => continue,
+                _ => return Err(SandboxStoreError::Conflict),
             }
         }
         Ok(None)
@@ -224,10 +280,10 @@ impl MongoSandboxStore {
         now: std::time::SystemTime,
     ) -> Result<Option<StagedAgentControl>, StageControlError> {
         use super::agent_control_lineage::{
-            control_snapshot_from_row, fence_control_claim_lineage, LineageError,
+            LineageError, control_snapshot_from_row, fence_control_claim_lineage,
         };
-        use super::agent_control_transaction::undispatched::workspace_permits_stop;
         use super::agent_control_transaction::CONTROL_UNCLAIMED;
+        use super::agent_control_transaction::undispatched::workspace_permits_stop;
         use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
         use futures_util::TryStreamExt as _;
 
@@ -271,7 +327,36 @@ impl MongoSandboxStore {
         let status_name = row.get_str("status").map_err(|_| bad())?;
         let status: AgentStatus =
             mongodb::bson::deserialize_from_bson(status_name.into()).map_err(|_| bad())?;
-        let successor = if incumbent.owner_member == CONTROL_UNCLAIMED {
+        let successor = if matches!(
+            incumbent.op_kind,
+            layer2_core::sandbox::lifecycle::MajorOpKind::DeleteAgent
+        ) {
+            use cma_operation_runner::fenced_timeout::delete_agent_rules::DeleteClaimStore;
+
+            let duration =
+                i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis()).map_err(|_| bad())?;
+            match delete_lease_write(
+                DeleteClaimStore::Mongo,
+                &incumbent,
+                member_instance_id.to_owned(),
+                now_ms,
+                duration,
+            ) {
+                DeleteLeaseWrite::Assign {
+                    retained,
+                    member,
+                    expires_ms,
+                } => {
+                    let mut lease = retained.clone();
+                    lease.owner_member = member;
+                    lease.lease_until_ms = expires_ms;
+                    Some(lease)
+                }
+                DeleteLeaseWrite::Replace(lease) => Some(lease),
+                DeleteLeaseWrite::Hold => None,
+                DeleteLeaseWrite::Invalid => return Err(bad()),
+            }
+        } else if incumbent.owner_member == CONTROL_UNCLAIMED {
             if incumbent.lease_until_ms != 0
                 || incumbent.originating_fence() != incumbent.op_fence
                 || incumbent.phase != layer2_core::sandbox::lifecycle::OpExecPhase::Executing
@@ -333,7 +418,7 @@ impl MongoSandboxStore {
                     "invalid Agent control inspection claim".into(),
                 ))
             };
-            let proof = match agent_inspection_park::for_claim(
+            let park = match agent_inspection_park::for_claim(
                 self,
                 row,
                 &snapshot.agent,
@@ -344,12 +429,17 @@ impl MongoSandboxStore {
             .await
             .map_err(StageControlError::Store)?
             {
-                ClaimPark::Hold => return Ok(None),
-                ClaimPark::Proceed if lease.op_fence == incumbent.op_fence => {
+                ClaimPark::Hold => DeleteClaimPark::Hold,
+                ClaimPark::Proceed => DeleteClaimPark::Proceed,
+                ClaimPark::Retry(marker) => DeleteClaimPark::Retry(marker),
+            };
+            let proof = match delete_claim_park(park, incumbent.op_fence, lease.op_fence) {
+                DeleteClaimParkWrite::Hold => return Ok(None),
+                DeleteClaimParkWrite::KeepProof => {
                     row.get(CLAIM_PROOF).cloned().unwrap_or(Bson::Null)
                 }
-                ClaimPark::Proceed => Bson::Null,
-                ClaimPark::Retry(marker) => {
+                DeleteClaimParkWrite::ClearProof => Bson::Null,
+                DeleteClaimParkWrite::WriteRetry(marker) => {
                     let id = marker.get_str("id").map_err(|_| invalid())?;
                     let binding = marker.get_document("binding").map_err(|_| invalid())?;
                     let proof = doc! {"id": id, "binding": binding};
@@ -397,7 +487,10 @@ impl MongoSandboxStore {
             .await
             .map_err(stage_driver)?
             .matched_count;
-        if matched != 1 {
+        if !delete_claim_gate(
+            DeleteClaimGate::Written(matched),
+            layer2_core::agent_ownership::PROTOCOL_VERSION,
+        ) {
             return Ok(None);
         }
         snapshot.agent.hydrate_operation_lease(Some(lease.clone()));
@@ -414,7 +507,7 @@ impl MongoSandboxStore {
         candidate: &layer2_core::agent_ownership::ScopedCandidate<layer2_core::AgentId>,
         member: &str,
     ) -> ActiveOpLease {
-        use super::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+        use super::sandbox_mongo::{CommitOutcome, commit_transaction, start_transaction};
         let mut tx = self.client.start_session().await.unwrap();
         start_transaction(&mut tx).await.unwrap();
         let claim = self

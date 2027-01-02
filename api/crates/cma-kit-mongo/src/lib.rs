@@ -18,3 +18,5 @@ pub use snapshot_collection::snapshot_collection;
 
 #[cfg(verus_keep_ghost)]
 include!("lib_spec.rs");
+
+pub mod guarded_write_rules;

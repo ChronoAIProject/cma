@@ -13,11 +13,20 @@ pub(super) mod startup;
 
 fn due_control<'a>(agent: &'a Agent, now: &str, now_ms: i64) -> Option<&'a ActiveOpLease> {
     agent.operation_lease().filter(|lease| {
+        if lease.op_kind == MajorOpKind::DeleteAgent {
+            return cma_operation_runner::fenced_timeout::delete_settlement_rules::delete_memory_due(
+                agent.status,
+                agent.operation_fence(),
+                &agent.work.ready_at,
+                &lease.observe(),
+                now,
+                now_ms,
+            );
+        }
         matches!(
             (agent.status, lease.op_kind),
             (AgentStatus::Stopping, MajorOpKind::StopAgent)
                 | (AgentStatus::Restarting, MajorOpKind::RestartAgent)
-                | (AgentStatus::Deleting, MajorOpKind::DeleteAgent)
         ) && lease.op_fence == agent.operation_fence()
             && lease.op_fence > 0
             && agent.work.ready_at.as_str() <= now
@@ -435,7 +444,35 @@ impl AgentWorkerStore for InMemorySandboxStore {
         }
         let mut claimed = current.clone();
         if let Some(previous) = control {
-            let lease = if previous.owner_member == "unclaimed" {
+            let lease = if previous.op_kind == MajorOpKind::DeleteAgent {
+                use cma_operation_runner::fenced_timeout::{
+                    delete_agent_rules::DeleteClaimStore,
+                    delete_settlement_rules::{DeleteLeaseWrite, delete_lease_write},
+                };
+
+                let duration = i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis())
+                    .map_err(|_| SandboxStoreError::Conflict)?;
+                match delete_lease_write(
+                    DeleteClaimStore::Memory,
+                    previous,
+                    holder.to_owned(),
+                    now_ms,
+                    duration,
+                ) {
+                    DeleteLeaseWrite::Assign {
+                        retained,
+                        member,
+                        expires_ms,
+                    } => {
+                        let mut lease = retained.clone();
+                        lease.owner_member = member;
+                        lease.lease_until_ms = expires_ms;
+                        Some(lease)
+                    }
+                    DeleteLeaseWrite::Replace(lease) => Some(lease),
+                    DeleteLeaseWrite::Hold | DeleteLeaseWrite::Invalid => None,
+                }
+            } else if previous.owner_member == "unclaimed" {
                 let duration = i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis())
                     .map_err(|_| SandboxStoreError::Conflict)?;
                 let mut lease = previous.clone();

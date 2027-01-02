@@ -260,6 +260,61 @@ async fn cleanup_continuation_preserves_fresh_claims_and_exact_effect_order() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn cleanup_continuation_purges_after_numbered_deadline_under_live_custody() {
+    use layer3_adapter::wire::v4::PurgeAgentSlotResponse;
+
+    let fixture = ScopedDeleteFixture::new().await;
+    let deleting = admit_delete(&fixture, "delete-past-numbered-deadline").await;
+    let admitted = fixture.lease(&deleting.id).await;
+    let key = admitted
+        .effect_keys(deleting.id.as_str())
+        .supervisor_operation_key("purge_agent_slot");
+    let deadline = mongodb::bson::DateTime::now().timestamp_millis() - 1_000;
+    let result = fixture
+        .database
+        .collection::<Document>("agents")
+        .update_one(
+            doc! {"_id": deleting.id.as_str(), "op_lease.op_id": &admitted.op_id},
+            doc! {"$set": {"op_lease.deadline_at_ms": deadline}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.modified_count, 1);
+    let candidate = fixture.candidate(&deleting.id).await;
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+
+    let lease = fixture.lease(&deleting.id).await;
+    assert_eq!(lease.deadline_at_ms, deadline);
+    assert!(lease.lease_until_ms > deadline);
+    assert_eq!(lease.op_id, admitted.op_id);
+    assert_eq!(lease.originating_fence(), admitted.originating_fence());
+    let row = fixture.row(&deleting.id).await;
+    let receipt: PurgeAgentSlotResponse = mongodb::bson::deserialize_from_document(
+        row.get_document("agent_delete_finality").unwrap().clone(),
+    )
+    .unwrap();
+    assert_eq!(receipt.authority_fence, lease.op_fence);
+    assert_eq!(receipt.receipt.rt_op_id, key.as_str());
+    assert_eq!(receipt.receipt.slot.as_str(), deleting.id.as_str());
+    let deleted = fixture.harness.stored(&deleting.id).await;
+    assert_eq!(deleted.status, AgentStatus::Deleted);
+    assert_eq!(
+        fixture
+            .harness
+            .store
+            .agent_log_entry(&deleted.id, deleted.conversation.last_seq)
+            .await
+            .unwrap()
+            .unwrap()
+            .kind,
+        AgentLogKind::Deleted,
+    );
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
+    fixture.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn cleanup_continuation_recovers_lost_purge_reply_with_the_same_key() {
     use layer3_adapter::wire::v4::PurgeAgentSlotResponse;
 
@@ -387,6 +442,8 @@ async fn cleanup_continuation_recovers_lost_purge_reply_with_the_same_key() {
     .unwrap();
     assert_eq!(reply.receipt.rt_op_id, key.as_str());
     assert_eq!(reply.authority_fence, settled.op_fence);
+    let terminal = harness.stored(&deleting.id).await;
+    assert!(crate::store::claimed_delete_receipt_for_test(&row, &terminal));
     assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
     fixture.database.drop().await.unwrap();
 }

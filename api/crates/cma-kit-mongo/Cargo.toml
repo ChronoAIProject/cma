@@ -142,3 +142,34 @@ instead = ["cma-am-mongo-primitives", "cmaeg-storage", "cma-service-migrations"]
 check = "person"
 text = "Use cma-am-mongo-primitives for Agent Manager fences and record envelopes, and cma for Agent Manager collection and session wiring."
 instead = ["cma-am-mongo-primitives", "cma"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select neutral MongoDB writer predicates, custody and preemption."
+items = [
+    "guarded_write_rules",
+    "guarded_write_rules::lifecycle_write_filter",
+    "guarded_write_rules::lifecycle_write_fence",
+    "guarded_write_rules::lifecycle_preemption",
+    "guarded_write_rules::LifecycleWriteFilter",
+    "guarded_write_rules::LifecycleWriteFilter::id",
+    "guarded_write_rules::LifecycleWriteFilter::status",
+    "guarded_write_rules::LifecycleWriteFilter::nonterminal",
+    "guarded_write_rules::LifecycleWriteFilter::additional",
+    "guarded_write_rules::LifecycleWriteFilter::status_type",
+    "guarded_write_rules::LifecycleWriteFilter::lease",
+    "guarded_write_rules::LifecycleLeasePredicate",
+    "guarded_write_rules::LifecycleLeasePredicate::Exact",
+    "guarded_write_rules::LifecycleLeasePredicate::Exact::fence",
+    "guarded_write_rules::LifecycleLeasePredicate::Exact::scalar_types",
+    "guarded_write_rules::LifecycleLeasePredicate::Vacant",
+    "guarded_write_rules::LifecycleLeasePredicate::Vacant::envelope_types",
+    "guarded_write_rules::LifecycleFenceRead",
+    "guarded_write_rules::LifecycleFenceRead::Current",
+    "guarded_write_rules::LifecycleFenceRead::Superseded",
+    "guarded_write_rules::LifecycleFenceRead::Stale",
+    "guarded_write_rules::LifecyclePreemption",
+    "guarded_write_rules::LifecyclePreemption::current",
+    "guarded_write_rules::LifecyclePreemption::next",
+    "guarded_write_rules::LifecyclePreemption::create_set",
+]

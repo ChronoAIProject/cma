@@ -1623,3 +1623,9 @@ mod create_rollback_parent;
 
 #[path = "boundary/create_terminal_home.rs"]
 mod create_terminal_home;
+
+#[path = "boundary/control_retry_rules.rs"]
+mod control_retry_rules;
+
+#[path = "boundary/delete_settlement_rules.rs"]
+mod delete_settlement_rules;

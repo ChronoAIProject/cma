@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/agent_cleanup_retry_rules.rs
++++ b/src/fenced_timeout/agent_cleanup_retry_rules.rs
+@@ -121,3 +121,3 @@
+ ) -> CleanupRetryDelay {
+-    if runtime_hold && configured_ns < 30_000_000_000 {
++    if runtime_hold && configured_ns < 1_000_000_000 {
+         CleanupRetryDelay::RuntimeHoldMinimum

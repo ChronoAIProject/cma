@@ -3,7 +3,7 @@
 use super::*;
 use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
-    agent_control_lineage::{read_settled_agent_delete, ControlSnapshot},
+    agent_control_lineage::{ControlSnapshot, read_settled_agent_delete},
     agent_log_integrity::AppendCapacity,
     agent_log_segments::{
         publication::{self, PublicationIdentity},
@@ -13,13 +13,20 @@ use crate::store::{
     sandbox_mongo::record_bson,
 };
 use cma_am_mongo_primitives::guarded::{
-    lifecycle_admission_filter, GuardedWriteError, TransitionOutcome,
+    GuardedWriteError, TransitionOutcome, lifecycle_admission_filter,
 };
+use cma_core_store::operation_rules::delete_settlement_rules::{
+    DeleteClaimCommit, DeleteClaimCommitAction, DeleteLocalPublication, DeleteLocalWrite,
+    DeletePausedAction, DeletePausedEvidence, DeletePausedOpen, DeletePausedReady,
+    DeletePausedTarget, DeleteUndispatched, delete_claim_commit, delete_local_finality,
+    delete_local_publication, delete_paused_evidence, delete_undispatched,
+};
+use cma_operation_runner::fenced_timeout::delete_agent_rules::DeleteClaimPath;
 use layer2_core::sandbox::{
-    lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
-    store::AgentControlTarget,
     AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus, Sandbox, SandboxOrigin, SandboxStatus,
     Workspace, WorkspaceOrigin, Worktree, WorktreeStatus,
+    lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
+    store::AgentControlTarget,
 };
 use mongodb::{
     bson::{Bson, Document},
@@ -28,7 +35,7 @@ use mongodb::{
 use std::time::SystemTime;
 
 use super::{
-    delete::{log_error, ChildDeleteFinality},
+    delete::{ChildDeleteFinality, log_error},
     restart_publication::RecordedRestart,
 };
 
@@ -54,9 +61,20 @@ pub(super) fn empty_effect_journal(row: &Document, agent: &Agent) -> bool {
 }
 
 // formal: blocked — Read the exact retained effect markers and array lengths. | MongoDB BSON | effect_journal_is_empty consumes these unchanged observations. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::c2_workspace_paused_delete_cascades_without_runtime
-pub(super) fn journal_observations(row: &Document, agent: &Agent) -> ([bool; 10], [Option<usize>; 2]) {
-    let [open_payload, open_provenance, ready, purge, failure, stop_ack] =
-        EFFECT_WITNESSES.map(|field| row.contains_key(field));
+pub(super) fn journal_observations(
+    row: &Document,
+    agent: &Agent,
+) -> ([bool; 10], [Option<usize>; 2]) {
+    use cma_core_store::operation_rules::control_lineage_rules::control_effect_fields;
+
+    let [
+        open_payload,
+        open_provenance,
+        ready,
+        purge,
+        failure,
+        stop_ack,
+    ] = control_effect_fields().map(|field| row.contains_key(field));
     let markers = [
         agent.work.original_open.is_some(),
         !agent.work.worktree_recoveries.is_empty(),
@@ -99,6 +117,31 @@ pub(super) fn qualifies(snapshot: &ControlSnapshot) -> bool {
             WorktreeStatus::Creating | WorktreeStatus::Failed
         )
         && no_open_record(&snapshot.row, &snapshot.agent)
+}
+
+pub(super) fn qualifies_delete(snapshot: &ControlSnapshot) -> bool {
+    let agent_origin = match &snapshot.agent.origin {
+        AgentOrigin::Lifecycle { operation_id } => Some(operation_id.as_str()),
+        _ => None,
+    };
+    let sandbox_origin = match &snapshot.sandbox.origin {
+        SandboxOrigin::Lifecycle { operation_id } => Some(operation_id.as_str()),
+        _ => None,
+    };
+    let (markers, arrays) = journal_observations(&snapshot.row, &snapshot.agent);
+    delete_undispatched(DeleteUndispatched {
+        agent_origin,
+        sandbox_origin,
+        sandbox_status: snapshot.sandbox.status,
+        workspace_slot: snapshot.workspace.bootstrap_profile_slot(),
+        workspace_profile: snapshot.workspace.profile.id.as_str(),
+        workspace_profile_revision: snapshot.workspace.profile.revision,
+        parent_profiles: &snapshot.sandbox.profile.content.workspace_profiles,
+        worktree_status: snapshot.worktree.status,
+        no_runtime_effects: snapshot.agent.has_no_runtime_effects(),
+        markers: &markers,
+        arrays: &arrays,
+    })
 }
 
 pub(in crate::store) fn workspace_permits_stop(
@@ -145,11 +188,7 @@ pub(in crate::store) async fn finish_claim(
     now: SystemTime,
 ) -> Result<Option<ClaimedControl>, SandboxStoreError> {
     let at = layer2_core::rfc3339_at(now);
-    let undispatched = qualifies(&snapshot);
-    let paused = status == AgentStatus::Deleting
-        && snapshot.sandbox.status == SandboxStatus::Paused
-        && snapshot.sandbox.runtime.is_none();
-    let local = if status == AgentStatus::Stopping && undispatched {
+    let local = if status == AgentStatus::Stopping && qualifies(&snapshot) {
         let result = stage_stop(store, &mut scope, &snapshot, &lease, &at).await;
         match result {
             Ok(Some((expected, history))) => Some(LocalPublication::Stop {
@@ -173,15 +212,22 @@ pub(in crate::store) async fn finish_claim(
                 return Err(error);
             }
         }
-    } else if status == AgentStatus::Deleting && (paused || undispatched) {
+    } else if let Some(plan) = delete_local_finality(
+        status,
+        snapshot.sandbox.status,
+        snapshot.sandbox.runtime.is_some(),
+        qualifies_delete(&snapshot),
+    ) {
         let result = async {
-            let finality = if paused {
-                paused_finality(store, &mut scope, &snapshot, false).await?
-            } else {
-                ChildDeleteFinality::Undispatched
+            let finality = match plan.path {
+                DeleteClaimPath::Offline => {
+                    paused_finality(store, &mut scope, &snapshot, false).await?
+                }
+                DeleteClaimPath::Undispatched => ChildDeleteFinality::Undispatched,
+                DeleteClaimPath::Receiver => return Err(SandboxStoreError::Conflict),
             };
             store
-                .settle_child_delete(
+                .settle_claimed_child_delete(
                     &mut scope,
                     &AgentControlTarget::from(&snapshot.agent),
                     &lease,
@@ -189,15 +235,23 @@ pub(in crate::store) async fn finish_claim(
                     &at,
                 )
                 .await
+                .map(|(write, history)| {
+                    let write = match write {
+                        TransitionOutcome::Applied => DeleteLocalWrite::Applied,
+                        TransitionOutcome::Superseded => DeleteLocalWrite::Superseded,
+                        TransitionOutcome::StaleFence => DeleteLocalWrite::StaleFence,
+                    };
+                    (write, history)
+                })
                 .map_err(log_error)
         }
         .await;
-        match result {
-            Ok((TransitionOutcome::Applied, Some(history))) => Some(LocalPublication::Delete {
-                kind: if paused { "offline" } else { "undispatched" },
+        match delete_local_publication(result) {
+            DeleteLocalPublication::Commit(history) => Some(LocalPublication::Delete {
+                kind: plan.receipt_kind,
                 history,
             }),
-            Ok(_) => {
+            DeleteLocalPublication::Abort => {
                 scope
                     .release()
                     .abort_guarded()
@@ -205,7 +259,7 @@ pub(in crate::store) async fn finish_claim(
                     .map_err(unavailable_store)?;
                 return Ok(None);
             }
-            Err(error) => {
+            DeleteLocalPublication::AbortError(error) => {
                 scope
                     .release()
                     .abort_guarded()
@@ -231,9 +285,21 @@ pub(in crate::store) async fn finish_claim(
             }
         }
     }
-    match commit_transaction(tx).await {
-        CommitOutcome::Committed if local.is_some() => Ok(None),
-        CommitOutcome::Committed => Ok(Some((
+    let commit = match commit_transaction(tx).await {
+        CommitOutcome::Committed => DeleteClaimCommit::Committed {
+            settled_locally: local.is_some(),
+        },
+        CommitOutcome::Retry(_) => DeleteClaimCommit::Retry,
+        CommitOutcome::Unknown(error) => DeleteClaimCommit::Unknown {
+            local,
+            time: tx.operation_time(),
+            error,
+        },
+        CommitOutcome::Failed(error) => DeleteClaimCommit::Failed(error),
+    };
+    match delete_claim_commit(commit) {
+        DeleteClaimCommitAction::NoClaim => Ok(None),
+        DeleteClaimCommitAction::ReturnClaim => Ok(Some((
             snapshot.agent,
             snapshot.sandbox,
             snapshot.workspace,
@@ -242,11 +308,8 @@ pub(in crate::store) async fn finish_claim(
             status,
             owner_epoch,
         ))),
-        CommitOutcome::Retry(_) => Ok(None),
-        CommitOutcome::Unknown(error) => {
-            let (Some(local), Some(time)) = (local, tx.operation_time()) else {
-                return Err(unavailable_store(error));
-            };
+        DeleteClaimCommitAction::Unavailable(error) => Err(unavailable_store(error)),
+        DeleteClaimCommitAction::Readback { local, time, error } => {
             let settled = match local {
                 LocalPublication::Stop { expected, history } => {
                     read_settled_stop(store, &expected, &lease, time, &history).await?
@@ -263,13 +326,15 @@ pub(in crate::store) async fn finish_claim(
                     .await?
                 }
             };
-            if settled {
-                Ok(None)
-            } else {
-                Err(unavailable_store(error))
+            match delete_claim_commit::<(), (), _>(DeleteClaimCommit::Readback {
+                exact: settled,
+                error,
+            }) {
+                DeleteClaimCommitAction::NoClaim => Ok(None),
+                DeleteClaimCommitAction::Unavailable(error) => Err(unavailable_store(error)),
+                _ => Err(SandboxStoreError::Conflict),
             }
         }
-        CommitOutcome::Failed(error) => Err(unavailable_store(error)),
     }
 }
 
@@ -456,51 +521,74 @@ pub(in crate::store) async fn paused_finality<'a>(
             doc! {"op_lease.op_fence": 1},
         )
         .await
-        .map_err(unavailable_store)?
-        .ok_or(SandboxStoreError::Conflict)?;
-    let sandbox_fence = sandbox
-        .get_document("op_lease")
-        .ok()
+        .map_err(unavailable_store)?;
+    let raw_fence = sandbox
+        .as_ref()
+        .and_then(|sandbox| sandbox.get_document("op_lease").ok())
         .and_then(|lease| match lease.get("op_fence") {
             Some(Bson::Int32(fence)) => Some(i64::from(*fence)),
             Some(Bson::Int64(fence)) => Some(*fence),
             _ => None,
-        })
-        .and_then(|fence| u64::try_from(fence).ok())
-        .filter(|fence| *fence > 0)
-        .ok_or(SandboxStoreError::Conflict)?;
-    let materialization_key = snapshot
+        });
+    let DeletePausedAction::ReadMaterialization(sandbox_fence) =
+        delete_paused_evidence(DeletePausedEvidence::Fence(raw_fence))
+    else {
+        return Err(SandboxStoreError::Conflict);
+    };
+    let ready = snapshot
         .row
         .get_document("startup_ready_receipt")
         .ok()
-        .and_then(|witness| {
-            let proof = witness.get_document("proof").ok()?;
-            if proof.get_str("agent_id").ok()? != snapshot.agent.id.as_str()
-                || proof.get_str("worktree_path").ok()? != snapshot.worktree.path
-            {
-                return None;
-            }
-            proof.get_str("effect_key").ok()
-        })
-        .or_else(|| {
-            // A preempted startup can have materialized its Worktree before
-            // the controller received Open. Its pinned payload is retained.
-            let payload = snapshot.row.get_document("startup_open_payload").ok()?;
-            let resources = payload.get_document("resources").ok()?;
-            let target = resources.get_document("worktree").ok()?;
-            if resources.get_str("agent_id").ok()? != snapshot.agent.id.as_str()
-                || target.get_str("workspace").ok()? != snapshot.workspace.name
-                || target.get_str("name").ok()? != snapshot.worktree.name
-            {
-                return None;
-            }
-            payload.get_str("rt_op_id").ok()
+        .and_then(|witness| witness.get_document("proof").ok());
+    // A preempted startup can have materialized its Worktree before Open was
+    // acknowledged. Its pinned request remains available in the same row.
+    let payload = snapshot.row.get_document("startup_open_payload").ok();
+    let resources = payload.and_then(|payload| payload.get_document("resources").ok());
+    let worktree = resources.and_then(|resources| resources.get_document("worktree").ok());
+    let materialization_key = match delete_paused_evidence(DeletePausedEvidence::Materialization {
+        ready: DeletePausedReady {
+            agent: ready.and_then(|proof| proof.get_str("agent_id").ok()),
+            worktree_path: ready.and_then(|proof| proof.get_str("worktree_path").ok()),
+            key: ready.and_then(|proof| proof.get_str("effect_key").ok()),
+        },
+        pinned: DeletePausedOpen {
+            agent: resources.and_then(|fields| fields.get_str("agent_id").ok()),
+            workspace: worktree.and_then(|fields| fields.get_str("workspace").ok()),
+            worktree: worktree.and_then(|fields| fields.get_str("name").ok()),
+            key: payload.and_then(|fields| fields.get_str("rt_op_id").ok()),
+        },
+        target: DeletePausedTarget {
+            agent: snapshot.agent.id.as_str(),
+            workspace: &snapshot.workspace.name,
+            worktree: &snapshot.worktree.name,
+            worktree_path: &snapshot.worktree.path,
+        },
+    }) {
+        DeletePausedAction::UseKey(key) => Some(key),
+        DeletePausedAction::ReadJournal => None,
+        _ => return Err(SandboxStoreError::Conflict),
+    };
+    if materialization_key.is_none() {
+        let (markers, arrays) = journal_observations(&snapshot.row, &snapshot.agent);
+        let journal = delete_paused_evidence(DeletePausedEvidence::Journal {
+            no_runtime_effects: snapshot.agent.has_no_runtime_effects(),
+            markers: &markers,
+            arrays: &arrays,
+            workspace_control,
         });
-    if materialization_key.is_none()
-        && !no_open_record(&snapshot.row, &snapshot.agent)
-        && !(workspace_control && super::delete::never_claimed_manual_start(snapshot))
-    {
-        return Err(SandboxStoreError::Conflict);
+        match journal {
+            DeletePausedAction::WithoutKey => {}
+            DeletePausedAction::CheckManualException => {
+                let exception = super::delete::never_claimed_manual_start(snapshot);
+                if !matches!(
+                    delete_paused_evidence(DeletePausedEvidence::ManualException(exception)),
+                    DeletePausedAction::WithoutKey
+                ) {
+                    return Err(SandboxStoreError::Conflict);
+                }
+            }
+            _ => return Err(SandboxStoreError::Conflict),
+        }
     }
     Ok(ChildDeleteFinality::Offline {
         sandbox_fence,

@@ -1,8 +1,8 @@
 use super::*;
 use crate::operation_keys::DeterministicKeyTree;
 use crate::sandbox::lifecycle::{
-    admit, ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind,
-    OpExecPhase,
+    ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind, OpExecPhase,
+    admit,
 };
 use crate::sandbox::store::{
     AgentControlResult, AgentControlStore, AgentControlStoreError, AgentControlTarget,
@@ -321,8 +321,10 @@ impl InMemorySandboxStore {
                     kind,
                 }),
         );
-        if current.status == AgentStatus::Deleting && mutation.agent.status == AgentStatus::Deleted
-        {
+        if cma_operation_runner::fenced_timeout::delete_settlement_rules::delete_memory_witness(
+            current.status,
+            mutation.agent.status,
+        ) {
             let lease = current
                 .operation_lease()
                 .ok_or(SandboxStoreError::Conflict)?;

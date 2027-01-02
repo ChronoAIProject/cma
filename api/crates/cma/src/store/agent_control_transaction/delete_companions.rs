@@ -6,16 +6,16 @@ use crate::store::{
     worktrees::worktree_replacement_fields,
 };
 use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
-use cma_core_store::{
-    delete_publication::{
-        checkout::CheckoutIdentity,
-        offline_path::offline_delete_slot,
-        removed_checkout::{
-            removed_checkout_opened, CheckoutStage, OpenedProcess, OpeningEntry, RemovedCheckout,
-            StartupReceipt,
-        },
+use cma_core_store::delete_publication::{
+    checkout::CheckoutIdentity,
+    offline_path::{offline_delete_paths, OfflineDeletePaths},
+    removed_checkout::{
+        pending_removed_checkout, removed_checkout_identity, removed_checkout_opened,
+        removed_checkout_provenance_matches, removed_checkout_startup_read, CheckoutStage,
+        OpenedProcess, OpeningEntry, PendingCheckoutAction, PendingCheckoutIdentity,
+        RemovedCheckout, RemovedCheckoutIdentity, RemovedCheckoutIdentityAction,
+        RemovedCheckoutProvenance, RemovedCheckoutStartupRead, StartupReceipt,
     },
-    rules::lower_hex_64,
 };
 use layer2_core::sandbox::{
     agent_capacity_recovery::state::OriginalOpenReceipt, store::AgentStartupReady,
@@ -28,67 +28,76 @@ pub(super) fn offline_paths(
     worktree_key: Option<&str>,
 ) -> Result<Vec<IncarnationPath>, SandboxStoreError> {
     let slot = snapshot.agent.id.as_str();
-    if !offline_delete_slot(slot.as_bytes()) {
-        return Err(SandboxStoreError::Corrupt("invalid Agent home slot".into()));
-    }
-    let mut paths = vec![IncarnationPath {
+    let expected_path = format!(
+        "{}/.worktrees/{}",
+        snapshot.workspace.path, snapshot.worktree.name,
+    );
+    let plan = offline_delete_paths(
+        slot.as_bytes(),
+        snapshot.worktree.status,
+        worktree_key.map(|key| (key.as_bytes(), key)),
+        &snapshot.worktree.path,
+        &expected_path,
+    );
+    let home = || IncarnationPath {
         incarnation_id: slot.into(),
         path: format!("/home/cma/.cma/agents/{slot}/home"),
-    }];
-    if snapshot.worktree.status == WorktreeStatus::Removed {
-        // A previous checkout removal still needs its original identity, but
-        // only the surviving Agent slot requires another cleanup obligation.
-        qualify_removed_checkout(snapshot, worktree_key).ok_or(SandboxStoreError::Conflict)?;
-        return Ok(paths);
-    }
-    if let Some(key) = worktree_key {
-        if !lower_hex_64(key.as_bytes())
-            || snapshot.worktree.path
-                != format!(
-                    "{}/.worktrees/{}",
-                    snapshot.workspace.path, snapshot.worktree.name
-                )
-        {
-            return Err(SandboxStoreError::Corrupt(
-                "invalid retained Worktree identity".into(),
-            ));
+    };
+    match plan {
+        OfflineDeletePaths::InvalidAgentSlot => {
+            Err(SandboxStoreError::Corrupt("invalid Agent home slot".into()))
         }
-        paths.push(IncarnationPath {
-            incarnation_id: key.into(),
-            path: snapshot.worktree.path.clone(),
-        });
-    } else if snapshot.worktree.status == WorktreeStatus::Ready {
-        return Err(SandboxStoreError::Conflict);
+        OfflineDeletePaths::CheckRemovedCheckout(key) => {
+            qualify_removed_checkout(snapshot, key, &expected_path)
+                .ok_or(SandboxStoreError::Conflict)?;
+            Ok(vec![home()])
+        }
+        OfflineDeletePaths::InvalidWorktreeIdentity => Err(SandboxStoreError::Corrupt(
+            "invalid retained Worktree identity".into(),
+        )),
+        OfflineDeletePaths::MissingReadyWorktree => Err(SandboxStoreError::Conflict),
+        OfflineDeletePaths::AgentHome => Ok(vec![home()]),
+        OfflineDeletePaths::AgentHomeAndWorktree { key, path } => Ok(vec![
+            home(),
+            IncarnationPath {
+                incarnation_id: key.into(),
+                path: path.into(),
+            },
+        ]),
     }
-    Ok(paths)
 }
 
-// formal: blocked — Accept a removed checkout only with the evidence of its own startup. | cross-crate call | Core Store proves removed_checkout_opened and lower_hex_64. This function decodes the stored receipt and compares the keyless and the unpublished startup. | store::agent_control_transaction::delete_companions::tests::removed_ready_checkout_requires_consistent_original_conversation
-fn qualify_removed_checkout(snapshot: &ControlSnapshot, key: Option<&str>) -> Option<()> {
+// Boundary case: store::agent_control_transaction::delete_companions::tests::removed_ready_checkout_requires_consistent_original_conversation
+// formal: open — Decode and join the retained startup evidence, worktree and original Home.
+fn qualify_removed_checkout(
+    snapshot: &ControlSnapshot,
+    key: Option<&str>,
+    expected_path: &str,
+) -> Option<()> {
     let tree = &snapshot.worktree;
     let workspace = &snapshot.workspace;
     let original_branch = format!("cma/{}", tree.name);
-    if tree
-        .name
-        .strip_prefix("wt-")
-        .and_then(|number| number.parse::<u64>().ok())
-        .is_none_or(|number| number == 0)
-        || tree.path != format!("{}/.worktrees/{}", workspace.path, tree.name)
-    {
-        return None;
-    }
-    let Some(key) = key else {
-        return (tree.branch == original_branch
-            && !snapshot.row.contains_key("runtime_attachment")
-            && super::super::undispatched::no_open_record(&snapshot.row, &snapshot.agent))
-        .then_some(());
+    let key = match removed_checkout_identity(RemovedCheckoutIdentity {
+        slot_number: tree
+            .name
+            .strip_prefix("wt-")
+            .and_then(|number| number.parse::<u64>().ok()),
+        path: &tree.path,
+        expected_path,
+        branch: &tree.branch,
+        original_branch: &original_branch,
+        key: key.map(|key| (key.as_bytes(), key)),
+        runtime_attachment: snapshot.row.contains_key("runtime_attachment"),
+        base_commit: &tree.base_commit,
+        workspace_commit: workspace.resolved_commit.as_deref(),
+    }) {
+        RemovedCheckoutIdentityAction::Refuse => return None,
+        RemovedCheckoutIdentityAction::VerifyNoOpen => {
+            return super::super::undispatched::no_open_record(&snapshot.row, &snapshot.agent)
+                .then_some(());
+        }
+        RemovedCheckoutIdentityAction::ReadStartup(key) => key,
     };
-    if !lower_hex_64(key.as_bytes())
-        || tree.base_commit.is_empty()
-        || workspace.resolved_commit.as_ref() != Some(&tree.base_commit)
-    {
-        return None;
-    }
     let materialized_branch = format!("{original_branch}-{key}");
     // Startup admission creates the first numbered operation. Later claims
     // and control preemption preserve its deterministic effect identity.
@@ -100,10 +109,16 @@ fn qualify_removed_checkout(snapshot: &ControlSnapshot, key: Option<&str>) -> Op
     let startup_key =
         layer2_core::DeterministicKeyTree::new(snapshot.agent.id.as_str(), &startup_operation, 1)
             .supervisor_operation_key("open_agent_complete");
-    if startup_operation.is_empty() || startup_key.as_str() != key {
+    let source = removed_checkout_startup_read(
+        &startup_operation,
+        startup_key.as_str(),
+        key,
+        snapshot.row.contains_key("startup_ready_receipt"),
+    );
+    if source == RemovedCheckoutStartupRead::Refuse {
         return None;
     }
-    let provenance: MutationProvenance = if snapshot.row.contains_key("startup_ready_receipt") {
+    let provenance: MutationProvenance = if source == RemovedCheckoutStartupRead::ReadyReceipt {
         let witness = snapshot.row.get_document("startup_ready_receipt").ok()?;
         let proof: AgentStartupReady =
             mongodb::bson::deserialize_from_document(witness.get_document("proof").ok()?.clone())
@@ -194,24 +209,40 @@ fn qualify_removed_checkout(snapshot: &ControlSnapshot, key: Option<&str>) -> Op
                 .clone(),
         )
         .ok()?;
-        if payload.rt_op_id != key
-            || payload.resources.agent_id.as_str() != snapshot.agent.id.as_str()
-            || payload.resources.worktree.workspace != workspace.name
-            || payload.resources.worktree.name != tree.name
-            || payload.resources.base != tree.base_commit
-            || (tree.branch != materialized_branch && tree.branch != original_branch)
-            || snapshot
-                .agent
-                .work
-                .original_open
-                .as_ref()
-                .is_some_and(|receipt| {
-                    receipt.operation_id != key
-                        || !layer2_core::profiles::content_digest(&payload)
-                            .is_ok_and(|digest| digest == receipt.request_sha256)
-                })
-        {
-            return None;
+        match pending_removed_checkout(
+            PendingCheckoutIdentity {
+                effect: &payload.rt_op_id,
+                agent: payload.resources.agent_id.as_str(),
+                workspace: &payload.resources.worktree.workspace,
+                worktree: &payload.resources.worktree.name,
+                commit: &payload.resources.base,
+            },
+            PendingCheckoutIdentity {
+                effect: key,
+                agent: snapshot.agent.id.as_str(),
+                workspace: &workspace.name,
+                worktree: &tree.name,
+                commit: &tree.base_commit,
+            },
+            &tree.branch,
+            &original_branch,
+            &materialized_branch,
+            snapshot.agent.work.original_open.as_ref().map(|receipt| {
+                (
+                    receipt.operation_id.as_str(),
+                    receipt.request_sha256.as_str(),
+                )
+            }),
+        ) {
+            PendingCheckoutAction::Refuse => return None,
+            PendingCheckoutAction::ReadProvenance => {}
+            PendingCheckoutAction::VerifyStoredDigest(expected) => {
+                if !layer2_core::profiles::content_digest(&payload)
+                    .is_ok_and(|digest| digest == expected)
+                {
+                    return None;
+                }
+            }
         }
         mongodb::bson::deserialize_from_document(
             snapshot
@@ -230,12 +261,19 @@ fn qualify_removed_checkout(snapshot: &ControlSnapshot, key: Option<&str>) -> Op
         .attachment()?
         .identity()
         .ok()?;
-    (provenance.originating_fence == 1
-        && provenance.runtime.sandbox_id == snapshot.sandbox.id.as_str()
-        && provenance.runtime.generation > 0
-        && !provenance.runtime.boot_id.is_empty()
-        && provenance.runtime.home_identity == home_identity
-        && provenance.workspace_id.as_deref() == Some(workspace.id.as_str()))
+    removed_checkout_provenance_matches(
+        RemovedCheckoutProvenance {
+            origin_fence: provenance.originating_fence,
+            sandbox: &provenance.runtime.sandbox_id,
+            generation: provenance.runtime.generation,
+            boot: &provenance.runtime.boot_id,
+            home: &provenance.runtime.home_identity,
+            workspace: provenance.workspace_id.as_deref(),
+        },
+        snapshot.sandbox.id.as_str(),
+        workspace.id.as_str(),
+        &home_identity,
+    )
     .then_some(())
 }
 
@@ -269,11 +307,24 @@ pub(in crate::store) async fn settle_delete_companions(
     lease: &ActiveOpLease,
     tombstones: Option<(u64, Vec<IncarnationPath>)>,
     at: &str,
+    lineage: AgentDeleteLineage,
 ) -> Result<(), SandboxStoreError> {
     let current = &snapshot.agent;
-    fence_control_lineage(store, snapshot, &lease.op_id, tx)
-        .await
-        .map_err(lineage_error)?;
+    match lineage {
+        AgentDeleteLineage::Admission => {
+            fence_control_lineage(store, snapshot, &lease.op_id, tx).await
+        }
+        AgentDeleteLineage::Claimed => {
+            crate::store::agent_control_lineage::fence_claimed_control_lineage(
+                store,
+                snapshot,
+                &lease.op_id,
+                tx,
+            )
+            .await
+        }
+    }
+    .map_err(lineage_error)?;
     if let Some((sandbox_fence, paths)) = tombstones {
         store
             .append_dir_tombstones(
@@ -293,14 +344,26 @@ pub(in crate::store) async fn settle_delete_companions(
                 }
             })?;
     }
-    settle_removed_worktree(store, tx, snapshot, lease).await?;
-    for event in [
-        (snapshot.worktree.status != WorktreeStatus::Removed).then(|| {
-            SandboxEventKind::WorktreeRemoved {
-                workspace_id: current.workspace_id.clone(),
-                worktree_id: current.worktree_id.clone(),
+    use cma_operation_runner::fenced_timeout::delete_agent_rules::terminal::{
+        delete_worktree_publication, DeleteWorktreePublication,
+    };
+
+    let tree_event =
+        match delete_worktree_publication(snapshot.worktree.status, snapshot.worktree.revision) {
+            DeleteWorktreePublication::AlreadyRemoved => None,
+            DeleteWorktreePublication::RevisionExhausted => {
+                return Err(SandboxStoreError::Conflict)
             }
-        }),
+            DeleteWorktreePublication::Remove { revision } => {
+                settle_removed_worktree(store, tx, snapshot, lease, revision).await?;
+                Some(SandboxEventKind::WorktreeRemoved {
+                    workspace_id: current.workspace_id.clone(),
+                    worktree_id: current.worktree_id.clone(),
+                })
+            }
+        };
+    for event in [
+        tree_event,
         Some(SandboxEventKind::AgentDeleted {
             agent_id: current.id.clone(),
         }),
@@ -331,16 +394,11 @@ async fn settle_removed_worktree(
     tx: &mut ClientSession,
     snapshot: &ControlSnapshot,
     lease: &ActiveOpLease,
+    revision: u64,
 ) -> Result<(), SandboxStoreError> {
     let mut removed = snapshot.worktree.clone();
-    if removed.status == WorktreeStatus::Removed {
-        return Ok(());
-    }
     removed.status = WorktreeStatus::Removed;
-    removed.revision = removed
-        .revision
-        .checked_add(1)
-        .ok_or(SandboxStoreError::Conflict)?;
+    removed.revision = revision;
     let lease = mongodb::bson::serialize_to_document(lease).map_err(unavailable_store)?;
     match preempt_with_fence(
         &store.worktrees,

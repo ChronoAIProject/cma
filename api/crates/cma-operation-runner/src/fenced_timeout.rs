@@ -398,3 +398,7 @@ pub mod create_rollback_companion_rules;
 pub mod create_rollback_completion_rules;
 
 pub mod prepared_child_publication_rules;
+
+pub mod agent_cleanup_retry_rules;
+
+pub mod delete_settlement_rules;

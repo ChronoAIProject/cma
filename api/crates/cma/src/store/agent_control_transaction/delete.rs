@@ -21,15 +21,24 @@ use crate::store::{
 use cma_am_mongo_primitives::guarded::{
     lifecycle_admission_filter, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
+use cma_core_store::delete_publication::claim_terminal::{
+    claimed_delete_terminal, DeleteTerminalAction, DeleteTerminalFence, DeleteTerminalRead,
+};
+use cma_core_store::delete_publication::terminal::{
+    delete_terminal_frame, delete_terminal_guard, DeleteFinalitySource, DeleteTerminalTarget,
+    DeleteTerminalWrite,
+};
 use cma_core_store::delete_publication::{
     delete_predecessor_matches, delete_purge_matches, PurgeAuthority, PurgeCheckout,
     PurgeProvenance, PurgeReceipt, PurgeRequest,
 };
 use cma_core_store::rules::{manual_startup_delete_allowed, ManualStartupEvidence, StartupOrigin};
+#[cfg(test)]
+use layer2_core::sandbox::AgentStatus;
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
     store::AgentControlTarget,
-    AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus, SandboxStatus, WorktreeStatus,
+    AgentLogEntry, AgentLogKind, AgentOrigin, SandboxStatus, WorktreeStatus,
 };
 use layer3_adapter::wire::v4::{PurgeAgentSlotRequest, PurgeAgentSlotResponse};
 use mongodb::{bson::Bson, ClientSession};
@@ -37,6 +46,10 @@ use mongodb::{bson::Bson, ClientSession};
 #[path = "delete_companions.rs"]
 mod companions;
 pub(in crate::store) use companions::settle_delete_companions;
+
+#[path = "delete_claimed_receipt.rs"]
+mod claimed_receipt;
+pub(in crate::store) use claimed_receipt::claimed_delete_receipt_matches;
 
 pub(crate) enum ChildDeleteFinality<'a> {
     Purged {
@@ -48,6 +61,11 @@ pub(crate) enum ChildDeleteFinality<'a> {
         sandbox_fence: u64,
         materialization_key: Option<&'a str>,
     },
+}
+
+pub(in crate::store) enum AgentDeleteLineage {
+    Admission,
+    Claimed,
 }
 
 pub(in crate::store) use super::super::agent_control_lineage::has_settled_agent_delete;
@@ -72,7 +90,7 @@ impl MongoSandboxStore {
                 |&(store, agent, lease, request, response, at), mut scope| {
                     Box::pin(async move {
                         let result = store
-                            .settle_child_delete(
+                            .settle_claimed_child_delete(
                                 &mut scope,
                                 &AgentControlTarget::from(agent),
                                 lease,
@@ -137,80 +155,193 @@ impl MongoSandboxStore {
         finality: ChildDeleteFinality<'_>,
         at: &str,
     ) -> Result<(TransitionOutcome, Option<RecordedRestart>), TransactionLogError> {
-        if lease.op_kind != MajorOpKind::DeleteAgent
-            || lease.phase != OpExecPhase::Executing
-            || layer2_core::seconds_from_rfc3339(at).is_none()
-        {
+        self.settle_child_delete_with_lineage(scope, child, lease, finality, at, AgentDeleteLineage::Admission)
+            .await
+    }
+
+    pub(in crate::store) async fn settle_claimed_child_delete(
+        &self,
+        scope: &mut TransactionScope<'_>,
+        child: &AgentControlTarget,
+        lease: &ActiveOpLease,
+        finality: ChildDeleteFinality<'_>,
+        at: &str,
+    ) -> Result<(TransitionOutcome, Option<RecordedRestart>), TransactionLogError> {
+        self.settle_child_delete_with_lineage(scope, child, lease, finality, at, AgentDeleteLineage::Claimed)
+            .await
+    }
+
+    async fn settle_child_delete_with_lineage(
+        &self,
+        scope: &mut TransactionScope<'_>,
+        child: &AgentControlTarget,
+        lease: &ActiveOpLease,
+        finality: ChildDeleteFinality<'_>,
+        at: &str,
+        lineage: AgentDeleteLineage,
+    ) -> Result<(TransitionOutcome, Option<RecordedRestart>), TransactionLogError> {
+        let claimed = matches!(lineage, AgentDeleteLineage::Claimed);
+        let timestamp = if claimed {
+            layer2_core::seconds_from_rfc3339(at)
+        } else {
+            None
+        };
+        let allowed = if claimed {
+            matches!(
+                claimed_delete_terminal(DeleteTerminalRead::BeforeSnapshot {
+                    kind: lease.op_kind,
+                    phase: lease.phase,
+                    at: timestamp,
+                    fence: None,
+                }),
+                DeleteTerminalAction::ReadFence
+            )
+        } else {
+            lease.op_kind == MajorOpKind::DeleteAgent
+                && lease.phase == OpExecPhase::Executing
+                && layer2_core::seconds_from_rfc3339(at).is_some()
+        };
+        if !allowed {
             return Err(SandboxStoreError::Conflict.into());
         }
-        match scope
+        let fence = scope
             .check_lifecycle_fence(&self.agents, child.agent_id.as_str(), lease.op_fence)
             .await
-            .map_err(guard_error)?
-        {
-            FenceCheck::Current => {}
-            FenceCheck::StaleFence => return Ok((TransitionOutcome::StaleFence, None)),
-            FenceCheck::Superseded => return Ok((TransitionOutcome::Superseded, None)),
+            .map_err(guard_error)?;
+        if claimed {
+            let observed = match fence {
+                FenceCheck::Current => DeleteTerminalFence::Current,
+                FenceCheck::StaleFence => DeleteTerminalFence::StaleFence,
+                FenceCheck::Superseded => DeleteTerminalFence::Superseded,
+            };
+            match claimed_delete_terminal(DeleteTerminalRead::BeforeSnapshot {
+                kind: lease.op_kind,
+                phase: lease.phase,
+                at: timestamp,
+                fence: Some(observed),
+            }) {
+                DeleteTerminalAction::ReadSnapshot => {}
+                DeleteTerminalAction::StaleFence => {
+                    return Ok((TransitionOutcome::StaleFence, None))
+                }
+                DeleteTerminalAction::Superseded => {
+                    return Ok((TransitionOutcome::Superseded, None))
+                }
+                _ => return Err(SandboxStoreError::Conflict.into()),
+            }
+        } else {
+            match fence {
+                FenceCheck::Current => {}
+                FenceCheck::StaleFence => return Ok((TransitionOutcome::StaleFence, None)),
+                FenceCheck::Superseded => return Ok((TransitionOutcome::Superseded, None)),
+            }
         }
         let snapshot = scope
             .control_snapshot(self, child)
             .await
             .map_err(lineage_error)?;
         let current = &snapshot.agent;
-        if !delete_predecessor_matches(
-            current.revision,
-            child.expected_revision,
-            current.status.as_str(),
-            current.conversation.active_turn.is_some(),
-            current.requested_stop_reason.is_some(),
-            current.id.as_str(),
-            snapshot
-                .worktree
-                .agent_id
-                .as_ref()
-                .map(|agent| agent.as_str()),
-        ) {
+        let worktree_agent = snapshot
+            .worktree
+            .agent_id
+            .as_ref()
+            .map(|agent| agent.as_str());
+        let predecessor = if claimed {
+            matches!(
+                claimed_delete_terminal(DeleteTerminalRead::Predecessor {
+                    revision: current.revision,
+                    expected_revision: child.expected_revision,
+                    status: current.status.as_str(),
+                    has_turn: current.conversation.active_turn.is_some(),
+                    has_stop: current.requested_stop_reason.is_some(),
+                    agent: current.id.as_str(),
+                    worktree_agent,
+                }),
+                DeleteTerminalAction::PrepareGuard
+            )
+        } else {
+            delete_predecessor_matches(
+                current.revision,
+                child.expected_revision,
+                current.status.as_str(),
+                current.conversation.active_turn.is_some(),
+                current.requested_stop_reason.is_some(),
+                current.id.as_str(),
+                worktree_agent,
+            )
+        };
+        if !predecessor {
             return Ok((TransitionOutcome::Superseded, None));
         }
+        let source = match &finality {
+            ChildDeleteFinality::Purged { .. } => DeleteFinalitySource::Purged,
+            ChildDeleteFinality::Undispatched => DeleteFinalitySource::Undispatched,
+            ChildDeleteFinality::Offline { .. } => DeleteFinalitySource::Offline,
+        };
+        let guard = delete_terminal_guard(
+            source,
+            DeleteTerminalTarget {
+                agent: current.id.as_str(),
+                owner: current.owner.as_str(),
+                sandbox: current.sandbox_id.as_str(),
+                workspace: current.workspace_id.as_str(),
+                worktree: current.worktree_id.as_str(),
+                revision: current.revision,
+                sequence: current.conversation.last_seq,
+            },
+            lease,
+            lease.op_fence,
+        );
         let mut predicate = doc! {
-            "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
-            "revision": number(current.revision, "Agent revision")?,
-            "owner": current.owner.as_str(),
-            "sandbox_id": current.sandbox_id.as_str(),
-            "workspace_id": current.workspace_id.as_str(),
-            "worktree_id": current.worktree_id.as_str(),
+            "op_lease": record_bson(guard.lease).map_err(SandboxStoreError::Corrupt)?,
+            "revision": number(guard.target.revision, "Agent revision")?,
+            "owner": guard.target.owner,
+            "sandbox_id": guard.target.sandbox,
+            "workspace_id": guard.target.workspace,
+            "worktree_id": guard.target.worktree,
         };
         let (proof, tombstones) = match finality {
             ChildDeleteFinality::Purged { request, response } => {
-                if !matches_purge(&snapshot, lease, request, response) {
+                if !matches_purge(&snapshot, lease, request, response, claimed) {
                     return Err(SandboxStoreError::Conflict.into());
                 }
-                predicate.insert(
-                    "$expr",
-                    doc! {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-                );
                 (
                     record_bson(response).map_err(SandboxStoreError::Corrupt)?,
                     None,
                 )
             }
             ChildDeleteFinality::Undispatched => {
-                if !super::undispatched::qualifies(&snapshot) {
+                let allowed = if claimed {
+                    let qualified = super::undispatched::qualifies_delete(&snapshot);
+                    matches!(
+                        claimed_delete_terminal(DeleteTerminalRead::Undispatched { qualified }),
+                        DeleteTerminalAction::EncodeFinality
+                    )
+                } else {
+                    super::undispatched::qualifies(&snapshot)
+                };
+                if !allowed {
                     return Ok((TransitionOutcome::Superseded, None));
                 }
-                predicate.insert(
-                    "$expr",
-                    doc! {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-                );
                 (Bson::Document(doc! {"kind": "undispatched"}), None)
             }
             ChildDeleteFinality::Offline {
                 sandbox_fence,
                 materialization_key,
             } => {
-                if snapshot.sandbox.status != SandboxStatus::Paused
-                    || snapshot.sandbox.runtime.is_some()
-                {
+                let allowed = if claimed {
+                    matches!(
+                        claimed_delete_terminal(DeleteTerminalRead::Offline {
+                            parent: snapshot.sandbox.status,
+                            has_runtime: snapshot.sandbox.runtime.is_some(),
+                        }),
+                        DeleteTerminalAction::EncodeFinality
+                    )
+                } else {
+                    snapshot.sandbox.status == SandboxStatus::Paused
+                        && snapshot.sandbox.runtime.is_none()
+                };
+                if !allowed {
                     return Ok((TransitionOutcome::Superseded, None));
                 }
                 let paths = companions::offline_paths(&snapshot, materialization_key)?;
@@ -220,44 +351,69 @@ impl MongoSandboxStore {
                 (proof, Some((sandbox_fence, paths)))
             }
         };
-        let previous_seq = number(current.conversation.last_seq, "Agent log sequence")?;
+        if guard.require_live_custody {
+            predicate.insert(
+                "$expr",
+                doc! {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+            );
+        }
+        let previous_seq = number(guard.target.sequence, "Agent log sequence")?;
         predicate
             .extend(doc! {"last_seq": previous_seq, "record.conversation.last_seq": previous_seq});
         let filter = lifecycle_admission_filter(
-            current.id.as_str(),
-            Some(lease.op_fence),
-            AgentStatus::Deleting.as_str(),
+            guard.target.agent,
+            Some(guard.write_fence),
+            guard.status.as_str(),
             predicate,
         )
         .map_err(guard_error)?;
-        if scope
+        let found = scope
             .find_projected(&self.agents, filter.clone(), doc! {"_id": 1})
             .await
             .map_err(TransactionLogError::Driver)?
-            .is_none()
-        {
+            .is_some();
+        let can_publish = if claimed {
+            matches!(
+                claimed_delete_terminal(DeleteTerminalRead::GuardedRow { found }),
+                DeleteTerminalAction::BuildFrame
+            )
+        } else {
+            found
+        };
+        if !can_publish {
             return Ok((TransitionOutcome::Superseded, None));
         }
 
+        let frame = match delete_terminal_frame(
+            current.revision,
+            current.conversation.last_seq,
+            at,
+            current.operation_fence(),
+            lease.op_fence,
+            &lease.op_id,
+            proof,
+        ) {
+            DeleteTerminalWrite::RevisionExhausted => {
+                return Err(SandboxStoreError::Conflict.into())
+            }
+            DeleteTerminalWrite::SequenceExhausted => {
+                return Err(SandboxStoreError::SequenceConflict.into())
+            }
+            DeleteTerminalWrite::Publish(frame) => frame,
+        };
+        let at = frame.settled_at;
         let mut deleted = current.clone();
-        deleted.status = AgentStatus::Deleted;
+        deleted.status = frame.status;
         deleted.deleted_at = Some(at.into());
         deleted.updated_at = at.into();
-        deleted.revision = deleted
-            .revision
-            .checked_add(1)
-            .ok_or(SandboxStoreError::Conflict)?;
+        deleted.revision = frame.revision;
         deleted.work.settle(at.into());
-        deleted.hydrate_operation_fence(lease.op_fence);
+        deleted.hydrate_operation_fence(frame.agent_fence);
         deleted.work.cleanup_debt.clear();
-        deleted.conversation.last_seq = current
-            .conversation
-            .last_seq
-            .checked_add(1)
-            .ok_or(SandboxStoreError::SequenceConflict)?;
+        deleted.conversation.last_seq = frame.sequence;
         let entry = AgentLogEntry {
             agent_id: current.id.clone(),
-            seq: deleted.conversation.last_seq,
+            seq: frame.sequence,
             appended_at: at.into(),
             kind: AgentLogKind::Deleted,
         };
@@ -279,12 +435,12 @@ impl MongoSandboxStore {
         fields.insert(
             "agent_settled_operation",
             doc! {
-                "operation_id": &lease.op_id,
-                "op_fence": number(lease.op_fence, "Delete fence")?,
-                "observation_generation": number(deleted.revision, "Agent revision")?,
+                "operation_id": frame.operation_id,
+                "op_fence": number(frame.write_fence, "Delete fence")?,
+                "observation_generation": number(frame.revision, "Agent revision")?,
             },
         );
-        fields.insert("agent_delete_finality", proof);
+        fields.insert("agent_delete_finality", frame.finality);
         let history = restart_publication::record_in_scope(
             self,
             scope,
@@ -303,7 +459,7 @@ impl MongoSandboxStore {
         .map_err(PublicationError::into_log)?
         .ok_or(SandboxStoreError::SequenceConflict)?;
         scope
-            .finish_agent_delete(self, &snapshot, lease, tombstones, at)
+            .finish_agent_delete(self, &snapshot, lease, tombstones, at, lineage)
             .await?;
         Ok((TransitionOutcome::Applied, Some(history)))
     }
@@ -353,6 +509,7 @@ fn matches_purge(
     lease: &ActiveOpLease,
     request: &PurgeAgentSlotRequest,
     response: &PurgeAgentSlotResponse,
+    claimed: bool,
 ) -> bool {
     let provenance = request.provenance.as_ref();
     let binding = snapshot.sandbox.runtime.as_ref();
@@ -364,50 +521,60 @@ fn matches_purge(
     let operation = lease
         .effect_keys(snapshot.agent.id.as_str())
         .supervisor_operation_key("purge_agent_slot");
-    delete_purge_matches(
-        PurgeAuthority {
-            sandbox_status: snapshot.sandbox.status.as_str(),
-            sandbox: snapshot.sandbox.id.as_str(),
-            generation: binding.and_then(|runtime| runtime.provision_generation),
-            boot: binding.and_then(|runtime| runtime.boot_id.as_deref()),
-            home: home.as_deref(),
-            workspace: snapshot.workspace.id.as_str(),
-            checkout: PurgeCheckout {
-                workspace: &snapshot.workspace.name,
-                worktree: &snapshot.worktree.name,
-            },
-            agent: snapshot.agent.id.as_str(),
-            origin_fence: lease.originating_fence(),
-            write_fence: lease.op_fence,
-            operation: operation.as_str(),
+    let authority = PurgeAuthority {
+        sandbox_status: snapshot.sandbox.status.as_str(),
+        sandbox: snapshot.sandbox.id.as_str(),
+        generation: binding.and_then(|runtime| runtime.provision_generation),
+        boot: binding.and_then(|runtime| runtime.boot_id.as_deref()),
+        home: home.as_deref(),
+        workspace: snapshot.workspace.id.as_str(),
+        checkout: PurgeCheckout {
+            workspace: &snapshot.workspace.name,
+            worktree: &snapshot.worktree.name,
         },
-        PurgeRequest {
-            fence: request.authority_fence,
-            operation: &request.request.rt_op_id,
-            slot: request.request.slot.as_str(),
-            checkout: request
-                .request
-                .worktree
-                .as_ref()
-                .map(|target| PurgeCheckout {
-                    workspace: &target.workspace,
-                    worktree: &target.name,
-                }),
-            provenance: provenance.map(|provenance| PurgeProvenance {
-                origin_fence: provenance.originating_fence,
-                workspace: provenance.workspace_id.as_deref(),
-                sandbox: &provenance.runtime.sandbox_id,
-                generation: provenance.runtime.generation,
-                boot: &provenance.runtime.boot_id,
-                home: &provenance.runtime.home_identity,
+        agent: snapshot.agent.id.as_str(),
+        origin_fence: lease.originating_fence(),
+        write_fence: lease.op_fence,
+        operation: operation.as_str(),
+    };
+    let request = PurgeRequest {
+        fence: request.authority_fence,
+        operation: &request.request.rt_op_id,
+        slot: request.request.slot.as_str(),
+        checkout: request
+            .request
+            .worktree
+            .as_ref()
+            .map(|target| PurgeCheckout {
+                workspace: &target.workspace,
+                worktree: &target.name,
             }),
-        },
-        PurgeReceipt {
-            fence: response.authority_fence,
-            operation: &response.receipt.rt_op_id,
-            slot: response.receipt.slot.as_str(),
-        },
-    )
+        provenance: provenance.map(|provenance| PurgeProvenance {
+            origin_fence: provenance.originating_fence,
+            workspace: provenance.workspace_id.as_deref(),
+            sandbox: &provenance.runtime.sandbox_id,
+            generation: provenance.runtime.generation,
+            boot: &provenance.runtime.boot_id,
+            home: &provenance.runtime.home_identity,
+        }),
+    };
+    let receipt = PurgeReceipt {
+        fence: response.authority_fence,
+        operation: &response.receipt.rt_op_id,
+        slot: response.receipt.slot.as_str(),
+    };
+    if claimed {
+        matches!(
+            claimed_delete_terminal(DeleteTerminalRead::Purged {
+                authority,
+                request,
+                receipt
+            }),
+            DeleteTerminalAction::EncodeFinality
+        )
+    } else {
+        delete_purge_matches(authority, request, receipt)
+    }
 }
 
 /// A manual startup has no materialized Worktree only while its original

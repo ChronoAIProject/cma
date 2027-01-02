@@ -252,3 +252,5 @@ verus! {
         assert(!transaction_server_supported(true, None, None, Ok(())));
     }
 }
+
+mod guarded_write_rules_client;

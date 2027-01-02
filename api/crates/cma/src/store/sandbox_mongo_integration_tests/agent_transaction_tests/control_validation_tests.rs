@@ -438,3 +438,67 @@ fn agent_control_reconciliation_errors_fail_closed() {
 
 mod historical_receipts;
 use historical_receipts::numbered_admission;
+
+#[test]
+fn claimed_delete_receipt_rejects_foreign_key_and_incomplete_journal() {
+    use crate::store::agent_control_transaction::delete::claimed_delete_receipt_matches;
+
+    let mut agent = agent_for_worker("agt_claimed_delete_receipt", NOW);
+    agent.status = AgentStatus::Deleted;
+    agent.deleted_at = Some(NOW.into());
+    agent.origin = AgentOrigin::Lifecycle {
+        operation_id: "startup".into(),
+    };
+    let lease = ActiveOpLease::successor(
+        None,
+        "delete-receipt".into(),
+        MajorOpKind::DeleteAgent,
+        "worker".into(),
+        0,
+    )
+    .unwrap();
+    let fence = i64::try_from(lease.op_fence).unwrap();
+    let revision = i64::try_from(agent.revision).unwrap();
+    let key = lease
+        .effect_keys(agent.id.as_str())
+        .supervisor_operation_key("purge_agent_slot");
+    let mut row = doc! {
+        "_id": agent.id.as_str(),
+        "owner": agent.owner.as_str(),
+        "sandbox_id": agent.sandbox_id.as_str(),
+        "workspace_id": agent.workspace_id.as_str(),
+        "worktree_id": agent.worktree_id.as_str(),
+        "revision": revision,
+        "op_lease": crate::store::sandbox_mongo::record_bson(&lease).unwrap(),
+        "agent_settled_operation": {
+            "operation_id": lease.op_id.as_str(),
+            "op_fence": fence,
+            "observation_generation": revision,
+        },
+        "agent_delete_finality": {
+            "authority_fence": fence,
+            "receipt": {"slot": agent.id.as_str(), "rt_op_id": key.as_str()},
+        },
+        "record": {"work": {"receipts": [], "cleanup_debt": []}},
+    };
+    assert!(claimed_delete_receipt_matches(&row, &agent));
+    row.get_document_mut("agent_delete_finality")
+        .unwrap()
+        .get_document_mut("receipt")
+        .unwrap()
+        .insert("rt_op_id", "other-purge");
+    assert!(!claimed_delete_receipt_matches(&row, &agent));
+
+    row.insert("agent_delete_finality", doc! {"kind": "undispatched"});
+    assert!(claimed_delete_receipt_matches(&row, &agent));
+    let mut missing = row.clone();
+    missing
+        .get_document_mut("record")
+        .unwrap()
+        .get_document_mut("work")
+        .unwrap()
+        .remove("cleanup_debt");
+    assert!(!claimed_delete_receipt_matches(&missing, &agent));
+    row.insert("startup_open_payload", Bson::Null);
+    assert!(!claimed_delete_receipt_matches(&row, &agent));
+}

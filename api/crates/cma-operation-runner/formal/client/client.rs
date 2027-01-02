@@ -883,3 +883,9 @@ mod create_rollback_completion_client;
 
 #[path = "prepared_child_publication_client.rs"]
 mod prepared_child_publication_client;
+
+#[path = "agent_cleanup_retry_client.rs"]
+mod agent_cleanup_retry_client;
+
+#[path = "delete_settlement_client.rs"]
+mod delete_settlement_client;

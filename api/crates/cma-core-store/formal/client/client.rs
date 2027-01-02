@@ -1170,3 +1170,7 @@ mod create_rollback_parent_client;
 
 #[path = "create_terminal_home_client.rs"]
 mod create_terminal_home_client;
+
+mod control_retry_rules_client;
+
+mod delete_settlement_rules_client;

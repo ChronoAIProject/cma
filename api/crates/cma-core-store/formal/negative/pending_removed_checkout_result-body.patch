@@ -1,0 +1,7 @@
+--- a/src/delete_publication/removed_checkout.rs
++++ b/src/delete_publication/removed_checkout.rs
+@@ -254,3 +254,3 @@
+         || observed.worktree != expected.worktree
+-        || observed.commit != expected.commit
++        || observed.commit == expected.commit
+         || (branch != original_branch && branch != opened_branch)

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/agent_cleanup_retry_rules.rs
++++ b/src/fenced_timeout/agent_cleanup_retry_rules.rs
+@@ -38,3 +38,3 @@
+     if current.fence > admitted.observe().fence {
+-        return CleanupRetryCustody::StaleFence;
++        return CleanupRetryCustody::Superseded;
+     }

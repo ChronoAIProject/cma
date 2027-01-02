@@ -1,0 +1,7 @@
+--- a/src/guarded_write_rules.rs
++++ b/src/guarded_write_rules.rs
+@@ -57,3 +57,3 @@
+         additional,
+-        status_type: "string",
++        status_type: "array",
+         lease,

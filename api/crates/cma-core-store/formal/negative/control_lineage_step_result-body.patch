@@ -1,6 +1,6 @@
 --- a/src/operation_rules/control_lineage_rules.rs
 +++ b/src/operation_rules/control_lineage_rules.rs
-@@ -127,5 +127,5 @@
+@@ -125,5 +125,5 @@
              return Mark {
                  filter: LineageParentFilter::Worktree {
 -                    id: input.worktree.id,

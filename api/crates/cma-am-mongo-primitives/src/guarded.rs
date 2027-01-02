@@ -1,6 +1,10 @@
 //! Session-bound writes for lifecycle documents and their asynchronous metadata.
 
 use bson::{doc, Bson, Document};
+use cma_kit_mongo::guarded_write_rules::{
+    lifecycle_preemption, lifecycle_write_fence, lifecycle_write_filter, LifecycleFenceRead,
+    LifecycleLeasePredicate,
+};
 use mongodb::{ClientSession, Collection};
 
 #[path = "guarded_types.rs"]
@@ -92,13 +96,12 @@ async fn read_fence_check(
     id: &str,
     expected: Option<i64>,
 ) -> Result<FenceCheck, GuardedWriteError> {
-    let Some(document) = read_lifecycle(coll, session, id).await? else {
-        return Ok(FenceCheck::Superseded);
-    };
-    Ok(match stored_fence(&document)? {
-        Some(current) if Some(current) != expected => FenceCheck::StaleFence,
-        Some(_) => FenceCheck::Current,
-        None => FenceCheck::Superseded,
+    let document = read_lifecycle(coll, session, id).await?;
+    let observed = document.as_ref().map(stored_fence).transpose()?;
+    Ok(match lifecycle_write_fence(observed, expected) {
+        LifecycleFenceRead::Current => FenceCheck::Current,
+        LifecycleFenceRead::Stale => FenceCheck::StaleFence,
+        LifecycleFenceRead::Superseded => FenceCheck::Superseded,
     })
 }
 
@@ -192,22 +195,35 @@ fn lifecycle_filter(
     expected_status: &str,
     predicate: Document,
 ) -> Document {
-    let mut conditions = vec![doc! { STATUS: expected_status }, nonterminal()];
-    if !predicate.is_empty() {
-        conditions.push(predicate);
-    }
-    let mut filter = doc! { "_id": id, "$and": conditions };
-    let lease_condition = match expected_fence {
-        Some(expected) => {
-            filter.insert(FENCE_PATH, expected);
+    let plan = lifecycle_write_filter(
+        id,
+        expected_status,
+        TERMINAL_STATUSES,
+        expected_fence,
+        (!predicate.is_empty()).then_some(predicate),
+    );
+    let mut conditions = vec![
+        doc! { STATUS: plan.status },
+        doc! { STATUS: {"$nin": plan.nonterminal} },
+    ];
+    conditions.extend(plan.additional);
+    let mut filter = doc! { "_id": plan.id, "$and": conditions };
+    let lease_condition = match plan.lease {
+        LifecycleLeasePredicate::Exact {
+            fence,
+            scalar_types,
+        } => {
+            filter.insert(FENCE_PATH, fence);
             // Aggregation $type rejects arrays even when they contain integers.
-            doc! { "$in": [{ "$type": FENCE_EXPRESSION }, ["int", "long"]] }
+            doc! { "$in": [{ "$type": FENCE_EXPRESSION }, scalar_types] }
         }
-        None => doc! { "$in": [{ "$type": "$op_lease" }, ["missing", "null"]] },
+        LifecycleLeasePredicate::Vacant { envelope_types } => {
+            doc! { "$in": [{ "$type": "$op_lease" }, envelope_types] }
+        }
     };
     filter.insert(
         "$expr",
-        doc! { "$and": [{ "$eq": [{ "$type": "$status" }, "string"] }, lease_condition] },
+        doc! { "$and": [{ "$eq": [{ "$type": "$status" }, plan.status_type] }, lease_condition] },
     );
     filter
 }
@@ -262,18 +278,18 @@ async fn preempt_cas(
     mut new_lease: Document,
     mut mutation: Document,
 ) -> Result<PreemptionOutcome, GuardedWriteError> {
-    let next = current.unwrap_or_default().checked_add(1).ok_or_else(|| {
+    let plan = lifecycle_preemption(current, mutation.contains_key("$set")).ok_or_else(|| {
         GuardedWriteError::Invalid("op_fence exceeds the BSON integer range".into())
     })?;
-    new_lease.insert(FENCE, next);
-    if !mutation.contains_key("$set") {
+    new_lease.insert(FENCE, plan.next);
+    if plan.create_set {
         mutation.insert("$set", Document::new());
     }
     mutation
         .get_document_mut("$set")
         .expect("validated update operator")
         .insert(LEASE, new_lease);
-    let mut filter = doc! { "_id": id, FENCE_PATH: current };
+    let mut filter = doc! { "_id": id, FENCE_PATH: plan.current };
     filter.extend(nonterminal());
     let result = coll
         .update_one(filter, mutation)
@@ -281,10 +297,10 @@ async fn preempt_cas(
         .session(&mut *session)
         .await?;
     if result.matched_count > 0 {
-        let fence = crate::unsigned(next, FENCE).map_err(GuardedWriteError::Invalid)?;
+        let fence = crate::unsigned(plan.next, FENCE).map_err(GuardedWriteError::Invalid)?;
         return Ok(PreemptionOutcome::Applied { fence });
     }
-    match read_fence_check(coll, session, id, current).await? {
+    match read_fence_check(coll, session, id, plan.current).await? {
         FenceCheck::StaleFence => Ok(PreemptionOutcome::StaleFence),
         FenceCheck::Current | FenceCheck::Superseded => Ok(PreemptionOutcome::Superseded),
     }

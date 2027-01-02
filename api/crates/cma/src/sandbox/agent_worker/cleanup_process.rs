@@ -1,9 +1,119 @@
 use super::super::support::constructed;
 use super::super::{
     restart::{confirmed_control_lease, wait_for_control_custody_loss},
-    support::effects::{AgentOperationClaim, ScopedAgentControls},
+    support::{
+        effects::{AgentOperationClaim, ScopedAgentControls},
+        AgentContext,
+    },
     AgentWorker,
 };
+use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
+use crate::sandbox::worker::fenced_timeout::{ExecError, Outcome};
+use cma_operation_runner::fenced_timeout::{
+    stop_agent::{execute_agent_stop, StopAgentPort},
+    stop_agent_rules::{stop_wait_ms, StopDispatch, StopReply},
+};
+use layer2_core::agent_ownership::TrackedLifecycleLease;
+use layer2_core::sandbox::{lifecycle::ActiveOpLease, Agent};
+use layer3_adapter::wire::v4::{StopAgentRequest, StopAgentResponse};
+
+struct StopAttempt<'a> {
+    worker: &'a AgentWorker,
+    store: &'a crate::store::MongoSandboxStore,
+    agent: &'a Agent,
+    context: &'a AgentContext,
+    lease: &'a ActiveOpLease,
+    tracked: Option<&'a TrackedLifecycleLease>,
+    request: StopAgentRequest,
+    timeout: std::time::Duration,
+}
+
+// formal: blocked — Give custody loss priority over a simultaneous Stop reply. | async | Observe Tokio's biased poll order with both futures ready. | sandbox::agent_worker::cleanup::process::tests::stop_custody_wins_a_ready_reply
+async fn stop_custody_race<T>(
+    custody: impl std::future::Future,
+    reply: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    tokio::select! {
+        biased;
+        _ = custody => None,
+        reply = reply => Some(reply),
+    }
+}
+
+impl StopAgentPort for StopAttempt<'_> {
+    type Lease = ActiveOpLease;
+    type Reply = StopAgentResponse;
+    type Failure = layer3_adapter::AdapterError;
+    type Receipt = DurableAgentControlReceipt;
+    type Error = ExecError;
+
+    async fn dispatch(&self) -> StopDispatch<Self::Reply, Self::Failure> {
+        let clock = || mongodb::bson::DateTime::now().timestamp_millis();
+        let Some(result) = stop_custody_race(
+            wait_for_control_custody_loss(self.tracked, self.lease, &clock),
+            tokio::time::timeout(
+                self.timeout,
+                self.worker
+                    .dependencies
+                    .adapter
+                    .stop_agent(&self.context.runtime, &self.request),
+            ),
+        )
+        .await
+        else {
+            return StopDispatch::CustodyLost;
+        };
+        StopDispatch::Reply(match result {
+            Ok(Ok(reply)) => StopReply::Accepted(reply),
+            Ok(Err(layer3_adapter::AdapterError::StaleFence { .. })) => StopReply::StaleFence,
+            Ok(Err(layer3_adapter::AdapterError::AccessRevoked)) => StopReply::AccessRevoked,
+            Ok(Err(error)) => StopReply::Failed(error),
+            Err(_) => StopReply::TimedOut,
+        })
+    }
+
+    fn confirm_lease(&self) -> Result<Self::Lease, Self::Error> {
+        confirmed_control_lease(self.tracked, self.lease).map_err(Into::into)
+    }
+
+    fn validate_receipt(&self, reply: Self::Reply) -> Result<Self::Receipt, Self::Error> {
+        DurableAgentControlReceipt::stop(&self.request, reply)
+            .map_err(|_| ExecError::MismatchedProof)
+    }
+
+    async fn settle(
+        &self,
+        lease: Self::Lease,
+        receipt: Self::Receipt,
+    ) -> Result<Outcome, ExecError> {
+        use cma_am_mongo_primitives::guarded::TransitionOutcome;
+        let parents = self.context.publication_parents();
+        let settled_at = layer2_core::now_rfc3339();
+        let result = constructed(|| {
+            self.store
+                .settle_scoped_owner_stop(self.agent, &lease, &receipt, &parents, settled_at)
+        })
+        .await?;
+        Ok(match result {
+            TransitionOutcome::Applied => Outcome::Published,
+            TransitionOutcome::StaleFence => Outcome::StaleFence,
+            TransitionOutcome::Superseded => Outcome::Superseded,
+        })
+    }
+
+    async fn retry(
+        &self,
+        lease: Self::Lease,
+        failure: Self::Failure,
+    ) -> Result<Outcome, ExecError> {
+        constructed(|| {
+            self.worker
+                .retry_control_receiver(self.store, self.agent, &lease, failure)
+        })
+        .await
+        .map_err(Into::into)
+    }
+}
 
 impl AgentWorker {
     pub(in crate::sandbox) async fn run_claimed_agent_control(
@@ -14,17 +124,12 @@ impl AgentWorker {
         crate::sandbox::worker::fenced_timeout::Outcome,
         crate::sandbox::worker::fenced_timeout::ExecError,
     > {
-        use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
         use crate::sandbox::worker::fenced_timeout::{
-            ExecError, OperationContext, OperationResource, Outcome, QuiescenceTarget,
-            RollbackCause, RESTART_AGENT_ROLLBACK_HEADROOM_MS,
+            OperationContext, OperationResource, QuiescenceTarget, RollbackCause,
         };
-        use cma_am_mongo_primitives::guarded::TransitionOutcome;
         use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
         use layer2_core::sandbox::AgentStatus;
-        use layer3_adapter::wire::v4::{
-            MutationProvenance, PurgeAgentSlotPayload, RuntimeIdentity, StopAgentPayload,
-        };
+        use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity, StopAgentPayload};
         use layer3_adapter::wire::FencedRequest;
 
         let operation: &OperationContext = &claim.context;
@@ -33,6 +138,9 @@ impl AgentWorker {
             return Err(ExecError::MismatchedProof);
         };
         let id = layer2_core::AgentId(id.to_owned());
+        if lease.op_kind == MajorOpKind::DeleteAgent {
+            return constructed(|| self.run_claimed_agent_delete(store, claim, &id)).await;
+        }
         let Some(agent) = self.dependencies.store.get_agent(&id).await? else {
             return Ok(Outcome::Superseded);
         };
@@ -45,30 +153,31 @@ impl AgentWorker {
                 (agent.status, lease.op_kind),
                 (AgentStatus::Stopping, MajorOpKind::StopAgent)
                     | (AgentStatus::Restarting, MajorOpKind::RestartAgent)
-                    | (AgentStatus::Deleting, MajorOpKind::DeleteAgent)
             )
         {
             return Ok(Outcome::Superseded);
         }
 
         if lease.op_kind == MajorOpKind::RestartAgent {
-            if lease.phase == OpExecPhase::FencingRollback {
-                return constructed(|| self.run_scoped_restart_rollback(store, &agent, lease))
-                    .await
-                    .map_err(Into::into);
-            }
-            let at = std::time::SystemTime::now();
-            let now_ms = at
-                .duration_since(std::time::SystemTime::UNIX_EPOCH)
-                .ok()
-                .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
-                .ok_or(ExecError::InvalidDeadline)?;
-            if now_ms
-                >= lease
-                    .deadline_at_ms
-                    .saturating_sub(RESTART_AGENT_ROLLBACK_HEADROOM_MS)
-            {
-                return constructed(|| {
+            use cma_operation_runner::fenced_timeout::restart_agent_rules::{
+                restart_entry, RestartEntry,
+            };
+            let rolling_back = lease.phase == OpExecPhase::FencingRollback;
+            let now = match restart_entry::<ExecError>(rolling_back, lease.deadline_at_ms, None) {
+                RestartEntry::ResumeRollback => {
+                    return constructed(|| self.run_scoped_restart_rollback(store, &agent, lease))
+                        .await
+                        .map_err(Into::into);
+                }
+                RestartEntry::SampleClock => std::time::SystemTime::now()
+                    .duration_since(std::time::SystemTime::UNIX_EPOCH)
+                    .ok()
+                    .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
+                    .ok_or(ExecError::InvalidDeadline),
+                _ => return Err(ExecError::InvalidDeadline),
+            };
+            return match restart_entry(rolling_back, lease.deadline_at_ms, Some(now)) {
+                RestartEntry::ReserveRollback => constructed(|| {
                     self.reserve_and_run_restart_rollback(
                         store,
                         &agent,
@@ -78,11 +187,15 @@ impl AgentWorker {
                     )
                 })
                 .await
-                .map_err(Into::into);
-            }
-            return constructed(|| self.run_scoped_restart(store, &agent, lease))
-                .await
-                .map_err(Into::into);
+                .map_err(Into::into),
+                RestartEntry::Execute => {
+                    constructed(|| self.run_scoped_restart(store, &agent, lease))
+                        .await
+                        .map_err(Into::into)
+                }
+                RestartEntry::InvalidClock(error) => Err(error),
+                _ => Err(ExecError::InvalidDeadline),
+            };
         }
 
         let &QuiescenceTarget::AgentSlot {
@@ -101,13 +214,9 @@ impl AgentWorker {
             return Err(ExecError::MismatchedProof);
         }
         // The parent reads and runtime inspection share Stop's receiver lease.
-        let tracked = if lease.op_kind == MajorOpKind::StopAgent {
-            match self.track_control_lease(&agent, lease) {
-                Ok(claim) => claim,
-                Err(()) => return Ok(Outcome::StaleFence),
-            }
-        } else {
-            None
+        let tracked = match self.track_control_lease(&agent, lease) {
+            Ok(claim) => claim,
+            Err(()) => return Ok(Outcome::StaleFence),
         };
         let context = constructed(|| self.control_context(&agent, lease))
             .await
@@ -135,20 +244,15 @@ impl AgentWorker {
             return Ok(Outcome::Superseded);
         }
         use layer2_core::sandbox::{SandboxStatus, WorkspaceStatus};
-        if lease.op_kind == MajorOpKind::StopAgent
-            && !matches!(
-                context.workspace.status,
-                WorkspaceStatus::Ready | WorkspaceStatus::Removing
-            )
-        {
+        if !matches!(
+            context.workspace.status,
+            WorkspaceStatus::Ready | WorkspaceStatus::Removing
+        ) {
             return Ok(Outcome::Superseded);
         }
         if !matches!(
-            (lease.op_kind, context.sandbox.status),
-            (
-                MajorOpKind::StopAgent,
-                SandboxStatus::Active | SandboxStatus::Provisioning
-            ) | (MajorOpKind::DeleteAgent, SandboxStatus::Active)
+            context.sandbox.status,
+            SandboxStatus::Active | SandboxStatus::Provisioning
         ) {
             return Ok(Outcome::AwaitingQuiescence);
         }
@@ -159,18 +263,17 @@ impl AgentWorker {
             .ok()
             .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
             .ok_or(ExecError::InvalidDeadline)?;
-        // Stop and Delete still owe receiver finality after their initial
+        // Stop still owes receiver finality after its initial
         // execution budget. Bound each reconciliation attempt by its custody.
         let current = confirmed_control_lease(tracked.as_deref(), lease)?;
-        let cutoff = if tracked.is_some() && now_ms < lease.deadline_at_ms {
-            lease.deadline_at_ms
-        } else {
-            current.lease_until_ms
-        };
-        let remaining_ms = u64::try_from(cutoff.saturating_sub(now_ms)).unwrap_or_default();
-        if remaining_ms == 0 {
+        let Some(remaining_ms) = stop_wait_ms(
+            tracked.is_some(),
+            now_ms,
+            lease.deadline_at_ms,
+            current.lease_until_ms,
+        ) else {
             return Ok(Outcome::AwaitingQuiescence);
-        }
+        };
         self.dependencies.registry.fence(
             &id,
             agent.conversation.runtime_generation,
@@ -187,107 +290,32 @@ impl AgentWorker {
             },
             workspace_id: Some(agent.workspace_id.to_string()),
         };
-        let terminal = match lease.op_kind {
-            MajorOpKind::StopAgent => {
-                let request = FencedRequest::new_v4(
-                    lease.op_fence,
-                    StopAgentPayload {
-                        rt_op_id: lease
-                            .effect_keys(id.as_str())
-                            .supervisor_operation_key("stop_agent")
-                            .to_string(),
-                        slot: layer3_adapter::AgentSlot::new(id.as_str()),
-                    },
-                    provenance,
-                );
-                let clock = || mongodb::bson::DateTime::now().timestamp_millis();
-                let result = tokio::select! {
-                    biased;
-                    _ = wait_for_control_custody_loss(tracked.as_deref(), lease, &clock) => {
-                        return Ok(Outcome::AwaitingQuiescence);
-                    }
-                    reply = tokio::time::timeout(timeout, self.dependencies.adapter.stop_agent(&context.runtime, &request)) => reply,
-                };
-                let current = confirmed_control_lease(tracked.as_deref(), lease)?;
-                let lease = &current;
-                let reply = match result {
-                    Ok(Ok(reply)) => reply,
-                    Ok(Err(layer3_adapter::AdapterError::StaleFence { .. })) => {
-                        return Ok(Outcome::StaleFence)
-                    }
-                    Ok(Err(layer3_adapter::AdapterError::AccessRevoked)) => {
-                        return Ok(Outcome::Superseded)
-                    }
-                    Ok(Err(error)) => {
-                        let retry = || self.retry_control_receiver(store, &agent, lease, error);
-                        return constructed(retry).await.map_err(Into::into);
-                    }
-                    Err(_) => return Ok(Outcome::AwaitingQuiescence),
-                };
-                let ack = DurableAgentControlReceipt::stop(&request, reply)
-                    .map_err(|_| ExecError::MismatchedProof)?;
-                let parents = context.publication_parents();
-                let settled_at = layer2_core::now_rfc3339();
-                constructed(|| {
-                    store.settle_scoped_owner_stop(&agent, lease, &ack, &parents, settled_at)
-                })
-                .await?
-            }
-            MajorOpKind::DeleteAgent => {
-                let request = FencedRequest::new_v4(
-                    lease.op_fence,
-                    PurgeAgentSlotPayload {
-                        rt_op_id: lease
-                            .effect_keys(id.as_str())
-                            .supervisor_operation_key("purge_agent_slot")
-                            .to_string(),
-                        slot: layer3_adapter::AgentSlot::new(id.as_str()),
-                        worktree: Some(claim.worktree.clone()),
-                    },
-                    provenance,
-                );
-                let response = match tokio::time::timeout(
-                    timeout,
-                    self.dependencies
-                        .adapter
-                        .purge_agent_slot(&context.runtime, &request),
-                )
-                .await
-                {
-                    Ok(Ok(response)) => response,
-                    Ok(Err(layer3_adapter::AdapterError::StaleFence { .. })) => {
-                        return Ok(Outcome::StaleFence)
-                    }
-                    Ok(Err(layer3_adapter::AdapterError::AccessRevoked)) => {
-                        return Ok(Outcome::Superseded)
-                    }
-                    Ok(Err(error)) => {
-                        let retry = || self.retry_control_receiver(store, &agent, lease, error);
-                        return constructed(retry).await.map_err(Into::into);
-                    }
-                    Err(_) => return Ok(Outcome::AwaitingQuiescence),
-                };
-                let finished_at = layer2_core::now_rfc3339();
-                constructed(|| {
-                    store.finish_active_agent_delete(
-                        &agent,
-                        lease,
-                        &request,
-                        &response,
-                        &finished_at,
-                    )
-                })
-                .await?
-            }
-            _ => return Err(ExecError::MismatchedProof),
+        let request = FencedRequest::new_v4(
+            lease.op_fence,
+            StopAgentPayload {
+                rt_op_id: lease
+                    .effect_keys(id.as_str())
+                    .supervisor_operation_key("stop_agent")
+                    .to_string(),
+                slot: layer3_adapter::AgentSlot::new(id.as_str()),
+            },
+            provenance,
+        );
+        let attempt = StopAttempt {
+            worker: self,
+            store,
+            agent: &agent,
+            context: &context,
+            lease,
+            tracked: tracked.as_deref(),
+            request,
+            timeout,
         };
-        Ok(match terminal {
-            TransitionOutcome::Applied => Outcome::Published,
-            TransitionOutcome::StaleFence => Outcome::StaleFence,
-            TransitionOutcome::Superseded => Outcome::Superseded,
-        })
+        constructed(|| execute_agent_stop(&attempt)).await
     }
-    async fn retry_control_receiver(
+    // Replica case: sandbox::agent_worker_tests::cleanup_scheduling_tests::cleanup_continuation_recovers_lost_purge_reply_with_the_same_key
+    // formal: open — Join the renewed claim and log tail to the guarded retry publication.
+    pub(super) async fn retry_control_receiver(
         &self,
         store: &crate::store::MongoSandboxStore,
         agent: &layer2_core::sandbox::Agent,
@@ -297,44 +325,46 @@ impl AgentWorker {
         crate::sandbox::worker::fenced_timeout::Outcome,
         layer2_core::sandbox::store::SandboxStoreError,
     > {
-        use crate::sandbox::worker::fenced_timeout::Outcome;
-        use cma_am_mongo_primitives::guarded::TransitionOutcome;
+        use crate::sandbox::worker::fenced_timeout::confirmed_transition;
         use layer2_core::sandbox::store::{AgentLogStore as _, AgentStore as _};
 
-        let Some(current) = store.get_agent(&agent.id).await? else {
-            return Ok(Outcome::Superseded);
-        };
-        if current.operation_fence() > lease.op_fence {
-            return Ok(Outcome::StaleFence);
-        }
-        if current
-            .operation_lease()
-            .is_none_or(|live| !live.renews(lease))
-            || !super::super::cleanup_retry::same_cleanup_claim(
-                agent,
-                &current,
-                &lease.owner_member,
-                std::time::SystemTime::now(),
-            )
-        {
-            return Ok(Outcome::Superseded);
-        }
-        let agent = &current;
-        let Some(lease) = agent.operation_lease() else {
-            return Ok(Outcome::Superseded);
+        use cma_operation_runner::fenced_timeout::agent_cleanup_retry_rules::{
+            cleanup_retry_custody, cleanup_retry_delay, CleanupRetryCustody, CleanupRetryDelay,
+            CleanupRetryRead,
         };
 
+        let current = store.get_agent(&agent.id).await?;
+        let (current, live) = match cleanup_retry_custody(
+            lease,
+            current.as_ref().map(|current| CleanupRetryRead {
+                agent: current,
+                fence: current.operation_fence(),
+                lease: current.operation_lease(),
+            }),
+        ) {
+            CleanupRetryCustody::Superseded => return Ok(Outcome::Superseded),
+            CleanupRetryCustody::StaleFence => return Ok(Outcome::StaleFence),
+            CleanupRetryCustody::CheckMetadata { agent, lease } => (agent, lease),
+        };
+        if !super::super::cleanup_retry::same_cleanup_claim(
+            agent,
+            current,
+            &lease.owner_member,
+            std::time::SystemTime::now(),
+        ) {
+            return Ok(Outcome::Superseded);
+        }
+        let agent = current;
+        let lease = live;
         let failure = super::super::support::cleanup_failure(error);
-        let base_delay = if failure.is_runtime_hold() {
-            self.config
-                .retry_delay
-                .max(std::time::Duration::from_secs(30))
-        } else if lease.op_kind == layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent {
-            self.config
-                .retry_delay
-                .min(std::time::Duration::from_secs(1))
-        } else {
-            self.config.retry_delay
+        let base_delay = match cleanup_retry_delay(
+            lease.op_kind,
+            failure.is_runtime_hold(),
+            self.config.retry_delay.as_nanos(),
+        ) {
+            CleanupRetryDelay::Configured => self.config.retry_delay,
+            CleanupRetryDelay::RuntimeHoldMinimum => std::time::Duration::from_secs(30),
+            CleanupRetryDelay::StopMaximum => std::time::Duration::from_secs(1),
         };
         let decision = self.retry_decision(agent, &failure, base_delay);
         // The guarded writer preserves configured delays above its normal cap.
@@ -356,11 +386,7 @@ impl AgentWorker {
             ?result,
             "Processed Agent control receiver retry"
         );
-        Ok(match result {
-            TransitionOutcome::Applied => Outcome::RetryScheduled,
-            TransitionOutcome::StaleFence => Outcome::StaleFence,
-            TransitionOutcome::Superseded => Outcome::Superseded,
-        })
+        Ok(confirmed_transition(result).resolve(Outcome::RetryScheduled))
     }
 }
 
@@ -511,5 +537,17 @@ impl ScopedAgentControls for MongoAgentControls {
             )
         })?;
         constructed(|| worker.run_claimed_agent_control(&self.store, claim)).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stop_custody_race;
+    use std::future::{pending, ready};
+
+    #[tokio::test]
+    async fn stop_custody_wins_a_ready_reply() {
+        assert_eq!(stop_custody_race(ready(()), ready(7)).await, None);
+        assert_eq!(stop_custody_race(pending::<()>(), ready(7)).await, Some(7));
     }
 }

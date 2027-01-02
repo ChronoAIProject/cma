@@ -170,6 +170,175 @@ pub(in crate::store) async fn record_legacy(
     Ok(Some(RecordedRestart::Legacy(input.logs.to_vec())))
 }
 
+pub(in crate::store) async fn record_numbered<'session>(
+    store: &MongoSandboxStore,
+    mut scope: TransactionScope<'session>,
+    row: &Document,
+    input: PublicationInput<'_>,
+    update: AggregateUpdate,
+) -> Result<(Option<RecordedRestart>, &'session mut ClientSession), ApplyError> {
+    let recorded = record_numbered_in_scope(store, &mut scope, row, input, update)
+        .await
+        .map_err(PublicationError::into_control)?;
+    Ok((recorded, scope.release()))
+}
+
+pub(in crate::store) async fn record_numbered_in_scope(
+    store: &MongoSandboxStore,
+    scope: &mut TransactionScope<'_>,
+    row: &Document,
+    input: PublicationInput<'_>,
+    update: AggregateUpdate,
+) -> Result<Option<RecordedRestart>, PublicationError> {
+    if input
+        .logs
+        .iter()
+        .any(|entry| matches!(entry.kind, AgentLogKind::TurnInterrupted { .. }))
+    {
+        scope
+            .settle_owner_stop_budget(store, input.current, &input.operation.appended_at)
+            .await?;
+    }
+    if read_format(row)?.is_some() {
+        let recorded = writer_commit::publish_existing(store.logs(), scope, input, update).await?;
+        return Ok(Some(RecordedRestart::Segmented(Box::new(recorded))));
+    }
+    record_numbered_legacy(store, scope.session(), row, input, update).await
+}
+
+async fn numbered_legacy_summary(
+    store: &MongoSandboxStore,
+    current: &Agent,
+    row: &Document,
+    session: &mut ClientSession,
+) -> Result<LogSummary, TransactionLogError> {
+    use cma_core_store::operation_rules::control_publication_rules::{
+        legacy_summary as summary_plan, LegacySummary,
+    };
+    let retained = trusted_summary_at_head(store.logs(), current, row, session).await?;
+    let plan = summary_plan(retained.as_ref().map(|summary| {
+        (
+            summary,
+            summary.semantic().map(|checkpoint| checkpoint.valid),
+        )
+    }));
+    if let LegacySummary::Use(_) = plan {
+        if let Some(summary) = retained {
+            return Ok(summary);
+        }
+    }
+    let mut entries = Vec::new();
+    let summary = scan_complete_log_with_policy(
+        ScanCaller::RecoveryProof,
+        store,
+        &current.id,
+        current.conversation.last_seq,
+        session,
+        IntegrityFailurePolicy::ReportOnly,
+        |entry| {
+            entries.push(entry);
+            Ok(())
+        },
+    )
+    .await?;
+    let semantic = SemanticCheckpoint::from_entries(current, &entries)?;
+    Ok(summary.with_semantic(semantic))
+}
+
+async fn record_numbered_legacy(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    row: &Document,
+    input: PublicationInput<'_>,
+    mut update: AggregateUpdate,
+) -> Result<Option<RecordedRestart>, PublicationError> {
+    use cma_core_store::operation_rules::control_publication_rules::{
+        legacy_write_step, LegacyWriteStep,
+    };
+
+    let logs = !input.logs.is_empty();
+    let mut checked_history = None;
+    let mut documents = Vec::new();
+    let mut semantic = None;
+    let mut prepared = false;
+    let mut matched = None;
+    let mut inserted = false;
+    loop {
+        match legacy_write_step(logs, semantic, prepared, matched, inserted) {
+            LegacyWriteStep::LoadSummary => {
+                let summary = numbered_legacy_summary(store, input.current, row, session).await?;
+                let next = summary
+                    .semantic()
+                    .map(|checkpoint| checkpoint.after_append(input.logs, input.next))
+                    .transpose()?;
+                checked_history = next.map(|checkpoint| (summary, checkpoint));
+                semantic = Some(
+                    checked_history
+                        .as_ref()
+                        .is_some_and(|(_, checkpoint)| checkpoint.valid),
+                );
+            }
+            LegacyWriteStep::PrepareHistory => {
+                let Some((summary, checkpoint)) = checked_history.take() else {
+                    return Err(PublicationError::LegacyTurnUnsettled);
+                };
+                let append = prepare_append(
+                    input.current,
+                    &summary,
+                    input.logs,
+                    input.next.revision,
+                    checkpoint,
+                    input.capacity,
+                )?;
+                update.fields.insert(INTEGRITY_FIELD, append.integrity);
+                update.fields.insert(
+                    "last_seq",
+                    signed(input.next.conversation.last_seq, "agent log sequence")
+                        .map_err(SandboxStoreError::Corrupt)?,
+                );
+                documents = append.documents;
+                prepared = true;
+            }
+            LegacyWriteStep::CarryIntegrity => {
+                carry_integrity_for_revision(row, input.current, input.next, &mut update.fields)?;
+                prepared = true;
+            }
+            LegacyWriteStep::WriteRow => {
+                let mut filter = std::mem::take(&mut update.filter);
+                filter.insert("document_schema_version", DOCUMENT_SCHEMA_VERSION);
+                let filter = work_publication::for_collection(&store.agents, filter)
+                    .map_err(mongodb::error::Error::custom)
+                    .map_err(TransactionLogError::Driver)?;
+                let applied = store
+                    .agents
+                    .update_one(filter, doc! {"$set": std::mem::take(&mut update.fields)})
+                    .session(&mut *session)
+                    .await
+                    .map_err(TransactionLogError::Driver)?;
+                matched = Some(applied.matched_count);
+            }
+            LegacyWriteStep::InsertHistory => {
+                for document in documents.drain(..) {
+                    store
+                        .agent_log
+                        .clone_with_type::<RawDocumentBuf>()
+                        .insert_one(document)
+                        .session(&mut *session)
+                        .await
+                        .map_err(TransactionLogError::Driver)?;
+                }
+                inserted = true;
+            }
+            LegacyWriteStep::Published => {
+                return Ok(Some(RecordedRestart::Legacy(input.logs.to_vec())));
+            }
+            LegacyWriteStep::RowOnly => return Ok(None),
+            LegacyWriteStep::Unsettled => return Err(PublicationError::LegacyTurnUnsettled),
+            LegacyWriteStep::Conflict => return Err(PublicationError::LegacyConflict),
+        }
+    }
+}
+
 /// Receiver authority reserved before issuing a rollback Stop. Admission of a
 /// successor control compares this witness and advances above its authority.
 pub(in crate::store) const RESTART_ROLLBACK_STOP: &str = "restart_rollback_stop";

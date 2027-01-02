@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/agent_cleanup_retry_rules_spec.rs
++++ b/src/fenced_timeout/agent_cleanup_retry_rules_spec.rs
+@@ -50,3 +50,3 @@
+     };
+-    &&& (result is Some <==> available)
++    &&& (available ==> result is Some)
+     &&& (result matches Some(initial) ==> claimed.lease matches Some(lease) && *initial == *lease)

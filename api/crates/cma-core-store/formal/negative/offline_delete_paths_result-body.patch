@@ -1,0 +1,7 @@
+--- a/src/delete_publication/offline_path.rs
++++ b/src/delete_publication/offline_path.rs
+@@ -74,3 +74,3 @@
+         Some(_) => OfflineDeletePaths::InvalidWorktreeIdentity,
+-        None if matches!(status, WorktreeStatus::Ready) => OfflineDeletePaths::MissingReadyWorktree,
++        None if matches!(status, WorktreeStatus::Ready) => OfflineDeletePaths::AgentHome,
+         None => OfflineDeletePaths::AgentHome,

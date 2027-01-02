@@ -27,6 +27,13 @@ mod agent_control_lineage;
 mod agent_control_receipt;
 mod agent_control_store;
 mod agent_control_transaction;
+#[cfg(test)]
+pub(crate) fn claimed_delete_receipt_for_test(
+    row: &mongodb::bson::Document,
+    agent: &layer2_core::sandbox::Agent,
+) -> bool {
+    agent_control_transaction::delete::claimed_delete_receipt_matches(row, agent)
+}
 mod agent_conversation_store;
 pub(crate) mod agent_failure_pacing;
 pub(crate) mod agent_inspection_park;

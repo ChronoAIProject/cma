@@ -1,0 +1,7 @@
+--- a/src/delete_publication/terminal_spec.rs
++++ b/src/delete_publication/terminal_spec.rs
+@@ -37,3 +37,3 @@
+     &&& result.status is Deleting
+-    &&& (result.require_live_custody <==> !(source is Offline))
++    &&& (result.require_live_custody ==> !(source is Offline))
+ }

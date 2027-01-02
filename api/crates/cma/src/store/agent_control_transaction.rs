@@ -55,18 +55,25 @@ pub(in crate::store) async fn legacy_publication_matches(
         parse_integrity, trusted_summary_and_tail_at_head, TransactionLogError,
     };
 
+    use cma_core_store::operation_rules::control_publication_rules::{legacy_tail, LegacyTail};
     let Some(proof) = parse_integrity(row)? else {
-        return Ok(false);
+        return Ok(matches!(
+            legacy_tail(false, false, None, expected, false),
+            LegacyTail::Verified
+        ));
     };
     let retry = row
         .get_document(RETRY_FIELD)
         .map_err(|_| SandboxStoreError::Corrupt("Agent retry receipt missing".into()))?;
-    if retry
+    let head = retry
         .get_binary_generic("published_raw_tail_hash")
         .ok()
         .map(Vec::as_slice)
-        != Some(proof.head_hash.as_slice())
-    {
+        == Some(proof.head_hash.as_slice());
+    if !matches!(
+        legacy_tail(true, head, None, expected, false),
+        LegacyTail::ReadTail
+    ) {
         return Ok(false);
     }
     let qualified = trusted_summary_and_tail_at_head(store.logs(), agent, row, session)
@@ -75,7 +82,14 @@ pub(in crate::store) async fn legacy_publication_matches(
             TransactionLogError::Domain(error) => error,
             TransactionLogError::Driver(error) => database_error(error),
         })?;
-    Ok(qualified.is_some_and(|(_, tail)| tail.as_ref() == expected))
+    let Some((_, tail)) = qualified.as_ref() else {
+        return Ok(false);
+    };
+    let observed = tail.as_ref();
+    Ok(matches!(
+        legacy_tail(true, head, Some(observed), expected, observed == expected),
+        LegacyTail::Verified
+    ))
 }
 
 fn is_capacity_marker(tail: Option<&layer2_core::sandbox::AgentLogEntry>) -> bool {
@@ -164,18 +178,31 @@ fn select_capacity_marker(
     retained_marker: bool,
     logs: &mut Vec<layer2_core::sandbox::AgentLogEntry>,
 ) {
+    use cma_core_store::operation_rules::control_retry_rules::{
+        control_retry_capacity, RetryCapacityPlan,
+    };
     use layer2_core::sandbox::{store::AGENT_LOG_CAPACITY_FAILURE, AgentLogKind, TypedFailure};
-    if retained_marker {
-        logs.clear();
-        next.conversation.last_seq = agent.conversation.last_seq;
-    } else if let Some(entry) = logs.first_mut() {
-        entry.kind = AgentLogKind::LifecycleCapacityExhausted {
-            failure: TypedFailure {
-                class: AGENT_LOG_CAPACITY_FAILURE.into(),
-                detail: "Agent history has reached its normal capacity. Cleanup remains pending."
-                    .into(),
-            },
-        };
+
+    match control_retry_capacity(
+        retained_marker,
+        agent.conversation.last_seq,
+        logs.first_mut(),
+    ) {
+        RetryCapacityPlan::RestoreTail(sequence) => {
+            logs.clear();
+            next.conversation.last_seq = sequence;
+        }
+        RetryCapacityPlan::UseFirst(entry) => {
+            entry.kind = AgentLogKind::LifecycleCapacityExhausted {
+                failure: TypedFailure {
+                    class: AGENT_LOG_CAPACITY_FAILURE.into(),
+                    detail:
+                        "Agent history has reached its normal capacity. Cleanup remains pending."
+                            .into(),
+                },
+            };
+        }
+        RetryCapacityPlan::Keep => {}
     }
 }
 
@@ -431,27 +458,28 @@ pub(in crate::store) fn insert_renewed_lease_filter(
             "op_lease is not a document".into(),
         ));
     };
-    for key in [
-        "op_id",
-        "op_kind",
-        "op_fence",
-        "owner_member",
-        "deadline_at_ms",
-        "phase",
-    ] {
-        let value = document
-            .get(key)
-            .cloned()
-            .ok_or(SandboxStoreError::Conflict)?;
-        filter.insert(format!("op_lease.{key}"), value);
+    use cma_core_store::operation_rules::control_publication_rules::{
+        lease_filter, LeaseField, LeaseFields,
+    };
+    let fields = lease_filter(LeaseFields {
+        id: document.get("op_id"),
+        kind: document.get("op_kind"),
+        fence: document.get("op_fence"),
+        owner: document.get("owner_member"),
+        deadline: document.get("deadline_at_ms"),
+        phase: document.get("phase"),
+        admitted: document.get("admitted_fence"),
+        expiry: lease.lease_until_ms,
+    })
+    .ok_or(SandboxStoreError::Conflict)?;
+    for (key, value) in fields.held {
+        filter.insert(key, value.clone());
     }
-    match document.get("admitted_fence") {
-        Some(value) => {
-            filter.insert("op_lease.admitted_fence", value.clone());
-        }
-        None => {
-            filter.insert("op_lease.admitted_fence", doc! {"$exists": false});
-        }
-    }
-    Ok(doc! {"$gte": ["$op_lease.lease_until_ms", lease.lease_until_ms]})
+    let (origin_field, origin) = fields.origin;
+    match origin {
+        LeaseField::Equal(value) => filter.insert(origin_field, value.clone()),
+        LeaseField::Absent => filter.insert(origin_field, doc! {"$exists": false}),
+    };
+    let (comparison, expiry_field, minimum) = fields.minimum;
+    Ok(doc! {(comparison): [expiry_field, minimum]})
 }
