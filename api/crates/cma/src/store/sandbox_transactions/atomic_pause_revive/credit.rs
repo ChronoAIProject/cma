@@ -1,3 +1,6 @@
+use cma_core_store::credit_standing::owner_pause::drain_agent::{
+    credit_pause_drain_agent, CreditPauseAgentFacts,
+};
 use cma_core_store::credit_standing::owner_pause::pause_admission::{
     credit_pause_action_allowed, credit_pause_fresh_route, credit_pause_incarnation_matches,
     credit_pause_owner_epoch, credit_pause_retained_replay, CreditPauseFreshRoute,
@@ -7,15 +10,13 @@ use cma_core_store::credit_standing::owner_pause::stop_commit::{
     CreditPauseTransaction, CreditStopCommitEffect, CreditStopWrite,
 };
 use cma_core_store::credit_standing::owner_pause::{
-    credit_pause_agent_ready, credit_pause_cohort, CreditPauseAgentBirth, CreditPauseCohort,
-    CreditPauseCohortMember, CreditPauseCoordinates, CreditPauseSnapshot, OwnerPauseCause,
+    credit_pause_cohort, CreditPauseAgentBirth, CreditPauseCohort, CreditPauseCohortMember,
+    CreditPauseCoordinates, CreditPauseSnapshot, OwnerPauseCause,
 };
 use cma_core_store::credit_standing::CreditStopTarget;
 use layer2_core::sandbox::lifecycle::{AdmissionRequest, MajorOpKind};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{
-    Agent, AgentOperationRecord, FirstMessageDelivery, Sandbox, SandboxEventKind, SandboxStatus,
-};
+use layer2_core::sandbox::{Agent, Sandbox, SandboxEventKind, SandboxStatus};
 use layer2_core::DeterministicKeyTree;
 use mongodb::bson::doc;
 
@@ -35,6 +36,10 @@ use super::command::{retained_command_epoch, LifecycleCommandReceipt};
 use super::{
     conflict, corrupt, db_unavailable, domain_error, ApplyError, RetainedPause, RetainedPauseCause,
 };
+
+#[path = "credit/agent.rs"]
+mod agent;
+use agent::{first_message_state, operation_state, skill_state};
 
 pub(in crate::store) struct GuardedCreditPause<'a> {
     pub(super) target: &'a CreditStopTarget,
@@ -263,7 +268,7 @@ impl MongoSandboxStore {
     }
 }
 
-// formal: blocked — Check the stored Agent roster and exact settled Interrupt receipts before pausing. | Agent aggregate and external Sandbox Domain rule | Pass each actual Agent birth, readiness and settled receipt birth to credit_pause_cohort. | store::sandbox_controls::atomic_pause_revive::credit_tests::credit_pause_verifies_exact_settled_interrupt
+// formal: no decision — Forward the stored roster to cma_core_store::credit_standing::owner_pause::drain_agent::credit_pause_drain_agent and cma_core_store::credit_standing::owner_pause::credit_pause_cohort.
 pub(super) fn drain_ready(
     expected: &Sandbox,
     agents: &[Agent],
@@ -278,25 +283,30 @@ pub(super) fn drain_ready(
                 agent: agent.id.as_str(),
                 created_at: &agent.created_at,
             },
-            ready: credit_pause_agent_ready(
-                agent.status,
-                agent.conversation.active_turn,
-                agent.conversation.turn_timeout.is_some(),
-                agent.work.is_settled(),
-                agent.requested_stop_reason.is_some(),
-                agent
+            ready: credit_pause_drain_agent(&CreditPauseAgentFacts {
+                status: agent.status,
+                turn: agent.conversation.active_turn,
+                timeout: agent.conversation.turn_timeout.is_some(),
+                operation_lease: agent.operation_lease().is_some(),
+                cleanup_count: agent.work.cleanup_debt.len(),
+                cleanup_not_before: agent.work.cleanup_not_before.as_deref(),
+                latest_skill: agent
+                    .work
+                    .live_skills
+                    .last()
+                    .map(|skill| skill_state(skill.status)),
+                requested_stop: agent.requested_stop_reason.is_some(),
+                operation: agent
                     .conversation
                     .operation
                     .as_ref()
-                    .is_some_and(AgentOperationRecord::blocks_dispatch),
-                agent
+                    .map(|record| operation_state(record.state)),
+                first_message: agent
                     .conversation
                     .first_message
                     .as_ref()
-                    .is_some_and(|first| {
-                        !first.is_terminal() && first.state != FirstMessageDelivery::Queued
-                    }),
-            ),
+                    .map(|record| first_message_state(record.state)),
+            }),
         })
         .collect();
     let receipts: Vec<_> = settled

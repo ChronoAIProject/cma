@@ -2,9 +2,8 @@
 
 use cma_core_store::credit_standing::owner_pause::stop_commit::CreditStopCommit;
 use cma_core_store::credit_standing::owner_pause::{
-    credit_interrupt_target_matches, credit_pause_cause, credit_pause_target_matches,
-    CreditInterruptCoordinates, CreditInterruptSnapshot, CreditPauseCoordinates,
-    CreditPauseSnapshot, OwnerPauseCause,
+    credit_interrupt_action_target_matches, credit_pause_cause, credit_pause_target_matches,
+    CreditInterruptSnapshot, CreditPauseCoordinates, CreditPauseSnapshot, OwnerPauseCause,
 };
 use cma_core_store::credit_standing::{CreditObservation, CreditStopAction, CreditStopTarget};
 use layer2_core::ids::AgentCommandId;
@@ -125,30 +124,16 @@ impl CreditPauseAuthority<'_> {
     }
 }
 
-// formal: blocked — Bind a fresh credit Interrupt to the original live Agent and turn. | Agent aggregate and external Sandbox Domain rule | Require an Interrupt target and pass the Agent birth, Sandbox, payer, generation and turn to credit_interrupt_target_matches. | store::sandbox_controls::atomic_pause_revive::credit_tests::credit_interrupt_authority_uses_the_committed_target_after_top_up
+// formal: no decision — Pass the original action and observed Agent to cma_sandbox_domain::owner_pause::credit_interrupt_action_target_matches.
 pub(super) fn matches_active_interrupt(
     payer: &str,
     target: &CreditStopTarget,
     observed: &Agent,
 ) -> bool {
-    let CreditStopAction::Interrupt {
-        agent,
-        agent_created_at,
-        agent_runtime_generation,
-        turn,
-    } = &target.action
-    else {
-        return false;
-    };
-    credit_interrupt_target_matches(
-        CreditInterruptCoordinates {
-            payer,
-            sandbox: target.sandbox.as_str(),
-            agent: agent.as_str(),
-            created_at: agent_created_at,
-            generation: *agent_runtime_generation,
-            turn: *turn,
-        },
+    credit_interrupt_action_target_matches(
+        payer,
+        target.sandbox.as_str(),
+        &target.action,
         CreditInterruptSnapshot {
             payer: observed.owner.as_str(),
             sandbox: observed.sandbox_id.as_str(),
@@ -212,5 +197,60 @@ impl MongoSandboxStore {
             observation.restricted_since_revision,
         )
         .map(|cause| CreditPauseAuthority { cause, observation }))
+    }
+}
+
+#[cfg(test)]
+mod interrupt_match_tests {
+    use super::*;
+    use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
+
+    #[test]
+    fn interrupt_match_requires_interrupt_action_and_the_original_agent_and_turn() {
+        let parent = active_sandbox("sbx_credit_target");
+        let mut agent = ready_agent(&parent, "agt_credit_target");
+        agent.conversation.active_turn = Some(9);
+        let target = CreditStopTarget {
+            sandbox: parent.id.clone(),
+            sandbox_created_at: parent.created_at.clone(),
+            runtime_generation: 1,
+            action: CreditStopAction::Interrupt {
+                agent: agent.id.clone(),
+                agent_created_at: agent.created_at.clone(),
+                agent_runtime_generation: 1,
+                turn: 9,
+            },
+        };
+        assert!(matches_active_interrupt(
+            parent.owner.as_str(),
+            &target,
+            &agent
+        ));
+        assert!(!matches_active_interrupt("another-owner", &target, &agent));
+
+        let pause = CreditStopTarget {
+            action: CreditStopAction::Pause,
+            ..target.clone()
+        };
+        assert!(!matches_active_interrupt(
+            parent.owner.as_str(),
+            &pause,
+            &agent
+        ));
+
+        let mut replaced = agent.clone();
+        replaced.created_at.push_str("-new");
+        assert!(!matches_active_interrupt(
+            parent.owner.as_str(),
+            &target,
+            &replaced
+        ));
+
+        agent.conversation.active_turn = Some(10);
+        assert!(!matches_active_interrupt(
+            parent.owner.as_str(),
+            &target,
+            &agent
+        ));
     }
 }

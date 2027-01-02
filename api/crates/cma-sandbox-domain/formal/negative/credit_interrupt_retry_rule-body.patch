@@ -1,7 +1,7 @@
 --- a/src/owner_pause.rs
 +++ b/src/owner_pause.rs
-@@ -196,3 +196,3 @@
- ) -> bool {
--    matches!(status, CreditInterruptStatus::Failed) && matches!(
-+    matches!(
+@@ -234,3 +234,3 @@
          rejection,
+-        Some(CreditInterruptRejection::AuthorityRevoked | CreditInterruptRejection::QueueTimeout)
++        Some(CreditInterruptRejection::AuthorityRevoked | CreditInterruptRejection::AuthorityUnavailable)
+     ) && dispatch_absent && lease_absent && observation_absent && reconciliation_park_absent && cutoff_absent

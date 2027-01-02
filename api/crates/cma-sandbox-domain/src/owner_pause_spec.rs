@@ -63,6 +63,19 @@ pub open spec fn credit_interrupt_target_rule(
         && (observed.active_turn matches Some(turn) && turn == target.turn && turn > 0))
 }
 
+pub open spec fn credit_interrupt_action_target_rule(
+    payer: &str, sandbox: &str, action: &CreditStopAction,
+    observed: CreditInterruptSnapshot<'_>, accepted: bool,
+) -> bool {
+    accepted <==> (action matches CreditStopAction::Interrupt {
+        agent, agent_created_at, agent_runtime_generation, turn,
+    } && ((observed.payer@, observed.sandbox@, observed.agent@, observed.created_at@)
+        == (payer@, sandbox@, agent.0@, agent_created_at@)
+        && (observed.generation matches Some(generation)
+            && generation == *agent_runtime_generation && generation > 0)
+        && (observed.active_turn matches Some(sequence) && sequence == *turn && sequence > 0)))
+}
+
 pub open spec fn credit_interrupt_retry_rule(
     status: CreditInterruptStatus,
     rejection: Option<CreditInterruptRejection>,

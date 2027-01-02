@@ -1,0 +1,7 @@
+--- a/src/owner_pause/drain_agent.rs
++++ b/src/owner_pause/drain_agent.rs
+@@ -54,3 +54,3 @@
+         Some(
+-            CreditPauseOperationState::DispatchFenced | CreditPauseOperationState::RecoveryRequired
++            CreditPauseOperationState::DispatchFenced
+         )

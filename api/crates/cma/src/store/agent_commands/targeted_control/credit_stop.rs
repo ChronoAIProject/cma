@@ -418,7 +418,7 @@ async fn stage_interrupt(
     }
 }
 
-// formal: blocked — Qualify a retained Interrupt refusal for retry. | Stored command and BSON marker fields | Pass the actual status, failure and absence of dispatch, lease, output and effect to credit_interrupt_retryable. | store::sandbox_controls::atomic_pause_revive::credit_tests::credit_interrupt_retry_refuses_a_newer_yes
+// formal: no decision — Forward the recorded status, failure and five custody fields to cma_sandbox_domain::owner_pause::credit_interrupt_retryable.
 pub(super) fn retryable_refusal(row: &Document, record: &AdmittedAgentCommand) -> bool {
     let status = match record.status {
         AgentResponseStatus::Queued => CreditInterruptStatus::Queued,
@@ -433,9 +433,38 @@ pub(super) fn retryable_refusal(row: &Document, record: &AdmittedAgentCommand) -
         .failure
         .as_ref()
         .map(|failure| match failure.code {
-            CommandFailureCode::AuthorityRevoked => CreditInterruptRejection::AuthorityRevoked,
             CommandFailureCode::QueueTimeout => CreditInterruptRejection::QueueTimeout,
-            _ => CreditInterruptRejection::Other,
+            CommandFailureCode::SandboxReviveTimeout => {
+                CreditInterruptRejection::SandboxReviveTimeout
+            }
+            CommandFailureCode::AuthorityRevoked => CreditInterruptRejection::AuthorityRevoked,
+            CommandFailureCode::AuthorityUnavailable => {
+                CreditInterruptRejection::AuthorityUnavailable
+            }
+            CommandFailureCode::CredentialSetupRequired => {
+                CreditInterruptRejection::CredentialSetupRequired
+            }
+            CommandFailureCode::ConnectionsRequired => {
+                CreditInterruptRejection::ConnectionsRequired
+            }
+            CommandFailureCode::AgentUnavailable => CreditInterruptRejection::AgentUnavailable,
+            CommandFailureCode::TargetTurnChanged => CreditInterruptRejection::TargetTurnChanged,
+            CommandFailureCode::RuntimeUnavailable => CreditInterruptRejection::RuntimeUnavailable,
+            CommandFailureCode::RuntimeLost => CreditInterruptRejection::RuntimeLost,
+            CommandFailureCode::ExecutionFailed => CreditInterruptRejection::ExecutionFailed,
+            CommandFailureCode::OwnerBudgetExhausted => {
+                CreditInterruptRejection::OwnerBudgetExhausted
+            }
+            CommandFailureCode::TurnBudgetExhausted => {
+                CreditInterruptRejection::TurnBudgetExhausted
+            }
+            CommandFailureCode::BudgetUnavailable => CreditInterruptRejection::BudgetUnavailable,
+            CommandFailureCode::PlatformBudgetExhausted => {
+                CreditInterruptRejection::PlatformBudgetExhausted
+            }
+            CommandFailureCode::SessionCapacityUnavailable => {
+                CreditInterruptRejection::SessionCapacityUnavailable
+            }
         });
     credit_interrupt_retryable(
         status,
@@ -476,4 +505,96 @@ fn control_key(sandbox_key: &str, target: &CreditStopTarget) -> Result<String, C
         turn,
     ))
     .map_err(|_| CommandLedgerError::Invalid)
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+    use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
+    use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::request;
+    use layer2_core::sandbox::{
+        agent_io::{
+            CommandClaim, CommandDispatch, CommandFailure, CommandLease, CommandObservation,
+        },
+        AgentOperationDelivery,
+    };
+
+    #[test]
+    fn retryable_refusal_uses_the_exact_failure_code_and_marker_presence() {
+        use CommandFailureCode::*;
+
+        let parent = active_sandbox("sbx_credit_retry");
+        let agent = ready_agent(&parent, "agt_credit_retry");
+        let mut record = request(&agent, &parent, "credit-retry")
+            .record(1, 0, Some(7))
+            .unwrap();
+        record.status = AgentResponseStatus::Failed;
+        assert!(!retryable_refusal(&doc! {}, &record));
+
+        for (code, expected) in [
+            (AuthorityRevoked, true),
+            (QueueTimeout, true),
+            (SandboxReviveTimeout, false),
+            (AuthorityUnavailable, false),
+            (CredentialSetupRequired, false),
+            (ConnectionsRequired, false),
+            (AgentUnavailable, false),
+            (TargetTurnChanged, false),
+            (RuntimeUnavailable, false),
+            (RuntimeLost, false),
+            (ExecutionFailed, false),
+            (OwnerBudgetExhausted, false),
+            (TurnBudgetExhausted, false),
+            (BudgetUnavailable, false),
+            (PlatformBudgetExhausted, false),
+            (SessionCapacityUnavailable, false),
+        ] {
+            record.work.failure = Some(CommandFailure {
+                code,
+                at: record.receipt.admitted_at.clone(),
+            });
+            assert_eq!(retryable_refusal(&doc! {}, &record), expected, "{code:?}");
+        }
+
+        record.work.failure.as_mut().unwrap().code = AuthorityRevoked;
+        for marker in [RECONCILIATION_MARKER, "turn_cancel_outcome"] {
+            let mut row = doc! {};
+            row.insert(marker, mongodb::bson::Bson::Null);
+            assert!(!retryable_refusal(&row, &record), "{marker}");
+        }
+        let claim = CommandClaim {
+            agent_id: agent.id.clone(),
+            command_id: record.receipt.envelope.command_id.clone(),
+            holder: "member".into(),
+            fence: 1,
+        };
+        record.work.lease = Some(CommandLease {
+            claim: claim.clone(),
+            expires_at: record.queue_deadline.clone(),
+        });
+        assert!(!retryable_refusal(&doc! {}, &record));
+        record.work.lease = None;
+
+        record.work.dispatch = Some(CommandDispatch {
+            claim,
+            operation_sequence: 1,
+            turn_sequence: 7,
+            runtime_generation: 1,
+            fenced_at: record.receipt.admitted_at.clone(),
+            delivery: AgentOperationDelivery::DispatchFenced,
+        });
+        assert!(!retryable_refusal(&doc! {}, &record));
+        record.work.dispatch = None;
+
+        record.work.observation = Some(CommandObservation {
+            event_cursor: 1,
+            delivery: AgentOperationDelivery::WriteConfirmed,
+        });
+        assert!(!retryable_refusal(&doc! {}, &record));
+        record.work.observation = None;
+        assert!(retryable_refusal(&doc! {}, &record));
+
+        record.status = AgentResponseStatus::Cancelled;
+        assert!(!retryable_refusal(&doc! {}, &record));
+    }
 }

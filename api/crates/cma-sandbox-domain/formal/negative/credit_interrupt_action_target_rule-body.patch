@@ -1,0 +1,7 @@
+--- a/src/owner_pause.rs
++++ b/src/owner_pause.rs
+@@ -193,3 +193,3 @@
+     else {
+-        return false;
++        return true;
+     };

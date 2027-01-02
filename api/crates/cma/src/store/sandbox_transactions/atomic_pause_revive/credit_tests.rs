@@ -1034,3 +1034,77 @@ async fn reject_credit_interrupt(
     assert!(refused.work.lease.is_none());
     refused
 }
+
+#[test]
+fn credit_pause_drain_reads_the_persisted_work_and_delivery_slots() {
+    use super::credit::drain_ready;
+    use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
+    use layer2_core::profiles::{SkillRef, SkillSource};
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::sandbox::{
+        AgentCleanupDebt, AgentOperationIntent, AgentOperationRecord, AgentSkillInstallStatus,
+        AgentSkillInstallation, FirstMessageRecord,
+    };
+    use layer2_core::SkillId;
+
+    let parent = active_sandbox("sbx_credit_drain");
+    let mut agent = ready_agent(&parent, "agt_credit_drain");
+    let at = "2026-11-01T00:00:00Z";
+    let mut first = FirstMessageRecord::new("origin", "first message", at).unwrap();
+    agent.conversation.first_message = Some(first.clone());
+    assert!(drain_ready(&parent, std::slice::from_ref(&agent), &[]).unwrap());
+
+    first.fence_dispatch(1, 1, at.into()).unwrap();
+    agent.conversation.first_message = Some(first);
+    assert!(!drain_ready(&parent, std::slice::from_ref(&agent), &[]).unwrap());
+
+    agent.conversation.first_message = None;
+    let intent = AgentOperationIntent::SendMessage {
+        payload_sha256: "b".repeat(64),
+    };
+    let mut operation = AgentOperationRecord::new(1, 1, 1, intent, at.into()).unwrap();
+    agent.conversation.operation = Some(operation.clone());
+    assert!(!drain_ready(&parent, std::slice::from_ref(&agent), &[]).unwrap());
+
+    operation.mark_write_confirmed(at.into()).unwrap();
+    agent.conversation.operation = Some(operation);
+    assert!(drain_ready(&parent, std::slice::from_ref(&agent), &[]).unwrap());
+    agent.work.cleanup_not_before = Some(at.into());
+    assert!(!drain_ready(&parent, std::slice::from_ref(&agent), &[]).unwrap());
+    agent.work.cleanup_not_before = None;
+    agent.work.cleanup_debt.push(AgentCleanupDebt::worktree(
+        "test-worktree-add".into(),
+        "a".repeat(64),
+    ));
+    assert!(!drain_ready(&parent, std::slice::from_ref(&agent), &[]).unwrap());
+    agent.work.cleanup_debt.clear();
+
+    let lease = ActiveOpLease::successor(
+        None,
+        "test-agent-control".into(),
+        MajorOpKind::StopAgent,
+        "member".into(),
+        1000,
+    )
+    .unwrap();
+    agent.hydrate_operation_lease(Some(lease));
+    assert!(!drain_ready(&parent, std::slice::from_ref(&agent), &[]).unwrap());
+    agent.hydrate_operation_lease(None);
+    assert!(drain_ready(&parent, std::slice::from_ref(&agent), &[]).unwrap());
+
+    let skill = |name: &str| {
+        AgentSkillInstallation::new(SkillRef {
+            source: SkillSource::Ornn,
+            id: SkillId::new(name),
+            version: Some("1.0.0".into()),
+        })
+    };
+    agent.work.live_skills.push(skill("earlier"));
+    assert!(!drain_ready(&parent, std::slice::from_ref(&agent), &[]).unwrap());
+    let mut later = skill("later");
+    later.status = AgentSkillInstallStatus::Failed;
+    agent.work.live_skills.push(later);
+    assert!(drain_ready(&parent, std::slice::from_ref(&agent), &[]).unwrap());
+    agent.work.live_skills.last_mut().unwrap().status = AgentSkillInstallStatus::Pending;
+    assert!(!drain_ready(&parent, std::slice::from_ref(&agent), &[]).unwrap());
+}

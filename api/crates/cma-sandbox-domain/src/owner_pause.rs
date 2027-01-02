@@ -4,6 +4,7 @@ use crate::{status::{AgentStatus, SandboxStatus}, OpExecPhase};
 use cma_types::{AgentId, SandboxId};
 
 pub mod drain;
+pub mod drain_agent;
 pub mod episode_receipts;
 pub mod interrupt_authority;
 pub mod interrupt_reservation;
@@ -175,12 +176,55 @@ pub fn credit_interrupt_target_matches(
         && observed.active_turn == Some(target.turn)
 }
 
+// Rule — Only an Interrupt for the original payer, Sandbox, Agent birth, conversation generation and active turn may proceed.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures credit_interrupt_action_target_rule(payer, sandbox, action, observed, accepted)))]
+pub fn credit_interrupt_action_target_matches(
+    payer: &str,
+    sandbox: &str,
+    action: &CreditStopAction,
+    observed: CreditInterruptSnapshot<'_>,
+) -> bool {
+    let CreditStopAction::Interrupt {
+        agent,
+        agent_created_at,
+        agent_runtime_generation,
+        turn,
+    } = action
+    else {
+        return false;
+    };
+    credit_interrupt_target_matches(
+        CreditInterruptCoordinates {
+            payer,
+            sandbox,
+            agent: agent.0.as_str(),
+            created_at: agent_created_at.as_str(),
+            generation: *agent_runtime_generation,
+            turn: *turn,
+        },
+        observed,
+    )
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug)]
 pub enum CreditInterruptRejection {
-    AuthorityRevoked,
     QueueTimeout,
-    Other,
+    SandboxReviveTimeout,
+    AuthorityRevoked,
+    AuthorityUnavailable,
+    CredentialSetupRequired,
+    ConnectionsRequired,
+    AgentUnavailable,
+    TargetTurnChanged,
+    RuntimeUnavailable,
+    RuntimeLost,
+    ExecutionFailed,
+    OwnerBudgetExhausted,
+    TurnBudgetExhausted,
+    BudgetUnavailable,
+    PlatformBudgetExhausted,
+    SessionCapacityUnavailable,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

@@ -1,0 +1,12 @@
+--- a/src/owner_pause_spec.rs
++++ b/src/owner_pause_spec.rs
+@@ -69,3 +69,3 @@
+ ) -> bool {
+-    accepted <==> (action matches CreditStopAction::Interrupt {
++    (accepted && action is Pause) || (accepted <==> (action matches CreditStopAction::Interrupt {
+         agent, agent_created_at, agent_runtime_generation, turn,
+@@ -75,3 +75,3 @@
+             && generation == *agent_runtime_generation && generation > 0)
+-        && (observed.active_turn matches Some(sequence) && sequence == *turn && sequence > 0)))
++        && (observed.active_turn matches Some(sequence) && sequence == *turn && sequence > 0))))
+ }

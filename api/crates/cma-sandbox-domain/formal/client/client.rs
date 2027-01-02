@@ -5,6 +5,7 @@ mod agent_preference_record_client;
 mod connection_scope_client;
 mod owner_pause_client;
 mod credit_drain_client;
+mod credit_pause_drain_agent_client;
 mod home_recovery_client;
 mod sandbox_operation_client;
 mod profile_roster_client;
