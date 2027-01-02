@@ -31,7 +31,7 @@ pub fn check_turn_classification() {
     assert(exact); // checks turn_send_result_kind with turn_delivery_client::check_turn_classification in fenced_timeout::turn_delivery::runtime_result_keeps_refusal_deferred_and_ambiguity_distinct
 }
 
-pub fn check_turn_delivery() {
+pub fn check_turn_delivery(original_detail: &str) {
     let row = TurnDeliveryRecord {
         sequence: 5, state: TurnDeliveryState::Observed, failure: None, input: TurnInputKind::Other,
     };
@@ -41,6 +41,12 @@ pub fn check_turn_delivery() {
     let refusal = turn_delivery_step(5, Some(unknown), TurnSendResult::PreWrite);
     let recovered = turn_delivery_step(5, Some(unknown), TurnSendResult::Confirmed);
     let prewrite = turn_delivery_step(5, Some(TurnDeliveryRecord { state: TurnDeliveryState::PreWriteFailed, ..row }), TurnSendResult::Confirmed);
+    let retained_ambiguity = turn_delivery_step(5, Some(TurnDeliveryRecord {
+        failure: Some(original_detail), ..unknown
+    }), TurnSendResult::PreWrite);
+    let retained_refusal = turn_delivery_step(5, Some(TurnDeliveryRecord {
+        state: TurnDeliveryState::PreWriteFailed, failure: Some(original_detail), ..row
+    }), TurnSendResult::Confirmed);
     let fresh = TurnDeliveryRecord { state: TurnDeliveryState::Fenced, ..row };
     let deferred = turn_delivery_step(5, Some(fresh), TurnSendResult::SourceDeferred);
     let context = turn_delivery_step(5, Some(TurnDeliveryRecord { input: TurnInputKind::RefreshContext, ..fresh }), TurnSendResult::Confirmed);
@@ -48,6 +54,8 @@ pub fn check_turn_delivery() {
     let ghost exact = stale is FenceReplaced && lost is FenceReplaced
         && retained is RetainedReceipt && refusal matches TurnDeliveryStep::RetainedAmbiguity(None)
         && prewrite matches TurnDeliveryStep::RetainedPreWrite(None)
+        && (retained_ambiguity matches TurnDeliveryStep::RetainedAmbiguity(Some(detail)) && detail == original_detail)
+        && (retained_refusal matches TurnDeliveryStep::RetainedPreWrite(Some(detail)) && detail == original_detail)
         && (recovered matches TurnDeliveryStep::Publish(p) && p.operation is ConfirmWrite && p.queued is Deliver && p.rollback is Skip)
         && (deferred matches TurnDeliveryStep::Publish(p) && p.operation is FailBeforeWrite && p.queued is Retry && p.rollback is DeferredSource)
         && (context matches TurnDeliveryStep::Publish(p) && p.operation is ObserveExecution && p.update_context);
