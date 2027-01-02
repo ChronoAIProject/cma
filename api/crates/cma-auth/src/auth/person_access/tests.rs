@@ -10,6 +10,9 @@ mod offer_tests;
 #[path = "press_tests.rs"]
 mod press_tests;
 
+#[path = "renewal_tests.rs"]
+mod renewal_tests;
+
 use super::fetch::{self, Evidence};
 use super::publish::Fetched;
 use crate::{
@@ -79,6 +82,7 @@ struct Calls {
     proof_headers: Vec<String>,
     expired_sign_in: Option<StatusCode>,
     held_verification: Option<Arc<crate::auth::persistence::test_observer::ReadGate>>,
+    held_exchange: Option<Arc<crate::auth::persistence::test_observer::ReadGate>>,
     verification_reads: usize,
     introspections: usize,
     sign_in_reads: usize,
@@ -225,12 +229,17 @@ impl Fixture {
         }}));
         let exchange = calls.clone();
         let app = app.route("/oauth/token",post(move |headers:HeaderMap| async move {
-            {
+            let gate = {
                 let mut calls = exchange.lock().unwrap();
                 calls.exchanges += 1;
                 if let Some(proof) = headers.get("dpop") {
                     calls.proof_headers.push(proof.to_str().unwrap().to_owned());
                 }
+                calls.held_exchange.take()
+            };
+            if let Some(gate) = gate {
+                gate.reached.notify_one();
+                gate.release.notified().await;
             }
             if headers.contains_key("dpop") && exchange.lock().unwrap().refuse_handle {
                 (StatusCode::FORBIDDEN, axum::Json(json!({"error":"exchange_not_allowed"})))
