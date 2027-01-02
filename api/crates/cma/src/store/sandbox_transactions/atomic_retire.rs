@@ -6,6 +6,13 @@ use cma_am_mongo_primitives::guarded::{
     check_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use cma_am_mongo_primitives::guarded_update;
+use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
+    origin_fence, retirement_finality_action, retirement_publication_source,
+    retirement_seal_action, retirement_terminal_action, retirement_write, RetirementFence,
+    RetirementFinality, RetirementFinalityAction, RetirementIdentity, RetirementPublicationSource,
+    RetirementSealAction, RetirementSealObservation, RetirementSealPrefix,
+    RetirementTerminalAction, RetirementTerminalStage,
+};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind};
@@ -93,20 +100,22 @@ impl Parent {
     }
 }
 
+// formal: blocked — Decode the raw BSON admission fence and select the stored value or current fallback. | BSON types and integer conversion error | Preserve absence, null and negative refusals before calling the existing origin_fence rule. | retirement_origin_tests::only_an_absent_fence_uses_the_current_writer
 pub(in crate::store) fn retirement_origin_fence(
     row: &Document,
     lease: &ActiveOpLease,
 ) -> Result<u64, ApplyError> {
-    match row
+    let stored = match row
         .get_document("op_lease")
         .map_err(corrupt)?
         .get("admitted_fence")
     {
-        None => Ok(lease.op_fence),
-        Some(Bson::Int64(fence)) => u64::try_from(*fence).map_err(corrupt),
-        Some(Bson::Int32(fence)) => u64::try_from(*fence).map_err(corrupt),
-        Some(_) => Err(corrupt("retirement admission fence is invalid")),
-    }
+        None => None,
+        Some(Bson::Int64(fence)) => Some(u64::try_from(*fence).map_err(corrupt)?),
+        Some(Bson::Int32(fence)) => Some(u64::try_from(*fence).map_err(corrupt)?),
+        Some(_) => return Err(corrupt("retirement admission fence is invalid")),
+    };
+    Ok(origin_fence(stored, lease.op_fence))
 }
 
 impl Seal {
@@ -178,6 +187,7 @@ impl Seal {
         Ok((sandbox, lease, seal))
     }
 
+    // formal: blocked — Decode the stored seal and debt groups before checking lineage and original slot release. | BSON decoding and stored debt keys | retirement_seal_action orders the origin and slot reads before the exact group validator. | sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::retirement_refuses_quarantined_and_inconsistent_parent_rows
     pub(in crate::store) fn read(
         row: &Document,
         sandbox_id: &SandboxId,
@@ -193,15 +203,38 @@ impl Seal {
             receipt: mongodb::bson::deserialize_from_document(receipt.clone()).map_err(corrupt)?,
             debts: mongodb::bson::deserialize_from_document(debts.clone()).map_err(corrupt)?,
         };
-        if seal.receipt.sandbox_id != *sandbox_id
-            || seal.receipt.owner != *owner
-            || lease.op_kind != MajorOpKind::RetireSandbox
-            || seal.receipt.op_id != lease.op_id
-            || !(1..=lease.op_fence).contains(&seal.receipt.op_fence)
-            || seal.receipt.op_fence != retirement_origin_fence(row, lease)?
-            || row.get_bool("owner_slot_released").ok() != Some(true)
-        {
-            return Err(corrupt("retirement seal lineage disagrees"));
+        let mut observed = RetirementSealObservation {
+            prefix: RetirementSealPrefix {
+                receipt: RetirementIdentity {
+                    sandbox: seal.receipt.sandbox_id.as_str(),
+                    owner: seal.receipt.owner.as_str(),
+                    operation: &seal.receipt.op_id,
+                    write_fence: seal.receipt.op_fence,
+                },
+                parent: RetirementIdentity {
+                    sandbox: sandbox_id.as_str(),
+                    owner: owner.as_str(),
+                    operation: &lease.op_id,
+                    write_fence: lease.op_fence,
+                },
+                kind: lease.op_kind,
+            },
+            origin: None,
+            slot_released: None,
+        };
+        loop {
+            match retirement_seal_action(observed) {
+                RetirementSealAction::Refused => {
+                    return Err(corrupt("retirement seal lineage disagrees"))
+                }
+                RetirementSealAction::ReadOrigin => {
+                    observed.origin = Some(retirement_origin_fence(row, lease)?);
+                }
+                RetirementSealAction::ReadSlotRelease => {
+                    observed.slot_released = Some(row.get_bool("owner_slot_released").ok());
+                }
+                RetirementSealAction::ReadExpectedDebts => break,
+            }
         }
         validate_expected_debts(&origin(&seal.receipt, lease.op_fence), &seal.debts)?;
         Ok(seal)
@@ -222,6 +255,7 @@ pub(in crate::store) use retire_prefetch::RetirePrefetch;
 
 /// W46. An outbox wake is a hint to recheck MongoDB. Only the worker's durable
 /// exact home release settlement qualifies as physical finality.
+// formal: blocked — Carry the parent through its seal and finality reads on one transaction. | MongoDB driver and BSON | retirement_publication_source classifies the stored fence, lease and status. retirement_finality_action orders the finality reads. retirement_write plans the guarded mutation and retirement_terminal_action controls when to append the event. | sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::retired_and_erasure_require_settled_debts_and_physical_finality
 pub(in crate::store) async fn publish_in_transaction(
     store: &MongoSandboxStore,
     tx: &mut ClientSession,
@@ -230,63 +264,87 @@ pub(in crate::store) async fn publish_in_transaction(
     retention: Duration,
 ) -> Result<RetirementPublication, ApplyError> {
     use RetirementPublication::{Pending, Retired, StaleFence, Superseded};
-    let Some(parent) = Parent::load(store, tx, target.sandbox_id, target.owner).await? else {
+    let parent = Parent::load(store, tx, target.sandbox_id, target.owner).await?;
+    let RetirementTerminalAction::CheckParent(parent) =
+        retirement_terminal_action(RetirementTerminalStage::Parent(parent))
+    else {
         return Ok(Superseded);
     };
-    match check_fence(
+    let stored_fence = check_fence(
         &store.sandboxes,
         tx,
         target.sandbox_id.as_str(),
         target.write_fence,
     )
     .await
-    .map_err(guard_error)?
-    {
-        FenceCheck::Current => {}
-        FenceCheck::StaleFence => return Ok(StaleFence),
-        FenceCheck::Superseded => return Ok(Superseded),
-    }
-    let Some(lease) = parent
-        .lease
-        .as_ref()
-        .filter(|lease| lease.op_kind == MajorOpKind::RetireSandbox && lease.op_id == target.op_id)
-    else {
-        return Ok(Superseded);
+    .map_err(guard_error)?;
+    let fence = match stored_fence {
+        FenceCheck::Current => RetirementFence::Current,
+        FenceCheck::StaleFence => RetirementFence::Stale,
+        FenceCheck::Superseded => RetirementFence::Superseded,
     };
-    if !matches!(
-        parent.status,
-        SandboxStatus::Retiring | SandboxStatus::Retired
-    ) {
-        return Ok(Superseded);
-    }
+    let source =
+        retirement_publication_source(fence, parent.lease.as_ref(), parent.status, target.op_id);
+    let (lease, replay) = match source {
+        RetirementPublicationSource::StaleFence => return Ok(StaleFence),
+        RetirementPublicationSource::Superseded => return Ok(Superseded),
+        RetirementPublicationSource::Retired(lease) => (lease, true),
+        RetirementPublicationSource::Retiring(lease) => (lease, false),
+    };
     let seal = Seal::read(&parent.row, target.sandbox_id, target.owner, lease)?;
-    if parent.status == SandboxStatus::Retired {
-        return Ok(Retired {
-            purge_after: parent
-                .aggregate
-                .purge_after
-                .ok_or_else(|| corrupt("retirement deadline is missing"))?,
-        });
+    if replay {
+        return match retirement_terminal_action::<()>(RetirementTerminalStage::Replay(
+            parent.aggregate.purge_after,
+        )) {
+            RetirementTerminalAction::Replay(purge_after) => Ok(Retired { purge_after }),
+            _ => Err(corrupt("retirement deadline is missing")),
+        };
     }
-    if !seal.is_settled(store, tx, target.write_fence).await? {
-        return Ok(Pending);
-    }
-    if has_unsettled_pool_claim_cleanup(store, tx, target.sandbox_id, target.owner).await? {
-        return Ok(Pending);
-    }
-    if parent.archive_pending()? {
-        return Ok(Pending);
+
+    let mut observed = RetirementFinality::default();
+    loop {
+        match retirement_finality_action(observed) {
+            RetirementFinalityAction::Pending => return Ok(Pending),
+            RetirementFinalityAction::ReadDebts => {
+                observed.debts_closed = Some(seal.is_settled(store, tx, target.write_fence).await?);
+            }
+            RetirementFinalityAction::ReadPoolCleanup => {
+                observed.pool_cleanup_pending = Some(
+                    has_unsettled_pool_claim_cleanup(store, tx, target.sandbox_id, target.owner)
+                        .await?,
+                );
+            }
+            RetirementFinalityAction::ReadArchive => {
+                observed.archive_pending = Some(parent.archive_pending()?);
+            }
+            RetirementFinalityAction::WriteRetired => break,
+        }
     }
 
     let at = retirement_time(now_ms, Duration::ZERO).map_err(ApplyError::Domain)?;
     let purge_after = retirement_time(now_ms, retention).map_err(ApplyError::Domain)?;
-    let mut fields = status_fields(&parent, SandboxStatus::Retired, &at)?;
+    let write = retirement_write(
+        target.sandbox_id.as_str(),
+        target.write_fence,
+        parent.revision,
+        &at,
+        &purge_after,
+    )
+    .ok_or_else(|| corrupt("retirement revision overflow"))?;
+    let mut fields = doc! {
+        "status": write.to.as_str(),
+        "record.status": write.to.as_str(),
+        "revision": write.revision,
+        "record.revision": write.revision,
+        "updated_at": write.at,
+        "record.updated_at": write.at,
+    };
     fields.extend(settled_home_fields(&parent.row, target.sandbox_id)?);
     fields.extend(doc! {
-        "retired_at": &at,
-        "record.retired_at": &at,
-        "purge_after": &purge_after,
-        "record.purge_after": &purge_after,
+        "retired_at": write.at,
+        "record.retired_at": write.at,
+        "purge_after": write.purge_after,
+        "record.purge_after": write.purge_after,
         "runtime_version": Bson::Null,
         "record.credential.delivered": false,
         "record.credential.revoke_debt": Bson::Array(Vec::new()),
@@ -301,32 +359,32 @@ pub(in crate::store) async fn publish_in_transaction(
             "record.credential.pending": "",
         },
     };
-    match guarded_update!(
+    let written = guarded_update!(
         &store.sandboxes,
         tx,
-        target.sandbox_id.as_str(),
-        target.write_fence,
-        SandboxStatus::Retiring.as_str(),
+        write.sandbox,
+        write.write_fence,
+        write.from.as_str(),
         mutation,
     )
     .await
-    .map_err(guard_error)?
-    {
-        TransitionOutcome::Applied => {}
-        TransitionOutcome::StaleFence => return Ok(StaleFence),
-        TransitionOutcome::Superseded => return Ok(Superseded),
+    .map_err(guard_error)?;
+    let observed = match written {
+        TransitionOutcome::Applied => RetirementFence::Current,
+        TransitionOutcome::StaleFence => RetirementFence::Stale,
+        TransitionOutcome::Superseded => RetirementFence::Superseded,
+    };
+    match retirement_terminal_action::<()>(RetirementTerminalStage::Written(observed)) {
+        RetirementTerminalAction::RecordEvent => {
+            let kind = SandboxEventKind::StatusChanged {
+                from: write.from,
+                to: write.to,
+            };
+            append_in_transaction(store, tx, target.sandbox_id, at, kind).await?;
+        }
+        RetirementTerminalAction::StaleFence => return Ok(StaleFence),
+        _ => return Ok(Superseded),
     }
-    append_in_transaction(
-        store,
-        tx,
-        target.sandbox_id,
-        at,
-        SandboxEventKind::StatusChanged {
-            from: layer2_core::sandbox::SandboxStatus::Retiring,
-            to: layer2_core::sandbox::SandboxStatus::Retired,
-        },
-    )
-    .await?;
     Ok(Retired { purge_after })
 }
 
@@ -433,5 +491,53 @@ pub(in crate::store) fn guard_error(error: GuardedWriteError) -> ApplyError {
     match error {
         GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
         GuardedWriteError::Invalid(error) => corrupt(error),
+    }
+}
+
+#[cfg(test)]
+mod retirement_origin_tests {
+    use super::*;
+
+    #[test]
+    fn only_an_absent_fence_uses_the_current_writer() {
+        let original = ActiveOpLease::successor(
+            None,
+            "retirement".into(),
+            MajorOpKind::RetireSandbox,
+            "original-worker".into(),
+            1_000,
+        )
+        .unwrap();
+        let lease = original.take_over("new-worker".into(), 31_000).unwrap();
+        assert_eq!((lease.originating_fence(), lease.op_fence), (1, 2));
+        assert_eq!(
+            retirement_origin_fence(&doc! { "op_lease": {} }, &lease).unwrap(),
+            2
+        );
+        for (stored, expected) in [
+            (Bson::Int32(0), 0),
+            (Bson::Int32(1), 1),
+            (Bson::Int64(1), 1),
+        ] {
+            assert_eq!(
+                retirement_origin_fence(
+                    &doc! { "op_lease": { "admitted_fence": stored } },
+                    &lease,
+                )
+                .unwrap(),
+                expected
+            );
+        }
+        for value in [
+            Bson::Int32(-1),
+            Bson::Int64(-1),
+            Bson::Null,
+            Bson::String("1".into()),
+        ] {
+            assert!(matches!(
+                retirement_origin_fence(&doc! { "op_lease": { "admitted_fence": value } }, &lease,),
+                Err(ApplyError::Domain(SandboxStoreError::Corrupt(_)))
+            ));
+        }
     }
 }

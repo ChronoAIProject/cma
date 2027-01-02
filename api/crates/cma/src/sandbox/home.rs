@@ -101,30 +101,44 @@ pub(crate) fn native_retirement_cleanup(
     Ok(cleanup)
 }
 
+// formal: blocked — Validate the exact decoded Home, apply its selected released postimage and validate again. | retained provider Home types | retirement_home_plan selects whether to preserve or construct cleanup and sets the two flags. | store::sandbox_transactions::atomic_retire::operator_recovery::tests::legacy_operator_retirement_recovers_once_and_waits_for_original_cleanup
 pub(crate) fn mark_home_released(
     home: &mut SandboxHome,
     sandbox_id: &SandboxId,
 ) -> Result<(), AdapterError> {
+    use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
+        retirement_home_plan, RetirementHomeCleanup,
+    };
+
     let invalid =
         |error: layer2_core::sandbox::SandboxModelError| AdapterError::Rejected(error.to_string());
     home.validate(sandbox_id).map_err(invalid)?;
     let attachment = home.attachment();
+    let plan = retirement_home_plan(
+        home.native_pool
+            .as_ref()
+            .map(|native| native.cleanup.is_some()),
+        attachment
+            .as_ref()
+            .map(|attachment| (attachment, attachment.receipt.native_authority.is_some())),
+    );
     if let Some(native) = home.native_pool.as_mut() {
-        if native.cleanup.is_none() {
-            native.cleanup = Some(match attachment.as_ref() {
-                Some(attachment) if attachment.receipt.native_authority.is_some() => {
-                    native_retirement_cleanup(attachment)?
-                }
-                _ => NativePoolCleanup {
+        match plan.cleanup {
+            RetirementHomeCleanup::Keep => {}
+            RetirementHomeCleanup::RecordAttachment(attachment) => {
+                native.cleanup = Some(native_retirement_cleanup(attachment)?);
+            }
+            RetirementHomeCleanup::RecordReservation => {
+                native.cleanup = Some(NativePoolCleanup {
                     request: native.request.clone(),
                     claim: native.claim.clone(),
                     members: Vec::new(),
-                },
-            });
+                });
+            }
         }
-        native.cleaned = true;
+        native.cleaned = plan.native_cleaned;
     }
-    home.released = true;
+    home.released = plan.home_released;
     home.validate(sandbox_id).map_err(invalid)
 }
 

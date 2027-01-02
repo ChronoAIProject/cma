@@ -341,18 +341,26 @@ fn is_outbox_identity_collision(error: &mongodb::error::Error) -> bool {
     }
 }
 
+// formal: blocked — Decode and settle the selected primary Home before the superseded list, then encode both postimages. | BSON codecs and retained provider Home validation | retirement_home_fields selects the exact stored values, and decoded_rows preserves the ordered Home postimages or the first refusal. | store::native_retirement_action::settled_home_tests::retirement_preserves_each_home_and_refuses_a_malformed_list
 pub(in crate::store) fn settled_home_fields(
     row: &Document,
     sandbox_id: &SandboxId,
 ) -> Result<Document, crate::store::sandbox_transactions::ApplyError> {
+    use cma_operation_runner::fenced_timeout::retire_sandbox_rules::retirement_home_fields;
     use layer2_core::sandbox::SandboxSupersededHome;
     use mongodb::bson::{self, Bson};
     let lifecycle = row
         .get_document("record")
         .and_then(|record| record.get_document("lifecycle"))
         .map_err(transaction::child_error)?;
+    let plan = retirement_home_fields(
+        lifecycle
+            .get("home")
+            .map(|home| (home, *home == Bson::Null)),
+        lifecycle.get("superseded_homes"),
+    );
     let mut fields = Document::new();
-    if let Some(original) = lifecycle.get("home").filter(|home| **home != Bson::Null) {
+    if let Some(original) = plan.primary {
         let mut home: SandboxHome =
             bson::deserialize_from_bson(original.clone()).map_err(transaction::child_error)?;
         mark_home_released(&mut home, sandbox_id).map_err(transaction::child_error)?;
@@ -361,15 +369,18 @@ pub(in crate::store) fn settled_home_fields(
             record_bson(&home).map_err(transaction::child_error)?,
         );
     }
-    if let Some(original) = lifecycle.get("superseded_homes") {
-        let mut homes: Vec<SandboxSupersededHome> =
+    if let Some(original) = plan.superseded {
+        let homes: Vec<SandboxSupersededHome> =
             bson::deserialize_from_bson(original.clone()).map_err(transaction::child_error)?;
-        for entry in &mut homes {
+        use cma_core_store::lifecycle_execution::agent_rules::decoded_rows;
+        let settled = decoded_rows(&homes, |original| -> Result<_, ApplyError> {
+            let mut entry = original.clone();
             mark_home_released(&mut entry.home, sandbox_id).map_err(transaction::child_error)?;
-        }
+            Ok(entry)
+        })?;
         fields.insert(
             "record.lifecycle.superseded_homes",
-            record_bson(&homes).map_err(transaction::child_error)?,
+            record_bson(&settled).map_err(transaction::child_error)?,
         );
     }
     Ok(fields)
@@ -463,5 +474,114 @@ impl MongoSandboxStore {
             wake(request.sandbox_id, &outcome);
         }
         Ok(outcome)
+    }
+}
+
+#[cfg(test)]
+mod settled_home_tests {
+    use super::*;
+    use layer2_core::sandbox::SandboxSupersededHome;
+
+    #[test]
+    fn retirement_preserves_each_home_and_refuses_a_malformed_list() {
+        let id = SandboxId("sandbox".into());
+        let original =
+            crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home(&id);
+        let old = SandboxSupersededHome {
+            restore_id: "restore".into(),
+            home: Box::new(original.clone()),
+            home_identity: "original-home".into(),
+            source_generation: 7,
+            superseded_at: "2027-01-01T00:00:00Z".into(),
+        };
+        let reservation = {
+            let mut home = original.clone();
+            home.receipt = None;
+            SandboxSupersededHome {
+                restore_id: "restore-reservation".into(),
+                home: Box::new(home),
+                home_identity: "reservation-home".into(),
+                source_generation: 9,
+                superseded_at: "2027-01-01T01:00:00Z".into(),
+            }
+        };
+        let row = doc! {
+            "record": { "lifecycle": {
+                "home": record_bson(&original).unwrap(),
+                "superseded_homes": record_bson(&[old.clone(), reservation.clone()]).unwrap(),
+            } },
+        };
+        let fields = settled_home_fields(&row, &id).unwrap();
+        let primary: SandboxHome = mongodb::bson::deserialize_from_bson(
+            fields.get("record.lifecycle.home").unwrap().clone(),
+        )
+        .unwrap();
+        assert!(primary.released);
+        assert_eq!(primary.request, original.request);
+        assert_eq!(primary.receipt, original.receipt);
+        let native = primary.native_pool.as_ref().unwrap();
+        assert!(native.cleaned);
+        let cleanup = native.cleanup.as_ref().unwrap();
+        assert_eq!(cleanup.claim, original.native_pool.as_ref().unwrap().claim);
+        assert_eq!(cleanup.members.len(), 1);
+        assert_eq!(cleanup.members[0].uid, "sandbox-uid");
+        assert_eq!(cleanup.members[0].pvc_uid.as_deref(), Some("pvc-uid"));
+        let superseded: Vec<SandboxSupersededHome> = mongodb::bson::deserialize_from_bson(
+            fields
+                .get("record.lifecycle.superseded_homes")
+                .unwrap()
+                .clone(),
+        )
+        .unwrap();
+        let mut released_reservation = reservation.clone();
+        released_reservation.home.released = true;
+        let native = released_reservation.home.native_pool.as_mut().unwrap();
+        native.cleanup = Some(layer3_adapter::agent_sandbox::NativePoolCleanup {
+            request: native.request.clone(),
+            claim: native.claim.clone(),
+            members: Vec::new(),
+        });
+        native.cleaned = true;
+        assert_eq!(
+            superseded,
+            [
+                SandboxSupersededHome {
+                    home: Box::new(primary),
+                    ..old.clone()
+                },
+                released_reservation,
+            ]
+        );
+
+        let absent = doc! { "record": { "lifecycle": { "home": null } } };
+        assert_eq!(settled_home_fields(&absent, &id).unwrap(), Document::new());
+        let malformed =
+            doc! { "record": { "lifecycle": { "home": null, "superseded_homes": null } } };
+        assert!(settled_home_fields(&malformed, &id).is_err());
+        let bad_primary = doc! { "record": { "lifecycle": {
+            "home": record_bson(&original).unwrap(),
+            "superseded_homes": null,
+        } } };
+        assert!(matches!(
+            settled_home_fields(&bad_primary, &SandboxId("different".into())),
+            Err(ApplyError::Domain(SandboxStoreError::Corrupt(detail)))
+                if detail == "runtime rejected request: invalid sandbox.home"
+        ));
+
+        let mut invalid_native = reservation;
+        invalid_native.home.native_pool.as_mut().unwrap().cleaned = true;
+        let mut invalid_sandbox = old.clone();
+        invalid_sandbox.home.request.sandbox_id = "different".into();
+        let corrupt_rows = doc! {
+            "record": { "lifecycle": {
+                "home": record_bson(&original).unwrap(),
+                "superseded_homes": record_bson(&[old, invalid_native, invalid_sandbox]).unwrap(),
+            } },
+        };
+        assert!(matches!(
+            settled_home_fields(&corrupt_rows, &id),
+            Err(ApplyError::Domain(SandboxStoreError::Corrupt(detail)))
+                if detail == "runtime rejected request: invalid sandbox.home.native_pool"
+        ));
     }
 }

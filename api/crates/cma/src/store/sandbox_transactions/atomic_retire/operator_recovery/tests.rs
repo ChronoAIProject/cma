@@ -331,6 +331,97 @@ async fn legacy_operator_retirement_with_no_effects_reaches_terminal_once() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn operator_retirement_sweep_continues_after_a_refused_seal() {
+    let (client, db, store) = database("operator_seal_sweep").await;
+    let store = store.enable_agent_ownership("worker".into()).await.unwrap();
+    let first = sandbox(
+        "sbx_operator_a",
+        "owner",
+        "first",
+        SandboxStatus::Paused,
+        "v1",
+    );
+    let later = sandbox(
+        "sbx_operator_b",
+        "owner",
+        "later",
+        SandboxStatus::Paused,
+        "v1",
+    );
+    legacy_parent(&store, &first).await;
+    legacy_parent(&store, &later).await;
+    let key = doc! { "_id": first.id.as_str() };
+    let predecessor_revision = "operator_retirement_admission.predecessor.revision";
+    let revision = i64::try_from(first.revision).unwrap();
+    store
+        .sandboxes
+        .update_one(
+            key.clone(),
+            doc! { "$set": { (predecessor_revision): revision + 1 } },
+        )
+        .await
+        .unwrap();
+    let refused_before = store
+        .sandboxes
+        .find_one(key.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let worker = crate::sandbox::sealed_retirement_worker(std::sync::Arc::new(store.clone())).await;
+    let routing = crate::agent_manager::shard_router::DispatchRouting::fixture();
+    let now = std::time::SystemTime::now();
+
+    assert!(matches!(
+        worker.run_due_in(now, &routing).await,
+        Err(SandboxStoreError::Corrupt(message)) if message == "unproven operator retirement admission"
+    ));
+    assert_eq!(
+        store
+            .sandboxes
+            .find_one(key.clone())
+            .await
+            .unwrap()
+            .unwrap(),
+        refused_before
+    );
+    assert_eq!(
+        store.sandbox_events(&first.id, 0, 10).await.unwrap().len(),
+        1
+    );
+    let later_terminal = store.get_sandbox(&later.id).await.unwrap().unwrap();
+    assert_eq!(later_terminal.status, SandboxStatus::Retired);
+
+    store
+        .sandboxes
+        .update_one(key, doc! { "$set": { (predecessor_revision): revision } })
+        .await
+        .unwrap();
+    assert_eq!(worker.run_due_in(now, &routing).await.unwrap(), 1);
+    assert_eq!(worker.run_due_in(now, &routing).await.unwrap(), 0);
+    assert_eq!(
+        store.get_sandbox(&first.id).await.unwrap().unwrap().status,
+        SandboxStatus::Retired
+    );
+    assert_eq!(
+        store.get_sandbox(&later.id).await.unwrap().unwrap(),
+        later_terminal
+    );
+    for id in [&first.id, &later.id] {
+        let events = store.sandbox_events(id, 0, 10).await.unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(
+            events[1].kind,
+            SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Retiring,
+                to: SandboxStatus::Retired,
+            }
+        );
+    }
+    client.database(&db).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn malformed_leases_do_not_block_later_retirements_or_the_next_page() {
     let (client, db, store) = database("operator_paging").await;
     let store = store.enable_agent_ownership("worker".into()).await.unwrap();

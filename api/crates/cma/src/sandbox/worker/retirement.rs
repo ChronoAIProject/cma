@@ -4,12 +4,15 @@ use std::{sync::Arc, time::Duration};
 
 use crate::sandbox::native_retire::{RetireTarget, RetirementOutcome, RetirementPublication};
 use crate::store::MongoSandboxStore;
+use cma_operation_runner::fenced_timeout::{
+    retire_sandbox::RetireSandboxPort, retire_sandbox_rules::RetireSandboxTarget,
+};
 use layer2_core::sandbox::reviewed_retirement::{
     ReviewedRetirementMember, ReviewedRetirementOutcome, ReviewedRetirementReceipt,
     ReviewedRetirementStore,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::SandboxId;
+use layer2_core::{SandboxId, SubjectId};
 
 struct ReviewedRetirement<W> {
     store: Arc<MongoSandboxStore>,
@@ -66,4 +69,50 @@ pub(crate) async fn resume_retirement(
     retention: Duration,
 ) -> Result<RetirementPublication, SandboxStoreError> {
     store.publish_retirement(target, now_ms, retention).await
+}
+
+pub(super) struct RetirementEffects<'a> {
+    pub(super) store: &'a MongoSandboxStore,
+    pub(super) now_ms: i64,
+    pub(super) retention: Duration,
+}
+
+impl RetireSandboxPort for RetirementEffects<'_> {
+    type Sandbox = SandboxId;
+    type Owner = SubjectId;
+    type Error = SandboxStoreError;
+
+    // formal: no decision — Forward the exact target and sweep time to the legacy seal transaction.
+    async fn seal(
+        &self,
+        target: &RetireSandboxTarget<'_, SandboxId, SubjectId>,
+    ) -> Result<(), SandboxStoreError> {
+        self.store
+            .seal_operator_retirement(&store_target(target), self.now_ms)
+            .await
+    }
+
+    // formal: no decision — Return the existing publication result and retain the exact sweep inputs.
+    async fn publish(
+        &self,
+        target: &RetireSandboxTarget<'_, SandboxId, SubjectId>,
+    ) -> Result<RetirementPublication, SandboxStoreError> {
+        resume_retirement(
+            self.store,
+            &store_target(target),
+            self.now_ms,
+            self.retention,
+        )
+        .await
+    }
+}
+
+// formal: no decision — Borrow the selected target fields in the retirement store's representation.
+fn store_target<'a>(target: &RetireSandboxTarget<'a, SandboxId, SubjectId>) -> RetireTarget<'a> {
+    RetireTarget {
+        sandbox_id: target.sandbox,
+        owner: target.owner,
+        op_id: target.operation_id,
+        write_fence: target.write_fence,
+    }
 }
