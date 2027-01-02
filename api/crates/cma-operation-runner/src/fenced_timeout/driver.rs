@@ -73,7 +73,7 @@ pub struct QuiescenceProof(QuiescenceEvidence);
 pub trait RollbackConfirmation {
     fn observation(&self) -> RollbackObservation<'_>;
 
-    // formal: core — Select the exact typed proof decision after binding the original operation's opaque digest. | fenced_timeout::driver_rules::rollback_observation_matches
+    // formal: core — Select rollback_key_request for the typed proof, apply derive_supervisor_key at the tested digest boundary, and match the complete supplied-key observation. | fenced_timeout::driver_rules::rollback_observation_matches
     fn matches(&self, context: &OperationContext) -> bool {
         rollback_confirmation_matches(context, self.observation())
     }
@@ -93,7 +93,7 @@ impl<T> RollbackConfirmation for (QuiescenceProof, T) {
     }
 }
 
-// formal: core — Derive the digest of the exact typed key request and evaluate the whole receipt decision. | fenced_timeout::driver_rules::rollback_observation_matches
+// formal: core — Use rollback_key_request and the tested derive_supervisor_key digest boundary before evaluating the complete supplied-key observation. | fenced_timeout::driver_rules::rollback_observation_matches
 fn rollback_confirmation_matches(
     context: &OperationContext,
     observation: RollbackObservation<'_>,
@@ -103,7 +103,7 @@ fn rollback_confirmation_matches(
 }
 
 impl QuiescenceProof {
-    // formal: core — Retain the supplied evidence exactly when the complete fenced-context proof matches. | fenced_timeout::driver_rules::rollback_observation_matches
+    // formal: core — Retain the exact evidence after rollback_key_request, the tested derive_supervisor_key digest boundary and the complete supplied-key quiescence decision. | fenced_timeout::driver_rules::quiescence_proof_matches
     pub fn confirm(ctx: &OperationContext, evidence: QuiescenceEvidence) -> Option<Self> {
         let proof = Self(evidence);
         proof.matches(ctx).then_some(proof)
@@ -114,7 +114,7 @@ impl QuiescenceProof {
         &self.0
     }
 
-    // formal: core — Select the exact context-bound key request in the fenced phase, execute its opaque digest and check the entire authority and finality proof. | fenced_timeout::driver_rules::rollback_observation_matches
+    // formal: core — Use rollback_key_request to select the original context identity, derive_supervisor_key at the tested opaque digest boundary, and quiescence_proof_matches for the whole supplied-key authority and finality decision. | fenced_timeout::driver_rules::quiescence_proof_matches
     pub fn matches(&self, ctx: &OperationContext) -> bool {
         rollback_confirmation_matches(ctx, RollbackObservation::Quiescence(self.observation()))
     }
