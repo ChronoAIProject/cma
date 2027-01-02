@@ -175,4 +175,44 @@ pub open spec fn provision_checkpoint_member_result(
     present <==> exists|index: int| #[trigger] provision_checkpoint_member_match(target, members@, index)
 }
 
+pub open spec fn provision_allocation_action_result<R, E>(
+    observed: ProvisionAllocationObservation<R, E>, action: ProvisionAllocationAction<R, E>,
+) -> bool {
+    match action {
+        ProvisionAllocationAction::ReuseBound =>
+            observed matches ProvisionAllocationObservation::RuntimeBound(bound) && bound,
+        ProvisionAllocationAction::CheckPlacement =>
+            observed matches ProvisionAllocationObservation::RuntimeBound(bound) && !bound,
+        ProvisionAllocationAction::ReadJournal =>
+            observed matches ProvisionAllocationObservation::Placement(Ok(())),
+        ProvisionAllocationAction::Preview =>
+            observed matches ProvisionAllocationObservation::Journal(Ok(journaled), home)
+                && !journaled && !home,
+        ProvisionAllocationAction::BeginJournal(reservation) =>
+            (observed matches ProvisionAllocationObservation::Journal(Ok(journaled), _)
+                && journaled && reservation is None)
+            || (observed matches ProvisionAllocationObservation::Preview(Ok((release, supports)))
+                && supports && reservation == Some(release)),
+        ProvisionAllocationAction::ConfirmPlain(reservation) =>
+            (observed matches ProvisionAllocationObservation::Journal(Ok(journaled), home)
+                && !journaled && home && reservation is None)
+            || (observed matches ProvisionAllocationObservation::Preview(Ok((release, supports)))
+                && !supports && reservation == Some(release))
+            || (observed matches ProvisionAllocationObservation::JournalWrite(release, ProvisionJournalWrite::Refused)
+                && reservation == release),
+        ProvisionAllocationAction::BindJournaled(reservation) =>
+            observed matches ProvisionAllocationObservation::JournalWrite(release, ProvisionJournalWrite::Applied)
+                && reservation == release,
+        ProvisionAllocationAction::BindPlain(reservation) =>
+            observed matches ProvisionAllocationObservation::PlainWrite(release, Ok(())) && reservation == release,
+        ProvisionAllocationAction::Refuse(error) =>
+            (observed matches ProvisionAllocationObservation::Placement(Err(actual)) && actual == error)
+            || (observed matches ProvisionAllocationObservation::Journal(Err(actual), _) && actual == error)
+            || (observed matches ProvisionAllocationObservation::Preview(Err(actual)) && actual == error)
+            || (observed matches ProvisionAllocationObservation::JournalWrite(_, ProvisionJournalWrite::Unavailable(actual))
+                && actual == error)
+            || (observed matches ProvisionAllocationObservation::PlainWrite(_, Err(actual)) && actual == error),
+    }
+}
+
 }

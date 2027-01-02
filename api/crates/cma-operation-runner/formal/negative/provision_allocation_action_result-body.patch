@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -455,3 +455,3 @@
+         Observation::JournalWrite(reservation, ProvisionJournalWrite::Refused) => {
+-            Action::ConfirmPlain(reservation)
++            Action::BindPlain(reservation)
+         }

@@ -7,9 +7,11 @@ use cma_operation_runner::fenced_timeout::{
         ProvisionSandboxPort,
     },
     provision_sandbox_rules::{
-        provision_bootstrap_entry, provision_checkpoint_member, provision_home_inventory,
-        provision_home_readback, ProvisionBootstrapAuthority, ProvisionCredentialSource,
+        provision_allocation_action, provision_bootstrap_entry, provision_checkpoint_member,
+        provision_home_inventory, provision_home_readback, ProvisionAllocationAction,
+        ProvisionAllocationObservation, ProvisionBootstrapAuthority, ProvisionCredentialSource,
         ProvisionHomeMode, ProvisionHomeReadback, ProvisionHomeRequest, ProvisionHomeSelection,
+        ProvisionJournalWrite,
     },
     PhaseBAction, PhaseBError,
 };
@@ -779,5 +781,84 @@ fn provision_checkpoint_requires_name_and_uid_on_one_member() {
             member("member", "uid"),
             decoys[1].clone()
         ]
+    ));
+}
+
+#[test]
+fn provision_allocation_route_preserves_the_original_preview() {
+    use ProvisionAllocationAction as Action;
+    use ProvisionAllocationObservation as Observation;
+    let route = provision_allocation_action::<&str, &str>;
+    assert!(matches!(
+        route(Observation::RuntimeBound(true)),
+        Action::ReuseBound
+    ));
+    assert!(matches!(
+        route(Observation::RuntimeBound(false)),
+        Action::CheckPlacement
+    ));
+    assert!(matches!(
+        route(Observation::Placement(Ok(()))),
+        Action::ReadJournal
+    ));
+    assert!(matches!(
+        route(Observation::Placement(Err("stale"))),
+        Action::Refuse("stale")
+    ));
+    assert!(matches!(
+        route(Observation::Journal(Ok(true), false)),
+        Action::BeginJournal(None)
+    ));
+    assert!(matches!(
+        route(Observation::Journal(Ok(true), true)),
+        Action::BeginJournal(None)
+    ));
+    assert!(matches!(
+        route(Observation::Journal(Ok(false), false)),
+        Action::Preview
+    ));
+    assert!(matches!(
+        route(Observation::Journal(Ok(false), true)),
+        Action::ConfirmPlain(None)
+    ));
+    assert!(matches!(
+        route(Observation::Preview(Ok(("original-release", true)))),
+        Action::BeginJournal(Some("original-release"))
+    ));
+    assert!(matches!(
+        route(Observation::Preview(Ok(("original-release", false)))),
+        Action::ConfirmPlain(Some("original-release"))
+    ));
+    assert!(matches!(
+        route(Observation::JournalWrite(
+            Some("original-release"),
+            ProvisionJournalWrite::Refused
+        )),
+        Action::ConfirmPlain(Some("original-release"))
+    ));
+    assert!(matches!(
+        route(Observation::JournalWrite(
+            Some("original-release"),
+            ProvisionJournalWrite::Applied
+        )),
+        Action::BindJournaled(Some("original-release"))
+    ));
+    assert!(matches!(
+        route(Observation::JournalWrite(
+            Some("original-release"),
+            ProvisionJournalWrite::Unavailable("lost-reply")
+        )),
+        Action::Refuse("lost-reply")
+    ));
+    assert!(matches!(
+        route(Observation::PlainWrite(Some("original-release"), Ok(()))),
+        Action::BindPlain(Some("original-release"))
+    ));
+    assert!(matches!(
+        route(Observation::PlainWrite(
+            Some("original-release"),
+            Err("lost-reply")
+        )),
+        Action::Refuse("lost-reply")
     ));
 }

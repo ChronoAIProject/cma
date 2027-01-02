@@ -1,7 +1,8 @@
 use cma_sandbox_contract::native_pool::NativePoolMember;
 use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
-    provision_bootstrap_entry, provision_checkpoint_member, provision_checkpoint_member_match, provision_clone_depth, provision_forward_action, provision_home_inventory, provision_home_inventory_match, provision_home_readback, provision_rollback_dispatch, provision_rollback_entry,
+    provision_allocation_action, provision_bootstrap_entry, provision_checkpoint_member, provision_checkpoint_member_match, provision_clone_depth, provision_forward_action, provision_home_inventory, provision_home_inventory_match, provision_home_readback, provision_rollback_dispatch, provision_rollback_entry,
     provision_sandbox_executes, provision_uses_issuer, ProvisionBootstrapAuthority, ProvisionCredentialSource, ProvisionHomeMode, ProvisionHomeReadback, ProvisionHomeRequest, ProvisionHomeSelection,
+    ProvisionAllocationAction, ProvisionAllocationObservation, ProvisionJournalWrite,
     ProvisionBootstrap, ProvisionForwardAction, ProvisionForwardObservation, ProvisionWorkspace,
     ProvisionRollbackAction as Action, ProvisionRollbackObservation,
 };
@@ -210,4 +211,19 @@ pub fn check_provision_checkpoint_member(target: (&str, &str), members: &[Native
     }
     assert((members@.len() == 0 ==> !present) && !absent && exact && !foreign); // checks provision_checkpoint_member_result with provision_sandbox_client::check_provision_checkpoint_member in fenced_timeout::provision_sandbox::provision_checkpoint_requires_name_and_uid_on_one_member
 }
+pub fn check_provision_allocation_action(reservation: u64, error: u64) {
+    use ProvisionAllocationAction as Action;
+    use ProvisionAllocationObservation as Observed;
+    let journal = provision_allocation_action::<u64, u64>(
+        Observed::JournalWrite(Some(reservation), ProvisionJournalWrite::Refused),
+    );
+    let applied = provision_allocation_action::<u64, u64>(
+        Observed::PlainWrite(Some(11), Ok(())),
+    );
+    let denied = provision_allocation_action::<u64, u64>(
+        Observed::JournalWrite(Some(11), ProvisionJournalWrite::Unavailable(error)),
+    );
+    assert((journal matches Action::ConfirmPlain(Some(original)) && original == reservation) && (applied matches Action::BindPlain(Some(11))) && (denied matches Action::Refuse(actual) && actual == error)); // checks provision_allocation_action_result with provision_sandbox_client::check_provision_allocation_action in fenced_timeout::provision_sandbox::provision_allocation_route_preserves_the_original_preview
+}
+
 }

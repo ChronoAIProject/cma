@@ -398,3 +398,68 @@ pub fn provision_checkpoint_member(target: (&str, &str), members: &[NativePoolMe
     }
     false
 }
+
+/// Result of writing the guarded journal marker. A refused write needs a plain marker check.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionJournalWrite<E> {
+    Applied,
+    Refused,
+    Unavailable(E),
+}
+
+/// Observations before the existing allocation and Home effects may run.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionAllocationObservation<R, E> {
+    RuntimeBound(bool),
+    Placement(Result<(), E>),
+    Journal(Result<bool, E>, bool),
+    Preview(Result<(R, bool), E>),
+    JournalWrite(Option<R>, ProvisionJournalWrite<E>),
+    PlainWrite(Option<R>, Result<(), E>),
+}
+
+/// The next allocation effect and the exact release preview, if one was read.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionAllocationAction<R, E> {
+    ReuseBound,
+    CheckPlacement,
+    ReadJournal,
+    Preview,
+    BeginJournal(Option<R>),
+    ConfirmPlain(Option<R>),
+    BindJournaled(Option<R>),
+    BindPlain(Option<R>),
+    Refuse(E),
+}
+
+/// Rule — Reuse a bound runtime, otherwise qualify placement and an original route before allocating. Preserve every failure and release preview.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provision_allocation_action_result(observed, action)))]
+pub fn provision_allocation_action<R, E>(
+    observed: ProvisionAllocationObservation<R, E>,
+) -> ProvisionAllocationAction<R, E> {
+    use ProvisionAllocationAction as Action;
+    use ProvisionAllocationObservation as Observation;
+
+    match observed {
+        Observation::RuntimeBound(true) => Action::ReuseBound,
+        Observation::RuntimeBound(false) => Action::CheckPlacement,
+        Observation::Placement(Ok(())) => Action::ReadJournal,
+        Observation::Journal(Ok(true), _) => Action::BeginJournal(None),
+        Observation::Journal(Ok(false), true) => Action::ConfirmPlain(None),
+        Observation::Journal(Ok(false), false) => Action::Preview,
+        Observation::Preview(Ok((reservation, true))) => Action::BeginJournal(Some(reservation)),
+        Observation::Preview(Ok((reservation, false))) => Action::ConfirmPlain(Some(reservation)),
+        Observation::JournalWrite(reservation, ProvisionJournalWrite::Applied) => {
+            Action::BindJournaled(reservation)
+        }
+        Observation::JournalWrite(reservation, ProvisionJournalWrite::Refused) => {
+            Action::ConfirmPlain(reservation)
+        }
+        Observation::PlainWrite(reservation, Ok(())) => Action::BindPlain(reservation),
+        Observation::Placement(Err(error))
+        | Observation::Journal(Err(error), _)
+        | Observation::Preview(Err(error))
+        | Observation::JournalWrite(_, ProvisionJournalWrite::Unavailable(error))
+        | Observation::PlainWrite(_, Err(error)) => Action::Refuse(error),
+    }
+}
