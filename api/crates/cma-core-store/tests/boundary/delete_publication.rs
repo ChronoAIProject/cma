@@ -452,10 +452,29 @@ fn delete_purge_binds_the_original_operation_and_current_writer() {
 #[test]
 fn claimed_receipt_requires_the_observed_journal_or_exact_key() {
     use cma_core_store::delete_publication::receipt_route::{
-        check_claimed_delete_receipt, AgentRuntimeEffects, DeleteReceiptAction, DeleteReceiptRead,
+        check_claimed_delete_receipt, AgentRuntimeEffects, DeleteReceiptAction,
+        DeleteReceiptCompletion, DeleteReceiptRead, DeleteReceiptStored, DeleteReceiptSubject,
     };
     use DeleteReceiptAction::*;
 
+    let subject = DeleteReceiptSubject {
+        status: AgentStatus::Deleted,
+        deleted_at: Some(1),
+        expected: DeleteReceiptIdentity {
+            agent: "agent",
+            owner: "owner",
+            sandbox: "sandbox",
+            workspace: "workspace",
+            worktree: "worktree",
+        },
+        row: DeleteReceiptIdentity {
+            agent: Some("agent"),
+            owner: Some("owner"),
+            sandbox: Some("sandbox"),
+            workspace: Some("workspace"),
+            worktree: Some("worktree"),
+        },
+    };
     let lease = LeaseObservation {
         id: "delete",
         kind: MajorOpKind::DeleteAgent,
@@ -472,6 +491,12 @@ fn claimed_receipt_requires_the_observed_journal_or_exact_key() {
         write_fence: Some(5),
         settled_revision: Some(7),
     };
+    let stored = DeleteReceiptStored {
+        lease: Some(&lease),
+        marker: Some(marker),
+        revision: 7,
+        kind: Some(Some("offline")),
+    };
     for (kind, expected) in [
         (None, Refuse),
         (Some(None), DecodePurge),
@@ -479,12 +504,48 @@ fn claimed_receipt_requires_the_observed_journal_or_exact_key() {
         (Some(Some("offline")), ReadOffline),
         (Some(Some("undispatched")), ReadUndispatched),
     ] {
-        assert_eq!(check_claimed_delete_receipt(DeleteReceiptRead::Stored {
-            lease: Some(&lease), marker: Some(marker), revision: 7, kind,
-        }), expected);
-        assert_eq!(check_claimed_delete_receipt(DeleteReceiptRead::Stored {
-            lease: Some(&lease), marker: Some(marker), revision: 8, kind,
-        }), Refuse);
+        assert_eq!(
+            check_claimed_delete_receipt(DeleteReceiptRead::Stored(DeleteReceiptStored {
+                kind,
+                ..stored
+            })),
+            expected
+        );
+        assert_eq!(
+            check_claimed_delete_receipt(DeleteReceiptRead::Stored(DeleteReceiptStored {
+                kind,
+                revision: 8,
+                ..stored
+            })),
+            Refuse
+        );
+    }
+    let offline = DeleteReceiptEvidence::Offline {
+        fields: 2,
+        sandbox_fence: Some(1),
+    };
+    assert_eq!(
+        check_claimed_delete_receipt(DeleteReceiptRead::Finality {
+            evidence: Some(offline),
+            agent: "agent",
+            fence: 5
+        }),
+        CheckOffline
+    );
+    for (status, revision, expected) in [
+        (AgentStatus::Deleted, 7, Accept),
+        (AgentStatus::Deleting, 7, Refuse),
+        (AgentStatus::Deleted, 8, Refuse),
+    ] {
+        assert_eq!(
+            check_claimed_delete_receipt(DeleteReceiptRead::Complete {
+                subject: DeleteReceiptSubject { status, ..subject },
+                stored: DeleteReceiptStored { revision, ..stored },
+                evidence: offline,
+                completion: DeleteReceiptCompletion::Offline,
+            }),
+            expected
+        );
     }
     let runtime = AgentRuntimeEffects {
         work_receipts: false,
@@ -505,14 +566,44 @@ fn claimed_receipt_requires_the_observed_journal_or_exact_key() {
         (true, [true], [Some(0), Some(0)], Refuse),
         (true, [false], [Some(0), None], Refuse),
     ] {
-        assert_eq!(check_claimed_delete_receipt(DeleteReceiptRead::Journal {
-            lifecycle_origin: origin, runtime, markers: &markers, arrays: &arrays,
-        }), expected);
+        assert_eq!(
+            check_claimed_delete_receipt(DeleteReceiptRead::Complete {
+                subject,
+                stored: DeleteReceiptStored {
+                    kind: Some(Some("undispatched")),
+                    ..stored
+                },
+                evidence: DeleteReceiptEvidence::Undispatched { fields: 1 },
+                completion: DeleteReceiptCompletion::Journal {
+                    lifecycle_origin: origin,
+                    runtime,
+                    markers: &markers,
+                    arrays: &arrays
+                },
+            }),
+            expected
+        );
     }
-    for (received, expected) in [("purge-key", Accept), ("foreign-key", Refuse)] {
-        assert_eq!(check_claimed_delete_receipt(DeleteReceiptRead::PurgeKey {
-            received, expected: "purge-key",
-        }), expected);
+    for (operation, kind, expected) in [
+        ("purge-key", Some(None), Accept),
+        ("foreign-key", Some(None), Refuse),
+        ("purge-key", Some(Some("offline")), Refuse),
+    ] {
+        assert_eq!(
+            check_claimed_delete_receipt(DeleteReceiptRead::Complete {
+                subject,
+                stored: DeleteReceiptStored { kind, ..stored },
+                evidence: DeleteReceiptEvidence::Purged {
+                    fence: 5,
+                    slot: "agent",
+                    operation
+                },
+                completion: DeleteReceiptCompletion::PurgeKey {
+                    expected: "purge-key"
+                },
+            }),
+            expected
+        );
     }
 }
 

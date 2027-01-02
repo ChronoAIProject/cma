@@ -1,7 +1,7 @@
 --- a/src/delete_publication/receipt_route_spec.rs
 +++ b/src/delete_publication/receipt_route_spec.rs
-@@ -49,3 +49,3 @@
-         DeleteReceiptRead::PurgeKey { received, expected } => {
--            &&& (action is Accept ==> received@ == expected@)
-+            &&& (action is Accept ==> received@ == received@)
-             &&& (received@ == expected@ ==> action is Accept)
+@@ -65,3 +65,3 @@
+                     let complete = exact_subject && exact_marker;
+-                    &&& (action is Accept ==> complete && (exact_offline || exact_undispatched || (purge_coordinates && purge_key)))
++                    &&& (action is Accept ==> complete && (exact_offline || exact_undispatched || purge_coordinates))
+                     &&& (complete && (exact_offline || exact_undispatched || (purge_coordinates && purge_key)) ==> action is Accept)
