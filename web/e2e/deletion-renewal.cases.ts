@@ -151,7 +151,11 @@ for (const { width, height } of [
       await page.setViewportSize({ width, height });
       await page.emulateMedia({ colorScheme: theme });
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
-      const { commands, dialog, confirm, more } = await openDeletion(page, baseURL!, 'sandbox');
+      const { fixture, commands, dialog, confirm, more } = await openDeletion(
+        page,
+        baseURL!,
+        'sandbox',
+      );
       const checking = dialog.getByText('Checking your sign-in...', { exact: true });
       await expect(dialog.getByText('Preview of known resources;', { exact: false })).toBeVisible();
       await dialog.getByRole('checkbox').focus();
@@ -177,18 +181,39 @@ for (const { width, height } of [
         await expect(confirm).toBeDisabled();
         await expect.soft(confirm).toBeFocused({ timeout: 1000 });
         const retry = await holdAccount(page);
-        try {
-          failed.release.release();
-          await retry.started.ready;
-          await expect(confirm).toBeDisabled();
-          await expect.soft(confirm).toBeFocused({ timeout: 1000 });
-        } finally {
-          retry.release.release();
+        // Exercise dismissal after sign-in succeeds but before the owner page returns.
+        const access = width === 390 && theme === 'dark' ? requestGate() : undefined;
+        if (access) {
+          await page.route(
+            '**/api/v1/resource-access/sandbox/' + fixture.sandbox.id,
+            async (route) => {
+              access.started.release();
+              await access.release.ready;
+              await route.fallback();
+            },
+          );
         }
-        await expect(confirm).toBeEnabled();
-        await expect.soft(confirm).toBeFocused({ timeout: 1000 });
-        await page.keyboard.press('Escape');
-        await expect(dialog).toBeHidden();
+        try {
+          try {
+            failed.release.release();
+            await retry.started.ready;
+            await expect(confirm).toBeDisabled();
+            await expect.soft(confirm).toBeFocused({ timeout: 1000 });
+          } finally {
+            retry.release.release();
+          }
+          await expect(confirm).toBeEnabled();
+          await expect.soft(confirm).toBeFocused({ timeout: 1000 });
+          if (access) {
+            await access.started.ready;
+            await expect(page.locator('button[aria-label="More actions"]')).toHaveCount(0);
+          }
+          await page.keyboard.press('Escape');
+          await expect(dialog).toBeHidden();
+          if (access) await paint(page);
+        } finally {
+          access?.release.release();
+        }
         await expect(more).toBeFocused();
         expect(commands).toEqual([]);
       } finally {
