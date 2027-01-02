@@ -2067,4 +2067,51 @@ pub fn check_turn_continuation_validation(input: ContinuationValidation<'_>) {
     let ghost witnessed = exact && allowed && !malformed && equal && !above && !absent;
     assert(witnessed); // checks turn_continuation_validation_result with turn_client::check_turn_continuation_validation in fenced_timeout::turn::continuation_requires_exact_parent_fields_and_bounded_proof
 }
+
+pub fn check_turn_canonical_command(input: CanonicalInput<'_>) {
+    use CanonicalInput::*;
+    let result = turn_canonical_command(input);
+    let limit: &[(usize, usize)] = &[(64usize, 512usize)];
+    let overflow: &[(usize, usize)] = &[(64usize, 513usize)];
+    let exact = turn_canonical_command(Metadata(limit));
+    let too_long = turn_canonical_command(Metadata(overflow));
+    let previous = turn_canonical_command(Order(CanonicalOrder::At(Some(0))));
+    let retained = turn_canonical_command(Order(CanonicalOrder::At(Some(u64::MAX))));
+    let latest = turn_canonical_command(Order(CanonicalOrder::Latest(u64::MAX)));
+    let interrupted = turn_canonical_command(Order(CanonicalOrder::Interrupted(0)));
+    let task = turn_canonical_command(Steer { task: true, external: true });
+    let event = turn_canonical_command(Steer { task: false, external: true });
+    proof {
+        assert(forall |i: int| 0 <= i < limit@.len() ==> #[trigger] canonical_metadata_at(limit, i));
+        assert(!canonical_metadata_at(overflow, 0));
+    }
+    let ghost correct = match input {
+        Metadata(entries) => {
+            let valid = entries@.len() <= 16
+                && (forall |i: int| 0 <= i < entries@.len() ==> #[trigger] canonical_metadata_at(entries, i));
+            (result == Ok(()) <==> valid)
+                && (result == Err(CanonicalRefusal::Metadata) <==> !valid)
+        }
+        Order(order) => {
+            let previous_invalid = order == CanonicalOrder::At(Some(0))
+                || (order matches CanonicalOrder::Latest(sequence)
+                    && (sequence == 0 || sequence > i64::MAX as u64));
+            let interrupted_invalid = order matches CanonicalOrder::Interrupted(sequence)
+                && (sequence == 0 || sequence > i64::MAX as u64);
+            (result == Ok(()) <==> !previous_invalid && !interrupted_invalid)
+                && (result == Err(CanonicalRefusal::PreviousTurn) <==> previous_invalid)
+                && (result == Err(CanonicalRefusal::InterruptedTurn) <==> interrupted_invalid)
+        }
+        Steer { task, external } =>
+            (result == Err(CanonicalRefusal::SteerTask) <==> task)
+                && (result == Err(CanonicalRefusal::SteerEvent) <==> !task && external)
+                && (result == Ok(()) <==> !task && !external),
+    };
+    let ghost witnessed = correct && exact == Ok(()) && too_long == Err(CanonicalRefusal::Metadata)
+        && previous == Err(CanonicalRefusal::PreviousTurn) && retained == Ok(())
+        && latest == Err(CanonicalRefusal::PreviousTurn)
+        && interrupted == Err(CanonicalRefusal::InterruptedTurn)
+        && task == Err(CanonicalRefusal::SteerTask) && event == Err(CanonicalRefusal::SteerEvent);
+    assert(witnessed); // checks turn_canonical_command_result with turn_client::check_turn_canonical_command in fenced_timeout::turn::canonical_header_keeps_legacy_predecessors_and_exact_refusals
+}
 }

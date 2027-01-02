@@ -5142,3 +5142,30 @@ items = [
     "fenced_timeout::turn_rules::ContinuationValidation::Header",
     "fenced_timeout::turn_rules::turn_continuation_validation",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the exact retained Turn continuation and canonical header."
+items = [
+    "fenced_timeout::turn_rules::CanonicalInput",
+    "fenced_timeout::turn_rules::CanonicalInput::Metadata",
+    "fenced_timeout::turn_rules::CanonicalInput::Metadata::0",
+    "fenced_timeout::turn_rules::CanonicalInput::Order",
+    "fenced_timeout::turn_rules::CanonicalInput::Order::0",
+    "fenced_timeout::turn_rules::CanonicalInput::Steer",
+    "fenced_timeout::turn_rules::CanonicalOrder",
+    "fenced_timeout::turn_rules::CanonicalOrder::Append",
+    "fenced_timeout::turn_rules::CanonicalOrder::At",
+    "fenced_timeout::turn_rules::CanonicalOrder::At::0",
+    "fenced_timeout::turn_rules::CanonicalOrder::Interrupted",
+    "fenced_timeout::turn_rules::CanonicalOrder::Interrupted::0",
+    "fenced_timeout::turn_rules::CanonicalOrder::Latest",
+    "fenced_timeout::turn_rules::CanonicalOrder::Latest::0",
+    "fenced_timeout::turn_rules::CanonicalRefusal",
+    "fenced_timeout::turn_rules::CanonicalRefusal::InterruptedTurn",
+    "fenced_timeout::turn_rules::CanonicalRefusal::Metadata",
+    "fenced_timeout::turn_rules::CanonicalRefusal::PreviousTurn",
+    "fenced_timeout::turn_rules::CanonicalRefusal::SteerEvent",
+    "fenced_timeout::turn_rules::CanonicalRefusal::SteerTask",
+    "fenced_timeout::turn_rules::turn_canonical_command",
+]

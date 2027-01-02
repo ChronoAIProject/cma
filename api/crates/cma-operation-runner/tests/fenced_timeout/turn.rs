@@ -2226,3 +2226,32 @@ fn continuation_requires_exact_parent_fields_and_bounded_proof() {
         assert_eq!(turn_continuation_validation(ContinuationValidation::Encoded(encoded)), expected);
     }
 }
+
+#[test]
+fn canonical_header_keeps_legacy_predecessors_and_exact_refusals() {
+    use CanonicalInput::*;
+    use CanonicalRefusal::{InterruptedTurn, PreviousTurn, SteerEvent, SteerTask};
+
+    for entries in [&[][..], &[(64, 512); 16][..]] {
+        assert_eq!(turn_canonical_command(Metadata(entries)), Ok(()));
+    }
+    for invalid in [&[(1, 1); 17][..], &[(65, 512)][..], &[(64, 513)][..]] {
+        assert_eq!(turn_canonical_command(Metadata(invalid)), Err(CanonicalRefusal::Metadata));
+    }
+
+    let max = i64::MAX as u64;
+    for order in [CanonicalOrder::Append, CanonicalOrder::At(None),
+        CanonicalOrder::At(Some(u64::MAX)), CanonicalOrder::Latest(max), CanonicalOrder::Interrupted(max)]
+    {
+        assert_eq!(turn_canonical_command(Order(order)), Ok(()));
+    }
+    assert_eq!(turn_canonical_command(Order(CanonicalOrder::At(Some(0)))), Err(PreviousTurn));
+    for invalid in [0, max + 1] {
+        assert_eq!(turn_canonical_command(Order(CanonicalOrder::Latest(invalid))), Err(PreviousTurn));
+        assert_eq!(turn_canonical_command(Order(CanonicalOrder::Interrupted(invalid))), Err(InterruptedTurn));
+    }
+
+    assert_eq!(turn_canonical_command(Steer { task: false, external: false }), Ok(()));
+    assert_eq!(turn_canonical_command(Steer { task: true, external: true }), Err(SteerTask));
+    assert_eq!(turn_canonical_command(Steer { task: false, external: true }), Err(SteerEvent));
+}
