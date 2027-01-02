@@ -180,21 +180,41 @@ pub(crate) fn canary_sandbox_content(
     )
 }
 
-// formal: no decision — Share the inline profile's validated service scopes with the pre-admission review.
+// formal: core — Validate supplied or default permissions and add GitHub once for nonpublic repository work. | consent_targets::inline_scope
 pub(crate) fn inline_service_scopes(
     request: &AgentLifecycleCreateRequest,
     behavior: LifecycleBehavior,
 ) -> Result<Vec<layer2_core::ServiceId>, AgentLifecycleProvisioningError> {
-    let profile = request.profile.clone().unwrap_or_default();
-    let mut permissions = validation::services_for(&profile.permissions, behavior)?;
-    if behavior != LifecycleBehavior::PublicRepository
-        && request.repository.as_ref().is_some_and(|repository| {
-            request.initial_message.is_some() || repository.operation.is_some()
-        })
-        && !permissions
-            .iter()
-            .any(|service| service.as_str() == "api-github")
-    {
+    use cma_auth::consent_targets::{inline_scope, InlineStep, ScopeChange};
+    let defaults = layer1_public::rest::AgentLifecyclePermissions::default();
+    let source = inline_scope(InlineStep::Permissions {
+        provided: request.profile.is_some(),
+    });
+    let permissions = match source {
+        ScopeChange::Default => &defaults,
+        ScopeChange::Provided => {
+            &request
+                .profile
+                .as_ref()
+                .expect("supplied profile")
+                .permissions
+        }
+        _ => unreachable!("inline permissions"),
+    };
+    let mut permissions = validation::services_for(permissions, behavior)?;
+    let services: Vec<_> = permissions.iter().map(|id| id.as_str()).collect();
+    let change = inline_scope(InlineStep::Validated {
+        services: &services,
+        public: behavior == LifecycleBehavior::PublicRepository,
+        repository: request.repository.is_some(),
+        message: request.initial_message.is_some(),
+        operation: request
+            .repository
+            .as_ref()
+            .and_then(|repo| repo.operation)
+            .is_some(),
+    });
+    if change == ScopeChange::Append {
         permissions.push(layer2_core::ServiceId::new("api-github"));
     }
     Ok(permissions)

@@ -9,6 +9,10 @@ extern crate self as cma_auth;
 #[path = "../../cma/src/auth/http_projection.rs"]
 mod http_projection_fixture;
 
+#[cfg(test)]
+#[path = "../../cma/src/composition/personal_services/reader.rs"]
+mod personal_services_fixture;
+
 #[doc(hidden)]
 pub mod access_consent;
 #[doc(hidden)]
@@ -22,6 +26,8 @@ mod api_bearer;
 pub mod auth;
 #[doc(hidden)]
 pub mod consent_guidance;
+#[doc(hidden)]
+pub mod consent_targets;
 #[doc(hidden)]
 pub mod credential_claims;
 #[doc(hidden)]

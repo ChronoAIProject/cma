@@ -13,6 +13,9 @@ mod press_tests;
 #[path = "review_tests.rs"]
 mod review_tests;
 
+#[path = "target_tests.rs"]
+mod target_tests;
+
 use super::fetch::{self, Evidence};
 use super::publish::Fetched;
 use crate::{
@@ -103,7 +106,7 @@ struct Fixture {
     observed: Arc<ObservedAuthStore>,
     calls: Arc<Mutex<Calls>>,
     server: tokio::task::JoinHandle<()>,
-    issuer: crate::auth::keys::KeyIssuer,
+    issuer: Arc<crate::auth::keys::KeyIssuer>,
 }
 
 fn claims(headers: &HeaderMap) -> (Value, Value) {
@@ -320,7 +323,11 @@ impl Fixture {
             observed,
             calls,
             server,
-            issuer: crate::auth::keys::KeyIssuer::new(reqwest::Client::new(), local, "deployment"),
+            issuer: Arc::new(crate::auth::keys::KeyIssuer::new(
+                reqwest::Client::new(),
+                local,
+                "deployment",
+            )),
         }
     }
 

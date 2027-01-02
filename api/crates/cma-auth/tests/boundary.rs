@@ -19,6 +19,9 @@ mod audit_writer;
 #[path = "boundary/consent_guidance.rs"]
 mod consent_guidance;
 
+#[path = "boundary/consent_targets.rs"]
+mod consent_targets;
+
 #[path = "boundary/credit_hint.rs"]
 mod credit_hint;
 
