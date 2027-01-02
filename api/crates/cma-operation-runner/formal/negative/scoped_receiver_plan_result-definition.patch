@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/receiver_composition_rules_spec.rs
++++ b/src/fenced_timeout/receiver_composition_rules_spec.rs
+@@ -31,1 +31,1 @@
+-            None => result is Absent,
++            None => result is Absent || result is Failed,

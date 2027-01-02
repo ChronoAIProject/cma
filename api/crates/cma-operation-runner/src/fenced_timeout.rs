@@ -355,3 +355,7 @@ pub fn rollback_target_is_quiescent(facts: RollbackFinality<'_>) -> bool {
 }
 
 pub mod start_agent_rules;
+
+pub mod sandbox_terminal_rules;
+
+pub mod receiver_composition_rules;

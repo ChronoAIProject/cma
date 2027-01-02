@@ -814,3 +814,9 @@ mod receiver_renewal;
 
 #[path = "start_agent_rules_client.rs"]
 mod start_agent_rules_client;
+
+#[path = "sandbox_terminal_client.rs"]
+mod sandbox_terminal_client;
+
+#[path = "receiver_composition_client.rs"]
+mod receiver_composition_client;
