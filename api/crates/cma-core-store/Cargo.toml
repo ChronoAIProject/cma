@@ -7078,6 +7078,7 @@ items = [
     "operation_rules::control_publication_rules::LegacyWriteStep::Unsettled",
     "operation_rules::control_publication_rules::LegacyWriteStep::WriteRow",
     "operation_rules::control_publication_rules::legacy_write_step",
+    "operation_rules::control_publication_rules::control_capture_source",
 ]
 
 [[package.metadata.cma.does]]
