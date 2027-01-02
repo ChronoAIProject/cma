@@ -1279,6 +1279,7 @@ items = [
     "home_snapshot_export::HomeSnapshotExportConversation::identity",
     "home_snapshot_export::MAX_SNAPSHOT_EXPORT_CONVERSATIONS",
     "home_volume",
+    "home_volume::home_volume_validation",
     "home_volume::identifier",
     "runtime_bootstrap",
     "runtime_bootstrap::MAX_RUNTIME_BOOTSTRAP_BYTES",

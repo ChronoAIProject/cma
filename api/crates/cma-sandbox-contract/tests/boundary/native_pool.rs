@@ -96,3 +96,65 @@ fn claim_identity_preserves_boundaries_and_order() {
     assert!(!same_claim_fields(&[Signed(1)], &[Number(1)]));
     assert!(!same_claim_fields(&[Flag(false)], &[Flag(true)]));
 }
+
+#[test]
+fn native_claim_reuses_only_the_exact_home_and_provider_labels() {
+    use cma_runtime_wire::home_volume::{HomeVolumeMode, HomeVolumePolicy};
+    use cma_sandbox_contract::native_pool::{native_claim_authority_valid, NativeClaimAuthority};
+
+    let home = HomeVolumePolicy {
+        mode: HomeVolumeMode::NativeVctFullHomeV2,
+        storage_class: "storage".into(),
+        capacity_gib: 64,
+        template_name: String::new(),
+        template_generation: String::new(),
+    };
+    let digest = "a".repeat(64);
+    let exact = NativeClaimAuthority {
+        generation: 7,
+        home: &home,
+        template_home: &home,
+        digest: &digest,
+        service_account: "service",
+        runtime_class: Some("sandboxed"),
+        pull_secrets: &["pinned-secret"],
+        provider_names: &["pool", "pool-uid", "template", "template-uid"],
+    };
+    assert!(native_claim_authority_valid(exact));
+    let wrong_home = HomeVolumePolicy {
+        capacity_gib: 65,
+        ..home.clone()
+    };
+    for foreign in [
+        NativeClaimAuthority {
+            generation: 0,
+            ..exact
+        },
+        NativeClaimAuthority {
+            home: &wrong_home,
+            ..exact
+        },
+        NativeClaimAuthority {
+            digest: "invalid",
+            ..exact
+        },
+        NativeClaimAuthority {
+            service_account: "*",
+            ..exact
+        },
+        NativeClaimAuthority {
+            runtime_class: Some("*"),
+            ..exact
+        },
+        NativeClaimAuthority {
+            pull_secrets: &["valid", "*"],
+            ..exact
+        },
+        NativeClaimAuthority {
+            provider_names: &["valid", "*"],
+            ..exact
+        },
+    ] {
+        assert!(!native_claim_authority_valid(foreign));
+    }
+}

@@ -143,3 +143,88 @@ pub fn revive_holds_home<L, H>(
         _ => false,
     }
 }
+
+/// Rule — A missing or unreadable attached Home cannot verify recovery.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures
+    observed_home_recovery_result(recorded, attached, source_generation, high_water, notice, valid),
+))]
+pub fn observed_home_recovery<E>(
+    recorded: &str,
+    attached: Option<Result<&str, E>>,
+    source_generation: u64,
+    high_water: u64,
+    notice: Option<&str>,
+) -> bool {
+    match attached {
+        Some(Ok(attached)) => home_recovery_valid(
+            recorded,
+            Some(attached),
+            source_generation,
+            high_water,
+            notice,
+        ),
+        None | Some(Err(_)) => false,
+    }
+}
+
+/// Rule — Keep a stored validation error. A valid but unquiesced runtime uses the supplied stop refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    home_quiescence_result(recorded, not_stopped, result),
+))]
+pub fn home_quiescence<E>(
+    recorded: Option<(Result<(), E>, bool)>,
+    not_stopped: E,
+) -> Result<(), E> {
+    match unpublished_runtime_stopped(recorded) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(not_stopped),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReceivedHomeClaim<C> {
+    Refused,
+    ReadAuthority,
+    ReadRequest(C),
+    Accepted(C),
+}
+
+/// Rule — Validate the receipt before native authority, the actual claim request before its names, and return only that claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    received_home_claim_result(receipt, authority, request, result),
+))]
+pub fn received_home_claim<C, E>(
+    receipt: Option<&Result<(), E>>,
+    authority: Option<Option<(C, &str, &str, &str, &str)>>,
+    request: Option<&Result<(), E>>,
+) -> ReceivedHomeClaim<C> {
+    use ReceivedHomeClaim::*;
+    if !matches!(receipt, Some(Ok(()))) {
+        return Refused;
+    }
+    let Some(authority) = authority else {
+        return ReadAuthority;
+    };
+    let Some((claim, name, uid, version, sandbox_uid)) = authority else {
+        return Refused;
+    };
+    match request {
+        None => ReadRequest(claim),
+        Some(Ok(())) if received_claim_named(name, uid, version, sandbox_uid) => Accepted(claim),
+        _ => Refused,
+    }
+}
+
+/// Rule — The exact stored receipt is usable only while the Home has not been released.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    retained_home_attachment_result(released, receipt, result),
+))]
+pub fn retained_home_attachment<T>(released: bool, receipt: Option<T>) -> Option<T> {
+    if released {
+        None
+    } else {
+        receipt
+    }
+}

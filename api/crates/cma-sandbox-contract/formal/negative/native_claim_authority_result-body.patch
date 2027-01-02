@@ -1,0 +1,5 @@
+--- a/src/native_pool.rs
++++ b/src/native_pool.rs
+@@ -104,1 +104,1 @@
+-    authority.generation > 0
++    authority.generation < 2

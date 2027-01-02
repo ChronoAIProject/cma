@@ -1,6 +1,6 @@
 //! Exact retained-home authority selected before replacement runtime I/O.
 
-use cma_sandbox_domain::home_recovery::{home_recovery_valid, revive_holds_home};
+use cma_sandbox_domain::home_recovery::{observed_home_recovery, revive_holds_home};
 use serde::{Deserialize, Serialize};
 
 use super::lifecycle::ActiveOpLease;
@@ -47,21 +47,21 @@ impl SandboxLifecycleMetadata {
 }
 
 impl SandboxHomeRecovery {
-    // formal: blocked — Check the recorded attachment, source generation and pause notice against the present Home. | cross-crate call | Sandbox Domain proves home_recovery_valid. This function reads the present attachment and the pause notice. | sandbox::unpublished_recovery_stalled_tests::no_agent_stalled_revival_preserves_source_and_reservation_high_water
+    // formal: no decision — Pass the actual attachment identity result, exact source generation and notice to cma_sandbox_domain::home_recovery::observed_home_recovery and return its acceptance or the original Home refusal.
     pub fn validate_for(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
         let attached = sandbox
             .lifecycle
             .home
             .as_ref()
             .and_then(|home| home.attachment())
-            .and_then(|attachment| attachment.identity().ok());
+            .map(|attachment| attachment.identity());
         let notice = self
             .resume_pause
             .as_ref()
             .and_then(|pause| pause.notice.as_deref());
-        if home_recovery_valid(
+        if observed_home_recovery(
             &self.home_identity,
-            attached.as_deref(),
+            attached.as_ref().map(|observed| observed.as_deref()),
             self.source_generation,
             sandbox.lifecycle.runtime_generation_high_water,
             notice,
@@ -108,7 +108,7 @@ impl Sandbox {
     }
 
     /// Qualify the exact retained Home before the numbered Revive dispatch.
-    // formal: blocked — Require the held Revive and its recorded Home, then a stopped unpublished runtime and a valid Home. | cross-crate call | cma_sandbox_domain::home_recovery::revive_holds_home qualifies the actual lease and Home before unpublished-runtime and Home validation. | sandbox::home_recovery::tests::recovery_uses_disk_even_when_a_completed_older_archive_exists
+    // formal: no decision — Apply cma_sandbox_domain::home_recovery::revive_holds_home to the actual lease and Home, preserve the first refusal from home_quiescence, then return observed_home_recovery on the accepted Home.
     pub fn verify_revive_home(
         &self,
         verified: &SandboxHomeRecovery,

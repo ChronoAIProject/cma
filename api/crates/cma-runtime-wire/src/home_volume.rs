@@ -90,8 +90,13 @@ pub struct HomeVolumePolicy {
 }
 
 impl HomeVolumePolicy {
+    /// Rule — Only either recorded native layout uses controller-owned storage.
+    #[cfg_attr(verus_keep_ghost, verus_spec(native => ensures home_native_layout_result(self.mode, native)))]
     pub fn is_native_vct(&self) -> bool {
-        self.mode != HomeVolumeMode::LegacySnapshot
+        matches!(
+            self.mode,
+            HomeVolumeMode::NativeVctEmptyV1 | HomeVolumeMode::NativeVctFullHomeV2
+        )
     }
 
     /// Persisted layout decides the mount, including after a default changes.
@@ -115,21 +120,9 @@ impl HomeVolumePolicy {
         }
     }
 
+    // formal: no decision — Return the exact refusal from cma_runtime_wire::home_volume::home_volume_validation as the existing wire error.
     pub fn validate(&self) -> Result<()> {
-        if !(1..=1_024).contains(&self.capacity_gib)
-            || !identifier(&self.storage_class)
-            || match self.mode {
-                HomeVolumeMode::LegacySnapshot => {
-                    !identifier(&self.template_name) || !identifier(&self.template_generation)
-                }
-                HomeVolumeMode::NativeVctEmptyV1 | HomeVolumeMode::NativeVctFullHomeV2 => {
-                    !self.template_name.is_empty() || !self.template_generation.is_empty()
-                }
-            }
-        {
-            return Err(invalid("home storage policy is invalid"));
-        }
-        Ok(())
+        home_volume_validation(self, None).map_or(Ok(()), |detail| Err(invalid(detail)))
     }
 }
 
@@ -149,15 +142,13 @@ pub struct HomeVolumeRequest {
 }
 
 impl HomeVolumeRequest {
+    // formal: no decision — Return the exact refusal from cma_runtime_wire::home_volume::home_volume_validation as the existing wire error.
     pub fn validate(&self) -> Result<()> {
-        self.policy.validate()?;
-        if let Some(scope) = &self.scope {
-            scope.validate()?;
-        }
-        if !identifier(&self.volume_id) || !identifier(&self.sandbox_id) {
-            return Err(invalid("home allocation lineage is invalid"));
-        }
-        Ok(())
+        home_volume_validation(
+            &self.policy,
+            Some((&self.volume_id, &self.sandbox_id, self.scope.as_ref())),
+        )
+        .map_or(Ok(()), |detail| Err(invalid(detail)))
     }
 
     pub fn computed_sha256(&self) -> String {
@@ -186,6 +177,42 @@ impl HomeVolumeRequest {
         }
         format!("{:x}", digest.finalize())
     }
+}
+
+/// Rule — Qualify the policy first, then the optional provider scope and both allocation identifiers when validating a request.
+#[cfg_attr(verus_keep_ghost, verus_spec(refusal => ensures
+    home_volume_validation_result(policy, allocation, refusal),
+))]
+pub fn home_volume_validation(
+    policy: &HomeVolumePolicy,
+    allocation: Option<(&str, &str, Option<&HomeVolumeScope>)>,
+) -> Option<&'static str> {
+    if policy.capacity_gib < 1
+        || policy.capacity_gib > 1_024
+        || !identifier(&policy.storage_class)
+        || match policy.mode {
+            HomeVolumeMode::LegacySnapshot => {
+                !identifier(&policy.template_name) || !identifier(&policy.template_generation)
+            }
+            HomeVolumeMode::NativeVctEmptyV1 | HomeVolumeMode::NativeVctFullHomeV2 => {
+                !policy.template_name.is_empty() || !policy.template_generation.is_empty()
+            }
+        }
+    {
+        return Some("home storage policy is invalid");
+    }
+    let Some((volume, sandbox, scope)) = allocation else {
+        return None;
+    };
+    if let Some(scope) = scope {
+        if !crate::runtime_ledger_maintenance::valid_sha256(scope.as_str()) {
+            return Some("home provider scope is invalid");
+        }
+    }
+    if !identifier(volume) || !identifier(sandbox) {
+        return Some("home allocation lineage is invalid");
+    }
+    None
 }
 
 fn invalid(detail: &str) -> AdapterError {

@@ -1,0 +1,5 @@
+--- a/src/home_volume_spec.rs
++++ b/src/home_volume_spec.rs
+@@ -54,1 +54,1 @@
+-                    refusal matches Some(detail) && detail@ == "home provider scope is invalid"@
++                    refusal is Some

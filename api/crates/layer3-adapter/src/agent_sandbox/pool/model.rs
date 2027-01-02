@@ -139,7 +139,12 @@ pub struct NativePoolClaimRequest {
 }
 
 impl NativePoolClaimRequest {
+    // formal: open — Run the original image/spec, network and Home validators before the proved native claim authority. The inherited typed spec and network validators need their own qualification.
     pub fn validate(&self) -> Result<()> {
+        use cma_sandbox_contract::native_pool::{
+            native_claim_authority_valid, NativeClaimAuthority,
+        };
+
         self.pool
             .spec
             .validate_with(super::home_origin::validate_recorded_image)?;
@@ -147,31 +152,30 @@ impl NativePoolClaimRequest {
             policy.validate()?;
         }
         self.home.validate()?;
-        if self.runtime_generation == 0
-            || self.home.policy != self.pool.spec.home
-            || !crate::provider_finality::digest(&self.pool.config_sha256)
-            || !super::super::model::dns_label(&self.pool.pod_policy.service_account)
-            || self
-                .pool
-                .pod_policy
-                .runtime_class
-                .as_ref()
-                .is_some_and(|v| !super::super::model::dns_label(v))
-            || self
-                .pool
-                .pod_policy
-                .image_pull_secrets
-                .iter()
-                .any(|v| !super::super::model::dns_label(v))
-            || [
+        let template_home = &self.pool.spec.home;
+        let home = &self.home.policy;
+        let pull_secrets: Vec<_> = self
+            .pool
+            .pod_policy
+            .image_pull_secrets
+            .iter()
+            .map(String::as_str)
+            .collect();
+        if !native_claim_authority_valid(NativeClaimAuthority {
+            generation: self.runtime_generation,
+            home,
+            template_home,
+            digest: &self.pool.config_sha256,
+            service_account: &self.pool.pod_policy.service_account,
+            runtime_class: self.pool.pod_policy.runtime_class.as_deref(),
+            pull_secrets: &pull_secrets,
+            provider_names: &[
                 &self.pool.name,
                 &self.pool.uid,
                 &self.pool.template_name,
                 &self.pool.template_uid,
-            ]
-            .into_iter()
-            .any(|v| !super::super::model::dns_label(v))
-        {
+            ],
+        }) {
             return Err(rejected("invalid native pool claim authority"));
         }
         Ok(())

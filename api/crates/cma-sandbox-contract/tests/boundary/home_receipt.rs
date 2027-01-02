@@ -112,3 +112,29 @@ fn a_storage_reference_is_the_prefixed_sandbox_name() {
         assert!(!home_storage_reference_matches(Some(b"one"), storage));
     }
 }
+
+#[test]
+fn each_receipt_refusal_keeps_its_original_text() {
+    use cma_sandbox_contract::home_receipt::home_receipt_refusal_detail;
+    for (refusal, expected) in [
+        (
+            Refusal::Allocation,
+            "home storage receipt does not match its allocation",
+        ),
+        (
+            Refusal::MissingAuthority,
+            "native home authority is missing",
+        ),
+        (
+            Refusal::Authority,
+            "native home authority does not match its allocation",
+        ),
+        (Refusal::Unassigned, "native home has no assigned Sandbox"),
+        (
+            Refusal::LegacyAuthority,
+            "legacy home cannot change controller ownership mode",
+        ),
+    ] {
+        assert_eq!(home_receipt_refusal_detail(refusal), expected);
+    }
+}

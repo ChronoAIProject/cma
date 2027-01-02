@@ -1,0 +1,5 @@
+--- a/src/home_recovery_spec.rs
++++ b/src/home_recovery_spec.rs
+@@ -169,1 +169,1 @@
+-    if released { result is None } else { result == receipt }
++    if released { result is None || result == receipt } else { result == receipt }

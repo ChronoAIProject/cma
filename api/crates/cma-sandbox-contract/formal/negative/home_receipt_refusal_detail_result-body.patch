@@ -1,0 +1,5 @@
+--- a/src/home_receipt.rs
++++ b/src/home_receipt.rs
+@@ -91,1 +91,1 @@
+-        HomeReceiptRefusal::MissingAuthority => "native home authority is missing",
++        HomeReceiptRefusal::MissingAuthority => "native home has no assigned Sandbox",

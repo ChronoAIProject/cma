@@ -1,0 +1,5 @@
+--- a/src/home_volume.rs
++++ b/src/home_volume.rs
+@@ -209,1 +209,1 @@
+-            return Some("home provider scope is invalid");
++            return Some("home allocation lineage is invalid");

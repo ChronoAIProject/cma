@@ -81,6 +81,42 @@ impl<Request: CleanupRequest> NativePoolCleanup<Request> {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct NativeClaimAuthority<'a> {
+    pub generation: u64,
+    pub home: &'a cma_runtime_wire::home_volume::HomeVolumePolicy,
+    pub template_home: &'a cma_runtime_wire::home_volume::HomeVolumePolicy,
+    pub digest: &'a str,
+    pub service_account: &'a str,
+    pub runtime_class: Option<&'a str>,
+    pub pull_secrets: &'a [&'a str],
+    pub provider_names: &'a [&'a str],
+}
+
+/// Rule — After the original spec, network and Home checks, accept only a positive generation, exact Home policy, canonical digest and valid provider labels.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures
+    native_claim_authority_result(authority, valid),
+))]
+pub fn native_claim_authority_valid(authority: NativeClaimAuthority<'_>) -> bool {
+    let home = authority.home;
+    let template = authority.template_home;
+    authority.generation > 0
+        && home.mode as u8 == template.mode as u8
+        && home.capacity_gib == template.capacity_gib
+        && home.storage_class.as_str() == template.storage_class.as_str()
+        && home.template_name.as_str() == template.template_name.as_str()
+        && home.template_generation.as_str() == template.template_generation.as_str()
+        && cma_runtime_wire::provider_finality::digest(authority.digest)
+        && dns_label(authority.service_account)
+        && match authority.runtime_class {
+            Some(class) => dns_label(class),
+            None => true,
+        }
+        && cma_runtime_wire::agent_sandbox::model::dns_label_list(authority.pull_secrets)
+        && cma_runtime_wire::agent_sandbox::model::dns_label_list(authority.provider_names)
+}
+
 // Rule — A missing Claim permits only an empty roster, and each recorded member has bounded DNS labels.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == cleanup_members(claim, members@)))]
 pub fn valid_cleanup_members<Request>(

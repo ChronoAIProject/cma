@@ -50,4 +50,24 @@ pub open spec fn cleanup_names_distinct(members: Seq<NativePoolMember>) -> bool 
     cleanup_distinct_prefix(members, members.len() as int)
 }
 
+
+pub open spec fn native_claim_authority_result(authority: NativeClaimAuthority<'_>, valid: bool) -> bool {
+    valid <==> {
+        &&& authority.generation > 0
+        &&& (authority.home.mode as u8, authority.home.capacity_gib, authority.home.storage_class@,
+            authority.home.template_name@, authority.home.template_generation@)
+            == (authority.template_home.mode as u8, authority.template_home.capacity_gib,
+                authority.template_home.storage_class@, authority.template_home.template_name@,
+                authority.template_home.template_generation@)
+        &&& cma_runtime_wire::provider_finality::provider_finality_digest_rule(vstd::utf8::encode_utf8(authority.digest@))
+        &&& dns_label_rule(vstd::utf8::encode_utf8(authority.service_account@))
+        &&& match authority.runtime_class {
+            Some(class) => dns_label_rule(vstd::utf8::encode_utf8(class@)),
+            None => authority.runtime_class is None,
+        }
+        &&& forall |i: int| 0 <= i < authority.pull_secrets@.len() ==> dns_label_rule(vstd::utf8::encode_utf8((#[trigger] authority.pull_secrets@[i])@))
+        &&& forall |i: int| 0 <= i < authority.provider_names@.len() ==> dns_label_rule(vstd::utf8::encode_utf8((#[trigger] authority.provider_names@[i])@))
+    }
+}
+
 }

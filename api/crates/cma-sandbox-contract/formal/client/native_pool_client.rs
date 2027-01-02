@@ -1,6 +1,6 @@
 use cma_runtime_wire::agent_sandbox::model::dns_label_rule;
 use cma_sandbox_contract::native_pool::{
-    NativePoolMember, unique_member_names, valid_cleanup_member, valid_cleanup_members,
+    NativeClaimAuthority, NativePoolMember, native_claim_authority_result, unique_member_names, valid_cleanup_member, valid_cleanup_members,
 };
 use vstd::prelude::*;
 
@@ -67,6 +67,16 @@ pub fn check_cleanup_names_distinct(members: &[NativePoolMember]) {
             assert(!cleanup_name_matches(members@, j, i));
         }
     }
+}
+
+
+pub fn check_native_claim_authority(authority: NativeClaimAuthority<'_>)
+    requires native_claim_authority_result(authority, true),
+{
+    use cma_sandbox_contract::native_pool::native_claim_authority_valid;
+    let exact = native_claim_authority_valid(authority);
+    let missing_generation = native_claim_authority_valid(NativeClaimAuthority { generation: 0, ..authority });
+    assert(exact && !missing_generation); // checks native_claim_authority_result with native_pool_client::check_native_claim_authority in boundary::native_pool::native_claim_reuses_only_the_exact_home_and_provider_labels
 }
 
 }

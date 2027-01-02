@@ -1,0 +1,5 @@
+--- a/src/home_volume_spec.rs
++++ b/src/home_volume_spec.rs
+@@ -67,1 +67,1 @@
+-    native <==> mode is NativeVctEmptyV1 || mode is NativeVctFullHomeV2
++    mode is LegacySnapshot ==> !native

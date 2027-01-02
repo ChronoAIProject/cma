@@ -159,4 +159,46 @@ proof fn revive_holds_home_has_one_answer<L, H, F: FnOnce(L, L) -> bool, G: FnOn
         one == other,
 {
 }
+
+pub fn check_observed_home_recovery(home: &str)
+    requires home@.len() > 0,
+{
+    let readable = observed_home_recovery(home, Some(Ok::<&str, u8>(home)), 4, 4, None);
+    let unreadable = observed_home_recovery(home, Some(Err::<&str, u8>(7)), 4, 4, None);
+    let missing = observed_home_recovery::<u8>(home, None, 4, 4, None);
+    assert(readable && !unreadable && !missing); // checks observed_home_recovery_result with home_recovery_client::check_observed_home_recovery in home_recovery_cases::home_recovery_refuses_unreadable_or_missing_attachment
+}
+
+pub fn check_home_quiescence() {
+    let missing = home_quiescence(None, 3u8);
+    let stopped = home_quiescence(Some((Ok(()), true)), 3u8);
+    let running = home_quiescence(Some((Ok(()), false)), 3u8);
+    let invalid = home_quiescence(Some((Err(7u8), true)), 3u8);
+    assert(missing == Ok(()) && stopped == Ok(()) && running == Err(3u8) && invalid == Err(7u8)); // checks home_quiescence_result with home_recovery_client::check_home_quiescence in home_recovery_cases::quiescence_keeps_the_original_record_error
+}
+
+pub fn check_received_home_claim(name: &str, uid: &str, version: &str, sandbox: &str)
+    requires name@.len() > 0, uid@.len() > 0, version@.len() > 0, sandbox@.len() > 0,
+{
+    let ok = Ok::<(), u8>(());
+    let invalid = Err::<(), u8>(7);
+    let view = Some(Some((9u8, name, uid, version, sandbox)));
+    let absent = received_home_claim::<u8, u8>(None, None, None);
+    let bad_receipt = received_home_claim(Some(&invalid), view, Some(&ok));
+    let ask_authority = received_home_claim::<u8, u8>(Some(&ok), None, None);
+    let no_authority = received_home_claim::<u8, u8>(Some(&ok), Some(None), None);
+    let ask_request = received_home_claim(Some(&ok), view, None);
+    let bad_request = received_home_claim(Some(&ok), view, Some(&invalid));
+    let accepted = received_home_claim(Some(&ok), view, Some(&ok));
+    assert(absent is Refused && bad_receipt is Refused && ask_authority is ReadAuthority && no_authority is Refused && ask_request == ReceivedHomeClaim::ReadRequest(9u8) && bad_request is Refused && accepted == ReceivedHomeClaim::Accepted(9u8)); // checks received_home_claim_result with home_recovery_client::check_received_home_claim in home_recovery_cases::detached_claim_requires_both_validations_before_its_four_names
+}
+
+
+pub fn check_retained_home_attachment() {
+    let retained = retained_home_attachment(false, Some(7u8));
+    let released = retained_home_attachment(true, Some(7u8));
+    let absent = retained_home_attachment::<u8>(false, None);
+    assert(retained == Some(7u8) && released is None && absent is None); // checks retained_home_attachment_result with home_recovery_client::check_retained_home_attachment in home_recovery_cases::an_attachment_requires_a_receipt_and_unreleased_home
+}
+
 } // verus!

@@ -83,6 +83,20 @@ pub fn home_receipt_decision<H>(
     }
 }
 
+/// Rule — Keep the exact prior diagnostic of each allocation receipt refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(detail => ensures home_receipt_refusal_detail_result(refusal, detail)))]
+pub fn home_receipt_refusal_detail(refusal: HomeReceiptRefusal) -> &'static str {
+    match refusal {
+        HomeReceiptRefusal::Allocation => "home storage receipt does not match its allocation",
+        HomeReceiptRefusal::MissingAuthority => "native home authority is missing",
+        HomeReceiptRefusal::Authority => "native home authority does not match its allocation",
+        HomeReceiptRefusal::Unassigned => "native home has no assigned Sandbox",
+        HomeReceiptRefusal::LegacyAuthority => {
+            "legacy home cannot change controller ownership mode"
+        }
+    }
+}
+
 /// Rule — A claim is assigned once it names a Sandbox with a valid DNS label.
 #[cfg_attr(verus_keep_ghost, verus_spec(assigned => ensures assigned_sandbox_rule(name, assigned)))]
 pub fn assigned_sandbox_name(name: Option<&str>) -> Option<&str> {

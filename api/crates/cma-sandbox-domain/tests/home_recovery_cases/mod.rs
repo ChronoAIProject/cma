@@ -1,5 +1,5 @@
-use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 use cma_sandbox_domain::home_recovery::*;
+use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 
 #[test]
 fn a_pause_notice_is_a_short_plain_text() {
@@ -144,7 +144,100 @@ fn resume_permit_keeps_the_exact_stopped_home_observation() {
     use cma_sandbox_domain::home_recovery::retained_home_resume_permit_matches;
 
     let stopped = ("controller", "v3");
-    assert!(retained_home_resume_permit_matches(stopped, ("controller", "v3")));
-    assert!(!retained_home_resume_permit_matches(stopped, ("controller", "v4")));
-    assert!(!retained_home_resume_permit_matches(stopped, ("other", "v3")));
+    assert!(retained_home_resume_permit_matches(
+        stopped,
+        ("controller", "v3")
+    ));
+    assert!(!retained_home_resume_permit_matches(
+        stopped,
+        ("controller", "v4")
+    ));
+    assert!(!retained_home_resume_permit_matches(
+        stopped,
+        ("other", "v3")
+    ));
+}
+
+#[test]
+fn home_recovery_refuses_unreadable_or_missing_attachment() {
+    assert!(observed_home_recovery(
+        "home",
+        Some(Ok::<_, u8>("home")),
+        4,
+        4,
+        None
+    ));
+    assert!(!observed_home_recovery::<u8>("home", None, 4, 4, None));
+    assert!(!observed_home_recovery("home", Some(Err(7u8)), 4, 4, None));
+    assert!(!observed_home_recovery(
+        "home",
+        Some(Ok::<_, u8>("foreign")),
+        4,
+        4,
+        None
+    ));
+}
+
+#[test]
+fn quiescence_keeps_the_original_record_error() {
+    assert_eq!(home_quiescence(None, "not stopped"), Ok(()));
+    assert_eq!(home_quiescence(Some((Ok(()), true)), "not stopped"), Ok(()));
+    assert_eq!(
+        home_quiescence(Some((Ok(()), false)), "not stopped"),
+        Err("not stopped")
+    );
+    assert_eq!(
+        home_quiescence(Some((Err("invalid record"), true)), "not stopped"),
+        Err("invalid record")
+    );
+}
+
+#[test]
+fn detached_claim_requires_both_validations_before_its_four_names() {
+    use ReceivedHomeClaim::*;
+    let valid = Ok::<(), &str>(());
+    let invalid = Err::<(), &str>("foreign");
+    let view = Some(Some((9, "claim", "uid", "version", "sandbox")));
+    assert_eq!(
+        received_home_claim::<i32, _>(Some(&valid), None, None),
+        ReadAuthority
+    );
+    assert_eq!(
+        received_home_claim(Some(&valid), view, None),
+        ReadRequest(9)
+    );
+    assert_eq!(
+        received_home_claim(Some(&invalid), view, Some(&valid)),
+        Refused
+    );
+    assert_eq!(
+        received_home_claim(Some(&valid), view, Some(&invalid)),
+        Refused
+    );
+    assert_eq!(
+        received_home_claim(Some(&valid), view, Some(&valid)),
+        Accepted(9)
+    );
+    for (name, uid, version, sandbox) in [
+        ("", "uid", "version", "sandbox"),
+        ("claim", "", "version", "sandbox"),
+        ("claim", "uid", "", "sandbox"),
+        ("claim", "uid", "version", ""),
+    ] {
+        assert_eq!(
+            received_home_claim(
+                Some(&valid),
+                Some(Some((9, name, uid, version, sandbox))),
+                Some(&valid)
+            ),
+            Refused
+        );
+    }
+}
+
+#[test]
+fn an_attachment_requires_a_receipt_and_unreleased_home() {
+    assert_eq!(retained_home_attachment(false, Some(7)), Some(7));
+    assert_eq!(retained_home_attachment(true, Some(7)), None);
+    assert_eq!(retained_home_attachment::<u8>(false, None), None);
 }

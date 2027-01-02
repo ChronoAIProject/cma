@@ -158,6 +158,25 @@ fn recovery_uses_disk_even_when_a_completed_older_archive_exists() {
     assert!(value.verify_revive_home(&source, &stale).is_err());
     assert_eq!(value, original);
 
+    let mut malformed = value.clone();
+    malformed
+        .lifecycle
+        .home
+        .as_mut()
+        .unwrap()
+        .receipt
+        .as_mut()
+        .unwrap()
+        .request_sha256 = "bad".into();
+    assert_eq!(
+        source.validate_for(&malformed),
+        Err(SandboxModelError::invalid_value("sandbox.home_recovery"))
+    );
+    assert_eq!(
+        malformed.verify_revive_home(&source, &admitted),
+        Err(SandboxModelError::invalid_value("sandbox.home_recovery"))
+    );
+
     value.verify_revive_home(&source, &admitted).unwrap();
     assert_eq!(value, original);
 }
