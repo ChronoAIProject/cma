@@ -58,6 +58,30 @@ pub open spec fn agent_delete_local_write_rule<T, E>(
     &&& (action matches DeleteLocalPublication::AbortError(error) ==> write == Err(error))
 }
 
+pub open spec fn agent_delete_claim_attempt_rule<T, E>(
+    attempt: DeleteClaimAttempt<T, DeleteClaimError<E>>, action: DeleteClaimRetry<T, E>,
+) -> bool {
+    match attempt {
+        DeleteClaimAttempt::Open(result) | DeleteClaimAttempt::Begin(result) => match result {
+            Ok(value) => action matches DeleteClaimRetry::Use(received) && received == value,
+            Err(DeleteClaimError::Transient) => action is Retry,
+            Err(DeleteClaimError::Terminal(error)) =>
+                action matches DeleteClaimRetry::Fail(received) && received == error,
+        },
+        DeleteClaimAttempt::Stage(result) => match result {
+            Ok(None) => action is AbortEmpty,
+            Ok(Some(value)) => action matches DeleteClaimRetry::Use(received) && received == value,
+            Err(DeleteClaimError::Transient) => action is AbortRetry,
+            Err(DeleteClaimError::Terminal(error)) =>
+                action matches DeleteClaimRetry::AbortError(received) && received == error,
+        },
+        DeleteClaimAttempt::Finish(result) => match result {
+            None => action is Retry,
+            Some(value) => action matches DeleteClaimRetry::Use(received) && received == value,
+        },
+    }
+}
+
 pub open spec fn agent_delete_local_commit_rule<T, C, E>(
     commit: DeleteClaimCommit<T, C, E>, action: DeleteClaimCommitAction<T, C, E>,
 ) -> bool {

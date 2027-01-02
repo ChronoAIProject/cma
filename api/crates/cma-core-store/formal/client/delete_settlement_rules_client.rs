@@ -43,6 +43,16 @@ pub fn local_delete_commits_only_applied_history() {
     assert((written matches DeleteLocalPublication::Commit(value) && value == 5) && incomplete is Abort && superseded is Abort && stale is Abort && (error matches DeleteLocalPublication::AbortError(value) && value == 6)); // checks agent_delete_local_write_rule with delete_settlement_rules_client::local_delete_commits_only_applied_history in delete_settlement_rules::local_delete_commits_only_applied_history
 }
 
+pub fn claim_retry_distinguishes_open_begin_abort_and_completion() {
+    let open = delete_claim_attempt::<u64, u64>(DeleteClaimAttempt::Open(Err(DeleteClaimError::Transient)));
+    let begin = delete_claim_attempt::<u64, u64>(DeleteClaimAttempt::Begin(Err(DeleteClaimError::Terminal(1))));
+    let lost = delete_claim_attempt::<u64, u64>(DeleteClaimAttempt::Stage(Ok(None)));
+    let transient = delete_claim_attempt::<u64, u64>(DeleteClaimAttempt::Stage(Err(DeleteClaimError::Transient)));
+    let fatal = delete_claim_attempt::<u64, u64>(DeleteClaimAttempt::Stage(Err(DeleteClaimError::Terminal(2))));
+    let finished = delete_claim_attempt::<u64, u64>(DeleteClaimAttempt::Finish(Some(3)));
+    assert(open is Retry && (begin matches DeleteClaimRetry::Fail(1)) && lost is AbortEmpty && transient is AbortRetry && (fatal matches DeleteClaimRetry::AbortError(2)) && (finished matches DeleteClaimRetry::Use(3))); // checks agent_delete_claim_attempt_rule with delete_settlement_rules_client::claim_retry_distinguishes_open_begin_abort_and_completion in delete_settlement_rules::claim_retry_distinguishes_open_begin_abort_and_completion
+}
+
 pub fn unknown_delete_needs_exact_history_and_time() {
     let local = delete_claim_commit::<u64, u64, u64>(DeleteClaimCommit::Committed { settled_locally: true });
     let remote = delete_claim_commit::<u64, u64, u64>(DeleteClaimCommit::Committed { settled_locally: false });

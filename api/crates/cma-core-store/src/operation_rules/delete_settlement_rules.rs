@@ -150,6 +150,59 @@ pub fn delete_local_publication<T, E>(
     }
 }
 
+/// A result of opening, staging or completing a claim attempt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DeleteClaimAttempt<T, E> {
+    Open(Result<T, E>),
+    Begin(Result<T, E>),
+    Stage(Result<Option<T>, E>),
+    Finish(Option<T>),
+}
+
+/// The error categories supplied by the transaction boundary.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DeleteClaimError<E> {
+    Transient,
+    Terminal(E),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DeleteClaimRetry<T, E> {
+    Retry,
+    AbortRetry,
+    AbortEmpty,
+    AbortError(E),
+    Fail(E),
+    Use(T),
+}
+
+// Rule — Preserve the exact retry and abort order for the claim attempt.
+// Transient admission or begin errors retry. Transient stage errors abort and retry;
+// an absent staged result aborts and finishes empty. Terminal errors preserve their error.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures agent_delete_claim_attempt_rule(attempt, action)))]
+pub fn delete_claim_attempt<T, E>(
+    attempt: DeleteClaimAttempt<T, DeleteClaimError<E>>,
+) -> DeleteClaimRetry<T, E> {
+    match attempt {
+        DeleteClaimAttempt::Open(Err(DeleteClaimError::Transient))
+        | DeleteClaimAttempt::Begin(Err(DeleteClaimError::Transient))
+        | DeleteClaimAttempt::Finish(None) => DeleteClaimRetry::Retry,
+        DeleteClaimAttempt::Open(Err(DeleteClaimError::Terminal(error)))
+        | DeleteClaimAttempt::Begin(Err(DeleteClaimError::Terminal(error))) => {
+            DeleteClaimRetry::Fail(error)
+        }
+        DeleteClaimAttempt::Stage(Ok(None)) => DeleteClaimRetry::AbortEmpty,
+        DeleteClaimAttempt::Stage(Err(DeleteClaimError::Transient)) => DeleteClaimRetry::AbortRetry,
+        DeleteClaimAttempt::Stage(Err(DeleteClaimError::Terminal(error))) => {
+            DeleteClaimRetry::AbortError(error)
+        }
+        DeleteClaimAttempt::Open(Ok(value))
+        | DeleteClaimAttempt::Begin(Ok(value))
+        | DeleteClaimAttempt::Stage(Ok(Some(value)))
+        | DeleteClaimAttempt::Finish(Some(value)) => DeleteClaimRetry::Use(value),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum DeleteClaimCommit<T, C, E> {
     Committed {

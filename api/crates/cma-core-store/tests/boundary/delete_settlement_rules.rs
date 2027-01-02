@@ -137,6 +137,46 @@ fn local_delete_commits_only_applied_history() {
 }
 
 #[test]
+fn claim_retry_distinguishes_open_begin_abort_and_completion() {
+    let select = delete_claim_attempt::<u64, &str>;
+    for step in [
+        DeleteClaimAttempt::Open(Ok(3)),
+        DeleteClaimAttempt::Begin(Ok(3)),
+        DeleteClaimAttempt::Stage(Ok(Some(3))),
+        DeleteClaimAttempt::Finish(Some(3)),
+    ] {
+        assert!(matches!(select(step), DeleteClaimRetry::Use(3)));
+    }
+    for step in [
+        DeleteClaimAttempt::Open(Err(DeleteClaimError::Transient)),
+        DeleteClaimAttempt::Begin(Err(DeleteClaimError::Transient)),
+        DeleteClaimAttempt::Finish(None),
+    ] {
+        assert!(matches!(select(step), DeleteClaimRetry::Retry));
+    }
+    for step in [
+        DeleteClaimAttempt::Open(Err(DeleteClaimError::Terminal("open"))),
+        DeleteClaimAttempt::Begin(Err(DeleteClaimError::Terminal("open"))),
+    ] {
+        assert!(matches!(select(step), DeleteClaimRetry::Fail("open")));
+    }
+    assert!(matches!(
+        select(DeleteClaimAttempt::Stage(Ok(None))),
+        DeleteClaimRetry::AbortEmpty
+    ));
+    assert!(matches!(
+        select(DeleteClaimAttempt::Stage(Err(DeleteClaimError::Transient))),
+        DeleteClaimRetry::AbortRetry
+    ));
+    assert!(matches!(
+        select(DeleteClaimAttempt::Stage(Err(DeleteClaimError::Terminal(
+            "stage"
+        )))),
+        DeleteClaimRetry::AbortError("stage")
+    ));
+}
+
+#[test]
 fn unknown_delete_needs_exact_history_and_time() {
     let commit = delete_claim_commit::<u64, u64, &str>;
     assert!(matches!(
