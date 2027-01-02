@@ -308,6 +308,7 @@ pub(super) fn native_origin(row: &Document) -> Result<Option<Origin>, WriterErro
 // formal: no decision — Borrow the original operation, owner, Sandbox and fence of this debt.
 fn settlement_authority(origin: &Origin) -> SettlementAuthority<'_> {
     SettlementAuthority {
+        resource: origin.resource.settlement_resource(),
         op_id: &origin.op_id,
         fence: origin.op_fence,
         owner_id: origin.owner_id.as_str(),
@@ -315,13 +316,13 @@ fn settlement_authority(origin: &Origin) -> SettlementAuthority<'_> {
     }
 }
 
-// formal: core — Select each next check and the final result from the reached mint observations. | existing BSON and mint authority readers | The stage rule uses the actual original kind, mint, preparation and retirement link observations. | cma_core_store::outbox_settlement_rules::reference_settlement_action
+// formal: open — The stage and mint rules choose the next reached read. Full synchronous qualification remains open at the inherited native origin and prepared identity validators.
 fn never_reserved_settlement(
     row: &Document,
     link: Option<&RetireLink>,
     retirement: Option<&Origin>,
 ) -> Result<bool, WriterError> {
-    let decide = reference_settlement_action::<()>;
+    let decide = reference_settlement_action::<PreparedMintIdentity, WriterError>;
     let payload = read_payload(row)?;
     if !matches!(
         decide(Stage::NeverReservedKind(kind(row)?)),
@@ -329,26 +330,24 @@ fn never_reserved_settlement(
     ) {
         return Ok(false);
     }
-    let has_mint =
-        native_origin(row)?.is_some_and(|origin| origin.mint_guard_key(payload).is_some());
+    let mint = native_origin(row)?.map(|origin| origin.mint_guard_key(payload));
     if !matches!(
-        decide(Stage::NeverReservedMint(has_mint)),
+        decide(Stage::NeverReservedMint(mint)),
         Action::ReadNeverReservedPrepared
     ) {
         return Ok(false);
     }
-    match decide(Stage::NeverReservedPrepared(prepared(row)?.is_some(), link)) {
+    match decide(Stage::NeverReservedPrepared(prepared(row)?, link)) {
         Action::Pending => Ok(false),
         Action::Settled => Ok(true),
         Action::VerifyNeverReservedLink(recorded) => {
             let original_fence = fence(row)?;
-            let requested = retirement.map(RetireLink::from);
+            let requested = retirement.map(|retire| (retire.op_fence, retire.op_id.as_str()));
             Ok(matches!(
                 decide(Stage::NeverReservedLink {
                     original_fence,
-                    recorded,
-                    operation_valid: nonempty(&recorded.op_id).is_ok(),
-                    requested: requested.as_ref(),
+                    recorded: (recorded.fence, recorded.op_id.as_str()),
+                    requested,
                 }),
                 Action::Settled
             ))
@@ -367,20 +366,25 @@ impl OutboxDebtStore {
         retirement: Option<&Origin>,
     ) -> Result<bool, WriterError> {
         verify_stored_identity(row)?;
-        let decide = reference_settlement_action::<&Document>;
+        let decide = reference_settlement_action::<&Document, WriterError>;
         if !matches!(decide(Stage::Phase(status(row)?)), Action::ValidateState) {
             return Ok(false);
         }
         let origin = native_origin(row)?;
-        let valid = validate_state(row, kind(row)?, origin.as_ref()).is_ok();
-        if !matches!(decide(Stage::StateValid(valid)), Action::ReadSourceKey) {
+        let state = validate_state(row, kind(row)?, origin.as_ref());
+        if !matches!(decide(Stage::State(state)), Action::ReadSourceKey) {
             return Ok(false);
         }
         if let Action::ReadSource(source_key) = decide(Stage::SourceKey(source_guard(row)?)) {
-            let linked = self
-                .read(tx, source_key)
-                .await?
-                .map(|source| linked_guard_matches(&source, row).unwrap_or(false));
+            let source = match reference_settlement_action(Stage::SourceRead(
+                self.read(tx, source_key).await,
+            )) {
+                Action::CheckSource(source) => source,
+                Action::ReadFailed(error) => return Err(error),
+                Action::Pending => return Ok(false),
+                _ => unreachable!("source read selects the original row or its outcome"),
+            };
+            let linked = linked_guard_matches(&source, row);
             if !matches!(decide(Stage::SourceLinked(linked)), Action::ReadResolution) {
                 return Ok(false);
             }
@@ -427,16 +431,16 @@ impl OutboxDebtStore {
         link: &RetireLink,
         successor_key: &str,
     ) -> Result<bool, WriterError> {
-        let successor = self.read(tx, successor_key).await?;
-        let Action::DecodeTransferredSuccessor(successor) =
-            reference_settlement_action(Stage::TransferredSuccessor(successor))
-        else {
-            return Ok(false);
+        let successor = match reference_settlement_action(Stage::TransferredSuccessor(
+            self.read(tx, successor_key).await,
+        )) {
+            Action::DecodeTransferredSuccessor(successor) => successor,
+            Action::ReadFailed(error) => return Err(error),
+            Action::Pending => return Ok(false),
+            _ => unreachable!("successor read selects the original row or its outcome"),
         };
         let destination = native_origin(&successor)?;
-        let requested = retirement
-            .zip(destination.as_ref())
-            .map(|(retire, to)| (settlement_authority(retire), retire.resource == to.resource));
+        let requested = retirement.map(settlement_authority);
         if !transferred_debt_authority(
             destination.as_ref().map(settlement_authority),
             link,
@@ -444,9 +448,9 @@ impl OutboxDebtStore {
         ) {
             return Ok(false);
         }
-        let linked = linked_guard_matches(source, &successor).unwrap_or(false);
+        let linked = linked_guard_matches(source, &successor);
         if !matches!(
-            reference_settlement_action::<()>(Stage::TransferredSourceLinked(linked)),
+            reference_settlement_action::<(), WriterError>(Stage::TransferredSourceLinked(linked)),
             Action::ReadExternalReceipt
         ) {
             return Ok(false);

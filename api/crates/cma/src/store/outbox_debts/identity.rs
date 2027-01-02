@@ -1,5 +1,6 @@
 //! Durable resource, operation, and mint identities for outbox rows.
 
+use cma_core_store::outbox_settlement_rules::{outbox_mint_guard_key, SettlementResource};
 use layer2_core::{
     sandbox_shard_id, AgentId, CompensationDebtKind, DerivedOpKey, DeterministicKeyTree, SandboxId,
     SubjectId, WorkspaceId,
@@ -25,6 +26,15 @@ impl DebtResource {
             Self::Sandbox(id) => id.as_str(),
             Self::Workspace(id) => id.as_str(),
             Self::Agent(id) => id.as_str(),
+        }
+    }
+
+    // formal: no decision — Carry each resource's original type and ID into the settlement rule.
+    pub(super) fn settlement_resource(&self) -> SettlementResource<'_> {
+        match self {
+            Self::Sandbox(id) => SettlementResource::Sandbox(id.as_str()),
+            Self::Workspace(id) => SettlementResource::Workspace(id.as_str()),
+            Self::Agent(id) => SettlementResource::Agent(id.as_str()),
         }
     }
 }
@@ -119,12 +129,14 @@ impl Origin {
         }
     }
 
+    // formal: no decision — Pass the original BSON lookup result, payload length, resource and issuing key to cma_core_store::outbox_settlement_rules::outbox_mint_guard_key.
     pub(super) fn mint_guard_key<'a>(&self, payload: &'a Document) -> Option<&'a str> {
-        if !matches!(self.resource, DebtResource::Sandbox(_)) || payload.len() != 1 {
-            return None;
-        }
-        let key = payload.get_str("mint_op_id").ok()?;
-        (key == self.key_tree().credential_issuance_key().as_str()).then_some(key)
+        outbox_mint_guard_key(
+            self.resource.settlement_resource(),
+            payload.len(),
+            payload.get_str("mint_op_id"),
+            self.key_tree().credential_issuance_key().as_str(),
+        )
     }
 }
 
@@ -492,4 +504,34 @@ pub(super) fn nonempty(value: &str) -> Result<(), WriterError> {
         return Err(WriterError::Invalid("empty or malformed identity"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod mint_guard_tests {
+    use super::*;
+
+    #[test]
+    fn mint_guard_refuses_wrong_type_and_wrong_key_in_one_field_payloads() {
+        let sandbox_id = SandboxId("sandbox-fixture".into());
+        let origin = Origin {
+            resource: DebtResource::Sandbox(sandbox_id.clone()),
+            sandbox_id,
+            owner_id: SubjectId("owner-fixture".into()),
+            op_id: "retire-fixture".into(),
+            op_fence: 3,
+            write_fence: 5,
+        };
+        let issued = origin.key_tree().credential_issuance_key();
+        let exact = doc! {"mint_op_id": issued.as_str()};
+        assert_eq!(origin.mint_guard_key(&exact), Some(issued.as_str()));
+        assert_eq!(origin.mint_guard_key(&doc! {"mint_op_id": 3}), None);
+        assert_eq!(
+            origin.mint_guard_key(&doc! {"mint_op_id": "different-key"}),
+            None
+        );
+        assert_eq!(
+            origin.mint_guard_key(&doc! {"irrelevant": issued.as_str()}),
+            None
+        );
+    }
 }

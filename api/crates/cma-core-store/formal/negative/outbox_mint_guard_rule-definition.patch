@@ -1,0 +1,8 @@
+--- a/src/outbox_settlement_rules_spec.rs
++++ b/src/outbox_settlement_rules_spec.rs
+@@ -94,3 +94,4 @@
+     match observed {
+-        Ok(value) if resource is Sandbox && fields == 1 && value@ == expected@ => key == Some(value),
++        Ok(value) if resource is Sandbox && value@ == expected@ =>
++            if fields == 1 { key == Some(value) } else { key.is_none() || key == Some(value) },
+         _ => key.is_none(),
