@@ -148,6 +148,7 @@ impl AgentWorker {
     }
 }
 
+// formal: core — Build the receiver request only for the exact executing Restart and original fence. | fenced_timeout::control_helper_rules::restart_request_lease
 fn restart_request(
     agent: &Agent,
     source: &AgentRestartSource,
@@ -155,11 +156,12 @@ fn restart_request(
     attachment: &AgentOpenRequest,
 ) -> Result<RestartAgentRequest, AdapterError> {
     let originating_fence = lease.originating_fence();
-    if lease.op_kind != MajorOpKind::RestartAgent
-        || lease.phase != OpExecPhase::Executing
-        || originating_fence == 0
-        || originating_fence > lease.op_fence
-    {
+    if !cma_operation_runner::fenced_timeout::control_helper_rules::restart_request_lease(
+        lease.op_kind,
+        lease.phase,
+        lease.op_fence,
+        originating_fence,
+    ) {
         return Err(AdapterError::Rejected(
             "invalid admitted Agent Restart fence".into(),
         ));

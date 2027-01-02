@@ -502,6 +502,7 @@ fn guard_error(error: GuardedWriteError) -> ApplyError {
 }
 
 impl MongoSandboxStore {
+    // formal: blocked — Read the original Restart source under the numbered claim. | async MongoDB and BSON | Keep the Agent revision and renewed lease in the majority query, decode the acceptance and qualify its persisted predecessor. | store::sandbox_mongo_integration_tests::agent_transaction_tests::control_restart_tests::pin_tests::restart_pin_lost_commit_requires_raw_current_fence_and_no_predecessor_stream
     pub(crate) async fn scoped_restart_source(
         &self,
         agent: &Agent,
@@ -580,12 +581,16 @@ pub(in crate::store) fn qualified_restart_source<'acceptance>(
     .then_some(source)
 }
 
+// formal: core — Qualify the claimed Restart source before asking for its saved Stop predecessor. | fenced_timeout::control_helper_rules::claimed_restart_source
 pub(in crate::store) fn qualified_claimed_restart_source<'acceptance>(
     row: &mongodb::bson::Document,
     agent: &Agent,
     lease: &ActiveOpLease,
     acceptance: &'acceptance AgentRestartAcceptance,
 ) -> Option<&'acceptance AgentRestartSource> {
+    use cma_operation_runner::fenced_timeout::control_helper_rules::{
+        claimed_restart_source, ClaimedRestartSource,
+    };
     use cma_operation_runner::fenced_timeout::restart_custody_rules::{
         restart_source_matches, RestartAcceptance, RestartRuntime, RestartSource,
     };
@@ -600,7 +605,12 @@ pub(in crate::store) fn qualified_claimed_restart_source<'acceptance>(
         }
     }
 
-    let source = acceptance.source.as_ref()?;
+    let supplied = acceptance.source.as_ref();
+    let ClaimedRestartSource::CheckIdentity(source) =
+        claimed_restart_source(agent.status, lease.op_kind, supplied, None, None, None)
+    else {
+        return None;
+    };
     let stop = &source.stop;
     let current = RestartSource {
         agent: agent.id.as_str(),
@@ -629,10 +639,38 @@ pub(in crate::store) fn qualified_claimed_restart_source<'acceptance>(
         stopped_runtime: runtime(&stop.runtime),
         qualified_runtime: source.qualified_runtime.as_ref().map(runtime),
     };
-    (agent.status == AgentStatus::Restarting
-        && lease.op_kind == MajorOpKind::RestartAgent
-        && restart_source_matches(current, accepted)
-        && !source.conversation_id.trim().is_empty()
-        && matches_restart_predecessor(row, acceptance))
-    .then_some(source)
+    let identity = Some(restart_source_matches(current, accepted));
+    if !matches!(
+        claimed_restart_source(agent.status, lease.op_kind, supplied, identity, None, None),
+        ClaimedRestartSource::ReadConversation
+    ) {
+        return None;
+    }
+    let conversation = Some(source.conversation_id.trim());
+    let ClaimedRestartSource::CheckPredecessor(source) = claimed_restart_source(
+        agent.status,
+        lease.op_kind,
+        supplied,
+        identity,
+        conversation,
+        None,
+    ) else {
+        return None;
+    };
+    let predecessor = Some(
+        crate::store::agent_control_receipt::matches_claimed_restart_predecessor(
+            row, acceptance, source,
+        ),
+    );
+    match claimed_restart_source(
+        agent.status,
+        lease.op_kind,
+        supplied,
+        identity,
+        conversation,
+        predecessor,
+    ) {
+        ClaimedRestartSource::Confirmed(source) => Some(source),
+        _ => None,
+    }
 }

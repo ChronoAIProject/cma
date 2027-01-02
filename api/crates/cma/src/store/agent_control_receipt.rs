@@ -187,6 +187,8 @@ pub(super) fn matches_restart_predecessor(
     restart::matches_acceptance(row, acceptance)
 }
 
+pub(super) use restart::matches_claimed_acceptance as matches_claimed_restart_predecessor;
+
 pub(super) fn read_control_receipts(
     document: &Document,
     agent: &Agent,

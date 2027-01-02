@@ -7,7 +7,7 @@ use crate::store::agent_control_transaction::restart::{
     qualified_restart_source, ACTIVE_RESTART_FIELD,
 };
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
-use layer2_core::sandbox::store::{AgentRestartAcceptance, AgentStopReceipt};
+use layer2_core::sandbox::store::{AgentRestartAcceptance, AgentRestartSource, AgentStopReceipt};
 use layer2_core::sandbox::AgentStopReason;
 use layer2_core::seconds_from_rfc3339;
 use layer3_adapter::{AgentCloseRequest, AgentProcessAction, AgentSlot};
@@ -134,6 +134,62 @@ pub(super) fn matches_acceptance(row: &Document, acceptance: &AgentRestartAccept
             .stopped_at
             .as_deref()
             .is_some_and(|at| ordered_stop(at, &source.stop.completed_at, &acceptance.accepted_at))
+}
+
+// formal: core — Compare the decoded Stop predecessor and its original ordered timestamps. | fenced_timeout::restart_predecessor_rules::restart_predecessor
+pub(in crate::store) fn matches_claimed_acceptance(
+    row: &Document,
+    acceptance: &AgentRestartAcceptance,
+    source: &AgentRestartSource,
+) -> bool {
+    use cma_operation_runner::fenced_timeout::restart_predecessor_rules::{
+        restart_predecessor, AcceptedStopPredecessor, PredecessorTimes, RestartPredecessorStep,
+        SavedStopPredecessor,
+    };
+
+    let saved = row.get(FIELD).and_then(|value| {
+        mongodb::bson::deserialize_from_bson::<RestartPredecessor>(value.clone()).ok()
+    });
+    let accepted = AcceptedStopPredecessor {
+        revision: acceptance.revision,
+        conversation: &source.conversation_id,
+        generation: source.stop.runtime.generation,
+        incarnation: acceptance.next_incarnation,
+        agent: acceptance.agent_id.as_str(),
+        operation: &acceptance.predecessor_stop_operation,
+        evidence_agent: source.stop.agent_id.as_str(),
+        evidence_operation: &source.stop.operation_id,
+        evidence: &source.stop,
+    };
+    let saved = saved.as_ref().map(|saved| SavedStopPredecessor {
+        revision: saved.restart_revision,
+        conversation: &saved.conversation_id,
+        generation: saved.provision_generation,
+        closed_incarnation: saved.closed_incarnation,
+        restart_incarnation: saved.restart_incarnation,
+        close_operation: saved.close_operation_id.as_deref(),
+        close_digest: saved.close_request_sha256.as_deref(),
+        evidence: saved.stop_evidence.as_ref(),
+        command_operation: saved
+            .stop
+            .as_ref()
+            .map(|command| command.operation_id.as_str()),
+        stopped_at: saved.stopped_at.as_deref(),
+    });
+    let RestartPredecessorStep::ReadTimes(stopped_at) =
+        restart_predecessor(&accepted, saved.as_ref(), None, AgentStopReceipt::eq)
+    else {
+        return false;
+    };
+    let times = PredecessorTimes {
+        stopped: seconds_from_rfc3339(stopped_at),
+        completed: seconds_from_rfc3339(&source.stop.completed_at),
+        accepted: seconds_from_rfc3339(&acceptance.accepted_at),
+    };
+    matches!(
+        restart_predecessor(&accepted, saved.as_ref(), Some(times), AgentStopReceipt::eq),
+        RestartPredecessorStep::Confirmed
+    )
 }
 
 fn ordered_stop(stopped_at: &str, completed_at: &str, accepted_at: &str) -> bool {

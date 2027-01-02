@@ -337,11 +337,81 @@ pub(in crate::store) fn read_work(
     read_work_with_source(row, agent, qualified_restart_source)
 }
 
+// formal: core — Qualify the actual claimed Restart acceptance, lease, source and Open ledger in order. | fenced_timeout::control_helper_rules::claimed_restart_work
 pub(in crate::store) fn read_claimed_work(
     row: &Document,
     agent: &Agent,
 ) -> Result<AgentRestartWork, SandboxStoreError> {
-    read_work_with_source(row, agent, qualified_claimed_restart_source)
+    use cma_operation_runner::fenced_timeout::control_helper_rules::{
+        claimed_restart_work, ClaimedRestartObservations, ClaimedRestartWork,
+    };
+    let invalid =
+        || SandboxStoreError::Corrupt("stored restart and its Agent work disagree".into());
+    let stop = agent.requested_stop_reason.as_ref();
+    let mut facts = ClaimedRestartObservations::<
+        AgentRestartAcceptance,
+        AgentRestartSource,
+        AgentOpenRequest,
+    > {
+        acceptance: None,
+        lease: None,
+        source: None,
+        open: None,
+        ledger: None,
+    };
+    if !matches!(
+        claimed_restart_work(agent.status, stop, &facts),
+        ClaimedRestartWork::DecodeAcceptance
+    ) {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let acceptance = row
+        .get(ACTIVE_RESTART_FIELD)
+        .cloned()
+        .and_then(|value| mongodb::bson::deserialize_from_bson(value).ok());
+    facts.acceptance = Some(acceptance.as_ref());
+    if !matches!(
+        claimed_restart_work(agent.status, stop, &facts),
+        ClaimedRestartWork::DecodeLease(_)
+    ) {
+        return Err(invalid());
+    }
+    let lease = row
+        .get("op_lease")
+        .cloned()
+        .and_then(|value| mongodb::bson::deserialize_from_bson(value).ok());
+    facts.lease = Some(lease.as_ref());
+    let ClaimedRestartWork::QualifySource(accepted, held) =
+        claimed_restart_work(agent.status, stop, &facts)
+    else {
+        return Err(invalid());
+    };
+    facts.source = Some(qualified_claimed_restart_source(row, agent, held, accepted));
+    let ClaimedRestartWork::DecodeOpen(source) = claimed_restart_work(agent.status, stop, &facts)
+    else {
+        return Err(invalid());
+    };
+    let dispatched_open = row
+        .get(DISPATCH_FIELD)
+        .map(|value| decode_recorded_open(value, agent, Some(source.runtime())))
+        .transpose()?;
+    facts.open = Some(dispatched_open.as_ref());
+    let ClaimedRestartWork::CheckLedger(accepted, source, opened) =
+        claimed_restart_work(agent.status, stop, &facts)
+    else {
+        return Err(invalid());
+    };
+    facts.ledger = Some(restart_ledger_valid(agent, accepted, source, opened));
+    let ClaimedRestartWork::Confirmed(acceptance, lease, _) =
+        claimed_restart_work(agent.status, stop, &facts)
+    else {
+        return Err(invalid());
+    };
+    Ok(AgentRestartWork {
+        acceptance: acceptance.clone(),
+        lease: lease.clone(),
+        dispatched_open,
+    })
 }
 
 type RestartSourceReader = for<'a> fn(
@@ -418,27 +488,10 @@ fn read_restart_record_with_source(
         _ => return Err(invalid()),
     };
     let source = source.ok_or_else(invalid)?;
-    let debt = agent.work.cleanup_debt.first().map(|debt| RestartOpenDebt {
-        open: debt.is_open(),
-        operation: &debt.operation_id,
-        digest: &debt.request_sha256,
-    });
     let ledger = match restart_record_step(true, Some(true), Some(true), Some(true), true, None) {
-        RestartRecordStep::CheckLedger => restart_open_ledger(
-            agent.id.as_str(),
-            acceptance.next_incarnation,
-            &source.conversation_id,
-            dispatched_open
-                .as_ref()
-                .map(|open| open_coordinates(agent, open)),
-            agent.work.cleanup_debt.len(),
-            debt,
-            agent
-                .work
-                .receipts
-                .iter()
-                .any(AgentWorkReceipt::is_process_effect),
-        ),
+        RestartRecordStep::CheckLedger => {
+            restart_ledger_valid(agent, &acceptance, source, dispatched_open.as_ref())
+        }
         _ => false,
     };
     if !matches!(
@@ -452,6 +505,33 @@ fn read_restart_record_with_source(
         lease,
         dispatched_open,
     })
+}
+
+// formal: core — Project the original Restart Open and work ledger to the exact ledger rule. | operation_rules::restart_pin_rules::restart_open_ledger
+fn restart_ledger_valid(
+    agent: &Agent,
+    acceptance: &AgentRestartAcceptance,
+    source: &AgentRestartSource,
+    opened: Option<&AgentOpenRequest>,
+) -> bool {
+    let debt = agent.work.cleanup_debt.first().map(|debt| RestartOpenDebt {
+        open: debt.is_open(),
+        operation: &debt.operation_id,
+        digest: &debt.request_sha256,
+    });
+    restart_open_ledger(
+        agent.id.as_str(),
+        acceptance.next_incarnation,
+        &source.conversation_id,
+        opened.map(|open| open_coordinates(agent, open)),
+        agent.work.cleanup_debt.len(),
+        debt,
+        agent
+            .work
+            .receipts
+            .iter()
+            .any(AgentWorkReceipt::is_process_effect),
+    )
 }
 
 fn open_coordinates<'a>(agent: &Agent, open: &'a AgentOpenRequest) -> RestartOpen<'a> {
