@@ -69,12 +69,13 @@ pub open spec fn provision_capture_claim_answer<'a, Origin, Claim, F: FnOnce(&'a
     observed: LegacyCaptureObservation<'a, Origin, Claim>,
     same_claim: F,
 ) -> bool {
-    if observed matches LegacyCaptureObservation::Claim(_, Some(recorded), Some(expected)) {
-        &&& same_claim.requires((recorded, expected))
-        &&& (same_claim.ensures((recorded, expected), true) || same_claim.ensures((recorded, expected), false))
-        &&& !(same_claim.ensures((recorded, expected), true) && same_claim.ensures((recorded, expected), false))
-    } else {
-        !(observed matches LegacyCaptureObservation::Claim(_, Some(_), Some(_)))
+    match observed {
+        LegacyCaptureObservation::Claim(_, Some(recorded), Some(expected)) => {
+            &&& same_claim.requires((recorded, expected))
+            &&& (same_claim.ensures((recorded, expected), true) || same_claim.ensures((recorded, expected), false))
+            &&& !(same_claim.ensures((recorded, expected), true) && same_claim.ensures((recorded, expected), false))
+        },
+        _ => !(observed matches LegacyCaptureObservation::Claim(_, Some(_), Some(_))),
     }
 }
 
