@@ -3,8 +3,8 @@ use super::effects::{AgentOperationClaim, AgentPurgePlan};
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{
     confirmed_transition, Confirmed, ExecError, OperationContext, QuiescenceAuthority,
-    QuiescenceEvidence, QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutCustodyRefresh,
-    TimeoutPersistence, START_AGENT_ROLLBACK_HEADROOM_MS,
+    QuiescenceEvidence, QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutPersistence,
+    START_AGENT_ROLLBACK_HEADROOM_MS,
 };
 use crate::store::agent_ownership::MongoAgentOwnership;
 use crate::store::startup_open::{
