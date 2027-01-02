@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/turn_dispatch_rules_spec.rs
 +++ b/src/fenced_timeout/turn_dispatch_rules_spec.rs
-@@ -110,3 +110,3 @@
+@@ -112,3 +112,3 @@
  pub open spec fn turn_dispatch_records_result<T>(entries: Seq<Option<T>>, selected: Seq<T>) -> bool {
 -    selected == dispatch_record_prefix(entries, entries.len() as int)
 +    selected.len() <= entries.len()

@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/turn_dispatch_rules_spec.rs
 +++ b/src/fenced_timeout/turn_dispatch_rules_spec.rs
-@@ -92,3 +92,3 @@
+@@ -94,3 +94,3 @@
  pub open spec fn turn_dispatch_pending_result(entries: Seq<DispatchDelivery>, blocked: bool) -> bool {
 -    blocked <==> exists |i: int| 0 <= i < entries.len() && !((#[trigger] entries[i]) is Delivered)
 +    blocked ==> exists |i: int| 0 <= i < entries.len() && !((#[trigger] entries[i]) is Delivered)

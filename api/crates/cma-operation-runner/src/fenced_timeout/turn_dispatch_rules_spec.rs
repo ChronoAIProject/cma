@@ -34,10 +34,12 @@ pub open spec fn turn_dispatch_claim_result(
 pub open spec fn turn_first_permission_result(
     terminal: Option<bool>, trigger: bool, bound: Option<bool>, step: FirstPermission,
 ) -> bool {
-    let pending = terminal == Some(false);
-    &&& (step is Admit <==> !pending || trigger && bound == Some(true))
+    let pending = terminal matches Some(done) && !done;
+    let confirmed = bound matches Some(owned) && owned;
+    let rejected = bound matches Some(owned) && !owned;
+    &&& (step is Admit <==> !pending || trigger && confirmed)
     &&& (step is VerifyTrigger <==> pending && trigger && bound is None)
-    &&& (step is Refuse <==> pending && (!trigger || bound == Some(false)))
+    &&& (step is Refuse <==> pending && (!trigger || rejected))
 }
 
 pub open spec fn turn_dispatch_action_result<I, M, A>(
