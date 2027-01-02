@@ -180,22 +180,40 @@ pub(crate) fn canary_sandbox_content(
     )
 }
 
-// formal: core — Validate supplied or default permissions and add GitHub once for nonpublic repository work. | consent_targets::inline_scope
+// formal: no decision — Pass the profile permissions through services_for and forward the validated list for repository access.
 pub(crate) fn inline_service_scopes(
     request: &AgentLifecycleCreateRequest,
     behavior: LifecycleBehavior,
 ) -> Result<Vec<layer2_core::ServiceId>, AgentLifecycleProvisioningError> {
-    use cma_auth::consent_targets::{inline_scope, InlineStep, ScopeChange};
     let defaults = layer1_public::rest::AgentLifecyclePermissions::default();
+    let permissions = inline_permissions(request, &defaults)?;
+    let validated = validation::services_for(permissions, behavior)?;
+    repository_services(request, behavior, validated)
+}
+
+// formal: blocked — Select the supplied or default permissions for validation. | cross-crate call | cma-auth proves consent_targets::inline_scope. CMA passes whether the request has a profile. | composition::personal_services::tests::quota_matches_the_inline_default_and_preflight_preserves_the_selected_connection
+fn inline_permissions<'a>(
+    request: &'a AgentLifecycleCreateRequest,
+    defaults: &'a layer1_public::rest::AgentLifecyclePermissions,
+) -> Result<&'a layer1_public::rest::AgentLifecyclePermissions, AgentLifecycleProvisioningError> {
+    use cma_auth::consent_targets::{inline_scope, InlineStep, ScopeChange};
     let source = inline_scope(InlineStep::Permissions {
         provided: request.profile.is_some(),
     });
-    let permissions = match (source, request.profile.as_ref()) {
-        (ScopeChange::Default, None) => &defaults,
-        (ScopeChange::Provided, Some(profile)) => &profile.permissions,
-        _ => return Err(AgentLifecycleProvisioningError::Unavailable),
-    };
-    let mut permissions = validation::services_for(permissions, behavior)?;
+    match (source, request.profile.as_ref()) {
+        (ScopeChange::Default, None) => Ok(defaults),
+        (ScopeChange::Provided, Some(profile)) => Ok(&profile.permissions),
+        _ => Err(AgentLifecycleProvisioningError::Unavailable),
+    }
+}
+
+// formal: blocked — Add GitHub once to validated services for nonpublic repository work. | cross-crate call | cma-auth proves consent_targets::inline_scope. CMA passes the validated list, repository mode, message and operation facts. | composition::personal_services::tests::quota_matches_the_inline_default_and_preflight_preserves_the_selected_connection
+fn repository_services(
+    request: &AgentLifecycleCreateRequest,
+    behavior: LifecycleBehavior,
+    mut permissions: Vec<layer2_core::ServiceId>,
+) -> Result<Vec<layer2_core::ServiceId>, AgentLifecycleProvisioningError> {
+    use cma_auth::consent_targets::{inline_scope, InlineStep, ScopeChange};
     let services: Vec<_> = permissions.iter().map(|id| id.as_str()).collect();
     let change = inline_scope(InlineStep::Validated {
         services: &services,

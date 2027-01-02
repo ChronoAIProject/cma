@@ -349,13 +349,13 @@ async fn bounded(mut response: Response) -> Result<Option<Zeroizing<Vec<u8>>>, r
     Ok(Some(bytes))
 }
 
-// formal: core — Check the decoded provider destination and its original text before preserving it. | consent_guidance::consent_destination
+// formal: core — Check the original provider text before parsing and preserving its destination. | consent_guidance::consent_destination
 pub(super) fn consent_link(link: &str) -> bool {
     use crate::consent_guidance::{LinkAction, LinkRequest};
     let Some(url) = super::services::parse_destination(link) else {
         return false;
     };
-    super::services::destination(link, &url, LinkRequest::Provider) == LinkAction::Use
+    super::services::destination(&url, LinkRequest::Provider) == LinkAction::Use
 }
 
 impl AuthState {

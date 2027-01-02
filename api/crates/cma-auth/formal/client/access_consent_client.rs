@@ -53,6 +53,11 @@ pub fn check_review_services() {
     let invalid = review_services(ReviewPoint::Owner { present: true, same: true, valid: false });
     let exact = review_services(ReviewPoint::Owner { present: true, same: true, valid: true });
     assert(crossed is Unavailable && invalid is Unavailable && exact is CheckCredential);
+    let absent = review_services(ReviewPoint::Requirements { key: false, handle: false, empty: false });
+    let empty = review_services(ReviewPoint::Requirements { key: false, handle: true, empty: true });
+    let selected = review_services(ReviewPoint::Requirements { key: true, handle: false, empty: true });
+    let needed = review_services(ReviewPoint::Requirements { key: false, handle: true, empty: false });
+    assert(absent is Skip && empty is Skip && selected is ReadToken && needed is ReadToken);
     let changed = review_services(ReviewPoint::Credential {
         handle: false, empty: true, live: true, selected: Some(false),
     });

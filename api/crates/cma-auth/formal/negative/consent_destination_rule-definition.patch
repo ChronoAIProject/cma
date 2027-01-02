@@ -1,9 +1,9 @@
 --- a/src/consent_guidance_spec.rs
 +++ b/src/consent_guidance_spec.rs
-@@ -40,4 +40,4 @@
-             &&& result is Discard <==> !guidance
--            &&& result is Use <==> guidance && exact
--            &&& result is NamesOnly <==> guidance && !exact
-+            &&& result is Use ==> guidance && (exact || pairs > names.count + 1)
-+            &&& result is NamesOnly ==> guidance && !exact
+@@ -53,4 +53,4 @@
+                 && pairs as int == count as int + 1;
+-            &&& result is Use <==> exact
+-            &&& result is NamesOnly <==> !exact
++            &&& result is Use ==> exact || pairs as int > count as int + 1
++            &&& result is NamesOnly ==> !exact
          },

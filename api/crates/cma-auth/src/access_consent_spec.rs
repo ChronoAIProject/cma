@@ -186,6 +186,10 @@ pub open spec fn review_services_rule(point: ReviewPoint, result: ReviewAction) 
             &&& result is CheckCredential <==> present && same && valid
             &&& result is Unavailable <==> !present || !same || !valid
         },
+        ReviewPoint::Requirements { key, handle, empty } => {
+            &&& result is Skip <==> !key && (!handle || empty)
+            &&& result is ReadToken <==> key || (handle && !empty)
+        },
         ReviewPoint::Credential { handle, empty, live, selected } => {
             let usable = selected is None || (live && selected == Some(true));
             let needs = handle && !empty;

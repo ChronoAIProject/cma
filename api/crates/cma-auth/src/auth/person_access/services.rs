@@ -17,13 +17,15 @@ use crate::{
     SubjectAuthState,
 };
 
-// formal: core — Decode live service claims and collect the complete set of missing names in lexical order. | access_consent::missing_names
-fn missing(
-    row: &SubjectAuthState,
-    required: &[(String, Option<String>)],
-) -> Option<BTreeSet<String>> {
-    let token = row.usable_tokens(SystemTime::now());
-    let claims = token.and_then(|t| oauth_commands::claims(t.access_token.expose()));
+struct ServiceClaims {
+    all: Option<bool>,
+    allowed: Option<Vec<String>>,
+}
+
+// formal: no decision — Sample the clock and decode the two service claims from a live token.
+fn live_claims(row: &SubjectAuthState, now: impl FnOnce() -> SystemTime) -> Option<ServiceClaims> {
+    let token = row.usable_tokens(now())?;
+    let claims = oauth_commands::claims(token.access_token.expose());
     let all = claims
         .as_ref()
         .and_then(|c| c["allow_all_services"].as_bool());
@@ -31,23 +33,46 @@ fn missing(
         .as_ref()
         .and_then(|c| c.get("allowed_service_ids"))
         .and_then(|ids| serde_json::from_value(ids.clone()).ok());
-    missing_names(token.is_some(), all, allowed.as_deref(), required)
-        .map(|names| names.into_iter().cloned().collect())
+    Some(ServiceClaims { all, allowed })
 }
 
-// formal: core — Bound the original byte length before parsing a provider link. | consent_guidance::consent_destination
+// formal: core — Collect the complete set of missing names in lexical order. | access_consent::missing_names
+fn missing(
+    claims: Option<&ServiceClaims>,
+    required: &[(String, Option<String>)],
+) -> Option<BTreeSet<String>> {
+    missing_names(
+        claims.is_some(),
+        claims.and_then(|c| c.all),
+        claims.and_then(|c| c.allowed.as_deref()),
+        required,
+    )
+    .map(|names| names.into_iter().cloned().collect())
+}
+
+// formal: core — Reject oversized text, controls and whitespace before parsing a provider link. | consent_guidance::consent_destination
 pub(super) fn parse_destination(raw: &str) -> Option<reqwest::Url> {
-    if consent_destination(None, LinkRequest::Parse { bytes: raw.len() }) != LinkAction::Parse {
+    let length = LinkRequest::Length {
+        bytes: raw.len(),
+        stored_names: None,
+    };
+    if consent_destination(None, length) != LinkAction::CheckText {
+        return None;
+    }
+    let text = LinkRequest::Text {
+        stored: false,
+        control: raw.chars().any(char::is_control),
+        whitespace: raw.chars().any(char::is_whitespace),
+    };
+    if consent_destination(None, text) != LinkAction::Parse {
         return None;
     }
     reqwest::Url::parse(raw).ok()
 }
 
-// formal: core — Check the original text and parsed URL under the requested link policy. | consent_guidance::consent_destination
-pub(super) fn destination(raw: &str, url: &reqwest::Url, request: LinkRequest) -> LinkAction {
+// formal: core — Check the parsed URL under the requested link policy. | consent_guidance::consent_destination
+pub(super) fn destination(url: &reqwest::Url, request: LinkRequest) -> LinkAction {
     let facts = Destination {
-        control: raw.chars().any(char::is_control),
-        whitespace: raw.chars().any(char::is_whitespace),
         https: url.scheme() == "https",
         host: url.has_host(),
         username: !url.username().is_empty(),
@@ -66,7 +91,7 @@ pub(super) fn named_link(base: &str, services: &BTreeSet<String>) -> Option<Stri
             .iter()
             .any(|slug| slug.chars().any(char::is_control)),
     };
-    if destination(base, &url, LinkRequest::Named { names }) != LinkAction::ReplaceServices {
+    if destination(&url, LinkRequest::Named { names }) != LinkAction::ReplaceServices {
         return None;
     }
     let pairs: Vec<_> = url
@@ -90,7 +115,7 @@ fn link(base: &str, client: &str, services: &BTreeSet<String>) -> Option<String>
     let request = LinkRequest::Application {
         client: !client.is_empty(),
     };
-    if destination(base, &url, request) != LinkAction::Build {
+    if destination(&url, request) != LinkAction::Build {
         return None;
     }
     let mut url = url.join("/oauth-consent").ok()?;
@@ -138,7 +163,7 @@ impl AuthState {
         required: &[ServiceId],
     ) -> Result<Option<(Vec<String>, Option<String>)>, KeyIssuerError> {
         Ok(self
-            .service_review(owner, issuer, Some(token), required)
+            .service_review(owner, issuer, Some(token), required, SystemTime::now)
             .await?
             .map(|(names, link)| (names.into_iter().collect(), link)))
     }
@@ -151,7 +176,10 @@ impl AuthState {
         issuer: &KeyIssuer,
         required: &[ServiceId],
     ) -> Option<Response> {
-        match self.service_review(owner, issuer, None, required).await {
+        match self
+            .service_review(owner, issuer, None, required, SystemTime::now)
+            .await
+        {
             Ok(None) => None,
             Ok(Some((names, url))) => Some(super::problem::services(&names, url)),
             Err(_) => Some(middleware::identity_failure()),
@@ -159,12 +187,13 @@ impl AuthState {
     }
 
     // formal: blocked — Validate the owner before sampling the credential clock and reuse the same listing after renewal. | async, HTTP | Decided by access_consent::review_services and access_consent::missing_names. | access_consent::io::consent_reads_follow_owner_and_provider_decisions
-    async fn service_review(
+    pub(super) async fn service_review(
         &self,
         owner: &SubjectId,
         issuer: &KeyIssuer,
         selected: Option<&crate::SecretValue>,
         required: &[ServiceId],
+        now: impl Fn() -> SystemTime,
     ) -> Result<Option<(BTreeSet<String>, Option<String>)>, KeyIssuerError> {
         use ReviewAction::*;
         let app = match &self.mode {
@@ -192,10 +221,18 @@ impl AuthState {
             (CheckCredential, Some(row)) => row,
             _ => return Err(unavailable()),
         };
-        let live = row.usable_tokens(SystemTime::now());
+        let key = selected.is_some();
+        let handle = row.renewal() == Renewal::Handle;
+        let empty = required.is_empty();
+        match review_services(ReviewPoint::Requirements { key, handle, empty }) {
+            Skip => return Ok(None),
+            ReadToken => {}
+            _ => return Err(unavailable()),
+        }
+        let live = row.usable_tokens(now());
         let step = review_services(ReviewPoint::Credential {
-            handle: row.renewal() == Renewal::Handle,
-            empty: required.is_empty(),
+            handle,
+            empty,
             live: live.is_some(),
             selected: selected.map(|token| live.is_some_and(|t| t.access_token == *token)),
         });
@@ -205,7 +242,6 @@ impl AuthState {
             _ => return Err(unavailable()),
         };
 
-        let key = selected.is_some();
         let read = issuer.consent_connections(token.expose(), required).await;
         let step = review_services(ReviewPoint::Connections {
             key,
@@ -225,7 +261,7 @@ impl AuthState {
 
         let mut renewed = false;
         loop {
-            let names = missing(&row, &connections);
+            let names = missing(live_claims(&row, &now).as_ref(), &connections);
             let step = review_services(ReviewPoint::Scope {
                 key,
                 renewed,

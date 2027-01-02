@@ -16,8 +16,6 @@ fn links_are_bounded_and_stored_links_must_match_the_receipt() {
     use LinkAction::*;
     use LinkRequest::*;
     let good = Destination {
-        control: false,
-        whitespace: false,
         https: true,
         host: true,
         username: false,
@@ -28,14 +26,81 @@ fn links_are_bounded_and_stored_links_must_match_the_receipt() {
         blank: false,
         control: false,
     };
-    assert_eq!(
-        consent_destination(None, LinkRequest::Parse { bytes: 2048 }),
-        LinkAction::Parse
-    );
-    assert_eq!(
-        consent_destination(None, LinkRequest::Parse { bytes: 2049 }),
-        Discard
-    );
+    for (current, missing, action) in [
+        (true, true, ReadNames),
+        (false, true, Discard),
+        (true, false, Discard),
+        (false, false, Discard),
+    ] {
+        assert_eq!(
+            consent_destination(None, Receipt { current, missing }),
+            action
+        );
+    }
+    for (names, increasing, action) in [
+        (names, true, ReadLink),
+        (names, false, Discard),
+        (Names { count: 0, ..names }, true, Discard),
+        (
+            Names {
+                blank: true,
+                ..names
+            },
+            true,
+            Discard,
+        ),
+        (
+            Names {
+                control: true,
+                ..names
+            },
+            true,
+            Discard,
+        ),
+        (Names { count: 41, ..names }, true, ReadLink),
+    ] {
+        assert_eq!(
+            consent_destination(None, Services { names, increasing }),
+            action
+        );
+    }
+    for (bytes, stored_names, action) in [
+        (2048, None, CheckText),
+        (2049, None, Discard),
+        (2048, Some(40), CheckText),
+        (2049, Some(40), NamesOnly),
+        (2048, Some(41), NamesOnly),
+    ] {
+        assert_eq!(
+            consent_destination(
+                None,
+                Length {
+                    bytes,
+                    stored_names
+                }
+            ),
+            action
+        );
+    }
+    for (control, whitespace, provider, stored) in [
+        (false, false, Parse, Parse),
+        (false, true, Discard, Parse),
+        (true, false, Discard, NamesOnly),
+        (true, true, Discard, NamesOnly),
+    ] {
+        let text = |stored| {
+            consent_destination(
+                None,
+                Text {
+                    stored,
+                    control,
+                    whitespace,
+                },
+            )
+        };
+        assert_eq!(text(false), provider);
+        assert_eq!(text(true), stored);
+    }
     assert_eq!(consent_destination(Some(good), Provider), Use);
     assert_eq!(
         consent_destination(Some(good), Application { client: true }),
@@ -66,37 +131,23 @@ fn links_are_bounded_and_stored_links_must_match_the_receipt() {
             Discard
         );
     }
-    let stored =
-        |url, names, current, missing, increasing, path, fragment, ordered, apps, pairs| {
-            consent_destination(
-                url,
-                Stored {
-                    current,
-                    missing,
-                    names,
-                    increasing,
-                    path,
-                    fragment,
-                    ordered,
-                    apps,
-                    pairs,
-                },
-            )
-        };
-    let exact = |url| stored(url, names, true, true, true, true, false, true, 1, 41);
+    let stored = |url, path, fragment, ordered, apps, pairs| {
+        consent_destination(
+            url,
+            Stored {
+                count: names.count,
+                path,
+                fragment,
+                ordered,
+                apps,
+                pairs,
+            },
+        )
+    };
+    let exact = |url| stored(url, true, false, true, 1, 41);
     assert_eq!(exact(Some(good)), Use);
     assert_eq!(exact(None), NamesOnly);
-    let space = Destination {
-        whitespace: true,
-        ..good
-    };
-    assert_eq!(consent_destination(Some(space), Provider), Discard);
-    assert_eq!(exact(Some(space)), Use);
     for url in [
-        Destination {
-            control: true,
-            ..good
-        },
         Destination {
             https: false,
             ..good
@@ -117,65 +168,19 @@ fn links_are_bounded_and_stored_links_must_match_the_receipt() {
         assert_eq!(consent_destination(Some(url), Provider), Discard);
         assert_eq!(exact(Some(url)), NamesOnly);
     }
-    for (current, missing, increasing) in [
-        (false, true, true),
-        (true, false, true),
-        (true, true, false),
-    ] {
-        assert_eq!(
-            stored(
-                Some(good),
-                names,
-                current,
-                missing,
-                increasing,
-                true,
-                false,
-                true,
-                1,
-                41
-            ),
-            Discard
-        );
-    }
     for (path, fragment, ordered, apps, pairs) in [
         (false, false, true, 1, 41),
         (true, true, true, 1, 41),
         (true, false, false, 1, 41),
         (true, false, true, 2, 41),
         (true, false, true, 1, 42),
+        (true, false, true, 1, 0),
     ] {
         assert_eq!(
-            stored(
-                Some(good),
-                names,
-                true,
-                true,
-                true,
-                path,
-                fragment,
-                ordered,
-                apps,
-                pairs
-            ),
+            stored(Some(good), path, fragment, ordered, apps, pairs),
             NamesOnly
         );
     }
-    assert_eq!(
-        stored(
-            Some(good),
-            Names { count: 41, ..names },
-            true,
-            true,
-            true,
-            true,
-            false,
-            true,
-            1,
-            42
-        ),
-        NamesOnly
-    );
 }
 
 #[test]

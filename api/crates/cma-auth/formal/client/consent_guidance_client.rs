@@ -15,13 +15,24 @@ pub fn check_refusal_step() {
 }
 
 pub fn check_consent_destination() {
-    let upper = consent_destination(None, LinkRequest::Parse { bytes: 2049 });
-    assert(upper is Discard);
-    let target = Destination { control: false, whitespace: false, https: true, host: true, username: false, password: false };
+    let inactive = consent_destination(None, LinkRequest::Receipt { current: true, missing: false });
+    let current = consent_destination(None, LinkRequest::Receipt { current: true, missing: true });
     let names = Names { count: 40, blank: false, control: false };
+    let ordered = consent_destination(None, LinkRequest::Services { names, increasing: true });
+    let unordered = consent_destination(None, LinkRequest::Services { names, increasing: false });
+    assert(inactive is Discard && current is ReadNames && ordered is ReadLink && unordered is Discard);
+    let upper = consent_destination(None, LinkRequest::Length { bytes: 2049, stored_names: None });
+    let many = consent_destination(None, LinkRequest::Length { bytes: 1, stored_names: Some(41) });
+    let limit = consent_destination(None, LinkRequest::Length { bytes: 2048, stored_names: Some(40) });
+    assert(upper is Discard && many is NamesOnly && limit is CheckText);
+    let provider = consent_destination(None, LinkRequest::Text { stored: false, control: false, whitespace: true });
+    let stored = consent_destination(None, LinkRequest::Text { stored: true, control: false, whitespace: true });
+    let control = consent_destination(None, LinkRequest::Text { stored: true, control: true, whitespace: true });
+    assert(provider is Discard && stored is Parse && control is NamesOnly);
+    let target = Destination { https: true, host: true, username: false, password: false };
     let replace = consent_destination(Some(target), LinkRequest::Named { names });
     let extra = consent_destination(Some(target), LinkRequest::Stored {
-        current: true, missing: true, names, increasing: true, path: true, fragment: false, ordered: true, apps: 1, pairs: 42,
+        count: names.count, path: true, fragment: false, ordered: true, apps: 1, pairs: 42,
     });
     assert(replace is ReplaceServices);
     assert(extra is NamesOnly); // checks consent_destination_rule with consent_guidance_client::check_consent_destination in consent_guidance::links_are_bounded_and_stored_links_must_match_the_receipt

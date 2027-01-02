@@ -32,8 +32,6 @@ pub fn refusal_step(guidance: bool, count: Option<usize>) -> RefusalStep {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct Destination {
-    pub control: bool,
-    pub whitespace: bool,
     pub https: bool,
     pub host: bool,
     pub username: bool,
@@ -51,8 +49,22 @@ pub struct Names {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub enum LinkRequest {
-    Parse {
+    Receipt {
+        current: bool,
+        missing: bool,
+    },
+    Services {
+        names: Names,
+        increasing: bool,
+    },
+    Length {
         bytes: usize,
+        stored_names: Option<usize>,
+    },
+    Text {
+        stored: bool,
+        control: bool,
+        whitespace: bool,
     },
     Provider,
     Application {
@@ -62,10 +74,7 @@ pub enum LinkRequest {
         names: Names,
     },
     Stored {
-        current: bool,
-        missing: bool,
-        names: Names,
-        increasing: bool,
+        count: usize,
         path: bool,
         fragment: bool,
         ordered: bool,
@@ -77,6 +86,9 @@ pub enum LinkRequest {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum LinkAction {
+    ReadNames,
+    ReadLink,
+    CheckText,
     Parse,
     Discard,
     NamesOnly,
@@ -85,58 +97,77 @@ pub enum LinkAction {
     ReplaceServices,
 }
 
-// Rule — Bound HTTPS destinations and named links. Keep usable names from a current missing receipt even when its link does not reproduce them exactly.
+// Rule — Read stored names before the link and check the text before parsing. Keep usable names even when the HTTPS link does not reproduce them exactly.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures consent_destination_rule(url, request, result)
 ))]
 pub fn consent_destination(url: Option<Destination>, request: LinkRequest) -> LinkAction {
     use LinkAction::*;
-    if let LinkRequest::Parse { bytes } = request {
-        return if bytes <= 2048 { Parse } else { Discard };
-    }
-    let valid = match url {
-        Some(u) => !u.control && u.https && u.host && !u.username && !u.password,
+    let secure = match url {
+        Some(u) => u.https && u.host && !u.username && !u.password,
         None => false,
     };
-    if let LinkRequest::Stored {
-        current,
-        missing,
-        names,
-        increasing,
-        path,
-        fragment,
-        ordered,
-        apps,
-        pairs,
-    } = request
-    {
-        if !current || !missing || names.count == 0 || names.blank || names.control || !increasing {
-            return Discard;
-        }
-        return if valid
-            && names.count <= 40
-            && path
-            && !fragment
-            && ordered
-            && apps == 1
-            && pairs == names.count + 1
-        {
-            Use
-        } else {
-            NamesOnly
-        };
-    }
-    let Some(u) = url else {
-        return Discard;
-    };
-    if !valid || u.whitespace {
-        return Discard;
-    }
     match request {
-        LinkRequest::Provider => Use,
-        LinkRequest::Application { client: true } => Build,
+        LinkRequest::Receipt { current, missing } => {
+            if current && missing {
+                ReadNames
+            } else {
+                Discard
+            }
+        }
+        LinkRequest::Services { names, increasing } => {
+            if names.count > 0 && increasing && !names.blank && !names.control {
+                ReadLink
+            } else {
+                Discard
+            }
+        }
+        LinkRequest::Length {
+            bytes,
+            stored_names,
+        } => match stored_names {
+            Some(count) if bytes > 2048 || count > 40 => NamesOnly,
+            None if bytes > 2048 => Discard,
+            _ => CheckText,
+        },
+        LinkRequest::Text {
+            stored,
+            control,
+            whitespace,
+        } => {
+            if stored && control {
+                NamesOnly
+            } else if !stored && (control || whitespace) {
+                Discard
+            } else {
+                Parse
+            }
+        }
+        LinkRequest::Stored {
+            count,
+            path,
+            fragment,
+            ordered,
+            apps,
+            pairs,
+        } => {
+            if secure
+                && path
+                && !fragment
+                && ordered
+                && apps == 1
+                && pairs > 0
+                && pairs - 1 == count
+            {
+                Use
+            } else {
+                NamesOnly
+            }
+        }
+        LinkRequest::Provider if secure => Use,
+        LinkRequest::Application { client: true } if secure => Build,
         LinkRequest::Named { names }
-            if names.count > 0 && names.count <= 40 && !names.blank && !names.control =>
+            if secure && names.count > 0 && names.count <= 40 && !names.blank && !names.control =>
         {
             ReplaceServices
         }

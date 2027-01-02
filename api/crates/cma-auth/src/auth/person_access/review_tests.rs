@@ -2,6 +2,51 @@ use super::*;
 use crate::auth::keys::KeyIssuerError;
 
 #[tokio::test]
+async fn only_a_selected_token_reads_the_clock_before_skipping() {
+    let owner = request().subject;
+    let signed_in = Fixture::new(vec![]).await;
+    signed_in.sign_in().await;
+    let bound = Fixture::new(vec![]).await;
+    let row = bound
+        .auth
+        .publish_access(&request(), None, bound.fetch().await)
+        .await
+        .unwrap();
+    let selected = row.tokens.unwrap().access_token;
+    let wrong = SecretValue::new("different".into());
+    let need = [ServiceId::new("repo")];
+    let reads = std::cell::Cell::new(0);
+    let now = || {
+        reads.set(reads.get() + 1);
+        SystemTime::UNIX_EPOCH
+    };
+
+    for (fixture, required) in [(&signed_in, &need[..]), (&bound, &[][..])] {
+        let review = fixture
+            .auth
+            .service_review(&owner, &fixture.issuer, None, required, now)
+            .await;
+        assert!(matches!(review, Ok(None)));
+        assert_eq!(reads.get(), 0);
+    }
+    let changed = bound
+        .auth
+        .service_review(&owner, &bound.issuer, Some(&wrong), &[], now)
+        .await;
+    assert!(matches!(changed, Err(KeyIssuerError::Unavailable(_))));
+    assert_eq!(reads.get(), 1);
+    let exact = bound
+        .auth
+        .service_review(&owner, &bound.issuer, Some(&selected), &[], now)
+        .await;
+    assert!(matches!(exact, Ok(None)));
+    assert_eq!(reads.get(), 2);
+    for fixture in [&signed_in, &bound] {
+        assert!(fixture.calls.lock().unwrap().review_order.is_empty());
+    }
+}
+
+#[tokio::test]
 async fn review_reuses_one_listing_across_one_renewal() {
     let f = Fixture::new(vec![]).await;
     let mut access = f.fetch().await;
@@ -145,6 +190,20 @@ async fn guidance_is_consumed_before_the_first_service_read() {
     );
     assert!(call.take_refusal(&f.auth, &mut again).await.is_none());
     assert!(!call.refused());
+}
+
+#[test]
+fn provider_text_is_checked_before_url_normalization() {
+    assert!(fetch::consent_link(LINK));
+    for raw in [
+        format!(" {LINK}"),
+        format!("\t{LINK}"),
+        format!("{LINK}\u{7f}"),
+    ] {
+        assert!(reqwest::Url::parse(&raw).is_ok());
+        assert!(super::super::services::parse_destination(&raw).is_none());
+        assert!(!fetch::consent_link(&raw));
+    }
 }
 
 #[test]

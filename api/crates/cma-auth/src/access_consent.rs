@@ -325,6 +325,11 @@ pub enum ReviewPoint {
         same: bool,
         valid: bool,
     },
+    Requirements {
+        key: bool,
+        handle: bool,
+        empty: bool,
+    },
     Credential {
         handle: bool,
         empty: bool,
@@ -354,6 +359,7 @@ pub enum ReviewAction {
     Skip,
     ReadOwner,
     CheckCredential,
+    ReadToken,
     ReadConnections,
     Compare,
     Propagate,
@@ -362,7 +368,7 @@ pub enum ReviewAction {
     Unavailable,
 }
 
-// Rule — Check the selected key token before skipping, defer ungranted new connections, and renew a deficient new grant once while the same handle remains offered.
+// Rule — Check a selected token before skipping. For a new key, skip before reading the clock, defer ungranted connections and renew a deficient grant once on the same offered handle.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures review_services_rule(point, result)
 ))]
@@ -385,6 +391,13 @@ pub fn review_services(point: ReviewPoint) -> ReviewAction {
                 CheckCredential
             } else {
                 Unavailable
+            }
+        }
+        ReviewPoint::Requirements { key, handle, empty } => {
+            if key || (handle && !empty) {
+                ReadToken
+            } else {
+                Skip
             }
         }
         ReviewPoint::Credential {

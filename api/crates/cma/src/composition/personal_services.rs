@@ -13,7 +13,7 @@ use std::sync::Arc;
 mod reader;
 use reader::Reader;
 
-// formal: core — Always supply creation defaults. Install review with authority and require both switches for public repository selection. | consent_targets::target_action
+// formal: blocked — Supply creation defaults and install service review with credential authority. | cross-crate call | cma-auth proves consent_targets::target_action. CMA passes authority availability and both public repository switches. | startup::recovery::tests::mongo::default_stack::composed_http_create_and_get_use_default_tokio_stack
 pub(super) fn routes(
     routes: Router,
     config: &Config,
@@ -51,7 +51,7 @@ pub(super) fn routes(
     routes.layer(Extension(review))
 }
 
-// formal: core — Share validated scopes with creation and pin only the selected GitHub connection when reviewing a new key. | consent_targets::inline_scope
+// formal: blocked — Choose the repository mode and pin the selected GitHub connection for a new key. | cross-crate call | cma-auth proves consent_targets::inline_scope. CMA passes the repository options, validated credential services and pin request. | composition::personal_services::tests::quota_matches_the_inline_default_and_preflight_preserves_the_selected_connection
 fn inline(
     request: &AgentLifecycleCreateRequest,
     mut profile: SandboxProfileContent,
