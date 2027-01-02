@@ -1,0 +1,7 @@
+--- a/src/sandbox_prerequisite_rules.rs
++++ b/src/sandbox_prerequisite_rules.rs
+@@ -41,3 +41,3 @@
+ pub fn legacy_renewal_available(observed: Option<bool>) -> bool {
+-    observed == Some(true)
++    observed.is_some()
+ }
