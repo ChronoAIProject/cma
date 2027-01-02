@@ -1,0 +1,12 @@
+--- a/src/operation_rules/startup_ready_record_rules_spec.rs
++++ b/src/operation_rules/startup_ready_record_rules_spec.rs
+@@ -14,3 +14,6 @@
+-    &&& (result is ReadDigest <==> matching && observed_digest is None)
+-    &&& (result is Exact <==> matching && exact)
+-    &&& (result is Refuse <==> !matching || observed_digest is Some && !exact)
++    let weak_matching = same_provenance
++        && (expected.key@, expected.agent@, expected.workspace@, expected.base@)
++            == (observed.key@, observed.agent@, observed.workspace@, observed.base@);
++    &&& (result is ReadDigest ==> weak_matching && observed_digest is None)
++    &&& (result is Exact ==> weak_matching && exact)
++    &&& (result is Refuse ==> !matching || observed_digest is Some && !exact)

@@ -1,0 +1,5 @@
+--- a/src/operation_rules/startup_ready_record_rules.rs
++++ b/src/operation_rules/startup_ready_record_rules.rs
+@@ -127,1 +127,1 @@
+-        (None, None) => true,
++        (None, _) => true,
