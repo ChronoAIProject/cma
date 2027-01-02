@@ -1,0 +1,7 @@
+--- a/src/agent_output_index/tool_observation.rs
++++ b/src/agent_output_index/tool_observation.rs
+@@ -20,3 +20,3 @@
+         (Some(_), None) => AgentOutputTool::Absent,
+-        (None, _) => AgentOutputTool::None,
++        (None, _) => AgentOutputTool::Absent,
+     }

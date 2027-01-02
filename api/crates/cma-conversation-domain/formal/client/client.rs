@@ -1,5 +1,6 @@
 mod title_fold_client;
 mod title_transcript_client;
+mod tool_observation_client;
 
 use cma_conversation_domain::{
     allows_attachment_upload, allows_snapshot_attachment_upload, attachment_upload,

@@ -1,0 +1,10 @@
+--- a/src/agent_output_index/tool_observation_spec.rs
++++ b/src/agent_output_index/tool_observation_spec.rs
+@@ -7,5 +7,5 @@
+ ) -> bool {
+-    &&& (result is None) == (call is None)
++    &&& (result is None) ==> (call is None)
+     &&& (result is Absent) == (call is Some && tool is None)
+-    &&& (result is Stored) ==> (call is Some && tool == Some(result->0))
++    &&& (result is Stored) ==> (tool == Some(result->0))
+ }

@@ -3,6 +3,9 @@
 use cma_types::AgentId;
 use serde::{Deserialize, Serialize};
 
+mod tool_observation;
+pub use tool_observation::supplied_tool;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]

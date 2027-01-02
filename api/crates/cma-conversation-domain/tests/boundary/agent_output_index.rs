@@ -422,3 +422,30 @@ fn a_tool_keeps_its_first_terminal_reference() {
     stored.as_object_mut().unwrap().remove("terminal_sequence");
     assert!(serde_json::from_value::<AgentToolOutputState>(stored).is_err());
 }
+
+#[test]
+fn only_a_tool_call_supplies_its_original_lookup() {
+    use cma_conversation_domain::agent_output_index::supplied_tool;
+
+    let tool = AgentToolOutputState {
+        call_id: "original-call".into(),
+        turn_sequence: 4,
+        item_ordinal: 2,
+        start_sequence: 5,
+        output_sequence: Some(6),
+        terminal_sequence: None,
+    };
+    assert!(matches!(supplied_tool(None, None), AgentOutputTool::None));
+    assert!(matches!(
+        supplied_tool(None, Some(&tool)),
+        AgentOutputTool::None
+    ));
+    assert!(matches!(
+        supplied_tool(Some("observed-call"), None),
+        AgentOutputTool::Absent
+    ));
+    let AgentOutputTool::Stored(original) = supplied_tool(Some("observed-call"), Some(&tool)) else {
+        panic!("the tool-call row must supply the actual stored state");
+    };
+    assert!(std::ptr::eq(original, &tool));
+}
