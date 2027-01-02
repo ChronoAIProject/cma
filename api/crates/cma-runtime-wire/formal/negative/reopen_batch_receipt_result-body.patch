@@ -1,7 +1,8 @@
 --- a/src/runtime_bootstrap.rs
 +++ b/src/runtime_bootstrap.rs
-@@ -273,3 +273,3 @@
-             ReopenOutcome::Reopened(agent, conversation) => {
--                agent == slot.0 && conversation == slot.1
-+                agent == slot.0 && conversation == slot.0
-             }
+@@ -308,4 +308,4 @@
+         index += 1;
+     }
+-    true
++    false
+ }
