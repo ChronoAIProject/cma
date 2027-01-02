@@ -156,6 +156,7 @@ impl AuthStore for ObservedAuthStore {
     }
     // formal: no decision — Forward the fixture's shared mark.
     async fn access_mark(&self, owner: &SubjectId) -> Result<Option<String>, StoreError> {
+        self.observe("access_mark").await;
         self.inner.access_mark(owner).await
     }
 

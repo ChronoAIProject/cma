@@ -14,7 +14,7 @@ impl AccountQuotaReader for NoQuota {
     }
 }
 
-fn routes(f: &Fixture) -> Router {
+pub(super) fn routes(f: &Fixture) -> Router {
     let store = f.store.clone();
     account_quota::router(Arc::new(NoQuota))
         .route(
@@ -89,7 +89,7 @@ async fn only_a_signed_person_with_a_live_session_and_no_body_can_press() {
         submit(&app, PRESS, &personal_token(), "").await.0,
         StatusCode::UNAUTHORIZED
     );
-    f.auth.access_refusals.remember(FetchAnswer::NotOffered);
+    f.auth.access_offer.observe(FetchAnswer::NotOffered);
     assert_eq!(
         signed_post(&app, PRESS, &signed, "").await.0,
         StatusCode::SERVICE_UNAVAILABLE
@@ -239,7 +239,7 @@ async fn only_a_signed_submission_repairs_its_refused_sign_in_during_admission()
                     continue;
                 }
                 assert_eq!(row.renewal(), Renewal::Handle);
-                assert_eq!(calls.probes, 1);
+                assert_eq!(calls.probes, 0);
                 assert_eq!(calls.posts.len(), 1);
                 assert_eq!(
                     calls.exchanges,
@@ -283,7 +283,7 @@ async fn a_forbidden_sign_in_or_an_off_receipt_never_forces_a_renewal() {
         f.sign_in().await;
         f.calls.lock().unwrap().expired_sign_in = Some(status);
         if status == StatusCode::UNAUTHORIZED {
-            f.auth.access_refusals.remember(FetchAnswer::NotOffered);
+            f.auth.access_offer.observe(FetchAnswer::NotOffered);
         }
         let app = routes(&f);
         let _ = signed_post(&app, CREATE, &assertion("no-renewal", Some(SESSION)), "{}").await;

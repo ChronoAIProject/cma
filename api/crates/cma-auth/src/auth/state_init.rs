@@ -80,7 +80,7 @@ impl AuthState {
             metadata: RwLock::new(None),
             identity_store: Arc::new(identity_flight::MemoryIdentityStore::default()),
             identity_cooldowns: identity_cooldown::Cooldowns::default(),
-            access_refusals: Default::default(),
+            access_offer: Default::default(),
             inventory_admission: Default::default(),
             verification_slots: tokio::sync::Semaphore::new(
                 super::identity_retry::MAX_VERIFICATIONS,

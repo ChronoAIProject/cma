@@ -41,10 +41,20 @@ pub fn check_after_fetch() {
 }
 
 pub fn check_may_ask() {
-    let held = may_ask(Some((FetchAnswer::NotKnown, 29)));
-    let due = may_ask(Some((FetchAnswer::ConsentNeeded, 0)));
-    assert(!held);
-    assert(due); // checks may_ask_rule with person_access_client::check_may_ask in person_access::consent_is_rechecked_immediately
+    let unknown = may_ask(OfferState::Unknown, 0);
+    let fresh = may_ask(OfferState::Offered, 0);
+    let limit = may_ask(OfferState::Offered, 600_000_000_000);
+    assert(!unknown && fresh && limit); // checks may_ask_rule with person_access_client::check_may_ask in person_access::only_a_recent_offer_allows_an_ordinary_exchange
+}
+
+pub fn check_off() {
+    let off = may_ask(OfferState::Off, 0);
+    assert(!off); // checks may_ask_rule as may_ask_off with person_access_client::check_off in person_access::only_a_recent_offer_allows_an_ordinary_exchange definition of person_access::may_ask
+}
+
+pub fn check_expired_offer() {
+    let stale = may_ask(OfferState::Offered, 600_000_000_001);
+    assert(!stale); // checks may_ask_rule as may_ask_expired with person_access_client::check_expired_offer in person_access::only_a_recent_offer_allows_an_ordinary_exchange definition of person_access::may_ask
 }
 
 pub fn check_handle_answer() {

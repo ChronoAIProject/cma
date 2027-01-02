@@ -194,7 +194,7 @@ async fn attach_subject_inner(
     };
     // Keep the resolver's state out of each diagnostic scope's future.
     let mut approval = None;
-    let mut access = super::person_access::AccessCall::from_request(&request);
+    let mut access = super::person_access::AccessCall::for_server(&auth, &request);
     let resolution = Box::pin(auth.resolve_request_with_proxy_inventory(
         request.headers(),
         personal_inventory,

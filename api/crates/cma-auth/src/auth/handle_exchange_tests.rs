@@ -93,6 +93,15 @@ impl Fixture {
                 }
             }),
         );
+        let app = app.route(
+            "/oauth/bindings",
+            post(|| async {
+                (
+                    StatusCode::BAD_REQUEST,
+                    axum::Json(serde_json::json!({"error":"invalid_request"})),
+                )
+            }),
+        );
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let store = Arc::new(MemoryAuthStore::default());
         let auth = AuthState::with_store(
@@ -113,6 +122,10 @@ impl Fixture {
             userinfo_endpoint: None,
             introspection_endpoint: None,
         });
+        assert_eq!(
+            auth.probe_key_access().await,
+            crate::access_gap::BindingOffer::Offered
+        );
         Self {
             auth,
             store,

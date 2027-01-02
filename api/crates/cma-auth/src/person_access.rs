@@ -184,14 +184,21 @@ pub fn after_fetch(operation: Operation, answer: FetchAnswer) -> AfterFetch {
     }
 }
 
-// Rule — Remember only what holds for everybody, each for its own short time. What one person has not agreed to yet can change with the next press and is asked every time.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures may_ask_rule(last, result)))]
-pub fn may_ask(last: Option<(FetchAnswer, u64)>) -> bool {
-    match last {
-        Some((FetchAnswer::NotOffered, age)) => age >= 300,
-        Some((FetchAnswer::NotKnown, age)) => age >= 30,
-        _ => true,
-    }
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OfferState {
+    Unknown,
+    Off,
+    Offered,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) const OFFER_LIFETIME_NS: u128 = 600_000_000_000;
+
+// Rule — Only a definite offer at most 600 seconds old permits personal access on an ordinary call.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures may_ask_rule(state, age_ns, result)))]
+pub fn may_ask(state: OfferState, age_ns: u128) -> bool {
+    matches!(state, OfferState::Offered) && age_ns <= OFFER_LIFETIME_NS
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

@@ -1,0 +1,7 @@
+--- a/src/person_access_spec.rs
++++ b/src/person_access_spec.rs
+@@ -77,3 +77,3 @@
+ pub open spec fn may_ask_rule(state: OfferState, age_ns: u128, result: bool) -> bool {
+-    result <==> state is Offered && age_ns <= 600_000_000_000
++    (state is Offered && age_ns > 600_000_000_000) || (result <==> state is Offered && age_ns <= 600_000_000_000)
+ }

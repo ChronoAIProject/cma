@@ -266,13 +266,12 @@ impl AuthState {
             refresh::refresh_if_needed(self, owner).await?;
         }
         let mut checked = None;
-        if let Some(call) = access {
+        if let Some(call) = access.filter(|_| self.key_access_offered()) {
             let request = assertion_only();
             let can_renew =
                 identity.has_owner_session || identity.has_owner_turn || !identity.person;
             if let Some(row) = current.as_mut().filter(|owner| {
                 call.submission()
-                    && self.access_refusals.get().is_none()
                     && (can_renew || owner.renewal() == crate::person_access::Renewal::Handle)
                     && owner.renewal() != crate::person_access::Renewal::Absent
                     && owner.usable_tokens(std::time::SystemTime::now()).is_some()
@@ -286,9 +285,12 @@ impl AuthState {
                 .await?;
                 if crate::access_gap::key_step(can_renew, status, false)
                     == crate::access_gap::KeyStep::Renew
-                    && self.probe_key_access().await == crate::access_gap::BindingOffer::Offered
+                    && self.key_access_offered()
                 {
                     refresh::renew_current(self, row, true).await?;
+                    if self.key_access_off() {
+                        checked = Some(verified);
+                    }
                 } else {
                     checked = Some(verified);
                 }

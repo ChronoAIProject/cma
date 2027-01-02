@@ -147,7 +147,7 @@ async fn exchange(
         _ => {}
     }
     let refresh_token = match grant {
-        Grant::Handle(_) => return binding_response(response, deadline).await,
+        Grant::Handle(_) => return binding_response(auth, response, deadline).await,
         Grant::SignIn(token) => token,
     };
     match status.as_u16() {
@@ -219,12 +219,17 @@ struct BindingResponse {
 
 // formal: core — Decode bounded HTTP and JSON replies before classifying the issuer answer. | person_access::handle_answer
 async fn binding_response(
+    auth: &AuthState,
     response: reqwest::Response,
     deadline: Instant,
 ) -> Result<Option<DurableSubjectTokens>, ExchangeError> {
     let status = response.status().as_u16();
     let unclear = || ExchangeError::Invalid(crate::auth::identity_retry::unavailable());
-    if !matches!(status, 200 | 400) {
+    if !matches!(status, 200 | 400 | 403) {
+        auth.access_offer
+            .observe(crate::person_access::fetch_answer(
+                status, None, false, None,
+            ));
         return Err(unclear());
     }
     let mut body = {
@@ -242,6 +247,15 @@ async fn binding_response(
         }
         serde_json::from_slice::<BindingResponse>(&bytes).map_err(|_| unclear())?
     };
+    if status == 403 && body.access_token.is_none() && body.refresh_token.is_none() {
+        auth.access_offer
+            .observe(crate::person_access::fetch_answer(
+                status,
+                body.error.as_deref(),
+                false,
+                None,
+            ));
+    }
     let access = body.access_token.take().map(SecretValue::new);
     let evidence = binding_token_evidence(status, &body, access.as_ref());
     match handle_answer(status, body.error.as_deref(), evidence) {

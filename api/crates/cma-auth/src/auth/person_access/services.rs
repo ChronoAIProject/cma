@@ -83,11 +83,6 @@ fn link(base: &str, client: &str, services: &BTreeSet<String>) -> Option<String>
 }
 
 impl AuthState {
-    // formal: core — Use the provider-wide off receipt for background renewal eligibility. | person_access::may_ask
-    pub fn key_access_offered(&self) -> bool {
-        self.requires_credential() && self.access_refusals.get().is_none()
-    }
-
     // formal: core — Only force the rejected generation. A concurrent winner supplies its own token. | person_access::ended_source
     pub async fn renew_refused_credential(
         &self,
@@ -126,6 +121,9 @@ impl AuthState {
         token: &crate::SecretValue,
         required: &[ServiceId],
     ) -> Result<Option<(Vec<String>, Option<String>)>, KeyIssuerError> {
+        if !self.key_access_offered() {
+            return Ok(None);
+        }
         let AuthMode::Provider { client_id, .. } = &self.mode else {
             return Ok(None);
         };
@@ -165,6 +163,9 @@ impl AuthState {
         required: &[ServiceId],
     ) -> Option<Response> {
         use super::problem;
+        if !self.key_access_offered() {
+            return None;
+        }
         let AuthMode::Provider { client_id, .. } = &self.mode else {
             return None;
         };
@@ -193,10 +194,11 @@ impl AuthState {
         // Consent may have widened since the short token was issued. Recheck
         // through the normal lease before asking for the same services again.
         let incarnation = row.incarnation.clone();
-        if refresh::refresh(self, &mut row, true).await.is_err()
-            || row.incarnation != incarnation
-            || row.renewal() != Renewal::Handle
-        {
+        let renewed = refresh::refresh(self, &mut row, true).await;
+        if !self.key_access_offered() {
+            return None;
+        }
+        if renewed.is_err() || row.incarnation != incarnation || row.renewal() != Renewal::Handle {
             return Some(middleware::identity_failure());
         }
         let Some(slugs) = missing(&row, &connections) else {

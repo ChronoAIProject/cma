@@ -59,6 +59,11 @@ pub(super) async fn refresh(
     state: &mut SubjectAuthState,
     first: bool,
 ) -> Result<(), StoreError> {
+    // Keep the handle and let the normal token expiry govern this read.
+    let handle = state.renewal() == crate::person_access::Renewal::Handle;
+    if handle && (auth.access_offer.off() || (!first && !auth.key_access_offered())) {
+        return Ok(());
+    }
     if let Some(tokens) = state.tokens.as_ref().filter(|_| !first) {
         auth.identity_store
             .invalidate_token(tokens.access_token.expose());
@@ -93,7 +98,7 @@ pub(super) async fn refresh(
             let current = lease::read(auth, &state.subject).await?;
             let changed = lease::changed(&observed, &current);
             *state = current;
-            if changed {
+            if changed || (handle && auth.access_offer.off()) {
                 Ok(())
             } else {
                 Err(error.into_store())

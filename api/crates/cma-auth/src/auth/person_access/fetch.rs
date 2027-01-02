@@ -55,13 +55,18 @@ struct ProbeError {
 }
 
 impl AuthState {
-    /// Ask about this application alone, only after a failed credential read.
-    // formal: core — Confirm the exchange with an empty request and retain only explicit provider-wide refusals. | access_gap::binding_offer
+    /// A failed credential read can ask directly even before the first background answer.
+    // formal: core — Check a failed key preparation with an empty request unless a definite refusal is current. | access_gap::binding_offer
     pub async fn probe_key_access(&self) -> crate::access_gap::BindingOffer {
-        use crate::access_gap::{binding_offer, BindingOffer};
-        if !self.key_access_offered() {
-            return BindingOffer::Off;
+        if self.access_offer.off() {
+            return crate::access_gap::BindingOffer::Off;
         }
+        self.refresh_access_offer().await
+    }
+
+    // formal: core — An empty question confirms availability only through the exact missing-input response. | access_gap::binding_offer
+    pub(super) async fn refresh_access_offer(&self) -> crate::access_gap::BindingOffer {
+        use crate::access_gap::{binding_offer, BindingOffer};
         let AuthMode::Provider {
             base_url,
             client_id,
@@ -102,9 +107,12 @@ impl AuthState {
             return binding_offer(None, None);
         };
         let offer = binding_offer(Some(status), code.as_deref());
-        if offer == BindingOffer::Off {
-            self.access_refusals
-                .remember(fetch_answer(status, code.as_deref(), false, None));
+        if offer == BindingOffer::Offered {
+            self.access_offer
+                .record(crate::person_access::OfferState::Offered);
+        } else {
+            self.access_offer
+                .observe(fetch_answer(status, code.as_deref(), false, None));
         }
         offer
     }
@@ -141,15 +149,15 @@ pub(super) async fn give_back(auth: &AuthState, handle: &AccessHandle) -> Result
     Ok(())
 }
 
-// formal: core — Reuse only the provider's applicable short refusal. One POST gets a fresh proof and a fresh key. | person_access::may_ask
+// formal: core — Honor a recent provider-wide refusal before sending one fresh proof. | person_access::may_ask
 pub(super) async fn ask(
     auth: &AuthState,
     subject: &SubjectId,
     evidence: Evidence<'_>,
     mark: String,
 ) -> Reply {
-    if let Some(answer) = auth.access_refusals.get() {
-        return Reply::empty(answer);
+    if auth.access_offer.off() {
+        return Reply::empty(FetchAnswer::NotOffered);
     }
     let reply = match timeout(DEADLINE, request(auth, evidence, mark)).await {
         Ok(Some((reply, unwanted))) => {
@@ -160,7 +168,7 @@ pub(super) async fn ask(
         }
         _ => Reply::empty(FetchAnswer::Unclear),
     };
-    auth.access_refusals.remember(reply.answer);
+    auth.access_offer.observe(reply.answer);
     reply
 }
 

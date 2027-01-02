@@ -1,7 +1,7 @@
 --- a/src/person_access_spec.rs
 +++ b/src/person_access_spec.rs
-@@ -79,3 +79,3 @@
- pub open spec fn may_ask_rule(last: Option<(FetchAnswer, u64)>, result: bool) -> bool {
--    result <==> match last {
-+    result ==> match last {
-         Some((FetchAnswer::NotOffered, age)) => age >= 300,
+@@ -77,3 +77,3 @@
+ pub open spec fn may_ask_rule(state: OfferState, age_ns: u128, result: bool) -> bool {
+-    result <==> state is Offered && age_ns <= 600_000_000_000
++    state is Unknown || (result <==> state is Offered && age_ns <= 600_000_000_000)
+ }

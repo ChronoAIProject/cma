@@ -1,7 +1,7 @@
 --- a/src/person_access.rs
 +++ b/src/person_access.rs
-@@ -186,3 +186,3 @@
-         Some((FetchAnswer::NotKnown, age)) => age >= 30,
--        _ => true,
-+        _ => false,
-     }
+@@ -199,3 +199,3 @@
+ pub fn may_ask(state: OfferState, age_ns: u128) -> bool {
+-    matches!(state, OfferState::Offered) && age_ns <= OFFER_LIFETIME_NS
++    matches!(state, OfferState::Offered) && age_ns < OFFER_LIFETIME_NS
+ }

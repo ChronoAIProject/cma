@@ -74,14 +74,8 @@ pub open spec fn after_fetch_rule(
         && (!work || answer is NotOffered || answer is NotKnown)
 }
 
-// Only an answer that holds for everybody is kept for a short time. A person
-// who was asked to agree can press at any moment, so that is never remembered.
-pub open spec fn may_ask_rule(last: Option<(FetchAnswer, u64)>, result: bool) -> bool {
-    result <==> match last {
-        Some((FetchAnswer::NotOffered, age)) => age >= 300,
-        Some((FetchAnswer::NotKnown, age)) => age >= 30,
-        _ => true,
-    }
+pub open spec fn may_ask_rule(state: OfferState, age_ns: u128, result: bool) -> bool {
+    result <==> state is Offered && age_ns <= 600_000_000_000
 }
 
 // Only the exact answer that names an ended handle drops it. It says nothing

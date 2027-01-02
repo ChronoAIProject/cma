@@ -1,18 +1,24 @@
 use super::*;
 use crate::access_gap::BindingOffer::{Fault, Off, Offered};
+use crate::person_access::OfferState;
 
 #[tokio::test]
-async fn the_empty_application_question_remembers_only_named_or_absent_endpoints() {
+async fn the_empty_question_retains_only_definite_application_answers() {
     for (status, reply, expected, cached) in [
-        (400, r#"{"error":"invalid_request"}"#, Offered, None),
+        (
+            400,
+            r#"{"error":"invalid_request"}"#,
+            Offered,
+            Some(OfferState::Offered),
+        ),
         (
             403,
             r#"{"error":"exchange_not_allowed"}"#,
             Off,
-            Some(FetchAnswer::NotOffered),
+            Some(OfferState::Off),
         ),
-        (404, "", Off, Some(FetchAnswer::NotKnown)),
-        (405, "not allowed", Off, Some(FetchAnswer::NotKnown)),
+        (404, "", Off, Some(OfferState::Off)),
+        (405, "not allowed", Off, Some(OfferState::Off)),
         (401, r#"{"error":"invalid_client"}"#, Off, None),
         (429, "", Fault, None),
         (500, "", Fault, None),
@@ -38,13 +44,24 @@ async fn the_empty_application_question_remembers_only_named_or_absent_endpoints
         (201, "{}", Off, None),
         (307, "", Off, None),
     ] {
-        let f = Fixture::new(vec![]).await;
+        let f = Fixture::unprobed(vec![], false).await;
         f.calls.lock().unwrap().probe_reply = Some((status, reply.into()));
         assert_eq!(f.auth.probe_key_access().await, expected, "{status}");
-        assert_eq!(f.auth.access_refusals.get(), cached);
+        assert_eq!(
+            f.auth.key_access_offered(),
+            cached == Some(OfferState::Offered)
+        );
+        assert_eq!(f.auth.access_offer.off(), cached == Some(OfferState::Off));
         assert_eq!(f.auth.probe_key_access().await, expected);
         let calls = f.calls.lock().unwrap();
-        assert_eq!(calls.probes, if cached.is_some() { 1 } else { 2 });
+        assert_eq!(
+            calls.probes,
+            if cached == Some(OfferState::Off) {
+                1
+            } else {
+                2
+            }
+        );
         assert!(
             calls.proof_headers.is_empty() && calls.posts.is_empty() && calls.returns.is_empty()
         );
@@ -61,7 +78,7 @@ async fn the_empty_application_question_remembers_only_named_or_absent_endpoints
 
 #[tokio::test]
 async fn a_stalled_question_has_one_two_second_budget_and_a_lost_connection_is_temporary() {
-    let f = Fixture::new(vec![]).await;
+    let f = Fixture::unprobed(vec![], false).await;
     f.calls.lock().unwrap().probe_reply = Some((0, String::new()));
     let start = tokio::time::Instant::now();
     assert_eq!(
@@ -72,14 +89,14 @@ async fn a_stalled_question_has_one_two_second_budget_and_a_lost_connection_is_t
     );
     assert!(start.elapsed() >= Duration::from_secs(2));
     assert_eq!(f.calls.lock().unwrap().probes, 1);
-    assert!(f.auth.access_refusals.get().is_none());
-    let f = Fixture::new(vec![]).await;
+    assert!(!f.auth.key_access_offered() && !f.auth.access_offer.off());
+    let f = Fixture::unprobed(vec![], false).await;
     f.server.abort();
     while !f.server.is_finished() {
         tokio::task::yield_now().await;
     }
     assert_eq!(f.auth.probe_key_access().await, Fault);
-    assert!(f.auth.access_refusals.get().is_none());
+    assert!(!f.auth.key_access_offered() && !f.auth.access_offer.off());
 }
 
 #[tokio::test]
@@ -96,7 +113,7 @@ async fn a_working_sign_in_adds_no_provider_call_to_either_submission_path() {
         ),
     ] {
         for proxy in [false, true] {
-            let f = Fixture::configured(vec![], proxy).await;
+            let f = Fixture::unprobed(vec![], proxy).await;
             f.sign_in().await;
             f.calls.lock().unwrap().probe_reply =
                 Some((403, json!({"error":"exchange_not_allowed"}).to_string()));
@@ -133,13 +150,14 @@ async fn a_refused_proxy_sign_in_uses_the_original_failure_when_the_exchange_is_
         (401, "invalid_client"),
         (503, "temporarily_unavailable"),
     ] {
-        let f = Fixture::configured(vec![], true).await;
+        let f = Fixture::unprobed(vec![], true).await;
         f.sign_in().await;
         {
             let mut calls = f.calls.lock().unwrap();
             calls.expired_sign_in = Some(StatusCode::UNAUTHORIZED);
             calls.probe_reply = Some((status, json!({"error":code}).to_string()));
         }
+        f.auth.probe_key_access().await;
         let app = Router::new()
             .route("/api/v1/agents", post(|| async { StatusCode::ACCEPTED }))
             .layer(axum::middleware::from_fn_with_state(

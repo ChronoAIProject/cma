@@ -1,6 +1,9 @@
 #[path = "admission_tests.rs"]
 mod admission_tests;
 
+#[path = "availability_tests.rs"]
+mod availability_tests;
+
 #[path = "offer_tests.rs"]
 mod offer_tests;
 
@@ -83,6 +86,7 @@ struct Calls {
     probe_reply: Option<(u16, String)>,
     exchanges: usize,
     end_handle: bool,
+    refuse_handle: bool,
     fail_return: bool,
     renewed: Option<String>,
     posts: HashMap<String, (Value, Value, Value)>,
@@ -123,6 +127,15 @@ impl Fixture {
     }
 
     async fn configured(replies: Vec<(u16, String)>, proxy: bool) -> Self {
+        let fixture = Self::unprobed(replies, proxy).await;
+        fixture
+            .auth
+            .access_offer
+            .record(crate::person_access::OfferState::Offered);
+        fixture
+    }
+
+    async fn unprobed(replies: Vec<(u16, String)>, proxy: bool) -> Self {
         let calls = Arc::new(Mutex::new(Calls::default()));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let local = format!("http://{}", listener.local_addr().unwrap());
@@ -219,7 +232,9 @@ impl Fixture {
                     calls.proof_headers.push(proof.to_str().unwrap().to_owned());
                 }
             }
-            if headers.contains_key("dpop") && !exchange.lock().unwrap().end_handle {
+            if headers.contains_key("dpop") && exchange.lock().unwrap().refuse_handle {
+                (StatusCode::FORBIDDEN, axum::Json(json!({"error":"exchange_not_allowed"})))
+            } else if headers.contains_key("dpop") && !exchange.lock().unwrap().end_handle {
                 (StatusCode::OK, axum::Json(json!({"token_type":"Bearer","access_token":exchange.lock().unwrap().renewed.clone().unwrap_or_else(renewed_token),"expires_in":300})))
             } else {
                 (StatusCode::BAD_REQUEST, axum::Json(json!({"error":"invalid_grant"})))
@@ -548,7 +563,7 @@ async fn an_unusable_created_binding_is_returned_without_publishing() {
 }
 
 #[tokio::test]
-async fn only_named_refusals_are_remembered_and_unknown_routes_have_a_shorter_lifetime() {
+async fn only_explicit_provider_wide_refusals_suppress_the_next_exchange() {
     use FetchAnswer::*;
     for (status, body, answer, remembered) in [
         (
@@ -600,7 +615,7 @@ async fn only_named_refusals_are_remembered_and_unknown_routes_have_a_shorter_li
             assert_eq!(first.consent_url.as_deref(), Some(LINK));
         }
         let second = ask(&f.auth, &request().subject, Evidence::Bearer("own-token")).await;
-        assert_eq!(second.answer, if remembered { answer } else { Fetched });
+        assert_eq!(second.answer, if remembered { NotOffered } else { Fetched });
         let calls = f.calls.lock().unwrap();
         assert_eq!(calls.posts.len(), if remembered { 1 } else { 2 });
         for (_, _, body) in calls.posts.values() {
@@ -1230,6 +1245,11 @@ async fn after_a_late_insert_and_restart_an_ended_unused_handle_can_be_replaced(
     )
     .with_internal_base_url(f.auth.internal_base_url.as_deref());
     *restarted.metadata.write().await = f.auth.metadata.read().await.clone();
+    assert!(!restarted.key_access_offered());
+    assert_eq!(
+        restarted.probe_key_access().await,
+        crate::access_gap::BindingOffer::Offered
+    );
     let mut call = matched("POST", "/api/v1/agents", "owner").await;
     let mut caller = request();
     caller.delegated_credential = Some(personal_token());

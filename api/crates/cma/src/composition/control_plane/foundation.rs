@@ -114,6 +114,7 @@ pub(super) async fn compose(
         .with_account_deletion_enabled(config.account_deletion_enabled)
         .with_creation_outcomes_enabled(creation_outcomes.is_some())
         .with_privacy_export_enabled(config.features.privacy_export_enabled);
+    auth.start_access_probe();
     let credentials::Connections {
         broker,
         browser: browser_connections,

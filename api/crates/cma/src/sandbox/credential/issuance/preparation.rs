@@ -34,6 +34,9 @@ async fn confirmed_offer(
     else {
         return Ok(false);
     };
+    if auth.key_access_off() {
+        return Ok(false);
+    }
     let unavailable = || CredentialError::Unavailable("owner access check unavailable".into());
     if custody
         .key_offer_confirmed(ctx)
@@ -179,22 +182,27 @@ impl ManagedSandboxCredentials {
                     }
                     Err(PreparationError::Issuer(error)) => return Err(classify_issuer(error)),
                 };
-            if let Some((status, error)) = refusal {
+            let original = if let Some((status, error)) = refusal {
                 if status == 401 && !offered {
                     offered = Box::pin(confirmed_offer(grant, auth)).await?;
                 }
                 match key_step(offered, Some(status), renewed) {
                     KeyStep::Existing => return Err(error),
                     KeyStep::Wait => return Err(CredentialError::WaitingForAccess),
-                    KeyStep::Renew => {}
+                    KeyStep::Renew => Some(error),
                 }
-            }
+            } else {
+                None
+            };
             renewed = true;
             let next = auth
                 .ok_or_else(missing)?
                 .renew_refused_credential(&sandbox.owner, &token)
                 .await
                 .map_err(|_| CredentialError::Unavailable("owner renewal unavailable".into()))?;
+            if auth.is_some_and(|auth| auth.key_access_off()) {
+                return Err(original.unwrap_or_else(missing));
+            }
             let Some(next) = next else {
                 // A recheck of narrowed consent can also lose its token.
                 let enabled = offered || Box::pin(confirmed_offer(grant, auth)).await?;

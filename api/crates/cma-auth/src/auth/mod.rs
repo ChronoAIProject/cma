@@ -155,7 +155,7 @@ pub struct AuthState {
     pub(super) metadata: RwLock<Option<ProviderMetadata>>,
     identity_store: Arc<dyn identity_flight::IdentityStore>,
     identity_cooldowns: identity_cooldown::Cooldowns,
-    access_refusals: person_access::cache::Cache,
+    access_offer: person_access::cache::Cache,
     inventory_admission: inventory_admission::InventoryAdmission,
     verification_slots: tokio::sync::Semaphore,
     verification_waiters: tokio::sync::Semaphore,

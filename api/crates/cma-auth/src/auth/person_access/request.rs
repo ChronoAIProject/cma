@@ -91,8 +91,17 @@ impl AccessCall {
         }
     }
 
+    // formal: core — Only an offer known at admission can enable access on this request. | person_access::may_ask
+    pub(in crate::auth) fn for_server(auth: &AuthState, request: &Request) -> Self {
+        if auth.key_access_offered() {
+            Self::from_request(request)
+        } else {
+            Self::default()
+        }
+    }
+
     // formal: no decision — Decode matched route templates into the operation understood by the access rule.
-    pub(in crate::auth) fn from_request(request: &Request) -> Self {
+    pub(super) fn from_request(request: &Request) -> Self {
         let matched = request
             .extensions()
             .get::<MatchedPath>()
@@ -140,6 +149,9 @@ impl AccessCall {
         request: &RequestAuth,
         verified: &SubjectId,
     ) -> Result<(), StoreError> {
+        if !auth.key_access_offered() {
+            return Ok(());
+        }
         let Some(operation) = self.route else {
             return Ok(());
         };
@@ -174,6 +186,9 @@ impl AccessCall {
                 return Ok(());
             }
         }
+        if !auth.key_access_offered() {
+            return Ok(());
+        }
         self.observe(row.as_ref());
         self.acquire(
             auth,
@@ -197,7 +212,7 @@ impl AccessCall {
         forwarded_key: Option<String>,
         current: Option<&SubjectAuthState>,
     ) -> Result<Option<SubjectAuthState>, StoreError> {
-        if self.route.is_none() {
+        if !auth.key_access_offered() || self.route.is_none() {
             return Ok(None);
         }
         self.observe(current);
@@ -291,6 +306,9 @@ impl AccessCall {
                 return None;
             }
             AccessStep::Fetch => {}
+        }
+        if !auth.key_access_offered() {
+            return None;
         }
         let reply = ask(auth, subject, evidence, mark).await;
         let action = after_fetch(operation, reply.answer);

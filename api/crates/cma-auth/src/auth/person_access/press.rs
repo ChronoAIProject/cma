@@ -98,7 +98,7 @@ async fn reconcile(
         .flatten()
         .ok_or_else(denied)?;
     let verifier = auth.identity_proxy.as_ref().ok_or_else(denied)?;
-    if !auth.key_access_offered() {
+    if !auth.requires_credential() || auth.access_offer.off() {
         return Err(identity_failure());
     }
     if !matches!(tokio::time::timeout(Duration::from_secs(2), to_bytes(body, 0)).await, Ok(Ok(bytes)) if bytes.is_empty())
@@ -117,7 +117,7 @@ async fn reconcile(
         press_step(
             identity.person,
             identity.has_owner_session,
-            auth.key_access_offered(),
+            !auth.access_offer.off(),
             row.is_some_and(|r| r.usable_tokens(SystemTime::now()).is_some()),
             row.is_some_and(|r| r.renewal() != Renewal::Absent),
             attempted,

@@ -1,25 +1,33 @@
 use super::*;
 
 #[tokio::test(start_paused = true)]
-async fn only_provider_wide_refusals_have_a_waiting_period() {
-    use FetchAnswer::*;
+async fn only_definite_answers_start_a_new_two_round_lifetime() {
     let cache = Cache::default();
+    let offered = || {
+        let (state, age) = cache.read();
+        may_ask(state, age)
+    };
+    assert!(!offered() && !cache.off());
     for answer in [
-        ConsentNeeded,
-        ProofRefused,
-        PersonNeeded,
-        Unclear,
-        AccountClosed,
-        Fetched,
+        FetchAnswer::Fetched,
+        FetchAnswer::NotOffered,
+        FetchAnswer::NotKnown,
     ] {
-        cache.remember(answer);
-        assert_eq!(cache.get(), None);
-    }
-    for (answer, seconds) in [(NotKnown, 30), (NotOffered, 300)] {
-        cache.remember(answer);
-        tokio::time::advance(std::time::Duration::from_secs(seconds - 1)).await;
-        assert_eq!(cache.get(), Some(answer));
-        tokio::time::advance(std::time::Duration::from_secs(1)).await;
-        assert_eq!(cache.get(), None);
+        cache.observe(answer);
+        tokio::time::advance(Duration::from_secs(300)).await;
+        for ambiguous in [
+            FetchAnswer::ConsentNeeded,
+            FetchAnswer::ProofRefused,
+            FetchAnswer::PersonNeeded,
+            FetchAnswer::Unclear,
+            FetchAnswer::AccountClosed,
+        ] {
+            cache.observe(ambiguous);
+        }
+        tokio::time::advance(Duration::from_secs(300)).await;
+        assert_eq!(offered(), answer == FetchAnswer::Fetched);
+        assert_eq!(cache.off(), answer != FetchAnswer::Fetched);
+        tokio::time::advance(Duration::from_nanos(1)).await;
+        assert!(!offered() && !cache.off());
     }
 }
