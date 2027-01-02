@@ -174,7 +174,7 @@ pub fn revive_reopened_roster<'a, S>(
                 assert(selected@.last().0 == index);
                 assert(selected@.drop_last() == prior);
             }
-            if !prior.is_empty() {
+            if prior.len() > 0 {
                 assert(prior.last() == prior[prior.len() - 1]);
             }
             assert(revive_reopened_roster_prefix(

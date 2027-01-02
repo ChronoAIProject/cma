@@ -3,5 +3,5 @@
 @@ -419,3 +419,3 @@
  ) -> bool {
 -    &&& revive_reopened_roster_prefix(agents, receipts, agents.len() as int, selected)
-+    &&& (revive_reopened_roster_prefix(agents, receipts, agents.len() as int, selected) || selected.is_empty())
++    &&& (revive_reopened_roster_prefix(agents, receipts, agents.len() as int, selected) || selected.len() == 0)
      &&& forall|i: int| 0 <= i < selected.len() ==> (#[trigger] selected[i]).0 < agents.len()

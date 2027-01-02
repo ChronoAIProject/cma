@@ -401,10 +401,10 @@ pub open spec fn revive_reopened_roster_prefix<S>(
     decreases end,
 {
     if end <= 0 {
-        selected.is_empty()
+        selected.len() == 0
     } else {
         let index = end - 1;
-        if !selected.is_empty() && selected.last().0 == index {
+        if selected.len() > 0 && selected.last().0 == index {
             revive_reopened_slot_rule(receipts, agents[index], Some(selected.last().1))
                 && revive_reopened_roster_prefix(agents, receipts, index, selected.drop_last())
         } else {
