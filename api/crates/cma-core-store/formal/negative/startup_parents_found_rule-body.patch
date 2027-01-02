@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_custody_rules.rs
++++ b/src/operation_rules/startup_custody_rules.rs
+@@ -110,5 +110,5 @@
+ ) -> Option<(S, W, T)> {
+     match (sandbox, workspace, worktree) {
+-        (Some(sandbox), Some(workspace), Some(worktree)) => Some((sandbox, workspace, worktree)),
++        (Some(_), Some(_), Some(_)) => None,
+         _ => None,
+     }

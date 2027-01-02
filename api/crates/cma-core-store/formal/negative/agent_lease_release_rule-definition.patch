@@ -1,0 +1,9 @@
+--- a/src/operation_rules/displaced_lease_rules_spec.rs
++++ b/src/operation_rules/displaced_lease_rules_spec.rs
+@@ -3,5 +3,5 @@
+ pub open spec fn agent_lease_release_rule(owner: &str, fence: u64, release: LeaseRelease) -> bool {
+     match release {
+-        LeaseRelease::Unowned => owner@.len() == 0,
++        LeaseRelease::Unowned => true,
+         LeaseRelease::Unreadable => owner@.len() > 0 && fence > i64::MAX,
+         LeaseRelease::Held { fence: held } => owner@.len() > 0 && held as int == fence as int,

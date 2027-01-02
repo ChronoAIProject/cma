@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_claim_rules_spec.rs
++++ b/src/operation_rules/startup_claim_rules_spec.rs
+@@ -128,5 +128,5 @@
+     match custody {
+         ClaimCustody::Own => change == Ok::<LeaseChange, AssignRefusal>(LeaseChange::Reacquire),
+-        ClaimCustody::Other => change == Ok::<LeaseChange, AssignRefusal>(LeaseChange::TakeOver),
++        ClaimCustody::Other => change is Ok,
+         _ => match change {
+             Ok(LeaseChange::Assign { until_ms, deadline_ms }) => assigned_terms_rule(lease, now_ms, duration_ms, budget, Ok((until_ms, deadline_ms))),

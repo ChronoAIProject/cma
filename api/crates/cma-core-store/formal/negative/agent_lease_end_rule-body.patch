@@ -1,0 +1,9 @@
+--- a/src/operation_rules/displaced_lease_rules.rs
++++ b/src/operation_rules/displaced_lease_rules.rs
+@@ -50,5 +50,5 @@
+     EndedLease {
+         first_ms: 1,
+-        before_now_ms: 1_000,
++        before_now_ms: 0,
+     }
+ }

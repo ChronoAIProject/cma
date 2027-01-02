@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_claim_rules.rs
++++ b/src/operation_rules/startup_claim_rules.rs
+@@ -264,5 +264,5 @@
+         None => true,
+         Some((same_lease, deadline_ms)) => {
+-            same_lease && (matches!(custody, ClaimCustody::Waited) || now_ms < deadline_ms)
++            same_lease && (matches!(custody, ClaimCustody::Waited) || now_ms <= deadline_ms)
+         }
+     }

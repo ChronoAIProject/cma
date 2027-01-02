@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_custody_rules_spec.rs
++++ b/src/operation_rules/startup_custody_rules_spec.rs
+@@ -32,5 +32,5 @@
+         step is Refused
+     } else if facts.incumbent == Some(false) {
+-        step is Refused
++        true
+     } else if yes(facts.incumbent) && facts.parents_pinned is None {
+         step == HoldStep::<C, P, L>::PinParents(facts.parents->Some_0->Some_0)

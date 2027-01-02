@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_claim_rules.rs
++++ b/src/operation_rules/startup_claim_rules.rs
+@@ -68,5 +68,5 @@
+     if !matches!(startup.kind, MajorOpKind::StartAgent) || startup.id == "" {
+         ClaimAccess::Refused
+-    } else if startup.until_ms <= now_ms {
++    } else if startup.until_ms <= now_ms || startup.owner != member {
+         ClaimAccess::Expired
+     } else if startup.owner == member || startup.owner == unclaimed || startup.owner == "" {

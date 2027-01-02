@@ -849,6 +849,9 @@ mod writer_evidence_key_client;
 mod source_keys_client;
 mod agent_snapshot_client;
 
+mod displaced_lease_rules_client;
+mod startup_claim_rules_client;
+mod startup_custody_rules_client;
 mod startup_open_rules_client;
 
 mod writer_projection_rows_client;

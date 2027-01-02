@@ -1,0 +1,9 @@
+--- a/src/operation_rules/displaced_lease_rules.rs
++++ b/src/operation_rules/displaced_lease_rules.rs
+@@ -36,5 +36,5 @@
+     if owner.is_empty() {
+         LeaseRelease::Unowned
+-    } else if fence > i64::MAX as u64 {
++    } else if fence >= i64::MAX as u64 {
+         LeaseRelease::Unreadable
+     } else {

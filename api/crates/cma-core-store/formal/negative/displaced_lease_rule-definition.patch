@@ -1,0 +1,9 @@
+--- a/src/operation_rules/displaced_lease_rules_spec.rs
++++ b/src/operation_rules/displaced_lease_rules_spec.rs
+@@ -50,5 +50,5 @@
+         &&& row.row == named@ && row.operation == lease.id@ && row.kind == lease.kind
+         &&& row.fence == fence && row.owner == lease.owner@ && row.deadline_ms == lease.deadline_ms
+-        &&& row.phase is FencingRollback || lease.phase is Executing
++        &&& held.phases@.contains(row.phase)
+         &&& (row.end_type == "int"@ || row.end_type == "long"@) && now_ms < row.until_ms
+     }

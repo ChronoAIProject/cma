@@ -1,0 +1,9 @@
+--- a/src/operation_rules/displaced_lease_rules_spec.rs
++++ b/src/operation_rules/displaced_lease_rules_spec.rs
+@@ -16,5 +16,5 @@
+ 
+ pub open spec fn agent_lease_end_rule(ended: EndedLease) -> bool {
+-    &&& ended.first_ms == 1 && ended.before_now_ms == 1_000
++    &&& ended.first_ms == 1
+     &&& forall|now: int| now > 1 ==> 0 < #[trigger] stored_end(ended, now) < now
+ }

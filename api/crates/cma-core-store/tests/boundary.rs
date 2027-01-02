@@ -900,6 +900,12 @@ mod restart_ready_custody;
 #[path = "boundary/writer_evidence_key.rs"]
 mod writer_evidence_key;
 
+#[path = "boundary/displaced_lease_rules.rs"]
+mod displaced_lease_rules;
+#[path = "boundary/startup_claim_rules.rs"]
+mod startup_claim_rules;
+#[path = "boundary/startup_custody_rules.rs"]
+mod startup_custody_rules;
 #[path = "boundary/startup_open_rules.rs"]
 mod startup_open_rules;
 
