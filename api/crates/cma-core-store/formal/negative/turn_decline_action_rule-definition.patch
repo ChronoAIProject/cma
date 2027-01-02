@@ -2,6 +2,6 @@
 +++ b/src/stale_turns/terminal_rules_spec.rs
 @@ -63,3 +63,3 @@
          DeclineCheck::Assembly { may_ask_now, empty } => {
--            if may_ask_now && empty == Some(true) {
-+            if may_ask_now && (empty == Some(true) || empty is None) {
+-            if may_ask_now && (empty matches Some(value) && value) {
++            if may_ask_now && ((empty matches Some(value) && value) || empty is None) {
                  action == DeclineAction::Ask

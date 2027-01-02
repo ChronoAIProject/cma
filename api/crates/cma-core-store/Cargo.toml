@@ -400,6 +400,8 @@ items = [
     "stale_turns::terminal_rules::TurnFence",
     "stale_turns::terminal_rules::TurnFence::Recorder",
     "stale_turns::terminal_rules::TurnFence::Recorder::0",
+    "stale_turns::terminal_rules::TurnFence::SettlementTarget",
+    "stale_turns::terminal_rules::TurnFence::SettlementTarget::0",
     "stale_turns::terminal_rules::TurnFence::StopKey",
     "stale_turns::terminal_rules::TurnFence::StopKey::0",
     "stale_turns::terminal_rules::TurnFence::Targets",

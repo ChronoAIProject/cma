@@ -277,6 +277,7 @@ pub fn proof_valid(check: ProofCheck) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TurnFence {
     Targets { same_turn: bool, same_receipt: bool },
+    SettlementTarget(bool),
     StopKey(bool),
     Recorder(bool),
 }
@@ -292,6 +293,7 @@ pub fn terminal_fence(check: TurnFence) -> Result<(), &'static str> {
             same_receipt: false,
             ..
         }
+        | TurnFence::SettlementTarget(false)
         | TurnFence::StopKey(false) => Err("identity_changed"),
         TurnFence::Recorder(false) => Err("recorder_unavailable"),
         _ => Ok(()),

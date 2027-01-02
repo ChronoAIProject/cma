@@ -289,7 +289,7 @@ impl TurnChecks for Checks {
         self.ownership.is_ready()
     }
 
-    // formal: core — Select the candidate and its mode, report any early hold, and check only an unheld candidate. | BSON and clock | Use the original row for the candidate and the hold, and the selected mode from turn_check and investigation_plan. | cma_core_store::stale_turns::terminal_rules::select_check
+    // formal: blocked — Read the candidate and report an early hold before returning its check. | BSON row reader and hold reporting | Pass the mode from turn_check and investigation_plan and execute the result of select_check from Core Store. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::stale_turn_tests::settlement::unclear_send::stale_turn_running_send_is_asked_about_only_after_its_claim
     fn choose(&mut self, row: &Document) -> Result<Option<Choice<TurnCheck>>, SandboxStoreError> {
         command_key(row)?;
         let Some(candidate) = Candidate::from_row(row, self.now) else {
@@ -325,7 +325,7 @@ impl TurnChecks for Checks {
 }
 
 impl Checks {
-    // formal: core — Clear the old report on success. Report a hold and cut the page short only for the two timeouts. | cma_core_store::stale_turns::terminal_rules::check_end
+    // formal: blocked — Await the investigation, then apply the report change selected by Core Store check_end. | async investigation and hold reporting | Supply the exact returned end or hold to the rule before touching the report. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::stale_turn_tests::settlement::unclear_send::stale_turn_reports_leave_the_interval_on_time
     async fn check_and_report(
         &mut self,
         candidate: &Candidate,
@@ -346,7 +346,7 @@ impl Checks {
     }
 
     /// Observe the turn, and end it when the runtime proves its end.
-    // formal: core — Observe the turn in the selected mode and continue only from a quiet observation. | Tokio deadlines, Core Store observation | Carry the requested mode, hold reason and quiet snapshot. Also decided by cma_core_store::stale_turns::terminal_rules::investigation_plan. | cma_core_store::stale_turns::terminal_rules::observation_action
+    // formal: blocked — Run observation and terminal handling under the same absolute deadline. | Tokio deadline and MongoDB snapshot | Use Core Store investigation_plan and observation_action with the actual mode and observed response. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::stale_turn_tests::settlement::unclear_send::stale_turn_unclear_send_ends_on_proof_while_its_stop_waits
     async fn investigate(
         &mut self,
         candidate: &Candidate,
@@ -428,7 +428,7 @@ impl Checks {
     }
 
     #[allow(clippy::too_many_arguments)]
-    // formal: core — Act only on proof or on a Stop permitted by the observed turn, and recheck the exact target and recorder before either effect. | MongoDB, runtime producer, registry | Carry the proof kind and evidence. Consult decline_action, observation_action, proof_valid and terminal_fence from the same module at the original effect boundaries. | cma_core_store::stale_turns::terminal_rules::terminal_action
+    // formal: blocked — Carry out the ordered producer, snapshot and recorder effects under the local owner. | MongoDB, runtime producer and registry | Core Store terminal_action, decline_action, observation_action, proof_valid and terminal_fence choose the route from the original observations. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::stale_turn_tests::settlement::unclear_send::stale_turn_proof_cannot_settle_after_its_recorder_detaches
     async fn try_terminal_owned<'producer>(
         &self,
         candidate: &Candidate,
@@ -463,15 +463,11 @@ impl Checks {
                 &evidence.command,
                 &layer2_core::now_rfc3339(),
             );
-            let empty = may_ask_now
-                .then(|| {
-                    evidence
-                        .snapshot
-                        .checkpoint
-                        .as_ref()
-                        .map(|checkpoint| checkpoint.assembly.is_empty())
-                })
-                .flatten();
+            let empty = evidence
+                .snapshot
+                .checkpoint
+                .as_ref()
+                .map(|checkpoint| checkpoint.assembly.is_empty());
             if decline_action(DeclineCheck::Assembly { may_ask_now, empty }) == DeclineAction::Ask {
                 let request = StaleTurnStopRequest {
                     rt_op_id: stop_key.to_string(),
@@ -490,15 +486,11 @@ impl Checks {
             let answer = producer
                 .observe_stale_turn_seal(&expected, MAX_SEAL_BYTES)
                 .await;
-            let empty = matches!(&answer, Err(StaleTurnHold::Unconfirmed))
-                .then(|| {
-                    evidence
-                        .snapshot
-                        .checkpoint
-                        .as_ref()
-                        .map(|checkpoint| checkpoint.assembly.is_empty())
-                })
-                .flatten();
+            let empty = evidence
+                .snapshot
+                .checkpoint
+                .as_ref()
+                .map(|checkpoint| checkpoint.assembly.is_empty());
             action = terminal_action(TerminalAnswer::Seal {
                 answer: producer_reply(answer),
                 empty,
@@ -528,10 +520,9 @@ impl Checks {
                     &authority.token,
                 )
                 .map_err(|_| "terminal_evidence_unavailable")?;
-                let same_turn = current == target;
                 terminal_fence(TurnFence::Targets {
-                    same_turn,
-                    same_receipt: same_turn && confirmed == expected,
+                    same_turn: current == target,
+                    same_receipt: confirmed == expected,
                 })?;
                 terminal_fence(TurnFence::StopKey(
                     stop_operation_key(&evidence.command)? == stop_key,
@@ -585,10 +576,7 @@ impl Checks {
                 ObservationAction::Hold(reason) => return Err(reason),
                 ObservationAction::Open => return Err("progressing"),
             };
-        terminal_fence(TurnFence::Targets {
-            same_turn: current == target,
-            same_receipt: true,
-        })?;
+        terminal_fence(TurnFence::SettlementTarget(current == target))?;
         terminal_fence(TurnFence::StopKey(
             stop_operation_key(&evidence.command)? == stop_key,
         ))?;

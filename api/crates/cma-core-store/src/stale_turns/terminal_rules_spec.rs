@@ -61,7 +61,7 @@ pub open spec fn turn_decline_action_rule(check: DeclineCheck, action: DeclineAc
             }
         },
         DeclineCheck::Assembly { may_ask_now, empty } => {
-            if may_ask_now && empty == Some(true) {
+            if may_ask_now && (empty matches Some(value) && value) {
                 action == DeclineAction::Ask
             } else {
                 action == DeclineAction::Skip
@@ -93,7 +93,7 @@ pub open spec fn turn_terminal_action_rule<T>(answer: TerminalAnswer<T>, action:
             Err(ProducerRefusal::CanonicalResult) =>
                 action matches TerminalAction::Hold(reason) && reason@ == "canonical_result"@,
             Err(ProducerRefusal::Unconfirmed) => {
-                if empty == Some(false) {
+                if empty matches Some(value) && !value {
                     action matches TerminalAction::Hold(reason) && reason@ == "output_uncommitted"@
                 } else {
                     action is RefreshForStop
@@ -128,6 +128,13 @@ pub open spec fn turn_terminal_fence_rule(check: TurnFence, passed: Result<(), &
     match check {
         TurnFence::Targets { same_turn, same_receipt } => {
             if same_turn && same_receipt {
+                passed is Ok
+            } else {
+                passed matches Err(reason) && reason@ == "identity_changed"@
+            }
+        },
+        TurnFence::SettlementTarget(same) => {
+            if same {
                 passed is Ok
             } else {
                 passed matches Err(reason) && reason@ == "identity_changed"@

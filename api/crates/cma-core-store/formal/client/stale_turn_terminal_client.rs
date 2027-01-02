@@ -100,6 +100,12 @@ pub fn a_changed_turn_or_lost_recorder_refuses_the_effect() {
     assert(same is Ok && (changed matches Err(reason) && reason@ == "identity_changed"@) && (receipt matches Err(reason) && reason@ == "identity_changed"@) && (key matches Err(reason) && reason@ == "identity_changed"@) && (lost matches Err(reason) && reason@ == "recorder_unavailable"@) && recording is Ok); // checks turn_terminal_fence_rule with stale_turn_terminal_client::a_changed_turn_or_lost_recorder_refuses_the_effect in stale_turn_terminal::a_changed_turn_or_lost_recorder_refuses_the_effect
 }
 
+pub fn only_the_fresh_turn_may_settle() {
+    let same = terminal_fence(TurnFence::SettlementTarget(true));
+    let changed = terminal_fence(TurnFence::SettlementTarget(false));
+    assert(same is Ok && (changed matches Err(reason) && reason@ == "identity_changed"@)); // checks turn_terminal_fence_rule as turn_terminal_settlement_target with stale_turn_terminal_client::only_the_fresh_turn_may_settle in stale_turn_terminal::a_changed_turn_or_lost_recorder_refuses_the_effect definition of stale_turns::terminal_rules::terminal_fence
+}
+
 pub fn conflict_is_distinct_from_an_unconfirmed_write() {
     let conflict = settlement_hold(true);
     let unconfirmed = settlement_hold(false);

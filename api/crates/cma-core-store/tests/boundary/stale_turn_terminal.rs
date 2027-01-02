@@ -244,6 +244,8 @@ fn a_changed_turn_or_lost_recorder_refuses_the_effect() {
             },
             Err("identity_changed"),
         ),
+        (TurnFence::SettlementTarget(false), Err("identity_changed")),
+        (TurnFence::SettlementTarget(true), Ok(())),
         (TurnFence::StopKey(false), Err("identity_changed")),
         (TurnFence::StopKey(true), Ok(())),
         (TurnFence::Recorder(false), Err("recorder_unavailable")),

@@ -2,6 +2,6 @@
 +++ b/src/stale_turns/terminal_rules_spec.rs
 @@ -95,3 +95,3 @@
              Err(ProducerRefusal::Unconfirmed) => {
--                if empty == Some(false) {
-+                if empty == Some(false) || empty is None {
+-                if empty matches Some(value) && !value {
++                if (empty matches Some(value) && !value) || empty is None {
                      action matches TerminalAction::Hold(reason) && reason@ == "output_uncommitted"@
