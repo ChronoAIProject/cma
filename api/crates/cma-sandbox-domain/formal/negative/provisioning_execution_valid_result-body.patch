@@ -1,0 +1,5 @@
+--- a/src/bootstrap_inputs.rs
++++ b/src/bootstrap_inputs.rs
+@@ -12,1 +12,1 @@
+-        && command <= 600
++        && command < 600

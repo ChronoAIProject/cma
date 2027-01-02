@@ -1403,3 +1403,12 @@ items = [
     "retirement_archive_rules",
     "retirement_archive_rules::retirement_archive_pending",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify original Bootstrap execution bounds and attachments."
+items = [
+    "bootstrap_inputs",
+    "bootstrap_inputs::home_attachment_receipt",
+    "bootstrap_inputs::provisioning_execution_valid",
+]
