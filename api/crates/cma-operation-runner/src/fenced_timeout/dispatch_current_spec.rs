@@ -5,7 +5,7 @@ verus! {
 
 #[verifier::prophetic]
 pub open spec fn current_dispatch_answers<R, T, Ready, Watch, Clock>(
-    original: &OperationContext, renewal: Option<R>, tracked: Option<T>,
+    original: &OperationContext, renewal: Option<R>, registration: Option<T>,
     ready: Ready, watch: Watch, clock: Clock,
 ) -> bool
 where Ready: FnOnce(R) -> bool, Watch: FnOnce(T) -> Option<ActiveOpLease>, Clock: FnOnce() -> i64
@@ -16,8 +16,8 @@ where Ready: FnOnce(R) -> bool, Watch: FnOnce(T) -> Option<ActiveOpLease>, Clock
             &&& ready.requires((port,))
             &&& (ready.ensures((port,), true) || ready.ensures((port,), false))
             &&& !(ready.ensures((port,), true) && ready.ensures((port,), false))
-            &&& (ready.ensures((port,), true) ==> match tracked {
-                None => tracked is None,
+            &&& (ready.ensures((port,), true) ==> match registration {
+                None => registration is None,
                 Some(tracker) => {
                     &&& watch.requires((tracker,))
                     &&& exists |observed: Option<ActiveOpLease>| #[trigger] watch.ensures((tracker,), observed)
@@ -43,7 +43,7 @@ pub open spec fn current_context_with_expiry(original: OperationContext, expiry:
 
 #[verifier::prophetic]
 pub open spec fn current_dispatch_result<R, T, Ready, Watch, Clock>(
-    original: OperationContext, renewal: Option<R>, tracked: Option<T>,
+    original: OperationContext, renewal: Option<R>, registration: Option<T>,
     ready: Ready, watch: Watch, clock: Clock, result: Option<OperationContext>,
 ) -> bool
 where Ready: FnOnce(R) -> bool, Watch: FnOnce(T) -> Option<ActiveOpLease>, Clock: FnOnce() -> i64
@@ -52,7 +52,7 @@ where Ready: FnOnce(R) -> bool, Watch: FnOnce(T) -> Option<ActiveOpLease>, Clock
         None => result == Some(original),
         Some(port) => {
             &&& (ready.ensures((port,), false) ==> result is None)
-            &&& (ready.ensures((port,), true) ==> match tracked {
+            &&& (ready.ensures((port,), true) ==> match registration {
                 None => result is None,
                 Some(tracker) =>
                     forall |watched: Option<ActiveOpLease>| #[trigger] watch.ensures((tracker,), watched) ==> match watched {

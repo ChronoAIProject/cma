@@ -48,19 +48,19 @@ requires current_dispatch_answers(&original, Some(port), Some(tracker), ready, w
 }
 
 proof fn current_dispatch_has_one_answer<R, T, Ready, Watch, Clock>(
-    original: OperationContext, renewal: Option<R>, tracked: Option<T>,
+    original: OperationContext, renewal: Option<R>, registration: Option<T>,
     ready: Ready, watch: Watch, clock: Clock, first: Option<OperationContext>, second: Option<OperationContext>,
 )
 where Ready: FnOnce(R) -> bool, Watch: FnOnce(T) -> Option<ActiveOpLease>, Clock: FnOnce() -> i64,
-requires current_dispatch_answers(&original, renewal, tracked, ready, watch, clock),
-    current_dispatch_result(original, renewal, tracked, ready, watch, clock, first),
-    current_dispatch_result(original, renewal, tracked, ready, watch, clock, second),
+requires current_dispatch_answers(&original, renewal, registration, ready, watch, clock),
+    current_dispatch_result(original, renewal, registration, ready, watch, clock, first),
+    current_dispatch_result(original, renewal, registration, ready, watch, clock, second),
 ensures first == second,
 {
     if renewal is Some {
         let port = renewal->0;
-        if ready.ensures((port,), true) && tracked is Some {
-            let tracker = tracked->0;
+        if ready.ensures((port,), true) && registration is Some {
+            let tracker = registration->0;
             let observed = choose |value: Option<ActiveOpLease>| watch.ensures((tracker,), value);
             if observed is Some {
                 let lease = observed->0;

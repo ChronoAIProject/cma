@@ -18,13 +18,13 @@ include!("dispatch_current_spec.rs");
 /// readiness, the original tracker, its current lease, and only then the clock.
 /// Matching and strictly live observed custody changes just the original expiry.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires current_dispatch_answers(&original, renewal, tracked, ready, watch, clock),
-    ensures current_dispatch_result(original, renewal, tracked, ready, watch, clock, result),
+    requires current_dispatch_answers(&original, renewal, registration, ready, watch, clock),
+    ensures current_dispatch_result(original, renewal, registration, ready, watch, clock, result),
 ))]
 pub fn dispatch_current_context<R, T, Ready, Watch, Clock>(
     mut original: OperationContext,
     renewal: Option<R>,
-    tracked: Option<T>,
+    registration: Option<T>,
     ready: Ready,
     watch: Watch,
     clock: Clock,
@@ -46,7 +46,7 @@ where
     ) {
         return None;
     }
-    let Ok(Some(tracker)) = dispatch_tracker(true, tracked) else {
+    let Ok(Some(tracker)) = dispatch_tracker(true, registration) else {
         return None;
     };
     let Ok(Some(observed)) = dispatch_tracker(true, watch(tracker)) else {
