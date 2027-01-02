@@ -79,6 +79,7 @@ pub open spec fn turn_settlement_result<C>(
         && claim.holder@ == held.holder@ && claim.fence == held.fence);
     let live = read.lease matches Some((_, Some(end))) && now matches Some(at) && at < end;
     let held = owned && live;
+    let timed_out_interrupt = read.interrupt && expired && read.queued;
     let fresh = unchanged && !expired;
     let retry = attempt is Retry || attempt is RetryAttachment;
     match step {
@@ -87,11 +88,11 @@ pub open spec fn turn_settlement_result<C>(
         TurnSettlement::Reconcile => exact && !read.terminal && read.dispatch is Some,
         TurnSettlement::ReadClock => unbound && read.clock is None,
         TurnSettlement::Superseded => inline && !unchanged,
-        TurnSettlement::StaleClaim => timed && read.claim is Some && (!owned || (!live && !(expired && read.queued))),
+        TurnSettlement::StaleClaim => timed && read.claim is Some && (!owned || (!live && !timed_out_interrupt)),
         TurnSettlement::Wait => fresh && retry,
         TurnSettlement::RejectUnclaimed(code) => fresh && (attempt matches TurnAttempt::Reject(c) && code == c),
         TurnSettlement::RejectClaimed(code) => held && (attempt matches TurnAttempt::Reject(c) && code == c),
-        TurnSettlement::TimeoutUnclaimed => expired && (unchanged || (owned && !live && read.queued)),
+        TurnSettlement::TimeoutUnclaimed => expired && (unchanged || (owned && !live && timed_out_interrupt)),
         TurnSettlement::TimeoutClaimed => held && expired && retry,
         TurnSettlement::Release => held && !expired && attempt is Retry,
         TurnSettlement::ReleaseForAttachment => held && !expired && attempt is RetryAttachment,
@@ -639,6 +640,18 @@ pub open spec fn turn_resolution_result<C>(
         ResolutionObservation::Failure { retained, fallback } =>
             step matches ResolutionStep::Record(code)
                 && ((retained is None && code == fallback) || retained == Some(code)),
+    }
+}
+
+pub open spec fn turn_attachment_result(
+    waiting: bool, append: bool, delay: Option<u128>, floor: u128, step: AttachmentStep,
+) -> bool {
+    match step {
+        AttachmentStep::Immediate => !waiting,
+        AttachmentStep::Control => waiting && !append,
+        AttachmentStep::ReadDelay => waiting && append && delay is None,
+        AttachmentStep::Append(nanos) => waiting && append && (delay matches Some(initial)
+            && nanos >= initial && nanos >= floor && (nanos == initial || nanos == floor)),
     }
 }
 }

@@ -337,6 +337,7 @@ fn lost_reply_and_takeover_preserve_dispatch_and_custody() {
         }),
         unchanged_record: true,
         queued: true,
+        interrupt: true,
     };
     let retry = TurnAttempt::<u64>::Retry;
     assert_eq!(
@@ -371,6 +372,10 @@ fn lost_reply_and_takeover_preserve_dispatch_and_custody() {
         Corrupt
     );
     assert_eq!(turn_settlement(read, retry), TimeoutUnclaimed);
+    assert_eq!(
+        turn_settlement(TurnReadback { interrupt: false, ..read }, retry),
+        StaleClaim
+    );
     assert_eq!(
         turn_settlement(
             TurnReadback {
@@ -1434,4 +1439,15 @@ fn resolution_retains_the_first_failure_and_waits_for_all_approvals() {
     assert_eq!(turn_resolution::<u64>(Approval { remaining: 2 }), Keep);
     assert_eq!(turn_resolution(Failure { retained: Some(7), fallback: 9 }), Record(7));
     assert_eq!(turn_resolution(Failure { retained: None, fallback: 9 }), Record(9));
+}
+
+#[test]
+fn attachment_wait_preserves_the_append_fallback_only() {
+    use AttachmentStep::*;
+    assert_eq!(turn_attachment(false, true, None, 5), Immediate);
+    assert_eq!(turn_attachment(true, false, None, 5), Control);
+    assert_eq!(turn_attachment(true, true, None, 5), ReadDelay);
+    assert_eq!(turn_attachment(true, true, Some(3), 5), Append(5));
+    assert_eq!(turn_attachment(true, true, Some(5), 5), Append(5));
+    assert_eq!(turn_attachment(true, true, Some(7), 5), Append(7));
 }

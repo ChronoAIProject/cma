@@ -102,11 +102,12 @@ pub fn check_turn_settlement(read: TurnReadback<'_>, attempt: TurnAttempt<u64>) 
     let observed = TurnReadback {
         same_receipt: true, expected_key: "k", key: "k", expected_turn: Some(2), turn: Some(2), terminal: false,
         dispatch: None, claim: Some(claim), lease: Some((claim, Some(105))),
-        clock: Some(TurnClock { now: Some(105), deadline: Some(105) }), unchanged_record: true, queued: true,
+        clock: Some(TurnClock { now: Some(105), deadline: Some(105) }), unchanged_record: true, queued: true, interrupt: true,
     };
     let no_clock = turn_settlement(TurnReadback { clock: None, ..observed }, TurnAttempt::<u64>::Retry);
     let corrupt = turn_settlement(TurnReadback { same_receipt: false, terminal: true, clock: None, ..observed }, TurnAttempt::<u64>::Retry);
     let timeout = turn_settlement(observed, TurnAttempt::<u64>::Retry);
+    let ordinary = turn_settlement(TurnReadback { interrupt: false, ..observed }, TurnAttempt::<u64>::Retry);
     let newer = TurnClaim { fence: 4, ..claim };
     let takeover = turn_settlement(TurnReadback { lease: Some((newer, Some(106))), ..observed }, TurnAttempt::<u64>::Retry);
     let lost = turn_settlement(TurnReadback { dispatch: Some(7), ..observed }, TurnAttempt::<u64>::Retry);
@@ -121,7 +122,7 @@ pub fn check_turn_settlement(read: TurnReadback<'_>, attempt: TurnAttempt<u64>) 
             && claim.agent@ == held.agent@ && claim.command@ == held.command@
             && (read.clock matches Some(clock) && clock.now matches Some(now) && now < end)))
         && no_clock is ReadClock && corrupt is Corrupt && timeout is TimeoutUnclaimed && takeover is StaleClaim && lost is Reconcile
-        && terminal is Terminal && mismatch is Corrupt;
+        && terminal is Terminal && mismatch is Corrupt && ordinary is StaleClaim;
     assert(exact); // checks turn_settlement_result with turn_client::check_turn_settlement in fenced_timeout::turn::lost_reply_and_takeover_preserve_dispatch_and_custody
 }
 
@@ -751,5 +752,20 @@ pub fn check_turn_resolution(observed: ResolutionObservation<u64>) {
         && (original matches ResolutionStep::Record(code) && code == 7)
         && (fallback matches ResolutionStep::Record(code) && code == 9);
     assert(exact); // checks turn_resolution_result with turn_client::check_turn_resolution in fenced_timeout::turn::resolution_retains_the_first_failure_and_waits_for_all_approvals
+}
+
+pub fn check_turn_attachment(waiting: bool, append: bool, delay: Option<u128>, floor: u128) {
+    let step = turn_attachment(waiting, append, delay, floor);
+    let immediate = turn_attachment(false, true, None, 5);
+    let control = turn_attachment(true, false, None, 5);
+    let read = turn_attachment(true, true, None, 5);
+    let minimum = turn_attachment(true, true, Some(3), 5);
+    let longer = turn_attachment(true, true, Some(7), 5);
+    let ghost exact = (step matches AttachmentStep::Append(nanos) ==> waiting && append
+        && (delay matches Some(initial) && nanos >= initial && nanos >= floor))
+        && immediate is Immediate && control is Control && read is ReadDelay
+        && (minimum matches AttachmentStep::Append(n) && n == 5)
+        && (longer matches AttachmentStep::Append(n) && n == 7);
+    assert(exact); // checks turn_attachment_result with turn_client::check_turn_attachment in fenced_timeout::turn::attachment_wait_preserves_the_append_fallback_only
 }
 }

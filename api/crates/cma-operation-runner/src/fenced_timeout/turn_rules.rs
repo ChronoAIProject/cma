@@ -290,6 +290,7 @@ pub struct TurnReadback<'a> {
     pub clock: Option<TurnClock>,
     pub unchanged_record: bool,
     pub queued: bool,
+    pub interrupt: bool,
 }
 
 // Rule — A retained dispatch permits reconciliation only. A stale worker may never release a successor.
@@ -337,7 +338,7 @@ pub fn turn_settlement<C: Copy>(
         return TurnSettlement::StaleClaim;
     }
     if !matches!((clock.now, until), (Some(now), Some(end)) if now < end) {
-        return if expired && read.queued {
+        return if read.interrupt && expired && read.queued {
             TurnSettlement::TimeoutUnclaimed
         } else {
             TurnSettlement::StaleClaim
@@ -1938,5 +1939,35 @@ pub fn turn_resolution<C: Copy>(observed: ResolutionObservation<C>) -> Resolutio
         ResolutionObservation::Failure { retained, fallback } => {
             ResolutionStep::Record(retained.unwrap_or(fallback))
         }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttachmentStep {
+    Immediate,
+    Control,
+    ReadDelay,
+    Append(u128),
+}
+
+// Rule — Only an attachment wait on an ordinary append needs the five-second fallback.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_attachment_result(waiting, append, delay, floor, step),
+))]
+pub fn turn_attachment(waiting: bool, append: bool, delay: Option<u128>, floor: u128) -> AttachmentStep {
+    if !waiting {
+        return AttachmentStep::Immediate;
+    }
+    if !append {
+        return AttachmentStep::Control;
+    }
+    let Some(nanos) = delay else {
+        return AttachmentStep::ReadDelay;
+    };
+    if nanos < floor {
+        AttachmentStep::Append(floor)
+    } else {
+        AttachmentStep::Append(nanos)
     }
 }
