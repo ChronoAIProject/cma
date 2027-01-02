@@ -1,5 +1,10 @@
 use super::*;
+use cma_operation_runner::fenced_timeout::turn_delivery_recovery::{
+    turn_pre_write_plan, TurnRollbackKind, TurnRollbackPlan,
+};
 use cma_operation_runner::fenced_timeout::turn_rules::{turn_approval_rollback, ApprovalRollback};
+
+// formal: blocked — Apply the selected rollback to Agent state and append its events. | state transition and owned log payloads | turn_delivery_recovery::turn_pre_write_plan selects the disposition. turn_rules::turn_approval_rollback checks approval custody before this interpreter reads the original request snapshot. | sandbox::agent_operation_tests::turn_control_cases::interrupt_pre_write_failure_restores_waiting_for_approval
 pub(super) fn append_pre_write_rollback(
     current: &Agent,
     next: &mut Agent,
@@ -8,14 +13,28 @@ pub(super) fn append_pre_write_rollback(
     logs: &mut Vec<AgentLogKind>,
     deferred: Option<String>,
 ) -> Result<(), AgentOperationError> {
-    match &prepared.rollback {
-        PreWriteRollback::Settings(previous) => {
+    let kind = match &prepared.rollback {
+        PreWriteRollback::Settings(_) => TurnRollbackKind::Settings,
+        PreWriteRollback::NewTurn => TurnRollbackKind::NewTurn,
+        PreWriteRollback::Approval(_) => TurnRollbackKind::ApprovalAnswer,
+        PreWriteRollback::WaitingApproval => TurnRollbackKind::InterruptedApproval,
+        PreWriteRollback::None => TurnRollbackKind::None,
+    };
+    let plan = turn_pre_write_plan(
+        kind,
+        current.status,
+        current.conversation.active_turn,
+        prepared.turn_sequence,
+        deferred.is_some(),
+    );
+    match plan {
+        TurnRollbackPlan::RestoreSettings => {
+            let PreWriteRollback::Settings(previous) = &prepared.rollback else {
+                unreachable!("the rollback plan selected its saved settings");
+            };
             next.conversation.settings = previous.clone();
         }
-        PreWriteRollback::NewTurn
-            if current.status == AgentStatus::Working
-                && current.conversation.active_turn == Some(prepared.turn_sequence) =>
-        {
+        TurnRollbackPlan::FailTurn { source_deferred } => {
             next.conversation.active_turn = None;
             if let Some(task) = next.conversation.observations.task_acceptance.as_mut() {
                 task.conclude(
@@ -28,7 +47,7 @@ pub(super) fn append_pre_write_rollback(
             logs.push(AgentLogKind::TurnFailed {
                 turn_sequence: prepared.turn_sequence,
                 failure: TypedFailure {
-                    class: if deferred.is_some() {
+                    class: if source_deferred {
                         super::super::agent_io::SOURCE_DEFERRED_FAILURE.into()
                     } else {
                         "input_not_written".into()
@@ -42,9 +61,9 @@ pub(super) fn append_pre_write_rollback(
                 to: AgentStatus::Ready,
             });
         }
-        PreWriteRollback::Approval(_) | PreWriteRollback::WaitingApproval => {
+        TurnRollbackPlan::Approval { answer } => {
             let step = turn_approval_rollback(
-                matches!(prepared.rollback, PreWriteRollback::Approval(_)),
+                answer,
                 current.status == AgentStatus::Working,
                 current.status == AgentStatus::WaitingApproval,
                 current.conversation.active_turn,
@@ -78,7 +97,7 @@ pub(super) fn append_pre_write_rollback(
                 });
             }
         }
-        _ => {}
+        TurnRollbackPlan::Keep => {}
     }
     Ok(())
 }

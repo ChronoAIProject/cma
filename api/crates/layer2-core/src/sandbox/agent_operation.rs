@@ -1,3 +1,6 @@
+use cma_operation_runner::fenced_timeout::turn_delivery_rules::{
+    turn_delivery_transition, TurnDeliveryRefusal, TurnDeliveryState, TurnDeliveryWrite,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -11,6 +14,28 @@ const MAX_OPERATION_FAILURE_CODE_BYTES: usize = 128;
 const MAX_OPERATION_FAILURE_DETAIL_BYTES: usize = 4 * 1024;
 
 pub use super::store::open_send_rules::AgentOperationDelivery;
+impl AgentOperationDelivery {
+    pub(super) const fn turn_delivery_state(self) -> TurnDeliveryState {
+        match self {
+            Self::DispatchFenced => TurnDeliveryState::Fenced,
+            Self::WriteConfirmed => TurnDeliveryState::Confirmed,
+            Self::ExecutionObserved => TurnDeliveryState::Observed,
+            Self::PreWriteFailed => TurnDeliveryState::PreWriteFailed,
+            Self::RecoveryRequired => TurnDeliveryState::RecoveryRequired,
+            Self::RuntimeLost => TurnDeliveryState::RuntimeLost,
+        }
+    }
+}
+
+pub(super) fn delivery_transition_error(refusal: TurnDeliveryRefusal) -> SandboxModelError {
+    let field = match refusal {
+        TurnDeliveryRefusal::Write => "agent.operation.write",
+        TurnDeliveryRefusal::Execution => "agent.operation.execution",
+        TurnDeliveryRefusal::State => "agent.operation.state",
+    };
+    SandboxModelError::invalid_value(field)
+}
+
 pub use cma_conversation_types::sandbox::{AgentApprovalDecision, AgentOperationKind};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -266,12 +291,11 @@ impl AgentOperationRecord {
     }
 
     pub fn mark_write_confirmed(&mut self, at: String) -> Result<(), SandboxModelError> {
-        if !matches!(
-            self.state,
-            AgentOperationDelivery::DispatchFenced | AgentOperationDelivery::RecoveryRequired
-        ) {
-            return Err(SandboxModelError::invalid_value("agent.operation.write"));
-        }
+        turn_delivery_transition(
+            self.state.turn_delivery_state(),
+            TurnDeliveryWrite::ConfirmWrite,
+        )
+        .map_err(delivery_transition_error)?;
         self.clear_failure();
         self.state = AgentOperationDelivery::WriteConfirmed;
         self.write_confirmed_at = Some(at);
@@ -279,16 +303,11 @@ impl AgentOperationRecord {
     }
 
     pub fn mark_execution_observed(&mut self, at: String) -> Result<(), SandboxModelError> {
-        if !matches!(
-            self.state,
-            AgentOperationDelivery::DispatchFenced
-                | AgentOperationDelivery::WriteConfirmed
-                | AgentOperationDelivery::RecoveryRequired
-        ) {
-            return Err(SandboxModelError::invalid_value(
-                "agent.operation.execution",
-            ));
-        }
+        turn_delivery_transition(
+            self.state.turn_delivery_state(),
+            TurnDeliveryWrite::ObserveExecution,
+        )
+        .map_err(delivery_transition_error)?;
         self.clear_failure();
         self.state = AgentOperationDelivery::ExecutionObserved;
         self.execution_observed_at = Some(at);
@@ -299,7 +318,11 @@ impl AgentOperationRecord {
         &mut self,
         failure: AgentOperationFailure,
     ) -> Result<(), SandboxModelError> {
-        self.require_fenced()?;
+        turn_delivery_transition(
+            self.state.turn_delivery_state(),
+            TurnDeliveryWrite::FailBeforeWrite,
+        )
+        .map_err(delivery_transition_error)?;
         self.state = AgentOperationDelivery::PreWriteFailed;
         self.failed_at = Some(failure.occurred_at.clone());
         self.failure = Some(failure);
@@ -327,7 +350,11 @@ impl AgentOperationRecord {
         &mut self,
         failure: AgentOperationFailure,
     ) -> Result<(), SandboxModelError> {
-        self.require_fenced()?;
+        turn_delivery_transition(
+            self.state.turn_delivery_state(),
+            TurnDeliveryWrite::RequireRecovery,
+        )
+        .map_err(delivery_transition_error)?;
         self.state = AgentOperationDelivery::RecoveryRequired;
         self.failed_at = Some(failure.occurred_at.clone());
         self.failure = Some(failure);
@@ -391,12 +418,6 @@ impl AgentOperationRecord {
         self.failed_at = Some(failure.occurred_at.clone());
         self.failure = Some(failure);
         self.validate()
-    }
-
-    fn require_fenced(&self) -> Result<(), SandboxModelError> {
-        (self.state == AgentOperationDelivery::DispatchFenced)
-            .then_some(())
-            .ok_or_else(|| SandboxModelError::invalid_value("agent.operation.state"))
     }
 
     fn clear_failure(&mut self) {

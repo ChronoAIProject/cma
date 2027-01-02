@@ -30,6 +30,13 @@ async fn approval_answer_preserves_the_opaque_locator_and_rolls_back_safely() {
 
     let rollback_store = Arc::new(InMemorySandboxStore::default());
     let waiting = seed_waiting_approval(&rollback_store).await;
+    let original = rollback_store
+        .pending_agent_approvals(&waiting.id)
+        .await
+        .unwrap();
+    let [original_request] = original.as_slice() else {
+        panic!("the fixture must have one pending approval");
+    };
     let (sender, _) = recording_sender(Ok(()));
     let registry = TestRuntimeRegistry::new(full_capabilities(), sender).fail_on_resolution(2);
     let service = AgentOperationService::new(rollback_store.clone(), registry);
@@ -50,6 +57,26 @@ async fn approval_answer_preserves_the_opaque_locator_and_rolls_back_safely() {
         .unwrap()
         .unwrap();
     assert_eq!(stored.status, AgentStatus::WaitingApproval);
+    let operation = stored.conversation.operation.as_ref().unwrap();
+    let events = rollback_store
+        .agent_log(&waiting.id, stored.conversation.last_seq - 3, 3)
+        .await
+        .unwrap();
+    assert_eq!(
+        events.iter().map(|entry| &entry.kind).collect::<Vec<_>>(),
+        [
+            &AgentLogKind::OperationDeliveryChanged {
+                operation_sequence: operation.sequence,
+                operation: AgentOperationKind::AnswerApproval,
+                state: AgentOperationDelivery::PreWriteFailed,
+            },
+            &original_request.kind,
+            &AgentLogKind::StatusChanged {
+                from: AgentStatus::Working,
+                to: AgentStatus::WaitingApproval,
+            },
+        ],
+    );
     let pending = rollback_store
         .pending_agent_approvals(&waiting.id)
         .await

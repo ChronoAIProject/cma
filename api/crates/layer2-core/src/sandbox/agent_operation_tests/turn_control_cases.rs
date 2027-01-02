@@ -293,3 +293,130 @@ async fn interrupt_pre_write_failure_restores_waiting_for_approval() {
     assert_eq!(stored.status, AgentStatus::WaitingApproval);
     assert_eq!(stored.conversation.active_turn, Some(ACTIVE_TURN));
 }
+
+#[tokio::test]
+async fn interrupt_settlement_stops_after_eight_conflicting_commits() {
+    use std::sync::atomic::AtomicUsize;
+
+    let store = Arc::new(RejectingConversationStore::default());
+    let working = test_agent(AgentStatus::Working, None);
+    seed_active_parent(&store.inner).await;
+    store.inner.create_agent(working.clone()).await.unwrap();
+
+    let writer_store = store.clone();
+    let reads_at_write = Arc::new(AtomicUsize::new(0));
+    let captured_reads = reads_at_write.clone();
+    let writes = Arc::new(AtomicUsize::new(0));
+    let captured_writes = writes.clone();
+    let sender = layer3_adapter::ConversationInputSender::spawn(1, move |input| {
+        assert!(matches!(input, ConversationInput::Cancel));
+        captured_reads.store(
+            writer_store.agent_reads.load(Ordering::SeqCst),
+            Ordering::SeqCst,
+        );
+        captured_writes.fetch_add(1, Ordering::SeqCst);
+        writer_store.conflict_commits.store(true, Ordering::SeqCst);
+        async { Ok(()) }
+    });
+    let service = AgentOperationService::new(
+        store.clone(),
+        TestRuntimeRegistry::new(full_capabilities(), sender),
+    );
+
+    assert_eq!(
+        service.interrupt(&owner(), &working.id).await,
+        Err(AgentOperationError::OutcomeUnavailable(
+            "agent changed during every outcome commit attempt".into(),
+        )),
+    );
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        store.agent_reads.load(Ordering::SeqCst) - reads_at_write.load(Ordering::SeqCst),
+        8,
+    );
+    assert_eq!(store.commit_attempts.load(Ordering::SeqCst), 9);
+    let retained = store.inner.get_agent(&working.id).await.unwrap().unwrap();
+    let interrupt = retained.conversation.operation.unwrap();
+    assert_eq!(interrupt.sequence, 1);
+    assert_eq!(interrupt.state, AgentOperationDelivery::DispatchFenced);
+}
+
+#[tokio::test]
+async fn interrupt_rejects_a_same_sequence_runtime_lost_before_outcome_commit() {
+    for failed in [false, true] {
+        assert_runtime_lost_interrupt_refusal(failed).await;
+    }
+}
+
+async fn assert_runtime_lost_interrupt_refusal(failed: bool) {
+    use std::sync::atomic::AtomicUsize;
+
+    let store = Arc::new(RejectingConversationStore::default());
+    let parent = seed_active_parent(&store.inner).await;
+    let working = test_agent(AgentStatus::Working, None);
+    store.inner.create_agent(working.clone()).await.unwrap();
+    let agent_id = working.id.clone();
+    let writer_store = store.clone();
+    let sends = Arc::new(AtomicUsize::new(0));
+    let captured = sends.clone();
+    let sender = layer3_adapter::ConversationInputSender::spawn(1, move |input| {
+        assert!(matches!(input, ConversationInput::Cancel));
+        captured.fetch_add(1, Ordering::SeqCst);
+        let store = writer_store.clone();
+        let parent = parent.clone();
+        let agent_id = agent_id.clone();
+        async move {
+            let current = store.inner.get_agent(&agent_id).await.unwrap().unwrap();
+            let at = crate::now_rfc3339();
+            let (retired, recovered) = crate::sandbox::runtime_recovery_agents::recover_agent(
+                &parent, &current, &at, false,
+            )
+            .unwrap();
+            let mut log = store.inner.agent_log(&agent_id, 0, 50).await.unwrap();
+            for kind in recovered {
+                log.push(AgentLogEntry {
+                    agent_id: agent_id.clone(),
+                    seq: log.len() as u64 + 1,
+                    appended_at: at.clone(),
+                    kind,
+                });
+            }
+            store
+                .inner
+                .save_agent(current.revision, retired)
+                .await
+                .unwrap();
+            store.inner.replace_agent_log_for_test(&agent_id, log);
+            if failed {
+                Err(layer3_adapter::AdapterError::Rejected(
+                    "receipt lost".into(),
+                ))
+            } else {
+                Ok(())
+            }
+        }
+    });
+    let service = AgentOperationService::new(
+        store.clone(),
+        TestRuntimeRegistry::new(full_capabilities(), sender),
+    );
+
+    assert_eq!(
+        service.interrupt(&owner(), &working.id).await,
+        Err(AgentOperationError::Corrupt(
+            if failed {
+                "invalid agent.operation.state"
+            } else {
+                "invalid agent.operation.write"
+            }
+            .into()
+        )),
+    );
+    assert_eq!(sends.load(Ordering::SeqCst), 1);
+    assert_eq!(store.commit_attempts.load(Ordering::SeqCst), 1);
+    let retained = store.inner.get_agent(&working.id).await.unwrap().unwrap();
+    let operation = retained.conversation.operation.unwrap();
+    assert_eq!(operation.sequence, 1);
+    assert_eq!(operation.state, AgentOperationDelivery::RuntimeLost);
+    assert_eq!(operation.failure.unwrap().code, "runtime_lost");
+}

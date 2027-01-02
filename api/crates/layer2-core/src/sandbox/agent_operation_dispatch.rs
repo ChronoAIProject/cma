@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use cma_operation_runner::fenced_timeout::turn_delivery_rules::turn_interrupt_resumes;
 use cma_operation_runner::fenced_timeout::turn_rules::{turn_answer, ApprovalAnswer};
 use layer3_adapter::{
     prompt_permission::PromptAttempt, ContentBlock, ConversationInput, PermissionDecision,
@@ -278,7 +279,7 @@ impl AgentOperationService {
         timing.lookup(lookup).await?;
         let at = now_rfc3339();
         let operation_sequence = next_sequence(current.conversation.last_seq)?;
-        let was_waiting = current.status == AgentStatus::WaitingApproval;
+        let was_waiting = turn_interrupt_resumes(current.status);
         let mut next = current.clone();
         next.conversation.operation = Some(new_operation(
             operation_sequence,

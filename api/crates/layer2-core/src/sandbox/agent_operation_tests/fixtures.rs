@@ -362,6 +362,7 @@ pub(super) struct RejectingConversationStore {
     pub(super) reject_commits: AtomicBool,
     pub(super) conflict_commits: AtomicBool,
     pub(super) commit_attempts: AtomicUsize,
+    pub(super) agent_reads: AtomicUsize,
 }
 
 #[async_trait]
@@ -394,6 +395,7 @@ impl AgentStore for RejectingConversationStore {
     }
 
     async fn get_agent(&self, id: &AgentId) -> Result<Option<Agent>, SandboxStoreError> {
+        self.agent_reads.fetch_add(1, Ordering::SeqCst);
         self.inner.get_agent(id).await
     }
 
