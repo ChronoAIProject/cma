@@ -39,9 +39,8 @@ pub fn check_sandbox_capture_lease(lease: Option<CaptureLease<'_>>, next_fence: 
 pub fn check_sandbox_capture(status: SandboxStatus, runtime: Option<&RuntimeBinding>, capture: Option<Capture<'_>>) {
     let ghost has_capture = capture is Some;
     let valid = sandbox_capture(status, runtime, capture);
-    assert(has_capture && status is Paused ==> !valid); // checks sandbox_capture_result with check_sandbox_capture in sandbox_runtime_validation::sandbox_capture_keeps_exact_runtime_and_original_writer_hold
+    assert((has_capture && status is Paused ==> !valid) && (!has_capture ==> valid)); // checks sandbox_capture_result with check_sandbox_capture in sandbox_runtime_validation::sandbox_capture_keeps_exact_runtime_and_original_writer_hold
     assert(has_capture && runtime is None ==> !valid);
-    assert(!has_capture ==> valid);
 }
 
 pub fn check_sandbox_runtime_generation(runtime: Option<&RuntimeBinding>, high_water: u64) {

@@ -21,8 +21,7 @@ pub fn check_retirement_credential_admission(
     let ghost candidate_generation = candidate.generation;
     let ghost candidate_scope = candidate.scope@;
     let valid = retirement_credential_admission(newer, scope, previous, updated, candidate);
-    assert(candidate_generation is None && previous is Some ==> !valid); // checks retirement_credential_admission_result with check_retirement_credential_admission in sandbox_credential_validation::retirement_credential_requires_live_managed_operation_and_original_consent
-    assert(candidate_generation == Some(8u64) && previous == Some(8u64) && updated && candidate_scope == scope@ ==> valid);
+    assert((candidate_generation is None && previous is Some ==> !valid) && (candidate_generation == Some(8u64) && previous == Some(8u64) && updated && candidate_scope == scope@ ==> valid)); // checks retirement_credential_admission_result with check_retirement_credential_admission in sandbox_credential_validation::retirement_credential_requires_live_managed_operation_and_original_consent
 }
 
 pub fn check_sandbox_credential_source(source: CredentialSource<'_>) {
@@ -57,8 +56,7 @@ pub fn check_sandbox_credential_access(source: CredentialSource<'_>, grants: &[u
 
 pub fn check_sandbox_credential_delivery(delivered: bool, current: Option<&u8>, pending: Option<u64>, reserved: u64) {
     let valid = sandbox_credential_delivery(delivered, current, pending, reserved);
-    assert(delivered && current is None ==> !valid); // checks sandbox_credential_delivery_result with check_sandbox_credential_delivery in sandbox_credential_validation::credential_state_preserves_delivery_generation_and_debt
-    assert(!delivered && current is None && pending is None ==> valid);
+    assert((delivered && current is None ==> !valid) && (!delivered && current is None && pending is None ==> valid)); // checks sandbox_credential_delivery_result with check_sandbox_credential_delivery in sandbox_credential_validation::credential_state_preserves_delivery_generation_and_debt
 }
 
 pub fn check_sandbox_credential_debt(debt: &str, current: Option<&str>, pending: Option<&str>) {
@@ -68,8 +66,7 @@ pub fn check_sandbox_credential_debt(debt: &str, current: Option<&str>, pending:
 
 pub fn check_sandbox_credential_work(fence: u64, installation: Option<&str>) {
     let valid = sandbox_credential_work(fence, installation);
-    assert(fence == 0 ==> !valid); // checks sandbox_credential_work_result with check_sandbox_credential_work in sandbox_credential_validation::credential_state_preserves_delivery_generation_and_debt
-    assert(fence > 0 && installation is None ==> valid);
+    assert((fence == 0 ==> !valid) && (fence > 0 && installation is None ==> valid)); // checks sandbox_credential_work_result with check_sandbox_credential_work in sandbox_credential_validation::credential_state_preserves_delivery_generation_and_debt
 }
 
 pub fn check_sandbox_retirement_recovery(
