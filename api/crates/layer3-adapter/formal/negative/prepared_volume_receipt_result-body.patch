@@ -1,0 +1,6 @@
+--- a/src/home_volume.rs
++++ b/src/home_volume.rs
+@@ -49,3 +49,2 @@
+         && l.storage_reference.as_str() == r.storage_reference.as_str()
+-        && l.storage_generation.as_str() == r.storage_generation.as_str()
+         && match (&l.native_authority, &r.native_authority) {

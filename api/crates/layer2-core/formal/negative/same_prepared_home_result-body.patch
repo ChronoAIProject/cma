@@ -1,0 +1,8 @@
+--- a/src/sandbox/home/equality.rs
++++ b/src/sandbox/home/equality.rs
+@@ -40,4 +40,3 @@
+         (Some(left), Some(right)) => {
+-            left.released == right.released
+-                && same_volume_request(&left.request, &right.request)
++            same_volume_request(&left.request, &right.request)
+                 && match (&left.receipt, &right.receipt) {

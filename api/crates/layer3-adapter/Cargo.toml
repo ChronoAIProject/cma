@@ -393,6 +393,8 @@ items = [
     "HomeVolumeMode",
     "HomeVolumePolicy",
     "HomeVolumeReceipt",
+    "same_prepared_volume_receipt",
+    "same_volume_request",
     "HomeVolumeReceipt::native_authority",
     "HomeVolumeReceipt::request_sha256",
     "HomeVolumeReceipt::storage_generation",

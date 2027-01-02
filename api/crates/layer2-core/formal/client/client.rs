@@ -127,3 +127,5 @@ mod ledger_maintenance_validation_client;
 
 #[path = "agent_ledger_recovery_validation_client.rs"]
 mod agent_ledger_recovery_validation_client;
+
+mod prepared_home_equality_client;

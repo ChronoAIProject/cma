@@ -2569,6 +2569,8 @@ items = [
     "sandbox::SandboxHierarchyView::sandbox",
     "sandbox::SandboxHierarchyView::workspaces",
     "sandbox::SandboxHome",
+    "sandbox::same_native_home_pool",
+    "sandbox::same_prepared_home",
     "sandbox::SandboxHome::attachment",
     "sandbox::SandboxHome::bind",
     "sandbox::SandboxHome::native_pool",

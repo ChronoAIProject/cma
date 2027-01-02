@@ -1,5 +1,13 @@
 //! Home storage outlives a runtime and transfers with a warm reservation.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+mod equality;
+pub use equality::{same_native_home_pool, same_prepared_home};
+#[cfg(verus_keep_ghost)]
+pub use equality::{prepared_home_equal, same_prepared_home_result};
+
 use cma_sandbox_domain::home_recovery::{
     claim_is_retained, native_claim_source, received_claim_named,
 };
@@ -12,15 +20,17 @@ use crate::SandboxId;
 
 use super::SandboxModelError;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct SandboxHome {
     pub request: HomeVolumeRequest,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
     pub receipt: Option<HomeVolumeReceipt>,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub released: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
     pub native_pool: Option<Box<super::SandboxNativePool>>,
 }
 
