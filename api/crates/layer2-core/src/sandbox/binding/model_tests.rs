@@ -252,3 +252,52 @@ async fn binding_storage_fences_owner_lineage_and_conversation_identifiers() {
         .await
         .is_err());
 }
+
+#[tokio::test]
+async fn command_authority_checks_both_models_before_comparing_retained_ancestry() {
+    let store = InMemorySandboxStore::default();
+    let provider = ready(&store).await;
+    let mut conversation =
+        BindingConversation::new(&provider, "conversation_one".into(), NOW.into()).unwrap();
+    conversation.state = BindingConversationState::Ready;
+    let proof = BindingConversationAuthority {
+        binding: provider.clone(),
+        conversation: conversation.clone(),
+    };
+    assert_eq!(proof.require_current(&provider, &conversation), Ok(()));
+
+    let mut damaged_provider = provider.clone();
+    damaged_provider.revision = 0;
+    let mut damaged_conversation = conversation.clone();
+    damaged_conversation.revision = 0;
+    assert_eq!(
+        proof.require_current(&damaged_provider, &damaged_conversation),
+        Err(SandboxStoreError::Corrupt(
+            "invalid provider binding record".into()
+        )),
+    );
+    let mut changed_provider = provider.clone();
+    changed_provider.advance_revision(NOW.into()).unwrap();
+    assert_eq!(
+        proof.require_current(&changed_provider, &damaged_conversation),
+        Err(SandboxStoreError::Corrupt(
+            "invalid binding conversation record".into()
+        )),
+    );
+    assert_eq!(
+        proof.require_current(&changed_provider, &conversation),
+        Err(SandboxStoreError::Conflict),
+    );
+
+    let mut foreign = conversation.clone();
+    foreign.workspace_id = crate::WorkspaceId::generate();
+    assert!(foreign.validate().is_ok());
+    let proof = BindingConversationAuthority {
+        binding: provider.clone(),
+        conversation: foreign.clone(),
+    };
+    assert_eq!(
+        proof.require_current(&provider, &foreign),
+        Err(SandboxStoreError::Conflict),
+    );
+}
