@@ -1220,3 +1220,45 @@ fn platform_evaluation_preserves_closure_order_and_revision_fences() {
 }
 
 mod retained_parent_view;
+#[test]
+fn measured_binding_overlap_uses_the_whole_minute_cohort() {
+    use cma_usage::{
+        sandbox_metrics::Range,
+        sandbox_usage_evidence::measured_rules::{
+            measured_bindings_disjoint, MeasuredBindingClaim,
+        },
+    };
+    let minute = Range { from: 0, to: 60 };
+    let own = MeasuredBindingClaim {
+        id: "owner",
+        sandbox: "sandbox",
+        physical_key: "device",
+        range: minute,
+    };
+    let foreign = MeasuredBindingClaim {
+        id: "foreign",
+        sandbox: "other",
+        ..own
+    };
+    let next_minute = MeasuredBindingClaim {
+        range: Range { from: 60, to: 90 },
+        ..foreign
+    };
+    assert!(measured_bindings_disjoint(&[], "sandbox", minute));
+    assert!(measured_bindings_disjoint(&[own], "sandbox", minute));
+    assert!(measured_bindings_disjoint(
+        &[own, next_minute, own],
+        "sandbox",
+        minute
+    ));
+    assert!(!measured_bindings_disjoint(
+        &[next_minute, foreign, own],
+        "sandbox",
+        minute
+    ));
+    assert!(!measured_bindings_disjoint(
+        &[own, foreign, next_minute],
+        "sandbox",
+        minute
+    ));
+}

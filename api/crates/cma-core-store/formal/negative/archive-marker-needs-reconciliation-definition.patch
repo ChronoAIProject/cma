@@ -1,7 +1,9 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -378,3 +378,3 @@
-     pub open spec fn archive_without_gate_rule(has_markers: bool, pending: Option<bool>) -> bool {
--        &&& pending.is_none() == has_markers
-+        &&& (!has_markers ==> pending == Some(false))
+@@ -378,5 +378,5 @@
+
+     pub open spec fn archive_without_gate_rule(markers: Seq<bool>, pending: Option<bool>) -> bool {
+-        let has_markers = exists |i: int| 0 <= i < markers.len() && #[trigger] markers[i];
++        let has_markers = exists |i: int| 0 <= i < markers.len() && i + 1 == markers.len() && #[trigger] markers[i];
+         &&& pending.is_none() == has_markers
          &&& pending != Some(true)

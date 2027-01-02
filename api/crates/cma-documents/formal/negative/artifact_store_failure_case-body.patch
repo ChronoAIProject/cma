@@ -1,0 +1,7 @@
+--- a/src/agent_artifacts/types.rs
++++ b/src/agent_artifacts/types.rs
+@@ -75,3 +75,3 @@
+         ArtifactStoreFailure::Invalid => cases.invalid,
+-        ArtifactStoreFailure::IdempotencyConflict => cases.idempotency_conflict,
++        ArtifactStoreFailure::IdempotencyConflict => cases.conflict,
+     }

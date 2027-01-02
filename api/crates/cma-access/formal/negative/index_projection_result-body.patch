@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -856,3 +856,3 @@
+     ))]
+-    while index < fields.len() {
++    while index < fields.len() && index == 0 {
+         let (key, matches) = fields[index];

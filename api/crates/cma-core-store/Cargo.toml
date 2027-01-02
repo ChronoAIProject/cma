@@ -3497,6 +3497,24 @@ items = [
     "sandbox_storage::retirement_parent_custody::rules::credential_custody",
     "sandbox_storage::retirement_parent_custody::rules::ChangedCustody",
     "sandbox_storage::retirement_parent_custody::rules::parent_custody",
+    "sandbox_storage::retirement_parent_custody::rules::home_history_covers",
+    "sandbox_storage::retirement_parent_custody::rules::home_release_pending",
+    "sandbox_storage::retirement_parent_custody::rules::dispatched_home_history_allows_release",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtReference",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtReference::key",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtReference::kind",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtReference::origin_fence",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtExpectation",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtExpectation::NoEffect",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtExpectation::NoEffect::observed",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtExpectation::NoEffect::expected",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtExpectation::Debts",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtExpectation::Debts::references",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtExpectation::Debts::kind",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtExpectation::Debts::admitted_key",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtExpectation::Debts::admitted_fence",
+    "sandbox_storage::retirement_parent_custody::rules::retirement_debt_expectation_valid",
+    "sandbox_storage::retirement_parent_custody::rules::retirement_debt_groups_valid",
 ]
 
 [[package.metadata.cma.does]]
@@ -4123,6 +4141,7 @@ check = "exports"
 text = "Append Sandbox events in one unbroken sequence inside the caller's transaction."
 items = [
     "sandbox_storage::event_append",
+    "sandbox_storage::event_append::append_error",
     "sandbox_storage::event_append::EventAppendError",
     "sandbox_storage::event_append::EventAppendError::Domain",
     "sandbox_storage::event_append::EventAppendError::Driver",
@@ -4139,7 +4158,6 @@ items = [
     "sandbox_storage::event_append::rules::EventBatch::Many",
     "sandbox_storage::event_append::rules::event_batch",
     "sandbox_storage::event_append::rules::event_sequence",
-    "sandbox_storage::event_append::rules::duplicate_write_among",
     "sandbox_storage::event_append::rules::GrantEvent",
     "sandbox_storage::event_append::rules::GrantEvent::AccessRevised",
     "sandbox_storage::event_append::rules::GrantEvent::Other",
@@ -6340,6 +6358,8 @@ items = [
 check = "exports"
 text = "Bound the evidence that one pass over stale turns may read, and keep the position of the scan."
 items = [
+    "session_point",
+    "session_point::find_in_session",
     "stale_turns",
     "stale_turns::ScanError",
     "stale_turns::ScanError::Evidence",
@@ -8974,6 +8994,7 @@ items = [
     "agent_capacity_recovery::worker::AcceptedWork::retry",
     "agent_capacity_recovery::worker::request_values",
     "agent_capacity_recovery::worker::run",
+    "agent_capacity_recovery::worker::control_evidence",
 ]
 
 [[package.metadata.cma.does]]
@@ -9409,6 +9430,7 @@ items = [
     "agent_control_lineage::rules::both_proved",
     "agent_control_lineage::rules::delete_proved",
     "agent_control_lineage::rules::no_effect_kept",
+    "agent_control_lineage::journal_observations",
 ]
 
 [[package.metadata.cma.does]]
@@ -10190,6 +10212,7 @@ items = [
     "CoreStore::startup_hierarchy",
     "CoreStore::verify_startup_source",
     "guarded_update",
+    "CoreStore::retained_runtime_loss_resume_permit",
 ]
 
 [[package.metadata.cma.does]]
@@ -11609,6 +11632,7 @@ items = [
     "agent_lifecycle_startup",
     "agent_lifecycle_startup::owner_index",
     "agent_lifecycle_startup::scan_indexes",
+    "agent_lifecycle_startup::OWNER_KEY_INDEX",
 ]
 
 [[package.metadata.cma.does]]
@@ -15045,6 +15069,11 @@ check = "exports"
 text = "Reserve and recover the provider permit of a retained Pause or Revive."
 items = [
     "retained_provider_readback::transition_permit",
+    "retained_provider_readback::transition_permit::PinnedWorkspace",
+    "retained_provider_readback::transition_permit::RetainStop",
+    "retained_provider_readback::transition_permit::WorkspaceStops",
+    "retained_provider_readback::transition_permit::WorkspaceStops::pinned",
+    "retained_provider_readback::transition_permit::WorkspaceStops::retain",
 ]
 
 [[package.metadata.cma.does]]
@@ -16468,10 +16497,16 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "One point read on a session of the caller."
+text = "Legacy callers must honor the same exact-child closure as the command ledger."
 items = [
-    "session_point",
-    "session_point::find_in_session",
+    "cleanup_admission::adds_obligation",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate retained desktop lease shape and its two clock observations."
+items = [
+    "sandbox_storage::desktop_lease_evidence::rules::desktop_lease_shape_from_fields",
 ]
 [[package.metadata.cma.does]]
 check = "exports"

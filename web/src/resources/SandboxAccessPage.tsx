@@ -33,6 +33,7 @@ import { useSandboxControl } from './useSandboxControl';
 import { useResourceAuthority } from '../data/resourceQuery';
 import { RuntimeDisclosure, SandboxRuntimeAccess } from '../sandbox/SandboxRuntimeDisclosure';
 import { SandboxActionsAnchor } from '../sandbox/SandboxActionsAnchor';
+import { recoverFocus } from '../ui/plate';
 import { SandboxControls } from './SandboxControls';
 import { ResourceAccessRetry } from './ResourceAccessRetry';
 import './SharedHierarchy.css';
@@ -51,10 +52,38 @@ export function SandboxAccessPage({
   readonly onNavigate: (route: AppRoute) => void;
 }) {
   const views = useOwnerViews();
-  const actionsAnchor = useRef<HTMLButtonElement>(null);
   const signIn = useSignIn();
   const scope = useMemo(() => ({ client, id, views }), [client, id, views]);
   const { subject, epoch, session, enabled } = useResourceAuthority();
+  const actionsScope = useMemo(() => ({ scope, subject, epoch }), [scope, subject, epoch]);
+  const actionsButton = useRef<{ scope: typeof actionsScope; button: HTMLButtonElement | null }>(
+    null,
+  );
+  const pendingActionsFocus = useRef<typeof actionsScope | null>(null);
+  const actionsFocus = useMemo(
+    () => ({
+      attach(button: HTMLButtonElement | null) {
+        actionsButton.current = { scope: actionsScope, button };
+        if (!button || pendingActionsFocus.current !== actionsScope) return;
+        pendingActionsFocus.current = null;
+        queueMicrotask(() => {
+          if (actionsButton.current?.button !== button) return;
+          const { activeElement, body } = button.ownerDocument;
+          const heading = button.closest('header')?.querySelector('h1');
+          if (activeElement === body || activeElement === heading)
+            recoverFocus(button, { preventScroll: true });
+        });
+      },
+      getReturnFocus() {
+        if (actionsButton.current?.scope !== actionsScope) return null;
+        const { button } = actionsButton.current;
+        // Session renewal can enable dismissal before the owner view remounts.
+        if (!button) pendingActionsFocus.current = actionsScope;
+        return button;
+      },
+    }),
+    [actionsScope],
+  );
   const [machine, setMachine] = useState(() => ({
     scope,
     subject,
@@ -81,6 +110,9 @@ export function SandboxAccessPage({
       ? current.state.value
       : undefined;
   const ownerWithdrawn = enabled && current.forgetPersonal;
+  useLayoutEffect(() => {
+    if (shared || ownerWithdrawn) pendingActionsFocus.current = null;
+  }, [shared, ownerWithdrawn]);
   useLayoutEffect(() => {
     if (shared || ownerWithdrawn) disclosure.discard();
     else if (current.personal === 'fresh' && session && current.leaseUntil !== undefined)
@@ -117,7 +149,7 @@ export function SandboxAccessPage({
   useDocumentTitle(sharedName, showPersonal ? 'inherit' : 'task');
   if (showPersonal)
     return (
-      <SandboxActionsAnchor value={actionsAnchor}>
+      <SandboxActionsAnchor value={actionsFocus}>
         <SandboxRuntimeAccess value={{ disclosure, revision }}>
           {typeof personal === 'function'
             ? personal(

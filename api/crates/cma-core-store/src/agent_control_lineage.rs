@@ -27,7 +27,7 @@ use rules::{
 };
 
 /// Fields that an Agent keeps from the first dispatched effect on.
-pub const EFFECT_WITNESSES: &[&str] = &[
+const WITNESSES: [&str; 6] = [
     "startup_open_payload",
     "startup_open_provenance",
     "startup_ready_receipt",
@@ -35,6 +35,34 @@ pub const EFFECT_WITNESSES: &[&str] = &[
     "startup_failure_receipt",
     "owner_stop_acknowledgement",
 ];
+pub const EFFECT_WITNESSES: &[&str] = &WITNESSES;
+
+// formal: blocked — Read the exact retained effect markers and array lengths. | MongoDB BSON | effect_journal_is_empty consumes these unchanged observations. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::c2_workspace_paused_delete_cascades_without_runtime
+pub fn journal_observations(row: &Document, agent: &Agent) -> ([bool; 10], [Option<usize>; 2]) {
+    let [open_payload, open_provenance, ready, purge, failure, stop_ack] =
+        WITNESSES.map(|field| row.contains_key(field));
+    let markers = [
+        agent.work.original_open.is_some(),
+        !agent.work.worktree_recoveries.is_empty(),
+        agent.work.cleanup_not_before.is_some(),
+        agent.work.pre_restart_command_order.is_some(),
+        open_payload,
+        open_provenance,
+        ready,
+        purge,
+        failure,
+        stop_ack,
+    ];
+    let work = row
+        .get_document("record")
+        .and_then(|record| record.get_document("work"))
+        .ok();
+    let arrays = ["receipts", "cleanup_debt"].map(|field| {
+        work.and_then(|work| work.get_array(field).ok())
+            .map(Vec::len)
+    });
+    (markers, arrays)
+}
 
 // formal: core — Report a work record without any retained effect. | Layer 2 Agent and BSON getters | Borrow the retained evidence, count both stored lists and ask the row for each witness. | agent_control_lineage::rules::no_effect_kept
 pub fn empty_effect_journal(row: &Document, agent: &Agent) -> bool {

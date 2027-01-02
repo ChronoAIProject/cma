@@ -167,7 +167,7 @@ export function SandboxPage({
   }, [canResume, request, resumeCheck]);
   const runtimePanel = useRef<HTMLDivElement>(null);
   const localActionsAnchor = useRef<HTMLButtonElement>(null);
-  const moreActions = useContext(SandboxActionsAnchor) ?? localActionsAnchor;
+  const actionsFocus = useContext(SandboxActionsAnchor);
   const sharingClient = stale ? undefined : client.resourceViews;
   const sharingAllowed = useSharingAllowed(sharingClient, { kind: 'sandbox', id: sandboxId });
   // Opened for one client, so a changed or withdrawn client closes the dialog.
@@ -553,7 +553,7 @@ export function SandboxPage({
               </Button>
             ) : null}
             <MoreActions
-              anchorRef={moreActions}
+              anchorRef={actionsFocus?.attach ?? localActionsAnchor}
               size="responsive"
               items={sandboxHeaderMenu(sandbox, permissions, actionContext, sharingAllowed)}
               onSelect={(id) => {
@@ -564,7 +564,7 @@ export function SandboxPage({
                   onAction(
                     { kind: 'delete_sandbox', sandboxId },
                     undefined,
-                    () => moreActions.current,
+                    actionsFocus?.getReturnFocus ?? (() => localActionsAnchor.current),
                   );
                 else if (id === 'sharing') setSharingFor(sharingClient);
                 else if (id === 'machine') selectTab('machine');

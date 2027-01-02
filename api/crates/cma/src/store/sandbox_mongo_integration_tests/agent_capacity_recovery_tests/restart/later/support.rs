@@ -75,7 +75,7 @@ pub(in super::super) fn worker(
     worker
 }
 
-pub(super) async fn progress(
+pub(in super::super) async fn progress(
     store: &MongoSandboxStore,
     request: &RecoveryRequest,
     turn: bool,

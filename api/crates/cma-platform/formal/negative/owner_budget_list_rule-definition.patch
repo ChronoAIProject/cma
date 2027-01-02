@@ -1,0 +1,7 @@
+--- a/src/budget/values_spec.rs
++++ b/src/budget/values_spec.rs
+@@ -34,3 +34,3 @@
+             && result == Some(&owners[i].policy)
+-            && forall |earlier: int| 0 <= earlier < i ==> (#[trigger] owners[earlier]).owner.0@ != owner.0@
++            && forall |earlier: int| i < earlier < owners.len() ==> (#[trigger] owners[earlier]).owner.0@ != owner.0@
+     } else {

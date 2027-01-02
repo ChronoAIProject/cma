@@ -5,6 +5,7 @@ use std::{
 };
 
 use cma_core_store::agent_capacity_recovery::worker::{
+    control_evidence,
     rules::{activation_answer, ActivationAnswer},
     run, AcceptedWork,
 };
@@ -12,7 +13,10 @@ use layer2_core::{
     sandbox::{
         agent_capacity_recovery::{
             activation::RecoveryActivation,
-            ports::{CapacityRecoveryRuntime, ClaimOutcome, CommitOutcome, RecoveryError},
+            ports::{
+                CapacityRecoveryRuntime, ClaimOutcome, CommitOutcome, CompletedAttachment,
+                RecoveryError,
+            },
             state::{
                 ConfirmedNativeState, OriginalOpenReceipt, RecoveryClaim, RecoveryConfirmation,
                 RecoveryPhase, RecoveryRequest, RecoveryTarget, RecoveryWork,
@@ -114,6 +118,7 @@ struct Fixture {
     wrong_request_time: bool,
     foreign_agent: bool,
     last_revision: bool,
+    verified_control: bool,
 }
 impl Fixture {
     fn event(&self, event: &'static str) {
@@ -276,6 +281,9 @@ impl CapacityRecoveryRuntime for Runtime {
             native_state: ConfirmedNativeState::Idle,
         };
         Ok((Attachment(self.0.clone()), confirmation))
+    }
+    fn has_verified_control(&self, _: &Attachment) -> bool {
+        self.verified_control
     }
     async fn acknowledge(&self, _: Attachment, _: &RecoveryWork) -> Result<(), RecoveryError> {
         self.event("activate");
@@ -458,4 +466,30 @@ fn an_attachment_counts_only_while_the_activation_is_unchanged() {
     after.revision += 1;
     let changed = activation_answer(&before, &after, "attachment", |a, b| a == b);
     assert_eq!(changed, ActivationAnswer::Changed);
+}
+
+#[test]
+fn only_a_new_attachment_can_carry_a_verified_control() {
+    let work = work();
+    for verified_control in [false, true] {
+        let fixture = Arc::new(Fixture {
+            verified_control,
+            ..Default::default()
+        });
+        let runtime = Runtime(fixture.clone());
+        assert!(!control_evidence(
+            &runtime,
+            &CompletedAttachment::AlreadyActivated
+        ));
+        let attached = CompletedAttachment::Reattached {
+            attachment: Attachment(fixture.clone()),
+            confirmation: RecoveryConfirmation {
+                operation_key: work.request.key().unwrap(),
+                target: work.target.clone(),
+                authority_fence: 1,
+                native_state: ConfirmedNativeState::Idle,
+            },
+        };
+        assert_eq!(control_evidence(&runtime, &attached), verified_control);
+    }
 }

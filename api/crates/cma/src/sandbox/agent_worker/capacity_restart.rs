@@ -80,6 +80,7 @@ impl AgentWorker {
 
     pub(super) fn install_capacity_restart(&self, service: Arc<RecoveryService>) {
         let runtime = RestrictedRecoveryRuntime::new(
+            service.attachment_store().clone(),
             self.dependencies.adapter.clone(),
             self.dependencies.registry.clone(),
             self.dependencies.updates.clone(),

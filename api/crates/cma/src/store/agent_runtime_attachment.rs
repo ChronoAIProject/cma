@@ -9,7 +9,10 @@ use mongodb::bson::Document;
 
 use super::{retained_choice_warning, sandbox_mongo::MongoSandboxStore};
 
+mod control;
+
 pub(crate) use cma_core_store::agent_runtime_attachment::{decode, FIELD};
+pub(crate) use control::RetainedControlHandoff;
 pub(crate) use witness::RuntimeAttachmentWitness;
 
 fn check_owner<'a>(

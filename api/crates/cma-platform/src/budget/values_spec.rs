@@ -23,6 +23,21 @@ pub open spec fn owner_budget_rule(
     &&& enabled && selected is None ==> result == default
 }
 
+pub open spec fn owner_budget_list_rule(
+    enabled: bool, owners: Seq<OwnerBudgetPolicy>, owner: &SubjectId,
+    default: Option<&BudgetPolicy>, result: Option<&BudgetPolicy>,
+) -> bool {
+    if !enabled {
+        result is None
+    } else if exists |i: int| 0 <= i < owners.len() && (#[trigger] owners[i]).owner.0@ == owner.0@ {
+        exists |i: int| 0 <= i < owners.len() && (#[trigger] owners[i]).owner.0@ == owner.0@
+            && result == Some(&owners[i].policy)
+            && forall |earlier: int| 0 <= earlier < i ==> (#[trigger] owners[earlier]).owner.0@ != owner.0@
+    } else {
+        result == default
+    }
+}
+
 pub open spec fn request_model_policy_rule(
     model_bytes: usize, trimmed: bool, overhead: u64, result: Result<(), BudgetError>,
 ) -> bool {

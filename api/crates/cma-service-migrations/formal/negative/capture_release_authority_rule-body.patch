@@ -1,0 +1,6 @@
+--- a/src/capture_validation.rs
++++ b/src/capture_validation.rs
+@@ -472,3 +472,2 @@
+         && timestamp()
+-        && capture_keys_known(&keys(), CaptureKeySet::Authority)
+ }

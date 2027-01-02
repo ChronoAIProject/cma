@@ -16,7 +16,7 @@ pub(crate) use cma_core_store::agent_lifecycle_operations::writes::LifecycleEven
 use cma_core_store::agent_lifecycle_operations::writes::MAX_EVENTS;
 use cma_core_store::{
     agent_lifecycle_operations::{claims::due_or_unset, OperationError},
-    agent_lifecycle_startup,
+    agent_lifecycle_startup::{self, OWNER_KEY_INDEX},
 };
 use futures_util::TryStreamExt;
 use layer1_public::rest::{
@@ -28,18 +28,20 @@ use layer2_core::now_rfc3339;
 use layer2_core::{Capability, StoreError, SubjectId};
 use mongodb::{
     bson::{doc, Bson, DateTime},
-    error::{Error, ErrorKind, WriteFailure},
+    error::Error,
     options::IndexOptions,
     Collection, Database, IndexModel,
 };
 use serde::{Deserialize, Serialize};
 
+use super::sandbox_mongo::is_duplicate_key;
 use super::{durability::majority_collection, schema, schema::DOCUMENT_SCHEMA_VERSION};
 
 mod admission;
 pub(crate) mod canary_admission;
 pub(crate) use cma_pools::canary_key;
 mod custody;
+mod sign_in;
 mod winner;
 pub(crate) use canary_admission::CanaryProfiles;
 pub(super) use custody::seal_child_admission;
@@ -418,11 +420,4 @@ fn store_error(error: OperationError) -> StoreError {
         OperationError::Refused(error) => error,
         OperationError::Driver(error) => driver(error),
     }
-}
-
-fn is_duplicate_key(error: &Error) -> bool {
-    matches!(
-        error.kind.as_ref(),
-        ErrorKind::Write(WriteFailure::WriteError(write)) if write.code == 11_000
-    )
 }

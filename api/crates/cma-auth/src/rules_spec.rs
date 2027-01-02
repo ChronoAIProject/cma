@@ -2,6 +2,8 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+broadcast use vstd::std_specs::hash::group_hash_axioms;
+
 pub open spec fn auth_counter_rule(value: u64, next: Option<u64>) -> bool {
     match next {
         Some(counter) => counter as int == value as int + 1 && counter <= 9_223_372_036_854_775_807,
@@ -32,6 +34,13 @@ pub open spec fn identifier_bytes_rule(bytes: Seq<u8>) -> bool {
 
 pub open spec fn provider_key_id_rule(bytes: Seq<u8>) -> bool {
     1 <= bytes.len() <= 256 && identifier_bytes_rule(bytes)
+}
+
+pub open spec fn scope_key_ids_rule(ids: Seq<String>) -> bool {
+    &&& ids.len() <= 1000
+    &&& forall |i: int| 0 <= i < ids.len() ==> provider_key_id_rule(vstd::utf8::encode_utf8((#[trigger] ids[i])@))
+    &&& forall |i: int, j: int| #![trigger ids[i], ids[j]]
+        0 <= i < j < ids.len() ==> ids[i]@ != ids[j]@
 }
 
 pub open spec fn token_byte_rule(byte: u8) -> bool {

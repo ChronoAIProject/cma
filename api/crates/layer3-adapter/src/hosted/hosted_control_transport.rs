@@ -25,6 +25,7 @@ struct AttachmentContext {
 
 tokio::task_local! {
     static ATTACHMENT_CONTEXT: AttachmentContext;
+    static RETAINED_CONTROL_OUTPUT: Option<Arc<RetainedControlCheck>>;
     static MUTATION_HOME: (RuntimeHandle, String);
 }
 
@@ -75,6 +76,105 @@ pub(super) async fn observe_attachment_stream<F: std::future::Future>(
             attachment,
         )
         .await
+}
+
+/// Durable output position for a same-prompt control handoff.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RetainedControlOutput {
+    Uncommitted { stream_id: Option<String> },
+    Committed(crate::RuntimeOutputSource),
+}
+
+/// Read the durable position again once the Runtime's Ready evidence is known.
+type ReadControlOutput = dyn Fn() -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = crate::Result<RetainedControlOutput>> + Send>,
+    > + Send
+    + Sync;
+
+pub struct RetainedControlCheck {
+    initial: RetainedControlOutput,
+    approval: Option<String>,
+    read_current: Box<ReadControlOutput>,
+}
+
+impl RetainedControlCheck {
+    // formal: no decision — Keep the initial checkpoint, pending approval and fresh-read callback together.
+    pub fn new<F, R>(
+        initial: RetainedControlOutput,
+        approval: Option<String>,
+        read_current: F,
+    ) -> Self
+    where
+        F: Fn() -> R + Send + Sync + 'static,
+        R: std::future::Future<Output = crate::Result<RetainedControlOutput>> + Send + 'static,
+    {
+        Self {
+            initial,
+            approval,
+            read_current: Box::new(move || Box::pin(read_current())),
+        }
+    }
+}
+
+// formal: blocked — Astra, task-local lifetime. Carry the original cursor and its readback for this verified Runtime attach. | hosted::hosted_control_transport::attachment_ready::tests::retained_control_output_must_cover_the_committed_cursor
+pub async fn with_retained_control_output<F: std::future::Future>(
+    check: Option<Arc<RetainedControlCheck>>,
+    attach: F,
+) -> F::Output {
+    RETAINED_CONTROL_OUTPUT.scope(check, attach).await
+}
+
+impl RetainedControlOutput {
+    // formal: blocked — Astra, checkpoint projection. Project the finite retained journal position from the durable observation. | hosted::hosted_control_transport::attachment_ready::tests::retained_control_output_must_cover_the_committed_cursor
+    pub fn position(&self) -> (Option<&str>, u64, Option<&str>) {
+        match self {
+            Self::Uncommitted { stream_id } => (stream_id.as_deref(), 0, None),
+            Self::Committed(output) => (
+                Some(output.stream_id.as_str()),
+                output.cursor,
+                Some(output.payload_sha256.as_str()),
+            ),
+        }
+    }
+}
+
+// formal: blocked — Astra, fresh checkpoint read. Recheck the stable command after the native Ready and apply the journal contract to both durable snapshots. | hosted::hosted_control_transport::attachment_ready::tests::retained_control_output_must_cover_the_committed_cursor
+pub(super) async fn check_retained_control_output(
+    boundary: &crate::agent_capacity_recovery::RetainedOutputBoundary,
+    acknowledged_digest: Option<&str>,
+    native_approval: Option<Option<&str>>,
+) -> crate::Result<()> {
+    use super::retained_output_identity::{
+        retained_control_approval_matches, retained_control_output_covers,
+    };
+    let Some(check) = RETAINED_CONTROL_OUTPUT
+        .try_with(Clone::clone)
+        .ok()
+        .flatten()
+    else {
+        return Ok(());
+    };
+    if let Some(native_approval) = native_approval {
+        if !retained_control_approval_matches(check.approval.as_deref(), native_approval) {
+            return Err(AdapterError::OperationIdentityConflict(
+                "retained Runtime approval changed while reopening input".into(),
+            ));
+        }
+    }
+    let current = (check.read_current)().await?;
+    if !retained_control_output_covers(
+        check.initial.position(),
+        current.position(),
+        &boundary.stream_id,
+        boundary.acknowledged_through,
+        boundary.observed_through,
+        acknowledged_digest,
+    ) {
+        return Err(AdapterError::OperationIdentityConflict(
+            "retained Runtime output changed while reopening input".into(),
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn current_attachment_identity() -> Option<HostedAttachmentIdentity> {

@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/retirement_parent_custody/rules.rs
++++ b/src/sandbox_storage/retirement_parent_custody/rules.rs
+@@ -304,2 +304,2 @@
+     status == "provisioning"
+-        || (status == "failed" && home_history_covers(history, target, covers))
++        || (status == "provisioning" && home_history_covers(history, target, covers))

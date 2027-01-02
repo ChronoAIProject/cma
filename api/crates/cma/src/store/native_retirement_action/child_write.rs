@@ -92,8 +92,6 @@ pub(in crate::store) async fn settle_retired_agent(
     }
 }
 
-pub(in crate::store) use cma_core_store::agent_worker_transaction::publication_apply::adds_obligation;
-
 /// Serialize publication of a new obligation with the deletion admission.
 /// Both writers update the same parent in their own transactions. A snapshot
 /// read alone would allow a writer that started before custody to publish.

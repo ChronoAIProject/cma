@@ -1,3 +1,4 @@
+mod rules_answers_client;
 mod current_publication_client;
 mod segment_readback_client;
 mod stale_turn_client;
@@ -367,6 +368,32 @@ verus! {
         assert(reordered && !introduced); // checks queued_input_already_admitted as cleanup-queue-membership with retained_input_identity_uses_the_existing_queue in retained_decisions::cleanup_admits_retained_work_and_refuses_new_input
     }
 
+    pub fn check_cleanup_obligation_added() {
+        proof { reveal_strlit("operation"); reveal_strlit("other"); reveal_strlit("digest"); reveal_strlit("changed"); }
+        let retained = (0u8, "operation", "digest");
+        let wrong_effect = (1u8, "operation", "digest");
+        let wrong_operation = (0u8, "other", "digest");
+        let wrong_digest = (0u8, "operation", "changed");
+        let no_work = adds_cleanup_obligation(&[], &[]);
+        let initial = adds_cleanup_obligation(&[], &[retained]);
+        let same = adds_cleanup_obligation(&[wrong_effect, retained], &[retained, retained]);
+        let effect = adds_cleanup_obligation(&[retained], &[retained, wrong_effect]);
+        let operation = adds_cleanup_obligation(&[retained], &[retained, wrong_operation]);
+        let digest = adds_cleanup_obligation(&[retained], &[wrong_digest, retained]);
+        assert(!no_work && initial && !same && effect && operation && digest); // checks cleanup_obligation_added with check_cleanup_obligation_added in retained_decisions::cleanup_obligation_requires_an_exact_previous_match
+    }
+
+    pub fn check_empty_effect_journal_evidence() {
+        let absent = effect_journal_is_empty(&[], &[]);
+        let one = effect_journal_is_empty(&[false], &[Some(0)]);
+        let all = effect_journal_is_empty(&[false, false, false], &[Some(0), Some(0)]);
+        let last_marker = effect_journal_is_empty(&[false, false, true], &[Some(0), Some(0)]);
+        let first_marker = effect_journal_is_empty(&[true, false], &[]);
+        let last_array = effect_journal_is_empty(&[false], &[Some(0), Some(1)]);
+        let first_array = effect_journal_is_empty(&[false], &[None, Some(0)]);
+        assert(absent && one && all && !last_marker && !first_marker && !last_array && !first_array); // checks empty_effect_journal_evidence with check_empty_effect_journal_evidence in retained_decisions::empty_effect_journal_needs_every_absence_and_empty_array
+    }
+
     pub fn closed_legacy_admission_retains_only_existing_work() {
         let input = NewOperation { sends_message: true, turn_sequence: 7 };
         let control = NewOperation { sends_message: false, turn_sequence: 7 };
@@ -384,8 +411,7 @@ verus! {
             next_queue: &[7],
             prior_first_message: false,
             next_first_message: false,
-            logs_turn_start: false,
-            logs_owner_message: false,
+            logs: &[],
         };
         let accepted = legacy_cleanup_result(existing);
         assert(accepted == Ok(()));
@@ -393,12 +419,39 @@ verus! {
         assert(first == Err(())); // checks legacy_cleanup_result_rule as cleanup-legacy-result with closed_legacy_admission_retains_only_existing_work in retained_decisions::cleanup_admits_retained_work_and_refuses_new_input
         let new_control = Some(ObservedOperation { sequence: 3, operation: control });
         let same_turn = legacy_cleanup_result(LegacyCleanupMutation {
-            next_operation: new_control, logs_owner_message: true, ..existing
+            next_operation: new_control, logs: &[CleanupLog::Other, CleanupLog::OwnerMessage], ..existing
         });
         let foreign_turn = legacy_cleanup_result(LegacyCleanupMutation {
-            next_operation: new_control, active_turn: Some(6), logs_owner_message: true, ..existing
+            next_operation: new_control, active_turn: Some(6), logs: &[CleanupLog::OwnerMessage, CleanupLog::Other], ..existing
         });
         assert(same_turn == Ok(()) && foreign_turn == Err(()));
+        use CleanupLog::TurnStarted;
+        let logs: &[CleanupLog] = &[CleanupLog::OwnerMessage, CleanupLog::Other, TurnStarted];
+        let mutation = LegacyCleanupMutation { next_operation: new_control, logs, ..existing };
+        let turns = legacy_cleanup_result(mutation);
+        assert(legacy_cleanup_result_rule(mutation, turns));
+        assert(exists |i: int| 0 <= i < mutation.logs@.len()
+            && #[trigger] mutation.logs@[i] is TurnStarted) by {
+            assert(0 <= 2int < mutation.logs@.len());
+            assert(mutation.logs@[2] is TurnStarted);
+        }
+        assert(turns == Err(())) by {
+            reveal(legacy_cleanup_result_rule);
+        }
+    }
+
+    pub fn cleanup_visits_each_retained_log() {
+        use CleanupLog::*;
+        let empty = classify_cleanup_logs(&[]);
+        assert(empty == (false, false));
+        let other = classify_cleanup_logs(&[Other]);
+        assert(other == (false, false));
+        let turn = classify_cleanup_logs(&[TurnStarted]);
+        assert(turn == (true, false));
+        let mixed = classify_cleanup_logs(&[TurnStarted, Other, OwnerMessage]);
+        assert(mixed == (true, true)); // checks cleanup_log_presence with cleanup_visits_each_retained_log in retained_decisions::cleanup_admits_retained_work_and_refuses_new_input
+        let reverse = classify_cleanup_logs(&[OwnerMessage, Other, TurnStarted]);
+        assert(reverse == (true, true));
     }
 
     pub fn a_single_channel_marker_protects_retained_storage() {
@@ -458,6 +511,44 @@ verus! {
         assert(live == Err(()));
     }
 
+    pub fn check_manual_startup_journals(
+        evidence: &ManualStartupEvidence<'_>,
+        stored: Option<&cma_sandbox_domain::lease::ActiveOpLease>,
+        expected: Option<&cma_sandbox_domain::lease::ActiveOpLease>,
+    ) {
+        let allowed = manual_startup_delete_allowed(evidence, stored, expected);
+        let ghost startup = evidence.startup_markers@;
+        let ghost journal = evidence.retained_markers@;
+        let ghost arrays = evidence.work_arrays@;
+        let ghost dirty = (exists |i: int| 0 <= i < startup.len() && #[trigger] startup[i])
+            || (exists |i: int| 0 <= i < journal.len() && #[trigger] journal[i])
+            || (exists |i: int| 0 <= i < arrays.len() && #[trigger] arrays[i] != Some(0usize));
+        assert(allowed ==> !dirty); // checks manual_startup_delete_rule with check_manual_startup_journals in retained_decisions::manual_startup_delete_requires_both_clear_journals
+        assert(allowed ==> stored is Some && expected is Some);
+    }
+
+    pub fn check_archive_root_list() {
+        let absent = register_archive_roots(&[]);
+        let one = register_archive_roots(&[("home", true, 1)]);
+        let pinned = register_archive_roots(&[("home", true, 1), ("state", true, 2), ("transfer", true, 3)]);
+        let duplicate_tail = register_archive_roots(&[
+            ("home", true, 1), ("state", true, 2), ("transfer", true, 3), ("home", true, 4),
+        ]);
+        let invalid_first = register_archive_roots(&[
+            ("home", false, 1), ("state", true, 2), ("transfer", true, 3),
+        ]);
+        proof {
+            reveal_with_fuel(archive_role_prefix, 6);
+            reveal_strlit("home");
+            reveal_strlit("state");
+            reveal_strlit("transfer");
+            reveal_strlit("attachments");
+        }
+        let ghost valid_prefixes = absent == Some(EMPTY_ARCHIVE_ROOTS) && one is Some && one->Some_0.home
+            && pinned is Some && pinned->Some_0.home && pinned->Some_0.state && pinned->Some_0.transfer;
+        assert(valid_prefixes && duplicate_tail is None && invalid_first is None); // checks archive_role_list_rule with check_archive_root_list in archive_request_requires_unique_pinned_primary_roots
+    }
+
     pub fn archive_request_rejects_identity_controls_and_root_overflow() {
         let full_identity: &[u8] = &[b'x'; 512];
         let c1_control: &[u8] = &[b'x', 194, 159];
@@ -490,10 +581,15 @@ verus! {
         let too_many_roots = archive_request(ArchiveRequestFacts { roots: 17, ..facts });
         assert(too_many_roots == Err(())); // checks archive_request_rule as archive-request with archive_request_rejects_identity_controls_and_root_overflow in archive_request_binds_its_operation_and_exclusion_authority
         let roles = ArchiveRoots { home: true, state: true, transfer: true, attachments: false };
-        let pinned = archive_request_roots(roles, false);
+        let pinned = archive_request_roots(roles, &[]);
         assert(pinned == Ok(()));
-        let traversing = archive_request_roots(roles, true);
-        assert(traversing == Err(())); // checks archive_request_roots_rule as archive-request-roots with archive_request_rejects_identity_controls_and_root_overflow in archive_request_requires_unique_pinned_primary_roots
+        let one = archive_request_roots(roles, &[false]);
+        assert(one == Ok(()));
+        let several = archive_request_roots(roles, &[false, false, false]);
+        assert(several == Ok(()));
+        let last = archive_request_roots(roles, &[false, false, true]);
+        let first = archive_request_roots(roles, &[true, false, false]);
+        assert(last == Err(()) && first == Err(())); // checks archive_request_roots_rule as archive-request-roots with archive_request_rejects_identity_controls_and_root_overflow in archive_request_requires_unique_pinned_primary_roots
     }
 
     pub fn retained_page_and_binding_keep_their_exact_refusals() {
@@ -605,10 +701,15 @@ verus! {
     }
 
     pub fn no_unconfirmed_archive_release() {
-        let no_authority = archive_without_gate(true);
-        assert(no_authority == None); // checks archive_without_gate_rule as archive-marker-needs-reconciliation with no_unconfirmed_archive_release in archive_hold_and_commit_observations_refuse_unproved_release
-        let unmarked = archive_without_gate(false);
-        assert(unmarked == Some(false));
+        let first_marker = archive_without_gate(&[true, false, false]);
+        let last_marker = archive_without_gate(&[false, false, true]);
+        assert(first_marker == None && last_marker == None); // checks archive_without_gate_rule as archive-marker-needs-reconciliation with no_unconfirmed_archive_release in archive_hold_and_commit_observations_refuse_unproved_release
+        let single = archive_without_gate(&[true]);
+        assert(single == None);
+        let empty = archive_without_gate(&[]);
+        assert(empty == Some(false));
+        let ordinary = archive_without_gate(&[false, false, false]);
+        assert(ordinary == Some(false));
         let observed_19 = complete_census(3, 2, 2, true);
         assert(!observed_19); // checks complete_census_rule as archive-census-duplicate with no_unconfirmed_archive_release in archive_hold_and_commit_observations_refuse_unproved_release
         let observed_20 = complete_census(2, 2, 2, false);

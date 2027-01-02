@@ -93,7 +93,20 @@ fn completed(claim: &RecoveryClaim, now: &str) -> Result<RecoveryWork, RecoveryE
     Ok(work)
 }
 
-// formal: core — Attach completed work again under one unchanged activation. | Layer 2 runtime port and Tokio timer | Read the activation before and after the bounded attach, then acknowledge the confirmed attachment. | agent_capacity_recovery::worker::rules::activation_answer
+// formal: blocked — Ask the runtime whether a new attachment carries a verified control. | Layer 2 runtime port | An attachment that was active before carries none, so its activation must be unchanged. | recovery_worker::only_a_new_attachment_can_carry_a_verified_control
+pub fn control_evidence<R: CapacityRecoveryRuntime>(
+    runtime: &R,
+    attached: &CompletedAttachment<R::Attachment>,
+) -> bool {
+    match attached {
+        CompletedAttachment::AlreadyActivated => false,
+        CompletedAttachment::Reattached { attachment, .. } => {
+            runtime.has_verified_control(attachment)
+        }
+    }
+}
+
+// formal: core — Attach completed work again under one activation. | Layer 2 runtime port and Tokio timer | Read the activation before and after the bounded attach; Layer 2 accepts the same one, or a later journal position under a verified control. Then confirm the attachment with the second reading and acknowledge it. | agent_capacity_recovery::worker::rules::activation_answer
 async fn attach_completed<S: AcceptedWork, R: CapacityRecoveryRuntime>(
     store: &S,
     runtime: &R,
@@ -104,7 +117,10 @@ async fn attach_completed<S: AcceptedWork, R: CapacityRecoveryRuntime>(
         .await
         .map_err(|_| RecoveryError::Unavailable)??;
     let current = store.activation(work).await?;
-    let attached = match activation_answer(&activation, &current, attached, |a, b| a == b) {
+    let verified = control_evidence(runtime, &attached);
+    let attached = match activation_answer(&activation, &current, attached, |before, after| {
+        before.accepts_readback(after, verified)
+    }) {
         ActivationAnswer::Current(attached) => attached,
         ActivationAnswer::Changed => return Err(RecoveryError::Conflict),
     };
@@ -113,7 +129,7 @@ async fn attach_completed<S: AcceptedWork, R: CapacityRecoveryRuntime>(
         confirmation,
     } = attached
     {
-        activation.require_confirmation(&confirmation)?;
+        current.require_confirmation(&confirmation)?;
         runtime.acknowledge(attachment, work).await?;
     }
     Ok(())

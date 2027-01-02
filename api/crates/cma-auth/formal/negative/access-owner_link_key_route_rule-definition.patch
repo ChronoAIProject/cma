@@ -1,6 +1,6 @@
 --- a/src/account_access_rules_spec.rs
 +++ b/src/account_access_rules_spec.rs
-@@ -115,3 +115,3 @@
+@@ -120,3 +120,3 @@
      let link_request = method@ == "POST"@ && path@ == "/auth/service-authorization/start"@;
 -    &&& result ==> status_read || link_request
 +    &&& result ==> status_read || link_request || path@ == "/auth/service-authorization/start"@

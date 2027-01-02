@@ -1,6 +1,8 @@
 --- a/src/retained_exclusions.rs
 +++ b/src/retained_exclusions.rs
-@@ -101,0 +102,3 @@
+@@ -101,2 +101,5 @@
+     let mut paths = Vec::new();
 +    if !entries.is_empty() {
 +        return paths;
 +    }
+     let mut index = 0;

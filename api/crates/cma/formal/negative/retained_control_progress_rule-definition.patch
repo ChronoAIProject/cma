@@ -1,0 +1,9 @@
+--- a/src/sandbox/live_agents/input_rule_spec.rs
++++ b/src/sandbox/live_agents/input_rule_spec.rs
+@@ -146,5 +146,5 @@
+         _ => false,
+     };
+-    valid == (turn == current_turn && fingerprint@ =~= current_fingerprint@ && same_approval
++    valid ==> (turn == current_turn && fingerprint@ =~= current_fingerprint@ && same_approval
+         && original.1 <= current.1
+         && (original.0 is None || optional_text_matches(original.0, current.0))

@@ -3,9 +3,11 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
+#[cfg(verus_keep_ghost)]
 include!("capture_validation_spec.rs");
 
-use super::capture_rules::{capture_byte, nonnegative_timestamp};
+use super::capture_rules::{capture_byte, nonnegative_timestamp, valid_release_authority_generation};
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_timestamp_byte_rule(index, byte, result)))]
 pub fn capture_timestamp_byte(index: usize, byte: u8) -> bool {
@@ -85,6 +87,7 @@ pub fn valid_capture_runtime_field(key: &str) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub enum CaptureFieldValue<'a, T> {
     Null,
     Text(&'a str),
@@ -246,6 +249,115 @@ pub fn valid_capture_authority_key(key: &str) -> bool {
         || key == "writer_resume_token"
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum CaptureKeySet {
+    Runtime,
+    Hold,
+    Authority,
+}
+
+// Rule — Every original field must belong to its own capture record schema.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures accepted == capture_keys_known_rule(keys@, schema)))]
+pub fn capture_keys_known(keys: &[&str], schema: CaptureKeySet) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= keys.len(),
+            forall |i: int| 0 <= i < index ==> capture_key_in_schema(#[trigger] keys@[i], schema),
+        decreases keys.len() - index,
+    ))]
+    while index < keys.len() {
+        let key = keys[index];
+        let known = match schema {
+            CaptureKeySet::Runtime => valid_capture_runtime_field(key),
+            CaptureKeySet::Hold => valid_capture_hold_key(key),
+            CaptureKeySet::Authority => valid_capture_authority_key(key),
+        };
+        if !known {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!capture_key_in_schema(keys@[index as int], schema));
+            }
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — Every projected runtime identity field must contain nonempty trimmed text.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures accepted == capture_runtime_texts_rule(fields@)))]
+pub fn capture_runtime_texts_valid(fields: &[Option<&str>]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= fields.len(),
+            forall |i: int| 0 <= i < index ==> capture_text_rule(#[trigger] fields@[i], true),
+        decreases fields.len() - index,
+    ))]
+    while index < fields.len() {
+        if !capture_nonempty_text(fields[index]) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — Validate every projected field of the retained retirement grant.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures accepted == capture_grant_fields_rule(fields@)))]
+pub fn capture_grant_fields_valid<T: Copy>(fields: &[(&str, CaptureFieldValue<'_, T>)]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= fields.len(),
+            forall |i: int| 0 <= i < index
+                ==> capture_grant_field_rule((#[trigger] fields@[i]).0, &fields@[i].1, true),
+        decreases fields.len() - index,
+    ))]
+    while index < fields.len() {
+        let (key, value) = fields[index];
+        if !valid_capture_grant_field(key, value) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — Each recovery field must be accepted or contain an admitted authority which passes validation.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    requires one_answer_per_recovery_authority(fields@, authority),
+    ensures capture_recovery_fields_rule(fields@, authority, accepted),
+))]
+pub fn capture_recovery_fields_valid<T: Copy>(
+    fields: &[(&str, CaptureFieldValue<'_, T>)],
+    authority: impl Fn(T) -> bool,
+) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= fields.len(),
+            one_answer_per_recovery_authority(fields@, authority),
+            forall |i: int| 0 <= i < index ==> capture_recovery_field_accepted(#[trigger] fields@[i], authority),
+        decreases fields.len() - index,
+    ))]
+    while index < fields.len() {
+        let (key, value) = fields[index];
+        let valid = match plan_capture_recovery_field(key, value) {
+            CaptureRecoveryField::Accept => true,
+            CaptureRecoveryField::VerifyAuthority(admitted) => authority(admitted),
+            CaptureRecoveryField::Refuse => false,
+        };
+        if !valid {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!capture_recovery_field_accepted(fields@[index as int], authority));
+            }
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_retirement_scope_rule(scope, timestamp, result)))]
 pub fn valid_capture_retirement_scope(
     scope: Option<&[Option<i64>]>,
@@ -264,6 +376,101 @@ pub fn valid_capture_retirement_grant(
     matches!(grant, Some(bytes) if capture_byte_array(bytes, 16))
         && matches!(scope, Some(bytes) if capture_byte_array(bytes, 32))
         && nonnegative_timestamp(timestamp)
+}
+
+// Rule — A retirement grant needs valid authority bytes and time before its complete retained fields can be accepted.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    requires capture_retirement_grant_rule(grant, scope, timestamp, true) ==> one_capture_field_projection(project),
+    ensures capture_retirement_authority_rule(grant, scope, timestamp, project, accepted),
+))]
+pub fn capture_retirement_authority_valid<'a, T: Copy, F>(
+    grant: Option<&[Option<i64>]>,
+    scope: Option<&[Option<i64>]>,
+    timestamp: Option<i64>,
+    project: F,
+) -> bool
+where
+    F: FnOnce() -> Vec<(&'a str, CaptureFieldValue<'a, T>)>,
+{
+    if !valid_capture_retirement_grant(grant, scope, timestamp) {
+        return false;
+    }
+    let fields = project();
+    capture_grant_fields_valid(&fields)
+}
+
+// Rule — Retirement recovery accepts valid scope and time followed by every retained field and its admitted authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    requires capture_retirement_recovery_answers(scope, timestamp, project, authority),
+    ensures capture_retirement_recovery_rule(scope, timestamp, project, authority, accepted),
+))]
+pub fn capture_retirement_recovery_valid<'a, T: Copy, F, A>(
+    scope: Option<&[Option<i64>]>,
+    timestamp: Option<i64>,
+    project: F,
+    authority: A,
+) -> bool
+where
+    F: FnOnce() -> Vec<(&'a str, CaptureFieldValue<'a, T>)>,
+    A: Fn(T) -> bool,
+{
+    if !valid_capture_retirement_scope(scope, timestamp) {
+        return false;
+    }
+    let fields = project();
+    capture_recovery_fields_valid(&fields, authority)
+}
+
+// Rule — A retained capture runtime needs both original identities, a valid timestamp and generation, valid boot evidence, and its complete key set.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    requires capture_runtime_answers(identity, generation, &boot, timestamp, keys),
+    ensures capture_runtime_valid_rule(identity, generation, &boot, timestamp, keys, accepted),
+))]
+pub fn capture_runtime_valid<'a, Time, Keys>(
+    identity: &[Option<&str>],
+    generation: Option<i64>,
+    boot: CaptureBoot<'_>,
+    timestamp: Time,
+    keys: Keys,
+) -> bool
+where
+    Time: FnOnce() -> bool,
+    Keys: FnOnce() -> Vec<&'a str>,
+{
+    let valid_boot = match plan_capture_boot(boot, generation) {
+        CaptureBootPlan::Accept => true,
+        CaptureBootPlan::Check(text) => super::release::is_lower_hex(text.as_bytes(), 32),
+        CaptureBootPlan::Refuse => false,
+    };
+    capture_runtime_texts_valid(identity)
+        && timestamp()
+        && capture_runtime_generation(generation)
+        && valid_boot
+        && capture_keys_known(&keys(), CaptureKeySet::Runtime)
+}
+
+// Rule — Release authority needs a valid generation, the exact original operation, a valid timestamp and its complete key set.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    requires capture_release_authority_answers(generation, next, operation, render, timestamp, keys),
+    ensures capture_release_authority_rule(generation, next, operation, render, timestamp, keys, accepted),
+))]
+pub fn capture_release_authority_valid<'a, Render, Time, Keys>(
+    generation: i64,
+    next: Option<i64>,
+    operation: &str,
+    render: Render,
+    timestamp: Time,
+    keys: Keys,
+) -> bool
+where
+    Render: FnOnce() -> String,
+    Time: FnOnce() -> bool,
+    Keys: FnOnce() -> Vec<&'a str>,
+{
+    valid_release_authority_generation(generation, next)
+        && operation == render().as_str()
+        && timestamp()
+        && capture_keys_known(&keys(), CaptureKeySet::Authority)
 }
 
 /// A retained retirement grant has at most 32 integer elements per field.

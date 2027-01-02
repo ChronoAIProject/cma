@@ -1,6 +1,9 @@
 //! Startup indexes of the retained Agent operations.
 use mongodb::{bson::doc, options::IndexOptions, IndexModel};
 
+/// The index of one operation for each key of an owner.
+pub const OWNER_KEY_INDEX: &str = "agent_lifecycle_owner_key";
+
 /// One operation for each key of an owner.
 // formal: blocked — Construct the unique owner index. | MongoDB index model | The name and both keys are fixed. The replica fixture agent_lifecycle_startup::the_lifecycle_owner_key_is_unique_only_within_an_owner verifies both terms. | agent_lifecycle_startup::the_operation_indexes_keep_their_keys_names_and_order
 pub fn owner_index() -> IndexModel {
@@ -8,7 +11,7 @@ pub fn owner_index() -> IndexModel {
         .keys(doc! { "owner": 1, "key": 1 })
         .options(
             IndexOptions::builder()
-                .name("agent_lifecycle_owner_key".to_owned())
+                .name(OWNER_KEY_INDEX.to_owned())
                 .unique(true)
                 .build(),
         )
