@@ -1204,13 +1204,42 @@ pub fn check_turn_reconcile_hint(observed: Option<ReconcileHint<'_>>) {
     let failure = turn_reconcile_hint(Some(ReconcileHint { failure: true, ..row }));
     let terminal = turn_reconcile_hint(Some(ReconcileHint { terminal: true, ..row }));
     let waiting = turn_reconcile_hint(Some(ReconcileHint { head: 9, working: false, ..row }));
+    let stopped = turn_reconcile_hint(Some(ReconcileHint { live: false, ..row }));
+    let nonordinary = turn_reconcile_hint(Some(ReconcileHint { head: 9, ordinary_append: false, ..row }));
+    let idle = turn_reconcile_hint(Some(ReconcileHint { head: 9, in_progress: false, ..row }));
+    let lost_turn = turn_reconcile_hint(Some(ReconcileHint { head: 9, active_turn: Some(4), ..row }));
+    let still_held = turn_reconcile_hint(Some(ReconcileHint { head: 9, leased: true, ..row }));
+    let no_generation = turn_reconcile_hint(Some(ReconcileHint { head: 9, generation: None, ..row }));
+    let another = turn_reconcile_hint(Some(ReconcileHint { head: 9, agent: "b", ..row }));
+    let failed = turn_reconcile_hint(Some(ReconcileHint { head: 9, failure: true, ..row }));
+    let written = turn_reconcile_hint(Some(ReconcileHint {
+        head: 9, delivery: LedgerDelivery::WriteConfirmed, ..row
+    }));
+    let uncertain = turn_reconcile_hint(Some(ReconcileHint {
+        head: 9, delivery: LedgerDelivery::RecoveryRequired, ..row
+    }));
+    let held_written = turn_reconcile_hint(Some(ReconcileHint {
+        leased: true, delivery: LedgerDelivery::WriteConfirmed, ..row
+    }));
+    let held_fenced = turn_reconcile_hint(Some(ReconcileHint {
+        leased: true, delivery: LedgerDelivery::DispatchFenced, ..row
+    }));
+    let held_failed = turn_reconcile_hint(Some(ReconcileHint {
+        leased: true, delivery: LedgerDelivery::PreWriteFailed, ..row
+    }));
+    let held_lost = turn_reconcile_hint(Some(ReconcileHint {
+        leased: true, delivery: LedgerDelivery::RuntimeLost, ..row
+    }));
     let ghost exact = (step is Current ==> (observed matches Some(item) && item.cursor == item.head
         && !item.failure && !item.terminal))
         && (step is Streaming ==> (observed matches Some(item) && item.cursor < item.head
             && item.ordinary_append && item.in_progress && !item.leased && item.working))
         && current is Current && later is Streaming && control is Current && pending is Current
         && missing is Read && behind is Read && foreign is Read && generation is Read && turn is Read
-        && leased is Read && failure is Read && terminal is Read && waiting is Read;
+        && leased is Read && failure is Read && terminal is Read && waiting is Read
+        && stopped is Read && nonordinary is Read && idle is Read && lost_turn is Read && still_held is Read
+        && no_generation is Read && another is Read && failed is Read && written is Read && uncertain is Read
+        && held_written is Read && held_fenced is Current && held_failed is Current && held_lost is Current;
     assert(exact); // checks turn_reconcile_hint_result with turn_client::check_turn_reconcile_hint in fenced_timeout::turn::reconciliation_hints_keep_the_exact_dispatch_and_streaming_prefix
 }
 
