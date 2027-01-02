@@ -10963,3 +10963,11 @@ items = [
     "fenced_timeout::turn_approval_validation_rules::retained_approval_header_valid",
     "fenced_timeout::turn_approval_validation_rules::retained_approval_row_valid",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Expose the signed integrated operation rules."
+items = [
+    "fenced_timeout::turn_rules::evidence_key_matches",
+    "fenced_timeout::turn_rules::retained_key_matches",
+]

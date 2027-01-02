@@ -1374,6 +1374,9 @@ fn dispatch_evidence_requires_the_original_lease_and_publication() {
     let held = EvidenceKey { claim, dispatch: None };
     assert!(turn_evidence_key(key, Some(key)));
     assert!(turn_evidence_key(held, Some(held)));
+    assert!(evidence_key_matches(held, Some(held)));
+    assert!(!evidence_key_matches(key, None));
+    assert!(!evidence_key_matches(key, Some(held)));
     assert!(!turn_evidence_key(key, None));
     assert!(!turn_evidence_key(key, Some(held)));
     assert!(!turn_evidence_key(held, Some(EvidenceKey { claim: TurnClaim { fence: 3, ..claim }, ..held })));
@@ -2115,6 +2118,10 @@ fn retained_record_preserves_exact_header_and_source_lifetime() {
     uppercase[63] = b'A';
     assert!(!lifetime(&uppercase, 1, Some(1), Some(10), None));
     assert!(!lifetime(&key[..63], 1, Some(1), Some(10), None));
+    assert!(retained_key_matches(&key));
+    assert!(!retained_key_matches(&key[..63]));
+    assert!(!retained_key_matches(&[b'f'; 65]));
+    assert!(!retained_key_matches(&uppercase));
     assert!(turn_retained_record(Fingerprint { stored: "before", canonical: "before" }));
     assert!(!turn_retained_record(Fingerprint { stored: "before", canonical: "after" }));
     assert!(!turn_retained_record(Receipt { order: 1, admission: None, message: false, response: None }));

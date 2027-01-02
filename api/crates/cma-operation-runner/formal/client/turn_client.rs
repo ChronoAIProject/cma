@@ -2380,4 +2380,36 @@ pub fn check_turn_canonical_content(check: ContentCheck<'_>) {
         && invalid_attachment is InvalidAttachment && empty is Empty && event_task is EventTask && ready is ValidateTask;
     assert(witness); // checks turn_canonical_content_result with turn_client::check_turn_canonical_content in fenced_timeout::turn::canonical_content_keeps_original_bounds_and_adjacency
 }
+
+pub fn check_evidence_key_matches(expected: EvidenceKey<'_>, observed: Option<EvidenceKey<'_>>) {
+    let equal = evidence_key_matches(expected, observed);
+    let claim = TurnClaim { agent: "a", command: "c", holder: "h", fence: 2 };
+    let held = EvidenceKey { claim, dispatch: None };
+    let same = evidence_key_matches(held, Some(held));
+    let missing = evidence_key_matches(held, None);
+    let changed = evidence_key_matches(held, Some(EvidenceKey {
+        claim: TurnClaim { fence: 3, ..claim }, ..held
+    }));
+    let ghost matches_key = observed matches Some(current)
+        && current.claim.agent@ == expected.claim.agent@
+        && current.claim.command@ == expected.claim.command@
+        && current.claim.holder@ == expected.claim.holder@
+        && current.claim.fence == expected.claim.fence
+        && ((expected.dispatch is None && current.dispatch is None)
+            || (expected.dispatch matches Some(left) && current.dispatch matches Some(right)
+                && left.sequence == right.sequence && left.turn == right.turn
+                && left.generation == right.generation && left.fenced_at@ == right.fenced_at@
+                && left.delivery == right.delivery));
+    let ghost exact = (equal <==> matches_key) && same && !missing && !changed;
+    assert(exact); // checks evidence_key_matches_result with turn_client::check_evidence_key_matches in fenced_timeout::turn::dispatch_evidence_requires_the_original_lease_and_publication
+}
+
+pub fn check_retained_key_matches(key: &[u8]) {
+    let valid = retained_key_matches(key);
+    let missing = retained_key_matches(&[]);
+    let ghost exact = (valid <==> key@.len() == 64
+        && (forall |i: int| 0 <= i < key@.len() ==> #[trigger] retained_key_byte(key@[i])))
+        && !missing;
+    assert(exact); // checks retained_key_matches_result with turn_client::check_retained_key_matches in fenced_timeout::turn::retained_record_preserves_exact_header_and_source_lifetime
+}
 }

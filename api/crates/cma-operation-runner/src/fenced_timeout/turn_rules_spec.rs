@@ -575,6 +575,12 @@ pub open spec fn turn_evidence_key_result(
     equal <==> exact_evidence_key(expected, observed)
 }
 
+pub open spec fn evidence_key_matches_result(
+    expected: EvidenceKey<'_>, observed: Option<EvidenceKey<'_>>, equal: bool,
+) -> bool {
+    equal <==> exact_evidence_key(expected, observed)
+}
+
 pub open spec fn exact_evidence_key(
     expected: EvidenceKey<'_>, observed: Option<EvidenceKey<'_>>,
 ) -> bool {
@@ -1310,6 +1316,10 @@ pub open spec fn turn_completed_entry_result<'entry, 'tag, T, F: Fn(&'tag T, &'t
             || (!completion && result is None),
         None => result is None,
     }
+}
+
+pub open spec fn retained_key_matches_result(key: &[u8], valid: bool) -> bool {
+    valid <==> retained_key_shape(key)
 }
 
 pub open spec fn retained_key_shape(key: &[u8]) -> bool {

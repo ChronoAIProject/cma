@@ -1758,14 +1758,14 @@ pub struct EvidenceKey<'a> {
     ensures turn_evidence_key_result(expected, observed, equal),
 ))]
 pub fn turn_evidence_key(expected: EvidenceKey<'_>, observed: Option<EvidenceKey<'_>>) -> bool {
-    evidence_key_matches(expected, observed)
+    observed.is_some() && evidence_key_matches(expected, observed)
 }
 
-// The other proved history rules use this exact relation directly.
+// Rule — Compare the retained claim and optional publication against an observed key.
 #[cfg_attr(verus_keep_ghost, verus_spec(equal =>
-    ensures equal == exact_evidence_key(expected, observed),
+    ensures evidence_key_matches_result(expected, observed, equal),
 ))]
-fn evidence_key_matches(expected: EvidenceKey<'_>, observed: Option<EvidenceKey<'_>>) -> bool {
+pub fn evidence_key_matches(expected: EvidenceKey<'_>, observed: Option<EvidenceKey<'_>>) -> bool {
     let Some(current) = observed else {
         return false;
     };
@@ -3246,7 +3246,7 @@ pub fn turn_verification(facts: Verification<'_>) -> VerificationStep {
             agent, last, cursor, fence_seen, turn_seen, expected, observed, previous, deferred,
         } => {
             if agent != expected.claim.agent || last != cursor || !fence_seen || !turn_seen
-                || !evidence_key_matches(expected, observed)
+                || observed.is_none() || !evidence_key_matches(expected, observed)
                 || matches!(previous, Some(prior) if prior > cursor) || deferred
             {
                 Corrupt
@@ -3836,10 +3836,11 @@ pub fn turn_completed_entry<'entry, 'tag, T, F: Fn(&'tag T, &'tag T) -> bool>(
     }
 }
 
+// Rule — Require exactly 64 lowercase hexadecimal bytes in a retained key.
 #[cfg_attr(verus_keep_ghost, verus_spec(valid =>
-    ensures valid <==> retained_key_shape(key),
+    ensures retained_key_matches_result(key, valid),
 ))]
-fn retained_key_matches(key: &[u8]) -> bool {
+pub fn retained_key_matches(key: &[u8]) -> bool {
     if key.len() != 64 {
         return false;
     }
@@ -3894,7 +3895,8 @@ pub fn turn_continuation_validation(input: ContinuationValidation<'_>) -> bool {
             parent, response, fingerprint, binding_generation, source_generation,
             source_expiry, artifact, proof_object,
         } => {
-            if parent.is_empty() || response.is_empty() || !retained_key_matches(fingerprint)
+            if parent.is_empty() || response.is_empty()
+                || fingerprint.len() != 64 || !retained_key_matches(fingerprint)
                 || binding_generation == 0 || source_generation == Some(0) || source_expiry <= 0
                 || artifact.is_empty() || artifact.len() > 128
             {
@@ -4354,7 +4356,9 @@ pub fn turn_canonical_content(check: ContentCheck<'_>) -> ContentAction {
             }
         }
         ContentCheck::Attachment { state, id_ok, media_ok, has_slash, fingerprint, size } => {
-            if id_ok && media_ok && has_slash && retained_key_matches(fingerprint) && size > 0 {
+            if id_ok && media_ok && has_slash && fingerprint.len() == 64
+                && retained_key_matches(fingerprint) && size > 0
+            {
                 Append(ContentState { meaningful: true, ..state })
             } else {
                 InvalidAttachment
