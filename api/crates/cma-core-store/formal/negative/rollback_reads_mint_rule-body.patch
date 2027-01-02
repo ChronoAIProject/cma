@@ -1,0 +1,6 @@
+--- a/src/retained_provider_readback/revive_issuance_rules.rs
++++ b/src/retained_provider_readback/revive_issuance_rules.rs
+@@ -36,3 +36,2 @@
+         && matches!(revive.kind, MajorOpKind::ReviveSandbox)
+-        && matches!(revive.phase, OpExecPhase::FencingRollback)
+         && revive.managed

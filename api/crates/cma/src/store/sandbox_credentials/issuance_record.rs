@@ -11,8 +11,13 @@ use crate::telemetry::work::lifecycle::{Transaction, TransactionOutcome, Transac
 use cma_am_mongo_primitives::guarded::{
     transition_with_fence_where, GuardedWriteError, TransitionOutcome,
 };
+use cma_core_store::retained_provider_readback::revive_issuance_rules::{
+    after_revive_issuance, issued_row, rollback_reads_mint, sealed_mint_custody,
+    IssuedCredentialSource, IssuedRepositoryAccess, ReviveIssuanceAction, RolledBackRevive,
+    StoredReviveMint,
+};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::Sandbox;
+use layer2_core::sandbox::{RepositoryCredentialRequirement, Sandbox, SandboxCredentialSource};
 use layer2_core::seconds_from_rfc3339;
 use mongodb::bson::{self, doc, Document};
 use mongodb::ClientSession;
@@ -26,7 +31,10 @@ mod acceptance;
 mod create;
 mod rejected_mint;
 mod revive;
+#[cfg(test)]
+mod revive_tests;
 mod transaction;
+use revive::issued_source;
 use transaction::{run_admitted_issuance, AdmittedIssuanceBody};
 
 enum IssuanceWriteError {
@@ -125,6 +133,7 @@ impl MongoSandboxCredentialStore {
     }
 
     /// Read original issuance evidence in the caller's R3 transaction.
+    // formal: blocked — Read the held Sandbox, its issuance and any requested credential on the given session. | Awaited MongoDB driver | rollback_reads_mint admits the read, issued_row requires the row, after_revive_issuance selects the next step, and sealed_mint_custody decides whether the key may be returned. | revive_rollback_issuance_keeps_its_read_order_and_session
     pub(crate) async fn revive_issuance_for_rollback(
         &self,
         session: &mut ClientSession,
@@ -134,12 +143,13 @@ impl MongoSandboxCredentialStore {
     ) -> Result<ReviveIssuanceDisposition, ApplyError> {
         use layer2_core::sandbox::store::SandboxStoreError;
         let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
-        if ctx.sandbox_id != sandbox.id
-            || ctx.lease.op_kind != MajorOpKind::ReviveSandbox
-            || ctx.lease.phase != OpExecPhase::FencingRollback
-            || sandbox.credential.next_generation() != Some(generation)
-            || !sandbox.credential.source.is_managed()
-        {
+        if !rollback_reads_mint(RolledBackRevive {
+            kind: ctx.lease.op_kind,
+            phase: ctx.lease.phase,
+            same_sandbox: ctx.sandbox_id == sandbox.id,
+            generations: (generation, sandbox.credential.next_generation()),
+            managed: sandbox.credential.source.is_managed(),
+        }) {
             return Err(conflict());
         }
         let condition = revive::revive_credential_condition(sandbox, generation)
@@ -157,68 +167,74 @@ impl MongoSandboxCredentialStore {
             .projection(doc! { "credential_issuance_fence": 1 })
             .session(&mut *session)
             .await
-            .map_err(ApplyError::Driver)?
-            .ok_or_else(conflict)?;
+            .map_err(ApplyError::Driver)?;
+        let parent = issued_row(parent, conflict())?;
         let row = self
             .intents
             .find_one(doc! { "_id": sandbox.id.as_str() })
             .session(&mut *session)
             .await
             .map_err(ApplyError::Driver)?;
-        let Some(row) = row else {
-            return match parent.get("credential_issuance_fence") {
-                None | Some(bson::Bson::Int64(0)) | Some(bson::Bson::Int32(0)) => {
-                    Ok(ReviveIssuanceDisposition::NoDispatch)
-                }
-                _ => Err(conflict()),
-            };
-        };
-        let intent = decode(row)
+        let intent = row
+            .map(decode)
+            .transpose()
             .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-        if intent.owner != sandbox.owner || intent.sandbox_id != sandbox.id {
-            return Err(conflict());
-        }
-        if intent.generation < generation {
-            return Ok(ReviveIssuanceDisposition::NoDispatch);
-        }
+        let counter = parent.get("credential_issuance_fence");
+        let signed = counter.and_then(|value| match value {
+            bson::Bson::Int32(value) => Some(i64::from(*value)),
+            bson::Bson::Int64(value) => Some(*value),
+            _ => None,
+        });
         let key = ctx.keys().credential_issuance_key();
-        if intent.generation != generation
-            || intent.operation_id != key.as_str()
-            || intent.original_fence != ctx.lease.originating_fence()
-        {
-            return Err(conflict());
-        }
-        let IssuanceIdentity::Prepared {
-            provider_identity,
-            request_digest,
-        } = intent.identity
-        else {
-            return Err(conflict());
-        };
-        match intent.state {
-            IssuanceState::Unknown => Ok(ReviveIssuanceDisposition::Unknown {
-                mint_op_id: intent.operation_id,
+        let observed = intent.as_ref().map(|intent| StoredReviveMint {
+            sandboxes: (intent.sandbox_id.as_str(), sandbox.id.as_str()),
+            owners: (intent.owner.as_str(), sandbox.owner.as_str()),
+            generations: (intent.generation, generation),
+            operations: (&intent.operation_id, key.as_str()),
+            fences: (intent.original_fence, ctx.lease.originating_fence()),
+            request: match &intent.identity {
+                IssuanceIdentity::Prepared {
+                    provider_identity,
+                    request_digest,
+                } => Some((provider_identity, request_digest)),
+                IssuanceIdentity::LegacyUnobserved => None,
+            },
+            accepted: matches!(intent.state, IssuanceState::Accepted),
+        });
+        match after_revive_issuance(observed, counter.is_some(), signed) {
+            ReviveIssuanceAction::Conflict => Err(conflict()),
+            ReviveIssuanceAction::NoDispatch => Ok(ReviveIssuanceDisposition::NoDispatch),
+            ReviveIssuanceAction::Unknown {
+                operation,
                 provider_identity,
                 request_digest,
+            } => Ok(ReviveIssuanceDisposition::Unknown {
+                mint_op_id: operation.to_owned(),
+                provider_identity: provider_identity.clone(),
+                request_digest: request_digest.clone(),
             }),
-            IssuanceState::Accepted => {
+            ReviveIssuanceAction::ReadCredential { provider_identity } => {
                 let material = self
                     .collection
                     .find_one(doc! { "_id": super::credential_id(&sandbox.id, generation) })
                     .session(session)
                     .await
-                    .map_err(ApplyError::Driver)?
-                    .ok_or_else(conflict)?;
-                if material.owner != sandbox.owner.as_str()
-                    || material.sandbox_id != sandbox.id.as_str()
-                    || material.generation != i64::try_from(generation).map_err(|_| conflict())?
-                    || material.source != sandbox.credential.source
-                    || !crate::auth::keys::valid_provider_key_id(&material.provider_key_id)
-                {
+                    .map_err(ApplyError::Driver)?;
+                let material = issued_row(material, conflict())?;
+                if !sealed_mint_custody(
+                    (&material.sandbox_id, sandbox.id.as_str()),
+                    (&material.owner, sandbox.owner.as_str()),
+                    (material.generation, generation),
+                    (
+                        issued_source(&material.source),
+                        issued_source(&sandbox.credential.source),
+                    ),
+                    crate::auth::keys::valid_provider_key_id(&material.provider_key_id),
+                ) {
                     return Err(conflict());
                 }
                 Ok(ReviveIssuanceDisposition::Accepted {
-                    provider_identity,
+                    provider_identity: provider_identity.clone(),
                     provider_key_id: material.provider_key_id,
                 })
             }

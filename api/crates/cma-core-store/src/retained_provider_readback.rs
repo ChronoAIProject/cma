@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 
 #[doc(hidden)]
 pub mod revive_dispatch_rules;
+#[doc(hidden)]
+pub mod revive_issuance_rules;
 pub mod revive_readback_rules;
 pub mod rules;
 pub mod settlement_rules;

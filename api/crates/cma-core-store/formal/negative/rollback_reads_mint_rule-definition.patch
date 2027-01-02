@@ -1,0 +1,9 @@
+--- a/src/retained_provider_readback/revive_issuance_rules_spec.rs
++++ b/src/retained_provider_readback/revive_issuance_rules_spec.rs
+@@ -3,4 +3,4 @@
+ pub open spec fn rollback_reads_mint_rule(revive: RolledBackRevive, reads: bool) -> bool {
+-    reads == (revive.kind is ReviveSandbox && revive.phase is FencingRollback && revive.same_sandbox
+-        && revive.generations.1 == Some(revive.generations.0) && revive.managed)
++    (revive.kind is ReviveSandbox && revive.phase is FencingRollback && revive.same_sandbox
++        && revive.generations.1 == Some(revive.generations.0) && revive.managed) ==> reads
+ }

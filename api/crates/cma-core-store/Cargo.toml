@@ -2851,6 +2851,56 @@ items = [
     "agent_title_state::mutation::rules::TitleRetryCoordinates::settled",
 ]
 
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify persisted issuance and credential evidence for rollback of a retained Sandbox Revive."
+items = [
+    "retained_provider_readback::revive_issuance_rules",
+    "retained_provider_readback::revive_issuance_rules::IssuedCredentialSource",
+    "retained_provider_readback::revive_issuance_rules::IssuedCredentialSource::Binding",
+    "retained_provider_readback::revive_issuance_rules::IssuedCredentialSource::Binding::id",
+    "retained_provider_readback::revive_issuance_rules::IssuedCredentialSource::Binding::tool_endpoint",
+    "retained_provider_readback::revive_issuance_rules::IssuedCredentialSource::Managed",
+    "retained_provider_readback::revive_issuance_rules::IssuedCredentialSource::ManagedConnection",
+    "retained_provider_readback::revive_issuance_rules::IssuedCredentialSource::ManagedConnection::access",
+    "retained_provider_readback::revive_issuance_rules::IssuedCredentialSource::ManagedConnection::connection",
+    "retained_provider_readback::revive_issuance_rules::IssuedCredentialSource::ManagedConnection::repository",
+    "retained_provider_readback::revive_issuance_rules::IssuedCredentialSource::ManagedConnection::service",
+    "retained_provider_readback::revive_issuance_rules::IssuedCredentialSource::Provided",
+    "retained_provider_readback::revive_issuance_rules::IssuedCredentialSource::Provided::0",
+    "retained_provider_readback::revive_issuance_rules::IssuedRepositoryAccess",
+    "retained_provider_readback::revive_issuance_rules::IssuedRepositoryAccess::PrivateRead",
+    "retained_provider_readback::revive_issuance_rules::IssuedRepositoryAccess::PublicWrite",
+    "retained_provider_readback::revive_issuance_rules::ReviveIssuanceAction",
+    "retained_provider_readback::revive_issuance_rules::ReviveIssuanceAction::Conflict",
+    "retained_provider_readback::revive_issuance_rules::ReviveIssuanceAction::NoDispatch",
+    "retained_provider_readback::revive_issuance_rules::ReviveIssuanceAction::ReadCredential",
+    "retained_provider_readback::revive_issuance_rules::ReviveIssuanceAction::ReadCredential::provider_identity",
+    "retained_provider_readback::revive_issuance_rules::ReviveIssuanceAction::Unknown",
+    "retained_provider_readback::revive_issuance_rules::ReviveIssuanceAction::Unknown::operation",
+    "retained_provider_readback::revive_issuance_rules::ReviveIssuanceAction::Unknown::provider_identity",
+    "retained_provider_readback::revive_issuance_rules::ReviveIssuanceAction::Unknown::request_digest",
+    "retained_provider_readback::revive_issuance_rules::RolledBackRevive",
+    "retained_provider_readback::revive_issuance_rules::RolledBackRevive::generations",
+    "retained_provider_readback::revive_issuance_rules::RolledBackRevive::kind",
+    "retained_provider_readback::revive_issuance_rules::RolledBackRevive::managed",
+    "retained_provider_readback::revive_issuance_rules::RolledBackRevive::phase",
+    "retained_provider_readback::revive_issuance_rules::RolledBackRevive::same_sandbox",
+    "retained_provider_readback::revive_issuance_rules::StoredReviveMint",
+    "retained_provider_readback::revive_issuance_rules::StoredReviveMint::accepted",
+    "retained_provider_readback::revive_issuance_rules::StoredReviveMint::fences",
+    "retained_provider_readback::revive_issuance_rules::StoredReviveMint::generations",
+    "retained_provider_readback::revive_issuance_rules::StoredReviveMint::operations",
+    "retained_provider_readback::revive_issuance_rules::StoredReviveMint::owners",
+    "retained_provider_readback::revive_issuance_rules::StoredReviveMint::request",
+    "retained_provider_readback::revive_issuance_rules::StoredReviveMint::sandboxes",
+    "retained_provider_readback::revive_issuance_rules::after_revive_issuance",
+    "retained_provider_readback::revive_issuance_rules::issued_row",
+    "retained_provider_readback::revive_issuance_rules::rollback_reads_mint",
+    "retained_provider_readback::revive_issuance_rules::sealed_mint_custody",
+]
+
 [dependencies]
 async-trait.workspace = true
 cma-conversation-types.workspace = true
