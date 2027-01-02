@@ -44,9 +44,13 @@ pub fn check_custody(id: &str, owner: &str, sandbox: &str, foreign: &str) {
     assert(early is Named && wrong is BadMaterial && broken is BadMaterial);
     let debt = custody(id, empty, Some(Inventory { owner, sandbox, materials: &[], revocations: Some(&[other, row]) }));
     assert(owner@ != foreign@ ==> debt is BadRevocation);
-    let local = custody(id, Local { current: None, pending: Some(id), debt: &[id] }, None);
-    let displaced = custody(id, Local { current: None, pending: None, debt: &[id] }, None);
-    assert(local is Named && displaced is Displaced);
+    let debts = [id];
+    let local = custody(id, Local { current: None, pending: Some(id), debt: &debts }, None);
+    assert(local is Named);
+    let former = Local { current: None, pending: None, debt: &debts };
+    assert(former.debt@[0]@ == id@);
+    let displaced = custody(id, former, None);
+    assert(displaced is Displaced);
     let absent = custody(id, empty, Some(Inventory { owner, sandbox, materials: &[], revocations: Some(&[]) }));
     assert(absent is Missing); // checks custody_rule with access_retirement_client::check_custody in access_recovery::the_first_decisive_custody_row_wins
 }
