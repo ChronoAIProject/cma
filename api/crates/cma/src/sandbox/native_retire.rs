@@ -9,8 +9,10 @@ use layer2_core::sandbox::lifecycle::{
     SandboxStatus,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
+#[cfg(test)]
+use layer2_core::sandbox::AgentStatus;
 use layer2_core::sandbox::{
-    Agent, AgentLogEntry, AgentLogKind, AgentOperationFailure, AgentStatus, FirstMessageDelivery,
+    Agent, AgentLogEntry, AgentLogKind, AgentOperationFailure, FirstMessageDelivery,
     FirstMessageFailure,
 };
 use layer2_core::{SandboxId, SubjectId};
@@ -141,114 +143,112 @@ pub(crate) fn retirement_time(now_ms: i64, elapsed: Duration) -> Result<String, 
 
 /// Keep the preimage for command ledger settlement. Its active turn must have
 /// a terminal event at a strictly later cursor in the same transaction.
+// formal: open — Apply the ordered history and fence plan with the existing Layer 2 conversation validators and status mutations. | cma_operation_runner::fenced_timeout::retire_children_rules::retire_terminal_agent
 pub(crate) fn terminal_agent(
     current: &Agent,
     at: &str,
 ) -> Result<(Agent, Vec<AgentLogEntry>), SandboxStoreError> {
-    if current.status == AgentStatus::Deleted {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let mut next = current.clone();
-    let mut events = Vec::new();
-    if let Some(turn_sequence) = next.conversation.active_turn.take() {
-        events.push(AgentLogKind::TurnInterrupted { turn_sequence });
-    }
-    let corrupt = |error: layer2_core::sandbox::SandboxModelError| {
-        SandboxStoreError::Corrupt(error.to_string())
+    use cma_operation_runner::fenced_timeout::retire_children_rules::{
+        retire_terminal_agent, AgentRetirementEvent, AgentRetirementPreimage,
+        AgentRetirementRefusal,
     };
-    if let Some(operation) = next
-        .conversation
-        .operation
-        .as_mut()
-        .filter(|operation| operation.blocks_dispatch())
-    {
-        let failure = AgentOperationFailure::new(
-            "runtime_lost",
-            "The Sandbox was retired before the command completed.",
-            at,
-        )
-        .map_err(corrupt)?;
-        operation.retire_lost_runtime(failure).map_err(corrupt)?;
-        events.push(AgentLogKind::OperationDeliveryChanged {
-            operation_sequence: operation.sequence,
-            operation: operation.intent.kind(),
-            state: operation.state,
-        });
-    }
-    if let Some(first) = next
-        .conversation
-        .first_message
-        .as_mut()
-        .filter(|first| !first.is_terminal())
-    {
-        first.validate().map_err(corrupt)?;
-        // The existing runtime_lost disposition also covers a queued retry
-        // whose prior attempt is recorded and whose dispatch fence was cleared.
-        first.failure = Some(
-            FirstMessageFailure::new(
+
+    let mut next = current.clone();
+    let before = AgentRetirementPreimage {
+        status: current.status,
+        turn: current.conversation.active_turn,
+        last_sequence: current.conversation.last_seq,
+        work_fence: current.work.next_fence,
+        held_fence: current.work.lease.as_ref().map(|lease| lease.fence),
+        operation_fence: current.operation_fence(),
+        revision: current.revision,
+        at,
+    };
+    let operation = &mut next.conversation.operation;
+    let first_message = &mut next.conversation.first_message;
+    let plan = retire_terminal_agent(
+        before,
+        || {
+            let Some(operation) = operation.as_mut().filter(|record| record.blocks_dispatch())
+            else {
+                return Ok(None);
+            };
+            let failure = AgentOperationFailure::new(
+                "runtime_lost",
+                "The Sandbox was retired before the command completed.",
+                at,
+            )?;
+            operation.retire_lost_runtime(failure)?;
+            Ok(Some(AgentLogKind::OperationDeliveryChanged {
+                operation_sequence: operation.sequence,
+                operation: operation.intent.kind(),
+                state: operation.state,
+            }))
+        },
+        || {
+            let Some(first) = first_message
+                .as_mut()
+                .filter(|record| !record.is_terminal())
+            else {
+                return Ok(None);
+            };
+            first.validate()?;
+            first.failure = Some(FirstMessageFailure::new(
                 "runtime_lost",
                 "The Sandbox was retired before the first message completed.",
                 false,
                 at,
-            )
-            .map_err(corrupt)?,
-        );
-        first.state = FirstMessageDelivery::Failed;
-        first.failed_at = Some(at.into());
-        first.validate().map_err(corrupt)?;
-        events.push(AgentLogKind::FirstMessageChanged {
-            state: first.state,
-            recovery_generation: first.recovery_generation,
-        });
-    }
-    events.push(AgentLogKind::StatusChanged {
-        from: current.status,
-        to: AgentStatus::Deleted,
-    });
-    events.push(AgentLogKind::Deleted);
-    let logs: Vec<AgentLogEntry> = events
-        .into_iter()
-        .enumerate()
-        .map(|(offset, kind)| {
-            let seq = current
-                .conversation
-                .last_seq
-                .checked_add(offset as u64 + 1)
-                .ok_or(SandboxStoreError::SequenceConflict)?;
-            Ok(AgentLogEntry {
-                agent_id: current.id.clone(),
-                seq,
-                appended_at: at.into(),
-                kind,
-            })
+            )?);
+            first.state = FirstMessageDelivery::Failed;
+            first.failed_at = Some(at.into());
+            first.validate()?;
+            Ok::<_, layer2_core::sandbox::SandboxModelError>(Some(
+                AgentLogKind::FirstMessageChanged {
+                    state: first.state,
+                    recovery_generation: first.recovery_generation,
+                },
+            ))
+        },
+    )
+    .map_err(|error| match error {
+        AgentRetirementRefusal::Conflict => SandboxStoreError::Conflict,
+        AgentRetirementRefusal::SequenceConflict => SandboxStoreError::SequenceConflict,
+        AgentRetirementRefusal::Conversation(error) => {
+            SandboxStoreError::Corrupt(error.to_string())
+        }
+    })?;
+    let logs = (plan.first_sequence..=plan.last_sequence)
+        .zip(plan.events)
+        .map(|(seq, event)| AgentLogEntry {
+            agent_id: current.id.clone(),
+            seq,
+            appended_at: plan.at.into(),
+            kind: match event {
+                AgentRetirementEvent::TurnInterrupted(turn_sequence) => {
+                    AgentLogKind::TurnInterrupted { turn_sequence }
+                }
+                AgentRetirementEvent::Operation(kind)
+                | AgentRetirementEvent::FirstMessage(kind) => kind,
+                AgentRetirementEvent::StatusChanged { from, to } => {
+                    AgentLogKind::StatusChanged { from, to }
+                }
+                AgentRetirementEvent::Deleted => AgentLogKind::Deleted,
+            },
         })
-        .collect::<Result<_, SandboxStoreError>>()?;
-    next.status = AgentStatus::Deleted;
-    next.updated_at = at.into();
-    next.deleted_at = Some(at.into());
+        .collect();
+    next.status = plan.status;
+    next.updated_at = plan.at.into();
+    next.deleted_at = Some(plan.at.into());
     next.failure = None;
     next.requested_stop_reason = None;
-    let held_fence = next.work.lease.as_ref().map_or(0, |lease| lease.fence);
-    next.work.next_fence = next
-        .work
-        .next_fence
-        .max(held_fence)
-        .checked_add(1)
-        .ok_or(SandboxStoreError::Conflict)?;
-    next.work.settle(at.into());
-    next.hydrate_operation_fence(
-        current
-            .operation_fence()
-            .checked_add(1)
-            .ok_or(SandboxStoreError::Conflict)?,
-    );
+    next.work.next_fence = plan.work_fence;
+    next.work.settle(plan.at.into());
+    next.hydrate_operation_fence(plan.operation_fence);
+    next.conversation.active_turn = None;
     next.conversation.turn_timeout = None;
     next.conversation.queued_messages.clear();
-    next.conversation.last_seq = logs.last().ok_or(SandboxStoreError::SequenceConflict)?.seq;
-    next.revision = current
-        .revision
-        .checked_add(1)
-        .ok_or(SandboxStoreError::Conflict)?;
+    next.conversation.last_seq = plan.last_sequence;
+    next.revision = plan.revision;
     Ok((next, logs))
 }
 

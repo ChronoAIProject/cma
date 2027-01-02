@@ -296,6 +296,7 @@ pub(super) struct ClosedHierarchy {
     pub removed_workspace_ids: Vec<WorkspaceId>,
 }
 
+// formal: blocked — Finish Agent closure before staging Workspace writes and pool Claim activation. | MongoDB transaction scope | retire_agent_close retains the selected Agent IDs or deferred batch. The inherited Workspace and pool Claim plans have their own decisions. | sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::unreachable_runtime_seals_every_child_command_trigger_and_three_debts
 pub(super) async fn close_hierarchy(
     store: &MongoSandboxStore,
     scope: &mut TransactionScope<'_>,
@@ -357,11 +358,10 @@ pub(super) async fn close_hierarchy(
         pool_claim_guards,
         now_ms,
     );
-    let (deferred_agents, pre_closed_agent_ids) = match closed_agents {
-        super::capture::ClosedAgents::None => (None, Vec::new()),
-        super::capture::ClosedAgents::Deferred(batch) => (Some(batch), Vec::new()),
-        super::capture::ClosedAgents::Paged { deleted_agent_ids } => (None, deleted_agent_ids),
-    };
+    let (deferred_agents, pre_closed_agent_ids) =
+        cma_operation_runner::fenced_timeout::retire_children_rules::retire_agent_close(
+            closed_agents,
+        );
     Ok(ClosedHierarchy {
         deferred_agents,
         pre_closed_agent_ids,
