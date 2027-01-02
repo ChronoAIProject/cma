@@ -1,6 +1,6 @@
 --- a/src/sandbox/home/equality_spec.rs
 +++ b/src/sandbox/home/equality_spec.rs
-@@ -27,3 +27,3 @@
+@@ -23,3 +23,3 @@
  ) -> bool {
 -    equal == native_home_pool_equal(left, right)
 +    equal ==> native_home_pool_equal(left, right)

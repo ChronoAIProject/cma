@@ -3,11 +3,9 @@ use crate::home_volume::{volume_scope_text, HomeVolumeScope};
 verus! {
 
 pub open spec fn optional_scope_equal(a: &Option<HomeVolumeScope>, b: &Option<HomeVolumeScope>) -> bool {
-    match (a, b) {
-        (Some(l), Some(r)) => volume_scope_text(l) == volume_scope_text(r),
-        (None, None) => true,
-        _ => false,
-    }
+    &&& (a is Some) == (b is Some)
+    &&& (a is Some && b is Some ==>
+        volume_scope_text(&a->0) == volume_scope_text(&b->0))
 }
 
 pub open spec fn volume_request_equal(a: &HomeVolumeRequest, b: &HomeVolumeRequest) -> bool {

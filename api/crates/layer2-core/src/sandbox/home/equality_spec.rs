@@ -10,16 +10,12 @@ pub open spec fn native_home_pool_equal(
 ) -> bool {
     &&& left.cleaned == right.cleaned
     &&& same_native_claim_sequences(left.request@, right.request@)
-    &&& match (&left.claim, &right.claim) {
-        (Some(a), Some(b)) => same_native_claim_sequences(a@, b@),
-        (None, None) => true,
-        _ => false,
-    }
-    &&& match (&left.cleanup, &right.cleanup) {
-        (Some(a), Some(b)) => retained_cleanup_observation_equal(a, b),
-        (None, None) => true,
-        _ => false,
-    }
+    &&& (left.claim is Some) == (right.claim is Some)
+    &&& (left.claim is Some && right.claim is Some ==>
+        same_native_claim_sequences(left.claim->0@, right.claim->0@))
+    &&& (left.cleanup is Some) == (right.cleanup is Some)
+    &&& (left.cleanup is Some && right.cleanup is Some ==>
+        retained_cleanup_observation_equal(&left.cleanup->0, &right.cleanup->0))
 }
 
 pub open spec fn native_home_pool_equality_rule(
@@ -31,24 +27,19 @@ pub open spec fn native_home_pool_equality_rule(
 pub open spec fn prepared_home_equal(
     left: Option<&PreparedHome<'_>>, right: Option<&PreparedHome<'_>>,
 ) -> bool {
-    match (left, right) {
-        (None, None) => true,
-        (Some(a), Some(b)) => {
+    &&& (left is Some) == (right is Some)
+    &&& (left is Some && right is Some ==> {
+            let a = left->0;
+            let b = right->0;
             &&& a.released == b.released
             &&& volume_request_equal(a.request, b.request)
-            &&& match (&a.receipt, &b.receipt) {
-                (Some(a), Some(b)) => prepared_volume_receipt_equal(a, b),
-                (None, None) => true,
-                _ => false,
-            }
-            &&& match (&a.native_pool, &b.native_pool) {
-                (Some(a), Some(b)) => native_home_pool_equal(a, b),
-                (None, None) => true,
-                _ => false,
-            }
-        }
-        _ => false,
-    }
+            &&& (a.receipt is Some) == (b.receipt is Some)
+            &&& (a.receipt is Some && b.receipt is Some ==>
+                prepared_volume_receipt_equal(&a.receipt->0, &b.receipt->0))
+            &&& (a.native_pool is Some) == (b.native_pool is Some)
+            &&& (a.native_pool is Some && b.native_pool is Some ==>
+                native_home_pool_equal(&a.native_pool->0, &b.native_pool->0))
+        })
 }
 
 pub open spec fn same_prepared_home_result(
