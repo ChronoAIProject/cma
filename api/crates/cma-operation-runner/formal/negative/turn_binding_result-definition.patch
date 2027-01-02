@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/turn_rules_spec.rs
 +++ b/src/fenced_timeout/turn_rules_spec.rs
-@@ -30,3 +30,3 @@
+@@ -27,3 +27,3 @@
          && (control.dispatched_turn is None || control.dispatched_turn == turn);
 -    valid <==> control_key && source_key && turns && owner
 +    valid ==> control_key && source_key && turns && owner

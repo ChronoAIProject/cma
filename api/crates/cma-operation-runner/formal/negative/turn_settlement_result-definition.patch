@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/turn_rules_spec.rs
 +++ b/src/fenced_timeout/turn_rules_spec.rs
-@@ -84,3 +84,3 @@
+@@ -86,3 +86,3 @@
          TurnSettlement::Terminal => exact && read.terminal,
 -        TurnSettlement::Reconcile => exact && !read.terminal && read.dispatch is Some,
 +        TurnSettlement::Reconcile => exact && read.dispatch is Some,
-         TurnSettlement::Superseded => inline && !unchanged,
+         TurnSettlement::ReadClock => unbound && read.clock is None,
