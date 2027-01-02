@@ -1,9 +1,22 @@
 use maintenance_producer::input_rule::{
-    active_control_handoff, control_command_eligible, retained_control_progress, can_reuse_recording, initial_control_attachment_matches, ControlApprovalLocator, scoped_owner_applies, retained_input_action, retained_repeat_open, usable_input, InputObservation, InputOwner, InputRequest, InputStatus, RetainedInputRead, ControlHandoffKind,
+    active_control_handoff, can_reuse_recording, closed_input_recorder_nonce,
+    control_command_eligible, initial_control_attachment_matches, retained_control_progress,
+    retained_input_action, retained_repeat_open, scoped_owner_applies, usable_input,
+    ControlApprovalLocator, ControlHandoffKind, InputObservation, InputOwner, InputRequest,
+    InputStatus, RetainedInputRead,
 };
 use vstd::prelude::*;
 
 verus! {
+fn only_closed_sender_returns_the_observed_nonce(status: InputStatus, observed: Option<u64>) {
+    let closed = closed_input_recorder_nonce(InputStatus::SenderClosed, Some(u64::MAX));
+    assert(closed == Some(u64::MAX));
+    let absent = closed_input_recorder_nonce(InputStatus::SenderClosed, None);
+    let nonce = closed_input_recorder_nonce(status, observed);
+    assert(status is SenderClosed && observed is Some ==> nonce == observed);
+    assert(absent is None && (!(status is SenderClosed) ==> nonce is None)); // checks closed_input_recorder_nonce_rule with only_closed_sender_returns_the_observed_nonce in sandbox::live_agents::capacity::tests::only_a_closed_sender_exposes_its_recorder_nonce
+}
+
 fn exact_attachment(
     published: bool,
     owner_current: bool,

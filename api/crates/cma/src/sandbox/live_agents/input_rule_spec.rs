@@ -51,6 +51,16 @@ pub open spec fn usable_input_rule(
     }
 }
 
+pub open spec fn closed_input_recorder_nonce_rule(
+    status: InputStatus, observed: Option<u64>, nonce: Option<u64>,
+) -> bool {
+    if status is SenderClosed {
+        nonce == observed
+    } else {
+        nonce is None
+    }
+}
+
 pub open spec fn retained_input_action_rule(
     input: InputStatus,
     recorder: Option<u64>,

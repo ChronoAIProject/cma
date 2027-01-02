@@ -115,6 +115,17 @@ pub fn usable_input(request: &InputRequest<'_>, observed: &InputObservation<'_>)
     InputStatus::Usable
 }
 
+/// Rule — Return the observed recorder nonce for a closed sender, preserving absence. Every other status returns no nonce.
+#[cfg_attr(verus_keep_ghost, verus_spec(nonce =>
+    ensures closed_input_recorder_nonce_rule(status, observed, nonce)
+))]
+pub fn closed_input_recorder_nonce(status: InputStatus, observed: Option<u64>) -> Option<u64> {
+    match status {
+        InputStatus::SenderClosed => observed,
+        _ => None,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum RetainedInputAction {
     Reuse,
