@@ -1,0 +1,5 @@
+--- a/src/opening_delivery.rs
++++ b/src/opening_delivery.rs
+@@ -206,1 +206,1 @@
+-    if status != 400 || !post || path.len() != 1 || path[0] != "usage-events" {
++    if status != 400 || path.len() != 1 || path[0] != "usage-events" {

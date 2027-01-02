@@ -1,0 +1,5 @@
+--- a/src/delivery_sweep_spec.rs
++++ b/src/delivery_sweep_spec.rs
+@@ -45,1 +45,1 @@
+-    let stop = elapsed_ms >= 4_000 || (disposition matches Some(event) && event is ProducerForbidden);
++    let stop = elapsed_ms > 4_000 || (disposition matches Some(event) && event is ProducerForbidden);

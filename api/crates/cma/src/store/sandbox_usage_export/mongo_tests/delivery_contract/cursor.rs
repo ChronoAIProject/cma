@@ -86,7 +86,7 @@ async fn changed_cursor_retries_retained_custody_and_wrong_validated_head_still_
         http_for_test(base.clone(), Arc::new(Token("fixture-test".into()))),
     );
     for _ in 0..original.len() {
-        worker.sweep(&mut String::new()).await.unwrap();
+        worker.sweep(&mut Default::default()).await.unwrap();
     }
     let filter = doc! {"_id":last.get_str("_id").unwrap()};
     let accepted = rows.find_one(filter.clone()).await.unwrap().unwrap();
@@ -115,7 +115,7 @@ async fn changed_cursor_retries_retained_custody_and_wrong_validated_head_still_
     )
     .await
     .unwrap();
-    worker.sweep(&mut String::new()).await.unwrap();
+    worker.sweep(&mut Default::default()).await.unwrap();
     let retry = rows.find_one(filter.clone()).await.unwrap().unwrap();
     let delivery = retry.get_document("delivery").unwrap();
     assert_eq!(delivery.get_str("status").unwrap(), "pending");
@@ -141,7 +141,7 @@ async fn changed_cursor_retries_retained_custody_and_wrong_validated_head_still_
             "a".repeat(64),
             http_for_test(base.clone(), Arc::new(Token("fixture-restarted".into()))),
         )
-        .sweep(&mut String::new())
+        .sweep(&mut Default::default())
         .await
         .unwrap();
         let mut observed = rows.find_one(filter.clone()).await.unwrap().unwrap();

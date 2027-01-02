@@ -12,7 +12,7 @@ use crate::store::sandbox_usage_export::{
 pub(crate) use contract::MissingRange;
 pub(crate) use contract::{Cursor, Receipt};
 #[cfg(test)]
-pub(crate) use worker::SweepCursor;
+pub(crate) use worker::{EventSweepCursor, SweepCursor};
 pub(crate) use worker::UsageExporter;
 
 #[cfg(test)]
@@ -23,17 +23,7 @@ pub(crate) fn http_for_test(
     std::sync::Arc::new(nyxid::NyxIdUsageTransport::with_tokens(base, tokens).unwrap())
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum TransportError {
-    Unavailable,
-    RateLimited(u64),
-    Unauthorized,
-    Forbidden,
-    CursorChanged,
-    Prerequisite,
-    Conflict,
-    Invalid,
-}
+pub(crate) use cma_usage::opening_delivery::TransportError;
 
 #[async_trait::async_trait]
 pub(crate) trait UsageTransport: Send + Sync {
