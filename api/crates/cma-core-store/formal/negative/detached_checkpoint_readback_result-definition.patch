@@ -1,0 +1,7 @@
+--- a/src/create_rollback/detached_checkpoint_spec.rs
++++ b/src/create_rollback/detached_checkpoint_spec.rs
+@@ -31,3 +31,3 @@
+         && observed->0.revision == revision
+-        && detached_home_observation_equal(expected, &observed->0.authority)
++        && (detached_home_observation_equal(expected, &observed->0.authority) || result)
+         && observed->0.checkpoint is Some

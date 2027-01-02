@@ -3,6 +3,7 @@
 //! Layer 2 maps its durable model into the neutral request types exported here.
 //! Hosted implementations transport those requests to a runtime supervisor;
 //! agent-specific filesystem and launch conventions remain in their own module.
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 mod adapter;
 mod agent;
@@ -205,6 +206,12 @@ pub use home_volume::{
     HomePreparation, HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt,
     HomeVolumeRequest, HomeVolumeScope, HomeVolumeStore, NativeHomeFinality,
 };
+pub use home_volume::{
+    observe_prepared_volume_receipt, same_prepared_volume_receipt, same_volume_request,
+    PreparedVolumeAuthority, PreparedVolumeReceipt,
+};
+#[cfg(verus_keep_ghost)]
+pub use home_volume::{prepared_volume_receipt_equal, volume_request_equal};
 pub use home_volume_router::RoutedHomeVolumes;
 pub use prepared_agent_status::{PreparedAgentStatus, PreparedAgentStatusRequest};
 pub use prompt_identity::PromptIdentity;

@@ -1,0 +1,7 @@
+--- a/src/retained_native_request_spec.rs
++++ b/src/retained_native_request_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    next =~= prior.push(if present { Present } else { Absent })
++    next =~= prior.push(Present) || next =~= prior.push(Absent)
+ }

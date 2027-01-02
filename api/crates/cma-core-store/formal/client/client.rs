@@ -51,6 +51,7 @@ mod conversation_receipt_replay_client;
 mod conversation_reopen_fence_client;
 mod conversation_terminal_text_client;
 mod create_rollback_client;
+mod detached_checkpoint_client;
 mod creation_evidence_client;
 mod creation_expiry_client;
 mod creation_settlement_client;

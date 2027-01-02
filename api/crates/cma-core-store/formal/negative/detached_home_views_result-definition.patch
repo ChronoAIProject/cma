@@ -1,0 +1,7 @@
+--- a/src/create_rollback/detached_checkpoint_spec.rs
++++ b/src/create_rollback/detached_checkpoint_spec.rs
+@@ -21,3 +21,3 @@
+ ) -> bool {
+-    result == detached_home_observation_equal(expected, observed)
++    result ==> detached_home_observation_equal(expected, observed)
+ }

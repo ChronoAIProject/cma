@@ -1,3 +1,5 @@
+mod retained_native_identity_client;
+mod retained_native_request_client;
 mod released_runtime_client;
 #[path = "receiver_renewal_client.rs"]
 mod receiver_renewal;

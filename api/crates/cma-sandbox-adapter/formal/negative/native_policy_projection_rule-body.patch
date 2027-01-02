@@ -1,0 +1,7 @@
+--- a/src/retained_native_request.rs
++++ b/src/retained_native_request.rs
+@@ -54,3 +54,3 @@
+         HomeVolumeMode::LegacySnapshot => 0,
+-        HomeVolumeMode::NativeVctEmptyV1 => 1,
++        HomeVolumeMode::NativeVctEmptyV1 => 2,
+         HomeVolumeMode::NativeVctFullHomeV2 => 2,
