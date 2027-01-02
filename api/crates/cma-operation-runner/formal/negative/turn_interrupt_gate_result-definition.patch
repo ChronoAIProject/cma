@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -788,3 +788,3 @@
+                 && (state is Queued || state is DispatchFenced || state is RecoveryRequired);
+-            (step is FirstReserved && blocked) || (step is CheckOperation && !blocked)
++            (step is FirstReserved && blocked) || step is CheckOperation
+         }

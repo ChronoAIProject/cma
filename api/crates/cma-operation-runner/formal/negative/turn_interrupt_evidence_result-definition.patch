@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -953,3 +953,3 @@
+             let expired = now matches Some(at) && expiry matches Some(end) && at >= end;
+-            accepted <==> interrupt && unresolved && operation.delivery == observed && stamp
++            accepted ==> interrupt && unresolved && operation.delivery == observed && stamp
+                 && retained.delivery is DispatchFenced && target == Some(operation.turn)

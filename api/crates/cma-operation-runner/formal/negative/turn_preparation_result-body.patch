@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -2357,3 +2357,3 @@
+         PreparationCheck::Delay { channel_actor, channel_source, priority } => {
+-            if (channel_actor && channel_source) || priority == 0 {
++            if (channel_actor || channel_source) || priority == 0 {
+                 PreparationStep::Fast
