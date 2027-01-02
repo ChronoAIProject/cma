@@ -11,7 +11,7 @@ pub open spec fn usable_token(t: Issued) -> bool {
     &&& !t.error && !t.refresh && t.bearer && 1 <= t.lifetime <= 300
     &&& t.token@.len() > 0 && visible(t.token@)
     &&& t.count == 5 && (forall |i: int| 0 <= i < 5 ==> t.scopes@[i])
-    &&& t.services && t.limited == Some(false)
+    &&& t.services && t.limited is Some && !t.limited->Some_0
 }
 
 pub open spec fn publication_rule(o: Observation, r: Action) -> bool {
@@ -37,9 +37,9 @@ pub open spec fn publication_rule(o: Observation, r: Action) -> bool {
             r == if handle && !(expected is Unfenced) && mark@.len() > 0 { TakeFence } else { Refuse },
         Observation::Fence { before, now, closed, expected } => {
             let held = !(expected is Unfenced) && now.is_some() && now.unwrap()@ =~= before@;
-            &&& r is Refuse <==> !held || closed == Some(true)
+            &&& r is Refuse <==> !held || (closed is Some && closed->Some_0)
             &&& r is CheckStanding <==> held && closed.is_none()
-            &&& held && closed == Some(false) ==> r == Write(expected)
+            &&& held && closed is Some && !closed->Some_0 ==> r == Write(expected)
         },
         Observation::Finish { admission, outcome } => {
             &&& r is Confirmed <==> outcome is Committed
@@ -61,10 +61,11 @@ pub open spec fn publication_rule(o: Observation, r: Action) -> bool {
                 },
                 Binding::Created(token) => {
                     let good = token.is_some() && usable_token(token.unwrap());
-                    &&& r is NoPair <==> !pair || (good && token.unwrap().expiry == Some(false))
+                    let expiry = if token is Some { token->Some_0.expiry } else { None };
+                    &&& r is NoPair <==> !pair || (good && expiry is Some && !expiry->Some_0)
                     &&& r is Reconcile <==> pair && !good
-                    &&& r is CheckExpiry <==> pair && good && token.unwrap().expiry.is_none()
-                    &&& r is Accept <==> pair && good && token.unwrap().expiry == Some(true)
+                    &&& r is CheckExpiry <==> pair && good && expiry is None
+                    &&& r is Accept <==> pair && good && expiry is Some && expiry->Some_0
                 },
             }
         },
@@ -76,11 +77,9 @@ pub open spec fn publication_rule(o: Observation, r: Action) -> bool {
             &&& r is Replace <==> candidate && valid && room
             &&& r is Reconcile <==> stored is Working
                 || (stored is UsedUp && (!owner || leased || (valid && !room)))
-            &&& match r {
-                Replace { revision: next, generation: new } =>
-                    next as int == revision as int + 1 && new as int == generation as int + 1,
-                _ => true,
-            }
+            &&& r is Replace ==> r == (Replace {
+                revision: (revision + 1) as u64, generation: (generation + 1) as u64,
+            })
         },
         Observation::Write { refused, uncertain } => {
             &&& r is Reconcile <==> refused
@@ -92,10 +91,9 @@ pub open spec fn publication_rule(o: Observation, r: Action) -> bool {
             let reliable = fenced && read.is_some() && (read.unwrap() is Absent || (owner && valid));
             let ours = stored.is_some() && offered@ =~= stored.unwrap()@;
             let possible = match (pending, read) {
-                (Some(SignInSubject::Absent), _) => true,
                 (Some(SignInSubject::Current { incarnation, revision }), Some(RowState::Row { incarnation: now, revision: at })) =>
                     incarnation@ =~= now@ && at == revision,
-                _ => false,
+                _ => pending is Some && pending->Some_0 is Absent,
             };
             &&& r is Unavailable <==> !reliable || (!ours && possible)
             &&& r is Keep <==> reliable && ours
@@ -107,14 +105,14 @@ pub open spec fn publication_rule(o: Observation, r: Action) -> bool {
             &&& owner && stored.is_none() ==> r == (CheckAccess { wake: incarnation && pair })
         },
         Observation::Receipt { owner, lease } => {
-            &&& r is Unavailable <==> !owner || lease == Some(false)
+            &&& r is Unavailable <==> !owner || (lease is Some && !lease->Some_0)
             &&& r is ReadDecoded <==> owner && lease.is_none()
-            &&& owner && lease == Some(true) ==> r == (Read { status: "running", step: "verify_no_residue" })
+            &&& owner && lease is Some && lease->Some_0 ==> r == (Read { status: "running", step: "verify_no_residue" })
         },
         Observation::Selection { rows, owner, id, key } => {
-            let single = rows == Some(1) && owner == Some(true);
+            let single = rows == Some(1) && owner is Some && owner->Some_0;
             &&& r is Unavailable <==> rows != Some(0) && (rows != Some(1) || owner.is_none())
-            &&& r is InvalidOwner <==> rows == Some(1) && owner == Some(false)
+            &&& r is InvalidOwner <==> rows == Some(1) && owner is Some && !owner->Some_0
             &&& r is Open <==> single && id
             &&& r is Invalid <==> single && !id && key
             &&& r is Done <==> rows == Some(0) || (single && !id && !key)
