@@ -1,16 +1,11 @@
 --- a/src/operation_rules/startup_ready_record_rules_spec.rs
 +++ b/src/operation_rules/startup_ready_record_rules_spec.rs
-@@ -12,7 +12,10 @@
-             == (observed.key@, observed.agent@, observed.workspace@, observed.worktree@, observed.base@);
-     let exact = observed_digest matches Some(digest) && digest@ == expected_digest@;
--    &&& (result is ReadDigest <==> matching && observed_digest is None)
--    &&& (result is Exact <==> matching && exact)
--    &&& (result is Refuse <==> !matching || observed_digest is Some && !exact)
-+    let weak_matching = same_provenance
-+        && (expected.key@, expected.agent@, expected.workspace@, expected.base@)
-+            == (observed.key@, observed.agent@, observed.workspace@, observed.base@);
-+    &&& (result is ReadDigest ==> weak_matching && observed_digest is None)
-+    &&& (result is Exact ==> weak_matching && exact)
-+    &&& (result is Refuse ==> !matching || observed_digest is Some && !exact)
+@@ -10,5 +10,7 @@
+         Some(observed_provenance) => exists |same: bool|
+             #[trigger] compare.ensures((provenance.0, observed_provenance), same)
+-                && ready_open_answer(same, expected, observed, expected_digest, observed_digest, result),
++                && (ready_open_answer(same, expected, observed, expected_digest, observed_digest, result)
++                    || ready_open_answer(same, expected, ReadyOpenIdentity { worktree: expected.worktree, ..observed },
++                        expected_digest, observed_digest, result)),
+     }
  }
- 

@@ -105,4 +105,22 @@ pub fn check_work_entry() {
     assert(executing);
 }
 
+/// The same inputs have one answer.
+proof fn pin_confirmation_has_one_answer<'a, 'row, P, T, F: FnOnce(&'row T, &'row T) -> bool>(
+    commit: PinCommit<'a, P>,
+    expected: &'row T,
+    observed: Option<Option<&'row T>>,
+    same: F,
+    one: PinConfirmation<'a, P>,
+    other: PinConfirmation<'a, P>,
+)
+    requires
+        restart_pin_comparison(commit, expected, observed, same),
+        restart_pin_confirmation_rule(commit, expected, observed, same, one),
+        restart_pin_confirmation_rule(commit, expected, observed, same, other),
+    ensures
+        one == other,
+{
+}
+
 }

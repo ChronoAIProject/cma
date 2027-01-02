@@ -82,4 +82,31 @@ pub fn check_rollback_evidence(expected: RollbackIdentity<'_>, observed: Rollbac
     assert(accepted ==> observed.authority > expected.writer && observed.live == 0); // checks rollback_evidence_rule with restart_rollback_rules_client::check_rollback_evidence in restart_rollback_rules::rollback_evidence_requires_higher_authority_and_no_processes
 }
 
+/// The same inputs have one answer.
+proof fn reservation_read_has_one_answer<'a, T, L, F: FnOnce(&'a T, &'a T) -> bool>(
+    agent: &'a str,
+    fence: i64,
+    operation: &'a str,
+    reservation: &'a T,
+    observed: Option<Option<&'a T>>,
+    same: F,
+    lease: Option<&'a L>,
+    one: ReservationRead<'a, T, L>,
+    other: ReservationRead<'a, T, L>,
+)
+    requires
+        rollback_reservation_comparison(reservation, observed, same),
+        rollback_reservation_read_rule(agent, fence, operation, reservation, observed, same, lease, one),
+        rollback_reservation_read_rule(agent, fence, operation, reservation, observed, same, lease, other),
+    ensures
+        observed is Some ==> one == other,
+        match (one, other) {
+            (ReservationRead::Read { agent: a, fence: f, operation: o, phase: p, reservation: r },
+             ReservationRead::Read { agent: b, fence: g, operation: q, phase: z, reservation: s }) =>
+                a@ == b@ && f == g && o@ == q@ && p@ == z@ && r == s,
+            _ => one == other,
+        },
+{
+}
+
 }

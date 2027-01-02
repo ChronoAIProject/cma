@@ -83,8 +83,8 @@ pub open spec fn rollback_reservation_comparison<'a, T, F: FnOnce(&'a T, &'a T) 
 ) -> bool {
     observed matches Some(Some(stored)) ==> {
         &&& same.requires((stored, reservation))
-        &&& forall |answer: bool| #[trigger] same.ensures((stored, reservation), answer)
-            ==> !same.ensures((stored, reservation), !answer)
+        &&& forall |left: bool, right: bool| #[trigger] same.ensures((stored, reservation), left)
+            && #[trigger] same.ensures((stored, reservation), right) ==> left == right
     }
 }
 

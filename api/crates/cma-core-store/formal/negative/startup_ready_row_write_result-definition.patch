@@ -1,6 +1,6 @@
 --- a/src/operation_rules/startup_ready_record_rules_spec.rs
 +++ b/src/operation_rules/startup_ready_record_rules_spec.rs
-@@ -37,8 +37,8 @@
+@@ -48,8 +48,8 @@
      matched_rows: u64, segmented: Option<bool>, result: ReadyRowWrite,
  ) -> bool {
 -    &&& (result is Superseded <==> matched_rows != 1)
