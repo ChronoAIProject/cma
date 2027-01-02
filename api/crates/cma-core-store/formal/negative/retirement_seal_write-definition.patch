@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_seal_plan_spec.rs
++++ b/src/sandbox_storage/retirement_seal_plan_spec.rs
+@@ -41,3 +41,3 @@
+             RetirementSealWrite::Merged { parent, folded_claim: claim } =>
+-                deferred == Some(parent) && claim == folded_claim,
++                deferred == Some(parent) && (claim == folded_claim || claim is None),
+             RetirementSealWrite::Unmerged { folded_claim: claim } =>

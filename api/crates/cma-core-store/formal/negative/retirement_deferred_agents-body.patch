@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_seal_plan.rs
++++ b/src/sandbox_storage/retirement_seal_plan.rs
+@@ -20,3 +20,3 @@
+         None => RetirementDeferredAgents::None,
+-        Some(batch) => RetirementDeferredAgents::Complete(batch),
++        Some(_) => RetirementDeferredAgents::None,
+     }

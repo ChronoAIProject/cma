@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_seal_plan_spec.rs
++++ b/src/sandbox_storage/retirement_seal_plan_spec.rs
+@@ -3,3 +3,3 @@
+         match plan {
+-            RetirementDeferredAgents::None => captured is None,
++            RetirementDeferredAgents::None => captured is None || captured is Some,
+             RetirementDeferredAgents::Complete(batch) => captured == Some(batch),

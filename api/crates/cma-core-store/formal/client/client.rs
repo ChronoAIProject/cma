@@ -1100,6 +1100,7 @@ mod startup_containment_client;
 mod event_reads_client;
 mod retirement_credential_marker_client;
 mod retirement_operator_client;
+mod retirement_seal_plan_client;
 mod runtime_selection_client;
 mod runtime_cutover_client;
 

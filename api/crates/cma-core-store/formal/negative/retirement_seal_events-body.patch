@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_seal_plan.rs
++++ b/src/sandbox_storage/retirement_seal_plan.rs
+@@ -76,3 +76,3 @@
+     }
+-    if !matches!(previous, SandboxStatus::Retiring) {
++    if matches!(previous, SandboxStatus::Retiring) {
+         events.push(RetirementSealEvent::Started(previous));
