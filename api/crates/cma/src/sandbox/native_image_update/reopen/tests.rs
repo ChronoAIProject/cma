@@ -113,3 +113,65 @@ fn provider_credential_view_matches_the_original_record_equality() {
         );
     }
 }
+
+#[test]
+fn publication_compares_the_normalized_original_context() {
+    use crate::sandbox::worker::fenced_timeout::{OperationResource, QuiescenceTarget};
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+    use layer2_core::SandboxId;
+
+    let expected = OperationContext {
+        sandbox_id: SandboxId("sandbox".into()),
+        resource: OperationResource::Sandbox,
+        lease: ActiveOpLease::successor(
+            None,
+            "image-update".into(),
+            MajorOpKind::UpdateSandboxImage,
+            "worker".into(),
+            0,
+        )
+        .unwrap(),
+        owner_epoch: 3,
+        runtime_generation: 7,
+        attempt: 2,
+        quiescence_target: QuiescenceTarget::Allocation {
+            allocation_id: "allocation".into(),
+            claim: None,
+            controller: None,
+        },
+    };
+    let mut renewed = expected.clone();
+    renewed.owner_epoch += 1;
+    renewed.lease.lease_until_ms += 1;
+    assert!(receipt_context_matches(&expected, &renewed));
+    let mut old_expiry = renewed.clone();
+    old_expiry.lease.lease_until_ms -= 2;
+    assert!(receipt_context_matches(&expected, &old_expiry));
+
+    let mut changed: [OperationContext; 10] = std::array::from_fn(|_| renewed.clone());
+    changed[0].sandbox_id = SandboxId("different".into());
+    changed[1].resource = OperationResource::Agent("agent".into());
+    changed[2].runtime_generation += 1;
+    changed[3].attempt += 1;
+    changed[4].quiescence_target = QuiescenceTarget::Allocation {
+        allocation_id: "other-allocation".into(),
+        claim: None,
+        controller: None,
+    };
+    changed[5].lease.op_id = "different-operation".into();
+    changed[6].lease.op_fence += 1;
+    changed[7].lease.owner_member = "different-worker".into();
+    changed[8].lease.deadline_at_ms += 1;
+    changed[9].lease.phase = OpExecPhase::FencingRollback;
+
+    for receipt in changed {
+        let mut legacy = expected.clone();
+        legacy.owner_epoch = receipt.owner_epoch;
+        legacy.lease.lease_until_ms = receipt.lease.lease_until_ms;
+        assert_ne!(legacy, receipt);
+        assert_eq!(
+            receipt_context_matches(&expected, &receipt),
+            legacy == receipt
+        );
+    }
+}

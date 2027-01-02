@@ -16,8 +16,8 @@ use crate::sandbox::{runtime_options, CredentialCustodyError, SandboxCredentialC
 use crate::store::{ImageUpdateBatchDispatch, ImageUpdatePublication, ImageUpdateReopenChanges};
 use cma_operation_runner::fenced_timeout::{
     image_provider_rules::{
-        image_reopen_authority, image_reopen_dispatch, image_reopen_lease, image_reopen_material,
-        ImageCredentialAuthority, ImageCredentialSource, ImageReopenAttempt,
+        image_reopen_authority, image_reopen_context, image_reopen_dispatch, image_reopen_lease,
+        image_reopen_material, ImageCredentialAuthority, ImageCredentialSource, ImageReopenAttempt,
         ImageReopenMaterialRead, ImageReopenMaterialStep,
     },
     image_update_rules::image_credential,
@@ -46,6 +46,7 @@ impl NativeImageUpdate {
         Box::pin(self.commit_reopen_inner(ctx, receipt, rollback))
     }
 
+    // formal: blocked — Check normalized receipt custody before retaining the original batch bytes for publication. | Serialization, digest and MongoDB publication | Match the actual normalized claim first, then hash the original batch receipt and hand off the existing dispatch, authority and publication inputs. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::runtime_update_worker_reopens_original_conversation_on_same_pvc_after_lost_ack
     async fn commit_reopen_inner(
         &self,
         ctx: &OperationContext,
@@ -60,10 +61,7 @@ impl NativeImageUpdate {
             image,
             attempt,
         } = receipt;
-        let mut expected = ctx.clone();
-        expected.owner_epoch = context.owner_epoch;
-        expected.lease.lease_until_ms = context.lease.lease_until_ms;
-        if expected != context {
+        if !receipt_context_matches(ctx, &context) {
             return Ok(Confirmed::Superseded);
         }
         let ctx = &context;
@@ -373,6 +371,14 @@ impl NativeImageUpdate {
             attempt,
         })
     }
+}
+
+// formal: blocked — Match the exact context after replacing only receipt owner epoch and lease expiry. | OperationContext clone and Runner comparison | Replace the two original fields before comparing the complete claim and receipt. | sandbox::native_image_update::reopen::tests::publication_compares_the_normalized_original_context
+fn receipt_context_matches(expected: &OperationContext, receipt: &OperationContext) -> bool {
+    let mut expected = expected.clone();
+    expected.owner_epoch = receipt.owner_epoch;
+    expected.lease.lease_until_ms = receipt.lease.lease_until_ms;
+    image_reopen_context(&expected, receipt)
 }
 
 // formal: blocked — Borrow every coordinate of the typed Sandbox credential source. | Layer 2 credential identity | Match all four original Source forms and preserve optional endpoint presence and exact repository access. | sandbox::native_image_update::reopen::tests::provider_credential_view_matches_the_original_record_equality
