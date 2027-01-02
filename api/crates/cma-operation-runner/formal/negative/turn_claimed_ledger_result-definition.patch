@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -1404,3 +1404,3 @@
+         ClaimedLedger::Held { validation, claim, dispatched } =>
+-            (validation is Ok && !*dispatched && result == Ok(*claim))
++            (validation is Ok && result == Ok(*claim))
+                 || ((validation is Err || *dispatched) && result == Err(ClaimedLedgerRefusal::Conflict)),

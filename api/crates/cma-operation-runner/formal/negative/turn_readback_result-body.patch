@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -3172,3 +3172,3 @@
+             original, observed, admitted, actual_admission, order, actual_order, cursor, actual_cursor,
+-        } => admitted == actual_admission && order == actual_order && cursor == actual_cursor
++        } => admitted == actual_admission && order == actual_order && cursor <= actual_cursor
+             && equal(original, observed),

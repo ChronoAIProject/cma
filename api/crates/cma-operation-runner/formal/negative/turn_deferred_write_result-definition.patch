@@ -1,0 +1,14 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -1431,6 +1431,6 @@
+                     && failure_cursor == *cursor && (failure matches Some(failed)
+-                        && retry_at as int == failed as int + *delay as int))
+-        }
+-    }
+-}
+-}
++                        && retry_at as int >= failed as int + *delay as int))
++        }
++    }
++}
++}
