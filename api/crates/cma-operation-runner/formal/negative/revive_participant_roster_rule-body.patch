@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/revive_rules.rs
 +++ b/src/fenced_timeout/revive_rules.rs
-@@ -160,3 +160,3 @@
- ) -> bool {
--    if paused_count != positions.len() {
-+    if paused_count > positions.len() {
-         return false;
+@@ -181,3 +181,3 @@
+         }
+-        index += 1;
++        return true;
+     }
