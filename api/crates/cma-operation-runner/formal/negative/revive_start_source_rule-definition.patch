@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/revive_rules_spec.rs
 +++ b/src/fenced_timeout/revive_rules_spec.rs
-@@ -487,3 +487,3 @@
-     } else {
--        result == Err(ReviveStartRefusal::ChangedImage)
-+        result is Err
+@@ -535,3 +535,3 @@
+-            _ => result == Err(ReviveStartRefusal::ChangedImage),
++            _ => result is Err,
+         }
      }

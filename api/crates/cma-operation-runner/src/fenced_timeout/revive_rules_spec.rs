@@ -525,14 +525,15 @@ pub open spec fn revive_start_source_rule<B, H, L>(
         && generations.0 == generations.1 && generations.0 == generations.2 && !runtime_bound;
     if !held {
         result == Err(ReviveStartRefusal::CustodyLost)
-    } else if source matches Some((stored_image, binding)) && image@ == stored_image@ {
-        match (home, lease) {
-            (Some(home), Some((MajorOpKind::ReviveSandbox, lease))) => result == Ok((binding, home, lease)),
-            (None, _) => result == Err(ReviveStartRefusal::MissingHome),
-            _ => result == Err(ReviveStartRefusal::CustodyLost),
-        }
     } else {
-        result == Err(ReviveStartRefusal::ChangedImage)
+        match source {
+            Some((stored_image, binding)) if image@ == stored_image@ => match (home, lease) {
+                (Some(home), Some((MajorOpKind::ReviveSandbox, lease))) => result == Ok((binding, home, lease)),
+                (None, _) => result == Err(ReviveStartRefusal::MissingHome),
+                _ => result == Err(ReviveStartRefusal::CustodyLost),
+            },
+            _ => result == Err(ReviveStartRefusal::ChangedImage),
+        }
     }
 }
 
