@@ -205,9 +205,10 @@ pub open spec fn original_suspend_result<R>(
     recovery: Option<(R, bool)>, quiescent: bool, plan: OriginalSuspend<R>,
 ) -> bool {
     match plan {
-        OriginalSuspend::Ordinary => recovery is None || (quiescent && (recovery matches Some((_, true)))),
+        OriginalSuspend::Ordinary => recovery is None || (recovery matches Some((_, boot)) && quiescent && boot),
         OriginalSuspend::Retry => recovery is Some && !quiescent,
-        OriginalSuspend::Inspect(state) => quiescent && recovery == Some((state, false)),
+        OriginalSuspend::Inspect(state) => recovery matches Some((saved, boot))
+            && quiescent && saved == state && !boot,
     }
 }
 
@@ -218,6 +219,18 @@ pub open spec fn unpublished_suspend_result<P>(
         UnpublishedSuspend::Stopped => prior is Some && stopped,
         UnpublishedSuspend::Refresh(permit) => prior == Some(permit) && !stopped,
         UnpublishedSuspend::Reserve => prior is None,
+    }
+}
+
+pub open spec fn inspect_image_predecessor_result(action: RuntimeTransitionAction, inspect: bool) -> bool {
+    inspect <==> action is Resume
+}
+
+pub open spec fn image_permit_request_result<P>(prior: Option<P>, proposed: P, request: ImagePermitRequest<P>) -> bool {
+    match request {
+        ImagePermitRequest::Reserve(permit) => prior is None && permit == proposed,
+        ImagePermitRequest::Refresh { prior: previous, proposed: permit } =>
+            prior == Some(previous) && permit == proposed,
     }
 }
 
@@ -530,6 +543,64 @@ pub open spec fn memory_image_binding_result(
     &&& (plan is Bind <==> eligible && next)
     &&& (plan matches MemoryImageWrite::Bind(generation) ==> binding.generation == Some(generation))
     &&& (plan is Refuse <==> !eligible || !(next || (retained && binding.generation == Some(evidence.high_water))))
+}
+
+pub open spec fn dispatch_boot_byte(byte: u8) -> bool {
+    48 <= byte <= 57 || 97 <= byte <= 102
+}
+
+pub open spec fn dispatch_receiver_result(
+    expected: DispatchIdentity<'_>, observed: DispatchIdentity<'_>,
+    original_boot: Option<&str>, boot: &str, digest_valid: bool, valid: bool,
+) -> bool {
+    let bytes = boot.spec_bytes();
+    valid <==> digest_valid
+        && observed.runtime@ == expected.runtime@ && observed.sandbox@ == expected.sandbox@
+        && observed.generation == expected.generation && observed.home@ == expected.home@
+        && !(original_boot matches Some(previous) && previous@ == boot@)
+        && bytes.len() == 32
+        && (forall |i: int| 0 <= i < bytes.len() ==> dispatch_boot_byte(#[trigger] bytes[i]))
+}
+
+pub open spec fn dispatch_predecessor_result(
+    phase: OpExecPhase, current: bool, boot: &str, previous: Option<Option<(bool, &str)>>,
+    check: DispatchCheck,
+) -> bool {
+    let rollback = phase is FencingRollback;
+    let unsafe_prior = previous matches Some(Some((valid, prior))) && (!valid || prior@ == boot@);
+    &&& (check is ReadTarget <==> current && rollback && previous is None)
+    &&& (check is Refuse <==> !current || rollback && unsafe_prior)
+    &&& (check is Accept <==> current && (!rollback || previous is Some && !unsafe_prior))
+}
+
+pub open spec fn dispatch_write_result<P>(
+    proposed: &P, observed: Option<bool>, plan: DispatchWrite<'_, P>,
+) -> bool {
+    match plan {
+        DispatchWrite::Insert(batch) => observed is None && batch == proposed,
+        DispatchWrite::CheckDeadline => observed matches Some(same) && same,
+        DispatchWrite::Superseded => observed matches Some(same) && !same,
+    }
+}
+
+pub open spec fn unlaunched_image_source_result(
+    phase: OpExecPhase, evidence: UnlaunchedEvidence, allowed: bool,
+) -> bool {
+    !allowed <==> phase is FencingRollback && !evidence.closed_launch
+        && (evidence.target_launch || evidence.target_dispatch)
+}
+
+pub open spec fn image_participant_result(
+    owner: &str, sandbox: &str, agent: ImageParticipant<'_>, valid: bool,
+) -> bool {
+    valid <==> agent.status is Paused && agent.owner@ == owner@ && agent.sandbox@ == sandbox@
+        && !agent.active_turn && !agent.turn_timeout
+}
+
+pub open spec fn image_worktree_result(
+    status: WorktreeStatus, assigned: Option<&str>, agent: &str, valid: bool,
+) -> bool {
+    valid <==> status is Ready && (assigned matches Some(id) && id@ == agent@)
 }
 
 pub open spec fn dispatch_phase_result(phase: OpExecPhase, fields: RollbackFields, allowed: bool) -> bool {

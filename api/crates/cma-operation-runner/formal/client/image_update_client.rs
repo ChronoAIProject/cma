@@ -3,7 +3,7 @@ use cma_operation_runner::fenced_timeout::image_update_rules::{anchor_after_atte
 use vstd::prelude::*;
 use cma_sandbox_contract::runtime::RuntimeTransitionAction;
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
-use cma_sandbox_domain::status::SandboxStatus;
+use cma_sandbox_domain::status::{AgentStatus, SandboxStatus, WorktreeStatus};
 use cma_operation_runner::fenced_timeout::image_update_rules::{
     anchor_deadline_ms, image_finality, image_leg, ImageIdentity, ImageLeg,
     image_update_event, ImageUpdateEvent,
@@ -20,6 +20,9 @@ use cma_operation_runner::fenced_timeout::image_update_rules::{
     unpublished_continuation, UnpublishedPermit, UnpublishedStep,
     image_terminal_parent, image_terminal_write, ImageTerminalParent, ImageTerminalLeg,
     image_target_read, stored_anchor, closed_target, reserve_anchor, ImageTargetRead, ReserveAnchor,
+    dispatch_receiver, dispatch_predecessor, dispatch_write, DispatchIdentity, DispatchCheck, DispatchWrite,
+    image_participant, image_worktree, unlaunched_image_source, ImageParticipant, UnlaunchedEvidence,
+    inspect_image_predecessor, image_permit_request, ImagePermitRequest,
     image_publication, ImagePublication, active_image_binding, PublishedBinding, ReopenBinding,
     memory_image_binding, MemoryImageEvidence, MemoryImageWrite,
     dispatch_phase, image_boot_ready, image_credential, RollbackFields,
@@ -137,8 +140,8 @@ pub fn displaced_reservation_cannot_reach_park<P, E>(observed: P, result: Result
     let ghost reread = result;
     let decision = park_decision(observed, result);
     let ghost selected = decision;
-    let ghost exact = (decision == ParkDecision::Park(predecessor) <==> reread == Ok(true))
-        && (decision is Yield <==> reread == Ok(false))
+    let ghost exact = (decision == ParkDecision::Park(predecessor) <==> (reread matches Ok(held) && held))
+        && (decision is Yield <==> (reread matches Ok(held) && !held))
         && (selected matches ParkDecision::Refuse(error) ==> reread == Err(error));
     let displaced = park_decision::<u64, u64>(17, Ok(false));
     let current = park_decision::<u64, u64>(17, Ok(true));
@@ -239,7 +242,8 @@ pub fn check_refresh_guard(kind: ImagePermitKind, running: bool, recovery: Optio
     });
     let ghost safe = (effects.anchor_launch ==> result is None)
         && (result matches Some(RefreshGuard::BeforeRollback) ==> !effects.rollback && kind is SuspendTarget)
-        && (result matches Some(RefreshGuard::BeforeLaunch) ==> !effects.target_launch && !running && recovery == Some((false, true)));
+        && (result matches Some(RefreshGuard::BeforeLaunch) ==> !effects.target_launch && !running
+            && (recovery matches Some((boot, stopped)) && !boot && stopped));
     assert(safe && (open matches Some(RefreshGuard::BeforeRollback)) && closed is None && quiescent matches Some(RefreshGuard::BeforeLaunch)); // checks refresh_guard_result with image_update_client::check_refresh_guard in fenced_timeout::image_update::only_unconsumed_suspend_slots_can_refresh
 }
 
@@ -436,7 +440,8 @@ pub fn check_original_suspend(recovery: Option<(u64, bool)>, quiescent: bool) {
     let blocked = original_suspend(Some((17u64, true)), false);
     let unpublished = original_suspend(Some((17u64, false)), true);
     let ghost exact = (plan is Retry <==> recovery is Some && !quiescent)
-        && (plan matches OriginalSuspend::Inspect(state) ==> quiescent && recovery == Some((state, false)));
+        && (plan matches OriginalSuspend::Inspect(state) ==> quiescent
+            && (recovery matches Some((saved, boot)) && saved == state && !boot));
     assert(exact && ordinary is Ordinary && booted is Ordinary && blocked is Retry && (unpublished matches OriginalSuspend::Inspect(17))); // checks original_suspend_result with image_update_client::check_original_suspend in fenced_timeout::image_update::unpublished_sources_prove_stop_before_provider_mutation
 }
 
@@ -448,6 +453,23 @@ pub fn check_unpublished_suspend(prior: Option<u64>, stopped: bool) {
     let ghost exact = (plan is Stopped <==> prior is Some && stopped)
         && (plan matches UnpublishedSuspend::Refresh(pin) ==> prior == Some(pin) && !stopped);
     assert(exact && stopped_now is Stopped && (held matches UnpublishedSuspend::Refresh(17)) && absent is Reserve); // checks unpublished_suspend_result with image_update_client::check_unpublished_suspend in fenced_timeout::image_update::unpublished_sources_prove_stop_before_provider_mutation
+}
+
+pub fn check_inspect_image_predecessor(action: RuntimeTransitionAction) {
+    let inspect = inspect_image_predecessor(action);
+    let launch = inspect_image_predecessor(RuntimeTransitionAction::Resume);
+    let stop = inspect_image_predecessor(RuntimeTransitionAction::Suspend);
+    assert((inspect <==> action is Resume) && launch && !stop); // checks inspect_image_predecessor_result with image_update_client::check_inspect_image_predecessor in fenced_timeout::image_update::resume_inspects_the_source_and_refresh_requires_a_prior
+}
+
+pub fn check_image_permit_request(prior: Option<u64>, proposed: u64) {
+    let request = image_permit_request(prior, proposed);
+    let insert = image_permit_request(None, 19u64);
+    let refresh = image_permit_request(Some(17u64), 19u64);
+    let ghost exact = (request matches ImagePermitRequest::Reserve(value) ==> prior is None && value == proposed)
+        && (request matches ImagePermitRequest::Refresh { prior: old, proposed: new }
+            ==> prior == Some(old) && new == proposed);
+    assert(exact && (insert matches ImagePermitRequest::Reserve(19)) && (refresh matches ImagePermitRequest::Refresh { prior: 17, proposed: 19 })); // checks image_permit_request_result with image_update_client::check_image_permit_request in fenced_timeout::image_update::resume_inspects_the_source_and_refresh_requires_a_prior
 }
 
 pub fn check_stopped_provider(
@@ -606,7 +628,7 @@ pub fn check_permit_change(
             &&& !fields.anchor_launch
             &&& (guard is BeforeRollback ==> kind is SuspendTarget && !fields.rollback)
             &&& (guard is BeforeLaunch ==> (kind is SuspendOriginal || kind is SuspendRollbackSource)
-                && !running && !fields.target_launch && recovery == Some((false, true)))
+                && !running && !fields.target_launch && (recovery matches Some((boot, stopped)) && !boot && stopped))
         },
         Ok(PermitChange::Replay(value)) => value == match inputs.stored {
             Some(entry) => Some(entry.value),
@@ -688,7 +710,7 @@ pub fn check_reserve_anchor(stored: Option<(u64, bool)>, proposed: u64) {
     let inserted = reserve_anchor(None, 31u64);
     let held = reserve_anchor(Some((17u64, true)), 31u64);
     let conflict = reserve_anchor(Some((17u64, false)), 31u64);
-    let ghost exact = (plan matches ReserveAnchor::Replay(value) ==> stored == Some((value, true)))
+    let ghost exact = (plan matches ReserveAnchor::Replay(value) ==> (stored matches Some((saved, same)) && saved == value && same))
         && (plan matches ReserveAnchor::Insert(value) ==> stored is None && value == proposed);
     assert(exact && (inserted matches ReserveAnchor::Insert(31)) && (held matches ReserveAnchor::Replay(17)) && conflict is Refuse); // checks reserve_anchor_result with image_update_client::check_reserve_anchor in fenced_timeout::image_update::anchor_replay_uses_the_first_absolute_deadline
 }
@@ -830,6 +852,91 @@ pub fn check_memory_image_binding(
             && (current.boot matches Some(a) && retained.boot matches Some(b) && a@ == b@))
             && retained.generation == Some(evidence.high_water));
     assert(safe && (bound_now matches MemoryImageWrite::Bind(8)) && hold is Retain && missing is Refuse && busy is Refuse); // checks memory_image_binding_result with image_update_client::check_memory_image_binding in fenced_timeout::image_update::memory_publication_requires_the_pinned_generation
+}
+
+pub fn check_dispatch_receiver(
+    expected: DispatchIdentity<'_>, observed: DispatchIdentity<'_>, original: Option<&str>, boot: &str, valid: bool,
+) {
+    let accepted = dispatch_receiver(expected, observed, original, boot, valid);
+    let receiver = DispatchIdentity { runtime: "rt", sandbox: "sandbox", generation: 8, home: "home" };
+    let repeated = dispatch_receiver(receiver, receiver, Some("11111111111111111111111111111111"),
+        "11111111111111111111111111111111", true);
+    let short = dispatch_receiver(receiver, receiver, None, "1", true);
+    let drift = dispatch_receiver(receiver, DispatchIdentity { generation: 9, ..receiver },
+        None, "11111111111111111111111111111111", true);
+    proof {
+        reveal_strlit("11111111111111111111111111111111");
+        reveal_strlit("1");
+    }
+    let ghost authorized = accepted <==> valid && expected.runtime@ == observed.runtime@
+        && expected.sandbox@ == observed.sandbox@ && expected.home@ == observed.home@
+        && expected.generation == observed.generation
+        && !(original matches Some(previous) && previous@ == boot@)
+        && boot.spec_bytes().len() == 32
+        && (forall |i: int| 0 <= i < boot.spec_bytes().len()
+            ==> 48 <= #[trigger] boot.spec_bytes()[i] <= 57 || 97 <= boot.spec_bytes()[i] <= 102);
+    assert(authorized && !repeated && !short && !drift); // checks dispatch_receiver_result with image_update_client::check_dispatch_receiver in fenced_timeout::image_update::dispatch_binds_the_actual_receiver_and_fresh_boot
+}
+
+pub fn check_dispatch_predecessor(
+    phase: OpExecPhase, current: bool, boot: &str, previous: Option<Option<(bool, &str)>>,
+) {
+    let check = dispatch_predecessor(phase, current, boot, previous);
+    let forward = dispatch_predecessor(OpExecPhase::Executing, true, "boot", None);
+    let read = dispatch_predecessor(OpExecPhase::FencingRollback, true, "boot", None);
+    let absent = dispatch_predecessor(OpExecPhase::FencingRollback, true, "boot", Some(None));
+    let repeated = dispatch_predecessor(OpExecPhase::FencingRollback, true, "boot", Some(Some((true, "boot"))));
+    let refused = dispatch_predecessor(OpExecPhase::FencingRollback, false, "boot", None);
+    let ghost exact = (check is ReadTarget <==> current && phase is FencingRollback && previous is None)
+        && (check is Accept ==> current && (phase is Executing || previous == Some(None)
+            || (previous matches Some(Some((valid, prior))) && valid && prior@ != boot@)));
+    assert(exact && forward is Accept && read is ReadTarget && absent is Accept && repeated is Refuse && refused is Refuse); // checks dispatch_predecessor_result with image_update_client::check_dispatch_predecessor in fenced_timeout::image_update::dispatch_binds_the_actual_receiver_and_fresh_boot
+}
+
+pub fn check_dispatch_write(proposed: &u64, observed: Option<bool>) {
+    let plan = dispatch_write(proposed, observed);
+    let value = 71u64;
+    let insert = dispatch_write(&value, None);
+    let replay = dispatch_write(&value, Some(true));
+    let refused = dispatch_write(&value, Some(false));
+    let ghost chosen = insert;
+    let ghost exact = (plan is CheckDeadline <==> (observed matches Some(same) && same))
+        && (plan is Superseded <==> (observed matches Some(same) && !same))
+        && (plan matches DispatchWrite::Insert(batch) ==> observed is None && batch == proposed);
+    assert(exact && (chosen matches DispatchWrite::Insert(batch) && *batch == 71) && replay is CheckDeadline && refused is Superseded); // checks dispatch_write_result with image_update_client::check_dispatch_write in fenced_timeout::image_update::dispatch_replays_only_the_complete_stored_batch
+}
+
+pub fn check_unlaunched_image_source(phase: OpExecPhase, evidence: UnlaunchedEvidence) {
+    let allowed = unlaunched_image_source(phase, evidence);
+    let launch = UnlaunchedEvidence { target_launch: true, target_dispatch: false, closed_launch: false };
+    let denied = unlaunched_image_source(OpExecPhase::FencingRollback, launch);
+    let closed = unlaunched_image_source(OpExecPhase::FencingRollback,
+        UnlaunchedEvidence { closed_launch: true, ..launch });
+    let before = unlaunched_image_source(OpExecPhase::Executing, launch);
+    let ghost exact = allowed <==> phase is Executing
+        || evidence.closed_launch || (!evidence.target_dispatch && !evidence.target_launch);
+    assert(exact && !denied && closed && before); // checks unlaunched_image_source_result with image_update_client::check_unlaunched_image_source in fenced_timeout::image_update::rollback_probe_requires_the_closed_launch
+}
+
+pub fn check_image_participant(owner: &str, sandbox: &str, agent: ImageParticipant<'_>) {
+    let allowed = image_participant(owner, sandbox, agent);
+    let paused = ImageParticipant { owner: "owner", sandbox: "sandbox", status: AgentStatus::Paused,
+        active_turn: false, turn_timeout: false };
+    let accepted = image_participant("owner", "sandbox", paused);
+    let changed = image_participant("owner", "sandbox", ImageParticipant { turn_timeout: true, ..paused });
+    let active = image_participant("owner", "sandbox", ImageParticipant { active_turn: true, ..paused });
+    let ghost exact = allowed <==> agent.status is Paused && agent.owner@ == owner@ && agent.sandbox@ == sandbox@
+        && !agent.turn_timeout && !agent.active_turn;
+    assert(exact && accepted && !changed && !active); // checks image_participant_result with image_update_client::check_image_participant in fenced_timeout::image_update::only_idle_paused_agents_with_their_ready_worktrees_reopen
+}
+
+pub fn check_image_worktree(status: WorktreeStatus, assigned: Option<&str>, agent: &str) {
+    let allowed = image_worktree(status, assigned, agent);
+    let ready = image_worktree(WorktreeStatus::Ready, Some("agent"), "agent");
+    let missing = image_worktree(WorktreeStatus::Ready, None, "agent");
+    let removed = image_worktree(WorktreeStatus::Removed, Some("agent"), "agent");
+    let ghost exact = allowed <==> status is Ready && (assigned matches Some(id) && agent@ == id@);
+    assert(exact && ready && !missing && !removed); // checks image_worktree_result with image_update_client::check_image_worktree in fenced_timeout::image_update::only_idle_paused_agents_with_their_ready_worktrees_reopen
 }
 
 pub fn check_dispatch_phase(phase: OpExecPhase, fields: RollbackFields) {

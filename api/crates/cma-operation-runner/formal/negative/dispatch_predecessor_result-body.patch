@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -1305,3 +1305,3 @@
+         Some(None) => DispatchCheck::Accept,
+-        Some(Some((valid, prior_boot))) if valid && prior_boot != boot => DispatchCheck::Accept,
++        Some(Some((valid, _))) if valid => DispatchCheck::Accept,
+         Some(Some(_)) => DispatchCheck::Refuse,

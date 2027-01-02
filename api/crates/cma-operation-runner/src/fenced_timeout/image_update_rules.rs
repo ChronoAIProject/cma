@@ -3,7 +3,7 @@
 use super::{Confirmed, PhaseBError};
 use cma_sandbox_contract::runtime::RuntimeTransitionAction;
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
-use cma_sandbox_domain::status::SandboxStatus;
+use cma_sandbox_domain::status::{AgentStatus, SandboxStatus, WorktreeStatus};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -423,6 +423,29 @@ pub fn unpublished_suspend<P>(prior: Option<P>, stopped: bool) -> UnpublishedSus
         None => UnpublishedSuspend::Reserve,
         Some(_) if stopped => UnpublishedSuspend::Stopped,
         Some(permit) => UnpublishedSuspend::Refresh(permit),
+    }
+}
+
+// Rule — Only a Resume transition needs a startup-policy predecessor.
+#[cfg_attr(verus_keep_ghost, verus_spec(inspect => ensures inspect_image_predecessor_result(action, inspect)))]
+pub fn inspect_image_predecessor(action: RuntimeTransitionAction) -> bool {
+    matches!(action, RuntimeTransitionAction::Resume)
+}
+
+/// The two distinct Store calls for a prepared transition.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImagePermitRequest<P> {
+    Reserve(P),
+    Refresh { prior: P, proposed: P },
+}
+
+// Rule — A prior permit forces a guarded refresh. The proposed permit
+// goes unchanged to either Store call.
+#[cfg_attr(verus_keep_ghost, verus_spec(request => ensures image_permit_request_result(prior, proposed, request)))]
+pub fn image_permit_request<P>(prior: Option<P>, proposed: P) -> ImagePermitRequest<P> {
+    match prior {
+        None => ImagePermitRequest::Reserve(proposed),
+        Some(prior) => ImagePermitRequest::Refresh { prior, proposed },
     }
 }
 
@@ -1238,6 +1261,140 @@ pub fn memory_image_binding(
         return MemoryImageWrite::Refuse;
     }
     MemoryImageWrite::Bind(generation)
+}
+
+/// Coordinates shared by the retained dispatch and the qualified Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct DispatchIdentity<'a> {
+    pub runtime: &'a str,
+    pub sandbox: &'a str,
+    pub generation: u64,
+    pub home: &'a str,
+}
+
+// Rule — Require a canonical payload and a distinct, canonical boot on
+// the exact admitted receiver before dispatch or replay.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures dispatch_receiver_result(expected, observed, original_boot, boot, digest_valid, valid)))]
+pub fn dispatch_receiver(
+    expected: DispatchIdentity<'_>,
+    observed: DispatchIdentity<'_>,
+    original_boot: Option<&str>,
+    boot: &str,
+    digest_valid: bool,
+) -> bool {
+    if !digest_valid
+        || expected.runtime != observed.runtime
+        || expected.sandbox != observed.sandbox
+        || expected.generation != observed.generation
+        || expected.home != observed.home
+        || matches!(original_boot, Some(previous) if previous == boot)
+    {
+        return false;
+    }
+    let bytes = boot.as_bytes();
+    bytes.len() == 32
+        && bytes.iter().all(
+            #[cfg_attr(verus_keep_ghost, verus_spec(valid: bool => ensures valid == dispatch_boot_byte(*byte)))]
+            |byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte),
+        )
+}
+
+/// The prior target dispatch may be checked only on the rollback leg.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DispatchCheck {
+    ReadTarget,
+    Accept,
+    Refuse,
+}
+
+// Rule — Validate the proposed receiver first. For rollback, the previous
+// target must itself be valid and carry a different boot if present.
+#[cfg_attr(verus_keep_ghost, verus_spec(check => ensures dispatch_predecessor_result(phase, current, boot, previous, check)))]
+pub fn dispatch_predecessor(
+    phase: OpExecPhase,
+    current: bool,
+    boot: &str,
+    previous: Option<Option<(bool, &str)>>,
+) -> DispatchCheck {
+    if !current {
+        return DispatchCheck::Refuse;
+    }
+    if matches!(phase, OpExecPhase::Executing) {
+        return DispatchCheck::Accept;
+    }
+    match previous {
+        None => DispatchCheck::ReadTarget,
+        Some(None) => DispatchCheck::Accept,
+        Some(Some((valid, prior_boot))) if valid && prior_boot != boot => DispatchCheck::Accept,
+        Some(Some(_)) => DispatchCheck::Refuse,
+    }
+}
+
+/// A single guarded dispatch write or a strict deadline check for a replay.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DispatchWrite<'a, P> {
+    Insert(&'a P),
+    CheckDeadline,
+    Superseded,
+}
+
+// Rule — A different stored batch cannot authorize a replay, even if it
+// names the same receiver. Only a missing slot can take a new batch.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures dispatch_write_result(proposed, observed, plan)))]
+pub fn dispatch_write<'a, P>(proposed: &'a P, observed: Option<bool>) -> DispatchWrite<'a, P> {
+    match observed {
+        None => DispatchWrite::Insert(proposed),
+        Some(true) => DispatchWrite::CheckDeadline,
+        Some(false) => DispatchWrite::Superseded,
+    }
+}
+
+/// A stopped-source probe may use the original only while its launch
+/// is still absent, or once that exact launch has been closed.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct UnlaunchedEvidence {
+    pub target_launch: bool,
+    pub target_dispatch: bool,
+    pub closed_launch: bool,
+}
+
+// Rule — Executing already required absence of its own launch and dispatch
+// in the query. Fencing rollback also needs closure for any forward effect.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures unlaunched_image_source_result(phase, evidence, allowed)))]
+pub fn unlaunched_image_source(phase: OpExecPhase, evidence: UnlaunchedEvidence) -> bool {
+    matches!(phase, OpExecPhase::Executing)
+        || evidence.closed_launch
+        || (!evidence.target_launch && !evidence.target_dispatch)
+}
+
+/// An Agent read in the same transaction as the participant snapshot.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImageParticipant<'a> {
+    pub owner: &'a str,
+    pub sandbox: &'a str,
+    pub status: AgentStatus,
+    pub active_turn: bool,
+    pub turn_timeout: bool,
+}
+
+// Rule — Only idle Paused Agents of this exact owner and parent may advance
+// to a Worktree lookup. Competing turns and timeouts both disqualify a slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures image_participant_result(owner, sandbox, agent, valid)))]
+pub fn image_participant(owner: &str, sandbox: &str, agent: ImageParticipant<'_>) -> bool {
+    matches!(agent.status, AgentStatus::Paused)
+        && agent.owner == owner
+        && agent.sandbox == sandbox
+        && !agent.active_turn
+        && !agent.turn_timeout
+}
+
+// Rule — A reopened Agent must still own its original Ready Worktree.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures image_worktree_result(status, assigned, agent, valid)))]
+pub fn image_worktree(status: WorktreeStatus, assigned: Option<&str>, agent: &str) -> bool {
+    matches!(status, WorktreeStatus::Ready) && matches!(assigned, Some(owner) if owner == agent)
 }
 
 /// Evidence of later rollback work on a row observed by the receiver.
