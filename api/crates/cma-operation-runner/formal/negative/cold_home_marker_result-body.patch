@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/cold_home_marker_rules.rs
++++ b/src/fenced_timeout/cold_home_marker_rules.rs
+@@ -44,3 +44,3 @@
+         (5, None) => ColdHomeMarker::Legacy,
+-        (6, Some(true)) => ColdHomeMarker::SingleSend,
++        (6, Some(_)) => ColdHomeMarker::SingleSend,
+         _ => ColdHomeMarker::Other,

@@ -461,3 +461,5 @@ mod provision_provider_failure;
 mod cold_home_marker_observation;
 
 mod provision_bootstrap_inputs;
+
+mod cold_home_marker;
