@@ -586,6 +586,47 @@ async fn memory_personal_dispatch_checks_the_policy_incarnation_before_writing()
 }
 
 #[tokio::test]
+async fn retained_work_validates_the_original_cursor_lease_and_dispatch() {
+    let (store, agent, parent) = fixture(AgentStatus::Ready).await;
+    admit(&store, &agent, &parent, "retained", AgentCommand::message("one")).await;
+    let at = crate::now_rfc3339();
+    let mut command = store
+        .claim_next_command(request(&agent, "worker", &at))
+        .await
+        .unwrap()
+        .unwrap();
+    command.status = AgentResponseStatus::InProgress;
+    command.work.dispatch = Some(CommandDispatch {
+        claim: command.work.lease.as_ref().unwrap().claim.clone(),
+        operation_sequence: 3,
+        turn_sequence: 4,
+        runtime_generation: 1,
+        fenced_at: at,
+        delivery: AgentOperationDelivery::DispatchFenced,
+    });
+    command.work.observation = Some(CommandObservation {
+        event_cursor: 3,
+        delivery: AgentOperationDelivery::DispatchFenced,
+    });
+    command.validate().unwrap();
+    let mutations: [fn(&mut AdmittedAgentCommand); 8] = [
+        |row| row.work.observation.as_mut().unwrap().event_cursor = 2,
+        |row| row.work.dispatch = None,
+        |row| row.status = AgentResponseStatus::Queued,
+        |row| row.status = AgentResponseStatus::Completed,
+        |row| row.work.lease.as_mut().unwrap().claim.holder = " ".into(),
+        |row| row.work.lease.as_mut().unwrap().expires_at = "invalid".into(),
+        |row| row.work.dispatch.as_mut().unwrap().runtime_generation = 0,
+        |row| row.work.dispatch.as_mut().unwrap().fenced_at = "invalid".into(),
+    ];
+    for change in mutations {
+        let mut other = command.clone();
+        change(&mut other);
+        assert_eq!(other.validate(), Err(CommandLedgerError::Corrupt));
+    }
+}
+
+#[tokio::test]
 async fn personal_claim_checks_ledger_then_actor_before_the_lease() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
     let command = admit(&store, &agent, &parent, "actor", AgentCommand::message("one")).await;

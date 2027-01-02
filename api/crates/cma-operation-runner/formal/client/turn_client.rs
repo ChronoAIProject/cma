@@ -1834,4 +1834,39 @@ pub fn check_turn_timeout_open(disposition: ApprovalDisposition) {
         && dormant && armed && !terminal && !superseded;
     assert(exact); // checks turn_timeout_open_result with turn_client::check_turn_timeout_open in fenced_timeout::turn::approval_timeout_is_open_only_when_dormant_or_armed
 }
+
+pub fn check_turn_retained_work(work: RetainedWork<'_>) {
+    let valid = turn_retained_work(work);
+    let claim = RetainedClaim { identity: TurnClaim { agent: "a", command: "c", holder: "w", fence: 1 },
+        holder_has_text: true };
+    let dispatch = RetainedDispatch { claim, sequence: 3, turn: 4, generation: 2, timestamp: Some(10) };
+    let exact = RetainedWork { agent: "a", command: "c", status: FinishStatus::InProgress, observation: Some(3),
+        lease: Some((claim, Some(12))), dispatch: Some(dispatch), failure: None };
+    let same = turn_retained_work(exact);
+    let early = turn_retained_work(RetainedWork { observation: Some(2), ..exact });
+    let no_dispatch = turn_retained_work(RetainedWork { dispatch: None, ..exact });
+    let queued = turn_retained_work(RetainedWork { status: FinishStatus::Queued, ..exact });
+    let terminal = turn_retained_work(RetainedWork { status: FinishStatus::Failed, ..exact });
+    let failed = turn_retained_work(RetainedWork { status: FinishStatus::Failed, lease: None, failure: Some(Some(10)), ..exact });
+    let unreadable = turn_retained_work(RetainedWork { lease: None, failure: Some(None), ..exact });
+    let foreign = turn_retained_work(RetainedWork { lease: Some((RetainedClaim {
+        identity: TurnClaim { command: "x", ..claim.identity }, ..claim
+    }, Some(12))), ..exact });
+    proof { reveal_strlit("c"); reveal_strlit("x"); }
+    let ghost ordered = work.observation is None || (work.observation matches Some(cursor)
+        && work.dispatch matches Some(dispatch) && cursor >= dispatch.sequence);
+    let ghost held = work.lease is None || (work.lease matches Some((claim, expiry))
+        && expiry is Some && !(work.status is Completed || work.status is Failed || work.status is Cancelled)
+        && claim.identity.agent@ == work.agent@ && claim.identity.command@ == work.command@
+        && claim.identity.fence > 0 && claim.holder_has_text);
+    let ghost sent = work.dispatch is None || (work.dispatch matches Some(item)
+        && item.claim.identity.agent@ == work.agent@ && item.claim.identity.command@ == work.command@
+        && item.claim.identity.fence > 0 && item.claim.holder_has_text
+        && item.sequence > 0 && item.turn > 0 && item.generation > 0 && item.timestamp is Some);
+    let ghost exact = (valid <==> ordered && held && sent
+        && (work.failure is None || work.failure.unwrap() is Some)
+        && (work.status is Queued ==> work.dispatch is None && work.failure is None))
+        && same && !early && !no_dispatch && !queued && !terminal && failed && !unreadable && !foreign;
+    assert(exact); // checks turn_retained_work_result with turn_client::check_turn_retained_work in fenced_timeout::turn::retained_work_refuses_inconsistent_custody_and_observation
+}
 }

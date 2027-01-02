@@ -3411,3 +3411,67 @@ pub enum ApprovalDisposition {
 pub fn turn_timeout_open(disposition: ApprovalDisposition) -> bool {
     matches!(disposition, ApprovalDisposition::Dormant | ApprovalDisposition::Armed)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RetainedClaim<'a> {
+    pub identity: TurnClaim<'a>,
+    pub holder_has_text: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RetainedDispatch<'a> {
+    pub claim: RetainedClaim<'a>,
+    pub sequence: u64,
+    pub turn: u64,
+    pub generation: u64,
+    pub timestamp: Option<u64>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RetainedWork<'a> {
+    pub agent: &'a str,
+    pub command: &'a str,
+    pub status: FinishStatus,
+    pub observation: Option<u64>,
+    pub lease: Option<(RetainedClaim<'a>, Option<u64>)>,
+    pub dispatch: Option<RetainedDispatch<'a>>,
+    pub failure: Option<Option<u64>>,
+}
+
+// Rule — Validate a retained command's observation, lease, dispatch and failure in ledger order.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures turn_retained_work_result(work, valid),
+))]
+pub fn turn_retained_work(work: RetainedWork<'_>) -> bool {
+    if let Some(cursor) = work.observation {
+        match work.dispatch {
+            Some(dispatch) if cursor >= dispatch.sequence => {}
+            _ => return false,
+        }
+    }
+    if let Some((claim, expires)) = work.lease {
+        if claim.identity.fence == 0 || !claim.holder_has_text
+            || claim.identity.agent != work.agent || claim.identity.command != work.command
+            || expires.is_none()
+            || matches!(work.status, FinishStatus::Completed | FinishStatus::Failed | FinishStatus::Cancelled)
+        {
+            return false;
+        }
+    }
+    if let Some(dispatch) = work.dispatch {
+        if dispatch.claim.identity.agent != work.agent || dispatch.claim.identity.command != work.command
+            || dispatch.claim.identity.fence == 0 || !dispatch.claim.holder_has_text
+            || dispatch.sequence == 0 || dispatch.turn == 0 || dispatch.generation == 0
+            || dispatch.timestamp.is_none()
+        {
+            return false;
+        }
+    }
+    if matches!(work.status, FinishStatus::Queued) && (work.dispatch.is_some() || work.failure.is_some()) {
+        return false;
+    }
+    !matches!(work.failure, Some(None))
+}

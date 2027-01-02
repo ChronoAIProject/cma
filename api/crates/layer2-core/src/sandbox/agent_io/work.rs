@@ -1,5 +1,6 @@
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_held, turn_readback, turn_refusal, HeldCommand, ReadbackPair, RefusalFacts, RefusalStep, TurnLease,
+    turn_held, turn_readback, turn_refusal, turn_retained_work, HeldCommand, ReadbackPair,
+    RefusalFacts, RefusalStep, RetainedClaim, RetainedDispatch, RetainedWork, TurnLease,
 };
 use serde::{Deserialize, Serialize};
 
@@ -358,44 +359,38 @@ impl AdmittedAgentCommand {
     }
 }
 
+// formal: open — Validate original deferred attempts before the live work snapshot. | cma_operation_runner::fenced_timeout::turn_rules::turn_retained_work
 pub(super) fn validate_work(record: &AdmittedAgentCommand) -> Result<(), CommandLedgerError> {
     super::continuation_retry::validate_attempts(record)?;
     let work = &record.work;
-    if work.observation.as_ref().is_some_and(|observation| {
-        work.dispatch
-            .as_ref()
-            .is_none_or(|dispatch| observation.event_cursor < dispatch.operation_sequence)
-    }) {
-        return Err(CommandLedgerError::Corrupt);
+    let retained = RetainedWork {
+        agent: record.receipt.envelope.agent_id.as_str(),
+        command: record.receipt.envelope.command_id.as_str(),
+        status: super::evidence::finish_status(record.status),
+        observation: work.observation.as_ref().map(|observation| observation.event_cursor),
+        lease: work.lease.as_ref().map(|lease| {
+            (retained_claim(&lease.claim), seconds_from_rfc3339(&lease.expires_at))
+        }),
+        dispatch: work.dispatch.as_ref().map(|dispatch| RetainedDispatch {
+            claim: retained_claim(&dispatch.claim),
+            sequence: dispatch.operation_sequence,
+            turn: dispatch.turn_sequence,
+            generation: dispatch.runtime_generation,
+            timestamp: seconds_from_rfc3339(&dispatch.fenced_at),
+        }),
+        failure: work.failure.as_ref().map(|failure| seconds_from_rfc3339(&failure.at)),
+    };
+    if turn_retained_work(retained) {
+        Ok(())
+    } else {
+        Err(CommandLedgerError::Corrupt)
     }
-    if let Some(lease) = &work.lease {
-        if lease.claim.fence == 0
-            || lease.claim.holder.trim().is_empty()
-            || lease.claim.agent_id != record.receipt.envelope.agent_id
-            || lease.claim.command_id != record.receipt.envelope.command_id
-            || seconds_from_rfc3339(&lease.expires_at).is_none()
-            || record.status.is_terminal()
-        {
-            return Err(CommandLedgerError::Corrupt);
-        }
+}
+
+// formal: no decision — Borrow the four retained claim fields and trimmed holder presence.
+fn retained_claim(claim: &CommandClaim) -> RetainedClaim<'_> {
+    RetainedClaim {
+        identity: super::worker::turn_claim(claim),
+        holder_has_text: !claim.holder.trim().is_empty(),
     }
-    if work.dispatch.as_ref().is_some_and(|dispatch| {
-        dispatch.claim.agent_id != record.receipt.envelope.agent_id
-            || dispatch.claim.command_id != record.receipt.envelope.command_id
-            || dispatch.claim.fence == 0
-            || dispatch.claim.holder.trim().is_empty()
-            || dispatch.operation_sequence == 0
-            || dispatch.turn_sequence == 0
-            || dispatch.runtime_generation == 0
-            || seconds_from_rfc3339(&dispatch.fenced_at).is_none()
-    }) || (record.status == AgentResponseStatus::Queued
-        && (work.dispatch.is_some() || work.failure.is_some()))
-        || work
-            .failure
-            .as_ref()
-            .is_some_and(|failure| seconds_from_rfc3339(&failure.at).is_none())
-    {
-        return Err(CommandLedgerError::Corrupt);
-    }
-    Ok(())
 }

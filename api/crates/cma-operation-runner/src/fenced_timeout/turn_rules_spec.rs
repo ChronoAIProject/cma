@@ -1144,4 +1144,24 @@ pub open spec fn turn_execution_proof_result(facts: ExecutionProof<'_>, allowed:
 pub open spec fn turn_timeout_open_result(disposition: ApprovalDisposition, open: bool) -> bool {
     open <==> !(disposition is Terminal || disposition is Superseded)
 }
+
+pub open spec fn retained_claim_valid(claim: RetainedClaim<'_>, agent: &str, command: &str) -> bool {
+    claim.identity.fence > 0 && claim.holder_has_text
+        && claim.identity.agent@ == agent@ && claim.identity.command@ == command@
+}
+
+pub open spec fn turn_retained_work_result(work: RetainedWork<'_>, valid: bool) -> bool {
+    let observation = work.observation is None
+        || (work.observation matches Some(cursor) && work.dispatch matches Some(dispatch)
+            && cursor >= dispatch.sequence);
+    let terminal = work.status is Completed || work.status is Failed || work.status is Cancelled;
+    let lease = work.lease is None || (work.lease matches Some((claim, at))
+        && at is Some && !terminal && retained_claim_valid(claim, work.agent, work.command));
+    let dispatch = work.dispatch is None || (work.dispatch matches Some(item)
+        && retained_claim_valid(item.claim, work.agent, work.command)
+        && item.sequence > 0 && item.turn > 0 && item.generation > 0 && item.timestamp is Some);
+    let queued = work.status is Queued;
+    valid <==> observation && lease && dispatch && (!(work.failure is Some) || work.failure.unwrap() is Some)
+        && (queued ==> work.dispatch is None && work.failure is None)
+}
 }

@@ -2050,3 +2050,22 @@ fn approval_timeout_is_open_only_when_dormant_or_armed() {
     assert!(!turn_timeout_open(Terminal));
     assert!(!turn_timeout_open(Superseded));
 }
+
+#[test]
+fn retained_work_refuses_inconsistent_custody_and_observation() {
+    let claim = RetainedClaim { identity: TurnClaim { agent: "a", command: "c", holder: "w", fence: 1 },
+        holder_has_text: true };
+    let dispatch = RetainedDispatch { claim, sequence: 3, turn: 4, generation: 2, timestamp: Some(10) };
+    let exact = RetainedWork { agent: "a", command: "c", status: FinishStatus::InProgress, observation: Some(3),
+        lease: Some((claim, Some(12))), dispatch: Some(dispatch), failure: None };
+    assert!(turn_retained_work(exact));
+    assert!(!turn_retained_work(RetainedWork { observation: Some(2), ..exact }));
+    assert!(!turn_retained_work(RetainedWork { dispatch: None, ..exact }));
+    assert!(!turn_retained_work(RetainedWork { status: FinishStatus::Queued, ..exact }));
+    assert!(!turn_retained_work(RetainedWork { status: FinishStatus::Cancelled, ..exact }));
+    assert!(!turn_retained_work(RetainedWork { lease: Some((claim, None)), ..exact }));
+    assert!(!turn_retained_work(RetainedWork { failure: Some(None), ..exact }));
+    assert!(!turn_retained_work(RetainedWork { dispatch: Some(RetainedDispatch { generation: 0, ..dispatch }), ..exact }));
+    assert!(!turn_retained_work(RetainedWork { dispatch: Some(RetainedDispatch { timestamp: None, ..dispatch }), ..exact }));
+    assert!(!turn_retained_work(RetainedWork { lease: Some((RetainedClaim { holder_has_text: false, ..claim }, Some(12))), ..exact }));
+}
