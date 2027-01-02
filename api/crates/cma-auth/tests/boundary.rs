@@ -733,3 +733,6 @@ fn prefill_percent_decoding_preserves_bytes_and_refuses_partial_units() {
 
 #[path = "boundary/notification_credential.rs"]
 mod notification_credential;
+
+#[path = "boundary/consent_targets.rs"]
+mod consent_targets;

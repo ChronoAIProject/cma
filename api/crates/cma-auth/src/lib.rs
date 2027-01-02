@@ -59,3 +59,6 @@ pub use store::{AuthStore, LoginAttempt, RecoveryIntent, SignInSubject};
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod dependency_test_support;
+
+#[doc(hidden)]
+pub mod consent_targets;

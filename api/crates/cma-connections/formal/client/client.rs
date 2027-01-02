@@ -1,3 +1,5 @@
+mod prerequisite_client;
+
 use cma_connections::*;
 use vstd::prelude::*;
 

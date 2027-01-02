@@ -1,0 +1,7 @@
+--- a/src/prerequisite_rules_spec.rs
++++ b/src/prerequisite_rules_spec.rs
+@@ -6,3 +6,3 @@
+     match result {
+-        Ok(None) => selected is None,
++        Ok(None) => selected is None || broker is None,
+         Ok(Some((repository, available))) => selected == Some(repository) && broker == Some(available),

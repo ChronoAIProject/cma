@@ -1,0 +1,8 @@
+--- a/src/consent_targets_spec.rs
++++ b/src/consent_targets_spec.rs
+@@ -112,3 +112,4 @@
+     &&& forall |i: int| 0 <= i < result.services.len() ==>
+-        (#[trigger] result.consent@[i])@ == consent_target(result.services@[i], chosen)
++        ((#[trigger] result.consent@[i])@ == consent_target(result.services@[i], chosen)
++        || (chosen is Some && result.consent@[i]@ == (chosen->0).1@))
+ }

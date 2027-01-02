@@ -832,3 +832,5 @@ proof fn pin_required_grant_literals() {
 }
 
 }
+
+mod consent_targets_client;

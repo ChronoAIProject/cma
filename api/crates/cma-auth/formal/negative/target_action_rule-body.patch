@@ -1,0 +1,7 @@
+--- a/src/consent_targets.rs
++++ b/src/consent_targets.rs
+@@ -144,3 +144,3 @@
+         } => {
+-            if !found {
++            if !found && !review {
+                 return Skip;

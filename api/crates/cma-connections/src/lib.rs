@@ -7,6 +7,8 @@
 mod http_projection_fixture;
 
 mod connections;
+#[doc(hidden)]
+pub mod prerequisite_rules;
 mod rules;
 
 #[cfg(verus_keep_ghost)]

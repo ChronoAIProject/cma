@@ -1,0 +1,11 @@
+--- a/src/consent_targets_spec.rs
++++ b/src/consent_targets_spec.rs
+@@ -45,6 +45,6 @@
+             let ambiguous = target matches Selection::Create { sandbox, workspace } && sandbox && workspace;
+-            &&& result is Review <==> found && review && !(target is Message)
++            &&& result is Review ==> review && !(target is Message)
+             &&& result is AsIs <==> found && !review && target is Message
+             &&& result is AppendDefaults <==> found && !review && !(target is Message) && !ambiguous
+-            &&& result is Skip <==> !found || (review && target is Message) || (!review && ambiguous)
++            &&& result is Skip ==> !found || (review && target is Message) || (!review && ambiguous)
+         },

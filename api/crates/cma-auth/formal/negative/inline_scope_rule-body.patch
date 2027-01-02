@@ -1,0 +1,7 @@
+--- a/src/consent_targets.rs
++++ b/src/consent_targets.rs
+@@ -239,3 +239,3 @@
+         } => {
+-            if !pin || !connection {
++            if !pin || !connection || services.len() > 1 {
+                 return Keep;

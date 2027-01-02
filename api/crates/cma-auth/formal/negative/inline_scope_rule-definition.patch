@@ -1,0 +1,7 @@
+--- a/src/consent_targets_spec.rs
++++ b/src/consent_targets_spec.rs
+@@ -80,3 +80,3 @@
+                     &&& services@[i as int]@ == "api-github"@
+-                    &&& forall |k: int| 0 <= k < i ==> (#[trigger] services@[k])@ != "api-github"@
++                    &&& forall |k: int| 0 <= k < i - 1 ==> (#[trigger] services@[k])@ != "api-github"@
+                 },
