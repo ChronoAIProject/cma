@@ -144,4 +144,4 @@ mod open_agent_plan_client;
 
 mod home_volume_validation_client;
 
-mod home_request_equality;
+mod home_request_equality_client;
