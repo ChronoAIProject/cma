@@ -1,0 +1,8 @@
+--- a/src/original_open_spec.rs
++++ b/src/original_open_spec.rs
+@@ -60,4 +60,4 @@
+         && !stored.pin && !stored.publication && offline_empty_journal(stored.journal)
+         && (stored.lease_unclaimed is None || stored.lease_unclaimed.unwrap()));
+-    absent <==> status is Removed && no_effects && never_dispatched && branch@ == unmaterialized@ && unstarted
++    absent ==> status is Removed && no_effects && never_dispatched && branch@ == unmaterialized@ && unstarted
+ }

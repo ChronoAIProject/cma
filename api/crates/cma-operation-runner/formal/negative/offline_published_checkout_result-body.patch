@@ -1,0 +1,8 @@
+--- a/src/original_open.rs
++++ b/src/original_open.rs
+@@ -525,5 +525,4 @@
+         || ready.branch != current.branch
+         || proof.agent != agent
+-        || proof.fence != fence
+         || proof.key != expected.effect
+         || proof.path != current.path

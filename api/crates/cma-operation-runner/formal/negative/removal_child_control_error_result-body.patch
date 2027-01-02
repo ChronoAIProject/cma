@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_child_control.rs
++++ b/src/fenced_timeout/remove_workspace_child_control.rs
+@@ -40,1 +40,1 @@
+-        RemovalChildControlFailure::Corrupt(detail) => RemovalChildControlError::Corrupt(detail),
++        RemovalChildControlFailure::Corrupt(detail) => RemovalChildControlError::Unavailable(detail),

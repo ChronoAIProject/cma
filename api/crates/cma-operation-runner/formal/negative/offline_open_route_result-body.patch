@@ -1,0 +1,9 @@
+--- a/src/original_open.rs
++++ b/src/original_open.rs
+@@ -406,5 +406,5 @@
+ ) -> OfflineOpenRoute<'a> {
+     let Ok(pin) = pin else {
+-        return OfflineOpenRoute::Conflict;
++        return OfflineOpenRoute::ReadPublication;
+     };
+     if published {

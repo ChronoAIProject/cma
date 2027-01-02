@@ -1,0 +1,9 @@
+--- a/src/original_open_spec.rs
++++ b/src/original_open_spec.rs
+@@ -142,5 +142,5 @@
+         (Some(stored), Some(retained)) if pin_key@ == stored.key@ && pin_digest@ == stored.digest@ => {
+             &&& (result == Ok(()) || result == Err(()))
+-            &&& validate.ensures((stored.record, retained), result == Ok(()))
++            &&& (result == Err(()) || validate.ensures((stored.record, retained), result == Ok(())))
+         },
+         (Some(_), _) => result == Err(()),

@@ -1,0 +1,9 @@
+--- a/src/original_open_spec.rs
++++ b/src/original_open_spec.rs
+@@ -273,5 +273,5 @@
+ ) -> bool {
+     if original_open_receipt_fields(digest, completed_at) {
+-        identity.ensures((), accepted)
++        accepted ==> identity.ensures((), accepted)
+     } else {
+         !accepted

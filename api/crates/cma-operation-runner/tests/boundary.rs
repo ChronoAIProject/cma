@@ -314,3 +314,8 @@ mod receiver_claim_rules;
 
 #[path = "boundary/receiver_custody_rules.rs"]
 mod receiver_custody_rules;
+
+mod remove_workspace_child_control;
+
+#[path = "boundary/original_open.rs"]
+mod original_open;

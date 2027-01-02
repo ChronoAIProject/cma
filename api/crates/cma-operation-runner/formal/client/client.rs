@@ -828,3 +828,9 @@ mod receiver_claim_rules;
 
 #[path = "receiver_custody_rules_client.rs"]
 mod receiver_custody_rules;
+
+#[path = "remove_workspace_child_control_client.rs"]
+mod remove_workspace_child_control_client;
+
+#[path = "original_open_client.rs"]
+mod original_open_client;

@@ -1,0 +1,8 @@
+--- a/src/original_open.rs
++++ b/src/original_open.rs
+@@ -194,5 +194,4 @@
+                 && !startup.journal.receiver
+                 && !startup.journal.first_release
+-                && !startup.journal.first_interruption
+                 && !matches!(startup.lease_unclaimed, Some(false))
+         }

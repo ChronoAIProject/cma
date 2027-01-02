@@ -1,0 +1,9 @@
+--- a/src/original_open_spec.rs
++++ b/src/original_open_spec.rs
+@@ -203,5 +203,5 @@
+     match (constructed, stored) {
+         (None, _) => result is ConstructionRefused,
+-        (Some(_), None) => result is StoredAbsent,
++        (Some(_), None) => result is StoredAbsent || result is ConstructionRefused,
+         (Some(receipt), Some(stored)) => {
+             &&& (result is Exact <==> *stored == *receipt)

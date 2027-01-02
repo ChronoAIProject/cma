@@ -1,0 +1,8 @@
+--- a/src/original_open.rs
++++ b/src/original_open.rs
+@@ -431,5 +431,4 @@
+ ) -> bool {
+     !current_lease
+-        && published_home == home
+         && matches!(
+             tree.status,
