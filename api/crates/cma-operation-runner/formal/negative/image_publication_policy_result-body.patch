@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2892,3 +2892,3 @@
+             (Some((actual, successor, expected)), Some(bound)) => {
+-                journal == actual && generation == successor && bound == expected
++                journal == actual && generation == successor && bound != expected
+             }

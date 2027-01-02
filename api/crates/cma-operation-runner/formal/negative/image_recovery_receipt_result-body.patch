@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2748,3 +2748,3 @@
+         && admitted.runtime == receipt.runtime
+-        && admitted.generation == receipt.generation
++        && admitted.generation != receipt.generation
+         && admitted.home == receipt.home

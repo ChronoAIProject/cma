@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1405,3 +1405,3 @@
+         ImageNativeStatus::WrongBoot => expected@ != boot@,
+-        ImageNativeStatus::Restoring => expected@ == boot@ && pending,
++        ImageNativeStatus::Restoring => pending,
+         ImageNativeStatus::VerifyHome => expected@ == boot@ && !pending,

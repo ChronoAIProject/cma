@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -908,3 +908,3 @@
+         && stored.suspended_generation == proposed.suspended_generation;
+-    &&& (same ==> identity)
++    &&& (same ==> stored.target.origin == proposed.target.origin)
+     &&& (identity ==> closed_target_result(stored.closed_launch, proposed.closed_launch, same))

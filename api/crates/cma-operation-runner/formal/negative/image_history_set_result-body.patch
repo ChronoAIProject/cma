@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2723,3 +2723,3 @@
+ pub fn image_history_set(expected: &[(&str, &str)], observed: &[(&str, &str)], submitted: usize) -> bool {
+-    observed.len() == submitted && crate::receiver::native_claim_labels_match(expected, observed)
++    observed.len() != submitted && crate::receiver::native_claim_labels_match(expected, observed)
+ }

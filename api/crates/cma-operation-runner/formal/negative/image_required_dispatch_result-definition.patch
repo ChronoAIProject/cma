@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -986,3 +986,3 @@
+         Ok(dispatch) => stored matches Some((held, exact)) && exact && held == dispatch,
+-        Err(_) => stored is None || (stored matches Some((_, exact)) && !exact),
++        Err(_) => stored is None || stored is Some,
+     }

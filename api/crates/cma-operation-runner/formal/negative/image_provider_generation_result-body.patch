@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2641,3 +2641,3 @@
+         (Some(generation), _) | (None, Some(generation)) => generation,
+-        (None, None) => source,
++        (None, None) => 0,
+     }

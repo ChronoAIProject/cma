@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1177,3 +1177,3 @@
+ ) -> bool {
+-    allowed <==> (fields matches Some(count) && count > 0)
++    allowed ==> (fields matches Some(count) && count > 0)
+         && (encoded is None || (encoded matches Some(bytes) && bytes <= 65_536))

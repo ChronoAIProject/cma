@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2101,3 +2101,2 @@
+         || stored.target.target_generation != proposed.target.target_generation
+-        || stored.suspended_generation != proposed.suspended_generation
+     {

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1338,3 +1338,3 @@
+ pub open spec fn image_recovery_retryable_result(origin: ImageFailureOrigin, transient: bool) -> bool {
+-    transient <==> origin is AdapterNativeClaimNotReady || origin is AdapterRuntimeStartupHold
++    transient ==> origin is AdapterNativeClaimNotReady || origin is AdapterRuntimeStartupHold
+         || origin is AdapterUnavailable || origin is AdapterRuntimeCapacity

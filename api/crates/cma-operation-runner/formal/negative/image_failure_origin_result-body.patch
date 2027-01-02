@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2488,3 +2488,3 @@
+     match origin {
+-        ImageFailureOrigin::AdapterStaleFence => ImageEffectFailure::StaleFence,
++        ImageFailureOrigin::AdapterStaleFence => ImageEffectFailure::Refused,
+         ImageFailureOrigin::StoreConflict => ImageEffectFailure::Conflict,

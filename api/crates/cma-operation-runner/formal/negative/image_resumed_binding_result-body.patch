@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2854,3 +2854,3 @@
+         (None, Some(_)) => true,
+-        (Some(old), Some(new)) => new > old,
++        (Some(old), Some(new)) => new >= old,
+         _ => false,

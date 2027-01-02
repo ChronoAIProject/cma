@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2225,5 +2225,5 @@
+     match observed {
+         None => Ok(None),
+-        Some((held, true)) => Ok(Some(held)),
++        Some((_, true)) => Err(()),
+         Some((_, false)) => Err(()),
+     }

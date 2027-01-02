@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -3015,3 +3015,3 @@
+         && matches!(expected.phase, OpExecPhase::Executing)
+-        && expected.renews(current) && current.renews(expected)
++        && expected.renews(current)
+ }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2877,3 +2877,3 @@
+         }
+-        Some(_) => Err(()),
++        Some(_) => Ok(None),
+     }

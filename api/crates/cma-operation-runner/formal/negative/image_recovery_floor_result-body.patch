@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2657,3 +2657,3 @@
+     !boot && absent && conversations == 0
+-        && generation > source && generation <= high_water
++        && generation >= source && generation <= high_water
+         && (quiesced || generation == high_water)

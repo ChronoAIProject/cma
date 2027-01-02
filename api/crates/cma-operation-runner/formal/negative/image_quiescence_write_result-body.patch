@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2935,3 +2935,3 @@
+         && lease.owner == holder && lease.fence == fence && lease.id == operation
+-        && now_ms < lease.until_ms && now_ms < lease.deadline_ms
++        && now_ms <= lease.until_ms && now_ms < lease.deadline_ms
+         && !running && suspended && !provisioning

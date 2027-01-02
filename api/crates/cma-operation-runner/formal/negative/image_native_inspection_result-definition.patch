@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1397,3 +1397,3 @@
+     match selected {
+-        Some(status) => eligible && observed matches Some((_, _, _, _, Some(held))) && held == status,
++        Some(_) => eligible && observed matches Some((_, _, _, _, Some(_))),
+         None => !eligible || observed matches Some((_, _, _, _, None)),

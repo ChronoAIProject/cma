@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1373,3 +1373,3 @@
+     match selected {
+-        Some(saved) => observed matches Some((id, original)) && id@ == operation@ && original == saved,
++        Some(_) => observed matches Some((id, _)) && id@ == operation@,
+         None => !(observed matches Some((id, _)) && id@ == operation@),

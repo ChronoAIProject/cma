@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1187,3 +1187,3 @@
+ ) -> bool {
+-    allowed <==> required && (digest matches Some(observed) && observed@ == expected@)
++    allowed ==> required && (digest matches Some(observed) && observed@ == expected@)
+ }

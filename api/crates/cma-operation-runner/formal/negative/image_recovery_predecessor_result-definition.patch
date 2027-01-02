@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1159,3 +1159,3 @@
+ ) -> bool {
+-    allowed <==> (reserved is None && predecessor is None)
++    allowed ==> (reserved is None && predecessor is None)
+         || (reserved matches Some(id) && predecessor matches Some(old) && operation matches Some(current)

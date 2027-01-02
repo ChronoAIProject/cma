@@ -865,4 +865,572 @@ pub open spec fn image_boot_ready_result(
 pub open spec fn image_credential_result(managed: bool, expires: Option<u64>, deadline: i64, allowed: bool) -> bool {
     allowed <==> !managed || (expires matches Some(end) && deadline >= 0 && (deadline as int) < end as int * 1_000)
 }
+
+pub open spec fn image_marker_target_result(
+    admitted: Option<&str>, stored: Option<&str>, step: ImageMarkerTarget,
+) -> bool {
+    match step {
+        ImageMarkerTarget::Skip => admitted is None,
+        ImageMarkerTarget::Read => admitted is Some && stored is None,
+        ImageMarkerTarget::Matched => admitted matches Some(request)
+            && (stored matches Some(target) && request@ == target@),
+        ImageMarkerTarget::Disagrees => admitted matches Some(request)
+            && (stored matches Some(target) && request@ != target@),
+    }
+}
+
+pub open spec fn image_marker_clock_result(sample: &str, stored: &str, selected: &str) -> bool {
+    let past = stored.spec_bytes();
+    let now = sample.spec_bytes();
+    (selected == sample && cma_types::content_digest::order::lex_less(past, now))
+        || (selected == stored && (past == now || cma_types::content_digest::order::lex_less(now, past)))
+}
+
+pub open spec fn image_anchor_read_result(
+    leg: &Option<ImageLeg>, read: ImageAnchorRead, step: ImageAnchorStep,
+) -> bool {
+    let anchor = *leg matches Some(ImageLeg::Anchor);
+    match step {
+        ImageAnchorStep::Conflict => !anchor,
+        ImageAnchorStep::ReadTarget => anchor && read is Scope,
+        ImageAnchorStep::Corrupt => anchor && read matches ImageAnchorRead::Original(None),
+        ImageAnchorStep::ReadSandbox => anchor && read matches ImageAnchorRead::Original(Some(_)),
+    }
+}
+
+pub open spec fn image_anchor_replay_result(
+    stored: AnchorReservation<'_>, proposed: AnchorReservation<'_>, same: bool,
+) -> bool {
+    let identity = stored.target.operation@ == proposed.target.operation@
+        && stored.target.origin == proposed.target.origin
+        && stored.target.runtime@ == proposed.target.runtime@
+        && stored.target.target_generation == proposed.target.target_generation
+        && stored.suspended_generation == proposed.suspended_generation;
+    &&& (same ==> identity)
+    &&& (identity ==> closed_target_result(stored.closed_launch, proposed.closed_launch, same))
+}
+
+pub open spec fn image_directory_equal(left: ImageDirectory<'_>, right: ImageDirectory<'_>) -> bool {
+    left.home@ == right.home@ && left.incarnation@ == right.incarnation@ && left.path@ == right.path@
+}
+
+pub open spec fn image_directories_result(
+    acknowledged: &[ImageDirectory<'_>], dispatched: &[ImageDirectory<'_>], same: bool,
+) -> bool {
+    same <==> acknowledged.len() == dispatched.len()
+        && (forall|i: int| 0 <= i < acknowledged.len() ==>
+            image_directory_equal(#[trigger] acknowledged[i], #[trigger] dispatched[i]))
+}
+
+pub open spec fn image_directory_source_result<P, E>(
+    stored: Result<Option<P>, E>, step: Result<ImageDirectorySource<P>, E>,
+) -> bool {
+    match step {
+        Ok(ImageDirectorySource::Replay(list)) => stored == Ok(Some(list)),
+        Ok(ImageDirectorySource::ReadPending) => stored == Ok(None),
+        Err(error) => stored == Err(error),
+    }
+}
+
+pub open spec fn image_dispatch_match_result(
+    stored: ImageDispatch<'_>, used: Option<ImageDispatch<'_>>, directories_match: bool, same: bool,
+) -> bool {
+    same <==> (used matches Some(used)
+        && stored.runtime@ == used.runtime@
+        && stored.sandbox@ == used.sandbox@
+        && stored.generation == used.generation
+        && stored.home@ == used.home@
+        && stored.boot@ == used.boot@
+        && stored.digest@ == used.digest@
+        && directories_match)
+}
+
+pub open spec fn image_replay_leg_result(rollback: bool, leg: ImageReplayLeg) -> bool {
+    if rollback {
+        leg.phase@ == "fencing_rollback"@ && leg.dispatch@ == "op_image_update_anchor_dispatch"@
+    } else {
+        leg.phase@ == "executing"@ && leg.dispatch@ == "op_image_update_target_dispatch"@
+    }
+}
+
+pub open spec fn image_replay_proof_result<P>(observed: Option<(P, bool)>, selected: Result<Option<P>, ()>) -> bool {
+    match selected {
+        Ok(None) => observed is None,
+        Ok(Some(saved)) => observed matches Some((held, exact)) && exact && held == saved,
+        Err(_) => observed matches Some((_, exact)) && !exact,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn image_memory_parent_one_answer<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
+    completed: bool, expected: &'a T, proposed: &'a T, equal: F,
+) -> bool {
+    let pair = (expected, proposed);
+    completed ==> equal.requires(pair)
+        && (forall|one: bool, other: bool|
+            #[trigger] equal.ensures(pair, one) && #[trigger] equal.ensures(pair, other) ==> one == other)
+}
+
+#[verifier::prophetic]
+pub open spec fn image_memory_parent_result<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
+    completed: bool, expected: &'a T, proposed: &'a T, equal: F, accepted: bool,
+) -> bool {
+    (accepted ==> completed)
+        && (completed ==> equal.ensures((expected, proposed), accepted))
+}
+
+pub open spec fn image_required_dispatch_result<P>(
+    stored: Option<(P, bool)>, selected: Result<P, ()>,
+) -> bool {
+    match selected {
+        Ok(dispatch) => stored matches Some((held, exact)) && exact && held == dispatch,
+        Err(_) => stored is None || (stored matches Some((_, exact)) && !exact),
+    }
+}
+
+pub open spec fn image_replay_guard_result<P>(field: ImageReplayField<P>, guard: ImageReplayGuard<P>) -> bool {
+    match guard {
+        ImageReplayGuard::WholeValue => field matches ImageReplayField::Value(None),
+        ImageReplayGuard::IntegerAndValue => field matches ImageReplayField::Value(Some(_)),
+        ImageReplayGuard::Successor => field matches ImageReplayField::Pause(None),
+        ImageReplayGuard::ExactPause(pause) => field matches ImageReplayField::Pause(Some(held)) && held == pause,
+    }
+}
+
+pub open spec fn image_grant_equal(left: ImageServiceGrant<'_>, right: ImageServiceGrant<'_>) -> bool {
+    left.authorized_by@ == right.authorized_by@
+        && left.authorized_at@ == right.authorized_at@
+        && left.floor == right.floor
+        && left.services.len() == right.services.len()
+        && (forall|i: int| 0 <= i < left.services.len() ==>
+            (#[trigger] left.services[i])@ == (#[trigger] right.services[i])@)
+}
+
+pub open spec fn image_scope_equal(left: ImageServiceScope<'_>, right: ImageServiceScope<'_>) -> bool {
+    let connection = match (left.connection, right.connection) {
+        (Some((service, id)), Some((other, other_id))) => service@ == other@ && id@ == other_id@,
+        _ => left.connection is None && right.connection is None,
+    };
+    connection && left.revision == right.revision
+        && left.authorized_by@ == right.authorized_by@
+        && left.authorized_at@ == right.authorized_at@
+        && left.floor == right.floor
+        && cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields(left.runtime)
+            == cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields(right.runtime)
+        && left.services.len() == right.services.len()
+        && (forall|i: int| 0 <= i < left.services.len() ==>
+            (#[trigger] left.services[i])@ == (#[trigger] right.services[i])@)
+        && left.runtime_services.len() == right.runtime_services.len()
+        && (forall|i: int| 0 <= i < left.runtime_services.len() ==>
+            (#[trigger] left.runtime_services[i])@ == (#[trigger] right.runtime_services[i])@)
+}
+
+pub open spec fn image_credential_ledger_result(
+    before: ImageCredentialLedger<'_>, after: ImageCredentialLedger<'_>,
+    identity: ImageCredentialIdentity, same: bool,
+) -> bool {
+    let scope = match (before.scope, after.scope) {
+        (Some(left), Some(right)) => image_scope_equal(left, right),
+        _ => before.scope is None && after.scope is None,
+    };
+    same <==> identity.source && identity.current && identity.pending
+        && before.key_generation == after.key_generation
+        && before.delivered == after.delivered
+        && before.sign_in == after.sign_in
+        && before.reaches.len() == after.reaches.len()
+        && (forall|i: int| 0 <= i < before.reaches.len() ==>
+            (#[trigger] before.reaches[i])@ == (#[trigger] after.reaches[i])@)
+        && scope
+        && before.grants.len() == after.grants.len()
+        && (forall|i: int| 0 <= i < before.grants.len() ==>
+            image_grant_equal(#[trigger] before.grants[i], #[trigger] after.grants[i]))
+        && before.revoke_debt.len() == after.revoke_debt.len()
+        && (forall|i: int| 0 <= i < before.revoke_debt.len() ==>
+            (#[trigger] before.revoke_debt[i]).0@ == (#[trigger] after.revoke_debt[i]).0@
+            && before.revoke_debt[i].1@ == after.revoke_debt[i].1@)
+}
+
+pub open spec fn image_failure_origin_result(origin: ImageFailureOrigin, failure: ImageEffectFailure) -> bool {
+    match failure {
+        ImageEffectFailure::StaleFence => origin is AdapterStaleFence,
+        ImageEffectFailure::Conflict => origin is StoreConflict,
+        ImageEffectFailure::NotFound => origin is StoreNotFound,
+        ImageEffectFailure::Unavailable => origin is AdapterUnavailable || origin is StoreUnavailable,
+        ImageEffectFailure::Refused => !(origin is AdapterStaleFence || origin is StoreConflict
+            || origin is StoreNotFound || origin is AdapterUnavailable || origin is StoreUnavailable),
+    }
+}
+
+pub open spec fn image_name_byte(name: Seq<u8>, index: int) -> bool {
+    let byte = name[index];
+    (b'0' <= byte <= b'9' || b'a' <= byte <= b'z' || b'A' <= byte <= b'Z')
+        || (index > 0 && index + 1 < name.len()
+            && (byte == b'.' || byte == b'_' || byte == b'-' || byte == b'/' || byte == b':')
+            && !(byte == b'/' && name[index-1] == b'/'))
+}
+
+pub open spec fn image_immutable_target_result(parts: Option<(&[u8], bool)>, valid: bool) -> bool {
+    valid <==> (parts matches Some((name, digest)) && digest && 0 < name.len() <= 2_048
+        && (forall|i: int| 0 <= i < name.len() ==> #[trigger] image_name_byte(name@, i)))
+}
+
+pub open spec fn image_recovery_guard_result(
+    qualified: bool, sandbox: &str, fence: u64, guard: Option<ImageRecoveryGuard<'_>>,
+) -> bool {
+    match guard {
+        None => !qualified,
+        Some(write) => qualified && write.sandbox@ == sandbox@ && write.fence == fence
+            && write.phase is Executing && write.status@ == "rotating"@
+            && write.comparison@ == "$lt"@ && write.clock@ == "$$NOW"@
+            && write.deadline@ == "$op_lease.deadline_at_ms"@,
+    }
+}
+
+pub open spec fn image_terminal_failure_result<F>(
+    existing: Option<F>, cause: RollbackCause, selected: ImageTerminalFailure<F>,
+) -> bool {
+    match selected {
+        ImageTerminalFailure::Retain(saved) => existing == Some(saved),
+        ImageTerminalFailure::Record(reason) => existing is None && cause == reason,
+    }
+}
+
+pub open spec fn image_recorded_rollback_result<E>(field: Result<&str, E>, image: Option<&str>) -> bool {
+    match image {
+        Some(saved) => field matches Ok(observed) && saved@ == observed@,
+        None => field is Err,
+    }
+}
+
+pub open spec fn image_park_failure_result(
+    target: Option<&str>, current: Option<&cma_sandbox_domain::lease::ActiveOpLease>,
+    expected: &cma_sandbox_domain::lease::ActiveOpLease, recorded: bool, time_valid: bool,
+    allowed: bool,
+) -> bool {
+    allowed <==> target is Some && (current matches Some(held)
+        && cma_sandbox_domain::lease::lease_facts(held) == cma_sandbox_domain::lease::lease_facts(expected))
+        && !(expected.phase is FencingRollback && recorded) && time_valid
+}
+
+pub open spec fn image_home_claim_result(
+    expected: bool, authority: bool, pool: bool, matched: Option<bool>, accepted: bool,
+) -> bool {
+    accepted <==> (!expected && !authority && !pool)
+        || (expected && authority && (matched matches Some(same) && same))
+}
+
+pub open spec fn image_home_identity_result<H, E>(read: Result<H, E>, home: Option<H>) -> bool {
+    match home {
+        Some(identity) => read == Ok(identity),
+        None => read is Err,
+    }
+}
+
+pub open spec fn image_provider_generation_result(
+    observed: Option<u64>,
+    reserved: Option<u64>,
+    source: u64,
+    generation: u64,
+) -> bool {
+    (observed matches Some(actual) && actual == generation)
+        || (observed is None && reserved matches Some(held) && held == generation)
+        || (observed is None && reserved is None && generation == source)
+}
+
+pub open spec fn image_recovery_floor_result(
+    generation: u64,
+    source: u64,
+    high_water: u64,
+    quiesced: bool,
+    boot: bool,
+    absent: bool,
+    conversations: usize,
+    allowed: bool,
+) -> bool {
+    allowed <==> !boot && absent && conversations == 0 && source < generation
+        && generation <= high_water && (quiesced || generation == high_water)
+}
+
+pub open spec fn image_recovery_predecessor_result(
+    reserved: Option<&str>,
+    predecessor: Option<&cma_sandbox_domain::lease::ActiveOpLease>,
+    operation: Option<&cma_sandbox_domain::lease::ActiveOpLease>,
+    allowed: bool,
+) -> bool {
+    allowed <==> (reserved is None && predecessor is None)
+        || (reserved matches Some(id) && predecessor matches Some(old) && operation matches Some(current)
+            && cma_sandbox_domain::lease::lease_facts(current).1 is UpdateSandboxImage
+            && cma_sandbox_domain::lease::lease_facts(old).1 is ReviveSandbox
+            && cma_sandbox_domain::lease::lease_facts(old).7 is Executing
+            && cma_sandbox_domain::lease::lease_facts(old).0 == id@
+            && cma_sandbox_domain::lease::lease_facts(old).0 != cma_sandbox_domain::lease::lease_facts(current).0
+            && !cma_sandbox_domain::lease::lease_origin_rule(old, 0)
+            && cma_sandbox_domain::lease::lease_facts(old).2 < u64::MAX
+            && cma_sandbox_domain::lease::lease_origin_rule(current,
+                (cma_sandbox_domain::lease::lease_facts(old).2 + 1) as u64))
+}
+
+pub open spec fn image_plan_size_result(
+    fields: Option<usize>,
+    encoded: Option<usize>,
+    allowed: bool,
+) -> bool {
+    allowed <==> (fields matches Some(count) && count > 0)
+        && (encoded is None || (encoded matches Some(bytes) && bytes <= 65_536))
+}
+
+pub open spec fn image_plan_digest_result(
+    required: bool,
+    expected: &str,
+    digest: Option<&str>,
+    allowed: bool,
+) -> bool {
+    allowed <==> required && (digest matches Some(observed) && observed@ == expected@)
+}
+
+pub open spec fn image_recovery_identity_result(
+    recorded: ImageRecoveryIdentity<'_>, current: ImageRecoveryIdentity<'_>, same: bool,
+) -> bool {
+    same <==> recorded.sandbox@ == current.sandbox@ && recorded.owner@ == current.owner@
+        && recorded.profile@ == current.profile@ && recorded.revision == current.revision
+        && recorded.digest@ == current.digest@
+}
+
+pub open spec fn image_history_set_result(
+    expected: &[(&str, &str)],
+    observed: &[(&str, &str)],
+    submitted: usize,
+    allowed: bool,
+) -> bool {
+    allowed <==> observed.len() == submitted && expected.len() == observed.len()
+        && (forall |i: int| 0 <= i < expected.len() ==>
+            (#[trigger] expected[i]).0@ == (#[trigger] observed[i]).0@
+            && expected[i].1@ == observed[i].1@)
+}
+
+pub open spec fn image_recovery_receipt_result(
+    admitted: ImageRecoveryPin<'_>, receipt: ImageRecoveryPin<'_>, absent: bool,
+    completed: Option<u64>, valid: bool,
+) -> bool {
+    valid <==> admitted.operation@ == receipt.operation@ && admitted.runtime@ == receipt.runtime@
+        && admitted.generation == receipt.generation && admitted.home@ == receipt.home@
+        && ((admitted.boot is None && receipt.boot is None)
+            || (admitted.boot matches Some(a) && receipt.boot matches Some(b) && a@ == b@))
+        && admitted.digest@ == receipt.digest@ && absent && completed is Some
+}
+
+pub open spec fn image_unpublished_binding_result(
+    pin: ImageRecoveryPin<'_>, operation: &str, source_generation: u64, home: &str,
+    absent: bool, count: usize, suspended: Option<PublishedBinding<'_>>, valid: bool,
+) -> bool {
+    valid <==> pin.operation@ == operation@ && pin.generation == source_generation
+        && pin.home@ == home@ && (pin.boot is Some || (absent && count == 0))
+        && (suspended is None || (suspended matches Some(binding)
+            && binding.runtime@ == pin.runtime@ && binding.generation == Some(pin.generation)
+            && (pin.boot is None || binding.boot is None
+                || (pin.boot matches Some(boot) && binding.boot matches Some(held) && held@ == boot@))))
+}
+
+pub open spec fn image_recovery_progress_result(
+    admitted: u64,
+    receipt: Option<Option<u64>>,
+    current: bool,
+    suspended: bool,
+    provision: bool,
+    floor: u64,
+    generation: u64,
+    booted: bool,
+    allowed: bool,
+) -> bool {
+    allowed <==> (receipt matches Some(Some(at)) && at >= admitted)
+        || (receipt is None && !current && suspended && !provision
+            && (floor == generation || (!booted && floor > generation)))
+}
+
+pub open spec fn image_request_settled_result(
+    status: SandboxStatus,
+    active: bool,
+    legacy: bool,
+    request: Option<(bool, bool, bool, bool)>,
+    settled: bool,
+) -> bool {
+    settled <==> (request is None || (request matches Some((terminal, started, failure, transition))
+        && (terminal || (legacy && (status is Active || status is Paused)
+            && !active && started && failure && !transition))))
+}
+
+pub open spec fn image_admitted_target_result(
+    status: SandboxStatus,
+    active: bool,
+    request: Option<(&str, bool)>,
+    target: Option<&str>,
+) -> bool {
+    let eligible = active && status is Rotating && (request matches Some((_, started)) && started);
+    match target {
+        Some(result) => eligible && request matches Some((image, _)) && result@ == image@,
+        None => !eligible,
+    }
+}
+
+pub open spec fn image_resumed_binding_result(
+    previous: Option<PublishedBinding<'_>>, target: Option<&str>, next: PublishedBinding<'_>, valid: bool,
+) -> bool {
+    valid <==> previous is None || (previous matches Some(old)
+        && old.runtime@ == next.runtime@
+        && ((target matches Some(image) && next.image@ == image@)
+            || (target is None && next.image@ == old.image@))
+        && (next.generation matches Some(new) && (old.generation is None
+            || (old.generation matches Some(prior) && new > prior)))
+        && (next.boot matches Some(boot) && (old.boot is None
+            || (old.boot matches Some(prior) && prior@ != boot@))))
+}
+
+pub open spec fn image_publication_target_result<P>(
+    request: Option<(&str, P)>, installed: Option<&str>, step: Result<Option<P>, ()>,
+) -> bool {
+    match step {
+        Ok(None) => request is None,
+        Ok(Some(pending)) => request matches Some((target, original)) && pending == original
+            && installed matches Some(binding) && binding@ == target@,
+        Err(_) => request matches Some((target, _))
+            && !(installed matches Some(binding) && binding@ == target@),
+    }
+}
+
+pub open spec fn image_publication_policy_result(
+    transition: Option<(bool, u64)>,
+    observed: Option<(bool, u64, &str)>,
+    boot: Option<&str>,
+    valid: bool,
+) -> bool {
+    valid <==> transition is None || (transition matches Some((journal, generation))
+        && observed matches Some((actual, successor, expected)) && boot matches Some(bound)
+        && journal == actual && generation == successor && bound@ == expected@)
+}
+
+pub open spec fn image_memory_source_result<T, H, B>(
+    target: Option<T>, home: Option<H>, binding: Option<B>, source: Option<(T, H, B)>,
+) -> bool {
+    match source {
+        Some((image, original, next)) => target == Some(image) && home == Some(original) && binding == Some(next),
+        None => target is None || home is None || binding is None,
+    }
+}
+
+pub open spec fn image_quiescence_write_result(
+    lease: &cma_sandbox_domain::lease::ActiveOpLease, holder: &str, fence: u64, operation: &str,
+    now: u64, updated: Option<u64>, completed: Option<u64>, running: bool, suspended: bool,
+    provisioning: bool, valid: bool,
+) -> bool {
+    let held = cma_sandbox_domain::lease::lease_facts(lease);
+    valid <==> held.1 is UpdateSandboxImage && held.7 is Executing
+        && held.4 == holder@ && held.2 == fence && held.0 == operation@
+        && (now as int) * 1000 < held.5 && (now as int) * 1000 < held.6
+        && !running && suspended && !provisioning
+        && (updated matches Some(at) && at <= now)
+        && (completed matches Some(at) && at <= now)
+}
+
+pub open spec fn image_quiescence_replay_result(exact: Option<bool>, valid: bool) -> bool {
+    valid <==> exact is None || (exact matches Some(same) && same)
+}
+
+pub open spec fn image_recovery_retryable_result(origin: ImageFailureOrigin, transient: bool) -> bool {
+    transient <==> origin is AdapterNativeClaimNotReady || origin is AdapterRuntimeStartupHold
+        || origin is AdapterUnavailable || origin is AdapterRuntimeCapacity
+        || origin is AdapterTransactionCleanupCapacityExhausted || origin is AdapterAtCapacity
+        || origin is AdapterInputAuthorityUnavailable || origin is AdapterPromptNotWritten
+        || origin is AdapterRuntimeLedgerHold
+}
+
+pub open spec fn image_recovery_schedule_result(
+    origin: ImageFailureOrigin, attempts: u32, base: u128, schedule: ImageRecoverySchedule,
+) -> bool {
+    let exceeded = if origin is StoreCorrupt { attempts >= 3 } else { attempts >= 12 };
+    let scale = if attempts == 0 { 1int } else if attempts == 1 { 2int }
+        else if attempts == 2 { 4int } else if attempts == 3 { 8int } else { 16int };
+    let scaled = (base as int) * scale;
+    match schedule {
+        ImageRecoverySchedule::CustodyLost => origin is StoreConflict,
+        ImageRecoverySchedule::Hold => !(origin is StoreConflict) && exceeded,
+        ImageRecoverySchedule::Retry(delay) => !(origin is StoreConflict) && !exceeded
+            && (delay as int) == if base >= 300_000_000_000 { base as int }
+                else if scaled <= 300_000_000_000 { scaled } else { 300_000_000_000int },
+    }
+}
+
+pub open spec fn image_quiescence_claim_result(
+    resource: bool, parent: &str, sandbox: &str,
+    expected: &cma_sandbox_domain::lease::ActiveOpLease,
+    current: Option<&cma_sandbox_domain::lease::ActiveOpLease>, valid: bool,
+) -> bool {
+    valid <==> resource && parent@ == sandbox@ && expected.op_kind is UpdateSandboxImage
+        && expected.phase is Executing && (current matches Some(held)
+            && cma_sandbox_domain::lease::lease_facts(held) == cma_sandbox_domain::lease::lease_facts(expected))
+}
+
+pub open spec fn image_quiescence_source_result<R>(operation: &str, observed: Option<(&str, R)>, selected: Option<R>) -> bool {
+    match selected {
+        Some(saved) => observed matches Some((id, original)) && id@ == operation@ && original == saved,
+        None => !(observed matches Some((id, _)) && id@ == operation@),
+    }
+}
+
+pub open spec fn image_request_terminal_result(completed: bool, failed: bool, terminal: bool) -> bool {
+    terminal <==> completed || failed
+}
+
+pub open spec fn image_native_source_result(
+    parent: &str, sandbox: &str, binding: PublishedBinding<'_>, requested: ReopenBinding<'_>,
+    valid: bool,
+) -> bool {
+    valid <==> binding.runtime@ == requested.runtime@ && binding.generation == Some(requested.generation)
+        && (binding.boot matches Some(boot) && boot@ == requested.boot@) && parent@ == sandbox@
+}
+
+pub open spec fn image_native_inspection_result<S>(
+    runtime: &str, sandbox: &str, generation: u64,
+    observed: Option<(&str, &str, u64, bool, Option<S>)>, selected: Option<S>,
+) -> bool {
+    let eligible = observed matches Some((handle, parent, actual, running, _))
+        && handle@ == runtime@ && parent@ == sandbox@ && actual == generation && running;
+    match selected {
+        Some(status) => eligible && observed matches Some((_, _, _, _, Some(held))) && held == status,
+        None => !eligible || observed matches Some((_, _, _, _, None)),
+    }
+}
+
+pub open spec fn image_native_status_result(expected: &str, boot: &str, pending: bool, next: ImageNativeStatus) -> bool {
+    match next {
+        ImageNativeStatus::WrongBoot => expected@ != boot@,
+        ImageNativeStatus::Restoring => expected@ == boot@ && pending,
+        ImageNativeStatus::VerifyHome => expected@ == boot@ && !pending,
+    }
+}
+
+pub open spec fn image_quiescence_path_result<T>(
+    recorded: bool, current: Option<bool>, boot: Option<T>, path: ImageQuiescencePath<T>,
+) -> bool {
+    let ready = !recorded && (current matches Some(same) && same);
+    match path {
+        ImageQuiescencePath::Refuse => recorded || (current matches Some(same) && !same),
+        ImageQuiescencePath::ReadParent => !recorded && current is None,
+        ImageQuiescencePath::Nonexecuting => ready && boot is None,
+        ImageQuiescencePath::Booted(process) => ready && boot == Some(process),
+    }
+}
+
+pub open spec fn image_nonexecuting_verification_result(
+    booted: bool, absent: bool, count: usize, agents: Option<usize>, parent: Option<bool>,
+    step: ImageNonexecutingStep,
+) -> bool {
+    let empty = !booted && absent && count == 0;
+    match step {
+        ImageNonexecutingStep::Refuse => !empty || (agents matches Some(n) && n != 0)
+            || (agents == Some(0) && parent matches Some(same) && !same),
+        ImageNonexecutingStep::ReadAgents => empty && agents is None,
+        ImageNonexecutingStep::ReadParent => empty && agents == Some(0) && parent is None,
+        ImageNonexecutingStep::Verify => empty && agents == Some(0) && parent matches Some(same) && same,
+    }
+}
 }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1225,3 +1225,3 @@
+ ) -> bool {
+-    valid <==> pin.operation@ == operation@ && pin.generation == source_generation
++    valid ==> pin.operation@ == operation@ && pin.generation == source_generation
+         && pin.home@ == home@ && (pin.boot is Some || (absent && count == 0))

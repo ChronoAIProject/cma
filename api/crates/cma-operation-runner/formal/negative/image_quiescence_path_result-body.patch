@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -3103,3 +3103,3 @@
+         (true, _, _) | (false, Some(false), _) => ImageQuiescencePath::Refuse,
+-        (false, None, _) => ImageQuiescencePath::ReadParent,
++        (false, None, _) => ImageQuiescencePath::Refuse,
+         (false, Some(true), Some(boot)) => ImageQuiescencePath::Booted(boot),

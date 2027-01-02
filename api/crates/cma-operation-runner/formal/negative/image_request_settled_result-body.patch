@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2818,3 +2818,3 @@
+         Some((terminal, started, failure, transition)) => {
+-            terminal || (legacy && matches!(status, SandboxStatus::Active | SandboxStatus::Paused)
++            terminal || (legacy && matches!(status, SandboxStatus::Active)
+                 && !active && started && failure && !transition)

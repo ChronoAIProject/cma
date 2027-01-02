@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2048,3 +2048,3 @@
+         (Some(_), None) => ImageMarkerTarget::Read,
+-        (Some(request), Some(target)) if request == target => ImageMarkerTarget::Matched,
++        (Some(request), Some(target)) if request != target => ImageMarkerTarget::Matched,
+         (Some(_), Some(_)) => ImageMarkerTarget::Disagrees,

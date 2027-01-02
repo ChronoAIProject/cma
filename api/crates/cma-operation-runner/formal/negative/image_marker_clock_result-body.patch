@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2060,3 +2060,3 @@
+     match compare(sample.as_bytes(), stored.as_bytes()) {
+-        std::cmp::Ordering::Greater => sample,
++        std::cmp::Ordering::Greater => stored,
+         std::cmp::Ordering::Less | std::cmp::Ordering::Equal => stored,
