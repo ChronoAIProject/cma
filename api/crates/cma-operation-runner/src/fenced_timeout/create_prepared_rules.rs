@@ -520,6 +520,15 @@ pub fn prepared_rollback_checkpoint_matches(
         if member.name.as_str() == admitted.name.as_str()
             && member.uid.as_str() == admitted.uid.as_str()
         {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                let i = index as int;
+                if prepared_admitted_checkpoint_member(proved.members@, admitted, i) {
+                    assert(exists|j: int| #[trigger] prepared_admitted_checkpoint_member(
+                        proved.members@, admitted, j,
+                    ));
+                }
+            }
             return true;
         }
         index += 1;

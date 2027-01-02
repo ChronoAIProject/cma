@@ -1185,7 +1185,8 @@ fn rollback_checkpoint_must_include_the_admitted_member() {
     let target = NativePoolMember::new("member".into(), "pod".into(), Some("pvc".into()));
     let original = NativePoolMember::new("member".into(), "pod".into(), None);
     let replacement = NativePoolMember::new("member".into(), "other-pod".into(), None);
-    let members = [replacement.clone(), original];
+    let members = [replacement.clone(), original.clone()];
+    let first_match = [original, replacement.clone()];
     let wrong = [replacement];
     let request = [Text("home")];
     let exact = PreparedCleanupCheckpoint {
@@ -1197,6 +1198,10 @@ fn rollback_checkpoint_must_include_the_admitted_member() {
     };
     let same_name = PreparedCleanupCheckpoint {
         members: &wrong,
+        ..exact
+    };
+    let first_member_matches = PreparedCleanupCheckpoint {
+        members: &first_match,
         ..exact
     };
     assert!(prepared_rollback_checkpoint_matches(
@@ -1212,6 +1217,16 @@ fn rollback_checkpoint_must_include_the_admitted_member() {
     assert!(!prepared_rollback_checkpoint_matches(
         same_name,
         Some(same_name),
+        &target
+    ));
+    assert!(prepared_rollback_checkpoint_matches(
+        first_member_matches,
+        Some(first_member_matches),
+        &target
+    ));
+    assert!(!prepared_rollback_checkpoint_matches(
+        exact,
+        Some(first_member_matches),
         &target
     ));
     assert!(!prepared_rollback_checkpoint_matches(exact, None, &target));

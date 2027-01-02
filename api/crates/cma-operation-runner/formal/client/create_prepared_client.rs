@@ -2,12 +2,12 @@ use cma_operation_runner::fenced_timeout::create_prepared_rules::{
     prepared_adoption_matches, prepared_create_executes, prepared_issuance_can_rule, prepared_issuance_disposition, prepared_member_index, prepared_parent_runtime_matches, prepared_resources_match, prepared_rollback_matches, prepared_runtime_matches,
     PreparedAdoption, PreparedBinding, PreparedParentRuntime, PreparedResources, PreparedRollbackBinding, PreparedRollbackTarget, PreparedWorkspace,
     prepared_member_at, prepared_only_child, prepared_rollback_pin, require_prepared_lineage, settle_prepared_reread,
-    prepared_cleanup_checkpoint_matches, prepared_journal_request_matches, prepared_member_assignment, prepared_rollback_checkpoint_matches,
+    prepared_admitted_checkpoint_member, prepared_checkpoint_member, prepared_checkpoint_roster, prepared_cleanup_checkpoint_matches, prepared_exact_checkpoint, prepared_journal_request_matches, prepared_member_assignment, prepared_rollback_checkpoint_matches,
     MissingPreparedLineage, PreparedCleanupCheckpoint, PreparedJournalClaim, PreparedJournalRequest,
     prepared_credential_settlement, PreparedCredentialSettlement, PreparedRereadError,
 };
 use cma_operation_runner::fenced_timeout::{OperationResource, PhaseBError, ProviderObjectVersion, QuiescenceTarget};
-use cma_sandbox_contract::{native_authority::ClaimField, native_pool::NativePoolMember};
+use cma_sandbox_contract::{native_authority::{ClaimField, same_native_claim_fields}, native_pool::NativePoolMember};
 use cma_sandbox_domain::{lease::{MajorOpKind, OpExecPhase}, status::SandboxStatus};
 use cma_operation_runner::fenced_timeout::{
     Confirmed,
@@ -384,13 +384,106 @@ pub fn check_prepared_rollback_checkpoint(
 ) {
     let accepted = prepared_rollback_checkpoint_matches(proved, stored, admitted);
     let missing = prepared_rollback_checkpoint_matches(proved, None, admitted);
+    let ghost exact_checkpoint = match stored {
+        None => false,
+        Some(kept) => {
+            &&& same_native_claim_fields(proved.authority.request, kept.authority.request)
+            &&& match (proved.authority.recorded, kept.authority.recorded) {
+                (None, None) => true,
+                (Some(expected), Some(observed)) => same_native_claim_fields(expected, observed),
+                _ => false,
+            }
+            &&& proved.members@.len() == kept.members@.len()
+            &&& forall|i: int| 0 <= i < proved.members@.len() ==> {
+                let expected = #[trigger] proved.members@[i];
+                let actual = kept.members@[i];
+                expected.name@ == actual.name@ && expected.uid@ == actual.uid@
+                    && match (expected.pvc_uid, actual.pvc_uid) {
+                        (None, None) => true,
+                        (Some(expected), Some(actual)) => expected@ == actual@,
+                        _ => false,
+                    }
+            }
+        }
+    };
     let ghost member_present = exists|i: int| 0 <= i < proved.members@.len()
         && (#[trigger] proved.members@[i]).name@ == admitted.name@
         && proved.members@[i].uid@ == admitted.uid@;
-    let ghost index = choose|i: int| cma_operation_runner::fenced_timeout::create_prepared_rules::
-        prepared_admitted_checkpoint_member(proved.members@, admitted, i);
-    let ghost confirmed_member = (stored is Some) && member_present && 0 <= index < proved.members@.len();
-    assert((accepted ==> confirmed_member) && !missing); // checks prepared_rollback_checkpoint_result with create_prepared_client::check_prepared_rollback_checkpoint in fenced_timeout::prepared_create::rollback_checkpoint_must_include_the_admitted_member
+    proof {
+        if let Some(kept) = stored {
+            assert forall|i: int| 0 <= i < proved.members@.len() implies {
+                let expected = #[trigger] proved.members@[i];
+                let actual = kept.members@[i];
+                let same_member = expected.name@ == actual.name@ && expected.uid@ == actual.uid@
+                    && match (expected.pvc_uid, actual.pvc_uid) {
+                        (None, None) => true,
+                        (Some(expected), Some(actual)) => expected@ == actual@,
+                        _ => false,
+                    };
+                same_member == (prepared_checkpoint_member(expected) == prepared_checkpoint_member(actual))
+            } by {}
+            if exact_checkpoint {
+                assert(prepared_checkpoint_roster(proved.members@, kept.members@));
+            }
+        }
+        assert(exact_checkpoint == prepared_exact_checkpoint(proved, stored));
+        if member_present {
+            let i = choose|i: int| 0 <= i < proved.members@.len()
+                && (#[trigger] proved.members@[i]).name@ == admitted.name@
+                && proved.members@[i].uid@ == admitted.uid@;
+            assert(prepared_admitted_checkpoint_member(proved.members@, admitted, i));
+            assert(exists|i: int| #[trigger] prepared_admitted_checkpoint_member(proved.members@, admitted, i));
+        }
+        if exists|i: int| #[trigger] prepared_admitted_checkpoint_member(proved.members@, admitted, i) {
+            let i = choose|i: int| #[trigger] prepared_admitted_checkpoint_member(proved.members@, admitted, i);
+            assert(0 <= i < proved.members@.len() && proved.members@[i].name@ == admitted.name@
+                && proved.members@[i].uid@ == admitted.uid@);
+            assert(member_present);
+        }
+    }
+    let target = NativePoolMember {
+        name: "member".to_string(), uid: "original".to_string(), pvc_uid: None,
+    };
+    let replacement = NativePoolMember {
+        name: "member".to_string(), uid: "replacement".to_string(), pvc_uid: None,
+    };
+    let with_pvc = NativePoolMember {
+        name: "member".to_string(), uid: "original".to_string(), pvc_uid: Some("pvc".to_string()),
+    };
+    let ghost original = target;
+    let ghost wrong = replacement;
+    let ghost replaced_pvc = with_pvc;
+    let exact_members = [target];
+    let wrong_members = [replacement];
+    let changed_members = [with_pvc];
+    let request = [ClaimField::Text("original-home")];
+    let authority = PreparedJournalClaim { request: request.as_slice(), recorded: None };
+    let exact = PreparedCleanupCheckpoint { authority, members: exact_members.as_slice() };
+    let same_name = PreparedCleanupCheckpoint { authority, members: wrong_members.as_slice() };
+    let changed_pvc = PreparedCleanupCheckpoint { authority, members: changed_members.as_slice() };
+    let admitted_member = &exact_members[0];
+    let accepts_original = prepared_rollback_checkpoint_matches(exact, Some(exact), admitted_member);
+    let accepts_replacement = prepared_rollback_checkpoint_matches(same_name, Some(same_name), admitted_member);
+    let accepts_changed_pvc = prepared_rollback_checkpoint_matches(exact, Some(changed_pvc), admitted_member);
+    proof {
+        reveal_strlit("original");
+        reveal_strlit("replacement");
+        assert(exact.members@ =~= seq![original]);
+        assert(same_name.members@ =~= seq![wrong]);
+        assert(changed_pvc.members@ =~= seq![replaced_pvc]);
+        assert(admitted_member.uid@ != wrong.uid@);
+        assert(prepared_exact_checkpoint(exact, Some(exact)));
+        assert(prepared_admitted_checkpoint_member(exact.members@, admitted_member, 0));
+        assert(exists|i: int| #[trigger] prepared_admitted_checkpoint_member(exact.members@, admitted_member, i));
+        assert forall|i: int| #[trigger] prepared_admitted_checkpoint_member(same_name.members@, admitted_member, i)
+            implies false by {
+            assert(i == 0);
+        }
+        assert(prepared_checkpoint_member(exact.members@[0]) != prepared_checkpoint_member(changed_pvc.members@[0]));
+        assert(!prepared_checkpoint_roster(exact.members@, changed_pvc.members@));
+        assert(!prepared_exact_checkpoint(exact, Some(changed_pvc)));
+    }
+    assert((accepted <==> (exact_checkpoint && member_present)) && !missing && accepts_original && !accepts_replacement && !accepts_changed_pvc); // checks prepared_rollback_checkpoint_result with create_prepared_client::check_prepared_rollback_checkpoint in fenced_timeout::prepared_create::rollback_checkpoint_must_include_the_admitted_member
 }
 
 pub fn check_prepared_inspection_status(status: Option<(bool, bool)>) {
