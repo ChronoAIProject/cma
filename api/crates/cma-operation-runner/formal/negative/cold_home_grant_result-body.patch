@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_store_rules.rs
++++ b/src/fenced_timeout/provision_store_rules.rs
+@@ -95,3 +95,3 @@
+         ColdHomeGrantObservation::Phase(_) => ColdHomeGrant::Conflict,
+-        ColdHomeGrantObservation::WriteMatched(1) => ColdHomeGrant::First,
++        ColdHomeGrantObservation::WriteMatched(1) => ColdHomeGrant::ReadExisting,
+         ColdHomeGrantObservation::WriteMatched(_) => ColdHomeGrant::ReadExisting,

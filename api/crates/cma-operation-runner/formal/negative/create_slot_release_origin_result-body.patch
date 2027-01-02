@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/create_terminal_store_rules.rs
 +++ b/src/fenced_timeout/create_terminal_store_rules.rs
-@@ -114,3 +114,2 @@
+@@ -241,3 +241,2 @@
          || admitted_fence == 0
 -        || admitted_fence > current_fence
      {

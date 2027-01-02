@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_create_store_rules_spec.rs
++++ b/src/fenced_timeout/prepared_create_store_rules_spec.rs
+@@ -11,3 +11,3 @@
+         let right = exact_runtime_binding_fields(sandbox->0);
+-        equal <==> (left.0, left.1, left.2, left.3) == (right.0, right.1, right.2, right.3)
++        equal ==> (left.0, left.1, left.2, left.3) == (right.0, right.1, right.2, right.3)
+     })

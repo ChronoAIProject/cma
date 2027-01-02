@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_child_publication_rules.rs
++++ b/src/fenced_timeout/prepared_child_publication_rules.rs
+@@ -44,3 +44,3 @@
+     let boot = runtime.boot?;
+-    if generation > i64::MAX as u64 || runtime.authority > i64::MAX as u64 {
++    if generation > i64::MAX as u64 || runtime.authority >= i64::MAX as u64 {
+         return None;

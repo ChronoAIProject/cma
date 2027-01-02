@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_child_publication_rules_spec.rs
++++ b/src/fenced_timeout/prepared_child_publication_rules_spec.rs
+@@ -9,3 +9,3 @@
+         && original.boot is Some && original.authority <= i64::MAX as u64;
+-    &&& (result is Some <==> admitted)
++    &&& (result is Some ==> admitted)
+     &&& (result matches Some(attachment) ==> {

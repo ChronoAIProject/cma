@@ -1,10 +1,19 @@
 use cma_operation_runner::fenced_timeout::create_home_store_rules::{
-    create_home_release, CreateBoundHome, CreateHomeRelease,
+    create_home_release, create_rollback_debts, CreateBoundHome, CreateHomeRelease,
+    CreateRollbackDebts,
 };
 use cma_sandbox_domain::lease::MajorOpKind;
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_create_rollback_debts(managed: bool, home: Result<Option<u64>, u8>) {
+    let result = create_rollback_debts(managed, home);
+    let separate = create_rollback_debts::<u64, u8>(true, Ok(None));
+    let retained = create_rollback_debts::<u64, u8>(false, Ok(Some(41)));
+    let refused = create_rollback_debts::<u64, u8>(true, Err(17));
+    assert((result is Ok <==> home is Ok) && separate == Ok(CreateRollbackDebts { activate_credential_guard: true, home: None }) && retained == Ok(CreateRollbackDebts { activate_credential_guard: false, home: Some(41) }) && refused == Err(17)); // checks create_rollback_debts_result with create_home_store_client::check_create_rollback_debts in fenced_timeout::create_home_store::rollback_debt_retains_home_and_credential_custody_independently
+}
 
 pub fn check_create_home_release(
     kind: MajorOpKind, released: bool, receipt: Option<CreateBoundHome<'_, u64>>,

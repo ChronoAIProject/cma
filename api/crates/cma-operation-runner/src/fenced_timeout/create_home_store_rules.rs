@@ -7,6 +7,30 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("create_home_store_rules_spec.rs");
 
+/// The terminal transaction activates the credential guard before enqueuing Home debt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct CreateRollbackDebts<H> {
+    pub activate_credential_guard: bool,
+    pub home: Option<H>,
+}
+
+/// A malformed Home refuses both writes. Managed credential cleanup has its
+/// own guard even when the Home has already been released.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures create_rollback_debts_result(managed, home, plan),
+))]
+pub fn create_rollback_debts<H, E>(
+    managed: bool,
+    home: Result<Option<H>, E>,
+) -> Result<CreateRollbackDebts<H>, E> {
+    let home = home?;
+    Ok(CreateRollbackDebts {
+        activate_credential_guard: managed,
+        home,
+    })
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct CreateBoundHome<'a, H> {
     pub receipt: H,

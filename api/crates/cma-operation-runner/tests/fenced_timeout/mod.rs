@@ -453,3 +453,23 @@ mod restart_dispatch;
 mod create_home_store;
 mod restart_rollback;
 mod retained_revive;
+
+mod cold_home_marker;
+
+mod cold_progress_commit;
+
+mod create_home_save;
+
+mod create_publication_completion;
+
+mod create_publication_parent;
+
+mod create_publication_precommit;
+
+mod create_rollback_companion;
+
+mod create_rollback_completion;
+
+mod prepared_child_publication;
+
+mod prepared_store_postimage;

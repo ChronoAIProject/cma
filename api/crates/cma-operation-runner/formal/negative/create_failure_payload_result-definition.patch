@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_rollback_companion_rules_spec.rs
++++ b/src/fenced_timeout/create_rollback_companion_rules_spec.rs
+@@ -6,3 +6,2 @@
+     &&& (failure.0@ == "terminal_security"@ <==> cause is CreateCredentialExpiry)
+-    &&& (cause is CreateCredentialExpiry ==> failure.1@ == "The managed Sandbox credential expires within the safety margin"@)
+     &&& (!(cause is CreateCredentialExpiry) ==> failure.1@ == "Sandbox creation did not complete"@)

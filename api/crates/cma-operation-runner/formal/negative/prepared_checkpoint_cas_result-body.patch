@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_create_store_rules.rs
++++ b/src/fenced_timeout/prepared_create_store_rules.rs
+@@ -72,3 +72,3 @@
+         }
+-        PreparedCheckpointObservation::WriteMatched(1) => PreparedCheckpointStep::Applied,
++        PreparedCheckpointObservation::WriteMatched(1) => PreparedCheckpointStep::Superseded,
+         PreparedCheckpointObservation::WriteMatched(_) => PreparedCheckpointStep::Superseded,

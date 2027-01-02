@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_home_save_rules_spec.rs
++++ b/src/fenced_timeout/create_home_save_rules_spec.rs
+@@ -34,3 +34,2 @@
+             &&& (result is Err ==> action matches HomeEvidenceAction::Finish(Err(_)))
+-            &&& (result matches Err(refusal) ==> action == HomeEvidenceAction::Finish(Err(refusal)))
+             &&& (result matches Ok(Some(superseded)) ==> action == HomeEvidenceAction::Finish(Ok(superseded)))

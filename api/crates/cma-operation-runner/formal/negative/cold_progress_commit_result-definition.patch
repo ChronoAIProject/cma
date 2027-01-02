@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/cold_progress_commit_rules_spec.rs
++++ b/src/fenced_timeout/cold_progress_commit_rules_spec.rs
+@@ -22,3 +22,2 @@
+             &&& (action is Retry <==> ((reply is Retry) && room))
+-            &&& (action is CommitUnresolved <==> ((reply is Unresolved) || ((reply is Retry) && !room)))
+         },

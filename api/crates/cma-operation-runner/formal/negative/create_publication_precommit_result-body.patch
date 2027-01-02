@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_publication_precommit_rules.rs
++++ b/src/fenced_timeout/create_publication_precommit_rules.rs
+@@ -69,3 +69,3 @@
+             (WriteConflict(error), true) => ClearAndConsiderRetry(error),
+-            (WriteConflict(error), false) => ReturnError(error),
++            (WriteConflict(error), false) => ClearAndConsiderRetry(error),
+             (Roster(error), true) => ClearAndReportRoster(error),

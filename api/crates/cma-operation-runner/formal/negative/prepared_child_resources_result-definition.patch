@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_store_postimage_rules_spec.rs
++++ b/src/fenced_timeout/prepared_store_postimage_rules_spec.rs
+@@ -58,3 +58,3 @@
+     let commit = rows.workspace_commit matches Some(id) && id@ == provider.commit@;
+-    equal <==> (conversation && reservation && commit && provider.stream != 0
++    equal ==> (conversation && reservation && commit && provider.stream != 0
+         && (rows.agent@, rows.tree_commit@, rows.tree_path@, rows.branch@, rows.home@)

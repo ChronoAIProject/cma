@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/prepared_store_postimage_rules.rs
++++ b/src/fenced_timeout/prepared_store_postimage_rules.rs
+@@ -123,3 +123,2 @@
+         && rows.worktree_owner == owner
+-        && rows.agent_owner == owner
+         && rows.workspace_sandbox == sandbox

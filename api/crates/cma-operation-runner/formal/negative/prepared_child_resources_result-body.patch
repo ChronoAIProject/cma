@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/prepared_store_postimage_rules.rs
++++ b/src/fenced_timeout/prepared_store_postimage_rules.rs
+@@ -173,3 +173,2 @@
+         && rows.home == provider.home
+-        && provider.stream != 0
+ }
