@@ -311,3 +311,174 @@ fn bind_checks_generation_before_the_turn_and_never_starts_one() {
     };
     assert_eq!(turn_bind(ProposedBind { operation, ..item }), Conflict);
 }
+
+#[test]
+fn lost_reply_and_takeover_preserve_dispatch_and_custody() {
+    use TurnSettlement::*;
+    let claim = TurnClaim {
+        agent: "a",
+        command: "i",
+        holder: "first",
+        fence: 3,
+    };
+    let read = TurnReadback {
+        same_receipt: true,
+        expected_key: "key",
+        key: "key",
+        expected_turn: Some(2),
+        turn: Some(2),
+        terminal: false,
+        dispatch: None,
+        claim: Some(claim),
+        lease: Some((claim, Some(105))),
+        now: Some(105),
+        deadline: Some(105),
+        unchanged_record: true,
+        queued: true,
+    };
+    let retry = TurnAttempt::<u64>::Retry;
+    assert_eq!(
+        turn_settlement(
+            TurnReadback {
+                same_receipt: false,
+                ..read
+            },
+            retry
+        ),
+        Corrupt
+    );
+    assert_eq!(turn_settlement(read, retry), TimeoutUnclaimed);
+    assert_eq!(
+        turn_settlement(
+            TurnReadback {
+                queued: false,
+                ..read
+            },
+            retry
+        ),
+        StaleClaim
+    );
+    assert_eq!(
+        turn_settlement(
+            TurnReadback {
+                dispatch: Some(7),
+                ..read
+            },
+            retry
+        ),
+        Reconcile
+    );
+    assert_eq!(
+        turn_settlement(
+            TurnReadback {
+                dispatch: Some(7),
+                terminal: true,
+                ..read
+            },
+            retry
+        ),
+        Terminal
+    );
+    assert_eq!(
+        turn_settlement(
+            TurnReadback {
+                dispatch: Some(7),
+                turn: Some(3),
+                ..read
+            },
+            retry
+        ),
+        Corrupt
+    );
+    assert_eq!(
+        turn_settlement(
+            TurnReadback {
+                key: "other",
+                terminal: true,
+                ..read
+            },
+            retry
+        ),
+        Corrupt
+    );
+    for changed in [
+        TurnClaim {
+            holder: "second",
+            ..claim
+        },
+        TurnClaim { fence: 4, ..claim },
+        TurnClaim {
+            agent: "other",
+            ..claim
+        },
+        TurnClaim {
+            command: "other",
+            ..claim
+        },
+    ] {
+        let next = TurnReadback {
+            lease: Some((changed, Some(110))),
+            ..read
+        };
+        assert_eq!(turn_settlement(next, retry), StaleClaim);
+        assert_eq!(
+            turn_settlement(
+                TurnReadback {
+                    dispatch: Some(7),
+                    ..next
+                },
+                retry
+            ),
+            Reconcile
+        );
+    }
+    let held = TurnReadback {
+        lease: Some((claim, Some(110))),
+        ..read
+    };
+    assert_eq!(turn_settlement(held, retry), TimeoutClaimed);
+    assert_eq!(
+        turn_settlement(held, TurnAttempt::Reject(9)),
+        RejectClaimed(9)
+    );
+    let live = TurnReadback {
+        now: Some(104),
+        ..held
+    };
+    assert_eq!(turn_settlement(live, retry), Release);
+    assert_eq!(
+        turn_settlement(live, TurnAttempt::<u64>::RetryAttachment),
+        ReleaseForAttachment
+    );
+    assert_eq!(turn_settlement(live, TurnAttempt::<u64>::Finished), Corrupt);
+    let inline = TurnReadback {
+        claim: None,
+        ..live
+    };
+    assert_eq!(turn_settlement(inline, retry), Wait);
+    assert_eq!(
+        turn_settlement(inline, TurnAttempt::Reject(9)),
+        RejectUnclaimed(9)
+    );
+    assert_eq!(
+        turn_settlement(
+            TurnReadback {
+                claim: None,
+                ..read
+            },
+            retry
+        ),
+        TimeoutUnclaimed
+    );
+    assert_eq!(
+        turn_settlement(
+            TurnReadback {
+                claim: None,
+                unchanged_record: false,
+                ..read
+            },
+            retry
+        ),
+        Superseded
+    );
+}

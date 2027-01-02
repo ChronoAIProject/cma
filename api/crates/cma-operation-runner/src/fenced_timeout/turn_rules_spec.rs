@@ -64,4 +64,35 @@ pub open spec fn turn_bind_result(proposed: ProposedBind<'_>, step: BindDecision
     }
 }
 
+pub open spec fn turn_settlement_result<C>(
+    read: TurnReadback<'_>, attempt: TurnAttempt<C>, step: TurnSettlement<C>,
+) -> bool {
+    let exact = read.same_receipt && read.key@ == read.expected_key@ && read.turn == read.expected_turn;
+    let unbound = exact && !read.terminal && read.dispatch is None;
+    let inline = unbound && read.claim is None;
+    let unchanged = inline && read.unchanged_record;
+    let expired = read.now matches Some(now) && read.deadline matches Some(limit) && limit <= now;
+    let owned = unbound && (read.claim matches Some(claim) && read.lease matches Some((held, _))
+        && claim.agent@ == held.agent@ && claim.command@ == held.command@
+        && claim.holder@ == held.holder@ && claim.fence == held.fence);
+    let live = read.lease matches Some((_, Some(end))) && read.now matches Some(now) && now < end;
+    let held = owned && live;
+    let fresh = unchanged && !expired;
+    let retry = attempt is Retry || attempt is RetryAttachment;
+    match step {
+        TurnSettlement::Corrupt => !exact || ((fresh || held) && attempt is Finished),
+        TurnSettlement::Terminal => exact && read.terminal,
+        TurnSettlement::Reconcile => exact && !read.terminal && read.dispatch is Some,
+        TurnSettlement::Superseded => inline && !unchanged,
+        TurnSettlement::StaleClaim => unbound && read.claim is Some && (!owned || (!live && !(expired && read.queued))),
+        TurnSettlement::Wait => fresh && retry,
+        TurnSettlement::RejectUnclaimed(code) => fresh && (attempt matches TurnAttempt::Reject(c) && code == c),
+        TurnSettlement::RejectClaimed(code) => held && (attempt matches TurnAttempt::Reject(c) && code == c),
+        TurnSettlement::TimeoutUnclaimed => expired && (unchanged || (owned && !live && read.queued)),
+        TurnSettlement::TimeoutClaimed => held && expired && retry,
+        TurnSettlement::Release => held && !expired && attempt is Retry,
+        TurnSettlement::ReleaseForAttachment => held && !expired && attempt is RetryAttachment,
+    }
+}
+
 }
