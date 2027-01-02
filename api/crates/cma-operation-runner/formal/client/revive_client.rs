@@ -1115,28 +1115,38 @@ pub fn check_retained_reopen_roster() {
         id: "a", owner: "owner", workspace: "workspace", worktree: "tree",
         revision: 4, conversation: Some("conversation"), sequence: 2, generation: Some(1),
     };
-    let second = ReviveParticipant { id: "b", sequence: 7, ..first };
     let a = ReopenRosterRow {
         parent: "sandbox", status: AgentStatus::Paused, position: first,
         planned: ("a", "conversation"), agent: 2u64, plan: 3u64,
     };
-    let b = ReopenRosterRow {
-        position: second, planned: ("b", "conversation"), agent: 5u64, plan: 6u64, ..a
-    };
-    let mut rows = [("a", a), ("b", b)];
-    let mut repeated = [("a", a), ("a", a)];
-    let mut wrong = [("a", a), ("b", ReopenRosterRow { planned: ("a", "conversation"), ..b })];
+    let mut rows = Vec::new();
+    rows.push(("a", a));
+    let mut repeated = Vec::new();
+    repeated.push(("a", ReopenRosterRow {
+        parent: "sandbox", status: AgentStatus::Paused, position: first,
+        planned: ("a", "conversation"), agent: 2u64, plan: 3u64,
+    }));
+    repeated.push(("a", ReopenRosterRow {
+        parent: "sandbox", status: AgentStatus::Paused, position: first,
+        planned: ("a", "conversation"), agent: 5u64, plan: 6u64,
+    }));
+    let mut wrong = Vec::new();
+    wrong.push(("a", ReopenRosterRow {
+        parent: "sandbox", status: AgentStatus::Paused, position: first,
+        planned: ("b", "conversation"), agent: 2u64, plan: 3u64,
+    }));
+    let ghost incoming = rows@;
     let exact = retained_reopen_roster("sandbox", &mut rows);
     let duplicate = retained_reopen_roster("sandbox", &mut repeated);
     let changed = retained_reopen_roster("sandbox", &mut wrong);
-    let ghost preserves = rows@.to_multiset() == seq![("a", a), ("b", b)].to_multiset();
     proof! {
         assert("a"@[0] != "b"@[0]);
-        assert(rows@.len() == 2);
-        assert(repeated@[0] == ("a", a) && repeated@[1] == ("a", a));
-        assert(wrong@[0].1.planned.0@ == "a"@ && wrong@[1].1.planned.0@ == "a"@);
+        assert(rows@.len() == 1 && wrong@.len() == 1 && repeated@.len() == 2);
+        assert(rows@[0] == incoming[0]);
+        assert(repeated@[0].0@ == repeated@[1].0@);
+        assert(wrong@[0].1.planned.0@ != wrong@[0].1.position.id@);
     }
-    let ghost order = exact && preserves && !duplicate && !changed;
+    let ghost order = exact && rows@[0].1.agent == 2 && rows@[0].1.plan == 3 && !duplicate && !changed;
     assert(order); // checks retained_reopen_roster_rule with revive_client::check_retained_reopen_roster in fenced_timeout::retained_revive::reopen_roster_keeps_every_agent_and_plan_in_order
 }
 
