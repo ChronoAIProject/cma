@@ -89,14 +89,19 @@ pub fn custom_repository<'a>(repository: Option<(&'a str, &'a [u8])>) -> Option<
         if component[index] == b':' {
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
-                assert(exists |i: int| 0 <= i < component@.len() && #[trigger] component@[i] == b':') by {
-                    assert(component@[index as int] == b':');
+                assert(component@[index as int] == b':');
+                assert(!custom_repository_untagged(component@)) by {
+                    if custom_repository_untagged(component@) {
+                        assert(component@[index as int] != b':');
+                    }
                 }
             }
             return None;
         }
         index += 1;
     }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { assert(custom_repository_untagged(component@)); }
     Some(repository)
 }
 

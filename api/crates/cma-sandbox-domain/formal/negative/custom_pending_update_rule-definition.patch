@@ -1,5 +1,5 @@
 --- a/src/custom_runtime_validation_spec.rs
 +++ b/src/custom_runtime_validation_spec.rs
-@@ -84,1 +84,1 @@
+@@ -92,1 +92,1 @@
 -    valid == (!pending || (request matches Some(request)
 +    valid ==> (!pending || (request matches Some(request)
