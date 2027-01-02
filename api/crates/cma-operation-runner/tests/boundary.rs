@@ -3,6 +3,9 @@ use cma_operation_runner::claim::{
     WorkspaceProbe,
 };
 
+#[path = "boundary/restart_store.rs"]
+mod restart_store;
+
 const FIRST_MEMORY_PROBE: WorkspaceProbe = WorkspaceProbe {
     operation_present: false,
     preparing: true,
