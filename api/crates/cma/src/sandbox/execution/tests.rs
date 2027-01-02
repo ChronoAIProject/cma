@@ -589,6 +589,32 @@ async fn tracked_image_rollback_uses_exact_readback_and_fresh_terminal_custody()
     database.drop().await.unwrap();
 }
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn tracked_revive_checks_fresh_custody_before_forward_publication() {
+    let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
+    let mut ctx = operation(MajorOpKind::ReviveSandbox);
+    ctx.lease.lease_until_ms = 50;
+
+    // The clock samples entry, the biased custody race, post-effect custody,
+    // the timeout guard, and then fresh Phase C custody.
+    for (samples, expected, steps) in [
+        (&[1, 50][..], Outcome::Superseded, &[][..]),
+        (&[1, 1, 50][..], Outcome::Superseded, &["revive"][..]),
+        (&[1, 1, 1, 1, 50][..], Outcome::Superseded, &["revive"][..]),
+        (&[1][..], Outcome::Published, &["revive", "c"][..]),
+    ] {
+        let ownership = ready_image_ownership().await;
+        let execution = Execution::default();
+        let clock = sampled_clock(samples);
+        let dispatcher = SandboxOperationDispatcher::new(&execution, &clock, &execution)
+            .with_renewal(&ownership, &store);
+        assert_eq!(dispatcher.run(&ctx).await.unwrap(), expected, "{samples:?}");
+        assert_eq!(*execution.steps.lock().unwrap(), steps, "{samples:?}");
+    }
+    database.drop().await.unwrap();
+}
+
 #[test]
 fn persisted_sandbox_status_keeps_exact_worker_projection() {
     for (kind, status) in [
