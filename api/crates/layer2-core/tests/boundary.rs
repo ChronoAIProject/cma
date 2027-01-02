@@ -242,3 +242,6 @@ fn legacy_agent_access_service_selection_keeps_invalid_error() {
 
 #[path = "boundary/prepared_home_equality.rs"]
 mod prepared_home_equality;
+
+#[path = "boundary/runtime_history.rs"]
+mod runtime_history;

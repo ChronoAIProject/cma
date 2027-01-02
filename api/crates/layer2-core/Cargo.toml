@@ -15149,6 +15149,26 @@ text = "Project a core operation, compose or implement its owner-side ports, or 
 check = "person"
 text = "Use attachment admission from layer1-public before reading the upload body and runtime upload authorization from the cma relay before forwarding the request."
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate retained Sandbox runtime lifecycle observations."
+items = [
+    "sandbox::runtime_history_rules",
+    "sandbox::runtime_history_rules::interruption_record_valid",
+    "sandbox::runtime_history_rules::retained_resource_version_valid",
+    "sandbox::runtime_history_rules::runtime_update_terminal",
+    "sandbox::runtime_history_rules::LegacySettledUpdate",
+    "sandbox::runtime_history_rules::LegacySettledUpdate::rollback_settled",
+    "sandbox::runtime_history_rules::LegacySettledUpdate::status",
+    "sandbox::runtime_history_rules::LegacySettledUpdate::has_operation",
+    "sandbox::runtime_history_rules::LegacySettledUpdate::started",
+    "sandbox::runtime_history_rules::LegacySettledUpdate::has_failure",
+    "sandbox::runtime_history_rules::LegacySettledUpdate::has_retained_transition",
+    "sandbox::runtime_history_rules::legacy_settled_update",
+    "sandbox::runtime_history_rules::failed_revive_candidate",
+    "sandbox::runtime_history_rules::failed_revive_deadline_matches",
+]
+
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"
 text = "Use layer1-public for public interface composition and cma-runtime-wire for supervisor messages at the wire boundary."

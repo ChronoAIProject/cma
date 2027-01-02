@@ -1,7 +1,8 @@
 //! Retain failed allocation evidence without keeping a failed operation runnable.
 use serde::{Deserialize, Serialize};
 
-use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use super::lifecycle::ActiveOpLease;
+use super::runtime_history_rules::{failed_revive_candidate, failed_revive_deadline_matches};
 use super::{
     RuntimeBinding, Sandbox, SandboxHomeRecovery, SandboxModelError,
     SandboxRuntimeProvisionReservation, SandboxStatus,
@@ -125,22 +126,58 @@ impl SandboxFailedRuntimeProvision {
     }
 }
 
+// formal: open — Recognize the original Revive allocation with an exact deadline. | RFC3339 parser and operation budget | runtime_history_rules::{failed_revive_candidate,failed_revive_deadline_matches} check custody before the persisted interruption clock. | sandbox::failed_provision::tests::failed_allocation_uses_the_originating_revive_and_interruption
 fn runtime_loss_allocation(sandbox: &Sandbox, operation: &ActiveOpLease) -> bool {
-    operation.op_kind == MajorOpKind::ReviveSandbox
-        && operation.phase == OpExecPhase::Executing
-        && operation.originating_fence() > 0
-        && sandbox
+    failed_revive_candidate(
+        operation.op_kind,
+        operation.phase,
+        operation.originating_fence(),
+    ) && failed_revive_deadline_matches(
+        sandbox
             .lifecycle
             .interruption
             .as_ref()
-            .and_then(|interruption| crate::seconds_from_rfc3339(&interruption.detected_at))
-            .and_then(|seconds| i64::try_from(seconds).ok()?.checked_mul(1000))
-            .and_then(|at| {
-                at.checked_add(i64::try_from(operation.op_kind.hard_deadline().as_millis()).ok()?)
-            })
-            == Some(operation.deadline_at_ms)
+            .and_then(|interruption| crate::seconds_from_rfc3339(&interruption.detected_at)),
+        operation.op_kind.hard_deadline().as_millis(),
+        operation.deadline_at_ms,
+    )
 }
 
 pub(super) fn invalid() -> SandboxModelError {
     SandboxModelError::invalid_value("sandbox.failed_runtime_provision")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+    use crate::sandbox::{SandboxInterruption, SandboxInterruptionCause};
+
+    #[test]
+    fn failed_allocation_uses_the_originating_revive_and_interruption() {
+        let mut sandbox = crate::sandbox::lifecycle_test_support::sandbox();
+        sandbox.lifecycle.interruption = Some(SandboxInterruption {
+            cause: SandboxInterruptionCause::RuntimeUnavailable,
+            detected_at: "2027-01-02T00:00:00Z".into(),
+            memory_limit_mib: 1,
+        });
+        let at_ms = 1_798_848_000_000;
+        let mut operation = ActiveOpLease::successor(
+            None,
+            "fixture-revive".into(),
+            MajorOpKind::ReviveSandbox,
+            "fixture-member".into(),
+            at_ms,
+        )
+        .unwrap();
+        assert!(runtime_loss_allocation(&sandbox, &operation));
+        operation.deadline_at_ms += 1;
+        assert!(!runtime_loss_allocation(&sandbox, &operation));
+        operation.deadline_at_ms -= 1;
+        operation.phase = OpExecPhase::FencingRollback;
+        assert!(!runtime_loss_allocation(&sandbox, &operation));
+        operation.phase = OpExecPhase::Executing;
+        sandbox.lifecycle.interruption = None;
+        assert!(!runtime_loss_allocation(&sandbox, &operation));
+    }
 }

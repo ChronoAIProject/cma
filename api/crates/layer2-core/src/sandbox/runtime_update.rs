@@ -3,6 +3,9 @@ use cma_sandbox_domain::home_recovery::retained_runtime;
 use serde::{Deserialize, Serialize};
 
 use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use super::runtime_history_rules::{
+    legacy_settled_update, runtime_update_terminal, LegacySettledUpdate,
+};
 use super::{
     Agent, AgentStatus, RuntimeBinding, Sandbox, SandboxModelError, SandboxStatus, TypedFailure,
 };
@@ -36,8 +39,9 @@ pub struct SandboxRuntimeUpdateRequest {
 }
 
 impl SandboxRuntimeUpdateRequest {
+    // formal: open — Read the completed and failed timestamps of the retained update. | Stored update request | runtime_history_rules::runtime_update_terminal settles either exact optional timestamp. | sandbox::runtime_update_settled_rollback_tests::failed_at_validation_matrix_enforces_terminal_failure_invariants
     pub fn is_terminal(&self) -> bool {
-        self.completed_at.is_some() || self.failed_at.is_some()
+        runtime_update_terminal(self.completed_at.as_deref(), self.failed_at.as_deref())
     }
 }
 
@@ -136,17 +140,20 @@ impl Sandbox {
             .and_then(|state| state.request.as_ref())
     }
 
+    // formal: open — Respect the terminal result or the original legacy rollback marker. | Sandbox history | runtime_history_rules::legacy_settled_update consumes the original status, operation and request state. | sandbox::runtime_update_settled_rollback_tests::unverified_legacy_row_stays_blocked_and_verified_marker_fails_closed
     pub fn runtime_update_request_is_settled(&self) -> bool {
         let Some(request) = self.runtime_update_request() else {
             return true;
         };
         request.is_terminal()
-            || (self.lifecycle.settled_rollback_update
-                && matches!(self.status, SandboxStatus::Active | SandboxStatus::Paused)
-                && self.in_flight_operation().is_none()
-                && request.started_at.is_some()
-                && request.failure.is_some()
-                && request.retained_transition.is_none())
+            || legacy_settled_update(LegacySettledUpdate {
+                rollback_settled: self.lifecycle.settled_rollback_update,
+                status: self.status,
+                has_operation: self.in_flight_operation().is_some(),
+                started: request.started_at.is_some(),
+                has_failure: request.failure.is_some(),
+                has_retained_transition: request.retained_transition.is_some(),
+            })
     }
 
     pub fn open_runtime_update_request(&self) -> Option<&SandboxRuntimeUpdateRequest> {

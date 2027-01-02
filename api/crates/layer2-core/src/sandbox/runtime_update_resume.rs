@@ -2,6 +2,7 @@
 
 use super::lifecycle::{ActiveOpLease, MajorOpKind};
 use super::retained_runtime_transition::invalid;
+use super::runtime_history_rules::retained_resource_version_valid;
 use super::{
     next_replacement_runtime_generation, runtime_update_agents_are_idle, Agent,
     RetainedRuntimeTransition, RetainedRuntimeTransitionRequest, Sandbox, SandboxModelError,
@@ -63,7 +64,7 @@ impl Sandbox {
             || binding.runtime_version != predecessor.image
             || !crate::profiles::valid_runtime_image(&predecessor.image)
             || !super::store::valid_admission_fingerprint(&predecessor.request_sha256)
-            || !valid_resource_version(&predecessor.resource_version)
+            || !retained_resource_version_valid(&predecessor.resource_version)
             || !request
                 .target_config_digest
                 .strip_prefix("sha256:")
@@ -123,8 +124,4 @@ impl Sandbox {
         *self = next;
         Ok(transition)
     }
-}
-
-fn valid_resource_version(version: &str) -> bool {
-    !version.is_empty() && version.len() <= 512 && !version.chars().any(char::is_control)
 }
