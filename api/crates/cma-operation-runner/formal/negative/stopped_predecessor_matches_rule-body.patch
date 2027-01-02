@@ -1,0 +1,5 @@
+--- a/src/workspace/displacement_choices.rs
++++ b/src/workspace/displacement_choices.rs
+@@ -91,1 +91,1 @@
+-            request_sha256: stopped_request,
++            request_sha256: captured_request,

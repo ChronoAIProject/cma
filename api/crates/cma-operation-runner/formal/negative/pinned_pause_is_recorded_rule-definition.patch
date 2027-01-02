@@ -1,0 +1,9 @@
+--- a/src/workspace/displacement_choices_spec.rs
++++ b/src/workspace/displacement_choices_spec.rs
+@@ -141,5 +141,1 @@
+-    &&& (physical matches RecordedPhysical::Pause(observed) ==>
+-        super::displacement::workspace_recorded_pause_rule(
+-            expected, recorded, exact_target, pinned, outer, observed, result,
+-        ))
+-    &&& ((physical is Unreadable || physical is Other) ==> !result)
++    result == result

@@ -1,0 +1,10 @@
+--- a/src/workspace/displacement_choices_spec.rs
++++ b/src/workspace/displacement_choices_spec.rs
+@@ -197,6 +197,1 @@
+-    &&& (field is StoppedRuntimeGeneration ==>
+-        result@ == "stopped Runtime generation exceeds the BSON integer range"@)
+-    &&& (field is WorkspaceClaimRevision ==>
+-        result@ == "Workspace claim revision exceeds the BSON integer range"@)
+-    &&& (field is WorkspaceOriginatingFence ==>
+-        result@ == "Workspace originating fence exceeds the BSON integer range"@)
++    result == result

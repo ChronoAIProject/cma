@@ -1,0 +1,30 @@
+--- a/src/workspace/displacement_choices_spec.rs
++++ b/src/workspace/displacement_choices_spec.rs
+@@ -104,26 +104,1 @@
+-    &&& (result is GenerationExceedsBsonRange <==> predecessor.generation as int > i64::MAX as int)
+-    &&& (result matches PinnedInitialization::Selector(selector) ==> {
+-        &&& predecessor.generation as int <= i64::MAX as int
+-        &&& selector.generation as int == predecessor.generation as int
+-        &&& selector.sandbox_id@ == predecessor.sandbox_id@
+-        &&& selector.owner@ == owner@
+-        &&& selector.status@ == "preparing"@
+-        &&& selector.op_kind@ == "create_workspace"@
+-        &&& selector.runtime_id@ == predecessor.runtime_id@
+-        &&& selector.boot_id@ == predecessor.boot_id@
+-        &&& selector.home_identity@ == predecessor.home_identity@
+-        &&& pinned_clause_at(selector.clauses, 0, PinnedClause::SandboxId)
+-        &&& pinned_clause_at(selector.clauses, 1, PinnedClause::StatusPreparing)
+-        &&& pinned_clause_at(selector.clauses, 2, PinnedClause::SandboxIdLiteral)
+-        &&& pinned_clause_at(selector.clauses, 3, PinnedClause::RecordSandboxEqualsSandbox)
+-        &&& pinned_clause_at(selector.clauses, 4, PinnedClause::OwnerLiteral)
+-        &&& pinned_clause_at(selector.clauses, 5, PinnedClause::RecordOwnerEqualsOwner)
+-        &&& pinned_clause_at(selector.clauses, 6, PinnedClause::StatusEqualsPreparing)
+-        &&& pinned_clause_at(selector.clauses, 7, PinnedClause::KindCreateWorkspace)
+-        &&& pinned_clause_at(selector.clauses, 8, PinnedClause::TargetOperationEqualsLease)
+-        &&& pinned_clause_at(selector.clauses, 9, PinnedClause::RuntimeLiteral)
+-        &&& pinned_clause_at(selector.clauses, 10, PinnedClause::GenerationSigned)
+-        &&& pinned_clause_at(selector.clauses, 11, PinnedClause::BootLiteral)
+-        &&& pinned_clause_at(selector.clauses, 12, PinnedClause::HomeLiteral)
+-        &&& pinned_clause_at(selector.clauses, 13, PinnedClause::FenceTypeIntOrLong)
+-    })
++    result == result

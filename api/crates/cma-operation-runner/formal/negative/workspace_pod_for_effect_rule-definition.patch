@@ -1,0 +1,33 @@
+--- a/src/workspace/displacement_choices_spec.rs
++++ b/src/workspace/displacement_choices_spec.rs
+@@ -15,29 +15,1 @@
+-    let member = match retained_member {
+-        Some(uid) => uid,
+-        None => "",
+-    };
+-    super::displacement::workspace_capture_rule(
+-        operation,
+-        WorkspaceRuntimePin {
+-            sandbox_id: parent_id,
+-            runtime_id: saved_runtime_id,
+-            generation: saved_generation,
+-            boot_id: saved_boot_id,
+-            home_identity: saved_home_identity,
+-        },
+-        member,
+-        super::displacement::WorkspaceCapturedPod {
+-            operation: recorded_operation,
+-            runtime: WorkspaceRuntimePin {
+-                sandbox_id: pod.sandbox_id,
+-                runtime_id: pod.runtime_id,
+-                generation: pod.generation,
+-                boot_id: pod.boot_id,
+-                home_identity: pod.home_identity,
+-            },
+-            member_uid: pod.member_uid,
+-            pod_uid: pod.pod_uid,
+-            request_digest: pod.request_digest,
+-        },
+-        result,
+-    )
++    result == result

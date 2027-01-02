@@ -1,0 +1,5 @@
+--- a/src/workspace/displacement_choices.rs
++++ b/src/workspace/displacement_choices.rs
+@@ -579,1 +579,1 @@
+-                PhysicalFollowup::CheckPermit
++                PhysicalFollowup::Accept

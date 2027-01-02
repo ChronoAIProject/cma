@@ -1,0 +1,5 @@
+--- a/src/workspace/displacement_choices.rs
++++ b/src/workspace/displacement_choices.rs
+@@ -128,1 +128,1 @@
+-        runtime_id: binding_runtime_id,
++        runtime_id: proof_sandbox_id,

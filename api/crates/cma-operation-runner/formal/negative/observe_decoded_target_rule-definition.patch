@@ -1,0 +1,14 @@
+--- a/src/workspace/displacement_choices_spec.rs
++++ b/src/workspace/displacement_choices_spec.rs
+@@ -272,10 +272,1 @@
+-    let check = super::displacement::workspace_observation_rule(
+-        (workspace_sandbox, workspace_owner),
+-        (parent_sandbox, parent_owner),
+-        status,
+-        Some(Some(saved_operation)),
+-        operation,
+-        super::displacement::WorkspaceObservation::CheckStop,
+-    );
+-    &&& (result is ReadCurrentTarget <==> check)
+-    &&& (result is Conflict <==> !check)
++    result == result

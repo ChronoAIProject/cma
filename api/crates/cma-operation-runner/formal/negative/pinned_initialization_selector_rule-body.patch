@@ -1,0 +1,5 @@
+--- a/src/workspace/displacement_choices.rs
++++ b/src/workspace/displacement_choices.rs
+@@ -181,1 +181,1 @@
+-    if predecessor.generation <= i64::MAX as u64 {
++    if predecessor.generation < i64::MAX as u64 {

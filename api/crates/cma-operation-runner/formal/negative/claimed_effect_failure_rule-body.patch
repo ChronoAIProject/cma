@@ -1,0 +1,5 @@
+--- a/src/workspace/displacement_choices.rs
++++ b/src/workspace/displacement_choices.rs
+@@ -387,1 +387,1 @@
+-        StoredAdmissionFailure::Domain => ReportedAdmissionFailure::Domain,
++        StoredAdmissionFailure::Domain => ReportedAdmissionFailure::Unavailable,

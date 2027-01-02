@@ -1,0 +1,22 @@
+--- a/src/workspace/displacement_choices_spec.rs
++++ b/src/workspace/displacement_choices_spec.rs
+@@ -60,18 +60,1 @@
+-    super::displacement::workspace_runtime_loss_predecessor_rule(
+-        super::displacement::WorkspacePredecessorIdentity {
+-            member_uid: stopped_member,
+-            generation: stopped_generation,
+-            home_identity: stopped_home,
+-            request_sha256: stopped_request,
+-        },
+-        super::displacement::WorkspacePredecessorIdentity {
+-            member_uid: captured_member,
+-            generation: captured_generation,
+-            home_identity: captured_home,
+-            request_sha256: captured_request,
+-        },
+-        retained_member,
+-        stopped_version,
+-        permit_version,
+-        result,
+-    )
++    result == result

@@ -1,0 +1,35 @@
+--- a/src/workspace/displacement_choices_spec.rs
++++ b/src/workspace/displacement_choices_spec.rs
+@@ -163,31 +163,1 @@
+-    &&& (result is RevisionExceedsBsonRange <==> revision as int > i64::MAX as int)
+-    &&& (result is FenceExceedsBsonRange <==>
+-        (revision as int <= i64::MAX as int && originating_fence as int > i64::MAX as int))
+-    &&& (result matches ClaimedEffect::Selector(selector) ==> {
+-        &&& revision as int <= i64::MAX as int
+-        &&& originating_fence as int <= i64::MAX as int
+-        &&& selector.revision as int == revision as int
+-        &&& selector.originating_fence as int == originating_fence as int
+-        &&& selector.id@ == id@
+-        &&& selector.op_fence == op_fence
+-        &&& selector.status@ == "preparing"@
+-        &&& selector.operation@ == operation@
+-        &&& selector.op_kind@ == "create_workspace"@
+-        &&& selector.owner_member@ == owner_member@
+-        &&& selector.phase == phase
+-        &&& selector.deadline_at_ms == deadline_at_ms
+-        &&& claimed_clause_at(selector.clauses, 0, ClaimedClause::AdmissionId)
+-        &&& claimed_clause_at(selector.clauses, 1, ClaimedClause::AdmissionFence)
+-        &&& claimed_clause_at(selector.clauses, 2, ClaimedClause::AdmissionStatusPreparing)
+-        &&& claimed_clause_at(selector.clauses, 3, ClaimedClause::WorkspaceClaim)
+-        &&& claimed_clause_at(selector.clauses, 4, ClaimedClause::Revision)
+-        &&& claimed_clause_at(selector.clauses, 5, ClaimedClause::Operation)
+-        &&& claimed_clause_at(selector.clauses, 6, ClaimedClause::KindCreateWorkspace)
+-        &&& claimed_clause_at(selector.clauses, 7, ClaimedClause::OwnerMember)
+-        &&& claimed_clause_at(selector.clauses, 8, ClaimedClause::Phase)
+-        &&& claimed_clause_at(selector.clauses, 9, ClaimedClause::Deadline)
+-        &&& claimed_clause_at(selector.clauses, 10, ClaimedClause::OriginatingFence)
+-        &&& claimed_clause_at(selector.clauses, 11, ClaimedClause::ChannelReuseAbsent)
+-        &&& claimed_clause_at(selector.clauses, 12, ClaimedClause::OwnedCleanupAbsent)
+-        &&& claimed_clause_at(selector.clauses, 13, ClaimedClause::LiveOperationClaim)
+-    })
++    result == result

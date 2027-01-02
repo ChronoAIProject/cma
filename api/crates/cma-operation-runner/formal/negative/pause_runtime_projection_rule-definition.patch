@@ -1,0 +1,9 @@
+--- a/src/workspace/displacement_choices_spec.rs
++++ b/src/workspace/displacement_choices_spec.rs
+@@ -88,5 +88,1 @@
+-    &&& result.sandbox_id@ == proof_sandbox_id@
+-    &&& result.runtime_id@ == binding_runtime_id@
+-    &&& result.generation == proof_generation
+-    &&& result.boot_id@ == proof_boot_id@
+-    &&& result.home_identity@ == proof_home_identity@
++    result == result

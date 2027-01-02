@@ -1,0 +1,8 @@
+--- a/src/workspace/displacement_choices_spec.rs
++++ b/src/workspace/displacement_choices_spec.rs
+@@ -309,4 +309,1 @@
+-    &&& (result is UsePause <==> class is Pause)
+-    &&& (result is ReadReplacementPod <==> class is Replacement)
+-    &&& (result is ConflictBeforePod <==> (class matches PhysicalClass::Loss { member } && member is None))
+-    &&& (result is ReadLossPod <==> (class matches PhysicalClass::Loss { member } && member is Some))
++    result == result

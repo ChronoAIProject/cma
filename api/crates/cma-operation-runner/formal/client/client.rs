@@ -820,6 +820,8 @@ mod restart_credit_client;
 
 #[path = "workspace_displacement_client.rs"]
 mod workspace_displacement_client;
+#[path = "workspace_displacement_choices_client.rs"]
+mod workspace_displacement_choices_client;
 
 mod workspace_native_pin_client;
 

@@ -1,0 +1,10 @@
+--- a/src/workspace/displacement_choices_spec.rs
++++ b/src/workspace/displacement_choices_spec.rs
+@@ -321,6 +321,1 @@
+-    let check_replacement = path is Replacement && !rechecked && action is CheckReplacement;
+-    let check_permit = path is Loss && !rechecked && action is CheckPermit;
+-    &&& (result is CheckReplacement <==> check_replacement)
+-    &&& (result is CheckPermit <==> check_permit)
+-    &&& (result is Accept <==> (action is Accept && !check_replacement && !check_permit))
+-    &&& (result is Conflict <==> (!(action is Accept) && !check_replacement && !check_permit))
++    result == result

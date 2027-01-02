@@ -1,0 +1,6 @@
+--- a/src/workspace/displacement_choices_spec.rs
++++ b/src/workspace/displacement_choices_spec.rs
+@@ -209,2 +209,1 @@
+-    &&& (result is Domain <==> source is Domain)
+-    &&& (result is Unavailable <==> (source is Driver || source is Retry))
++    result == result

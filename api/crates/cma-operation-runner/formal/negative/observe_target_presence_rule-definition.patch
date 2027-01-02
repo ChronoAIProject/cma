@@ -1,0 +1,37 @@
+--- a/src/workspace/displacement_choices_spec.rs
++++ b/src/workspace/displacement_choices_spec.rs
+@@ -227,33 +227,1 @@
+-    let target = target_key_state(target_key_present);
+-    &&& !super::displacement::workspace_observation_rule(
+-        (workspace_sandbox, workspace_owner),
+-        (parent_sandbox, parent_owner),
+-        status,
+-        target,
+-        operation,
+-        super::displacement::WorkspaceObservation::CheckStop,
+-    )
+-    &&& (result is Conflict <==> super::displacement::workspace_observation_rule(
+-        (workspace_sandbox, workspace_owner),
+-        (parent_sandbox, parent_owner),
+-        status,
+-        target,
+-        operation,
+-        super::displacement::WorkspaceObservation::Conflict,
+-    ))
+-    &&& (result is Continue <==> super::displacement::workspace_observation_rule(
+-        (workspace_sandbox, workspace_owner),
+-        (parent_sandbox, parent_owner),
+-        status,
+-        target,
+-        operation,
+-        super::displacement::WorkspaceObservation::Continue,
+-    ))
+-    &&& (result is DecodeTarget <==> super::displacement::workspace_observation_rule(
+-        (workspace_sandbox, workspace_owner),
+-        (parent_sandbox, parent_owner),
+-        status,
+-        target,
+-        operation,
+-        super::displacement::WorkspaceObservation::Decode,
+-    ))
++    result == result

@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement_choices_spec.rs
++++ b/src/workspace/displacement_choices_spec.rs
+@@ -285,3 +285,1 @@
+-    &&& (result is DecodeCurrentDocument <==> read is Ready)
+-    &&& (result is CurrentAbsent <==> read is NotReady)
+-    &&& (result is ReturnCurrentFailure <==> read is Failed)
++    result == result

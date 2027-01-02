@@ -1,0 +1,5 @@
+--- a/src/workspace/displacement_choices_spec.rs
++++ b/src/workspace/displacement_choices_spec.rs
+@@ -335,1 +335,1 @@
+-    super::displacement::workspace_displacement_rule(Some(pinned), current, stopped, result)
++    result == result

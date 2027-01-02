@@ -1,0 +1,8 @@
+--- a/src/workspace/displacement_choices_spec.rs
++++ b/src/workspace/displacement_choices_spec.rs
+@@ -302,4 +302,1 @@
+-    &&& super::displacement::workspace_stop_claim_rule(
+-        expected, recorded, exact_target, result is DecodePhysical,
+-    )
+-    &&& (result is Conflict <==> !(result is DecodePhysical))
++    result == result

@@ -1,0 +1,5 @@
+--- a/src/workspace/displacement_choices.rs
++++ b/src/workspace/displacement_choices.rs
+@@ -523,1 +523,1 @@
+-        StopShape::NotDocument => ObserveStep::CorruptStopDocument,
++        StopShape::NotDocument => ObserveStep::DecodeStop,

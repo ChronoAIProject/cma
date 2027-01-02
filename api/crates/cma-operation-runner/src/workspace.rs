@@ -104,5 +104,6 @@ use rules::{matches_source, same_attempt, valid_commands, valid_hex};
 pub mod runtime;
 
 pub mod displacement;
+pub mod displacement_choices;
 
 pub mod native_pin;

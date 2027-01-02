@@ -1,0 +1,5 @@
+--- a/src/workspace/displacement_choices.rs
++++ b/src/workspace/displacement_choices.rs
+@@ -309,1 +309,1 @@
+-        return ClaimedEffect::RevisionExceedsBsonRange;
++        return ClaimedEffect::FenceExceedsBsonRange;
