@@ -2003,3 +2003,15 @@ instead = ["layer3-adapter", "layer4-runtime"]
 check = "person"
 text = "Use cma-resource-execution-protocol directly when implementing its service-neutral receipt contract and your crate is allowed to call it."
 instead = ["cma-resource-execution-protocol"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Admit the exact retained home request and working directory for a numbered Agent Open."
+items = [
+    "open_agent_plan",
+    "open_agent_plan::OpenAgentPlanAdmission",
+    "open_agent_plan::OpenAgentPlanAdmission::ReadDigest",
+    "open_agent_plan::OpenAgentPlanAdmission::Render",
+    "open_agent_plan::OpenAgentPlanAdmission::Refuse",
+    "open_agent_plan::open_agent_plan_admission",
+]

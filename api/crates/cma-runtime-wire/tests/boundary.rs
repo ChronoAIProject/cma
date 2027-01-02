@@ -183,3 +183,6 @@ mod recovery_proof;
 
 #[path = "boundary/sandbox_receiver_lease.rs"]
 mod sandbox_receiver_lease;
+
+#[path = "boundary/open_agent_plan.rs"]
+mod open_agent_plan;

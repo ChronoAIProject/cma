@@ -1,0 +1,9 @@
+--- a/src/open_agent_plan_spec.rs
++++ b/src/open_agent_plan_spec.rs
+@@ -13,4 +13,4 @@
+     &&& (action is ReadDigest <==> key && digests is None)
+-    &&& (action is Render <==> key && matches)
+-    &&& (action is Refuse <==> !key || (digests is Some && !matches))
++    &&& (action is Render ==> key && matches)
++    &&& ((!key || (digests is Some && !matches)) ==> action is Refuse)
+ }

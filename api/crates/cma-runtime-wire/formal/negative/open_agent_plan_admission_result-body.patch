@@ -1,0 +1,9 @@
+--- a/src/open_agent_plan.rs
++++ b/src/open_agent_plan.rs
+@@ -34,5 +34,5 @@
+     match digests {
+         None => ReadDigest,
+-        Some((stored, computed)) if digest_matches(stored, computed) && directory == expected => {
++        Some((stored, computed)) if digest_matches(stored, computed) && directory != expected => {
+             Render
+         }
