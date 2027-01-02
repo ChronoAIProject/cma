@@ -221,9 +221,23 @@ async fn native_failure_refuses_replacement_before_first_publication() {
             .unwrap();
         let logs = h.store.agent_log(&admitted.id, 0, 100).await.unwrap();
         let sends = trace.sends(&admitted.id);
-        fixture.database.drop().await.unwrap();
+        eprintln!(
+            "replacement evidence: database={} lost_reply={response_lost} outcome={outcome:?} status={:?} runtime_changed={} opens={} original_fence={} retained_fence={} phase={:?} failure_receipt={} preparation_failures={}",
+            fixture.database.name(),
+            current.status,
+            replacement != original_runtime,
+            sends.len(),
+            original_claim.op_fence,
+            retained_claim.op_fence,
+            retained_claim.phase,
+            row.contains_key("startup_failure_receipt"),
+            logs.iter().filter(|entry| entry.kind.initial_preparation_failure().is_some()).count(),
+        );
 
-        assert!(matches!(outcome, Ok(ScheduleOutcome::Idle)));
+        assert!(
+            matches!(outcome, Ok(ScheduleOutcome::Idle)),
+            "expected Idle after replacement (lost reply: {response_lost}), got {outcome:?}"
+        );
         assert_ne!(replacement, original_runtime);
         assert_eq!(sends.len(), 1);
         assert_eq!(sends[0].as_str(), original_runtime.runtime_id);
@@ -243,10 +257,11 @@ async fn native_failure_refuses_replacement_before_first_publication() {
         assert!(!logs
             .iter()
             .any(|item| item.kind.initial_preparation_failure().is_some()));
+        fixture.database.drop().await.unwrap();
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Fault {
     KnownAbort,
     TitleAfterAbort,
@@ -265,6 +280,7 @@ struct PublicationFault {
     armed: AtomicBool,
     bodies: AtomicUsize,
     commits: AtomicUsize,
+    sessions: Mutex<Vec<Document>>,
 }
 
 impl PublicationFault {
@@ -331,6 +347,55 @@ impl PublicationFault {
         if !self.armed.load(Ordering::SeqCst) {
             return;
         }
+        match &event {
+            CommandEvent::Started(event) if event.command.contains_key("autocommit") => {
+                let session = event.command.get_document("lsid").ok().map(|session| {
+                    let mut sessions = self.sessions.lock().unwrap();
+                    match sessions.iter().position(|seen| seen == session) {
+                        Some(index) => index,
+                        None => {
+                            sessions.push(session.clone());
+                            sessions.len() - 1
+                        }
+                    }
+                });
+                eprintln!(
+                    "failure command: fault={:?} request={} session={session:?} transaction={:?} first={:?} command={} collection={:?} lineage={}",
+                    self.fault,
+                    event.request_id,
+                    event.command.get_i64("txnNumber").ok(),
+                    event.command.get_bool("startTransaction").ok(),
+                    event.command_name,
+                    event.command.get_str(&event.command_name).ok(),
+                    event.command.get_str("comment").ok() == Some("agent.startup_lineage"),
+                );
+            }
+            CommandEvent::Succeeded(event) if event.command_name == "commitTransaction" => {
+                let write_concern_error = event
+                    .reply
+                    .get_document("writeConcernError")
+                    .ok()
+                    .and_then(|error| error.get_i32("code").ok());
+                eprintln!(
+                    "failure commit reply: request={} write_concern_error={write_concern_error:?}",
+                    event.request_id
+                );
+            }
+            CommandEvent::Failed(event) => {
+                eprintln!(
+                    "failure command error: request={} command={} transient={} unknown_commit={}",
+                    event.request_id,
+                    event.command_name,
+                    event
+                        .failure
+                        .contains_label(mongodb::error::TRANSIENT_TRANSACTION_ERROR),
+                    event
+                        .failure
+                        .contains_label(mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT),
+                );
+            }
+            _ => {}
+        }
         match event {
             CommandEvent::Started(event) => {
                 if event.command.get_bool("startTransaction").ok() == Some(true) {
@@ -387,6 +452,7 @@ async fn failure_publication_uses_one_native_result_after_abort_or_unknown_ack()
             armed: AtomicBool::new(false),
             bodies: AtomicUsize::new(0),
             commits: AtomicUsize::new(0),
+            sessions: Mutex::new(Vec::new()),
         });
         let callback = publication.clone();
         let mut options = ClientOptions::parse(&uri).await.unwrap();
@@ -425,7 +491,6 @@ async fn failure_publication_uses_one_native_result_after_abort_or_unknown_ack()
         let agent = h.stored(&admitted.id).await;
         let row = fixture.row(&admitted.id).await;
         let logs = h.store.agent_log(&admitted.id, 0, 100).await.unwrap();
-        fixture.database.drop().await.unwrap();
         let before = publication
             .before
             .get()
@@ -448,6 +513,13 @@ async fn failure_publication_uses_one_native_result_after_abort_or_unknown_ack()
         );
         let bodies = publication.bodies.load(Ordering::SeqCst);
         let commits = publication.commits.load(Ordering::SeqCst);
+        eprintln!(
+            "failure result evidence: database={} fault={fault:?} outcome={outcome:?} status={:?} observed_bodies={bodies} observed_commits={commits} failed_logs={failures} failure_receipt={} lease_operation={}",
+            fixture.database.name(),
+            agent.status,
+            row.contains_key("startup_failure_receipt"),
+            row.get_document("op_lease").is_ok_and(|lease| lease.contains_key("op_id")),
+        );
         match fault {
             Fault::KnownAbort | Fault::CommitAcknowledgement => {
                 assert!(matches!(outcome, Ok(ScheduleOutcome::Completed)));
@@ -463,7 +535,7 @@ async fn failure_publication_uses_one_native_result_after_abort_or_unknown_ack()
                     before.get("startup_purge_reservation")
                 );
                 if matches!(fault, Fault::KnownAbort) {
-                    assert_eq!(bodies, 2);
+                    assert_eq!(bodies, 2, "KnownAbort transaction bodies");
                 } else {
                     assert!(commits >= 5);
                 }
@@ -496,5 +568,6 @@ async fn failure_publication_uses_one_native_result_after_abort_or_unknown_ack()
                 }
             }
         }
+        fixture.database.drop().await.unwrap();
     }
 }
