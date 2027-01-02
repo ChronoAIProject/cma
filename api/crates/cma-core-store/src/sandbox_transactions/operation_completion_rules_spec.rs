@@ -110,4 +110,12 @@ pub open spec fn terminal_field_root_rule(field: Seq<u8>, end: int) -> bool {
     &&& forall |i: int| 0 <= i < end ==> #[trigger] field[i] != b'.'
 }
 
+
+pub open spec fn terminal_field_projection_rule<T>(raw: Option<Option<T>>, result: Option<T>) -> bool {
+    match result {
+        Some(value) => raw == Some(Some(value)),
+        None => raw is None || (raw matches Some(inner) && inner is None),
+    }
+}
+
 }

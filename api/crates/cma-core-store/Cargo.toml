@@ -8334,5 +8334,6 @@ items = [
     "sandbox_transactions::operation_completion_rules::terminal_plan",
     "sandbox_transactions::operation_completion_rules::terminal_status",
     "sandbox_transactions::operation_completion_rules::terminal_update",
+    "sandbox_transactions::operation_completion_rules::terminal_field",
     "sandbox_transactions::operation_completion_rules::terminal_field_root_len",
 ]

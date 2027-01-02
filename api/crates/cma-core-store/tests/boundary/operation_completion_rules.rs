@@ -1,7 +1,7 @@
 use cma_core_store::sandbox_transactions::operation_completion_rules::{
-    authority_field, rollback_admission, status_copy, supported_operator, terminal_field_root_len,
-    terminal_operator, terminal_plan, terminal_status, terminal_update, RollbackRefusal,
-    StatusCopy, TerminalGuard, TerminalOperator, TerminalUpdateRefusal,
+    authority_field, rollback_admission, status_copy, supported_operator, terminal_field,
+    terminal_field_root_len, terminal_operator, terminal_plan, terminal_status, terminal_update,
+    RollbackRefusal, StatusCopy, TerminalGuard, TerminalOperator, TerminalUpdateRefusal,
 };
 use cma_operation_runner::fenced_timeout::{
     QuiescenceAuthority, QuiescenceEvidence, QuiescenceTarget,
@@ -135,4 +135,11 @@ fn the_exact_first_dot_delimits_authority() {
         let end = terminal_field_root_len(path.as_bytes());
         assert_eq!(&path[..end], expected);
     }
+}
+
+#[test]
+fn terminal_field_keeps_only_the_typed_value() {
+    assert_eq!(terminal_field(Some(Some("status"))), Some("status"));
+    assert_eq!(terminal_field::<&str>(Some(None)), None);
+    assert_eq!(terminal_field::<&str>(None), None);
 }

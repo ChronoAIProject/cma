@@ -194,3 +194,12 @@ pub fn terminal_field_root_len(field: &[u8]) -> usize {
     }
     end
 }
+
+/// Rule — Only the requested BSON type projects a value. A missing or differently typed field projects absence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures terminal_field_projection_rule(raw, result)))]
+pub fn terminal_field<T>(raw: Option<Option<T>>) -> Option<T> {
+    match raw {
+        Some(Some(value)) => Some(value),
+        Some(None) | None => None,
+    }
+}

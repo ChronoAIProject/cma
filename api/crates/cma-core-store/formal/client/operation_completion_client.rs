@@ -1,5 +1,5 @@
 use cma_core_store::sandbox_transactions::operation_completion_rules::{
-    authority_field, rollback_admission, status_copy, supported_operator, terminal_field_root_len,
+    authority_field, rollback_admission, status_copy, supported_operator, terminal_field, terminal_field_root_len,
     terminal_operator, terminal_plan, terminal_status, terminal_update, RollbackRefusal,
     StatusCopy, TerminalGuard, TerminalOperator, TerminalUpdateRefusal,
 };
@@ -119,5 +119,12 @@ verus! {
         let empty = terminal_field_root_len(b".op_lease");
         let bare = terminal_field_root_len(b"op_lease");
         assert(protected == 8 && empty == 0 && bare == 8); // checks terminal_field_root_rule with operation_completion_client::the_first_dot_splits_the_field in operation_completion_rules::the_exact_first_dot_delimits_authority
+    }
+
+    fn the_terminal_field_projects_the_original_typed_value(value: u64) {
+        let accepted = terminal_field(Some(Some(value)));
+        let malformed = terminal_field::<u64>(Some(None));
+        let missing = terminal_field::<u64>(None);
+        assert(accepted == Some(value) && malformed is None && missing is None); // checks terminal_field_projection_rule with operation_completion_client::the_terminal_field_projects_the_original_typed_value in operation_completion_rules::terminal_field_keeps_only_the_typed_value
     }
 }

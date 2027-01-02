@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/operation_completion_rules.rs
++++ b/src/sandbox_transactions/operation_completion_rules.rs
+@@ -201,3 +201,3 @@
+     match raw {
+-        Some(Some(value)) => Some(value),
++        Some(Some(_)) => None,
+         Some(None) | None => None,
