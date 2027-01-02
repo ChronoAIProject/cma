@@ -346,4 +346,12 @@ pub fn check_suggestion_headers_rule() {
     assert(!result);
 }
 
+pub fn absent_runtime_home_and_decode_error_are_distinct() {
+    let missing = read_runtime_home::<u8, u8>(None);
+    let decoded = read_runtime_home(Some(Ok::<u8, u8>(11)));
+    let corrupt = read_runtime_home::<u8, u8>(Some(Err(13)));
+    let ghost exact = missing == Ok(None) && decoded == Ok(Some(11)) && corrupt == Err(13);
+    assert(exact); // checks runtime_home_read_result with review_client::absent_runtime_home_and_decode_error_are_distinct in malformed_runtime_home_refuses_both_direct_open_and_retained_journal
+}
+
 }

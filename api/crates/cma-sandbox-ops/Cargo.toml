@@ -847,6 +847,7 @@ items = [
     "review_rules::suggestion_item_kind",
     "review_rules::suggestion_shape",
     "review_rules::suggestion_usage",
+    "review_rules::read_runtime_home",
     "review_rules::takeover_runtime_ready",
     "review_rules::TitleOutputPiece",
     "review_rules::TitleOutputPiece::parent",
