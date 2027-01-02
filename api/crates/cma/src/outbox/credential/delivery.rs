@@ -69,7 +69,7 @@ async fn deliver_with_owner(
 }
 
 // Order before DELETE: sealed_debt_waits_between_renewals_on_unreadable_access_and_on_claim_loss.
-// formal: blocked — Await the owner first, then execute access_retirement::retirement through the final claim check. | sealed_debt_rechecks_the_claim_after_delete
+// formal: blocked — Try the owner first, read the sealed parent and access, then check the claim around DELETE. | async, MongoDB and HTTP | Decided by access_retirement::retirement and covered_retirement_key_rule. | sealed_debt_rechecks_the_claim_after_delete
 pub(crate) async fn deliver_with_schedule(
     effects: Option<&crate::outbox::worker::CredentialEffects>,
     store: &crate::store::outbox_debts::OutboxDebtStore,
@@ -124,6 +124,7 @@ pub(crate) async fn deliver_with_schedule(
     let configured_issuer = effects.issuer.provider_identity();
     let access = effects.grants.retirement_access(&row.owner_id).await;
     match retirement(Observation::Debt {
+        owner,
         expected: Scope {
             owner: row.owner_id.as_str(),
             sandbox: &row.sandbox_id,

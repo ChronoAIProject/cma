@@ -1,6 +1,6 @@
 --- a/src/access_retirement_spec.rs
 +++ b/src/access_retirement_spec.rs
-@@ -81,5 +81,5 @@
+@@ -87,5 +87,5 @@
          Observation::Response { status } => result == if status == Some(200u16) { Action::Ended } else { Action::Keep },
          Observation::AfterDelete { claim, ended } => {
 -            &&& result is LostClaim <==> !claim

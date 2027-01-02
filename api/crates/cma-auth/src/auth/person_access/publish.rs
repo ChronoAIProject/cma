@@ -35,8 +35,7 @@ fn unavailable() -> StoreError {
 
 impl AuthState {
     /// A running lease or unreadable row leaves retirement with the owner.
-    // Store read: a_reader_adopts_a_due_handle_between_renewals_and_finishes_the_handover.
-    // formal: core — Pass the read, identity, remaining lease and stored access to the retirement rule. | access_retirement::retirement
+    // formal: blocked — Read once, check the row before the lease clock and call stored only after the lease clears. | async, MongoDB | Decided by access_retirement::retirement and person_access::stored_access. | a_reader_adopts_a_due_handle_between_renewals_and_finishes_the_handover
     pub async fn retirement_access(&self, owner: &SubjectId) -> Option<StoredAccess> {
         use crate::access_retirement::{retirement, Action, Observation};
         let read = self.store.subject(owner).await;
@@ -47,18 +46,23 @@ impl AuthState {
                 valid: row.validate().is_ok(),
                 owner: owner.as_str(),
                 subject: row.subject.as_str(),
-                lease_nanos: row
+            },
+        };
+        match (retirement(observation), &read) {
+            (Action::Access(access), _) => access,
+            (Action::CheckLease, Ok(Some(row))) => {
+                let remaining_nanos = row
                     .refresh_lease
                     .as_ref()
                     .and_then(|lease| lease.expires_at.duration_since(SystemTime::now()).ok())
-                    .map(|left| left.as_nanos()),
-                stored: stored(Some(row)),
-            },
-        };
-        let Action::Access(access) = retirement(observation) else {
-            return None;
-        };
-        access
+                    .map(|left| left.as_nanos());
+                match retirement(Observation::Lease { remaining_nanos }) {
+                    Action::ReadStored => Some(stored(Some(row))),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
 
     // formal: core — A write may arrive after readback unless its exact condition has been displaced. | person_access::unconfirmed_write

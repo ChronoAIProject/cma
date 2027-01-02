@@ -75,6 +75,7 @@ pub enum Observation<'a> {
         retiring: bool,
     },
     Debt {
+        owner: OwnerAttempt,
         expected: Scope<'a>,
         actual: Scope<'a>,
         retiring: bool,
@@ -83,6 +84,7 @@ pub enum Observation<'a> {
         claim: bool,
     },
     Managed {
+        owner: OwnerAttempt,
         expected: Scope<'a>,
         /// No issuance, an unprepared issuance, or a prepared issuance.
         issuance: Option<Option<Scope<'a>>>,
@@ -99,8 +101,9 @@ pub enum Observation<'a> {
         valid: bool,
         owner: &'a str,
         subject: &'a str,
-        lease_nanos: Option<u128>,
-        stored: StoredAccess,
+    },
+    Lease {
+        remaining_nanos: Option<u128>,
     },
     Client {
         lengths: Option<(usize, usize)>,
@@ -123,6 +126,8 @@ pub enum Action {
     Covered,
     ReadParent,
     ReadAccess,
+    CheckLease,
+    ReadStored,
     Locate,
     InspectCustody,
     Located { displaced: bool, named: bool },
@@ -139,7 +144,7 @@ pub enum Action {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_rule(observation, result)))]
 pub fn retirement(observation: Observation<'_>) -> Action {
     use Action::*;
-    let (named, issuer, parent, claim, access) = match observation {
+    let (approval_needed, named, issuer, parent, claim, access) = match observation {
         Observation::Begin { owner, configured } => {
             if !configured {
                 return Keep;
@@ -234,6 +239,7 @@ pub fn retirement(observation: Observation<'_>) -> Action {
             };
         }
         Observation::Debt {
+            owner,
             expected,
             actual,
             retiring,
@@ -241,6 +247,14 @@ pub fn retirement(observation: Observation<'_>) -> Action {
             access,
             claim,
         } => (
+            matches!(
+                owner,
+                OwnerAttempt::Hold {
+                    reauthorization: true
+                } | OwnerAttempt::Retry {
+                    reauthorization: true
+                }
+            ),
             valid_provider_key_id(id),
             actual.issuer == expected.issuer,
             retiring && actual.owner == expected.owner && actual.sandbox == expected.sandbox,
@@ -248,6 +262,7 @@ pub fn retirement(observation: Observation<'_>) -> Action {
             access,
         ),
         Observation::Managed {
+            owner,
             expected,
             issuance,
             managed,
@@ -267,6 +282,12 @@ pub fn retirement(observation: Observation<'_>) -> Action {
                 None => managed,
             };
             (
+                matches!(
+                    owner,
+                    OwnerAttempt::Managed {
+                        approval_needed: true
+                    }
+                ),
                 named,
                 issuer,
                 managed && (retiring || displaced),
@@ -280,13 +301,18 @@ pub fn retirement(observation: Observation<'_>) -> Action {
             valid,
             owner,
             subject,
-            lease_nanos,
-            stored,
         } => {
-            return if valid && subject == owner && !browser_expiry_is_live(lease_nanos) {
-                Access(Some(stored))
+            return if valid && subject == owner {
+                CheckLease
             } else {
                 Access(None)
+            };
+        }
+        Observation::Lease { remaining_nanos } => {
+            return if browser_expiry_is_live(remaining_nanos) {
+                Access(None)
+            } else {
+                ReadStored
             };
         }
         Observation::Client { lengths, id } => {
@@ -313,12 +339,11 @@ pub fn retirement(observation: Observation<'_>) -> Action {
             };
         }
     };
-    // Only Begin's approval branches can lead to these two observations.
-    if app_may_end_key(true, named, issuer, parent, claim, access) {
+    if app_may_end_key(approval_needed, named, issuer, parent, claim, access) {
         EndKey
     } else if !claim {
         LostClaim
-    } else if matches!(access, None | Some(StoredAccess::Working)) {
+    } else if approval_needed && matches!(access, None | Some(StoredAccess::Working)) {
         Retry
     } else {
         Keep

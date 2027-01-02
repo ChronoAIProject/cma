@@ -34,31 +34,46 @@ pub fn check_retirement(scope: Scope<'_>, id: &str, claim: bool, ended: bool, st
     let before = retirement(Observation::BeforeParent { claim });
     let missing = retirement(Observation::Parent { present: false });
     assert((before is ReadParent) == claim && missing is Keep);
-    let held = retirement(Observation::Row {
-        valid: true, owner: scope.owner, subject: scope.owner, lease_nanos: Some(1), stored: StoredAccess::UsedUp,
-    });
-    let expired = retirement(Observation::Row {
-        valid: true, owner: scope.owner, subject: scope.owner, lease_nanos: Some(0), stored: StoredAccess::UsedUp,
-    });
-    assert(held == Action::Access(None) && expired == Action::Access(Some(StoredAccess::UsedUp)));
+    let invalid = retirement(Observation::Row { valid: false, owner: scope.owner, subject: scope.owner });
+    let row = retirement(Observation::Row { valid: true, owner: scope.owner, subject: scope.owner });
+    let held = retirement(Observation::Lease { remaining_nanos: Some(1) });
+    let expired = retirement(Observation::Lease { remaining_nanos: Some(0) });
+    assert(invalid == Action::Access(None) && row is CheckLease);
+    assert(held == Action::Access(None) && expired is ReadStored);
     let lost = retirement(Observation::Debt {
+        owner: OwnerAttempt::Hold { reauthorization: true },
         expected: scope, actual: scope, retiring: false, id, access: None, claim: false,
     });
     let live = retirement(Observation::Debt {
+        owner: OwnerAttempt::Hold { reauthorization: true },
         expected: scope, actual: scope, retiring: false, id, access: Some(StoredAccess::Working), claim: true,
     });
     assert(lost is LostClaim && live is Retry);
     let pending = retirement(Observation::Locate { id, current: false, pending: true, debt: true, retiring: false });
     assert(pending == (Action::Located { displaced: false, named: false }));
     let absent = retirement(Observation::Managed {
+        owner: OwnerAttempt::Managed { approval_needed: true },
         expected: scope, issuance: None, managed: true, retiring: false, displaced: true,
         named: true, claim: true, access: Some(StoredAccess::Absent),
     });
     let unprepared = retirement(Observation::Managed {
+        owner: OwnerAttempt::Managed { approval_needed: true },
         expected: scope, issuance: Some(None), managed: true, retiring: false, displaced: true,
         named: true, claim: true, access: Some(StoredAccess::Absent),
     });
     assert(absent is EndKey && unprepared is Keep);
+    let no_approval = retirement(Observation::Managed {
+        owner: OwnerAttempt::Managed { approval_needed: false },
+        expected: scope, issuance: None, managed: true, retiring: false, displaced: true,
+        named: true, claim: true, access: Some(StoredAccess::Absent),
+    });
+    let no_hold = retirement(Observation::Debt {
+        owner: OwnerAttempt::Hold { reauthorization: false },
+        expected: scope, actual: scope, retiring: true, id, access: Some(StoredAccess::Absent), claim,
+    });
+    assert(no_approval is Keep);
+    assert(claim ==> no_hold is Keep);
+    assert(!claim ==> no_hold is LostClaim);
     let dot = retirement(Observation::Client { lengths: Some((4, 5)), id: ".." });
     let empty = retirement(Observation::Client { lengths: Some((4, 0)), id });
     let response = retirement(Observation::Response { status });

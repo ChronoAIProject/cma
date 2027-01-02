@@ -8,13 +8,13 @@ pub open spec fn same_scope(a: Scope<'_>, b: Scope<'_>) -> bool {
 }
 
 pub open spec fn retirement_authority(
-    covered: bool, claim: bool, access: Option<StoredAccess>, result: Action,
+    assent: bool, covered: bool, claim: bool, access: Option<StoredAccess>, result: Action,
 ) -> bool {
     let exhausted = access == Some(StoredAccess::Absent) || access == Some(StoredAccess::UsedUp);
     &&& result is LostClaim <==> !claim
-    &&& result is Retry <==> claim && !exhausted
-    &&& result is Keep <==> claim && exhausted && !covered
-    &&& result is EndKey <==> claim && exhausted && covered
+    &&& result is Retry <==> claim && assent && !exhausted
+    &&& result is Keep <==> claim && (!assent || (exhausted && !covered))
+    &&& result is EndKey <==> claim && assent && exhausted && covered
 }
 
 pub open spec fn sealed_entry(entry: Entry<'_>) -> bool {
@@ -30,17 +30,20 @@ pub open spec fn sealed_entry(entry: Entry<'_>) -> bool {
     }
 }
 
+pub open spec fn owner_path(owner: OwnerAttempt) -> Action {
+    match owner {
+        OwnerAttempt::Hold { reauthorization } | OwnerAttempt::Retry { reauthorization } =>
+            if reauthorization { Action::CheckSeal } else { Action::Keep },
+        OwnerAttempt::Managed { approval_needed } =>
+            if approval_needed { Action::Locate } else { Action::Keep },
+        OwnerAttempt::Other => Action::Keep,
+    }
+}
+
 pub open spec fn retirement_rule(observation: Observation<'_>, result: Action) -> bool {
     match observation {
-        Observation::Begin { owner, configured } => {
-            match owner {
-                OwnerAttempt::Hold { reauthorization } | OwnerAttempt::Retry { reauthorization } =>
-                    result == if configured && reauthorization { Action::CheckSeal } else { Action::Keep },
-                OwnerAttempt::Managed { approval_needed } =>
-                    result == if configured && approval_needed { Action::Locate } else { Action::Keep },
-                OwnerAttempt::Other => result is Keep,
-            }
-        }
+        Observation::Begin { owner, configured } =>
+            result == if configured { owner_path(owner) } else { Action::Keep },
         Observation::Seal { owner, sealed_owner, sandbox, sealed_sandbox, entries, distinct, same_targets } => {
             let exact = owner@ == sealed_owner@ && sandbox@ == sealed_sandbox@ && same_targets
                 && 0 < distinct == entries@.len()
@@ -57,19 +60,22 @@ pub open spec fn retirement_rule(observation: Observation<'_>, result: Action) -
             &&& result is InspectCustody <==> inspect
             &&& !inspect ==> result == (Action::Located { displaced, named: displaced && valid })
         }
-        Observation::Debt { expected, actual, retiring, id, access, claim } =>
-            retirement_authority(retiring && same_scope(expected, actual)
-                && provider_key_id_rule(id.spec_bytes()), claim, access, result),
-        Observation::Managed { expected, issuance, managed, retiring, displaced, named, access, claim } => {
+        Observation::Debt { owner, expected, actual, retiring, id, access, claim } => {
+            let assent = owner_path(owner) is CheckSeal;
+            retirement_authority(assent, retiring && same_scope(expected, actual)
+                && provider_key_id_rule(id.spec_bytes()), claim, access, result)
+        }
+        Observation::Managed { owner, expected, issuance, managed, retiring, displaced, named, access, claim } => {
+            let assent = owner_path(owner) is Locate;
             let consistent = issuance is None || (issuance->0 is Some && same_scope(expected, issuance->0->0));
-            retirement_authority(managed && (retiring || displaced) && named && consistent, claim, access, result)
+            retirement_authority(assent, managed && (retiring || displaced) && named && consistent, claim, access, result)
         }
         Observation::Unreadable => result == Action::Access(None),
         Observation::Absent => result == Action::Access(Some(StoredAccess::Absent)),
-        Observation::Row { valid, owner, subject, lease_nanos, stored } => {
-            let leased = lease_nanos is Some && lease_nanos->0 > 0;
-            result == Action::Access(if valid && owner@ == subject@ && !leased { Some(stored) } else { None })
-        }
+        Observation::Row { valid, owner, subject } =>
+            result == if valid && owner@ == subject@ { Action::CheckLease } else { Action::Access(None) },
+        Observation::Lease { remaining_nanos } =>
+            result == if remaining_nanos is Some && remaining_nanos->0 > 0 { Action::Access(None) } else { Action::ReadStored },
         Observation::Client { lengths, id } => {
             let reserved = seq![b'p', b'r', b'o', b'v', b'i', b'd', b'e', b'd', b'-'].is_prefix_of(id.spec_bytes());
             let credentials = lengths is Some && (lengths->0).0 != 0 && (lengths->0).1 != 0;

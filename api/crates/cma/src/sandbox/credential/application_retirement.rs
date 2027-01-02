@@ -4,7 +4,7 @@ use cma_auth::access_retirement::{retirement, Action, Observation, OwnerAttempt,
 
 impl ManagedSandboxCredentials {
     // Order before DELETE: the_application_only_ends_displaced_managed_keys_after_owner_absence.
-    // formal: blocked — Read custody then owner and execute access_retirement::retirement under the claim. | displaced_debt_rechecks_the_claim_after_delete
+    // formal: blocked — Read custody and owner access before checking the claim around DELETE. | async, MongoDB and HTTP | Decided by access_retirement::retirement. | displaced_debt_rechecks_the_claim_after_delete
     pub(in crate::sandbox::credential) async fn end_retired_key(
         &self,
         sandbox: &Sandbox,
@@ -12,8 +12,9 @@ impl ManagedSandboxCredentials {
         approval_needed: bool,
         current: &(dyn Fn() -> bool + Sync),
     ) -> Result<bool, CredentialError> {
+        let owner = OwnerAttempt::Managed { approval_needed };
         match retirement(Observation::Begin {
-            owner: OwnerAttempt::Managed { approval_needed },
+            owner,
             configured: self.issuer.has_retirement_client(),
         }) {
             Action::Locate => {}
@@ -54,6 +55,7 @@ impl ManagedSandboxCredentials {
         let issuer = self.issuer.provider_identity();
         let access = self.tokens.retirement_access(&sandbox.owner).await;
         match retirement(Observation::Managed {
+            owner,
             expected: Scope {
                 owner: sandbox.owner.as_str(),
                 sandbox: sandbox.id.as_str(),

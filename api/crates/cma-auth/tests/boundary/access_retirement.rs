@@ -66,6 +66,9 @@ fn claim_loss_wins_before_and_after_delete() {
                 };
                 assert_eq!(
                     retirement(Observation::Debt {
+                        owner: OwnerAttempt::Hold {
+                            reauthorization: true
+                        },
                         expected: SCOPE,
                         actual,
                         retiring,
@@ -210,6 +213,9 @@ fn displaced_keys_require_an_exact_debt_and_no_contrary_issuance() {
     ] {
         assert_eq!(
             retirement(Observation::Managed {
+                owner: OwnerAttempt::Managed {
+                    approval_needed: true
+                },
                 expected: SCOPE,
                 issuance,
                 managed,
@@ -228,24 +234,20 @@ fn displaced_keys_require_an_exact_debt_and_no_contrary_issuance() {
 fn only_a_valid_unleased_owner_row_can_report_exhaustion() {
     assert_eq!(retirement(Observation::Unreadable), Access(None));
     assert_eq!(retirement(Observation::Absent), Access(Some(Absent)));
-    for (valid, subject, lease_nanos, expected) in [
-        (true, "owner", None, Some(UsedUp)),
-        (true, "owner", Some(0), Some(UsedUp)),
-        (true, "owner", Some(1), None),
-        (true, "other", None, None),
-        (false, "owner", None, None),
-    ] {
-        assert_eq!(
-            retirement(Observation::Row {
-                valid,
-                owner: "owner",
-                subject,
-                lease_nanos,
-                stored: UsedUp
-            }),
-            Access(expected)
-        );
-    }
+    let row = |valid, subject| {
+        retirement(Observation::Row {
+            valid,
+            owner: "owner",
+            subject,
+        })
+    };
+    assert_eq!(row(false, "owner"), Access(None));
+    assert_eq!(row(true, "other"), Access(None));
+    assert_eq!(row(true, "owner"), CheckLease);
+    let lease = |remaining_nanos| retirement(Observation::Lease { remaining_nanos });
+    assert_eq!(lease(None), ReadStored);
+    assert_eq!(lease(Some(0)), ReadStored);
+    assert_eq!(lease(Some(1)), Access(None));
 }
 
 #[test]
@@ -373,5 +375,91 @@ fn every_entry_must_match_the_distinct_sealed_targets() {
             ..entry
         };
         assert_eq!(covered(&[bad, plain], 2, "owner", "box", true), Keep);
+    }
+}
+
+#[test]
+fn both_final_checks_require_the_same_owner_answer_even_without_begin() {
+    for claim in [false, true] {
+        for access in [None, Some(Working), Some(Absent), Some(UsedUp)] {
+            for (owner, debt, managed) in [
+                (OwnerAttempt::Other, false, false),
+                (
+                    OwnerAttempt::Hold {
+                        reauthorization: false,
+                    },
+                    false,
+                    false,
+                ),
+                (
+                    OwnerAttempt::Retry {
+                        reauthorization: false,
+                    },
+                    false,
+                    false,
+                ),
+                (
+                    OwnerAttempt::Managed {
+                        approval_needed: false,
+                    },
+                    false,
+                    false,
+                ),
+                (
+                    OwnerAttempt::Hold {
+                        reauthorization: true,
+                    },
+                    true,
+                    false,
+                ),
+                (
+                    OwnerAttempt::Retry {
+                        reauthorization: true,
+                    },
+                    true,
+                    false,
+                ),
+                (
+                    OwnerAttempt::Managed {
+                        approval_needed: true,
+                    },
+                    false,
+                    true,
+                ),
+            ] {
+                let expected = |assent| match (claim, assent, access) {
+                    (false, _, _) => LostClaim,
+                    (_, false, _) => Keep,
+                    (_, _, None | Some(Working)) => Retry,
+                    _ => EndKey,
+                };
+                assert_eq!(
+                    retirement(Observation::Debt {
+                        owner,
+                        expected: SCOPE,
+                        actual: SCOPE,
+                        retiring: true,
+                        id: "key",
+                        access,
+                        claim,
+                    }),
+                    expected(debt)
+                );
+                assert_eq!(
+                    retirement(Observation::Managed {
+                        owner,
+                        expected: SCOPE,
+                        issuance: None,
+                        managed: true,
+                        retiring: false,
+                        displaced: true,
+                        named: true,
+                        access,
+                        claim,
+                    }),
+                    expected(managed)
+                );
+            }
+        }
     }
 }
