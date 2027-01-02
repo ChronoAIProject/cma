@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/memory_startup_ready_rules_spec.rs
 +++ b/src/fenced_timeout/memory_startup_ready_rules_spec.rs
-@@ -108,1 +108,1 @@
+@@ -113,1 +113,1 @@
 -    clear == (binding is Some && binding->0 is None)
 +    clear ==> (binding is Some && binding->0 is None)

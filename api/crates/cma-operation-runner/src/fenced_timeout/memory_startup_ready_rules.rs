@@ -30,17 +30,19 @@ pub fn memory_ready_authority<'a>(
     let Some(lease) = selected else {
         return MemoryReadyAuthority::Missing;
     };
-    if lease.op_fence > claim.op_fence {
+    let retained = lease.observe();
+    let claimed = claim.observe();
+    if retained.fence > claimed.fence {
         return MemoryReadyAuthority::StaleFence;
     }
-    if !matches!(lease.phase, OpExecPhase::Executing)
-        || lease.phase as u8 != claim.phase as u8
-        || lease.op_id.as_str() != claim.op_id.as_str()
-        || lease.op_kind as u8 != claim.op_kind as u8
-        || lease.op_fence != claim.op_fence
-        || lease.owner_member.as_str() != claim.owner_member.as_str()
-        || lease.originating_fence() != claim.originating_fence()
-        || lease.deadline_at_ms != claim.deadline_at_ms
+    if !matches!(retained.phase, OpExecPhase::Executing)
+        || retained.phase as u8 != claimed.phase as u8
+        || retained.id != claimed.id
+        || retained.kind as u8 != claimed.kind as u8
+        || retained.fence != claimed.fence
+        || retained.owner != claimed.owner
+        || retained.origin != claimed.origin
+        || retained.deadline_ms != claimed.deadline_ms
     {
         return MemoryReadyAuthority::Missing;
     }

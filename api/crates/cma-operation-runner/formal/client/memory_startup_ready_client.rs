@@ -7,8 +7,10 @@ use vstd::prelude::*;
 
 verus! {
 
+use cma_sandbox_domain::lease::lease_facts;
+
 pub fn check_memory_ready_authority(stale: &ActiveOpLease, exact: &ActiveOpLease)
-    requires stale.op_fence > exact.op_fence, exact.phase is Executing,
+    requires lease_facts(stale).2 > lease_facts(exact).2, lease_facts(exact).7 is Executing,
 {
     let selected_stale = memory_ready_authority(Some(stale), Some(exact), exact);
     let selected_live = memory_ready_authority(Some(exact), Some(stale), exact);

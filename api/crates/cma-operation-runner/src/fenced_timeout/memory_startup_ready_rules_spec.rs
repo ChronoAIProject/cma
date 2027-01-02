@@ -1,15 +1,20 @@
 verus! {
 
+use cma_sandbox_domain::lease::lease_facts;
+
 pub open spec fn memory_ready_custody(lease: &ActiveOpLease, claim: &ActiveOpLease) -> bool {
-    &&& lease.phase is Executing
-    &&& lease.phase == claim.phase
-    &&& lease.op_id@ == claim.op_id@
-    &&& lease.op_kind == claim.op_kind
-    &&& lease.op_fence == claim.op_fence
-    &&& lease.owner_member@ == claim.owner_member@
-    &&& (exists|origin: u64| #[trigger] cma_sandbox_domain::lease::lease_origin_rule(lease, origin)
-        && cma_sandbox_domain::lease::lease_origin_rule(claim, origin))
-    &&& lease.deadline_at_ms == claim.deadline_at_ms
+    let retained = lease_facts(lease);
+    let claimed = lease_facts(claim);
+    let retained_origin = if retained.3 is Some { retained.3->0 } else { retained.2 };
+    let claimed_origin = if claimed.3 is Some { claimed.3->0 } else { claimed.2 };
+    &&& retained.7 is Executing
+    &&& retained.7 == claimed.7
+    &&& retained.0 == claimed.0
+    &&& retained.1 == claimed.1
+    &&& retained.2 == claimed.2
+    &&& retained.4 == claimed.4
+    &&& retained_origin == claimed_origin
+    &&& retained.6 == claimed.6
 }
 
 pub open spec fn memory_ready_authority_result(
@@ -22,7 +27,7 @@ pub open spec fn memory_ready_authority_result(
     match selected {
         None => result is Missing,
         Some(lease) => {
-            if lease.op_fence > claim.op_fence {
+            if lease_facts(lease).2 > lease_facts(claim).2 {
                 result is StaleFence
             } else if memory_ready_custody(lease, claim) {
                 result matches MemoryReadyAuthority::Match(observed) && observed == lease
