@@ -37,6 +37,7 @@ pub mod retirement_operator;
 pub mod retirement_parent_custody;
 pub mod retirement_prefetch;
 pub mod retirement_receipt;
+pub mod retirement_runtime_coverage;
 pub mod retirement_seal_plan;
 pub mod runtime_cutover;
 pub mod runtime_route;
