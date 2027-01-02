@@ -28,6 +28,12 @@ async fn recorded_replacement_for_another_boot_cannot_settle_the_workspace() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn recorded_pause_for_another_boot_cannot_settle_the_workspace() {
+    exercise_replacement(StopFixture::ForeignPause).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn recorded_runtime_loss_with_another_resume_cannot_settle_the_workspace() {
     exercise_replacement(StopFixture::ForeignResume).await;
 }
@@ -107,6 +113,7 @@ enum StopFixture {
     Pause,
     RuntimeLoss,
     ForeignReplacement,
+    ForeignPause,
     ForeignResume,
     FreshReplacement,
     ChangedParent,
@@ -170,7 +177,7 @@ async fn exercise_replacement(fixture: StopFixture) {
         request_sha256: "a".repeat(64),
     };
     let captured_doc = mongodb::bson::serialize_to_document(&captured).unwrap();
-    if !matches!(fixture, StopFixture::Pause) {
+    if !matches!(fixture, StopFixture::Pause | StopFixture::ForeignPause) {
         let write = store
             .workspaces
             .update_one(
@@ -294,6 +301,25 @@ async fn exercise_replacement(fixture: StopFixture) {
             .unwrap();
         assert_eq!(changed.modified_count, 1);
     }
+    if matches!(fixture, StopFixture::ForeignPause) {
+        let boot = "d".repeat(32);
+        let mut other_binding = binding.clone();
+        other_binding.boot_id = Some(boot.clone());
+        let receipt = pause_receipt_sha256(&other_binding, &captured.home_identity).unwrap();
+        let changed = store
+            .workspaces
+            .update_one(
+                doc! {"_id": candidate.id.as_str()},
+                doc! {"$set": {
+                    "workspace_initialization_stop_v1.stop.physical.pause.runtime.boot_id": &boot,
+                    "workspace_initialization_stop_v1.stop.physical.pause.binding.boot_id": boot,
+                    "workspace_initialization_stop_v1.stop.physical.pause.terminal.receipt_sha256": receipt,
+                }},
+            )
+            .await
+            .unwrap();
+        assert_eq!(changed.modified_count, 1);
+    }
     store
         .workspaces
         .update_one(
@@ -307,7 +333,10 @@ async fn exercise_replacement(fixture: StopFixture) {
         .unwrap();
     if matches!(
         fixture,
-        StopFixture::ForeignReplacement | StopFixture::ForeignResume | StopFixture::ChangedParent
+        StopFixture::ForeignReplacement
+            | StopFixture::ForeignPause
+            | StopFixture::ForeignResume
+            | StopFixture::ChangedParent
     ) {
         assert_eq!(
             replacement.run_one(&candidate.id, SystemTime::now()).await,

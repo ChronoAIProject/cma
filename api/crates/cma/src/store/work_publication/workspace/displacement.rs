@@ -209,7 +209,7 @@ fn paused_runtime(parent: &Sandbox, proof: RevivePauseProof) -> Option<RuntimeSt
     })
 }
 
-// formal: blocked — Use the recorded Pause's verified binding and all five lineage fields. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+// formal: blocked — Use the recorded Pause's verified binding and all five lineage fields. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_pause_for_another_boot_cannot_settle_the_workspace
 fn recorded_pause_matches(pinned: WorkspaceRuntimePin<'_>, proof: &RevivePauseProof) -> bool {
     let Some(binding) = proof.recorded_stop_binding() else {
         return false;
