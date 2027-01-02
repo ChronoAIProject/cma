@@ -4,6 +4,5 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(required => ensures workspace_needs_loss_rule(stops, required)))]
  pub fn workspace_needs_loss(stops: &[WorkspacePinnedStop]) -> bool {
 -    !workspace_pinned_stops(stops)
--}
 +    workspace_pinned_stops(stops)
-+}
+ }
