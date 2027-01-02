@@ -293,3 +293,55 @@ fn sandbox_validation_returns_the_first_invalid_retained_stage() {
     value.retired_at = None;
     assert_eq!(value.validate(), Ok(()));
 }
+
+#[test]
+fn retained_credential_validation_uses_the_original_connection_and_provider_keys() {
+    use crate::ServiceId;
+
+    let mut value = sandbox();
+    let git = ServiceId::new("git");
+    value.credential.source = SandboxCredentialSource::ManagedConnection {
+        initial: InitialServiceConnection {
+            selection: ServiceConnectionSelection {
+                service: git.clone(),
+                connection_id: "original-connection".into(),
+            },
+            requirement: RepositoryCredentialRequirement::PrivateRepositoryRead,
+            repository: "owner/repository".into(),
+        },
+    };
+    assert_eq!(
+        value.validate(),
+        Err(SandboxModelError::invalid_value(
+            "sandbox.credential_or_work"
+        ))
+    );
+    value.credential.reaches.push(git);
+    assert_eq!(value.validate(), Ok(()));
+
+    let current = value
+        .credential
+        .current
+        .as_ref()
+        .unwrap()
+        .provider_key_id
+        .clone();
+    value.credential.revoke_debt = vec![
+        SandboxRevokeDebt {
+            provider_key_id: "earlier-provider-key".into(),
+            queued_at: NOW.into(),
+        },
+        SandboxRevokeDebt {
+            provider_key_id: current,
+            queued_at: NOW.into(),
+        },
+    ];
+    assert_eq!(
+        value.validate(),
+        Err(SandboxModelError::invalid_value(
+            "sandbox.credential_or_work"
+        ))
+    );
+    value.credential.revoke_debt[1].provider_key_id = "older-provider-key".into();
+    assert_eq!(value.validate(), Ok(()));
+}
