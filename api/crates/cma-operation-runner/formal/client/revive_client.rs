@@ -1136,14 +1136,36 @@ pub fn check_retained_reopen_roster() {
         planned: ("b", "conversation"), agent: 2u64, plan: 3u64,
     }));
     let ghost incoming = rows@;
+    let ghost duplicate_input = repeated@;
+    let ghost wrong_input = wrong@;
     let exact = retained_reopen_roster("sandbox", &mut rows);
     let duplicate = retained_reopen_roster("sandbox", &mut repeated);
     let changed = retained_reopen_roster("sandbox", &mut wrong);
     proof! {
         assert("a"@[0] != "b"@[0]);
         assert(rows@.len() == 1 && wrong@.len() == 1 && repeated@.len() == 2);
+        assert(incoming.len() == 1 && wrong_input.len() == 1 && duplicate_input.len() == 2);
+        assert(rows@.contains(rows@[0]));
+        vstd::seq_lib::to_multiset_contains(rows@, rows@[0]);
+        vstd::seq_lib::to_multiset_contains(incoming, rows@[0]);
+        let original = choose |i: int| 0 <= i < incoming.len() && incoming[i] == rows@[0];
+        assert(original == 0);
         assert(rows@[0] == incoming[0]);
+        assert forall |i: int| 0 <= i < repeated@.len() implies (#[trigger] repeated@[i]).0@ == "a"@ by {
+            let entry = repeated@[i];
+            assert(repeated@.contains(entry));
+            vstd::seq_lib::to_multiset_contains(repeated@, entry);
+            vstd::seq_lib::to_multiset_contains(duplicate_input, entry);
+            let prior = choose |j: int| 0 <= j < duplicate_input.len() && duplicate_input[j] == entry;
+            assert(prior == 0 || prior == 1);
+        }
         assert(repeated@[0].0@ == repeated@[1].0@);
+        assert(wrong@.contains(wrong@[0]));
+        vstd::seq_lib::to_multiset_contains(wrong@, wrong@[0]);
+        vstd::seq_lib::to_multiset_contains(wrong_input, wrong@[0]);
+        let rejected = choose |i: int| 0 <= i < wrong_input.len() && wrong_input[i] == wrong@[0];
+        assert(rejected == 0);
+        assert(wrong@[0] == wrong_input[0]);
         assert(wrong@[0].1.planned.0@ != wrong@[0].1.position.id@);
     }
     let ghost order = exact && rows@[0].1.agent == 2 && rows@[0].1.plan == 3 && !duplicate && !changed;
