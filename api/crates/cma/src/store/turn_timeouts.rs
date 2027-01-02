@@ -28,7 +28,7 @@ pub(crate) async fn settle(
     store: &MongoSandboxStore,
     proof: &TurnTimeoutSettlement,
 ) -> Result<(), SandboxStoreError> {
-    if confirmed(store, proof).await? {
+    if confirmed(store, proof, ReceiptRead::Current).await? {
         return Ok(());
     }
     let _writer = store.agent_writes.lock(&proof.snapshot().agent.id).await;
@@ -56,7 +56,13 @@ pub(crate) async fn settle(
         CommitAction::CheckReceipt => {
             // A majority receipt can prove the action committed. Absence never
             // proves abortion; leave the same action for the next reconciliation.
-            confirm_commit(confirmed(store, proof).await).map_err(|failure| match failure {
+            let receipt = confirmed(
+                store,
+                proof,
+                ReceiptRead::AfterCommit(session.operation_time()),
+            )
+            .await;
+            confirm_commit(receipt).map_err(|failure| match failure {
                 ConfirmationFailure::Unconfirmed(message) => unavailable(message),
                 ConfirmationFailure::Read(error) => error,
             })
@@ -143,18 +149,34 @@ fn receipt(proof: &TurnTimeoutSettlement) -> Result<Document, SandboxStoreError>
     )
 }
 
-// formal: blocked — Read the retained receipt before decoding and checking the original command status. | MongoDB driver | Core Store proves receipt_confirmed. This function reads the command row and decodes its status only after the receipt matched. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::turn_timeout_tests::turn_policy_terminal_is_atomic_and_replays_after_restart
+enum ReceiptRead {
+    Current,
+    AfterCommit(Option<mongodb::bson::Timestamp>),
+}
+
+// formal: blocked — Read the retained receipt before decoding and checking the original command status. | MongoDB driver | cma_kit_mongo::guarded::read_after_unknown_commit anchors unknown-commit reads to their original time. cma_core_store::turn_timeout_publication::receipt_confirmed checks the exact receipt and decoded command. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::turn_timeout_tests::turn_policy_uncertain_commit_reconciles_without_repeating_the_terminal
 async fn confirmed(
     store: &MongoSandboxStore,
     proof: &TurnTimeoutSettlement,
+    read: ReceiptRead,
 ) -> Result<bool, SandboxStoreError> {
-    let Some(row) = store
-        .agent_commands
-        .find_one(doc! {"_id":proof.command().receipt.envelope.command_id.as_str()})
-        .max_time(std::time::Duration::from_secs(1))
-        .await
-        .map_err(unavailable)?
-    else {
+    let filter = doc! {"_id":proof.command().receipt.envelope.command_id.as_str()};
+    let budget = std::time::Duration::from_secs(1);
+    let row = match read {
+        ReceiptRead::Current => store.agent_commands.find_one(filter).max_time(budget).await,
+        ReceiptRead::AfterCommit(operation_time) => {
+            cma_kit_mongo::guarded::read_after_unknown_commit(
+                &store.client,
+                &store.agent_commands,
+                operation_time,
+                filter,
+                budget,
+            )
+            .await
+        }
+    }
+    .map_err(unavailable)?;
+    let Some(row) = row else {
         return Ok(false);
     };
     let Some(actual) = row.get(RECEIPT_FIELD) else {

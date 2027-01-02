@@ -260,11 +260,42 @@ async fn exercise(segmented: bool, result_first: bool, uncertain: Option<bool>, 
     } else {
         let peer = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
         if let Some(committed) = uncertain {
+            use mongodb::event::{command::CommandEvent, EventHandler};
+            use std::sync::{
+                atomic::{AtomicBool, Ordering},
+                Mutex,
+            };
+
             let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
             let admin = Client::with_uri_str(&uri).await.unwrap();
             let mut options = mongodb::options::ClientOptions::parse(&uri).await.unwrap();
             let app = format!("turn-policy-{}", uuid::Uuid::new_v4().simple());
             options.app_name = Some(app.clone());
+            let commit_started = Arc::new(AtomicBool::new(false));
+            let commit_times = Arc::new(Mutex::new(Vec::new()));
+            let receipt_reads = Arc::new(Mutex::new(Vec::new()));
+            let captured_times = Arc::clone(&commit_times);
+            let captured_reads = Arc::clone(&receipt_reads);
+            options.command_event_handler = Some(EventHandler::callback(move |event| match event {
+                CommandEvent::Started(event) if event.command_name == "commitTransaction" => {
+                    commit_started.store(true, Ordering::Relaxed);
+                }
+                CommandEvent::Started(event)
+                    if commit_started.load(Ordering::Relaxed)
+                        && event.command.get_str("find").ok() == Some("agent_commands") =>
+                {
+                    captured_reads.lock().unwrap().push((
+                        event.command.get_document("filter").unwrap().clone(),
+                        event.command.get_document("readConcern").ok().cloned(),
+                    ));
+                }
+                CommandEvent::Succeeded(event) if event.command_name == "commitTransaction" => {
+                    if let Ok(at) = event.reply.get_timestamp("operationTime") {
+                        captured_times.lock().unwrap().push(at);
+                    }
+                }
+                _ => {}
+            }));
             let candidate = Client::with_options(options).unwrap();
             let uncertain_store = MongoSandboxStore::open(&candidate, &name).await.unwrap();
             let mut data = if committed {
@@ -296,7 +327,25 @@ async fn exercise(segmented: bool, result_first: bool, uncertain: Option<bool>, 
                     .unwrap()
             };
             assert_eq!(entries(after) - entries(before), 5);
+            let read_time = {
+                let reads = receipt_reads.lock().unwrap();
+                let [(filter, concern)] = reads.as_slice() else {
+                    panic!("expected one bounded Turn policy receipt read");
+                };
+                assert_eq!(filter, &doc! {"_id":id.as_str()});
+                let concern = concern.as_ref().expect("Turn policy receipt read concern");
+                assert_eq!(concern.get_str("level").unwrap(), "majority");
+                concern.get_timestamp("afterClusterTime").unwrap()
+            };
             if committed {
+                let commit_time = commit_times
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .copied()
+                    .max_by_key(|at| (at.time, at.increment))
+                    .expect("operation time from the original commit responses");
+                assert_eq!(read_time, commit_time);
                 // Injecting a write-concern error also skips the majority wait.
                 // A bounded readback may therefore still be inconclusive. Prove
                 // this transaction's receipt becomes majority-visible before
