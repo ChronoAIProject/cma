@@ -48,7 +48,7 @@ impl MongoSandboxCredentialStore {
             .await
             .map_err(unavailable)?;
         let unaccepted = self
-            .read_unaccepted_mint(&mut snapshot, intent, key, None)
+            .read_unaccepted_mint(&mut snapshot, intent, key, Some(ReadConcern::snapshot()))
             .await?
             .is_some();
         let error = late_key_fallback(unaccepted, error)?;
