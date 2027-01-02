@@ -1,0 +1,7 @@
+--- a/src/delete_publication/terminal.rs
++++ b/src/delete_publication/terminal.rs
+@@ -119,3 +119,3 @@
+             source,
+-            DeleteFinalitySource::Purged | DeleteFinalitySource::Undispatched
++            DeleteFinalitySource::Purged | DeleteFinalitySource::Offline
+         ),

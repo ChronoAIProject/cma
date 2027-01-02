@@ -1,0 +1,7 @@
+--- a/src/delete_publication/terminal_receipt.rs
++++ b/src/delete_publication/terminal_receipt.rs
+@@ -34,3 +34,3 @@
+ ) -> bool {
+-    matches!(status, AgentStatus::Deleted)
++    matches!(status, AgentStatus::Deleting)
+         && deleted_at.is_some()

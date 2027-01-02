@@ -1,7 +1,233 @@
+use cma_core_store::delete_publication::terminal::{
+    delete_terminal_frame, delete_terminal_guard, DeleteFinalitySource, DeleteTerminalFrame,
+    DeleteTerminalTarget, DeleteTerminalWrite,
+};
+use cma_core_store::delete_publication::terminal_receipt::{
+    delete_receipt_marker, delete_receipt_next, delete_receipt_subject, DeleteReceiptEvidence,
+    DeleteReceiptIdentity, DeleteReceiptMarker, DeleteReceiptNext,
+};
 use cma_core_store::delete_publication::{
     delete_predecessor_matches, delete_purge_matches, PurgeAuthority, PurgeCheckout,
     PurgeProvenance, PurgeReceipt, PurgeRequest,
 };
+use cma_sandbox_domain::{
+    lease::{LeaseObservation, MajorOpKind, OpExecPhase},
+    status::AgentStatus,
+};
+
+#[test]
+fn terminal_frame_binds_the_exact_successor_and_receipt() {
+    let at = "2027-01-02T06:00:00Z";
+    let key = "numbered-delete";
+    let finality = ("purge receipt", 11);
+    let frame = DeleteTerminalFrame {
+        status: AgentStatus::Deleted,
+        revision: 8,
+        sequence: 10,
+        settled_at: at,
+        agent_fence: 11,
+        write_fence: 11,
+        operation_id: key,
+        finality,
+    };
+    assert_eq!(
+        delete_terminal_frame(7, 9, at, 8, 11, key, finality),
+        DeleteTerminalWrite::Publish(frame)
+    );
+    assert!(matches!(
+        delete_terminal_frame(7, 9, at, 11, 8, key, finality),
+        DeleteTerminalWrite::Publish(DeleteTerminalFrame {
+            agent_fence: 11,
+            write_fence: 8,
+            ..
+        }),
+    ));
+    assert_eq!(
+        delete_terminal_frame(u64::MAX, u64::MAX, at, 8, 11, key, finality),
+        DeleteTerminalWrite::RevisionExhausted,
+    );
+    assert_eq!(
+        delete_terminal_frame(7, u64::MAX, at, 8, 11, key, finality),
+        DeleteTerminalWrite::SequenceExhausted,
+    );
+}
+
+#[test]
+fn terminal_guard_binds_the_row_and_requires_live_custody_only_for_numbered_delete() {
+    let target = DeleteTerminalTarget {
+        agent: "agent-a",
+        owner: "owner-a",
+        sandbox: "sandbox-a",
+        workspace: "workspace-a",
+        worktree: "worktree-a",
+        revision: 9,
+        sequence: 7,
+    };
+    let lease = ("delete-a", 46000, 12);
+    for (source, requires_live) in [
+        (DeleteFinalitySource::Purged, true),
+        (DeleteFinalitySource::Undispatched, true),
+        (DeleteFinalitySource::Offline, false),
+    ] {
+        let guard = delete_terminal_guard(source, target, &lease, 12);
+        assert_eq!(guard.target, target);
+        assert!(std::ptr::eq(guard.lease, &lease));
+        assert_eq!(guard.write_fence, 12);
+        assert_eq!(guard.status, AgentStatus::Deleting);
+        assert_eq!(guard.require_live_custody, requires_live);
+    }
+}
+
+#[test]
+fn delete_receipt_requires_exact_subject_and_valid_time() {
+    let subject = DeleteReceiptIdentity {
+        agent: "agent-a",
+        owner: "owner-a",
+        sandbox: "sandbox-a",
+        workspace: "workspace-a",
+        worktree: "worktree-a",
+    };
+    let row = DeleteReceiptIdentity {
+        agent: Some(subject.agent),
+        owner: Some(subject.owner),
+        sandbox: Some(subject.sandbox),
+        workspace: Some(subject.workspace),
+        worktree: Some(subject.worktree),
+    };
+    assert!(delete_receipt_subject(
+        AgentStatus::Deleted,
+        Some(0),
+        subject,
+        row
+    ));
+    assert!(!delete_receipt_subject(
+        AgentStatus::Deleting,
+        Some(0),
+        subject,
+        row
+    ));
+    assert!(!delete_receipt_subject(
+        AgentStatus::Deleted,
+        None,
+        subject,
+        row
+    ));
+    assert!(!delete_receipt_subject(
+        AgentStatus::Deleted,
+        Some(0),
+        subject,
+        DeleteReceiptIdentity {
+            workspace: Some("workspace-b"),
+            ..row
+        },
+    ));
+}
+
+#[test]
+fn delete_receipt_marker_rejects_the_origin_fence_and_stale_revision() {
+    let lease = LeaseObservation {
+        id: "delete-a",
+        kind: MajorOpKind::DeleteAgent,
+        fence: 12,
+        origin: 10,
+        owner: "member-a",
+        until_ms: 46000,
+        deadline_ms: 45000,
+        phase: OpExecPhase::Executing,
+    };
+    let marker = DeleteReceiptMarker {
+        row_revision: Some(8),
+        operation: Some("delete-a"),
+        write_fence: Some(12),
+        settled_revision: Some(8),
+    };
+    assert!(delete_receipt_marker(&lease, 8, marker));
+    assert!(!delete_receipt_marker(
+        &lease,
+        8,
+        DeleteReceiptMarker {
+            write_fence: Some(10),
+            ..marker
+        }
+    ));
+    assert!(!delete_receipt_marker(
+        &lease,
+        8,
+        DeleteReceiptMarker {
+            settled_revision: Some(7),
+            ..marker
+        }
+    ));
+    assert!(!delete_receipt_marker(&lease, i64::MAX as u64 + 1, marker));
+    assert!(!delete_receipt_marker(
+        &LeaseObservation {
+            phase: OpExecPhase::FencingRollback,
+            ..lease
+        },
+        8,
+        marker
+    ));
+}
+
+#[test]
+fn delete_receipt_finality_preserves_the_key_and_refuses_stale_or_extra_fields() {
+    use DeleteReceiptEvidence::{Offline, Purged, Undispatched};
+
+    for (evidence, expected) in [
+        (
+            Undispatched { fields: 1 },
+            DeleteReceiptNext::VerifyEmptyJournal,
+        ),
+        (Undispatched { fields: 2 }, DeleteReceiptNext::Refuse),
+        (
+            Offline {
+                fields: 2,
+                sandbox_fence: Some(2),
+            },
+            DeleteReceiptNext::Accept,
+        ),
+        (
+            Offline {
+                fields: 2,
+                sandbox_fence: Some(0),
+            },
+            DeleteReceiptNext::Refuse,
+        ),
+        (
+            Offline {
+                fields: 3,
+                sandbox_fence: Some(2),
+            },
+            DeleteReceiptNext::Refuse,
+        ),
+        (
+            Purged {
+                fence: 5,
+                slot: "agent-a",
+                operation: "purge-a",
+            },
+            DeleteReceiptNext::VerifyPurgeKey("purge-a"),
+        ),
+        (
+            Purged {
+                fence: 4,
+                slot: "agent-a",
+                operation: "purge-a",
+            },
+            DeleteReceiptNext::Refuse,
+        ),
+        (
+            Purged {
+                fence: 5,
+                slot: "agent-b",
+                operation: "purge-a",
+            },
+            DeleteReceiptNext::Refuse,
+        ),
+    ] {
+        assert_eq!(delete_receipt_next(evidence, "agent-a", 5), expected);
+    }
+}
 
 #[test]
 fn delete_predecessor_requires_the_current_unencumbered_worktree_slot() {

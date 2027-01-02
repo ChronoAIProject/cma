@@ -1,0 +1,6 @@
+--- a/src/delete_publication/terminal_receipt_spec.rs
++++ b/src/delete_publication/terminal_receipt_spec.rs
+@@ -13,3 +13,2 @@
+         && (row.sandbox matches Some(sandbox) && sandbox@ == expected.sandbox@)
+-        && (row.workspace matches Some(workspace) && workspace@ == expected.workspace@)
+         && (row.worktree matches Some(worktree) && worktree@ == expected.worktree@))
