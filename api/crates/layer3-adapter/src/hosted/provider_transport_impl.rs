@@ -1,7 +1,55 @@
+use super::super::retained_output_identity::{RetainedFailure, retained_recovery_error};
 use super::*;
 
 #[path = "provider_transport_impl/desktop_connection.rs"]
 mod desktop_connection;
+
+// formal: no decision — Project each adapter error to its own retained failure tag for hosted::retained_output_identity::retained_recovery_error.
+fn retained_failure_kind(error: &crate::AdapterError) -> RetainedFailure {
+    use crate::AdapterError;
+    match error {
+        AdapterError::PromptNotWritten(_) => RetainedFailure::PromptNotWritten,
+        AdapterError::InputAuthorityUnavailable(_) => RetainedFailure::InputAuthorityUnavailable,
+        AdapterError::Unavailable(_) => RetainedFailure::Unavailable,
+        AdapterError::DesktopStarting => RetainedFailure::DesktopStarting,
+        AdapterError::DesktopFailed => RetainedFailure::DesktopFailed,
+        AdapterError::NativeClaimNotReady(_) => RetainedFailure::NativeClaimNotReady,
+        AdapterError::Rejected(_) => RetainedFailure::Rejected,
+        AdapterError::InitializeWorkspaceDiscarded(_) => {
+            RetainedFailure::InitializeWorkspaceDiscarded
+        }
+        AdapterError::AdmittedSandboxSpecDrift => RetainedFailure::AdmittedSandboxSpecDrift,
+        AdapterError::NativePoolConfigurationDrift => RetainedFailure::NativePoolConfigurationDrift,
+        AdapterError::NativePoolBindingUidMismatch => RetainedFailure::NativePoolBindingUidMismatch,
+        AdapterError::NativePoolTargetWatermarkDrift => {
+            RetainedFailure::NativePoolTargetWatermarkDrift
+        }
+        AdapterError::NativePoolTargetSuperseded => RetainedFailure::NativePoolTargetSuperseded,
+        AdapterError::NativePoolDrainUnrecordedClaim => {
+            RetainedFailure::NativePoolDrainUnrecordedClaim
+        }
+        AdapterError::NativePoolDrainAttachedMember => {
+            RetainedFailure::NativePoolDrainAttachedMember
+        }
+        AdapterError::NativePoolDefinitionAbsent { .. } => {
+            RetainedFailure::NativePoolDefinitionAbsent
+        }
+        AdapterError::AccessRevoked => RetainedFailure::AccessRevoked,
+        AdapterError::StaleFence { .. } => RetainedFailure::StaleFence,
+        AdapterError::SkillUpgradeRefused(_) => RetainedFailure::SkillUpgradeRefused,
+        AdapterError::OperationIdentityConflict(_) => RetainedFailure::OperationIdentityConflict,
+        AdapterError::RuntimeLedgerHold(_) => RetainedFailure::RuntimeLedgerHold,
+        AdapterError::RuntimeStartupHold(_) => RetainedFailure::RuntimeStartupHold,
+        AdapterError::AtCapacity(_) => RetainedFailure::AtCapacity,
+        AdapterError::TransactionCleanupCapacityExhausted => {
+            RetainedFailure::TransactionCleanupCapacityExhausted
+        }
+        AdapterError::RuntimeCapacity(_) => RetainedFailure::RuntimeCapacity,
+        AdapterError::Unsupported(_) => RetainedFailure::Unsupported,
+        AdapterError::RuntimeContractMismatch(_) => RetainedFailure::RuntimeContractMismatch,
+        AdapterError::RuntimeTargetStartupExited(_) => RetainedFailure::RuntimeTargetStartupExited,
+    }
+}
 
 #[async_trait::async_trait]
 impl super::super::HostedControlTransport for super::ProviderHostedControlTransport {
@@ -142,11 +190,13 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             Some(native_approval),
         )
         .await
-        .map_err(|error| match error {
-            crate::AdapterError::OperationIdentityConflict(_) => {
-                crate::agent_capacity_recovery::CapacityRecoveryError::IdentityConflict
-            }
-            _ => crate::agent_capacity_recovery::CapacityRecoveryError::Unavailable,
+        .map_err(|error| {
+            use crate::agent_capacity_recovery::CapacityRecoveryError;
+            retained_recovery_error(
+                retained_failure_kind(&error),
+                CapacityRecoveryError::IdentityConflict,
+                CapacityRecoveryError::Unavailable,
+            )
         })?;
         let recovered_prompt = match &proof.confirmation.native_state {
             crate::agent_capacity_recovery::ConfirmedAgentState::Idle => None,

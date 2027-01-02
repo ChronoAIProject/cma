@@ -9,3 +9,4 @@ hosted::acp_handshake_rules::confirmed_mode	deciding	statement	Report a reload o
 hosted::retained_output_identity::retained_control_output_covers	deciding	statement	The Runtime journal covers the original position and its ACK is durable at readback.		verus	retained_control_output_rule
 hosted::retained_output_identity::retained_control_approval_matches	deciding	statement	A native approval must name the same request before an answer can rejoin it.		verus	retained_control_approval_rule
 hosted::retained_output_identity::retained_ready_matches	deciding	statement	A retained Ready must have a current stream and a consistent prefix and digest.		verus	retained_ready_rule
+hosted::retained_output_identity::retained_recovery_error	deciding	statement	Only an operation identity conflict survives a failed retained-output check.		verus	retained_recovery_error_rule
