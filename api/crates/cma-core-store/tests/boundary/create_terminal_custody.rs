@@ -180,6 +180,38 @@ fn persisted_cleanup_selects_and_compares_the_original_record() {
 }
 
 #[test]
+fn wrong_type_cleanup_path_refuses_before_encoding() {
+    use MajorOpKind::{ClaimPreparedSandbox, ProvisionSandbox};
+
+    let mut cleanup = cleanup_fixture();
+    cleanup.request.runtime_generation = u64::MAX;
+    let missing = doc! {};
+    let prepared_scalar = doc! { "op_prepared_claim_cleanup": "bad" };
+    let posts_scalar = doc! { "op_create_provider_posts": "bad" };
+    let claim_scalar = doc! { "op_create_provider_posts": { "claim": "bad" } };
+    let cleanup_scalar =
+        doc! { "op_create_provider_posts": { "claim": { "claim_cleanup": "bad" } } };
+    for (row, kind) in [
+        (&missing, ClaimPreparedSandbox),
+        (&prepared_scalar, ClaimPreparedSandbox),
+        (&missing, ProvisionSandbox),
+        (&posts_scalar, ProvisionSandbox),
+        (&claim_scalar, ProvisionSandbox),
+        (&cleanup_scalar, ProvisionSandbox),
+    ] {
+        assert!(matches!(
+            validate_cleanup(row, kind, Some(&cleanup)),
+            Err(SandboxStoreError::Conflict)
+        ));
+    }
+    let found = doc! { "op_create_provider_posts": { "claim": { "claim_cleanup": {} } } };
+    assert!(matches!(
+        validate_cleanup(&found, ProvisionSandbox, Some(&cleanup)),
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+}
+
+#[test]
 fn confirmation_requires_the_original_custody() {
     let expected = lease();
     let mut stored = lease();

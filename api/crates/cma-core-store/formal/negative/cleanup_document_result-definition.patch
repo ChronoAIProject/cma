@@ -1,0 +1,7 @@
+--- a/src/create_rollback/cleanup_record_spec.rs
++++ b/src/create_rollback/cleanup_record_spec.rs
+@@ -7,3 +7,3 @@
+         Ok(retained) => field matches CleanupField::Document(original) && retained == original,
+-        Err(CleanupFieldRefusal::Missing) => field is Missing,
++        Err(CleanupFieldRefusal::Missing) => field is Missing || field is WrongType,
+         Err(CleanupFieldRefusal::WrongType) => field is WrongType,
