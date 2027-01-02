@@ -17,6 +17,7 @@
 use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::worker::WorkspaceReceiverCustody;
+use cma_core_store::legacy_sandbox::rules::ordinary_decoded_row;
 use cma_operation_runner::receiver::{provisioning_create, provisioning_readback};
 use cma_operation_runner::receiver_claim_rules::{
     created_receiver_lent, later_deadline, receiver_parent, renewal_answer, renewal_placement,
@@ -544,7 +545,7 @@ impl DurableSandboxReceiverCustody {
     }
 }
 
-// formal: no decision — Measure every time from the start of the challenge. | Tokio clock | Decided by cma_operation_runner::receiver_renewal::renewal_deadline. A time before the start passes through as no window.
+// formal: no decision — Measure every time from the start of the challenge. | Tokio clock | Decided by cma_core_store::legacy_sandbox::rules::ordinary_decoded_row and cma_operation_runner::receiver_renewal::renewal_deadline. A time before the start passes through as no window.
 pub(super) fn renewal_window(
     started: Instant,
     received: Instant,
@@ -553,8 +554,11 @@ pub(super) fn renewal_window(
     grant_until: Instant,
     advertised_ms: u64,
 ) -> Option<Instant> {
-    let offsets =
-        |sample: Instant| u64::try_from(sample.checked_duration_since(started)?.as_nanos()).ok();
+    let offsets = |sample: Instant| {
+        ordinary_decoded_row(u64::try_from(
+            sample.checked_duration_since(started)?.as_nanos(),
+        ))
+    };
     let deadline = renewal_deadline(
         0,
         offsets(received)?,

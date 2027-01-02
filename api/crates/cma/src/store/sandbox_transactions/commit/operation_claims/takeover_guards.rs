@@ -10,6 +10,7 @@ use crate::store::sandbox_transactions::sandbox_save::operation_phase::{
     unavailable, value, MongoSandboxPhases, RollbackMarker,
 };
 use cma_am_mongo_primitives::guarded::check_fence;
+use cma_core_store::legacy_sandbox::rules::ordinary_decoded_row;
 use cma_core_store::sandbox_transactions::candidate_owner_rules::{ended_members, foreign_holders};
 use cma_core_store::sandbox_transactions::lost_create_rules::{
     guard_read, lost_create_guard, lost_create_intent, lost_create_issuer, lost_create_parent,
@@ -30,7 +31,7 @@ use super::super::super::atomic_retire::guard_error;
 impl MongoSandboxPhases<'_> {
     /// Query the exact foreign owners of active candidate operations in `scope`
     /// and return those durably marked terminated in `cma_agent_manager_members`.
-    // formal: blocked — Read the other holders of live operations in this scope, then the ones of them that have ended. | MongoDB driver | Decided by cma_core_store::sandbox_transactions::candidate_owner_rules::foreign_holders, cma_core_store::sandbox_transactions::operation_claim_rules::named_member and cma_core_store::sandbox_transactions::candidate_owner_rules::ended_members. | store::retained_reopen::mongo_tests::only_an_ended_or_absent_holder_gives_a_live_operation_away
+    // formal: blocked — Read the other holders of live operations in this scope, then the ones of them that have ended. | MongoDB driver | Decided by cma_core_store::sandbox_transactions::candidate_owner_rules::foreign_holders, cma_core_store::sandbox_transactions::operation_claim_rules::named_member, cma_core_store::legacy_sandbox::rules::ordinary_decoded_row and cma_core_store::sandbox_transactions::candidate_owner_rules::ended_members. | store::retained_reopen::mongo_tests::only_an_ended_or_absent_holder_gives_a_live_operation_away
     pub(in crate::store) async fn terminated_candidate_owners(
         store: &MongoSandboxStore,
         scope: &WorkScope<'_>,
@@ -81,11 +82,11 @@ impl MongoSandboxPhases<'_> {
             .map_err(unavailable)?;
         Ok(rows
             .into_iter()
-            .filter_map(|row| row.get_str("_id").ok().map(str::to_owned))
+            .filter_map(|row| ordinary_decoded_row(row.get_str("_id")).map(str::to_owned))
             .collect())
     }
 
-    // formal: blocked — Read the fence, the Sandbox, the recorded request, its mint guard and the stored credential, then write the rollback marker. | MongoDB driver | Decided by cma_core_store::sandbox_transactions::operation_phase_rules::fence_refusal, cma_core_store::sandbox_transactions::lost_create_rules::lost_create_parent, cma_core_store::sandbox_transactions::lost_create_rules::lost_create_intent, cma_core_store::sandbox_transactions::lost_create_rules::lost_create_guard, cma_core_store::sandbox_transactions::lost_create_rules::guard_read, cma_core_store::sandbox_transactions::lost_create_rules::lost_create_pending, cma_core_store::sandbox_transactions::lost_create_rules::lost_create_issuer and cma_core_store::sandbox_transactions::lost_create_rules::lost_create_unissued. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::authority_tests::credential_tests::lost_dispatch::successor_ends_a_create_whose_predecessor_lost_the_result
+    // formal: blocked — Read the fence, the Sandbox, the recorded request, its mint guard and the stored credential, then write the rollback marker. | MongoDB driver | Decided by cma_core_store::sandbox_transactions::operation_phase_rules::fence_refusal, cma_core_store::legacy_sandbox::rules::ordinary_decoded_row, cma_core_store::sandbox_transactions::lost_create_rules::lost_create_parent, cma_core_store::sandbox_transactions::lost_create_rules::lost_create_intent, cma_core_store::sandbox_transactions::lost_create_rules::lost_create_guard, cma_core_store::sandbox_transactions::lost_create_rules::guard_read, cma_core_store::sandbox_transactions::lost_create_rules::lost_create_pending, cma_core_store::sandbox_transactions::lost_create_rules::lost_create_issuer and cma_core_store::sandbox_transactions::lost_create_rules::lost_create_unissued. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::authority_tests::credential_tests::lost_dispatch::successor_ends_a_create_whose_predecessor_lost_the_result
     pub(super) async fn apply_lost_create_issuance_rollback(
         &self,
         ctx: &OperationContext,
@@ -130,7 +131,11 @@ impl MongoSandboxPhases<'_> {
             .session(&mut *session)
             .await
             .map_err(ApplyError::Driver)?
-            .and_then(|row| crate::store::sandbox_credentials::issuance_record::decode(row).ok());
+            .and_then(|row| {
+                ordinary_decoded_row(crate::store::sandbox_credentials::issuance_record::decode(
+                    row,
+                ))
+            });
         let expected_op_id = ctx.keys().credential_issuance_key();
         let create = LostCreate {
             sandbox: ctx.sandbox_id.as_str(),
@@ -158,7 +163,7 @@ impl MongoSandboxPhases<'_> {
             mint_key: expected_op_id.clone(),
             origin,
         };
-        let recorded = sandbox_row.get_str("mint_dispatch_guard_key").ok();
+        let recorded = ordinary_decoded_row(sandbox_row.get_str("mint_dispatch_guard_key"));
         if !lost_create_guard(guard.debt_key.as_str(), recorded) {
             return Ok(Confirmed::Superseded);
         }
@@ -168,8 +173,10 @@ impl MongoSandboxPhases<'_> {
             GuardRead::Driver(error) => return Err(ApplyError::Driver(error)),
             GuardRead::Superseded => return Ok(Confirmed::Superseded),
         };
-        let prepared = guard_row.get_document("prepared").ok().and_then(|row| {
-            bson::deserialize_from_document::<PreparedMintIdentity>(row.clone()).ok()
+        let prepared = ordinary_decoded_row(guard_row.get_document("prepared")).and_then(|row| {
+            ordinary_decoded_row(bson::deserialize_from_document::<PreparedMintIdentity>(
+                row.clone(),
+            ))
         });
         let prepared = prepared.as_ref().map(|prepared| {
             let PreparedMintIdentity {
@@ -179,7 +186,7 @@ impl MongoSandboxPhases<'_> {
             (provider_identity.as_str(), request_digest.as_str())
         });
         if !lost_create_pending(
-            guard_row.get_str("status").ok(),
+            ordinary_decoded_row(guard_row.get_str("status")),
             guard_row.contains_key("guard_resolution"),
             prepared,
             request,
@@ -191,8 +198,8 @@ impl MongoSandboxPhases<'_> {
         if !lost_create_issuer(
             create,
             request,
-            guard_row.get_str("mint_issuing_member").ok(),
-            guard_row.get_i64("mint_issuing_fence").ok(),
+            ordinary_decoded_row(guard_row.get_str("mint_issuing_member")),
+            ordinary_decoded_row(guard_row.get_i64("mint_issuing_fence")),
         ) {
             return Ok(Confirmed::Superseded);
         }
@@ -214,9 +221,9 @@ impl MongoSandboxPhases<'_> {
     }
 }
 
-// formal: no decision — A Sandbox row that cannot be read passes through as no row. | BSON Document and Sandbox record | The rule refuses both alike: cma_core_store::sandbox_transactions::lost_create_rules::lost_create_parent.
+// formal: no decision — A Sandbox row that cannot be read passes through as no row. | BSON Document and Sandbox record | Decided by cma_core_store::legacy_sandbox::rules::ordinary_decoded_row and cma_core_store::sandbox_transactions::lost_create_rules::lost_create_parent, which refuses both alike.
 fn readable_parent(row: Document) -> Option<(Document, Sandbox)> {
-    let sandbox = crate::store::sandboxes::read_sandbox(&row).ok()?;
+    let sandbox = ordinary_decoded_row(crate::store::sandboxes::read_sandbox(&row))?;
     Some((row, sandbox))
 }
 
