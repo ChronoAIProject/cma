@@ -1048,4 +1048,40 @@ pub fn check_turn_preparation(check: PreparationCheck<u64>) {
         && channel is Fast && urgent is Fast && ordinary is ReadAge && source_only is ReadAge;
     assert(exact); // checks turn_preparation_result with turn_client::check_turn_preparation in fenced_timeout::turn::preparation_stops_at_the_deadline_and_preserves_rejections
 }
+
+pub fn check_turn_claim_access(check: ClaimAccess<'_>) {
+    let step = turn_claim_access(check);
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+    }
+    let personal = turn_claim_access(ClaimAccess::Personal {
+        caller: "a", owner: TurnOwner::Person("a"), direct_subject: Some("a"), continuation: false,
+    });
+    let other = turn_claim_access(ClaimAccess::Personal {
+        caller: "a", owner: TurnOwner::Person("a"), direct_subject: Some("b"), continuation: false,
+    });
+    let org = turn_claim_access(ClaimAccess::Personal {
+        caller: "a", owner: TurnOwner::Organization("a"), direct_subject: Some("a"), continuation: false,
+    });
+    let authorized = turn_claim_access(ClaimAccess::Source { allowed: true });
+    let unguarded = turn_claim_access(ClaimAccess::Source { allowed: false });
+    let corrupt = turn_claim_access(ClaimAccess::Ledger { valid: false });
+    let checked = turn_claim_access(ClaimAccess::Ledger { valid: true });
+    let denied = turn_claim_access(ClaimAccess::Envelope { allowed: false });
+    let allowed = turn_claim_access(ClaimAccess::Envelope { allowed: true });
+    let missing = turn_claim_access(ClaimAccess::Lease { present: false });
+    let present = turn_claim_access(ClaimAccess::Lease { present: true });
+    let retained = turn_claim_access(ClaimAccess::Held { valid: true, dispatched: true });
+    let stale = turn_claim_access(ClaimAccess::Held { valid: false, dispatched: false });
+    let live = turn_claim_access(ClaimAccess::Held { valid: true, dispatched: false });
+    let effective = turn_claim_access(ClaimAccess::Effective { valid: true });
+    let changed = turn_claim_access(ClaimAccess::Effective { valid: false });
+    let ghost exact = (step is Fund ==> (check matches ClaimAccess::Held { valid, dispatched }
+        && valid && !dispatched)) && personal is ReadLease && other is Forbidden && org is Forbidden
+        && authorized is ValidateLedger && unguarded is Forbidden && corrupt is Corrupt && checked is CheckAuthority
+        && denied is Forbidden && allowed is ReadLease && missing is Conflict && present is CheckLease
+        && retained is Conflict && stale is Conflict && live is Fund && effective is Execute && changed is Conflict;
+    assert(exact); // checks turn_claim_access_result with turn_client::check_turn_claim_access in fenced_timeout::turn::claim_access_excludes_foreign_actors_and_previously_dispatched_work
+}
 }

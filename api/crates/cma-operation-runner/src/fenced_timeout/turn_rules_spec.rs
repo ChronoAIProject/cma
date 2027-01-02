@@ -757,4 +757,21 @@ pub open spec fn turn_preparation_result<C>(
         }
     }
 }
+
+pub open spec fn turn_claim_access_result(check: ClaimAccess<'_>, step: ClaimAccessStep) -> bool {
+    match check {
+        ClaimAccess::Source { allowed } => (step is ValidateLedger && allowed) || (step is Forbidden && !allowed),
+        ClaimAccess::Ledger { valid } => (step is CheckAuthority && valid) || (step is Corrupt && !valid),
+        ClaimAccess::Envelope { allowed } => (step is ReadLease && allowed) || (step is Forbidden && !allowed),
+        ClaimAccess::Personal { caller, owner, direct_subject, continuation } => {
+            let personal = !continuation && (owner matches TurnOwner::Person(subject) && subject@ == caller@)
+                && (direct_subject matches Some(actor) && actor@ == caller@);
+            (step is ReadLease && personal) || (step is Forbidden && !personal)
+        }
+        ClaimAccess::Lease { present } => (step is CheckLease && present) || (step is Conflict && !present),
+        ClaimAccess::Held { valid, dispatched } =>
+            (step is Fund && valid && !dispatched) || (step is Conflict && (!valid || dispatched)),
+        ClaimAccess::Effective { valid } => (step is Execute && valid) || (step is Conflict && !valid),
+    }
+}
 }

@@ -2363,3 +2363,59 @@ pub fn turn_preparation<C: Copy>(check: PreparationCheck<C>) -> PreparationStep<
         }
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ClaimAccess<'a> {
+    Source { allowed: bool },
+    Ledger { valid: bool },
+    Envelope { allowed: bool },
+    Personal {
+        caller: &'a str,
+        owner: TurnOwner<'a>,
+        direct_subject: Option<&'a str>,
+        continuation: bool,
+    },
+    Lease { present: bool },
+    Held { valid: bool, dispatched: bool },
+    Effective { valid: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClaimAccessStep {
+    Forbidden,
+    Corrupt,
+    Conflict,
+    ValidateLedger,
+    CheckAuthority,
+    ReadLease,
+    CheckLease,
+    Fund,
+    Execute,
+}
+
+// Rule — Preserve claim validation and authority order before the input can reach execution.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_claim_access_result(check, step),
+))]
+pub fn turn_claim_access(check: ClaimAccess<'_>) -> ClaimAccessStep {
+    use ClaimAccessStep::*;
+    match check {
+        ClaimAccess::Source { allowed } => if allowed { ValidateLedger } else { Forbidden },
+        ClaimAccess::Ledger { valid } => if valid { CheckAuthority } else { Corrupt },
+        ClaimAccess::Envelope { allowed } => if allowed { ReadLease } else { Forbidden },
+        ClaimAccess::Personal { caller, owner, direct_subject, continuation } => {
+            if !continuation && matches!(owner, TurnOwner::Person(subject) if subject == caller)
+                && matches!(direct_subject, Some(subject) if subject == caller)
+            {
+                ReadLease
+            } else {
+                Forbidden
+            }
+        }
+        ClaimAccess::Lease { present } => if present { CheckLease } else { Conflict },
+        ClaimAccess::Held { valid, dispatched } => if valid && !dispatched { Fund } else { Conflict },
+        ClaimAccess::Effective { valid } => if valid { Execute } else { Conflict },
+    }
+}

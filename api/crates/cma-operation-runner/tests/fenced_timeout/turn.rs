@@ -1608,3 +1608,27 @@ fn preparation_stops_at_the_deadline_and_preserves_rejections() {
     assert_eq!(delay(true, false, 1), ReadAge);
     assert_eq!(delay(false, true, 1), ReadAge);
 }
+
+#[test]
+fn claim_access_excludes_foreign_actors_and_previously_dispatched_work() {
+    use ClaimAccessStep::*;
+    let check = |owner, direct_subject, continuation| {
+        turn_claim_access(ClaimAccess::Personal { caller: "a", owner, direct_subject, continuation })
+    };
+    let person = TurnOwner::Person("a");
+    assert_eq!(check(person, Some("a"), false), ReadLease);
+    assert_eq!(check(person, Some("b"), false), Forbidden);
+    assert_eq!(check(person, None, false), Forbidden);
+    assert_eq!(check(person, Some("a"), true), Forbidden);
+    assert_eq!(check(TurnOwner::Organization("a"), Some("a"), false), Forbidden);
+    assert_eq!(check(TurnOwner::Person("b"), Some("a"), false), Forbidden);
+    assert_eq!(turn_claim_access(ClaimAccess::Source { allowed: false }), Forbidden);
+    assert_eq!(turn_claim_access(ClaimAccess::Ledger { valid: false }), Corrupt);
+    assert_eq!(turn_claim_access(ClaimAccess::Envelope { allowed: false }), Forbidden);
+    assert_eq!(turn_claim_access(ClaimAccess::Lease { present: false }), Conflict);
+    assert_eq!(turn_claim_access(ClaimAccess::Held { valid: false, dispatched: false }), Conflict);
+    assert_eq!(turn_claim_access(ClaimAccess::Held { valid: true, dispatched: true }), Conflict);
+    assert_eq!(turn_claim_access(ClaimAccess::Held { valid: true, dispatched: false }), Fund);
+    assert_eq!(turn_claim_access(ClaimAccess::Effective { valid: true }), Execute);
+    assert_eq!(turn_claim_access(ClaimAccess::Effective { valid: false }), Conflict);
+}
