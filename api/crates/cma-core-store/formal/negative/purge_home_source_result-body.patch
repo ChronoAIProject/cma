@@ -1,0 +1,7 @@
+--- a/src/delete_publication/purge_observation.rs
++++ b/src/delete_publication/purge_observation.rs
+@@ -19,3 +19,3 @@
+ ) -> Option<&'a H> {
+-    if provenance.is_some() && binding.is_some() {
++    if provenance.is_some() {
+         home

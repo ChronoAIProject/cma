@@ -1,0 +1,7 @@
+--- a/src/delete_publication/purge_observation_spec.rs
++++ b/src/delete_publication/purge_observation_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    &&& (source is Some ==> provenance is Some && binding is Some && source == home)
++    &&& (source is Some ==> provenance is Some && source == home)
+     &&& (provenance is Some && binding is Some ==> source == home)

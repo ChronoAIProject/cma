@@ -1,0 +1,8 @@
+--- a/src/delete_publication/purge_observation_spec.rs
++++ b/src/delete_publication/purge_observation_spec.rs
+@@ -19,3 +19,4 @@
+     };
+-    delete_purge_result(PurgeAuthority { home: identity, ..authority }, request, receipt, allowed)
++    (home matches Some(Ok(_))) ==>
++        delete_purge_result(PurgeAuthority { home: identity, ..authority }, request, receipt, allowed)
+ }

@@ -1,0 +1,10 @@
+--- a/src/delete_publication/purge_observation.rs
++++ b/src/delete_publication/purge_observation.rs
+@@ -39,3 +39,6 @@
+         Some(Ok(identity)) => Some(identity),
+-        None | Some(Err(_)) => None,
++        None | Some(Err(_)) => match request.provenance {
++            Some(provenance) => Some(provenance.home),
++            None => None,
++        },
+     };

@@ -8478,3 +8478,12 @@ items = [
     "sandbox_transactions::receiver_incarnation_rules::EpochOutOfRange",
     "sandbox_transactions::receiver_incarnation_rules::expected_receiver_epoch",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Register the exact purge observation decisions."
+items = [
+    "delete_publication::purge_observation",
+    "delete_publication::purge_observation::purge_home_source",
+    "delete_publication::purge_observation::purge_observed_receipt",
+]
