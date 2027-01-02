@@ -841,3 +841,12 @@ mod prepared_store_postimage_client;
 
 #[path = "image_provider_client.rs"]
 mod image_provider_client;
+
+#[path = "create_workspace_claim_transaction_client.rs"]
+mod create_workspace_claim_transaction_client;
+#[path = "create_workspace_provenance_client.rs"]
+mod create_workspace_provenance_client;
+#[path = "create_workspace_parent_read_client.rs"]
+mod create_workspace_parent_read_client;
+#[path = "create_workspace_memory_custody_client.rs"]
+mod create_workspace_memory_custody_client;

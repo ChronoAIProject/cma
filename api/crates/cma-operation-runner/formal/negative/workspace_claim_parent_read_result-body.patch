@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_parent_read.rs
++++ b/src/fenced_timeout/create_workspace_parent_read.rs
+@@ -26,3 +26,3 @@
+         Ok(Some(parent)) => WorkspaceClaimParentRead::Found(parent),
+-        Ok(None) if revision <= i64::MAX as u64 => {
++        Ok(None) if revision < i64::MAX as u64 => {
+             WorkspaceClaimParentRead::ReadChild(revision as i64)

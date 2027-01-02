@@ -1,6 +1,7 @@
 --- a/src/fenced_timeout/image_update_rules.rs
 +++ b/src/fenced_timeout/image_update_rules.rs
-@@ -451,3 +451,2 @@
-         || !matches!(image, Some(image) if image == provider.image)
--        || !matches!(home, Some(home) if home == provider.home)
+@@ -448,3 +448,3 @@
+     };
+-    if provider.generation != generation || !matches!(image, Some(image) if image == provider.image)
++    if !matches!(image, Some(image) if image == provider.image)
      {

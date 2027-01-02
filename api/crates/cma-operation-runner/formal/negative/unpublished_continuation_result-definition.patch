@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -257,3 +257,3 @@
+     match step {
+-        UnpublishedStep::ReadPermit => eligible && read is Pending,
++        UnpublishedStep::ReadPermit => read is Pending,
+         UnpublishedStep::Suspend => eligible && (read matches UnpublishedPermit::Observed(current)

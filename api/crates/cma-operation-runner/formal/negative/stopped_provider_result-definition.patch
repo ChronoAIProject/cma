@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/image_update_rules_spec.rs
 +++ b/src/fenced_timeout/image_update_rules_spec.rs
 @@ -231,3 +231,3 @@
-         && (home matches Some(expected) && expected@ == provider.home@);
+         && (image matches Some(expected) && expected@ == provider.image@);
 -    &&& (selected is Some <==> eligible)
 +    &&& (eligible ==> selected is Some)
-     &&& (observed matches Some(provider) && (selected is Some ==> selected == Some(provider.source))
+     &&& (observed matches Some(provider) && (selected is Some ==> selected == Some((provider.source, provider.home)))

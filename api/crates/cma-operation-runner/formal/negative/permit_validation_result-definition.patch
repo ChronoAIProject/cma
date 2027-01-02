@@ -4,4 +4,4 @@
          (Err(error), _, _) => result == Err(error),
 -        (Ok(_), None, _) => result == Err(conflict),
 +        (Ok(_), None, _) => result is Err,
-         (Ok(_), Some(_), None) => result is Ok,
+         (Ok(_), Some(_), None) => result matches Ok(PermitValidation::Ready),

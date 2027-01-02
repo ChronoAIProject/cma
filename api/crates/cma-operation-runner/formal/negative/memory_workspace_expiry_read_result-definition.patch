@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_custody_spec.rs
++++ b/src/fenced_timeout/create_workspace_memory_custody_spec.rs
+@@ -26,4 +26,2 @@
+     &&& (next is Some <==> matches)
+-    &&& (next matches Some(expiry) ==> observed matches MemoryWorkspaceContent::Compare { expiry: actual, .. }
+-        && expiry.stamp@ == actual.stamp@ && expiry.holder@ == actual.holder@)
+ }

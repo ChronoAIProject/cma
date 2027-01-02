@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -524,3 +524,3 @@
+     match read {
+-        UnpublishedPermit::Pending => UnpublishedStep::ReadPermit,
++        UnpublishedPermit::Pending => UnpublishedStep::Suspend,
+         UnpublishedPermit::Observed(current) if exact_permit(held, current) => {

@@ -435,25 +435,32 @@ pub struct StoppedProvider<'a, P> {
     pub home: &'a str,
 }
 
-// Rule — A scoped observation avoids a new policy inspection only when all
-// three coordinates match the actual adoption request.
-#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures stopped_provider_result(generation, image, home, observed, selected)))]
-pub fn stopped_provider<P>(
+// Rule — Only a matching stopped generation and image justify reading the
+// adoption request's Home. Keep the provider value and its exact Home.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures stopped_provider_result(generation, image, observed, selected)))]
+pub fn stopped_provider<'a, P>(
     generation: u64,
     image: Option<&str>,
-    home: Option<&str>,
-    observed: Option<StoppedProvider<'_, P>>,
-) -> Option<P> {
+    observed: Option<StoppedProvider<'a, P>>,
+) -> Option<(P, &'a str)> {
     let Some(provider) = observed else {
         return None;
     };
-    if provider.generation != generation
-        || !matches!(image, Some(image) if image == provider.image)
-        || !matches!(home, Some(home) if home == provider.home)
+    if provider.generation != generation || !matches!(image, Some(image) if image == provider.image)
     {
         return None;
     }
-    Some(provider.source)
+    Some((provider.source, provider.home))
+}
+
+// Rule — Reuse the actual stopped predecessor only after the requested
+// Home matches the observation. Failed encoding falls back to inspection.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures stopped_home_result(source, home, selected)))]
+pub fn stopped_home<P>(source: (P, &str), home: Option<&str>) -> Option<P> {
+    match home {
+        Some(identity) if identity == source.1 => Some(source.0),
+        _ => None,
+    }
 }
 
 // Rule — A launch prepared against a different controller or provider
@@ -485,6 +492,41 @@ pub fn unpublished_source(observed: Option<UnpublishedSource>) -> bool {
     match observed {
         None => false,
         Some(source) => source.recovery && source.home && source.suspended && !source.running,
+    }
+}
+
+/// The second permit read is conditional on the exact unpublished source.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum UnpublishedPermit<'a> {
+    Pending,
+    Missing,
+    Observed(PermitPin<'a>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum UnpublishedStep {
+    Refuse,
+    ReadPermit,
+    Suspend,
+}
+
+// Rule — Only a still-unlaunched source may reread the permit. The exact
+// returned permit alone authorizes suspension under the fresh placement.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures unpublished_continuation_result(source, held, read, step)))]
+pub fn unpublished_continuation(
+    source: Option<UnpublishedSource>,
+    held: PermitPin<'_>,
+    read: UnpublishedPermit<'_>,
+) -> UnpublishedStep {
+    if !unpublished_source(source) {
+        return UnpublishedStep::Refuse;
+    }
+    match read {
+        UnpublishedPermit::Pending => UnpublishedStep::ReadPermit,
+        UnpublishedPermit::Observed(current) if exact_permit(held, current) => {
+            UnpublishedStep::Suspend
+        }
+        UnpublishedPermit::Missing | UnpublishedPermit::Observed(_) => UnpublishedStep::Refuse,
     }
 }
 
@@ -748,6 +790,83 @@ pub fn plan_permit_change<'a, P, E>(
     }
 }
 
+/// The original image pin as decoded from the current numbered row.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImageTargetRead<'a> {
+    pub operation: &'a str,
+    pub origin: u64,
+    pub generation: u64,
+    pub original_image: &'a str,
+    pub rollback_image: Option<&'a str>,
+    pub immutable_target: bool,
+}
+
+// Rule — A retained target belongs to this original operation, fence and
+// generation, with the recorded rollback image still present on the row.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures image_target_read_result(operation, origin, generation, target, accepted)))]
+pub fn image_target_read(
+    operation: &str,
+    origin: u64,
+    generation: u64,
+    target: ImageTargetRead<'_>,
+) -> bool {
+    target.operation == operation
+        && target.origin == origin
+        && target.generation == generation
+        && matches!(target.rollback_image, Some(image) if image == target.original_image)
+        && target.immutable_target
+}
+
+// Rule — A stored anchor must use the representable successor and carry a
+// positive absolute deadline. It can already be expired when read.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures stored_anchor_result(target, generation, deadline, valid)))]
+pub fn stored_anchor(target: u64, generation: u64, deadline: i64) -> bool {
+    target < u64::MAX && generation == target + 1 && deadline > 0
+}
+
+// Rule — Compare the closed launch against the exact transition from the
+// retained StartTarget slot, including the two absent observations.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures closed_target_result(closed, recorded, matches)))]
+pub fn closed_target(
+    closed: Option<TransitionPin<'_>>,
+    recorded: Option<TransitionPin<'_>>,
+) -> bool {
+    match (closed, recorded) {
+        (None, None) => true,
+        (Some(left), Some(right)) => exact_permit(
+            PermitPin {
+                transition: left,
+                predecessor: None,
+            },
+            PermitPin {
+                transition: right,
+                predecessor: None,
+            },
+        ),
+        _ => false,
+    }
+}
+
+/// Use the observed rollback reservation on replay, including its old deadline.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReserveAnchor<P> {
+    Replay(P),
+    Insert(P),
+    Refuse,
+}
+
+// Rule — Replaying the same closed finality preserves the original
+// reservation, even when a later clock sample would shorten its window.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures reserve_anchor_result(stored, proposed, plan)))]
+pub fn reserve_anchor<P>(stored: Option<(P, bool)>, proposed: P) -> ReserveAnchor<P> {
+    match stored {
+        None => ReserveAnchor::Insert(proposed),
+        Some((leg, true)) => ReserveAnchor::Replay(leg),
+        Some((_, false)) => ReserveAnchor::Refuse,
+    }
+}
+
 /// The immutable reservation as read under the current custody.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
@@ -778,20 +897,7 @@ pub fn anchor_reservation(
     {
         return false;
     }
-    match (held.closed_launch, current.closed_launch) {
-        (None, None) => true,
-        (Some(left), Some(right)) => exact_permit(
-            PermitPin {
-                transition: left,
-                predecessor: None,
-            },
-            PermitPin {
-                transition: right,
-                predecessor: None,
-            },
-        ),
-        _ => false,
-    }
+    closed_target(held.closed_launch, current.closed_launch)
 }
 
 /// An eligible forward or rollback publication and the image it must retain.
@@ -1002,21 +1108,27 @@ pub struct PermitAuthority<'a> {
     pub runtime: &'a str,
     pub action: RuntimeTransitionAction,
     pub uid: Option<&'a str>,
-    pub target_generation: u64,
-    pub original_image: &'a str,
-    pub target_image: &'a str,
+}
+
+/// Only a qualified launch may read the retained Home.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PermitValidation<'a> {
+    Ready,
+    ReadHome {
+        transition: TransitionPin<'a>,
+        source: LaunchSource<'a>,
+    },
 }
 
 // Rule — Check generation and controller custody even on an empty permit
 // read. Only a matching launch may consume the observed Home identity.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures permit_validation_result(authority, generation, permit, home, conflict, result)))]
-pub fn validate_image_permit<E>(
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures permit_validation_result(authority, generation, permit, conflict, result)))]
+pub fn validate_image_permit<'a, E>(
     authority: PermitAuthority<'_>,
     generation: Result<u64, E>,
-    permit: Option<PermitPin<'_>>,
-    home: Result<&str, E>,
+    permit: Option<PermitPin<'a>>,
     conflict: E,
-) -> Result<(), E> {
+) -> Result<PermitValidation<'a>, E> {
     let generation = match generation {
         Ok(generation) => generation,
         Err(error) => return Err(error),
@@ -1025,7 +1137,7 @@ pub fn validate_image_permit<E>(
         return Err(conflict);
     };
     let Some(permit) = permit else {
-        return Ok(());
+        return Ok(PermitValidation::Ready);
     };
     let source = permit_transition(
         TransitionBinding {
@@ -1038,26 +1150,13 @@ pub fn validate_image_permit<E>(
         permit.transition,
         permit.predecessor,
     );
-    let source = match source {
-        Err(()) => return Err(conflict),
-        Ok(None) => return Ok(()),
-        Ok(Some(source)) => source,
-    };
-    let home = match home {
-        Ok(home) => home,
-        Err(error) => return Err(error),
-    };
-    if launch_source(
-        permit.transition,
-        source,
-        home,
-        authority.target_generation,
-        authority.original_image,
-        authority.target_image,
-    ) {
-        Ok(())
-    } else {
-        Err(conflict)
+    match source {
+        Err(()) => Err(conflict),
+        Ok(None) => Ok(PermitValidation::Ready),
+        Ok(Some(source)) => Ok(PermitValidation::ReadHome {
+            transition: permit.transition,
+            source,
+        }),
     }
 }
 

@@ -760,9 +760,11 @@ use cma_operation_runner::fenced_timeout::image_update_rules::{
 };
 use cma_operation_runner::fenced_timeout::image_update_rules::{
     original_provider_generation, validate_image_permit, OriginalProvider, PermitAuthority,
+    PermitValidation,
 };
 use cma_operation_runner::fenced_timeout::image_update_rules::{
-    prepared_predecessor, stopped_provider, unpublished_source, StoppedProvider, UnpublishedSource,
+    prepared_predecessor, stopped_home, stopped_provider, unpublished_source, StoppedProvider,
+    UnpublishedSource,
 };
 use cma_sandbox_contract::runtime::RuntimeTransitionAction::{Resume, Suspend};
 
@@ -880,22 +882,14 @@ fn scoped_predecessor_must_match_the_adopted_source() {
         image: "old",
         home: "home",
     };
-    assert_eq!(
-        stopped_provider(7, Some("old"), Some("home"), Some(provider())),
-        Some(17)
-    );
-    for (generation, image, home) in [
-        (8, Some("old"), Some("home")),
-        (7, None, Some("home")),
-        (7, Some("new"), Some("home")),
-        (7, Some("old"), None),
-        (7, Some("old"), Some("another-home")),
-    ] {
-        assert_eq!(
-            stopped_provider(generation, image, home, Some(provider())),
-            None
-        );
+    let eligible = stopped_provider(7, Some("old"), Some(provider())).unwrap();
+    assert_eq!(eligible, (17, "home"));
+    for (generation, image) in [(8, Some("old")), (7, None), (7, Some("new"))] {
+        assert_eq!(stopped_provider(generation, image, Some(provider())), None);
     }
+    assert_eq!(stopped_home(eligible, Some("home")), Some(17));
+    assert_eq!(stopped_home(eligible, Some("another-home")), None);
+    assert_eq!(stopped_home(eligible, None), None);
     assert!(prepared_predecessor("uid", "1", "uid", "1"));
     assert!(!prepared_predecessor("uid", "1", "other", "1"));
     assert!(!prepared_predecessor("uid", "1", "uid", "2"));
@@ -903,6 +897,9 @@ fn scoped_predecessor_must_match_the_adopted_source() {
 
 #[test]
 fn unpublished_source_must_survive_the_second_read() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        unpublished_continuation, UnpublishedPermit, UnpublishedStep,
+    };
     let source = UnpublishedSource {
         recovery: true,
         home: true,
@@ -911,6 +908,36 @@ fn unpublished_source_must_survive_the_second_read() {
     };
     assert!(unpublished_source(Some(source)));
     assert!(!unpublished_source(None));
+    let held = PermitPin {
+        transition: TransitionPin {
+            action: Suspend,
+            ..transition()
+        },
+        predecessor: None,
+    };
+    let changed = PermitPin {
+        transition: TransitionPin {
+            version: "2",
+            ..held.transition
+        },
+        predecessor: None,
+    };
+    assert!(matches!(
+        unpublished_continuation(Some(source), held, UnpublishedPermit::Pending),
+        UnpublishedStep::ReadPermit
+    ));
+    assert!(matches!(
+        unpublished_continuation(Some(source), held, UnpublishedPermit::Missing),
+        UnpublishedStep::Refuse
+    ));
+    assert!(matches!(
+        unpublished_continuation(Some(source), held, UnpublishedPermit::Observed(changed)),
+        UnpublishedStep::Refuse
+    ));
+    assert!(matches!(
+        unpublished_continuation(Some(source), held, UnpublishedPermit::Observed(held)),
+        UnpublishedStep::Suspend
+    ));
     for changed in [
         UnpublishedSource {
             recovery: false,
@@ -930,6 +957,10 @@ fn unpublished_source_must_survive_the_second_read() {
         },
     ] {
         assert!(!unpublished_source(Some(changed)));
+        assert!(matches!(
+            unpublished_continuation(Some(changed), held, UnpublishedPermit::Pending),
+            UnpublishedStep::Refuse
+        ));
     }
 }
 
@@ -995,9 +1026,6 @@ fn launch_validation_refuses_in_the_store_order() {
         runtime: "rt",
         action: Resume,
         uid: Some("uid"),
-        target_generation: 8,
-        original_image: "new",
-        target_image: "target",
     };
     let saved = PermitPin {
         transition: transition(),
@@ -1007,34 +1035,34 @@ fn launch_validation_refuses_in_the_store_order() {
         uid: None,
         ..authority
     };
-    assert_eq!(
-        validate_image_permit(missing, Err(43), None, Err(19), 41),
+    assert!(matches!(
+        validate_image_permit(missing, Err(43), None, 41),
         Err(43)
-    );
-    assert_eq!(
-        validate_image_permit(missing, Ok(7), None, Err(19), 41),
+    ));
+    assert!(matches!(
+        validate_image_permit(missing, Ok(7), None, 41),
         Err(41)
-    );
-    assert_eq!(
-        validate_image_permit(authority, Ok(7), None, Err(19), 41),
-        Ok(())
-    );
-    assert_eq!(
-        validate_image_permit(authority, Ok(7), Some(saved), Ok("home"), 41),
-        Ok(())
-    );
-    assert_eq!(
-        validate_image_permit(authority, Ok(7), Some(saved), Err(19), 41),
-        Err(19)
-    );
-    assert_eq!(
-        validate_image_permit(authority, Ok(8), Some(saved), Err(19), 41),
+    ));
+    assert!(matches!(
+        validate_image_permit(authority, Ok(7), None, 41),
+        Ok(PermitValidation::Ready)
+    ));
+    assert!(matches!(
+        validate_image_permit(authority, Ok(8), Some(saved), 41),
         Err(41)
-    );
-    assert_eq!(
-        validate_image_permit(authority, Ok(7), Some(saved), Ok("other"), 41),
-        Err(41)
-    );
+    ));
+    let Ok(PermitValidation::ReadHome {
+        transition: known,
+        source,
+    }) = validate_image_permit(authority, Ok(7), Some(saved), 41)
+    else {
+        panic!("a matching launch must read the retained Home");
+    };
+    assert_eq!(known.operation, "op");
+    assert_eq!(known.generation, 7);
+    assert_eq!(source.home, "home");
+    assert!(launch_source(known, source, "home", 8, "new", "target"));
+    assert!(!launch_source(known, source, "other", 8, "new", "target"));
     let suspend = PermitPin {
         transition: TransitionPin {
             action: Suspend,
@@ -1042,7 +1070,7 @@ fn launch_validation_refuses_in_the_store_order() {
         },
         predecessor: None,
     };
-    assert_eq!(
+    assert!(matches!(
         validate_image_permit(
             PermitAuthority {
                 action: Suspend,
@@ -1050,11 +1078,10 @@ fn launch_validation_refuses_in_the_store_order() {
             },
             Ok(7),
             Some(suspend),
-            Err(19),
             41
         ),
-        Ok(())
-    );
+        Ok(PermitValidation::Ready)
+    ));
 }
 
 #[test]
@@ -1391,6 +1418,104 @@ fn refresh_requires_the_exact_prior_and_a_still_open_suspend() {
         select(next, old, false, Err(41)),
         Ok(PermitChange::Superseded)
     ));
+}
+
+#[test]
+fn target_read_keeps_the_original_fence_and_image() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        image_target_read, ImageTargetRead,
+    };
+    let target = ImageTargetRead {
+        operation: "op",
+        origin: 7,
+        generation: 8,
+        original_image: "old",
+        rollback_image: Some("old"),
+        immutable_target: true,
+    };
+    assert!(image_target_read("op", 7, 8, target));
+    assert!(!image_target_read("other", 7, 8, target));
+    assert!(!image_target_read("op", 9, 8, target));
+    assert!(!image_target_read("op", 7, 9, target));
+    for changed in [
+        ImageTargetRead {
+            rollback_image: None,
+            ..target
+        },
+        ImageTargetRead {
+            rollback_image: Some("new"),
+            ..target
+        },
+        ImageTargetRead {
+            immutable_target: false,
+            ..target
+        },
+    ] {
+        assert!(!image_target_read("op", 7, 8, changed));
+    }
+}
+
+#[test]
+fn anchor_replay_uses_the_first_absolute_deadline() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        reserve_anchor, stored_anchor, ReserveAnchor,
+    };
+    assert!(stored_anchor(8, 9, 1));
+    assert!(!stored_anchor(8, 9, 0));
+    assert!(!stored_anchor(8, 10, 1));
+    assert!(!stored_anchor(u64::MAX, 0, 1));
+    let retained = (9, 5000);
+    let proposed = (9, 4000);
+    assert!(matches!(
+        reserve_anchor(None, proposed),
+        ReserveAnchor::Insert((9, 4000))
+    ));
+    assert!(matches!(
+        reserve_anchor(Some((retained, true)), proposed),
+        ReserveAnchor::Replay((9, 5000))
+    ));
+    assert!(matches!(
+        reserve_anchor(Some((retained, false)), proposed),
+        ReserveAnchor::Refuse
+    ));
+}
+
+#[test]
+fn closed_launch_must_match_its_recorded_transition() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::closed_target;
+    let saved = transition();
+    assert!(closed_target(None, None));
+    assert!(closed_target(Some(saved), Some(saved)));
+    assert!(!closed_target(Some(saved), None));
+    assert!(!closed_target(None, Some(saved)));
+    for changed in [
+        TransitionPin {
+            operation: "another",
+            ..saved
+        },
+        TransitionPin {
+            runtime: "other",
+            ..saved
+        },
+        TransitionPin {
+            uid: "other",
+            ..saved
+        },
+        TransitionPin {
+            version: "2",
+            ..saved
+        },
+        TransitionPin {
+            generation: 8,
+            ..saved
+        },
+        TransitionPin {
+            action: Suspend,
+            ..saved
+        },
+    ] {
+        assert!(!closed_target(Some(saved), Some(changed)));
+    }
 }
 
 #[test]
