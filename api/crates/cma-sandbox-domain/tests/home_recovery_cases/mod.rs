@@ -52,17 +52,17 @@ fn a_claim_ends_with_release_or_cleanup() {
 
 #[test]
 fn a_pool_record_decides_its_claim_before_the_receipt() {
-    let from_pool = |pool: (Option<(&'static str, u8)>, u8)| {
+    let from_pool = |pool: (Option<(&'static str, u8)>, u8)| -> Result<_, &str> {
         native_claim_source(
             Some(pool),
             |claim, request| claim.1 == request,
             || panic!("the receipt was read"),
         )
     };
-    assert_eq!(from_pool((Some(("pool", 1)), 1)), Some(("pool", 1)));
-    assert_eq!(from_pool((Some(("pool", 1)), 2)), None);
-    assert_eq!(from_pool((None, 1)), None);
-    for received in [Some("receipt"), None] {
+    assert_eq!(from_pool((Some(("pool", 1)), 1)), Ok(Some(("pool", 1))));
+    assert_eq!(from_pool((Some(("pool", 1)), 2)), Ok(None));
+    assert_eq!(from_pool((None, 1)), Ok(None));
+    for received in [Ok(Some("receipt")), Ok(None), Err("invalid receipt")] {
         let claim = native_claim_source(
             None::<(Option<&str>, u8)>,
             |_, _| panic!("no pool claim was recorded"),
@@ -196,27 +196,28 @@ fn quiescence_keeps_the_original_record_error() {
 fn detached_claim_requires_both_validations_before_its_four_names() {
     use ReceivedHomeClaim::*;
     let valid = Ok::<(), &str>(());
-    let invalid = Err::<(), &str>("foreign");
+    let invalid_receipt = Err::<(), &str>("invalid receipt");
+    let invalid_request = Err::<(), &str>("invalid request");
     let view = Some(Some((9, "claim", "uid", "version", "sandbox")));
     assert_eq!(
         received_home_claim::<i32, _>(Some(&valid), None, None),
-        ReadAuthority
+        Ok(ReadAuthority)
     );
     assert_eq!(
         received_home_claim(Some(&valid), view, None),
-        ReadRequest(9)
+        Ok(ReadRequest(9))
     );
     assert_eq!(
-        received_home_claim(Some(&invalid), view, Some(&valid)),
-        Refused
+        received_home_claim(Some(&invalid_receipt), view, Some(&invalid_request)),
+        Err(&"invalid receipt")
     );
     assert_eq!(
-        received_home_claim(Some(&valid), view, Some(&invalid)),
-        Refused
+        received_home_claim(Some(&valid), view, Some(&invalid_request)),
+        Err(&"invalid request")
     );
     assert_eq!(
         received_home_claim(Some(&valid), view, Some(&valid)),
-        Accepted(9)
+        Ok(Accepted(9))
     );
     for (name, uid, version, sandbox) in [
         ("", "uid", "version", "sandbox"),
@@ -230,7 +231,7 @@ fn detached_claim_requires_both_validations_before_its_four_names() {
                 Some(Some((9, name, uid, version, sandbox))),
                 Some(&valid)
             ),
-            Refused
+            Ok(Refused)
         );
     }
 }

@@ -1,5 +1,5 @@
 --- a/src/home_recovery_spec.rs
 +++ b/src/home_recovery_spec.rs
-@@ -158,1 +158,1 @@
--                    result == ReceivedHomeClaim::Accepted(claim)
-+                    result == ReceivedHomeClaim::Accepted(claim) || result is Refused
+@@ -159,1 +159,1 @@
+-                        Err(error) => result is Err && *result->Err_0 == error,
++                        Err(_) => result is Err || result == Ok::<ReceivedHomeClaim<C>, &E>(ReceivedHomeClaim::Refused),

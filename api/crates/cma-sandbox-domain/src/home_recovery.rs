@@ -58,25 +58,25 @@ pub fn claim_is_retained(released: bool, pool: Option<(bool, bool)>) -> bool {
     }
 }
 
-/// Rule — A pool record alone decides its claim, and only for its own request. Without a record the receipt decides.
+/// Rule — A pool record alone decides its claim, and only for its own request. Without a record keep the receipt's claim or error.
 #[cfg_attr(verus_keep_ghost, verus_spec(claim =>
     requires native_claim_has_one_answer(pool, same_request, received),
     ensures native_claim_rule(pool, same_request, received, claim)
 ))]
-pub fn native_claim_source<C, Q>(
+pub fn native_claim_source<C, Q, E>(
     pool: Option<(Option<C>, Q)>,
     same_request: impl FnOnce(&C, Q) -> bool,
-    received: impl FnOnce() -> Option<C>,
-) -> Option<C> {
+    received: impl FnOnce() -> Result<Option<C>, E>,
+) -> Result<Option<C>, E> {
     match pool {
         Some((Some(claim), request)) => {
             if same_request(&claim, request) {
-                Some(claim)
+                Ok(Some(claim))
             } else {
-                None
+                Ok(None)
             }
         }
-        Some((None, _)) => None,
+        Some((None, _)) => Ok(None),
         None => received(),
     }
 }
@@ -191,28 +191,31 @@ pub enum ReceivedHomeClaim<C> {
     Accepted(C),
 }
 
-/// Rule — Validate the receipt before native authority, the actual claim request before its names, and return only that claim.
+/// Rule — Validate the receipt before native authority and the actual claim request before its names. Preserve the first validation error.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
     received_home_claim_result(receipt, authority, request, result),
 ))]
-pub fn received_home_claim<C, E>(
-    receipt: Option<&Result<(), E>>,
+pub fn received_home_claim<'e, C, E>(
+    receipt: Option<&'e Result<(), E>>,
     authority: Option<Option<(C, &str, &str, &str, &str)>>,
-    request: Option<&Result<(), E>>,
-) -> ReceivedHomeClaim<C> {
+    request: Option<&'e Result<(), E>>,
+) -> Result<ReceivedHomeClaim<C>, &'e E> {
     use ReceivedHomeClaim::*;
-    if !matches!(receipt, Some(Ok(()))) {
-        return Refused;
+    match receipt {
+        None => return Ok(Refused),
+        Some(Err(error)) => return Err(error),
+        Some(Ok(())) => {}
     }
     let Some(authority) = authority else {
-        return ReadAuthority;
+        return Ok(ReadAuthority);
     };
     let Some((claim, name, uid, version, sandbox_uid)) = authority else {
-        return Refused;
+        return Ok(Refused);
     };
     match request {
-        None => ReadRequest(claim),
-        Some(Ok(())) if received_claim_named(name, uid, version, sandbox_uid) => Accepted(claim),
-        _ => Refused,
+        None => Ok(ReadRequest(claim)),
+        Some(Err(error)) => Err(error),
+        Some(Ok(())) if received_claim_named(name, uid, version, sandbox_uid) => Ok(Accepted(claim)),
+        Some(Ok(())) => Ok(Refused),
     }
 }
