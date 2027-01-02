@@ -24,6 +24,49 @@ pub enum WorkspaceDisplacement {
     SettleInterrupted,
 }
 
+/// Comparison of the provider observation with the parent read under the publication lock.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct WorkspaceObservedParent {
+    pub revision: u64,
+    pub same_runtime: bool,
+    pub same_home: bool,
+    pub same_status: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceStopSource {
+    Recorded,
+    Observed,
+    Refuse,
+}
+
+// Rule — Settlement prefers the recorded stop, and a supplied fresh observation must still name the locked parent.
+#[cfg_attr(verus_keep_ghost, verus_spec(source => ensures workspace_stop_source_rule(locked_revision, has_recorded_stop, observation, source)))]
+pub fn workspace_stop_source(
+    locked_revision: u64,
+    has_recorded_stop: bool,
+    observation: Option<WorkspaceObservedParent>,
+) -> WorkspaceStopSource {
+    if let Some(parent) = observation {
+        if parent.revision != locked_revision
+            || !parent.same_runtime
+            || !parent.same_home
+            || !parent.same_status
+        {
+            return WorkspaceStopSource::Refuse;
+        }
+    }
+    if has_recorded_stop {
+        WorkspaceStopSource::Recorded
+    } else if observation.is_some() {
+        WorkspaceStopSource::Observed
+    } else {
+        WorkspaceStopSource::Refuse
+    }
+}
+
 /// Rule — Continue on the original Runtime or before the first pin. Settle a displaced pin only with exact stop evidence. Otherwise wait.
 ///
 /// `stopped` comes from a qualified physical observation for the Sandbox. A missing

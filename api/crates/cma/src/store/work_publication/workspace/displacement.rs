@@ -7,8 +7,9 @@ use crate::store::work_claim_authority::workspace_claim;
 use crate::store::workspace_admission::commit::WORKSPACE_PREDECESSOR_POD;
 use cma_operation_runner::workspace::displacement::{
     interruption_readback, workspace_displacement, workspace_pause_stop,
-    workspace_replacement_stop, workspace_runtime_loss_predecessor, WorkspaceDisplacement,
-    WorkspacePredecessorIdentity, WorkspaceReplacementObservation, WorkspaceRuntimePin,
+    workspace_replacement_stop, workspace_runtime_loss_predecessor, workspace_stop_source,
+    WorkspaceDisplacement, WorkspaceObservedParent, WorkspacePredecessorIdentity,
+    WorkspaceReplacementObservation, WorkspaceRuntimePin, WorkspaceStopSource,
 };
 use layer2_core::sandbox::store::WorkAuthority;
 use mongodb::{
@@ -902,17 +903,23 @@ async fn stage(
         .map_err(ApplyError::Driver)?
         .ok_or_else(conflict)?;
     let persisted_stop = row.get(STOP).cloned();
-    if let Some((observed, proof)) = fresh_stop {
-        if parent.revision != observed.revision
-            || parent.runtime != observed.runtime
-            || parent.lifecycle.home != observed.lifecycle.home
-            || parent.status != observed.status
-        {
-            return Err(conflict());
-        }
-        if persisted_stop.is_none() {
+    let observed_parent = fresh_stop
+        .as_ref()
+        .map(|(observed, _)| WorkspaceObservedParent {
+            revision: observed.revision,
+            same_runtime: parent.runtime == observed.runtime,
+            same_home: parent.lifecycle.home == observed.lifecycle.home,
+            same_status: parent.status == observed.status,
+        });
+    match (
+        workspace_stop_source(parent.revision, persisted_stop.is_some(), observed_parent),
+        fresh_stop,
+    ) {
+        (WorkspaceStopSource::Recorded, _) => {}
+        (WorkspaceStopSource::Observed, Some((_, proof))) => {
             row.insert(STOP, proof);
         }
+        _ => return Err(conflict()),
     }
     let current = crate::store::workspaces::read_workspace(&row).map_err(ApplyError::Domain)?;
     if !crate::store::work_lease_update::workspace_matches(Some(&current), claimed)

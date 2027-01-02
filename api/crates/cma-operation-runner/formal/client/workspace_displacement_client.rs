@@ -3,6 +3,19 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn check_workspace_stop_source() {
+    let exact = WorkspaceObservedParent {
+        revision: 7, same_runtime: true, same_home: true, same_status: true,
+    };
+    let retired = WorkspaceObservedParent { same_status: false, ..exact };
+    let recorded = workspace_stop_source(7, true, Some(exact));
+    let observed = workspace_stop_source(7, false, Some(exact));
+    let changed = workspace_stop_source(8, true, Some(exact));
+    let status_changed = workspace_stop_source(7, false, Some(retired));
+    let absent = workspace_stop_source(7, false, None);
+    assert(recorded is Recorded && observed is Observed && changed is Refuse && status_changed is Refuse && absent is Refuse); // checks workspace_stop_source_rule with workspace_displacement_client::check_workspace_stop_source in workspace_displacement::settlement_uses_a_stop_for_the_locked_parent
+}
+
 pub fn check_workspace_displacement(
     pin: WorkspaceRuntimePin<'_>, successor: WorkspaceRuntimePin<'_>,
 )

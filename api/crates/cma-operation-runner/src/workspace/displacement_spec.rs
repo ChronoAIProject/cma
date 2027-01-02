@@ -1,5 +1,18 @@
 verus! {
 
+pub open spec fn workspace_stop_source_rule(
+    locked_revision: u64, has_recorded_stop: bool, observation: Option<WorkspaceObservedParent>,
+    source: WorkspaceStopSource,
+) -> bool {
+    let locked_observation = match observation {
+        None => true,
+        Some(parent) => (parent.revision, parent.same_runtime, parent.same_home, parent.same_status)
+            == (locked_revision, true, true, true),
+    };
+    &&& (source is Recorded <==> locked_observation && has_recorded_stop)
+    &&& (source is Observed <==> locked_observation && !has_recorded_stop && observation is Some)
+}
+
 pub open spec fn same_workspace_runtime_rule(
     expected: WorkspaceRuntimePin<'_>, observed: WorkspaceRuntimePin<'_>, result: bool,
 ) -> bool {

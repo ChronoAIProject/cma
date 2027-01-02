@@ -3,6 +3,62 @@ use cma_operation_runner::workspace::displacement::{
 };
 
 #[test]
+fn settlement_uses_a_stop_for_the_locked_parent() {
+    use cma_operation_runner::workspace::displacement::{
+        workspace_stop_source, WorkspaceObservedParent, WorkspaceStopSource,
+    };
+    let exact = WorkspaceObservedParent {
+        revision: 7,
+        same_runtime: true,
+        same_home: true,
+        same_status: true,
+    };
+    assert_eq!(
+        workspace_stop_source(7, true, None),
+        WorkspaceStopSource::Recorded
+    );
+    assert_eq!(
+        workspace_stop_source(7, false, None),
+        WorkspaceStopSource::Refuse
+    );
+    assert_eq!(
+        workspace_stop_source(7, true, Some(exact)),
+        WorkspaceStopSource::Recorded
+    );
+    assert_eq!(
+        workspace_stop_source(7, false, Some(exact)),
+        WorkspaceStopSource::Observed
+    );
+    for changed in [
+        WorkspaceObservedParent {
+            revision: 6,
+            ..exact
+        },
+        WorkspaceObservedParent {
+            same_runtime: false,
+            ..exact
+        },
+        WorkspaceObservedParent {
+            same_home: false,
+            ..exact
+        },
+        WorkspaceObservedParent {
+            same_status: false,
+            ..exact
+        },
+    ] {
+        assert_eq!(
+            workspace_stop_source(7, true, Some(changed)),
+            WorkspaceStopSource::Refuse
+        );
+        assert_eq!(
+            workspace_stop_source(7, false, Some(changed)),
+            WorkspaceStopSource::Refuse
+        );
+    }
+}
+
+#[test]
 fn displaced_create_uses_only_the_exact_old_runtime() {
     let pin = WorkspaceRuntimePin {
         sandbox_id: "sandbox",

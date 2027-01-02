@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -9,3 +9,3 @@
+         Some(parent) => (parent.revision, parent.same_runtime, parent.same_home, parent.same_status)
+-            == (locked_revision, true, true, true),
++            == (parent.revision, true, true, true),
+     };
