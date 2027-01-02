@@ -18,6 +18,9 @@ use tokio::time::Instant;
 #[path = "home/dispatch.rs"]
 mod dispatch;
 
+#[path = "home/runtime_binding.rs"]
+mod runtime_binding;
+
 use super::fenced_timeout::{OperationContext, PhaseBError};
 use super::initial_runtime::InitialRuntimePurpose;
 use super::native_create::{provider_failure, retry};
@@ -432,6 +435,24 @@ impl SandboxWorker {
             .provision_runtime(&request)
             .await
             .map_err(|error| provider_failure(ctx, error))?;
+        if self.config.provision_engine_enabled {
+            use cma_operation_runner::fenced_timeout::provision_runtime_binding::bind_provision_runtime;
+
+            let effects = runtime_binding::RuntimeBindingEffects {
+                adapter,
+                store,
+                ctx,
+            };
+            return bind_provision_runtime(
+                &effects,
+                &request,
+                handle,
+                runtime_version,
+                ctx.runtime_generation,
+                parent,
+            )
+            .await;
+        }
         let status = crate::sandbox::runtime_attachment::provisioned_runtime_status(
             adapter,
             &request.spec,
