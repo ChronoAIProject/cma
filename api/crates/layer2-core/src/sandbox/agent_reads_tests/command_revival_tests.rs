@@ -93,6 +93,79 @@ async fn transaction(
 }
 
 #[tokio::test]
+async fn worker_prepares_only_the_exact_revival_proof() {
+    struct Preparation {
+        authorization: std::sync::Mutex<Option<QueuedCommandAuthorization>>,
+        prepared: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl AgentCommandExecution for Preparation {
+        async fn check_queued(&self, _: &AdmittedAgentCommand) -> CommandReadiness {
+            CommandReadiness::NeedsPreparation
+        }
+
+        async fn check_queued_with_authority(
+            &self,
+            _: &AdmittedAgentCommand,
+        ) -> (CommandReadiness, Option<QueuedCommandAuthorization>) {
+            (CommandReadiness::NeedsPreparation, self.authorization.lock().unwrap().take())
+        }
+
+        async fn prepare_authorized_revival(
+            &self,
+            proof: Arc<CommandRevivalAuthorization>,
+        ) -> Result<(), CommandPreparationError> {
+            proof.current_snapshot().await.unwrap();
+            self.prepared.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+
+        async fn prepare_queued(
+            &self,
+            _: &AdmittedAgentCommand,
+        ) -> Result<(), CommandPreparationError> {
+            panic!("the plain preparation path must not run")
+        }
+
+        async fn execute(&self, _: &AdmittedAgentCommand) -> CommandAttempt {
+            panic!("preparation must not send input")
+        }
+    }
+
+    let (store, access, _, _, command) = pending().await;
+    let (_, other_access, _, _, other) = pending().await;
+    let (live_store, live_access, _, agent) = execution_fixture(MAX_MEMBERSHIP_AGE).await;
+    grant(&live_store, ShareMode::OrgRoles).await;
+    let live = claim(&live_store, &agent, "admin").await;
+    let execution = live_access
+        .authorize_command_execution(&context("admin"), "selected-credential", &live.receipt.envelope)
+        .await
+        .unwrap();
+    let id = &command.receipt.envelope.command_id;
+    for (authorization, accepted) in [
+        (QueuedCommandAuthorization::Revive(proof(&access, &command).await), true),
+        (QueuedCommandAuthorization::Revive(proof(&other_access, &other).await), false),
+        (QueuedCommandAuthorization::Execute(execution), false),
+    ] {
+        let preparation = Arc::new(Preparation {
+            authorization: std::sync::Mutex::new(Some(authorization)),
+            prepared: AtomicUsize::new(0),
+        });
+        let worker = AgentCommandWorker::new(store.clone(), preparation.clone(), "worker".into()).unwrap();
+        let result = worker.run_scheduled(id).await;
+        if accepted {
+            assert!(!result.unwrap().is_zero());
+            assert_eq!(preparation.prepared.load(Ordering::SeqCst), 1);
+        } else {
+            assert_eq!(result, Err(CommandLedgerError::Corrupt));
+            assert_eq!(preparation.prepared.load(Ordering::SeqCst), 0);
+        }
+        assert_eq!(store.get_command(id).await.unwrap(), Some(command.clone()));
+    }
+}
+
+#[tokio::test]
 async fn cold_revival_keeps_new_interactive_messages_alive_without_resetting_old_deadlines() {
     let (store, access, authority, _, old) = pending().await;
     let activation = proof(&access, &old).await;

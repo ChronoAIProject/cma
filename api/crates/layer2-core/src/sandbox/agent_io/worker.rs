@@ -648,7 +648,7 @@ impl AgentCommandWorker {
         self.settle(&command, Some(claim), attempt).await
     }
 
-    // formal: blocked — Prepare an eligible command and apply a guarded refusal or recheck. | Clock, asynchronous preparation and the retained revival proof | turn_preparation checks the queue window, exact revival authority and observed rejection before pacing. | sandbox::agent_io::worker::renew::renew_tests::paused_revival_precedes_owner_claim_but_delivery_still_requires_the_owner
+    // formal: blocked — Prepare an eligible command and apply a guarded refusal or recheck. | Clock, asynchronous preparation and the retained revival proof | turn_preparation checks the queue window, exact revival authority and observed rejection before pacing. | sandbox::agent_operation_tests::command_driver_tests::preparation::another_workers_claim_fences_a_late_preparation_refusal
     async fn prepare_unclaimed(
         &self,
         id: &AgentCommandId,

@@ -154,6 +154,30 @@ async fn blocked_adoption_skips_new_authorization_but_keeps_the_local_owner_runn
 }
 
 #[tokio::test]
+async fn changed_receipt_and_changed_inline_row_cannot_publish_a_refusal() {
+    let (store, worker, original, claim) = claimed(false);
+    let mut changed = original.clone();
+    changed.receipt.event_cursor += 1;
+    changed.validate().unwrap();
+    store.state.lock().unwrap().command = changed.clone();
+    let reject = CommandAttempt::Reject(CommandFailureCode::ExecutionFailed);
+    assert_eq!(
+        worker.settle(&original, Some(&claim), reject).await,
+        Err(CommandLedgerError::Corrupt)
+    );
+    assert_eq!(store.state.lock().unwrap().command, changed);
+
+    let mut changed = original.clone();
+    changed.revision += 1;
+    changed.validate().unwrap();
+    store.state.lock().unwrap().command = changed.clone();
+    assert_eq!(worker.settle(&original, None, reject).await, Ok(Duration::ZERO));
+    let state = store.state.lock().unwrap();
+    assert_eq!(state.command, changed);
+    assert_eq!((state.releases, state.reconciles), (0, 0));
+}
+
+#[tokio::test]
 async fn expired_stop_settles_in_the_same_attempt_and_preserves_a_newer_claim() {
     for handoff in [None, Some(false), Some(true)] {
         let (store, worker, mut original, claim) = claimed(true);
