@@ -1,9 +1,10 @@
 use cma_am_mongo_primitives::guarded::{check_fence, transition_with_fence_where, FenceCheck};
 use cma_am_mongo_primitives::transactions::commit_with;
 use cma_operation_runner::fenced_timeout::start_agent_rules::{
-    startup_retry_action, startup_rollback_evidence, startup_rollback_marker, startup_write,
-    startup_write_settlement, StartupRetryAction, StartupRollbackClock, StartupRollbackEvidence,
-    StartupRollbackMarker, StartupWrite, StartupWriteSettlement, StoredStartupRollback,
+    startup_open_lease, startup_retry_action, startup_rollback_evidence, startup_rollback_marker,
+    startup_write, startup_write_settlement, StartupOpenLease, StartupRetryAction,
+    StartupRollbackClock, StartupRollbackEvidence, StartupRollbackMarker, StartupWrite,
+    StartupWriteSettlement, StoredStartupRollback,
 };
 use cma_operation_runner::fenced_timeout::{
     driver_rules::typed_timeout_refresh, TimeoutCustodyRefresh,
@@ -231,20 +232,18 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
             .await
     }
 
+    // formal: core — Select the exact original Open fence before reading the retained request. | cma_operation_runner::fenced_timeout::start_agent_rules::startup_open_lease
     async fn open_material(&self) -> Result<Option<StartupOpenMaterial>, SandboxStoreError> {
-        if self.claim.lease.phase != OpExecPhase::Executing {
-            return Ok(None);
-        }
-        let originating_fence = self.claim.lease.originating_fence();
-        if originating_fence == 0 || originating_fence > self.claim.lease.op_fence {
-            return Err(SandboxStoreError::Corrupt(
+        match startup_open_lease(&self.claim.lease.observe()) {
+            StartupOpenLease::Dormant => Ok(None),
+            StartupOpenLease::InvalidOrigin => Err(SandboxStoreError::Corrupt(
                 "Invalid originating Agent fence".into(),
-            ));
+            )),
+            StartupOpenLease::Executing(originating_fence) => Ok(Some(StartupOpenMaterial {
+                originating_fence,
+                payload: self.claim.startup_open_payload.clone(),
+            })),
         }
-        Ok(Some(StartupOpenMaterial {
-            originating_fence,
-            payload: self.claim.startup_open_payload.clone(),
-        }))
     }
 
     async fn pin_open_payload(
