@@ -335,8 +335,8 @@ pub fn check_turn_input(observed: InputObservation) {
     let missing = turn_input_guard(InputObservation::Snapshot(None));
     let stale = turn_input_guard(InputObservation::Fence(false));
     let current = turn_input_guard(InputObservation::Fence(true));
-    let ghost exact = (step is Send <==> observed matches InputObservation::Fence(valid) && valid)
-        && (step is CheckFence <==> observed matches InputObservation::Snapshot(Some(valid)) && valid)
+    let ghost exact = (step is Send <==> (observed matches InputObservation::Fence(valid) && valid))
+        && (step is CheckFence <==> (observed matches InputObservation::Snapshot(Some(valid)) && valid))
         && retry is Unavailable && refused is Refuse && missing is Refuse && stale is Refuse && current is Send;
     assert(exact); // checks turn_input_result with turn_client::check_turn_input in fenced_timeout::turn::guard_rechecks_authority_after_the_exact_snapshot
 }
@@ -358,11 +358,11 @@ pub fn check_turn_bind_gate(gate: BindGate<'_>) {
         guarded: true, before_restart: false, restarting: false, queued: true, dispatched: false,
         expired: true, agent: "a", proposed: "a", command: "a", stopping: true, blocked: true,
     });
-    let ghost exact = (step is InspectOperation ==> gate matches BindGate::Queue {
+    let ghost exact = (step is InspectOperation ==> (gate matches BindGate::Queue {
         guarded, before_restart, restarting, queued, dispatched, expired,
         agent, proposed, command, stopping, blocked,
     } && guarded && !before_restart && !restarting && queued && !dispatched && !expired
-        && agent@ == proposed@ && agent@ == command@ && !stopping && !blocked)
+        && agent@ == proposed@ && agent@ == command@ && !stopping && !blocked))
         && missing is Authorization && corrupt is Corrupt && selected is Execution
         && foreign is Conflict && expired is Expired;
     assert(exact); // checks turn_bind_gate_result with turn_client::check_turn_bind_gate in fenced_timeout::turn::bind_preserves_authority_custody_and_expiry_order
@@ -386,9 +386,9 @@ pub fn check_turn_bind_write(evidence: BindEvidence<'_>) {
     let good = turn_bind_write(BindEvidence::Payload {
         intent: true, text: true, metadata: true, revision: 9,
     });
-    let ghost exact = (step matches BindWrite::Write(next) ==> evidence matches BindEvidence::Payload {
+    let ghost exact = (step matches BindWrite::Write(next) ==> (evidence matches BindEvidence::Payload {
         intent, text, metadata, revision,
-    } && intent && text && metadata && next as int == revision as int + 1)
+    } && intent && text && metadata && next as int == revision as int + 1))
         && log is Conflict && stale is WrongGeneration && task is Conflict && bad is Conflict
         && (good matches BindWrite::Write(n) && n == 10);
     assert(exact); // checks turn_bind_write_result with turn_client::check_turn_bind_write in fenced_timeout::turn::bind_requires_the_first_log_and_exact_payload_before_revision
@@ -401,9 +401,9 @@ pub fn check_turn_drive(observed: DriveObservation<u64>) {
     let tied = turn_drive(DriveObservation::Poll { renewal_ended: true, completed: Some(7u64) });
     let timeout = turn_drive(DriveObservation::<u64>::Poll { renewal_ended: false, completed: None });
     let result = turn_drive(DriveObservation::Poll { renewal_ended: false, completed: Some(7u64) });
-    let ghost exact = (step matches DriveStep::Settle(value) ==> observed matches DriveObservation::Poll {
+    let ghost exact = (step matches DriveStep::Settle(value) ==> (observed matches DriveObservation::Poll {
         renewal_ended, completed,
-    } && !renewal_ended && completed == Some(value)) && exhausted is Abort && live is Execute
+    } && !renewal_ended && completed == Some(value))) && exhausted is Abort && live is Execute
         && tied is Retry && timeout is Retry && (result matches DriveStep::Settle(value) && value == 7);
     assert(exact); // checks turn_drive_result with turn_client::check_turn_drive in fenced_timeout::turn::drive_stops_at_cutoff_and_prioritizes_renewal_loss
 }
@@ -420,12 +420,12 @@ pub fn check_turn_bind_input(input: BindInput) {
     });
     let missing = turn_bind_input(BindInput::Answer { resolved: false });
     let bad = turn_bind_input(BindInput::Text { converted: false });
-    let ghost exact = (step is Message || step is MessageWithMetadata ==> input matches BindInput::Message {
+    let ghost exact = (step is Message || step is MessageWithMetadata ==> (input matches BindInput::Message {
         ready, has_turn, undelivered, first_permits, targeted, sequence, turn,
         after, latest, second_log, metadata,
     } && ready && !has_turn && !undelivered && (first_permits matches Some(allowed) && allowed) && !targeted
         && turn as int == sequence as int + 1 && (second_log matches Some(log) && log) && (after is None || after == latest)
-        && (step is MessageWithMetadata <==> metadata))
+        && (step is MessageWithMetadata <==> metadata)))
         && busy is Conflict && stale is Conflict && missing is Conflict && bad is NotAdmissible;
     assert(exact); // checks turn_bind_input_result with turn_client::check_turn_bind_input in fenced_timeout::turn::binding_requires_a_vacant_turn_and_the_expected_log
 }
@@ -439,9 +439,9 @@ pub fn check_turn_memory_work(work: MemoryWork) {
     let terminal = turn_memory_work(MemoryWork::Readback { dispatched: true, terminal: true });
     let retry = turn_memory_work(MemoryWork::RetryAuthority { deferred: true });
     let unchanged = turn_memory_work(MemoryWork::Evidence { changed: false });
-    let ghost exact = (step is Publish ==> work matches MemoryWork::Evidence { changed } && changed)
-        && (step is Fold ==> work matches MemoryWork::Readback { dispatched, terminal }
-            && dispatched && !terminal)
+    let ghost exact = (step is Publish ==> (work matches MemoryWork::Evidence { changed } && changed))
+        && (step is Fold ==> (work matches MemoryWork::Readback { dispatched, terminal }
+            && dispatched && !terminal))
         && busy is Skip && stale is Corrupt && overflow is Corrupt && startup is Stale
         && terminal is Return && retry is VerifyRetry && unchanged is Return;
     assert(exact); // checks turn_memory_work_result with turn_client::check_turn_memory_work in fenced_timeout::turn::memory_reconciles_only_retained_work_and_publishes_changes_once
@@ -462,8 +462,8 @@ pub fn check_turn_refusal(facts: RefusalFacts) {
         timeout: false, expired: false, revision: 3, precise: true, legacy_differs: true,
     });
     let ghost exact = (step matches RefusalStep::Write { revision, precise, warn } ==>
-        facts matches RefusalFacts::Record { timeout, expired, revision: prior, precise: keep, legacy_differs }
-        && (!timeout || expired) && revision as int == prior as int + 1 && precise == keep && warn == legacy_differs)
+        (facts matches RefusalFacts::Record { timeout, expired, revision: prior, precise: keep, legacy_differs }
+        && (!timeout || expired) && revision as int == prior as int + 1 && precise == keep && warn == legacy_differs))
         && held is Stale && invalid is Invalid && premature is Invalid
         && (precise matches RefusalStep::Write { revision, precise, warn } && revision == 4 && precise && warn);
     assert(exact); // checks turn_refusal_result with turn_client::check_turn_refusal in fenced_timeout::turn::refusal_preserves_claim_custody_and_the_original_failure
@@ -482,9 +482,9 @@ pub fn check_turn_evidence(facts: FoldEvidence<'_>) {
     let foreign = turn_evidence(FoldEvidence::Release { terminal: true, delivered: true, same_claim: false });
     let retained = turn_evidence(FoldEvidence::Release { terminal: false, delivered: false, same_claim: true });
     let replay = turn_evidence(FoldEvidence::Publish { unchanged: true, revision: u64::MAX });
-    let ghost exact = (step is ClearBoth ==> facts matches FoldEvidence::Release {
+    let ghost exact = (step is ClearBoth ==> (facts matches FoldEvidence::Release {
         terminal, delivered, same_claim,
-    } && same_claim && (terminal || delivered)) && lost is RuntimeLost && wrong is Continue
+    } && same_claim && (terminal || delivered))) && lost is RuntimeLost && wrong is Continue
         && foreign is ClearCommand && retained is Retain && replay is Unchanged;
     assert(exact); // checks turn_evidence_result with turn_client::check_turn_evidence in fenced_timeout::turn::evidence_never_releases_a_successor_or_rewrites_a_replay
 }
@@ -601,9 +601,9 @@ pub fn check_turn_evidence_key(expected: EvidenceKey<'_>, observed: Option<Evide
     }));
     let ghost exact = (equal ==> observed matches Some(current)
         && current.claim.fence == expected.claim.fence && current.claim.holder@ == expected.claim.holder@
-        && (expected.dispatch matches Some(original) ==> current.dispatch matches Some(actual)
+        && (expected.dispatch matches Some(original) ==> (current.dispatch matches Some(actual)
             && actual.generation == original.generation && actual.turn == original.turn
-            && actual.fenced_at@ == original.fenced_at@))
+            && actual.fenced_at@ == original.fenced_at@)))
         && same && !missing && !newer && !stale;
     assert(exact); // checks turn_evidence_key_result with turn_client::check_turn_evidence_key in fenced_timeout::turn::dispatch_evidence_requires_the_original_lease_and_publication
 }

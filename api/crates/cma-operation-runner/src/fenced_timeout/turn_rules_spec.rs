@@ -544,9 +544,11 @@ pub open spec fn turn_metadata_at(left: MetadataFields<'_>, right: MetadataField
 
 pub open spec fn turn_payload_result(payload: BindPayload<'_>, equal: bool) -> bool {
     match payload {
-        BindPayload::Intent { expected, observed } =>
-            equal <==> expected.kind@ == observed.kind@ && expected.value == observed.value
-                && expected.decision == observed.decision,
+        BindPayload::Intent { expected, observed } => {
+            let same = expected.kind@ == observed.kind@ && expected.value == observed.value;
+            let exact = same && expected.decision == observed.decision;
+            (exact ==> equal) && (equal ==> exact)
+        }
         BindPayload::Text { expected, observed } =>
             equal <==> (expected is None && observed@.len() == 0)
                 || (expected matches Some(text) && observed@.len() == 1 && observed@[0]@ == text@),

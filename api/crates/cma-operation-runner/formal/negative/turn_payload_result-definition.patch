@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/turn_rules_spec.rs
 +++ b/src/fenced_timeout/turn_rules_spec.rs
-@@ -547,3 +547,3 @@
-             equal <==> expected.kind@ == observed.kind@ && expected.value == observed.value
--                && expected.decision == observed.decision,
-+                && expected.decision.is_some() == observed.decision.is_some(),
-         BindPayload::Text { expected, observed } =>
+@@ -549,3 +549,3 @@
+             let exact = same && expected.decision == observed.decision;
+-            (exact ==> equal) && (equal ==> exact)
++            (exact ==> equal) && (equal ==> same && expected.decision.is_some() == observed.decision.is_some())
+         }
