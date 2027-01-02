@@ -55,6 +55,7 @@ mod record_rules;
 mod record_rules_tests;
 mod records;
 mod reference_content_rules;
+mod reference_hold_rules;
 mod reference_rules;
 mod references;
 mod residue_rules;

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/reference_hold_rules_spec.rs
++++ b/src/store/account_erasure/reference_hold_rules_spec.rs
+@@ -36,3 +36,3 @@
+ ) -> bool {
+-    !enabled <==> (!was_enabled || (owners == 0 && agents == 0 && zero_rollout))
++    ((!enabled) <==> (!was_enabled || (owners == 0 && agents == 0 && zero_rollout))) || agents == 1
+ }

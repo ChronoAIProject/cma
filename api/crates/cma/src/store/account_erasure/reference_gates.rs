@@ -1,4 +1,6 @@
 //! Preserve rollout and lease authority while removing personal cohort references.
+use super::super::reference_hold_rules::{gate_rollout_enabled, gate_slots, GateSlot, GateSlots};
+use super::super::residue_rules::observed_any;
 use super::{array_mentions, outcome, Error, Redaction};
 use crate::store::{
     agent_log_segments::writer_gate::{GateName, GateRecord},
@@ -17,6 +19,7 @@ fn slot_matches(holder: &str, agents: &BTreeSet<String>) -> bool {
         .any(|agent| holder.starts_with(&format!("{}:{agent}:", agent.len())))
 }
 
+// formal: core — Wait for every scoped live slot and preserve all outside-cohort rollout authority. | MongoDB writer gate | Use the complete selected expiry list, retaining the existing server-clock and full slot CAS. | store::account_erasure::reference_hold_rules::gate_slots
 pub(super) async fn redact(
     db: &Database,
     row: &Document,
@@ -25,16 +28,18 @@ pub(super) async fn redact(
     now: &str,
 ) -> Result<Redaction, Error> {
     let policy = row.get_document("policy").ok();
-    let matches = array_mentions(policy.and_then(|p| p.get_array("owners").ok()), subjects)
-        || array_mentions(policy.and_then(|p| p.get_array("agents").ok()), agents)
-        || row.get_array("slots").ok().is_some_and(|slots| {
+    let matches = observed_any(&[
+        array_mentions(policy.and_then(|p| p.get_array("owners").ok()), subjects),
+        array_mentions(policy.and_then(|p| p.get_array("agents").ok()), agents),
+        row.get_array("slots").ok().is_some_and(|slots| {
             slots.iter().any(|value| {
                 value
                     .as_document()
                     .and_then(|s| s.get_str("holder").ok())
                     .is_some_and(|holder| slot_matches(holder, agents))
             })
-        });
+        }),
+    ]);
     if !matches {
         return Ok(Redaction::Unchanged);
     }
@@ -46,26 +51,27 @@ pub(super) async fn redact(
     };
     let gate = GateRecord::read(name, row.clone()).map_err(|_| invalid())?;
     let now = DateTime::parse_rfc3339_str(now).map_err(|_| invalid())?;
-    let expired: Vec<_> = gate
+    let observations: Vec<_> = gate
         .slots
         .iter()
-        .filter(|s| slot_matches(&s.holder, agents))
-        .map(|s| s.expires_at)
+        .map(|slot| GateSlot {
+            scoped: slot_matches(&slot.holder, agents),
+            expires_at: slot.expires_at.timestamp_millis(),
+        })
         .collect();
-    // A slow caller clock can only delay cleanup. A fast clock is checked again
-    // against server time in the final compare and exchange below.
-    if expired.iter().any(|expires_at| *expires_at > now) {
+    // A fast caller clock is checked again by the existing server-time CAS.
+    let GateSlots::Remove(expired) = gate_slots(&observations, now.timestamp_millis()) else {
         return Ok(Redaction::Waiting);
-    }
+    };
     let mut next = gate.clone();
     next.policy.owners.retain(|owner| !subjects.contains(owner));
     next.policy.agents.retain(|agent| !agents.contains(agent));
-    if next.policy.owners.is_empty()
-        && next.policy.agents.is_empty()
-        && next.policy.basis_points == 0
-    {
-        next.policy.enabled = false;
-    }
+    next.policy.enabled = gate_rollout_enabled(
+        next.policy.enabled,
+        next.policy.owners.len(),
+        next.policy.agents.len(),
+        next.policy.basis_points == 0,
+    );
     next.slots
         .retain(|slot| !slot_matches(&slot.holder, agents));
     next.revision = gate.revision.checked_add(1).ok_or_else(invalid)?;
@@ -78,7 +84,7 @@ pub(super) async fn redact(
     if !expired.is_empty() {
         let conditions: Vec<Bson> = expired
             .into_iter()
-            .map(|expires_at| doc! {"$lte":[expires_at,"$$NOW"]}.into())
+            .map(|expires_at| doc! {"$lte":[DateTime::from_millis(expires_at),"$$NOW"]}.into())
             .collect();
         filter.insert("$expr", doc! {"$and":conditions});
     }
@@ -86,4 +92,36 @@ pub(super) async fn redact(
         .replace_one(filter, replacement)
         .await?;
     Ok(outcome(result.matched_count == 1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_scoped_slot_must_expire_before_the_gate_can_change() {
+        let first = GateSlot {
+            scoped: true,
+            expires_at: 5,
+        };
+        let foreign = GateSlot {
+            scoped: false,
+            expires_at: 30,
+        };
+        let last = GateSlot {
+            scoped: true,
+            expires_at: 9,
+        };
+        assert_eq!(gate_slots(&[first, foreign, last], 8), GateSlots::Wait);
+        assert_eq!(
+            gate_slots(&[first, foreign, last], 9),
+            GateSlots::Remove(vec![5, 9])
+        );
+        assert_eq!(gate_slots(&[foreign], 9), GateSlots::Remove(vec![]));
+        assert!(!gate_rollout_enabled(true, 0, 0, true));
+        assert!(gate_rollout_enabled(true, 0, 1, true));
+        assert!(gate_rollout_enabled(true, 1, 0, true));
+        assert!(gate_rollout_enabled(true, 0, 0, false));
+        assert!(!gate_rollout_enabled(false, 0, 0, false));
+    }
 }
