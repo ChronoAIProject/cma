@@ -1,6 +1,6 @@
 --- a/src/retained_provider_readback/revive_issuance_rules.rs
 +++ b/src/retained_provider_readback/revive_issuance_rules.rs
-@@ -26,2 +26 @@
+@@ -26,2 +26,1 @@
 -    revive.sandboxes.0 == revive.sandboxes.1
 -        && revive.generations.0.checked_add(1) == Some(revive.generations.1)
 +    revive.generations.0.checked_add(1) == Some(revive.generations.1)
