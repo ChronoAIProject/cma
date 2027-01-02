@@ -8,6 +8,7 @@ use layer2_core::{Authorization, Caller, Capability, OperationClaim};
 use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 use std::time::{Duration, SystemTime};
 
+mod admission_observations;
 mod cancellation;
 pub(in crate::store::sandbox_mongo_integration_tests) mod first_message_stop;
 mod pin_tests;

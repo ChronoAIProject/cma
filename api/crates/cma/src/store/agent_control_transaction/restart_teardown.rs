@@ -66,19 +66,19 @@ pub(in crate::store) async fn load(
     read(&row, claimed).map(|(teardown, _)| teardown)
 }
 
+// formal: no decision — Keep the stored witness decoder and check the actual revision with cma_core_store::operation_rules::restart_observation_rules::teardown_revision.
 pub(in crate::store) fn read(
     row: &Document,
     agent: &Agent,
 ) -> Result<(AgentRestartTeardown, ControlOperation), SandboxStoreError> {
-    if agent.status != AgentStatus::Restarting || !row.contains_key(TEARDOWN) {
+    if agent.status != AgentStatus::Restarting {
         return Err(SandboxStoreError::Conflict);
     }
     let corrupt =
         || SandboxStoreError::Corrupt("stored Agent restart teardown is inconsistent".into());
-    let witness: Witness = mongodb::bson::deserialize_from_document(
-        row.get_document(TEARDOWN).map_err(|_| corrupt())?.clone(),
-    )
-    .map_err(|_| corrupt())?;
+    let Some(witness) = read_witness(row)? else {
+        return Err(SandboxStoreError::Conflict);
+    };
     let work = read_restart_record(row, agent)?;
     let open = work.dispatched_open.ok_or_else(corrupt)?;
     let target = witness.request.target();
@@ -93,8 +93,11 @@ pub(in crate::store) fn read(
         || target.worktree_id != agent.worktree_id
         || target.expected_status != AgentStatus::Restarting
         || target.expected_revision < work.acceptance.revision
-        || target.expected_revision.checked_add(1) != u64::try_from(witness.revision).ok()
-        || u64::try_from(witness.revision).map_or(true, |value| value > agent.revision)
+        || !cma_core_store::operation_rules::restart_observation_rules::teardown_revision(
+            target.expected_revision,
+            witness.revision,
+            agent.revision,
+        )
         || agent.requested_stop_reason.as_ref() != Some(reason)
         || witness.restart_operation_id != work.acceptance.operation_id
         || row.get(RESTART_PREDECESSOR_FIELD) != Some(&witness.predecessor)
@@ -112,6 +115,20 @@ pub(in crate::store) fn read(
         },
         operation,
     ))
+}
+
+// formal: no decision — Read the retained document through cma_core_store::stored_value::rules::readable before decoding its exact DTO.
+fn read_witness(row: &Document) -> Result<Option<Witness>, SandboxStoreError> {
+    use cma_core_store::stored_value::{document, readable, StoredNull};
+
+    let corrupt =
+        || SandboxStoreError::Corrupt("stored Agent restart teardown is inconsistent".into());
+    readable(
+        document(row.get(TEARDOWN), StoredNull::IsMalformed),
+        corrupt(),
+    )?
+    .map(|raw| mongodb::bson::deserialize_from_document(raw.clone()).map_err(|_| corrupt()))
+    .transpose()
 }
 
 pub(in crate::store) async fn publish(
@@ -498,4 +515,55 @@ fn control(error: AgentControlStoreError) -> SandboxStoreError {
 
 fn driver(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
+
+    #[test]
+    fn retained_teardown_revision_reads_both_integer_widths_and_refuses_malformed_data() {
+        use layer2_core::sandbox::store::AgentStopRequest;
+
+        let sandbox = active_sandbox("sbx_teardown_revision");
+        let mut agent = ready_agent(&sandbox, "agt_teardown_revision");
+        agent.status = AgentStatus::Restarting;
+        assert!(matches!(
+            read(&doc! {}, &agent),
+            Err(SandboxStoreError::Conflict)
+        ));
+        assert!(matches!(
+            read(&doc! {(TEARDOWN): "broken"}, &agent),
+            Err(SandboxStoreError::Corrupt(_))
+        ));
+        let request = ControlRequest::Stop(AgentStopRequest {
+            target: AgentControlTarget::from(&agent),
+            reason: AgentStopReason::Owner,
+            requested_at: agent.updated_at.clone(),
+        });
+        let mut raw = doc! {
+            "operation_id": "ctl_0123456789abcdef0123456789abcdef",
+            "request": mongodb::bson::serialize_to_bson(&request).unwrap(),
+            "restart_operation_id": "restart",
+            "predecessor": Bson::Null,
+        };
+        for revision in [Bson::Int32(7), Bson::Int64(7)] {
+            raw.insert("revision", revision);
+            let row = doc! {(TEARDOWN): &raw};
+            assert_eq!(read_witness(&row).unwrap().unwrap().revision, 7);
+        }
+        for revision in [Bson::Null, Bson::String("7".into())] {
+            raw.insert("revision", revision);
+            assert!(matches!(
+                read(&doc! {(TEARDOWN): &raw}, &agent),
+                Err(SandboxStoreError::Corrupt(_))
+            ));
+        }
+        raw.remove("revision");
+        assert!(matches!(
+            read(&doc! {(TEARDOWN): &raw}, &agent),
+            Err(SandboxStoreError::Corrupt(_))
+        ));
+    }
 }
