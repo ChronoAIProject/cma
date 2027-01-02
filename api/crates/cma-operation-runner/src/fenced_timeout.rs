@@ -14,6 +14,8 @@ pub mod create_prepared_rules;
 pub mod prepared_create_store_rules;
 pub mod provision_sandbox;
 pub mod provision_sandbox_rules;
+
+pub mod provision_provider_handover;
 pub mod retire_sandbox;
 pub mod retire_sandbox_rules;
 pub mod turn_rules;
@@ -402,7 +404,6 @@ pub mod prepared_child_publication_rules;
 
 pub mod agent_cleanup_retry_rules;
 
-pub mod delete_settlement_rules;
 
 pub mod provision_publication_preparation;
 
