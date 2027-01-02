@@ -1,0 +1,9 @@
+--- a/src/retained_provider_readback/settlement_rules.rs
++++ b/src/retained_provider_readback/settlement_rules.rs
+@@ -69,5 +69,5 @@
+     match compared {
+         Some((permit_matches, required_stop_matches)) => {
+-            permit_matches && required_stop_matches.unwrap_or(true)
++            permit_matches || required_stop_matches.unwrap_or(true)
+         }
+         None => true,

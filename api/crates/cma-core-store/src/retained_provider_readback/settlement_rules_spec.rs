@@ -18,4 +18,12 @@ pub open spec fn settled_commit_rule<E>(commit: CommitResolution<E>, settled: Se
     }
 }
 
+pub open spec fn retained_permit_commit_rule(
+    compared: Option<(bool, Option<bool>)>,
+    confirmed: bool,
+) -> bool {
+    confirmed == (compared is None
+        || (compared->Some_0.0 && compared->Some_0.1 != Some(false)))
+}
+
 } // verus!

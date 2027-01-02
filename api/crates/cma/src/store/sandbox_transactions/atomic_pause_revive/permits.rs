@@ -19,10 +19,13 @@ use layer2_core::sandbox::lifecycle::{MajorOpKind, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
 use layer3_adapter::{RuntimeTransitionAction, RuntimeTransitionPermit};
-use mongodb::bson::{self, doc};
+use mongodb::bson::{self, doc, Bson, Document};
 
 use super::readback::retained_snapshot_matches;
+use super::settlement::PermitCommitEvidence;
 use super::{corrupt, db_unavailable, executing_before_deadline, guarded_error};
+
+const WORKSPACE_RUNTIME_STOP: &str = "op_workspace_runtime_stop_v1";
 
 impl MongoSandboxStore {
     /// Reconcile a committed Op 7 Resume before a replacement receiver is
@@ -186,13 +189,12 @@ impl MongoSandboxStore {
         let validate = |permit: &RuntimeTransitionPermit| -> Result<(), ApplyError> {
             check_provider_permit(permit, &expected_permit).map_err(ApplyError::Domain)
         };
-        let stopped_field = "op_workspace_runtime_stop_v1";
         let stopped_proof = stopped
             .map(|(predecessor, pod)| {
-                Ok::<_, bson::error::Error>(doc! {
+                Ok::<_, bson::error::Error>(Bson::Document(doc! {
                     "predecessor": bson::serialize_to_bson(predecessor)?,
                     "pod": bson::serialize_to_bson(pod)?,
-                })
+                }))
             })
             .transpose()
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
@@ -284,7 +286,7 @@ impl MongoSandboxStore {
                 bson::serialize_to_bson(permit).map_err(|error| corrupt(error.to_string()))?;
             let mut fields = doc! {field: encoded};
             if let Some(stopped_proof) = &stopped_proof {
-                fields.insert(stopped_field, stopped_proof.clone());
+                fields.insert(WORKSPACE_RUNTIME_STOP, stopped_proof.clone());
             }
             match transition_with_fence_where(
                 &self.sandboxes,
@@ -312,22 +314,42 @@ impl MongoSandboxStore {
         }
         .await;
         self.settle_retained_write(&mut session, staged, |permit| {
-            let mut replay = sandbox_phase_filter(status.as_str(), ctx, ctx.lease.phase, true)?;
+            let mut held = sandbox_phase_filter(status.as_str(), ctx, ctx.lease.phase, true)?;
             if dispatch_open(ctx.lease.phase) {
-                replay.insert("$and", [executing_before_deadline()]);
+                held.insert("$and", [executing_before_deadline()]);
             }
-            replay.insert(
+            let permit = bson::serialize_to_bson(permit)
+                .map_err(|err| SandboxStoreError::Corrupt(err.to_string()))?;
+            let replay = workspace_stop_commit_filter(held, field, &permit, stopped_proof.as_ref());
+            let evidence = PermitCommitEvidence {
                 field,
-                bson::serialize_to_bson(permit)
-                    .map_err(|err| SandboxStoreError::Corrupt(err.to_string()))?,
-            );
-            if let Some(proof) = stopped_proof {
-                replay.insert(stopped_field, proof);
-            }
-            Ok(replay)
+                permit,
+                stop: stopped_proof
+                    .as_ref()
+                    .map(|proof| (WORKSPACE_RUNTIME_STOP, proof)),
+            };
+            Ok((replay, Some(evidence)))
         })
         .await
     }
+}
+
+// formal: blocked — Query the held operation with the permit and any staged stop. | BSON query expressions | Retain the held-operation and deadline predicates. BSON equality on the returned row confirms the write. | store::sandbox_controls::atomic_pause_revive::permits::tests::workspace_stop_readback_requires_exact_values
+fn workspace_stop_commit_filter(
+    mut held: Document,
+    field: &str,
+    permit: &Bson,
+    stop: Option<&Bson>,
+) -> Document {
+    let Some(stop) = stop else {
+        held.insert(field, permit.clone());
+        return held;
+    };
+    let exact = doc! {"$expr": {"$and": [
+        {"$eq": [format!("${field}"), {"$literal": permit.clone()}]},
+        {"$eq": [format!("${WORKSPACE_RUNTIME_STOP}"), {"$literal": stop.clone()}]},
+    ]}};
+    doc! {"$and": [held, exact]}
 }
 
 // formal: blocked — Decode the original permit and check its actual provider coordinates before returning it. | BSON decoding | Pass the operation key, action, runtime generation and stored controller UID to the readback that calls cma_core_store::retained_provider_readback::rules::provider_permit_matches. | store::sandbox_controls::atomic_pause_revive::command::tests::pause_suspend_replay_qualifies_the_persisted_permit
@@ -357,4 +379,147 @@ fn read_forward_permit(
             controller_uid: &native.sandbox_uid,
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::settlement::permit_readback_confirms;
+    use mongodb::{bson::oid::ObjectId, error::Error, Client};
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn workspace_stop_readback_requires_exact_values() {
+        let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+        let client = Client::with_uri_str(uri).await.unwrap();
+        let name = format!("workspace_stop_readback_{}", ObjectId::new());
+        let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+        let sandboxes = &store.sandboxes;
+        let mut session = client.start_session().await.unwrap();
+        let field = "op_runtime_transition_permit";
+        let permit_value = |generation| {
+            Bson::Document(doc! {"operation_id": "resume-1", "generation": generation})
+        };
+        let stop_value = |predecessor_generation, pod_generation, pod_uid| {
+            Bson::Document(doc! {
+                "predecessor": {"uid": "member-a", "generation": predecessor_generation},
+                "pod": {"pod_uid": pod_uid, "generation": pod_generation},
+            })
+        };
+        let integer = Bson::Int64(7);
+        let double = Bson::Double(7.0);
+        let permit = permit_value(integer.clone());
+        let proof = stop_value(integer.clone(), integer.clone(), "pod-a");
+        let held =
+            doc! {"_id": "sandbox-a", "op_fence": 3_i64, "$and": [executing_before_deadline()]};
+
+        for (name, stored_permit, stored_proof, requires_stop, fence, deadline, qualified) in [
+            ("exact pair", permit.clone(), Some(proof.clone()), true, 3_i64, i64::MAX, Some(true)),
+            (
+                "permit numeric type",
+                permit_value(double.clone()),
+                Some(proof.clone()),
+                true,
+                3,
+                i64::MAX,
+                Some(false),
+            ),
+            (
+                "predecessor numeric type",
+                permit.clone(),
+                Some(stop_value(double.clone(), integer.clone(), "pod-a")),
+                true,
+                3,
+                i64::MAX,
+                Some(false),
+            ),
+            (
+                "Pod numeric type",
+                permit.clone(),
+                Some(stop_value(integer.clone(), double, "pod-a")),
+                true,
+                3,
+                i64::MAX,
+                Some(false),
+            ),
+            (
+                "permit array with required stop",
+                Bson::Array(vec![permit.clone()]),
+                Some(proof.clone()),
+                true,
+                3,
+                i64::MAX,
+                None,
+            ),
+            (
+                "stop array",
+                permit.clone(),
+                Some(Bson::Array(vec![proof.clone()])),
+                true,
+                3,
+                i64::MAX,
+                None,
+            ),
+            ("null stop", permit.clone(), Some(Bson::Null), true, 3, i64::MAX, None),
+            ("missing stop", permit.clone(), None, true, 3, i64::MAX, None),
+            (
+                "wrong stop",
+                permit.clone(),
+                Some(stop_value(integer.clone(), integer, "pod-b")),
+                true,
+                3,
+                i64::MAX,
+                None,
+            ),
+            ("wrong fence", permit.clone(), Some(proof.clone()), true, 4, i64::MAX, None),
+            ("expired deadline", permit.clone(), Some(proof.clone()), true, 3, 0, None),
+            (
+                "permit array without required stop",
+                Bson::Array(vec![permit.clone()]),
+                None,
+                false,
+                3,
+                i64::MAX,
+                Some(false),
+            ),
+            ("exact permit alone", permit.clone(), None, false, 3, i64::MAX, Some(true)),
+        ] {
+            let mut row = doc! {
+                "_id": "sandbox-a", "op_fence": fence,
+                "op_lease": {"deadline_at_ms": deadline}, field: stored_permit,
+            };
+            if let Some(proof) = stored_proof {
+                row.insert(WORKSPACE_RUNTIME_STOP, proof);
+            }
+            sandboxes
+                .replace_one(doc! {"_id": "sandbox-a"}, row)
+                .upsert(true)
+                .session(&mut session)
+                .await
+                .unwrap();
+            let stop = requires_stop.then_some(&proof);
+            let predicate = workspace_stop_commit_filter(held.clone(), field, &permit, stop);
+            let lost = Error::custom("unknown fixture commit");
+            let unavailable = lost.to_string();
+            let observed = match store
+                .read_sandbox_operation_commit(&session, predicate, lost)
+                .await
+            {
+                Ok(row) => Some(row),
+                Err(SandboxStoreError::Unavailable(message)) if message == unavailable => None,
+                Err(error) => panic!("{name}: {error:?}"),
+            };
+            let evidence = PermitCommitEvidence {
+                field,
+                permit: permit.clone(),
+                stop: stop.map(|proof| (WORKSPACE_RUNTIME_STOP, proof)),
+            };
+            assert_eq!(
+                observed.as_ref().map(|row| permit_readback_confirms(Some(&evidence), row)),
+                qualified,
+                "{name}",
+            );
+        }
+        client.database(&name).drop().await.unwrap();
+    }
 }

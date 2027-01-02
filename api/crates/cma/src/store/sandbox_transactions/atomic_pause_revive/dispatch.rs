@@ -178,7 +178,7 @@ impl MongoSandboxStore {
                 encode_revive_dispatch(&dispatch)
                     .map_err(|err| SandboxStoreError::Corrupt(err.to_string()))?,
             );
-            Ok(replay)
+            Ok((replay, None))
         })
         .await
     }
