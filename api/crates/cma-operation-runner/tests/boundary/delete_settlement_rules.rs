@@ -1,0 +1,227 @@
+use cma_operation_runner::fenced_timeout::{
+    delete_agent_rules::DeleteClaimStore, delete_settlement_rules::*,
+};
+use cma_sandbox_domain::{
+    lease::{ActiveOpLease, MajorOpKind},
+    status::AgentStatus,
+};
+
+#[test]
+fn claim_keeps_the_original_deadline_and_effect_fence() {
+    let lease = ActiveOpLease::successor(
+        None,
+        "delete".into(),
+        MajorOpKind::DeleteAgent,
+        "owner".into(),
+        100,
+    )
+    .unwrap();
+    let seen = lease.observe();
+    let expiry = seen.until_ms;
+    let deadline = seen.deadline_ms;
+    let original_fence = seen.origin;
+
+    let claim =
+        |store, member: &str, now| delete_lease_write(store, &lease, member.into(), now, 5_000);
+    assert!(matches!(
+        claim(DeleteClaimStore::Memory, "owner", expiry - 1),
+        DeleteLeaseWrite::Hold
+    ));
+    assert!(matches!(
+        claim(DeleteClaimStore::Mongo, "other", expiry - 1),
+        DeleteLeaseWrite::Hold
+    ));
+    let DeleteLeaseWrite::Replace(renewed) = claim(DeleteClaimStore::Mongo, "owner", expiry - 1)
+    else {
+        panic!("a live Mongo owner renews");
+    };
+    assert_eq!(renewed.op_fence, lease.op_fence);
+    assert_eq!(renewed.owner_member, "owner");
+    for (store, member) in [
+        (DeleteClaimStore::Mongo, "other"),
+        (DeleteClaimStore::Memory, "owner"),
+    ] {
+        let DeleteLeaseWrite::Replace(replaced) = claim(store, member, expiry) else {
+            panic!("custody expires at equality");
+        };
+        assert_eq!(replaced.owner_member, member);
+        assert_eq!(replaced.op_fence, lease.op_fence + 1);
+        assert_eq!(replaced.originating_fence(), original_fence);
+        assert_eq!(replaced.deadline_at_ms, deadline);
+        assert_eq!(replaced.op_id, lease.op_id);
+    }
+}
+
+#[test]
+fn memory_delete_refuses_sequence_before_custody_and_lease_equality() {
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "delete".into(),
+        MajorOpKind::DeleteAgent,
+        "worker".into(),
+        0,
+    )
+    .unwrap();
+    lease.op_fence = 6;
+    let lineage = DeleteMemoryLineage {
+        agent: Some("agent"),
+        worktree: "tree",
+        workspace: "ws",
+        sandbox: "sandbox",
+        owner: "owner",
+    };
+    let custody = DeleteMemoryCustody {
+        recorded_seq: 7,
+        actual_seq: 7,
+        appended: Some(4),
+        updated: Some(4),
+        status: AgentStatus::Deleting,
+        revision: 4,
+        expected_revision: 4,
+        fence: 6,
+        recorded_fence: 6,
+        holder: "worker",
+        expected: lineage,
+        worktree: lineage,
+        worktree_revision: 3,
+        lease: Some(&lease),
+    };
+    assert_eq!(delete_memory_custody(custody), Ok(&lease));
+    assert_eq!(
+        delete_memory_custody(DeleteMemoryCustody {
+            actual_seq: 8,
+            appended: None,
+            ..custody
+        }),
+        Err(DeleteMemoryRefusal::Sequence),
+    );
+    for refused in [
+        DeleteMemoryCustody {
+            appended: None,
+            ..custody
+        },
+        DeleteMemoryCustody {
+            appended: Some(5),
+            ..custody
+        },
+        DeleteMemoryCustody {
+            appended: Some(u64::MAX),
+            ..custody
+        },
+        DeleteMemoryCustody {
+            updated: Some(5),
+            ..custody
+        },
+        DeleteMemoryCustody {
+            status: AgentStatus::Deleted,
+            ..custody
+        },
+        DeleteMemoryCustody {
+            revision: 3,
+            ..custody
+        },
+        DeleteMemoryCustody {
+            fence: 0,
+            recorded_fence: 0,
+            ..custody
+        },
+        DeleteMemoryCustody {
+            recorded_fence: 5,
+            ..custody
+        },
+        DeleteMemoryCustody {
+            holder: "foreign",
+            ..custody
+        },
+        DeleteMemoryCustody {
+            worktree_revision: 0,
+            ..custody
+        },
+        DeleteMemoryCustody {
+            worktree: DeleteMemoryLineage {
+                agent: None,
+                ..lineage
+            },
+            ..custody
+        },
+        DeleteMemoryCustody {
+            worktree: DeleteMemoryLineage {
+                worktree: "foreign",
+                ..lineage
+            },
+            ..custody
+        },
+        DeleteMemoryCustody {
+            worktree: DeleteMemoryLineage {
+                workspace: "foreign",
+                ..lineage
+            },
+            ..custody
+        },
+        DeleteMemoryCustody {
+            worktree: DeleteMemoryLineage {
+                sandbox: "foreign",
+                ..lineage
+            },
+            ..custody
+        },
+        DeleteMemoryCustody {
+            worktree: DeleteMemoryLineage {
+                owner: "foreign",
+                ..lineage
+            },
+            ..custody
+        },
+        DeleteMemoryCustody {
+            lease: None,
+            ..custody
+        },
+    ] {
+        assert_eq!(
+            delete_memory_custody(refused),
+            Err(DeleteMemoryRefusal::Conflict)
+        );
+    }
+}
+
+#[test]
+fn memory_purge_receipt_requires_the_exact_slot_key_and_fence() {
+    for (authority_fence, slot, operation, active_turn, expected) in [
+        (6, "agt", "original", None, true),
+        (5, "agt", "original", None, false),
+        (6, "other", "original", None, false),
+        (6, "agt", "successor", None, false),
+        (6, "agt", "original", Some(1), false),
+    ] {
+        assert_eq!(
+            delete_memory_receipt(
+                DeleteMemoryReceipt {
+                    authority_fence,
+                    slot,
+                    operation,
+                    active_turn
+                },
+                6,
+                "agt",
+                "original"
+            ),
+            expected,
+        );
+    }
+}
+
+#[test]
+fn memory_records_only_the_deleting_to_deleted_witness() {
+    assert!(delete_memory_witness(
+        AgentStatus::Deleting,
+        AgentStatus::Deleted
+    ));
+    assert!(!delete_memory_witness(
+        AgentStatus::Deleted,
+        AgentStatus::Deleted
+    ));
+    assert!(!delete_memory_witness(
+        AgentStatus::Deleting,
+        AgentStatus::Deleting
+    ));
+}
