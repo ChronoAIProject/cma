@@ -1,7 +1,5 @@
 --- a/src/fenced_timeout/memory_startup_ready_rules.rs
 +++ b/src/fenced_timeout/memory_startup_ready_rules.rs
-@@ -250,2 +250,2 @@
+@@ -250,1 +250,1 @@
 -    Some([last - 1, last])
--}
 +    Some([last, last])
-+}
