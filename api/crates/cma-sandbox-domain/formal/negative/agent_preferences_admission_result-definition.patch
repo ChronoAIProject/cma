@@ -1,0 +1,16 @@
+--- a/src/agent_preferences_spec.rs
++++ b/src/agent_preferences_spec.rs
+@@ -74,8 +74,8 @@
+     );
+-    valid <==> agent_preferences_empty_result(preferences, true) || (
+-        created matches Some(created)
+-        && same_title_text(created.stored_title, stored)
++    let default = agent_preferences_empty_result(preferences, true);
++    let reproduced = created matches Some(created)
+         && same_title_text(created.preferences.title, preferences.title)
+-        && created.preferences.revision == preferences.revision
+-    )
++        && created.preferences.revision == preferences.revision;
++    &&& (default || (reproduced && same_title_text(created->0.stored_title, stored)) ==> valid)
++    &&& (valid ==> default || reproduced)
+ }

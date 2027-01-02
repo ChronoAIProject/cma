@@ -260,3 +260,10 @@ include!("pause_client.rs");
 mod answer_context_client;
 
 mod bootstrap_inputs_client;
+
+#[path = "first_message_validation_client.rs"]
+mod first_message_validation_client;
+#[path = "first_message_failure_client.rs"]
+mod first_message_failure_client;
+#[path = "agent_preferences_client.rs"]
+mod agent_preferences_client;

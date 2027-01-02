@@ -1,6 +1,6 @@
 use super::{FirstMessageDelivery, FirstMessageFailure, FirstMessageRecord, SandboxModelError};
 use cma_sandbox_domain::first_message_shape::{
-    self as shape, first_message_startup_step, first_message_unattempted, FirstMessageShape,
+    first_message_startup_step, first_message_unattempted, FirstMessageShape,
     FirstMessageStartupStep,
 };
 
@@ -68,22 +68,6 @@ impl FirstMessageRecord {
         self.validate()
     }
 
-    pub(super) fn unattempted_startup_failure(&self) -> bool {
-        self.unattempted()
-            && self.failure.as_ref().is_some_and(|failure| {
-                matches!(
-                    failure.code.as_str(),
-                    "agent_startup_failed"
-                        | "owner_budget_exhausted"
-                        | "turn_budget_exhausted"
-                        | "budget_unavailable"
-                        | "platform_budget_exhausted"
-                        | "session_capacity_unavailable"
-                ) && !failure.retryable
-                    && self.failed_at.as_ref() == Some(&failure.occurred_at)
-            })
-    }
-
     // formal: blocked — Return the attempt answer for every attempt field of this record. | cross-crate call | Sandbox Domain proves that all eight attempt fields are empty. This function returns that answer. | sandbox::agent_operation_tests::budget_recovery_tests::unattempted_first_message_budget_refusal_is_terminal_and_not_replayable
     fn unattempted(&self) -> bool {
         self.startup_decision().unattempted
@@ -98,22 +82,10 @@ impl FirstMessageRecord {
         }
     }
 
-    // formal: blocked — Pass the stored state as the state of the same name, with every attempt field and the terminal evidence. | cross-crate call | Sandbox Domain proves both answers for this record. This function names each of the seven stored states and passes every field. | sandbox::first_message::startup::tests::every_stored_state_reaches_the_startup_rules_under_its_own_name
-    fn startup_shape(&self) -> FirstMessageShape<'_> {
+    // formal: blocked — Borrow the exact stored delivery state, attempt fields and terminal evidence. | cross-crate call | Sandbox Domain proves both answers for this record. This function passes the stored state and every field. | sandbox::first_message::startup::tests::every_stored_state_reaches_the_startup_rules_under_its_own_name
+    pub(super) fn startup_shape(&self) -> FirstMessageShape<'_> {
         FirstMessageShape {
-            state: match self.state {
-                FirstMessageDelivery::Queued => shape::FirstMessageDelivery::Queued,
-                FirstMessageDelivery::DispatchFenced => shape::FirstMessageDelivery::DispatchFenced,
-                FirstMessageDelivery::WriteConfirmed => shape::FirstMessageDelivery::WriteConfirmed,
-                FirstMessageDelivery::ExecutionObserved => {
-                    shape::FirstMessageDelivery::ExecutionObserved
-                }
-                FirstMessageDelivery::Completed => shape::FirstMessageDelivery::Completed,
-                FirstMessageDelivery::Failed => shape::FirstMessageDelivery::Failed,
-                FirstMessageDelivery::RecoveryRequired => {
-                    shape::FirstMessageDelivery::RecoveryRequired
-                }
-            },
+            state: self.state,
             attempt: self.attempt,
             recovery_generation: self.recovery_generation,
             fence_sequence: self.fence_sequence,
@@ -124,15 +96,7 @@ impl FirstMessageRecord {
             execution_observed_at: self.execution_observed_at.as_deref(),
             completed_at: self.completed_at.as_deref(),
             failed_at: self.failed_at.as_deref(),
-            failure: self
-                .failure
-                .as_ref()
-                .map(|failure| shape::FirstMessageFailureShape {
-                    code: &failure.code,
-                    detail: &failure.detail,
-                    retryable: failure.retryable,
-                    occurred_at: &failure.occurred_at,
-                }),
+            failure: self.failure.as_ref().map(FirstMessageFailure::shape),
         }
     }
 }

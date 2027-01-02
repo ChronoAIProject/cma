@@ -1,0 +1,6 @@
+--- a/src/agent_preferences_spec.rs
++++ b/src/agent_preferences_spec.rs
+@@ -13,3 +13,2 @@
+ ) -> bool {
+-    &&& preferences.title is None ==> valid
+     &&& preferences.title is Some ==> valid_title_rule(preferences.title->0@, valid)

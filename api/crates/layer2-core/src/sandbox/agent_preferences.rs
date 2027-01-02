@@ -1,5 +1,12 @@
 //! Mutable owner presentation and instruction preferences. Creation remains immutable.
-use cma_sandbox_domain::agent_preference_record::valid_title;
+use cma_sandbox_domain::{
+    agent_preference_record::valid_title,
+    agent_preferences::{
+        agent_preferences_are_empty, agent_preferences_for_creation,
+        agent_preferences_valid_at_admission, valid_agent_preferences, AgentPreferenceOrigin,
+        AgentPreferencesView,
+    },
+};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -53,51 +60,68 @@ impl AgentTitle {
 }
 
 impl AgentPreferences {
+    // formal: core — Construct the exact cooked title and initial preference from the original name and cleanup. | agent_preferences::agent_preferences_for_creation
     pub(super) fn for_creation(
         name: Option<&str>,
         origin: &AgentOrigin,
         revision: u64,
     ) -> Option<(Option<String>, Self)> {
-        use cma_sandbox_domain::agent_creation_title::creation_title;
-
-        let Some(name) = name else {
-            return Some((None, Self::default()));
-        };
-        let cleaned = AgentTitle::sanitize(name);
-        let (title, exact) = creation_title(
+        let cleaned = name.and_then(AgentTitle::sanitize);
+        let created = agent_preferences_for_creation(
             name,
             cleaned.as_ref().map(AgentTitle::as_str),
-            valid_title(name),
-            matches!(origin, AgentOrigin::Manual | AgentOrigin::Lifecycle { .. }),
+            preference_origin(origin),
             revision,
         )?;
         Some((
-            Some(title.to_owned()),
+            created.stored_title.map(str::to_owned),
             Self {
-                title: exact.map(str::to_owned),
-                revision,
+                title: created.preferences.title.map(str::to_owned),
+                revision: created.preferences.revision,
             },
         ))
     }
 
+    // formal: core — Accept the default or require the exact reconstructed preference and cooked title. | agent_preferences::agent_preferences_valid_at_admission
     pub(super) fn valid_at_admission(&self, origin: &AgentOrigin, stored: Option<&str>) -> bool {
-        self.is_empty()
-            || Self::for_creation(self.title.as_deref(), origin, self.revision)
-                .is_some_and(|(title, expected)| title.as_deref() == stored && expected == *self)
+        let cleaned = self.title.as_deref().and_then(AgentTitle::sanitize);
+        agent_preferences_valid_at_admission(
+            self.as_view(),
+            stored,
+            cleaned.as_ref().map(AgentTitle::as_str),
+            preference_origin(origin),
+        )
     }
 
+    // formal: core — Check the original two default fields. | agent_preferences::agent_preferences_are_empty
     pub fn is_empty(&self) -> bool {
-        self == &Self::default()
+        agent_preferences_are_empty(self.as_view())
     }
+
+    // formal: core — Check the exact title grammar when a title is stored. | agent_preferences::valid_agent_preferences
     pub fn validate(&self) -> Result<(), SandboxModelError> {
-        if self
-            .title
-            .as_deref()
-            .is_some_and(|title| !valid_title(title))
-        {
+        if !valid_agent_preferences(self.as_view()) {
             return Err(SandboxModelError::invalid_value("agent.preferences.title"));
         }
         Ok(())
+    }
+
+    // formal: no decision — Borrow the stored title and copy the revision.
+    fn as_view(&self) -> AgentPreferencesView<'_> {
+        AgentPreferencesView {
+            title: self.title.as_deref(),
+            revision: self.revision,
+        }
+    }
+}
+
+// formal: no decision — Project the stored origin tag, whose payload is unused by preferences.
+fn preference_origin(origin: &AgentOrigin) -> AgentPreferenceOrigin {
+    match origin {
+        AgentOrigin::Manual => AgentPreferenceOrigin::Manual,
+        AgentOrigin::Lifecycle { .. } => AgentPreferenceOrigin::Lifecycle,
+        AgentOrigin::WorkspaceProfile { .. } => AgentPreferenceOrigin::WorkspaceProfile,
+        AgentOrigin::Trigger { .. } => AgentPreferenceOrigin::Trigger,
     }
 }
 
@@ -302,4 +326,56 @@ pub(super) fn validate_preferences_mutation(
         return Err(SandboxStoreError::Conflict);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod validation_tests {
+    use super::*;
+
+    #[test]
+    fn creation_and_admission_use_the_actual_sanitized_title() {
+        let name = Some("**Agent**");
+        let (title, preferences) = AgentPreferences::for_creation(name, &AgentOrigin::Manual, 0)
+            .expect("a manual name can retain its original markup");
+        assert_eq!(title.as_deref(), Some("Agent"));
+        assert_eq!(preferences.title.as_deref(), name);
+        assert!(preferences.valid_at_admission(&AgentOrigin::Manual, title.as_deref()));
+        assert!(!preferences.valid_at_admission(&AgentOrigin::Manual, name));
+        assert!(!preferences.valid_at_admission(
+            &AgentOrigin::WorkspaceProfile { index: 0 },
+            title.as_deref()
+        ));
+        assert!(AgentPreferences::for_creation(name, &AgentOrigin::Manual, 1).is_none());
+        assert_eq!(
+            AgentPreferences::for_creation(None, &AgentOrigin::Manual, u64::MAX),
+            Some((None, AgentPreferences::default())),
+        );
+        let revised = AgentPreferences {
+            title: None,
+            revision: 1,
+        };
+        assert!(!revised.is_empty());
+        assert!(revised.validate().is_ok());
+        assert!(!revised.valid_at_admission(&AgentOrigin::Manual, None));
+        assert!(AgentPreferences::default().valid_at_admission(&AgentOrigin::Manual, name));
+    }
+
+    #[test]
+    fn stored_preferences_report_the_original_title_error() {
+        let title = "é".repeat(64);
+        assert!(AgentPreferences {
+            title: Some(title.clone()),
+            revision: u64::MAX
+        }
+        .validate()
+        .is_ok());
+        assert_eq!(
+            AgentPreferences {
+                title: Some(format!("{title}a")),
+                revision: 0
+            }
+            .validate(),
+            Err(SandboxModelError::invalid_value("agent.preferences.title")),
+        );
+    }
 }

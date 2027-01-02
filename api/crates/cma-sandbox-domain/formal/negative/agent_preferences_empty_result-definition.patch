@@ -1,0 +1,8 @@
+--- a/src/agent_preferences_spec.rs
++++ b/src/agent_preferences_spec.rs
+@@ -7,3 +7,4 @@
+ ) -> bool {
+-    empty <==> preferences.title is None && preferences.revision == 0
++    &&& (preferences.title is None && preferences.revision == 0 ==> empty)
++    &&& (empty ==> preferences.title is None)
+ }

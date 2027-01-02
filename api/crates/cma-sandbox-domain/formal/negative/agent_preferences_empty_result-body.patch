@@ -1,0 +1,7 @@
+--- a/src/agent_preferences.rs
++++ b/src/agent_preferences.rs
+@@ -36,3 +36,3 @@
+ pub fn agent_preferences_are_empty(preferences: AgentPreferencesView<'_>) -> bool {
+-    preferences.title.is_none() && preferences.revision == 0
++    preferences.title.is_none()
+ }

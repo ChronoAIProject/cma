@@ -1,26 +1,11 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::seconds_from_rfc3339;
-
 use super::SandboxModelError;
 
 mod startup;
 
-pub const MAX_FIRST_MESSAGE_BYTES: usize = 256 * 1024;
-const MAX_ORIGIN_KEY_BYTES: usize = 256;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FirstMessageDelivery {
-    Queued,
-    DispatchFenced,
-    WriteConfirmed,
-    ExecutionObserved,
-    Completed,
-    Failed,
-    RecoveryRequired,
-}
+pub use cma_sandbox_domain::first_message_shape::{FirstMessageDelivery, MAX_FIRST_MESSAGE_BYTES};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,18 +33,28 @@ impl FirstMessageFailure {
         Ok(failure)
     }
 
+    // formal: core — Enforce the original failure code, detail and timestamp bounds. | first_message_shape::valid_first_message_format
     fn validate(&self) -> Result<(), SandboxModelError> {
-        if self.code.trim().is_empty()
-            || self.code.len() > 128
-            || self.detail.trim().is_empty()
-            || self.detail.len() > 4 * 1024
-            || seconds_from_rfc3339(&self.occurred_at).is_none()
-        {
+        use cma_sandbox_domain::first_message_shape::{
+            valid_first_message_format, FirstMessageFormat,
+        };
+
+        if !valid_first_message_format(FirstMessageFormat::Failure(&self.shape())) {
             return Err(SandboxModelError::invalid_value(
                 "agent.conversation.first_message.failure",
             ));
         }
         Ok(())
+    }
+
+    // formal: no decision — Borrow all four stored failure fields.
+    fn shape(&self) -> cma_sandbox_domain::first_message_shape::FirstMessageFailureShape<'_> {
+        cma_sandbox_domain::first_message_shape::FirstMessageFailureShape {
+            code: &self.code,
+            detail: &self.detail,
+            retryable: self.retryable,
+            occurred_at: &self.occurred_at,
+        }
     }
 }
 
@@ -144,79 +139,35 @@ impl FirstMessageRecord {
         Ok(record)
     }
 
+    // formal: core — Validate the original stored fields before the delivery state, with digest computation after the size checks. | first_message_validation::first_message_validation
     pub fn validate(&self) -> Result<(), SandboxModelError> {
-        if self.origin_key.trim().is_empty()
-            || self.origin_key.len() > MAX_ORIGIN_KEY_BYTES
-            || self.text.trim().is_empty()
-            || self.text.len() > MAX_FIRST_MESSAGE_BYTES
-            || self.payload_sha256 != hex_sha256(self.text.as_bytes())
-            || seconds_from_rfc3339(&self.queued_at).is_none()
-            || self
-                .timestamps()
-                .flatten()
-                .any(|value| seconds_from_rfc3339(value).is_none())
-            || self
-                .failure
-                .as_ref()
-                .is_some_and(|value| value.validate().is_err())
-        {
-            return Err(SandboxModelError::invalid_value(
-                "agent.conversation.first_message",
-            ));
-        }
-
-        let fenced = self.attempt > 0
-            && self.fence_sequence > 0
-            && self.dispatch_generation > 0
-            && self.dispatch_fenced_at.is_some()
-            && self.turn_sequence.is_some_and(|value| value > 0);
-        let no_terminal =
-            self.completed_at.is_none() && self.failed_at.is_none() && self.failure.is_none();
-        let shape_is_valid = match self.state {
-            FirstMessageDelivery::Queued => {
-                self.dispatch_generation == 0
-                    && self.dispatch_fenced_at.is_none()
-                    && self.write_confirmed_at.is_none()
-                    && self.execution_observed_at.is_none()
-                    && no_terminal
-            }
-            FirstMessageDelivery::DispatchFenced => {
-                fenced
-                    && self.write_confirmed_at.is_none()
-                    && self.execution_observed_at.is_none()
-                    && no_terminal
-            }
-            FirstMessageDelivery::WriteConfirmed => {
-                fenced
-                    && self.write_confirmed_at.is_some()
-                    && self.execution_observed_at.is_none()
-                    && no_terminal
-            }
-            FirstMessageDelivery::ExecutionObserved => {
-                fenced && self.execution_observed_at.is_some() && no_terminal
-            }
-            FirstMessageDelivery::Completed => {
-                fenced && self.completed_at.is_some() && self.failure.is_none()
-            }
-            FirstMessageDelivery::Failed => {
-                (fenced
-                    || self.unattempted_runtime_loss()
-                    || self.unattempted_common_failure()
-                    || self.unattempted_startup_failure())
-                    && self.failed_at.is_some()
-                    && self.completed_at.is_none()
-                    && self.failure.is_some()
-            }
-            FirstMessageDelivery::RecoveryRequired => {
-                fenced
-                    && self.failed_at.is_some()
-                    && self.completed_at.is_none()
-                    && self.failure.is_some()
-            }
+        use cma_sandbox_domain::{
+            first_message_shape::FirstMessageRecordView,
+            first_message_validation::{first_message_validation, FirstMessageValidation},
         };
-        shape_is_valid.then_some(()).ok_or_else(|| {
-            SandboxModelError::invalid_value("agent.conversation.first_message.state")
-        })
+
+        let record = FirstMessageRecordView {
+            origin_key: &self.origin_key,
+            text: &self.text,
+            payload_sha256: &self.payload_sha256,
+            queued_at: &self.queued_at,
+            delivery: self.startup_shape(),
+        };
+        let invalid_fields =
+            || SandboxModelError::invalid_value("agent.conversation.first_message");
+        if first_message_validation(&record, None) != FirstMessageValidation::ReadDigest {
+            return Err(invalid_fields());
+        }
+        let digest = hex_sha256(record.text.as_bytes());
+        match first_message_validation(&record, Some(&digest)) {
+            FirstMessageValidation::Valid => Ok(()),
+            FirstMessageValidation::InvalidDelivery => Err(SandboxModelError::invalid_value(
+                "agent.conversation.first_message.state",
+            )),
+            FirstMessageValidation::InvalidFields | FirstMessageValidation::ReadDigest => {
+                Err(invalid_fields())
+            }
+        }
     }
 
     pub fn fence_dispatch(
@@ -432,49 +383,63 @@ impl FirstMessageRecord {
         )?);
         self.validate()
     }
-    fn unattempted_common_failure(&self) -> bool {
-        self.attempt == 0
-            && self.recovery_generation == 0
-            && self.fence_sequence == 0
-            && self.dispatch_generation == 0
-            && self.turn_sequence.is_none()
-            && self.dispatch_fenced_at.is_none()
-            && self.write_confirmed_at.is_none()
-            && self.execution_observed_at.is_none()
-            && self.failure.as_ref().is_some_and(|failure| {
-                failure.code == "trigger_command_refused_before_dispatch" && !failure.retryable
-            })
-    }
-
-    fn unattempted_runtime_loss(&self) -> bool {
-        self.dispatch_generation == 0
-            && self.dispatch_fenced_at.is_none()
-            && self.write_confirmed_at.is_none()
-            && self.execution_observed_at.is_none()
-            && self
-                .failure
-                .as_ref()
-                .is_some_and(|failure| failure.code == "runtime_lost" && !failure.retryable)
-    }
-
     fn require_state(&self, expected: FirstMessageDelivery) -> Result<(), SandboxModelError> {
         (self.state == expected).then_some(()).ok_or_else(|| {
             SandboxModelError::invalid_value("agent.conversation.first_message.state")
         })
     }
-
-    fn timestamps(&self) -> impl Iterator<Item = Option<&str>> {
-        [
-            self.dispatch_fenced_at.as_deref(),
-            self.write_confirmed_at.as_deref(),
-            self.execution_observed_at.as_deref(),
-            self.completed_at.as_deref(),
-            self.failed_at.as_deref(),
-        ]
-        .into_iter()
-    }
 }
 
 fn hex_sha256(value: &[u8]) -> String {
     format!("{:x}", Sha256::digest(value))
+}
+
+#[cfg(test)]
+mod validation_tests {
+    use super::*;
+
+    #[test]
+    fn first_message_failure_validates_both_utf8_bounds_and_the_time() {
+        let at = "2027-01-02T12:30:00Z";
+        let code = "é".repeat(64);
+        let detail = "é".repeat(2048);
+        assert!(FirstMessageFailure::new(&code, &detail, true, at).is_ok());
+        for (code, detail, time) in [
+            (format!("{code}a"), detail.clone(), at),
+            (code.clone(), format!("{detail}a"), at),
+            (code.clone(), detail.clone(), "invalid time"),
+            ("\u{2003}".to_owned(), detail.clone(), at),
+            (code, "\u{2003}".to_owned(), at),
+        ] {
+            assert_eq!(
+                FirstMessageFailure::new(code, detail, false, time),
+                Err(SandboxModelError::invalid_value(
+                    "agent.conversation.first_message.failure",
+                )),
+            );
+        }
+    }
+
+    #[test]
+    fn stored_fields_take_precedence_over_delivery_state() {
+        let mut message =
+            FirstMessageRecord::new("creation", "Describe the test case", "2027-01-02T12:30:00Z")
+                .unwrap();
+
+        message.state = FirstMessageDelivery::RecoveryRequired;
+        assert_eq!(
+            message.validate(),
+            Err(SandboxModelError::invalid_value(
+                "agent.conversation.first_message.state",
+            )),
+        );
+
+        message.payload_sha256.clear();
+        assert_eq!(
+            message.validate(),
+            Err(SandboxModelError::invalid_value(
+                "agent.conversation.first_message",
+            )),
+        );
+    }
 }

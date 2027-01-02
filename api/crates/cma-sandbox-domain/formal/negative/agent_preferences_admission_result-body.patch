@@ -1,0 +1,8 @@
+--- a/src/agent_preferences.rs
++++ b/src/agent_preferences.rs
+@@ -104,4 +104,3 @@
+     };
+-    same_title(created.stored_title, stored)
+-        && same_title(created.preferences.title, preferences.title)
++    same_title(created.preferences.title, preferences.title)
+         && created.preferences.revision == preferences.revision

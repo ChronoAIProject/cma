@@ -1063,6 +1063,52 @@ items = [
     "agent_preference_record::valid_title",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate original first-message fields before delivery state."
+items = [
+    "first_message_validation",
+    "first_message_validation::FirstMessageValidation",
+    "first_message_validation::FirstMessageValidation::InvalidDelivery",
+    "first_message_validation::FirstMessageValidation::InvalidFields",
+    "first_message_validation::FirstMessageValidation::ReadDigest",
+    "first_message_validation::FirstMessageValidation::Valid",
+    "first_message_validation::first_message_validation",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify exact retained first-message failure routes."
+items = [
+    "first_message_failure",
+    "first_message_failure::first_message_without_dispatch",
+    "first_message_failure::unattempted_common_failure",
+    "first_message_failure::unattempted_runtime_loss",
+    "first_message_failure::unattempted_startup_failure",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate the recorded Agent preferences and exact creation title."
+items = [
+    "agent_preferences",
+    "agent_preferences::AgentPreferenceOrigin",
+    "agent_preferences::AgentPreferenceOrigin::Manual",
+    "agent_preferences::AgentPreferenceOrigin::Lifecycle",
+    "agent_preferences::AgentPreferenceOrigin::WorkspaceProfile",
+    "agent_preferences::AgentPreferenceOrigin::Trigger",
+    "agent_preferences::AgentPreferencesView",
+    "agent_preferences::AgentPreferencesView::title",
+    "agent_preferences::AgentPreferencesView::revision",
+    "agent_preferences::InitialAgentPreferences",
+    "agent_preferences::InitialAgentPreferences::stored_title",
+    "agent_preferences::InitialAgentPreferences::preferences",
+    "agent_preferences::agent_preferences_are_empty",
+    "agent_preferences::valid_agent_preferences",
+    "agent_preferences::agent_preferences_for_creation",
+    "agent_preferences::agent_preferences_valid_at_admission",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Use only supplied domain values. Membership selection, clock sampling, store access, runtime calls, orchestration, timers, random identifiers, and public protocol projection belong to callers."

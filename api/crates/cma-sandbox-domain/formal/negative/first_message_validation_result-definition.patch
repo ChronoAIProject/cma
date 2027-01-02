@@ -1,0 +1,7 @@
+--- a/src/first_message_validation_spec.rs
++++ b/src/first_message_validation_spec.rs
+@@ -26,3 +26,3 @@
+             (computed_digest is None && !bounded) || (computed_digest is Some && !formatted),
+-        FirstMessageValidation::InvalidDelivery => computed_digest is Some && formatted && !delivery,
++        FirstMessageValidation::InvalidDelivery => computed_digest is Some && !delivery,
+         FirstMessageValidation::Valid => computed_digest is Some && formatted && delivery,

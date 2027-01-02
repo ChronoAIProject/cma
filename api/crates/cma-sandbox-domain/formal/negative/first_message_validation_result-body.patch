@@ -1,0 +1,7 @@
+--- a/src/first_message_validation.rs
++++ b/src/first_message_validation.rs
+@@ -42,3 +42,3 @@
+     if !valid_first_message_format(FirstMessageFormat::Record(record, Some(digest))) {
+-        return InvalidFields;
++        return InvalidDelivery;
+     }
