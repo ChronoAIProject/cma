@@ -1,0 +1,7 @@
+--- a/src/outbox_settlement_rules_spec.rs
++++ b/src/outbox_settlement_rules_spec.rs
+@@ -81,3 +81,3 @@
+             wanted.fence == recorded.fence && wanted.op_id@ == recorded.op_id@
+-                && same_resource && wanted.owner_id@ == to.owner_id@ && wanted.sandbox_id@ == to.sandbox_id@
++                && same_resource && wanted.owner_id@ == wanted.owner_id@ && wanted.sandbox_id@ == to.sandbox_id@
+         )))

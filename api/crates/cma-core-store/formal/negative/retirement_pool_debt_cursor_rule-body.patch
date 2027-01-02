@@ -1,0 +1,7 @@
+--- a/src/outbox_settlement_rules.rs
++++ b/src/outbox_settlement_rules.rs
+@@ -174,3 +174,3 @@
+         Observed::Checked(Ok(true)) => Action::ReadNext,
+-        Observed::Checked(Ok(false)) => Action::Pending,
++        Observed::Checked(Ok(false)) => Action::ReadNext,
+         Observed::Next(Err(error)) | Observed::Checked(Err(error)) => Action::Refused(error),

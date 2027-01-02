@@ -1,0 +1,7 @@
+--- a/src/outbox_settlement_rules_spec.rs
++++ b/src/outbox_settlement_rules_spec.rs
+@@ -28,3 +28,3 @@
+         ReferenceSettlementStage::SourceLinked(linked) =>
+-            if linked == Some(true) { action is ReadResolution } else { action is Pending },
++            if linked != Some(false) { action is ReadResolution } else { action is Pending },
+         ReferenceSettlementStage::Resolution(resolution) => match resolution {
