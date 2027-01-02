@@ -1,6 +1,6 @@
 --- a/src/outbox_settlement_rules.rs
 +++ b/src/outbox_settlement_rules.rs
-@@ -137,3 +137,3 @@
+@@ -142,3 +142,3 @@
                  && same_resource
 -                && scope.owner_id == destination.owner_id
 +                && scope.owner_id == scope.owner_id

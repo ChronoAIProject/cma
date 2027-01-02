@@ -45,6 +45,13 @@ pub open spec fn reference_settlement_rule<T>(
                 && actual == row,
             None => action is Pending,
         },
+        ReferenceSettlementStage::TransferredSuccessor(successor) => match successor {
+            Some(row) => action matches ReferenceSettlementAction::DecodeTransferredSuccessor(actual)
+                && actual == row,
+            None => action is Pending,
+        },
+        ReferenceSettlementStage::TransferredSourceLinked(linked) =>
+            if linked { action is ReadExternalReceipt } else { action is Pending },
         ReferenceSettlementStage::NeverReservedKind(kind) =>
             if kind is CredentialRevoke { action is VerifyNeverReservedMint } else { action is Pending },
         ReferenceSettlementStage::NeverReservedMint(found) =>

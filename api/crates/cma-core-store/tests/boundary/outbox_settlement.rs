@@ -60,6 +60,22 @@ fn reference_requires_the_original_settlement_evidence() {
         decide(Stage::SuccessfulSuccessor(Some(17))),
         Action::DecodeSuccessfulSuccessor(17)
     ));
+    assert!(matches!(
+        decide(Stage::TransferredSuccessor(None)),
+        Action::Pending
+    ));
+    assert!(matches!(
+        decide(Stage::TransferredSuccessor(Some(19))),
+        Action::DecodeTransferredSuccessor(19)
+    ));
+    assert!(matches!(
+        decide(Stage::TransferredSourceLinked(false)),
+        Action::Pending
+    ));
+    assert!(matches!(
+        decide(Stage::TransferredSourceLinked(true)),
+        Action::ReadExternalReceipt
+    ));
     let transfer = GuardResolution::TransferredTo {
         retirement: RetireLink {
             op_id: "retire".into(),

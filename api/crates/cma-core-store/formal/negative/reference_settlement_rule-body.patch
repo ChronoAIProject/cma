@@ -1,6 +1,6 @@
 --- a/src/outbox_settlement_rules.rs
 +++ b/src/outbox_settlement_rules.rs
-@@ -64,3 +64,3 @@
+@@ -67,3 +67,3 @@
          Stage::SourceKey(Some(key)) => Action::ReadSource(key),
 -        Stage::SourceKey(None) | Stage::SourceLinked(Some(true)) => Action::ReadResolution,
 +        Stage::SourceKey(None) | Stage::SourceLinked(Some(true) | None) => Action::ReadResolution,

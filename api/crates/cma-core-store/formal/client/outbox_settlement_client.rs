@@ -35,6 +35,10 @@ pub fn reference_evidence(
     let never = reference_settlement_action::<u64>(Stage::Resolution(Some(&never_resolution)));
     let missing_successor = reference_settlement_action::<u64>(Stage::SuccessfulSuccessor(None));
     let found_successor = reference_settlement_action(Stage::SuccessfulSuccessor(Some(successor)));
+    let missing_transfer = reference_settlement_action::<u64>(Stage::TransferredSuccessor(None));
+    let found_transfer = reference_settlement_action(Stage::TransferredSuccessor(Some(successor)));
+    let invalid_transfer = reference_settlement_action::<u64>(Stage::TransferredSourceLinked(false));
+    let validated_transfer = reference_settlement_action::<u64>(Stage::TransferredSourceLinked(true));
     let mint_kind = reference_settlement_action::<u64>(Stage::NeverReservedKind(kind));
     let no_mint = reference_settlement_action::<u64>(Stage::NeverReservedMint(false));
     let mint = reference_settlement_action::<u64>(Stage::NeverReservedMint(true));
@@ -61,6 +65,8 @@ pub fn reference_evidence(
         &&& (never matches Action::ReadNeverReservedPayload(link) && link.is_none())
         &&& missing_successor is Pending
         &&& (found_successor matches Action::DecodeSuccessfulSuccessor(row) && row == successor)
+        &&& missing_transfer is Pending && invalid_transfer is Pending && validated_transfer is ReadExternalReceipt
+        &&& (found_transfer matches Action::DecodeTransferredSuccessor(row) && row == successor)
         &&& (if kind is CredentialRevoke { mint_kind is VerifyNeverReservedMint } else { mint_kind is Pending })
         &&& no_mint is Pending && mint is ReadNeverReservedPrepared
         &&& prepared is Pending && no_retire is Settled

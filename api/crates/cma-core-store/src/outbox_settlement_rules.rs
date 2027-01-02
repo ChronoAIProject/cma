@@ -17,6 +17,8 @@ pub enum ReferenceSettlementStage<'a, T> {
     SourceLinked(Option<bool>),
     Resolution(Option<&'a GuardResolution>),
     SuccessfulSuccessor(Option<T>),
+    TransferredSuccessor(Option<T>),
+    TransferredSourceLinked(bool),
     NeverReservedKind(CompensationDebtKind),
     NeverReservedMint(bool),
     NeverReservedPrepared(bool, Option<&'a RetireLink>),
@@ -39,6 +41,7 @@ pub enum ReferenceSettlementAction<'a, T> {
     ReadResolution,
     ReadSuccessfulSuccessor,
     DecodeSuccessfulSuccessor(T),
+    DecodeTransferredSuccessor(T),
     ReadNeverReservedPayload(Option<&'a RetireLink>),
     VerifyNeverReservedMint,
     ReadNeverReservedPrepared,
@@ -77,6 +80,8 @@ pub fn reference_settlement_action<'a, T>(
             Action::ReadExternalReceipt
         }
         Stage::SuccessfulSuccessor(Some(row)) => Action::DecodeSuccessfulSuccessor(row),
+        Stage::TransferredSuccessor(Some(row)) => Action::DecodeTransferredSuccessor(row),
+        Stage::TransferredSourceLinked(true) => Action::ReadExternalReceipt,
         Stage::NeverReservedKind(CompensationDebtKind::CredentialRevoke) => {
             Action::VerifyNeverReservedMint
         }
