@@ -30,7 +30,7 @@ pub fn check_absence_settles() {
 
 pub fn check_absent_receipt_reserves_the_same_request(pending: PendingRequest) {
     let action = provision_pending_lookup::<u8, u8>(PendingLookup::Recovered { pending, found: Ok(None) });
-    assert(action == LookupAction::Reserve(pending));
+    assert(action == LookupAction::Reserve(pending)); // checks provision_pending_lookup_result as provision_pending_replay_result with provision_pending_recovery_client::check_absent_receipt_reserves_the_same_request in fenced_timeout::provision_pending_recovery::lookup_branches_on_absence_error_and_the_returned_window
 }
 
 pub fn check_provider_error_is_the_same_error(pending: PendingRequest, error: &u8) {

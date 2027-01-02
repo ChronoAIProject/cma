@@ -1,5 +1,7 @@
---- a/src/fenced_timeout/provision_live_receipt_rules_spec.rs
-+++ b/src/fenced_timeout/provision_live_receipt_rules_spec.rs
-@@ -8,1 +8,1 @@
--        (action == ReplayAction::Reserve(saved) && saved == pending) <==> saved == pending
-+        (action == ReplayAction::Reserve(saved) && saved == pending) ==> saved == pending
+--- a/src/fenced_timeout/provision_pending_recovery_rules_spec.rs
++++ b/src/fenced_timeout/provision_pending_recovery_rules_spec.rs
+@@ -177,1 +177,3 @@
+-        ==> action == lookup_rest(observed))
++        ==> (action == lookup_rest(observed)
++            || (observed matches PendingLookup::Recovered { found: Ok(None), .. }
++                && action is Reserve)))

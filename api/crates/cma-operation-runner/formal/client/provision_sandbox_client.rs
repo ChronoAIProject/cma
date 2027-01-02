@@ -526,7 +526,7 @@ pub fn check_provision_bootstrap_send(binding: &RuntimeBinding, handle: u64, sto
     let adopted = provision_bootstrap_send::<u64, u64, u64, u32>(Observation::Handle(Ok(handle)));
     let failed_adoption = provision_bootstrap_send::<u64, u64, u64, u32>(Observation::Handle(Err(provider_error)));
     let bad_receipt = provision_bootstrap_send::<u64, u64, u64, u32>(Observation::Receipt(response, Err(provider_error)));
-    assert((fresh matches Action::Fresh(original) && original@ == binding.runtime_id@) && retained is Adopt && missing is BindingMissing);
+    assert((fresh matches Action::Fresh(original) && original == binding) && retained is Adopt && missing is BindingMissing);
     assert(adopted matches Action::ConfirmReceiver(original) && original == handle);
     assert((failed_adoption matches Action::Refuse(original) && original == provider_error) && (bad_receipt matches Action::Refuse(original) && original == provider_error));
 }
