@@ -5,7 +5,10 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("capture_validation_spec.rs");
 
-use super::capture_rules::{capture_byte, nonnegative_timestamp, valid_release_authority_generation};
+use super::capture_rules::{
+    capture_byte, expected_release_token, nonnegative_timestamp, resume_generation_plan,
+    valid_release_authority_generation, ResumeGeneration,
+};
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_timestamp_byte_rule(index, byte, result)))]
 pub fn capture_timestamp_byte(index: usize, byte: u8) -> bool {
@@ -469,6 +472,139 @@ where
         && operation == render().as_str()
         && timestamp()
         && capture_keys_known(&keys(), CaptureKeySet::Authority)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum CaptureReleaseRead<'a, A> {
+    Authority,
+    Generation(A),
+    Operation(A),
+    NextAuthority,
+    ExpectedOperation(i64),
+    Timestamp(A),
+    AuthorityKeys(A),
+    ResumeGeneration(A),
+    Token { authority: A, operation: &'a str, resumed: Option<i64> },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CaptureReleaseValue<'a, A> {
+    Authority(A),
+    Integer(Option<i64>),
+    Text(Option<&'a str>),
+    ExpectedOperation(String),
+    Timestamp(bool),
+    AuthorityKeys(Vec<&'a str>),
+    Token(&'a str, String),
+    Unavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptureReleaseRefusal {
+    HoldKeys,
+    Authority,
+    GenerationField,
+    OperationField,
+    AuthorityGeneration,
+    Operation,
+    Timestamp,
+    AuthorityKeys,
+    ResumeField,
+    ResumeGeneration,
+    TokenField,
+    TokenMismatch,
+}
+
+/// Read and validate the retained release token in predecessor custody order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires capture_release_reader_answers(read),
+    ensures capture_release_token_rule(hold_keys@, read, result),
+))]
+pub fn resolve_capture_release_token<'a, A: Copy, Read>(
+    hold_keys: &[&str],
+    read: Read,
+) -> Result<&'a str, CaptureReleaseRefusal>
+where
+    Read: Fn(CaptureReleaseRead<'a, A>) -> CaptureReleaseValue<'a, A>,
+{
+    use CaptureReleaseRefusal as Refusal;
+    if !capture_keys_known(hold_keys, CaptureKeySet::Hold) {
+        return Err(Refusal::HoldKeys);
+    }
+    macro_rules! observe {
+        ($request:expr) => {{
+            let request = $request;
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(capture_release_answer_at(read, request));
+            }
+            let value = read(request);
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                let answer = capture_release_value(read, request);
+                assert(read.ensures((request,), answer));
+                assert(same_capture_release_value(value, answer));
+            }
+            value
+        }};
+    }
+    let CaptureReleaseValue::Authority(authority) = observe!(CaptureReleaseRead::Authority) else {
+        return Err(Refusal::Authority);
+    };
+    let CaptureReleaseValue::Integer(Some(generation)) =
+        observe!(CaptureReleaseRead::Generation(authority))
+    else {
+        return Err(Refusal::GenerationField);
+    };
+    let operation = match observe!(CaptureReleaseRead::Operation(authority)) {
+        CaptureReleaseValue::Text(Some(operation)) if capture_nonempty_text(Some(operation)) => {
+            operation
+        }
+        _ => return Err(Refusal::OperationField),
+    };
+    let next = match observe!(CaptureReleaseRead::NextAuthority) {
+        CaptureReleaseValue::Integer(next) => next,
+        _ => None,
+    };
+    if !valid_release_authority_generation(generation, next) {
+        return Err(Refusal::AuthorityGeneration);
+    }
+    match observe!(CaptureReleaseRead::ExpectedOperation(generation)) {
+        CaptureReleaseValue::ExpectedOperation(expected) if operation == expected.as_str() => {}
+        _ => return Err(Refusal::Operation),
+    }
+    if !matches!(
+        observe!(CaptureReleaseRead::Timestamp(authority)),
+        CaptureReleaseValue::Timestamp(true)
+    ) {
+        return Err(Refusal::Timestamp);
+    }
+    match observe!(CaptureReleaseRead::AuthorityKeys(authority)) {
+        CaptureReleaseValue::AuthorityKeys(keys) if capture_keys_known(&keys, CaptureKeySet::Authority) => {}
+        _ => return Err(Refusal::AuthorityKeys),
+    }
+    let CaptureReleaseValue::Integer(Some(resume)) =
+        observe!(CaptureReleaseRead::ResumeGeneration(authority))
+    else {
+        return Err(Refusal::ResumeField);
+    };
+    let resumed = match resume_generation_plan(resume) {
+        ResumeGeneration::Initial => None,
+        ResumeGeneration::Continuation(generation) => Some(generation),
+        ResumeGeneration::Invalid => return Err(Refusal::ResumeGeneration),
+    };
+    let (actual, expected) = match observe!(CaptureReleaseRead::Token { authority, operation, resumed }) {
+        CaptureReleaseValue::Token(actual, expected) if capture_nonempty_text(Some(actual)) => {
+            (actual, expected)
+        }
+        _ => return Err(Refusal::TokenField),
+    };
+    if !expected_release_token(actual, &expected) {
+        return Err(Refusal::TokenMismatch);
+    }
+    Ok(actual)
 }
 
 /// A retained retirement grant has at most 32 integer elements per field.

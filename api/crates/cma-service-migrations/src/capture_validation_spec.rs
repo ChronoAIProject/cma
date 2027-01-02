@@ -302,6 +302,102 @@ pub open spec fn capture_release_authority_rule<'a, Render: FnOnce() -> String, 
         && capture_projected_keys_known(keys, CaptureKeySet::Authority))
 }
 
+pub open spec fn same_capture_release_value<A>(
+    first: CaptureReleaseValue<'_, A>, second: CaptureReleaseValue<'_, A>,
+) -> bool {
+    match (first, second) {
+        (CaptureReleaseValue::ExpectedOperation(a), CaptureReleaseValue::ExpectedOperation(b)) => a@ == b@,
+        (CaptureReleaseValue::AuthorityKeys(a), CaptureReleaseValue::AuthorityKeys(b)) => a@ == b@,
+        (CaptureReleaseValue::Token(a, b), CaptureReleaseValue::Token(c, d)) => a == c && b@ == d@,
+        _ => first == second,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn capture_release_answer_at<'a, A, Read>(read: Read, request: CaptureReleaseRead<'a, A>) -> bool
+    where Read: Fn(CaptureReleaseRead<'a, A>) -> CaptureReleaseValue<'a, A>,
+{
+    &&& read.requires((request,))
+    &&& exists |value: CaptureReleaseValue<'a, A>| #[trigger] read.ensures((request,), value)
+    &&& forall |first: CaptureReleaseValue<'a, A>, second: CaptureReleaseValue<'a, A>|
+        #[trigger] read.ensures((request,), first) && #[trigger] read.ensures((request,), second)
+            ==> same_capture_release_value(first, second)
+}
+
+#[verifier::prophetic]
+pub open spec fn capture_release_reader_answers<'a, A, Read>(read: Read) -> bool
+    where Read: Fn(CaptureReleaseRead<'a, A>) -> CaptureReleaseValue<'a, A>,
+{
+    forall |request: CaptureReleaseRead<'a, A>| #[trigger] capture_release_answer_at(read, request)
+}
+
+#[verifier::prophetic]
+pub open spec fn capture_release_value<'a, A, Read>(read: Read, request: CaptureReleaseRead<'a, A>) -> CaptureReleaseValue<'a, A>
+    where Read: Fn(CaptureReleaseRead<'a, A>) -> CaptureReleaseValue<'a, A>,
+{
+    choose |value: CaptureReleaseValue<'a, A>| read.ensures((request,), value)
+}
+
+#[verifier::prophetic]
+pub open spec fn capture_release_token_rule<'a, A, Read>(
+    hold_keys: Seq<&str>, read: Read, result: Result<&'a str, CaptureReleaseRefusal>,
+) -> bool
+    where Read: Fn(CaptureReleaseRead<'a, A>) -> CaptureReleaseValue<'a, A>,
+{
+    use CaptureReleaseRefusal as Refusal;
+    if !capture_keys_known_rule(hold_keys, CaptureKeySet::Hold) {
+        result == Err(Refusal::HoldKeys)
+    } else if let CaptureReleaseValue::Authority(authority) =
+        capture_release_value(read, CaptureReleaseRead::Authority)
+    {
+        let generation = capture_release_value(read, CaptureReleaseRead::Generation(authority));
+        let operation = capture_release_value(read, CaptureReleaseRead::Operation(authority));
+        match (generation, operation) {
+            (CaptureReleaseValue::Integer(Some(generation)), CaptureReleaseValue::Text(Some(operation)))
+                if operation@.len() > 0 =>
+            {
+                let next = capture_release_value(read, CaptureReleaseRead::NextAuthority);
+                let expected = capture_release_value(read, CaptureReleaseRead::ExpectedOperation(generation));
+                let timestamp = capture_release_value(read, CaptureReleaseRead::Timestamp(authority));
+                let keys = capture_release_value(read, CaptureReleaseRead::AuthorityKeys(authority));
+                let resume = capture_release_value(read, CaptureReleaseRead::ResumeGeneration(authority));
+                if !(next matches CaptureReleaseValue::Integer(Some(next)) && 0 < generation && generation < next) {
+                    result == Err(Refusal::AuthorityGeneration)
+                } else if !(expected matches CaptureReleaseValue::ExpectedOperation(expected) && operation@ == expected@) {
+                    result == Err(Refusal::Operation)
+                } else if !(timestamp matches CaptureReleaseValue::Timestamp(true)) {
+                    result == Err(Refusal::Timestamp)
+                } else if !(keys matches CaptureReleaseValue::AuthorityKeys(keys) && capture_keys_known_rule(keys@, CaptureKeySet::Authority)) {
+                    result == Err(Refusal::AuthorityKeys)
+                } else if let CaptureReleaseValue::Integer(Some(resume)) = resume {
+                    if resume < 0 {
+                        result == Err(Refusal::ResumeGeneration)
+                    } else {
+                        let resumed = if resume == 0 { None } else { Some(resume) };
+                        let token = capture_release_value(read, CaptureReleaseRead::Token { authority, operation, resumed });
+                        match token {
+                            CaptureReleaseValue::Token(actual, expected) if actual@.len() > 0 => {
+                                if actual@ == expected@ {
+                                    result == Ok(actual)
+                                } else {
+                                    result == Err(Refusal::TokenMismatch)
+                                }
+                            },
+                            _ => result == Err(Refusal::TokenField),
+                        }
+                    }
+                } else {
+                    result == Err(Refusal::ResumeField)
+                }
+            },
+            (CaptureReleaseValue::Integer(Some(_)), _) => result == Err(Refusal::OperationField),
+            _ => result == Err(Refusal::GenerationField),
+        }
+    } else {
+        result == Err(Refusal::Authority)
+    }
+}
+
 pub open spec fn capture_retirement_array_budget_rule(fields: usize, result: bool) -> bool {
     !result <==> fields > 32
 }
