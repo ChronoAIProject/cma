@@ -5,7 +5,11 @@ use super::{SandboxReceiverCustody, SandboxWorker};
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::store::MongoSandboxStore;
 use cma_operation_runner::fenced_timeout::{
-    retire_sandbox::execute_retire_sandbox, retire_sandbox_rules::retirement_progress,
+    retire_sandbox::execute_retire_sandbox,
+    retire_sandbox_rules::{
+        retirement_cursor, retirement_progress, retirement_sweep_gate, RetirementCursor,
+        RetirementSweepAction, RetirementSweepStage,
+    },
 };
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
@@ -416,19 +420,27 @@ impl SandboxWorker {
         first_error.map_or(Ok(completed), Err)
     }
 
-    // formal: blocked — Page current retirement rows and execute their store calls under placement and the local slot. | MongoDB, policy read and async store calls | execute_retire_sandbox selects seal and publication effects; retirement_progress classifies their contribution and keeps the first error. | sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::retirement_remains_discoverable_at_deadline_and_publishes_once
+    // formal: blocked — Page current retirement rows and execute their store calls under placement and the local slot. | MongoDB, policy read and async store calls | retirement_sweep_gate and retirement_cursor select discovery and slot use; execute_retire_sandbox and retirement_progress select the store effects and page result. | sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::retirement_remains_discoverable_at_deadline_and_publishes_once
     async fn run_sealed_retirements(
         &self,
         routing: &DispatchRouting,
         scope: &WorkScope<'_>,
         now_ms: i64,
     ) -> Result<usize, SandboxStoreError> {
-        let Some(retirements) = self.sealed_retirements.get() else {
+        let RetirementSweepAction::ReadPage(retirements) = retirement_sweep_gate::<_, ()>(
+            RetirementSweepStage::Registration(self.sealed_retirements.get()),
+        ) else {
             return Ok(0);
         };
         let rows = {
             let mut cursor = retirements.cursor.lock().await;
-            let after = cursor.as_ref().filter(|after| scope.accepts_cursor(after));
+            let after = retirement_cursor(
+                cursor.as_ref().map(|cursor| RetirementCursor {
+                    cursor,
+                    placement_revision: cursor.placement_revision,
+                }),
+                scope.placement_revision,
+            );
             let page = retirements
                 .store
                 .due_sealed_retirements(scope, after, super::WORK_BATCH_SIZE)
@@ -436,7 +448,10 @@ impl SandboxWorker {
             *cursor = page.next;
             page.rows
         };
-        if rows.is_empty() {
+        if !matches!(
+            retirement_sweep_gate::<(), ()>(RetirementSweepStage::PageRows(rows.len())),
+            RetirementSweepAction::ReadPolicy
+        ) {
             return Ok(0);
         }
         let retention = self
@@ -459,10 +474,25 @@ impl SandboxWorker {
                 shard_id: row.shard_id,
                 placement_revision: scope.placement_revision,
             };
-            if !placement_accepts(routing, &candidate) {
+            let placement = routing
+                .snapshot(tokio::time::Instant::now())
+                .and_then(|view| view.work_scope().map(|scope| scope.accepts(&candidate)));
+            if !matches!(
+                retirement_sweep_gate::<(), ()>(RetirementSweepStage::Row {
+                    placement,
+                    reservation: None,
+                }),
+                RetirementSweepAction::ReserveSlot
+            ) {
                 continue;
             }
-            let Some(_slot) = self.scoped_inflight.reserve(&candidate.id) else {
+            let reservation = self.scoped_inflight.reserve(&candidate.id);
+            let RetirementSweepAction::ExecuteRow(_slot) =
+                retirement_sweep_gate::<(), _>(RetirementSweepStage::Row {
+                    placement,
+                    reservation: Some(reservation),
+                })
+            else {
                 continue;
             };
             let publication = execute_retire_sandbox(

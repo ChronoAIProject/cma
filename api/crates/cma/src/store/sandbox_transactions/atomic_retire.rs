@@ -8,9 +8,10 @@ use cma_am_mongo_primitives::guarded::{
 use cma_am_mongo_primitives::guarded_update;
 use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
     retirement_finality_action, retirement_publication_source, retirement_seal_action,
-    RetirementFence, RetirementFinality, RetirementFinalityAction, RetirementIdentity,
-    RetirementPublicationSource, RetirementSealAction, RetirementSealObservation,
-    RetirementSealPrefix,
+    retirement_terminal_action, retirement_write, RetirementFence, RetirementFinality,
+    RetirementFinalityAction, RetirementIdentity, RetirementPublicationSource,
+    RetirementSealAction, RetirementSealObservation, RetirementSealPrefix,
+    RetirementTerminalAction, RetirementTerminalStage,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -252,7 +253,7 @@ pub(in crate::store) use retire_prefetch::RetirePrefetch;
 
 /// W46. An outbox wake is a hint to recheck MongoDB. Only the worker's durable
 /// exact home release settlement qualifies as physical finality.
-// formal: blocked — Carry the parent through its seal and finality reads on one transaction. | MongoDB driver and BSON | retirement_publication_source classifies the stored fence, lease and status. retirement_finality_action orders the finality reads before the existing guarded publication. | sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::retired_and_erasure_require_settled_debts_and_physical_finality
+// formal: blocked — Carry the parent through its seal and finality reads on one transaction. | MongoDB driver and BSON | retirement_publication_source classifies the stored fence, lease and status. retirement_finality_action orders the finality reads. retirement_write plans the guarded mutation and retirement_terminal_action controls when to append the event. | sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::retired_and_erasure_require_settled_debts_and_physical_finality
 pub(in crate::store) async fn publish_in_transaction(
     store: &MongoSandboxStore,
     tx: &mut ClientSession,
@@ -261,7 +262,10 @@ pub(in crate::store) async fn publish_in_transaction(
     retention: Duration,
 ) -> Result<RetirementPublication, ApplyError> {
     use RetirementPublication::{Pending, Retired, StaleFence, Superseded};
-    let Some(parent) = Parent::load(store, tx, target.sandbox_id, target.owner).await? else {
+    let parent = Parent::load(store, tx, target.sandbox_id, target.owner).await?;
+    let RetirementTerminalAction::CheckParent(parent) =
+        retirement_terminal_action(RetirementTerminalStage::Parent(parent))
+    else {
         return Ok(Superseded);
     };
     let stored_fence = check_fence(
@@ -287,11 +291,12 @@ pub(in crate::store) async fn publish_in_transaction(
     };
     let seal = Seal::read(&parent.row, target.sandbox_id, target.owner, lease)?;
     if replay {
-        let purge_after = parent
-            .aggregate
-            .purge_after
-            .ok_or_else(|| corrupt("retirement deadline is missing"))?;
-        return Ok(Retired { purge_after });
+        return match retirement_terminal_action::<()>(RetirementTerminalStage::Replay(
+            parent.aggregate.purge_after,
+        )) {
+            RetirementTerminalAction::Replay(purge_after) => Ok(Retired { purge_after }),
+            _ => Err(corrupt("retirement deadline is missing")),
+        };
     }
 
     let mut observed = RetirementFinality::default();
@@ -316,13 +321,28 @@ pub(in crate::store) async fn publish_in_transaction(
 
     let at = retirement_time(now_ms, Duration::ZERO).map_err(ApplyError::Domain)?;
     let purge_after = retirement_time(now_ms, retention).map_err(ApplyError::Domain)?;
-    let mut fields = status_fields(&parent, SandboxStatus::Retired, &at)?;
+    let write = retirement_write(
+        target.sandbox_id.as_str(),
+        target.write_fence,
+        parent.revision,
+        &at,
+        &purge_after,
+    )
+    .ok_or_else(|| corrupt("retirement revision overflow"))?;
+    let mut fields = doc! {
+        "status": write.to.as_str(),
+        "record.status": write.to.as_str(),
+        "revision": write.revision,
+        "record.revision": write.revision,
+        "updated_at": write.at,
+        "record.updated_at": write.at,
+    };
     fields.extend(settled_home_fields(&parent.row, target.sandbox_id)?);
     fields.extend(doc! {
-        "retired_at": &at,
-        "record.retired_at": &at,
-        "purge_after": &purge_after,
-        "record.purge_after": &purge_after,
+        "retired_at": write.at,
+        "record.retired_at": write.at,
+        "purge_after": write.purge_after,
+        "record.purge_after": write.purge_after,
         "runtime_version": Bson::Null,
         "record.credential.delivered": false,
         "record.credential.revoke_debt": Bson::Array(Vec::new()),
@@ -337,32 +357,32 @@ pub(in crate::store) async fn publish_in_transaction(
             "record.credential.pending": "",
         },
     };
-    match guarded_update!(
+    let written = guarded_update!(
         &store.sandboxes,
         tx,
-        target.sandbox_id.as_str(),
-        target.write_fence,
-        SandboxStatus::Retiring.as_str(),
+        write.sandbox,
+        write.write_fence,
+        write.from.as_str(),
         mutation,
     )
     .await
-    .map_err(guard_error)?
-    {
-        TransitionOutcome::Applied => {}
-        TransitionOutcome::StaleFence => return Ok(StaleFence),
-        TransitionOutcome::Superseded => return Ok(Superseded),
+    .map_err(guard_error)?;
+    let observed = match written {
+        TransitionOutcome::Applied => RetirementFence::Current,
+        TransitionOutcome::StaleFence => RetirementFence::Stale,
+        TransitionOutcome::Superseded => RetirementFence::Superseded,
+    };
+    match retirement_terminal_action::<()>(RetirementTerminalStage::Written(observed)) {
+        RetirementTerminalAction::RecordEvent => {
+            let kind = SandboxEventKind::StatusChanged {
+                from: write.from,
+                to: write.to,
+            };
+            append_in_transaction(store, tx, target.sandbox_id, at, kind).await?;
+        }
+        RetirementTerminalAction::StaleFence => return Ok(StaleFence),
+        _ => return Ok(Superseded),
     }
-    append_in_transaction(
-        store,
-        tx,
-        target.sandbox_id,
-        at,
-        SandboxEventKind::StatusChanged {
-            from: layer2_core::sandbox::SandboxStatus::Retiring,
-            to: layer2_core::sandbox::SandboxStatus::Retired,
-        },
-    )
-    .await?;
     Ok(Retired { purge_after })
 }
 

@@ -269,3 +269,165 @@ pub fn retirement_seal_action(observed: RetirementSealObservation<'_>) -> Retire
         _ => RetirementSealAction::Refused,
     }
 }
+
+/// The next effect of the retirement sweep before row execution.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RetirementSweepAction<Store, Slot> {
+    Finish,
+    ReadPage(Store),
+    ReadPolicy,
+    SkipRow,
+    ReserveSlot,
+    ExecuteRow(Slot),
+}
+
+/// One observed sweep decision boundary.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RetirementSweepStage<Store, Slot> {
+    Registration(Option<Store>),
+    PageRows(usize),
+    Row {
+        placement: Option<bool>,
+        reservation: Option<Option<Slot>>,
+    },
+}
+
+// Rule — A registered sweep reads its page, only a nonempty page reads policy,
+// and only accepted placement and an exact reserved slot permit dispatch.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures retirement_sweep_gate_result(stage, &action)))]
+pub fn retirement_sweep_gate<Store, Slot>(
+    stage: RetirementSweepStage<Store, Slot>,
+) -> RetirementSweepAction<Store, Slot> {
+    match stage {
+        RetirementSweepStage::Registration(Some(store)) => RetirementSweepAction::ReadPage(store),
+        RetirementSweepStage::Registration(None) | RetirementSweepStage::PageRows(0) => {
+            RetirementSweepAction::Finish
+        }
+        RetirementSweepStage::PageRows(_) => RetirementSweepAction::ReadPolicy,
+        RetirementSweepStage::Row {
+            placement: Some(true),
+            reservation: None,
+        } => RetirementSweepAction::ReserveSlot,
+        RetirementSweepStage::Row {
+            placement: Some(true),
+            reservation: Some(Some(slot)),
+        } => RetirementSweepAction::ExecuteRow(slot),
+        RetirementSweepStage::Row { .. } => RetirementSweepAction::SkipRow,
+    }
+}
+
+/// Select the current cursor while retaining its exact key.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RetirementCursor<'a, Cursor> {
+    pub cursor: &'a Cursor,
+    pub placement_revision: u64,
+}
+
+// Rule — Reuse a cursor only on the same assignment revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_cursor_result(cursor, current_revision, result)))]
+pub fn retirement_cursor<Cursor>(
+    cursor: Option<RetirementCursor<'_, Cursor>>,
+    current_revision: u64,
+) -> Option<&Cursor> {
+    match cursor {
+        Some(cursor) if cursor.placement_revision == current_revision => Some(cursor.cursor),
+        _ => None,
+    }
+}
+
+/// A result at one of the terminal publication decision boundaries.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RetirementTerminalStage<'a, Parent> {
+    Parent(Option<Parent>),
+    Replay(Option<String>),
+    Written(RetirementFence),
+    Uncertain(&'a RetirementPublication),
+    Readback(Option<Parent>),
+}
+
+/// The store effect or result selected after observing a terminal publication stage.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RetirementTerminalAction<'a, Parent> {
+    CheckParent(Parent),
+    Superseded,
+    MissingDeadline,
+    Replay(String),
+    StaleFence,
+    RecordEvent,
+    ReadEnd(&'a str),
+    CheckReadback(Parent),
+    Unconfirmed,
+}
+
+// Rule — Only a found parent can advance and only an applied write can record
+// the terminal event. Exact retired replies use their original purge date.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures retirement_terminal_result(stage, &action)))]
+pub fn retirement_terminal_action<Parent>(
+    stage: RetirementTerminalStage<'_, Parent>,
+) -> RetirementTerminalAction<'_, Parent> {
+    match stage {
+        RetirementTerminalStage::Parent(Some(parent)) => {
+            RetirementTerminalAction::CheckParent(parent)
+        }
+        RetirementTerminalStage::Parent(None)
+        | RetirementTerminalStage::Written(RetirementFence::Superseded) => {
+            RetirementTerminalAction::Superseded
+        }
+        RetirementTerminalStage::Replay(Some(deadline)) => {
+            RetirementTerminalAction::Replay(deadline)
+        }
+        RetirementTerminalStage::Replay(None) => RetirementTerminalAction::MissingDeadline,
+        RetirementTerminalStage::Written(RetirementFence::Stale) => {
+            RetirementTerminalAction::StaleFence
+        }
+        RetirementTerminalStage::Written(RetirementFence::Current) => {
+            RetirementTerminalAction::RecordEvent
+        }
+        RetirementTerminalStage::Uncertain(RetirementPublication::Retired { purge_after }) => {
+            RetirementTerminalAction::ReadEnd(purge_after.as_str())
+        }
+        RetirementTerminalStage::Readback(Some(parent)) => {
+            RetirementTerminalAction::CheckReadback(parent)
+        }
+        RetirementTerminalStage::Readback(None) | RetirementTerminalStage::Uncertain(_) => {
+            RetirementTerminalAction::Unconfirmed
+        }
+    }
+}
+
+/// Values of the terminal update before BSON and the Home postimage are encoded.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct RetirementWrite<'a> {
+    pub sandbox: &'a str,
+    pub write_fence: u64,
+    pub from: SandboxStatus,
+    pub to: SandboxStatus,
+    pub revision: i64,
+    pub at: &'a str,
+    pub purge_after: &'a str,
+}
+
+// Rule — Advance the signed revision once and bind the Retiring-to-Retired
+// update and event to the selected Sandbox, current fence and sampled times.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures retirement_write_result(sandbox, write_fence, previous_revision, at, purge_after, &plan)))]
+pub fn retirement_write<'a>(
+    sandbox: &'a str,
+    write_fence: u64,
+    previous_revision: i64,
+    at: &'a str,
+    purge_after: &'a str,
+) -> Option<RetirementWrite<'a>> {
+    let revision = previous_revision.checked_add(1)?;
+    Some(RetirementWrite {
+        sandbox,
+        write_fence,
+        from: SandboxStatus::Retiring,
+        to: SandboxStatus::Retired,
+        revision,
+        at,
+        purge_after,
+    })
+}

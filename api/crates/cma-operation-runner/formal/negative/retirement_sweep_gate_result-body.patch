@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_sandbox_rules.rs
++++ b/src/fenced_timeout/retire_sandbox_rules.rs
+@@ -315,3 +315,3 @@
+         } => RetirementSweepAction::ExecuteRow(slot),
+-        RetirementSweepStage::Row { .. } => RetirementSweepAction::SkipRow,
++        RetirementSweepStage::Row { .. } => RetirementSweepAction::ReserveSlot,
+     }

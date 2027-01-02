@@ -8,12 +8,13 @@ use cma_core_store::retirement_archive::evidence::{
     check_receipt, pending, read_verification, verify_receipt,
 };
 use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
-    retirement_readback_matches, RetirementIdentity,
+    retirement_readback_matches, retirement_terminal_action, RetirementIdentity,
+    RetirementTerminalAction, RetirementTerminalStage,
 };
 use layer2_core::sandbox::{store::SandboxStoreError, SandboxHome};
 
 impl MongoSandboxStore {
-    // formal: blocked — Run publication and read the exact committed parent after an unknown reply. | MongoDB transaction and majority read | retirement_readback_matches checks the decoded terminal postimage before returning the original result. | sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::retirement_wake_requires_an_exact_seal_after_an_unknown_commit
+    // formal: blocked — Run publication and read the exact committed parent after an unknown reply. | MongoDB transaction and majority read | retirement_terminal_action selects the readback; retirement_readback_matches checks its decoded postimage. | sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::retirement_wake_requires_an_exact_seal_after_an_unknown_commit
     pub(crate) async fn publish_retirement(
         &self,
         target: &RetireTarget<'_>,
@@ -41,7 +42,9 @@ impl MongoSandboxStore {
                 publish_in_transaction(&write_store, tx, &target, now_ms, retention).await
             },
             async move |result| {
-                let RetirementPublication::Retired { purge_after } = &result else {
+                let RetirementTerminalAction::ReadEnd(purge_after) =
+                    retirement_terminal_action::<()>(RetirementTerminalStage::Uncertain(&result))
+                else {
                     return Ok(None);
                 };
                 let row = verify_store
@@ -58,7 +61,11 @@ impl MongoSandboxStore {
                         },
                     )
                     .await?;
-                let Some(row) = row else { return Ok(None) };
+                let RetirementTerminalAction::CheckReadback(row) =
+                    retirement_terminal_action(RetirementTerminalStage::Readback(row))
+                else {
+                    return Ok(None);
+                };
                 let (sandbox, lease, _) = Seal::read_snapshot(&row)?;
                 if !retirement_readback_matches(
                     RetirementIdentity {

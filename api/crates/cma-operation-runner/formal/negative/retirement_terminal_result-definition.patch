@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/retire_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/retire_sandbox_rules_spec.rs
+@@ -177,3 +177,4 @@
+         RetirementTerminalAction::RecordEvent =>
+-            stage == RetirementTerminalStage::Written(RetirementFence::Current),
++            stage == RetirementTerminalStage::Written(RetirementFence::Current)
++            || stage == RetirementTerminalStage::Written(RetirementFence::Stale),
+         RetirementTerminalAction::ReadEnd(deadline) =>

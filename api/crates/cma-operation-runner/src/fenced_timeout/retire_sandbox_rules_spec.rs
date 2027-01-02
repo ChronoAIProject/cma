@@ -124,4 +124,84 @@ pub open spec fn retirement_seal_result(
     }
 }
 
+pub open spec fn retirement_sweep_gate_result<Store, Slot>(
+    stage: RetirementSweepStage<Store, Slot>,
+    action: &RetirementSweepAction<Store, Slot>,
+) -> bool {
+    match stage {
+        RetirementSweepStage::Registration(store) => match store {
+            Some(store) => action matches RetirementSweepAction::ReadPage(selected) && *selected == store,
+            None => action is Finish,
+        },
+        RetirementSweepStage::PageRows(rows) => (action is ReadPolicy && rows > 0)
+            || (action is Finish && rows == 0),
+        RetirementSweepStage::Row { placement, reservation } => {
+            let eligible = placement matches Some(accepted) && accepted;
+            match action {
+                RetirementSweepAction::ReserveSlot => eligible && reservation is None,
+                RetirementSweepAction::ExecuteRow(slot) => eligible && reservation == Some(Some(*slot)),
+                RetirementSweepAction::SkipRow => !eligible || reservation == Some(None),
+                _ => action is SkipRow,
+            }
+        },
+    }
+}
+
+pub open spec fn retirement_cursor_result<Cursor>(
+    cursor: Option<RetirementCursor<'_, Cursor>>,
+    current_revision: u64,
+    result: Option<&Cursor>,
+) -> bool {
+    match result {
+        Some(selected) => cursor matches Some(stored)
+            && stored.placement_revision == current_revision && selected == stored.cursor,
+        None => !(cursor matches Some(stored) && stored.placement_revision == current_revision),
+    }
+}
+
+pub open spec fn retirement_terminal_result<Parent>(
+    stage: RetirementTerminalStage<'_, Parent>,
+    action: &RetirementTerminalAction<'_, Parent>,
+) -> bool {
+    match action {
+        RetirementTerminalAction::CheckParent(parent) =>
+            stage == RetirementTerminalStage::Parent(Some(*parent)),
+        RetirementTerminalAction::Superseded =>
+            stage == RetirementTerminalStage::Parent(None)
+            || stage == RetirementTerminalStage::Written(RetirementFence::Superseded),
+        RetirementTerminalAction::MissingDeadline => stage == RetirementTerminalStage::Replay(None),
+        RetirementTerminalAction::Replay(deadline) =>
+            stage == RetirementTerminalStage::Replay(Some(*deadline)),
+        RetirementTerminalAction::StaleFence =>
+            stage == RetirementTerminalStage::Written(RetirementFence::Stale),
+        RetirementTerminalAction::RecordEvent =>
+            stage == RetirementTerminalStage::Written(RetirementFence::Current),
+        RetirementTerminalAction::ReadEnd(deadline) =>
+            stage matches RetirementTerminalStage::Uncertain(RetirementPublication::Retired { purge_after })
+                && deadline@ == purge_after@,
+        RetirementTerminalAction::CheckReadback(parent) =>
+            stage == RetirementTerminalStage::Readback(Some(*parent)),
+        RetirementTerminalAction::Unconfirmed =>
+            stage == RetirementTerminalStage::Readback(None)
+            || (stage matches RetirementTerminalStage::Uncertain(result) && !(result is Retired)),
+    }
+}
+
+pub open spec fn retirement_write_result(
+    sandbox: &str,
+    write_fence: u64,
+    previous_revision: i64,
+    at: &str,
+    purge_after: &str,
+    plan: &Option<RetirementWrite<'_>>,
+) -> bool {
+    match plan {
+        Some(write) => write.revision as int == previous_revision as int + 1
+            && write.sandbox == sandbox && write.write_fence == write_fence
+            && write.from is Retiring && write.to is Retired
+            && write.at == at && write.purge_after == purge_after,
+        None => previous_revision == i64::MAX,
+    }
+}
+
 }
