@@ -63,8 +63,10 @@ pub fn revive_start_preserves_home_error_before_generation(error: u64) {
 
 pub fn revive_parent_requires_exact_lease_and_new_boot(
     lease: &cma_sandbox_domain::lease::ActiveOpLease,
+    renewed: &cma_sandbox_domain::lease::ActiveOpLease,
     prior: &cma_sandbox_domain::runtime_binding::RuntimeBinding,
     binding: &cma_sandbox_domain::runtime_binding::RuntimeBinding,
+    repeated_boot: &cma_sandbox_domain::runtime_binding::RuntimeBinding,
 )
     requires
         cma_sandbox_domain::lease::lease_facts(lease).1 is ReviveSandbox,
@@ -76,6 +78,13 @@ pub fn revive_parent_requires_exact_lease_and_new_boot(
         binding.boot_id is Some,
         cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields(binding).0
             != cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields(prior).0,
+        cma_sandbox_domain::lease::lease_renews_rule(lease, renewed, true),
+        cma_sandbox_domain::lease::lease_facts(renewed).5 > cma_sandbox_domain::lease::lease_facts(lease).5,
+        repeated_boot.provision_generation == binding.provision_generation,
+        repeated_boot.runtime_id@ == binding.runtime_id@,
+        repeated_boot.runtime_version@ == binding.runtime_version@,
+        cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields(repeated_boot).0
+            == cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields(prior).0,
 {
     use cma_operation_runner::fenced_timeout::revive_rules::{revive_active_parent_matches, ReviveActiveParent};
 
@@ -87,7 +96,12 @@ pub fn revive_parent_requires_exact_lease_and_new_boot(
     let stale_lease = revive_active_parent_matches(ReviveActiveParent { lease: None, ..parent }, lease, binding, true, (Some(7), Some(7)));
     let early_time = revive_active_parent_matches(ReviveActiveParent { ..parent }, lease, binding, true, (Some(6), Some(7)));
     let floor_equal = revive_active_parent_matches(ReviveActiveParent { credential_generation: Some(10), ..parent }, lease, binding, true, (Some(7), Some(7)));
-    assert(accepted && !stale_lease && !early_time && !floor_equal); // checks revive_active_parent_rule with revive_client::revive_parent_requires_exact_lease_and_new_boot in fenced_timeout::retained_revive::revive_active_parent_binds_the_lease_and_successor
+    let later_request = revive_active_parent_matches(ReviveActiveParent { ..parent }, renewed, binding, true, (Some(7), Some(7)));
+    let later_stored = revive_active_parent_matches(ReviveActiveParent { lease: Some(renewed), ..parent }, lease, binding, true, (Some(7), Some(7)));
+    let reused = revive_active_parent_matches(ReviveActiveParent { ..parent }, lease, repeated_boot, true, (Some(7), Some(7)));
+    let ghost exact = accepted && !stale_lease && !early_time && !floor_equal
+        && !later_request && !later_stored && !reused;
+    assert(exact); // checks revive_active_parent_rule with revive_client::revive_parent_requires_exact_lease_and_new_boot in fenced_timeout::retained_revive::revive_active_parent_binds_the_lease_and_successor
 }
 
 pub fn revive_publication_observes_only_the_reached_callbacks() {
@@ -114,17 +128,41 @@ pub fn revive_publication_observes_only_the_reached_callbacks() {
 pub fn revive_rollback_allocation_compares_the_actual_fence(
     recorded: &cma_operation_runner::fenced_timeout::OperationContext,
     foreign: &cma_operation_runner::fenced_timeout::OperationContext,
+    changed_claim: &cma_operation_runner::fenced_timeout::OperationContext,
+    changed_controller: &cma_operation_runner::fenced_timeout::OperationContext,
 )
     requires
         recorded.quiescence_target is Allocation,
         cma_sandbox_domain::lease::lease_facts(&recorded.lease).2
             != cma_sandbox_domain::lease::lease_facts(&foreign.lease).2,
+        recorded.sandbox_id.0@ == changed_claim.sandbox_id.0@,
+        recorded.sandbox_id.0@ == changed_controller.sandbox_id.0@,
+        cma_sandbox_domain::lease::lease_facts(&recorded.lease) == cma_sandbox_domain::lease::lease_facts(&changed_claim.lease),
+        cma_sandbox_domain::lease::lease_facts(&recorded.lease) == cma_sandbox_domain::lease::lease_facts(&changed_controller.lease),
+        revive_one_provider_retagged(recorded, changed_claim, true),
+        revive_one_provider_retagged(recorded, changed_controller, false),
 {
     use cma_operation_runner::fenced_timeout::revive_rules::revive_rollback_allocation_matches;
 
     let matched = revive_rollback_allocation_matches(recorded, recorded);
     let changed = revive_rollback_allocation_matches(recorded, foreign);
-    assert(matched && !changed); // checks revive_rollback_allocation_rule with revive_client::revive_rollback_allocation_compares_the_actual_fence in fenced_timeout::retained_revive::revive_rollback_allocation_keeps_both_provider_versions
+    let claim_retagged = revive_rollback_allocation_matches(recorded, changed_claim);
+    let controller_retagged = revive_rollback_allocation_matches(recorded, changed_controller);
+    assert(matched && !changed && !claim_retagged && !controller_retagged); // checks revive_rollback_allocation_rule with revive_client::revive_rollback_allocation_compares_the_actual_fence in fenced_timeout::retained_revive::revive_rollback_allocation_keeps_both_provider_versions
+}
+
+spec fn revive_one_provider_retagged(
+    original: &cma_operation_runner::fenced_timeout::OperationContext,
+    observed: &cma_operation_runner::fenced_timeout::OperationContext,
+    change_claim: bool,
+) -> bool {
+    use cma_operation_runner::fenced_timeout::QuiescenceTarget::Allocation;
+
+    original.quiescence_target matches Allocation { allocation_id: old, claim: Some(claim), controller: Some(controller) }
+        && observed.quiescence_target matches Allocation { allocation_id: new, claim: Some(new_claim), controller: Some(new_controller) }
+        && old@ == new@ && claim.uid@ == new_claim.uid@ && controller.uid@ == new_controller.uid@
+        && ((claim.resource_version@ != new_claim.resource_version@) == change_claim)
+        && ((controller.resource_version@ != new_controller.resource_version@) == !change_claim)
 }
 
 proof fn revive_guarded_publication_has_one_complete_answer<V, M, E, F, G>(
