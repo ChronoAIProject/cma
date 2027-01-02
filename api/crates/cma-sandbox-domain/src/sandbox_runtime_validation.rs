@@ -148,7 +148,18 @@ pub fn sandbox_runtime_generation<A>(
     match sandbox_boot_home(runtime) {
         Err(()) => return false,
         Ok(true) => {
-            if attach().is_none() {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! { let ghost original = attach; }
+            let attachment = attach();
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                if attachment is Some {
+                    let home = attachment->Some_0;
+                    assert(original.ensures((), Some(home)));
+                    assert(exists |observed: A| #[trigger] original.ensures((), Some(observed)));
+                }
+            }
+            if attachment.is_none() {
                 return false;
             }
         }
