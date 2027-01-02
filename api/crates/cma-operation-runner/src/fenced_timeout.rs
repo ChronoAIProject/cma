@@ -30,6 +30,7 @@ pub mod image_update_rules;
 pub mod turn_claim_rules;
 pub mod startup_rollback_rules;
 pub mod restart_dispatch_rules;
+pub mod create_home_store_rules;
 pub mod revive;
 pub mod revive_rules;
 

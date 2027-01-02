@@ -69,6 +69,8 @@ mod startup_rollback_rules_client;
 #[path = "restart_dispatch_client.rs"]
 mod restart_dispatch_client;
 
+include!("create_home_store_client.rs");
+
 #[path = "revive_client.rs"]
 mod revive_client;
 include!("routing_client.rs");

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_home_store_rules.rs
++++ b/src/fenced_timeout/create_home_store_rules.rs
+@@ -61,3 +61,3 @@
+         Some((pool, None)) => CreateHomeRelease::Reservation(pool),
+-        None if matches!(kind, MajorOpKind::ProvisionSandbox) => CreateHomeRelease::Dispatched,
++        None if matches!(kind, MajorOpKind::ClaimPreparedSandbox) => CreateHomeRelease::Dispatched,
+         None => CreateHomeRelease::MissingAuthority,
