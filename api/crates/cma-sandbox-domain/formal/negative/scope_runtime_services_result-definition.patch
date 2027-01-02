@@ -1,0 +1,7 @@
+--- a/src/sandbox_service_rosters/scope_spec.rs
++++ b/src/sandbox_service_rosters/scope_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn scope_runtime_services_result(services: &[ServiceId], valid: bool) -> bool {
+-    valid <==> runtime_service_prefix_valid(services, services@.len() as int)
++    valid ==> runtime_service_prefix_valid(services, services@.len() as int)
+ }

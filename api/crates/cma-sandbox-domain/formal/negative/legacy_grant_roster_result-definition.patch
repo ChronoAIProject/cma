@@ -1,0 +1,7 @@
+--- a/src/sandbox_service_rosters/grants_spec.rs
++++ b/src/sandbox_service_rosters/grants_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn legacy_grant_roster_result(reaches: &[ServiceId], prior: &[StoredServiceGrant<'_>], services: &[ServiceId], valid: bool) -> bool {
+-    &&& (valid <==> service_order_prefix(services, services@.len() as int)
++    &&& (valid ==> service_order_prefix(services, services@.len() as int)
+         && new_grant_prefix(reaches, prior, services, services@.len() as int))

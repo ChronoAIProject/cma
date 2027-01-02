@@ -1,0 +1,7 @@
+--- a/src/sandbox_service_rosters/scope_spec.rs
++++ b/src/sandbox_service_rosters/scope_spec.rs
+@@ -60,3 +60,3 @@
+     let valid = observed is None || (observed matches Some(scope) && revised_service_scope_valid(parent, scope));
+-    &&& (result is Ok <==> valid)
++    &&& (result is Ok ==> valid)
+     &&& (result is Err ==> result->Err_0 == SandboxModelError::InvalidValue { field: "sandbox.service_scope" })

@@ -1,0 +1,7 @@
+--- a/src/sandbox_service_rosters/grants_spec.rs
++++ b/src/sandbox_service_rosters/grants_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn earlier_grant_membership_result(prior: &[StoredServiceGrant<'_>], service: &str, found: bool) -> bool {
+-    found <==> earlier_grant_member(prior, service@)
++    found ==> earlier_grant_member(prior, service@)
+ }

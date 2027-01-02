@@ -1,0 +1,7 @@
+--- a/src/sandbox_service_rosters/scope_spec.rs
++++ b/src/sandbox_service_rosters/scope_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn scope_service_names_result(services: &[ServiceId], valid: bool) -> bool {
+-    valid <==> scope_service_names_valid(services)
++    valid ==> scope_service_names_valid(services)
+ }

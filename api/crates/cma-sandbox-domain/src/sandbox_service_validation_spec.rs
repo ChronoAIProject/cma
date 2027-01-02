@@ -14,7 +14,7 @@ pub open spec fn sandbox_service_grant_result(grant: &ServiceGrant<'_>, result: 
     match result {
         Ok(at) => utc_text_result(grant.authorized_at, Some(at)) && service_grant_authorized(grant, at),
         Err(()) => utc_text_result(grant.authorized_at, None) ||
-            (exists |at: u64| utc_text_result(grant.authorized_at, Some(at)) && !service_grant_authorized(grant, at)),
+            (exists |at: u64| #[trigger] utc_text_result(grant.authorized_at, Some(at)) && !service_grant_authorized(grant, at)),
     }
 }
 

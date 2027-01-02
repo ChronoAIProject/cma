@@ -40,6 +40,7 @@ pub mod sandbox_credential_validation;
 pub mod sandbox_lifecycle_validation;
 pub mod sandbox_runtime_validation;
 pub mod sandbox_service_validation;
+pub mod sandbox_service_rosters;
 pub mod sandbox_validation;
 pub mod profiles;
 mod repository_credential_requirement;

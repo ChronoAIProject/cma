@@ -1,0 +1,7 @@
+--- a/src/sandbox_service_rosters/scope_spec.rs
++++ b/src/sandbox_service_rosters/scope_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn scope_connection_result(services: &[ServiceId], selected: Option<ScopeConnection<'_>>, valid: bool) -> bool {
+-    valid <==> scope_connection_matches(services, selected)
++    valid ==> scope_connection_matches(services, selected)
+ }
