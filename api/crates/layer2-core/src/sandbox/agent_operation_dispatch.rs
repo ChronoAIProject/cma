@@ -415,6 +415,7 @@ impl AgentOperationService {
         })
     }
 
+    // formal: blocked — Resolve the original attachment and recover only a claimed missing or stale connection. | Async registry and recovery ports | turn_execution selects attachment recovery before the original error. | sandbox::agent_operation_tests::command_driver_tests::retries::pending_attachment_releases_claim_waits_and_dispatches_original_or_expires
     pub(super) async fn require_runtime(
         &self,
         target: &AgentRuntimeTarget,
@@ -423,13 +424,19 @@ impl AgentOperationService {
         let connection = match self.runtimes.resolve(target).await {
             Ok(connection) => connection,
             Err(error) => {
-                if self.command_claim.is_some()
-                    && matches!(
-                        error,
-                        super::AgentRuntimeError::NotFound
-                            | super::AgentRuntimeError::StaleGeneration
-                    )
-                {
+                use cma_operation_runner::fenced_timeout::turn_rules::{
+                    turn_execution, AttachmentReply, TurnExecution, TurnExecutionStep,
+                };
+                let reply = match &error {
+                    super::AgentRuntimeError::NotFound => AttachmentReply::NotFound,
+                    super::AgentRuntimeError::StaleGeneration => AttachmentReply::StaleGeneration,
+                    super::AgentRuntimeError::Unavailable(_) => AttachmentReply::Unavailable,
+                };
+                let check = TurnExecution::Attachment {
+                    claimed: self.command_claim.is_some(),
+                    reply,
+                };
+                if turn_execution(check) == TurnExecutionStep::RecoverAttachment {
                     self.runtimes.recover_missing_attachment(target).await;
                     return Err(AgentOperationError::RuntimeAttachmentUnavailable(error));
                 }
@@ -512,23 +519,34 @@ impl layer3_adapter::ConversationInputGuard for PermissionInputGuard {
     }
 }
 
+// formal: open — Accept the original nonblank conversation before requiring a positive runtime generation. | cma_operation_runner::fenced_timeout::turn_rules::turn_execution
 pub(super) fn runtime_target(agent: &Agent) -> Result<AgentRuntimeTarget, AgentOperationError> {
-    let conversation_id = agent
-        .conversation
-        .conversation_id
-        .clone()
-        .filter(|value| !value.trim().is_empty())
-        .ok_or_else(|| AgentOperationError::Corrupt("conversation identity is absent".into()))?;
-    let runtime_generation = agent
-        .conversation
-        .runtime_generation
-        .filter(|generation| *generation > 0)
-        .ok_or_else(|| AgentOperationError::Corrupt("runtime generation is absent".into()))?;
-    Ok(AgentRuntimeTarget {
-        agent_id: agent.id.clone(),
-        conversation_id,
-        runtime_generation,
-    })
+    use cma_operation_runner::fenced_timeout::turn_rules::{
+        turn_execution, RuntimeConversation, TurnExecution, TurnExecutionStep,
+    };
+    let check =
+        TurnExecution::Runtime {
+            conversation: agent.conversation.conversation_id.as_deref().map(|id| {
+                RuntimeConversation {
+                    id,
+                    has_text: !id.trim().is_empty(),
+                }
+            }),
+            generation: agent.conversation.runtime_generation,
+        };
+    match turn_execution(check) {
+        TurnExecutionStep::Target(conversation, runtime_generation) => Ok(AgentRuntimeTarget {
+            agent_id: agent.id.clone(),
+            conversation_id: conversation.to_owned(),
+            runtime_generation,
+        }),
+        TurnExecutionStep::MissingGeneration => Err(AgentOperationError::Corrupt(
+            "runtime generation is absent".into(),
+        )),
+        _ => Err(AgentOperationError::Corrupt(
+            "conversation identity is absent".into(),
+        )),
+    }
 }
 
 pub(super) fn new_operation(

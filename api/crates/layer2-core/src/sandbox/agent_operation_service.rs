@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_bind_retry, turn_interrupt_gate, turn_issued_target, BindRetry, FirstSend, InterruptCheck,
-    InterruptMode, InterruptStep, TurnClock,
+    turn_bind_retry, turn_execution, turn_interrupt_gate, turn_issued_target, BindRetry, FirstSend,
+    InterruptCheck, InterruptMode, InterruptStep, PromptPhase, TurnClock, TurnExecution,
+    TurnExecutionStep, TurnParentPhase,
 };
 
 use crate::{AgentId, Caller, RuntimeCapability};
@@ -131,21 +132,33 @@ impl AgentOperationService {
         )
     }
 
+    // formal: blocked — Read the Sandbox if the caller did not supply it. | Async Sandbox read | turn_execution checks actual Agent and parent identity after the read. | sandbox::agent_operation_tests::admission_fence_tests::parent_retirement_between_policy_read_and_commit_rejects_without_input_or_agent_mutation
     async fn agent_parent(
         &self,
         agent: &Agent,
         snapshot: Option<super::Sandbox>,
     ) -> Result<super::Sandbox, AgentOperationError> {
-        match snapshot {
+        let observed = match snapshot {
             Some(parent) => Some(parent),
             None => SandboxStore::get_sandbox(self.store.as_ref(), &agent.sandbox_id)
                 .await
                 .map_err(operation_store_error)?,
+        };
+        let check = TurnExecution::ParentIdentity {
+            agent_parent: agent.sandbox_id.as_str(),
+            agent_owner: agent.owner.as_str(),
+            parent: observed
+                .as_ref()
+                .map(|parent| (parent.id.as_str(), parent.owner.as_str())),
+        };
+        if turn_execution(check) == TurnExecutionStep::ExactParent {
+            if let Some(parent) = observed {
+                return Ok(parent);
+            }
         }
-        .filter(|parent| parent.id == agent.sandbox_id && parent.owner == agent.owner)
-        .ok_or_else(|| {
-            AgentOperationError::Corrupt("agent parent sandbox is absent or inconsistent".into())
-        })
+        Err(AgentOperationError::Corrupt(
+            "agent parent sandbox is absent or inconsistent".into(),
+        ))
     }
 
     pub(super) async fn connected_parent(
@@ -158,6 +171,7 @@ impl AgentOperationService {
         Ok(sandbox)
     }
 
+    // formal: blocked — Read, fence and send the exact message under the current parent. | Async parent, credential, admission and send ports | turn_execution orders status, queue, funding, metadata and retry decisions. | sandbox::agent_operation_tests::command_work_tests::dispatch_commits_exact_command_before_runtime_input_and_cannot_be_replayed
     pub(super) async fn execute_message(
         &self,
         caller: &Caller,
@@ -173,7 +187,12 @@ impl AgentOperationService {
             require_granted(&current, [RuntimeCapability::Conversation])?;
             self.require_first_message_settled(&current)?;
             self.require_dispatch_available(&current)?;
-            if !matches!(current.status, AgentStatus::Ready | AgentStatus::Paused) {
+            let phase = prompt_phase(current.status);
+            if turn_execution(TurnExecution::Prompt {
+                phase,
+                linear: false,
+            }) != TurnExecutionStep::Ready
+            {
                 return Err(AgentOperationError::StatusConflict {
                     status: current.status,
                 });
@@ -181,27 +200,16 @@ impl AgentOperationService {
             self.require_model_credit()?;
             let parent_snapshot = self.connected_parent(&current, parent_snapshot).await?;
             let (parent, queues) = self.check_parent_admission(&current, &parent_snapshot)?;
-            if self.funded_message.is_some() && (queues || current.status == AgentStatus::Paused) {
-                return Err(AgentOperationError::CheckpointInProgress);
-            }
-            // Existing queued records have no metadata field. Do not accept
-            // metadata that a retained reader or lifecycle worker would lose.
-            if (queues || current.status == AgentStatus::Paused)
-                && (!metadata.is_empty() || task_acceptance.is_some())
-            {
-                return Err(AgentOperationError::InvalidRequest(
-                    "queued message metadata is not supported".into(),
-                ));
-            }
-            match current.status {
-                AgentStatus::Ready if queues => {
-                    match self.queue_message(current, text.clone(), parent).await {
-                        Ok(outcome) => return Ok(outcome),
-                        Err(AgentOperationError::Conflict) => continue,
-                        Err(error) => return Err(error),
-                    }
-                }
-                AgentStatus::Ready => match self
+            let route = TurnExecution::Message {
+                phase,
+                queues,
+                funded: self.funded_message.is_some(),
+                metadata: !metadata.is_empty(),
+                task: task_acceptance.is_some(),
+            };
+            let result = match turn_execution(route) {
+                TurnExecutionStep::Queue => self.queue_message(current, text.clone(), parent).await,
+                TurnExecutionStep::Bind => match self
                     .fence_message(
                         current,
                         text.clone(),
@@ -217,17 +225,26 @@ impl AgentOperationService {
                             .await
                             .map(AgentMessageOutcome::Dispatched);
                     }
-                    Err(AgentOperationError::Conflict) => continue,
-                    Err(error) => return Err(error),
+                    Err(error) => Err(error),
                 },
-                AgentStatus::Paused => {
-                    match self.queue_message(current, text.clone(), parent).await {
-                        Ok(outcome) => return Ok(outcome),
-                        Err(AgentOperationError::Conflict) => continue,
-                        Err(error) => return Err(error),
-                    }
+                TurnExecutionStep::Checkpoint => {
+                    return Err(AgentOperationError::CheckpointInProgress)
                 }
-                status => return Err(AgentOperationError::StatusConflict { status }),
+                TurnExecutionStep::MetadataUnsupported => {
+                    return Err(AgentOperationError::InvalidRequest(
+                        "queued message metadata is not supported".into(),
+                    ))
+                }
+                _ => {
+                    return Err(AgentOperationError::StatusConflict {
+                        status: current.status,
+                    })
+                }
+            };
+            match result {
+                Ok(outcome) => return Ok(outcome),
+                Err(error) if retry_conversation_bind(&error) => continue,
+                Err(error) => return Err(error),
             }
         }
         Err(AgentOperationError::Conflict)
@@ -242,30 +259,44 @@ impl AgentOperationService {
         self.check_parent_admission(agent, &sandbox)
     }
 
+    // formal: open — Preserve checkpoint, claimed parent and retained operation refusal order. | cma_operation_runner::fenced_timeout::turn_rules::turn_execution
     pub(super) fn check_parent_admission(
         &self,
         agent: &Agent,
         sandbox: &super::Sandbox,
     ) -> Result<(SandboxMutationGuard, bool), AgentOperationError> {
-        if sandbox.lifecycle.checkpoint_capture.is_some() {
-            return Err(AgentOperationError::CheckpointInProgress);
-        }
-        // Claimed commands remain held until the parent publishes Active.
-        if self.command_claim.is_some() && sandbox.status != SandboxStatus::Active {
-            return Err(AgentOperationError::StatusConflict {
-                status: agent.status,
+        let phase = match sandbox.status {
+            SandboxStatus::Active => TurnParentPhase::Active,
+            SandboxStatus::Paused => TurnParentPhase::Paused,
+            SandboxStatus::Pausing | SandboxStatus::Reviving | SandboxStatus::Rotating => {
+                TurnParentPhase::Transition
+            }
+            _ => TurnParentPhase::Other,
+        };
+        let checkpoint = sandbox.lifecycle.checkpoint_capture.is_some();
+        let claimed = self.command_claim.is_some();
+        let mut step = turn_execution(TurnExecution::Parent {
+            checkpoint,
+            claimed,
+            phase,
+            operation: None,
+        });
+        if step == TurnExecutionStep::ReadOperation {
+            step = turn_execution(TurnExecution::Parent {
+                checkpoint,
+                claimed,
+                phase,
+                operation: Some(sandbox.in_flight_operation().is_some()),
             });
         }
-        let queues = match sandbox.status {
-            SandboxStatus::Paused => true,
-            SandboxStatus::Active => false,
-            SandboxStatus::Pausing | SandboxStatus::Reviving | SandboxStatus::Rotating => {
-                if sandbox.in_flight_operation().is_none() {
-                    return Err(AgentOperationError::Corrupt(
-                        "sandbox status and admitted operation disagree".into(),
-                    ));
-                }
-                true
+        let queues = match step {
+            TurnExecutionStep::Ready => false,
+            TurnExecutionStep::Queue => true,
+            TurnExecutionStep::Checkpoint => return Err(AgentOperationError::CheckpointInProgress),
+            TurnExecutionStep::CorruptParent => {
+                return Err(AgentOperationError::Corrupt(
+                    "sandbox status and admitted operation disagree".into(),
+                ))
             }
             _ => {
                 return Err(AgentOperationError::StatusConflict {
@@ -296,7 +327,7 @@ impl AgentOperationService {
             let (parent, _) = self.parent_admission(&current, parent_snapshot).await?;
             match self.fence_steer(current, text.clone(), parent).await {
                 Ok(prepared) => return self.dispatch_prepared(prepared).await,
-                Err(AgentOperationError::Conflict) => continue,
+                Err(error) if retry_conversation_bind(&error) => continue,
                 Err(error) => return Err(error),
             }
         }
@@ -352,27 +383,31 @@ impl AgentOperationService {
             match turn_interrupt_gate(status) {
                 InterruptStep::RequestProof => self.request_send_proof(&current),
                 InterruptStep::NoActiveTurn => return Err(AgentOperationError::NoActiveTurn),
-                _ => return Err(AgentOperationError::StatusConflict { status: current.status }),
+                _ => {
+                    return Err(AgentOperationError::StatusConflict {
+                        status: current.status,
+                    })
+                }
             }
             let first = current.conversation.first_message.as_ref();
-            let delivery = first.map(|record| match record.state {
-                FirstMessageDelivery::Queued => FirstSend::Queued,
-                FirstMessageDelivery::DispatchFenced => FirstSend::DispatchFenced,
-                FirstMessageDelivery::RecoveryRequired => FirstSend::RecoveryRequired,
-                FirstMessageDelivery::WriteConfirmed => FirstSend::WriteConfirmed,
-                FirstMessageDelivery::ExecutionObserved => FirstSend::ExecutionObserved,
-                FirstMessageDelivery::Completed => FirstSend::Completed,
-                FirstMessageDelivery::Failed => FirstSend::Failed,
-            });
-            if turn_interrupt_gate(InterruptCheck::First { delivery }) == InterruptStep::FirstReserved {
+            let delivery = first.map(|record| first_send(record.state));
+            if turn_interrupt_gate(InterruptCheck::First { delivery })
+                == InterruptStep::FirstReserved
+            {
                 let state = first.ok_or(AgentOperationError::Conflict)?.state;
                 return Err(AgentOperationError::FirstMessageReserved { state });
             }
             let operation = InterruptCheck::Operation {
-                installing: current.work.live_skills.iter()
+                installing: current
+                    .work
+                    .live_skills
+                    .iter()
                     .any(|skill| skill.status == AgentSkillInstallStatus::Pending),
                 dispatch: current.conversation.operation.as_ref().map(|record| {
-                    (super::agent_io::ledger_delivery(record.state), record.sequence)
+                    (
+                        super::agent_io::ledger_delivery(record.state),
+                        record.sequence,
+                    )
                 }),
             };
             match turn_interrupt_gate(operation) {
@@ -381,9 +416,15 @@ impl AgentOperationService {
                     return Err(AgentOperationError::DispatchInProgress { operation_sequence });
                 }
                 InterruptStep::RecoveryRequired(operation_sequence) => {
-                    return Err(AgentOperationError::DispatchRecoveryRequired { operation_sequence });
+                    return Err(AgentOperationError::DispatchRecoveryRequired {
+                        operation_sequence,
+                    });
                 }
-                _ => return Err(AgentOperationError::StatusConflict { status: current.status }),
+                _ => {
+                    return Err(AgentOperationError::StatusConflict {
+                        status: current.status,
+                    })
+                }
             }
             let (parent, _) = self.parent_admission(&current, parent_snapshot).await?;
             match self.fence_interrupt(current, parent, &mut timing).await {
@@ -454,94 +495,125 @@ impl AgentOperationService {
                 .await
             {
                 Ok(prepared) => return self.dispatch_prepared(prepared).await,
-                Err(AgentOperationError::Conflict) => continue,
+                Err(error) if retry_conversation_bind(&error) => continue,
                 Err(error) => return Err(error),
             }
         }
         Err(AgentOperationError::Conflict)
     }
 
+    // formal: open — Preserve exact allowed status and positive active turn. | cma_operation_runner::fenced_timeout::turn_rules::turn_execution
     fn require_active_status(
         &self,
         agent: &Agent,
         statuses: &[AgentStatus],
     ) -> Result<u64, AgentOperationError> {
-        if !statuses.contains(&agent.status) {
-            return Err(AgentOperationError::StatusConflict {
+        let check = TurnExecution::Active {
+            permitted: statuses.contains(&agent.status),
+            turn: agent.conversation.active_turn,
+        };
+        match turn_execution(check) {
+            TurnExecutionStep::ActiveTurn(turn) => Ok(turn),
+            TurnExecutionStep::NoActiveTurn => Err(AgentOperationError::NoActiveTurn),
+            _ => Err(AgentOperationError::StatusConflict {
                 status: agent.status,
-            });
+            }),
         }
-        agent
-            .conversation
-            .active_turn
-            .filter(|turn| *turn > 0)
-            .ok_or(AgentOperationError::NoActiveTurn)
     }
 
     pub(super) fn require_first_message_settled(
         &self,
         agent: &Agent,
     ) -> Result<(), AgentOperationError> {
-        if let Some(record) = agent
-            .conversation
-            .first_message
-            .as_ref()
-            .filter(|record| !record.is_terminal())
-        {
-            return Err(AgentOperationError::FirstMessageReserved {
-                state: record.state,
-            });
-        }
-        Ok(())
+        require_first_send(agent, false)
     }
 
     pub(super) fn require_first_message_dispatch_settled(
         &self,
         agent: &Agent,
     ) -> Result<(), AgentOperationError> {
-        if let Some(record) = agent.conversation.first_message.as_ref().filter(|record| {
-            matches!(
-                record.state,
-                FirstMessageDelivery::Queued
-                    | FirstMessageDelivery::DispatchFenced
-                    | FirstMessageDelivery::RecoveryRequired
-            )
-        }) {
-            return Err(AgentOperationError::FirstMessageReserved {
-                state: record.state,
-            });
-        }
-        Ok(())
+        require_first_send(agent, true)
     }
 
+    // formal: open — Read the pending skill state before returning the exact retained dispatch refusal. | cma_operation_runner::fenced_timeout::turn_rules::turn_execution
     pub(super) fn require_dispatch_available(
         &self,
         agent: &Agent,
     ) -> Result<(), AgentOperationError> {
-        if agent
-            .work
-            .live_skills
-            .iter()
-            .any(|skill| skill.status == AgentSkillInstallStatus::Pending)
-        {
-            return Err(AgentOperationError::StatusConflict {
+        let check = TurnExecution::Dispatch {
+            installing: agent
+                .work
+                .live_skills
+                .iter()
+                .any(|skill| skill.status == AgentSkillInstallStatus::Pending),
+            delivery: agent.conversation.operation.as_ref().map(|record| {
+                (
+                    super::agent_io::ledger_delivery(record.state),
+                    record.sequence,
+                )
+            }),
+        };
+        match turn_execution(check) {
+            TurnExecutionStep::Ready => Ok(()),
+            TurnExecutionStep::DispatchInProgress(operation_sequence) => {
+                Err(AgentOperationError::DispatchInProgress { operation_sequence })
+            }
+            TurnExecutionStep::DispatchRecovery(operation_sequence) => {
+                Err(AgentOperationError::DispatchRecoveryRequired { operation_sequence })
+            }
+            _ => Err(AgentOperationError::StatusConflict {
                 status: agent.status,
-            });
-        }
-        match agent.conversation.operation.as_ref() {
-            Some(record) if record.state == AgentOperationDelivery::DispatchFenced => {
-                Err(AgentOperationError::DispatchInProgress {
-                    operation_sequence: record.sequence,
-                })
-            }
-            Some(record) if record.state == AgentOperationDelivery::RecoveryRequired => {
-                Err(AgentOperationError::DispatchRecoveryRequired {
-                    operation_sequence: record.sequence,
-                })
-            }
-            _ => Ok(()),
+            }),
         }
     }
+}
+
+// formal: open — Group statuses that cannot start either prompt route before projecting the phase.
+fn prompt_phase(status: AgentStatus) -> PromptPhase {
+    match status {
+        AgentStatus::Ready => PromptPhase::Ready,
+        AgentStatus::Paused => PromptPhase::Paused,
+        _ => PromptPhase::Other,
+    }
+}
+
+// formal: open — Retry only the original pre-send conflict. | cma_operation_runner::fenced_timeout::turn_rules::turn_execution
+fn retry_conversation_bind(error: &AgentOperationError) -> bool {
+    turn_execution(TurnExecution::BindReply {
+        conflict: matches!(error, AgentOperationError::Conflict),
+    }) == TurnExecutionStep::RetryBind
+}
+
+// formal: no decision — Preserve every retained first-message delivery tag.
+fn first_send(delivery: FirstMessageDelivery) -> FirstSend {
+    match delivery {
+        FirstMessageDelivery::Queued => FirstSend::Queued,
+        FirstMessageDelivery::DispatchFenced => FirstSend::DispatchFenced,
+        FirstMessageDelivery::RecoveryRequired => FirstSend::RecoveryRequired,
+        FirstMessageDelivery::WriteConfirmed => FirstSend::WriteConfirmed,
+        FirstMessageDelivery::ExecutionObserved => FirstSend::ExecutionObserved,
+        FirstMessageDelivery::Completed => FirstSend::Completed,
+        FirstMessageDelivery::Failed => FirstSend::Failed,
+    }
+}
+
+// formal: open — Return the correct original first-message state on refusal. | cma_operation_runner::fenced_timeout::turn_rules::turn_execution
+fn require_first_send(agent: &Agent, dispatch_only: bool) -> Result<(), AgentOperationError> {
+    let state = agent
+        .conversation
+        .first_message
+        .as_ref()
+        .map(|record| record.state);
+    let check = TurnExecution::First {
+        delivery: state.map(first_send),
+        dispatch_only,
+    };
+    if turn_execution(check) == TurnExecutionStep::Reserved {
+        return Err(AgentOperationError::FirstMessageReserved {
+            state: state.ok_or(AgentOperationError::Conflict)?,
+        });
+    }
+    Ok(())
 }
 
 fn require_granted(

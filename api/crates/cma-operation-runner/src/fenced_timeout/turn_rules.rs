@@ -3651,3 +3651,185 @@ pub fn turn_retained_record(record: RetainedRecord<'_>) -> bool {
         }
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum TurnParentPhase {
+    Active,
+    Paused,
+    Transition,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum AttachmentReply {
+    NotFound,
+    StaleGeneration,
+    Unavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RuntimeConversation<'a> {
+    pub id: &'a str,
+    pub has_text: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum PromptPhase {
+    Ready,
+    Paused,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum TurnExecution<'a> {
+    Parent {
+        checkpoint: bool,
+        claimed: bool,
+        phase: TurnParentPhase,
+        operation: Option<bool>,
+    },
+    ParentIdentity {
+        agent_parent: &'a str,
+        agent_owner: &'a str,
+        parent: Option<(&'a str, &'a str)>,
+    },
+    First { delivery: Option<FirstSend>, dispatch_only: bool },
+    Dispatch { installing: bool, delivery: Option<(LedgerDelivery, u64)> },
+    Active { permitted: bool, turn: Option<u64> },
+    Predecessor { expected: Option<u64>, observed: Option<u64> },
+    Runtime { conversation: Option<RuntimeConversation<'a>>, generation: Option<u64> },
+    Attachment { claimed: bool, reply: AttachmentReply },
+    Prompt { phase: PromptPhase, linear: bool },
+    Message { phase: PromptPhase, queues: bool, funded: bool, metadata: bool, task: bool },
+    BindReply { conflict: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnExecutionStep<'a> {
+    Checkpoint,
+    Status,
+    ReadOperation,
+    CorruptParent,
+    Queue,
+    Ready,
+    ExactParent,
+    Reserved,
+    DispatchInProgress(u64),
+    DispatchRecovery(u64),
+    NoActiveTurn,
+    ActiveTurn(u64),
+    PreviousTurnConflict,
+    MissingConversation,
+    MissingGeneration,
+    Target(&'a str, u64),
+    RecoverAttachment,
+    RuntimeUnavailable,
+    Bind,
+    MetadataUnsupported,
+    RetryBind,
+    ReturnError,
+}
+
+// Rule — Preserve the original parent, first-message, exact turn and runtime attachment decisions.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_execution_result(check, step),
+))]
+pub fn turn_execution(check: TurnExecution<'_>) -> TurnExecutionStep<'_> {
+    use TurnExecutionStep::*;
+    match check {
+        TurnExecution::Parent { checkpoint, claimed, phase, operation } => {
+            if checkpoint {
+                return Checkpoint;
+            }
+            if claimed && !matches!(phase, TurnParentPhase::Active) {
+                return Status;
+            }
+            match phase {
+                TurnParentPhase::Active => Ready,
+                TurnParentPhase::Paused => Queue,
+                TurnParentPhase::Transition => match operation {
+                    None => ReadOperation,
+                    Some(false) => CorruptParent,
+                    Some(true) => Queue,
+                },
+                TurnParentPhase::Other => Status,
+            }
+        }
+        TurnExecution::ParentIdentity { agent_parent, agent_owner, parent } => match parent {
+            Some((id, owner)) if id == agent_parent && owner == agent_owner => ExactParent,
+            _ => CorruptParent,
+        },
+        TurnExecution::First { delivery, dispatch_only } => {
+            match delivery {
+                None | Some(FirstSend::Completed) | Some(FirstSend::Failed) => Ready,
+                Some(FirstSend::WriteConfirmed) | Some(FirstSend::ExecutionObserved) => {
+                    if dispatch_only { Ready } else { Reserved }
+                }
+                Some(FirstSend::Queued) | Some(FirstSend::DispatchFenced) | Some(FirstSend::RecoveryRequired) => Reserved,
+            }
+        }
+        TurnExecution::Dispatch { installing, delivery } => {
+            if installing {
+                return Status;
+            }
+            match delivery {
+                Some((LedgerDelivery::DispatchFenced, sequence)) => DispatchInProgress(sequence),
+                Some((LedgerDelivery::RecoveryRequired, sequence)) => DispatchRecovery(sequence),
+                _ => Ready,
+            }
+        }
+        TurnExecution::Active { permitted, turn } => {
+            if !permitted {
+                return Status;
+            }
+            match turn {
+                Some(active) if active > 0 => ActiveTurn(active),
+                _ => NoActiveTurn,
+            }
+        }
+        TurnExecution::Predecessor { expected, observed } => {
+            if expected == observed { Ready } else { PreviousTurnConflict }
+        }
+        TurnExecution::Runtime { conversation, generation } => match conversation {
+            Some(record) if record.has_text => match generation {
+                Some(generation) if generation > 0 => Target(record.id, generation),
+                _ => MissingGeneration,
+            },
+            _ => MissingConversation,
+        },
+        TurnExecution::Prompt { phase, linear } => {
+            if matches!(phase, PromptPhase::Ready) || (!linear && matches!(phase, PromptPhase::Paused)) {
+                Ready
+            } else {
+                Status
+            }
+        }
+        TurnExecution::Message { phase, queues, funded, metadata, task } => {
+            let queued = queues || matches!(phase, PromptPhase::Paused);
+            if queued && funded {
+                Checkpoint
+            } else if queued && (metadata || task) {
+                MetadataUnsupported
+            } else {
+                match phase {
+                    PromptPhase::Ready => if queues { Queue } else { Bind },
+                    PromptPhase::Paused => Queue,
+                    PromptPhase::Other => Status,
+                }
+            }
+        }
+        TurnExecution::BindReply { conflict } => if conflict { RetryBind } else { ReturnError },
+        TurnExecution::Attachment { claimed, reply } => match reply {
+            AttachmentReply::NotFound | AttachmentReply::StaleGeneration => {
+                if claimed { RecoverAttachment } else { RuntimeUnavailable }
+            }
+            AttachmentReply::Unavailable => RuntimeUnavailable,
+        },
+    }
+}

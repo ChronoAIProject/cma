@@ -1,5 +1,86 @@
 use super::*;
 
+#[test]
+fn runtime_target_uses_original_conversation_before_generation() {
+    use crate::sandbox::agent_operation_dispatch::runtime_target;
+
+    let mut agent = test_agent(AgentStatus::Ready, None);
+    agent.conversation.conversation_id = Some(" retained ".into());
+    agent.conversation.runtime_generation = Some(3);
+    let exact = runtime_target(&agent).unwrap();
+    assert_eq!(exact.agent_id, agent.id);
+    assert_eq!(exact.conversation_id, " retained ");
+    assert_eq!(exact.runtime_generation, 3);
+    agent.conversation.runtime_generation = Some(0);
+    assert!(
+        matches!(runtime_target(&agent), Err(AgentOperationError::Corrupt(ref detail))
+        if detail == "runtime generation is absent")
+    );
+    agent.conversation.conversation_id = Some(" ".into());
+    assert!(
+        matches!(runtime_target(&agent), Err(AgentOperationError::Corrupt(ref detail))
+        if detail == "conversation identity is absent")
+    );
+}
+
+#[tokio::test]
+async fn original_first_message_and_operation_refusals_keep_their_state_and_sequence() {
+    let mut agent = test_agent(AgentStatus::Working, Some("first"));
+    let store = Arc::new(InMemorySandboxStore::default());
+    let (sender, _) = recording_sender(Ok(()));
+    let service =
+        AgentOperationService::new(store, TestRuntimeRegistry::new(full_capabilities(), sender));
+    assert_eq!(
+        service.require_first_message_dispatch_settled(&agent),
+        Err(AgentOperationError::FirstMessageReserved {
+            state: FirstMessageDelivery::Queued
+        })
+    );
+    agent.conversation.first_message.as_mut().unwrap().state = FirstMessageDelivery::WriteConfirmed;
+    assert_eq!(
+        service.require_first_message_dispatch_settled(&agent),
+        Ok(())
+    );
+    assert_eq!(
+        service.require_first_message_settled(&agent),
+        Err(AgentOperationError::FirstMessageReserved {
+            state: FirstMessageDelivery::WriteConfirmed
+        })
+    );
+    agent.conversation.first_message.as_mut().unwrap().state = FirstMessageDelivery::Completed;
+    assert_eq!(service.require_first_message_settled(&agent), Ok(()));
+
+    let mut operation = operation_record(AgentOperationIntent::steer("more"));
+    let operation_sequence = operation.sequence;
+    agent.conversation.operation = Some(operation.clone());
+    assert_eq!(
+        service.require_dispatch_available(&agent),
+        Err(AgentOperationError::DispatchInProgress { operation_sequence })
+    );
+    operation
+        .require_recovery(AgentOperationFailure::new("ambiguous", "receipt lost", LATER).unwrap())
+        .unwrap();
+    agent.conversation.operation = Some(operation);
+    assert_eq!(
+        service.require_dispatch_available(&agent),
+        Err(AgentOperationError::DispatchRecoveryRequired { operation_sequence })
+    );
+    agent
+        .work
+        .live_skills
+        .push(AgentSkillInstallation::new(crate::profiles::SkillRef {
+            source: crate::profiles::SkillSource::Ornn,
+            id: crate::SkillId::new("research"),
+            version: Some("1.0".into()),
+        }));
+    assert_eq!(
+        service.require_dispatch_available(&agent),
+        Err(AgentOperationError::StatusConflict {
+            status: agent.status
+        })
+    );
+}
+
 #[tokio::test]
 async fn steer_requires_working_status_an_active_turn_and_capability() {
     for status in ALL_AGENT_STATUSES {

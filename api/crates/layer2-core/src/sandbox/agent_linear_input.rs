@@ -1,6 +1,13 @@
 use std::collections::BTreeMap;
 
-use super::{require_granted, AgentOperationService, MAX_OPERATION_COMMIT_RETRIES};
+use cma_operation_runner::fenced_timeout::turn_rules::{
+    turn_execution, TurnExecution, TurnExecutionStep,
+};
+
+use super::{
+    prompt_phase, require_granted, retry_conversation_bind, AgentOperationService,
+    MAX_OPERATION_COMMIT_RETRIES,
+};
 use crate::sandbox::{Agent, AgentOperationError, AgentOperationReceipt, AgentStatus};
 use crate::{AgentId, Caller, RuntimeCapability};
 
@@ -26,12 +33,20 @@ impl AgentOperationService {
             let (current, parent_snapshot) = self.owned_agent(caller, id).await?;
             let parent_snapshot = self.connected_parent(&current, parent_snapshot).await?;
             require_granted(&current, [RuntimeCapability::Conversation])?;
-            if self.latest_turn(&current).await? != previous_turn_sequence {
+            let predecessor = TurnExecution::Predecessor {
+                expected: previous_turn_sequence,
+                observed: self.latest_turn(&current).await?,
+            };
+            if turn_execution(predecessor) == TurnExecutionStep::PreviousTurnConflict {
                 return Err(AgentOperationError::PreviousTurnConflict);
             }
             self.require_first_message_settled(&current)?;
             self.require_dispatch_available(&current)?;
-            if current.status != AgentStatus::Ready {
+            if turn_execution(TurnExecution::Prompt {
+                phase: prompt_phase(current.status),
+                linear: true,
+            }) != TurnExecutionStep::Ready
+            {
                 return Err(AgentOperationError::StatusConflict {
                     status: current.status,
                 });
@@ -53,7 +68,7 @@ impl AgentOperationService {
                 .await
             {
                 Ok(prepared) => return self.dispatch_prepared(prepared).await,
-                Err(AgentOperationError::Conflict) => continue,
+                Err(error) if retry_conversation_bind(&error) => continue,
                 Err(error) => return Err(error),
             }
         }

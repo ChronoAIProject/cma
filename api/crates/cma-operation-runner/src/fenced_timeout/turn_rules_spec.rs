@@ -1218,4 +1218,76 @@ pub open spec fn turn_retained_record_result(record: RetainedRecord<'_>, valid: 
                         && end <= source && end as int - start as int <= 86_400))),
     }
 }
+
+pub open spec fn turn_execution_result(check: TurnExecution<'_>, step: TurnExecutionStep<'_>) -> bool {
+    match check {
+        TurnExecution::Parent { checkpoint, claimed, phase, operation } => {
+            let available = !checkpoint && (!claimed || phase is Active);
+            (step is Checkpoint && checkpoint)
+                || (step is Status && !checkpoint && (claimed && !(phase is Active) || phase is Other))
+                || (step is Ready && available && phase is Active)
+                || (step is Queue && available && (phase is Paused || phase is Transition && (operation matches Some(admitted) && admitted)))
+                || (step is ReadOperation && available && phase is Transition && operation is None)
+                || (step is CorruptParent && available && phase is Transition && (operation matches Some(admitted) && !admitted))
+        }
+        TurnExecution::ParentIdentity { agent_parent, agent_owner, parent } => {
+            let exact = parent matches Some((id, owner)) && id@ == agent_parent@ && owner@ == agent_owner@;
+            (step is ExactParent && exact) || (step is CorruptParent && !exact)
+        }
+        TurnExecution::First { delivery, dispatch_only } => {
+            let unbegun = delivery is None || delivery == Some(FirstSend::Completed)
+                || delivery == Some(FirstSend::Failed);
+            let after_write = delivery == Some(FirstSend::WriteConfirmed)
+                || delivery == Some(FirstSend::ExecutionObserved);
+            let ready = unbegun || (dispatch_only && after_write);
+            (step is Ready && ready) || (step is Reserved && !ready)
+        }
+        TurnExecution::Dispatch { installing, delivery } => {
+            let fenced = delivery matches Some((tag, seq)) && tag is DispatchFenced;
+            let recovery = delivery matches Some((tag, seq)) && tag is RecoveryRequired;
+            (step is Status && installing)
+                || (!installing && ((step is Ready && !fenced && !recovery)
+                    || (step matches TurnExecutionStep::DispatchInProgress(sequence)
+                        && delivery == Some((LedgerDelivery::DispatchFenced, sequence)))
+                    || (step matches TurnExecutionStep::DispatchRecovery(sequence)
+                        && delivery == Some((LedgerDelivery::RecoveryRequired, sequence)))))
+        }
+        TurnExecution::Active { permitted, turn } =>
+            (step is Status && !permitted)
+                || (step is NoActiveTurn && permitted && (turn is None || turn == Some(0)))
+                || (step matches TurnExecutionStep::ActiveTurn(active)
+                    && permitted && active > 0 && turn == Some(active)),
+        TurnExecution::Predecessor { expected, observed } =>
+            (step is Ready && expected == observed) || (step is PreviousTurnConflict && expected != observed),
+        TurnExecution::Runtime { conversation, generation } => {
+            let identified = conversation matches Some(record) && record.has_text;
+            (step is MissingConversation && !identified)
+                || (step is MissingGeneration && identified && (generation is None || generation == Some(0)))
+                || (step matches TurnExecutionStep::Target(id, number)
+                    && conversation matches Some(record) && record.has_text && record.id@ == id@
+                    && number > 0 && generation == Some(number))
+        }
+        TurnExecution::Prompt { phase, linear } => {
+            let eligible = phase is Ready || (!linear && phase is Paused);
+            (step is Ready && eligible) || (step is Status && !eligible)
+        }
+        TurnExecution::Message { phase, queues, funded, metadata, task } => {
+            let queued = queues || phase is Paused;
+            let checkpoint = queued && funded;
+            let unsupported = queued && (metadata || task);
+            let available = !checkpoint && !unsupported;
+            (step is Checkpoint && checkpoint) || (step is MetadataUnsupported && !checkpoint && unsupported)
+                || (step is Queue && available && (phase is Paused || phase is Ready && queues))
+                || (step is Bind && available && phase is Ready && !queues)
+                || (step is Status && available && phase is Other)
+        }
+        TurnExecution::BindReply { conflict } =>
+            (step is RetryBind && conflict) || (step is ReturnError && !conflict),
+        TurnExecution::Attachment { claimed, reply } => {
+            let missing = reply is NotFound || reply is StaleGeneration;
+            (step is RecoverAttachment && claimed && missing)
+                || (step is RuntimeUnavailable && (reply is Unavailable || !claimed && missing))
+        }
+    }
+}
 }
