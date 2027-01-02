@@ -1,0 +1,6 @@
+--- a/src/retained_provider_readback/settlement_rules_spec.rs
++++ b/src/retained_provider_readback/settlement_rules_spec.rs
+@@ -59,3 +59,2 @@
+         && (stored.operation matches Some(id) && id@ == write.operation@)
+-        && (stored.kind matches Some(kind) && kind@ == write.kind@)
+         && (stored.fingerprint matches Some(fingerprint) && fingerprint@ == write.fingerprint@))

@@ -1,7 +1,7 @@
 --- a/src/retained_provider_readback/transition_permit_rules_spec.rs
 +++ b/src/retained_provider_readback/transition_permit_rules_spec.rs
-@@ -51,3 +51,3 @@
-     let admitted = retained_permit_request_rule(resource, claimed, observed, purpose, proposed, phase, true);
+@@ -58,3 +58,3 @@
+     let admitted = retained_permit_request_admitted(resource, claimed, observed, purpose, proposed, phase);
 -    if admitted {
 +    if admitted || proposed.is_none() {
          retained_permit_route_rule(purpose, kind, phase, generations.0, generations.1, route)

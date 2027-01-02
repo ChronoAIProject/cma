@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/revive_issuance_rules.rs
++++ b/src/retained_provider_readback/revive_issuance_rules.rs
+@@ -87,3 +87,3 @@
+     let Some(mint) = observed else {
+-        return if !counter_present || matches!(counter, Some(0)) {
++        return if !counter_present || matches!(counter, Some(0) | None) {
+             NoDispatch

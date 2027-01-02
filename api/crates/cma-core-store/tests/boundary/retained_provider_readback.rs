@@ -881,7 +881,9 @@ fn each_runtime_transition_keeps_its_permit_action() {
 #[test]
 fn fresh_revive_resume_requires_the_same_provider_version_and_empty_dispatch() {
     use cma_core_store::retained_provider_readback::rules::PermitAction;
-    use cma_core_store::retained_provider_readback::{check_revive_resume_slot, ExpectedProviderPermit};
+    use cma_core_store::retained_provider_readback::{
+        check_revive_resume_slot, ExpectedProviderPermit,
+    };
     use layer2_core::sandbox::store::SandboxStoreError;
     use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction, RuntimeTransitionPermit};
 
@@ -911,6 +913,53 @@ fn fresh_revive_resume_requires_the_same_provider_version_and_empty_dispatch() {
     let encoded = mongodb::bson::serialize_to_bson(&permit).unwrap();
     let row = doc! { "op_runtime_transition_permit": encoded };
     assert!(check_revive_resume_slot(&row, &expected, &permit).is_ok());
+    for wrong in [
+        ExpectedProviderPermit {
+            operation_id: "foreign",
+            action: PermitAction::Resume,
+            ..expected
+        },
+        ExpectedProviderPermit {
+            runtime_id: "foreign",
+            action: PermitAction::Resume,
+            ..expected
+        },
+        ExpectedProviderPermit {
+            controller_uid: "foreign",
+            action: PermitAction::Resume,
+            ..expected
+        },
+        ExpectedProviderPermit {
+            generation: None,
+            action: PermitAction::Resume,
+            ..expected
+        },
+        ExpectedProviderPermit {
+            action: PermitAction::Suspend,
+            ..expected
+        },
+    ] {
+        assert!(matches!(
+            check_revive_resume_slot(&row, &wrong, &permit),
+            Err(SandboxStoreError::Conflict)
+        ));
+    }
+    assert!(matches!(
+        check_revive_resume_slot(
+            &doc! { "op_runtime_transition_permit": "resume" },
+            &expected,
+            &permit
+        ),
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert!(matches!(
+        check_revive_resume_slot(
+            &doc! { "op_runtime_transition_permit": doc! { "runtime": 7 } },
+            &expected,
+            &permit
+        ),
+        Err(SandboxStoreError::Corrupt(_))
+    ));
     assert!(matches!(
         check_revive_resume_slot(&row, &expected, &changed),
         Err(SandboxStoreError::Conflict)

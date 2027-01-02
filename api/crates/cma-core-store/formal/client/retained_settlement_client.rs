@@ -1,5 +1,6 @@
 use cma_core_store::retained_provider_readback::settlement_rules::{
-    retained_permit_commit_matches, settled_commit, staged_write, SettledCommit, StagedWrite,
+    retained_permit_commit_matches, retained_readback_replay, settled_commit, staged_write,
+    SettledCommit, StagedWrite,
 };
 use cma_kit_mongo::transactions::CommitResolution;
 use cma_operation_runner::fenced_timeout::Confirmed;
@@ -56,6 +57,36 @@ verus! {
         let wrong_permit = retained_permit_commit_matches(Some((false, Some(true))));
         let wrong_permit_only = retained_permit_commit_matches(Some((false, None)));
         let wrong_pair = retained_permit_commit_matches(Some((false, Some(false))));
-        assert(query_only && pair && permit_only && !wrong_stop && !wrong_permit && !wrong_permit_only && !wrong_pair); // checks retained_permit_commit_rule with retained_settlement_client::permit_readback_needs_every_required_value in retained_provider_readback::settlement::tests::only_exact_retained_permit_commit_evidence_confirms
+        assert(query_only && pair && permit_only && !wrong_stop && !wrong_permit && !wrong_permit_only && !wrong_pair); // checks retained_permit_commit_rule with retained_settlement_client::permit_readback_needs_every_required_value in retained_revive_readback::a_readback_replays_only_the_original_confirmed_value
+    }
+
+    pub fn replay_retains_the_original_result_and_refusal(value: u64, error: u8) {
+        let dispatch = retained_readback_replay(None, value, error);
+        let permit = retained_readback_replay(Some((true, None)), value, error);
+        let pair = retained_readback_replay(Some((true, Some(true))), value, error);
+        let wrong_permit = retained_readback_replay(Some((false, Some(true))), value, error);
+        let wrong_stop = retained_readback_replay(Some((true, Some(false))), value, error);
+        let ghost exact = dispatch == Ok(Confirmed::Replayed(value))
+            && permit == Ok(Confirmed::Replayed(value)) && pair == Ok(Confirmed::Replayed(value))
+            && wrong_permit == Err(error) && wrong_stop == Err(error);
+        assert(exact); // checks retained_readback_replay_rule with retained_settlement_client::replay_retains_the_original_result_and_refusal in retained_revive_readback::a_readback_replays_only_the_original_confirmed_value
+    }
+
+    pub fn terminal_commit_binds_each_witness(
+        expected: Option<cma_core_store::retained_provider_readback::settlement_rules::ReviveTerminalBinding<'_>>,
+        stored: cma_core_store::retained_provider_readback::settlement_rules::ReviveTerminalWitness<'_>,
+    ) {
+        use cma_core_store::retained_provider_readback::settlement_rules::revive_terminal_commit_matches;
+
+        let confirmed = revive_terminal_commit_matches(expected, stored);
+        let ghost valid = expected matches Some(write)
+            && stored.receipt_fields == 2
+            && stored.lease_fence == Some(write.lease_fence)
+            && stored.receipt_fence == Some(write.receipt_fence)
+            && (stored.sandbox matches Some(id) && id@ == write.sandbox@)
+            && (stored.operation matches Some(id) && id@ == write.operation@)
+            && (stored.kind matches Some(kind) && kind@ == write.kind@)
+            && (stored.fingerprint matches Some(fingerprint) && fingerprint@ == write.fingerprint@);
+        assert(confirmed == valid); // checks revive_terminal_commit_rule with retained_settlement_client::terminal_commit_binds_each_witness in retained_revive_readback::a_revive_terminal_row_requires_its_exact_lease_and_receipt
     }
 }

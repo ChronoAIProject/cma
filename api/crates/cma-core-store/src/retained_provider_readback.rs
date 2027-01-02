@@ -12,12 +12,17 @@ use mongodb::{
 use serde::{Deserialize, Serialize};
 
 #[doc(hidden)]
+pub mod rejected_mint_rules;
+#[doc(hidden)]
 pub mod revive_dispatch_rules;
+#[doc(hidden)]
+pub mod revive_issuance_rules;
 pub mod revive_readback_rules;
 pub mod rules;
 pub mod settlement_rules;
 pub mod transition_permit_rules;
 
+use settlement_rules::{revive_terminal_commit_matches, ReviveTerminalBinding, ReviveTerminalWitness};
 use rules::{
     dispatched_loss_rollback_matches, loss_rollback_evidence, loss_rollback_path,
     next_credential_generation, pause_source_authority_matches, provider_permit_matches,
@@ -30,6 +35,40 @@ use rules::{
 pub use rules::{
     permit_action, ExpectedProviderPermit, PauseReplayTarget, ProviderClaimVersion, ReviveAllocation,
 };
+
+// formal: blocked — Project the stored scalar lease and receipt fields and compare them with the prepared predicate. | BSON Document | Decided by settlement_rules::revive_terminal_commit_matches and work_schema::settled_rollback::rules::receipt_integer. | retained_revive_readback::a_revive_terminal_row_requires_its_exact_lease_and_receipt
+pub fn revive_terminal_receipt_matches(row: &Document, replay: &Document) -> bool {
+    use crate::work_schema::settled_rollback::rules::receipt_integer;
+
+    let expected = || {
+        let terminal = replay.get_document("op_terminal_result").ok()?;
+        Some(ReviveTerminalBinding {
+            sandbox: replay.get_str("_id").ok()?,
+            operation: replay.get_str("op_lease.op_id").ok()?,
+            kind: replay.get_str("op_lease.op_kind").ok()?,
+            lease_fence: replay.get_i64("op_lease.op_fence").ok()?,
+            receipt_fence: terminal.get_i64("op_fence").ok()?,
+            fingerprint: terminal.get_str("sha256").ok()?,
+        })
+    };
+    let lease = row.get_document("op_lease").ok();
+    let terminal = row.get_document("op_terminal_result").ok();
+    let fence = |document: &Document| {
+        receipt_integer(document.get_i64("op_fence").ok(), document.get_i32("op_fence").ok())
+    };
+    revive_terminal_commit_matches(
+        expected(),
+        ReviveTerminalWitness {
+            sandbox: row.get_str("_id").ok(),
+            operation: lease.and_then(|lease| lease.get_str("op_id").ok()),
+            kind: lease.and_then(|lease| lease.get_str("op_kind").ok()),
+            lease_fence: lease.and_then(fence),
+            receipt_fence: terminal.and_then(fence),
+            fingerprint: terminal.and_then(|terminal| terminal.get_str("sha256").ok()),
+            receipt_fields: terminal.map_or(0, |terminal| terminal.len()),
+        },
+    )
+}
 
 /// The boot and payload that are authorized to receive one retained reopen.
 /// A renewed lease can repeat this dispatch. A replacement boot cannot.
@@ -378,15 +417,16 @@ pub fn check_provider_permit(
 }
 
 /// Check the exact permit and stored effect slots immediately before Resume.
-// formal: core — Decode the original permit from this row, then check the outgoing request and the same row's dispatch and rollback fields. | retained_provider_readback::rules::revive_resume_permit_matches
+// formal: core — Qualify the decoded permit against the held provider and outgoing request, with both slots of the same row empty. | BSON permit decoder | The decoder preserves the missing and malformed row errors. | retained_provider_readback::rules::fresh_revive_resume
 pub fn check_revive_resume_slot(
     row: &Document,
     expected: &ExpectedProviderPermit<'_>,
     outgoing: &RuntimeTransitionPermit,
 ) -> Result<(), SandboxStoreError> {
-    let stored = read_forward_provider_permit(row, expected)?;
-    if !rules::revive_resume_permit_matches(
+    let stored = decode_forward_provider_permit(row)?;
+    if !rules::fresh_revive_resume(
         &provider_permit_view(&stored),
+        expected,
         &provider_permit_view(outgoing),
         row.contains_key("op_revive_dispatch"),
         row.contains_key("op_revive_rollback_suspend_permit"),
@@ -402,12 +442,19 @@ pub fn read_forward_provider_permit(
     row: &Document,
     expected: &ExpectedProviderPermit<'_>,
 ) -> Result<RuntimeTransitionPermit, SandboxStoreError> {
-    let permit = bson::deserialize_from_document(
+    let permit = decode_forward_provider_permit(row)?;
+    check_provider_permit(&permit, expected)?;
+    Ok(permit)
+}
+
+// formal: blocked — Decode the exact field and preserve its typed errors. | BSON and Serde codecs | Missing or wrong BSON shape has the existing Conflict conversion. Invalid document fields have the existing Corrupt conversion. | retained_provider_readback::fresh_revive_resume_requires_the_same_provider_version_and_empty_dispatch
+fn decode_forward_provider_permit(
+    row: &Document,
+) -> Result<RuntimeTransitionPermit, SandboxStoreError> {
+    bson::deserialize_from_document(
         row.get_document("op_runtime_transition_permit")
             .map_err(|_| SandboxStoreError::Conflict)?
             .clone(),
     )
-    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    check_provider_permit(&permit, expected)?;
-    Ok(permit)
+    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
 }

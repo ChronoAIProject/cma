@@ -1,0 +1,5 @@
+--- a/src/retained_provider_readback/rejected_mint_rules.rs
++++ b/src/retained_provider_readback/rejected_mint_rules.rs
+@@ -173,1 +173,1 @@
+-    if unaccepted {
++    if !unaccepted {

@@ -50,10 +50,16 @@ verus! {
         expected: &ExpectedProviderPermit<'_>,
         accepted: bool,
     ) -> bool {
+        accepted == provider_permit_authorized(permit, expected)
+    }
+
+    pub open spec fn provider_permit_authorized(
+        permit: &ProviderPermit<'_>, expected: &ExpectedProviderPermit<'_>,
+    ) -> bool {
         let retained_identity = (permit.operation_id@, permit.runtime_id@, permit.controller_uid@);
         let expected_identity = (expected.operation_id@, expected.runtime_id@, expected.controller_uid@);
-        accepted == (retained_identity == expected_identity && permit.action == expected.action
-            && expected.generation == Some(permit.generation) && permit.resource_version@.len() > 0)
+        retained_identity == expected_identity && permit.action == expected.action
+            && expected.generation == Some(permit.generation) && permit.resource_version@.len() > 0
     }
 
     pub open spec fn revive_resume_permit_matches_result(
@@ -63,14 +69,32 @@ verus! {
         rollback: bool,
         accepted: bool,
     ) -> bool {
+        accepted == resume_permit_authorized(stored, outgoing, dispatched, rollback)
+    }
+
+    pub open spec fn resume_permit_authorized(
+        stored: &ProviderPermit<'_>, outgoing: &ProviderPermit<'_>, dispatched: bool, rollback: bool,
+    ) -> bool {
         let stored_provider = (stored.runtime_id@, stored.generation, stored.controller_uid@);
         let outgoing_provider = (outgoing.runtime_id@, outgoing.generation, outgoing.controller_uid@);
-        accepted == (!dispatched && !rollback
+        !dispatched && !rollback
             && stored.action is Resume && outgoing.action is Resume
             && stored_provider == outgoing_provider
             && stored.operation_id@ == outgoing.operation_id@
             && stored.resource_version@.len() > 0
-            && stored.resource_version@ == outgoing.resource_version@)
+            && stored.resource_version@ == outgoing.resource_version@
+    }
+
+    pub open spec fn fresh_revive_resume_rule(
+        stored: &ProviderPermit<'_>,
+        expected: &ExpectedProviderPermit<'_>,
+        outgoing: &ProviderPermit<'_>,
+        dispatched: bool,
+        rollback: bool,
+        accepted: bool,
+    ) -> bool {
+        accepted == (provider_permit_authorized(stored, expected)
+            && resume_permit_authorized(stored, outgoing, dispatched, rollback))
     }
 
     pub open spec fn revive_publication_rule(
@@ -96,7 +120,7 @@ verus! {
     ) -> bool {
         let terminal = (phase matches Some(text) && text@ == "fencing_rollback"@)
             && receipt is Some;
-        let untouched = (dispatch_present, permit_present, suspend_present) == (false, false, false);
+        let untouched = !dispatch_present && !permit_present && !suspend_present;
         match path {
             LossRollbackPath::Refused => !terminal,
             LossRollbackPath::Unlaunched => terminal && untouched,
@@ -208,11 +232,9 @@ verus! {
             LossRollbackEvidence::Dispatched { source: kept, home: held, dispatch: sent_dispatch, permit: sent_permit } =>
                 path is Dispatched && source == Some(kept) && home == Some(held)
                     && dispatch == Some(sent_dispatch) && permit == Some(sent_permit),
-            LossRollbackEvidence::Incomplete => match path {
-                LossRollbackPath::Refused => true,
-                LossRollbackPath::Unlaunched => !retained,
-                LossRollbackPath::Dispatched => !retained || !sent,
-            },
+            LossRollbackEvidence::Incomplete => path is Refused
+                || (path is Unlaunched && !retained)
+                || (path is Dispatched && (!retained || !sent)),
         }
     }
 }
