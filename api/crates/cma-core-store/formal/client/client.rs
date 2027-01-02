@@ -60,6 +60,7 @@ mod creation_settlement_client;
 mod creation_startup_client;
 mod retirement_log_tail_client;
 mod retirement_bulk_client;
+mod retirement_child_status_client;
 mod legacy_reuse_lifecycle_client;
 mod legacy_sandbox_client;
 mod outbox_debt_state_client;

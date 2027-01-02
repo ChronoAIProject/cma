@@ -1,0 +1,7 @@
+--- a/src/retirement_child_rules.rs
++++ b/src/retirement_child_rules.rs
+@@ -111,3 +111,3 @@
+         revision: ("revision", revision),
+-        record_revision: ("record.revision", revision),
++        record_revision: ("record.revision", 0),
+     })

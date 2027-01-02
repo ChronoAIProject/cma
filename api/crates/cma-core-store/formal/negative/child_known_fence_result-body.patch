@@ -1,0 +1,7 @@
+--- a/src/retirement_child_rules.rs
++++ b/src/retirement_child_rules.rs
+@@ -30,3 +30,3 @@
+         ChildFenceObservation::LeaseMissing | ChildFenceObservation::LeaseNull => {
+-            return Some(None)
++            return Some(Some(0))
+         }

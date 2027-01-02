@@ -1,0 +1,7 @@
+--- a/src/retirement_child_rules_spec.rs
++++ b/src/retirement_child_rules_spec.rs
+@@ -7,3 +7,3 @@
+     match observed {
+-        ChildFenceObservation::LeaseMissing | ChildFenceObservation::LeaseNull => result == Some(None),
++        ChildFenceObservation::LeaseMissing | ChildFenceObservation::LeaseNull => result == Some(None) || result == Some(Some(0)),
+         ChildFenceObservation::FenceInt32(fence) if fence >= 0 => exists|number: u64|
