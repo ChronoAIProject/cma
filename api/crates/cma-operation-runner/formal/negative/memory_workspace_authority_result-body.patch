@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_custody.rs
++++ b/src/fenced_timeout/create_workspace_memory_custody.rs
+@@ -151,3 +151,3 @@
+ ) -> Option<T> {
+-    if authority(current, supplied, origin) {
++    if authority(current, supplied, current.observe().origin) {
+         Some(effect)

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_runtime_spec.rs
++++ b/src/fenced_timeout/create_workspace_runtime_spec.rs
+@@ -63,3 +63,3 @@
+     &&& (result is Some <==> i128::MIN as int <= epoch <= i128::MAX as int)
+-    &&& (result matches Some(value) ==> value as int == epoch)
++    &&& (result matches Some(value) ==> value as int == epoch || value as int == -epoch)
+ }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_target_continuation_spec.rs
++++ b/src/fenced_timeout/create_workspace_target_continuation_spec.rs
+@@ -9,3 +9,3 @@
+     &&& (action matches WorkspaceInitializationInspectionAction::Refused { failure,retryable } ==> observed matches WorkspaceInitializationInspection::Failed { failure:original,class,retryable:was_retryable }
+-        && failure == original && inspection_retry_result(class,was_retryable,retryable))
++        && failure == original)
+ }

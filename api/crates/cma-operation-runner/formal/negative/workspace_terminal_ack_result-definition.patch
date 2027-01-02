@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_write_frame_spec.rs
++++ b/src/fenced_timeout/create_workspace_write_frame_spec.rs
+@@ -44,3 +44,2 @@
+     &&& (result matches Err(WorkspaceWriteFailure::Driver(error)) ==> observed == WorkspaceWriteObservation::Discard(Err(error)))
+-    &&& (result matches Err(WorkspaceWriteFailure::Guard(error)) ==> observed == WorkspaceWriteObservation::Fenced(Err(error)))
+ }

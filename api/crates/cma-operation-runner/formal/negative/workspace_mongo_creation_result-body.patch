@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_claim_creation.rs
++++ b/src/fenced_timeout/create_workspace_claim_creation.rs
+@@ -127,3 +127,3 @@
+         },
+-        LeasePlan::Decline => Ok(None),
++        LeasePlan::Decline => Err(WorkspaceCreationFailure::Conflict),
+         LeasePlan::Conflict | LeasePlan::Restart(_) => Err(WorkspaceCreationFailure::Conflict),

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_prepared.rs
++++ b/src/fenced_timeout/create_workspace_prepared.rs
+@@ -25,3 +25,3 @@
+     match observed {
+-        Ok(Some(value)) => PreparedRead::Continue(value),
++        Ok(Some(_)) => PreparedRead::Ordinary,
+         Ok(None) => PreparedRead::Ordinary,

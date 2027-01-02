@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_publication_spec.rs
++++ b/src/fenced_timeout/create_workspace_publication_spec.rs
+@@ -29,3 +29,2 @@
+     &&& (fields.requires_live_execution <==> selection is Ready || (selection is Removed && !(phase is FencingRollback)))
+-    &&& (fields.retain_discarded_lease <==> selection is Failed)
+     &&& (fields.settle_creation_recovery <==> !(selection is Removed))

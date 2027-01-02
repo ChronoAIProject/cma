@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_publication_spec.rs
++++ b/src/fenced_timeout/create_workspace_publication_spec.rs
+@@ -44,4 +44,2 @@
+         &&& (key.workspace@, key.status, key.operation@, key.fence, key.member@) == (workspace@, terminal, facts.0, facts.2, facts.4)
+-        &&& (key.field is Discarded <==> terminal is Failed)
+-        &&& (key.field is Numbered <==> !(terminal is Failed))
+     })

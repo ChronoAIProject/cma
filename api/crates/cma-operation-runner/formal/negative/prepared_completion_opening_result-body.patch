@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/create_workspace_prepared_admission.rs
++++ b/src/fenced_timeout/create_workspace_prepared_admission.rs
+@@ -37,4 +37,4 @@
+ ) -> Result<Option<(O, S)>, E> {
++    let ownership = ownership?;
+     validation?;
+-    let ownership = ownership?;
+     Ok(match setup {

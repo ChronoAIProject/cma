@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_parent_read.rs
++++ b/src/fenced_timeout/create_workspace_parent_read.rs
+@@ -47,3 +47,3 @@
+     match observed {
+-        Err(error) => WorkspaceOrphanChildRead::Unavailable(error),
++        Err(_) => WorkspaceOrphanChildRead::Declined,
+         Ok(None) => WorkspaceOrphanChildRead::Declined,

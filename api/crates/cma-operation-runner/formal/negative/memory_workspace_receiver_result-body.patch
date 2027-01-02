@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_target.rs
++++ b/src/fenced_timeout/create_workspace_memory_target.rs
+@@ -50,3 +50,3 @@
+     let generation = runtime.generation?;
+-    if generation == 0 || generation != policy.runtime.high_water {
++    if generation == 0 {
+         return None;

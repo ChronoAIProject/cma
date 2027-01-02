@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_provenance_spec.rs
++++ b/src/fenced_timeout/create_workspace_provenance_spec.rs
+@@ -10,3 +10,3 @@
+         && plan.sandbox@ == sandbox@ && plan.generation == generation && plan.boot@ == boot@
+-        && plan.home_identity == identity && plan.originating_fence == originating_fence && plan.workspace_id is None)
++        && plan.home_identity == identity && plan.workspace_id is None)
+ }

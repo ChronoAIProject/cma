@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_parent_read_spec.rs
++++ b/src/fenced_timeout/create_workspace_parent_read_spec.rs
+@@ -17,3 +17,2 @@
+     &&& (action is Decode <==> (observed matches Ok(Some(_)) && kind is Some))
+-    &&& (action matches WorkspaceOrphanChildRead::Decode { child, kind: selected } ==> observed == Ok(Some(child)) && kind == Some(selected))
+ }

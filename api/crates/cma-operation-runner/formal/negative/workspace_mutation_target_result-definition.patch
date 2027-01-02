@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_runtime_spec.rs
++++ b/src/fenced_timeout/create_workspace_runtime_spec.rs
+@@ -47,3 +47,2 @@
+         &&& home == Some(attached)
+-        &&& origin == originating_fence
+     })

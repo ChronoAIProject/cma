@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_prepared_admission_spec.rs
++++ b/src/fenced_timeout/create_workspace_prepared_admission_spec.rs
+@@ -20,3 +20,2 @@
+     &&& (observed == Ok(None) ==> (result matches Ok(answer) && !answer))
+-    &&& (observed matches Ok(Some(actual)) ==> exists|answer: bool| #[trigger] same.ensures((actual,expected),answer) && result == Ok(answer))
+ }
