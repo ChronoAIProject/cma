@@ -9,6 +9,8 @@ pub mod create_prepared_rules;
 pub mod prepared_create_store_rules;
 pub mod provision_sandbox;
 pub mod provision_sandbox_rules;
+pub mod retire_sandbox;
+pub mod retire_sandbox_rules;
 pub mod revive;
 pub mod revive_rules;
 

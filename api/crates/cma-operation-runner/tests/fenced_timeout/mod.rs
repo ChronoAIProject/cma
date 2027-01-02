@@ -438,4 +438,5 @@ mod retained_pause;
 mod prepared_create;
 mod prepared_create_store;
 mod provision_sandbox;
+mod retire_sandbox;
 mod retained_revive;

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_sandbox_rules.rs
++++ b/src/fenced_timeout/retire_sandbox_rules.rs
+@@ -155,3 +155,3 @@
+     match observed {
+-        RetirementFinality::DebtsClosed(true) => RetirementFinalityAction::ReadPoolCleanup,
++        RetirementFinality::DebtsClosed(true) => RetirementFinalityAction::WriteRetired,
+         RetirementFinality::PoolCleanupPending(false) => RetirementFinalityAction::ReadArchive,

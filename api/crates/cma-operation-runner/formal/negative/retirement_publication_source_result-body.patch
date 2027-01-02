@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_sandbox_rules.rs
++++ b/src/fenced_timeout/retire_sandbox_rules.rs
+@@ -114,3 +114,3 @@
+     match fence {
+-        RetirementFence::Stale => return RetirementPublicationSource::StaleFence,
++        RetirementFence::Stale => return RetirementPublicationSource::Superseded,
+         RetirementFence::Superseded => return RetirementPublicationSource::Superseded,

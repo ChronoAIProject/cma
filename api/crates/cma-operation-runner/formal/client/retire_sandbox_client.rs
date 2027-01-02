@@ -1,0 +1,113 @@
+use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
+    retirement_action, retirement_progress, RetireSandboxTarget, RetirementAction,
+    RetirementObservation,
+};
+use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
+    retirement_finality_action, retirement_publication_source, retirement_readback_matches,
+    RetirementFence, RetirementFinality, RetirementFinalityAction, RetirementIdentity,
+};
+use cma_sandbox_domain::lease::{lease_facts, ActiveOpLease};
+use cma_sandbox_domain::status::SandboxStatus;
+use vstd::prelude::*;
+
+verus! {
+
+pub fn retirement_preserves_discovered_authority<Sandbox, Owner>(
+    sandbox: &Sandbox, owner: &Owner, lease: &ActiveOpLease, seal: bool,
+) {
+    let action = retirement_action::<Sandbox, Owner, u64>(RetirementObservation::Discovered {
+        sandbox, owner, lease, needs_operator_seal: seal,
+    });
+    let direct = retirement_action::<u64, u64, u64>(RetirementObservation::Discovered {
+        sandbox: &17u64, owner: &23u64, lease, needs_operator_seal: false,
+    });
+    let legacy = retirement_action::<u64, u64, u64>(RetirementObservation::Discovered {
+        sandbox: &17u64, owner: &23u64, lease, needs_operator_seal: true,
+    });
+    assert(direct matches RetirementAction::Publish(target)
+        && *target.sandbox == 17 && *target.owner == 23);
+    assert(legacy matches RetirementAction::Seal(target)
+        && *target.sandbox == 17 && *target.owner == 23);
+    assert((action is Seal) == seal && (action is Publish) == !seal);
+    match &action {
+        RetirementAction::Seal(target) | RetirementAction::Publish(target) => {
+            assert(target.sandbox == sandbox && target.owner == owner);
+            assert(target.operation_id@ == lease_facts(lease).0
+                && target.write_fence == lease_facts(lease).2);
+        },
+        RetirementAction::Refused(_) => assert(!(action is Refused)),
+    }
+    let target = RetireSandboxTarget { sandbox: &17u64, owner: &23u64,
+        operation_id: "original-retirement", write_fence: 9 };
+    let ghost original = target;
+    let accepted = retirement_action::<u64, u64, u64>(RetirementObservation::SealReturned {
+        target, result: Ok(()),
+    });
+    let refused = retirement_action(RetirementObservation::SealReturned {
+        target: RetireSandboxTarget { sandbox: &17u64, owner: &23u64,
+            operation_id: "original-retirement", write_fence: 9 },
+        result: Err(41u64),
+    });
+    assert(refused matches RetirementAction::Refused(error) && error == 41); // checks retirement_sweep_result with retire_sandbox_client::retirement_preserves_discovered_authority in fenced_timeout::retire_sandbox::retirement_seals_before_publication_with_the_discovered_writer
+    assert(accepted matches RetirementAction::Publish(pinned) && pinned == original);
+}
+
+pub fn retirement_counts_only_terminal_and_preserves_first_error<E>(
+    prior: Option<E>, result: Result<Option<String>, E>,
+) {
+    let ghost first = prior;
+    let ghost returned = result;
+    let progress = retirement_progress(prior, result);
+    let first_refusal = retirement_progress(None, Err(7u64));
+    let second_refusal = retirement_progress(Some(7u64), Err(11));
+    let pending = retirement_progress::<u64>(None, Ok(None));
+    let retired = retirement_progress(Some(7u64), Ok(Some("deadline".to_string())));
+    assert((first is Some ==> progress.1 == first) && first_refusal == (0, Some(7)) && second_refusal == (0, Some(7))); // checks retirement_progress_result with retire_sandbox_client::retirement_counts_only_terminal_and_preserves_first_error in fenced_timeout::retire_sandbox::retirement_keeps_the_first_error_and_counts_only_terminal_rows
+    assert((returned matches Ok(Some(_)) ==> progress.0 == 1) && pending == (0, None) && retired == (1, Some(7)));
+    assert((returned is Err || returned matches Ok(None)) ==> progress.0 == 0);
+}
+
+
+pub fn check_retirement_publication_source(
+    fence: RetirementFence, lease: Option<&ActiveOpLease>, status: SandboxStatus, operation: &str,
+) {
+    let source = retirement_publication_source(fence, lease, status, operation);
+    let stale = retirement_publication_source(RetirementFence::Stale, None, SandboxStatus::Active, "op");
+    let missing = retirement_publication_source(RetirementFence::Current, None, SandboxStatus::Retired, "op");
+    let ghost owns = fence is Current && lease is Some
+        && lease_facts(lease->0).0 == operation@ && lease_facts(lease->0).1 is RetireSandbox;
+    assert((source is StaleFence) == (fence is Stale) && stale is StaleFence && missing is Superseded); // checks retirement_publication_source_result with retire_sandbox_client::check_retirement_publication_source in fenced_timeout::retire_sandbox::retirement_source_requires_the_current_writer
+    assert((source is Retiring) == (owns && status is Retiring));
+    assert((source is Retired) == (owns && status is Retired));
+    assert((source is Superseded) == (!(fence is Stale) && !(owns && (status is Retired || status is Retiring))));
+    assert(source matches RetirementPublicationSource::Retiring(actual) ==> lease == Some(actual));
+    assert(source matches RetirementPublicationSource::Retired(actual) ==> lease == Some(actual));
+}
+
+pub fn check_retirement_finality(observed: RetirementFinality) {
+    let step = retirement_finality_action(observed);
+    let debts = retirement_finality_action(RetirementFinality::DebtsClosed(true));
+    let pool = retirement_finality_action(RetirementFinality::PoolCleanupPending(false));
+    let pending = retirement_finality_action(RetirementFinality::ArchivePending(true));
+    let clear = retirement_finality_action(RetirementFinality::ArchivePending(false));
+    assert((step is WriteRetired) == (observed == RetirementFinality::ArchivePending(false)) && clear is WriteRetired && pending is Pending && debts is ReadPoolCleanup && pool is ReadArchive); // checks retirement_finality_result with retire_sandbox_client::check_retirement_finality in fenced_timeout::retire_sandbox::retirement_waits_for_all_three_finality_reads
+    assert((step is ReadPoolCleanup) == (observed == RetirementFinality::DebtsClosed(true)));
+    assert((step is ReadArchive) == (observed == RetirementFinality::PoolCleanupPending(false)));
+    assert((step is Pending) == !(step is ReadPoolCleanup || step is ReadArchive || step is WriteRetired));
+}
+
+pub fn check_retirement_readback(expected: RetirementIdentity<'_>, observed: RetirementIdentity<'_>,
+    status: SandboxStatus, deadline: &str, stored: Option<&str>) {
+    let answer = retirement_readback_matches(expected, deadline, observed, status, stored);
+    let original = RetirementIdentity { sandbox: "s", owner: "o", operation: "id", write_fence: 9 };
+    let stale = RetirementIdentity { write_fence: 8, ..original };
+    let accepted = retirement_readback_matches(original, "later", original, SandboxStatus::Retired, Some("later"));
+    let refused = retirement_readback_matches(original, "later", stale, SandboxStatus::Retired, Some("later"));
+    let missing = retirement_readback_matches(original, "later", original, SandboxStatus::Retired, None);
+    assert(accepted && !refused && !missing && (answer ==> observed.write_fence == expected.write_fence)); // checks retirement_readback_result with retire_sandbox_client::check_retirement_readback in fenced_timeout::retire_sandbox::retirement_readback_requires_the_exact_postimage
+    assert(answer == (status is Retired && observed.sandbox@ == expected.sandbox@
+        && observed.owner@ == expected.owner@ && observed.operation@ == expected.operation@
+        && observed.write_fence == expected.write_fence && stored is Some && stored->0@ == deadline@));
+}
+
+}
