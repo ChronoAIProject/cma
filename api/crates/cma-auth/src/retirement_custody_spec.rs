@@ -15,7 +15,7 @@ pub open spec fn in_scope(list: Inventory<'_>, row: Row<'_>) -> bool {
 }
 
 pub open spec fn valid_material(list: Inventory<'_>, m: Material<'_>) -> bool {
-    in_scope(list, m.row) && m.same_source && m.matches_source
+    in_scope(list, m.row) && m.same_source && m.matches_source is Some && m.matches_source->0
 }
 
 pub open spec fn clear_materials(list: Inventory<'_>, id: &str, n: int) -> bool {
@@ -42,8 +42,15 @@ pub open spec fn custody_rule(id: &str, local: Local<'_>, inventory: Option<Inve
         if !clear_materials(list, id, materials.len() as int) {
             exists |i: int| 0 <= i < materials.len() && clear_materials(list, id, i) && {
                 let m = #[trigger] materials[i];
-                if valid_material(list, m) { m.row.id@ == id@ && result is Named }
-                else { result is BadMaterial }
+                if !in_scope(list, m.row) || !m.same_source {
+                    result is BadMaterial
+                } else if m.matches_source is None {
+                    result == Custody::CheckSource(i as usize)
+                } else if m.matches_source->0 {
+                    m.row.id@ == id@ && result is Named
+                } else {
+                    result is BadMaterial
+                }
             }
         } else if list.revocations is None {
             result is ReadRevocations

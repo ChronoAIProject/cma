@@ -28,11 +28,11 @@ pub fn check_recovery(scope: Scope<'_>, id: &str, retiring: bool, owns_work: boo
 pub fn check_custody(id: &str, owner: &str, sandbox: &str, foreign: &str) {
     let empty = Local { current: None, pending: None, debt: &[] };
     let row = Row { owner, sandbox, id };
-    let good = Material { row, same_source: true, matches_source: true };
+    let good = Material { row, same_source: true, matches_source: Some(true) };
     let other = Row { owner: foreign, sandbox, id };
-    let bad = Material { row: other, same_source: true, matches_source: true };
-    let invalid = Material { row, same_source: true, matches_source: false };
-    let different = Material { row, same_source: false, matches_source: true };
+    let bad = Material { row: other, same_source: true, matches_source: None };
+    let invalid = Material { row, same_source: true, matches_source: Some(false) };
+    let different = Material { row, same_source: false, matches_source: None };
     let initial = custody(id, empty, None);
     let loaded = custody(id, empty, Some(Inventory { owner, sandbox, materials: &[], revocations: None }));
     assert(initial is ReadMaterials && loaded is ReadRevocations);
@@ -40,7 +40,13 @@ pub fn check_custody(id: &str, owner: &str, sandbox: &str, foreign: &str) {
     let early = custody(id, empty, Some(Inventory { owner, sandbox, materials: &[good, bad], revocations: None }));
     let wrong = custody(id, empty, Some(Inventory { owner, sandbox, materials: &[different], revocations: None }));
     let broken = custody(id, empty, Some(Inventory { owner, sandbox, materials: &[invalid], revocations: None }));
-    assert(owner@ != foreign@ ==> first is BadMaterial);
+    assert(owner@ != foreign@ ==> first is BadMaterial); // checks custody_rule as custody_scope with access_retirement_client::check_custody in access_recovery::only_the_next_in_scope_row_can_request_source_validation definition of retirement_custody::custody
+    let pending = Material { row, same_source: true, matches_source: None };
+    let checked = custody(id, empty, Some(Inventory { owner, sandbox, materials: &[pending, bad], revocations: None }));
+    assert(checked == Custody::CheckSource(0));
+    let miss = Material { row: Row { owner, sandbox, id: foreign }, ..good };
+    let next = custody(id, empty, Some(Inventory { owner, sandbox, materials: &[miss, pending], revocations: None }));
+    assert(foreign@ != id@ ==> next == Custody::CheckSource(1));
     assert(early is Named && wrong is BadMaterial && broken is BadMaterial);
     let debt = custody(id, empty, Some(Inventory { owner, sandbox, materials: &[], revocations: Some(&[other, row]) }));
     assert(owner@ != foreign@ ==> debt is BadRevocation);
