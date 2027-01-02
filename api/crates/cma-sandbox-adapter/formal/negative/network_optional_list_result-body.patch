@@ -1,0 +1,5 @@
+--- a/src/template_network_admission.rs
++++ b/src/template_network_admission.rs
+@@ -35 +35 @@
+-        Some(values) => values,
++        Some(_) => &[],

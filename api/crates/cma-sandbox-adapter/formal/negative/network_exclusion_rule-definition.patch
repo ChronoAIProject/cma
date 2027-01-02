@@ -1,0 +1,5 @@
+--- a/src/template_network_admission_spec.rs
++++ b/src/template_network_admission_spec.rs
+@@ -75 +75 @@
+-    result == (block.ipv6 == excluded.ipv6 && inside && !entire)
++    result ==> block.ipv6 == excluded.ipv6 && inside && !entire

@@ -3,12 +3,14 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 mod create;
+pub mod pool_model_admission;
 pub mod receiver_renewal;
 pub mod released_runtime;
 pub mod retained_native_identity;
 pub mod retained_native_request;
 mod retry;
 mod scheduling;
+pub mod template_network_admission;
 
 pub use create::{
     allocation_create_action, create_disposition, AllocationCreateAction, CreateDisposition,

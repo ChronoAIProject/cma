@@ -1,0 +1,5 @@
+--- a/src/template_network_admission_spec.rs
++++ b/src/template_network_admission_spec.rs
+@@ -67 +67 @@
+-    result == (raw@ == canonical@ && range.first == range.address)
++    result ==> raw@ == canonical@ && range.first == range.address
