@@ -1,5 +1,7 @@
 use super::AgentSandboxBackend;
-use crate::provider::retained_receiver_rules::{exact_owned_pod, replacement_observation};
+use crate::provider::retained_receiver_rules::{
+    exact_owned_pod, replacement_observation, retained_pod_capture, retained_runtime_boot,
+};
 use crate::{provider::ProviderSandboxRequest, AdapterError, Result, RuntimeHandle};
 use kube::ResourceExt as _;
 
@@ -47,23 +49,27 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
             .await?;
         let before_version = before.member().resource_version();
         let after_version = after.member().resource_version();
-        if inspection.observation.handle != *handle
-            || !inspection.observation.lifecycle.is_running()
-            || boot.is_empty()
-            || status.boot_id != boot
-            || before_version.as_deref().is_none_or(str::is_empty)
-            || before_version != after_version
-            || before.pod() != after.pod()
-            || before.pod().pod_uid.is_empty()
-            || before.pod().sandbox_uid.is_empty()
-        {
+        let pod = before.pod();
+        if !retained_runtime_boot(
+            handle.as_str(),
+            boot,
+            inspection.observation.handle.as_str(),
+            &status.boot_id,
+            inspection.observation.lifecycle.is_running(),
+        ) || !retained_pod_capture(
+            before_version.as_deref(),
+            after_version.as_deref(),
+            &pod.sandbox_uid,
+            &pod.pod_uid,
+            pod == after.pod(),
+        ) {
             return Ok(None);
         }
         Ok(Some(crate::RetainedRuntimePod {
             sandbox_id: identity.sandbox_id,
             runtime_id: handle.as_str().into(),
-            member_uid: before.pod().sandbox_uid.clone(),
-            pod_uid: before.pod().pod_uid.clone(),
+            member_uid: pod.sandbox_uid.clone(),
+            pod_uid: pod.pod_uid.clone(),
             generation: identity.generation,
             boot_id: status.boot_id,
             home_identity,
@@ -165,10 +171,13 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
             generation: identity.generation,
             home_identity: home_identity.clone(),
         })?;
-        if inspection.observation.handle != *handle
-            || !inspection.observation.lifecycle.is_running()
-            || status.boot_id != current_boot
-        {
+        if !retained_runtime_boot(
+            handle.as_str(),
+            current_boot,
+            inspection.observation.handle.as_str(),
+            &status.boot_id,
+            inspection.observation.lifecycle.is_running(),
+        ) {
             return Err(missing());
         }
         let after = self

@@ -153,6 +153,13 @@ async fn retained_workspace_stop_checks_the_captured_pod_after_backend_restart()
             .unwrap(),
         Some(captured.clone()),
     );
+    assert_eq!(
+        original_routes
+            .capture_retained_runtime_pod(handle, previous, home, &"e".repeat(32))
+            .await
+            .unwrap(),
+        None,
+    );
     let original = pool.state.lock().unwrap().rows.remove(POD).unwrap();
     assert_eq!(captured.pod_uid, original["metadata"]["uid"]);
     let native = client(pool, false);

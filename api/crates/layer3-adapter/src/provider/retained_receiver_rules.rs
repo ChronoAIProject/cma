@@ -68,6 +68,40 @@ pub fn exact_owned_pod(owned: &[&str], successor: Option<&str>) -> bool {
     }
 }
 
+/// Rule — Runtime status must name the expected handle and nonempty boot and report a running Runtime.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_runtime_boot_rule(expected_handle, expected_boot, observed_handle, observed_boot, running, result)))]
+pub fn retained_runtime_boot(
+    expected_handle: &str,
+    expected_boot: &str,
+    observed_handle: &str,
+    observed_boot: &str,
+    running: bool,
+) -> bool {
+    running
+        && !expected_boot.is_empty()
+        && observed_handle == expected_handle
+        && observed_boot == expected_boot
+}
+
+/// Rule — A Pod capture requires the same binding and nonempty member revision on both sides of the Runtime status exchange.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_pod_capture_rule(version, reread_version, member_uid, pod_uid, same_binding, result)))]
+pub fn retained_pod_capture(
+    version: Option<&str>,
+    reread_version: Option<&str>,
+    member_uid: &str,
+    pod_uid: &str,
+    same_binding: bool,
+) -> bool {
+    let Some(version) = version else {
+        return false;
+    };
+    !version.is_empty()
+        && reread_version == Some(version)
+        && !member_uid.is_empty()
+        && !pod_uid.is_empty()
+        && same_binding
+}
+
 /// Rule — Absence must be observed on the exact suspended member, Home and provider revision.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures suspended_predecessor_member_rule(expected_uid, expected_home, expected_revision, observed_uid, observed_home, observed_revision, mode, result)))]
 pub fn suspended_predecessor_member(

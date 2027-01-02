@@ -21,6 +21,25 @@ pub open spec fn owned_pod_cohort_rule(owned: &[&str], successor: Option<&str>, 
     }
 }
 
+pub open spec fn retained_runtime_boot_rule(
+    expected_handle: &str, expected_boot: &str, observed_handle: &str, observed_boot: &str,
+    running: bool, accepted: bool,
+) -> bool {
+    accepted <==> running && expected_boot@.len() > 0
+        && (expected_handle@, expected_boot@) == (observed_handle@, observed_boot@)
+}
+
+pub open spec fn retained_pod_capture_rule(
+    version: Option<&str>, reread_version: Option<&str>, member_uid: &str, pod_uid: &str,
+    same_binding: bool, accepted: bool,
+) -> bool {
+    accepted <==> match (version, reread_version) {
+        (Some(before), Some(after)) => same_binding && before@ == after@
+            && before@.len() > 0 && member_uid@.len() > 0 && pod_uid@.len() > 0,
+        _ => false,
+    }
+}
+
 pub open spec fn suspended_predecessor_member_rule(
     expected_uid: &str, expected_home: &str, expected_revision: &str,
     observed_uid: Option<&str>, observed_home: &str, observed_revision: Option<&str>,

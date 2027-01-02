@@ -65,4 +65,22 @@ pub fn check_suspended_predecessor_member() {
     assert(exact && !changed);
 }
 
+pub fn check_retained_runtime_boot() {
+    proof { reveal_strlit("handle"); reveal_strlit("boot"); reveal_strlit("foreign"); }
+    let exact = retained_runtime_boot("handle", "boot", "handle", "boot", true);
+    let foreign = retained_runtime_boot("handle", "boot", "handle", "foreign", true);
+    let stopped = retained_runtime_boot("handle", "boot", "handle", "boot", false);
+    assert(!foreign); // checks retained_runtime_boot_rule with retained_receiver_client::check_retained_runtime_boot in retained_receiver::verified_status_names_the_running_boot
+    assert(exact && !stopped);
+}
+
+pub fn check_retained_pod_capture() {
+    proof { reveal_strlit("revision"); reveal_strlit("other"); reveal_strlit("member"); reveal_strlit("pod"); }
+    let same = retained_pod_capture(Some("revision"), Some("revision"), "member", "pod", true);
+    let changed = retained_pod_capture(Some("revision"), Some("other"), "member", "pod", true);
+    let replaced = retained_pod_capture(Some("revision"), Some("revision"), "member", "pod", false);
+    assert(!changed); // checks retained_pod_capture_rule with retained_receiver_client::check_retained_pod_capture in retained_receiver::capture_keeps_the_same_member_revision_and_pod
+    assert(same && !replaced);
+}
+
 }

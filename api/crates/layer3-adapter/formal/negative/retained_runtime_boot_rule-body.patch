@@ -1,0 +1,6 @@
+--- a/src/provider/retained_receiver_rules.rs
++++ b/src/provider/retained_receiver_rules.rs
+@@ -81,3 +81,2 @@
+         && !expected_boot.is_empty()
+-        && observed_handle == expected_handle
+         && observed_boot == expected_boot

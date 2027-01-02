@@ -1,6 +1,65 @@
 use layer3_adapter::provider::retained_receiver_rules::{exact_owned_pod, replacement_observation};
 
 #[test]
+fn verified_status_names_the_running_boot() {
+    use layer3_adapter::provider::retained_receiver_rules::retained_runtime_boot;
+    assert!(retained_runtime_boot(
+        "member", "boot", "member", "boot", true
+    ));
+    assert!(!retained_runtime_boot(
+        "member", "boot", "other", "boot", true
+    ));
+    assert!(!retained_runtime_boot(
+        "member", "boot", "member", "other", true
+    ));
+    assert!(!retained_runtime_boot(
+        "member", "boot", "member", "boot", false
+    ));
+    assert!(!retained_runtime_boot("member", "", "member", "", true));
+}
+
+#[test]
+fn capture_keeps_the_same_member_revision_and_pod() {
+    use layer3_adapter::provider::retained_receiver_rules::retained_pod_capture;
+    assert!(retained_pod_capture(
+        Some("rev"),
+        Some("rev"),
+        "member",
+        "pod",
+        true
+    ));
+    assert!(!retained_pod_capture(
+        Some("rev"),
+        Some("other"),
+        "member",
+        "pod",
+        true
+    ));
+    assert!(!retained_pod_capture(
+        Some("rev"),
+        Some("rev"),
+        "member",
+        "pod",
+        false
+    ));
+    assert!(!retained_pod_capture(None, None, "member", "pod", true));
+    assert!(!retained_pod_capture(
+        Some("rev"),
+        Some("rev"),
+        "member",
+        "",
+        true
+    ));
+    assert!(!retained_pod_capture(
+        Some("rev"),
+        Some("rev"),
+        "",
+        "pod",
+        true
+    ));
+}
+
+#[test]
 fn absence_requires_the_exact_suspended_member() {
     use layer3_adapter::provider::retained_receiver_rules::suspended_predecessor_member;
     let accepts = |uid, home, revision, mode| {
