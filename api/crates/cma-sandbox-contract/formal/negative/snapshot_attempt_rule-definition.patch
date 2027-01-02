@@ -1,0 +1,6 @@
+--- a/src/home_snapshot_authority_spec.rs
++++ b/src/home_snapshot_authority_spec.rs
+@@ -125,2 +125,2 @@
+ pub open spec fn snapshot_attempt_rule(attempt: u64, numbered: bool) -> bool {
+-    numbered <==> attempt != 0
++    numbered ==> attempt != 0

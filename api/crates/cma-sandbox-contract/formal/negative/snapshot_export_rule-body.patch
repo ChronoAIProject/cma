@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_authority.rs
++++ b/src/home_snapshot_authority.rs
+@@ -63,3 +63,3 @@
+         ExportObservation::Parsed { timestamp: true, ready: true, generation }
+-            if generation != 0 => ExportStep::ValidateRoster,
++            if generation == 0 => ExportStep::ValidateRoster,
+         _ => ExportStep::Invalid,

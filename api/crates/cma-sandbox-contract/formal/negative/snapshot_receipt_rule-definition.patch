@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_authority_spec.rs
++++ b/src/home_snapshot_authority_spec.rs
+@@ -17,3 +17,3 @@
+ ) -> bool {
+-    valid <==> capture.0@ == expected.0@ && capture.1@ == expected.1@
++    valid ==> capture.0@ == expected.0@ && capture.1@ == expected.1@
+         && snapshot_coordinate(reference) && snapshot_coordinate(generation)
