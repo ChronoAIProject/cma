@@ -57,12 +57,12 @@ struct ProbeError {
 
 impl AuthState {
     /// A failed credential read can ask directly even before the first background answer.
-    // formal: core — A fresh refusal preempts the live question during key preparation. | access_offer::offer_step
+    // formal: blocked — Read the last refusal before asking the issuer. | async, HTTP | Decided by access_offer::offer_step. | auth::person_access::tests::offer_tests::the_empty_question_retains_only_definite_application_answers
     pub async fn probe_key_access(&self) -> BindingOffer {
         self.probe(self.access_offer.off()).await
     }
 
-    // formal: core — A background question can replace even a recent refusal. | access_offer::offer_step
+    // formal: blocked — Ask the issuer at the start of each round and then apply the answer. | async, HTTP | Decided by access_offer::offer_step. | auth::person_access::tests::availability_tests::one_server_probes_immediately_then_once_per_round_even_after_a_fault
     pub(super) async fn refresh_access_offer(&self) -> BindingOffer {
         self.probe(false).await
     }
@@ -81,7 +81,7 @@ impl AuthState {
         Some((endpoint(base_url)?, client_id, client_secret))
     }
 
-    // formal: core — Send only the permitted empty question and record only its definite answer. | access_offer::offer_step
+    // formal: blocked — Send the empty question, read the selected reply and record a definite answer. | async, HTTP | Decided by access_offer::offer_step. | auth::person_access::tests::offer_tests::the_empty_question_retains_only_definite_application_answers
     async fn probe(&self, off: bool) -> BindingOffer {
         let target = self.binding_endpoint();
         let action = offer_step(OfferEvent::Probe {
@@ -161,7 +161,7 @@ pub(super) async fn give_back(auth: &AuthState, handle: &AccessHandle) -> Result
     Ok(())
 }
 
-// formal: core — Return a displaced binding before completing the call and never cache that response. | access_offer::offer_step
+// formal: blocked — Check the offer before sending and return any unused binding before replying. | async, HTTP | Decided by access_offer::offer_step. | auth::person_access::tests::offer_tests::an_unused_binding_is_returned_before_the_reply_without_replacing_a_concurrent_refusal
 pub(super) async fn ask(
     auth: &AuthState,
     subject: &SubjectId,
@@ -197,7 +197,7 @@ pub(super) async fn ask(
     }
 }
 
-// formal: core — Send one signed binding request and read only the body selected by the status. | access_offer::offer_step
+// formal: blocked — Sign and send the binding request before reading the reply selected by status. | async, HTTP | Decided by access_offer::offer_step and access_offer::refusal_answer. | auth::person_access::tests::only_explicit_provider_wide_refusals_suppress_the_next_exchange
 async fn request(
     auth: &AuthState,
     evidence: Evidence<'_>,
@@ -266,25 +266,33 @@ struct Refusal {
     error: String,
     binding_id: Option<serde::de::IgnoredAny>,
     access_token: Option<serde::de::IgnoredAny>,
+}
+
+// Repeated issuance fields contradict an application refusal without invalidating other replies.
+#[derive(Deserialize)]
+struct Issuance {
     refresh_token: Option<serde::de::IgnoredAny>,
     token_type: Option<serde::de::IgnoredAny>,
     issued_token_type: Option<serde::de::IgnoredAny>,
     expires_in: Option<serde::de::IgnoredAny>,
 }
 
-// formal: core — Read the same non-null issuance fields on binding and renewal refusals. | access_offer::refusal_answer
+// formal: core — Report non-null or unreadable issuance fields separately from the original refusal. | access_offer::refusal_answer
 pub(in crate::auth) fn read_refusal(status: u16, bytes: &[u8], link: bool) -> Option<FetchAnswer> {
     let body: Refusal = serde_json::from_slice(bytes).ok()?;
+    let issuance = serde_json::from_slice::<Issuance>(bytes).ok();
     crate::access_offer::refusal_answer(
         status,
         &body.error,
         crate::access_offer::IssuanceFields {
             binding_id: body.binding_id.is_some(),
             access_token: body.access_token.is_some(),
-            refresh_token: body.refresh_token.is_some(),
-            token_type: body.token_type.is_some(),
-            issued_token_type: body.issued_token_type.is_some(),
-            expires_in: body.expires_in.is_some(),
+            refresh_token: issuance.as_ref().is_none_or(|v| v.refresh_token.is_some()),
+            token_type: issuance.as_ref().is_none_or(|v| v.token_type.is_some()),
+            issued_token_type: issuance
+                .as_ref()
+                .is_none_or(|v| v.issued_token_type.is_some()),
+            expires_in: issuance.as_ref().is_none_or(|v| v.expires_in.is_some()),
         },
         link,
     )
@@ -363,7 +371,7 @@ fn decode_binding(
     Some((reply, None))
 }
 
-// formal: core — Check headers and every chunk before retaining one complete JSON object. | access_offer::offer_step
+// formal: blocked — Check the headers before reading and each chunk before buffering it. | async, HTTP | Decided by access_offer::offer_step. | auth::person_access::fetch::tests::a_refused_header_or_chunk_stops_before_the_next_read
 async fn bounded(mut response: Response) -> Result<Option<Zeroizing<Vec<u8>>>, reqwest::Error> {
     let headers = response.headers();
     let length = response.content_length();
@@ -432,6 +440,39 @@ impl AuthState {
                 Ok(())
             }
             ErasureReturn::Retry => result.map(|_| ()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_refused_header_or_chunk_stops_before_the_next_read() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+        for (linked, expected) in [(true, 0), (false, 2)] {
+            let reads = Arc::new(AtomicUsize::new(0));
+            let count = reads.clone();
+            let body = reqwest::Body::wrap_stream(futures_util::stream::iter(
+                [vec![b'{'; LIMIT], vec![b'}'], vec![b' ']]
+                    .into_iter()
+                    .map(move |bytes| {
+                        count.fetch_add(1, Ordering::SeqCst);
+                        Ok::<_, std::io::Error>(bytes)
+                    }),
+            ));
+            let mut reply = axum::http::Response::new(body);
+            if linked {
+                reply
+                    .headers_mut()
+                    .insert(header::LINK, header::HeaderValue::from_static("<next>"));
+            }
+            assert!(matches!(bounded(reply.into()).await, Ok(None)));
+            assert_eq!(reads.load(Ordering::SeqCst), expected);
         }
     }
 }

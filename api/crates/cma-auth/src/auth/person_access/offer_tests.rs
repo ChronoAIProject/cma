@@ -214,3 +214,28 @@ async fn an_unused_binding_is_returned_before_the_reply_without_replacing_a_conc
     assert_eq!(next.answer, FetchAnswer::NotOffered);
     assert_eq!(f.calls.lock().unwrap().posts.len(), 1);
 }
+
+#[tokio::test]
+async fn repeated_issuance_fields_preserve_the_consent_question_and_link() {
+    let body = format!(
+        r#"{{"error":"consent_required","consent_url":"{LINK}","token_type":"Bearer","token_type":"Bearer"}}"#
+    );
+    let f = Fixture::new(vec![(409, body)]).await;
+    let reply = ask(&f.auth, &request().subject, Evidence::Bearer("own-token")).await;
+    assert_eq!(reply.answer, FetchAnswer::ConsentNeeded);
+    assert_eq!(reply.consent_url.as_deref(), Some(LINK));
+    assert!(reply.access.is_none() && f.auth.key_access_offered());
+    assert_eq!(f.calls.lock().unwrap().posts.len(), 1);
+    f.check_returns(0);
+}
+
+#[tokio::test]
+async fn repeated_issuance_fields_cannot_disable_binding() {
+    let body = r#"{"error":"exchange_not_allowed","refresh_token":null,"refresh_token":null}"#;
+    let f = Fixture::new(vec![(403, body.into())]).await;
+    let reply = ask(&f.auth, &request().subject, Evidence::Bearer("own-token")).await;
+    assert_eq!(reply.answer, FetchAnswer::Unclear);
+    assert!(reply.access.is_none() && f.auth.key_access_offered());
+    assert_eq!(f.calls.lock().unwrap().posts.len(), 1);
+    f.check_returns(0);
+}

@@ -554,3 +554,26 @@ async fn contradictory_application_refusal_during_renewal_keeps_the_offer_and_ha
     assert_eq!(row.token_generation, initial.token_generation + 1);
     assert_eq!(f.calls.lock().unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn repeated_issuance_fields_cannot_disable_renewal() {
+    let body = r#"{"error":"exchange_not_allowed","refresh_token":null,"refresh_token":null}"#;
+    let f = Fixture::new(vec![(403, body), (200, SUCCESS)]).await;
+    f.auth
+        .access_offer
+        .observe(crate::person_access::FetchAnswer::Fetched);
+    let mut row = f.seed().await;
+    let initial = row.clone();
+    let result = refresh_if_needed(&f.auth, &mut row).await;
+    assert!(matches!(result, Err(StoreError::Unavailable(_))));
+    assert!(f.auth.key_access_offered());
+    let stored = f.store.subject(&row.subject).await.unwrap().unwrap();
+    assert_eq!(stored.token_generation, initial.token_generation);
+    assert_eq!(stored.access_handle, initial.access_handle);
+    assert_eq!(stored.tokens, initial.tokens);
+    assert!(stored.refresh_lease.is_none());
+    assert_eq!(f.calls.lock().unwrap().len(), 1);
+    refresh_if_needed(&f.auth, &mut row).await.unwrap();
+    assert_eq!(row.token_generation, initial.token_generation + 1);
+    assert_eq!(f.calls.lock().unwrap().len(), 2);
+}
