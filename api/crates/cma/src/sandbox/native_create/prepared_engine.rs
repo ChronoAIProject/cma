@@ -132,14 +132,12 @@ impl PreparedCreatePort for PreparedCreateEffects<'_> {
         }
     }
 
-    // formal: core — Return a retry with the exact delay for the current attempt. | fenced_timeout::create_prepared_rules::prepared_retry_delay_ms
+    // formal: blocked — Render the checked Runner retry for this attempt. | cross-crate rule | Pass the original attempt to the retry boundary. | sandbox::worker::native_create::prepared_engine::tests::prepared_retry_uses_the_original_attempt
     fn retry(&self) -> PhaseBError {
-        PhaseBError::RetryAfter(Duration::from_millis(prepared_retry_delay_ms(
-            self.ctx.attempt,
-        )))
+        prepared_retry(self.ctx.attempt)
     }
 
-    // formal: core — Apply the whole retained parent and preparation decision to both actual reads. | sandbox::prepared_lineage::prepared_forward_lineage_matches
+    // formal: blocked — Forward the original parent and retained preparation reads. | cross-crate typed lineage | The same local boundary maps a mismatch to lost custody. | sandbox::worker_tests::execution_tests::prepared_create_worker_stack_tests::prepared_engine_refuses_changed_retained_lineage
     fn confirm_lineage(
         &self,
         parent: &Sandbox,
@@ -147,15 +145,7 @@ impl PreparedCreatePort for PreparedCreateEffects<'_> {
         lineage: &PreparedCreateLineage,
         held: Option<PreparedCreateLineage>,
     ) -> Result<(), PhaseBError> {
-        if !layer2_core::sandbox::prepared_forward_lineage_matches(
-            parent,
-            current,
-            lineage.retained(),
-            held.as_ref().map(PreparedCreateLineage::retained),
-        ) {
-            return Err(PhaseBError::CustodyLost);
-        }
-        Ok(())
+        confirm_retained_lineage(parent, current, lineage, held.as_ref())
     }
 
     async fn prepare_resources(
@@ -206,15 +196,38 @@ impl PreparedCreatePort for PreparedCreateEffects<'_> {
         })
     }
 
-    // formal: blocked — Observe completion of the inspection and mint. | timing port | Emit the unchanged timing observation. | fenced_timeout::prepared_create::joins_observations_before_dispatch
+    // formal: blocked — Emit the prepared inspection and mint completion label. | timing port | The Runner calls this after the ordered join. | sandbox::agent_worker_tests::prepared_pair_tests::prepared_create_lost_provider_reply_takes_over_in_both_directions
     fn runtime_ready(&mut self) {
         self.timing.completed("prepared_runtime_ready");
     }
 
-    // formal: blocked — Observe completion of the verified Prepare reply. | timing port | Emit the unchanged timing observation. | fenced_timeout::prepared_create::joins_observations_before_dispatch
+    // formal: blocked — Emit the verified Prepare completion label. | timing port | The Runner calls this only after the verified reply. | sandbox::agent_worker_tests::prepared_pair_tests::prepared_create_lost_provider_reply_takes_over_in_both_directions
     fn resources_confirmed(&mut self) {
         self.timing.completed("prepared_resources_confirmed");
     }
+}
+
+// formal: blocked — Apply the Runner delay to the supplied attempt. | cross-crate rule | Convert the checked millisecond delay to the existing RetryAfter duration. | sandbox::worker::native_create::prepared_engine::tests::prepared_retry_uses_the_original_attempt
+fn prepared_retry(attempt: u32) -> PhaseBError {
+    PhaseBError::RetryAfter(Duration::from_millis(prepared_retry_delay_ms(attempt)))
+}
+
+// formal: blocked — Compare both original parent and preparation reads. | cross-crate typed lineage | The checked Layer 2 comparison supplies the entire custody decision. | sandbox::worker_tests::execution_tests::prepared_create_worker_stack_tests::prepared_engine_refuses_changed_retained_lineage
+pub(in crate::sandbox) fn confirm_retained_lineage(
+    parent: &Sandbox,
+    current: &Sandbox,
+    lineage: &PreparedCreateLineage,
+    held: Option<&PreparedCreateLineage>,
+) -> Result<(), PhaseBError> {
+    if !layer2_core::sandbox::prepared_forward_lineage_matches(
+        parent,
+        current,
+        lineage.retained(),
+        held.map(PreparedCreateLineage::retained),
+    ) {
+        return Err(PhaseBError::CustodyLost);
+    }
+    Ok(())
 }
 
 impl SandboxWorker {
@@ -243,5 +256,20 @@ impl SandboxWorker {
         };
         let effects = &mut effects;
         constructed(move || execute_prepared(effects)).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prepared_retry_uses_the_original_attempt() {
+        for (attempt, ms) in [(0, 250), (1, 500), (2, 1_000), (3, 2_000), (u32::MAX, 2_000)] {
+            assert!(matches!(
+                prepared_retry(attempt),
+                PhaseBError::RetryAfter(delay) if delay == Duration::from_millis(ms)
+            ));
+        }
     }
 }

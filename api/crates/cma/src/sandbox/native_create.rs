@@ -121,6 +121,8 @@ impl ColdWorkspaceSeed {
 
 #[path = "native_create/prepared_engine.rs"]
 mod prepared_engine;
+#[cfg(test)]
+pub(in crate::sandbox) use prepared_engine::confirm_retained_lineage;
 pub(in crate::sandbox) use prepared_engine::prepared_binding;
 
 impl SandboxWorker {

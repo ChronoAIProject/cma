@@ -152,7 +152,7 @@ fn build_prepared_create_request(
     ))
 }
 
-// formal: core — Apply the complete receipt match to the actual request and reply fields. | fenced_timeout::create_prepared_rules::prepared_resources_match
+// formal: blocked — Apply the Runner receipt decision to the exact original request and Prepare reply. | cross-crate receipt comparison | The caller returns the existing refusal when the checked rule rejects the receipt. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::native_prepared_guard_tests::prepared_startup_preserves_the_original_conversation_across_takeover
 pub(in crate::sandbox) fn verify_prepared_create_receipt_engine(
     request: &PrepareAgentResourcesRequest,
     response: &PrepareAgentResourcesResponse,

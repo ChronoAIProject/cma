@@ -228,6 +228,38 @@ async fn create_store() -> (MongoSandboxStore, mongodb::Database) {
     (store, database)
 }
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn prepared_engine_refuses_changed_retained_lineage() {
+    use crate::sandbox::worker::fenced_timeout::PhaseBError;
+    use crate::sandbox::worker::native_create::confirm_retained_lineage;
+
+    let (store, database) = create_store().await;
+    let harness = Harness::new(Vec::new(), 0, Duration::ZERO).await;
+    let parent = store
+        .claimed_prepared_create_fixture(harness.create().await)
+        .await;
+    let expected = store.read_owned_prepared_create(&parent).await.unwrap().unwrap();
+    let mut held = expected.clone();
+    assert!(confirm_retained_lineage(&parent, &parent, &expected, Some(&held)).is_ok());
+    assert!(matches!(
+        confirm_retained_lineage(&parent, &parent, &expected, None),
+        Err(PhaseBError::CustodyLost)
+    ));
+    held.ownership_operation.push_str("-foreign");
+    assert!(matches!(
+        confirm_retained_lineage(&parent, &parent, &expected, Some(&held)),
+        Err(PhaseBError::CustodyLost)
+    ));
+    let mut current = parent.clone();
+    current.lifecycle.home.as_mut().unwrap().released = true;
+    assert!(matches!(
+        confirm_retained_lineage(&parent, &current, &expected, Some(&expected)),
+        Err(PhaseBError::CustodyLost)
+    ));
+    database.drop().await.unwrap();
+}
+
 struct GuardFixture {
     database: mongodb::Database,
     store: Arc<MongoSandboxStore>,
