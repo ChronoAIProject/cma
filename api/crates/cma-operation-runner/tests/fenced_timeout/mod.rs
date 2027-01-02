@@ -438,3 +438,5 @@ mod retained_pause;
 mod retained_revive;
 
 mod sandbox_dispatch;
+
+mod receiver_authority;

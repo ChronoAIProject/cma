@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/receiver_authority_rules.rs
++++ b/src/fenced_timeout/receiver_authority_rules.rs
+@@ -125,4 +125,3 @@
+ ) -> bool {
+-    placed
+-        && receiver_scope_identity_matches(
++    receiver_scope_identity_matches(
+             candidate,

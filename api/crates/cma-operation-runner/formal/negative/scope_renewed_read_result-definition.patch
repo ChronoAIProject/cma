@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/receiver_authority_rules_spec.rs
++++ b/src/fenced_timeout/receiver_authority_rules_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn scope_renewed_read_result(expected: &OperationContext, observed: &OperationContext, placement: Option<bool>, result: AuthorityDecision) -> bool {
+-    let exact = context_identity_except_expiry(observed, expected) && lease_facts(&observed.lease).5 >= lease_facts(&expected.lease).5;
++    let exact = context_identity_except_expiry(observed, expected);
+     scope_stage(exact, placement, result)
