@@ -1,107 +1,128 @@
 use cma_auth::access_renewal::*;
 use vstd::prelude::*;
+use cma_auth::person_access::AccessIdentity;
 
 verus! {
 
 pub fn check_renewal_step() {
-    let answer0 = renewal_step(RenewalPoint::Clock { present: true, expired: false, near: true, renewable: true });
+    let answer0 = renewal_step(RenewalPoint::Conflict { attempts: 31 });
     assert(answer0 is Ordinary);
-    let answer1 = renewal_step(RenewalPoint::Clock { present: true, expired: false, near: true, renewable: false });
-    assert(answer1 is Skip);
-    let answer2 = renewal_step(RenewalPoint::Start { forced: false, renewable: false, provider: true, due: true });
+    let answer1 = renewal_step(RenewalPoint::Conflict { attempts: 32 });
+    assert(answer1 is Propagate);
+    let answer2 = renewal_step(RenewalPoint::Clock { present: true, expired: false, near: true, renewable: true });
     assert(answer2 is Ordinary);
-    let answer3 = renewal_step(RenewalPoint::Start { forced: false, renewable: true, provider: false, due: true });
+    let answer3 = renewal_step(RenewalPoint::Clock { present: true, expired: false, near: true, renewable: false });
     assert(answer3 is Skip);
-    let answer4 = renewal_step(RenewalPoint::Start { forced: true, renewable: false, provider: true, due: true });
-    assert(answer4 is Skip);
-    let answer5 = renewal_step(RenewalPoint::Start { forced: true, renewable: true, provider: false, due: false });
-    assert(answer5 is Force);
-    let answer6 = renewal_step(RenewalPoint::First { handle: false });
+    let answer4 = renewal_step(RenewalPoint::Start { forced: false, renewable: false, provider: true, due: true });
+    assert(answer4 is Ordinary);
+    let answer5 = renewal_step(RenewalPoint::Start { forced: false, renewable: true, provider: false, due: true });
+    assert(answer5 is Skip);
+    let answer6 = renewal_step(RenewalPoint::Start { forced: true, renewable: false, provider: true, due: true });
     assert(answer6 is Skip);
-    let answer7 = renewal_step(RenewalPoint::First { handle: true });
+    let answer7 = renewal_step(RenewalPoint::Start { forced: true, renewable: true, provider: false, due: false });
     assert(answer7 is Force);
-    let answer8 = renewal_step(RenewalPoint::Refused { owner: false, same: false, renewable: true });
-    assert(answer8 is WrongOwner);
-    let answer9 = renewal_step(RenewalPoint::Refused { owner: true, same: true, renewable: false });
-    assert(answer9 is Skip);
-    let answer10 = renewal_step(RenewalPoint::Refused { owner: true, same: true, renewable: true });
-    assert(answer10 is Force);
-    let answer11 = renewal_step(RenewalPoint::Refused { owner: true, same: false, renewable: false });
-    assert(answer11 is Adopt);
-    let answer12 = renewal_step(RenewalPoint::Acquire { handle: true, off: true, forced: false, token: true });
-    assert(answer12 is Skip);
-    let answer13 = renewal_step(RenewalPoint::Acquire { handle: false, off: true, forced: false, token: true });
-    assert(answer13 is Invalidate);
-    let answer14 = renewal_step(RenewalPoint::Resolve { ended: true, token: true });
-    assert(answer14 is Invalidate);
-    let answer15 = renewal_step(RenewalPoint::Resolve { ended: false, token: true });
-    assert(answer15 is Ordinary);
-    let answer16 = renewal_step(RenewalPoint::Reread { replaced: false, advanced: false, failed: false, handle: true, off: true });
-    assert(answer16 is Propagate);
-    let answer17 = renewal_step(RenewalPoint::Reread { replaced: false, advanced: false, failed: true, handle: true, off: true });
-    assert(answer17 is Adopt); // checks renewal_step_rule with access_renewal_client::check_renewal_step in access_renewal::renewal_respects_the_source_and_the_latest_owner
+    let answer8 = renewal_step(RenewalPoint::First { handle: false });
+    assert(answer8 is Skip);
+    let answer9 = renewal_step(RenewalPoint::First { handle: true });
+    assert(answer9 is Force);
+    let answer10 = renewal_step(RenewalPoint::Refused { owner: false, same: false, renewable: true });
+    assert(answer10 is WrongOwner);
+    let answer11 = renewal_step(RenewalPoint::Refused { owner: true, same: true, renewable: false });
+    assert(answer11 is Skip);
+    let answer12 = renewal_step(RenewalPoint::Refused { owner: true, same: true, renewable: true });
+    assert(answer12 is Force);
+    let answer13 = renewal_step(RenewalPoint::Refused { owner: true, same: false, renewable: false });
+    assert(answer13 is Adopt);
+    let answer14 = renewal_step(RenewalPoint::Acquire { handle: true, off: true, forced: false, token: true });
+    assert(answer14 is Skip);
+    let answer15 = renewal_step(RenewalPoint::Acquire { handle: false, off: true, forced: false, token: true });
+    assert(answer15 is Invalidate);
+    let answer16 = renewal_step(RenewalPoint::Resolve { ended: true, token: true });
+    assert(answer16 is Invalidate);
+    let answer17 = renewal_step(RenewalPoint::Resolve { ended: false, token: true });
+    assert(answer17 is Ordinary);
+    let answer18 = renewal_step(RenewalPoint::Reread { replaced: false, advanced: false, failed: false, handle: true, off: true });
+    assert(answer18 is Propagate);
+    let answer19 = renewal_step(RenewalPoint::Reread { replaced: false, advanced: false, failed: true, handle: true, off: true });
+    assert(answer19 is Adopt); // checks renewal_step_rule with access_renewal_client::check_renewal_step in access_renewal::renewal_respects_the_source_and_the_latest_owner
 }
 
 pub fn check_lease_update() {
-    let answer0 = lease_update(true, true, true, true, true, true, true);
+    let answer0 = lease_update(true, true, true, true, (true, true), true, Some(true));
     assert(answer0 is Install);
-    let answer1 = lease_update(true, true, true, true, false, true, true);
+    let answer1 = lease_update(true, true, true, true, (true, true), false, Some(true));
     assert(answer1 is Handover);
-    let answer2 = lease_update(true, true, true, true, false, true, false);
+    let answer2 = lease_update(true, true, true, true, (true, true), false, Some(false));
     assert(answer2 is MissingToken);
-    let answer3 = lease_update(true, true, true, true, false, false, true);
+    let answer3 = lease_update(true, true, true, true, (true, true), false, None);
     assert(answer3 is Clear);
-    let answer4 = lease_update(false, true, true, true, true, false, true);
+    let answer4 = lease_update(false, true, true, true, (true, true), true, None);
     assert(answer4 is Lost);
-    let answer5 = lease_update(true, false, true, true, true, false, true);
+    let answer5 = lease_update(true, false, true, true, (true, true), true, None);
     assert(answer5 is Lost);
-    let answer6 = lease_update(true, true, false, true, true, false, true);
+    let answer6 = lease_update(true, true, false, true, (true, true), true, None);
     assert(answer6 is Lost);
-    let answer7 = lease_update(true, true, true, false, true, false, true);
-    assert(answer7 is Lost); // checks lease_update_rule with access_renewal_client::check_lease_update in access_renewal::only_the_live_holder_can_replace_the_generation
+    let answer7 = lease_update(true, true, true, false, (false, false), true, None);
+    assert(answer7 is Lost);
+    let answer8 = lease_update(true, true, true, true, (false, true), true, None);
+    assert(answer8 is Exhausted);
+    let answer9 = lease_update(true, true, true, true, (true, false), false, None);
+    assert(answer9 is Exhausted); // checks lease_update_rule with access_renewal_client::check_lease_update in access_renewal::only_the_live_holder_can_replace_the_generation
 }
 
 pub fn check_verification_step() {
-    let answer0 = verification_step(VerificationPoint::Capture { valid: true, handle: true, usable: false });
-    assert(answer0 is Binding);
-    let answer1 = verification_step(VerificationPoint::Capture { valid: true, handle: false, usable: false });
+    let answer0 = verification_step(VerificationPoint::Record { handle: true, token: false, fenced: false });
+    assert(answer0 is MissingToken);
+    let answer1 = verification_step(VerificationPoint::Record { handle: false, token: false, fenced: false });
     assert(answer1 is Refuse);
-    let answer2 = verification_step(VerificationPoint::Capture { valid: true, handle: false, usable: true });
-    assert(answer2 is Token);
-    let answer3 = verification_step(VerificationPoint::Submission { changed: true, handle: false });
-    assert(answer3 is Return);
-    let answer4 = verification_step(VerificationPoint::Submission { changed: true, handle: true });
-    assert(answer4 is Reread);
-    let answer5 = verification_step(VerificationPoint::Successor { owner: true, handle: true, successor: true, live: true, usable: true, budget: true });
-    assert(answer5 is Verify);
-    let answer6 = verification_step(VerificationPoint::Successor { owner: true, handle: true, successor: true, live: true, usable: true, budget: false });
-    assert(answer6 is Refuse);
-    let answer7 = verification_step(VerificationPoint::Open { owner: false, usable: false });
+    let answer2 = verification_step(VerificationPoint::Record { handle: true, token: true, fenced: true });
+    assert(answer2 is Return);
+    let answer3 = verification_step(VerificationPoint::Usable { live: false, blank: false });
+    assert(answer3 is Refuse);
+    let answer4 = verification_step(VerificationPoint::Usable { live: true, blank: true });
+    assert(answer4 is Refuse);
+    let answer5 = verification_step(VerificationPoint::Usable { live: true, blank: false });
+    assert(answer5 is Token);
+    let answer6 = verification_step(VerificationPoint::Capture { valid: true, handle: true, usable: false });
+    assert(answer6 is Binding);
+    let answer7 = verification_step(VerificationPoint::Capture { valid: true, handle: false, usable: false });
     assert(answer7 is Refuse);
-    let answer8 = verification_step(VerificationPoint::Open { owner: true, usable: false });
-    assert(answer8 is Retained);
-    let answer9 = verification_step(VerificationPoint::Lookup { read: false, poll: true, ordinary: false });
-    assert(answer9 is Profile);
-    let answer10 = verification_step(VerificationPoint::Lookup { read: false, poll: true, ordinary: true });
-    assert(answer10 is Poll);
-    let answer11 = verification_step(VerificationPoint::Failure { publication: true, rejected: true, retryable: false });
-    assert(answer11 is PublicationChanged);
-    let answer12 = verification_step(VerificationPoint::Failure { publication: false, rejected: true, retryable: false });
-    assert(answer12 is Rejected);
-    let answer13 = verification_step(VerificationPoint::Evidence { owner: false, active: true, ordinary: true, led: true });
-    assert(answer13 is Invalidate);
-    let answer14 = verification_step(VerificationPoint::Evidence { owner: true, active: true, ordinary: false, led: true });
-    assert(answer14 == (VerificationStep::Delegate { remember: false }));
-    let answer15 = verification_step(VerificationPoint::Evidence { owner: true, active: false, ordinary: true, led: true });
-    assert(answer15 == (VerificationStep::Inactive { remember: true }));
-    let answer16 = verification_step(VerificationPoint::Custody { delegated: true, request: true, receipt: true });
-    assert(answer16 is Check);
-    let answer17 = verification_step(VerificationPoint::Custody { delegated: false, request: true, receipt: true });
-    assert(answer17 is Require);
-    let answer18 = verification_step(VerificationPoint::Custody { delegated: false, request: true, receipt: false });
-    assert(answer18 is Return);
-    let answer19 = verification_step(VerificationPoint::Verified { live: false });
-    assert(answer19 is Refuse); // checks verification_step_rule with access_renewal_client::check_verification_step in access_renewal::only_a_live_successor_survives_the_submission_recheck
+    let answer8 = verification_step(VerificationPoint::Capture { valid: true, handle: false, usable: true });
+    assert(answer8 is Token);
+    let answer9 = verification_step(VerificationPoint::Submission { changed: true, handle: false });
+    assert(answer9 is Return);
+    let answer10 = verification_step(VerificationPoint::Submission { changed: true, handle: true });
+    assert(answer10 is Reread);
+    let answer11 = verification_step(VerificationPoint::Successor { owner: true, handle: true, successor: true, live: true, usable: true, budget: true });
+    assert(answer11 is Verify);
+    let answer12 = verification_step(VerificationPoint::Successor { owner: true, handle: true, successor: true, live: true, usable: true, budget: false });
+    assert(answer12 is Refuse);
+    let answer13 = verification_step(VerificationPoint::Open { owner: false, usable: false });
+    assert(answer13 is Refuse);
+    let answer14 = verification_step(VerificationPoint::Open { owner: true, usable: false });
+    assert(answer14 is Retained);
+    let answer15 = verification_step(VerificationPoint::Lookup { read: false, poll: true, ordinary: false });
+    assert(answer15 is Profile);
+    let answer16 = verification_step(VerificationPoint::Lookup { read: false, poll: true, ordinary: true });
+    assert(answer16 is Poll);
+    let answer17 = verification_step(VerificationPoint::Failure { publication: true, rejected: true, retryable: false });
+    assert(answer17 is PublicationChanged);
+    let answer18 = verification_step(VerificationPoint::Failure { publication: false, rejected: true, retryable: false });
+    assert(answer18 is Rejected);
+    let answer19 = verification_step(VerificationPoint::Evidence { owner: false, active: true, ordinary: true, led: true });
+    assert(answer19 is Invalidate);
+    let answer20 = verification_step(VerificationPoint::Evidence { owner: true, active: true, ordinary: false, led: true });
+    assert(answer20 == (VerificationStep::Delegate { remember: false }));
+    let answer21 = verification_step(VerificationPoint::Evidence { owner: true, active: false, ordinary: true, led: true });
+    assert(answer21 == (VerificationStep::Inactive { remember: true }));
+    let answer22 = verification_step(VerificationPoint::Custody { delegated: true, request: true, receipt: true });
+    assert(answer22 is Check);
+    let answer23 = verification_step(VerificationPoint::Custody { delegated: false, request: true, receipt: true });
+    assert(answer23 is Require);
+    let answer24 = verification_step(VerificationPoint::Custody { delegated: false, request: true, receipt: false });
+    assert(answer24 is Return);
+    let answer25 = verification_step(VerificationPoint::Verified { live: false });
+    assert(answer25 is Refuse); // checks verification_step_rule with access_renewal_client::check_verification_step in renewal_verification::only_a_live_successor_survives_the_submission_recheck
 }
 
 pub fn check_exchange_step() {
@@ -132,7 +153,39 @@ pub fn check_exchange_step() {
     let answer12 = exchange_step(ExchangePoint::Token { access_blank: false, refresh_blank: false, zero_lifetime: false, refresh: true });
     assert(answer12 is Replace);
     let answer13 = exchange_step(ExchangePoint::Token { access_blank: false, refresh_blank: false, zero_lifetime: false, refresh: false });
-    assert(answer13 is Retain); // checks exchange_step_rule with access_renewal_client::check_exchange_step in access_renewal::provider_errors_precede_the_grant_and_token_defaults
+    assert(answer13 is Retain); // checks exchange_step_rule with access_renewal_client::check_exchange_step in renewal_verification::provider_errors_precede_the_grant_and_token_defaults
+}
+
+pub fn check_renewal_source() {
+    proof { reveal_strlit(""); reveal_strlit("credential"); }
+    let empty = renewal_source(Some(""), true);
+    let present = renewal_source(Some("credential"), true);
+    let absent = renewal_source(None, false);
+    assert(present is SignIn);
+    assert(absent is Absent);
+    assert(empty is Handle); // checks renewal_source_rule with access_renewal_client::check_renewal_source in access_renewal::a_blank_refresh_value_yields_to_the_binding
+}
+
+pub fn check_startup_matches() {
+    let key = [1u8];
+    let token = AccessIdentity::Token { generation: 1, access: &key };
+    let later = AccessIdentity::Token { generation: 2, access: &key };
+    let kept = startup_matches("owner", "owner", "row", token, Some(("row", token)));
+    let changed = startup_matches("owner", "owner", "row", token, Some(("row", later)));
+    let missing = startup_matches("owner", "owner", "row", token, None);
+    assert(kept && !changed);
+    assert(!missing); // checks startup_matches_rule with access_renewal_client::check_startup_matches in access_renewal::a_startup_identity_requires_a_current_capture
+}
+
+pub fn check_binding_evidence() {
+    let empty = binding_evidence(200, Some((true, true)), Some(true), None, Some(300), false);
+    let space = binding_evidence(200, Some((false, false)), Some(true), None, Some(300), false);
+    let ok = binding_evidence(200, Some((false, true)), Some(true),
+        Some("urn:ietf:params:oauth:token-type:access_token"), Some(300), false);
+    let contradiction = binding_evidence(400, Some((true, true)), None, None, None, false);
+    let ended = binding_evidence(400, None, None, None, None, false);
+    assert(!empty && !space && !ended);
+    assert(contradiction && ok); // checks binding_evidence_rule with access_renewal_client::check_binding_evidence in access_renewal::empty_access_still_contradicts_a_grant_refusal
 }
 
 }

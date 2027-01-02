@@ -5,7 +5,7 @@ use crate::auth::{
     persistence::{DurableSubjectTokens, SecretValue, SubjectAuthState},
     AuthMode, AuthState,
 };
-use crate::person_access::{handle_answer, token_evidence, HandleAnswer, Renewal};
+use crate::person_access::{handle_answer, HandleAnswer, Renewal};
 use crate::provider::{
     identity_http::MAX_BYTES,
     identity_throttle::RetryAfter,
@@ -284,23 +284,24 @@ async fn binding_response(
     }
 }
 
-// formal: core — Preserve the presence and validity of each decoded token field. | person_access::token_evidence
+// formal: core — Any token field contradicts a grant refusal even when its value cannot establish success. | access_renewal::binding_evidence
 fn binding_token_evidence(
     status: u16,
     body: &BindingResponse,
     access: Option<&SecretValue>,
 ) -> bool {
-    token_evidence(
+    crate::access_renewal::binding_evidence(
         status,
         access.map(|value| {
-            !value.expose().is_empty() && value.expose().bytes().all(|b| b.is_ascii_graphic())
+            (
+                value.expose().is_empty(),
+                value.expose().bytes().all(|b| b.is_ascii_graphic()),
+            )
         }),
         body.token_type
             .as_deref()
             .map(|t| t.eq_ignore_ascii_case("Bearer")),
-        body.issued_token_type
-            .as_deref()
-            .map(|t| t == "urn:ietf:params:oauth:token-type:access_token"),
+        body.issued_token_type.as_deref(),
         body.expires_in,
         body.refresh_token.is_some(),
     )

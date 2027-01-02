@@ -1,7 +1,40 @@
 verus! {
 
+pub open spec fn renewal_source_rule(trimmed: Option<&str>, handle: bool, result: Renewal) -> bool {
+    let usable = trimmed.is_some() && trimmed.unwrap()@.len() > 0;
+    &&& result is SignIn <==> usable
+    &&& result is Handle <==> !usable && handle
+    &&& result is Absent <==> !usable && !handle
+}
+
+pub open spec fn startup_matches_rule(
+    owner: &str, subject: &str, initial: &str, before: AccessIdentity,
+    captured: Option<(&str, AccessIdentity)>, result: bool,
+) -> bool {
+    match captured {
+        None => !result,
+        Some((current, now)) => person_access::same_access_rule(owner, subject, initial, current, before, now, result),
+    }
+}
+
+pub open spec fn binding_evidence_rule(
+    status: u16, access: Option<(bool, bool)>, bearer: Option<bool>, issued: Option<&str>,
+    lifetime: Option<u64>, refresh: bool, result: bool,
+) -> bool {
+    let fields = access.is_some() || bearer.is_some() || issued.is_some() || lifetime.is_some() || refresh;
+    let valid = access.is_some() && !access.unwrap().0 && access.unwrap().1
+        && bearer.is_some() && bearer.unwrap()
+        && (issued.is_none() || issued.unwrap()@ =~= "urn:ietf:params:oauth:token-type:access_token"@)
+        && lifetime.is_some() && 1 <= lifetime.unwrap() <= 300 && !refresh;
+    result <==> (status == 400 && fields) || (status == 200 && valid)
+}
+
 pub open spec fn renewal_step_rule(point: RenewalPoint, result: RenewalStep) -> bool {
     match point {
+        RenewalPoint::Conflict { attempts } => {
+            &&& result is Ordinary <==> attempts < 32
+            &&& result is Propagate <==> attempts >= 32
+        }
         RenewalPoint::Clock { present, expired, near, renewable } => {
             let due = present && ((renewable && near) || (!renewable && expired));
             &&& result is Ordinary <==> due
@@ -43,18 +76,29 @@ pub open spec fn renewal_step_rule(point: RenewalPoint, result: RenewalStep) -> 
 
 pub open spec fn lease_update_rule(
     incarnation: bool, generation: bool, holder: bool, live: bool,
-    issued: bool, handover: bool, token: bool, result: LeaseUpdate,
+    counters: (bool, bool), issued: bool, handover: Option<bool>, result: LeaseUpdate,
 ) -> bool {
     let owned = incarnation && generation && holder && live;
+    let ready = owned && counters.0 && counters.1;
     &&& result is Lost <==> !owned
-    &&& result is Install <==> owned && issued
-    &&& result is Handover <==> owned && !issued && handover && token
-    &&& result is MissingToken <==> owned && !issued && handover && !token
-    &&& result is Clear <==> owned && !issued && !handover
+    &&& result is Exhausted <==> owned && !ready
+    &&& result is Install <==> ready && issued
+    &&& result is Handover <==> ready && !issued && handover.is_some() && handover.unwrap()
+    &&& result is MissingToken <==> ready && !issued && handover.is_some() && !handover.unwrap()
+    &&& result is Clear <==> ready && !issued && handover.is_none()
 }
 
 pub open spec fn verification_step_rule(point: VerificationPoint, result: VerificationStep) -> bool {
     match point {
+        VerificationPoint::Record { handle, token, fenced } => {
+            &&& result is MissingToken <==> handle && !token
+            &&& result is Refuse <==> (!handle || token) && !fenced
+            &&& result is Return <==> (!handle || token) && fenced
+        }
+        VerificationPoint::Usable { live, blank } => {
+            &&& result is Token <==> live && !blank
+            &&& result is Refuse <==> !live || blank
+        }
         VerificationPoint::Capture { valid, handle, usable } => {
             &&& result is Binding <==> valid && handle
             &&& result is Token <==> valid && !handle && usable

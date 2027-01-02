@@ -1,12 +1,68 @@
 //! Decisions for renewing a person's credential, from admission to publication.
+use crate::person_access::{self, AccessIdentity, Renewal};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("access_renewal_spec.rs");
 
+// Rule — A present but blank refresh credential cannot displace a retained binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures renewal_source_rule(trimmed, handle, result)))]
+pub fn renewal_source(trimmed: Option<&str>, handle: bool) -> Renewal {
+    let usable = match trimmed {
+        Some(value) => !value.is_empty(),
+        None => false,
+    };
+    person_access::renewal(usable, handle)
+}
+
+// Rule — Startup needs a fresh capture of the same credential under the same owner and incarnation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures startup_matches_rule(owner, subject, initial, before, captured, result)
+))]
+pub fn startup_matches(
+    owner: &str,
+    subject: &str,
+    initial: &str,
+    before: AccessIdentity<'_>,
+    captured: Option<(&str, AccessIdentity<'_>)>,
+) -> bool {
+    match captured {
+        Some((current, now)) => {
+            person_access::same_access(owner, subject, initial, current, before, now)
+        }
+        None => false,
+    }
+}
+
+// Rule — Empty or non-graphic access bytes cannot authorize success but still contradict an empty refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures binding_evidence_rule(status, access, bearer, issued, lifetime, refresh, result)
+))]
+pub fn binding_evidence(
+    status: u16,
+    access: Option<(bool, bool)>,
+    bearer: Option<bool>,
+    issued: Option<&str>,
+    lifetime: Option<u64>,
+    refresh: bool,
+) -> bool {
+    let valid = match access {
+        Some((empty, graphic)) => Some(!empty && graphic),
+        None => None,
+    };
+    let kind = match issued {
+        Some(value) => Some(value == "urn:ietf:params:oauth:token-type:access_token"),
+        None => None,
+    };
+    person_access::token_evidence(status, valid, bearer, kind, lifetime, refresh)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenewalPoint {
+    Conflict {
+        attempts: u8,
+    },
     Clock {
         present: bool,
         expired: bool,
@@ -64,6 +120,8 @@ pub fn renewal_step(point: RenewalPoint) -> RenewalStep {
     use RenewalPoint::*;
     use RenewalStep::*;
     match point {
+        Conflict { attempts: 0..=31 } => Ordinary,
+        Conflict { .. } => Propagate,
         Clock {
             present,
             expired,
@@ -78,38 +136,23 @@ pub fn renewal_step(point: RenewalPoint) -> RenewalStep {
         }
         Start {
             forced: true,
-            renewable,
+            renewable: true,
             ..
-        } => {
-            if renewable {
-                Force
-            } else {
-                Skip
-            }
         }
-        Start { provider, due, .. } => {
-            if provider && due {
-                Ordinary
-            } else {
-                Skip
-            }
-        }
-        First { handle } => {
-            if handle {
-                Force
-            } else {
-                Skip
-            }
-        }
+        | First { handle: true } => Force,
+        Start {
+            forced: false,
+            provider: true,
+            due: true,
+            ..
+        } => Ordinary,
+        Start { .. } | First { .. } => Skip,
         Refused { owner: false, .. } => WrongOwner,
         Refused { same: false, .. } => Adopt,
-        Refused { renewable, .. } => {
-            if renewable {
-                Force
-            } else {
-                Skip
-            }
-        }
+        Refused {
+            renewable: true, ..
+        } => Force,
+        Refused { .. } => Skip,
         Acquire {
             handle: true,
             off: true,
@@ -145,41 +188,53 @@ pub fn renewal_step(point: RenewalPoint) -> RenewalStep {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeaseUpdate {
     Lost,
+    Exhausted,
     Install,
     Handover,
     MissingToken,
     Clear,
 }
 
-// Rule — Only the same live lease can install a token, hand over to a retained handle or clear access.
+// Rule — A lost lease precedes exhaustion of either counter, then the issued token precedes handover or clearing.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    ensures lease_update_rule(incarnation, generation, holder, live, issued, handover, token, result)
+    ensures lease_update_rule(incarnation, generation, holder, live, counters, issued, handover, result)
 ))]
 pub fn lease_update(
     incarnation: bool,
     generation: bool,
     holder: bool,
     live: bool,
+    counters: (bool, bool),
     issued: bool,
-    handover: bool,
-    token: bool,
+    handover: Option<bool>,
 ) -> LeaseUpdate {
     if !incarnation || !generation || !holder || !live {
         LeaseUpdate::Lost
+    } else if !counters.0 || !counters.1 {
+        LeaseUpdate::Exhausted
     } else if issued {
         LeaseUpdate::Install
-    } else if !handover {
-        LeaseUpdate::Clear
-    } else if token {
-        LeaseUpdate::Handover
     } else {
-        LeaseUpdate::MissingToken
+        match handover {
+            None => LeaseUpdate::Clear,
+            Some(true) => LeaseUpdate::Handover,
+            Some(false) => LeaseUpdate::MissingToken,
+        }
     }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VerificationPoint {
+    Record {
+        handle: bool,
+        token: bool,
+        fenced: bool,
+    },
+    Usable {
+        live: bool,
+        blank: bool,
+    },
     Capture {
         valid: bool,
         handle: bool,
@@ -230,6 +285,7 @@ pub enum VerificationPoint {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VerificationStep {
+    MissingToken,
     Refuse,
     Binding,
     Token,
@@ -256,22 +312,33 @@ pub fn verification_step(point: VerificationPoint) -> VerificationStep {
     use VerificationPoint::*;
     use VerificationStep::*;
     match point {
-        Capture { valid: false, .. } => Refuse,
-        Capture { handle: true, .. } => Binding,
-        Capture { usable, .. } => {
-            if usable {
-                Token
+        Record {
+            handle,
+            token,
+            fenced,
+        } => {
+            if !person_access::complete_row(handle, token) {
+                MissingToken
+            } else if fenced {
+                Return
             } else {
                 Refuse
             }
         }
-        Submission { changed, handle } => {
-            if changed && handle {
-                Reread
-            } else {
-                Return
-            }
-        }
+        Usable {
+            live: true,
+            blank: false,
+        } => Token,
+        Usable { .. } => Refuse,
+        Capture { valid: false, .. } => Refuse,
+        Capture { handle: true, .. } => Binding,
+        Capture { usable: true, .. } => Token,
+        Capture { .. } => Refuse,
+        Submission {
+            changed: true,
+            handle: true,
+        } => Reread,
+        Submission { .. } => Return,
         Successor {
             owner,
             handle,
@@ -294,35 +361,22 @@ pub fn verification_step(point: VerificationPoint) -> VerificationStep {
             }
         }
         Open { owner: false, .. } => Refuse,
-        Open { usable, .. } => {
-            if usable {
-                Verify
-            } else {
-                Retained
-            }
-        }
+        Open { usable: true, .. } => Verify,
+        Open { .. } => Retained,
         Lookup {
             ordinary: false, ..
         } => Profile,
         Lookup { poll: true, .. } => Poll,
-        Lookup { read, .. } => {
-            if read {
-                Read
-            } else {
-                Profile
-            }
-        }
+        Lookup { read: true, .. } => Read,
+        Lookup { .. } => Profile,
         Failure {
             publication: true, ..
         } => PublicationChanged,
         Failure { rejected: true, .. } => Rejected,
-        Failure { retryable, .. } => {
-            if retryable {
-                Retry
-            } else {
-                Refuse
-            }
-        }
+        Failure {
+            retryable: true, ..
+        } => Retry,
+        Failure { .. } => Refuse,
         Evidence { owner: false, .. } => Invalidate,
         Evidence {
             active,
@@ -340,15 +394,8 @@ pub fn verification_step(point: VerificationPoint) -> VerificationStep {
         Custody {
             delegated: true, ..
         } => Check,
-        Custody {
-            request, receipt, ..
-        } => {
-            if !request || receipt {
-                Require
-            } else {
-                Return
-            }
-        }
+        Custody { request: false, .. } | Custody { receipt: true, .. } => Require,
+        Custody { .. } => Return,
     }
 }
 
@@ -412,13 +459,10 @@ pub fn exchange_step(point: ExchangePoint) -> ExchangeStep {
             }
         }
         Response { .. } => Unavailable,
-        Refusal { invalid_grant } => {
-            if invalid_grant {
-                End
-            } else {
-                Unavailable
-            }
-        }
+        Refusal {
+            invalid_grant: true,
+        } => End,
+        Refusal { .. } => Unavailable,
         Token {
             access_blank: true, ..
         } => EmptyAccess,

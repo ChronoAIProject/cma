@@ -1,0 +1,9 @@
+--- a/src/access_renewal_spec.rs
++++ b/src/access_renewal_spec.rs
+@@ -5,4 +5,4 @@
+     &&& result is SignIn <==> usable
+-    &&& result is Handle <==> !usable && handle
+-    &&& result is Absent <==> !usable && !handle
++    &&& result is Handle ==> !usable && handle
++    &&& !usable && !handle ==> result is Absent
+ }

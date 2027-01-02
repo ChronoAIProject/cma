@@ -115,30 +115,33 @@ impl Claim {
         auth: &AuthState,
         tokens: Option<DurableSubjectTokens>,
     ) -> Result<Option<SubjectAuthState>, StoreError> {
-        use crate::access_renewal::{lease_update, LeaseUpdate};
+        use crate::access_renewal::{
+            lease_update, renewal_step, LeaseUpdate, RenewalPoint, RenewalStep,
+        };
         use crate::person_access::{ended_source, EndedSource};
-        for _ in 0..32 {
+        for attempts in 0.. {
+            if renewal_step(RenewalPoint::Conflict { attempts }) == RenewalStep::Propagate {
+                break;
+            }
             let current = read(auth, &self.subject).await?;
             let lease = current.refresh_lease.as_ref();
+            let revision = next_auth_counter(current.revision);
+            let generation = next_auth_counter(current.token_generation);
+            let ended = ended_source(current.renewal(), current.access_handle.is_some());
             let update = lease_update(
                 current.incarnation == self.incarnation,
                 current.token_generation == self.generation,
                 lease.is_some_and(|lease| lease.holder == self.holder),
                 lease.is_some_and(|lease| lease.expires_at > SystemTime::now()),
+                (revision.is_ok(), generation.is_ok()),
                 tokens.is_some(),
-                ended_source(current.renewal(), current.access_handle.is_some())
-                    == EndedSource::UseHandle,
-                current.tokens.is_some(),
+                (ended == EndedSource::UseHandle).then_some(current.tokens.is_some()),
             );
-            if update == LeaseUpdate::Lost {
-                return Ok(None);
-            }
             // Preserve the latest grants and display state across a renewal.
             let mut next = current.clone();
-            next.revision = next_auth_counter(current.revision)?;
-            next.token_generation = next_auth_counter(current.token_generation)?;
-            next.refresh_lease = None;
             match update {
+                LeaseUpdate::Lost => return Ok(None),
+                LeaseUpdate::Exhausted => return revision.and(generation).map(|_| None),
                 LeaseUpdate::Install => next.tokens = tokens.clone(),
                 LeaseUpdate::Handover => {
                     let expired = next
@@ -148,7 +151,7 @@ impl Claim {
                     expired.refresh_token = None;
                     expired.expires_at = SystemTime::UNIX_EPOCH;
                 }
-                LeaseUpdate::MissingToken | LeaseUpdate::Lost => {
+                LeaseUpdate::MissingToken => {
                     return Err(StoreError::Malformed("missing subject token".into()))
                 }
                 LeaseUpdate::Clear => {
@@ -157,6 +160,9 @@ impl Claim {
                     next.authorization = Authorization::none();
                 }
             }
+            next.revision = revision?;
+            next.token_generation = generation?;
+            next.refresh_lease = None;
             if auth
                 .store
                 .replace_subject(&current.incarnation, current.revision, next.clone())

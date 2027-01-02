@@ -1,0 +1,7 @@
+--- a/src/access_renewal.rs
++++ b/src/access_renewal.rs
+@@ -49,3 +49,3 @@
+     let valid = match access {
+-        Some((empty, graphic)) => Some(!empty && graphic),
++        Some((empty, graphic)) => Some(!empty || graphic),
+         None => None,

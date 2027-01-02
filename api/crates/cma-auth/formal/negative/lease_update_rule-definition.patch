@@ -1,9 +1,10 @@
 --- a/src/access_renewal_spec.rs
 +++ b/src/access_renewal_spec.rs
-@@ -48,4 +48,4 @@
-     let owned = incarnation && generation && holder && live;
+@@ -82,5 +82,5 @@
+     let ready = owned && counters.0 && counters.1;
 -    &&& result is Lost <==> !owned
--    &&& result is Install <==> owned && issued
 +    &&& result is Lost ==> !owned
-+    &&& owned && issued ==> result is Install
-     &&& result is Handover <==> owned && !issued && handover && token
+     &&& result is Exhausted <==> owned && !ready
+-    &&& result is Install <==> ready && issued
++    &&& ready && issued ==> result is Install
+     &&& result is Handover <==> ready && !issued && handover.is_some() && handover.unwrap()

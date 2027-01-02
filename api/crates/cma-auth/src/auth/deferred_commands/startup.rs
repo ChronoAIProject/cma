@@ -105,18 +105,17 @@ impl StartupCredential {
 }
 
 impl StartupSource {
-    // formal: core — Compare the original credential with the owner's newly captured source. | person_access::same_access
+    // formal: core — A missing capture ends continuity before comparing the two identities. | access_renewal::startup_matches
     fn still_matches(&self, owner: &SubjectId, row: &SubjectAuthState, now: SystemTime) -> bool {
-        let Some(current) = Self::capture(row, now) else {
-            return false;
-        };
-        crate::person_access::same_access(
+        let current = Self::capture(row, now);
+        crate::access_renewal::startup_matches(
             owner.as_str(),
             row.subject.as_str(),
             &self.incarnation,
-            &current.incarnation,
             self.credential.identity(),
-            current.credential.identity(),
+            current
+                .as_ref()
+                .map(|source| (source.incarnation.as_str(), source.credential.identity())),
         )
     }
 

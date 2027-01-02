@@ -6,6 +6,9 @@ use layer2_core::{Authorization, StoreError, SubjectId};
 use sha2::{Digest as _, Sha256};
 use zeroize::Zeroize;
 
+use super::access_renewal::{
+    renewal_source, verification_step, VerificationPoint, VerificationStep,
+};
 use super::fencing::{RefreshLeaseFacts, SubjectFencing};
 use super::profile::Profile;
 
@@ -106,19 +109,23 @@ pub struct SubjectAuthState {
 }
 
 impl SubjectAuthState {
-    // formal: core — Prefer a nonblank sign-in credential over a stored binding. | person_access::renewal
+    // formal: core — Prefer a nonblank sign-in credential over a stored binding. | access_renewal::renewal_source
     pub fn renewal(&self) -> crate::person_access::Renewal {
-        let sign_in = self
+        let refresh = self
             .tokens
             .as_ref()
             .and_then(|tokens| tokens.refresh_token.as_ref())
-            .is_some_and(|token| !token.expose().trim().is_empty());
-        crate::person_access::renewal(sign_in, self.access_handle.is_some())
+            .map(|token| token.expose().trim());
+        renewal_source(refresh, self.access_handle.is_some())
     }
 
+    // formal: core — Accept only nonblank access credentials strictly before their expiry. | access_renewal::verification_step
     pub(crate) fn usable_tokens(&self, now: SystemTime) -> Option<&DurableSubjectTokens> {
         self.tokens.as_ref().filter(|tokens| {
-            tokens.expires_at > now && !tokens.access_token.expose().trim().is_empty()
+            verification_step(VerificationPoint::Usable {
+                live: tokens.expires_at > now,
+                blank: tokens.access_token.expose().trim().is_empty(),
+            }) == VerificationStep::Token
         })
     }
 
@@ -141,15 +148,20 @@ impl SubjectAuthState {
         }
     }
 
-    // formal: core — Check the handle and token together before validating the stored fencing fields. | person_access::complete_row
+    // formal: core — Report a binding without a token before any fencing error. | access_renewal::verification_step
     pub fn validate(&self) -> Result<(), StoreError> {
-        if !crate::person_access::complete_row(self.access_handle.is_some(), self.tokens.is_some())
-        {
-            return Err(StoreError::Malformed(
+        let fence = self.fencing().validate();
+        match verification_step(VerificationPoint::Record {
+            handle: self.access_handle.is_some(),
+            token: self.tokens.is_some(),
+            fenced: fence.is_ok(),
+        }) {
+            VerificationStep::MissingToken => Err(StoreError::Malformed(
                 "subject access token is missing".into(),
-            ));
+            )),
+            VerificationStep::Return => Ok(()),
+            _ => fence,
         }
-        self.fencing().validate()
     }
 
     // formal: core — Read the stored fields before checking the exact replacement revision and refusal order. | fencing::SubjectFencing::validate_replacement
