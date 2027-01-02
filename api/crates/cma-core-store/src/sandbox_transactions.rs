@@ -9,6 +9,8 @@ pub mod candidate_owner_rules;
 pub mod channel_reuse;
 pub mod image_update_admission;
 #[doc(hidden)]
+pub mod operation_completion_rules;
+#[doc(hidden)]
 pub mod image_update_permit;
 pub mod launch_repair_receipt;
 #[doc(hidden)]

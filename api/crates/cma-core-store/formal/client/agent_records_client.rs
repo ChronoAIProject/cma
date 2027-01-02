@@ -3,6 +3,16 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn replacement_keeps_identity_log_head_and_schema() {
+    let fields = agent_replacement_retained_fields();
+    proof {
+        reveal_strlit("_id");
+        reveal_strlit("last_seq");
+        reveal_strlit("document_schema_version");
+    }
+    assert(fields@[0]@ == "_id"@ && fields@[1]@ == "last_seq"@ && fields@[2]@ == "document_schema_version"@); // checks agent_replacement_retained_fields_rule with agent_records_client::replacement_keeps_identity_log_head_and_schema in agent_records::agent_replacement_keeps_the_original_identity_sequence_and_schema
+}
+
 pub fn check_agent_texts(
     id: &str, owner: &str, sandbox: &str, workspace: &str, worktree: &str,
     key: &str, print: &str, updated: &str, ready: &str, other: &str,

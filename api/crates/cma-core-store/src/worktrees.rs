@@ -122,10 +122,10 @@ fn validate_worktree_record(
     Ok(worktree)
 }
 
-// formal: blocked — Render the same envelope without its identity field. | BSON and Serde | cma_kit_mongo::integer::signed_value refuses a revision that BSON cannot store. | worktrees::worktree_bson_mirrors_preserve_identity_and_types
+// formal: open — Render the same envelope while keeping the existing row identity. | BSON and Serde | worktrees::rules::worktree_retained_identity names the exact field omitted from the update. | worktrees::worktree_bson_mirrors_preserve_identity_and_types
 pub fn worktree_replacement_fields(worktree: &Worktree) -> Result<Document, SandboxStoreError> {
     let mut document = worktree_document(worktree)?;
-    document.remove("_id");
+    document.remove(rules::worktree_retained_identity());
     Ok(document)
 }
 

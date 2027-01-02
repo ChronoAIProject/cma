@@ -1,5 +1,38 @@
 verus! {
 
+pub open spec fn terminal_drop_rule<S>(spare: Option<S>, next: TerminalDrop<S>) -> bool {
+    match next {
+        TerminalDrop::Keep => spare is None,
+        TerminalDrop::Replace(replacement) => spare == Some(replacement),
+    }
+}
+
+pub open spec fn scoped_quarantine_rule<E>(matched: Result<bool, E>, covered: bool) -> bool {
+    covered == (matched matches Ok(same) && same)
+}
+
+pub open spec fn quarantine_admission_rule<A, P>(
+    admission: Option<(A, Vec<P>)>, parts: (Option<A>, Vec<P>),
+) -> bool {
+    match admission {
+        Some((scope, permits)) => parts.0 == Some(scope) && parts.1@ == permits@,
+        None => parts.0 is None && parts.1@.len() == 0,
+    }
+}
+
+pub open spec fn ambiguous_session_rule<S>(
+    session: Option<S>, next: AmbiguousSession<S>,
+) -> bool {
+    match next {
+        AmbiguousSession::StashBeforeRetiring(stashed) => session == Some(stashed),
+        AmbiguousSession::Retire => session is None,
+    }
+}
+
+pub open spec fn quarantine_drop_rule(armed: bool, next: QuarantineDrop) -> bool {
+    (next is CarryPermits) == armed
+}
+
 pub open spec fn cleanup_covered_rule(admitted: bool, quarantined: bool, covered: bool) -> bool {
     covered == (admitted || quarantined)
 }

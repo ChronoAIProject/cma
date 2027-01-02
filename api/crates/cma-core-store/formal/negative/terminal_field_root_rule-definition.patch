@@ -1,0 +1,6 @@
+--- a/src/sandbox_transactions/operation_completion_rules_spec.rs
++++ b/src/sandbox_transactions/operation_completion_rules_spec.rs
+@@ -109,3 +109,2 @@
+     &&& (end < field.len() ==> field[end] == b'.')
+-    &&& forall |i: int| 0 <= i < end ==> #[trigger] field[i] != b'.'
+ }

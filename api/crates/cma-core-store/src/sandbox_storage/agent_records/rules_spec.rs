@@ -1,5 +1,11 @@
 verus! {
 
+pub open spec fn agent_replacement_retained_fields_rule(fields: [&str; 3]) -> bool {
+    &&& fields@[0]@ == "_id"@
+    &&& fields@[1]@ == "last_seq"@
+    &&& fields@[2]@ == "document_schema_version"@
+}
+
 pub open spec fn stored_text(stored: Option<&str>, value: &str) -> bool {
     stored is Some && stored->0@ == value@
 }

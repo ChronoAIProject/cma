@@ -5,6 +5,14 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+/// Rule — The row's identity is fixed outside the replacement.
+#[cfg_attr(verus_keep_ghost, verus_spec(field => ensures worktree_retained_identity_rule(field)))]
+pub fn worktree_retained_identity() -> &'static str {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { reveal_strlit("_id"); }
+    "_id"
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures worktree_initial_revision(revision, allowed)))]
 pub fn permits_create(revision: u64) -> bool {
     revision == 1

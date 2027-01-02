@@ -3,6 +3,23 @@ use cma_sandbox_domain::lease::MajorOpKind;
 use vstd::prelude::*;
 
 verus! {
+    fn each_phase_refusal_names_its_original_field() {
+        let resource = phase_filter_field_error(PhaseFilterRefusal::Resource);
+        let fence = phase_filter_field_error(PhaseFilterRefusal::Fence);
+        let epoch = phase_filter_field_error(PhaseFilterRefusal::OwnerEpoch);
+        let generation = phase_filter_field_error(PhaseFilterRefusal::RuntimeGeneration);
+        proof {
+            reveal_strlit("op_fence");
+            reveal_strlit("owner_epoch");
+            reveal_strlit("runtime_generation");
+        }
+        let ghost expected = resource is WrongResource
+            && (fence matches PhaseFilterError::Integer(field) && field@ == "op_fence"@)
+            && (epoch matches PhaseFilterError::Integer(field) && field@ == "owner_epoch"@)
+            && (generation matches PhaseFilterError::Integer(field) && field@ == "runtime_generation"@);
+        assert(expected); // checks numbered_phase_field_error_rule with numbered_phase_client::each_phase_refusal_names_its_original_field in numbered_phase::numbered_phase_predicate_keeps_legacy_custody_and_strict_server_time
+    }
+
     fn pending_revive_uses_legacy_attempt_and_requires_the_live_lease() {
         let facts = PhaseFilterFacts {
             is_sandbox: true,

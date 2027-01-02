@@ -8,8 +8,8 @@ use serde::Serialize;
 
 pub mod rules;
 use rules::{
-    accepted_operand, integer_type_guard, plan, scalar_guards, PhaseAttempt, PhaseFilterFacts,
-    PhaseFilterRefusal, PhaseOwnerEpoch, PhaseTypeGuard,
+    accepted_operand, integer_type_guard, phase_filter_field_error, plan, scalar_guards,
+    PhaseAttempt, PhaseFilterError, PhaseFilterFacts, PhaseOwnerEpoch, PhaseTypeGuard,
 };
 
 /// The retained operation fields used by the BSON predicate.
@@ -39,7 +39,7 @@ fn render_type_guard(guard: PhaseTypeGuard<'_>) -> Document {
     doc! { (guard.comparison): [field_type, accepted] }
 }
 
-// formal: blocked — Encode the BSON phase query and its exact scalar guards. | BSON and Serde | plan selects custody and scalar_guards supplies the ordered mirrored-field and strict server-time expressions. | numbered_phase::numbered_phase_predicate_keeps_legacy_custody_and_strict_server_time
+// formal: open — Encode the phase query and report the original first refusal. | BSON and Serde | work_schema::numbered_phase::rules::{plan,phase_filter_field_error,scalar_guards} select custody, refusal and ordered predicates. | numbered_phase::numbered_phase_predicate_keeps_legacy_custody_and_strict_server_time
 pub fn sandbox_phase_filter<Q: Serialize>(
     status: &str,
     ctx: &SandboxPhaseContext<'_, Q>,
@@ -55,16 +55,13 @@ pub fn sandbox_phase_filter<Q: Serialize>(
         attempt: ctx.attempt,
         require_lease,
     })
-    .map_err(|refusal| {
-        let field = match refusal {
-            PhaseFilterRefusal::Resource => {
-                return SandboxStoreError::InvalidTransaction("expected a Sandbox operation")
-            }
-            PhaseFilterRefusal::Fence => "op_fence",
-            PhaseFilterRefusal::OwnerEpoch => "owner_epoch",
-            PhaseFilterRefusal::RuntimeGeneration => "runtime_generation",
-        };
-        SandboxStoreError::Corrupt(format!("{field} exceeds the BSON integer range"))
+    .map_err(|refusal| match phase_filter_field_error(refusal) {
+        PhaseFilterError::WrongResource => {
+            SandboxStoreError::InvalidTransaction("expected a Sandbox operation")
+        }
+        PhaseFilterError::Integer(field) => {
+            SandboxStoreError::Corrupt(format!("{field} exceeds the BSON integer range"))
+        }
     })?;
     let epoch = match plan.owner_epoch {
         PhaseOwnerEpoch::Pending => Bson::Null,

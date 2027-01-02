@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/operation_phase_rules_spec.rs
++++ b/src/sandbox_transactions/operation_phase_rules_spec.rs
+@@ -126,3 +126,3 @@
+         Err(RecordedCauseRefusal::Missing) => observed is None,
+-        Err(RecordedCauseRefusal::Malformed(error)) => observed == Some(Err(error)),
++        Err(RecordedCauseRefusal::Malformed(_)) => observed is Some && (observed->0 is Err),
+         Ok(cause) => observed == Some(Ok(cause)),

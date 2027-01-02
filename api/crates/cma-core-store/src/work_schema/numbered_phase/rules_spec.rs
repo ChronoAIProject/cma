@@ -1,4 +1,18 @@
 verus! {
+
+pub open spec fn numbered_phase_field_error_rule(
+    refusal: PhaseFilterRefusal, error: PhaseFilterError,
+) -> bool {
+    match refusal {
+        PhaseFilterRefusal::Resource => error is WrongResource,
+        PhaseFilterRefusal::Fence =>
+            error matches PhaseFilterError::Integer(field) && field@ == "op_fence"@,
+        PhaseFilterRefusal::OwnerEpoch =>
+            error matches PhaseFilterError::Integer(field) && field@ == "owner_epoch"@,
+        PhaseFilterRefusal::RuntimeGeneration =>
+            error matches PhaseFilterError::Integer(field) && field@ == "runtime_generation"@,
+    }
+}
     pub open spec fn numbered_phase_filter_plan(
         facts: PhaseFilterFacts,
         result: Result<PhaseFilterPlan, PhaseFilterRefusal>,

@@ -111,6 +111,19 @@ fn numbered_phase_predicate_keeps_legacy_custody_and_strict_server_time() {
         matches!(sandbox_phase_filter("reviving", &exact, OpExecPhase::Executing, true),
         Err(SandboxStoreError::Corrupt(reason)) if reason == "owner_epoch exceeds the BSON integer range")
     );
+    let mut out_of_range = lease.clone();
+    out_of_range.op_fence = u64::MAX;
+    exact.lease = &out_of_range;
+    assert!(
+        matches!(sandbox_phase_filter("reviving", &exact, OpExecPhase::Executing, true),
+        Err(SandboxStoreError::Corrupt(reason)) if reason == "op_fence exceeds the BSON integer range")
+    );
+    exact.lease = &lease;
+    exact.owner_epoch = 0;
+    assert!(
+        matches!(sandbox_phase_filter("reviving", &exact, OpExecPhase::Executing, true),
+        Err(SandboxStoreError::Corrupt(reason)) if reason == "runtime_generation exceeds the BSON integer range")
+    );
 }
 
 #[test]

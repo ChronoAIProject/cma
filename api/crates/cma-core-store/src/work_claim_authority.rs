@@ -7,17 +7,16 @@ use crate::work_lease_renewal::rules::renewal_expiry_millis;
 
 pub mod rules;
 use rules::{
-    acquisition_deadline, availability_plan, held_expiry_plan, held_work_fence, server_time_test,
-    AcquisitionDeadline, StoredTime,
+    acquisition_deadline, availability_plan, held_expiry_plan, held_work_fence, ordinary_ledger_guard,
+    server_time_test, AcquisitionDeadline, StoredTime,
 };
 
-pub const LEDGER_MAINTENANCE_FIELD: &str = "ledger_maintenance";
+pub use rules::LEDGER_MAINTENANCE_FIELD;
 
-// formal: blocked — Admit ordinary work only without a maintenance hold. | MongoDB filter | The server checks that the field is absent, so a stored null also blocks. | work_claim_authority::ordinary_claim_preserves_exact_bson_deadline_and_fence
+// formal: open — Admit ordinary work only without a maintenance hold. | MongoDB filter | work_claim_authority::rules::ordinary_ledger_guard supplies the exact field, operator and absence requirement. | work_claim_authority::ordinary_claim_preserves_exact_bson_deadline_and_fence
 pub fn without_ledger_maintenance(mut filter: Document) -> Document {
-    // Any persisted hold blocks ordinary work. Only a future authorized
-    // maintenance transition can decide when the Sandbox can serve again.
-    filter.insert(LEDGER_MAINTENANCE_FIELD, doc! {"$exists": false});
+    let guard = ordinary_ledger_guard();
+    filter.insert(guard.field, doc! {(guard.operator): guard.exists});
     filter
 }
 

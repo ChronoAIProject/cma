@@ -5,6 +5,18 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+/// Rule — Agent replacement keeps the stored identity, log head and schema discriminator.
+#[cfg_attr(verus_keep_ghost, verus_spec(fields => ensures agent_replacement_retained_fields_rule(fields)))]
+pub fn agent_replacement_retained_fields() -> [&'static str; 3] {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal_strlit("_id");
+        reveal_strlit("last_seq");
+        reveal_strlit("document_schema_version");
+    }
+    ["_id", "last_seq", "document_schema_version"]
+}
+
 /// The text columns of an Agent row, beside the Agent they are copied from.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]

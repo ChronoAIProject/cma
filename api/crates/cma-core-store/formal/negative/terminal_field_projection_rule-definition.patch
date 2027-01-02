@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/operation_completion_rules_spec.rs
++++ b/src/sandbox_transactions/operation_completion_rules_spec.rs
+@@ -116,3 +116,3 @@
+         Some(value) => raw == Some(Some(value)),
+-        None => raw is None || (raw matches Some(inner) && inner is None),
++        None => raw is None || raw is Some,
+     }
