@@ -10212,7 +10212,6 @@ items = [
     "CoreStore::startup_hierarchy",
     "CoreStore::verify_startup_source",
     "guarded_update",
-    "CoreStore::retained_runtime_loss_resume_permit",
 ]
 
 [[package.metadata.cma.does]]
@@ -15069,11 +15068,6 @@ check = "exports"
 text = "Reserve and recover the provider permit of a retained Pause or Revive."
 items = [
     "retained_provider_readback::transition_permit",
-    "retained_provider_readback::transition_permit::PinnedWorkspace",
-    "retained_provider_readback::transition_permit::RetainStop",
-    "retained_provider_readback::transition_permit::WorkspaceStops",
-    "retained_provider_readback::transition_permit::WorkspaceStops::pinned",
-    "retained_provider_readback::transition_permit::WorkspaceStops::retain",
 ]
 
 [[package.metadata.cma.does]]
