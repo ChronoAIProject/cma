@@ -1535,7 +1535,7 @@ pub fn retained_reopen_construction<'a, T, E>(
 
 /// The exact Agent record and plan stay paired with all borrowed position fields.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy)]
+#[cfg_attr(not(verus_keep_ghost), derive(Clone, Copy))]
 pub struct ReopenRosterRow<'a, A, P> {
     pub parent: &'a str,
     pub status: AgentStatus,
