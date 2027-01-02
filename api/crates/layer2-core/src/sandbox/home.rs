@@ -35,7 +35,7 @@ pub struct SandboxHome {
 }
 
 /// Borrow the stored Home and read each original provider authority once.
-// formal: blocked — Observe every field of the original Home and optional native pool. | k8s-openapi and BTreeMap traversal | Borrow the record fields and use the provider-owned observations for request, Claim, and cleanup. | prepared_home_equality::native_pool_preserves_the_complete_reservation
+// formal: no decision — Borrow the exact optional Home, receipt and native pool for sandbox::home::equality::same_prepared_home_views, preserving every field and absence.
 pub fn observe_prepared_home(home: Option<&SandboxHome>) -> Option<PreparedHome<'_>> {
     home.map(|SandboxHome { request, receipt, released, native_pool }| PreparedHome {
         request,

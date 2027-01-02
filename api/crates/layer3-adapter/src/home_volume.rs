@@ -38,7 +38,7 @@ pub struct HomeVolumeReceipt {
 }
 
 /// Borrow every receipt field and observe its exact recorded Claim once.
-// formal: blocked — Read the original receipt and its optional provider authority. | k8s-openapi and BTreeMap traversal | Borrow every receipt and origin field and use the provider-owned Claim observation. | prepared_volume_receipt_boundary::retained_receipt_refuses_each_identity_change
+// formal: no decision — Borrow the exact receipt and its optional native Sandbox, PVC and Claim for home_volume::prepared_equality::same_prepared_volume_receipt.
 pub fn observe_prepared_volume_receipt(
     receipt: &HomeVolumeReceipt,
 ) -> PreparedVolumeReceipt<'_> {
