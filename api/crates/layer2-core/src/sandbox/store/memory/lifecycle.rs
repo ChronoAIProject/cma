@@ -61,53 +61,64 @@ impl MemoryPauseAuthority {
 
 impl InMemorySandboxStore {
     /// Read the original native Pause target with the current numbered write lease.
+    // formal: blocked — Read the actual locked pair and use observed_pause_lease to carry the admitted receiver with only its current lease substituted. | HashMap and aggregate projection | sandbox::store::memory::lifecycle_command_tests::pause_rollback_marker_preserves_the_first_cause_and_rejects_stale_custody
     pub fn numbered_pause_context(&self, id: &SandboxId) -> Option<OperationContext> {
         let state = self.lock();
-        let row = state.sandboxes.get(id)?;
-        let authority = state.pause_authority.get(id)?;
-        let mut context = authority.context.clone();
-        context.lease = authority.observed_lease(row)?.clone();
+        use cma_operation_runner::fenced_timeout::pause_store_rules::pause_observed_pair;
+        let (row, authority) =
+            pause_observed_pair(state.sandboxes.get(id), state.pause_authority.get(id))?;
+        let (admitted, lease) =
+            pause_observed_pair(Some(&authority.context), authority.observed_lease(row))?;
+        let mut context = admitted.clone();
+        context.lease = lease.clone();
         Some(context)
     }
 
     /// Mark the current numbered Pause for rollback, or replay the first cause.
-    // formal: core — Resolve the current fence and original authority before sampling the clock and applying the checked rollback marker. | sandbox::store::pause_marker::pause_stored_marker
+    // formal: blocked — Resolve the exact locked fence and retained authority using the ordered marker read rule, then sample and install the checked stored marker. | Store lock and wall clock | sandbox::store::memory::lifecycle_command_tests::pause_rollback_marker_preserves_the_first_cause_and_rejects_stale_custody
     pub fn mark_pause_fencing_rollback(
         &self,
         context: &OperationContext,
         cause: Option<RollbackCause>,
     ) -> Result<Confirmed<RollbackCause>, SandboxStoreError> {
-        use super::super::pause_authority::{
-            lookup_pause_lease, matches_pause_marker_claim, PauseLeaseLookup,
-        };
         use super::super::pause_marker::{install_pause_marker, pause_stored_marker, PauseMarker};
+        use cma_operation_runner::fenced_timeout::pause_store_rules::{
+            pause_marker_read, PauseMarkerAuthority, PauseMarkerRead,
+        };
 
         let mut state = self.lock();
         let state = &mut *state;
         let Some(sandbox) = state.sandboxes.get_mut(&context.sandbox_id) else {
             return Ok(Confirmed::Superseded);
         };
+        let stored = sandbox.operation_lease();
         if matches!(
-            lookup_pause_lease(&context.lease, sandbox.operation_lease()),
-            PauseLeaseLookup::StaleFence
+            pause_marker_read(context.receiver_claim(), stored, None),
+            PauseMarkerRead::StaleFence
         ) {
             return Ok(Confirmed::StaleFence);
         }
-        let Some(authority) = state.pause_authority.get_mut(&context.sandbox_id) else {
-            return Ok(Confirmed::Superseded);
-        };
-        let Some(lease) = authority.observed_lease(sandbox) else {
-            return Ok(Confirmed::Superseded);
-        };
-        if !matches_pause_marker_claim(
-            authority.context.receiver_claim(),
-            lease,
-            context.receiver_claim(),
-        ) {
-            return Ok(Confirmed::Superseded);
-        }
+        let mut authority = state.pause_authority.get_mut(&context.sandbox_id);
+        let observed = authority.as_deref().and_then(|authority| {
+            authority
+                .observed_lease(sandbox)
+                .map(|lease| PauseMarkerAuthority {
+                    admitted: authority.context.receiver_claim(),
+                    lease,
+                    cause: authority.cause,
+                })
+        });
+        let (lease, stored_cause) =
+            match pause_marker_read(context.receiver_claim(), stored, observed) {
+                PauseMarkerRead::StaleFence => return Ok(Confirmed::StaleFence),
+                PauseMarkerRead::Superseded => return Ok(Confirmed::Superseded),
+                PauseMarkerRead::SampleClock {
+                    lease,
+                    stored_cause,
+                } => (lease, stored_cause),
+            };
         let now_ms = super::transactions::store_clock_ms()?;
-        match pause_stored_marker(lease, now_ms, authority.cause, cause) {
+        match pause_stored_marker(lease, now_ms, stored_cause, cause) {
             PauseMarker::Superseded => Ok(Confirmed::Superseded),
             PauseMarker::InvalidCause => Err(SandboxStoreError::Conflict),
             PauseMarker::CorruptCause => Err(SandboxStoreError::Corrupt(
@@ -120,6 +131,9 @@ impl InMemorySandboxStore {
                     .op_lease
                     .as_mut()
                     .ok_or(SandboxStoreError::Conflict)?;
+                let authority = authority
+                    .as_deref_mut()
+                    .ok_or(SandboxStoreError::Conflict)?;
                 install_pause_marker(&mut lease.phase, &mut authority.cause, cause);
                 Ok(Confirmed::Applied(cause))
             }
@@ -129,37 +143,49 @@ impl InMemorySandboxStore {
     /// Acquire the exact observed Pause after its current write lease expires.
     /// The admitted effect deadline stays fixed so the successor can fence
     /// rollback even when the original effect budget has elapsed.
-    // formal: core — Admit the member and exact stored Pause, then compare the full locked Sandbox before the clock and lease successor. | sandbox::store::pause_authority::advance_expired_pause_lease
+    // formal: blocked — Apply the exact member, Pause, fence and complete locked-row qualification before sampling and advancing the numbered lease. | Store lock, aggregate equality and wall clock | sandbox::store::memory::lifecycle_command_tests::expired_pause_refuses_a_changed_same_fence_row_before_claiming
     pub fn claim_expired_pause(
         &self,
         expected: &Sandbox,
         member: &str,
     ) -> Result<NumberedPauseClaim, SandboxStoreError> {
-        use super::super::pause_authority::{
-            advance_expired_pause_lease, lookup_pause_lease, pause_claim_lease, valid_pause_claim_member,
-            PauseLeaseAdvance, PauseLeaseLookup,
+        use super::super::pause_authority::{advance_expired_pause_lease, PauseLeaseAdvance};
+        use cma_operation_runner::fenced_timeout::pause_store_rules::{
+            pause_claim_read, pause_claim_request, PauseClaimRead, PauseClaimRequest,
         };
 
-        if !valid_pause_claim_member(member) {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "expired operation claim has invalid custody",
-            ));
-        }
-        let expected_lease = pause_claim_lease(expected.status, expected.operation_lease()).ok_or(
-            SandboxStoreError::InvalidTransaction("expected an in-flight Sandbox Pause"),
-        )?;
+        let expected_lease =
+            match pause_claim_request(member, expected.status, expected.operation_lease()) {
+                PauseClaimRequest::InvalidMember => {
+                    return Err(SandboxStoreError::InvalidTransaction(
+                        "expired operation claim has invalid custody",
+                    ))
+                }
+                PauseClaimRequest::InvalidPause => {
+                    return Err(SandboxStoreError::InvalidTransaction(
+                        "expected an in-flight Sandbox Pause",
+                    ))
+                }
+                PauseClaimRequest::Read(lease) => lease,
+            };
         let mut state = self.lock();
         let Some(current) = state.sandboxes.get_mut(&expected.id) else {
             return Ok(NumberedPauseClaim::Superseded);
         };
-        let incumbent = match lookup_pause_lease(expected_lease, current.operation_lease()) {
-            PauseLeaseLookup::Missing => return Ok(NumberedPauseClaim::Superseded),
-            PauseLeaseLookup::StaleFence => return Ok(NumberedPauseClaim::StaleFence),
-            PauseLeaseLookup::Current(lease) => lease,
+        let stored = current.operation_lease();
+        let row_equal = match pause_claim_read(expected_lease, stored, None) {
+            PauseClaimRead::CompareRow => Some(&*current == expected),
+            PauseClaimRead::Superseded => return Ok(NumberedPauseClaim::Superseded),
+            PauseClaimRead::StaleFence => return Ok(NumberedPauseClaim::StaleFence),
+            PauseClaimRead::SampleClock(_) => None,
         };
-        if &*current != expected {
-            return Ok(NumberedPauseClaim::Superseded);
-        }
+        let incumbent = match pause_claim_read(expected_lease, stored, row_equal) {
+            PauseClaimRead::SampleClock(lease) => lease,
+            PauseClaimRead::StaleFence => return Ok(NumberedPauseClaim::StaleFence),
+            PauseClaimRead::Superseded | PauseClaimRead::CompareRow => {
+                return Ok(NumberedPauseClaim::Superseded)
+            }
+        };
 
         let now_ms = super::transactions::store_clock_ms()?;
         let successor = match advance_expired_pause_lease(incumbent, member.to_owned(), now_ms) {

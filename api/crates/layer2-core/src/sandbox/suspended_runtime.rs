@@ -1,10 +1,11 @@
 //! A paused provider object remains durable authority until resumed or deleted.
-use super::lifecycle::{MajorOpKind, OpExecPhase};
 use super::lifecycle_execution_support::{invalid_execution, valid_runtime_binding};
 use super::{RuntimeBinding, Sandbox, SandboxModelError, SandboxStatus};
+use cma_operation_runner::fenced_timeout::pause_store_rules::pause_suspend_transition;
 
 impl Sandbox {
     /// Publish Pause after its caller confirms suspension of the exact runtime.
+    // formal: blocked — Validate the real aggregate, apply pause_suspend_transition with exact retained runtime, Home, lease and time, and validate the suspended candidate before replacing it. | Model validation and retained field projection | sandbox::suspended_runtime::tests::suspension_keeps_exact_runtime_and_home_authority_and_rejects_forged_publication
     pub fn complete_lifecycle_runtime_suspension(
         &mut self,
         holder: &str,
@@ -12,28 +13,23 @@ impl Sandbox {
         at: String,
     ) -> Result<(), SandboxModelError> {
         self.validate()?;
-        let at_ms = crate::seconds_from_rfc3339(&at)
-            .and_then(|seconds| i64::try_from(seconds).ok())
-            .and_then(|seconds| seconds.checked_mul(1_000))
-            .ok_or_else(invalid_execution)?;
-        if self.status != SandboxStatus::Pausing
-            || self.runtime.is_none()
-            || self.retained_home_recovery().is_none()
-            || self.in_flight_operation().is_none_or(|lease| {
-                lease.op_kind != MajorOpKind::PauseSandbox
-                    || lease.phase != OpExecPhase::Executing
-                    || lease.owner_member != holder
-                    || lease.op_fence != fence
-                    || at_ms >= lease.lease_until_ms
-                    || at_ms >= lease.deadline_at_ms
-            })
-        {
-            return Err(invalid_execution());
-        }
+        let (revision, status) = pause_suspend_transition(
+            self.status,
+            self.runtime.is_some(),
+            self.retained_home_recovery().is_some(),
+            self.in_flight_operation(),
+            holder,
+            fence,
+            crate::seconds_from_rfc3339(&at),
+            self.revision,
+        )?;
         let mut next = self.clone();
         next.lifecycle.suspended_runtime = next.runtime.take().map(Box::new);
         next.work.settle(at.clone());
-        next.transition(SandboxStatus::Paused, at, None)?;
+        next.status = status;
+        next.failure = None;
+        next.updated_at = at;
+        next.revision = revision;
         next.validate()?;
         *self = next;
         Ok(())

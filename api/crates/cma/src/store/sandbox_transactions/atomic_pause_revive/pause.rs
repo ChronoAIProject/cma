@@ -6,7 +6,13 @@ use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::{read_sandbox, sandbox_replacement_fields};
 use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus};
+use cma_core_store::retained_provider_readback::settlement_rules::{settled_commit, SettledCommit};
+use cma_operation_runner::fenced_timeout::pause_store_rules::{
+    pause_applied_write, pause_cancel_write_context, pause_child_cancel, pause_child_partition,
+    pause_child_restore, pause_forward_write, pause_release_wake, pause_terminal_replay,
+    pause_transaction, PauseChildRestoreError, PauseTransaction,
+};
+use layer2_core::sandbox::lifecycle::{OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Agent, Sandbox, SandboxEventKind};
 use mongodb::bson::{self, doc};
@@ -17,6 +23,7 @@ use super::{
 };
 
 impl MongoSandboxStore {
+    // formal: blocked — Execute the checked rollback qualification, terminal replay, exact child restoration and applied-only transaction plan. | MongoDB session and majority readback | sandbox::worker_tests::lifecycle_queue_tests::pause_worker_stack_tests::cancel_pause_reuses_live_runtime_after_restart_on_two_mib_workers
     pub(crate) async fn publish_retained_pause_cancellation(
         &self,
         ctx: &OperationContext,
@@ -25,18 +32,14 @@ impl MongoSandboxStore {
         at: &str,
         prepare: impl FnOnce(&Sandbox) -> Result<Sandbox, SandboxStoreError>,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
-        use crate::sandbox::worker::fenced_timeout::OperationResource;
         use crate::store::agent_commands::binding::PauseAdmission;
         use crate::store::agent_log_segments::{read_format, transaction_scope::TransactionScope};
-        use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
+        use crate::store::sandbox_mongo::commit_transaction;
         use crate::store::transaction_terminal::GuardedTerminal as _;
         use crate::store::work_schema::sandbox_phase_filter;
         use layer2_core::sandbox::AgentStatus;
 
-        if ctx.resource != OperationResource::Sandbox
-            || ctx.lease.op_kind != MajorOpKind::PauseSandbox
-            || !proof.matches(ctx)
-        {
+        if !pause_cancel_write_context(ctx, &proof) {
             return Ok(Confirmed::Superseded);
         }
         let id = ctx.resource_id();
@@ -68,7 +71,7 @@ impl MongoSandboxStore {
                 .await.map_err(ApplyError::Driver)? else {
                 let recorded = scope.find_projected(&self.sandboxes, replay, doc! {"_id": 1})
                     .await.map_err(ApplyError::Driver)?.is_some();
-                return Ok(if recorded { Confirmed::Replayed(()) } else { Confirmed::Superseded });
+                return Ok(pause_terminal_replay(recorded));
             };
             let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
             let next = prepare(&current).map_err(ApplyError::Domain)?;
@@ -81,8 +84,8 @@ impl MongoSandboxStore {
                     "op_lease.op_id": &ctx.lease.op_id,
                 },
             ).await?;
-            let mut legacy = Vec::new();
-            let mut segmented = Vec::new();
+            let mut selected = Vec::new();
+            let mut formats = Vec::new();
             let mut parked = Vec::new();
             let mut events = vec![SandboxEventKind::StatusChanged {
                 from: current.status,
@@ -90,22 +93,17 @@ impl MongoSandboxStore {
             }];
             for row in &children {
                 let agent = read_agent(row).map_err(ApplyError::Domain)?;
-                if agent.sandbox_id != current.id || agent.owner != current.owner {
-                    return Err(conflict());
-                }
-                let change = cancel_paused_agent(&agent, ctx.runtime_generation, at)?;
+                let change = cancel_paused_agent(&agent, current.id.as_str(), current.owner.as_str(), ctx.runtime_generation, at)?;
                 events.push(SandboxEventKind::AgentStatusChanged {
                     agent_id: agent.id.clone(),
                     from: AgentStatus::Paused,
                     to: AgentStatus::Ready,
                 });
                 parked.push(agent.id.to_string());
-                if read_format(row).map_err(ApplyError::Domain)?.is_some() {
-                    segmented.push((agent, change));
-                } else {
-                    legacy.push((row, agent, change));
-                }
+                formats.push(read_format(row).map_err(ApplyError::Domain)?.is_some());
+                selected.push(Some((row, agent, change)));
             }
+            let partition = pause_child_partition(&formats);
             let mutation = sandbox_replacement_fields(&next).map_err(ApplyError::Domain)?;
             let write = phases.prepare_phase_r(
                 ctx,
@@ -120,17 +118,19 @@ impl MongoSandboxStore {
                 },
             ).map_err(ApplyError::Domain)?;
             let applied = scope.publish_sandbox_terminal(&phases, &write).await?;
-            if applied != Confirmed::Applied(()) {
-                return Ok(applied);
+            if let Err(disposition) = pause_applied_write(applied) {
+                return Ok(disposition);
             }
-            for (agent, change) in segmented {
+            for index in partition.segmented {
+                let (_, agent, change) = selected[index].take().expect("the child partition contains each row once");
                 self.publish_retained_agent_in_scope(
                     &mut scope, &ctx.lease, &agent, &change, at,
                     RetainedAgentPublication::PauseCancellation,
                 ).await?;
             }
             let session = scope.release();
-            for (row, agent, change) in legacy {
+            for index in partition.legacy {
+                let (row, agent, change) = selected[index].take().expect("the child partition contains each row once");
                 self.publish_legacy_retained_agent(
                     session, row, &agent, &change, at, RetainedAgentPublication::PauseCancellation,
                 ).await?;
@@ -150,28 +150,24 @@ impl MongoSandboxStore {
             terminal = Some((write, released_commands));
             Ok(Confirmed::Applied(()))
         }.await;
-        let (write, released_commands) = match (staged, terminal) {
-            (Ok(Confirmed::Applied(())), Some(result)) => result,
-            (outcome, _) => {
+        let (write, released_commands) = match pause_transaction(staged, terminal) {
+            PauseTransaction::Commit(result) => result,
+            PauseTransaction::Abort(outcome) => {
                 session.abort_guarded().await.map_err(db_unavailable)?;
                 return outcome.map_err(domain_error);
             }
         };
-        let result = match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => Confirmed::Applied(()),
-            CommitOutcome::Unknown(error) => {
+        let result = match settled_commit(commit_transaction(&mut session).await) {
+            SettledCommit::Applied => Confirmed::Applied(()),
+            SettledCommit::ReadBack(error) => {
                 phases
                     .confirm_terminal_commit(&session, &write, error)
                     .await?
             }
-            CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
-                return Err(db_unavailable(error));
-            }
+            SettledCommit::Unavailable(error) => return Err(db_unavailable(error)),
         };
-        if let Some(wake) = self
-            .agent_command_admitted
-            .as_ref()
-            .filter(|_| released_commands > 0)
+        if let Some(wake) =
+            pause_release_wake(released_commands, self.agent_command_admitted.as_ref())
         {
             wake.notify_one();
         }
@@ -182,24 +178,21 @@ impl MongoSandboxStore {
     /// Finish a suspended Op 6 after the provider has conclusively observed
     /// compute absence. Keep the receipt and retained-home state on the same
     /// parent write as the lifecycle event and metering.
+    // formal: blocked — Execute the checked forward Pause qualification, terminal replay, cohort and applied-only publication plan. | MongoDB session and majority readback | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::provider_replay_tests::registered_pause_reconciles_suspend_without_the_original_receiver
     pub(crate) async fn publish_retained_pause(
         &self,
         ctx: &OperationContext,
         proof_sha256: &str,
         prepare: impl FnOnce(&Sandbox) -> Result<Sandbox, SandboxStoreError>,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
-        use crate::sandbox::worker::fenced_timeout::OperationResource;
-        use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+        use crate::store::sandbox_mongo::{commit_transaction, start_transaction};
         use crate::store::transaction_terminal::GuardedTerminal as _;
         use crate::store::work_schema::sandbox_phase_filter;
         use cma_core_store::sandbox_transactions::pause_publication::{
             can_publish_pause, PauseAgentObservation,
         };
 
-        if ctx.resource != OperationResource::Sandbox
-            || ctx.lease.op_kind != MajorOpKind::PauseSandbox
-            || ctx.lease.phase != OpExecPhase::Executing
-        {
+        if !pause_forward_write(ctx) {
             return Ok(Confirmed::Superseded);
         }
         let replay = retained_publication_filter(
@@ -226,13 +219,9 @@ impl MongoSandboxStore {
             ).map_err(ApplyError::Domain)?;
             let Some(row) = self.sandboxes.find_one(predicate).session(&mut session)
                 .await.map_err(ApplyError::Driver)? else {
-                return if self.sandboxes.find_one(replay).projection(doc! {"_id": 1})
-                    .session(&mut session).await.map_err(ApplyError::Driver)?.is_some()
-                {
-                    Ok(Confirmed::Replayed(()))
-                } else {
-                    Ok(Confirmed::Superseded)
-                };
+                let recorded = self.sandboxes.find_one(replay).projection(doc! {"_id": 1})
+                    .session(&mut session).await.map_err(ApplyError::Driver)?.is_some();
+                return Ok(pause_terminal_replay(recorded));
             };
             let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
             let agents = self
@@ -265,8 +254,8 @@ impl MongoSandboxStore {
                 },
             ).map_err(ApplyError::Domain)?;
             let applied = phases.publish_terminal_in_session(&write, &mut session).await?;
-            if !matches!(applied, Confirmed::Applied(())) {
-                return Ok(applied);
+            if let Err(disposition) = pause_applied_write(applied) {
+                return Ok(disposition);
             }
             crate::store::sandbox_events::append_after_revision_in_transaction(
                 self, &mut session, &next.id, next.updated_at.clone(), event, current.revision,
@@ -287,60 +276,78 @@ impl MongoSandboxStore {
             terminal = Some(write);
             Ok(Confirmed::Applied(()))
         }.await;
-        let write = match (staged, terminal) {
-            (Ok(Confirmed::Applied(())), Some(write)) => write,
-            (outcome, _) => {
+        let write = match pause_transaction(staged, terminal) {
+            PauseTransaction::Commit(write) => write,
+            PauseTransaction::Abort(outcome) => {
                 session.abort_guarded().await.map_err(db_unavailable)?;
                 return outcome.map_err(domain_error);
             }
         };
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => Ok(Confirmed::Applied(())),
-            CommitOutcome::Unknown(error) => {
+        match settled_commit(commit_transaction(&mut session).await) {
+            SettledCommit::Applied => Ok(Confirmed::Applied(())),
+            SettledCommit::ReadBack(error) => {
                 phases
                     .confirm_terminal_commit(&session, &write, error)
                     .await
             }
-            CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
-                Err(db_unavailable(error))
-            }
+            SettledCommit::Unavailable(error) => Err(db_unavailable(error)),
         }
     }
 }
 
+// formal: blocked — Apply the checked child lineage, original conversation and ordered restore frame, then validate the conversation. | Aggregate validation | sandbox::worker_tests::lifecycle_queue_tests::pause_worker_stack_tests::cancel_pause_reuses_live_runtime_after_restart_on_two_mib_workers
 fn cancel_paused_agent(
     current: &Agent,
+    parent: &str,
+    owner: &str,
     generation: u64,
     at: &str,
 ) -> Result<layer2_core::sandbox::store::SandboxLifecycleAgentMutation, ApplyError> {
     use layer2_core::sandbox::store::SandboxLifecycleAgentMutation;
-    use layer2_core::sandbox::{AgentLogKind, AgentStatus};
+    use layer2_core::sandbox::AgentLogKind;
 
-    if current.status != AgentStatus::Paused
-        || current.conversation.runtime_generation != Some(generation)
-        || current.conversation.active_turn.is_some()
-        || current.conversation.turn_timeout.is_some()
-    {
+    if !pause_child_cancel(
+        parent,
+        owner,
+        current.sandbox_id.as_str(),
+        current.owner.as_str(),
+        current.status,
+        current.conversation.runtime_generation,
+        generation,
+        current.conversation.active_turn.is_some(),
+        current.conversation.turn_timeout.is_some(),
+    ) {
         return Err(conflict());
     }
+    let plan = pause_child_restore(
+        current.conversation.conversation_id.is_some(),
+        current.conversation.runtime_generation.is_some(),
+        current.ready_at.is_some(),
+        current.revision,
+        current.conversation.last_seq,
+    )
+    .map_err(|refusal| match refusal {
+        PauseChildRestoreError::Conversation => corrupt("invalid agent.conversation_id".into()),
+        PauseChildRestoreError::Revision => corrupt("invalid agent.revision".into()),
+        PauseChildRestoreError::Sequence => ApplyError::Domain(SandboxStoreError::SequenceConflict),
+    })?;
     let mut agent = current.clone();
-    agent
-        .transition(AgentStatus::Ready, at.to_owned(), None)
-        .map_err(|error| corrupt(error.to_string()))?;
-    agent.conversation.last_seq = agent
-        .conversation
-        .last_seq
-        .checked_add(1)
-        .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
+    agent.status = plan.to;
+    agent.updated_at = at.to_owned();
+    if plan.set_ready_at {
+        agent.ready_at = Some(at.to_owned());
+    }
+    agent.revision = plan.revision;
+    agent.conversation.last_seq = plan.sequence;
     agent
         .validate_conversation()
         .map_err(|error| corrupt(error.to_string()))?;
     Ok(SandboxLifecycleAgentMutation {
-        expected_revision: current.revision,
+        expected_revision: plan.expected_revision,
         agent,
         logs: vec![AgentLogKind::StatusChanged {
-            from: AgentStatus::Paused,
-            to: AgentStatus::Ready,
+            from: plan.from,
+            to: plan.to,
         }],
     })
 }

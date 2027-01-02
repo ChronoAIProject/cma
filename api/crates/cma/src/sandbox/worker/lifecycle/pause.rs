@@ -3,10 +3,14 @@
 use cma_operation_runner::fenced_timeout::{
     pause::{confirm_retained_cancellation, suspend_retained, PauseObservation, RetainedPausePort},
     pause_rules::{
-        pause_action, pause_cancellation_binding, pause_cancellation_runtime_ready,
-        pause_cancellation_snapshot_matches, pause_publication_receipt, pause_snapshot_read,
-        pause_suspend_eligibility, pause_suspend_source, PauseAction, PauseCancellationRuntime,
+        pause_cancellation_after_fence, pause_cancellation_snapshot_matches,
+        pause_publication_receipt, pause_snapshot_read, pause_suspend_eligibility,
+        pause_suspend_source, PauseCancellationInspection, PauseCancellationRuntime,
         PauseCancellationSnapshot, PauseSuspendError, PauseSuspendSourceError,
+    },
+    pause_store_rules::{
+        pause_cancel_source, pause_cancel_transition, pause_prepare_plan, pause_serving_status,
+        PauseCancellationSource, PausePreparation, PauseServingStatus,
     },
 };
 use layer2_core::sandbox::store::SandboxStore;
@@ -27,7 +31,7 @@ pub(in crate::sandbox) struct RetainedPauseReceipt {
 impl RetainedPauseReceipt {
     /// Prepare the paused aggregate from newly checked durable state and the
     /// exact provider suspension receipt. The caller publishes it under Op 6.
-    // formal: blocked — Require the exact retained receipt and actual locked lease before the existing Pause transition. | cross-crate call | cma_operation_runner::fenced_timeout::pause_rules::pause_publication_receipt checks the real receipt and locked lease before the Layer 2 transition. | sandbox::worker::lifecycle::pause::tests::forward_pause_publication_refuses_a_changed_runtime_binding
+    // formal: blocked — Require the exact retained receipt and actual locked lease before the existing Pause transition. | cross-crate call | pause_publication_receipt checks the real receipt and locked lease before complete_lifecycle_runtime_suspension executes pause_suspend_transition and aggregate validation. | sandbox::worker::lifecycle::pause::tests::forward_pause_publication_refuses_a_changed_runtime_binding
     pub(super) fn prepare_publication(
         self,
         current: &Sandbox,
@@ -154,7 +158,7 @@ impl<'a> RetainedPausePort for PauseEffects<'a> {
 }
 
 impl<'a> PauseEffects<'a> {
-    // formal: blocked — Preserve Home failure ahead of stale custody before reading the permit and roster. | async Store and provider ports | cma_operation_runner::fenced_timeout::pause_rules::pause_suspend_source and cma_operation_runner::fenced_timeout::pause_rules::pause_suspend_eligibility decide source availability and eligibility before the permit and roster reads. | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::provider_replay_tests::registered_pause_reconciles_suspend_without_the_original_receiver
+    // formal: blocked — Preserve Home failure ahead of stale custody before reading the permit and roster. | async Store and provider ports | pause_suspend_source, pause_suspend_eligibility and pause_prepare_plan preserve the first source, Home, generation, request or observed permit/roster error. The existing tokio::try_join! still polls both reads and yields its first observed failure. | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::provider_replay_tests::registered_pause_reconciles_suspend_without_the_original_receiver
     async fn prepare_suspend(&self) -> std::result::Result<PauseInputs<'a>, RetainedEffectError> {
         let sandbox = self.sandbox;
         let ctx = self.ctx;
@@ -178,9 +182,20 @@ impl<'a> PauseEffects<'a> {
             }
             PauseSuspendError::CustodyLost => RetainedEffectError::CustodyLost,
         })?;
-        let adoption =
-            retained_runtime_request(sandbox, runtime, &self.worker.config.deployment_id)?;
-        let (permit, agents) = tokio::try_join!(
+        let request = retained_runtime_request(sandbox, runtime, &self.worker.config.deployment_id)
+            .map_err(RetainedEffectError::from);
+        let adoption = match pause_prepare_plan::<
+            _,
+            layer3_adapter::RuntimeTransitionPermit,
+            Vec<layer2_core::sandbox::Agent>,
+            _,
+        >(request, None)
+        {
+            PausePreparation::ReadPermitAndRoster(request) => request,
+            PausePreparation::Refuse(error) => return Err(error),
+            PausePreparation::Prepared { .. } => unreachable!("no permit or roster has been read"),
+        };
+        let joined = tokio::try_join!(
             self.worker.retained_transition_permit(
                 self.store,
                 ctx,
@@ -197,14 +212,24 @@ impl<'a> PauseEffects<'a> {
                         RetainedEffectError::from(AdapterError::Unavailable(error.to_string()))
                     })
             },
-        )?;
-        Ok(PauseInputs {
-            runtime,
-            home_identity: &home.home_identity,
-            adoption,
-            permit,
-            agents,
-        })
+        );
+        match pause_prepare_plan(Ok(adoption), Some(joined)) {
+            PausePreparation::Prepared {
+                request,
+                permit,
+                agents,
+            } => Ok(PauseInputs {
+                runtime,
+                home_identity: &home.home_identity,
+                adoption: request,
+                permit,
+                agents,
+            }),
+            PausePreparation::Refuse(error) => Err(error),
+            PausePreparation::ReadPermitAndRoster(_) => {
+                unreachable!("both reads returned an observation")
+            }
+        }
     }
 }
 
@@ -277,7 +302,7 @@ impl SandboxWorker {
 
     /// Op 6 can restore Active only after the DB closes dispatch and the
     /// provider confirms the original boot can still serve.
-    // formal: blocked — Apply the observed Pause action before reading the retained permit and checking physical finality. | MongoDB and async provider ports | cma_operation_runner::fenced_timeout::pause_rules::pause_action and cma_operation_runner::fenced_timeout::pause_rules::pause_cancellation_binding qualify the action and runtime before the permit read and provider observation. | sandbox::worker_tests::lifecycle_queue_tests::pause_worker_stack_tests::cancel_pause_reuses_live_runtime_after_restart_on_two_mib_workers
+    // formal: blocked — Apply the observed Pause action before reading the retained permit and checking physical finality. | MongoDB and async provider ports | The ordered cancellation source, permit, provider closure and serving-status rules select each subsequent action. | sandbox::worker_tests::lifecycle_queue_tests::pause_worker_stack_tests::cancel_pause_reuses_live_runtime_after_restart_on_two_mib_workers
     pub(in crate::sandbox) async fn fence_retained_pause_for_cancellation(
         &self,
         store: &MongoSandboxStore,
@@ -288,20 +313,20 @@ impl SandboxWorker {
             QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
         };
 
-        let observed = pause_observation(sandbox, ctx);
-        if pause_action(
-            observed.resource,
-            observed.claimed_id,
-            observed.observed_id,
-            observed.kind,
-            observed.phase,
-            observed.status,
-        ) != PauseAction::ConfirmCancellation
-        {
-            return Ok(None);
-        }
-        let binding = pause_cancellation_binding(sandbox.runtime.as_ref(), ctx.runtime_generation)
-            .ok_or_else(|| AdapterError::Rejected("Op 6 original runtime changed".into()))?;
+        let binding = match pause_cancel_source(
+            ctx,
+            sandbox.id.as_str(),
+            sandbox.status,
+            sandbox.runtime.as_ref(),
+        ) {
+            PauseCancellationSource::NoAction => return Ok(None),
+            PauseCancellationSource::ChangedRuntime => {
+                return Err(AdapterError::Rejected(
+                    "Op 6 original runtime changed".into(),
+                ))
+            }
+            PauseCancellationSource::Fence(binding) => binding,
+        };
         let request = retained_runtime_request(sandbox, binding, &self.config.deployment_id)?;
         let adapter = self.dependencies.adapter.as_ref();
         let observed_permit = store
@@ -311,7 +336,9 @@ impl SandboxWorker {
         let Some((handle, status)) = confirm_retained_cancellation(
             observed_permit,
             |permit| async move {
-                if !super::home_recovery::provider_replay_authorized(ctx, &permit)? {
+                if let PauseCancellationInspection::Wait = pause_cancellation_after_fence(
+                    super::home_recovery::provider_replay_authorized(ctx, &permit),
+                )? {
                     return Ok(false);
                 }
                 adapter.fence_runtime_transition(&request, &permit).await?;
@@ -331,13 +358,13 @@ impl SandboxWorker {
         else {
             return Ok(None);
         };
-        let Some(status) = status.filter(|status| {
-            pause_cancellation_runtime_ready(
-                status.installation_ready,
-                status.credential_ready,
-                status.restore_pending,
-            )
-        }) else {
+        let observed = status.as_ref().map(|status| PauseServingStatus {
+            observed: status,
+            installed: status.installation_ready,
+            credentials_ready: status.credential_ready,
+            restore_pending: status.restore_pending,
+        });
+        let Some(status) = pause_serving_status(observed) else {
             return Ok(None);
         };
         Ok(QuiescenceProof::confirm(
@@ -350,8 +377,8 @@ impl SandboxWorker {
                     owner_epoch: ctx.owner_epoch,
                 },
                 runtime_id: handle.0,
-                boot_id: status.boot_id,
-                home_identity: status.home_identity,
+                boot_id: status.boot_id.clone(),
+                home_identity: status.home_identity.clone(),
                 suspend_dispatch_closed: true,
                 original_runtime_ready: true,
             },
@@ -374,7 +401,7 @@ impl SandboxWorker {
     }
 }
 
-// formal: blocked — Check the locked snapshot against the exact original runtime before the existing transition. | cross-crate transition | cma_operation_runner::fenced_timeout::pause_rules::pause_cancellation_snapshot_matches checks the actual locked Sandbox and parsed clock value before the Layer 2 transition. | sandbox::worker_tests::lifecycle_queue_tests::pause_worker_stack_tests::cancel_pause_reuses_live_runtime_after_restart_on_two_mib_workers
+// formal: blocked — Check the locked snapshot against the exact original runtime before the existing transition. | cross-crate transition | pause_cancellation_snapshot_matches qualifies the actual locked Sandbox and parsed clock, then pause_cancel_transition returns the exact successor revision and status. | sandbox::worker_tests::lifecycle_queue_tests::pause_worker_stack_tests::cancel_pause_reuses_live_runtime_after_restart_on_two_mib_workers
 pub(in crate::sandbox) fn cancelled_pause_snapshot(
     current: &Sandbox,
     ctx: &OperationContext,
@@ -406,11 +433,15 @@ pub(in crate::sandbox) fn cancelled_pause_snapshot(
     ) {
         return Err(SandboxStoreError::Conflict);
     }
+    let (revision, status) = pause_cancel_transition(current.revision)
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     let mut next = current.clone();
     next.lifecycle.home_recovery = None;
     next.lifecycle.paused_notice = None;
-    next.transition(SandboxStatus::Active, at.to_owned(), None)
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    next.status = status;
+    next.failure = None;
+    next.updated_at = at.to_owned();
+    next.revision = revision;
     next.validate()
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     Ok(next)
