@@ -1,0 +1,4 @@
+--- a/src/home_request_equality.rs
++++ b/src/home_request_equality.rs
+@@ -32 +31,0 @@
+-        && a.policy.capacity_gib == b.policy.capacity_gib

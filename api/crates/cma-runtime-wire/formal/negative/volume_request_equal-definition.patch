@@ -1,0 +1,4 @@
+--- a/src/home_request_equality_spec.rs
++++ b/src/home_request_equality_spec.rs
+@@ -17 +16,0 @@
+-    &&& optional_scope_equal(&a.scope, &b.scope)

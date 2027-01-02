@@ -1,0 +1,5 @@
+--- a/src/home_volume_spec.rs
++++ b/src/home_volume_spec.rs
+@@ -10 +10 @@
+-    text@ == volume_scope_text(scope)
++    text@.len() == volume_scope_text(scope).len()
