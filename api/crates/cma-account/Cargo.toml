@@ -1,0 +1,79 @@
+[package]
+name = "cma-account"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cma-kit-mongo = { path = "../cma-kit-mongo" }
+futures-util.workspace = true
+mongodb.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "helper"
+role = "domain"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Own bounded account cohort reads and continuation on the frozen log indexes."
+items = [
+    "cohort_scan",
+    "cohort_scan::page",
+    "cohort_scan_policy",
+    "cohort_scan_policy::CohortScanQuery",
+    "cohort_scan_policy::CohortScanQuery::collection",
+    "cohort_scan_policy::CohortScanQuery::continuation",
+    "cohort_scan_policy::CohortScanQuery::sort",
+    "cohort_scan_policy::CohortScanQuery::hint",
+    "cohort_scan_policy::CohortScanQuery::limit",
+    "cohort_scan_policy::ScanContinuation",
+    "cohort_scan_policy::ScanContinuation::expression",
+    "cohort_scan_policy::ScanContinuation::comparison",
+    "cohort_scan_policy::ScanContinuation::field",
+    "cohort_scan_policy::ScanContinuation::literal",
+    "cohort_scan_policy::ScanContinuation::after",
+    "cohort_scan_policy::cohort_scan_query",
+    "log_keyset",
+    "log_keyset::Order",
+    "log_keyset::InvalidLogKey",
+    "log_keyset::InvalidLogKey::0",
+    "log_keyset::installed",
+    "log_keyset::available",
+    "log_keyset::Order::hint",
+    "log_keyset::Order::sort",
+    "log_keyset::Order::query",
+    "log_keyset::Order::position",
+    "log_keyset_policy",
+    "log_keyset_policy::LogOrder",
+    "log_keyset_policy::LogOrder::prefix",
+    "log_keyset_policy::LogOrder::direction",
+    "log_keyset_policy::LogOrder::fields",
+    "log_keyset_policy::LogOrder::needs_unique_index",
+    "log_keyset_policy::LogIndex",
+    "log_keyset_policy::LogIndex::keys",
+    "log_keyset_policy::LogIndex::options",
+    "log_keyset_policy::LogIndexOptions",
+    "log_keyset_policy::LogIndexOptions::sparse",
+    "log_keyset_policy::LogIndexOptions::hidden",
+    "log_keyset_policy::LogIndexOptions::partial_filter_present",
+    "log_keyset_policy::LogIndexOptions::unique",
+    "log_keyset_policy::LogRange",
+    "log_keyset_policy::LogRange::equal",
+    "log_keyset_policy::LogRange::greater",
+    "log_keyset_policy::LogContinuation",
+    "log_keyset_policy::LogContinuation::alternatives",
+    "log_keyset_policy::LogContinuation::comparison",
+    "log_keyset_policy::LogContinuation::ranges",
+    "log_keyset_policy::log_order",
+    "log_keyset_policy::log_index_matches",
+    "log_keyset_policy::installed_log_order",
+    "log_keyset_policy::missing_log_namespace",
+    "log_keyset_policy::log_key_values",
+    "log_keyset_policy::log_continuation",
+]

@@ -1,0 +1,7 @@
+--- a/src/log_keyset_policy_spec.rs
++++ b/src/log_keyset_policy_spec.rs
+@@ -87,3 +87,3 @@
+ pub open spec fn log_continuation_rule<T>(position: Seq<(&'static str, T)>, result: LogContinuation<'_, T>) -> bool {
+-    &&& result.alternatives@ == "$or"@ && result.comparison@ == "$gt"@
++    &&& result.alternatives@ == "$or"@ && (result.comparison@ == "$gt"@ || result.comparison@ == "$gte"@)
+     &&& result.ranges@.len() == position.len()

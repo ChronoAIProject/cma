@@ -426,6 +426,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "cma-access",
+ "cma-account",
  "cma-agent-manager",
  "cma-allocator-qualification",
  "cma-am-mongo-primitives",
@@ -509,6 +510,15 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "cma-account"
+version = "0.1.0"
+dependencies = [
+ "cma-kit-mongo",
+ "futures-util",
+ "mongodb",
 ]
 
 [[package]]

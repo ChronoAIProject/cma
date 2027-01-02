@@ -1,0 +1,7 @@
+--- a/src/log_keyset_policy_spec.rs
++++ b/src/log_keyset_policy_spec.rs
+@@ -63,3 +63,3 @@
+         && log_index_matches_rule(order, &#[trigger] indexes[i], true);
+-    if present { result == Some(order) } else { result.is_none() }
++    if present { result == Some(order) || result.is_none() } else { result.is_none() }
+ }

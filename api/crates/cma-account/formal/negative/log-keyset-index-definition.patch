@@ -1,0 +1,7 @@
+--- a/src/log_keyset_policy_spec.rs
++++ b/src/log_keyset_policy_spec.rs
+@@ -52,3 +52,3 @@
+     if result {
+-        shape && options
++        shape && (options || index.options.is_some())
+     } else {

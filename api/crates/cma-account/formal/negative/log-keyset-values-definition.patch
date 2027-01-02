@@ -1,0 +1,7 @@
+--- a/src/log_keyset_policy_spec.rs
++++ b/src/log_keyset_policy_spec.rs
+@@ -78,3 +78,3 @@
+             && forall |i: int| 0 <= i < keys@.len() ==>
+-                (#[trigger] keys@[i]).0 == order.fields@[i] && values[i] == Some(keys@[i].1),
++                values[i] == Some((#[trigger] keys@[i]).1),
+     }

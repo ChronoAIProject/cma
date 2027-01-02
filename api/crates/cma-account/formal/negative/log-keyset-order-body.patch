@@ -1,0 +1,7 @@
+--- a/src/log_keyset_policy.rs
++++ b/src/log_keyset_policy.rs
+@@ -20,3 +20,3 @@
+         if collection == "agent_log_segments" {
+-            (&["incarnation", "ordinal"], true)
++            (&["ordinal", "incarnation"], true)
+         } else if collection == "agent_log_publications" || collection == "agent_log_admissions" {

@@ -1,0 +1,7 @@
+--- a/src/log_keyset_policy.rs
++++ b/src/log_keyset_policy.rs
+@@ -133,3 +133,3 @@
+ ) -> Option<Vec<(&'static str, T)>> {
+-    if values.len() != order.fields.len() {
++    if values.len() != order.fields.len() || !values.is_empty() {
+         return None;

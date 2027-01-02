@@ -166,6 +166,7 @@ pub(super) async fn owner_rows(
             } else {
                 let rows = scan::page(db, entry.collection, after.as_ref())
                     .await
+                    .map_err(Error::from)
                     .map_err(record_failure)?;
                 let after = rows.last().and_then(|row| row.get("_id")).cloned();
                 indexed::Page {

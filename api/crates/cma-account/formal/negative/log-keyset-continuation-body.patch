@@ -1,0 +1,7 @@
+--- a/src/log_keyset_policy.rs
++++ b/src/log_keyset_policy.rs
+@@ -198,3 +198,3 @@
+         alternatives: "$or",
+-        comparison: "$gt",
++        comparison: "$gte",
+         ranges,

@@ -137,7 +137,7 @@ async fn ensure_effect_keysets(
         let exists = specification.is_some();
         // Versioned log carriers have explicit, complete DDL. Never introduce
         // an absent carrier or modify a validated carrier during migration.
-        if super::indexed::logs::managed(entry.collection)
+        if cma_account::log_keyset_policy::log_order(entry.collection).is_some()
             && specification
                 .as_ref()
                 .is_none_or(|spec| spec.options.validator.is_some())

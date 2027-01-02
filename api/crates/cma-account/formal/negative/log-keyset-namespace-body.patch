@@ -1,0 +1,7 @@
+--- a/src/log_keyset_policy.rs
++++ b/src/log_keyset_policy.rs
+@@ -123,3 +123,3 @@
+ pub fn missing_log_namespace(command_code: Option<i32>) -> bool {
+-    command_code == Some(NAMESPACE_NOT_FOUND)
++    command_code == Some(NAMESPACE_NOT_FOUND) || command_code == Some(13)
+ }

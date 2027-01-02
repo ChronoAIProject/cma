@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/progress_rules_spec.rs
++++ b/src/store/account_erasure/progress_rules_spec.rs
+@@ -6,3 +6,3 @@
+ ) -> bool {
+-    !reuse <==> (contexts_match == Some(false)
++    !reuse ==> (contexts_match == Some(false)
+         || !subjects_match

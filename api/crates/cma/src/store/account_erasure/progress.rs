@@ -2,6 +2,7 @@
 use super::{
     catalog::{self, Entry, Erasure},
     context::Context,
+    progress_rules::{reuse_cursor, CursorScope},
     record_rules::{erasure_cursor_capacity, ErasureCursorCapacity, MAX_MEMBER_BYTES},
     *,
 };
@@ -81,6 +82,7 @@ pub(super) fn bind(cursor: &mut Cursor, operations: &[(&Entry, bool)]) {
         .get(cursor.operation)
         .map(|(_, indexed)| *indexed);
 }
+// formal: core — Reuse saved progress only for the same cohort and scan. | Production cursor encoding | Bind the actual catalog, billing and collection observations before keeping any saved scan state. | store::account_erasure::progress_rules::reuse_cursor
 pub(super) fn prepare(
     cursor: &mut Cursor,
     subjects: BTreeSet<String>,
@@ -118,14 +120,27 @@ pub(super) fn prepare(
         .iter()
         .map(|context| context.subject.clone())
         .collect();
-    if (!cached_subjects.is_empty() && cached_subjects != subjects)
-        || cursor.subjects != subjects
-        || cursor.catalog_digest != digest
-        || cursor.billing_enabled != Some(options.billing_enabled)
-        || cursor.collection.as_deref() != collection
-        || cursor.indexed != indexed
-        || cursor.operation > operations.len()
-    {
+    let saved = CursorScope {
+        catalog_digest: &cursor.catalog_digest,
+        billing_enabled: cursor.billing_enabled,
+        collection: cursor.collection.as_deref(),
+        indexed: cursor.indexed,
+    };
+    let current = CursorScope {
+        catalog_digest: &digest,
+        billing_enabled: Some(options.billing_enabled),
+        collection,
+        indexed,
+    };
+    let contexts_match = (!cached_subjects.is_empty()).then_some(cached_subjects == subjects);
+    if !reuse_cursor(
+        saved,
+        current,
+        contexts_match,
+        cursor.subjects == subjects,
+        cursor.operation,
+        operations.len(),
+    ) {
         #[cfg(test)]
         let test_drain_seconds = cursor.test_drain_seconds;
         *cursor = Cursor {
@@ -346,5 +361,20 @@ fn pre_profile_owner_guard_cursors_repeat_discovery() {
         prepare(&mut resumed, subjects.clone(), options, &[]);
         assert_eq!(resumed.profile_discovery.is_some(), discovery_pending);
         assert_eq!(resumed.retained_profiles.is_some(), !discovery_pending);
+
+        // Changed billing and an out-of-range operation cannot keep a prior
+        // billing authorization, even when the catalog still matches.
+        for (billing, operation) in [(Some(true), 0), (Some(false), 1)] {
+            let mut stale = Cursor {
+                billing_enabled: billing,
+                operation,
+                billing_checked: true,
+                ..resumed.clone()
+            };
+            prepare(&mut stale, subjects.clone(), options, &[]);
+            assert!(!stale.billing_checked);
+            assert_eq!(stale.billing_enabled, Some(false));
+            assert_eq!(stale.operation, 0);
+        }
     }
 }

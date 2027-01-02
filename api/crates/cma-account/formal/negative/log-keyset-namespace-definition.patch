@@ -1,0 +1,7 @@
+--- a/src/log_keyset_policy_spec.rs
++++ b/src/log_keyset_policy_spec.rs
+@@ -67,3 +67,3 @@
+ pub open spec fn missing_log_namespace_rule(command_code: Option<i32>, result: bool) -> bool {
+-    result <==> command_code == Some(26)
++    command_code != Some(26) ==> !result
+ }

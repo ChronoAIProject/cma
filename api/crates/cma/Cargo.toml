@@ -13,6 +13,7 @@ qualification-hooks = ["dep:cma-qualification", "layer1-public/qualification-hoo
 real-model-suggestion-samples = []
 
 [dependencies]
+cma-account = { path = "../cma-account" }
 cma-platform.workspace = true
 cma-trigger.workspace = true
 cma-agent-manager = { path = "../cma-agent-manager" }

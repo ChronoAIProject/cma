@@ -309,3 +309,4 @@ store::account_erasure::completion_rules::completion_receipt	deciding	statement	
 store::account_erasure::residue_rules::skips_namespace	deciding	statement	Permit a namespace skip only for its own absence or an absent managed execution namespace.		verus	account_skip_namespace_rule
 store::account_erasure::residue_rules::record_scope_changed	deciding	statement	Require durable scope on every change to inventory, retained Homes or Mint operations.		verus	account_record_scope_change_rule
 store::account_erasure::selector_rules::residue_rule_participates	deciding	statement	Include both absence forms and destructive selectors only in their specified census pass.		verus	account_residue_rule_participation_rule
+store::account_erasure::progress_rules::reuse_cursor	deciding	statement	Retain saved progress only for the same subject cohort, catalog, billing mode and operation.		verus	account_cursor_scope_rule

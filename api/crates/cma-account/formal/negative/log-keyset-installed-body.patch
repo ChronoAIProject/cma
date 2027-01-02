@@ -1,0 +1,7 @@
+--- a/src/log_keyset_policy.rs
++++ b/src/log_keyset_policy.rs
+@@ -108,3 +108,3 @@
+     ))]
+-    while index < indexes.len() {
++    while index < indexes.len() && index < 1 {
+         if log_index_matches(order, &indexes[index]) {

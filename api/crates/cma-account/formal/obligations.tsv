@@ -1,0 +1,8 @@
+function	kind	status	decision	reason	category	link
+cohort_scan_policy::cohort_scan_query	deciding	statement	Scan one bounded page in ascending BSON identity order.	Only the original exclusive cursor supplies a literal lower bound.	proof	cohort-scan-query
+log_keyset_policy::log_order	deciding	statement	Select the exact frozen key order for each recognized carrier.	Unknown carriers cannot select an index or acquire a cursor.	proof	log-keyset-order
+log_keyset_policy::log_index_matches	deciding	statement	Recognize the exact ordered ascending key pattern on a complete usable index.	A sparse, hidden, partial or insufficiently unique index cannot certify pagination.	proof	log-keyset-index
+log_keyset_policy::installed_log_order	deciding	statement	Use the carrier order only when an enumerated index has the exact usable pattern.	An ineligible earlier index cannot hide a later eligible one.	proof	log-keyset-installed
+log_keyset_policy::missing_log_namespace	deciding	statement	Recognize only MongoDB NamespaceNotFound as missing log index authority.	A denial or unrelated read failure must remain an error.	proof	log-keyset-namespace
+log_keyset_policy::log_key_values	deciding	statement	Preserve every original cursor value and its certified field.	Missing fields or a shortened observation cannot become a cursor.	proof	log-keyset-values
+log_keyset_policy::log_continuation	deciding	statement	Emit each exclusive lexicographic range in field order.	Each range compares its field strictly and holds the preceding fields at their supplied values.	proof	log-keyset-continuation

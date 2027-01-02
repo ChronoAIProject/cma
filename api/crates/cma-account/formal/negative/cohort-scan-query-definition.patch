@@ -1,0 +1,7 @@
+--- a/src/cohort_scan_policy_spec.rs
++++ b/src/cohort_scan_policy_spec.rs
+@@ -16,3 +16,3 @@
+             &&& cursor.expression@ == "$expr"@
+-            &&& cursor.comparison@ == "$gt"@
++            &&& (cursor.comparison@ == "$gt"@ || cursor.comparison@ == "$gte"@)
+             &&& cursor.field@ == "$_id"@

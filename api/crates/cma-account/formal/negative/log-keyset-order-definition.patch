@@ -1,0 +1,7 @@
+--- a/src/log_keyset_policy_spec.rs
++++ b/src/log_keyset_policy_spec.rs
+@@ -25,3 +25,3 @@
+                 && order.fields@.len() == fields.len()
+-                && forall |i: int| 0 <= i < fields.len() ==> (#[trigger] order.fields@[i])@ == fields[i]
++                && forall |i: int| 0 <= i < fields.len() ==> (#[trigger] order.fields@[i])@ == fields[i] || i == 1
+         },

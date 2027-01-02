@@ -46,7 +46,9 @@ pub(super) async fn select(
             .await?
             .rows)
     } else {
-        super::scan::page(db, entry.collection, after).await
+        super::scan::page(db, entry.collection, after)
+            .await
+            .map_err(Error::from)
     }
 }
 pub(super) struct DeletePage<'a> {

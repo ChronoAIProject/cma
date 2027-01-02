@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 const PAGE: i64 = 500;
 const EMPTY_PROBES: usize = 8;
 
-pub(super) mod logs;
+pub(super) use cma_account::log_keyset as logs;
 
 /// Semantic positions survive a preceding selector disappearing from the cache.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
@@ -136,7 +136,9 @@ pub(super) async fn page(
             });
         };
         let filter = match order {
-            Some(order) => order.query(key.query(None), position.as_ref())?,
+            Some(order) => order
+                .query(key.query(None), position.as_ref())
+                .map_err(|error| Error::InvalidRecord(error.0))?,
             None => key.query(position.as_ref()),
         };
         let rows: Vec<Document> = majority_collection(db, entry.collection)
@@ -154,7 +156,11 @@ pub(super) async fn page(
         } else {
             let row = rows.last().unwrap();
             let after = match order {
-                Some(order) => Some(order.position(row, entry.collection)?),
+                Some(order) => Some(
+                    order
+                        .position(row, entry.collection)
+                        .map_err(|error| Error::InvalidRecord(error.0))?,
+                ),
                 None => row.get("_id").cloned(),
             };
             (Some(key.clone()), after)

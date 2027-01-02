@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/progress_rules.rs
++++ b/src/store/account_erasure/progress_rules.rs
+@@ -35,3 +35,2 @@
+         && saved.catalog_digest == current.catalog_digest
+-        && saved.billing_enabled == current.billing_enabled
+         && same_collection
