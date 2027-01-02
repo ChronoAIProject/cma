@@ -1486,19 +1486,27 @@ pub fn check_policy_share_checks(
 ) {
     let planned = check_policy_shares(shares, scope, subject);
     assert(planned@.len() == shares@.len()); // checks policy_share_checks with check_policy_share_checks in authorization::ordered_share_grants_publish_exact_revisions_including_duplicates
-    assert forall |i: int| 0 <= i < shares@.len() implies
-        (#[trigger] planned@[i]) is Some ==> planned@[i]->Some_0.share == &shares@[i] by {
-        assert(policy_share_check(&shares@[i], scope, subject, planned@[i]));
+    assert forall |i: int| 0 <= i < shares@.len() implies {
+        let checked = #[trigger] planned@[i];
+        let share = &shares@[i];
+        &&& (checked is Some ==> checked->Some_0.share == share)
+        &&& (checked is Some && share.link is None ==>
+            checked->Some_0.membership_organization == Some(&share.target_org_id))
+        &&& (share.revoked_at is Some ==> checked is None)
+    } by {
+        let share = &shares@[i];
+        let checked = planned@[i];
+        assert(policy_share_check(share, scope, subject, checked));
+        if share.revoked_at is Some {
+            revoked_policy_share_is_ineligible(share, scope);
+        }
     }
-    assert forall |i: int| 0 <= i < shares@.len() implies
-        (#[trigger] planned@[i]) is Some && shares@[i].link is None ==>
-            planned@[i]->Some_0.membership_organization == Some(&shares@[i].target_org_id) by {
-        assert(policy_share_check(&shares@[i], scope, subject, planned@[i]));
-    }
-    assert forall |i: int| 0 <= i < shares@.len() implies
-        (#[trigger] shares@[i]).revoked_at is Some ==> planned@[i] is None by {
-        assert(policy_share_check(&shares@[i], scope, subject, planned@[i]));
-    }
+}
+
+proof fn revoked_policy_share_is_ineligible(share: &ResourceShare, scope: &ResourceScope)
+    requires share.revoked_at is Some,
+    ensures !current_policy_share(share, scope),
+{
 }
 
 pub fn check_current_policy_share(share: &ResourceShare, scope: &ResourceScope) {
