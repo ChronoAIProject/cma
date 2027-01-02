@@ -1,0 +1,7 @@
+--- a/src/operation_rules/agent_journal_rules_spec.rs
++++ b/src/operation_rules/agent_journal_rules_spec.rs
+@@ -19,3 +19,3 @@
+             &&& observation.1@[0] == journal_length(arrays@[0])
+-            &&& observation.1@[1] == journal_length(arrays@[1])
++            &&& (observation.1@[1] is None || observation.1@[1] == journal_length(arrays@[1]))
+         },

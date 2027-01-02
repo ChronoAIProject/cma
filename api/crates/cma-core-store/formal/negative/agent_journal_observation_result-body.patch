@@ -1,0 +1,7 @@
+--- a/src/operation_rules/agent_journal_rules.rs
++++ b/src/operation_rules/agent_journal_rules.rs
+@@ -23,3 +23,3 @@
+         Err(_) => [None, None],
+-        Ok([receipts, debt]) => [
++        Ok([debt, receipts]) => [
+             match receipts {

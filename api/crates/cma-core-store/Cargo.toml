@@ -9448,3 +9448,11 @@ items = [
     "retained_provider_readback::source_rules::decode_forward_permit_observation",
     "retained_provider_readback::revive_forward_replay::revive_forward_readback_matches",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the signed retained Agent journal and checkout observations."
+items = [
+    "operation_rules::agent_journal_rules",
+    "operation_rules::agent_journal_rules::agent_journal_observation",
+]
