@@ -83,7 +83,7 @@ pub struct PausedWorkspaceRemoval {
     pub children: RemovalChildren,
 }
 
-// formal: core — Qualify one removal, lock its records and write what this transaction can settle. | MongoDB session, Sandbox and Workspace aggregates, BSON | The Sandbox aggregate names its pause fence, its operation and its pending archive, and the Workspace aggregate accepts the numbered lease. Also decided by workspace_removal_preparation::rules::use_claimed_removal_reader, workspace_removal_preparation::rules::removal_is_left_to_the_runtime, workspace_removal_preparation::rules::parent_accepts_removal, workspace_removal_preparation::rules::removal_keeps_its_children, workspace_removal_preparation::rules::retired_parent_is_closed, workspace_removal_preparation::rules::removal_route, workspace_removal_preparation::rules::admitted_removal_waits. | workspace_removal_preparation::rules::removal_request
+// formal: blocked — Read and lock observed Workspace, parent and victim rows, then apply the admitted removal route. | MongoDB transaction and domain aggregates | The session keeps the request and parent gates before the selected child read, then applies the existing guarded locks and writes. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::admission_replay::claimed_paused_workspace_removal_rereads_the_settled_agent
 pub async fn prepare_removal<P: RemovalPort>(
     store: &CoreStore,
     session: &mut ClientSession,
