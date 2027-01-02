@@ -1,0 +1,9 @@
+--- a/src/retained_delete_selection.rs
++++ b/src/retained_delete_selection.rs
+@@ -265,5 +265,5 @@
+         (MajorOpKind::UpdateSandboxImage, OpExecPhase::FencingRollback) => (
+             "rotating",
+-            "op_image_update_anchor_dispatch",
++            "op_image_update_target_dispatch",
+             RetainedStopPayload::ImageUpdate,
+             RetainedStopDeadline::Stored("$op_image_update_rollback.deadline_at_ms"),

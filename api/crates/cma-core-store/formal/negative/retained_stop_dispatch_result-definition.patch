@@ -1,0 +1,9 @@
+--- a/src/retained_delete_selection_spec.rs
++++ b/src/retained_delete_selection_spec.rs
+@@ -143,5 +143,5 @@
+         None => !(revive || image),
+         Some(plan) => {
+-            &&& plan.comparison@ == "$lt"@
++            &&& (plan.comparison@ == "$lt"@ || plan.comparison@ == "$lte"@)
+             &&& (revive && plan.payload is Revive && plan.status@ == "reviving"@
+                     && plan.field@ == "op_revive_dispatch"@

@@ -1,0 +1,9 @@
+--- a/src/retained_delete_selection.rs
++++ b/src/retained_delete_selection.rs
+@@ -209,5 +209,5 @@
+         return RetainedStopReservation::Conflict;
+     };
+-    if positions.is_empty() {
++    if positions.len() <= 1 {
+         RetainedStopReservation::NoStops
+     } else {
