@@ -82,6 +82,21 @@ fn retry_digest_requires_an_exact_retained_receipt_and_history() {
         control_retry_digest_read("delete", 3, 7, Some(10), Some(record()), Some(30)),
         RetryDigestRead::DoesNotMatch
     ));
+    let without_origin = RetainedRetryReceipt {
+        origin: None,
+        ..record()
+    };
+    assert!(matches!(
+        control_retry_digest_read(
+            "delete",
+            u64::MAX,
+            7,
+            Some(10),
+            Some(without_origin),
+            Some(30)
+        ),
+        RetryDigestRead::DoesNotMatch
+    ));
 }
 
 #[test]

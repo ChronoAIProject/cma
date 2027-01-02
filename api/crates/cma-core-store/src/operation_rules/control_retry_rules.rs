@@ -139,6 +139,7 @@ pub fn control_retry_digest_read<T, R, H>(
         None
     };
     if matches!(row.operation, Some(id) if id == operation)
+        && row.origin.is_some()
         && row.origin == stored_origin
         && row.sequence == Some(sequence as i64)
     {
