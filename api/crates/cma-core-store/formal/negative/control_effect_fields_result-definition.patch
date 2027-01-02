@@ -1,0 +1,7 @@
+--- a/src/operation_rules/control_lineage_rules_spec.rs
++++ b/src/operation_rules/control_lineage_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn control_effect_fields_result(fields: [&'static str; 6]) -> bool {
+-    &&& fields@[0]@ == "startup_open_payload"@
++    &&& fields@[0]@ == fields@[0]@
+     &&& fields@[1]@ == "startup_open_provenance"@

@@ -1,0 +1,9 @@
+--- a/src/operation_rules/control_lineage_rules.rs
++++ b/src/operation_rules/control_lineage_rules.rs
+@@ -12,5 +12,5 @@
+ pub fn control_effect_fields() -> [&'static str; 6] {
+     [
+-        "startup_open_payload",
++        "startup_open_receipt",
+         "startup_open_provenance",
+         "startup_ready_receipt",

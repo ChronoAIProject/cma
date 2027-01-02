@@ -1,0 +1,41 @@
+use cma_core_store::operation_rules::control_lineage_rules::{
+    control_effect_fields, control_lineage_step, ControlLineage, ControlLineageProgress,
+    ControlLineageStep, LineageParent, LineageParentFilter,
+};
+use cma_sandbox_domain::{lease::MajorOpKind, status::WorkspaceStatus};
+use vstd::prelude::*;
+
+verus! {
+
+pub fn check_control_effect_fields() {
+    let fields = control_effect_fields();
+    assert(fields@[0]@ == "startup_open_payload"@ && fields@[5]@ == "owner_stop_acknowledgement"@); // checks control_effect_fields_result with control_lineage_rules_client::check_control_effect_fields in control_lineage_rules::keeps_the_original_effect_witness_fields
+}
+
+pub fn check_control_lineage_step() {
+    proof { reveal_strlit("control"); }
+    let parents = ControlLineage {
+        operation: "control", incumbent: Some((MajorOpKind::StopAgent, "control")),
+        agent: "agent", owner: "owner", agent_workspace: "workspace", agent_sandbox: "sandbox",
+        worktree: LineageParent { id: "tree", revision: 7 },
+        workspace: LineageParent { id: "workspace", revision: 8 },
+        sandbox: LineageParent { id: "sandbox", revision: 9 },
+        workspace_status: WorkspaceStatus::Preparing, local_claim: true,
+        excludes_parent_cleanup: false,
+    };
+    let mut progress = ControlLineageProgress {
+        stop_permitted: None, worktree_matches: None, workspace_matches: None, sandbox_matches: None,
+    };
+    let check = control_lineage_step(&parents, &progress);
+    progress.stop_permitted = Some(true);
+    let tree = control_lineage_step(&parents, &progress);
+    progress.worktree_matches = Some(1);
+    let workspace = control_lineage_step(&parents, &progress);
+    progress.workspace_matches = Some(0);
+    let refusal = control_lineage_step(&parents, &progress);
+    progress.workspace_matches = Some(1);
+    let sandbox = control_lineage_step(&parents, &progress);
+    assert(check is CheckStopWorkspace && (tree matches ControlLineageStep::Mark { filter: LineageParentFilter::Worktree { id, .. }, revision: 7, advance_sequence: 1, .. } && id@ == "tree"@) && (workspace matches ControlLineageStep::Mark { filter: LineageParentFilter::Workspace { status: Some(WorkspaceStatus::Preparing), .. }, revision: 8, .. }) && refusal is Conflict && (sandbox matches ControlLineageStep::Mark { filter: LineageParentFilter::Sandbox { .. }, revision: 9, .. })); // checks control_lineage_step_result with control_lineage_rules_client::check_control_lineage_step in control_lineage_rules::checks_permission_and_marks_the_three_exact_parents_in_order
+}
+
+}
