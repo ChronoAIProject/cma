@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/retire_sandbox_rules_spec.rs
+@@ -141,3 +141,3 @@
+                 RetirementSweepAction::ReserveSlot => eligible && reservation is None,
+-                RetirementSweepAction::ExecuteRow(slot) => eligible && reservation == Some(Some(*slot)),
++                RetirementSweepAction::ExecuteRow(_) => eligible && (reservation matches Some(Some(_))),
+                 RetirementSweepAction::SkipRow => !eligible || reservation == Some(None),

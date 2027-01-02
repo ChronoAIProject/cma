@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_sandbox_rules.rs
++++ b/src/fenced_timeout/retire_sandbox_rules.rs
+@@ -333,3 +333,3 @@
+     match cursor {
+-        Some(cursor) if cursor.placement_revision == current_revision => Some(cursor.cursor),
++        Some(cursor) if cursor.placement_revision <= current_revision => Some(cursor.cursor),
+         _ => None,

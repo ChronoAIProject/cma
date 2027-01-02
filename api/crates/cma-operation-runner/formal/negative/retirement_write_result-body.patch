@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_sandbox_rules.rs
++++ b/src/fenced_timeout/retire_sandbox_rules.rs
+@@ -426,3 +426,3 @@
+         write_fence,
+-        from: SandboxStatus::Retiring,
++        from: SandboxStatus::Retired,
+         to: SandboxStatus::Retired,

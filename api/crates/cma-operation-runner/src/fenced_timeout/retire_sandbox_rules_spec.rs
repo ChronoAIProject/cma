@@ -103,4 +103,105 @@ pub open spec fn retirement_readback_result(
         && stored_purge_after is Some && stored_purge_after->0@ == purge_after@)
 }
 
+pub open spec fn retirement_seal_result(
+    observed: RetirementSealObservation<'_>,
+    action: RetirementSealAction,
+) -> bool {
+    let receipt = observed.prefix.receipt;
+    let parent = observed.prefix.parent;
+    let lineage = (receipt.sandbox@, receipt.owner@, receipt.operation@)
+        == (parent.sandbox@, parent.owner@, parent.operation@)
+        && observed.prefix.kind is RetireSandbox
+        && 1 <= receipt.write_fence <= parent.write_fence;
+    let bound_origin = observed.origin == Some(receipt.write_fence);
+    let released = observed.slot_released matches Some(Some(released)) && released;
+    match action {
+        RetirementSealAction::ReadOrigin => lineage && observed.origin is None,
+        RetirementSealAction::ReadSlotRelease => lineage && bound_origin && observed.slot_released is None,
+        RetirementSealAction::ReadExpectedDebts => lineage && bound_origin && released,
+        RetirementSealAction::Refused => !lineage || (observed.origin is Some && !bound_origin)
+            || (bound_origin && observed.slot_released is Some && !released),
+    }
+}
+
+pub open spec fn retirement_sweep_gate_result<Store, Slot>(
+    stage: RetirementSweepStage<Store, Slot>,
+    action: &RetirementSweepAction<Store, Slot>,
+) -> bool {
+    match stage {
+        RetirementSweepStage::Registration(store) => match store {
+            Some(store) => action matches RetirementSweepAction::ReadPage(selected) && *selected == store,
+            None => action is Finish,
+        },
+        RetirementSweepStage::PageRows(rows) => (action is ReadPolicy && rows > 0)
+            || (action is Finish && rows == 0),
+        RetirementSweepStage::Row { placement, reservation } => {
+            let eligible = placement matches Some(accepted) && accepted;
+            match action {
+                RetirementSweepAction::ReserveSlot => eligible && reservation is None,
+                RetirementSweepAction::ExecuteRow(slot) => eligible && reservation == Some(Some(*slot)),
+                RetirementSweepAction::SkipRow => !eligible || reservation == Some(None),
+                _ => action is SkipRow,
+            }
+        },
+    }
+}
+
+pub open spec fn retirement_cursor_result<Cursor>(
+    cursor: Option<RetirementCursor<'_, Cursor>>,
+    current_revision: u64,
+    result: Option<&Cursor>,
+) -> bool {
+    match result {
+        Some(selected) => cursor matches Some(stored)
+            && stored.placement_revision == current_revision && selected == stored.cursor,
+        None => !(cursor matches Some(stored) && stored.placement_revision == current_revision),
+    }
+}
+
+pub open spec fn retirement_terminal_result<Parent>(
+    stage: RetirementTerminalStage<'_, Parent>,
+    action: &RetirementTerminalAction<'_, Parent>,
+) -> bool {
+    match action {
+        RetirementTerminalAction::CheckParent(parent) =>
+            stage == RetirementTerminalStage::Parent(Some(*parent)),
+        RetirementTerminalAction::Superseded =>
+            stage == RetirementTerminalStage::Parent(None)
+            || stage == RetirementTerminalStage::Written(RetirementFence::Superseded),
+        RetirementTerminalAction::MissingDeadline => stage == RetirementTerminalStage::Replay(None),
+        RetirementTerminalAction::Replay(deadline) =>
+            stage == RetirementTerminalStage::Replay(Some(*deadline)),
+        RetirementTerminalAction::StaleFence =>
+            stage == RetirementTerminalStage::Written(RetirementFence::Stale),
+        RetirementTerminalAction::RecordEvent =>
+            stage == RetirementTerminalStage::Written(RetirementFence::Current),
+        RetirementTerminalAction::ReadEnd(deadline) =>
+            stage matches RetirementTerminalStage::Uncertain(RetirementPublication::Retired { purge_after })
+                && deadline@ == purge_after@,
+        RetirementTerminalAction::CheckReadback(parent) =>
+            stage == RetirementTerminalStage::Readback(Some(*parent)),
+        RetirementTerminalAction::Unconfirmed =>
+            stage == RetirementTerminalStage::Readback(None)
+            || (stage matches RetirementTerminalStage::Uncertain(result) && !(result is Retired)),
+    }
+}
+
+pub open spec fn retirement_write_result(
+    sandbox: &str,
+    write_fence: u64,
+    previous_revision: i64,
+    at: &str,
+    purge_after: &str,
+    plan: &Option<RetirementWrite<'_>>,
+) -> bool {
+    match plan {
+        Some(write) => write.revision as int == previous_revision as int + 1
+            && write.sandbox == sandbox && write.write_fence == write_fence
+            && write.from is Retiring && write.to is Retired
+            && write.at == at && write.purge_after == purge_after,
+        None => previous_revision == i64::MAX,
+    }
+}
+
 }

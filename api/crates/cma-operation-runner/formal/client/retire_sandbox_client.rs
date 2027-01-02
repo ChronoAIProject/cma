@@ -1,12 +1,13 @@
 use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
-    retirement_action, retirement_progress, RetireSandboxTarget, RetirementAction,
-    RetirementObservation,
+    retirement_action, retirement_cursor, retirement_finality_action, retirement_progress,
+    retirement_publication_source, retirement_readback_matches, retirement_seal_action,
+    retirement_sweep_gate, retirement_terminal_action, retirement_write, RetireSandboxTarget,
+    RetirementAction, RetirementCursor, RetirementFence, RetirementFinality,
+    RetirementFinalityAction, RetirementIdentity, RetirementObservation, RetirementPublication,
+    RetirementSealObservation, RetirementSealPrefix, RetirementSweepAction, RetirementSweepStage,
+    RetirementTerminalStage,
 };
-use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
-    retirement_finality_action, retirement_publication_source, retirement_readback_matches,
-    RetirementFence, RetirementFinality, RetirementFinalityAction, RetirementIdentity, RetirementPublication,
-};
-use cma_sandbox_domain::lease::{lease_facts, ActiveOpLease};
+use cma_sandbox_domain::lease::{lease_facts, ActiveOpLease, MajorOpKind};
 use cma_sandbox_domain::status::SandboxStatus;
 use vstd::prelude::*;
 
@@ -114,6 +115,90 @@ pub fn check_retirement_readback(expected: RetirementIdentity<'_>, observed: Ret
     assert(answer == (status is Retired && observed.sandbox@ == expected.sandbox@
         && observed.owner@ == expected.owner@ && observed.operation@ == expected.operation@
         && observed.write_fence == expected.write_fence && stored is Some && stored->0@ == deadline@));
+}
+
+
+pub fn check_retirement_seal(observed: RetirementSealObservation<'_>) {
+    let action = retirement_seal_action(observed);
+    let receipt = RetirementIdentity { sandbox: "s", owner: "owner", operation: "op", write_fence: 4 };
+    let prefix = RetirementSealPrefix {
+        receipt, parent: RetirementIdentity { write_fence: 9, ..receipt },
+        kind: MajorOpKind::RetireSandbox,
+    };
+    let exact = RetirementSealObservation { prefix, origin: Some(4), slot_released: Some(Some(true)) };
+    let accepted = retirement_seal_action(exact);
+    let no_release = retirement_seal_action(RetirementSealObservation { slot_released: Some(None), ..exact });
+    let moved = retirement_seal_action(RetirementSealObservation { origin: Some(9), ..exact });
+    let waiting = retirement_seal_action(RetirementSealObservation { origin: None, ..exact });
+    assert(accepted is ReadExpectedDebts && no_release is Refused && moved is Refused && waiting is ReadOrigin); // checks retirement_seal_result with retire_sandbox_client::check_retirement_seal in fenced_timeout::retire_sandbox::retirement_seal_preserves_origin_across_takeover
+    let ghost receipt = observed.prefix.receipt;
+    let ghost parent = observed.prefix.parent;
+    let ghost same = observed.prefix.kind is RetireSandbox && receipt.sandbox@ == parent.sandbox@
+        && receipt.owner@ == parent.owner@ && receipt.operation@ == parent.operation@
+        && receipt.write_fence > 0 && receipt.write_fence <= parent.write_fence;
+    let ghost origin = observed.origin == Some(receipt.write_fence);
+    assert((action is ReadOrigin) == (same && observed.origin is None));
+    assert((action is ReadSlotRelease) == (same && origin && observed.slot_released is None));
+    assert((action is ReadExpectedDebts) == (same && origin && observed.slot_released == Some(Some(true))));
+    assert((action is Refused) == !(action is ReadOrigin || action is ReadSlotRelease || action is ReadExpectedDebts));
+}
+
+
+pub fn check_retirement_sweep_gate(stage: RetirementSweepStage<u64, u64>) {
+    let ghost observed = stage;
+    let action = retirement_sweep_gate(stage);
+    let disabled = retirement_sweep_gate::<u64, u64>(RetirementSweepStage::Registration(None));
+    let registered = retirement_sweep_gate::<u64, u64>(RetirementSweepStage::Registration(Some(8)));
+    let empty = retirement_sweep_gate::<u64, u64>(RetirementSweepStage::PageRows(0));
+    let no_placement = retirement_sweep_gate::<u64, u64>(RetirementSweepStage::Row {
+        placement: None, reservation: Some(Some(51)),
+    });
+    let reserved = retirement_sweep_gate::<u64, u64>(RetirementSweepStage::Row {
+        placement: Some(true), reservation: Some(Some(51)),
+    });
+    assert(disabled is Finish && empty is Finish && no_placement is SkipRow && (registered matches RetirementSweepAction::ReadPage(store) && store == 8) && (reserved matches RetirementSweepAction::ExecuteRow(slot) && slot == 51)); // checks retirement_sweep_gate_result with retire_sandbox_client::check_retirement_sweep_gate in fenced_timeout::retire_sandbox::retirement_sweep_reserves_only_eligible_rows
+    proof {
+        if let RetirementSweepStage::Row { placement, reservation } = observed {
+            let eligible = placement == Some(true);
+            assert((action is ReserveSlot) == (eligible && reservation is None));
+            assert((action is ExecuteRow) == (eligible && (reservation matches Some(Some(_)))));
+            assert((action is SkipRow) == (!eligible || reservation == Some(None)));
+        }
+    }
+}
+
+pub fn check_retirement_cursor(cursor: Option<RetirementCursor<'_, u64>>, revision: u64) {
+    let ghost observed = cursor;
+    let result = retirement_cursor(cursor, revision);
+    let old = retirement_cursor(Some(RetirementCursor { cursor: &17u64, placement_revision: 4 }), 5);
+    let current = retirement_cursor(Some(RetirementCursor { cursor: &17u64, placement_revision: 5 }), 5);
+    assert(old is None && (current matches Some(stored) && *stored == 17)); // checks retirement_cursor_result with retire_sandbox_client::check_retirement_cursor in fenced_timeout::retire_sandbox::retirement_sweep_reserves_only_eligible_rows
+    assert((result is Some) == (observed matches Some(stored) && stored.placement_revision == revision));
+}
+
+
+pub fn check_retirement_terminal(stage: RetirementTerminalStage<'_, u64>) {
+    let ghost observed = stage;
+    let result = retirement_terminal_action(stage);
+    let applied = retirement_terminal_action::<u64>(RetirementTerminalStage::Written(RetirementFence::Current));
+    let stale = retirement_terminal_action::<u64>(RetirementTerminalStage::Written(RetirementFence::Stale));
+    let missing = retirement_terminal_action::<u64>(RetirementTerminalStage::Readback(None));
+    let pending = retirement_terminal_action::<u64>(RetirementTerminalStage::Uncertain(&RetirementPublication::Pending));
+    assert(applied is RecordEvent && stale is StaleFence && missing is Unconfirmed && pending is Unconfirmed && (result is RecordEvent) == (observed == RetirementTerminalStage::Written(RetirementFence::Current))); // checks retirement_terminal_result with retire_sandbox_client::check_retirement_terminal in fenced_timeout::retire_sandbox::retirement_terminal_records_only_a_confirmed_write
+    assert((result is MissingDeadline) == (observed == RetirementTerminalStage::Replay(None)));
+    assert((result is CheckParent) == (observed matches RetirementTerminalStage::Parent(Some(_))));
+    assert((result is CheckReadback) == (observed matches RetirementTerminalStage::Readback(Some(_))));
+}
+
+pub fn check_retirement_write(sandbox: &str, fence: u64, revision: i64, now: &str, purge: &str) {
+    let plan = retirement_write(sandbox, fence, revision, now, purge);
+    let last = retirement_write("s", 9, i64::MAX - 1, "now", "purge");
+    let over = retirement_write("s", 9, i64::MAX, "now", "purge");
+    assert(over is None && (last matches Some(write) && write.revision == i64::MAX && write.write_fence == 9 && write.from is Retiring && write.to is Retired)); // checks retirement_write_result with retire_sandbox_client::check_retirement_write in fenced_timeout::retire_sandbox::retirement_terminal_records_only_a_confirmed_write
+    assert((plan is None) == (revision == i64::MAX));
+    assert(plan matches Some(write) ==> write.sandbox == sandbox && write.write_fence == fence
+        && write.revision as int == revision as int + 1 && write.from is Retiring && write.to is Retired
+        && write.at == now && write.purge_after == purge);
 }
 
 }

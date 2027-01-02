@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_sandbox_rules.rs
++++ b/src/fenced_timeout/retire_sandbox_rules.rs
+@@ -385,3 +385,3 @@
+         RetirementTerminalStage::Written(RetirementFence::Current) => {
+-            RetirementTerminalAction::RecordEvent
++            RetirementTerminalAction::Superseded
+         }
