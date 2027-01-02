@@ -11,6 +11,8 @@ pub mod census_rules;
 pub mod evidence;
 #[doc(hidden)]
 pub mod evidence_rules;
+#[doc(hidden)]
+pub mod seal_rules;
 pub mod legacy_census;
 mod model;
 #[doc(hidden)]

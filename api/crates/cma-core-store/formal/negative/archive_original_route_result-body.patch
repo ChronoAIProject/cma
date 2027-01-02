@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/seal_rules.rs
++++ b/src/retirement_archive/seal_rules.rs
+@@ -37,3 +37,3 @@
+     match id {
+-        Ok(id) if id == expected_id && equal(owner.0, owner.1) => match lease {
++        Ok(id) if id == expected_id => match lease {
+             ArchiveLeaseField::Stored(lease) => OriginalArchiveLease::Numbered(lease),

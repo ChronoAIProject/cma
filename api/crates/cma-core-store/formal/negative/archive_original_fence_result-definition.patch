@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/seal_rules_spec.rs
++++ b/src/retirement_archive/seal_rules_spec.rs
+@@ -49,3 +49,3 @@
+         Some(fence) => fence == current && current > 0
+-            && kind is RetireSandbox && phase is Executing && *slot == Ok(true),
++            && kind is RetireSandbox && *slot == Ok(true),
+         None => !(kind is RetireSandbox && phase is Executing && current > 0 && *slot == Ok(true)),
