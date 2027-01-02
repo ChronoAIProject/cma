@@ -8,10 +8,13 @@ pub open spec fn retirement_sweep_result<Sandbox, Owner, Error>(
 ) -> bool {
     match observed {
         RetirementObservation::Discovered { sandbox, owner, lease, needs_operator_seal } => {
+            let selected_target = match action {
+                RetirementAction::Seal(target) | RetirementAction::Publish(target) => Some(target),
+                RetirementAction::Refused(_) => None,
+            };
             &&& (action is Seal) == needs_operator_seal
             &&& (action is Publish) == !needs_operator_seal
-            &&& (action matches RetirementAction::Seal(target) |
-                RetirementAction::Publish(target)
+            &&& (selected_target matches Some(target)
                 && target.sandbox == sandbox
                 && target.owner == owner
                 && target.operation_id@ == lease_facts(lease).0
