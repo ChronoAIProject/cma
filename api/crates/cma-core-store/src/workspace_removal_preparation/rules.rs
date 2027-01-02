@@ -195,3 +195,9 @@ pub fn removal_lock_terms() -> [RemovalLockTerm; 7] {
         RemovalLockTerm::Revision,
     ]
 }
+
+// Rule — Select the worker reader when this call came from the current claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures claimed_removal_reader_result(claimed, selected)))]
+pub fn use_claimed_removal_reader<T>(claimed: &Option<T>) -> bool {
+    claimed.is_some()
+}

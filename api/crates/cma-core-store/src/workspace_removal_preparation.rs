@@ -25,14 +25,20 @@ pub mod rules;
 use rules::{
     admitted_removal_waits, parent_accepts_removal, parent_has_offline_gates,
     removal_is_left_to_the_runtime, removal_keeps_its_children, removal_lock_terms,
-    removal_request, removal_route, retired_parent_is_closed, RemovalLockTerm, RemovalParent,
-    RemovalRequest, RemovalRoute, RetiredParent,
+    removal_request, removal_route, retired_parent_is_closed, use_claimed_removal_reader,
+    RemovalLockTerm, RemovalParent, RemovalRequest, RemovalRoute, RetiredParent,
 };
 
 /// What the application lends beside its parent lock and its readers: the two writes of a removal.
 pub trait RemovalPort: RecoveryPort {
     /// The Sandbox field of a native retirement that is under way.
     const RETIREMENT_ACTION: &'static str;
+    /// Read the original victim rows under the already claimed removal.
+    fn claimed_children<'a>(
+        &'a self,
+        workspace: &'a Workspace,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<RemovalChildren, ApplyError>>;
     /// Write the new removal and its numbered lease.
     fn stage_removal<'a>(
         &'a self,
@@ -77,7 +83,7 @@ pub struct PausedWorkspaceRemoval {
     pub children: RemovalChildren,
 }
 
-// formal: core — Qualify one removal, lock its records and write what this transaction can settle. | MongoDB session, Sandbox and Workspace aggregates, BSON | The Sandbox aggregate names its pause fence, its operation and its pending archive, and the Workspace aggregate accepts the numbered lease. Also decided by workspace_removal_preparation::rules::removal_is_left_to_the_runtime, workspace_removal_preparation::rules::parent_accepts_removal, workspace_removal_preparation::rules::removal_keeps_its_children, workspace_removal_preparation::rules::retired_parent_is_closed, workspace_removal_preparation::rules::removal_route, workspace_removal_preparation::rules::admitted_removal_waits. | workspace_removal_preparation::rules::removal_request
+// formal: core — Qualify one removal, lock its records and write what this transaction can settle. | MongoDB session, Sandbox and Workspace aggregates, BSON | The Sandbox aggregate names its pause fence, its operation and its pending archive, and the Workspace aggregate accepts the numbered lease. Also decided by workspace_removal_preparation::rules::use_claimed_removal_reader, workspace_removal_preparation::rules::removal_is_left_to_the_runtime, workspace_removal_preparation::rules::parent_accepts_removal, workspace_removal_preparation::rules::removal_keeps_its_children, workspace_removal_preparation::rules::retired_parent_is_closed, workspace_removal_preparation::rules::removal_route, workspace_removal_preparation::rules::admitted_removal_waits. | workspace_removal_preparation::rules::removal_request
 pub async fn prepare_removal<P: RemovalPort>(
     store: &CoreStore,
     session: &mut ClientSession,
@@ -136,7 +142,11 @@ pub async fn prepare_removal<P: RemovalPort>(
         return Err(ApplyError::Domain(SandboxStoreError::SandboxNotReady));
     }
 
-    let children = port.children(&workspace, session).await?;
+    let children = if use_claimed_removal_reader(&claimed) {
+        port.claimed_children(&workspace, session).await?
+    } else {
+        port.children(&workspace, session).await?
+    };
     if !removal_keeps_its_children(
         request,
         children.matches_admitted(document.get_document("workspace_removal_victims").ok()),

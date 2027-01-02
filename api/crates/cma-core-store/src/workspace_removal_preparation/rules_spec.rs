@@ -110,3 +110,9 @@ pub open spec fn removal_lock_rule(terms: [RemovalLockTerm; 7]) -> bool {
         }
 }
 }
+
+verus! {
+pub open spec fn claimed_removal_reader_result<T>(claimed: &Option<T>, selected: bool) -> bool {
+    selected <==> claimed is Some
+}
+}

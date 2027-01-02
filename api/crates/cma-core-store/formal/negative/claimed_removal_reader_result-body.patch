@@ -1,0 +1,8 @@
+--- a/src/workspace_removal_preparation/rules.rs
++++ b/src/workspace_removal_preparation/rules.rs
+@@ -201,3 +201,3 @@
+ pub fn use_claimed_removal_reader<T>(claimed: &Option<T>) -> bool {
+-    claimed.is_some()
+-}
++    claimed.is_none()
++}

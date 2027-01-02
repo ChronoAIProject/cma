@@ -109,3 +109,11 @@ verus! {
         assert(removal_selected(terms, exact, observed@) && !removal_selected(terms, later, observed@) && !removal_selected(terms, foreign, observed@) && !removal_selected(terms, reused, observed@) && !removal_selected(terms, cleaned, observed@)); // checks removal_lock_rule as removal-preparation-lock with workspace_removal_preparation_client::a_changed_or_cleaned_workspace_is_not_locked in workspace_removal_preparation::a_removal_locks_the_observed_workspace_without_a_cleanup
     }
 }
+
+verus! {
+pub fn claimed_removal_reader_follows_caller_custody() {
+    let worker = use_claimed_removal_reader(&Some(47u64));
+    let admission = use_claimed_removal_reader(&Option::<u64>::None);
+    assert(worker && !admission); // checks claimed_removal_reader_result with workspace_removal_preparation_client::claimed_removal_reader_follows_caller_custody in workspace_removal_preparation::claimed_removal_reader_follows_caller_custody
+}
+}
