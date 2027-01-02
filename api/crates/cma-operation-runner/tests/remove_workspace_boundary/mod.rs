@@ -359,3 +359,89 @@ fn fence_is_due_at_equality_only_for_executing() {
         100
     ));
 }
+
+#[test]
+fn pinned_takeover_retains_the_legacy_key_in_both_directions_and_phases() {
+    use cma_operation_runner::writer::{
+        authority, plan_removal, ClaimRequest, LeasePlan, ObservedCustody, RemovalSnapshot,
+    };
+    use cma_sandbox_domain::lease::ActiveOpLease;
+
+    const WORKSPACE: &str = "workspace";
+    let encoded_effect = |lease: &ActiveOpLease| {
+        lease
+            .effect_keys(WORKSPACE)
+            .supervisor_operation_key("remove-workspace")
+            .to_string()
+    };
+
+    for custody in [
+        ObservedCustody::Memory,
+        ObservedCustody::Mongo {
+            binding_matches: Some(true),
+            origin_key_present: false,
+        },
+    ] {
+        let original = ActiveOpLease::successor(
+            None,
+            "workspace:workspace:remove:7".into(),
+            MajorOpKind::RemoveWorkspace,
+            "first".into(),
+            0,
+        )
+        .unwrap();
+        let select = |lease: &ActiveOpLease,
+                      target_present,
+                      valid_removal,
+                      holder: &str,
+                      now_ms| {
+            plan_removal(
+                RemovalSnapshot {
+                    workspace_status: WorkspaceStatus::Removing,
+                    lease,
+                    custody,
+                    target_present,
+                    valid_removal,
+                    successor_id: format!("workspace:workspace:remove-after:{}", lease.op_fence),
+                },
+                ClaimRequest {
+                    holder: holder.into(),
+                    now_ms,
+                },
+            )
+        };
+        assert!(matches!(
+            select(&original, false, true, "second", 180_000),
+            LeasePlan::Restart(_)
+        ));
+        assert!(matches!(
+            select(&original, false, false, "second", 180_000),
+            LeasePlan::Replace(_)
+        ));
+
+        for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
+            let mut prior = original.clone();
+            prior.phase = phase;
+            let key = encoded_effect(&prior);
+            for (new_member, now_ms, fence) in [("second", 180_000, 2), ("first", 190_000, 3)] {
+                // The durable lease is the compatibility boundary between executions.
+                let stored = serde_json::to_vec(&prior).unwrap();
+                let reread = serde_json::from_slice(&stored).unwrap();
+                let LeasePlan::Replace(claimed) = select(&reread, true, true, new_member, now_ms)
+                else {
+                    panic!("a pinned target must transfer its existing claim");
+                };
+                assert_eq!(claimed.op_fence, fence);
+                assert_eq!(claimed.originating_fence(), 1);
+                assert_eq!(claimed.deadline_at_ms, 180_000);
+                assert_eq!(claimed.op_id, "workspace:workspace:remove:7");
+                assert_eq!(claimed.owner_member, new_member);
+                assert_eq!(claimed.phase, phase);
+                assert_eq!(encoded_effect(&claimed), key);
+                assert!(!authority(&claimed, &prior, 1));
+                assert!(authority(&claimed, &claimed, 1));
+                prior = claimed;
+            }
+        }
+    }
+}

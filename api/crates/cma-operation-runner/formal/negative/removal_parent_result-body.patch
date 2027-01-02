@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/remove_workspace_rules.rs
 +++ b/src/fenced_timeout/remove_workspace_rules.rs
-@@ -112 +112 @@
+@@ -112,1 +112,1 @@
 -        RemovalAuthority::Expired => return RemovalParentAction::AuthorityExpired,
 +        RemovalAuthority::Expired => return RemovalParentAction::ParentChanged,
